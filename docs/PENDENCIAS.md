@@ -30,6 +30,15 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   variável atribuída num `try` cujo `catch` aguarda um `Future<Never>` (dart-lang/sdk#64917, corrigido
   no 3.14.1). Remover quando o Flutter estável trouxer Dart ≥ 3.14.1.
 
+- **Remover o contorno do hífen (SP5)** — linha hifenizada remontada como `Paragraph` próprio com `-` e
+  justificada por `wordSpacing`: o Flutter 3.50 desenha o hífen do U+00AD sem contar a largura (estoura a
+  margem, caixa de 0 px, justify errado) e o 3.47 nem desenha. Corrigido no master (flutter/flutter#194582,
+  #189234; Skia CLs 1397276, 1398738, 1403136, 1406297, 1396916), sem cherry-pick para a 3.50 (#195210):
+  chega na 3.51. Quando a versão mínima do Galley for ≥ 3.51, usar `Hyphens.manual` do próprio Flutter e
+  apagar o contorno, mantendo os testes de hífen dentro da margem. Acompanhar também flutter/flutter#197467
+  (`LineMetrics.width` sem o hífen; correção de 1 linha pronta no Skia, branch local
+  `linemetrics-soft-hyphen-width`, a enviar se o mantenedor concordar).
+
 ## Benchmark
 
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
