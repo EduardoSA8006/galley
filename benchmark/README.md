@@ -2,7 +2,15 @@
 
 Pacote Dart separado (`publish_to: none`) que mede o Galley e o compara com
 outros parsers de EPUB. Fica fora do pacote publicado (`.pubignore`) e nunca
-entra nas dependências do `galley`, que continuam sendo só `xml` e `meta`.
+entra nas dependências do `galley`, que continuam sendo só `xml`, `meta` e o
+SDK do Flutter.
+
+O `galley` depende de `flutter: sdk: flutter` (o medidor de texto real usa
+`dart:ui`), então o `dart pub get` daqui precisa do `dart` **do Flutter** (o
+de `flutter/bin/dart`, o mesmo do CI); um Dart SDK avulso não resolve o
+pacote `flutter`. O benchmark nunca importa os dois arquivos que usam
+`dart:ui` (`lib/src/features/layout/data/flutter_*.dart`), então `dart test`
+e `dart compile exe` continuam funcionando.
 
 ```
 dart run tool/bench.dart <modo> [opções]     # dentro de benchmark/

@@ -7,6 +7,7 @@ analyzer:
     # próprios do CI. Sem o `pub get` deles, a análise da raiz não resolve
     # os imports.
     - benchmark/**
+    - build/**
   language:
     strict-casts: true
     strict-inference: true

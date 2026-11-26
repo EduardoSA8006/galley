@@ -42,3 +42,4 @@ example/build/
 /corpus/
 /.corpus-cache/
 /tool/
+/test/fixtures/fonts/

@@ -8,6 +8,8 @@ environment:
   flutter: ">=3.47.0"
 
 dependencies:
+  flutter:
+    sdk: flutter
   meta: ^1.15.0
   xml: ^6.5.0
 
