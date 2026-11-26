@@ -132,6 +132,10 @@ final class _TableFrame extends _Frame {
   final List<TableRowBox> foot = [];
   BlockBox? caption;
   _RowFrame? anonRow;
+
+  /// Estilo de cada coluna declarada por `<col>`/`<colgroup>` (−1 = sem
+  /// estilo), até [kMaxTableColumns].
+  final List<int> columnStyles = [];
 }
 
 final class _GroupFrame extends _Frame {
@@ -432,6 +436,8 @@ final class _BoxBuilder {
         _ruby(e, s);
         return null;
       case CssKeywords.tableColumn || CssKeywords.tableColumnGroup:
+        final top = _frames.last;
+        if (top is _TableFrame) _columns(top, e, s, display);
         return null;
       case CssKeywords.table || CssKeywords.inlineTable:
         final pushed = _pushBlockTarget();
@@ -848,6 +854,37 @@ final class _BoxBuilder {
 
   // ---------------------------------------------------------------- tabelas
 
+  /// Registra as colunas de um `<col>` ou `<colgroup>` ([display]) da
+  /// tabela [t]: o `colgroup` com `col` filhos vale pelos filhos (estilo
+  /// do `col`, ou o do grupo quando o `col` não tem `width`); sem filhos,
+  /// por `span`. Só um nível (os filhos do grupo), sem recursão.
+  void _columns(_TableFrame t, int e, int style, int display) {
+    void add(int span, int s) {
+      for (var k = 0; k < span; k++) {
+        if (t.columnStyles.length >= kMaxTableColumns) return;
+        t.columnStyles.add(s);
+      }
+    }
+
+    int spanOf(int element) =>
+        _span(tree.attribute(element, Namespaces.none, 'span'), 1000);
+
+    if (display == CssKeywords.tableColumn) {
+      add(spanOf(e), style);
+      return;
+    }
+    var any = false;
+    for (var c = tree.firstChildOf(e); c >= 0; c = tree.nextSiblingOf(c)) {
+      if (tree.kindOf(c) != NodeKind.element) continue;
+      final cs = styled.elementStyles[c];
+      if (cs < 0 || _display(cs) != CssKeywords.tableColumn) continue;
+      any = true;
+      final own = styles[cs][PropertyId.width];
+      add(spanOf(c), own is CssKeyword ? style : cs);
+    }
+    if (!any) add(spanOf(e), style);
+  }
+
   void _finishAnonTable(_BlockFrame b) {
     final table = b.anonTable;
     if (table == null) return;
@@ -900,6 +937,9 @@ final class _BoxBuilder {
       rows: rows,
       columnCount: columns,
       caption: t.caption,
+      columnStyles: t.columnStyles.length > columns
+          ? t.columnStyles.sublist(0, columns)
+          : t.columnStyles,
     );
   }
 

@@ -1,6 +1,6 @@
 /// Tabelas simples (CSS 2.1 §17, spec §8 "Tabelas simples"): larguras
-/// `auto` e `fixed`, `colspan`/`rowspan`, bordas separadas e colapsadas,
-/// altura das linhas, legenda e fragmentação entre linhas da tabela.
+/// `auto` e `fixed`, `colspan`/`rowspan`, `<col>`/`<colgroup>`, bordas
+/// separadas e colapsadas, altura das linhas, legenda e fragmentação.
 ///
 /// O conteúdo das células não é medido aqui: quem chama (o
 /// `FlowLayouter`) informa as larguras intrínsecas e as alturas do
@@ -18,20 +18,23 @@
 ///    [TableLayouter.finish], de baixo para cima.
 ///
 /// [layoutTable] faz as três fases com funções de medida, para tabelas
-/// sem aninhamento. Todo o trabalho é linear no tamanho da grade
-/// (linhas × colunas) mais a soma dos `colspan`; nada é recursivo.
+/// sem aninhamento. Nada é recursivo; o custo é linear nas células,
+/// linhas e colunas mais a soma dos `colspan` (a área da grade só pesa no
+/// salto de colunas ocupadas por `rowspan`, como no construtor de
+/// caixas).
 ///
 /// Coordenadas: origem no canto superior esquerdo da caixa da tabela
 /// (borda externa), com a legenda incluída; quem chama aplica margens e
 /// alinhamento horizontal.
 ///
-/// Simplificações (documentadas no relatório da tarefa): `%` em
-/// `padding` e bordas de tabela e célula valem 0; `%` no `width` de
-/// célula só vale no layout `fixed`; `vertical-align: baseline` alinha
-/// pelo topo; bordas de grupos de linhas e de colunas (`<col>`) não
-/// participam do colapso.
+/// Simplificações: `%` em `padding` e bordas de tabela e célula valem 0;
+/// `%` no `width` de célula e de coluna só vale no layout `fixed`;
+/// `vertical-align: baseline` alinha pelo topo; bordas de grupos de
+/// linhas e de colunas não participam do colapso, e posições da grade sem
+/// célula só recebem a borda da tabela.
 library;
 
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -58,6 +61,11 @@ typedef TableCellHeight = double Function(TableCellBox cell, double width);
 
 /// Altura da legenda (com as margens dela) na largura [width] da tabela.
 typedef TableCaptionHeight = double Function(BlockBox caption, double width);
+
+/// Caixas de linha de texto `(top, bottom)` do conteúdo da célula de
+/// índice [cell] (em `TableGeometry.cells`), relativas ao topo de
+/// `contentRects[cell]`, em ordem.
+typedef TableCellLines = List<(double, double)> Function(int cell);
 
 /// Epsilon das comparações de altura da fragmentação (acúmulo em
 /// float32, plano: 0,01 px).
@@ -142,20 +150,42 @@ final class TableBorder {
       'TableBorder($width, ${CssKeywords.nameOf(style)}, $color)';
 }
 
-/// Bordas do modelo colapsado (`border-collapse: collapse`): a vencedora
-/// de cada segmento da grade.
+/// Trecho contínuo de uma linha da grade com a mesma borda vencedora.
+final class TableBorderSegment {
+  /// Trecho da linha [line] da grade, de [start] a [end] (exclusivo; em
+  /// linhas da tabela num segmento vertical, em colunas num horizontal).
+  const TableBorderSegment(this.line, this.start, this.end, this.border);
+
+  /// Linha da grade (vertical: `0..colunas`; horizontal: `0..linhas`).
+  final int line;
+
+  /// Primeira linha da tabela (vertical) ou coluna (horizontal).
+  final int start;
+
+  /// Fim exclusivo.
+  final int end;
+
+  /// A borda vencedora (largura > 0, ou estilo `hidden`).
+  final TableBorder border;
+
+  @override
+  String toString() => 'TableBorderSegment($line, $start..$end, $border)';
+}
+
+/// Bordas do modelo colapsado (`border-collapse: collapse`): as
+/// vencedoras, em trechos contínuos por linha da grade — memória linear
+/// no número de células, linhas e colunas, não na área da grade. Onde não
+/// há trecho não há borda.
 final class TableCollapsedBorders {
   TableCollapsedBorders._(
     this.rows,
     this.columns,
     this.columnLineWidths,
     this.rowLineWidths,
-    this._vWidth,
-    this._vStyle,
-    this._vColor,
-    this._hWidth,
-    this._hStyle,
-    this._hColor,
+    this.verticalSegments,
+    this.horizontalSegments,
+    this._vIndex,
+    this._hIndex,
   );
 
   /// Linhas da grade.
@@ -171,32 +201,52 @@ final class TableCollapsedBorders {
   /// Largura de cada linha horizontal da grade (`rows + 1`).
   final List<double> rowLineWidths;
 
-  final Float64List _vWidth;
-  final Int32List _vStyle;
-  final Int32List _vColor;
-  final Float64List _hWidth;
-  final Int32List _hStyle;
-  final Int32List _hColor;
+  /// Trechos verticais (para a pintura), por linha da grade e por início.
+  final List<TableBorderSegment> verticalSegments;
 
-  /// Segmento vertical na linha [row] da tabela, sobre a linha vertical
+  /// Trechos horizontais, por linha da grade e por início.
+  final List<TableBorderSegment> horizontalSegments;
+
+  final Int32List _vIndex;
+  final Int32List _hIndex;
+
+  /// Borda vertical na linha [row] da tabela, sobre a linha vertical
   /// [line] da grade (`0 ≤ line ≤ columns`).
-  TableBorder vertical(int row, int line) {
-    final i = row * (columns + 1) + line;
-    return TableBorder(_vWidth[i], _vStyle[i], _vColor[i]);
-  }
+  TableBorder vertical(int row, int line) =>
+      _find(verticalSegments, _vIndex[line], _vIndex[line + 1], row);
 
-  /// Segmento horizontal na linha horizontal [line] da grade
+  /// Borda horizontal na linha horizontal [line] da grade
   /// (`0 ≤ line ≤ rows`), sobre a coluna [column].
-  TableBorder horizontal(int line, int column) {
-    final i = line * columns + column;
-    return TableBorder(_hWidth[i], _hStyle[i], _hColor[i]);
+  TableBorder horizontal(int line, int column) =>
+      _find(horizontalSegments, _hIndex[line], _hIndex[line + 1], column);
+
+  static TableBorder _find(
+    List<TableBorderSegment> list,
+    int from,
+    int to,
+    int at,
+  ) {
+    var lo = from;
+    var hi = to;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (list[mid].end <= at) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo < to && list[lo].start <= at) return list[lo].border;
+    return TableBorder.none;
   }
 }
 
 /// Geometria de uma tabela, nas coordenadas da caixa da tabela (com a
 /// legenda).
 final class TableGeometry {
-  TableGeometry._({
+  TableGeometry._(
+    this._rowspans,
+    this._bottomInsets, {
     required this.columnWidths,
     required this.rowHeights,
     required this.cellRects,
@@ -232,7 +282,7 @@ final class TableGeometry {
   /// fora da grade ficam de fora).
   final List<TableCellBox> cells;
 
-  /// Linha da grade de cada célula de [cells].
+  /// Linha da grade de cada célula de [cells] (em ordem crescente).
   final List<int> cellRows;
 
   /// Primeira coluna de cada célula de [cells].
@@ -255,6 +305,12 @@ final class TableGeometry {
 
   /// Bordas vencedoras no modelo colapsado; `null` no separado.
   final TableCollapsedBorders? collapsedBorders;
+
+  final Int32List _rowspans;
+
+  /// Do fim do conteúdo (sem a folga do `vertical-align`) ao fim da caixa:
+  /// padding e borda (ou meia linha) de baixo.
+  final Float64List _bottomInsets;
 }
 
 /// Faz as três fases do [TableLayouter] com funções de medida: larguras
@@ -504,10 +560,11 @@ final class TableLayouter {
         : _borderBoxWidth(styles.length(ts[PropertyId.width], double.nan));
     if (_fixed) {
       if (specified.isFinite) return (min: specified, max: specified);
+      final widths = Float64List(_columns);
+      _fixedColumns(widths, double.nan, 0);
       var sum = overhead;
-      for (var i = 0; i < _cells.length && _cellRow[i] == 0; i++) {
-        final w = _cellOuterWidth(i, double.nan);
-        if (w.isFinite) sum += w;
+      for (final w in widths) {
+        sum += w;
       }
       return (min: sum, max: sum);
     }
@@ -692,6 +749,7 @@ final class TableLayouter {
       n,
       const LayoutRect(0, 0, 0, 0),
     );
+    final bottomInsets = Float64List(n);
     for (var i = 0; i < n; i++) {
       final c = _cellCol[i];
       final r = _cellRow[i];
@@ -722,12 +780,15 @@ final class TableLayouter {
         cellContentWidth(i),
         h,
       );
+      bottomInsets[i] = _inset[i * 4 + _bottom];
     }
     final gridRect = LayoutRect(0, gridTop, _width, gridBottom - gridTop);
     final LayoutRect? captionRect = table.caption == null
         ? null
         : LayoutRect(0, _captionBottom ? gridBottom : 0, _width, caption);
     return TableGeometry._(
+      _rowspan,
+      bottomInsets,
       columnWidths: List.unmodifiable(_colWidth!),
       rowHeights: List.unmodifiable(rowH),
       cellRects: List.unmodifiable(cellRects),
@@ -747,7 +808,7 @@ final class TableLayouter {
   // ------------------------------------------------------------- internos
 
   /// Posiciona as células na grade (como o `_fitGrid` do construtor de
-  /// caixas): custo O(linhas × colunas + células).
+  /// caixas).
   void _placeCells() {
     final busyUntil = Int32List(_columns);
     final rowList = <int>[];
@@ -803,25 +864,25 @@ final class TableLayouter {
   }
 
   /// Resolve as bordas vencedoras do modelo colapsado e os recuos das
-  /// células. Varre a grade linha a linha com o dono de cada coluna:
-  /// O(linhas × colunas + soma dos `colspan`).
+  /// células. Varre as linhas da tabela com o dono de cada coluna e só
+  /// visita o que muda em cada linha (células que começam ou terminam
+  /// nela, mais as linhas externas da grade): tempo
+  /// O(células + Σcolspan + linhas + colunas) e memória linear em células
+  /// + linhas + colunas.
   void _collapseBorders() {
     final rows = _rows;
     final cols = _columns;
+    final n = _cells.length;
     final rowSides = _Sides(rows);
     for (var r = 0; r < rows; r++) {
       rowSides.read(r, styles.own(table.rows[r]), styles);
     }
     final cs = _cellSides;
     final ts = _tableSides;
-    final vW = Float64List(rows * (cols + 1));
-    final vS = Int32List(rows * (cols + 1));
-    final vC = Int32List(rows * (cols + 1));
-    final hW = Float64List((rows + 1) * cols);
-    final hS = Int32List((rows + 1) * cols);
-    final hC = Int32List((rows + 1) * cols);
     final lineV = Float64List(cols + 1);
     final lineH = Float64List(rows + 1);
+    final vSegs = <TableBorderSegment>[];
+    final hSegs = <TableBorderSegment>[];
 
     // Vencedora corrente de um segmento.
     var bw = 0.0;
@@ -855,63 +916,180 @@ final class TableLayouter {
       }
     }
 
-    final owner = Int32List(cols)..fillRange(0, cols, -1);
-    final ownerEnd = Int32List(cols);
-    final previous = Int32List(cols)..fillRange(0, cols, -1);
-    var next = 0;
-    for (var r = 0; r <= rows; r++) {
-      for (var c = 0; c < cols; c++) {
-        if (owner[c] >= 0 && ownerEnd[c] <= r) owner[c] = -1;
-      }
-      while (next < _cells.length && _cellRow[next] == r) {
-        final end = _cellCol[next] + _colspan[next];
-        for (var c = _cellCol[next]; c < end; c++) {
-          owner[c] = next;
-          ownerEnd[c] = r + _rowspan[next];
+    // Acrescenta [start, end) da linha [line] da grade, juntando ao último
+    // trecho se contíguo e de mesma borda.
+    void emit(List<TableBorderSegment> list, int line, int start, int end) {
+      if (!hidden && bw <= 0) return;
+      if (list.isNotEmpty) {
+        final last = list.last;
+        if (last.line == line &&
+            last.end == start &&
+            last.border.width == bw &&
+            last.border.style == bs &&
+            last.border.color == bc) {
+          list[list.length - 1] = TableBorderSegment(
+            line,
+            last.start,
+            end,
+            last.border,
+          );
+          return;
         }
-        next++;
       }
-      // Horizontais na linha r da grade.
-      for (var c = 0; c < cols; c++) {
-        final above = previous[c];
-        final below = owner[c];
+      list.add(TableBorderSegment(line, start, end, TableBorder(bw, bs, bc)));
+    }
+
+    void verticalWinner(int left, int right, int line, int row) {
+      reset();
+      if (left == right && left >= 0) return;
+      if (left >= 0) offer(cs, left * 4 + _right);
+      if (right >= 0) offer(cs, right * 4 + _left);
+      if (line == 0) {
+        offer(rowSides, row * 4 + _left);
+        offer(ts, _left);
+      }
+      if (line == cols) {
+        offer(rowSides, row * 4 + _right);
+        offer(ts, _right);
+      }
+    }
+
+    // Células agrupadas pela linha em que terminam (exclusiva).
+    final endHead = Int32List(rows + 1)..fillRange(0, rows + 1, -1);
+    final endNext = Int32List(n);
+    for (var i = 0; i < n; i++) {
+      final end = _cellRow[i] + _rowspan[i];
+      endNext[i] = endHead[end];
+      endHead[end] = i;
+    }
+    final owner = Int32List(cols)..fillRange(0, cols, -1);
+    final colStamp = Int32List(cols)..fillRange(0, cols, -1);
+    final lineStamp = Int32List(cols + 1)..fillRange(0, cols + 1, -1);
+    // Trecho vertical aberto de cada linha interna da grade.
+    final openStart = Int32List(cols + 1);
+    final openLeft = Int32List(cols + 1)..fillRange(0, cols + 1, -1);
+    final openRight = Int32List(cols + 1)..fillRange(0, cols + 1, -1);
+    // Linhas verticais externas: um trecho por linha da tabela (as bordas
+    // de linha mudam a cada uma), juntados quando iguais.
+    final outer0 = <TableBorderSegment>[];
+    final outerN = <TableBorderSegment>[];
+    final touched = <int>[];
+    final above = <int>[];
+    final touchedLines = <int>[];
+    var first = 0;
+    for (var r = 0; r <= rows; r++) {
+      var last = first;
+      while (last < n && _cellRow[last] == r) {
+        last++;
+      }
+      touched.clear();
+      touchedLines.clear();
+      void touch(int c) {
+        if (colStamp[c] == r) return;
+        colStamp[c] = r;
+        touched.add(c);
+      }
+
+      void touchLine(int l) {
+        if (lineStamp[l] == r) return;
+        lineStamp[l] = r;
+        touchedLines.add(l);
+      }
+
+      if (r == 0 || r == rows) {
+        for (var c = 0; c < cols; c++) {
+          touch(c);
+        }
+      }
+      for (var i = endHead[r]; i >= 0; i = endNext[i]) {
+        for (var c = _cellCol[i]; c < _cellCol[i] + _colspan[i]; c++) {
+          touch(c);
+        }
+      }
+      for (var i = first; i < last; i++) {
+        for (var c = _cellCol[i]; c < _cellCol[i] + _colspan[i]; c++) {
+          touch(c);
+        }
+      }
+      above.clear();
+      for (final c in touched) {
+        above.add(owner[c]);
+      }
+      // Donos da linha r: saem as células que terminam, entram as novas.
+      for (var i = endHead[r]; i >= 0; i = endNext[i]) {
+        final end = _cellCol[i] + _colspan[i];
+        for (var c = _cellCol[i]; c < end; c++) {
+          if (owner[c] == i) owner[c] = -1;
+          touchLine(c);
+        }
+        touchLine(end);
+      }
+      for (var i = first; i < last; i++) {
+        final end = _cellCol[i] + _colspan[i];
+        for (var c = _cellCol[i]; c < end; c++) {
+          owner[c] = i;
+          touchLine(c);
+        }
+        touchLine(end);
+      }
+      // Horizontais da linha r da grade.
+      for (var k = 0; k < touched.length; k++) {
+        final c = touched[k];
+        final up = above[k];
+        final down = owner[c];
         reset();
-        if (above != below || above < 0) {
-          if (above >= 0) offer(cs, above * 4 + _bottom);
-          if (below >= 0) offer(cs, below * 4 + _top);
+        if (up != down || up < 0) {
+          if (up >= 0) offer(cs, up * 4 + _bottom);
+          if (down >= 0) offer(cs, down * 4 + _top);
           if (r > 0) offer(rowSides, (r - 1) * 4 + _bottom);
           if (r < rows) offer(rowSides, r * 4 + _top);
           if (r == 0) offer(ts, _top);
           if (r == rows) offer(ts, _bottom);
         }
-        final i = r * cols + c;
-        hW[i] = bw;
-        hS[i] = bs;
-        hC[i] = bc;
         if (bw > lineH[r]) lineH[r] = bw;
+        emit(hSegs, r, c, c + 1);
       }
       if (r == rows) break;
-      // Verticais na linha r da tabela.
-      for (var line = 0; line <= cols; line++) {
-        final left = line > 0 ? owner[line - 1] : -1;
-        final right = line < cols ? owner[line] : -1;
-        reset();
-        if (left != right || left < 0) {
-          if (left >= 0) offer(cs, left * 4 + _right);
-          if (right >= 0) offer(cs, right * 4 + _left);
-          if (line == 0) offer(rowSides, r * 4 + _left);
-          if (line == cols) offer(rowSides, r * 4 + _right);
-          if (line == 0) offer(ts, _left);
-          if (line == cols) offer(ts, _right);
+      // Verticais internas cujo par de donos muda na linha r.
+      if (r == 0) {
+        for (var l = 1; l < cols; l++) {
+          openStart[l] = 0;
+          openLeft[l] = owner[l - 1];
+          openRight[l] = owner[l];
         }
-        final i = r * (cols + 1) + line;
-        vW[i] = bw;
-        vS[i] = bs;
-        vC[i] = bc;
-        if (bw > lineV[line]) lineV[line] = bw;
+      } else {
+        for (final l in touchedLines) {
+          if (l == 0 || l == cols) continue;
+          final left = owner[l - 1];
+          final right = owner[l];
+          if (left == openLeft[l] && right == openRight[l]) continue;
+          verticalWinner(openLeft[l], openRight[l], l, 0);
+          if (bw > lineV[l]) lineV[l] = bw;
+          emit(vSegs, l, openStart[l], r);
+          openStart[l] = r;
+          openLeft[l] = left;
+          openRight[l] = right;
+        }
       }
-      previous.setAll(0, owner);
+      verticalWinner(-1, cols > 0 ? owner[0] : -1, 0, r);
+      if (bw > lineV[0]) lineV[0] = bw;
+      emit(outer0, 0, r, r + 1);
+      if (cols > 0) {
+        verticalWinner(owner[cols - 1], -1, cols, r);
+        if (bw > lineV[cols]) lineV[cols] = bw;
+        emit(outerN, cols, r, r + 1);
+      }
+      first = last;
     }
+    if (rows > 0) {
+      for (var l = 1; l < cols; l++) {
+        verticalWinner(openLeft[l], openRight[l], l, 0);
+        if (bw > lineV[l]) lineV[l] = bw;
+        emit(vSegs, l, openStart[l], rows);
+      }
+    }
+    final vSorted = _sortSegments([...outer0, ...vSegs, ...outerN], cols + 1);
+    final hSorted = _sortSegments(hSegs, rows + 1);
     _lineV = lineV;
     _lineH = lineH;
     _borders = TableCollapsedBorders._(
@@ -919,14 +1097,12 @@ final class TableLayouter {
       cols,
       List.unmodifiable(lineV),
       List.unmodifiable(lineH),
-      vW,
-      vS,
-      vC,
-      hW,
-      hS,
-      hC,
+      List.unmodifiable(vSorted.$1),
+      List.unmodifiable(hSorted.$1),
+      vSorted.$2,
+      hSorted.$2,
     );
-    for (var i = 0; i < _cells.length; i++) {
+    for (var i = 0; i < n; i++) {
       final c = _cellCol[i];
       final r = _cellRow[i];
       _inset[i * 4 + _top] = lineH[r] / 2 + cs.padding[i * 4 + _top];
@@ -936,6 +1112,52 @@ final class TableLayouter {
       _inset[i * 4 + _right] =
           lineV[c + _colspan[i]] / 2 + cs.padding[i * 4 + _right];
     }
+  }
+
+  /// Ordena [segs] por linha da grade (contagem; [lines] linhas) e por
+  /// início dentro de cada uma, juntando trechos contíguos de mesma
+  /// borda; devolve a lista e o índice do primeiro trecho de cada linha
+  /// (`lines + 1` entradas).
+  static (List<TableBorderSegment>, Int32List) _sortSegments(
+    List<TableBorderSegment> segs,
+    int lines,
+  ) {
+    final index = Int32List(lines + 1);
+    for (final s in segs) {
+      index[s.line + 1]++;
+    }
+    for (var l = 0; l < lines; l++) {
+      index[l + 1] += index[l];
+    }
+    final fill = Int32List.fromList(index);
+    final byLine = List<TableBorderSegment?>.filled(segs.length, null);
+    for (final s in segs) {
+      byLine[fill[s.line]++] = s;
+    }
+    final merged = <TableBorderSegment>[];
+    final mergedIndex = Int32List(lines + 1);
+    for (var l = 0; l < lines; l++) {
+      mergedIndex[l] = merged.length;
+      final part = [for (var k = index[l]; k < index[l + 1]; k++) byLine[k]!]
+        ..sort((a, b) => a.start.compareTo(b.start));
+      for (final s in part) {
+        if (merged.length > mergedIndex[l]) {
+          final last = merged.last;
+          if (last.end == s.start && last.border == s.border) {
+            merged[merged.length - 1] = TableBorderSegment(
+              l,
+              last.start,
+              s.end,
+              last.border,
+            );
+            continue;
+          }
+        }
+        merged.add(s);
+      }
+    }
+    mergedIndex[lines] = merged.length;
+    return (merged, mergedIndex);
   }
 
   /// O que a tabela soma às colunas na horizontal: moldura (borda e
@@ -987,9 +1209,20 @@ final class TableLayouter {
     return outer < 0 ? 0 : outer;
   }
 
+  /// `width` do `<col>`/`<colgroup>` da coluna [c]; NaN = sem largura.
+  double _columnWidth(int c, double percentBase) {
+    final list = table.columnStyles;
+    if (c >= list.length || list[c] < 0) return double.nan;
+    final s = styles.styled.styles[list[c]];
+    final w = styles.length(s[PropertyId.width], percentBase);
+    return w.isFinite ? (w < 0 ? 0 : w) : double.nan;
+  }
+
   /// Mínimos e máximos das colunas (layout `auto`): células de uma coluna
-  /// primeiro, depois as de `colspan` em ordem crescente de alcance, cada
-  /// uma repartindo o excesso igualmente pelas colunas que cobre.
+  /// (o `width` dela vira mínimo e preferido), depois o `width` das
+  /// colunas (`<col>`), depois as células de `colspan` em ordem crescente
+  /// de alcance, cada uma repartindo o excesso igualmente pelas colunas
+  /// que cobre.
   void _columnBounds() {
     if (_colMin != null) return;
     final cols = _columns;
@@ -1002,10 +1235,13 @@ final class TableLayouter {
     final count = Int32List(cols + 2);
     for (var i = 0; i < n; i++) {
       final extra = _inset[i * 4 + _left] + _inset[i * 4 + _right];
-      final min = _minW[i] + extra;
+      var min = _minW[i] + extra;
       var max = _maxW[i] + extra;
       final w = _cellOuterWidth(i, double.nan);
-      if (w.isFinite) max = w;
+      if (w.isFinite) {
+        if (w > min) min = w;
+        max = w;
+      }
       if (max < min) max = min;
       outMin[i] = min;
       outMax[i] = max;
@@ -1016,6 +1252,15 @@ final class TableLayouter {
       } else {
         count[_colspan[i] + 1]++;
       }
+    }
+    final declared = table.columnStyles.length < cols
+        ? table.columnStyles.length
+        : cols;
+    for (var c = 0; c < declared; c++) {
+      final w = _columnWidth(c, double.nan);
+      if (!w.isFinite) continue;
+      if (w > colMin[c]) colMin[c] = w;
+      colMax[c] = w > colMin[c] ? w : colMin[c];
     }
     for (var k = 1; k < count.length; k++) {
       count[k] += count[k - 1];
@@ -1051,20 +1296,38 @@ final class TableLayouter {
 
   double get _hsForSpan => _collapse ? 0 : _hs;
 
-  /// Layout `fixed`: larguras da primeira linha; as colunas sem largura
-  /// repartem o resto por igual; sem nenhuma livre, a sobra vai para todas.
+  /// Layout `fixed`: larguras dos `<col>`, depois as das células da
+  /// primeira linha (nas colunas ainda livres); as colunas sem largura
+  /// repartem o resto por igual; sem nenhuma livre, a sobra vai para
+  /// todas.
   void _fixedColumns(Float64List widths, double tableWidth, double target) {
     final cols = _columns;
     if (cols == 0) return;
     final set = Uint8List(cols);
     var sumSet = 0.0;
+    final declared = table.columnStyles.length < cols
+        ? table.columnStyles.length
+        : cols;
+    for (var c = 0; c < declared; c++) {
+      final w = _columnWidth(c, tableWidth);
+      if (!w.isFinite) continue;
+      widths[c] = w;
+      set[c] = 1;
+      sumSet += w;
+    }
     for (var i = 0; i < _cells.length && _cellRow[i] == 0; i++) {
+      final start = _cellCol[i];
+      final span = _colspan[i];
+      var free = true;
+      for (var c = start; c < start + span && free; c++) {
+        if (set[c] != 0) free = false;
+      }
+      if (!free) continue;
       final w = _cellOuterWidth(i, tableWidth);
       if (!w.isFinite) continue;
-      final span = _colspan[i];
       var each = (w - (span - 1) * _hsForSpan) / span;
       if (each < 0) each = 0;
-      for (var c = _cellCol[i]; c < _cellCol[i] + span; c++) {
+      for (var c = start; c < start + span; c++) {
         widths[c] = each;
         set[c] = 1;
         sumSet += each;
@@ -1090,48 +1353,125 @@ final class TableLayouter {
 
 // ----------------------------------------------------------- fragmentação
 
-/// Cortes seguros dentro de uma linha da tabela: [lines] são as caixas de
-/// linha de texto `(top, bottom)` das células, relativas ao topo da linha
-/// da tabela. Devolve, em ordem crescente e sem repetição, os `bottom`
-/// que nenhuma outra caixa atravessa. O(L log L).
-List<double> safeRowCuts(List<(double, double)> lines) {
-  const eps = 1e-6;
-  final valid = [
-    for (final l in lines)
-      if (l.$1.isFinite && l.$2.isFinite && l.$2 > l.$1) l,
-  ]..sort((a, b) => a.$1.compareTo(b.$1));
-  final bottoms = [for (final l in valid) l.$2]..sort();
-  final out = <double>[];
-  var k = 0;
-  var maxBottom = double.negativeInfinity;
-  for (final y in bottoms) {
-    if (out.isNotEmpty && (y - out.last).abs() <= eps) continue;
-    while (k < valid.length && valid[k].$1 < y - eps) {
-      if (valid[k].$2 > maxBottom) maxBottom = valid[k].$2;
-      k++;
-    }
-    if (maxBottom <= y + eps) out.add(y);
-  }
-  return out;
+/// Linhas de texto de uma célula mostradas num fragmento.
+///
+/// A linha `j` (de `firstLine` a `firstLine + lineCount − 1`, índices em
+/// [TableCellLines]) é pintada com o topo em `dy + top(j)`, em y local do
+/// fragmento.
+final class TableCellPart {
+  /// Parte da célula [cell].
+  const TableCellPart({
+    required this.cell,
+    required this.firstLine,
+    required this.lineCount,
+    required this.dy,
+    required this.boxTop,
+    required this.boxBottom,
+  });
+
+  /// Índice da célula em `TableGeometry.cells`.
+  final int cell;
+
+  /// Primeira linha mostrada.
+  final int firstLine;
+
+  /// Quantas linhas (pode ser 0).
+  final int lineCount;
+
+  /// Deslocamento das linhas no fragmento (ver a classe).
+  final double dy;
+
+  /// Topo do pedaço da caixa da célula (fundo e bordas) no fragmento.
+  final double boxTop;
+
+  /// Fim do pedaço da caixa da célula no fragmento.
+  final double boxBottom;
+
+  @override
+  String toString() =>
+      'TableCellPart($cell, linhas $firstLine+$lineCount, dy $dy)';
+}
+
+/// Um fragmento da tabela (o pedaço que vai para uma página).
+///
+/// Regra de pintura: o conteúdo inteiro de y natural em `[top, bottom)`
+/// vai para `lead + (y − top)` (y local do fragmento, de 0 a [height]),
+/// recortado em `[0, height)`. As células listadas em [parts] foram
+/// partidas: delas só se pintam as linhas da parte (e o pedaço de caixa
+/// `[boxTop, boxBottom)`), nunca as posições naturais. Uma linha de texto
+/// que cruzaria o corte vai inteira para o fragmento seguinte; a união das
+/// partes de uma célula cobre todas as linhas dela, sem repetir.
+final class TableFragment {
+  const TableFragment._(
+    this.top,
+    this.bottom,
+    this.lead,
+    this.height,
+    this.parts,
+  );
+
+  /// Início, em y natural da tabela, do conteúdo inteiro do fragmento.
+  final double top;
+
+  /// Fim (exclusivo), em y natural, do conteúdo inteiro do fragmento.
+  final double bottom;
+
+  /// Altura, no topo do fragmento, da continuação de uma linha da tabela
+  /// partida (0 sem ela).
+  final double lead;
+
+  /// Altura ocupada no fragmentador; 0 = nada coube (a tabela continua no
+  /// próximo).
+  final double height;
+
+  /// Células partidas mostradas neste fragmento.
+  final List<TableCellPart> parts;
+
+  /// Se nada coube (a tabela inteira continua no próximo fragmentador).
+  bool get isEmpty => height == 0 && parts.isEmpty;
+
+  /// y local do fragmento para o y natural [y].
+  double mapY(double y) => lead + y - top;
+}
+
+/// Célula partida, com o que falta mostrar.
+final class _Pending {
+  _Pending(this.next, this.startDy, this.boxTop, {required this.lead});
+
+  /// Próxima linha a mostrar.
+  int next;
+
+  /// y local, no próximo fragmento, do topo da linha [next].
+  double startDy;
+
+  /// y local, no próximo fragmento, do topo da caixa.
+  double boxTop;
+
+  /// Se é célula (de uma linha só) da linha da tabela partida: define a
+  /// altura da continuação.
+  final bool lead;
 }
 
 /// Fragmenta uma tabela já posicionada entre fragmentadores (páginas).
 ///
-/// As unidades indivisíveis são a legenda e cada linha da tabela (o
-/// espaçamento acima de uma linha vai com a anterior; a borda e o
-/// espaçamento iniciais, com a primeira). Uma unidade maior que um
-/// fragmentador inteiro é cortada entre linhas de texto das células
-/// ([rowCuts]) — ou, sem corte que caiba, no limite do fragmentador —
-/// com um `layout.oversizedContent` por unidade. Custo linear no número
-/// de linhas da tabela e de cortes consultados.
+/// Unidades indivisíveis: a legenda e cada linha da tabela (o espaçamento
+/// acima de uma linha vai com a anterior; borda e espaçamento iniciais,
+/// com a primeira). Uma linha da tabela maior que um fragmentador inteiro
+/// é partida **por célula**: cada célula mostra as linhas de texto que
+/// cabem e continua, na página seguinte, da primeira que não coube (que
+/// vai inteira); a linha da tabela cresce o que for preciso. Células de
+/// `rowspan` que atravessam um corte entre linhas são partidas do mesmo
+/// jeito. Uma linha de texto mais alta que a página é mostrada sozinha
+/// (recortada). Um `layout.oversizedContent` por unidade grande demais.
+///
+/// Custo: linear no número de linhas e células da tabela, mais as células
+/// partidas por fragmento.
 final class TableFragmenter {
-  /// Fragmentador de [geometry]. [rowCuts] devolve, em ordem crescente,
-  /// as posições relativas a `rowTops[row]` onde a linha [row] pode ser
-  /// cortada (por exemplo de [safeRowCuts]); só é chamada para linhas
-  /// maiores que um fragmentador.
+  /// Fragmentador de [geometry]; [cellLines] dá as linhas de texto das
+  /// células que precisam ser partidas (chamada uma vez por célula).
   TableFragmenter(
     this.geometry, {
-    required this.rowCuts,
+    required this.cellLines,
     this.sink = const NullDiagnosticSink(),
     this.location,
   }) {
@@ -1139,23 +1479,22 @@ final class TableFragmenter {
     final caption = g.captionRect;
     final starts = <double>[];
     final kinds = <int>[];
-    void unit(double start, int kind) {
-      starts.add(start);
-      kinds.add(kind);
-    }
-
     if (caption != null && caption.top == 0 && caption.height > 0) {
-      unit(0, -1);
+      starts.add(0);
+      kinds.add(-1);
     }
     final rows = g.rowTops.length;
     if (rows == 0) {
-      unit(g.gridRect.top, -2);
+      starts.add(g.gridRect.top);
+      kinds.add(-2);
     }
     for (var r = 0; r < rows; r++) {
-      unit(r == 0 ? g.gridRect.top : g.rowTops[r], r);
+      starts.add(r == 0 ? g.gridRect.top : g.rowTops[r]);
+      kinds.add(r);
     }
     if (caption != null && caption.top > 0 && caption.height > 0) {
-      unit(caption.top, -1);
+      starts.add(caption.top);
+      kinds.add(-1);
     }
     // Só unidades de altura positiva.
     final bounds = <double>[];
@@ -1170,13 +1509,22 @@ final class TableFragmenter {
     _bounds = Float64List.fromList(bounds);
     _kinds = Int32List.fromList(unitKinds);
     _offset = bounds.isEmpty ? g.height : bounds.first;
+    // Primeira célula de cada linha (as células vêm por linha).
+    _rowFirst = Int32List(rows + 1);
+    var i = 0;
+    for (var r = 0; r <= rows; r++) {
+      while (i < g.cells.length && g.cellRows[i] < r) {
+        i++;
+      }
+      _rowFirst[r] = i;
+    }
   }
 
   /// A tabela.
   final TableGeometry geometry;
 
-  /// Cortes possíveis dentro de uma linha (ver o construtor).
-  final List<double> Function(int row) rowCuts;
+  /// Linhas de texto das células.
+  final TableCellLines cellLines;
 
   /// Destino do `layout.oversizedContent`.
   final DiagnosticSink sink;
@@ -1186,83 +1534,263 @@ final class TableFragmenter {
 
   late final Float64List _bounds;
   late final Int32List _kinds;
+  late final Int32List _rowFirst;
   int _unit = 0;
   late double _offset;
   int _reported = -1;
-  int _cutsUnit = -1;
-  List<double> _cuts = const [];
-  int _cutIndex = 0;
 
-  /// Posição já consumida, em y da tabela.
+  /// Células partidas, na ordem em que foram partidas.
+  final LinkedHashMap<int, _Pending> _pending = LinkedHashMap();
+  final Map<int, List<(double, double)>> _lines = {};
+
+  /// Continuação de linha partida em andamento.
+  bool _leadActive = false;
+
+  /// Altura mínima que resta da linha partida (fundo, padding).
+  double _leadMin = 0;
+
+  /// Posição natural já consumida.
   double get offset => _offset;
 
   /// Se a tabela inteira já foi distribuída.
-  bool get done => _unit >= _kinds.length;
+  bool get done => _unit >= _kinds.length && _pending.isEmpty && !_leadActive;
 
-  /// Avança por um fragmentador com [space] px livres e devolve o y da
-  /// tabela onde este fragmento termina (o próximo começa ali).
+  List<(double, double)> _linesOf(int cell) =>
+      _lines[cell] ??= _sanitize(cellLines(cell));
+
+  static List<(double, double)> _sanitize(List<(double, double)> lines) => [
+    for (final l in lines)
+      if (l.$1.isFinite && l.$2.isFinite && l.$2 >= l.$1) l,
+  ];
+
+  /// Altura que a célula partida [cell] ainda precisa a partir do topo do
+  /// próximo fragmento.
+  double _remaining(int cell, _Pending p) {
+    final lines = _linesOf(cell);
+    if (p.next >= lines.length) return 0;
+    final content = geometry.contentRects[cell].height;
+    return p.startDy +
+        (content - lines[p.next].$1) +
+        geometry._bottomInsets[cell];
+  }
+
+  /// Linhas de [cell] a partir de [p] que cabem até [limit] (y local);
+  /// todas se [limit] é infinito.
+  int _fit(int cell, _Pending p, double limit) {
+    final lines = _linesOf(cell);
+    if (p.next >= lines.length) return 0;
+    final origin = lines[p.next].$1;
+    var k = p.next;
+    while (k < lines.length &&
+        p.startDy + (lines[k].$2 - origin) <= limit + _kBreakEpsilon) {
+      k++;
+    }
+    return k - p.next;
+  }
+
+  TableCellPart _part(int cell, _Pending p, int count, double boxBottom) {
+    final lines = _linesOf(cell);
+    final origin = p.next < lines.length ? lines[p.next].$1 : 0.0;
+    return TableCellPart(
+      cell: cell,
+      firstLine: p.next,
+      lineCount: count,
+      dy: p.startDy - origin,
+      boxTop: p.boxTop,
+      boxBottom: boxBottom < p.boxTop ? p.boxTop : boxBottom,
+    );
+  }
+
+  void _report(int unit) {
+    if (_reported == unit) return;
+    _reported = unit;
+    sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: _kinds[unit] >= 0
+            ? 'linha de tabela maior que a página partida entre linhas de '
+                  'texto das células'
+            : 'parte de tabela maior que a página cortada',
+        location: location,
+      ),
+    );
+  }
+
+  /// Distribui o próximo fragmento num fragmentador com [space] px livres.
   ///
-  /// Se a próxima unidade não cabe e o fragmentador já tem conteudo
-  /// ([atTop] `false`), devolve [offset] sem avançar: a tabela continua no
-  /// próximo. No topo de um fragmentador vazio sempre avança (ao menos
-  /// 1 px), cortando a unidade se preciso.
-  double next(double space, {required bool atTop}) {
-    if (done) return _offset;
+  /// Se nada cabe e o fragmentador já tem conteúdo ([atTop] `false`),
+  /// devolve um fragmento vazio ([TableFragment.isEmpty]) sem avançar: a
+  /// tabela continua no próximo. No topo de um fragmentador vazio sempre
+  /// avança.
+  TableFragment next(double space, {required bool atTop}) {
     final room = space.isFinite && space > 0 ? space : 0.0;
-    final limit = _offset + room + _kBreakEpsilon;
+    for (var guard = 0; guard < 2; guard++) {
+      if (done) break;
+      if (_leadActive) {
+        var leadH = _leadMin;
+        for (final MapEntry(key: cell, value: p) in _pending.entries) {
+          if (!p.lead) continue;
+          final h = _remaining(cell, p);
+          if (h > leadH) leadH = h;
+        }
+        if (leadH > room + _kBreakEpsilon) {
+          if (!atTop) return _empty();
+          return _cutLead(room > 1 ? room : 1);
+        }
+        return _natural(room, atTop, leadH);
+      }
+      if (_unit >= _kinds.length) return _natural(room, atTop, 0);
+      final top = _offset;
+      if (_bounds[_unit + 1] - top <= room + _kBreakEpsilon || !atTop) {
+        return _natural(room, atTop, 0);
+      }
+      // Unidade maior que um fragmentador inteiro.
+      _report(_unit);
+      final row = _kinds[_unit];
+      if (row < 0) {
+        final end = _bounds[_unit + 1];
+        var cut = top + (room > 1 ? room : 1);
+        if (cut >= end) {
+          cut = end;
+          _unit++;
+        }
+        _offset = cut;
+        return TableFragment._(top, cut, 0, cut - top, const []);
+      }
+      // Linha da tabela partida: as células dela passam a ser partes.
+      final start = _bounds[_unit];
+      for (var i = _rowFirst[row]; i < _rowFirst[row + 1]; i++) {
+        final lines = _linesOf(i);
+        final contentTop = geometry.contentRects[i].top - start;
+        _pending[i] = _Pending(
+          0,
+          contentTop + (lines.isEmpty ? 0 : lines.first.$1),
+          geometry.cellRects[i].top - start,
+          lead: geometry._rowspans[i] == 1,
+        );
+      }
+      _leadMin = _bounds[_unit + 1] - start;
+      _offset = _bounds[_unit + 1];
+      _unit++;
+      _leadActive = true;
+    }
+    return _natural(room, atTop, 0);
+  }
+
+  TableFragment _empty() => TableFragment._(_offset, _offset, 0, 0, const []);
+
+  /// Corta a continuação da linha partida em [height] px.
+  TableFragment _cutLead(double height) {
+    final parts = <TableCellPart>[];
+    final counts = <int, int>{};
+    var placed = false;
+    for (final MapEntry(key: cell, value: p) in _pending.entries) {
+      final count = _fit(cell, p, height);
+      counts[cell] = count;
+      if (p.lead && count > 0) placed = true;
+    }
+    if (!placed) {
+      // Linha de texto mais alta que a página: vai sozinha (recortada).
+      for (final MapEntry(key: cell, value: p) in _pending.entries) {
+        if (p.lead && p.next < _linesOf(cell).length) counts[cell] = 1;
+      }
+    }
+    for (final MapEntry(key: cell, value: p) in _pending.entries) {
+      final count = counts[cell]!;
+      parts.add(_part(cell, p, count, height));
+      p
+        ..next += count
+        ..startDy = 0
+        ..boxTop = 0;
+    }
+    // O que resta da linha natural, sem passar do que as células ainda
+    // pedem (linhas forçadas podem consumir mais que [height]).
+    _leadMin = _leadMin > height ? _leadMin - height : 0;
+    var anyLead = false;
+    var need = 0.0;
+    for (final MapEntry(key: cell, value: p) in _pending.entries) {
+      if (!p.lead) continue;
+      anyLead = true;
+      final h = _remaining(cell, p);
+      if (h > need) need = h;
+    }
+    if (anyLead && need < _leadMin) _leadMin = need;
+    if (_leadMin <= 0 && need <= 0) {
+      // A linha partida acabou junto com este fragmento.
+      _pending.removeWhere((_, p) => p.lead);
+      _leadActive = false;
+    }
+    return TableFragment._(_offset, _offset, height, height, parts);
+  }
+
+  /// Fragmento com a continuação [lead] (já cabe) e as unidades inteiras
+  /// que cabem depois dela.
+  TableFragment _natural(double room, bool atTop, double lead) {
+    final top = _offset;
+    final avail = room - lead;
     var j = _unit;
-    while (j < _kinds.length && _bounds[j + 1] <= limit) {
+    while (j < _kinds.length &&
+        _bounds[j + 1] - top <= avail + _kBreakEpsilon) {
       j++;
     }
-    if (j > _unit) {
-      _unit = j;
-      _offset = _bounds[j];
-      return _offset;
+    if (j == _unit && lead == 0 && (_pending.isEmpty || !atTop)) {
+      return _empty();
     }
-    if (!atTop) return _offset;
-    // Unidade maior que um fragmentador inteiro: corte de último recurso.
-    if (_reported != _unit) {
-      _reported = _unit;
-      sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutOversizedContent,
-          message: _kinds[_unit] >= 0
-              ? 'linha de tabela maior que a página cortada entre linhas '
-                    'de texto'
-              : 'parte de tabela maior que a página cortada',
-          location: location,
-        ),
-      );
-    }
-    final hardLimit = _offset + (room > 1 ? room : 1);
-    final row = _kinds[_unit];
-    var best = double.nan;
-    if (row >= 0) {
-      if (_cutsUnit != _unit) {
-        _cutsUnit = _unit;
-        _cuts = rowCuts(row);
-        _cutIndex = 0;
-      }
-      final base = geometry.rowTops[row];
-      while (_cutIndex < _cuts.length) {
-        final y = base + _cuts[_cutIndex];
-        if (!y.isFinite || y <= _offset + _kBreakEpsilon) {
-          _cutIndex++;
-          continue;
-        }
-        if (y > hardLimit + _kBreakEpsilon) break;
-        best = y;
-        _cutIndex++;
+    final firstUnit = _unit;
+    final bottom = j > _unit ? _bounds[j] : top;
+    _unit = j;
+    _offset = bottom;
+    _leadActive = false;
+    _leadMin = 0;
+    final height = lead + (bottom - top);
+    final parts = <TableCellPart>[];
+    double mapY(double y) => lead + y - top;
+    // Células já partidas: terminam aqui ou seguem partidas.
+    final finished = <int>[];
+    for (final MapEntry(key: cell, value: p) in _pending.entries) {
+      final rect = geometry.cellRects[cell];
+      final ends = p.lead || rect.bottom <= bottom + _kBreakEpsilon;
+      if (ends) {
+        final count = _fit(cell, p, double.infinity);
+        final boxBottom = p.lead ? lead : mapY(rect.bottom);
+        parts.add(_part(cell, p, count, boxBottom));
+        finished.add(cell);
+      } else {
+        final count = _fit(cell, p, height);
+        parts.add(_part(cell, p, count, height));
+        p
+          ..next += count
+          ..startDy = 0
+          ..boxTop = 0;
       }
     }
-    final end = _bounds[_unit + 1];
-    var cut = best.isNaN ? hardLimit : best;
-    if (cut >= end) {
-      cut = end;
-      _unit++;
+    finished.forEach(_pending.remove);
+    // Células de rowspan que começam aqui e atravessam o corte.
+    for (var u = firstUnit; u < j; u++) {
+      final row = _kinds[u];
+      if (row < 0) continue;
+      for (var i = _rowFirst[row]; i < _rowFirst[row + 1]; i++) {
+        if (geometry._rowspans[i] == 1) continue;
+        final rect = geometry.cellRects[i];
+        if (rect.bottom <= bottom + _kBreakEpsilon) continue;
+        final lines = _linesOf(i);
+        final p = _Pending(
+          0,
+          mapY(geometry.contentRects[i].top) +
+              (lines.isEmpty ? 0 : lines.first.$1),
+          mapY(rect.top),
+          lead: false,
+        );
+        final count = _fit(i, p, height);
+        parts.add(_part(i, p, count, height));
+        p
+          ..next = count
+          ..startDy = 0
+          ..boxTop = 0;
+        _pending[i] = p;
+      }
     }
-    _offset = cut;
-    return cut;
+    return TableFragment._(top, bottom, lead, height, parts);
   }
 }

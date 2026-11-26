@@ -5,6 +5,7 @@ import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/table_layout.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 
 import '../../../support/layout_fixture.dart';
@@ -38,7 +39,8 @@ String _cellText(TestChapter c, BlockBox cell) {
   return out.toString().trim();
 }
 
-/// Medidas das células de [c] com o medidor falso (corpo de 16 px).
+/// Medidas das células de [c] com o medidor falso: corpo de 16 px; texto
+/// que começa com `z` em 20 px (linhas de 24 px).
 final class _Fake {
   _Fake(this.c);
 
@@ -48,37 +50,37 @@ final class _Fake {
   TableStyles get styles =>
       TableStyles(c.styled, viewportWidth: 448, viewportHeight: 624);
 
+  static ParagraphSpec _spec(String text) => text.startsWith('z')
+      ? plainParagraph(
+          text,
+          style: const TextStyleSpec(fontFamilies: ['serif'], fontSize: 20),
+        )
+      : plainParagraph(text);
+
   ({double min, double max}) measure(TableCellBox cell) {
     final text = _cellText(c, cell);
     if (text.isEmpty) return (min: 0, max: 0);
-    final p = measurer.layout(plainParagraph(text), 1e9);
+    final p = measurer.layout(_spec(text), 1e9);
     return (min: p.minIntrinsicWidth, max: p.maxIntrinsicWidth);
   }
 
   double height(BlockBox cell, double width) {
     final text = _cellText(c, cell);
     if (text.isEmpty) return 0;
-    return measurer.layout(plainParagraph(text), width).height;
+    return measurer.layout(_spec(text), width).height;
   }
 
-  /// Caixas de linha `(top, bottom)` das células da linha [row] de
-  /// [g], relativas ao topo da linha.
-  List<double> rowCuts(TableGeometry g, int row) {
-    final lines = <(double, double)>[];
-    for (var i = 0; i < g.cells.length; i++) {
-      if (g.cellRows[i] != row) continue;
-      final text = _cellText(c, g.cells[i]);
-      if (text.isEmpty) continue;
-      final content = g.contentRects[i];
-      final p = measurer.layout(plainParagraph(text), content.width);
-      final dy = content.top - g.rowTops[row];
-      for (var k = 0; k < p.lineCount; k++) {
-        final line = p.lineAt(k);
-        lines.add((dy + line.top, dy + line.top + line.height));
-      }
-    }
-    return safeRowCuts(lines);
-  }
+  /// Linhas de texto `(top, bottom)` de cada célula de [g], relativas ao
+  /// topo do conteúdo.
+  TableCellLines linesOf(TableGeometry g) => (i) {
+    final text = _cellText(c, g.cells[i]);
+    if (text.isEmpty) return const [];
+    final p = measurer.layout(_spec(text), g.contentRects[i].width);
+    return [
+      for (var k = 0; k < p.lineCount; k++)
+        (p.lineAt(k).top, p.lineAt(k).top + p.lineAt(k).height),
+    ];
+  };
 
   TableGeometry layout(TableBox table, double available) => layoutTable(
     table,
@@ -95,15 +97,52 @@ TableGeometry _layout(String body, {String css = _css, double width = 400}) {
   return _Fake(c).layout(_firstTable(c), width);
 }
 
-/// Fragmenta [g] em páginas de [page] px, cada uma começando no topo.
-List<double> _slices(TableFragmenter f, {double page = kTestContentHeight}) {
-  final ends = <double>[];
+/// Fragmenta em páginas de [page] px, cada uma começando no topo.
+List<TableFragment> _fragments(
+  TableFragmenter f, {
+  double page = kTestContentHeight,
+}) {
+  final out = <TableFragment>[];
   var guard = 0;
   while (!f.done) {
-    ends.add(f.next(page, atTop: true));
+    out.add(f.next(page, atTop: true));
     if (++guard > 10000) fail('sem progresso');
   }
-  return ends;
+  return out;
+}
+
+/// Confere a regra das partes: nenhuma linha cruza o fim do fragmento
+/// (salvo [forced], uma linha sozinha), e as partes de cada célula
+/// partida cobrem todas as linhas dela, em ordem, sem repetir.
+void _checkParts(
+  TableGeometry g,
+  TableCellLines lines,
+  List<TableFragment> frags, {
+  bool forced = false,
+}) {
+  final nextLine = <int, int>{};
+  for (final frag in frags) {
+    for (final part in frag.parts) {
+      final l = lines(part.cell);
+      expect(part.firstLine, nextLine[part.cell] ?? 0, reason: '$part');
+      nextLine[part.cell] = part.firstLine + part.lineCount;
+      for (var k = part.firstLine; k < part.firstLine + part.lineCount; k++) {
+        final top = part.dy + l[k].$1;
+        final bottom = part.dy + l[k].$2;
+        expect(top, greaterThanOrEqualTo(-1e-6), reason: '$part linha $k');
+        if (!(forced && part.lineCount == 1)) {
+          expect(
+            bottom,
+            lessThanOrEqualTo(frag.height + 0.01),
+            reason: '$part linha $k cruza o corte',
+          );
+        }
+      }
+    }
+  }
+  for (final MapEntry(key: cell, value: n) in nextLine.entries) {
+    expect(n, lines(cell).length, reason: 'célula $cell');
+  }
 }
 
 void main() {
@@ -169,6 +208,40 @@ void main() {
         '<table style="table-layout:fixed"><tr><td>aa</td></tr></table>',
       );
       expect(g.columnWidths, [16]);
+    });
+
+    test('auto: width da célula vira mínimo da coluna', () {
+      final g = _layout(
+        '<table><tr><td style="width:200px">aa</td>'
+        '<td>${'aaaa ' * 100}</td></tr></table>',
+      );
+      expect(g.columnWidths, [200, 200]);
+    });
+
+    test('auto: width de <col> respeitado', () {
+      final g = _layout(
+        '<table><colgroup><col style="width:150px"/><col/></colgroup>'
+        '<tr><td>aa</td><td>${'aaaa ' * 100}</td></tr></table>',
+      );
+      expect(g.columnWidths, [150, 250]);
+    });
+
+    test('auto: <colgroup span> sem <col> vale para as colunas', () {
+      final g = _layout(
+        '<table><colgroup span="2" style="width:60px"></colgroup>'
+        '<tr><td>a</td><td>a</td></tr></table>',
+      );
+      expect(g.columnWidths, [60, 60]);
+    });
+
+    test('fixed: <col> antes das células da primeira linha', () {
+      final g = _layout(
+        '<table style="table-layout:fixed;width:400px">'
+        '<col style="width:100px"/><col span="2" style="width:50px"/>'
+        '<tr><td style="width:300px">a</td><td>b</td><td>c</td><td>d</td>'
+        '</tr></table>',
+      );
+      expect(g.columnWidths, [100, 50, 50, 200]);
     });
   });
 
@@ -309,22 +382,20 @@ void main() {
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
       final sink = CollectingDiagnosticSink();
-      final f = TableFragmenter(
-        g,
-        rowCuts: (row) => fake.rowCuts(g, row),
-        sink: sink,
-      );
-      final ends = _slices(f);
-      expect(ends, hasLength(4));
-      for (final end in ends) {
+      final f = TableFragmenter(g, cellLines: fake.linesOf(g), sink: sink);
+      final frags = _fragments(f);
+      expect(frags, hasLength(4));
+      for (final frag in frags) {
         // Todo corte cai numa fronteira de linha (nenhuma dividida).
         expect(
-          [...g.rowTops, g.height].any((y) => (y - end).abs() < 0.01),
+          [...g.rowTops, g.height].any((y) => (y - frag.bottom).abs() < 0.01),
           isTrue,
-          reason: 'corte em $end',
+          reason: 'corte em ${frag.bottom}',
         );
+        expect(frag.parts, isEmpty);
+        expect(frag.height, lessThanOrEqualTo(576.01));
       }
-      expect(ends.last, closeTo(g.height, 1e-9));
+      expect(frags.last.bottom, closeTo(g.height, 1e-9));
       expect(sink.diagnostics, isEmpty);
     });
 
@@ -335,55 +406,80 @@ void main() {
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
-      final f = TableFragmenter(g, rowCuts: (row) => fake.rowCuts(g, row));
-      expect(f.next(40, atTop: false), 0);
-      expect(f.next(576, atTop: true), closeTo(57.6, 1e-9));
+      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
+      expect(f.next(40, atTop: false).isEmpty, isTrue);
+      expect(f.next(576, atTop: true).bottom, closeTo(57.6, 1e-9));
       expect(f.done, isTrue);
     });
 
-    test('linha maior que a página corta entre linhas de texto', () {
+    test('linha maior que a página: corte por célula entre linhas', () {
       final c = chapter(
-        '<table><tr><td>${wordsForLines(40)}</td><td>a</td></tr></table>',
+        '<table><tr><td>${wordsForLines(40)}</td>'
+        '<td style="padding-top:7px">${'zzzz ' * 300}</td>'
+        '<td style="vertical-align:middle">c</td></tr></table>',
         css: _css,
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
+      expect(g.rowHeights.single, greaterThan(576));
       final sink = CollectingDiagnosticSink();
-      final f = TableFragmenter(
-        g,
-        rowCuts: (row) => fake.rowCuts(g, row),
-        sink: sink,
-      );
-      final ends = _slices(f);
-      final line = 19.2;
-      expect(ends, hasLength(2));
-      // Corte numa fronteira de linha de texto (≤ 576).
-      final k = ends.first / line;
-      expect((k - k.round()).abs(), lessThan(1e-6));
-      expect(ends.first, lessThanOrEqualTo(576.01));
-      expect(ends.last, closeTo(g.height, 1e-9));
+      final f = TableFragmenter(g, cellLines: fake.linesOf(g), sink: sink);
+      final frags = _fragments(f);
+      expect(frags.length, greaterThanOrEqualTo(2));
+      _checkParts(g, fake.linesOf(g), frags);
+      // As células têm linhas de alturas diferentes (19,2 e 24): cada uma
+      // é cortada no seu próprio limite de linha.
+      expect(frags.first.parts.map((p) => p.cell).toSet(), {0, 1, 2});
       expect(sink.diagnostics.map((d) => d.code), [
         DiagnosticCodes.layoutOversizedContent,
       ]);
     });
 
-    test('sem corte seguro: corta no limite e avança', () {
+    test('linha partida seguida de mais linhas da tabela', () {
+      final c = chapter(
+        '<table><tr><td>${wordsForLines(40)}</td></tr>'
+        '${'<tr><td>a</td></tr>' * 40}</table>',
+        css: _css,
+      );
+      final fake = _Fake(c);
+      final g = fake.layout(_firstTable(c), 400);
+      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
+      final frags = _fragments(f);
+      _checkParts(g, fake.linesOf(g), frags);
+      // Página 1: 30 linhas da célula; página 2: as 10 restantes (lead de
+      // 192 px) e 20 linhas da tabela.
+      expect(frags[0].parts.single.lineCount, 30);
+      expect(frags[1].lead, closeTo(192, 1e-6));
+      expect(frags[1].bottom - frags[1].top, closeTo(20 * 19.2, 1e-6));
+      expect(frags.last.bottom, closeTo(g.height, 1e-9));
+    });
+
+    test('rowspan atravessando o corte é partido por célula', () {
+      final c = chapter(
+        '<table><tr><td rowspan="40">${wordsForLines(40)}</td><td>a</td>'
+        '</tr>${'<tr><td>a</td></tr>' * 39}</table>',
+        css: _css,
+      );
+      final fake = _Fake(c);
+      final g = fake.layout(_firstTable(c), 400);
+      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
+      final frags = _fragments(f);
+      expect(frags, hasLength(2));
+      _checkParts(g, fake.linesOf(g), frags);
+      expect(frags[0].parts.single.cell, 0);
+    });
+
+    test('linha de texto maior que a página vai sozinha', () {
       final c = chapter(
         '<table><tr><td>${wordsForLines(40)}</td></tr></table>',
         css: _css,
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
-      final f = TableFragmenter(g, rowCuts: (_) => const []);
-      expect(_slices(f, page: 100), hasLength(8));
-    });
-
-    test('safeRowCuts descarta cortes que atravessam outra linha', () {
-      expect(safeRowCuts([(0, 10), (10, 20), (0, 15), (15, 30), (20, 30)]), [
-        30,
-      ]);
-      expect(safeRowCuts([(0, 10), (10, 20), (0, 20)]), [20]);
-      expect(safeRowCuts([(0, 10), (10, 20), (0, 10)]), [10, 20]);
+      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
+      final frags = _fragments(f, page: 10);
+      expect(frags, hasLength(40));
+      _checkParts(g, fake.linesOf(g), frags, forced: true);
     });
   });
 
@@ -472,13 +568,56 @@ void main() {
       expect(b.horizontal(250, 25).width, 1);
     });
 
+    test('collapse: colspan 1000 + 100 000 linhas em memória linear', () {
+      final c = chapter(
+        '<table><tr><td colspan="1000" style="border:1px solid">h</td></tr>'
+        '${'<tr><td>a</td></tr>' * 100000}</table>',
+        css: '$_css table{border-collapse:collapse}',
+      );
+      final table = _firstTable(c);
+      expect(table.columnCount, 1000);
+      final fake = _Fake(c);
+      final watch = Stopwatch()..start();
+      final g = fake.layout(table, 400);
+      watch.stop();
+      final b = g.collapsedBorders!;
+      // Trechos proporcionais às células, não a linhas × colunas.
+      expect(
+        b.verticalSegments.length + b.horizontalSegments.length,
+        lessThan(10),
+      );
+      expect(b.horizontal(1, 0).width, 1);
+      expect(b.horizontal(1, 999).width, 1);
+      expect(b.vertical(0, 1000).width, 1);
+      expect(b.vertical(5, 1).width, 0);
+      expect(watch.elapsedMilliseconds, lessThan(3000));
+    });
+
+    test('collapse: bordas por célula em trechos', () {
+      final g = _layout(
+        '<table><tr><td style="border:2px solid">a</td><td>b</td></tr>'
+        '<tr><td>c</td><td style="border-left:1px dashed">d</td></tr>'
+        '</table>',
+        css: '$_css table{border-collapse:collapse}',
+      );
+      final b = g.collapsedBorders!;
+      expect(b.vertical(0, 0).width, 2);
+      expect(b.vertical(0, 1).width, 2);
+      expect(b.vertical(1, 1).style, CssKeywords.dashed);
+      expect(b.vertical(1, 0).width, 0);
+      expect(b.horizontal(1, 0).width, 2);
+      expect(b.horizontal(1, 1).width, 0);
+      expect(b.columnLineWidths, [2, 2, 0]);
+      expect(b.rowLineWidths, [2, 2, 0]);
+    });
+
     test('tabela sem células', () {
       final c = chapter('<table><tr></tr></table>', css: _css);
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
       expect(g.columnWidths, isEmpty);
       expect(g.cellRects, isEmpty);
-      expect(TableFragmenter(g, rowCuts: (_) => const []).done, isTrue);
+      expect(TableFragmenter(g, cellLines: (_) => const []).done, isTrue);
     });
   });
 }

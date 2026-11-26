@@ -173,6 +173,7 @@ final class TableBox extends LayoutBox {
     required this.rows,
     required this.columnCount,
     this.caption,
+    this.columnStyles = const [],
   });
 
   @override
@@ -189,6 +190,11 @@ final class TableBox extends LayoutBox {
 
   /// Legenda (`caption`), um [BlockBox] de [BlockKind.tableCaption].
   final BlockBox? caption;
+
+  /// Estilo de cada coluna declarada por `<col>`/`<colgroup>` (índice em
+  /// `StyledDocument.styles`, −1 sem estilo), da primeira em diante; pode
+  /// ter menos que [columnCount] entradas.
+  final List<int> columnStyles;
 
   @override
   String toString() =>
