@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'layout_variants.dart';
+
 /// Falha ao preparar ou compilar uma versão do repositório para medição.
 final class BuildFailure implements Exception {
   /// Cria a falha com uma [message] legível.
@@ -113,17 +115,38 @@ bool hasBenchRunner(Directory checkout) =>
 /// Compila o `bench_runner` de [checkout] em AOT para [outPath].
 ///
 /// Roda `dart compile exe` dentro de `benchmark/`, para usar a resolução de
-/// pacotes do próprio checkout.
+/// pacotes do próprio checkout. Com [layoutVariant] > 0, escreve **no
+/// checkout** (temporário: nunca passe o repositório de trabalho) o
+/// enchimento e o ponto de entrada dessa variante ([layoutPadPath] e
+/// [layoutEntryPath], arquivos próprios por variante, então variantes
+/// diferentes podem compilar em paralelo no mesmo checkout) e compila o ponto
+/// de entrada: o mesmo programa com o código deslocado (ver
+/// `layout_variants.dart`). [debugInfoPath] passa `-S` ao compilador (ELF com
+/// os símbolos, para conferir endereços com `nm`).
 Future<File> compileRunner({
   required Directory checkout,
   required String outPath,
+  int layoutVariant = 0,
+  String? debugInfoPath,
 }) async {
+  if (layoutVariant < 0) {
+    throw ArgumentError.value(layoutVariant, 'layoutVariant', 'deve ser ≥ 0');
+  }
+  var entry = 'bin/bench_runner.dart';
+  if (layoutVariant > 0) {
+    await File('${checkout.path}/${layoutPadPath(layoutVariant)}')
+        .writeAsString(layoutPaddingSource(layoutVariant));
+    await File('${checkout.path}/${layoutEntryPath(layoutVariant)}')
+        .writeAsString(layoutEntrySource(layoutVariant));
+    entry = layoutEntryPath(layoutVariant).substring('benchmark/'.length);
+  }
   final r = await _run(Platform.resolvedExecutable, [
     'compile',
     'exe',
-    'bin/bench_runner.dart',
+    entry,
     '-o',
     File(outPath).absolute.path,
+    if (debugInfoPath != null) ...['-S', File(debugInfoPath).absolute.path],
   ], workingDirectory: '${checkout.path}/benchmark');
   if (r.exitCode != 0) _fail('dart compile exe em ${checkout.path} falhou', r);
   return File(outPath);

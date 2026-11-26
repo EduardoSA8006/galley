@@ -1,0 +1,131 @@
+# Conferência do gate `ab` contra o efeito de layout do código AOT (manual).
+#
+# Roda `jobs` execuções independentes do `ab` entre `base` e `head` só nos
+# benchmarks que já oscilaram por layout (README do benchmark, "O modo `ab`:
+# layout do código AOT") e em dois de controle, escrevendo a CPU de cada job
+# no resumo. Uso típico: `head` = `base` + código morto fora do container
+# (A/A), com `variants=4` (gate atual) e `variants=1` (gate antigo, para
+# contraste). O GitHub sorteia a CPU de cada job: repita até cobrir as CPUs
+# que interessam.
+name: bench-ab-layout-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Ref git da base.
+        required: true
+        default: main
+      head:
+        description: Ref git do head.
+        required: true
+      jobs:
+        description: Execuções independentes (jobs paralelos).
+        required: true
+        default: '8'
+      variants:
+        description: Deslocamentos de código por lado (1 = gate antigo).
+        required: true
+        default: '4'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.47.5'
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runs: ${{ steps.runs.outputs.runs }}
+    steps:
+      - id: runs
+        env:
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          case "$JOBS" in
+            ''|*[!0-9]*) echo "jobs inválido: $JOBS"; exit 1 ;;
+          esac
+          if [ "$JOBS" -lt 1 ] || [ "$JOBS" -gt 32 ]; then
+            echo "jobs fora de 1..32: $JOBS"; exit 1
+          fi
+          echo "runs=$(seq -s, 1 "$JOBS" | sed 's/^/[/; s/$/]/')" >> "$GITHUB_OUTPUT"
+
+  ab:
+    name: ab (${{ matrix.run }})
+    needs: matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.matrix.outputs.runs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Dependências do benchmark
+        working-directory: benchmark
+        run: dart pub get
+      - name: A/B nos benchmarks sensíveis ao layout
+        working-directory: benchmark
+        env:
+          BASE_REF: ${{ inputs.base }}
+          HEAD_REF: ${{ inputs.head }}
+          VARIANTS: ${{ inputs.variants }}
+        run: |
+          # Refs de branch do formulário viram origin/<ref> no checkout.
+          resolve() {
+            if git rev-parse --verify --quiet "origin/$1^{commit}" >/dev/null; then
+              echo "origin/$1"
+            else
+              echo "$1"
+            fi
+          }
+          base=$(resolve "$BASE_REF")
+          head=$(resolve "$HEAD_REF")
+          rounds=$((VARIANTS * 4))
+          if [ "$rounds" -lt 16 ]; then rounds=16; fi
+          mkdir -p "$RUNNER_TEMP/out"
+          cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)
+          echo "$cpu" > "$RUNNER_TEMP/out/cpu"
+          echo "CPU do runner: $cpu"
+          set +e
+          dart run tool/bench.dart ab \
+            --base "$base" --head "$head" \
+            --rounds "$rounds" --layout-variants "$VARIANTS" \
+            --bench container/deobfuscate-idpf \
+            --bench container/decode-text-utf16 \
+            --bench container/nav-parse-large \
+            --bench container/opf-parse-large \
+            --bench container/ncx-parse-large \
+            --bench container/open-fonts-idpf \
+            --bench container/crc32-1mib \
+            --bench container/zip-central-dir-2000 \
+            --out "$RUNNER_TEMP/out/bmf.json" \
+            --report "$RUNNER_TEMP/out/report.md"
+          code=$?
+          echo "$code" > "$RUNNER_TEMP/out/exit-code"
+          exit "$code"
+      - name: Resumo
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/out/report.md" ]; then
+            cat "$RUNNER_TEMP/out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          printf '\nCPU do runner: %s\n' "$(cat "$RUNNER_TEMP/out/cpu")" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ab-layout-check-${{ inputs.variants }}-${{ matrix.run }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
+          retention-days: 7

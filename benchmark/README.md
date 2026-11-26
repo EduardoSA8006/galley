@@ -17,7 +17,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | Modo | Onde | O que mede | Limite / uso |
 |---|---|---|---|
 | `instructions` | CI (Valgrind) e local (`--counter perf`) | instruções por benchmark curto, base × head no mesmo job | **gate do PR**: reprova com regressão > 0,5% (`--threshold`); o noturno usa 0.10 contra a tag `bench-baseline` |
-| `ab` | CI | tempo de parede base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
+| `ab` | CI | tempo de parede base × head, rodadas intercaladas em 4 deslocamentos de código, IC 95% bootstrap da razão das medianas das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
 | `size` | CI noturno e local | bytes que o Galley acrescenta ao APK release arm64 | teto de **2 MiB** (2.097.152 bytes); acima disso sai com 1 |
@@ -143,6 +143,54 @@ runner, procure chamadas indiretas ou despacho dinâmico no laço quente e
 prefira corrigir o laço (tipo exato, sem chamada por elemento). O limite de
 5% e o método não mudam; uma regressão real de tempo continua reprovando.
 
+#### Deslocamentos de código
+
+Corrigir o laço resolve um benchmark por vez; os casos acima mostram que
+qualquer mudança no executável (até um commit só de documentação, que muda o
+código de estilo) pode mover o código quente do container e reprovar o gate
+sem regressão. Por isso o `ab` mede cada lado em **4 deslocamentos de código**
+(`kAbLayoutVariants`, em `lib/src/modes/layout_variants.dart`) e compara pela
+mediana das medianas:
+
+- **Variantes.** A variante 0 é o `bench_runner` normal. A variante `v` > 0
+  escreve, no checkout temporário, `benchmark/lib/src/_layout_pad_<v>.dart`
+  com `v × 13` classes de enchimento (um método `pad` cada, com aritmética e
+  tamanho próprios, `vm:never-inline`) e um ponto de entrada
+  `benchmark/bin/bench_runner_layout_<v>.dart` que importa o enchimento e
+  chama `runner.main(args)`. O enchimento só rodaria com
+  `--galley-layout-pad-never`, que ninguém passa: o compilador não pode
+  provar que é morto e o mantém no executável. Cada variante tem arquivos
+  próprios; as 4 de um lado compilam em paralelo.
+- **Por que métodos polimórficos.** O AOT dispõe o código na ordem em que o
+  encontra ao serializar o programa; os alvos da tabela de despacho vêm
+  cedo, antes do código do Galley. Funções de topo chamadas pelo `main`
+  (diretamente ou por uma lista) caem no fim do executável e não deslocam
+  nada (conferido com `nm`: o `deobfuscateIdpf` ficava no mesmo endereço nas
+  variantes 1–3). Com os métodos, o `deobfuscateIdpf` muda de endereço e de
+  resto módulo 64 entre as variantes; o teste lento de
+  `test/modes/layout_variants_test.dart` confere isso com o ELF de símbolos
+  (`compileRunner(debugInfoPath: …)`, que passa `-S` ao `dart compile exe`).
+- **Medição.** A rodada `i` usa a variante `i mod 4` nos dois lados; a ordem
+  base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro de cada
+  variante). `k` é calibrado na variante 0 do head e vale para todas. O
+  checksum precisa ser igual em todas as variantes de um lado.
+- **Decisão.** O valor de cada lado é a mediana das medianas por
+  deslocamento (`medianOfMedians`), e o IC 95% vem de um bootstrap
+  estratificado (`bootstrapMedianOfMediansRatio`: reamostra dentro de cada
+  variante). Um benchmark que fica 8% mais lento só num layout de um lado e
+  noutro layout do outro lado (o caso do SP4) não reprova; uma regressão em
+  todos os layouts reprova como antes. O limite de 5% não muda.
+- **Custo no CI.** 16 rodadas por benchmark (4 por deslocamento; `--rounds`
+  precisa ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`),
+  4 compilações por lado em paralelo, e o `ab` do PR em 4 fatias em vez de
+  2 para caber nos ~15 min. O noturno usa 32 rodadas.
+- **Reproduzir localmente.**
+  `dart run tool/bench.dart ab --base origin/main --head HEAD` usa os 4
+  deslocamentos; `--layout-variants 1` é o gate antigo (um executável por
+  lado, mediana simples), útil para ver o efeito de layout que o gate novo
+  absorve. O workflow manual `bench-ab-layout-check.yml` roda várias
+  execuções do `ab` nos benchmarks sensíveis, com a CPU de cada job no resumo.
+
 ### O modo `wide`
 
 Baixa (uma vez; cache em `.corpus-cache/pg-wide/`, pausa de 2 s entre
@@ -248,7 +296,8 @@ bytes entre os dois APKs, gravada como `size-bytes` em
 ## CI (`.github/workflows/`)
 
 - **`bench-pr.yml`** (`pull_request`, sem secrets): o gate `instructions`
-  (Valgrind) roda em 4 fatias paralelas e o `ab` (15 rodadas) em 2, com
+  (Valgrind) roda em 4 fatias paralelas e o `ab` (16 rodadas, 4 deslocamentos
+  de código por lado) em 4, com
   `--shard i/n` (os ids do catálogo, ordenados, repartidos em rodízio). A
   base é o `merge-base` entre a base do PR e o head. O índice e o total de
   cada fatia vêm de `strategy.job-index`/`strategy.job-total` (a lista da
@@ -276,8 +325,9 @@ bytes entre os dois APKs, gravada como `size-bytes` em
   envio começa a valer depois do merge.
 - **`bench-nightly.yml`** (diário às 06:00 UTC, a cada push na `main` e
   manual): `instructions` (com a regressão gradual contra `bench-baseline`,
-  10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (31
-  rodadas, só o head), `compare` (só relatório; nunca reprova o noturno),
+  10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (32
+  rodadas, 4 deslocamentos, só o head), `compare` (só relatório; nunca
+  reprova o noturno),
   `size`, `docdiff` (diferencial de documentos; **reprova** o noturno com
   divergência ou erro interno), `wide` (job independente, prazo de 150 min
   por causa da primeira execução sem cache; roda **só na agenda e no
@@ -291,6 +341,12 @@ bytes entre os dois APKs, gravada como `size-bytes` em
   `actions/cache/restore` e `actions/cache/save` com `if: always()`: são
   salvos mesmo se o job falhar (um `crashed`, uma divergência ou o prazo
   estourado), sempre que chegaram livros novos.
+- **`bench-ab-layout-check.yml`** (só manual, `workflow_dispatch`): `jobs`
+  execuções independentes do `ab` entre `base` e `head` nos benchmarks
+  sensíveis ao layout e em dois de controle, com `variants` deslocamentos
+  (1 = gate antigo) e a CPU de cada job no resumo. Serve para conferir o
+  gate com um A/A (`head` = `base` + código morto fora do container); ver
+  [Deslocamentos de código](#deslocamentos-de-código).
 
 Para medir uma fatia localmente:
 `dart run tool/bench.dart instructions --base origin/main --head HEAD --shard 2/4`.

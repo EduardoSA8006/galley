@@ -23,8 +23,13 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   usa `--base bench-baseline --threshold 0.10`) e com 2 se os checksums
 ///   da base e do head divergirem.
 /// - `ab`: comparação de tempo de parede entre `--base` e `--head`, em
-///   `--rounds` rodadas intercaladas (padrão 15) e IC 95% bootstrap da razão
-///   das medianas. Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
+///   `--rounds` rodadas intercaladas (padrão 16) e IC 95% bootstrap da razão
+///   das medianas. Cada lado é compilado em `--layout-variants` deslocamentos
+///   de código (padrão 4; a rodada i usa o deslocamento i mod n) e a razão é
+///   a das medianas das medianas por deslocamento, com bootstrap
+///   estratificado; `--layout-variants 1` é o gate antigo. `--rounds` precisa
+///   ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`.
+///   Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
 ///   Sai com 1 se o IC de algum benchmark fica inteiro acima de +5%, com 2
 ///   se os checksums divergem e com 70 em falha.
 /// - `local`: mede o checkout atual na máquina do mantenedor (tempo absoluto,
@@ -113,7 +118,16 @@ Future<void> main(List<String> args) async {
     ..addOption(
       'rounds',
       defaultsTo: '$defaultRounds',
-      help: 'Rodadas intercaladas por benchmark (≥ 3).',
+      help:
+          'Rodadas intercaladas por benchmark (≥ 3, múltiplo de '
+          '--layout-variants e ≥ 2 × --layout-variants).',
+    )
+    ..addOption(
+      'layout-variants',
+      defaultsTo: '$defaultLayoutVariants',
+      help:
+          'Deslocamentos de código por lado (1 = gate antigo: um executável '
+          'por lado, mediana simples).',
     )
     ..addOption('out', help: 'Arquivo BMF (JSON) de saída.')
     ..addOption('report', help: 'Relatório em Markdown.')
@@ -246,8 +260,10 @@ Future<void> main(List<String> args) async {
       );
     } else if (command.name == 'ab') {
       final rounds = int.parse(command.option('rounds')!);
+      final variants = int.parse(command.option('layout-variants')!);
       final minutes = int.parse(command.option('timeout-minutes')!);
-      if (rounds < 3) throw const FormatException('rounds < 3');
+      final problem = checkAbRounds(rounds, variants);
+      if (problem != null) throw FormatException(problem);
       if (minutes < 1) throw const FormatException('timeout-minutes < 1');
       code = await runAb(
         baseRef: command.option('base')!,
@@ -258,6 +274,7 @@ Future<void> main(List<String> args) async {
         only: command.multiOption('bench'),
         shard: Shard.parse(command.option('shard')!),
         timeout: Duration(minutes: minutes),
+        layoutVariants: variants,
       );
     } else {
       final low = int.parse(command.option('low-iterations')!);

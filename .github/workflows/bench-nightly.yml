@@ -114,7 +114,7 @@ jobs:
           # Base sem benchmark/ (primeiro commit): mede só o head.
           base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
           dart run tool/bench.dart ab \
-            --base "$base" --head HEAD --rounds 31 \
+            --base "$base" --head HEAD --rounds 32 --layout-variants 4 \
             --out "$RUNNER_TEMP/out/bmf.json" \
             --report "$RUNNER_TEMP/out/report.md"
       - name: Resumo

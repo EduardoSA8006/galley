@@ -149,8 +149,8 @@ final class Versions {
   const Versions({
     required this.headDir,
     required this.baseDir,
-    required this.headExe,
-    required this.baseExe,
+    required this.headExes,
+    required this.baseExes,
     required this.headIds,
     required this.baseIds,
     required this.notes,
@@ -162,11 +162,19 @@ final class Versions {
   /// Checkout da base.
   final Directory baseDir;
 
-  /// `bench_runner` do head.
-  final File headExe;
+  /// `bench_runner` do head, um por deslocamento de código (índice =
+  /// variante; ver `layout_variants.dart`).
+  final List<File> headExes;
 
-  /// `bench_runner` da base, ou `null` se a base não tem `benchmark/`.
-  final File? baseExe;
+  /// `bench_runner` da base, um por deslocamento, ou `null` se a base não tem
+  /// `benchmark/`.
+  final List<File>? baseExes;
+
+  /// `bench_runner` do head sem deslocamento (variante 0).
+  File get headExe => headExes.first;
+
+  /// `bench_runner` da base sem deslocamento (variante 0), ou `null`.
+  File? get baseExe => baseExes?.first;
 
   /// Ids medidos no head.
   final List<String> headIds;
@@ -224,17 +232,28 @@ final class Session {
   /// Prepara [baseRef] e [headRef]: checkouts, compilação AOT dos
   /// `bench_runner` e seleção dos ids.
   ///
-  /// Ids `harness/*` ficam fora; [only], se não vazio, restringe aos ids
-  /// dados (que precisam existir no head) e [shard] fica só com a sua fatia
-  /// da união base ∪ head (ver [Shard]). Base sem `benchmark/` não é erro:
-  /// vira uma nota e todos os ids do head entram como `added`. Lança
-  /// [BuildFailure] se o head não tem `bench_runner` ou `--list`.
+  /// Cada lado é compilado em [layoutVariants] deslocamentos de código
+  /// (variantes 0 a `layoutVariants − 1`; ver `layout_variants.dart`), em
+  /// paralelo dentro do lado. Ids `harness/*` ficam fora; [only], se não
+  /// vazio, restringe aos ids dados (que precisam existir no head) e [shard]
+  /// fica só com a sua fatia da união base ∪ head (ver [Shard]). Base sem
+  /// `benchmark/` não é erro: vira uma nota e todos os ids do head entram
+  /// como `added`. Lança [BuildFailure] se o head não tem `bench_runner` ou
+  /// `--list`.
   Future<Versions> prepare({
     required String baseRef,
     required String headRef,
     List<String> only = const [],
     Shard shard = Shard.all,
+    int layoutVariants = 1,
   }) async {
+    if (layoutVariants < 1) {
+      throw ArgumentError.value(
+        layoutVariants,
+        'layoutVariants',
+        'deve ser ≥ 1',
+      );
+    }
     final headDir = await checkout(headRef);
     if (!hasBenchRunner(headDir)) {
       throw BuildFailure('o head ($headRef) não tem $benchRunnerPath');
@@ -242,24 +261,37 @@ final class Session {
     final baseDir = await checkout(baseRef);
     final notes = <String>[];
 
-    log.writeln('Compilando o bench_runner do head…');
-    final headExe = await compileRunner(
-      checkout: headDir,
-      outPath: '${workDir.path}/head-runner',
-    );
-    File? baseExe;
-    if (hasBenchRunner(baseDir)) {
-      log.writeln('Compilando o bench_runner da base…');
-      baseExe = await compileRunner(
-        checkout: baseDir,
-        outPath: '${workDir.path}/base-runner',
+    Future<List<File>> compileSide(Directory dir, String side, String label) {
+      log.writeln(
+        layoutVariants == 1
+            ? 'Compilando o bench_runner $label…'
+            : 'Compilando o bench_runner $label em $layoutVariants '
+                  'deslocamentos…',
       );
+      return Future.wait([
+        for (var v = 0; v < layoutVariants; v++)
+          compileRunner(
+            checkout: dir,
+            outPath: v == 0
+                ? '${workDir.path}/$side-runner'
+                : '${workDir.path}/$side-runner-layout-$v',
+            layoutVariant: v,
+          ),
+      ]);
+    }
+
+    final headExes = await compileSide(headDir, 'head', 'do head');
+    List<File>? baseExes;
+    if (hasBenchRunner(baseDir)) {
+      baseExes = await compileSide(baseDir, 'base', 'da base');
     } else {
       notes.add(
         'A base ($baseRef) não tem `benchmark/`: todos os benchmarks do head '
         'entram como `added`.',
       );
     }
+    final headExe = headExes.first;
+    final baseExe = baseExes?.first;
 
     bool selected(String id) =>
         !id.startsWith('harness/') && (only.isEmpty || only.contains(id));
@@ -285,8 +317,8 @@ final class Session {
     return Versions(
       headDir: headDir,
       baseDir: baseDir,
-      headExe: headExe,
-      baseExe: baseExe,
+      headExes: headExes,
+      baseExes: baseExes,
       headIds: headIds,
       baseIds: baseIds,
       notes: notes,

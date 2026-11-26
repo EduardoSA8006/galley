@@ -27,8 +27,12 @@ concurrency:
 env:
   # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.13.4).
   FLUTTER_VERSION: '3.47.5'
-  # Rodadas do A/B no PR: cabe no orçamento de ~15 min com 2 fatias.
-  AB_ROUNDS: '15'
+  # A/B no PR: 4 deslocamentos de código por lado (README do benchmark, "O
+  # modo `ab`: layout do código AOT"), 4 rodadas por deslocamento. A
+  # compilação ×4 por lado roda em paralelo e o tempo é repartido em 4 fatias
+  # para caber no orçamento de ~15 min.
+  AB_ROUNDS: '16'
+  AB_LAYOUT_VARIANTS: '4'
 
 jobs:
   instructions-shard:
@@ -138,7 +142,7 @@ jobs:
       matrix:
         # Só o número de entradas importa: índice e total da fatia vêm de
         # strategy.job-index/job-total, e o agregador confere a cobertura.
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,6 +172,7 @@ jobs:
           set +e
           dart run tool/bench.dart ab \
             --base "$base" --head HEAD --rounds "$AB_ROUNDS" \
+            --layout-variants "$AB_LAYOUT_VARIANTS" \
             --shard "$shard" \
             --out "$RUNNER_TEMP/out/bmf.json" \
             --report "$RUNNER_TEMP/out/report.md"

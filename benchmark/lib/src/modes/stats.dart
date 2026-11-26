@@ -75,6 +75,77 @@ RatioInterval bootstrapMedianRatio(
   );
 }
 
+/// Mediana das medianas de cada grupo de [groups] (um grupo por deslocamento
+/// de código no modo `ab`).
+///
+/// Lança [ArgumentError] se não houver grupo ou se algum for vazio.
+double medianOfMedians(List<List<double>> groups) {
+  if (groups.isEmpty) {
+    throw ArgumentError.value(groups, 'groups', 'sem grupos');
+  }
+  return median([for (final g in groups) median(g)]);
+}
+
+/// Razão `medianOfMedians(head) / medianOfMedians(base)` com intervalo por
+/// percentis de um bootstrap **estratificado**: em cada um dos [resamples]
+/// sorteios, cada grupo (deslocamento) de [base] e de [head] é reamostrado
+/// com reposição dentro de si mesmo, com o próprio tamanho, e a razão das
+/// medianas das medianas é registrada. O intervalo cobre [confidence].
+///
+/// Reamostrar dentro do grupo mantém o peso de cada deslocamento igual em
+/// todo sorteio: a diferença de tempo entre layouts não vira ruído do IC.
+/// Determinístico para uma mesma [seed]. Lança [ArgumentError] se algum lado
+/// não tiver grupo, se algum grupo for vazio, se [resamples] < 1 ou se
+/// [confidence] não estiver em (0, 1).
+RatioInterval bootstrapMedianOfMediansRatio(
+  List<List<double>> base,
+  List<List<double>> head, {
+  int resamples = 10000,
+  double confidence = 0.95,
+  int seed = 42,
+}) {
+  if (base.isEmpty || head.isEmpty) {
+    throw ArgumentError('base e head precisam de ao menos um grupo');
+  }
+  if ([...base, ...head].any((g) => g.isEmpty)) {
+    throw ArgumentError('todo grupo precisa de ao menos uma amostra');
+  }
+  if (resamples < 1) {
+    throw ArgumentError.value(resamples, 'resamples', 'deve ser ≥ 1');
+  }
+  if (confidence <= 0 || confidence >= 1) {
+    throw ArgumentError.value(confidence, 'confidence', 'deve estar em (0, 1)');
+  }
+  final rng = Random(seed);
+  final b = [for (final g in base) List<double>.filled(g.length, 0)];
+  final h = [for (final g in head) List<double>.filled(g.length, 0)];
+  void resample(List<List<double>> from, List<List<double>> into) {
+    for (var g = 0; g < from.length; g++) {
+      final src = from[g];
+      final dst = into[g];
+      for (var j = 0; j < dst.length; j++) {
+        dst[j] = src[rng.nextInt(src.length)];
+      }
+    }
+  }
+
+  final ratios = List<double>.filled(resamples, 0);
+  for (var i = 0; i < resamples; i++) {
+    resample(base, b);
+    resample(head, h);
+    ratios[i] = medianOfMedians(h) / medianOfMedians(b);
+  }
+  ratios.sort();
+  final tail = (1 - confidence) / 2;
+  final lo = (tail * resamples).floor().clamp(0, resamples - 1);
+  final hi = (((1 - tail) * resamples).ceil() - 1).clamp(0, resamples - 1);
+  return (
+    lower: ratios[lo],
+    point: medianOfMedians(head) / medianOfMedians(base),
+    upper: ratios[hi],
+  );
+}
+
 /// Decisão do modo `ab` para um benchmark.
 enum AbVerdict {
   /// O intervalo inteiro está acima de `1 + limite`: reprova.

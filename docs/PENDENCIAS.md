@@ -60,6 +60,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   do `restyle`; o teste de `internalError` do `wide` monta o
   `StyledDocument` campo a campo.
 - **Suítes de estilo de ~80 ms** ficam fora da janela de medida ideal.
+- **Benchmarks sensíveis ao layout do código AOT** —
+  `container/deobfuscate-idpf`, `container/decode-text-utf16`,
+  `container/nav-parse-large`, `container/opf-parse-large`,
+  `container/ncx-parse-large`, `container/open-fonts-idpf` oscilaram no SP4 sem
+  mudança de código, conforme a CPU do runner (AMD EPYC 7763/9V74, Intel Xeon
+  8573C/6973P). Ficam aqui até o gate de deslocamentos (SP5, Task 1) provar no
+  CI que os estabilizou; a evidência vai no README do benchmark.
 - **Job `size` do noturno** não foi conferido depois do SP4 (tabela de cores
   e folha padrão novas): conferir o teto de 2 MiB do APK no primeiro
   noturno depois do merge.

@@ -3,11 +3,17 @@ import 'dart:io';
 import 'dart:math';
 
 import '../bmf.dart' as bmf;
+import 'layout_variants.dart';
 import 'orchestration.dart';
 import 'stats.dart';
 
-/// Rodadas intercaladas (base, head) por benchmark.
-const int defaultRounds = 15;
+/// Rodadas intercaladas (base, head) por benchmark: múltiplo do número
+/// padrão de deslocamentos ([kAbLayoutVariants]), 4 rodadas por deslocamento.
+const int defaultRounds = 16;
+
+/// Deslocamentos de código por lado no modo `ab` (o tamanho de
+/// [kAbLayoutVariants]).
+const int defaultLayoutVariants = 4;
 
 /// Duração alvo de cada amostra (as iterações medidas de uma execução).
 const Duration targetSampleTime = Duration(milliseconds: 200);
@@ -56,6 +62,7 @@ final class AbSamples {
     required this.iterations,
     required this.checksum,
     required this.nsPerIteration,
+    this.variants = const [],
   });
 
   /// `k` usado em cada execução.
@@ -66,6 +73,31 @@ final class AbSamples {
 
   /// Uma amostra por rodada: ns por iteração medida.
   final List<double> nsPerIteration;
+
+  /// Deslocamento de código de cada amostra (paralelo a [nsPerIteration]);
+  /// vazia = todas da variante 0.
+  final List<int> variants;
+
+  /// Amostras agrupadas por deslocamento, em ordem crescente de variante.
+  List<List<double>> get byVariant {
+    if (variants.isEmpty) return [nsPerIteration];
+    if (variants.length != nsPerIteration.length) {
+      throw ArgumentError('variants e nsPerIteration com tamanhos diferentes');
+    }
+    final groups = <int, List<double>>{};
+    for (var i = 0; i < variants.length; i++) {
+      (groups[variants[i]] ??= []).add(nsPerIteration[i]);
+    }
+    final keys = groups.keys.toList()..sort();
+    return [for (final k in keys) groups[k]!];
+  }
+
+  /// Valor central: a mediana com um deslocamento só; com vários, a mediana
+  /// das medianas por deslocamento ([medianOfMedians]).
+  double get center {
+    final groups = byVariant;
+    return groups.length == 1 ? median(groups.single) : medianOfMedians(groups);
+  }
 }
 
 /// Uma linha da comparação A/B.
@@ -82,10 +114,11 @@ final class AbRow {
   /// Id do benchmark.
   final String benchId;
 
-  /// Mediana da base (ns por iteração), se medida.
+  /// Valor central da base (ns por iteração; ver [AbSamples.center]), se
+  /// medida.
   final double? base;
 
-  /// Mediana do head (ns por iteração), se existir.
+  /// Valor central do head (ns por iteração), se existir.
   final double? head;
 
   /// IC da razão head/base; `null` em `added` e `removed`.
@@ -144,6 +177,10 @@ final class AbResult {
 }
 
 /// Compara as amostras de [base] e [head], por id.
+///
+/// Com um deslocamento de código só, o IC é o [bootstrapMedianRatio] das
+/// amostras; com mais de um (em qualquer lado), o
+/// [bootstrapMedianOfMediansRatio] estratificado por deslocamento.
 AbResult evaluateAb({
   required Map<String, AbSamples> base,
   required Map<String, AbSamples> head,
@@ -157,9 +194,7 @@ AbResult evaluateAb({
   for (final id in ids) {
     final b = base[id];
     final h = head[id];
-    final bm = b == null || b.nsPerIteration.isEmpty
-        ? null
-        : median(b.nsPerIteration);
+    final bm = b == null || b.nsPerIteration.isEmpty ? null : b.center;
     if (h == null) {
       rows.add(
         AbRow(
@@ -175,23 +210,23 @@ AbResult evaluateAb({
         AbRow(
           benchId: id,
           base: null,
-          head: median(h.nsPerIteration),
+          head: h.center,
           ci: null,
           verdict: AbVerdict.added,
         ),
       );
     } else {
       if (b.checksum != h.checksum) mismatches.add(id);
-      final ci = bootstrapMedianRatio(
-        b.nsPerIteration,
-        h.nsPerIteration,
-        resamples: resamples,
-      );
+      final bg = b.byVariant;
+      final hg = h.byVariant;
+      final ci = bg.length == 1 && hg.length == 1
+          ? bootstrapMedianRatio(bg.single, hg.single, resamples: resamples)
+          : bootstrapMedianOfMediansRatio(bg, hg, resamples: resamples);
       rows.add(
         AbRow(
           benchId: id,
           base: bm,
-          head: median(h.nsPerIteration),
+          head: h.center,
           ci: ci,
           verdict: decideAb(ci, threshold: threshold),
         ),
@@ -219,8 +254,13 @@ String _time(double? ns) {
   return '${ns.toStringAsFixed(0)} ns';
 }
 
-/// Relatório Markdown do modo `ab`.
-String renderAbReport(AbResult r, {required int rounds}) {
+/// Relatório Markdown do modo `ab`; com [layoutVariants] > 1, cita os
+/// deslocamentos de código.
+String renderAbReport(
+  AbResult r, {
+  required int rounds,
+  int layoutVariants = 1,
+}) {
   final b = StringBuffer()
     ..writeln('# Comparação de tempo (A/B)')
     ..writeln()
@@ -230,6 +270,14 @@ String renderAbReport(AbResult r, {required int rounds}) {
       'reprova se o IC fica inteiro acima de +${(r.threshold * 100).toStringAsFixed(0)}%',
     )
     ..writeln();
+  if (layoutVariants > 1) {
+    b
+      ..writeln(
+        '$layoutVariants deslocamentos de código por lado; mediana das '
+        'medianas por deslocamento',
+      )
+      ..writeln();
+  }
   for (final note in r.notes) {
     b.writeln('> $note');
   }
@@ -302,7 +350,7 @@ Future<TimedRun> _timed(
 int _sameChecksum(String id, String side, int? previous, int current) {
   if (previous != null && previous != current) {
     throw MeasurementFailure(
-      '$id: checksum instável na $side entre rodadas ($previous e $current)',
+      '$id: checksum instável na $side entre rodadas ou deslocamentos ($previous e $current)',
     );
   }
   return current;
@@ -339,11 +387,35 @@ Future<bool> baseSupportsTiming(
   );
 }
 
+/// Confere [rounds] e [layoutVariants] do modo `ab`: `layoutVariants ≥ 1`,
+/// `rounds ≥ 3`, múltiplo de `layoutVariants` e ≥ `2 × layoutVariants` (cada
+/// deslocamento com rodadas nas duas ordens). Devolve a mensagem do problema,
+/// ou `null` se válidos.
+String? checkAbRounds(int rounds, int layoutVariants) {
+  if (layoutVariants < 1) return 'layout-variants < 1';
+  if (rounds < 3) return 'rounds < 3';
+  if (rounds % layoutVariants != 0 || rounds < 2 * layoutVariants) {
+    return 'rounds ($rounds) deve ser múltiplo de layout-variants '
+        '($layoutVariants) e ≥ ${2 * layoutVariants}';
+  }
+  return null;
+}
+
 /// Executa o modo `ab`: mede [baseRef] e [headRef] em [rounds] rodadas
 /// intercaladas e decide o gate.
 ///
-/// Para cada benchmark, `k` é calibrado no head para ~200 ms por amostra
-/// (a mesma `k` nos dois lados) e cada rodada roda a base e depois o head.
+/// Cada lado é compilado em [layoutVariants] deslocamentos de código (ver
+/// `layout_variants.dart`); a rodada `i` usa a variante
+/// `i % layoutVariants` nos dois lados, e o gate compara a mediana das
+/// medianas por deslocamento ([evaluateAb]). Com `layoutVariants = 1`, é o
+/// gate antigo (um executável por lado, mediana simples). [rounds] precisa
+/// passar em [checkAbRounds].
+///
+/// Para cada benchmark, `k` é calibrado na variante 0 do head para ~200 ms
+/// por amostra (a mesma `k` nos dois lados e em todas as variantes). A ordem
+/// alterna entre base → head e head → base a cada rodada do mesmo
+/// deslocamento (ABBA dentro de cada variante). O checksum precisa ser o
+/// mesmo em todas as rodadas e variantes de um lado.
 /// Cada amostra é o tempo de relógio das iterações 2 a `k`, medido dentro do
 /// `bench_runner` (`--timing`): partida do processo, `setUp` e a iteração de
 /// aquecimento ficam fora, então não há `noop` a descontar. [shard] mede só
@@ -359,28 +431,33 @@ Future<int> runAb({
   List<String> only = const [],
   Shard shard = Shard.all,
   Duration timeout = defaultAbTimeout,
+  int layoutVariants = defaultLayoutVariants,
   StringSink? log,
 }) {
   final logSink = log ?? stderr;
   return runSession('galley-ab-', log: logSink, (session) async {
-    if (rounds < 3) {
-      throw ArgumentError.value(rounds, 'rounds', 'exige ≥ 3 rodadas');
-    }
+    final problem = checkAbRounds(rounds, layoutVariants);
+    if (problem != null) throw ArgumentError(problem);
     final v = await session.prepare(
       baseRef: baseRef,
       headRef: headRef,
       only: only,
       shard: shard,
+      layoutVariants: layoutVariants,
     );
     final notes = [...v.notes];
-    var baseExe = v.baseExe;
-    if (baseExe != null &&
-        !await baseSupportsTiming(baseExe, v.baseWorkDir, timeout: timeout)) {
+    var baseExes = v.baseExes;
+    if (baseExes != null &&
+        !await baseSupportsTiming(
+          baseExes.first,
+          v.baseWorkDir,
+          timeout: timeout,
+        )) {
       notes.add(
         'O bench_runner da base ($baseRef) não aceita `--timing`: todos os '
         'benchmarks do head entram como `added`.',
       );
-      baseExe = null;
+      baseExes = null;
     }
 
     final base = <String, AbSamples>{};
@@ -396,45 +473,66 @@ Future<int> runAb({
       );
       final k = calibrateIterations(probe.ns / (_calibrationIterations - 1));
       // Quem aceita --timing também tem --list (Task 5), logo baseIds existe.
-      final onBase = baseExe != null && (v.baseIds?.contains(id) ?? false);
+      final onBase = baseExes != null && (v.baseIds?.contains(id) ?? false);
       final baseSamples = <double>[];
       final headSamples = <double>[];
+      final baseVariants = <int>[];
+      final headVariants = <int>[];
       int? baseSum;
       int? headSum;
       // Aquecimento da base (simétrico à calibração do head), descartado.
-      if (onBase) await _timed(baseExe, id, k, v.baseWorkDir, timeout);
-      Future<void> sampleBase() async {
-        final r = await _timed(baseExe!, id, k, v.baseWorkDir, timeout);
+      if (onBase) await _timed(baseExes.first, id, k, v.baseWorkDir, timeout);
+      Future<void> sampleBase(int variant) async {
+        final r = await _timed(
+          baseExes![variant],
+          id,
+          k,
+          v.baseWorkDir,
+          timeout,
+        );
         baseSum = _sameChecksum(id, 'base', baseSum, r.checksum);
         baseSamples.add(r.ns / (k - 1));
+        baseVariants.add(variant);
       }
 
-      Future<void> sampleHead() async {
-        final r = await _timed(v.headExe, id, k, v.headWorkDir, timeout);
+      Future<void> sampleHead(int variant) async {
+        final r = await _timed(
+          v.headExes[variant],
+          id,
+          k,
+          v.headWorkDir,
+          timeout,
+        );
         headSum = _sameChecksum(id, 'head', headSum, r.checksum);
         headSamples.add(r.ns / (k - 1));
+        headVariants.add(variant);
       }
 
-      // ABBA: a ordem alterna a cada rodada para cancelar efeitos de posição.
       for (var i = 0; i < rounds; i++) {
-        if (i.isEven) {
-          if (onBase) await sampleBase();
-          await sampleHead();
+        final variant = i % layoutVariants;
+        // ABBA dentro de cada deslocamento: a ordem alterna a cada rodada da
+        // mesma variante, para cancelar efeitos de posição sem amarrar uma
+        // ordem a uma variante.
+        if ((i ~/ layoutVariants).isEven) {
+          if (onBase) await sampleBase(variant);
+          await sampleHead(variant);
         } else {
-          await sampleHead();
-          if (onBase) await sampleBase();
+          await sampleHead(variant);
+          if (onBase) await sampleBase(variant);
         }
       }
       head[id] = AbSamples(
         iterations: k,
         checksum: headSum!,
         nsPerIteration: headSamples,
+        variants: headVariants,
       );
       if (baseSamples.isNotEmpty) {
         base[id] = AbSamples(
           iterations: k,
           checksum: baseSum!,
           nsPerIteration: baseSamples,
+          variants: baseVariants,
         );
       }
     }
@@ -450,7 +548,11 @@ Future<int> runAb({
     }
 
     final result = evaluateAb(base: base, head: head, notes: notes);
-    final report = renderAbReport(result, rounds: rounds);
+    final report = renderAbReport(
+      result,
+      rounds: rounds,
+      layoutVariants: layoutVariants,
+    );
     if (outPath != null) {
       await File(outPath).writeAsString(
         const JsonEncoder.withIndent('  ').convert(result.toBmf()),
