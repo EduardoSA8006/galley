@@ -540,6 +540,171 @@ void main() {
       expect(r.parts.single.lineCount, 1);
     });
   });
+
+  group('Fix round 1', () {
+    const tall = {
+      'OEBPS/text/t.png': ImageSize(800, 1600),
+      'OEBPS/text/i.png': ImageSize(30, 20),
+    };
+
+    /// Nenhuma página vazia nem só com fundos/bordas.
+    void noBlankPages(_Run r) {
+      for (var i = 0; i < r.pages.length; i++) {
+        final p = r.pages[i];
+        final real =
+            p.positions.isNotEmpty ||
+            p.items.any((e) => e is! BoxDecorationItem);
+        expect(real, isTrue, reason: 'página $i sem conteúdo');
+      }
+    }
+
+    /// Nenhuma imagem cortada pela página.
+    void noCutImages(_Run r, double h) {
+      for (final p in r.pages) {
+        for (final im in p.items.whereType<ImageItem>()) {
+          expect(im.rect.top, greaterThanOrEqualTo(-0.01));
+          expect(im.rect.bottom, lessThanOrEqualTo(h + 0.01));
+        }
+      }
+    }
+
+    test('I1: div com padding e imagem de página inteira → 2 páginas, '
+        'imagem reduzida (Carry T8)', () {
+      final r = _layout(
+        '<p>texto</p><div style="padding:10px">'
+        '<img style="display:block" src="t.png"/></div>',
+        sizes: tall,
+      );
+      expect(r.pages, hasLength(2));
+      noBlankPages(r);
+      noCutImages(r, _h);
+      final image = r.pages[1].items.whereType<ImageItem>().single;
+      expect(image.rect.top, closeTo(10, 1e-6));
+      expect(image.rect.bottom, closeTo(_h, 1e-6));
+    });
+
+    test('I1: com borda em cima idem', () {
+      final r = _layout(
+        '<p>texto</p><div style="border-top:4px solid;padding-top:6px">'
+        '<img style="display:block" src="t.png"/></div>',
+        sizes: tall,
+      );
+      expect(r.pages, hasLength(2));
+      noBlankPages(r);
+      noCutImages(r, _h);
+    });
+
+    for (final h in const [20.0, 100.0]) {
+      test('I1: imagens em linha em páginas de ${h.toInt()} px não são '
+          'cortadas nem deixam página em branco', () {
+        final r = _layout(
+          '<p>texto</p><div style="padding:6px">'
+          '<p><img src="i.png"/> aaaa</p></div>'
+          '<div style="padding:6px"><p><img src="t.png"/></p></div>'
+          '<p>fim</p>',
+          sizes: tall,
+          height: h,
+        );
+        noBlankPages(r);
+        noCutImages(r, h);
+        expect(r.textOf(r.pages.last.positions.last), 'fim');
+      });
+    }
+
+    final atom = 'aaaa bbbb cccc ' * 1000;
+    for (final (name, body) in [
+      (
+        'tabela aninhada',
+        '<p>antes</p><table><tr><td><table><tr><td>$atom</td></tr></table>'
+            '</td></tr></table><p>depois</p>',
+      ),
+      (
+        'inline-block na célula',
+        '<table><tr><td><span style="display:inline-block">$atom</span>'
+            '</td></tr></table><p>depois</p>',
+      ),
+    ]) {
+      test('I2: átomo maior que a página numa célula ($name): sem página '
+          'só com bordas', () {
+        final r = _layout(body, css: '$_css td{border:1px solid;padding:3px}');
+        noBlankPages(r);
+        expect(r.pages.length, lessThanOrEqualTo(3));
+        expect(r.textOf(r.pages.last.positions.last), 'depois');
+      });
+    }
+
+    test('tabela abaixo do padding numa página vazia, 1ª linha não cabe no '
+        'resto: termina sem perder texto nem página só com bordas', () {
+      final r = _layout(
+        '<div style="padding:8px"><table style="border-spacing:0">'
+        '<tr><td>aaaa</td></tr><tr><td>bbbb</td></tr></table></div>',
+        css: '$_css td{padding:0;border:0}',
+        height: 20,
+      );
+      noBlankPages(r);
+      final texts = [
+        for (final p in r.pages)
+          for (final s in p.positions) r.textOf(s),
+      ];
+      expect(texts, ['aaaa', 'bbbb']);
+      expect(r.pages.length, lessThanOrEqualTo(3));
+    });
+
+    for (final side in ['top', 'bottom']) {
+      test('legenda ($side) mais alta que a página corre partida entre as '
+          'linhas, sem recorte', () {
+        final r = _layout(
+          '<p>antes</p><table style="width:60px;caption-side:$side">'
+          '<caption>${'aaaa ' * 20}</caption><tr><td>x</td></tr></table>'
+          '<p>depois</p>',
+          height: 100,
+        );
+        noBlankPages(r);
+        var words = 0;
+        for (final p in r.pages) {
+          for (final s in p.positions) {
+            expect(s.rect.top, greaterThanOrEqualTo(-0.01));
+            expect(s.rect.bottom, lessThanOrEqualTo(100.01));
+            if (r.textOf(s).trim() == 'aaaa') words++;
+          }
+        }
+        expect(words, 20);
+        expect(r.pages.last.positions.map(r.textOf), contains('depois'));
+      });
+    }
+
+    test('M1: margem do primeiro bloco maior que a página não gera página '
+        'vazia', () {
+      final r = _layout('<p style="margin-top:1000px">x</p><p>y</p>');
+      expect(r.pages, hasLength(1));
+      noBlankPages(r);
+      final r2 = _layout('<p>a</p><p style="margin-top:3000px">x</p>');
+      noBlankPages(r2);
+      expect(r2.lines, [1, 1]);
+    });
+
+    test('M3: célula gigante em tempo linear (como num div)', () {
+      int ms(String body) {
+        var best = 1 << 30;
+        for (var k = 0; k < 2; k++) {
+          final sw = Stopwatch()..start();
+          _layout(body);
+          if (sw.elapsedMilliseconds < best) best = sw.elapsedMilliseconds;
+        }
+        return best;
+      }
+
+      final cell = List.filled(12000, '<p>aaaa bbbb cccc</p>').join();
+      final table = ms('<table><tr><td>$cell</td></tr></table>');
+      final div = ms('<div>$cell</div>');
+      // Antes: 12× o div (quadrático); linear fica na mesma ordem.
+      expect(
+        table,
+        lessThan(4 * div + 300),
+        reason: 'tabela $table ms, div $div ms',
+      );
+    });
+  });
 }
 
 TableBox _firstTable(TestChapter c) {

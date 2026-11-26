@@ -514,6 +514,9 @@ final class TableLayouter {
   late final int _rows;
   late final bool _collapse;
   late final bool _captionBottom;
+
+  /// A legenda fica embaixo da tabela (`caption-side: bottom`).
+  bool get captionBottom => _captionBottom;
   late final bool _fixed;
   late final ComputedStyle? _tableStyle;
   late final _Sides _tableSides;
@@ -1702,7 +1705,13 @@ final class TableFragmenter {
         continue;
       }
       if (top >= f1 - _kBreakEpsilon) break;
-      if (atTop && top <= f0 + _kBreakEpsilon) {
+      // No topo de um fragmentador, um item mais alto que um fragmentador
+      // inteiro vai já (recortado) se é o primeiro da célula aqui, mesmo
+      // abaixo do recuo da célula: empurrá-lo só deixaria um fragmento com
+      // as bordas da célula e nada dentro (Fix round 1, I2).
+      if (atTop &&
+          (top <= f0 + _kBreakEpsilon ||
+              (k == first && bottom - top > _pageHeight + _kBreakEpsilon))) {
         // Item mais alto que o fragmentador: vai sozinho, recortado; a
         // sobra recortada não ocupa espaço (os itens seguintes sobem).
         k++;

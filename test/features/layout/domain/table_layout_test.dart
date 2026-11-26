@@ -179,7 +179,10 @@ void _checkParts(
             lessThanOrEqualTo(frag.height + 0.01),
             reason: '$part item $k cruza o fim (altura ${frag.height})',
           );
-        } else {
+        } else if (k != part.firstLine) {
+          // Fix round 1 da Task 11 (I2): o item alto pode ficar abaixo do
+          // recuo da célula se é o primeiro dela no fragmento (senão sairia
+          // um fragmento só com as bordas da célula).
           expect(top, closeTo(0, 0.01), reason: 'item alto fora do topo');
         }
       }
