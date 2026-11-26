@@ -228,6 +228,13 @@ const int _softHyphen = 0xAD;
 const int _objectReplacement = 0xFFFC;
 const double _epsilon = 1e-6;
 
+/// Janela da primeira medição, em linhas estimadas (parágrafos comuns cabem
+/// numa medição só).
+const int _firstWindowLines = 16;
+
+/// Janela depois de um corte interno, em linhas estimadas.
+const int _cutWindowLines = 2;
+
 /// Recorta sub-parágrafos de um [ParagraphSpec] sem varrer o texto a cada
 /// vez: as posições dos U+FFFC são indexadas uma vez.
 final class _SpecSource {
@@ -458,20 +465,69 @@ final class _LineLayouter {
 
   bool get _ltr => p.spec.direction == TextDirectionSpec.ltr;
 
+  /// Limite da próxima medição: começa em [_firstWindowLines] linhas
+  /// estimadas; depois de cada corte interno volta a [_cutWindowLines]; e
+  /// dobra a cada medição truncada consumida sem corte, até [chunk]. O
+  /// resultado é o mesmo de medir até [chunk]: de uma medição truncada só
+  /// se aceitam as linhas menos a última, e as quebras gulosas antes dela
+  /// não mudam. Assim o texto medido fica perto de 1× mesmo com cortes
+  /// seguidos (linha refeita, float).
+  int? _window;
+
+  /// Parágrafo medido ainda fora de [pieces] (descartado se algo lançar).
+  MeasuredParagraph? _pending;
+
   ParagraphLayout run(int from) {
     try {
       var start = from.clamp(0, n);
+      _window = _windowOf(_firstWindowLines);
       while (start < n && lines.length < maxLines) {
         final next = _step(start);
-        start = next > start ? next : _forceOne(start);
+        if (next > start) {
+          start = next;
+        } else {
+          start = _forceOne(start);
+          _cut();
+        }
       }
     } catch (_) {
+      _pending?.dispose();
       for (final piece in pieces) {
         piece.dispose();
       }
       rethrow;
     }
     return ParagraphLayout(pieces, lines);
+  }
+
+  /// Slot saneado: `left` não finito vale 0; largura NaN ou ≤ 0 vale 0
+  /// (o medidor põe ao menos um caractere por linha); infinita fica
+  /// infinita (medida sem limite, alinhada aqui).
+  LineSlot _slot(double top, double hint) {
+    final s = slots(top, hint);
+    final left = s.left.isFinite ? s.left : 0.0;
+    final width = _sanitize(s.width);
+    if (left == s.left && width == s.width) return s;
+    return LineSlot(left, width);
+  }
+
+  /// Houve um corte interno: a próxima medição usa a janela curta.
+  void _cut() => _window = _windowOf(_cutWindowLines);
+
+  /// Janela de cerca de [count] linhas (pela última linha aceita, ou pela
+  /// largura do slot e o avanço médio do estilo do bloco), limitada a
+  /// [chunk].
+  int _windowOf(int count) {
+    final last = lines.isEmpty ? null : lines.last;
+    var perLine = last == null ? 0 : last.sourceEnd - last.sourceStart;
+    if (perLine <= 0) {
+      final s = p.spec.baseStyle;
+      final advance = 0.5 * s.fontSize + s.letterSpacing;
+      final width = _sanitize(slots(top, _hint).width);
+      final estimate = advance > 0 ? width / advance : double.infinity;
+      perLine = estimate.isFinite ? estimate.ceil() : chunk;
+    }
+    return math.min(chunk, math.max(32, count * perLine));
   }
 
   int _add(MeasuredParagraph m) {
@@ -496,11 +552,6 @@ final class _LineLayouter {
     if (c >= 0xD800 && c <= 0xDBFF) end++;
     return end;
   }
-
-  MeasuredParagraph _measure(ParagraphSpec spec, double width) =>
-      measurer.layout(spec, p.noWrap ? double.infinity : width);
-
-  TextAlignSpec? get _measureAlign => p.noWrap ? TextAlignSpec.left : null;
 
   double _hyphenWidth(TextStyleSpec style) => _hyphenWidths[style] ??= () {
     final m = measurer.layout(
@@ -539,6 +590,7 @@ final class _LineLayouter {
   /// linha a medir.
   int _step(int start) {
     final first = start == 0 && (p.firstLineStyle != null || p.indent < 0);
+    if (first) _cut();
     TextStyleSpec Function(TextStyleSpec)? map;
     if (first && p.firstLineStyle != null) {
       map = _firstLineMap ??= _firstLineMapper(
@@ -548,25 +600,37 @@ final class _LineLayouter {
     }
     final indent = first && p.indent < 0 ? -p.indent : 0.0;
 
-    var limit = chunk;
-    var slot = slots(top, _hint);
+    var limit = _window!;
+    var slot = _slot(top, _hint);
     var retried = false;
     MeasuredParagraph m;
     int usable;
+    bool unbounded;
     while (true) {
+      unbounded = p.noWrap || slot.width.isInfinite;
       final end = _chunkEnd(start, limit);
-      final spec = src.sub(start, end, map: map, align: _measureAlign);
-      m = _measure(spec, _sanitize(slot.width) + indent);
+      final spec = src.sub(
+        start,
+        end,
+        map: map,
+        align: unbounded ? TextAlignSpec.left : null,
+      );
+      m = _pending = measurer.layout(
+        spec,
+        unbounded ? double.infinity : slot.width + indent,
+      );
       usable = end < n ? m.lineCount - 1 : m.lineCount;
       if (usable <= 0) {
+        _pending = null;
         m.dispose();
         limit *= 2;
         continue;
       }
       if (!retried) {
         retried = true;
-        final again = slots(top, m.lineAt(0).height);
+        final again = _slot(top, m.lineAt(0).height);
         if (again != slot) {
+          _pending = null;
           m.dispose();
           slot = again;
           continue;
@@ -574,19 +638,31 @@ final class _LineLayouter {
       }
       break;
     }
+    _pending = null;
     final piece = _add(m);
     if (first) usable = 1;
-    final width = _sanitize(slot.width) + indent;
+    final width = slot.width + indent;
     final left = slot.left - (indent > 0 && _ltr ? indent : 0);
+    final truncated = start + m.lineAt(m.lineCount - 1).end < n;
 
     for (var i = 0; i < usable; i++) {
       final info = m.lineAt(i);
       final lineStart = start + info.start;
       if (lines.length >= maxLines) return lineStart;
-      if (i > 0 && slots(top, info.height) != slot) return lineStart;
+      if (i > 0 && _slot(top, info.height) != slot) {
+        _cut();
+        return lineStart;
+      }
       final lineEnd = start + info.end;
-      if (!p.noWrap && _endsWithShy(lineEnd)) {
-        final hyphen = _hyphenWidth(src.styleAt(lineEnd - 1));
+      if (_onlyShy(lineStart, lineEnd)) {
+        // Linha só com U+00AD (slot menor que um caractere): nunca vira
+        // uma linha só com "-"; avança o mínimo de um caractere visível.
+        final next = _forceOne(lineStart);
+        _cut();
+        return next;
+      }
+      if (!unbounded && _endsWithShy(lineEnd)) {
+        final hyphen = _hyphenWidth(_styleFor(lineEnd - 1, map));
         if (info.width + hyphen <= width + _epsilon) {
           _remount(
             piece,
@@ -602,15 +678,43 @@ final class _LineLayouter {
           );
           continue;
         }
-        return _redo(lineStart, lineEnd, left, width, hyphen, map);
+        final next = _redo(lineStart, lineEnd, left, width, hyphen, map);
+        _cut();
+        return next;
       }
-      _plain(piece, i, info, lineStart, lineEnd, left, width);
+      _plain(piece, i, info, lineStart, lineEnd, left, width, unbounded);
+    }
+    if (first) {
+      // Só a linha 0 foi aceita; o resto do bloco começa como um bloco novo.
+      _window = _windowOf(_firstWindowLines);
+    } else if (truncated) {
+      // Janela consumida sem corte: dobra.
+      _window = math.min(chunk, 2 * _window!);
     }
     return start + m.lineAt(usable - 1).end;
   }
 
   bool _endsWithShy(int end) =>
       end > 0 && end < n && text.codeUnitAt(end - 1) == _softHyphen;
+
+  /// `[start, end)` só tem U+00AD (e não é o fim do texto).
+  bool _onlyShy(int start, int end) {
+    if (end >= n || end <= start) return false;
+    for (var k = start; k < end; k++) {
+      if (text.codeUnitAt(k) != _softHyphen) return false;
+    }
+    return true;
+  }
+
+  /// Estilo, como desenhado, do caractere em [offset] (com o `::first-line`
+  /// quando [map] é dado) — o mesmo da remontagem.
+  TextStyleSpec _styleFor(
+    int offset,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final s = src.styleAt(offset);
+    return map == null ? s : map(s);
+  }
 
   void _push(LaidLine line) {
     lines.add(line);
@@ -626,6 +730,7 @@ final class _LineLayouter {
     int sourceEnd,
     double left,
     double width,
+    bool unbounded,
   ) {
     _push(
       LaidLine(
@@ -636,7 +741,7 @@ final class _LineLayouter {
         top: top,
         height: info.height,
         baseline: top + info.baseline - info.top,
-        left: left + (p.noWrap ? _alignOffset(width, info.width) : info.left),
+        left: left + (unbounded ? _alignOffset(width, info.width) : info.left),
         width: info.width,
       ),
     );
@@ -714,9 +819,10 @@ final class _LineLayouter {
     final piece = _add(m);
     final info = m.lineAt(0);
     final end = lineStart + info.end;
+    if (_onlyShy(lineStart, end)) return _forceOne(lineStart);
     if (_endsWithShy(end)) {
       // Raro (estilos diferentes no fim): o hífen vale mesmo passando.
-      final h = _hyphenWidth(src.styleAt(end - 1));
+      final h = _hyphenWidth(_styleFor(end - 1, map));
       _remount(
         piece,
         0,
@@ -761,20 +867,25 @@ final class _LineLayouter {
     return end;
   }
 
-  /// Salvaguarda: o medidor não avançou; aceita um caractere (ou par
-  /// substituto) como linha própria.
+  /// Salvaguarda: o medidor não avançou (ou deu uma linha só com U+00AD);
+  /// aceita os U+00AD iniciais e um caractere (ou par substituto) como
+  /// linha própria.
   int _forceOne(int start) {
-    var end = start + 1;
-    final c = text.codeUnitAt(start);
+    var end = start;
+    while (end < n - 1 && text.codeUnitAt(end) == _softHyphen) {
+      end++;
+    }
+    final c = text.codeUnitAt(end);
+    end++;
     if (c >= 0xD800 && c <= 0xDBFF && end < n) end++;
-    final slot = slots(top, _hint);
+    final slot = _slot(top, _hint);
     final m = measurer.layout(
       src.sub(start, end, align: TextAlignSpec.left),
       double.infinity,
     );
     final piece = _add(m);
     final info = m.lineAt(0);
-    final width = _sanitize(slot.width);
+    final width = slot.width;
     _push(
       LaidLine(
         piece: piece,

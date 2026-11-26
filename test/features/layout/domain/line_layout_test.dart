@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -180,8 +181,8 @@ void main() {
         expect(l.lines[i].sourceEnd - l.lines[i].sourceStart, 50);
       }
       expect(l.lines[6].top, closeTo(6 * 19.2, 1e-6));
-      expect(l.pieces, hasLength(2));
-      expect(l.lines[6].piece, 1);
+      // Novo pedaço na fronteira do float.
+      expect(l.lines[6].piece, greaterThan(l.lines[5].piece));
       expect(l.lines[6].lineInPiece, 0);
       // O segundo pedaço declara a direção explicitamente.
       expect(spy.specs[1].direction, TextDirectionSpec.ltr);
@@ -344,4 +345,168 @@ void main() {
       expect(tail.runs.every((r) => r.style.wordSpacing == 2), isTrue);
     });
   });
+
+  group('fix round 1', () {
+    test('I1: hífen da linha 0 medido com o estilo do ::first-line', () {
+      final spy = SpyMeasurer();
+      final p = paragraphOf(
+        '<p style="text-align:justify">${'aaaa ' * 4}bbb­cccc '
+        '${wordsForLines(1)}</p>',
+        css: 'body{margin:0} p{margin:0} p::first-line{letter-spacing:8px}',
+      );
+      final l = lay(p, measurer: spy);
+      final line0 = l.lines[0];
+      expect(line0.hyphenated, isTrue);
+      expect(line0.sourceEnd, 24);
+      // 23 × 16 + hífen 16 = 384; 4 espaços × 4,0 → 400, sem passar.
+      expect(line0.width, lessThanOrEqualTo(400 + 1e-6));
+      expect(line0.width, closeTo(400, 1e-6));
+      final remount = spy.specs.singleWhere(isRemount);
+      expect(remount.runs.last.style.letterSpacing, 8);
+      expect(remount.runs.first.style.wordSpacing, closeTo(4, 1e-9));
+    });
+
+    for (final size in [5000, 50000]) {
+      test('I2: linhas refeitas em sequência medem ≤ 2× o texto ($size)', () {
+        final unit = '${'aaaa ' * 9}bbbbb­cccccc ';
+        final body = (unit * (size ~/ unit.length + 1)).substring(0, size);
+        final p = paragraphOf('<p>$body</p>');
+        final spy = SpyMeasurer();
+        final l = lay(p, measurer: spy);
+        final measured = spy.specs.fold<int>(0, (a, s) => a + s.text.length);
+        expect(measured, lessThanOrEqualTo(2 * p.spec.text.length));
+        expectCoverage(l, p.spec.text.length);
+        expect(l.lines.where((x) => x.hyphenated), isNotEmpty);
+        // Referência sem janela: uma chamada por linha, cada uma medindo o
+        // restante inteiro (até o limite de pedaço).
+        var from = 0;
+        var k = 0;
+        while (from < p.spec.text.length) {
+          final one = lay(p, fromSourceOffset: from, maxLines: 1);
+          final a = one.lines.single;
+          final b = l.lines[k++];
+          expect(
+            (b.sourceStart, b.sourceEnd, b.hyphenated, b.width),
+            (a.sourceStart, a.sourceEnd, a.hyphenated, a.width),
+            reason: 'linha ${k - 1}',
+          );
+          from = a.sourceEnd;
+          one.dispose();
+        }
+        expect(k, l.lines.length);
+      });
+    }
+
+    test('slot NaN/infinito/≤ 0 saneado; slot 0 sem linha só de "-"', () {
+      final p = paragraphOf('<p>ab­cd ef­gh</p>');
+      for (final w in [0.0, -3.0, double.nan, double.negativeInfinity]) {
+        final spy = SpyMeasurer();
+        final l = lay(p, measurer: spy, slots: fixedSlot(w));
+        expectCoverage(l, p.spec.text.length);
+        for (final line in l.lines) {
+          final t = textOf(p, line).replaceAll('­', '').trim();
+          expect(t, isNotEmpty, reason: '$w: $line');
+        }
+        expect(spy.specs.where(isRemount), isEmpty, reason: '$w');
+      }
+      final inf = lay(p, slots: fixedSlot(double.infinity));
+      expect(inf.lines, hasLength(1));
+      expect(inf.lines.single.left, 0);
+      final nanLeft = lay(p, slots: (t, h) => const LineSlot(double.nan, 400));
+      expect(nanLeft.lines.single.left, 0);
+    });
+
+    test('float com slot NaN não fica quadrático', () {
+      final p = paragraphOf('<p>${wordsForLines(40)}</p>');
+      final spy = SpyMeasurer();
+      lay(
+        p,
+        measurer: spy,
+        slots: (t, h) => LineSlot(0, t < 200 ? double.nan : 400),
+      );
+      final measured = spy.specs.fold<int>(0, (a, s) => a + s.text.length);
+      expect(measured, lessThanOrEqualTo(3 * p.spec.text.length));
+    });
+
+    test('medidor ou slots que lançam: tudo descartado', () {
+      final p = paragraphOf(
+        '<p style="text-align:justify">${'aaaa ' * 8}bbbbbb­cccccc '
+        '${'aaaa ' * 9}bbbbb­cccccc ${wordsForLines(4)}</p>',
+      );
+      LineSlots floatSlots() =>
+          (t, h) => t < 60 ? const LineSlot(50, 350) : const LineSlot(0, 400);
+      for (var k = 1; k < 40; k++) {
+        final m = TrackingMeasurer(throwAt: k);
+        try {
+          lay(p, measurer: m, slots: floatSlots()).dispose();
+        } on StateError catch (_) {}
+        expect(m.disposed, m.created, reason: 'medidor lança na chamada $k');
+      }
+      for (var k = 1; k < 40; k++) {
+        final m = TrackingMeasurer();
+        var calls = 0;
+        final inner = floatSlots();
+        LineSlot slots(double t, double h) {
+          if (++calls == k) throw StateError('slots');
+          return inner(t, h);
+        }
+
+        try {
+          lay(p, measurer: m, slots: slots).dispose();
+        } on StateError catch (_) {}
+        expect(m.disposed, m.created, reason: 'slots lança na chamada $k');
+      }
+    });
+  });
+}
+
+/// Medidor que conta parágrafos vivos e pode lançar na chamada [throwAt].
+final class TrackingMeasurer implements TextMeasurer {
+  TrackingMeasurer({this.throwAt = -1});
+
+  final int throwAt;
+  final FakeTextMeasurer inner = FakeTextMeasurer();
+  int calls = 0;
+  int created = 0;
+  int disposed = 0;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    if (++calls == throwAt) throw StateError('medidor');
+    created++;
+    return _Tracked(this, inner.layout(spec, width));
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      throw UnimplementedError();
+}
+
+final class _Tracked implements MeasuredParagraph {
+  _Tracked(this.owner, this.inner);
+
+  final TrackingMeasurer owner;
+  final MeasuredParagraph inner;
+
+  @override
+  double get width => inner.width;
+  @override
+  double get height => inner.height;
+  @override
+  int get lineCount => inner.lineCount;
+  @override
+  LineInfo lineAt(int index) => inner.lineAt(index);
+  @override
+  int lineNumberAt(int offset) => inner.lineNumberAt(offset);
+  @override
+  List<LayoutRect> get placeholderBoxes => inner.placeholderBoxes;
+  @override
+  double get minIntrinsicWidth => inner.minIntrinsicWidth;
+  @override
+  double get maxIntrinsicWidth => inner.maxIntrinsicWidth;
+  @override
+  void dispose() {
+    owner.disposed++;
+    inner.dispose();
+  }
 }
