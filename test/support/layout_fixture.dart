@@ -1,4 +1,20 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/domain/box_builder.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/data/book_style_context.dart';
+import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/restyle.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
+
+import 'style_fixture.dart' show checkedMatch, checkedStyle;
 
 /// Largura da área de conteúdo da página padrão dos testes de layout
 /// (448 × 624 com margens 24).
@@ -34,3 +50,70 @@ ParagraphSpec plainParagraph(
   align: align,
   baseStyle: style,
 );
+
+/// Ambiente de estilo dos testes de layout: página 448 × 624.
+const StyleEnvironment kLayoutTestEnvironment = StyleEnvironment(
+  pageWidth: 448,
+  pageHeight: 624,
+);
+
+/// Capítulo de teste: o documento lido e o estilo calculado.
+final class TestChapter {
+  /// Cria o capítulo.
+  TestChapter(this.document, this.styled);
+
+  /// O documento (SP3).
+  final ParsedDocument document;
+
+  /// O estilo (SP4).
+  final StyledDocument styled;
+
+  /// Árvore de caixas do capítulo; diagnósticos em [sink].
+  BoxTree boxes({DiagnosticSink sink = const NullDiagnosticSink()}) =>
+      buildBoxTree(document, styled, sink: sink);
+}
+
+/// Capítulo com [body] dentro de `<body>` e a folha [css] num `<style>`,
+/// com a folha padrão real, na página 448 × 624 e com as preferências
+/// [prefs]. [path] é o caminho do documento; [mediaType] `text/html` usa o
+/// modo tolerante do SP3. Falha o teste em erro interno do estilo.
+TestChapter chapter(
+  String body, {
+  String css = 'body{margin:0} p{margin:0}',
+  ReaderPreferences prefs = ReaderPreferences.none,
+  String path = 'OEBPS/text/ch.xhtml',
+  String mediaType = 'application/xhtml+xml',
+}) => chapterSource(
+  '<html xmlns="http://www.w3.org/1999/xhtml" '
+  'xmlns:epub="http://www.idpf.org/2007/ops"><head>'
+  '<style>$css</style></head><body>$body</body></html>',
+  prefs: prefs,
+  path: path,
+  mediaType: mediaType,
+);
+
+/// Como [chapter], com o documento [source] inteiro.
+TestChapter chapterSource(
+  String source, {
+  ReaderPreferences prefs = ReaderPreferences.none,
+  String path = 'OEBPS/text/ch.xhtml',
+  String mediaType = 'application/xhtml+xml',
+}) {
+  final document = parseDocumentBytes(
+    Uint8List.fromList(utf8.encode(source)),
+    path: path,
+    mediaType: mediaType,
+  );
+  final context = BookStyleContext(resolve: (_) => null, bookKey: 'livro');
+  final matched = checkedMatch(
+    matchDocument(context, document, kLayoutTestEnvironment),
+  );
+  return TestChapter(document, checkedStyle(restyle(matched, prefs)));
+}
+
+/// Só o estilo de [chapter] (folha padrão real, página 448 × 624).
+StyledDocument styledChapter(
+  String body, {
+  String css = 'body{margin:0} p{margin:0}',
+  ReaderPreferences prefs = ReaderPreferences.none,
+}) => chapter(body, css: css, prefs: prefs).styled;
