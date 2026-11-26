@@ -4,7 +4,7 @@ import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../domain/models/navigation.dart';
-import '../path/epub_path.dart';
+import '../../../../core/path/epub_path.dart';
 
 const String _opsNamespace = 'http://www.idpf.org/2007/ops';
 

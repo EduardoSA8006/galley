@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
-import '../../container/data/path/epub_path.dart';
+import '../../../core/path/epub_path.dart';
 import '../domain/css_value.dart';
 import '../domain/properties.dart';
 import '../domain/selector.dart';

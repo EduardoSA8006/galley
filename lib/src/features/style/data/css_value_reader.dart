@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import '../../container/data/path/epub_path.dart';
+import '../../../core/path/epub_path.dart';
 import '../domain/css_value.dart';
 import 'css_tokenizer.dart';
 
