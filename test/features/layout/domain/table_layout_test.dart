@@ -111,37 +111,60 @@ List<TableFragment> _fragments(
   return out;
 }
 
-/// Confere a regra das partes: nenhuma linha cruza o fim do fragmento
-/// (salvo [forced], uma linha sozinha), e as partes de cada célula
-/// partida cobrem todas as linhas dela, em ordem, sem repetir.
+/// Fragmentador de [g] com os itens do medidor falso.
+TableFragmenter _fragmenter(
+  _Fake fake,
+  TableGeometry g, {
+  double page = kTestContentHeight,
+  DiagnosticSink sink = const NullDiagnosticSink(),
+  TableCellLines? lines,
+}) => TableFragmenter(
+  g,
+  cellLines: lines ?? fake.linesOf(g),
+  fragmentainerHeight: page,
+  sink: sink,
+);
+
+/// Invariantes da fragmentação: nenhum item cruza o fim do fragmento
+/// (salvo um item mais alto que [page], sozinho no topo); nenhum
+/// fragmento de altura 0 com conteúdo; caixas dentro do fragmento; e as
+/// partes de cada célula cobrem todos os itens dela, em ordem, sem
+/// repetir.
 void _checkParts(
   TableGeometry g,
   TableCellLines lines,
   List<TableFragment> frags, {
-  bool forced = false,
+  double page = kTestContentHeight,
 }) {
   final nextLine = <int, int>{};
   for (final frag in frags) {
+    expect(frag.height, greaterThan(0), reason: 'fragmento vazio');
+    expect(frag.height, lessThanOrEqualTo(page + 0.01));
     for (final part in frag.parts) {
       final l = lines(part.cell);
       expect(part.firstLine, nextLine[part.cell] ?? 0, reason: '$part');
       nextLine[part.cell] = part.firstLine + part.lineCount;
+      expect(part.boxTop, greaterThanOrEqualTo(-1e-6), reason: '$part');
+      expect(part.boxBottom, lessThanOrEqualTo(frag.height + 0.01));
       for (var k = part.firstLine; k < part.firstLine + part.lineCount; k++) {
         final top = part.dy + l[k].$1;
         final bottom = part.dy + l[k].$2;
-        expect(top, greaterThanOrEqualTo(-1e-6), reason: '$part linha $k');
-        if (!(forced && part.lineCount == 1)) {
+        expect(top, greaterThanOrEqualTo(-0.01), reason: '$part item $k');
+        final tall = l[k].$2 - l[k].$1 > page;
+        if (!tall) {
           expect(
             bottom,
             lessThanOrEqualTo(frag.height + 0.01),
-            reason: '$part linha $k cruza o corte',
+            reason: '$part item $k cruza o fim (altura ${frag.height})',
           );
+        } else {
+          expect(top, closeTo(0, 0.01), reason: 'item alto fora do topo');
         }
       }
     }
   }
-  for (final MapEntry(key: cell, value: n) in nextLine.entries) {
-    expect(n, lines(cell).length, reason: 'célula $cell');
+  for (var i = 0; i < g.cells.length; i++) {
+    expect(nextLine[i] ?? 0, lines(i).length, reason: 'célula $i');
   }
 }
 
@@ -382,20 +405,11 @@ void main() {
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
       final sink = CollectingDiagnosticSink();
-      final f = TableFragmenter(g, cellLines: fake.linesOf(g), sink: sink);
-      final frags = _fragments(f);
-      expect(frags, hasLength(4));
-      for (final frag in frags) {
-        // Todo corte cai numa fronteira de linha (nenhuma dividida).
-        expect(
-          [...g.rowTops, g.height].any((y) => (y - frag.bottom).abs() < 0.01),
-          isTrue,
-          reason: 'corte em ${frag.bottom}',
-        );
-        expect(frag.parts, isEmpty);
-        expect(frag.height, lessThanOrEqualTo(576.01));
-      }
-      expect(frags.last.bottom, closeTo(g.height, 1e-9));
+      final frags = _fragments(_fragmenter(fake, g, sink: sink));
+      expect(frags.map((f) => f.rows.length), [30, 30, 30, 10]);
+      expect(frags[1].rows.first.top, 0);
+      expect(frags[1].rows.last.bottom, closeTo(576, 1e-6));
+      _checkParts(g, fake.linesOf(g), frags);
       expect(sink.diagnostics, isEmpty);
     });
 
@@ -406,9 +420,9 @@ void main() {
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
-      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
+      final f = _fragmenter(fake, g);
       expect(f.next(40, atTop: false).isEmpty, isTrue);
-      expect(f.next(576, atTop: true).bottom, closeTo(57.6, 1e-9));
+      expect(f.next(576, atTop: true).height, closeTo(57.6, 1e-9));
       expect(f.done, isTrue);
     });
 
@@ -423,12 +437,9 @@ void main() {
       final g = fake.layout(_firstTable(c), 400);
       expect(g.rowHeights.single, greaterThan(576));
       final sink = CollectingDiagnosticSink();
-      final f = TableFragmenter(g, cellLines: fake.linesOf(g), sink: sink);
-      final frags = _fragments(f);
+      final frags = _fragments(_fragmenter(fake, g, sink: sink));
       expect(frags.length, greaterThanOrEqualTo(2));
       _checkParts(g, fake.linesOf(g), frags);
-      // As células têm linhas de alturas diferentes (19,2 e 24): cada uma
-      // é cortada no seu próprio limite de linha.
       expect(frags.first.parts.map((p) => p.cell).toSet(), {0, 1, 2});
       expect(sink.diagnostics.map((d) => d.code), [
         DiagnosticCodes.layoutOversizedContent,
@@ -443,16 +454,30 @@ void main() {
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
-      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
-      final frags = _fragments(f);
+      final frags = _fragments(_fragmenter(fake, g));
       _checkParts(g, fake.linesOf(g), frags);
-      // Página 1: 30 linhas da célula; página 2: as 10 restantes (lead de
-      // 192 px) e 20 linhas da tabela.
+      // Página 1: 30 linhas da célula; página 2: as 10 restantes (192 px)
+      // e 20 linhas da tabela.
       expect(frags[0].parts.single.lineCount, 30);
-      expect(frags[1].lead, closeTo(192, 1e-6));
-      expect(frags[1].bottom - frags[1].top, closeTo(20 * 19.2, 1e-6));
-      expect(frags.last.bottom, closeTo(g.height, 1e-9));
+      expect(frags[1].rows.first.bottom, closeTo(192, 1e-6));
+      expect(frags[1].rows, hasLength(21));
     });
+
+    for (final n in [40, 80]) {
+      test('sonda: rowspan 2 com $n linhas e linha de baixo gigante', () {
+        final c = chapter(
+          '<table><tr><td rowspan="2">${wordsForLines(n)}</td><td>a</td>'
+          '</tr><tr><td>b</td></tr></table>',
+          css: _css,
+        );
+        final fake = _Fake(c);
+        final g = fake.layout(_firstTable(c), 400);
+        final frags = _fragments(_fragmenter(fake, g));
+        _checkParts(g, fake.linesOf(g), frags);
+        // O conteúdo da célula de rowspan cabe na tabela partida.
+        expect(frags, hasLength((n * 19.2 / 576).ceil()));
+      });
+    }
 
     test('rowspan atravessando o corte é partido por célula', () {
       final c = chapter(
@@ -462,24 +487,100 @@ void main() {
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
-      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
-      final frags = _fragments(f);
+      final frags = _fragments(_fragmenter(fake, g));
       expect(frags, hasLength(2));
       _checkParts(g, fake.linesOf(g), frags);
-      expect(frags[0].parts.single.cell, 0);
     });
 
-    test('linha de texto maior que a página vai sozinha', () {
+    test('item mais alto que a página vai sozinho no topo', () {
       final c = chapter(
         '<table><tr><td>${wordsForLines(40)}</td></tr></table>',
         css: _css,
       );
       final fake = _Fake(c);
       final g = fake.layout(_firstTable(c), 400);
-      final f = TableFragmenter(g, cellLines: fake.linesOf(g));
-      final frags = _fragments(f, page: 10);
+      final frags = _fragments(_fragmenter(fake, g, page: 10), page: 10);
       expect(frags, hasLength(40));
-      _checkParts(g, fake.linesOf(g), frags, forced: true);
+      _checkParts(g, fake.linesOf(g), frags, page: 10);
+    });
+
+    test('célula sem texto com height:1000px ocupa duas páginas', () {
+      final c = chapter(
+        '<table><tr><td style="height:1000px"></td><td>a</td></tr>'
+        '<tr><td>b</td><td>c</td></tr></table>',
+        css: _css,
+      );
+      final fake = _Fake(c);
+      final g = fake.layout(_firstTable(c), 400);
+      final frags = _fragments(_fragmenter(fake, g));
+      _checkParts(g, fake.linesOf(g), frags);
+      expect(frags.map((f) => f.height), [
+        576,
+        closeTo(1000 - 576 + 19.2, 1e-6),
+      ]);
+      expect(frags[1].tableBottom, closeTo(1000 - 576 + 19.2, 1e-6));
+    });
+
+    test('bloco atômico (imagem) de 500 px vai inteiro', () {
+      final c = chapter(
+        '<table><tr><td>${wordsForLines(20)}</td></tr></table>',
+        css: _css,
+      );
+      final fake = _Fake(c);
+      final g = fake.layout(_firstTable(c), 400);
+      // A célula: 20 linhas de texto e depois uma imagem de 500 px.
+      List<(double, double)> lines(int i) => [
+        for (var k = 0; k < 20; k++) (k * 19.2, (k + 1) * 19.2),
+        (384, 884),
+      ];
+      final frags = _fragments(_fragmenter(fake, g, lines: lines));
+      _checkParts(g, lines, frags);
+      expect(frags, hasLength(2));
+      expect(frags[0].parts.single.lineCount, 20);
+      expect(frags[1].parts.single.dy + 384, closeTo(0, 1e-6));
+      expect(frags[1].height, closeTo(500, 1e-6));
+    });
+
+    test('fuzz: rowspan, vertical-align e alturas variadas', () {
+      var seed = 12345;
+      int rnd(int n) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed % n;
+      }
+
+      const aligns = ['top', 'middle', 'bottom'];
+      for (var t = 0; t < 40; t++) {
+        final rows = 1 + rnd(8);
+        final cols = 1 + rnd(3);
+        final busy = List<int>.filled(cols, 0);
+        final html = StringBuffer('<table>');
+        for (var r = 0; r < rows; r++) {
+          html.write('<tr>');
+          for (var col = 0; col < cols; col++) {
+            if (busy[col] > r) continue;
+            final span = 1 + rnd(rows - r);
+            busy[col] = r + span;
+            final style = StringBuffer(
+              'vertical-align:${aligns[rnd(3)]};padding:${rnd(9)}px',
+            );
+            if (rnd(5) == 0) style.write(';height:${100 + rnd(900)}px');
+            final text = rnd(4) == 0
+                ? ''
+                : (rnd(2) == 0
+                      ? wordsForLines(1 + rnd(45))
+                      : 'z ${'zzzz ' * rnd(200)}');
+            html.write('<td rowspan="$span" style="$style">$text</td>');
+          }
+          html.write('</tr>');
+        }
+        html.write('</table>');
+        final c = chapter(html.toString(), css: _css);
+        final fake = _Fake(c);
+        final g = fake.layout(_firstTable(c), 400);
+        final page = rnd(2) == 0 ? 576.0 : 200.0 + rnd(300);
+        final frags = _fragments(_fragmenter(fake, g, page: page), page: page);
+        _checkParts(g, fake.linesOf(g), frags, page: page);
+      }
     });
   });
 
@@ -617,7 +718,14 @@ void main() {
       final g = fake.layout(_firstTable(c), 400);
       expect(g.columnWidths, isEmpty);
       expect(g.cellRects, isEmpty);
-      expect(TableFragmenter(g, cellLines: (_) => const []).done, isTrue);
+      expect(
+        TableFragmenter(
+          g,
+          cellLines: (_) => const [],
+          fragmentainerHeight: 576,
+        ).done,
+        isTrue,
+      );
     });
   });
 }
