@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart';
 
@@ -18,6 +19,15 @@ final class _FakeLoader implements FontLoader {
     if (throws) throw StateError('falha');
     return accept;
   }
+}
+
+final class _CustomLoader implements FontLoader {
+  _CustomLoader(this._fn);
+  final Future<bool> Function(String, Uint8List) _fn;
+
+  @override
+  Future<bool> load(String internalFamily, Uint8List bytes) =>
+      _fn(internalFamily, bytes);
 }
 
 Uint8List head(String tag) =>
@@ -157,7 +167,9 @@ void main() {
       FontUrlSource('y.otf', null),
     ]);
     await r.ensure([f], {'b0:Body'});
-    expect(unusable(), 1);
+    // Um diagnóstico por caminho com erro (x.ttf, y.otf) e um da família.
+    expect(unusable(), 3);
+    expect(sink.diagnostics.map((d) => d.location), contains('x.ttf'));
   });
 
   test('carregador que recusa vira fontUnusable', () async {
@@ -174,6 +186,140 @@ void main() {
       {'b0:Body'},
     );
     expect(unusable(), 1);
+  });
+
+  group('erros e tetos', () {
+    test('livro fechado propaga e a face não é memorizada', () async {
+      var closed = true;
+      files['a.otf'] = head('OTTO');
+      final r = FontRegistry(loader, (path) async {
+        if (closed) throw const BookClosedException();
+        return files[path];
+      }, sink: sink);
+      final f = face('Body', const [FontUrlSource('a.otf', null)]);
+      await expectLater(
+        r.ensure([f], {'b0:Body'}),
+        throwsA(isA<BookClosedException>()),
+      );
+      expect(unusable(), 0);
+      closed = false;
+      await r.ensure([f], {'b0:Body'});
+      expect(loader.calls.length, 1);
+    });
+
+    test('erro de leitura na 1ª fonte: usa a 2ª e cita o caminho', () async {
+      files['b.otf'] = head('OTTO');
+      final r = FontRegistry(loader, (path) async {
+        if (path == 'a.otf') throw StateError('io');
+        return files[path];
+      }, sink: sink);
+      await r.ensure(
+        [
+          face('Body', const [
+            FontUrlSource('a.otf', null),
+            FontUrlSource('b.otf', null),
+          ]),
+        ],
+        {'b0:Body'},
+      );
+      expect(loader.calls.length, 1);
+      expect(sink.diagnostics.where((d) => d.location == 'a.otf').length, 1);
+    });
+
+    test('loader que lança na 1ª fonte e aceita a 2ª', () async {
+      files['a.otf'] = head('OTTO');
+      files['b.otf'] = head('ttcf');
+      var n = 0;
+      final r = FontRegistry(
+        _CustomLoader((fam, bytes) async {
+          if (n++ == 0) throw StateError('x');
+          return true;
+        }),
+        (p) async => files[p],
+        sink: sink,
+      );
+      await r.ensure(
+        [
+          face('Body', const [
+            FontUrlSource('a.otf', null),
+            FontUrlSource('b.otf', null),
+          ]),
+        ],
+        {'b0:Body'},
+      );
+      expect(n, 2);
+    });
+
+    test('loader que recusa tenta a próxima fonte', () async {
+      files['a.otf'] = head('OTTO');
+      files['b.otf'] = head('ttcf');
+      final seen = <int>[];
+      final r = FontRegistry(
+        _CustomLoader((fam, bytes) async {
+          seen.add(bytes[0]);
+          return seen.length > 1;
+        }),
+        (p) async => files[p],
+        sink: sink,
+      );
+      await r.ensure(
+        [
+          face('Body', const [
+            FontUrlSource('a.otf', null),
+            FontUrlSource('b.otf', null),
+          ]),
+        ],
+        {'b0:Body'},
+      );
+      expect(seen.length, 2);
+      expect(unusable(), 0);
+    });
+
+    test('erro transitório não memoriza: nova tentativa funciona', () async {
+      var fail = true;
+      files['a.otf'] = head('OTTO');
+      final r = FontRegistry(loader, (path) async {
+        if (fail) throw StateError('io');
+        return files[path];
+      }, sink: sink);
+      final f = face('Body', const [FontUrlSource('a.otf', null)]);
+      await r.ensure([f], {'b0:Body'});
+      expect(loader.calls, isEmpty);
+      fail = false;
+      await r.ensure([f], {'b0:Body'});
+      expect(loader.calls.length, 1);
+    });
+
+    test(
+      'arquivo de fonte acima de 32 MiB é rejeitado com diagnóstico',
+      () async {
+        final big = Uint8List(FontRegistry.maxFontBytes + 1);
+        big.setRange(0, 4, 'OTTO'.codeUnits);
+        files['big.otf'] = big;
+        await registry.ensure(
+          [
+            face('Body', const [FontUrlSource('big.otf', null)]),
+          ],
+          {'b0:Body'},
+        );
+        expect(loader.calls, isEmpty);
+        expect(sink.diagnostics.any((d) => d.location == 'big.otf'), isTrue);
+      },
+    );
+
+    test('teto de 512 faces por livro, com um diagnóstico', () async {
+      final faces = [
+        for (var i = 0; i < FontRegistry.maxFaces + 5; i++)
+          face('F$i', [FontUrlSource('f$i.otf', null)]),
+      ];
+      for (final f in faces) {
+        files[(f.sources.single as FontUrlSource).path] = head('OTTO');
+      }
+      final used = {for (final f in faces) f.internalFamily};
+      await registry.ensure(faces, used);
+      expect(loader.calls.length, FontRegistry.maxFaces);
+      expect(unusable(), 1);
+    });
   });
 
   group('sniffFont', () {

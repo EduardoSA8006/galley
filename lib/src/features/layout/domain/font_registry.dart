@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart';
 
@@ -90,19 +91,48 @@ final class FontRegistry {
   final ResourceBytes _read;
   final DiagnosticSink _sink;
 
+  /// Teto do tamanho de um arquivo de fonte (32 MiB).
+  static const int maxFontBytes = 32 * 1024 * 1024;
+
+  /// Teto de faces registradas por livro.
+  static const int maxFaces = 512;
+
   final Set<String> _loadedPaths = {};
   final Set<String> _reportedFamilies = {};
-  final Map<String, Future<void>> _faces = {};
+  final Set<String> _reportedPaths = {};
+  final Map<String, Future<bool>> _faces = {};
+  bool _reportedFaceCap = false;
 
   /// Garante o registro das [faces] cuja `internalFamily` está em
   /// [usedFamilies]; as demais não são lidas.
+  ///
+  /// Uma [GalleyException] (ex.: livro fechado) propaga e não memoriza a
+  /// face; outros erros de leitura/carga só descartam a fonte.
   Future<void> ensure(
     List<FontFaceRule> faces,
     Set<String> usedFamilies,
   ) async {
     for (final face in faces) {
       if (!usedFamilies.contains(face.internalFamily)) continue;
-      await (_faces[_faceKey(face)] ??= _resolve(face));
+      final key = _faceKey(face);
+      var pending = _faces[key];
+      if (pending == null) {
+        if (_faces.length >= maxFaces) {
+          if (!_reportedFaceCap) {
+            _reportedFaceCap = true;
+            _report('mais de $maxFaces faces @font-face; as demais ignoradas');
+          }
+          continue;
+        }
+        pending = _faces[key] = _resolve(face);
+      }
+      try {
+        final memoize = await pending;
+        if (!memoize && identical(_faces[key], pending)) _faces.remove(key);
+      } on Object {
+        if (identical(_faces[key], pending)) _faces.remove(key);
+        rethrow;
+      }
     }
   }
 
@@ -114,31 +144,55 @@ final class FontRegistry {
     return b.toString();
   }
 
-  Future<void> _resolve(FontFaceRule face) async {
+  void _report(String message, {String? location}) {
+    _sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutFontUnusable,
+        message: message,
+        location: location,
+      ),
+    );
+  }
+
+  void _reportPath(String path, String why) {
+    if (_reportedPaths.add(path)) {
+      _report('fonte descartada: $why', location: path);
+    }
+  }
+
+  /// Resolve a face; devolve `false` se houve erro transitório e a face não
+  /// deve ser memorizada (nova tentativa no próximo `ensure`).
+  Future<bool> _resolve(FontFaceRule face) async {
+    var transient = false;
     for (final source in face.sources) {
       if (source is! FontUrlSource || !isUsableFormat(source.format)) continue;
       final pathKey = '${face.internalFamily}\u0000${source.path}';
-      if (_loadedPaths.contains(pathKey)) return;
+      if (_loadedPaths.contains(pathKey)) return true;
       try {
         final bytes = await _read(source.path);
-        if (bytes == null || !_isLoadableKind(sniffFont(bytes))) continue;
+        if (bytes == null) continue;
+        if (bytes.length > maxFontBytes) {
+          _reportPath(source.path, 'arquivo maior que 32 MiB');
+          continue;
+        }
+        if (!_isLoadableKind(sniffFont(bytes))) continue;
         if (await _loader.load(face.internalFamily, bytes)) {
           _loadedPaths.add(pathKey);
-          return;
+          return true;
         }
-      } on Object {
-        // Leitor ou carregador falhou: tenta a próxima fonte.
+      } on GalleyException {
+        rethrow;
+      } on Object catch (e) {
+        transient = true;
+        _reportPath(source.path, 'erro ao ler/carregar ($e)');
       }
     }
     if (_reportedFamilies.add(face.internalFamily)) {
-      _sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutFontUnusable,
-          message:
-              'nenhuma fonte utilizável para "${face.family}"; vale o fallback',
-        ),
+      _report(
+        'nenhuma fonte utilizável para "${face.family}"; vale o fallback',
       );
     }
+    return !transient;
   }
 }
