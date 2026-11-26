@@ -1,0 +1,186 @@
+# Galley — Subprojeto 5: Layout e paginação
+
+- **Data:** 2026-11-26
+- **Status:** em revisão
+- **Documento pai:** `2026-11-24-galley-arquitetura-design.md` (§7 etapa 4, §8 item 5)
+- **Depende de:** SP1 (Container), SP2 (Benchmark), SP3 (Documento) e SP4 (Estilo), mergeados.
+- **Dados:** sonda de texto do Flutter em `~/Documentos/projetos/flutter-contrib/LAYOUT-probe.md` (resumo na §2); levantamento de CSS em `dados/2026-11-25-levantamento-css.md`.
+
+## 1. Intenção
+
+Transformar o `StyledDocument` do SP4 em **páginas prontas para pintar**: decidir onde fica cada caixa, cada linha de texto e cada imagem, e em que página. O layout roda no isolate raiz (medir texto exige `dart:ui`, pai §7), em fatias que nunca travam a tela, e oferece os três modos de leitura: uma página, duas lado a lado e rolagem contínua.
+
+A posição de leitura continua em termos do documento (caminho na árvore + deslocamento), nunca em número de página, para sobreviver a repaginação.
+
+## 2. O que a sonda mostrou (2026-11-26, Flutter 3.47.5 e 3.50.1, fontes reais)
+
+| Pergunta | Resultado |
+|---|---|
+| Hífen em U+00AD | 3.47 quebra mas não desenha; 3.50 desenha (`Hyphens.manual`) sem contar a largura (passa a margem 3–4 px, justify errado). Sem hifenização automática. |
+| Cortar parágrafo entre páginas | Viável: linhas contíguas (erro < 0,001 px), soma das alturas = altura do parágrafo, clip + translate desenha um intervalo de linhas. O clip vai na borda da página (acentos vazam 7–15 px da caixa da linha). `getLineBoundary` é O(n) por chamada; usar `getLineNumberAt` + busca binária. |
+| Custo (AOT, profile) | Parágrafo de 150 palavras ≈ 265 µs (35 µs com cache do Skia); palavra isolada ≈ 15 µs (por palavra é 7,6× mais caro que o parágrafo); relayout em outra largura ≈ 21 µs. |
+| Recursos | Justify vai às bordas, mas guloso (espaço esticado até 10,7×); letter/word spacing exatos; text-indent só por placeholder; placeholders servem para imagem em linha e ruby; bidi correto em `getBoxesForRange`; CJK respeita kinsoku básico (não o estrito: ャっー podem iniciar linha); fallback por trecho, sup/sub e decorações funcionam. |
+| Determinismo | Métricas idênticas entre execuções, processos, JIT/AOT e versões — cache por hash é seguro, desde que o fallback de fonte seja sempre declarado. |
+
+## 3. Metas
+
+1. **Layout de caixas** para livros de texto corrido: blocos com colapso de margens, texto em linha, `inline-block`, listas com marcador, imagens, tabelas simples, floats, `display: none`.
+2. **Texto pela abordagem híbrida** (§7): `Paragraph` do Flutter por bloco; hifenização, hífen desenhado, recuo e corte entre páginas pelo Galley.
+3. **Hifenização própria** (Liang, padrões TeX) para pt, en, es, fr e de, escolhida pelo `lang` do elemento.
+4. **Fragmentação em páginas** respeitando `break-*`/`page-break-*`, órfãs e viúvas, título nunca sozinho no pé da página e imagens nunca cortadas.
+5. **Três modos de leitura:** página única, duas lado a lado e rolagem contínua, sobre o mesmo motor.
+6. **Layout em fatias** no isolate raiz (~4 ms por quadro), à frente da página visível, com o livro inteiro paginado em quadros ociosos; **índice de páginas** compacto e **estimativa** em isolate para total de páginas e progresso imediatos.
+7. **Saída para o SP6:** lista de itens de pintura por página.
+8. **Benchmark expandido** e **gate `ab` robusto ao layout do código AOT** (primeira tarefa, pedido do usuário).
+
+## 4. Não-metas
+
+- Pintar, widget, controller e gestos (SP6).
+- Seleção, CFI, busca, TTS e notas de rodapé (SP7) — o layout só garante que o mapeamento posição ↔ caixa existe.
+- `position: absolute/fixed`, flex, grid, texto vertical, tabelas complexas (SP8): desenhados como blocos comuns, com diagnóstico.
+- Kinsoku estrito do japonês e justificação de qualidade tipográfica (Knuth-Plass): evolução futura dentro da abordagem C (§7).
+- Página em branco para que capítulos comecem à direita no modo lado a lado.
+
+## 5. Anti-metas
+
+- Travar a interface: nenhuma fatia de layout passa do orçamento por quadro.
+- Guardar objetos de texto do Flutter do livro inteiro na memória.
+- Número de página como posição de leitura.
+- Cortar uma imagem ao meio, deixar uma linha órfã/viúva ou um título sozinho no pé da página quando havia outra opção.
+- Hífen fora da margem ou justificação quebrada nas linhas hifenizadas.
+- Regressão invisível: lógica de layout sem medição determinística no CI.
+
+## 6. Restrições
+
+- Herdadas: só `GalleyException` escapa; recuperáveis viram `Diagnostic`; dependências de runtime só `xml` e `meta` (padrões de hifenização são dados embutidos, não dependência); docs/commits em pt-BR; feature-first (`lib/src/features/layout/`, camadas `data`/`domain`).
+- Roda no isolate raiz (plano B do pai). A lógica de layout depende de um **medidor de texto abstrato**; só a implementação real usa `dart:ui`.
+- Gates do SP2 valem; o gate de instruções roda em Dart puro, sem `dart:ui` (por isso o medidor abstrato, §8.9).
+- Teto de 2 MiB no APK: os padrões de hifenização contam; medir no job `size`.
+- Flutter mínimo 3.47 (pubspec): o desenho do hífen não pode depender do `Hyphens.manual` do 3.50.
+
+## 7. Abordagens
+
+| Abordagem | Trade-off | Decisão |
+|---|---|---|
+| A) Um `Paragraph` por bloco, o Flutter quebra linhas e pronto | simples e rápido; sem hífen visível (3.47) ou com hífen fora da margem (3.50), recuo precário, justify fraco | descartada |
+| B) Quebrador de linhas próprio medindo palavra por palavra | controle total; 7,6× mais caro e obriga a refazer bidi, CJK e fallback | descartada |
+| **C) Híbrido** | `Paragraph` por bloco cuida de forma, bidi, CJK, fallback, placeholders e decorações; o Galley cuida de hifenização, desenho do hífen (linha hifenizada montada como `Paragraph` próprio com `-` e `wordSpacing` para justificar — confirmado na sonda nas duas versões), recuo por placeholder e corte entre páginas por linha | **escolhida pelo usuário** |
+
+Evolução prevista dentro de C, se a qualidade do justify ou o kinsoku estrito virarem requisito: quebrador próprio medindo a linha inteira com `getBoxesForRange`, pintando um `Paragraph` por linha (mantém o bidi do Flutter).
+
+## 8. Desenho
+
+### 8.1 Modos de leitura (decisão do usuário: os três)
+
+- **Página única:** o layout preenche a caixa da página e corta.
+- **Duas lado a lado:** duas páginas comuns por vista, sem layout próprio. Ordem pela direção de progressão do livro (`page-progression-direction` do spine; `rtl` põe a primeira página à direita).
+- **Rolagem contínua:** o mesmo motor fragmenta em faixas da altura da tela (virtualização); quebras forçadas da editora viram espaço, sem página nova.
+- **Capítulos:** cada item do spine começa em página nova; sem página em branco para alinhar à direita.
+
+### 8.2 Árvore de caixas
+
+Construída do `DocumentTree` (SP3) com o `StyledDocument` (SP4): `display` calculado decide bloco, em linha, `inline-block`, item de lista, tabela/linha/célula, nenhum. Margens verticais colapsam pela regra do CSS. Pseudo-elementos `::before`/`::after` com texto viram conteúdo em linha; `::first-letter`/`::first-line` aplicam o estilo ao trecho. `position`, flex e grid fora do escopo viram bloco comum com diagnóstico `layout.unsupported`.
+
+### 8.3 Texto (abordagem C)
+
+- Cada bloco com conteúdo em linha vira um parágrafo de layout: trechos com estilo (`pushStyle`), placeholders para imagens em linha, `inline-block`, ruby e o recuo da primeira linha.
+- **Fallback de fonte sempre declarado** (lista da família calculada + genéricas mapeadas pelo app), para o determinismo do cache.
+- **Hifenização:** pontos de quebra pelos padrões TeX (Liang) do idioma do elemento, inseridos como U+00AD antes de montar o parágrafo, só onde `hyphens: auto` (e sempre os U+00AD já presentes no texto, com `hyphens: manual`).
+- **Linha hifenizada:** quando a linha termina num U+00AD, ela é remontada como um `Paragraph` próprio com o texto da linha + `-`, e justificada por `wordSpacing` calculado. O hífen fica dentro da margem nas duas versões do Flutter.
+- **Recuo da primeira linha** por placeholder de largura do `text-indent`.
+- **`vertical-align`** sub/sup por placeholder ou recurso de fonte, conforme o valor.
+- **Fontes do livro:** o layout registra sob demanda (`loadFontFromList` no raiz) as `@font-face` usadas no capítulo, filtrando `format()` inutilizável (pendência do SP4).
+
+### 8.4 Imagens, tabelas e floats
+
+- **Imagens** em bloco e em linha, reduzidas para caber na largura e na altura da página mantendo a proporção; nunca cortadas entre páginas. Dimensões vêm do cabeçalho da imagem (sem decodificar), via recurso do `EpubBook`.
+- **Tabelas simples:** algoritmo de largura automático e `table-layout: fixed`, `colspan`/`rowspan`, bordas separadas e colapsadas. Uma linha da tabela não é cortada entre páginas, salvo se sozinha for maior que a página (aí corta entre linhas de texto das células).
+- **Floats** esquerda/direita com o texto contornando (linhas encurtadas ao lado do float) e `clear`. Float maior que o espaço restante vai para a próxima página.
+
+### 8.5 Fragmentação
+
+- `break-before/after/inside` e os equivalentes `page-break-*`.
+- **Órfãs e viúvas** (`orphans`/`widows`, padrão 2): o corte de parágrafo escolhe uma linha que respeite os dois.
+- **Título nunca sozinho no pé da página** (`h1`–`h6`, ou `break-after: avoid`): vai junto com o primeiro bloco seguinte.
+- **Imagens e `break-inside: avoid`** não são cortados; se não couberem nem numa página inteira, são reduzidos (imagem) ou cortados como último recurso (bloco).
+- **Corte de parágrafo** pela linha: o fragmento guarda o intervalo de linhas; o clip é feito na borda da página, não da linha (acentos vazam da caixa da linha).
+
+### 8.6 Layout em fatias e índice de páginas
+
+- **Orçamento** de ~4 ms por fatia; o layout é retomável (cursor por bloco e por linha) e para antes de estourar.
+- **Prioridade:** páginas à frente da posição atual primeiro (e uma atrás, para voltar); o resto do livro em quadros ociosos.
+- **Índice de páginas:** por página, só o ponto do documento onde ela começa (caminho na árvore + deslocamento) e o capítulo. Compacto (arranjos tipados), guardado para o livro inteiro.
+- **Janela de memória:** objetos `Paragraph` e listas de pintura só para as páginas perto da posição atual; fora da janela, recria pelo índice (relayout é barato).
+- **Cache por capítulo**, chave = (hash dos estilos do capítulo, largura, altura, modo, preferências que afetam layout). Mudar fonte/tamanho/espaçamentos invalida; mudar só o tema não refaz layout.
+- **Repaginação** depois de mudança de preferência ou de tamanho mantém a posição de leitura (ponto do documento), não o número da página.
+
+### 8.7 Estimativa em isolate
+
+Larguras médias por caractere calibradas com medições reais do raiz (por família/tamanho/peso), aplicadas ao texto dos capítulos ainda não paginados, dão **total de páginas e progresso** imediatos. Os números são corrigidos conforme o layout exato avança, e a estimativa nunca é usada como posição.
+
+### 8.8 Saída para o SP6
+
+Por página: lista de itens de pintura em coordenadas da página — trechos de texto (referência ao parágrafo e intervalo de linhas, deslocamento, clip), imagens (recurso, retângulo), fundos e bordas (retângulo, cor, estilo), marcadores de lista. Mais o mapeamento caixa ↔ ponto do documento necessário ao SP7. A forma exata da API pública é do SP6.
+
+### 8.9 Medição de desempenho
+
+- **Medidor de texto abstrato** (`TextMeasurer`): o algoritmo de layout (caixas, fragmentação, órfãs/viúvas, floats, tabelas, hifenização) só fala com ele. Implementações: real (`dart:ui`) e **falsa determinística** (avanço fixo por caractere, métricas fixas) para testes e para o gate de instruções em Dart puro — quase toda a lógica de layout fica medida com precisão a cada PR.
+- **Modo novo no benchmark** para o custo real do texto do Flutter: um app Linux em modo profile no CI, base × PR no mesmo esquema de rodadas e intervalo de confiança do `ab`.
+- **Gate `ab` robusto ao layout do código AOT** (primeira tarefa): base e PR medidos com alguns deslocamentos de código diferentes e comparados pela mediana, para que a CPU sorteada pelo runner não reprove o PR sem motivo (casos vistos no SP4: `deobfuscate-idpf`, `decode-text-utf16`, `nav/opf/ncx-parse-large`, `open-fonts-idpf`). Os benchmarks sensíveis entram em `docs/PENDENCIAS.md` até o gate novo provar que os estabilizou.
+- **Suítes:** layout de capítulo grande sintético, repaginação após trocar tamanho, fragmentação com muitas quebras/órfãs/viúvas, tabela grande, hifenização de texto longo; macro por livro `hm/*`; `wide` passa a paginar o spine (com o medidor falso) e reprova em erro interno.
+- **Contadores determinísticos:** bytes do índice de páginas por página e tamanho da janela de memória, com tetos calibrados.
+
+### 8.10 Onde a etapa se encaixa
+
+- **Feature nova:** `lib/src/features/layout/` (`domain`: caixas, fragmentação, índice de páginas, itens de pintura, `TextMeasurer`; `data`: medidor real com `dart:ui`, hifenização e padrões, leitura de dimensões de imagem).
+- **Entradas internas** *(nomes finais no plano)*: um paginador por livro, que recebe `StyledDocument`s, o tamanho da página, o modo e o medidor, e expõe "paginar até a posição X dentro do orçamento", índice de páginas, página N como itens de pintura e posição ↔ página.
+- **Diagnósticos** `layout.*` (lista no plano): `layout.unsupported`, `layout.imageUnreadable`, `layout.hyphenationUnavailable`, `layout.oversizedContent`, `layout.internalError`.
+- **Erro interno** marcado no resultado e o capítulo cai para um layout simples (blocos de texto sem estilo), como no SP3/SP4.
+
+### 8.11 Testes
+
+- Algoritmo com o medidor falso: colapso de margens, listas, `inline-block`, floats e `clear`, tabelas (largura automática, `colspan`/`rowspan`), cada regra de fragmentação (órfãs, viúvas, título no pé, `break-*`, imagem que não cabe).
+- Hifenização: listas de palavras de referência por idioma (padrões TeX), `hyphens: none/manual/auto`, idioma ausente.
+- Linha hifenizada: hífen dentro da margem e linha justificada às bordas (teste com `dart:ui` real em `flutter test`, fontes reais carregadas).
+- Corte de parágrafo entre páginas: união dos fragmentos = parágrafo inteiro, sem linha duplicada nem perdida.
+- Modos: lado a lado com `rtl`; rolagem contínua sem páginas forçadas.
+- Fatias: nenhuma fatia passa do orçamento (com medidor falso de custo controlado); posição de leitura preservada após repaginar.
+- Robustez: documento de 10.000 níveis e capítulos enormes sem recursão nem tempo superlinear; fuzz de estilos extremos (tamanhos 0 e enormes, larguras negativas, `calc` simbólico) sem exceção.
+
+### 8.12 Decisões após a revisão do construtor *(chamadas minhas)*
+
+1. **Parágrafo partido num ponto do texto** (mecanismo único para float, hífen e parágrafos gigantes): mede-se o bloco numa largura, guardam-se as linhas aceitas, e o restante do texto, a partir do início da linha seguinte, vira um `Paragraph` novo noutra largura. O corte é sempre em fronteira de linha, com a direção do parágrafo (`dir`) declarada explicitamente nos dois pedaços — o reordenamento bidi é por linha, então nada visível se perde; o que se perde é só a escolha de quebra ótima entre os pedaços.
+2. **Float:** linhas ao lado do float medidas na largura estreita; ao passar do float, o restante segue pelo mecanismo 1 na largura cheia.
+3. **Linha hifenizada:** o bloco é medido na largura cheia. Para cada linha que termina em U+00AD, se `largura da linha + hífen ≤ largura`, só essa linha é remontada com `-` (e justificada por `wordSpacing`); se não couber, essa linha é refeita na largura menos o hífen e o restante segue pelo mecanismo 1. As linhas sem hífen não são remontadas.
+4. **Orçamento de ~4 ms é meta, não limite rígido:** uma chamada de `layout` não é interrompível. O paginador para entre blocos quando o orçamento acaba; parágrafos acima de um limite de tamanho (calibrado; ordem de 1.000 palavras) são medidos em pedaços pelo mecanismo 1 para caber no orçamento. Estouros são contados num contador do benchmark.
+5. **Rolagem contínua:** as bordas entre faixas são invisíveis — o conteúdo corre direto, as regras de fragmentação (órfãs, viúvas, título no pé, imagem inteira) não se aplicam, e as faixas existem só para virtualização. Capítulos seguem em fluxo contínuo, separados por um espaço vertical.
+6. **Fronteira com o SP6:** o SP5 entrega o paginador por livro com um **provedor de capítulos** (função assíncrona que devolve `ParsedDocument` + `StyledDocument` de um item do spine) e o passo retomável com orçamento. O worker em isolate, o agendamento por quadro (`SchedulerBinding`, quadros ociosos) e a política de retenção são do SP6. O paginador mantém árvore e estilo só dos capítulos da janela atual e pede os outros de novo ao provedor quando precisar.
+7. **Licenças de hifenização:** padrões com licença permissiva (MIT, BSD, "livre distribuição") entram direto; padrões LPPL entram sem modificação, em arquivo separado com a licença e o aviso de origem (a LPPL permite redistribuir sem modificar). Idioma cuja licença não permita redistribuição fica sem hifenização, com diagnóstico `layout.hyphenationUnavailable`, e entra em `docs/PENDENCIAS.md`.
+8. **SVG:** no SP5 entra o padrão de capa — `<svg>` cuja única coisa visível é um `<image>` — tratado como imagem, com tamanho pelo `viewBox`/`width`/`height` e `preserveAspectRatio`. `<img src="x.svg">` e SVG geral são lidos só no tamanho (para reservar espaço) e pintados pelo SP6/SP8; diagnóstico se não puderem ser pintados.
+9. **Fallback final de fonte:** depois das famílias do livro e das genéricas mapeadas pelo app, vale o fallback do sistema. O cache de layout é local ao aparelho, então o determinismo exigido é por aparelho; os testes declaram fontes explícitas.
+10. **Modo Flutter do benchmark** começa **informativo** (como o `compare`); vira gate só depois de mostrar estabilidade, por decisão registrada.
+11. **Ruby está no escopo** (CJK horizontal é meta da 1.0 e é central em light novels): placeholder com o texto base e o texto ruby (`rt`) acima, com testes.
+
+## 9. Decisões do usuário (registradas)
+
+- Os três modos de leitura na 1.0: página única, duas lado a lado e rolagem contínua.
+- Abordagem C (híbrida) para o texto.
+- Escopo de caixas e fragmentação da §8.2–8.5, como proposto.
+- Layout em fatias, índice de páginas, cache, estimativa, saída por itens de pintura, hifenização Liang e medição com medidor abstrato + modo Flutter no benchmark, como propostos.
+- Gate `ab` robusto ao layout do código AOT entra como primeira tarefa do SP5.
+- Contribuição ao Flutter sobre a largura do hífen em paralelo (fora deste spec).
+
+## 10. Chamadas minhas (para revisão)
+
+- Sem página em branco para capítulo começar à direita.
+- Quebras forçadas viram espaço na rolagem contínua.
+- Imagem que não cabe na página é reduzida, nunca cortada.
+- Linha de tabela só é cortada se sozinha for maior que a página.
+- Orçamento de ~4 ms por fatia; uma página atrás mantida na janela.
+- Mudança só de tema não refaz layout.
+- Padrões de hifenização embutidos como dados, com licença conferida (compatível com BSD-3) antes de entrar; tamanho medido no job `size`.
+- `position`/flex/grid como bloco comum com diagnóstico até o SP8.
+
+## 11. O que fica para o construtor
+
+Estruturas de dados da árvore de caixas e do índice de páginas; formato exato dos itens de pintura; algoritmo de largura de tabela (seguindo o automático do CSS 2.1 em linhas gerais); escolha e formato dos arquivos de padrões de hifenização; calibração da estimativa; número de deslocamentos e esquema do gate `ab` robusto; desenho do modo Flutter do benchmark (app, rodadas, CPU); nomes finais das entradas e dos diagnósticos; tetos dos contadores, calibrados na primeira medição.
