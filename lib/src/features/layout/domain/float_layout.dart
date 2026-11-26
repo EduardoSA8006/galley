@@ -145,7 +145,8 @@ final class FloatContext {
   /// entre os floats (só as caixas que não se sobrepõem a floats: tabela,
   /// imagem de bloco, `flow-root`, `overflow` ≠ `visible`), e o espaço livre
   /// ali. Sem nenhum float cruzando a faixa, cabe sempre (mesmo mais larga
-  /// que o contêiner).
+  /// que o contêiner). [height] infinito: a faixa vai até o fim (todos os
+  /// floats vivos que terminam abaixo de [atY] contam).
   FloatFit fit(
     double atY,
     double width,
@@ -159,7 +160,7 @@ final class FloatContext {
       _lines,
       _finiteY(atY),
       _finite(width),
-      _finite(height),
+      height == double.infinity ? double.infinity : _finite(height),
       cl,
       cw,
     );
@@ -312,7 +313,8 @@ const double _epsilon = 1e-6;
 
 /// Altura mínima de uma faixa de consulta (uma faixa de altura 0 ainda
 /// esbarra nos floats que cruzam o seu topo).
-double _band(double h) => h.isFinite && h > _epsilon ? h : _epsilon;
+double _band(double h) =>
+    h == double.infinity || (h.isFinite && h > _epsilon) ? h : _epsilon;
 
 double _finite(double v) => v.isFinite && v > 0 ? v : 0;
 

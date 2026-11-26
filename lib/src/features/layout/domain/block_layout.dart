@@ -35,10 +35,15 @@
 /// formam contexto próprio (`flow-root`, `overflow` ≠ `visible`) não se
 /// sobrepõem a floats: ficam ao lado, se couberem na faixa do seu topo, ou
 /// abaixo. `clear` desce o bloco (ou float) até [FloatContext.clearY]. Uma
-/// linha cuja faixa fica mais estreita que 1 em desce para baixo dos floats
-/// que a apertam. Paginado: um float que não cabe no resto da página vai
-/// para o topo da seguinte (com os floats seguintes, em ordem) e o texto
-/// continua na página atual na largura cheia; um float mais alto que a
+/// linha só fica ao lado de floats se a faixa comporta a sua primeira
+/// unidade inquebrável (palavra, ou trecho até um ponto de hifenização);
+/// senão desce para baixo do float que aperta. Paginado: um float que não
+/// cabe no resto da página vai para o topo da seguinte (com os floats
+/// seguintes, em ordem) e o texto continua na página atual na largura
+/// cheia; `clear`, um bloco de contexto próprio que abre e o fecho do
+/// contexto do float adiado põem os adiados antes (corte de página); um
+/// conteúdo que desce para baixo de um float cortado faz sair as páginas
+/// intermediárias com as fatias dele; um float mais alto que a
 /// página inteira é cortado pelas bordas das páginas como último recurso
 /// (`layout.oversizedContent`; no máximo [_maxFloatPages] páginas) — a
 /// parte ainda não vista continua no topo da página seguinte. Costura da
@@ -47,9 +52,9 @@
 ///
 /// Simplificações (documentadas para as tasks seguintes): a tabela é uma
 /// unidade indivisível no fluxo até a Task 11 (a costura é o
-/// `TableFragmenter`); um bloco que não se sobrepõe a floats só os evita na
-/// altura do seu topo (pode passar ao lado de um float mais abaixo) e a
-/// largura dele é a da faixa; o float fica no `y` corrente com as margens
+/// `TableFragmenter`); um bloco de contexto próprio evita todos os floats
+/// vivos que terminam abaixo do seu topo (conservador: a altura dele não é
+/// conhecida) e a largura dele é a da faixa; o float fica no `y` corrente com as margens
 /// pendentes já colapsadas (sem resolvê-las); margens negativas que puxem
 /// conteúdo para cima de floats já passados não os veem; a
 /// linha de base de `inline-table` é a borda de baixo da margem;
@@ -433,9 +438,18 @@ final class FlowLayouter {
         (overflow != CssKeywords.visible && overflow != CssKeywords.clip);
     if (!root && !plain) {
       _addMargin(ctx, e.mt);
-      if (outer != null && !outer.isEmpty) {
+      if (outer != null) {
         final clear = _clearOf(s);
-        if (clear != CssKeywords.none) {
+        // `clear` e um bloco de contexto próprio (que pode atravessar a
+        // página) vêm depois dos floats adiados do seu contexto.
+        final side = clear != CssKeywords.none
+            ? clear
+            : (bfc ? CssKeywords.both : CssKeywords.none);
+        if (side != CssKeywords.none && _hasPending(ctx, outer, side)) {
+          _resolve(ctx);
+          _flushPending(outer, side);
+        }
+        if (clear != CssKeywords.none && !outer.isEmpty) {
           final y = outer.clearY(clear);
           if (y > ctx.y + ctx.strutPos + ctx.strutNeg) {
             _resolve(ctx);
@@ -443,12 +457,14 @@ final class FlowLayouter {
           }
         }
         if (bfc && !outer.isEmpty) {
-          // Não se sobrepõe aos floats: ao lado, se couber, ou abaixo.
+          // Não se sobrepõe a nenhum float vivo do contexto, nem aos que
+          // começam mais abaixo (a altura do bloco ainda não é conhecida):
+          // ao lado, se couber, ou abaixo.
           _resolve(ctx);
           final fit = outer.fit(
             ctx.y,
             _bfcMinWidth(box, s, cw),
-            0,
+            double.infinity,
             containerLeft: cl,
             containerWidth: cw,
           );
@@ -528,7 +544,11 @@ final class FlowLayouter {
     }
     if (!collapseBottom) _resolve(ctx);
     if (f.bfc) {
-      // Contexto próprio: contém os seus floats.
+      // Contexto próprio: contém os seus floats — também os adiados para
+      // a página seguinte, que são postos agora.
+      if (_hasPending(ctx, f.floats, CssKeywords.both)) {
+        _flushPending(f.floats, CssKeywords.both);
+      }
       final floats = f.floats.maxBottom;
       if (floats > ctx.y) ctx.y = floats;
     }
@@ -596,12 +616,55 @@ final class FlowLayouter {
 
   /// A unidade indivisível em [top] com [height] px precisa ir para a
   /// página seguinte (só no fluxo principal). Ponto de corte da Task 11.
+  /// Também quando a unidade começa abaixo do fim da página (conteúdo que
+  /// desceu para baixo de um float alto), mesmo numa página sem conteúdo.
   bool _needsCut(_Ctx ctx, double top, double height) =>
       ctx.paged &&
       fragmentainerHeight.isFinite &&
-      _pageHasContent &&
       top > _pageTop + _epsilon &&
-      top + height > _pageTop + fragmentainerHeight + _epsilon;
+      top + height > _pageTop + fragmentainerHeight + _epsilon &&
+      (_pageHasContent || top >= _pageTop + fragmentainerHeight - _epsilon);
+
+  /// Corta antes da unidade em [top] com [height] px (que precisa de
+  /// corte, [_needsCut]). Se ela começa abaixo do fim da página e um float
+  /// cortado continua no meio, as páginas intermediárias saem primeiro
+  /// (cada uma com a sua fatia do float); depois, se a unidade ainda não
+  /// cabe, a página corta no topo dela.
+  void _cutBefore(double top, double height) {
+    final h = fragmentainerHeight;
+    while (top > _pageTop + h + _epsilon &&
+        _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
+      _cut(_pageTop + h);
+    }
+    if (top > _pageTop + _epsilon && top + height > _pageTop + h + _epsilon) {
+      _cut(top);
+    }
+  }
+
+  /// Há float adiado de [floats] do lado [side] (`left`, `right`, `both`)
+  /// no fluxo principal [ctx].
+  bool _hasPending(_Ctx ctx, FloatContext floats, int side) {
+    if (!identical(ctx, _rootCtx) || _pendingFloats.isEmpty) return false;
+    for (final p in _pendingFloats) {
+      if (!identical(p.floats, floats)) continue;
+      if (side == CssKeywords.both || (side == CssKeywords.right) == p.right) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Põe já os floats adiados de [floats] do lado [side] (e os que estão
+  /// antes deles na fila): a página corta no fim do conteúdo (ou, já no
+  /// topo, numa página inteira por volta).
+  void _flushPending(FloatContext floats, int side) {
+    var at = _rootCtx.y;
+    for (var guard = 0; guard < 1 << 16; guard++) {
+      if (!_hasPending(_rootCtx, floats, side)) return;
+      _cut(at > _pageTop + _epsilon ? at : _pageTop + fragmentainerHeight);
+      at = _pageTop;
+    }
+  }
 
   /// Termina a página corrente em [at] (coordenada do fluxo) e começa a
   /// próxima ali.
@@ -990,9 +1053,16 @@ final class FlowLayouter {
     var top = ctx.y;
     var fcl = cl;
     var fcw = cw;
+    final clearSide = _clearOf(style);
+    if (floats != null &&
+        clearSide != CssKeywords.none &&
+        _hasPending(ctx, floats, clearSide)) {
+      _flushPending(floats, clearSide);
+      top = math.max(top, ctx.y);
+    }
     void fit() {
       if (floats == null || floats.isEmpty) return;
-      final clear = _clearOf(style);
+      final clear = clearSide;
       if (clear != CssKeywords.none) {
         top = math.max(top, floats.clearY(clear));
       }
@@ -1017,7 +1087,7 @@ final class FlowLayouter {
     for (var guard = 0; guard < 1 << 16; guard++) {
       if (!_needsCut(ctx, top, fragment.height)) break;
       _floatsChanged = false;
-      _cut(top);
+      _cutBefore(top, fragment.height);
       if (!_floatsChanged) break;
       fcl = cl;
       fcw = cw;
@@ -1356,16 +1426,23 @@ final class FlowLayouter {
     _resolve(ctx);
     var y0 = ctx.y;
     LineSlots slots = (_, _) => LineSlot(0, width);
-    var minWidth = 0.0;
-    if (!floats.isEmpty) {
+    final besideFloats = !floats.isEmpty;
+    bool narrowed(LineSlot slot) =>
+        slot.left > _epsilon || slot.width < width - _epsilon;
+    if (besideFloats) {
       final style = p.spec.baseStyle;
-      minWidth = math.min(width, _nonNegative(style.fontSize));
       final hint = _nonNegative((style.lineHeight ?? 1.2) * style.fontSize);
-      // Faixa mais estreita que 1 em no início: desce até ela abrir (cada
-      // volta passa o fundo de um float).
+      // Ruling T9 I3: a linha só fica ao lado dos floats se a faixa
+      // comporta a próxima unidade inquebrável; senão desce (cada volta
+      // passa o fundo de um float).
+      double? unit;
       while (true) {
         final slot = floats.slotAt(y0, hint, width, containerLeft: cl);
-        if (slot.width >= minWidth) break;
+        if (!narrowed(slot)) break;
+        if (slot.width > 0) {
+          unit ??= _unitWidth(p, f.resume);
+          if (slot.width >= unit - _epsilon) break;
+        }
         final next = floats.bandEnd(y0, hint);
         if (!next.isFinite || next <= y0) break;
         y0 = next;
@@ -1390,20 +1467,33 @@ final class FlowLayouter {
       layout.dispose();
       return true;
     }
-    // Uma linha (depois da primeira) numa faixa mais estreita que 1 em:
-    // as linhas a partir dela são refeitas abaixo dos floats.
+    // Uma linha ao lado de floats que partiu a sua primeira unidade
+    // inquebrável (a faixa não a comporta): ela e as seguintes são
+    // refeitas abaixo do float que aperta.
     var limit = lines.length;
-    if (minWidth > 0) {
+    if (besideFloats) {
       final end = floats.maxBottom;
-      for (var i = 1; i < lines.length; i++) {
+      for (var i = 0; i < lines.length; i++) {
         final line = lines[i];
         final top = y0 + line.top;
         if (top >= end) break;
-        final slot = floats.slotAt(top, line.height, width, containerLeft: cl);
-        if (slot.width < minWidth) {
-          limit = i;
-          break;
+        if (_holdsFirstUnit(p.spec.text, line.sourceStart, line.sourceEnd)) {
+          continue;
         }
+        final slot = floats.slotAt(top, line.height, width, containerLeft: cl);
+        if (!narrowed(slot)) continue;
+        if (i == 0) {
+          // Já no início: desce para baixo do float e mede de novo (a
+          // faixa estreitada tem float cruzando, então `next` > `top`).
+          final next = floats.bandEnd(top, line.height);
+          if (!next.isFinite || next <= y0) break;
+          layout.dispose();
+          ctx.y = next;
+          floats.release(next);
+          return false;
+        }
+        limit = i;
+        break;
       }
     }
     final painted = _paintLines(f, layout, y0, limit);
@@ -1421,6 +1511,27 @@ final class FlowLayouter {
       ..charsPerLine = (lines.last.sourceEnd - f.resume) / lines.length
       ..resume = lines.last.sourceEnd;
     return f.resume >= n;
+  }
+
+  /// Largura da unidade inquebrável que começa em [start] (até o primeiro
+  /// ponto de quebra: espaço, U+00AD — com o `-` desenhado —, hífen,
+  /// ideograma ou objeto), medida sem limite.
+  double _unitWidth(InlineParagraph p, int start) {
+    final text = p.spec.text;
+    final end = _unitEnd(text, start);
+    final shy = end > start && text.codeUnitAt(end - 1) == 0xAD;
+    final spec = specFrom(
+      p,
+      start,
+      sourceEnd: shy ? end - 1 : end,
+      suffix: shy ? '-' : null,
+    );
+    final m = context.measurer.layout(spec, double.infinity);
+    try {
+      return m.maxIntrinsicWidth;
+    } finally {
+      m.dispose();
+    }
   }
 
   /// Pinta as linhas `[0, limit)` de [layout] a partir de [y0]; devolve
@@ -1472,7 +1583,7 @@ final class FlowLayouter {
       if (_needsCut(ctx, top, line.height)) {
         flush();
         _floatsChanged = false;
-        _cut(top);
+        _cutBefore(top, line.height);
         if (_floatsChanged) break;
       }
       _mark(
@@ -2354,6 +2465,57 @@ const List<int> _radiusProps = [
   PropertyId.borderBottomRightRadius,
   PropertyId.borderBottomLeftRadius,
 ];
+
+/// Teto da varredura de uma unidade inquebrável (uma palavra maior que
+/// isso já não cabe ao lado de float nenhum).
+const int _maxUnit = 512;
+
+/// Quebra possível **antes** de [c]: espaço, quebra de linha, espaço de
+/// largura zero.
+bool _breaksBefore(int c) =>
+    c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x200B;
+
+/// Quebra possível **depois** de [c]: U+00AD e hífens.
+bool _breaksAfter(int c) =>
+    c == 0xAD || c == 0x2D || c == 0x2010 || c == 0x2013 || c == 0x2014;
+
+/// Caractere que forma uma unidade sozinho: objeto (U+FFFC) e ideogramas/
+/// kana/hangul (quebra entre quaisquer dois).
+bool _alone(int c) =>
+    c == 0xFFFC ||
+    (c >= 0x2E80 && c <= 0x9FFF) ||
+    (c >= 0xAC00 && c <= 0xD7AF) ||
+    (c >= 0xF900 && c <= 0xFAFF) ||
+    (c >= 0xFF00 && c <= 0xFFEF);
+
+/// Fim da unidade inquebrável que começa em [start] (no máximo
+/// [_maxUnit] unidades UTF-16).
+int _unitEnd(String text, int start) {
+  final n = math.min(text.length, start + _maxUnit);
+  for (var i = start; i < n; i++) {
+    final c = text.codeUnitAt(i);
+    if (_alone(c)) return i == start ? i + 1 : i;
+    if (_breaksBefore(c)) return i == start ? i + 1 : i;
+    if (_breaksAfter(c)) return i + 1;
+  }
+  return n;
+}
+
+/// A linha `[start, end)` contém inteira a sua primeira unidade
+/// inquebrável (não foi partida no meio de uma palavra). Varre no máximo
+/// a própria linha.
+bool _holdsFirstUnit(String text, int start, int end) {
+  final n = text.length;
+  final stop = math.min(end, n);
+  for (var i = start; i < stop; i++) {
+    final c = text.codeUnitAt(i);
+    if (_alone(c) || _breaksAfter(c)) return true;
+    if (_breaksBefore(c) && i > start) return true;
+  }
+  if (end >= n) return true;
+  final next = text.codeUnitAt(end);
+  return _breaksBefore(next) || _alone(next);
+}
 
 /// Teto, em páginas, de um float mais alto que a página (o resto não é
 /// mostrado): evita milhões de páginas com `height` absurdo.

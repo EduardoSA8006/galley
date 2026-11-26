@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -90,6 +92,7 @@ FloatBox _box({bool right = false}) => FloatBox(
 );
 
 void main() {
+  _fixRound1();
   group('FloatContext', () {
     test('slot ao lado de left e right; clearY; faixa abaixo inteira', () {
       final f = FloatContext()
@@ -505,6 +508,246 @@ void main() {
       expect(r.pages, hasLength(1));
       expect(r.pages.single.clip.height, 2000);
       expect(r.count(DiagnosticCodes.layoutOversizedContent), 0);
+    });
+  });
+}
+
+/// Soma, em todas as páginas, da parte visível (dentro de `[0, altura)`)
+/// das decorações com o fundo [argb].
+double _visible(_Run r, int argb, double height) {
+  var visible = 0.0;
+  for (var i = 0; i < r.pages.length; i++) {
+    for (final b in r.items<BoxDecorationItem>(i)) {
+      if (b.background != argb) continue;
+      final top = math.max(0.0, b.rect.top);
+      final bottom = math.min(height, b.rect.top + b.rect.height);
+      if (bottom > top) visible += bottom - top;
+    }
+  }
+  return visible;
+}
+
+/// Retângulos (visíveis) com área em comum maior que um épsilon.
+bool _overlap(LayoutRect a, LayoutRect b) =>
+    math.min(a.left + a.width, b.left + b.width) - math.max(a.left, b.left) >
+        0.01 &&
+    math.min(a.top + a.height, b.top + b.height) - math.max(a.top, b.top) >
+        0.01;
+
+/// Nenhuma linha de texto nem imagem de bloco sobre um float (os floats
+/// são as decorações com fundo em [floatColors] e as imagens com
+/// [floatImageWidth] na página).
+void _expectNoOverlap(
+  _Run r,
+  Set<int> floatColors, {
+  double height = 576,
+  Set<LayoutRect> Function(PageContent)? floatImages,
+}) {
+  for (var i = 0; i < r.pages.length; i++) {
+    final page = r.pages[i];
+    final floats = <LayoutRect>[
+      for (final b in r.items<BoxDecorationItem>(i))
+        if (floatColors.contains(b.background)) b.rect,
+      ...?floatImages?.call(page),
+    ];
+    final content = <LayoutRect>[
+      for (final l in _lines(page)) l.rect,
+      for (final im in r.items<ImageItem>(i))
+        if (!(floatImages?.call(page).contains(im.rect) ?? false)) im.rect,
+    ];
+    for (final f in floats) {
+      final visible = LayoutRect(
+        f.left,
+        math.max(0.0, f.top),
+        f.width,
+        math.max(0.0, math.min(height, f.top + f.height) - math.max(0, f.top)),
+      );
+      for (final c in content) {
+        expect(
+          _overlap(visible, c),
+          isFalse,
+          reason: 'página $i: $c sobre o float $visible',
+        );
+      }
+    }
+  }
+}
+
+const int _red = 0xFFFF0000;
+
+void _fixRound1() {
+  group('fix round 1', () {
+    const tall =
+        '<div style="float:left;width:300px;height:1000px;'
+        'background-color:red"></div>';
+
+    test('C1: clear depois de float cortado — nenhuma fatia perdida', () {
+      final r = _layout(
+        '<div style="float:left;width:100px;height:1000px;'
+        'background-color:red">x</div>'
+        '<p>${wordsForLines(3)}</p>'
+        '<p style="clear:both">${wordsForLines(3)}</p>',
+        height: 576,
+      );
+      expect(_visible(r, _red, 576), closeTo(1000, 1e-6));
+    });
+
+    test('C1: faixa estreita depois de float cortado', () {
+      final r = _layout(
+        '<div style="float:left;width:395px;height:1000px;'
+        'background-color:red"></div><p>${wordsForLines(3)}</p>',
+        height: 576,
+      );
+      expect(_visible(r, _red, 576), closeTo(1000, 1e-6));
+      _expectNoOverlap(r, {_red});
+    });
+
+    test('C1: imagem de bloco que desce para baixo do float cortado', () {
+      final r = _layout(
+        '$tall<img style="display:block;width:350px" src="a.png"/>',
+        height: 576,
+      );
+      expect(_visible(r, _red, 576), closeTo(1000, 1e-6));
+      _expectNoOverlap(r, {_red});
+    });
+
+    test('C1: tabela que desce para baixo do float cortado', () {
+      final r = _layout(
+        '$tall<table style="width:350px"><tr><td>x</td></tr></table>',
+        height: 576,
+      );
+      expect(_visible(r, _red, 576), closeTo(1000, 1e-6));
+      _expectNoOverlap(r, {_red});
+    });
+
+    test('C1: BFC que desce para baixo do float cortado', () {
+      final r = _layout(
+        '$tall<div style="overflow:hidden;width:350px">x</div>',
+        height: 576,
+      );
+      expect(_visible(r, _red, 576), closeTo(1000, 1e-6));
+      _expectNoOverlap(r, {_red});
+    });
+
+    test('I1: float adiado dentro de BFC que fecha antes do corte', () {
+      final r = _layout(
+        '<p style="line-height:20px">${wordsForLines(20)}</p>'
+        '<div style="overflow:hidden">'
+        '<img style="float:left" src="b.png"/>x</div>'
+        '<p>${wordsForLines(30)}</p>',
+        height: 576,
+      );
+      final page = r.pages.indexWhere(
+        (p) => r.items<ImageItem>(r.pages.indexOf(p)).isNotEmpty,
+      );
+      expect(page, greaterThan(0));
+      final image = r.items<ImageItem>(page).single.rect;
+      for (final l in _lines(r.pages[page])) {
+        expect(_overlap(l.rect, image), isFalse, reason: '$l');
+      }
+    });
+
+    test('I2: clear enxerga o float adiado', () {
+      final r = _layout(
+        '<p style="line-height:20px">${wordsForLines(20)}</p>'
+        '<p><img style="float:left" src="b.png"/>x</p>'
+        '<p style="clear:both">${wordsForLines(30)}</p>',
+        height: 576,
+      );
+      final page = r.pages.indexWhere(
+        (p) => p.items.whereType<ImageItem>().isNotEmpty,
+      );
+      expect(page, greaterThan(0));
+      final image = r.items<ImageItem>(page).single.rect;
+      for (var i = 0; i < r.pages.length; i++) {
+        for (final l in _lines(r.pages[i])) {
+          // Nenhuma linha contorna o float: todas na largura cheia.
+          expect(l.rect.left, 0, reason: 'página $i: $l');
+          if (i == page) expect(_overlap(l.rect, image), isFalse);
+        }
+      }
+    });
+
+    test('I3: float de 300 px numa área de 360 px — palavras não cabem', () {
+      final word = List.filled(10, 'a').join();
+      final r = _layout(
+        '<p><img style="float:left;width:300px;height:100px" src="a.png"/>'
+        '${List.filled(20, word).join(' ')}</p>',
+        width: 360,
+      );
+      final lines = _lines(r.pages.single);
+      expect(lines.first.rect.top, 100);
+      for (final l in lines) {
+        expect(l.rect.left, 0);
+        // Nenhuma palavra partida.
+        expect((l.end - l.start) % 11, anyOf(0, 10), reason: '$l');
+      }
+    });
+
+    test('I3: palavras que cabem na faixa ficam ao lado', () {
+      final r = _layout(
+        '<p><img style="float:left;width:300px;height:100px" src="a.png"/>'
+        '${wordsForLines(2)}</p>',
+        width: 360,
+      );
+      final first = _lines(r.pages.single).first;
+      expect(first.rect.top, 0);
+      expect(first.rect.left, 300);
+      expect(first.end - first.start, 5);
+    });
+
+    test('fuzz: floats altos, clear e BFC — sem sobreposição, sem fatia '
+        'perdida, termina', () {
+      final random = math.Random(9);
+      for (var round = 0; round < 120; round++) {
+        final heights = <int, double>{};
+        final body = StringBuffer();
+        final count = 2 + random.nextInt(7);
+        for (var k = 0; k < count; k++) {
+          switch (random.nextInt(5)) {
+            case 0 || 1:
+              final id = heights.length + 1;
+              final h = 20.0 + random.nextInt(1500);
+              heights[0xFF000000 | id] = h;
+              body.write(
+                '<div style="float:${random.nextBool() ? 'left' : 'right'};'
+                'width:${50 + random.nextInt(200)}px;height:${h}px;'
+                'background-color:rgb(0,0,$id)"></div>',
+              );
+            case 2:
+              final clear = [
+                'none',
+                'left',
+                'right',
+                'both',
+              ][random.nextInt(4)];
+              body.write(
+                '<p style="clear:$clear">'
+                '${wordsForLines(1 + random.nextInt(8))}</p>',
+              );
+            case 3:
+              body.write(
+                '<div style="overflow:hidden">'
+                '<p>${wordsForLines(1 + random.nextInt(4))}</p></div>',
+              );
+            default:
+              body.write(
+                '<img style="display:block;width:${100 + random.nextInt(250)}'
+                'px" src="a.png"/>',
+              );
+          }
+        }
+        final source = body.toString();
+        final r = _layout(source, height: 576);
+        for (final entry in heights.entries) {
+          expect(
+            _visible(r, entry.key, 576),
+            closeTo(entry.value, 1e-6),
+            reason: 'rodada $round: $source',
+          );
+        }
+        _expectNoOverlap(r, heights.keys.toSet());
+      }
     });
   });
 }
