@@ -10,6 +10,8 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/svg_size.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
@@ -1096,6 +1098,7 @@ final class _BoxBuilder {
     String? alt, {
     required bool inline,
     required bool svgCover,
+    ImageSize? intrinsicSize,
   }) {
     _imagePaths.add(path);
     _boxCount++;
@@ -1106,6 +1109,7 @@ final class _BoxBuilder {
       alt: alt,
       inline: inline,
       svgCover: svgCover,
+      intrinsicSize: intrinsicSize,
     );
   }
 
@@ -1158,10 +1162,19 @@ final class _BoxBuilder {
       }
     }, (_) {});
     final style = styled.elementStyles[svg];
+    final size = svgElementSize(tree, svg);
     if (visible == 1 && image != -1) {
       final href = _svgHref(image);
       if (href != null) {
-        return _image(svg, style, href, null, inline: inline, svgCover: true);
+        return _image(
+          svg,
+          style,
+          href,
+          null,
+          inline: inline,
+          svgCover: true,
+          intrinsicSize: size,
+        );
       }
     }
     return _image(
@@ -1171,6 +1184,7 @@ final class _BoxBuilder {
       null,
       inline: inline,
       svgCover: false,
+      intrinsicSize: size,
     );
   }
 

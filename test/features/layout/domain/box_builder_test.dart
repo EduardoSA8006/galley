@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
@@ -375,6 +376,49 @@ void main() {
       expect(img.path, 'OEBPS/img/capa.jpg');
       expect(img.svgCover, isTrue);
       expect(img.inline, isFalse);
+    });
+
+    test('capa SVG guarda tamanho e preserveAspectRatio do <svg> externo', () {
+      final c = chapter(
+        '<div><svg $svgNs viewBox="0 0 600 800" '
+        'preserveAspectRatio="none">'
+        '<image width="1200" height="1600" xlink:href="../img/capa.jpg"/>'
+        '</svg></div>',
+        path: 'OEBPS/text/capa.xhtml',
+      );
+      final img = boxesOf<ImageBox>(c.boxes().root).single;
+      expect(
+        img.intrinsicSize,
+        const ImageSize(600, 800, preserveAspectRatio: 'none'),
+      );
+    });
+
+    test('<svg> embutido que não é capa guarda o tamanho do elemento', () {
+      final c = chapter(
+        '<svg $svgNs width="100" height="50"><rect width="10" height="10"/>'
+        '<circle r="4"/></svg>',
+        path: 'OEBPS/text/x.xhtml',
+      );
+      final img = boxesOf<ImageBox>(c.boxes().root).single;
+      expect(img.svgCover, isFalse);
+      expect(img.intrinsicSize, const ImageSize(100, 50));
+    });
+
+    test('documento SVG no spine: tamanho do <svg> na capa', () {
+      final c = chapterSource(
+        '<svg $svgNs width="300" height="400">'
+        '<image width="1200" height="1600" href="img/capa.jpg"/></svg>',
+        path: 'OEBPS/capa.svg',
+        mediaType: 'image/svg+xml',
+      );
+      final root = c.boxes().root as BlockBox;
+      final img = root.children.single as ImageBox;
+      expect(img.intrinsicSize, const ImageSize(300, 400));
+    });
+
+    test('<img> não tem tamanho intrínseco de SVG', () {
+      final c = chapter('<p><img src="../img/a.png"/></p>');
+      expect(boxesOf<ImageBox>(c.boxes().root).single.intrinsicSize, isNull);
     });
 
     test('<img> em linha e em bloco, com alt', () {

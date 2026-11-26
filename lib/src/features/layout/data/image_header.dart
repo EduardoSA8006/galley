@@ -2,13 +2,16 @@ import 'dart:typed_data';
 
 import '../../document/data/parse_document.dart';
 import '../../document/domain/document_tree.dart';
-import '../../document/domain/names.dart';
+import '../domain/svg_size.dart';
 import '../domain/image_size.dart';
 
 export '../domain/image_size.dart';
 
 /// Máximo lido de qualquer formato (exceto JPEG).
 const int _maxHeaderBytes = 64 * 1024;
+
+/// Maior lado aceito (px); acima disso o cabeçalho é tratado como lixo.
+const int _maxSide = 100000;
 
 /// Máximo varrido num JPEG em busca do SOF.
 const int _maxJpegBytes = 1024 * 1024;
@@ -86,7 +89,9 @@ int _i32le(Uint8List b, int o) =>
     ByteData.sublistView(b).getInt32(o, Endian.little);
 
 ImageSize? _make(int w, int h) =>
-    w > 0 && h > 0 ? ImageSize(w.toDouble(), h.toDouble()) : null;
+    w > 0 && h > 0 && w <= _maxSide && h <= _maxSide
+    ? ImageSize(w.toDouble(), h.toDouble())
+    : null;
 
 // ----------------------------------------------------------------------- PNG
 
@@ -128,7 +133,8 @@ ImageSize? _jpeg(Uint8List b) {
       i += 2; // sem comprimento
       continue;
     }
-    if (marker == 0xD9) return null; // EOI antes de qualquer SOF
+    // EOI ou SOS (dados da imagem) antes de qualquer SOF: sem tamanho.
+    if (marker == 0xD9 || marker == 0xDA) return null;
     final length = _u16be(b, i + 2);
     if (length < 2) return null;
     final isSof =
@@ -219,8 +225,14 @@ ImageSize? _webp(Uint8List b) {
 ImageSize? _bmp(Uint8List b) {
   if (b.length < 22) return null;
   final dib = _i32le(b, 14);
-  if (dib == 12) return _make(_u16le(b, 18), _u16le(b, 20));
-  if (dib < 40 || b.length < 26) return null;
+  // Só tamanhos de DIB conhecidos e planes == 1: texto "BM..." não passa.
+  const known = {12, 40, 52, 56, 64, 108, 124};
+  if (!known.contains(dib)) return null;
+  if (dib == 12) {
+    if (_u16le(b, 22) != 1) return null;
+    return _make(_u16le(b, 18), _u16le(b, 20));
+  }
+  if (b.length < 28 || _u16le(b, 26) != 1) return null;
   final h = _i32le(b, 22);
   return _make(_i32le(b, 18), h < 0 ? -h : h);
 }
@@ -247,73 +259,11 @@ ImageSize? _svg(Uint8List head) {
     mediaType: 'image/svg+xml',
   );
   final tree = doc.tree;
-  int? found;
   for (final c in tree.childrenOf(tree.documentNode)) {
     if (tree.kindOf(c) == NodeKind.element) {
-      found = c;
-      break;
+      // Raiz que não é <svg> (ex.: XHTML com <svg> embutido): não é imagem.
+      return svgElementSize(tree, c);
     }
   }
-  // Raiz que não é <svg> (ex.: XHTML com <svg> embutido): não é imagem.
-  if (found == null || tree.localNameOf(found) != 'svg') return null;
-  final root = found;
-  if (tree.namespaceOf(root) != Namespaces.svg) return null;
-  String? attr(String name) => tree.attribute(root, Namespaces.none, name);
-
-  final vb = _viewBox(attr('viewBox'));
-  var w = _length(attr('width'));
-  var h = _length(attr('height'));
-  if (vb != null) {
-    if (w == null && h == null) {
-      w = vb.$1;
-      h = vb.$2;
-    } else if (w == null) {
-      w = h! * vb.$1 / vb.$2;
-    } else {
-      h ??= w * vb.$2 / vb.$1;
-    }
-  }
-  if (w == null || h == null || !(w > 0) || !(h > 0)) return null;
-  if (!w.isFinite || !h.isFinite) return null;
-  final par = attr('preserveAspectRatio')?.trim();
-  return ImageSize(
-    w,
-    h,
-    preserveAspectRatio: par == null || par.isEmpty ? null : par,
-  );
-}
-
-(double, double)? _viewBox(String? v) {
-  if (v == null) return null;
-  final parts = v.trim().split(RegExp(r'[\s,]+'));
-  if (parts.length != 4) return null;
-  final w = double.tryParse(parts[2]);
-  final h = double.tryParse(parts[3]);
-  if (w == null || h == null || !(w > 0) || !(h > 0)) return null;
-  return (w, h);
-}
-
-final RegExp _lengthPattern = RegExp(
-  r'^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([a-zA-Z%]*)$',
-);
-
-/// Comprimento CSS em px; `null` para ausente, `%` ou unidade desconhecida.
-double? _length(String? v) {
-  if (v == null) return null;
-  final m = _lengthPattern.firstMatch(v.trim());
-  if (m == null) return null;
-  final value = double.tryParse(m.group(1)!);
-  if (value == null) return null;
-  final factor = switch (m.group(2)!.toLowerCase()) {
-    '' || 'px' => 1.0,
-    'pt' => 96 / 72,
-    'pc' => 16.0,
-    'em' => 16.0,
-    'ex' => 8.0,
-    'in' => 96.0,
-    'cm' => 96 / 2.54,
-    'mm' => 96 / 25.4,
-    _ => null,
-  };
-  return factor == null ? null : value * factor;
+  return null;
 }

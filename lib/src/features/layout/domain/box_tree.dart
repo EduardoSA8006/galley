@@ -7,6 +7,8 @@
 /// devem ser alteradas depois.
 library;
 
+import 'package:galley/src/features/layout/domain/image_size.dart';
+
 /// Caixa do layout.
 sealed class LayoutBox {
   const LayoutBox();
@@ -124,6 +126,7 @@ final class ImageBox extends LayoutBox {
     required this.alt,
     required this.inline,
     required this.svgCover,
+    this.intrinsicSize,
   });
 
   @override
@@ -146,6 +149,14 @@ final class ImageBox extends LayoutBox {
   /// `true` se veio de um `<svg>` cuja única coisa visível é um `<image>`
   /// ([path] é o da imagem).
   final bool svgCover;
+
+  /// Tamanho intrínseco vindo do `<svg>` (e seu `preserveAspectRatio`),
+  /// ou `null` (`<img>` ou `<svg>` sem dimensão).
+  ///
+  /// Na capa SVG prevalece sobre o tamanho do raster de [path]. Num `<svg>`
+  /// embutido que não é capa ([path] é o próprio documento) é o tamanho a
+  /// reservar, já que não há bytes de imagem para ler.
+  final ImageSize? intrinsicSize;
 
   @override
   String toString() =>

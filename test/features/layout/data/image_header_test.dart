@@ -76,6 +76,10 @@ void main() {
       expect(readImageSize(dht), isNull);
     });
 
+    test('PNG exatamente no teto de 100.000 px é aceito', () {
+      expect(readImageSize(_png(100000, 1)), const ImageSize(100000, 1));
+    });
+
     test('GIF', () {
       final gif = Uint8List.fromList([
         ...'GIF89a'.codeUnits, 10, 0, 20, 0, 0, 0, 0, //
@@ -123,6 +127,7 @@ void main() {
       bmp[14] = 40;
       bmp[18] = 2;
       bmp[22] = 3;
+      bmp[26] = 1;
       expect(readImageSize(bmp), const ImageSize(2, 3));
     });
   });
@@ -211,6 +216,19 @@ void main() {
       Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF, 1, 2, 3]),
     );
     fast('PNG de largura zero', _png(0, 5));
+    fast(
+      'texto começando com BM não vira BMP',
+      Uint8List.fromList(utf8.encode('BM this is plain text, not a bitmap!')),
+    );
+    fast('PNG acima do teto por lado', _png(100001, 10));
+    fast(
+      'JPEG com SOS antes do SOF',
+      Uint8List.fromList([
+        0xFF, 0xD8, 0xFF, 0xDA, 0, 4, 1, 2, //
+        0xFF, 0xC0, 0, 17, 8, 1, 0, 1, 0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11,
+        1,
+      ]),
+    );
     fast(
       'JPEG com EXIF truncado',
       Uint8List.fromList([0xFF, 0xD8, ..._app1Orientation(6).sublist(0, 12)]),
