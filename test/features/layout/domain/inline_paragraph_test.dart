@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
-import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
@@ -10,63 +9,6 @@ import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/layout_fixture.dart';
-
-/// Caixas de conteúdo em linha de [c], em ordem de documento (iterativo).
-List<InlineContentBox> inlineBoxes(TestChapter c) {
-  final out = <InlineContentBox>[];
-  final stack = <LayoutBox>[c.boxes().root];
-  while (stack.isNotEmpty) {
-    final box = stack.removeLast();
-    final kids = <LayoutBox>[];
-    switch (box) {
-      case InlineContentBox():
-        out.add(box);
-      case BlockBox(:final children):
-        kids.addAll(children);
-      case FloatBox(:final content):
-        kids.add(content);
-      case TableBox(:final rows):
-        kids.addAll(rows);
-      case TableRowBox(:final cells):
-        kids.addAll(cells);
-      case ImageBox():
-        break;
-    }
-    stack.addAll(kids.reversed);
-  }
-  return out;
-}
-
-/// Parágrafo de layout do [index]-ésimo conteúdo em linha de [body].
-InlineParagraph paragraphOf(
-  String body, {
-  String css = 'body{margin:0} p{margin:0}',
-  ReaderPreferences prefs = ReaderPreferences.none,
-  FontContext fonts = const FontContext(),
-  String? bookLanguage,
-  HyphenationContext? hyphenation,
-  DiagnosticSink sink = const NullDiagnosticSink(),
-  int index = 0,
-  AtomicSize? atomicSize,
-  double viewportWidth = 448,
-}) {
-  final c = chapter(body, css: css, prefs: prefs);
-  return buildInlineParagraph(
-    inlineBoxes(c)[index],
-    c.styled,
-    c.document.tree,
-    containingWidth: kTestContentWidth,
-    viewportWidth: viewportWidth,
-    viewportHeight: 624,
-    fonts: fonts,
-    measurer: FakeTextMeasurer(),
-    bookLanguage: bookLanguage,
-    hyphenation:
-        hyphenation ?? HyphenationContext(HyphenationCatalog.forLanguage),
-    sink: sink,
-    atomicSize: atomicSize,
-  );
-}
 
 void main() {
   group('recuo da primeira linha', () {

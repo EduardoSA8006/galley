@@ -249,6 +249,7 @@ final class InlineParagraph {
     required this.shifted,
     required this.indent,
     this.firstLineStyle,
+    this.noWrap = false,
   });
 
   /// O parágrafo a medir.
@@ -278,6 +279,11 @@ final class InlineParagraph {
   /// Estilo do `::first-line` do bloco, para a primeira linha (Task 6);
   /// `null` sem pseudo-elemento ou se a caixa não abre o bloco.
   final TextStyleSpec? firstLineStyle;
+
+  /// O bloco não quebra linhas sozinho (`white-space: nowrap` ou `pre`):
+  /// só as quebras forçadas valem; o layout de linhas mede sem limite de
+  /// largura (o conteúdo que passa do slot é cortado pelo clip da página).
+  final bool noWrap;
 }
 
 /// Monta o parágrafo de layout de [box] com os estilos de [styled] sobre
@@ -568,6 +574,10 @@ final class _Context {
       firstLineStyle: firstLineIndex == null
           ? null
           : specOf(firstLineIndex, blockDeco, blockLang),
+      noWrap: switch (_keyword(block[PropertyId.whiteSpace])) {
+        CssKeywords.nowrap || CssKeywords.pre => true,
+        _ => false,
+      },
     );
   }
 

@@ -1,0 +1,793 @@
+/// Layout das linhas de um parágrafo (spec §8.3 e §8.12, itens 1–4): o
+/// parágrafo de layout ([InlineParagraph]) é medido pelo [TextMeasurer] e
+/// partido em **fronteira de linha** sempre que a largura disponível muda
+/// (float), quando uma linha hifenizada não cabe com o hífen ou quando o
+/// bloco é grande demais para uma medição só. O restante, a partir do início
+/// da linha seguinte, vira um parágrafo novo ("pedaço") com a direção
+/// declarada explicitamente — o mecanismo único do §8.12.1.
+///
+/// Pintura (Task 8, F-17): cada [LaidLine] aponta para a linha
+/// [LaidLine.lineInPiece] do pedaço [LaidLine.piece]. As linhas **sem**
+/// [LaidLine.remountedPiece] de um mesmo pedaço, contíguas, formam um item
+/// de pintura só, com o pedaço desenhado na origem
+/// `(left − info.left, top − info.top)` (`info` = a linha no pedaço; o
+/// deslocamento é o mesmo para todas as linhas de um pedaço). Uma linha com
+/// [LaidLine.remountedPiece] existe também no pedaço base, mas é pintada só
+/// pelo pedaço remontado (uma linha, alinhado à esquerda, medido sem limite
+/// de largura), com a origem `(left, baseline − linha0.baseline)`. A
+/// cobertura se confere por [LaidLine.sourceStart]/[LaidLine.sourceEnd]:
+/// as linhas cobrem o texto sem buraco nem repetição, então nada é pintado
+/// duas vezes.
+library;
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+
+/// Tamanho padrão (em unidades UTF-16) acima do qual um parágrafo é medido
+/// em pedaços: ≈ 1.000 palavras. O paginador recalibra (Task 12).
+const int kDefaultChunkChars = 6000;
+
+/// Faixa horizontal disponível para uma linha, em coordenadas do bloco.
+final class LineSlot {
+  /// Faixa que começa em [left] com [width] px.
+  const LineSlot(this.left, this.width);
+
+  /// Borda esquerda.
+  final double left;
+
+  /// Largura disponível.
+  final double width;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LineSlot && other.left == left && other.width == width;
+
+  @override
+  int get hashCode => Object.hash(left, width);
+
+  @override
+  String toString() => 'LineSlot($left, $width)';
+}
+
+/// Faixa disponível para uma linha cujo topo está em [top] (coordenadas do
+/// parágrafo) e que deve ter cerca de `lineHeightHint` de altura. Os floats
+/// (Task 9) encurtam a faixa enquanto a linha os cruza.
+typedef LineSlots = LineSlot Function(double top, double lineHeightHint);
+
+/// Uma linha posicionada. Coordenadas relativas ao topo-esquerda do bloco.
+final class LaidLine {
+  /// Linha [lineInPiece] do pedaço [piece], cobrindo
+  /// `[sourceStart, sourceEnd)` do texto do [InlineParagraph].
+  const LaidLine({
+    required this.piece,
+    required this.lineInPiece,
+    required this.sourceStart,
+    required this.sourceEnd,
+    required this.top,
+    required this.height,
+    required this.baseline,
+    required this.left,
+    required this.width,
+    this.hyphenated = false,
+    this.remountedPiece,
+  });
+
+  /// Índice, em [ParagraphLayout.pieces], do pedaço em que a linha foi
+  /// medida (o base, também quando ela é remontada).
+  final int piece;
+
+  /// Índice da linha dentro do [piece].
+  final int lineInPiece;
+
+  /// Início no texto do [InlineParagraph].
+  final int sourceStart;
+
+  /// Fim exclusivo no texto do [InlineParagraph] (inclui os espaços finais,
+  /// o `\n` de uma quebra forçada e o U+00AD de uma linha hifenizada); é o
+  /// [sourceStart] da linha seguinte.
+  final int sourceEnd;
+
+  /// Topo da linha.
+  final double top;
+
+  /// Altura da linha.
+  final double height;
+
+  /// Linha de base, medida do topo do bloco.
+  final double baseline;
+
+  /// Borda esquerda do conteúdo visível.
+  final double left;
+
+  /// Largura do conteúdo visível: a natural; numa linha remontada, a do
+  /// pedaço remontado (com o hífen e o esticamento do `justify`).
+  final double width;
+
+  /// A linha termina num U+00AD e é pintada com `-`.
+  final bool hyphenated;
+
+  /// Pedaço de uma linha só que substitui esta linha na pintura (linha
+  /// hifenizada, ou linha refeita de um bloco `justify`); `null` = pintada
+  /// pelo [piece].
+  final int? remountedPiece;
+
+  @override
+  String toString() =>
+      'LaidLine(piece $piece:$lineInPiece, [$sourceStart, $sourceEnd), '
+      'top $top, height $height, left $left, width $width'
+      '${hyphenated ? ', hífen' : ''}'
+      '${remountedPiece == null ? '' : ', remontada $remountedPiece'})';
+}
+
+/// Resultado de [layoutParagraph].
+final class ParagraphLayout {
+  /// Layout com [pieces] e [lines].
+  ParagraphLayout(List<MeasuredParagraph> pieces, List<LaidLine> lines)
+    : pieces = List.unmodifiable(pieces),
+      lines = List.unmodifiable(lines);
+
+  /// Os parágrafos medidos: os pedaços do bloco e os das linhas remontadas.
+  final List<MeasuredParagraph> pieces;
+
+  /// As linhas, em ordem.
+  final List<LaidLine> lines;
+
+  bool _disposed = false;
+
+  /// Altura ocupada pelas linhas (0 sem linhas).
+  double get height => lines.isEmpty ? 0 : lines.last.top + lines.last.height;
+
+  /// Libera os pedaços (idempotente).
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final p in pieces) {
+      p.dispose();
+    }
+  }
+}
+
+/// Faz o layout das linhas de [p] a partir de [fromSourceOffset] (início de
+/// linha no texto de [p]), até o fim do texto ou [maxLines] linhas.
+///
+/// Algoritmo (§8.12.1–4):
+/// 1. o restante é medido na largura do slot da linha corrente;
+/// 2. aceitam-se linhas enquanto o slot da próxima ([slots] no topo dela,
+///    com a altura medida) for igual; quando muda, o restante, a partir do
+///    início dessa linha, vira um pedaço novo na largura nova;
+/// 3. uma linha que termina em U+00AD (sem ser o fim do texto): se
+///    `largura + largura('-') ≤ slot`, só ela é remontada com `-`
+///    ([specFrom] com `suffix: '-'`), justificada por `wordSpacing =
+///    (slot − larguraRemontada) / espaços` num bloco `justify`; se não
+///    couber, ela é refeita na largura `slot − hífen` e o restante segue
+///    pelo passo 2 (num bloco `justify`, a linha refeita também é remontada,
+///    para chegar à borda);
+/// 4. com mais de [chunkChars] unidades pela frente, mede-se só até o
+///    primeiro espaço depois de [chunkChars] (ou o próprio limite, se não
+///    houver espaço perto), aceitam-se as linhas menos a última e o
+///    restante segue pelo passo 2; um pedaço de uma linha só dobra o limite;
+/// 5. toda iteração avança ao menos uma linha não vazia (slot menor que um
+///    caractere, conteúdo sem ponto de quebra);
+/// 6. `::first-line` ([InlineParagraph.firstLineStyle]) e o `text-indent`
+///    negativo ([InlineParagraph.indent]) só valem a partir do início do
+///    bloco: a linha 0 é medida com o estilo do pseudo aplicado (e na
+///    largura do slot mais o recuo) e só ela é aceita; o restante, sem o
+///    estilo, é o pedaço seguinte — duas medições no total.
+///
+/// [InlineParagraph.noWrap]: mede sem limite de largura (só as quebras
+/// forçadas valem); a linha pode passar do slot. O alinhamento das linhas
+/// é calculado aqui (o pedaço é medido alinhado à esquerda).
+///
+/// O primeiro slot de cada pedaço é consultado com a altura da linha
+/// anterior como dica (no início, a altura de `line-height` do estilo do
+/// bloco) e reconsultado uma vez com a altura medida.
+///
+/// Texto vazio → nenhuma linha.
+ParagraphLayout layoutParagraph(
+  InlineParagraph p, {
+  required TextMeasurer measurer,
+  required LineSlots slots,
+  int fromSourceOffset = 0,
+  int maxLines = 1 << 30,
+  int chunkChars = kDefaultChunkChars,
+}) => _LineLayouter(
+  p,
+  measurer,
+  slots,
+  maxLines,
+  math.max(1, chunkChars),
+).run(fromSourceOffset);
+
+/// Sub-parágrafo de [p] com o texto `[sourceStart, sourceEnd)` (até o fim
+/// sem [sourceEnd]), seguido de [suffix] no estilo do caractere em
+/// [sourceEnd] (o U+00AD de uma linha hifenizada; o último caractere no fim
+/// do texto). Mantém os trechos de estilo, os placeholders cujos U+FFFC
+/// estão no intervalo, o alinhamento e a **direção** de [p] (sempre
+/// explícita, para o bidi de cada pedaço ser o do bloco). [wordSpacing] é
+/// somado ao `word-spacing` de todos os estilos.
+ParagraphSpec specFrom(
+  InlineParagraph p,
+  int sourceStart, {
+  int? sourceEnd,
+  String? suffix,
+  double? wordSpacing,
+}) => _SpecSource(p.spec).sub(
+  sourceStart,
+  sourceEnd ?? p.spec.text.length,
+  suffix: suffix,
+  wordSpacing: wordSpacing ?? 0,
+);
+
+// ------------------------------------------------------------------ interno
+
+const int _space = 0x20;
+const int _softHyphen = 0xAD;
+const int _objectReplacement = 0xFFFC;
+const double _epsilon = 1e-6;
+
+/// Recorta sub-parágrafos de um [ParagraphSpec] sem varrer o texto a cada
+/// vez: as posições dos U+FFFC são indexadas uma vez.
+final class _SpecSource {
+  _SpecSource(this.spec) : _objects = _objectPositions(spec.text);
+
+  final ParagraphSpec spec;
+
+  /// Posições dos U+FFFC, crescentes (o k-ésimo usa o placeholder k).
+  final Int32List _objects;
+
+  static Int32List _objectPositions(String text) {
+    final out = <int>[];
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == _objectReplacement) out.add(i);
+    }
+    return Int32List.fromList(out);
+  }
+
+  /// Estilo do caractere em [offset].
+  TextStyleSpec styleAt(int offset) {
+    final runs = spec.runs;
+    final k = _firstRunEndingAfter(offset);
+    if (k < runs.length && runs[k].start <= offset) return runs[k].style;
+    return spec.baseStyle;
+  }
+
+  /// Primeiro trecho com `end > offset`.
+  int _firstRunEndingAfter(int offset) {
+    final runs = spec.runs;
+    var lo = 0;
+    var hi = runs.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (runs[mid].end <= offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  int _lowerBound(int value) {
+    var lo = 0;
+    var hi = _objects.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_objects[mid] < value) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  ParagraphSpec sub(
+    int start,
+    int end, {
+    String? suffix,
+    double wordSpacing = 0,
+    TextStyleSpec Function(TextStyleSpec)? map,
+    TextAlignSpec? align,
+  }) {
+    final n = spec.text.length;
+    start = start.clamp(0, n);
+    end = end.clamp(start, n);
+    TextStyleSpec style(TextStyleSpec s) {
+      var out = wordSpacing == 0 ? s : _withWordSpacing(s, wordSpacing);
+      if (map != null) out = map(out);
+      return out;
+    }
+
+    final runs = <TextRunSpec>[];
+    final source = spec.runs;
+    for (
+      var k = _firstRunEndingAfter(start);
+      k < source.length && source[k].start < end;
+      k++
+    ) {
+      final r = source[k];
+      final s = math.max(r.start, start);
+      final e = math.min(r.end, end);
+      if (e > s) runs.add(TextRunSpec(s - start, e - start, style(r.style)));
+    }
+    var text = spec.text.substring(start, end);
+    if (suffix != null && suffix.isNotEmpty) {
+      final at = end < n ? end : math.max(end - 1, 0);
+      final suffixStyle = n == 0 ? spec.baseStyle : styleAt(at);
+      runs.add(
+        TextRunSpec(
+          text.length,
+          text.length + suffix.length,
+          style(suffixStyle),
+        ),
+      );
+      text += suffix;
+    }
+    final total = spec.placeholders.length;
+    final p0 = math.min(_lowerBound(start), total);
+    final p1 = math.min(_lowerBound(end), total);
+    return ParagraphSpec(
+      text: text,
+      runs: runs,
+      placeholders: p0 == 0 && p1 == total
+          ? spec.placeholders
+          : spec.placeholders.sublist(p0, p1),
+      direction: spec.direction,
+      align: align ?? spec.align,
+      baseStyle: style(spec.baseStyle),
+    );
+  }
+}
+
+TextStyleSpec _withWordSpacing(TextStyleSpec s, double extra) =>
+    _copy(s, wordSpacing: s.wordSpacing + extra);
+
+TextStyleSpec _copy(
+  TextStyleSpec s, {
+  List<String>? fontFamilies,
+  double? fontSize,
+  int? fontWeight,
+  bool? italic,
+  double? letterSpacing,
+  double? wordSpacing,
+  double? lineHeight,
+  bool setLineHeight = false,
+  int? decorationLines,
+  int? decorationStyle,
+  int? color,
+  List<String>? fontFeatures,
+  String? locale,
+  bool setLocale = false,
+}) => TextStyleSpec(
+  fontFamilies: fontFamilies ?? s.fontFamilies,
+  fontSize: fontSize ?? s.fontSize,
+  fontWeight: fontWeight ?? s.fontWeight,
+  italic: italic ?? s.italic,
+  letterSpacing: letterSpacing ?? s.letterSpacing,
+  wordSpacing: wordSpacing ?? s.wordSpacing,
+  lineHeight: setLineHeight ? lineHeight : s.lineHeight,
+  decorationLines: decorationLines ?? s.decorationLines,
+  decorationStyle: decorationStyle ?? s.decorationStyle,
+  color: color ?? s.color,
+  fontFeatures: fontFeatures ?? s.fontFeatures,
+  locale: setLocale ? locale : s.locale,
+);
+
+bool _sameList(List<String> a, List<String> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Aplica o `::first-line` aos estilos da linha 0: cada propriedade em que
+/// o pseudo difere do estilo do bloco vale em todos os trechos (aproxima a
+/// herança do CSS; um elemento em linha que declare o mesmo valor do bloco
+/// perde para o pseudo). `text-transform` do pseudo não é aplicado (o texto
+/// já está montado).
+TextStyleSpec Function(TextStyleSpec) _firstLineMapper(
+  TextStyleSpec block,
+  TextStyleSpec first,
+) {
+  final families = _sameList(first.fontFamilies, block.fontFamilies)
+      ? null
+      : first.fontFamilies;
+  final features = _sameList(first.fontFeatures, block.fontFeatures)
+      ? null
+      : first.fontFeatures;
+  final cache = <TextStyleSpec, TextStyleSpec>{};
+  return (s) => cache[s] ??= _copy(
+    s,
+    fontFamilies: families,
+    fontSize: first.fontSize != block.fontSize ? first.fontSize : null,
+    fontWeight: first.fontWeight != block.fontWeight ? first.fontWeight : null,
+    italic: first.italic != block.italic ? first.italic : null,
+    letterSpacing: first.letterSpacing != block.letterSpacing
+        ? first.letterSpacing
+        : null,
+    wordSpacing: first.wordSpacing != block.wordSpacing
+        ? first.wordSpacing
+        : null,
+    setLineHeight: first.lineHeight != block.lineHeight,
+    lineHeight: first.lineHeight,
+    decorationLines: first.decorationLines != block.decorationLines
+        ? first.decorationLines
+        : null,
+    decorationStyle: first.decorationStyle != block.decorationStyle
+        ? first.decorationStyle
+        : null,
+    color: first.color != block.color ? first.color : null,
+    fontFeatures: features,
+    setLocale: first.locale != block.locale,
+    locale: first.locale,
+  );
+}
+
+/// Largura (ou altura) utilizável: NaN e negativos valem 0.
+double _sanitize(double width) => width.isNaN || width < 0 ? 0 : width;
+
+final class _LineLayouter {
+  _LineLayouter(this.p, this.measurer, this.slots, this.maxLines, this.chunk)
+    : src = _SpecSource(p.spec),
+      text = p.spec.text,
+      n = p.spec.text.length,
+      _hint = _sanitize(
+        (p.spec.baseStyle.lineHeight ?? 1.2) * p.spec.baseStyle.fontSize,
+      );
+
+  final InlineParagraph p;
+  final TextMeasurer measurer;
+  final LineSlots slots;
+  final int maxLines;
+  final int chunk;
+  final _SpecSource src;
+  final String text;
+  final int n;
+
+  final List<MeasuredParagraph> pieces = [];
+  final List<LaidLine> lines = [];
+  final Map<TextStyleSpec, double> _hyphenWidths = {};
+  double top = 0;
+  double _hint;
+  TextStyleSpec Function(TextStyleSpec)? _firstLineMap;
+
+  bool get _ltr => p.spec.direction == TextDirectionSpec.ltr;
+
+  ParagraphLayout run(int from) {
+    try {
+      var start = from.clamp(0, n);
+      while (start < n && lines.length < maxLines) {
+        final next = _step(start);
+        start = next > start ? next : _forceOne(start);
+      }
+    } catch (_) {
+      for (final piece in pieces) {
+        piece.dispose();
+      }
+      rethrow;
+    }
+    return ParagraphLayout(pieces, lines);
+  }
+
+  int _add(MeasuredParagraph m) {
+    pieces.add(m);
+    return pieces.length - 1;
+  }
+
+  // ------------------------------------------------------------ medição
+
+  /// Fim do trecho medido a partir de [start] com limite [limit]: o
+  /// primeiro espaço depois do limite (incluído) ou o próprio limite.
+  int _chunkEnd(int start, int limit) {
+    if (n - start <= limit) return n;
+    final from = start + limit;
+    final stop = math.min(n, from + math.max(16, limit >> 5));
+    for (var i = from; i < stop; i++) {
+      if (text.codeUnitAt(i) == _space) return i + 1;
+    }
+    var end = from;
+    // Não separa um par substituto.
+    final c = text.codeUnitAt(end - 1);
+    if (c >= 0xD800 && c <= 0xDBFF) end++;
+    return end;
+  }
+
+  MeasuredParagraph _measure(ParagraphSpec spec, double width) =>
+      measurer.layout(spec, p.noWrap ? double.infinity : width);
+
+  TextAlignSpec? get _measureAlign => p.noWrap ? TextAlignSpec.left : null;
+
+  double _hyphenWidth(TextStyleSpec style) => _hyphenWidths[style] ??= () {
+    final m = measurer.layout(
+      ParagraphSpec(
+        text: '-',
+        runs: [TextRunSpec(0, 1, style)],
+        direction: p.spec.direction,
+        baseStyle: style,
+      ),
+      double.infinity,
+    );
+    try {
+      return m.lineAt(0).width;
+    } finally {
+      m.dispose();
+    }
+  }();
+
+  /// Deslocamento do alinhamento de uma linha de [lineWidth] num slot de
+  /// [width] (para linhas cujo pedaço foi medido alinhado à esquerda).
+  double _alignOffset(double width, double lineWidth) {
+    var free = width - lineWidth;
+    if (!free.isFinite || free < 0) free = 0;
+    return switch (p.spec.align) {
+      TextAlignSpec.left => 0,
+      TextAlignSpec.right => free,
+      TextAlignSpec.center => free / 2,
+      TextAlignSpec.justify || TextAlignSpec.start => _ltr ? 0 : free,
+      TextAlignSpec.end => _ltr ? free : 0,
+    };
+  }
+
+  // -------------------------------------------------------------- passos
+
+  /// Mede a partir de [start] e aceita linhas; devolve o início da próxima
+  /// linha a medir.
+  int _step(int start) {
+    final first = start == 0 && (p.firstLineStyle != null || p.indent < 0);
+    TextStyleSpec Function(TextStyleSpec)? map;
+    if (first && p.firstLineStyle != null) {
+      map = _firstLineMap ??= _firstLineMapper(
+        p.spec.baseStyle,
+        p.firstLineStyle!,
+      );
+    }
+    final indent = first && p.indent < 0 ? -p.indent : 0.0;
+
+    var limit = chunk;
+    var slot = slots(top, _hint);
+    var retried = false;
+    MeasuredParagraph m;
+    int usable;
+    while (true) {
+      final end = _chunkEnd(start, limit);
+      final spec = src.sub(start, end, map: map, align: _measureAlign);
+      m = _measure(spec, _sanitize(slot.width) + indent);
+      usable = end < n ? m.lineCount - 1 : m.lineCount;
+      if (usable <= 0) {
+        m.dispose();
+        limit *= 2;
+        continue;
+      }
+      if (!retried) {
+        retried = true;
+        final again = slots(top, m.lineAt(0).height);
+        if (again != slot) {
+          m.dispose();
+          slot = again;
+          continue;
+        }
+      }
+      break;
+    }
+    final piece = _add(m);
+    if (first) usable = 1;
+    final width = _sanitize(slot.width) + indent;
+    final left = slot.left - (indent > 0 && _ltr ? indent : 0);
+
+    for (var i = 0; i < usable; i++) {
+      final info = m.lineAt(i);
+      final lineStart = start + info.start;
+      if (lines.length >= maxLines) return lineStart;
+      if (i > 0 && slots(top, info.height) != slot) return lineStart;
+      final lineEnd = start + info.end;
+      if (!p.noWrap && _endsWithShy(lineEnd)) {
+        final hyphen = _hyphenWidth(src.styleAt(lineEnd - 1));
+        if (info.width + hyphen <= width + _epsilon) {
+          _remount(
+            piece,
+            i,
+            info,
+            lineStart,
+            lineEnd,
+            left,
+            width,
+            map,
+            natural: info.width + hyphen,
+            hyphenated: true,
+          );
+          continue;
+        }
+        return _redo(lineStart, lineEnd, left, width, hyphen, map);
+      }
+      _plain(piece, i, info, lineStart, lineEnd, left, width);
+    }
+    return start + m.lineAt(usable - 1).end;
+  }
+
+  bool _endsWithShy(int end) =>
+      end > 0 && end < n && text.codeUnitAt(end - 1) == _softHyphen;
+
+  void _push(LaidLine line) {
+    lines.add(line);
+    top = line.top + line.height;
+    _hint = line.height;
+  }
+
+  void _plain(
+    int piece,
+    int index,
+    LineInfo info,
+    int sourceStart,
+    int sourceEnd,
+    double left,
+    double width,
+  ) {
+    _push(
+      LaidLine(
+        piece: piece,
+        lineInPiece: index,
+        sourceStart: sourceStart,
+        sourceEnd: sourceEnd,
+        top: top,
+        height: info.height,
+        baseline: top + info.baseline - info.top,
+        left: left + (p.noWrap ? _alignOffset(width, info.width) : info.left),
+        width: info.width,
+      ),
+    );
+  }
+
+  /// Remonta a linha `[sourceStart, sourceEnd)` da linha [index] do pedaço
+  /// [piece] como um pedaço próprio: com `-` no lugar do U+00AD final
+  /// ([hyphenated]) e, num bloco `justify`, com o `wordSpacing` que leva a
+  /// largura [natural] até [width].
+  void _remount(
+    int piece,
+    int index,
+    LineInfo info,
+    int sourceStart,
+    int sourceEnd,
+    double left,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map, {
+    required double natural,
+    required bool hyphenated,
+  }) {
+    // Sem os espaços finais (e sem o U+00AD de uma linha hifenizada).
+    var contentEnd = hyphenated ? sourceEnd - 1 : sourceEnd;
+    while (contentEnd > sourceStart &&
+        text.codeUnitAt(contentEnd - 1) == _space) {
+      contentEnd--;
+    }
+    var spaces = 0;
+    for (var k = sourceStart; k < contentEnd; k++) {
+      if (text.codeUnitAt(k) == _space) spaces++;
+    }
+    var wordSpacing = 0.0;
+    if (p.spec.align == TextAlignSpec.justify && spaces > 0) {
+      wordSpacing = math.max(0, (width - natural) / spaces);
+    }
+    final spec = src.sub(
+      sourceStart,
+      contentEnd,
+      suffix: hyphenated ? '-' : null,
+      wordSpacing: wordSpacing,
+      map: map,
+      align: TextAlignSpec.left,
+    );
+    final remounted = _add(measurer.layout(spec, double.infinity));
+    final r = pieces[remounted].lineAt(0);
+    _push(
+      LaidLine(
+        piece: piece,
+        lineInPiece: index,
+        sourceStart: sourceStart,
+        sourceEnd: sourceEnd,
+        top: top,
+        height: info.height,
+        baseline: top + info.baseline - info.top,
+        left: left + _alignOffset(width, r.width),
+        width: r.width,
+        hyphenated: hyphenated,
+        remountedPiece: remounted,
+      ),
+    );
+  }
+
+  /// A linha `[lineStart, lineEnd)` termina em U+00AD mas não cabe com o
+  /// hífen: refeita em `width − hyphen`; devolve o fim da linha refeita.
+  int _redo(
+    int lineStart,
+    int lineEnd,
+    double left,
+    double width,
+    double hyphen,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final spec = src.sub(lineStart, lineEnd, map: map);
+    final m = measurer.layout(spec, _sanitize(width - hyphen));
+    final piece = _add(m);
+    final info = m.lineAt(0);
+    final end = lineStart + info.end;
+    if (_endsWithShy(end)) {
+      // Raro (estilos diferentes no fim): o hífen vale mesmo passando.
+      final h = _hyphenWidth(src.styleAt(end - 1));
+      _remount(
+        piece,
+        0,
+        info,
+        lineStart,
+        end,
+        left,
+        width,
+        map,
+        natural: info.width + h,
+        hyphenated: true,
+      );
+    } else if (p.spec.align == TextAlignSpec.justify && end < n) {
+      // O pedaço foi medido mais estreito: remonta para chegar à borda.
+      _remount(
+        piece,
+        0,
+        info,
+        lineStart,
+        end,
+        left,
+        width,
+        map,
+        natural: info.width,
+        hyphenated: false,
+      );
+    } else {
+      _push(
+        LaidLine(
+          piece: piece,
+          lineInPiece: 0,
+          sourceStart: lineStart,
+          sourceEnd: end,
+          top: top,
+          height: info.height,
+          baseline: top + info.baseline - info.top,
+          left: left + _alignOffset(width, info.width),
+          width: info.width,
+        ),
+      );
+    }
+    return end;
+  }
+
+  /// Salvaguarda: o medidor não avançou; aceita um caractere (ou par
+  /// substituto) como linha própria.
+  int _forceOne(int start) {
+    var end = start + 1;
+    final c = text.codeUnitAt(start);
+    if (c >= 0xD800 && c <= 0xDBFF && end < n) end++;
+    final slot = slots(top, _hint);
+    final m = measurer.layout(
+      src.sub(start, end, align: TextAlignSpec.left),
+      double.infinity,
+    );
+    final piece = _add(m);
+    final info = m.lineAt(0);
+    final width = _sanitize(slot.width);
+    _push(
+      LaidLine(
+        piece: piece,
+        lineInPiece: 0,
+        sourceStart: start,
+        sourceEnd: end,
+        top: top,
+        height: info.height,
+        baseline: top + info.baseline - info.top,
+        left: slot.left + _alignOffset(width, info.width),
+        width: info.width,
+      ),
+    );
+    return end;
+  }
+}
