@@ -673,6 +673,91 @@ void main() {
       });
     }
 
+    group('Fix round 2', () {
+      List<BoxDecorationItem> decos(_Run r, int page) =>
+          r.pages[page].items.whereType<BoxDecorationItem>().toList();
+
+      test('tabela de células vazias sozinha na página aparece', () {
+        final r = _layout(
+          '<p>a</p><table style="break-before:page;border:1px solid black">'
+          '<tr><td style="height:50px;border:1px solid black"></td>'
+          '<td style="border:1px solid black"></td></tr></table>'
+          '<p style="break-before:page">b</p>',
+        );
+        expect(r.pages, hasLength(3));
+        expect(r.pages[1].positions.where((p) => p.end > p.start), isEmpty);
+        expect(decos(r, 1), hasLength(3));
+        expect(decos(r, 1).first.sides[0].width, 1);
+      });
+
+      test('<hr> sozinho na página aparece', () {
+        final r = _layout(
+          '<p>a</p><hr style="break-before:page"/>'
+          '<p style="break-before:page">b</p>',
+        );
+        expect(r.pages, hasLength(3));
+        expect(decos(r, 1), isNotEmpty);
+      });
+
+      test('div decorada vazia sozinha na página aparece', () {
+        final r = _layout(
+          '<p>a</p><div style="break-before:page;height:50px;'
+          'background-color:red"></div><p style="break-before:page">b</p>',
+        );
+        expect(r.pages, hasLength(3));
+        expect(decos(r, 1).single.rect, const LayoutRect(0, 0, 400, 50));
+      });
+
+      test('bloco de fundo sem borda que começa no topo e cujo conteúdo '
+          'não cabe abaixo do padding: sem página só com o fundo', () {
+        final r = _layout(
+          '<p style="break-after:page">a</p>'
+          '<div style="padding:5px;background-color:#eee">'
+          '<p>linha</p></div>',
+          height: 20,
+        );
+        for (final p in r.pages) {
+          expect(p.positions.where((s) => s.end > s.start), isNotEmpty);
+        }
+        expect(r.textOf(r.pages.last.positions.last), 'linha');
+      });
+
+      test('com borda de cima, o começo do bloco fica', () {
+        final r = _layout(
+          '<p style="break-after:page">a</p>'
+          '<div style="padding:5px;border-top:2px solid">'
+          '<p>linha</p></div>',
+          height: 20,
+        );
+        final tops = [
+          for (final p in r.pages)
+            ...p.items.whereType<BoxDecorationItem>().where(
+              (d) => d.sides[0].width > 0,
+            ),
+        ];
+        expect(tops, hasLength(1));
+      });
+
+      test('Minor 1: cauda parcial de uma célula alta não some', () {
+        final r = _layout(
+          '<p>a</p><table style="border:1px solid black"><tr>'
+          '<td style="height:1500px;border:1px solid black"></td></tr>'
+          '</table><p>b</p>',
+        );
+        final last = r.pages.last;
+        final b = last.positions.singleWhere((p) => r.textOf(p) == 'b');
+        // A cauda (com a borda de baixo) vem antes de b na mesma página.
+        expect(b.rect.top, greaterThan(100));
+        final bottoms = last.items.whereType<BoxDecorationItem>().where(
+          (d) => d.sides[2].width > 0,
+        );
+        expect(bottoms, isNotEmpty);
+        for (final d in bottoms) {
+          expect(d.rect.bottom, lessThanOrEqualTo(b.rect.top + 0.01));
+        }
+      });
+    });
+
     test('M1: margem do primeiro bloco maior que a página não gera página '
         'vazia', () {
       final r = _layout('<p style="margin-top:1000px">x</p><p>y</p>');

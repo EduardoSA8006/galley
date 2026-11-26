@@ -9,7 +9,10 @@
 // 20 s por documento); sem exceção nem erro interno; nenhuma página sem
 // conteúdo (o Galley não gera página em branco nem por quebra forçada da
 // editora: a quebra numa página vazia não corta) e nenhuma página só com
-// fundos/bordas (bordas de célula repetidas); início da página antes do
+// continuações de fundos/bordas (bordas de célula repetidas); toda caixa
+// decorada que começa no capítulo aparece em alguma página (caixas com
+// borda de cima contadas contra o layout de altura infinita); início da
+// página antes do
 // primeiro texto dela; imagem do fluxo principal nunca cortada e nunca
 // maior que a página; linha do fluxo principal dentro da página (salvo a
 // primeira, mais alta que a página, no topo); texto sem repetição nem
@@ -370,16 +373,16 @@ _Res _check(String src, double width, double h, bool hyph) {
     if (page.items.isEmpty && page.positions.isEmpty) {
       res.problems.add('p$i página vazia');
     }
-    if (page.items.isNotEmpty &&
-        page.positions.isEmpty &&
-        page.items.every((e) => e is BoxDecorationItem)) {
-      res.problems.add('p$i página só com decoração');
-    }
-    // Bordas de célula repetidas: página sem texto nem imagem (só fundos,
-    // bordas e posições vazias).
+    // Página sem texto nem imagem: só vale se alguma caixa decorada começa
+    // nela (tabela de células vazias, <hr>, div decorada — Fix round 2).
+    // Só continuações (no topo da página, sem borda de cima: o resto de
+    // uma caixa cortada, bordas de célula repetidas) é problema.
     if (!page.items.any((e) => e is TextLinesItem || e is ImageItem) &&
         !page.positions.any((p) => p.end > p.start)) {
-      res.problems.add('p$i página sem texto nem imagem');
+      final starts = page.items.whereType<BoxDecorationItem>().any(
+        (d) => d.rect.top > eps || d.sides[0].width > 0,
+      );
+      if (!starts) res.problems.add('p$i página só com continuação de bordas');
     }
     final tallLine = page.positions.any((p) => p.rect.height > h + eps);
     {
@@ -495,6 +498,63 @@ _Res _check(String src, double width, double h, bool hyph) {
           }
         }
       }
+    }
+  }
+  // Toda caixa decorada que começa no capítulo aparece em alguma página:
+  // as bordas de cima (topo na página ou abaixo — átomos maiores que a
+  // página são recortados) somam ao menos as do mesmo capítulo numa página
+  // só (altura infinita). Continuações de float podem contar a mais.
+  {
+    int tops(Iterable<PageContent> ps) {
+      var n = 0;
+      for (final p in ps) {
+        for (final d in p.items.whereType<BoxDecorationItem>()) {
+          // Só caixas (fundo/bordas de um bloco, célula ou tabela): os
+          // trechos finos das bordas colapsadas usam o lado de cima também
+          // para a linha de baixo da tabela, que é fim (continuação), não
+          // começo.
+          final box =
+              d.background != null ||
+              d.sides[1].width > 0 ||
+              d.sides[2].width > 0 ||
+              d.sides[3].width > 0;
+          if (d.sides[0].width > 0 && box && d.rect.top >= -eps) n++;
+        }
+      }
+      return n;
+    }
+
+    final whole = <PageContent>[];
+    final flow = FlowLayouter(
+      c.boxes(),
+      c.document,
+      c.styled,
+      LayoutContext(
+        measurer: FakeTextMeasurer(),
+        fonts: const FontContext(),
+        imageSizes: _sizes,
+        viewportWidth: 448,
+        viewportHeight: 624,
+        sink: CollectingDiagnosticSink(),
+        chunkChars: 700,
+        bookLanguage: hyph ? 'en' : null,
+        hyphenation: hyph
+            ? HyphenationContext(HyphenationCatalog.forLanguage)
+            : null,
+      ),
+      spineIndex: 0,
+      contentWidth: width,
+      fragmentainerHeight: double.infinity,
+    );
+    for (var guard = 0; guard < 1000; guard++) {
+      final step = flow.step();
+      if (step is FlowPage) whole.add(step.page);
+      if (step is FlowEnd) break;
+    }
+    final want = tops(whole);
+    final got = tops(pages);
+    if (got < want) {
+      res.problems.add('caixa decorada sumiu: $got bordas de cima de $want');
     }
   }
   // Cobertura.

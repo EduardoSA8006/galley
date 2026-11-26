@@ -622,6 +622,13 @@ final class FlowLayouter {
         top: f.top >= pageTop - _epsilon,
         background: !f.suppressBackground,
       );
+      if (f.top < pageTop - _epsilon) {
+        _continuation(item);
+      } else if (item != null) {
+        // Caixa decorada que começa aqui é conteúdo da página mesmo vazia
+        // (<hr>, div decorada): uma quebra forçada depois dela corta.
+        _mark(ctx, f.box.node, 0);
+      }
       ctx.out.entries[f.slot] = item;
     }
     final deliver = f.deliver;
@@ -965,12 +972,16 @@ final class FlowLayouter {
   /// fluxo é contínuo, então só muda de página ([_slice]). [start] é o
   /// início da página nova quando há conteúdo passado. Os floats adiados
   /// entram a partir de [floatsFrom] (depois do conteúdo passado), salvo
-  /// com [placePending] `false` (uma tabela continua no topo).
+  /// com [placePending] `false` (uma tabela continua no topo). Com
+  /// [bareStarts], os blocos abertos que começam nesta página sem borda de
+  /// cima contam como continuação (a página só com o padding/fundo deles
+  /// não sai).
   void _cut(
     double at, {
     DocumentPosition? start,
     double floatsFrom = double.negativeInfinity,
     bool placePending = true,
+    bool bareStarts = false,
   }) {
     for (final f in _stack) {
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
@@ -978,13 +989,21 @@ final class FlowLayouter {
       }
       if (!f.top.isNaN && f.top < at) {
         final top = math.max(f.top, _pageTop);
-        _rootCtx.out.entries[f.slot] = _decoration(
+        final item = _decoration(
           f.style,
           LayoutRect(f.left, top, f.width, at - top),
           top: f.top >= _pageTop - _epsilon,
           bottom: false,
           background: !f.suppressBackground,
         );
+        // Com [bareStarts], o começo sem borda de cima de um bloco cujo
+        // conteúdo todo foi para a página seguinte (só padding/fundo nesta)
+        // também não segura a página (Fix round 2).
+        if (f.top < _pageTop - _epsilon ||
+            (bareStarts && item != null && item.sides[0].width <= 0)) {
+          _continuation(item);
+        }
+        _rootCtx.out.entries[f.slot] = item;
       }
     }
     final old = _rootCtx.out;
@@ -1073,6 +1092,8 @@ final class FlowLayouter {
     final positions = <PositionSpan>[];
     final stack = <_Flatten>[_Flatten(out, 0, -_pageTop, 0)];
     var solid = false;
+    // Algo começa nesta página (texto, imagem, caixa decorada nova).
+    var fresh = false;
     paragraphs.addAll(out.paragraphs);
     _addPositions(positions, out, 0, -_pageTop);
     while (stack.isNotEmpty) {
@@ -1092,17 +1113,18 @@ final class FlowLayouter {
           _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
           stack.add(_Flatten(fragment, top.dx + dx, top.dy + dy, base));
         case PaintItem():
+          if (entry is! BoxDecorationItem || _continued[entry] != true) {
+            fresh = true;
+          }
           items.add(_moved(entry, top.dx, top.dy, top.base));
       }
     }
     // Nunca uma página sem nada (M1: margem maior que a página) nem só com
-    // fundos e bordas (Fix round 1: padding/borda de um bloco ou bordas de
-    // célula que sobram de um corte): o fluxo segue na próxima.
-    if (!solid &&
-        positions.isEmpty &&
-        items.every((i) => i is BoxDecorationItem)) {
-      return;
-    }
+    // continuações de fundos e bordas de caixas começadas antes (padding de
+    // um bloco ou bordas de célula que sobram de um corte): o fluxo segue
+    // na próxima. Uma caixa decorada que começa aqui (tabela de células
+    // vazias, <hr>, div decorada vazia) é conteúdo (Fix round 2).
+    if (!solid && !fresh && positions.isEmpty) return;
     _ready.add(
       PageContent(
         paragraphs: paragraphs,
@@ -1189,19 +1211,21 @@ final class FlowLayouter {
           out.entries.add(e);
           return;
         }
-        out.entries.add(
-          BoxDecorationItem(
-            LayoutRect(r.left, top, r.width, bottom - top),
-            e.background,
-            List.unmodifiable([
-              cutTop ? BorderSide.none : e.sides[0],
-              e.sides[1],
-              cutBottom ? BorderSide.none : e.sides[2],
-              e.sides[3],
-            ]),
-            e.radii,
-          ),
+        final part = BoxDecorationItem(
+          LayoutRect(r.left, top, r.width, bottom - top),
+          e.background,
+          List.unmodifiable([
+            cutTop ? BorderSide.none : e.sides[0],
+            e.sides[1],
+            cutBottom ? BorderSide.none : e.sides[2],
+            e.sides[3],
+          ]),
+          e.radii,
         );
+        // A parte de baixo de uma caixa cortada (ou a continuação de uma
+        // continuação) não é um começo de caixa.
+        if (cutTop || _continued[e] == true) _continuation(part);
+        out.entries.add(part);
       case ImageItem():
         if (inside(e.rect.top + e.rect.height / 2)) out.entries.add(e);
       case ListMarkerItem():
@@ -2250,7 +2274,9 @@ final class FlowLayouter {
         flush();
         _floatsChanged = false;
         _floatPages(top);
-        if (top > _pageTop + _epsilon) _cut(top, floatsFrom: top);
+        if (top > _pageTop + _epsilon) {
+          _cut(top, floatsFrom: top, bareStarts: true);
+        }
         if (_floatsChanged) break;
       }
       if (_needsCut(ctx, top, line.height)) {
@@ -2812,15 +2838,20 @@ final class FlowLayouter {
         continue;
       }
       // Um fragmento de página inteira (a partir do topo de uma página
-      // ainda vazia) sem nenhum item — só bordas e fundos: altura natural
-      // ou `vertical-align` de uma linha alta antes do conteúdo — não vira
-      // página: a tabela segue na mesma (Fix round 1, nenhuma página só com
-      // bordas de célula). Cada volta consome uma página inteira da tabela,
-      // então termina.
+      // ainda vazia) só com o meio de caixas — nenhum item, e nada começa
+      // nem termina nele (altura natural ou `vertical-align` de uma linha
+      // alta antes do conteúdo) — não vira página: a tabela segue na mesma
+      // (Fix round 1, nenhuma página só com bordas de célula; Fix round 2:
+      // fragmento parcial, começo ou fim de caixa sempre aparecem). Cada
+      // volta consome uma página inteira da tabela, então termina.
       if (y <= _pageTop + _epsilon &&
+          frag.height >= fragmentainerHeight - _epsilon &&
           _pageBlank() &&
           frag.captionTop == null &&
-          frag.parts.every((p) => p.lineCount == 0)) {
+          frag.tableTop == null &&
+          frag.tableBottom == null &&
+          frag.rows.every((r) => !r.starts && !r.ends) &&
+          frag.parts.every((p) => p.lineCount == 0 && !p.starts && !p.ends)) {
         _bordersOnly(paint, frag);
         continue;
       }
@@ -2877,8 +2908,10 @@ final class FlowLayouter {
     final out = _Out();
     final table = f.table;
     final collapsed = g.collapsedBorders;
-    void add(PaintItem? item) {
-      if (item != null) out.entries.add(item);
+    void add(PaintItem? item, {bool continued = false}) {
+      if (item == null) return;
+      if (continued && item is BoxDecorationItem) _continuation(item);
+      out.entries.add(item);
     }
 
     final gridVisible = st.gridOpen || frag.tableTop != null;
@@ -2898,6 +2931,7 @@ final class FlowLayouter {
           bottom: frag.tableBottom != null,
           borders: collapsed == null,
         ),
+        continued: frag.tableTop == null,
       );
     }
     st.gridOpen = gridVisible && frag.tableBottom == null;
@@ -2906,7 +2940,7 @@ final class FlowLayouter {
       if (rp.row >= rows.length) continue;
       final bg = _backgroundOf(_own(rows[rp.row]));
       if (bg == null) continue;
-      out.entries.add(
+      add(
         BoxDecorationItem(
           LayoutRect(
             g.gridRect.left,
@@ -2918,6 +2952,7 @@ final class FlowLayouter {
           _noSides,
           _noRadii,
         ),
+        continued: !rp.starts,
       );
     }
     for (final part in frag.parts) {
@@ -2935,6 +2970,7 @@ final class FlowLayouter {
           bottom: part.ends,
           borders: collapsed == null,
         ),
+        continued: !part.starts,
       );
     }
     if (collapsed != null) _collapsedBordersPart(out, g, collapsed, frag.rows);
@@ -2997,27 +3033,29 @@ final class FlowLayouter {
       if (r.row < r0) r0 = r.row;
       if (r.row > r1) r1 = r.row;
     }
-    void horizontal(int line, double y) {
+    void horizontal(int line, double y, {bool continued = false}) {
       if (line < 0 || line > b.rows) return;
       final (from, to) = b.horizontalRange(line);
       for (var i = from; i < to; i++) {
         final s = b.horizontalSegments[i];
         final w = s.border.width;
         if (!(w > 0) || s.end > columns) continue;
-        out.entries.add(
-          BoxDecorationItem(
-            LayoutRect(xs[s.start], y - w / 2, xs[s.end] - xs[s.start], w),
-            null,
-            [side(s.border), BorderSide.none, BorderSide.none, BorderSide.none],
-            _noRadii,
-          ),
+        final item = BoxDecorationItem(
+          LayoutRect(xs[s.start], y - w / 2, xs[s.end] - xs[s.start], w),
+          null,
+          [side(s.border), BorderSide.none, BorderSide.none, BorderSide.none],
+          _noRadii,
         );
+        if (continued) _continuation(item);
+        out.entries.add(item);
       }
     }
 
     for (final r in rows) {
       if (r.starts) horizontal(r.row, r.top);
-      if (r.ends && r.row == b.rows - 1) horizontal(b.rows, r.bottom);
+      if (r.ends && r.row == b.rows - 1) {
+        horizontal(b.rows, r.bottom, continued: !r.starts);
+      }
     }
     for (var line = 0; line <= columns; line++) {
       final (from, to) = b.verticalRange(line);
@@ -3040,19 +3078,19 @@ final class FlowLayouter {
         final first = byRow[math.max(s.start, r0)];
         final last = byRow[math.min(s.end - 1, r1)];
         if (first == null || last == null) continue;
-        out.entries.add(
-          BoxDecorationItem(
-            LayoutRect(
-              xs[s.line] - w / 2,
-              first.top,
-              w,
-              math.max(0.0, last.bottom - first.top),
-            ),
-            null,
-            [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
-            _noRadii,
+        final item = BoxDecorationItem(
+          LayoutRect(
+            xs[s.line] - w / 2,
+            first.top,
+            w,
+            math.max(0.0, last.bottom - first.top),
           ),
+          null,
+          [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
+          _noRadii,
         );
+        if (!first.starts) _continuation(item);
+        out.entries.add(item);
       }
     }
   }
@@ -3625,6 +3663,15 @@ const int _maxShrinks = 2;
 /// Teto, em páginas, de um float mais alto que a página (o resto não é
 /// mostrado): evita milhões de páginas com `height` absurdo.
 const int _maxFloatPages = 64;
+
+/// Fundos e bordas que continuam uma caixa começada numa página anterior
+/// (sem o lado de cima): uma página só com eles não é emitida.
+final Expando<bool> _continued = Expando('continuação');
+
+/// Marca [item] (se houver) como continuação.
+void _continuation(BoxDecorationItem? item) {
+  if (item != null) _continued[item] = true;
+}
 
 /// Tabela do fluxo principal que pode ser partida: a altura da primeira
 /// unidade (legenda de cima e primeira linha) e quem a põe partida.

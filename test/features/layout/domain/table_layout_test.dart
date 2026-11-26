@@ -184,6 +184,10 @@ void _checkParts(
           // recuo da célula se é o primeiro dela no fragmento (senão sairia
           // um fragmento só com as bordas da célula).
           expect(top, closeTo(0, 0.01), reason: 'item alto fora do topo');
+        } else {
+          // Isento (primeiro da célula, abaixo do recuo): ainda começa
+          // dentro do fragmento.
+          expect(top, lessThan(frag.height), reason: '$part item $k');
         }
       }
     }
