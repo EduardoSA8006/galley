@@ -367,6 +367,8 @@ final class FlowLayouter {
       bbw = _nonNegative(cw);
     } else if (shrink) {
       final (mn, mx) = _borderBoxIntrinsic(box);
+      // Margens `auto` de uma caixa shrink-to-fit valem 0 (CSS 2.1
+      // §10.3.9): o `inline-block` não ocupa a linha inteira.
       bbw = _blockWidth(s, e, cw, shrinkMin: mn, shrinkMax: mx);
     } else {
       bbw = _blockWidth(s, e, cw);
@@ -418,6 +420,7 @@ final class FlowLayouter {
             _keyword(s, PropertyId.listStylePosition, CssKeywords.outside) ==
             CssKeywords.inside;
       ctx.pendingMarkers++;
+      if (f.markerInside) ctx.pendingInside++;
     }
     return f;
   }
@@ -641,6 +644,7 @@ final class FlowLayouter {
     final text = f.marker!;
     f.marker = null;
     f.ctx.pendingMarkers--;
+    if (f.markerInside) f.ctx.pendingInside--;
     final m = _markerMetrics(f, text);
     final rtl =
         _keyword(f.style, PropertyId.direction, CssKeywords.ltr) ==
@@ -923,15 +927,19 @@ final class FlowLayouter {
     final ctx = f.ctx;
     var box = f.box;
     // Marcadores `inside` pendentes entram no início do texto.
-    if (ctx.pendingMarkers > 0) {
+    // Só desce a pilha enquanto há `inside` pendente: os pendentes são
+    // ancestrais sem conteúdo ainda, então cada quadro é visitado uma vez
+    // (listas aninhadas fundas ficam lineares).
+    if (ctx.pendingInside > 0) {
       final prefix = <InlineSegment>[];
-      for (var i = _stack.length - 1; i >= 0; i--) {
+      for (var i = _stack.length - 1; i >= 0 && ctx.pendingInside > 0; i--) {
         final g = _stack[i];
         if (g is! _BlockFrame || !identical(g.ctx, ctx)) continue;
         final text = g.marker;
         if (text == null || !g.markerInside) continue;
         g.marker = null;
         ctx.pendingMarkers--;
+        ctx.pendingInside--;
         prefix.add(GeneratedTextSegment('$text ', g.box.style, g.box.node));
       }
       if (prefix.isNotEmpty) {
@@ -1195,7 +1203,10 @@ final class FlowLayouter {
     return context.measurer.relayout(m, m.maxIntrinsicWidth);
   }
 
-  /// Um [PositionSpan] por nó que a linha `[s, e)` atravessa.
+  /// Um [PositionSpan] por nó que a linha `[s, e)` atravessa, só com os
+  /// caracteres que vêm do documento: um U+00AD inserido pela hifenização
+  /// (ou texto gerado) vale, no [SourceMap], como o caractere seguinte — que
+  /// é da linha seguinte — e não pode estender o fim da linha.
   static void _lineSpans(
     _Out out,
     SourceMap source,
@@ -1204,19 +1215,31 @@ final class FlowLayouter {
     LayoutRect rect,
   ) {
     if (s >= e) return;
+    var last = e - 1;
+    while (last >= s && !source.fromDocument(last)) {
+      last--;
+    }
     var node = source.nodeAt(s);
     var start = source.nodeOffsetAt(s);
-    if (source.nodeAt(e - 1) == node) {
-      final end = source.nodeOffsetAt(e - 1) + 1;
+    if (last < s) {
+      // Só texto que não vem do documento: posição sem extensão.
+      out.positions.add(PositionSpan(rect, node, start, start));
+      return;
+    }
+    if (source.nodeAt(last) == node) {
+      final end = source.nodeOffsetAt(last) + 1;
       out.positions.add(PositionSpan(rect, node, start, math.max(start, end)));
       return;
     }
     var end = start;
-    for (var o = s; o < e; o++) {
+    for (var o = s; o <= last; o++) {
+      if (!source.fromDocument(o)) continue;
       final n = source.nodeAt(o);
       final off = source.nodeOffsetAt(o);
       if (n != node) {
-        out.positions.add(PositionSpan(rect, node, start, end));
+        out.positions.add(
+          PositionSpan(rect, node, start, math.max(start, end)),
+        );
         node = n;
         start = off;
         end = off + 1;
@@ -1747,6 +1770,7 @@ final class FlowLayouter {
     if (!auto) {
       bbw = toBorderBox(width);
     } else if (shrinkMin != null && shrinkMax != null) {
+      // Disponível sem as margens `auto` (valem 0).
       bbw = math.min(math.max(shrinkMin, available), shrinkMax);
     } else {
       bbw = available;
@@ -1766,7 +1790,8 @@ final class FlowLayouter {
     }
     if (!bbw.isFinite) bbw = e.h;
     if (bbw < e.h) bbw = e.h;
-    if (constrained && cw.isFinite) {
+    final shrink = shrinkMin != null && shrinkMax != null;
+    if (constrained && !shrink && cw.isFinite) {
       final free = cw - bbw - e.ml - e.mr;
       if (e.mlAuto && e.mrAuto) {
         e
@@ -2024,6 +2049,9 @@ final class _Ctx {
 
   /// Marcadores de lista ainda não postos.
   int pendingMarkers = 0;
+
+  /// Quantos de [pendingMarkers] são `inside`.
+  int pendingInside = 0;
 
   /// Linha de base da última linha posta.
   double lastBaseline = double.nan;

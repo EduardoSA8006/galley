@@ -240,6 +240,23 @@ void main() {
       ]);
     });
 
+    test('<ol reversed>: decrescente, com start e value', () {
+      expect(
+        markers(chapter('<ol reversed><li>a</li><li>b</li><li>c</li></ol>')),
+        ['3.', '2.', '1.'],
+      );
+      expect(
+        markers(chapter('<ol reversed start="10"><li>a</li><li>b</li></ol>')),
+        ['10.', '9.'],
+      );
+      expect(
+        markers(
+          chapter('<ol reversed><li>a</li><li value="7">b</li><li>c</li></ol>'),
+        ),
+        ['3.', '7.', '6.'],
+      );
+    });
+
     test('<ul> com disco, círculo e quadrado aninhados', () {
       final c = chapter(
         '<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>',

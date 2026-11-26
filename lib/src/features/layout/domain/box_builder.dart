@@ -113,6 +113,9 @@ final class _BlockFrame extends _Frame {
 
   /// Contador dos itens de lista filhos (`null` antes do primeiro).
   int? listCounter;
+
+  /// Passo do contador: −1 numa `<ol reversed>`.
+  int listStep = 1;
 }
 
 final class _TableFrame extends _Frame {
@@ -1032,6 +1035,9 @@ final class _BoxBuilder {
   // ---------------------------------------------------------------- listas
 
   String? _nextMarker(_BlockFrame parent, int item, int style) {
+    if (parent.listCounter == null) {
+      parent.listStep = _listReversed(parent.node) ? -1 : 1;
+    }
     var counter = parent.listCounter ?? _listStart(parent.node);
     final value =
         tree.kindOf(item) == NodeKind.element &&
@@ -1039,7 +1045,7 @@ final class _BoxBuilder {
         ? _parseInt(tree.attribute(item, Namespaces.none, 'value'))
         : null;
     if (value != null) counter = value;
-    parent.listCounter = counter + 1;
+    parent.listCounter = counter + parent.listStep;
     return listMarker(styles[style][PropertyId.listStyleType], counter);
   }
 
@@ -1049,8 +1055,27 @@ final class _BoxBuilder {
         tree.namespaceOf(list) != Namespaces.xhtml) {
       return 1;
     }
-    return _parseInt(tree.attribute(list, Namespaces.none, 'start')) ?? 1;
+    final start = _parseInt(tree.attribute(list, Namespaces.none, 'start'));
+    if (start != null) return start;
+    if (!_listReversed(list)) return 1;
+    // `reversed` sem `start`: começa no número de itens `li` filhos.
+    var count = 0;
+    for (var c = tree.firstChildOf(list); c >= 0; c = tree.nextSiblingOf(c)) {
+      if (tree.kindOf(c) == NodeKind.element &&
+          tree.namespaceOf(c) == Namespaces.xhtml &&
+          tree.localNameOf(c) == 'li') {
+        count++;
+      }
+    }
+    return count;
   }
+
+  /// `<ol reversed>`: numeração decrescente (HTML).
+  bool _listReversed(int list) =>
+      list > 0 &&
+      tree.kindOf(list) == NodeKind.element &&
+      tree.namespaceOf(list) == Namespaces.xhtml &&
+      tree.attribute(list, Namespaces.none, 'reversed') != null;
 
   static final RegExp _integer = RegExp(r'^[+-]?\d{1,9}');
 

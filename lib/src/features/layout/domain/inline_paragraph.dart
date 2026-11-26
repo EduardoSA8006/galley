@@ -115,6 +115,14 @@ final class SourceMap {
     return piece < 0 ? _fallbackNode : _pieceNode[piece];
   }
 
+  /// `true` se o caractere em [offset] vem do documento (não é U+00AD
+  /// inserido pela hifenização, U+FFFC do recuo nem texto gerado).
+  bool fromDocument(int offset) {
+    if (offset < 0 || offset >= _length || _logicalCount == 0) return false;
+    final k = _lowerBound(_ignored, offset);
+    return k >= _ignored.length || _ignored[k] != offset;
+  }
+
   /// Deslocamento, no texto do nó [nodeAt], do caractere em [offset].
   int nodeOffsetAt(int offset) {
     final logical = _logicalAt(offset);
@@ -319,6 +327,9 @@ final class InlineParagraph {
 /// [viewportWidth] × [viewportHeight] — as mesmas bases do SP4 (a página
 /// do `StyleEnvironment`).
 ///
+/// Um U+FFFC do próprio texto do livro (ou de texto gerado) vira U+FFFD:
+/// no texto do parágrafo, todo U+FFFC é um placeholder.
+///
 /// Uma quebra forçada no fim da caixa (`<br>` final, `\n` final de `pre`)
 /// só termina a linha corrente, sem linha vazia (como no navegador); duas
 /// seguidas geram uma linha vazia.
@@ -366,6 +377,9 @@ const int _ff = 0x0C;
 const int _nbsp = 0xA0;
 const int _shy = 0x00AD;
 const int _objectReplacement = 0xFFFC;
+
+/// U+FFFD: substitui um U+FFFC que vem do texto do livro.
+const int _replacement = 0xFFFD;
 
 /// Estado compartilhado por um parágrafo e os seus sub-parágrafos (ruby,
 /// `vertical-align`).
@@ -1182,8 +1196,10 @@ final class _Flow {
       if (transform != CssKeywords.uppercase &&
           transform != CssKeywords.lowercase &&
           transform != CssKeywords.capitalize) {
-        // Sem transformação: caminho rápido, sem alocar por caractere.
-        units.add(c);
+        // Sem transformação: caminho rápido, sem alocar por caractere. Um
+        // U+FFFC do livro vira U+FFFD: o U+FFFC é reservado aos
+        // placeholders (cada um consome o próximo da lista).
+        units.add(c == _objectReplacement ? _replacement : c);
         origins.add(offset);
         _prevWordChar = c >= 0xC0 || _isWordChar(c);
         continue;
@@ -1201,12 +1217,14 @@ final class _Flow {
       _prevWordChar = _isWordChar(c);
       if (transformed.length == length) {
         for (var u = 0; u < length; u++) {
-          units.add(transformed.codeUnitAt(u));
+          final t = transformed.codeUnitAt(u);
+          units.add(t == _objectReplacement ? _replacement : t);
           origins.add(offset < 0 ? -1 : offset + (u << 1));
         }
       } else {
         for (var u = 0; u < transformed.length; u++) {
-          units.add(transformed.codeUnitAt(u));
+          final t = transformed.codeUnitAt(u);
+          units.add(t == _objectReplacement ? _replacement : t);
           origins.add(offset < 0 ? -1 : offset | 1);
         }
       }

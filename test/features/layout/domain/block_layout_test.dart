@@ -2,10 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -44,6 +46,7 @@ _Run _layout(
   FakeClock? clock,
   int? budget,
   int chunkChars = 6000,
+  bool hyphenate = false,
   void Function(FlowStep step)? onStep,
 }) {
   final c = chapter(body, css: css);
@@ -61,6 +64,10 @@ _Run _layout(
       sink: sink,
       clock: clock,
       chunkChars: chunkChars,
+      bookLanguage: hyphenate ? 'en' : null,
+      hyphenation: hyphenate
+          ? HyphenationContext(HyphenationCatalog.forLanguage)
+          : null,
     ),
     spineIndex: 3,
     contentWidth: width,
@@ -390,6 +397,89 @@ void main() {
       for (var i = 1; i < spans.length; i++) {
         expect(spans[i].start, spans[i - 1].end);
       }
+    });
+  });
+
+  group('fix round 1', () {
+    /// Spans de todas as páginas: contíguos no mesmo nó, sem sobreposição,
+    /// cobrindo o texto inteiro; devolve quantas linhas partem palavra.
+    int checkSpans(_Run r, String text) {
+      final spans = [for (final p in r.pages) ...p.positions];
+      expect(spans.first.start, 0);
+      var split = 0;
+      for (var i = 1; i < spans.length; i++) {
+        expect(spans[i].node, spans[0].node);
+        expect(spans[i].start, spans[i - 1].end, reason: 'linha $i');
+        final k = spans[i].start;
+        if (text.codeUnitAt(k - 1) != 0x20 && text.codeUnitAt(k) != 0x20) {
+          split++;
+        }
+      }
+      expect(spans.last.end, text.length);
+      return split;
+    }
+
+    final text = List.filled(60, 'representation').join(' ');
+
+    test('hyphens:auto: spans das linhas hifenizadas sem sobreposição', () {
+      final r = _layout('<p style="hyphens:auto">$text</p>', hyphenate: true);
+      expect(checkSpans(r, text), greaterThan(0));
+    });
+
+    test('hyphens:auto: palavra partida entre páginas', () {
+      final r = _layout(
+        '<p style="hyphens:auto">$text</p>',
+        hyphenate: true,
+        height: 19.2 * 2,
+      );
+      expect(r.pages.length, greaterThan(5));
+      // Alguma página começa no meio de uma palavra hifenizada.
+      final midWord = r.pages.skip(1).where((p) {
+        final k = p.positions.first.start;
+        return text.codeUnitAt(k - 1) != 0x20;
+      });
+      expect(midWord, isNotEmpty);
+      checkSpans(r, text);
+    });
+
+    test('U+FFFC do livro não troca a caixa do placeholder', () {
+      final r = _layout(
+        '<p>a&#xFFFC;b <img src="a.png" style="width:20px"/></p>',
+        sizes: const {'OEBPS/text/a.png': ImageSize(800, 600)},
+      );
+      final item = r.items<TextLinesItem>().single;
+      final paragraph = r.page.paragraphs[item.paragraph];
+      final box = paragraph.placeholderBoxes.single;
+      expect(box.width, 20);
+      final image = r.items<ImageItem>().single;
+      expect(image.rect.left, closeTo(item.dx + box.left, 1e-6));
+      expect(image.rect.left, 32);
+      expect(r.page.positions.first.end, 4);
+    });
+
+    test('margens auto em inline-block valem 0', () {
+      final r = _layout(
+        '<p><span style="display:inline-block;width:50px;margin:0 auto">'
+        'a</span>b</p>',
+      );
+      final outer = r.items<TextLinesItem>().firstWhere(
+        (i) => r.page.paragraphs[i.paragraph].placeholderBoxes.isNotEmpty,
+      );
+      final paragraph = r.page.paragraphs[outer.paragraph];
+      expect(paragraph.placeholderBoxes.single.width, 50);
+      expect(paragraph.lineCount, 1);
+      expect(paragraph.lineAt(0).width, 58);
+    });
+
+    test('3.000 listas aninhadas: marcadores em tempo linear', () {
+      const depth = 3000;
+      final watch = Stopwatch()..start();
+      final r = _layout(
+        '${'<ul><li>t' * depth}${'</li></ul>' * depth}',
+        css: '$_css ul{margin:0;padding-left:0}',
+      );
+      expect(r.items<ListMarkerItem>(), hasLength(depth));
+      expect(watch.elapsedMilliseconds, lessThan(10000));
     });
   });
 
