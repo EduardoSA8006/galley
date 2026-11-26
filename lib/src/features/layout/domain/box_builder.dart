@@ -43,6 +43,14 @@ BoxTree buildBoxTree(
   required DiagnosticSink sink,
 }) => _BoxBuilder(document, styled, sink).build();
 
+/// Teto de elementos em linha abertos ao mesmo tempo num bloco: além dele
+/// o elemento não gera `InlineStart`/`InlineEnd` (custo linear quando um
+/// bloco parte muitos níveis de elementos em linha).
+const int kMaxInlineNesting = 64;
+
+/// Teto de colunas da grade de uma tabela.
+const int kMaxTableColumns = 1000;
+
 // ------------------------------------------------------------------ quadros
 
 /// Contêiner em construção na pilha do construtor.
@@ -143,7 +151,7 @@ final class _RowFrame extends _Frame {
 }
 
 /// O que fazer ao sair de um elemento visitado.
-enum _ExitKind { none, inline, block, table, group, row }
+enum _ExitKind { none, inline, inlineFlat, block, table, group, row }
 
 final class _Exit {
   _Exit(this.kind, this.pushed, {this.element = -1, this.frame});
@@ -229,6 +237,7 @@ final class _BoxBuilder {
     _checkUnsupported(style, _display(style));
     final root = _newBlockFrame(container, style, BlockKind.block);
     _frames.add(root);
+    _generated(root, container, PseudoElement.before);
     _walk(container, _enter, _exit);
     _generated(root, container, PseudoElement.after);
     return _blockBox(root);
@@ -298,6 +307,12 @@ final class _BoxBuilder {
     switch (exit.kind) {
       case _ExitKind.none:
         break;
+      case _ExitKind.inlineFlat:
+        _generated(
+          _frames.last as _BlockFrame,
+          exit.element,
+          PseudoElement.after,
+        );
       case _ExitKind.inline:
         final block = _frames.last as _BlockFrame;
         _generated(block, exit.element, PseudoElement.after);
@@ -508,6 +523,15 @@ final class _BoxBuilder {
         // `inline` e o que é tratado como ele.
         final pushed = _pushBlockTarget();
         final block = _frames.last as _BlockFrame;
+        if (block.open.length >= kMaxInlineNesting) {
+          // Além do teto: sem InlineStart/InlineEnd (o texto mantém o
+          // próprio estilo calculado), para o custo ficar linear.
+          _unsupported(
+            'aninhamento em linha além de $kMaxInlineNesting níveis',
+          );
+          _generated(block, e, PseudoElement.before);
+          return _Exit(_ExitKind.inlineFlat, pushed, element: e);
+        }
         final start = InlineStart(e, s);
         _addInline(block, start);
         block.open.add(start);
@@ -862,38 +886,81 @@ final class _BoxBuilder {
   TableBox _tableBox(_TableFrame t) {
     _finishAnonRow(t);
     final rows = [...t.head, ...t.body, ...t.foot];
+    final columns = _fitGrid(rows, [
+      t.head.length,
+      t.head.length + t.body.length,
+      rows.length,
+    ]);
     _boxCount++;
     return TableBox(
       node: t.node,
       style: t.style,
       rows: rows,
-      columnCount: _columnCount(rows),
+      columnCount: columns,
       caption: t.caption,
     );
   }
 
-  /// Colunas da grade, com a ocupação dos `rowspan` das linhas anteriores.
-  static int _columnCount(List<TableRowBox> rows) {
+  /// Ajusta a grade de [rows] e devolve o número de colunas: `rowspan`
+  /// limitado às linhas restantes da seção (regra do HTML; [sectionEnds]
+  /// são os fins exclusivos de cabeçalho, corpo e rodapé) e colunas
+  /// limitadas a [kMaxTableColumns] (células que começariam além do teto
+  /// saem, `colspan` é cortado no teto), com `layout.unsupported`. Custo
+  /// O(células + linhas × [kMaxTableColumns]).
+  int _fitGrid(List<TableRowBox> rows, List<int> sectionEnds) {
     final busyUntil = <int>[];
     var columns = 0;
+    var section = 0;
+    var clipped = false;
     for (var r = 0; r < rows.length; r++) {
+      while (r >= sectionEnds[section]) {
+        section++;
+      }
+      final remaining = sectionEnds[section] - r;
+      final cells = rows[r].cells;
       var col = 0;
-      for (final cell in rows[r].cells) {
+      var kept = 0;
+      for (var i = 0; i < cells.length; i++) {
+        var cell = cells[i];
         while (col < busyUntil.length && busyUntil[col] > r) {
           col++;
         }
-        final end = col + cell.colspan;
-        if (cell.rowspan > 1) {
+        if (col >= kMaxTableColumns) {
+          clipped = true;
+          continue;
+        }
+        final colspan = cell.colspan > kMaxTableColumns - col
+            ? kMaxTableColumns - col
+            : cell.colspan;
+        final rowspan = cell.rowspan > remaining ? remaining : cell.rowspan;
+        if (colspan != cell.colspan) clipped = true;
+        if (colspan != cell.colspan || rowspan != cell.rowspan) {
+          cell = TableCellBox(
+            node: cell.node,
+            style: cell.style,
+            kind: cell.kind,
+            children: cell.children,
+            colspan: colspan,
+            rowspan: rowspan,
+          );
+        }
+        cells[kept++] = cell;
+        final end = col + colspan;
+        if (rowspan > 1) {
           while (busyUntil.length < end) {
             busyUntil.add(0);
           }
           for (var k = col; k < end; k++) {
-            busyUntil[k] = r + cell.rowspan;
+            busyUntil[k] = r + rowspan;
           }
         }
         col = end;
       }
+      cells.length = kept;
       if (col > columns) columns = col;
+    }
+    if (clipped) {
+      _unsupported('tabela com mais de $kMaxTableColumns colunas');
     }
     return columns > busyUntil.length ? columns : busyUntil.length;
   }

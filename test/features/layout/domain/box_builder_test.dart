@@ -159,6 +159,43 @@ void main() {
       expect(visibleText(c, t), 'xab');
     });
 
+    test('::before e ::after do body', () {
+      final c = chapter(
+        '<p>x</p>',
+        css:
+            'body{margin:0} p{margin:0} '
+            'body::before{content:"A"} body::after{content:"Z"}',
+      );
+      final root = c.boxes().root as BlockBox;
+      expect(root.children, hasLength(3));
+      final before = (root.children[0] as InlineContentBox).segments.single;
+      final after = (root.children[2] as InlineContentBox).segments.single;
+      expect((before as GeneratedTextSegment).text, 'A');
+      expect((after as GeneratedTextSegment).text, 'Z');
+    });
+
+    test('10.000 níveis de <span><p>: segmentos e tempo lineares', () {
+      const depth = 10000;
+      final sink = CollectingDiagnosticSink();
+      final c = chapter('${'<span><p>a</p>' * depth}${'</span>' * depth}');
+      final watch = Stopwatch()..start();
+      final t = c.boxes(sink: sink);
+      watch.stop();
+      expect(watch.elapsedMilliseconds, lessThan(2000));
+      final segments = boxesOf<InlineContentBox>(t.root)
+          .fold<int>(0, (n, b) => n + b.segments.length);
+      // Cada parágrafo tem 1 trecho; os InlineStart/InlineEnd reabertos
+      // ficam limitados pelo teto (64 por caixa), não pela profundidade.
+      expect(segments, lessThanOrEqualTo(depth * 3));
+      expect(visibleText(c, t), 'a' * depth);
+      expect(
+        sink.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutUnsupported,
+        ),
+        hasLength(1),
+      );
+    });
+
     test('<br> vira LineBreakSegment', () {
       final c = chapter('<p>a<br/>b</p>');
       final inline = boxesOf<InlineContentBox>(c.boxes().root).single;
@@ -420,13 +457,46 @@ void main() {
 
     test('colspan/rowspan inválidos e limitados', () {
       final c = chapter(
-        '<table><tr><td colspan="0">a</td><td colspan="x">b</td>'
-        '<td colspan="5000" rowspan="70000">c</td></tr></table>',
+        '<table><tr><td colspan="5000" rowspan="70000">c</td>'
+        '<td colspan="0">a</td><td colspan="x">b</td></tr>'
+        '<tr><td colspan="x" rowspan="0">d</td><td rowspan="7">e</td></tr>'
+        '<tr><td>f</td></tr></table>',
+      );
+      final sink = CollectingDiagnosticSink();
+      final table = boxesOf<TableBox>(c.boxes(sink: sink).root).single;
+      final cells = boxesOf<TableCellBox>(table);
+      // c ocupa as 1000 colunas por 3 linhas (rowspan até o fim da
+      // seção); a, b, d, e, f começariam além do teto e saem.
+      expect(cells.map((x) => x.colspan), [1000]);
+      expect(cells.map((x) => x.rowspan), [3]);
+      expect(table.columnCount, 1000);
+      expect(sink.diagnostics.single.code, DiagnosticCodes.layoutUnsupported);
+    });
+
+    test('spans sem teto: inválido → 1; rowspan até o fim da seção', () {
+      final c = chapter(
+        '<table><thead><tr><td colspan="0" rowspan="9">a</td>'
+        '<td colspan="x">b</td><td colspan="3">c</td></tr></thead>'
+        '<tbody><tr><td>d</td></tr></tbody></table>',
       );
       final cells = boxesOf<TableCellBox>(c.boxes().root);
-      expect(cells.map((x) => x.colspan), [1, 1, 1000]);
-      expect(cells.map((x) => x.rowspan), [1, 1, 65534]);
-      expect(boxesOf<TableBox>(c.boxes().root).single.columnCount, 1002);
+      expect(cells.map((x) => x.colspan), [1, 1, 3, 1]);
+      expect(cells.map((x) => x.rowspan), [1, 1, 1, 1]);
+      expect(boxesOf<TableBox>(c.boxes().root).single.columnCount, 5);
+    });
+
+    test('grade grande em tempo linear (k = R = 5.000)', () {
+      const k = 5000;
+      final c = chapter(
+        '<table><tr>${'<td colspan="1000" rowspan="65534">x</td>' * k}</tr>'
+        '${'<tr><td>y</td></tr>' * k}</table>',
+      );
+      final watch = Stopwatch()..start();
+      final table = boxesOf<TableBox>(c.boxes().root).single;
+      watch.stop();
+      expect(watch.elapsedMilliseconds, lessThan(2000));
+      expect(table.columnCount, 1000);
+      expect(table.rows.first.cells.single.rowspan, k + 1);
     });
 
     test('rowspan ocupa colunas da linha seguinte', () {
