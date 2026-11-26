@@ -67,6 +67,19 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   mudança de código, conforme a CPU do runner (AMD EPYC 7763/9V74, Intel Xeon
   8573C/6973P). Ficam aqui até o gate de deslocamentos (SP5, Task 1) provar no
   CI que os estabilizou; a evidência vai no README do benchmark.
+  - **A/A no CI (2026-11-26, 32 jobs, `main` × `main` + código morto em
+    `restyle.dart`):** com 4 deslocamentos, os cinco outros e os dois de
+    controle (`crc32-1mib`, `zip-central-dir-2000`) ficaram em ±2,5% em
+    EPYC 7763/9V74 e Xeon 8573C/6973P/6975P (o gate antigo dava até −4,0% no
+    `zip-central-dir-2000`). **`container/decode-text-utf16` segue
+    instável:** +5,8–8,8% nos Xeon (reprova em 6975P e 8573C), contra
+    +6,3–7,3% em 7763 e +6,5–6,9% nos Xeon no gate antigo. Mesmas instruções
+    (Valgrind, diferença < 0,01%). O perfil mostra ~20% do tempo em
+    `Uint16List.[]` chamado por elemento (despacho) de dentro do
+    `String.fromCharCodes` (`_scanCodeUnits`/`_createOneByteString`); o A/A
+    muda a distância entre esse alvo e os chamadores, efeito relativo que um
+    deslocamento uniforme não absorve. Corrigir o laço (sem chamada por
+    elemento), como no `crc32` e no `zip-central-dir`.
 - **Job `size` do noturno** não foi conferido depois do SP4 (tabela de cores
   e folha padrão novas): conferir o teto de 2 MiB do APK no primeiro
   noturno depois do merge.
