@@ -1,7 +1,7 @@
 # Galley — Subprojeto 5: Layout e paginação
 
 - **Data:** 2026-11-26
-- **Status:** em revisão
+- **Status:** aprovado (2026-11-26)
 - **Documento pai:** `2026-11-24-galley-arquitetura-design.md` (§7 etapa 4, §8 item 5)
 - **Depende de:** SP1 (Container), SP2 (Benchmark), SP3 (Documento) e SP4 (Estilo), mergeados.
 - **Dados:** sonda de texto do Flutter em `~/Documentos/projetos/flutter-contrib/LAYOUT-probe.md` (resumo na §2); levantamento de CSS em `dados/2026-11-25-levantamento-css.md`.
