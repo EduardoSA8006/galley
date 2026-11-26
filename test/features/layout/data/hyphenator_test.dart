@@ -47,7 +47,12 @@ void main() {
       test('$key: cada linha bate com breakpoints', () {
         final h = HyphenationCatalog.forLanguage(key)!;
         final reference = _readReference(key);
-        expect(reference, hasLength(40));
+        // 40 palavras sem apóstrofo + as com apóstrofo (Fix round 1).
+        expect(reference.length, greaterThanOrEqualTo(43));
+        expect(
+          reference.where((r) => r.$1.contains(RegExp("['\u2019]"))),
+          hasLength(greaterThanOrEqualTo(3)),
+        );
         for (final (word, points) in reference) {
           expect(h.breakpoints(word), points, reason: word);
         }
@@ -55,8 +60,8 @@ void main() {
 
       test('$key: nenhum ponto fora dos mínimos', () {
         final h = HyphenationCatalog.forLanguage(key)!;
-        // F-19(a): as referências têm 40 palavras cada; a asserção roda em
-        // todas as palavras de todas as referências (200), no mínimo deste
+        // F-19(a): as referências têm ~45 palavras cada; a asserção roda em
+        // todas as palavras de todas as referências, no mínimo deste
         // idioma — mais restritivo que o de qualquer padrão cobrir.
         for (final other in _keys) {
           for (final (word, _) in _readReference(other)) {
@@ -106,6 +111,22 @@ void main() {
       expect(h.breakpoints('Table'), [2]);
     });
 
+    test('apóstrofo: pedaços com mínimos próprios, exceto no fr', () {
+      final en = HyphenationCatalog.forLanguage('en')!;
+      expect(en.breakpoints("shouldn't"), isEmpty);
+      expect(en.breakpoints("o'clock"), isEmpty);
+      expect(en.breakpoints("rock'n'roll"), isEmpty);
+      expect(en.breakpoints("Andrea's"), [2]);
+      final pt = HyphenationCatalog.forLanguage('pt')!;
+      expect(pt.breakpoints("d'água"), isEmpty);
+      final de = HyphenationCatalog.forLanguage('de')!;
+      expect(de.breakpoints("geht's"), isEmpty);
+      // fr: o apóstrofo é letra dos padrões (`2'2`); U+2019 equivale a '.
+      final fr = HyphenationCatalog.forLanguage('fr')!;
+      expect(fr.breakpoints("aujourd'hui"), [2, 6]);
+      expect(fr.breakpoints('aujourd\u2019hui'), [2, 6]);
+    });
+
     test('fromTex lê \\patterns e \\hyphenation ignorando comentários', () {
       final h = LiangHyphenator.fromTex(
         '% comentário \\patterns{1x}\n'
@@ -138,6 +159,13 @@ void main() {
   });
 
   test('padrões embutidos: bytes UTF-8 com o SHA-1 do original', () {
+    // SHA-1 dos `.tex` do tex-hyphen 5684c0f (ORIGEM.md), fixos aqui para
+    // que regenerar com outro arquivo não passe despercebido.
+    expect(kHyphPtSha1, '038fbf16822565de52c0cd0fb02e47cd2fb7a9a3');
+    expect(kHyphEnUsSha1, 'fe9db9b27d68e303c0a34fa48914d7dadf440bcb');
+    expect(kHyphEsSha1, '5a0f400eb938b887976ae7ccc90043f6265dada7');
+    expect(kHyphFrSha1, '9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645');
+    expect(kHyphDe1996Sha1, '0054a31b17c8ade185b6d3c6d1f9093b41a13e2a');
     final sources = {
       kHyphPtUtf8: kHyphPtSha1,
       kHyphEnUsUtf8: kHyphEnUsSha1,
@@ -236,6 +264,42 @@ void main() {
       );
       // Apóstrofo na borda não é interno.
       expect(insertSoftHyphens("'ab'", h), "'a\u00ADb'");
+    });
+
+    test('palavra mista (dígito ou _) não é hifenizada', () {
+      final pt = HyphenationCatalog.forLanguage('pt')!;
+      for (final text in [
+        'COVID19abc',
+        'extraordinariamente2',
+        '3extraordinariamente',
+        'extraordinariamente_extraordinariamente',
+        'abc\u0663extraordinariamente', // dígito árabe-índico
+      ]) {
+        expect(insertSoftHyphens(text, pt), text);
+      }
+      // A vizinha na frase continua hifenizada.
+      expect(
+        insertSoftHyphens('COVID19 extraordinariamente', pt),
+        contains('\u00AD'),
+      );
+    });
+
+    test('URL e e-mail não são hifenizados', () {
+      final en = HyphenationCatalog.forLanguage('en')!;
+      for (final text in [
+        'https://example.com/abcdefghijk',
+        'see https://example.com/information.',
+        'www.information.com',
+        'WWW.INFORMATION.COM',
+        'communication@information.org',
+      ]) {
+        expect(insertSoftHyphens(text, en), text);
+      }
+      expect(
+        insertSoftHyphens('information, communication.', en),
+        'in\u00ADfor\u00ADma\u00ADtion, '
+        'com\u00ADmu\u00ADni\u00ADca\u00ADtion.',
+      );
     });
 
     test('palavra com menos de leftMin + rightMin letras fica intacta', () {

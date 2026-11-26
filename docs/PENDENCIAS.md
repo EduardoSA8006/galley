@@ -214,3 +214,17 @@ Organização e testes:
   `DrmProtectedException.algorithms`, nome `diagnostics`.
 - Idioma do README (adiado).
 - Atualizar o Flutter local (3.47.5) e conferir a versão mínima no `pubspec`.
+- Avisos dos padrões de hifenização embutidos
+  (`lib/src/features/layout/data/hyphenation/`, origem e textos em
+  `ORIGEM.md`):
+  - **pt (BSD 3-clause):** a redistribuição em binário exige reproduzir o
+    aviso de copyright, a lista de condições e o aviso de isenção "na
+    documentação e/ou outros materiais da distribuição". Incluir no pacote
+    um `NOTICE` (ou seção do README/LICENSE) com o texto completo, e dizer
+    aos apps que o repassem na tela de licenças (ou registrá-lo no
+    `LicenseRegistry` do Flutter).
+  - **en-us:** a licença pede que o aviso de copyright e o próprio aviso
+    sejam preservados; já viajam intactos na string embutida, mas devem
+    constar também no `NOTICE`.
+  - es, fr e de-1996 (MIT): o aviso de copyright e a permissão "incluídos em
+    todas as cópias" — entram no mesmo `NOTICE`.

@@ -10,6 +10,10 @@ OUT=$2
 WORK=$(mktemp -d)
 declare -A LEFT=([pt]=2 [en-us]=2 [es]=2 [fr]=2 [de-1996]=2)
 declare -A RIGHT=([pt]=3 [en-us]=3 [es]=2 [fr]=2 [de-1996]=2)
+# Só o francês tem padrões com apóstrofo: ali ele é letra (como no
+# babel-french), e U+2019 equivale a ' (o Galley faz a mesma troca). Nos
+# demais, o plain deixa o apóstrofo com lccode 0: fronteira de palavra.
+declare -A EXTRA=([fr]='\lccode`\'"'"'=`\'"'"' \lccode"2019=`\'"'"'')
 VERSION=$(luatex --version | head -1)
 for lang in pt en-us es fr de-1996; do
   tex=$WORK/$lang.tex
@@ -17,6 +21,7 @@ for lang in pt en-us es fr de-1996; do
     echo '\newlanguage\testlang'
     echo '\language=\testlang'
     echo "\\lefthyphenmin=${LEFT[$lang]} \\righthyphenmin=${RIGHT[$lang]}"
+    echo "${EXTRA[$lang]:-}"
     echo "\\input hyph-$lang.tex"
     while IFS= read -r w; do
       [ -z "$w" ] && continue
@@ -37,7 +42,7 @@ for lang in pt en-us es fr de-1996; do
     echo "# Motor: $VERSION"
     echo "# Padrões: hyph-$lang.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f)."
     echo "# Gerado por tool/hyphenation/make_references.sh. Comando: \\newlanguage\\testlang \\language=\\testlang"
-    echo "#   \\lefthyphenmin=${LEFT[$lang]} \\righthyphenmin=${RIGHT[$lang]} \\input hyph-$lang.tex"
+    echo "#   \\lefthyphenmin=${LEFT[$lang]} \\righthyphenmin=${RIGHT[$lang]} ${EXTRA[$lang]:+${EXTRA[$lang]} }\\input hyph-$lang.tex"
     echo "#   \\showhyphens{<palavra>} (luatex, plain), uma chamada por palavra."
     echo "# Formato: palavra<TAB>hifenização mostrada pelo TeX."
     paste "$WORDS/$lang.txt" "$WORK/$lang.hyph"

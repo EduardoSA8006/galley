@@ -189,10 +189,39 @@ final class LiangHyphenator implements Hyphenator {
   final Uint8List _values;
   final Map<String, List<int>> _exceptions;
 
+  /// Os padrões têm `'` (francês: `2'2`, `'a4`…): o apóstrofo conta como
+  /// letra da palavra. Senão, é fronteira entre pedaços.
+  late final bool _apostropheIsLetter = _fastIndex[_apostrophe] >= 0;
+
   @override
   List<int> breakpoints(String word) {
     if (word.length < leftMin + rightMin) return const [];
     if (!_letterWord.hasMatch(word)) return const [];
+    if (_apostropheIsLetter) return _piece(word);
+    // Padrões sem apóstrofo (pt, en-us, es, de-1996): como no TeX, o
+    // apóstrofo é fronteira — cada pedaço é uma palavra, com os próprios
+    // mínimos (`shouldn't` não quebra; `An-drea's`).
+    final out = <int>[];
+    var start = 0;
+    for (var i = 0; i <= word.length; i++) {
+      if (i < word.length) {
+        final c = word.codeUnitAt(i);
+        if (c != _apostrophe && c != _rightQuote) continue;
+      }
+      if (i > start) {
+        for (final p in _piece(word.substring(start, i))) {
+          out.add(start + p);
+        }
+      }
+      start = i + 1;
+    }
+    return out;
+  }
+
+  /// [breakpoints] de um pedaço já validado (sem apóstrofo, ou com ele
+  /// quando os padrões o tratam como letra).
+  List<int> _piece(String word) {
+    if (word.length < leftMin + rightMin) return const [];
     final lower = _lowerKey(word);
     final runes = lower.runes.toList();
     final n = runes.length;

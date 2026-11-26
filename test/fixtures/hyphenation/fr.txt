@@ -2,7 +2,7 @@
 # Motor: This is LuaTeX, Version 1.24.0 (TeX Live 2026/Arch Linux)
 # Padrões: hyph-fr.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f).
 # Gerado por tool/hyphenation/make_references.sh. Comando: \newlanguage\testlang \language=\testlang
-#   \lefthyphenmin=2 \righthyphenmin=2 \input hyph-fr.tex
+#   \lefthyphenmin=2 \righthyphenmin=2 \lccode`\'=`\' \lccode"2019=`\' \input hyph-fr.tex
 #   \showhyphens{<palavra>} (luatex, plain), uma chamada por palavra.
 # Formato: palavra<TAB>hifenização mostrada pelo TeX.
 extraordinaire	ex-tra-or-di-naire
@@ -45,3 +45,10 @@ il	il
 lumière	lu-mière
 quelquefois	quel-que-fois
 ambiguïté	am-bi-guï-té
+l'homme	l'homme
+aujourd'hui	au-jour-d'hui
+d'extraordinaires	d'ex-tra-or-di-naires
+qu'importe	qu'im-porte
+l’information	l’in-for-ma-tion
+presqu'île	pres-qu'île
+jusqu'à	jus-qu'à
