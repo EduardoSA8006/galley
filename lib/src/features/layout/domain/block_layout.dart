@@ -1,0 +1,2109 @@
+/// Layout de blocos (spec §8.2–8.5, §8.8): percorre a árvore de caixas com
+/// uma pilha explícita e põe blocos, parágrafos, imagens, `inline-block`,
+/// tabelas e marcadores de lista num fluxo, que vira páginas de itens de
+/// pintura.
+///
+/// Coordenadas (F-08): (0, 0) é o canto superior esquerdo da **área de
+/// conteúdo** da página; quem monta a página desloca pelas margens.
+///
+/// Fluxo e fragmentação: o fluxo é contínuo (`y` cresce sem saltos). Com
+/// `fragmentainerHeight` finito, a página termina antes da primeira unidade
+/// indivisível (linha, imagem, tabela) que não cabe nela, salvo se a página
+/// ainda está vazia; a página seguinte começa no topo dessa unidade (a
+/// margem que encostava no corte fica na página anterior). Fundo e bordas
+/// de um bloco partido viram um item por página, sem a borda do lado do
+/// corte. As regras finas (órfãs, viúvas, título no pé, `break-*`, tabela
+/// partida entre linhas) são da Task 11, sobre este mesmo ponto de corte
+/// ([FlowLayouter._needsCut]/[FlowLayouter._cut]). Com
+/// `double.infinity`, tudo vai para uma página só.
+///
+/// Sem recursão: blocos, parágrafos, caixas atômicas em linha e tabelas
+/// (inclusive aninhadas) são quadros numa pilha explícita; o conteúdo de um
+/// `inline-block`, de uma célula ou de uma legenda é posto num contexto
+/// local (fragmento) e embutido no pai por deslocamento, sem cópia — os
+/// fragmentos só são achatados (iterativamente) ao montar a página. As
+/// larguras intrínsecas (shrink-to-fit, tabelas) são calculadas por uma
+/// passada em pós-ordem com pilha própria e guardadas por caixa, então cada
+/// subárvore é medida uma vez.
+///
+/// Simplificações (documentadas para as tasks seguintes): floats entram no
+/// fluxo como blocos comuns até a Task 9; a tabela é uma unidade
+/// indivisível no fluxo até a Task 11 (a costura é o `TableFragmenter`); a
+/// linha de base de `inline-table` é a borda de baixo da margem;
+/// `visibility`, `position: relative` e `max-height` não mudam o layout;
+/// num contêiner `rtl`, margens `auto` e restrição excessiva seguem a regra
+/// `ltr`.
+library;
+
+import 'dart:collection';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/layout_style.dart';
+import 'package:galley/src/features/layout/domain/line_layout.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/table_layout.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/computed_style.dart';
+import 'package:galley/src/features/style/domain/css_value.dart';
+import 'package:galley/src/features/style/domain/properties.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
+
+/// O que o layout de um capítulo recebe de fora (F-10: as dimensões das
+/// imagens chegam resolvidas, lidas pela camada de dados).
+final class LayoutContext {
+  /// Cria o contexto.
+  ///
+  /// [viewportWidth] × [viewportHeight] são as bases de `vw`/`vh` (as
+  /// mesmas do SP4: a página do `StyleEnvironment`). [imageSizes] dá o
+  /// tamanho de cada caminho de imagem (`null` = ilegível). Sem
+  /// [hyphenation], `hyphens: auto` vale como `manual`. [chunkChars] é o
+  /// tamanho dos pedaços de parágrafo (Task 12 recalibra). Sem [clock], o
+  /// orçamento de [FlowLayouter.step] usa um cronômetro real.
+  LayoutContext({
+    required this.measurer,
+    required this.fonts,
+    required Map<String, ImageSize?> imageSizes,
+    required this.viewportWidth,
+    required this.viewportHeight,
+    this.bookLanguage,
+    required this.sink,
+    this.clock,
+    this.hyphenation,
+    this.chunkChars = kDefaultChunkChars,
+  }) : imageSizes = Map.unmodifiable(imageSizes);
+
+  /// Medidor de texto.
+  final TextMeasurer measurer;
+
+  /// Fontes de reserva do leitor.
+  final FontContext fonts;
+
+  /// Tamanho de cada imagem por caminho; `null` (ou ausente) = ilegível.
+  final Map<String, ImageSize?> imageSizes;
+
+  /// Base de `vw`.
+  final double viewportWidth;
+
+  /// Base de `vh`.
+  final double viewportHeight;
+
+  /// Idioma do livro (`dc:language`), para a hifenização.
+  final String? bookLanguage;
+
+  /// Destino dos diagnósticos `layout.*`.
+  final DiagnosticSink sink;
+
+  /// Relógio do orçamento.
+  final LayoutClock? clock;
+
+  /// Hifenizadores por idioma (um por livro).
+  final HyphenationContext? hyphenation;
+
+  /// Tamanho dos pedaços de parágrafo, em unidades UTF-16.
+  final int chunkChars;
+}
+
+/// Resultado de um [FlowLayouter.step].
+sealed class FlowStep {
+  const FlowStep();
+}
+
+/// Uma página pronta.
+final class FlowPage extends FlowStep {
+  /// Cria o passo.
+  const FlowPage(this.page);
+
+  /// A página.
+  final PageContent page;
+}
+
+/// O orçamento acabou antes de uma página ficar pronta; chame de novo.
+final class FlowPaused extends FlowStep {
+  /// Cria o passo.
+  const FlowPaused();
+}
+
+/// Fim do capítulo: não há mais páginas.
+final class FlowEnd extends FlowStep {
+  /// Cria o passo.
+  const FlowEnd();
+}
+
+/// Layout retomável do fluxo de um capítulo.
+///
+/// Regras (CSS 2.1 §8–§10): largura `auto` = disponível − margens − bordas
+/// − padding; `width`/`min-width`/`max-width` com `box-sizing`; `%` sobre a
+/// largura do bloco contêiner; `height`/`min-height` só como mínimo (o
+/// conteúdo que passa não é cortado); margens horizontais `auto`
+/// centralizam; margens verticais colapsam (irmãos adjacentes, pai e
+/// primeiro/último filho sem borda, padding ou altura entre eles, bloco
+/// vazio que colapsa através; positivas → a maior, negativas → a mais
+/// negativa, mistas → soma das duas); `flow-root`, `inline-block`,
+/// `overflow` ≠ `visible`, células e legendas não colapsam com os filhos.
+/// Marcador `outside` fora da caixa (à esquerda em `ltr`, à direita em
+/// `rtl`) na linha de base da primeira linha do item; `inside` entra como
+/// texto gerado no início da primeira linha. Imagens: largura `auto` =
+/// intrínseca; `width`/`height` CSS valem (um só dado → proporção); depois
+/// reduzidas, mantendo a proporção, para caber na largura disponível e na
+/// altura do fragmentador; sem tamanho legível → `layout.imageUnreadable`
+/// e o `alt` como texto. `inline-block`: largura shrink-to-fit
+/// (`min(max(mínima, disponível), máxima)`), layout interno, vira
+/// placeholder no parágrafo. Áreas ≤ 0 (ou não finitas) viram 1 px.
+final class FlowLayouter {
+  /// Prepara o layout de [tree] (de [document] com [styled]) numa área de
+  /// conteúdo de [contentWidth] px e páginas de [fragmentainerHeight] px
+  /// (`double.infinity` = sem páginas: tudo numa só).
+  FlowLayouter(
+    this.tree,
+    this.document,
+    this.styled,
+    this.context, {
+    required this.spineIndex,
+    required double contentWidth,
+    required double fragmentainerHeight,
+  }) : contentWidth = _area(contentWidth),
+       fragmentainerHeight = fragmentainerHeight == double.infinity
+           ? double.infinity
+           : _area(fragmentainerHeight),
+       _tableStyles = TableStyles(
+         styled,
+         viewportWidth: context.viewportWidth,
+         viewportHeight: context.viewportHeight,
+       ) {
+    _rootCtx = _Ctx(_Out(), paged: true);
+    final root = tree.root;
+    final wrapper = root is BlockBox
+        ? root
+        : BlockBox(
+            node: root.node,
+            style: -1,
+            kind: BlockKind.anonymous,
+            children: [root],
+          );
+    // Fundo da página: o do `html`; sem ele, o do `body` (propagado).
+    final body = _own(wrapper);
+    final html = root.node > 0 ? document.tree.parentOf(root.node) : -1;
+    final htmlStyle =
+        html >= 0 &&
+            html < styled.elementStyles.length &&
+            styled.elementStyles[html] >= 0
+        ? styled.styles[styled.elementStyles[html]]
+        : null;
+    _pageBackground = _backgroundOf(htmlStyle);
+    var propagated = false;
+    if (_pageBackground == null) {
+      _pageBackground = _backgroundOf(body);
+      propagated = _pageBackground != null;
+    }
+    final frame = _openBlock(
+      _rootCtx,
+      wrapper,
+      0,
+      this.contentWidth,
+      suppressBackground: propagated,
+    );
+    _stack.add(frame);
+  }
+
+  /// A árvore de caixas do capítulo.
+  final BoxTree tree;
+
+  /// O documento (SP3).
+  final ParsedDocument document;
+
+  /// O estilo (SP4).
+  final StyledDocument styled;
+
+  /// Dependências injetadas.
+  final LayoutContext context;
+
+  /// Item do spine (para as [DocumentPosition]).
+  final int spineIndex;
+
+  /// Largura da área de conteúdo (≥ 1).
+  final double contentWidth;
+
+  /// Altura de cada página (≥ 1 ou `double.infinity`).
+  final double fragmentainerHeight;
+
+  final TableStyles _tableStyles;
+  late final _Ctx _rootCtx;
+  int? _pageBackground;
+
+  final List<_Frame> _stack = [];
+  final Queue<PageContent> _ready = Queue();
+  bool _finished = false;
+  LayoutClock? _clock;
+
+  double _pageTop = 0;
+  bool _pageHasContent = false;
+  DocumentPosition? _pageStart;
+
+  final Map<InlineContentBox, InlineContentBox> _rewrites = Map.identity();
+  final Set<ImageBox> _unreadable = Set.identity();
+  bool _svgReported = false;
+  final Map<LayoutBox, (double, double)> _intrinsic = Map.identity();
+  final Map<TableBox, TableLayouter> _tableLayouters = Map.identity();
+
+  DocumentTree get _tree => document.tree;
+
+  /// `true` depois que o último [step] devolveu [FlowEnd].
+  bool get done => _finished && _ready.isEmpty;
+
+  /// Avança o layout: devolve a próxima página pronta, [FlowPaused] se o
+  /// orçamento de [budgetMicros] µs acabou antes (sempre depois de ao menos
+  /// uma unidade de trabalho — um bloco aberto ou fechado, um pedaço de
+  /// parágrafo, uma fase de tabela), ou [FlowEnd] no fim. Sem
+  /// [budgetMicros], vai até a próxima página ou o fim.
+  FlowStep step({int? budgetMicros}) {
+    if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
+    if (_finished) return const FlowEnd();
+    final clock = budgetMicros == null
+        ? null
+        : (_clock ??= context.clock ?? StopwatchClock());
+    final start = clock?.elapsedMicros ?? 0;
+    while (_stack.isNotEmpty) {
+      _advance();
+      if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
+      if (clock != null && clock.elapsedMicros - start >= budgetMicros!) {
+        return const FlowPaused();
+      }
+    }
+    _finished = true;
+    final out = _rootCtx.out;
+    if (_pageHasContent || out.entries.any((e) => e != null)) {
+      final h = fragmentainerHeight.isFinite
+          ? fragmentainerHeight
+          : math.max(1.0, _rootCtx.y - _pageTop);
+      _emitPage(h);
+    }
+    if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
+    return const FlowEnd();
+  }
+
+  // ------------------------------------------------------------- despacho
+
+  void _advance() {
+    final f = _stack.last;
+    switch (f) {
+      case _BlockFrame():
+        if (f.child < f.children.length) {
+          _openChild(f, f.children[f.child++]);
+        } else {
+          _closeBlock(f);
+          _stack.removeLast();
+        }
+      case _ParagraphFrame():
+        _advanceParagraph(f);
+      case _TableFrame():
+        _advanceTable(f);
+    }
+  }
+
+  void _openChild(_BlockFrame parent, LayoutBox child) {
+    final ctx = parent.ctx;
+    switch (child) {
+      case InlineContentBox():
+        _stack.add(_ParagraphFrame(ctx, child, parent));
+      case TableBox():
+        _stack.add(
+          _TableFrame(
+            ctx,
+            child,
+            _edges(_own(child), parent.contentWidth),
+            parent.contentLeft,
+            parent.contentWidth,
+          ),
+        );
+      case BlockBox():
+        _stack.add(
+          _openBlock(ctx, child, parent.contentLeft, parent.contentWidth),
+        );
+      case ImageBox():
+        _blockImage(parent, child);
+      case FloatBox(:final content):
+        // Até a Task 9, o float entra no fluxo como um bloco comum.
+        _openChild(parent, content);
+      case TableRowBox():
+        break;
+    }
+  }
+
+  // --------------------------------------------------------------- blocos
+
+  /// Abre o bloco [box] num contêiner de conteúdo em [cl] com [cw] px.
+  ///
+  /// [root]: raiz de um contexto local (`inline-block`, legenda): a caixa
+  /// de borda fica em (0, 0) e as margens vão para quem embute. [plain]:
+  /// conteúdo de célula (sem margens, bordas nem padding próprios — a
+  /// tabela cuida deles). [shrink]: largura `auto` shrink-to-fit.
+  _BlockFrame _openBlock(
+    _Ctx ctx,
+    BlockBox box,
+    double cl,
+    double cw, {
+    bool root = false,
+    bool plain = false,
+    bool shrink = false,
+    bool suppressBackground = false,
+    void Function(_Fragment)? deliver,
+  }) {
+    final s = plain ? null : _own(box);
+    final e = _edges(s, cw);
+    final double bbw;
+    if (plain) {
+      bbw = _nonNegative(cw);
+    } else if (shrink) {
+      final (mn, mx) = _borderBoxIntrinsic(box);
+      bbw = _blockWidth(s, e, cw, shrinkMin: mn, shrinkMax: mx);
+    } else {
+      bbw = _blockWidth(s, e, cw);
+    }
+    final left = root || plain ? 0.0 : cl + e.ml;
+    final overflow = _keyword(s, PropertyId.overflow, CssKeywords.visible);
+    final kind = box.kind;
+    final bfc =
+        root ||
+        plain ||
+        kind == BlockKind.flowRoot ||
+        kind == BlockKind.inlineBlock ||
+        kind == BlockKind.tableCaption ||
+        box is TableCellBox ||
+        (overflow != CssKeywords.visible && overflow != CssKeywords.clip);
+    final f = _BlockFrame(
+      ctx,
+      box,
+      s,
+      e,
+      left: left,
+      width: bbw,
+      contentLeft: left + e.bl + e.pl,
+      contentWidth: _nonNegative(bbw - e.h),
+      bfc: bfc,
+      local: root || plain,
+      minHeight: _minBorderBoxHeight(s, e),
+      deliver: deliver,
+    )..suppressBackground = suppressBackground;
+    if (root || plain) {
+      f.top = 0;
+      ctx.y = e.bt + e.pt;
+    } else {
+      _addMargin(ctx, e.mt);
+      if (e.bt > 0 || e.pt > 0 || bfc) {
+        _resolve(ctx);
+        f.top = ctx.y;
+        ctx.y += e.bt + e.pt;
+      } else {
+        ctx.unresolved++;
+      }
+    }
+    if (!plain && _decorated(s)) f.slot = ctx.out.reserve();
+    final marker = box.markerText;
+    if (kind == BlockKind.listItem && marker != null && marker.isNotEmpty) {
+      f
+        ..marker = marker
+        ..markerInside =
+            _keyword(s, PropertyId.listStylePosition, CssKeywords.outside) ==
+            CssKeywords.inside;
+      ctx.pendingMarkers++;
+    }
+    return f;
+  }
+
+  /// Fecha [f] (ainda no topo da pilha).
+  void _closeBlock(_BlockFrame f) {
+    final ctx = f.ctx;
+    final e = f.e;
+    final collapseBottom =
+        !f.bfc && e.pb == 0 && e.bb == 0 && !(f.minHeight > 0);
+    if (f.top.isNaN) {
+      if (collapseBottom && f.marker == null) {
+        // Vazio: as margens de cima e de baixo colapsam através dele.
+        ctx.unresolved--;
+        _addMargin(ctx, e.mb);
+        return;
+      }
+      _resolve(ctx);
+    }
+    if (!collapseBottom) _resolve(ctx);
+    var bottom = ctx.y + e.pb + e.bb;
+    if (f.minHeight > 0 && f.top + f.minHeight > bottom) {
+      bottom = f.top + f.minHeight;
+    }
+    ctx.y = bottom;
+    if (f.marker != null) _emitMarker(f, double.nan, f.top + e.bt + e.pt);
+    if (f.slot >= 0) {
+      final pageTop = ctx.paged ? _pageTop : double.negativeInfinity;
+      final top = math.max(f.top, pageTop);
+      final item = _decoration(
+        f.style,
+        LayoutRect(f.left, top, f.width, math.max(0, bottom - top)),
+        top: f.top >= pageTop - _epsilon,
+        background: !f.suppressBackground,
+      );
+      ctx.out.entries[f.slot] = item;
+    }
+    final deliver = f.deliver;
+    if (f.local) {
+      final overflow = _keyword(
+        f.style,
+        PropertyId.overflow,
+        CssKeywords.visible,
+      );
+      deliver?.call(
+        _Fragment(
+          ctx.out,
+          f.width,
+          bottom,
+          overflow == CssKeywords.visible ? ctx.lastBaseline : double.nan,
+          e,
+        ),
+      );
+    } else {
+      _addMargin(ctx, e.mb);
+    }
+  }
+
+  // ---------------------------------------------------- margens e cortes
+
+  void _addMargin(_Ctx ctx, double m) {
+    if (!m.isFinite) return;
+    if (m > ctx.strutPos) ctx.strutPos = m;
+    if (m < ctx.strutNeg) ctx.strutNeg = m;
+  }
+
+  /// Fecha as margens pendentes de [ctx] (há conteúdo a pôr): o `y` avança
+  /// pela margem colapsada e os blocos com topo pendente ganham o topo.
+  void _resolve(_Ctx ctx) {
+    ctx
+      ..y += ctx.strutPos + ctx.strutNeg
+      ..strutPos = 0
+      ..strutNeg = 0;
+    for (var i = _stack.length - 1; i >= 0 && ctx.unresolved > 0; i--) {
+      final f = _stack[i];
+      if (f is _BlockFrame && identical(f.ctx, ctx) && f.top.isNaN) {
+        f.top = ctx.y;
+        ctx.unresolved--;
+      }
+    }
+  }
+
+  /// A unidade indivisível em [top] com [height] px precisa ir para a
+  /// página seguinte (só no fluxo principal). Ponto de corte da Task 11.
+  bool _needsCut(_Ctx ctx, double top, double height) =>
+      ctx.paged &&
+      fragmentainerHeight.isFinite &&
+      _pageHasContent &&
+      top > _pageTop + _epsilon &&
+      top + height > _pageTop + fragmentainerHeight + _epsilon;
+
+  /// Termina a página corrente em [at] (coordenada do fluxo) e começa a
+  /// próxima ali.
+  void _cut(double at) {
+    for (final f in _stack) {
+      if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
+        continue;
+      }
+      if (!f.top.isNaN && f.top < at) {
+        final top = math.max(f.top, _pageTop);
+        _rootCtx.out.entries[f.slot] = _decoration(
+          f.style,
+          LayoutRect(f.left, top, f.width, at - top),
+          top: f.top >= _pageTop - _epsilon,
+          bottom: false,
+          background: !f.suppressBackground,
+        );
+      }
+    }
+    _emitPage(fragmentainerHeight);
+    _rootCtx.out = _Out();
+    _pageTop = at;
+    _pageHasContent = false;
+    _pageStart = null;
+    for (final f in _stack) {
+      if (f is _BlockFrame && identical(f.ctx, _rootCtx) && f.slot >= 0) {
+        f.slot = _rootCtx.out.reserve();
+      }
+    }
+  }
+
+  /// Marca conteúdo na página corrente (a primeira marca é o início dela).
+  void _mark(_Ctx ctx, int node, int offset) {
+    if (!ctx.paged || _pageHasContent) return;
+    _pageHasContent = true;
+    _pageStart = DocumentPosition(spineIndex, node, offset);
+  }
+
+  void _emitPage(double height) {
+    final out = _rootCtx.out;
+    final paragraphs = <MeasuredParagraph>[];
+    final items = <PaintItem>[];
+    final positions = <PositionSpan>[];
+    final stack = <_Flatten>[_Flatten(out, 0, -_pageTop, 0)];
+    paragraphs.addAll(out.paragraphs);
+    _addPositions(positions, out, 0, -_pageTop);
+    while (stack.isNotEmpty) {
+      final top = stack.last;
+      if (top.index >= top.out.entries.length) {
+        stack.removeLast();
+        continue;
+      }
+      final entry = top.out.entries[top.index++];
+      switch (entry) {
+        case null:
+          break;
+        case _Embed(:final fragment, :final dx, :final dy):
+          final base = paragraphs.length;
+          paragraphs.addAll(fragment.paragraphs);
+          _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
+          stack.add(_Flatten(fragment, top.dx + dx, top.dy + dy, base));
+        case PaintItem():
+          items.add(_moved(entry, top.dx, top.dy, top.base));
+      }
+    }
+    _ready.add(
+      PageContent(
+        paragraphs: paragraphs,
+        items: items,
+        positions: positions,
+        clip: LayoutRect(0, 0, contentWidth, height),
+        background: _pageBackground,
+        start: _pageStart ?? DocumentPosition(spineIndex, tree.root.node, 0),
+      ),
+    );
+  }
+
+  static void _addPositions(
+    List<PositionSpan> into,
+    _Out out,
+    double dx,
+    double dy,
+  ) {
+    for (final p in out.positions) {
+      into.add(PositionSpan(p.rect.translate(dx, dy), p.node, p.start, p.end));
+    }
+  }
+
+  static PaintItem _moved(PaintItem item, double dx, double dy, int base) =>
+      switch (item) {
+        TextLinesItem() => TextLinesItem(
+          item.paragraph + base,
+          item.firstLine,
+          item.lineCount,
+          item.dx + dx,
+          item.dy + dy,
+        ),
+        ImageItem() => ImageItem(
+          item.path,
+          item.rect.translate(dx, dy),
+          item.objectFit,
+        ),
+        BoxDecorationItem() => BoxDecorationItem(
+          item.rect.translate(dx, dy),
+          item.background,
+          item.sides,
+          item.radii,
+        ),
+        ListMarkerItem() => ListMarkerItem(
+          item.text,
+          item.style,
+          item.x + dx,
+          item.baseline + dy,
+        ),
+      };
+
+  // ------------------------------------------------------------ marcadores
+
+  /// Põe os marcadores pendentes de [ctx] na linha de base [baseline] (ou,
+  /// sem ela — NaN —, na do próprio marcador a partir de [top]).
+  void _resolveMarkers(_Ctx ctx, double baseline, double top) {
+    for (var i = _stack.length - 1; i >= 0 && ctx.pendingMarkers > 0; i--) {
+      final f = _stack[i];
+      if (f is _BlockFrame && identical(f.ctx, ctx) && f.marker != null) {
+        _emitMarker(f, baseline, top);
+      }
+    }
+  }
+
+  void _emitMarker(_BlockFrame f, double baseline, double top) {
+    final text = f.marker!;
+    f.marker = null;
+    f.ctx.pendingMarkers--;
+    final m = _markerMetrics(f, text);
+    final rtl =
+        _keyword(f.style, PropertyId.direction, CssKeywords.ltr) ==
+        CssKeywords.rtl;
+    final right = f.contentLeft + f.contentWidth;
+    final double x;
+    if (f.markerInside) {
+      x = rtl ? right - m.width : f.contentLeft;
+    } else {
+      x = rtl ? right + (m.width - m.textWidth) : f.contentLeft - m.width;
+    }
+    f.ctx.out.entries.add(
+      ListMarkerItem(
+        text,
+        f.box.style,
+        x,
+        baseline.isNaN ? top + m.ascent : baseline,
+      ),
+    );
+  }
+
+  /// Largura do marcador com o espaço que o separa do texto, largura só do
+  /// texto e ascent, medidos com o estilo do item.
+  ({double width, double textWidth, double ascent}) _markerMetrics(
+    _BlockFrame f,
+    String text,
+  ) {
+    (double, double) measure(String s) {
+      final p = _build(
+        InlineContentBox(
+          node: f.box.node,
+          segments: [GeneratedTextSegment(s, f.box.style, f.box.node)],
+          startsBlock: false,
+        ),
+        0,
+        null,
+      );
+      final m = context.measurer.layout(p.spec, double.infinity);
+      try {
+        return (m.maxIntrinsicWidth, m.lineAt(0).baseline);
+      } finally {
+        m.dispose();
+      }
+    }
+
+    final (textWidth, ascent) = measure(text);
+    final (width, _) = measure('$text ');
+    return (width: width, textWidth: textWidth, ascent: ascent);
+  }
+
+  // -------------------------------------------------------------- imagens
+
+  /// Tamanho intrínseco de [box] (o do `<svg>` prevalece), ou `null`.
+  ImageSize? _sizeOf(ImageBox box) {
+    final s = box.intrinsicSize ?? context.imageSizes[box.path];
+    if (s == null) return null;
+    if (!(s.width > 0) || !(s.height > 0)) return null;
+    if (!s.width.isFinite || !s.height.isFinite) return null;
+    return s;
+  }
+
+  void _reportUnreadable(ImageBox box) {
+    if (!_unreadable.add(box)) return;
+    context.sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.warning,
+        code: DiagnosticCodes.layoutImageUnreadable,
+        message: 'imagem sem tamanho legível: ${box.path}',
+        location: document.path,
+      ),
+    );
+  }
+
+  /// Imagem em nível de bloco.
+  void _blockImage(_BlockFrame parent, ImageBox box) {
+    final size = _sizeOf(box);
+    if (size == null) {
+      _reportUnreadable(box);
+      final alt = box.alt;
+      if (alt != null && alt.isNotEmpty) {
+        _stack.add(
+          _ParagraphFrame(
+            parent.ctx,
+            InlineContentBox(
+              node: box.node,
+              segments: [GeneratedTextSegment(alt, box.style, box.node)],
+              startsBlock: false,
+            ),
+            parent,
+          ),
+        );
+      }
+      return;
+    }
+    final fragment = _imageFragment(box, size, parent.contentWidth);
+    _placeBlockFragment(
+      parent.ctx,
+      parent.contentLeft,
+      parent.contentWidth,
+      fragment,
+      box.node,
+    );
+  }
+
+  /// Caixa da imagem (origem na caixa de borda) num contêiner de [cw] px.
+  _Fragment _imageFragment(ImageBox box, ImageSize size, double cw) {
+    final s = _own(box);
+    final e = _edges(s, cw);
+    final (w, h) = _imageContentSize(s, e, size, cw);
+    final bbw = w + e.h;
+    final bbh = h + e.v;
+    final out = _Out();
+    final decoration = _decoration(s, LayoutRect(0, 0, bbw, bbh));
+    if (decoration != null) out.entries.add(decoration);
+    final paintable = box.svgCover || box.path != document.path;
+    if (paintable) {
+      var fit = _keyword(s, PropertyId.objectFit, CssKeywords.fill);
+      final par = box.svgCover ? box.intrinsicSize?.preserveAspectRatio : null;
+      if (par != null) {
+        fit = par.contains('slice')
+            ? CssKeywords.cover
+            : (par.trim() == 'none' ? CssKeywords.fill : CssKeywords.contain);
+      }
+      out.entries.add(
+        ImageItem(box.path, LayoutRect(e.bl + e.pl, e.bt + e.pt, w, h), fit),
+      );
+    } else if (!_svgReported) {
+      _svgReported = true;
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutUnsupported,
+          message: 'SVG embutido: só o espaço é reservado (pintura no SP6/SP8)',
+          location: document.path,
+        ),
+      );
+    }
+    out.positions.add(PositionSpan(LayoutRect(0, 0, bbw, bbh), box.node, 0, 0));
+    return _Fragment(out, bbw, bbh, double.nan, e);
+  }
+
+  /// Tamanho do conteúdo da imagem: `width`/`height` CSS (um só → pela
+  /// proporção; nenhum → o intrínseco), `max-*`/`min-*`, e depois reduzida
+  /// na proporção para caber em [cw] e na altura do fragmentador. Lados
+  /// ≤ 0 ou não finitos viram 1.
+  (double, double) _imageContentSize(
+    ComputedStyle? s,
+    _Edges e,
+    ImageSize size,
+    double cw,
+  ) {
+    final borderBox =
+        _keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
+        CssKeywords.borderBox;
+    double content(double v, double edges) => borderBox ? v - edges : v;
+    var w = s == null
+        ? double.nan
+        : content(_length(s[PropertyId.width], cw), e.h);
+    var h = s == null
+        ? double.nan
+        : content(_length(s[PropertyId.height], double.nan), e.v);
+    final ratio = size.width / size.height;
+    if (!w.isFinite && !h.isFinite) {
+      w = size.width;
+      h = size.height;
+    } else if (!w.isFinite) {
+      w = h * ratio;
+    } else if (!h.isFinite) {
+      h = w / ratio;
+    }
+    if (s != null) {
+      final maxW = content(_length(s[PropertyId.maxWidth], cw), e.h);
+      final maxH = content(_length(s[PropertyId.maxHeight], double.nan), e.v);
+      if (maxW.isFinite && w > maxW && w > 0) {
+        h *= maxW / w;
+        w = maxW;
+      }
+      if (maxH.isFinite && h > maxH && h > 0) {
+        w *= maxH / h;
+        h = maxH;
+      }
+    }
+    final availW = cw - e.ml - e.mr - e.h;
+    final availH = fragmentainerHeight - e.v;
+    var scale = 1.0;
+    if (availW.isFinite && w > availW && w > 0) scale = availW / w;
+    if (availH.isFinite && h * scale > availH && h > 0) scale = availH / h;
+    if (scale < 1) {
+      w *= scale;
+      h *= scale;
+    }
+    return (_atLeastOne(w), _atLeastOne(h));
+  }
+
+  /// Põe um fragmento atômico (imagem, tabela) em nível de bloco.
+  void _placeBlockFragment(
+    _Ctx ctx,
+    double cl,
+    double cw,
+    _Fragment fragment,
+    int node,
+  ) {
+    final e = fragment.edges;
+    _addMargin(ctx, e.mt);
+    _resolve(ctx);
+    final top = ctx.y;
+    double left;
+    if (e.mlAuto && e.mrAuto) {
+      left = cl + math.max(0, (cw - fragment.width) / 2);
+    } else if (e.mlAuto) {
+      left = cl + math.max(0, cw - fragment.width - e.mr);
+    } else {
+      left = cl + e.ml;
+    }
+    if (_needsCut(ctx, top, fragment.height)) _cut(top);
+    _mark(ctx, node, 0);
+    if (ctx.pendingMarkers > 0) _resolveMarkers(ctx, double.nan, top);
+    ctx.out.entries.add(_Embed(fragment.out, left, top));
+    ctx.y = top + fragment.height;
+    _addMargin(ctx, e.mb);
+  }
+
+  // ----------------------------------------------------------- parágrafos
+
+  void _advanceParagraph(_ParagraphFrame f) {
+    switch (f.state) {
+      case 0:
+        final original = f.box;
+        f.box = _rewritten(original);
+        _rewrites.remove(original);
+        f.toLayout = _atomicsOf(f.box);
+        f.state = 1;
+      case 1:
+        final cw = f.block.contentWidth;
+        while (f.next < f.toLayout.length) {
+          final box = f.toLayout[f.next++];
+          switch (box) {
+            case ImageBox():
+              final size = _sizeOf(box);
+              if (size != null) {
+                f.atomics[box] = _imageFragment(box, size, cw);
+              }
+            case BlockBox():
+              _stack.add(
+                _openBlock(
+                  _Ctx(_Out()),
+                  box,
+                  0,
+                  cw,
+                  root: true,
+                  shrink: true,
+                  deliver: (fragment) => f.atomics[box] = fragment,
+                ),
+              );
+              return;
+            case TableBox():
+              _stack.add(
+                _TableFrame(
+                  _Ctx(_Out()),
+                  box,
+                  _edges(_own(box), cw),
+                  0,
+                  cw,
+                  deliver: (fragment) => f.atomics[box] = fragment,
+                ),
+              );
+              return;
+            default:
+              break;
+          }
+        }
+        _buildParagraph(f);
+        f.state = 2;
+      default:
+        if (_layoutChunk(f)) _stack.removeLast();
+    }
+  }
+
+  void _buildParagraph(_ParagraphFrame f) {
+    final ctx = f.ctx;
+    var box = f.box;
+    // Marcadores `inside` pendentes entram no início do texto.
+    if (ctx.pendingMarkers > 0) {
+      final prefix = <InlineSegment>[];
+      for (var i = _stack.length - 1; i >= 0; i--) {
+        final g = _stack[i];
+        if (g is! _BlockFrame || !identical(g.ctx, ctx)) continue;
+        final text = g.marker;
+        if (text == null || !g.markerInside) continue;
+        g.marker = null;
+        ctx.pendingMarkers--;
+        prefix.add(GeneratedTextSegment('$text ', g.box.style, g.box.node));
+      }
+      if (prefix.isNotEmpty) {
+        box = InlineContentBox(
+          node: box.node,
+          segments: [...prefix.reversed, ...box.segments],
+          startsBlock: box.startsBlock,
+          firstLineStyle: box.firstLineStyle,
+        );
+      }
+    }
+    final p = buildInlineParagraph(
+      box,
+      styled,
+      _tree,
+      containingWidth: f.block.contentWidth,
+      viewportWidth: context.viewportWidth,
+      viewportHeight: context.viewportHeight,
+      fonts: context.fonts,
+      measurer: context.measurer,
+      bookLanguage: context.bookLanguage,
+      hyphenation: context.hyphenation,
+      sink: context.sink,
+      atomicSize: (segment) {
+        final a = f.atomics[segment.box];
+        if (a == null) return (width: 0, height: 0, baseline: 0);
+        final e = a.edges;
+        final height = e.mt + a.height + e.mb;
+        return (
+          width: e.ml + a.width + e.mr,
+          height: height,
+          baseline: a.baseline.isNaN ? height : e.mt + a.baseline,
+        );
+      },
+    );
+    f.p = p;
+    final text = p.spec.text;
+    final objects = <int>[];
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0xFFFC) objects.add(i);
+    }
+    f.objects = Int32List.fromList(objects);
+  }
+
+  /// Faz um pedaço das linhas de [f]; `true` no fim do parágrafo.
+  bool _layoutChunk(_ParagraphFrame f) {
+    final p = f.p!;
+    final n = p.spec.text.length;
+    if (f.resume >= n) return true;
+    final chunk = math.max(1, context.chunkChars);
+    final int maxLines;
+    if (n - f.resume <= chunk) {
+      maxLines = 1 << 30;
+    } else if (f.charsPerLine > 0) {
+      maxLines = math.max(1, (chunk / f.charsPerLine).floor());
+    } else {
+      maxLines = 8;
+    }
+    final width = f.block.contentWidth;
+    final layout = layoutParagraph(
+      p,
+      measurer: context.measurer,
+      slots: (_, _) => LineSlot(0, width),
+      fromSourceOffset: f.resume,
+      maxLines: maxLines,
+      chunkChars: chunk,
+    );
+    final lines = layout.lines;
+    if (lines.isEmpty) {
+      layout.dispose();
+      return true;
+    }
+    final ctx = f.ctx;
+    _resolve(ctx);
+    final y0 = ctx.y;
+    _paintLines(f, layout, y0);
+    ctx.y = y0 + layout.height;
+    f
+      ..charsPerLine = (lines.last.sourceEnd - f.resume) / lines.length
+      ..resume = lines.last.sourceEnd;
+    return f.resume >= n;
+  }
+
+  void _paintLines(_ParagraphFrame f, ParagraphLayout layout, double y0) {
+    final ctx = f.ctx;
+    final p = f.p!;
+    final cl = f.block.contentLeft;
+    final pieces = layout.pieces;
+    final used = List<bool>.filled(pieces.length, false);
+    final extras = <Object>[];
+    var gPiece = -1;
+    var gFirst = 0;
+    var gCount = 0;
+    var gdx = 0.0;
+    var gdy = 0.0;
+
+    int indexOf(MeasuredParagraph m) {
+      final out = ctx.out;
+      if (!identical(f.indexOut, out)) {
+        f
+          ..indexOut = out
+          ..index.clear();
+      }
+      return f.index[m] ??= out.paragraph(m);
+    }
+
+    void flush() {
+      if (gPiece >= 0) {
+        ctx.out.entries.add(
+          TextLinesItem(indexOf(pieces[gPiece]), gFirst, gCount, gdx, gdy),
+        );
+        gPiece = -1;
+      }
+      ctx.out.entries.addAll(extras);
+      extras.clear();
+    }
+
+    for (final line in layout.lines) {
+      final top = y0 + line.top;
+      if (_needsCut(ctx, top, line.height)) {
+        flush();
+        _cut(top);
+      }
+      _mark(
+        ctx,
+        p.source.nodeAt(line.sourceStart),
+        p.source.nodeOffsetAt(line.sourceStart),
+      );
+      if (ctx.pendingMarkers > 0) {
+        _resolveMarkers(ctx, y0 + line.baseline, top);
+      }
+      final remounted = line.remountedPiece;
+      final paint = remounted ?? line.piece;
+      final m = pieces[paint];
+      final info = m.lineAt(remounted == null ? line.lineInPiece : 0);
+      final double ox;
+      final double oy;
+      if (remounted != null) {
+        flush();
+        ox = cl + line.left;
+        oy = y0 + line.baseline - info.baseline;
+        used[remounted] = true;
+        ctx.out.entries.add(TextLinesItem(indexOf(m), 0, 1, ox, oy));
+      } else {
+        ox = cl + line.left - info.left;
+        oy = y0 + line.top - info.top;
+        used[line.piece] = true;
+        if (gPiece == line.piece &&
+            gFirst + gCount == line.lineInPiece &&
+            (gdx - ox).abs() <= _sameOrigin &&
+            (gdy - oy).abs() <= _sameOrigin) {
+          gCount++;
+        } else {
+          flush();
+          gPiece = line.piece;
+          gFirst = line.lineInPiece;
+          gCount = 1;
+          gdx = ox;
+          gdy = oy;
+        }
+      }
+      _placeholders(f, line, m, info, ox, oy, extras, indexOf);
+      if (remounted != null) flush();
+      _lineSpans(
+        ctx.out,
+        p.source,
+        line.sourceStart,
+        line.sourceEnd,
+        LayoutRect(cl + line.left, top, line.width, line.height),
+      );
+      ctx.lastBaseline = y0 + line.baseline;
+    }
+    flush();
+    for (var i = 0; i < pieces.length; i++) {
+      if (!used[i]) pieces[i].dispose();
+    }
+  }
+
+  /// Pintura do que os placeholders da linha reservam: caixas atômicas,
+  /// ruby (base e anotação centralizadas) e trechos com `vertical-align`.
+  void _placeholders(
+    _ParagraphFrame f,
+    LaidLine line,
+    MeasuredParagraph m,
+    LineInfo info,
+    double ox,
+    double oy,
+    List<Object> extras,
+    int Function(MeasuredParagraph) indexOf,
+  ) {
+    final objects = f.objects;
+    var g = _lowerBound(objects, line.sourceStart);
+    if (g >= objects.length || objects[g] >= line.sourceEnd) return;
+    final p = f.p!;
+    final base = _lowerBound(objects, line.sourceStart - info.start);
+    final boxes = m.placeholderBoxes;
+    for (; g < objects.length && objects[g] < line.sourceEnd; g++) {
+      final local = g - base;
+      if (local < 0 || local >= boxes.length) continue;
+      if (g >= p.spec.placeholders.length) break;
+      final rect = boxes[local].translate(ox, oy);
+      final spec = p.spec.placeholders[g];
+      final ref = spec.ref;
+      switch (spec.kind) {
+        case PlaceholderKind.indent:
+          break;
+        case PlaceholderKind.image || PlaceholderKind.inlineBlock:
+          if (ref < 0 || ref >= p.atomics.length) break;
+          final a = f.atomics[p.atomics[ref].box];
+          if (a == null) break;
+          extras.add(
+            _Embed(a.out, rect.left + a.edges.ml, rect.top + a.edges.mt),
+          );
+        case PlaceholderKind.ruby:
+          if (ref < 0 || ref >= p.rubyTexts.length) break;
+          final texts = p.rubyTexts[ref];
+          final annotation = _oneLine(texts.annotation);
+          final rubyBase = _oneLine(texts.base);
+          final aw = annotation.maxIntrinsicWidth;
+          final bw = rubyBase.maxIntrinsicWidth;
+          extras
+            ..add(
+              TextLinesItem(
+                indexOf(annotation),
+                0,
+                annotation.lineCount,
+                rect.left + (rect.width - aw) / 2,
+                rect.top,
+              ),
+            )
+            ..add(
+              TextLinesItem(
+                indexOf(rubyBase),
+                0,
+                rubyBase.lineCount,
+                rect.left + (rect.width - bw) / 2,
+                rect.top + annotation.height,
+              ),
+            );
+        case PlaceholderKind.verticalAlign:
+          if (ref < 0 || ref >= p.shifted.length) break;
+          final shifted = _oneLine(p.shifted[ref]);
+          extras.add(
+            TextLinesItem(
+              indexOf(shifted),
+              0,
+              shifted.lineCount,
+              rect.left,
+              rect.top,
+            ),
+          );
+      }
+    }
+  }
+
+  /// Mede [spec] numa linha, alinhado à esquerda (largura = a do texto).
+  MeasuredParagraph _oneLine(ParagraphSpec spec) {
+    final m = context.measurer.layout(spec, double.infinity);
+    final left = m.lineAt(0).left;
+    if (left == 0) return m;
+    return context.measurer.relayout(m, m.maxIntrinsicWidth);
+  }
+
+  /// Um [PositionSpan] por nó que a linha `[s, e)` atravessa.
+  static void _lineSpans(
+    _Out out,
+    SourceMap source,
+    int s,
+    int e,
+    LayoutRect rect,
+  ) {
+    if (s >= e) return;
+    var node = source.nodeAt(s);
+    var start = source.nodeOffsetAt(s);
+    if (source.nodeAt(e - 1) == node) {
+      final end = source.nodeOffsetAt(e - 1) + 1;
+      out.positions.add(PositionSpan(rect, node, start, math.max(start, end)));
+      return;
+    }
+    var end = start;
+    for (var o = s; o < e; o++) {
+      final n = source.nodeAt(o);
+      final off = source.nodeOffsetAt(o);
+      if (n != node) {
+        out.positions.add(PositionSpan(rect, node, start, end));
+        node = n;
+        start = off;
+        end = off + 1;
+      } else if (off + 1 > end) {
+        end = off + 1;
+      }
+    }
+    out.positions.add(PositionSpan(rect, node, start, math.max(start, end)));
+  }
+
+  /// [box] com as imagens em linha ilegíveis trocadas pelo `alt` (com um
+  /// `layout.imageUnreadable` cada); guardado por caixa.
+  InlineContentBox _rewritten(InlineContentBox box) {
+    final cached = _rewrites[box];
+    if (cached != null) return cached;
+    var changed = false;
+    List<InlineSegment> rewrite(List<InlineSegment> segments) {
+      final out = <InlineSegment>[];
+      for (final s in segments) {
+        if (s is AtomicSegment) {
+          final image = s.box;
+          if (image is ImageBox && _sizeOf(image) == null) {
+            changed = true;
+            _reportUnreadable(image);
+            final alt = image.alt;
+            if (alt != null && alt.isNotEmpty) {
+              out.add(GeneratedTextSegment(alt, image.style, image.node));
+            }
+            continue;
+          }
+        } else if (s is RubySegment) {
+          final before = changed;
+          changed = false;
+          final base = rewrite(s.base);
+          if (changed) {
+            out.add(
+              RubySegment(base, s.annotation, s.annotationStyle, s.element),
+            );
+            continue;
+          }
+          changed = before;
+        }
+        out.add(s);
+      }
+      return out;
+    }
+
+    final segments = rewrite(box.segments);
+    final result = changed || segments.length != box.segments.length
+        ? InlineContentBox(
+            node: box.node,
+            segments: segments,
+            startsBlock: box.startsBlock,
+            firstLineStyle: box.firstLineStyle,
+          )
+        : box;
+    _rewrites[box] = result;
+    return result;
+  }
+
+  /// Caixas atômicas de [box] (também nas bases de ruby), em ordem.
+  static List<LayoutBox> _atomicsOf(InlineContentBox box) {
+    final out = <LayoutBox>[];
+    for (final s in box.segments) {
+      if (s is AtomicSegment) {
+        out.add(s.box);
+      } else if (s is RubySegment) {
+        for (final b in s.base) {
+          if (b is AtomicSegment) out.add(b.box);
+        }
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------- tabelas
+
+  void _advanceTable(_TableFrame f) {
+    switch (f.phase) {
+      case 0:
+        var t = _tableLayouters.remove(f.table);
+        if (t == null) {
+          t = TableLayouter(f.table, _tableStyles);
+          if (t.needsIntrinsicWidths) {
+            for (var i = 0; i < t.cellCount; i++) {
+              final (mn, mx) = _contentIntrinsic(t.cellAt(i));
+              t.setIntrinsicWidths(i, mn, mx);
+            }
+          }
+        }
+        f
+          ..t = t
+          ..cells = List.filled(t.cellCount, null)
+          ..phase = 1;
+        t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
+      case 1:
+        final t = f.t!;
+        if (f.cell < t.cellCount) {
+          final i = f.cell++;
+          _stack.add(
+            _openBlock(
+              _Ctx(_Out()),
+              t.cellAt(i),
+              0,
+              t.cellContentWidth(i),
+              plain: true,
+              deliver: (fragment) {
+                f.cells[i] = fragment;
+                t.setCellContentHeight(i, fragment.height);
+              },
+            ),
+          );
+          return;
+        }
+        f.phase = 2;
+        final caption = f.table.caption;
+        if (caption != null) {
+          _stack.add(
+            _openBlock(
+              _Ctx(_Out()),
+              caption,
+              0,
+              t.width,
+              root: true,
+              deliver: (fragment) => f.caption = fragment,
+            ),
+          );
+        }
+      default:
+        _stack.removeLast();
+        final t = f.t!;
+        final caption = f.caption;
+        final g = t.finish(
+          captionHeight: caption == null
+              ? 0
+              : caption.edges.mt + caption.height + caption.edges.mb,
+        );
+        final fragment = _tableFragment(f, g);
+        final deliver = f.deliver;
+        if (deliver != null) {
+          deliver(fragment);
+        } else {
+          _placeBlockFragment(f.ctx, f.cl, f.cw, fragment, f.table.node);
+        }
+    }
+  }
+
+  _Fragment _tableFragment(_TableFrame f, TableGeometry g) {
+    final out = _Out();
+    final table = f.table;
+    final collapsed = g.collapsedBorders;
+    final own = _own(table);
+    void add(PaintItem? item) {
+      if (item != null) out.entries.add(item);
+    }
+
+    add(_decoration(own, g.gridRect, borders: collapsed == null));
+    // Fundo das linhas.
+    final rows = table.rows;
+    for (var r = 0; r < rows.length && r < g.rowTops.length; r++) {
+      final s = _own(rows[r]);
+      final bg = _backgroundOf(s);
+      if (bg == null) continue;
+      out.entries.add(
+        BoxDecorationItem(
+          LayoutRect(
+            g.gridRect.left,
+            g.rowTops[r],
+            g.gridRect.width,
+            g.rowHeights[r],
+          ),
+          bg,
+          _noSides,
+          _noRadii,
+        ),
+      );
+    }
+    for (var i = 0; i < g.cells.length; i++) {
+      add(
+        _decoration(
+          _own(g.cells[i]),
+          g.cellRects[i],
+          borders: collapsed == null,
+        ),
+      );
+    }
+    if (collapsed != null) _collapsedBorders(out, g, collapsed);
+    for (var i = 0; i < g.cells.length; i++) {
+      final content = f.cells[i];
+      if (content == null) continue;
+      final r = g.contentRects[i];
+      out.entries.add(_Embed(content.out, r.left, r.top));
+    }
+    final caption = f.caption;
+    final captionRect = g.captionRect;
+    if (caption != null && captionRect != null) {
+      out.entries.add(
+        _Embed(
+          caption.out,
+          captionRect.left + caption.edges.ml,
+          captionRect.top + caption.edges.mt,
+        ),
+      );
+    }
+    return _Fragment(out, g.width, g.height, double.nan, f.e);
+  }
+
+  /// Segmentos das bordas colapsadas, centrados nas linhas da grade.
+  static void _collapsedBorders(
+    _Out out,
+    TableGeometry g,
+    TableCollapsedBorders b,
+  ) {
+    final columns = b.columns;
+    final rows = b.rows;
+    if (columns <= 0 || rows <= 0 || g.rowTops.length < rows) return;
+    final xs = Float64List(columns + 1);
+    xs[0] = g.gridRect.left + b.columnLineWidths[0] / 2;
+    for (var c = 0; c < columns; c++) {
+      xs[c + 1] = xs[c] + g.columnWidths[c];
+    }
+    final ys = Float64List(rows + 1);
+    for (var r = 0; r < rows; r++) {
+      ys[r] = g.rowTops[r];
+    }
+    ys[rows] = g.rowTops[rows - 1] + g.rowHeights[rows - 1];
+    BorderSide side(TableBorder t) => BorderSide(t.width, t.style, t.color);
+    for (final s in b.verticalSegments) {
+      final w = s.border.width;
+      if (!(w > 0) || s.line > columns || s.end > rows) continue;
+      out.entries.add(
+        BoxDecorationItem(
+          LayoutRect(
+            xs[s.line] - w / 2,
+            ys[s.start],
+            w,
+            ys[s.end] - ys[s.start],
+          ),
+          null,
+          [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
+          _noRadii,
+        ),
+      );
+    }
+    for (final s in b.horizontalSegments) {
+      final w = s.border.width;
+      if (!(w > 0) || s.line > rows || s.end > columns) continue;
+      out.entries.add(
+        BoxDecorationItem(
+          LayoutRect(
+            xs[s.start],
+            ys[s.line] - w / 2,
+            xs[s.end] - xs[s.start],
+            w,
+          ),
+          null,
+          [side(s.border), BorderSide.none, BorderSide.none, BorderSide.none],
+          _noRadii,
+        ),
+      );
+    }
+  }
+
+  // ------------------------------------------------- larguras intrínsecas
+
+  /// Larguras intrínsecas (mínima, máxima) do **conteúdo** de [box] (um
+  /// [BlockBox], [InlineContentBox] ou [TableBox] — a da tabela é a da
+  /// caixa de borda).
+  (double, double) _contentIntrinsic(LayoutBox box) {
+    _ensureIntrinsic(box);
+    return _intrinsic[box] ?? (0.0, 0.0);
+  }
+
+  static bool _hasEntry(LayoutBox box) =>
+      box is BlockBox || box is InlineContentBox || box is TableBox;
+
+  /// Pós-ordem iterativa: calcula e guarda a entrada de cada caixa da
+  /// subárvore de [root] que ainda não tem.
+  void _ensureIntrinsic(LayoutBox root) {
+    if (!_hasEntry(root) || _intrinsic.containsKey(root)) return;
+    final stack = <(LayoutBox, bool)>[(root, false)];
+    while (stack.isNotEmpty) {
+      final (box, ready) = stack.removeLast();
+      if (_intrinsic.containsKey(box)) continue;
+      if (ready) {
+        _intrinsic[box] = _computeIntrinsic(box);
+        continue;
+      }
+      stack.add((box, true));
+      for (final child in _intrinsicChildren(box)) {
+        if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+          stack.add((child, false));
+        }
+      }
+    }
+  }
+
+  Iterable<LayoutBox> _intrinsicChildren(LayoutBox box) sync* {
+    switch (box) {
+      case BlockBox(:final children):
+        for (final c in children) {
+          yield c is FloatBox ? c.content : c;
+        }
+      case InlineContentBox():
+        yield* _atomicsOf(_rewritten(box));
+      case TableBox():
+        for (final row in box.rows) {
+          yield* row.cells;
+        }
+      default:
+        break;
+    }
+  }
+
+  (double, double) _computeIntrinsic(LayoutBox box) {
+    switch (box) {
+      case BlockBox(:final children):
+        var mn = 0.0;
+        var mx = 0.0;
+        for (final c in children) {
+          final (a, b) = _contribution(c);
+          if (a > mn) mn = a;
+          if (b > mx) mx = b;
+        }
+        return (mn, mx);
+      case InlineContentBox():
+        final r = _rewritten(box);
+        final atomics = _atomicsOf(r);
+        double measure(bool max) {
+          final p = _build(
+            r,
+            0,
+            atomics.isEmpty
+                ? null
+                : (segment) {
+                    final (a, b) = _contribution(segment.box);
+                    return (width: max ? b : a, height: 0, baseline: 0);
+                  },
+          );
+          final m = context.measurer.layout(p.spec, double.infinity);
+          try {
+            return max ? m.maxIntrinsicWidth : m.minIntrinsicWidth;
+          } finally {
+            m.dispose();
+          }
+        }
+        if (atomics.isEmpty) {
+          final p = _build(r, 0, null);
+          final m = context.measurer.layout(p.spec, double.infinity);
+          try {
+            return (
+              _nonNegative(m.minIntrinsicWidth),
+              _nonNegative(m.maxIntrinsicWidth),
+            );
+          } finally {
+            m.dispose();
+          }
+        }
+        return (_nonNegative(measure(false)), _nonNegative(measure(true)));
+      case TableBox():
+        final t = TableLayouter(box, _tableStyles);
+        if (t.needsIntrinsicWidths) {
+          for (var i = 0; i < t.cellCount; i++) {
+            final (mn, mx) = _intrinsic[t.cellAt(i)] ?? (0.0, 0.0);
+            t.setIntrinsicWidths(i, mn, mx);
+          }
+        }
+        _tableLayouters[box] = t;
+        final w = t.intrinsicWidths;
+        return (w.min, w.max);
+      default:
+        return (0, 0);
+    }
+  }
+
+  /// Contribuição de [box] para a largura intrínseca do pai: caixa de
+  /// margem (`%` e `auto` valem 0).
+  (double, double) _contribution(LayoutBox box) {
+    switch (box) {
+      case FloatBox(:final content):
+        return _contribution(content);
+      case InlineContentBox():
+        return _contentIntrinsic(box);
+      case ImageBox():
+        final size = _sizeOf(box);
+        if (size == null) return (0, 0);
+        final s = _own(box);
+        final e = _edges(s, double.nan);
+        final (w, _) = _imageContentSize(s, e, size, double.infinity);
+        final total = w + e.h + e.ml + e.mr;
+        return (total, total);
+      case TableBox():
+        final (mn, mx) = _contentIntrinsic(box);
+        final e = _edges(_own(box), double.nan);
+        return (mn + e.ml + e.mr, mx + e.ml + e.mr);
+      case BlockBox():
+        final (mn, mx) = _borderBoxIntrinsic(box);
+        final e = _edges(_own(box), double.nan);
+        return (mn + e.ml + e.mr, mx + e.ml + e.mr);
+      default:
+        return (0, 0);
+    }
+  }
+
+  /// Larguras intrínsecas da caixa de borda de [box].
+  (double, double) _borderBoxIntrinsic(BlockBox box) {
+    final s = _own(box);
+    final e = _edges(s, double.nan);
+    final borderBox =
+        _keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
+        CssKeywords.borderBox;
+    double toBorderBox(double v) => borderBox ? v : v + e.h;
+    final width = s == null
+        ? double.nan
+        : _length(s[PropertyId.width], double.nan);
+    double mn;
+    double mx;
+    if (width.isFinite) {
+      mn = mx = toBorderBox(width);
+    } else {
+      final (a, b) = _contentIntrinsic(box);
+      mn = a + e.h;
+      mx = b + e.h;
+    }
+    if (s != null) {
+      final maxW = _length(s[PropertyId.maxWidth], double.nan);
+      final minW = _length(s[PropertyId.minWidth], double.nan);
+      if (maxW.isFinite) {
+        mn = math.min(mn, toBorderBox(maxW));
+        mx = math.min(mx, toBorderBox(maxW));
+      }
+      if (minW.isFinite) {
+        mn = math.max(mn, toBorderBox(minW));
+        mx = math.max(mx, toBorderBox(minW));
+      }
+    }
+    mn = math.max(mn, e.h);
+    mx = math.max(mx, mn);
+    return (mn, mx);
+  }
+
+  InlineParagraph _build(
+    InlineContentBox box,
+    double containingWidth,
+    AtomicSize? atomicSize,
+  ) => buildInlineParagraph(
+    box,
+    styled,
+    _tree,
+    containingWidth: containingWidth,
+    viewportWidth: context.viewportWidth,
+    viewportHeight: context.viewportHeight,
+    fonts: context.fonts,
+    measurer: context.measurer,
+    bookLanguage: context.bookLanguage,
+    hyphenation: context.hyphenation,
+    sink: context.sink,
+    atomicSize: atomicSize,
+  );
+
+  // --------------------------------------------------------------- estilo
+
+  ComputedStyle? _own(LayoutBox box) {
+    final i = box.style;
+    if (i < 0 || i >= styled.styles.length) return null;
+    return styled.styles[i];
+  }
+
+  /// [v] em px (`%` sobre [base]); NaN = `auto`/não comprimento.
+  double _length(CssValue v, double base) => resolveLength(
+    v,
+    percentBase: base,
+    viewportWidth: context.viewportWidth,
+    viewportHeight: context.viewportHeight,
+  );
+
+  _Edges _edges(ComputedStyle? s, double cw) {
+    final e = _Edges();
+    if (s == null) return e;
+    double margin(int p) {
+      final v = s[p];
+      if (v is CssKeyword && v.id == CssKeywords.auto) return double.nan;
+      final px = _length(v, cw);
+      return px.isFinite ? px : 0;
+    }
+
+    double positive(int p, double base) => _nonNegative(_length(s[p], base));
+    final ml = margin(PropertyId.marginLeft);
+    final mr = margin(PropertyId.marginRight);
+    e
+      ..mt = margin(PropertyId.marginTop)
+      ..mb = margin(PropertyId.marginBottom)
+      ..mlAuto = ml.isNaN
+      ..mrAuto = mr.isNaN
+      ..ml = ml.isNaN ? 0 : ml
+      ..mr = mr.isNaN ? 0 : mr
+      ..bt = positive(PropertyId.borderTopWidth, double.nan)
+      ..br = positive(PropertyId.borderRightWidth, double.nan)
+      ..bb = positive(PropertyId.borderBottomWidth, double.nan)
+      ..bl = positive(PropertyId.borderLeftWidth, double.nan)
+      ..pt = positive(PropertyId.paddingTop, cw)
+      ..pr = positive(PropertyId.paddingRight, cw)
+      ..pb = positive(PropertyId.paddingBottom, cw)
+      ..pl = positive(PropertyId.paddingLeft, cw);
+    if (e.mt.isNaN) e.mt = 0;
+    if (e.mb.isNaN) e.mb = 0;
+    return e;
+  }
+
+  /// Largura da caixa de borda num contêiner de [cw] px; ajusta as margens
+  /// `auto` de [e]. Com [shrinkMin]/[shrinkMax] (caixa de borda), a largura
+  /// `auto` é shrink-to-fit.
+  double _blockWidth(
+    ComputedStyle? s,
+    _Edges e,
+    double cw, {
+    double? shrinkMin,
+    double? shrinkMax,
+  }) {
+    final borderBox =
+        _keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
+        CssKeywords.borderBox;
+    double toBorderBox(double v) => borderBox ? v : v + e.h;
+    final width = s == null ? double.nan : _length(s[PropertyId.width], cw);
+    final available = cw - e.ml - e.mr;
+    final auto = !width.isFinite;
+    double bbw;
+    if (!auto) {
+      bbw = toBorderBox(width);
+    } else if (shrinkMin != null && shrinkMax != null) {
+      bbw = math.min(math.max(shrinkMin, available), shrinkMax);
+    } else {
+      bbw = available;
+    }
+    var constrained = !auto;
+    if (s != null) {
+      final maxW = _length(s[PropertyId.maxWidth], cw);
+      final minW = _length(s[PropertyId.minWidth], cw);
+      if (maxW.isFinite && bbw > toBorderBox(maxW)) {
+        bbw = toBorderBox(maxW);
+        constrained = true;
+      }
+      if (minW.isFinite && bbw < toBorderBox(minW)) {
+        bbw = toBorderBox(minW);
+        constrained = true;
+      }
+    }
+    if (!bbw.isFinite) bbw = e.h;
+    if (bbw < e.h) bbw = e.h;
+    if (constrained && cw.isFinite) {
+      final free = cw - bbw - e.ml - e.mr;
+      if (e.mlAuto && e.mrAuto) {
+        e
+          ..ml = math.max(0, free / 2)
+          ..mr = math.max(0, free / 2);
+      } else if (e.mlAuto) {
+        e.ml = math.max(0, free);
+      } else if (e.mrAuto) {
+        e.mr = math.max(0, free);
+      }
+    }
+    return bbw;
+  }
+
+  /// Altura mínima da caixa de borda (`height` e `min-height`, ambos como
+  /// mínimo); 0 sem nenhum.
+  double _minBorderBoxHeight(ComputedStyle? s, _Edges e) {
+    if (s == null) return 0;
+    final borderBox =
+        _keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
+        CssKeywords.borderBox;
+    var min = 0.0;
+    for (final p in const [PropertyId.height, PropertyId.minHeight]) {
+      final v = _length(s[p], double.nan);
+      if (!v.isFinite || v <= 0) continue;
+      final bb = borderBox ? math.max(v, e.v) : v + e.v;
+      if (bb > min) min = bb;
+    }
+    return min;
+  }
+
+  static int _keyword(ComputedStyle? s, int p, int fallback) {
+    if (s == null) return fallback;
+    final v = s[p];
+    return v is CssKeyword ? v.id : fallback;
+  }
+
+  static int? _backgroundOf(ComputedStyle? s) {
+    if (s == null) return null;
+    final v = s[PropertyId.backgroundColor];
+    if (v is CssColor && (v.argb >>> 24) != 0) return v.argb;
+    return null;
+  }
+
+  bool _decorated(ComputedStyle? s) {
+    if (s == null) return false;
+    if (_backgroundOf(s) != null) return true;
+    for (final (w, _, _) in _borderProps) {
+      if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
+    }
+    return false;
+  }
+
+  /// Fundo e bordas de [s] na caixa [rect]; `null` sem nada a pintar.
+  BoxDecorationItem? _decoration(
+    ComputedStyle? s,
+    LayoutRect rect, {
+    bool top = true,
+    bool bottom = true,
+    bool background = true,
+    bool borders = true,
+  }) {
+    if (s == null) return null;
+    final bg = background ? _backgroundOf(s) : null;
+    final sides = List<BorderSide>.filled(4, BorderSide.none);
+    var any = false;
+    if (borders) {
+      for (var i = 0; i < 4; i++) {
+        if ((i == 0 && !top) || (i == 2 && !bottom)) continue;
+        final (w, st, c) = _borderProps[i];
+        final width = _nonNegative(_length(s[w], double.nan));
+        if (width <= 0) continue;
+        final color = s[c];
+        sides[i] = BorderSide(
+          width,
+          _keyword(s, st, CssKeywords.none),
+          color is CssColor ? color.argb : -1,
+        );
+        any = true;
+      }
+    }
+    if (bg == null && !any) return null;
+    final radii = [
+      for (final p in _radiusProps) _nonNegative(_length(s[p], rect.width)),
+    ];
+    return BoxDecorationItem(
+      rect,
+      bg,
+      List.unmodifiable(sides),
+      List.unmodifiable(radii),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ interno
+
+const double _epsilon = 0.01;
+
+/// Tolerância para duas linhas de um pedaço terem a mesma origem (o
+/// deslocamento é o mesmo em aritmética exata; a soma em ponto flutuante
+/// difere no último bit).
+const double _sameOrigin = 1e-6;
+
+const List<BorderSide> _noSides = [
+  BorderSide.none,
+  BorderSide.none,
+  BorderSide.none,
+  BorderSide.none,
+];
+
+const List<double> _noRadii = [0, 0, 0, 0];
+
+const List<(int, int, int)> _borderProps = [
+  (
+    PropertyId.borderTopWidth,
+    PropertyId.borderTopStyle,
+    PropertyId.borderTopColor,
+  ),
+  (
+    PropertyId.borderRightWidth,
+    PropertyId.borderRightStyle,
+    PropertyId.borderRightColor,
+  ),
+  (
+    PropertyId.borderBottomWidth,
+    PropertyId.borderBottomStyle,
+    PropertyId.borderBottomColor,
+  ),
+  (
+    PropertyId.borderLeftWidth,
+    PropertyId.borderLeftStyle,
+    PropertyId.borderLeftColor,
+  ),
+];
+
+const List<int> _radiusProps = [
+  PropertyId.borderTopLeftRadius,
+  PropertyId.borderTopRightRadius,
+  PropertyId.borderBottomRightRadius,
+  PropertyId.borderBottomLeftRadius,
+];
+
+/// Área degenerada (não finita, ≤ 0 ou < 1) vira 1 (Revisão 3).
+double _area(double v) => v.isFinite && v >= 1 ? v : 1;
+
+double _atLeastOne(double v) => v.isFinite && v > 0 ? v : 1;
+
+double _nonNegative(double v) => v.isFinite && v > 0 ? v : 0;
+
+int _lowerBound(Int32List list, int value) {
+  var lo = 0;
+  var hi = list.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (list[mid] < value) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/// Margens, bordas e padding resolvidos de uma caixa.
+final class _Edges {
+  double mt = 0;
+  double mr = 0;
+  double mb = 0;
+  double ml = 0;
+  bool mlAuto = false;
+  bool mrAuto = false;
+  double bt = 0;
+  double br = 0;
+  double bb = 0;
+  double bl = 0;
+  double pt = 0;
+  double pr = 0;
+  double pb = 0;
+  double pl = 0;
+
+  /// Bordas e padding horizontais.
+  double get h => bl + pl + pr + br;
+
+  /// Bordas e padding verticais.
+  double get v => bt + pt + pb + bb;
+}
+
+/// Saída em construção de um contexto: entradas em ordem de pintura
+/// ([PaintItem], [_Embed] ou `null` — lugar reservado de um fundo ainda
+/// sem tamanho), parágrafos e posições, nas coordenadas do contexto.
+final class _Out {
+  final List<Object?> entries = [];
+  final List<MeasuredParagraph> paragraphs = [];
+  final List<PositionSpan> positions = [];
+
+  int reserve() {
+    entries.add(null);
+    return entries.length - 1;
+  }
+
+  int paragraph(MeasuredParagraph m) {
+    paragraphs.add(m);
+    return paragraphs.length - 1;
+  }
+}
+
+/// Fragmento embutido em ([dx], [dy]) no contexto que o contém.
+final class _Embed {
+  _Embed(this.fragment, this.dx, this.dy);
+
+  final _Out fragment;
+  final double dx;
+  final double dy;
+}
+
+/// Estado do achatamento iterativo de uma página.
+final class _Flatten {
+  _Flatten(this.out, this.dx, this.dy, this.base);
+
+  final _Out out;
+  final double dx;
+  final double dy;
+  final int base;
+  int index = 0;
+}
+
+/// Resultado de um contexto local: a caixa de borda [width] × [height]
+/// (origem no canto dela), a linha de base (NaN = nenhuma) e as margens.
+final class _Fragment {
+  _Fragment(this.out, this.width, this.height, this.baseline, this.edges);
+
+  final _Out out;
+  final double width;
+  final double height;
+  final double baseline;
+  final _Edges edges;
+}
+
+/// Contexto de formatação: o fluxo principal ([paged]) ou um local.
+final class _Ctx {
+  _Ctx(this.out, {this.paged = false});
+
+  _Out out;
+  final bool paged;
+
+  /// Fim do último conteúdo posto (sem as margens pendentes).
+  double y = 0;
+
+  /// Margens pendentes: a maior positiva e a mais negativa.
+  double strutPos = 0;
+  double strutNeg = 0;
+
+  /// Blocos abertos com o topo ainda pendente.
+  int unresolved = 0;
+
+  /// Marcadores de lista ainda não postos.
+  int pendingMarkers = 0;
+
+  /// Linha de base da última linha posta.
+  double lastBaseline = double.nan;
+}
+
+sealed class _Frame {
+  _Frame(this.ctx);
+
+  final _Ctx ctx;
+}
+
+final class _BlockFrame extends _Frame {
+  _BlockFrame(
+    super.ctx,
+    this.box,
+    this.style,
+    this.e, {
+    required this.left,
+    required this.width,
+    required this.contentLeft,
+    required this.contentWidth,
+    required this.bfc,
+    required this.local,
+    required this.minHeight,
+    this.deliver,
+  }) : children = box.children;
+
+  final BlockBox box;
+  final ComputedStyle? style;
+  final _Edges e;
+  final List<LayoutBox> children;
+  final double left;
+  final double width;
+  final double contentLeft;
+  final double contentWidth;
+  final bool bfc;
+
+  /// Raiz de um contexto local (entrega um [_Fragment]).
+  final bool local;
+  final double minHeight;
+  final void Function(_Fragment)? deliver;
+
+  double top = double.nan;
+  int child = 0;
+  int slot = -1;
+  bool suppressBackground = false;
+  String? marker;
+  bool markerInside = false;
+}
+
+final class _ParagraphFrame extends _Frame {
+  _ParagraphFrame(super.ctx, this.box, this.block);
+
+  InlineContentBox box;
+  final _BlockFrame block;
+  int state = 0;
+  List<LayoutBox> toLayout = const [];
+  int next = 0;
+  final Map<LayoutBox, _Fragment> atomics = Map.identity();
+  InlineParagraph? p;
+  Int32List objects = Int32List(0);
+  int resume = 0;
+  double charsPerLine = 0;
+  _Out? indexOut;
+  final Map<MeasuredParagraph, int> index = Map.identity();
+}
+
+final class _TableFrame extends _Frame {
+  _TableFrame(super.ctx, this.table, this.e, this.cl, this.cw, {this.deliver});
+
+  final TableBox table;
+  final _Edges e;
+  final double cl;
+  final double cw;
+
+  /// Tabela em linha: entrega o fragmento em vez de pô-lo no fluxo.
+  final void Function(_Fragment)? deliver;
+  TableLayouter? t;
+  int phase = 0;
+  int cell = 0;
+  List<_Fragment?> cells = const [];
+  _Fragment? caption;
+}
