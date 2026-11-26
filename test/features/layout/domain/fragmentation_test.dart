@@ -1,0 +1,561 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/layout/domain/block_layout.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/fragmentation.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/table_layout.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+
+import '../../../support/layout_fixture.dart';
+
+const String _css = 'body{margin:0} p{margin:0}';
+const double _h = kTestContentHeight;
+
+final class _Run {
+  _Run(this.pages, this.sink, this.chapter);
+
+  final List<PageContent> pages;
+  final CollectingDiagnosticSink sink;
+  final TestChapter chapter;
+
+  /// Linhas de texto de cada página.
+  List<int> get lines => [
+    for (final p in pages)
+      p.items.whereType<TextLinesItem>().fold(0, (s, i) => s + i.lineCount),
+  ];
+
+  int count(String code) =>
+      sink.diagnostics.where((d) => d.code == code).length;
+
+  /// Texto do nó de [span].
+  String textOf(PositionSpan span) =>
+      chapter.document.tree.textOf(span.node).substring(span.start, span.end);
+}
+
+_Run _layout(
+  String body, {
+  String css = _css,
+  Map<String, ImageSize?> sizes = const {},
+  double height = _h,
+  int chunkChars = 6000,
+}) {
+  final c = chapter(body, css: css);
+  final sink = CollectingDiagnosticSink();
+  final flow = FlowLayouter(
+    c.boxes(),
+    c.document,
+    c.styled,
+    LayoutContext(
+      measurer: FakeTextMeasurer(),
+      fonts: const FontContext(),
+      imageSizes: sizes,
+      viewportWidth: 448,
+      viewportHeight: 624,
+      sink: sink,
+      chunkChars: chunkChars,
+    ),
+    spineIndex: 3,
+    contentWidth: kTestContentWidth,
+    fragmentainerHeight: height,
+  );
+  final pages = <PageContent>[];
+  for (var guard = 0; ; guard++) {
+    expect(guard, lessThan(100000), reason: 'o fluxo não termina');
+    final step = flow.step();
+    if (step is FlowPage) pages.add(step.page);
+    if (step is FlowEnd) break;
+  }
+  return _Run(pages, sink, c);
+}
+
+/// Topo da primeira linha do [i]-ésimo item de texto de [page].
+double _lineTop(PageContent page, [int i = 0]) {
+  final item = page.items.whereType<TextLinesItem>().elementAt(i);
+  return item.dy + page.paragraphs[item.paragraph].lineAt(item.firstLine).top;
+}
+
+BreakCandidate _c(double y, [int penalty = 0]) =>
+    BreakCandidate(y, BreakClass.betweenLines, penalty);
+
+void main() {
+  group('chooseBreak', () {
+    test('o último candidato sem penalidade que cabe', () {
+      final r = chooseBreak([
+        _c(100),
+        _c(200, BreakCandidate.widows),
+        _c(300, BreakCandidate.keepHeading),
+      ], 350);
+      expect(r.y, 100);
+    });
+
+    test('órfãs/viúvas relaxam antes do título', () {
+      final r = chooseBreak([
+        _c(200, BreakCandidate.widows),
+        _c(300, BreakCandidate.keepHeading),
+      ], 350);
+      expect(r.y, 200);
+    });
+
+    test('ordem: título → avoid-before/after → avoid-inside', () {
+      expect(
+        chooseBreak([
+          _c(100, BreakCandidate.avoidInside),
+          _c(200, BreakCandidate.avoidAfter),
+          _c(300, BreakCandidate.avoidInside),
+        ], 350).y,
+        200,
+      );
+      expect(
+        chooseBreak([
+          _c(100, BreakCandidate.avoidBefore),
+          _c(200, BreakCandidate.keepHeading),
+          _c(300, BreakCandidate.avoidInside),
+        ], 350).y,
+        200,
+      );
+    });
+
+    test('sem nenhum que caiba, aceita o primeiro (uma linha)', () {
+      final r = chooseBreak([_c(400), _c(500)], 350);
+      expect(r.y, 400);
+    });
+
+    test('limite com folga de 0,01', () {
+      expect(chooseBreak([_c(100), _c(350.005)], 350).y, 350.005);
+    });
+
+    test('quebra forçada dentro do limite vence', () {
+      final r = chooseBreak([
+        _c(100),
+        const BreakCandidate(150, BreakClass.forced, 0),
+        _c(300),
+      ], 350);
+      expect(r.y, 150);
+    });
+  });
+
+  group('órfãs, viúvas e título', () {
+    test('viúvas: 27 + 4 linhas → 29 e 2', () {
+      final r = _layout(
+        '<p>${wordsForLines(27)}</p><p>${wordsForLines(4)}</p>',
+      );
+      expect(r.lines, [29, 2]);
+      expect(_lineTop(r.pages[1]), closeTo(0, 1e-6));
+    });
+
+    test('órfãs: 29 + 5 linhas → o parágrafo inteiro na página 2', () {
+      final r = _layout(
+        '<p>${wordsForLines(29)}</p><p>${wordsForLines(5)}</p>',
+      );
+      expect(r.lines, [29, 5]);
+    });
+
+    test('orphans: 1; widows: 1 → 29 + 1 na página 1', () {
+      final r = _layout(
+        '<p>${wordsForLines(29)}</p><p>${wordsForLines(5)}</p>',
+        css: '$_css p{orphans:1;widows:1}',
+      );
+      expect(r.lines, [30, 4]);
+    });
+
+    test('título nunca sozinho no pé: h2 vai para a página 2', () {
+      final r = _layout(
+        '<p>${wordsForLines(29)}</p>'
+        '<h2 style="margin:0;font-size:16px">t</h2>'
+        '<p>${wordsForLines(3)}</p>',
+      );
+      expect(r.lines, [29, 4]);
+      expect(r.textOf(r.pages[1].positions.first), 't');
+      expect(r.pages[1].positions.first.rect.top, closeTo(0, 1e-6));
+    });
+
+    test('break-after: avoid também leva o bloco junto', () {
+      final r = _layout(
+        '<p>${wordsForLines(29)}</p>'
+        '<p style="break-after:avoid">x</p>'
+        '<p>${wordsForLines(3)}</p>',
+      );
+      expect(r.lines, [29, 4]);
+    });
+
+    test('título com as órfãs do bloco seguinte', () {
+      // h2 cabe e a primeira linha do p também, mas a segunda não: o
+      // título vai junto com as 2 primeiras linhas.
+      final r = _layout(
+        '<p>${wordsForLines(28)}</p>'
+        '<h2 style="margin:0;font-size:16px">t</h2>'
+        '<p>${wordsForLines(3)}</p>',
+      );
+      expect(r.lines, [28, 4]);
+    });
+  });
+
+  group('imagens', () {
+    test('imagem que não cabe vai inteira para o topo da página 2', () {
+      final r = _layout(
+        '<p>${wordsForLines(20)}</p>'
+        '<img style="display:block" src="a.png"/>',
+        sizes: const {'OEBPS/text/a.png': ImageSize(400, 300)},
+      );
+      expect(r.pages, hasLength(2));
+      expect(r.pages[0].items.whereType<ImageItem>(), isEmpty);
+      final image = r.pages[1].items.whereType<ImageItem>().single;
+      expect(image.rect, const LayoutRect(0, 0, 400, 300));
+    });
+
+    test('imagem maior que a página é reduzida a uma página', () {
+      final r = _layout(
+        '<img style="display:block" src="a.png"/>',
+        sizes: const {'OEBPS/text/a.png': ImageSize(800, 1600)},
+      );
+      final image = r.pages.single.items.whereType<ImageItem>().single;
+      expect(image.rect.width, 288);
+      expect(image.rect.height, 576);
+    });
+
+    test('Carry T8: imagem de página inteira no início do capítulo com '
+        'margem do body não é cortada', () {
+      final r = _layout(
+        '<img style="display:block" src="a.png"/>',
+        css: 'body{margin:8px}',
+        sizes: const {'OEBPS/text/a.png': ImageSize(800, 1600)},
+      );
+      final image = r.pages.single.items.whereType<ImageItem>().single;
+      expect(image.rect.top, closeTo(8, 1e-6));
+      expect(image.rect.top + image.rect.height, lessThanOrEqualTo(_h + 1e-6));
+    });
+
+    test('Carry T8: imagem em linha de página inteira (<p><img/></p>) '
+        'cabe na página com a margem', () {
+      final r = _layout(
+        '<p><img src="a.png"/></p><p>depois</p>',
+        css: 'body{margin:8px} p{margin:16px 0}',
+        sizes: const {'OEBPS/text/a.png': ImageSize(800, 1600)},
+      );
+      final image = r.pages.first.items.whereType<ImageItem>().single;
+      expect(image.rect.top + image.rect.height, lessThanOrEqualTo(_h + 1e-6));
+      final line = r.pages.first.positions.first.rect;
+      expect(line.top + line.height, lessThanOrEqualTo(_h + 1e-6));
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), 0);
+    });
+  });
+
+  group('break-*', () {
+    test('break-before: page depois de 1 linha → nova página', () {
+      final r = _layout('<p>a</p><p style="break-before:page">b</p>');
+      expect(r.lines, [1, 1]);
+    });
+
+    test('page-break-after: always → nova página', () {
+      final r = _layout('<p style="page-break-after:always">a</p><p>b</p>');
+      expect(r.lines, [1, 1]);
+    });
+
+    test('left/right/recto/verso valem como page, sem página em branco', () {
+      for (final v in ['left', 'right', 'recto', 'verso', 'always']) {
+        final r = _layout('<p>a</p><p style="break-before:$v">b</p>');
+        expect(r.lines, [1, 1], reason: v);
+      }
+    });
+
+    test('quebra forçada no começo do capítulo não gera página vazia', () {
+      final r = _layout('<p style="break-before:page">a</p>');
+      expect(r.lines, [1]);
+    });
+
+    test('break-after no último bloco não gera página vazia', () {
+      final r = _layout('<p>a</p><p style="break-after:page">b</p>');
+      expect(r.lines, [2]);
+    });
+
+    test('break-inside: avoid de 5 linhas com 3 livres vai inteiro', () {
+      final r = _layout(
+        '<p>${wordsForLines(27)}</p>'
+        '<div style="break-inside:avoid">${wordsForLines(5)}</div>',
+      );
+      expect(r.lines, [27, 5]);
+    });
+
+    test('page-break-inside: avoid idem', () {
+      final r = _layout(
+        '<p>${wordsForLines(27)}</p>'
+        '<div style="page-break-inside:avoid">${wordsForLines(5)}</div>',
+      );
+      expect(r.lines, [27, 5]);
+    });
+
+    test('break-before: avoid leva o bloco anterior junto', () {
+      final r = _layout(
+        '<p>${wordsForLines(29)}</p>'
+        '<p>x</p>'
+        '<p style="break-before:avoid;orphans:1;widows:1">'
+        '${wordsForLines(3)}</p>',
+      );
+      expect(r.lines, [29, 4]);
+    });
+  });
+
+  group('margens', () {
+    test('margem no topo depois de quebra não forçada é truncada', () {
+      final r = _layout(
+        '<p>${wordsForLines(30)}</p><p class="m">x</p>',
+        css: '$_css p.m{margin-top:40px}',
+      );
+      expect(r.lines, [30, 1]);
+      expect(_lineTop(r.pages[1]), closeTo(0, 1e-6));
+    });
+
+    test('margem depois de break-before: page é mantida', () {
+      final r = _layout(
+        '<p>a</p><p class="m" style="break-before:page">x</p>',
+        css: '$_css p.m{margin-top:40px}',
+      );
+      expect(r.lines, [1, 1]);
+      expect(_lineTop(r.pages[1]), closeTo(40, 1e-6));
+    });
+  });
+
+  test('parágrafo de 100 linhas: 30, 30, 30, 10, sem buraco nem repetição; '
+      'clip na área de conteúdo', () {
+    final r = _layout('<p>${wordsForLines(100)}</p>');
+    expect(r.lines, [30, 30, 30, 10]);
+    // Carry T8: o parágrafo é medido em pedaços; a cobertura vale por
+    // pedaço (firstLine é do pedaço), sem buraco nem repetição.
+    final next = <MeasuredParagraph, int>{};
+    final dyOf = <MeasuredParagraph, double>{};
+    var total = 0;
+    for (var i = 0; i < r.pages.length; i++) {
+      final page = r.pages[i];
+      for (final it in page.items.whereType<TextLinesItem>()) {
+        final piece = page.paragraphs[it.paragraph];
+        expect(it.firstLine, next[piece] ?? 0);
+        next[piece] = it.firstLine + it.lineCount;
+        total += it.lineCount;
+        // O pedaço que atravessa o corte: dy da página seguinte = dy − 576.
+        final before = dyOf[piece];
+        if (before != null) expect(it.dy, closeTo(before - 576, 1e-6));
+        dyOf[piece] = it.dy;
+      }
+    }
+    expect(total, 100);
+    final spans = [for (final p in r.pages) ...p.positions];
+    expect(spans, hasLength(100));
+    for (var i = 1; i < spans.length; i++) {
+      expect(spans[i].start, spans[i - 1].end);
+    }
+    expect(_lineTop(r.pages[1]), closeTo(0, 1e-6));
+    for (final p in r.pages) {
+      expect(p.clip, const LayoutRect(0, 0, 400, 576));
+    }
+  });
+
+  test('Carry T8: parágrafo em vários pedaços — cada pedaço começa no '
+      'topo da página 2 e a cobertura não repete', () {
+    final r = _layout('<p>${wordsForLines(100)}</p>', chunkChars: 700);
+    expect(r.lines, [30, 30, 30, 10]);
+    expect(_lineTop(r.pages[1]), closeTo(0, 1e-6));
+    final spans = [for (final p in r.pages) ...p.positions];
+    expect(spans, hasLength(100));
+    for (var i = 1; i < spans.length; i++) {
+      expect(spans[i].start, spans[i - 1].end);
+    }
+  });
+
+  group('Revisões 1 e 2', () {
+    test('URL em nowrap em 100 parágrafos: termina, ≥ 1 linha por '
+        'página', () {
+      final url = 'http://${'x' * 293}';
+      final r = _layout(
+        [for (var i = 0; i < 100; i++) '<p style="white-space:nowrap">$url</p>']
+            .join(),
+      );
+      expect(r.lines.every((n) => n >= 1), isTrue);
+      expect(r.lines.fold(0, (a, b) => a + b), 100);
+    });
+
+    test('break-inside: avoid de 40 linhas → cortado 30 + 10 com '
+        'oversizedContent', () {
+      final r = _layout(
+        '<div style="break-inside:avoid">${wordsForLines(40)}</div>',
+      );
+      expect(r.lines, [30, 10]);
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), 1);
+    });
+
+    test('linha de 2.000 px: uma página com ela, clip na borda, a próxima '
+        'continua', () {
+      final r = _layout('<p>a</p><p style="font-size:2000px">b</p><p>c</p>');
+      expect(r.lines, [1, 1, 1]);
+      expect(r.pages[1].clip, const LayoutRect(0, 0, 400, 576));
+      expect(r.textOf(r.pages[1].positions.single), 'b');
+      expect(r.pages[1].positions.single.rect.top, closeTo(0, 1e-6));
+      expect(r.textOf(r.pages[2].positions.single), 'c');
+      expect(r.pages[2].positions.single.rect.top, closeTo(0, 1e-6));
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), 1);
+    });
+  });
+
+  group('tabelas', () {
+    const tcss =
+        '$_css table{border-spacing:0;border-collapse:separate} '
+        'td{padding:0}';
+
+    String rows(int n, [String cell = 'x']) =>
+        [for (var i = 0; i < n; i++) '<tr><td>$cell$i</td></tr>'].join();
+
+    test('tabela partida entre linhas, sem cortar nem repetir', () {
+      final r = _layout(
+        '<p>${wordsForLines(20)}</p><table>${rows(25)}</table>',
+        css: tcss,
+      );
+      expect(r.lines, [30, 15]);
+      final cells = [
+        for (final p in r.pages)
+          for (final s in p.positions)
+            if (r.textOf(s).startsWith('x')) r.textOf(s),
+      ];
+      expect(cells, [for (var i = 0; i < 25; i++) 'x$i']);
+      for (final p in r.pages) {
+        for (final s in p.positions) {
+          expect(s.rect.top + s.rect.height, lessThanOrEqualTo(_h + 1e-6));
+        }
+      }
+      expect(_lineTop(r.pages[1]), closeTo(0, 1e-6));
+    });
+
+    test('título antes da tabela não fica sozinho', () {
+      final r = _layout(
+        '<p>${wordsForLines(29)}</p>'
+        '<h2 style="margin:0;font-size:16px">t</h2><table>${rows(3)}</table>',
+        css: tcss,
+      );
+      expect(r.lines, [29, 4]);
+    });
+
+    test('bordas da tabela por fragmento: topo no primeiro, base no '
+        'último', () {
+      final r = _layout(
+        '<p>${wordsForLines(20)}</p>'
+        '<table style="border:2px solid">${rows(25)}</table>',
+        css: tcss,
+      );
+      BoxDecorationItem frame(int page) => r.pages[page].items
+          .whereType<BoxDecorationItem>()
+          .firstWhere((d) => d.sides[1].width == 2);
+      expect(frame(0).sides[0].width, 2);
+      expect(frame(0).sides[2].width, 0);
+      expect(frame(1).sides[0].width, 0);
+      expect(frame(1).sides[2].width, 2);
+    });
+
+    test('linha vazia com height enorme termina em poucas páginas', () {
+      final r = _layout(
+        '<table><tr style="height:100000000px"><td></td></tr></table>'
+        '<p>fim</p>',
+        css: tcss,
+      );
+      expect(r.pages.length, lessThanOrEqualTo(66));
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), greaterThan(0));
+      expect(r.textOf(r.pages.last.positions.last), 'fim');
+    });
+  });
+
+  group('Carry T10: TableFragmenter', () {
+    TableFragmenter fragmenter(
+      String body, {
+      String css = '',
+      double Function(TableCellBox)? height,
+    }) {
+      final c = chapter(body, css: 'body{margin:0} $css');
+      final table = _firstTable(c);
+      final styles = TableStyles(
+        c.styled,
+        viewportWidth: 448,
+        viewportHeight: 624,
+      );
+      final g = layoutTable(
+        table,
+        400,
+        styles: styles,
+        measure: (_) => (min: 0, max: 0),
+        cellHeight: (cell, _) => height?.call(cell) ?? 0,
+        captionHeight: (_, _) => 20,
+      );
+      return TableFragmenter(
+        g,
+        cellLines: (_) => const [],
+        fragmentainerHeight: 576,
+      );
+    }
+
+    test('next(0, atTop: false) com linha inicial de altura 0 → vazio', () {
+      // A primeira linha tem altura 0; a segunda, 20.
+      final f = fragmenter(
+        '<table style="border-spacing:0"><tr><td></td></tr>'
+        '<tr><td>a</td></tr></table>',
+        css: 'td{padding:0}',
+        height: (cell) => cell.children.isEmpty ? 0 : 20,
+      );
+      final r = f.next(0, atTop: false);
+      expect(r.isEmpty, isTrue);
+      expect(f.next(576, atTop: true).isEmpty, isFalse);
+    });
+
+    test('legenda de topo com next(0, atTop: false) → vazio', () {
+      final f = fragmenter(
+        '<table><caption>c</caption><tr><td>a</td></tr></table>',
+      );
+      expect(f.next(0, atTop: false).isEmpty, isTrue);
+    });
+
+    test('legenda nunca sozinha no pé', () {
+      final c = chapter(
+        '<table style="border-spacing:0"><caption>c</caption>'
+        '<tr><td>a</td></tr></table>',
+        css: 'body{margin:0} td{padding:0}',
+      );
+      final g = layoutTable(
+        _firstTable(c),
+        400,
+        styles: TableStyles(c.styled, viewportWidth: 448, viewportHeight: 624),
+        measure: (_) => (min: 0, max: 0),
+        cellHeight: (_, _) => 100,
+        captionHeight: (_, _) => 20,
+      );
+      final f = TableFragmenter(
+        g,
+        cellLines: (_) => const [(0, 100)],
+        fragmentainerHeight: 576,
+      );
+      // Cabe a legenda (20) mas não a linha (100): nada sai aqui.
+      expect(f.next(50, atTop: false).isEmpty, isTrue);
+      final r = f.next(576, atTop: true);
+      expect(r.captionTop, 0);
+      expect(r.parts.single.lineCount, 1);
+    });
+  });
+}
+
+TableBox _firstTable(TestChapter c) {
+  final stack = [c.boxes().root];
+  while (stack.isNotEmpty) {
+    final b = stack.removeLast();
+    switch (b) {
+      case TableBox():
+        return b;
+      case BlockBox(:final children):
+        stack.addAll(children.reversed);
+      case FloatBox(:final content):
+        stack.add(content);
+      default:
+        break;
+    }
+  }
+  throw StateError('sem tabela');
+}

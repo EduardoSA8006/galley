@@ -6,16 +6,29 @@
 /// Coordenadas (F-08): (0, 0) é o canto superior esquerdo da **área de
 /// conteúdo** da página; quem monta a página desloca pelas margens.
 ///
-/// Fluxo e fragmentação: o fluxo é contínuo (`y` cresce sem saltos). Com
-/// `fragmentainerHeight` finito, a página termina antes da primeira unidade
-/// indivisível (linha, imagem, tabela) que não cabe nela, salvo se a página
-/// ainda está vazia; a página seguinte começa no topo dessa unidade (a
-/// margem que encostava no corte fica na página anterior). Fundo e bordas
-/// de um bloco partido viram um item por página, sem a borda do lado do
-/// corte. As regras finas (órfãs, viúvas, título no pé, `break-*`, tabela
-/// partida entre linhas) são da Task 11, sobre este mesmo ponto de corte
-/// ([FlowLayouter._needsCut]/[FlowLayouter._cut]). Com
-/// `double.infinity`, tudo vai para uma página só.
+/// Fluxo e fragmentação (Task 11, `fragmentation.dart`): o fluxo é
+/// contínuo (`y` cresce sem saltos). Com `fragmentainerHeight` finito, cada
+/// unidade do fluxo principal oferece um ponto de corte antes dela — entre
+/// blocos (antes da primeira linha de um parágrafo, de uma imagem ou de uma
+/// tabela, subindo até a borda dos blocos que abrem ali) ou entre linhas —
+/// com penalidades: `orphans`/`widows` do parágrafo (padrão 2), título
+/// (`h1`–`h6`) como último bloco, `break-before/after: avoid` e
+/// `break-inside: avoid` de um bloco aberto. Quando uma unidade não cabe,
+/// [chooseBreak] escolhe o ponto (relaxando as regras em ordem); o que já
+/// foi posto depois dele passa para a página seguinte sem ser refeito
+/// (corte por `y` das entradas da página: linhas pelo centro, fundos
+/// recortados), e a página seguinte começa ali — a margem que encostava no
+/// corte fica na anterior (truncada). `break-before/after: page` (e
+/// `left`/`right`/`recto`/`verso`/`always`, `page-break-*`) cortam no fim
+/// do conteúdo, sem página em branco, mantendo as margens de depois.
+/// Imagens nunca são cortadas: reduzidas à altura da página (ou ao espaço
+/// abaixo das margens numa página ainda vazia; em linha, pelo excesso da
+/// linha). Uma tabela que não cabe no resto da página é partida entre
+/// linhas pelo [TableFragmenter]. Linha, bloco `avoid` ou linha de tabela
+/// maiores que a página são cortados como último recurso, com
+/// `layout.oversizedContent`. Fundo e bordas de um bloco partido viram um
+/// item por página, sem a borda do lado do corte. Com `double.infinity`,
+/// tudo vai para uma página só e nenhuma regra se aplica.
 ///
 /// Sem recursão: blocos, parágrafos, caixas atômicas em linha e tabelas
 /// (inclusive aninhadas) são quadros numa pilha explícita; o conteúdo de um
@@ -50,9 +63,13 @@
 /// Task 11: [FlowLayouter._tryPlaceFloat] decide o adiamento e
 /// [FlowLayouter._cut] repõe os floats adiados e os que atravessam o corte.
 ///
-/// Simplificações (documentadas para as tasks seguintes): a tabela é uma
-/// unidade indivisível no fluxo até a Task 11 (a costura é o
-/// `TableFragmenter`); um bloco de contexto próprio evita todos os floats
+/// Simplificações (documentadas para as tasks seguintes): não se recua o
+/// corte para um ponto atravessado por um float (só o corte guloso); com
+/// o parágrafo medido em pedaços, `widows` só vê as linhas do pedaço
+/// corrente (adiante há mais, então vale); as margens pendentes antes de
+/// uma quebra forçada são descartadas (também a de um pai que abre ali);
+/// uma tabela partida mantém a posição horizontal da primeira página e os
+/// floats adiados esperam o fim dela; um bloco de contexto próprio evita todos os floats
 /// vivos que terminam abaixo do seu topo (conservador: a altura dele não é
 /// conhecida) e a largura dele é a da faixa; o float fica no `y` corrente com as margens
 /// pendentes já colapsadas (sem resolvê-las); margens negativas que puxem
@@ -75,6 +92,7 @@ import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/float_layout.dart';
+import 'package:galley/src/features/layout/domain/fragmentation.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
@@ -303,6 +321,22 @@ final class FlowLayouter {
   /// Início da página que só continua um float cortado (sem conteúdo novo).
   DocumentPosition? _carryStart;
 
+  /// Pontos de corte da página corrente (Task 11), em `y` crescente.
+  final List<_Candidate> _candidates = [];
+
+  /// Penalidades que os blocos fechados desde a última unidade deixam
+  /// para o corte antes da próxima (`keepHeading`, `avoidAfter`).
+  int _afterBits = 0;
+
+  /// Blocos abertos do fluxo principal com `break-inside: avoid`.
+  int _avoidDepth = 0;
+
+  /// Um `break-after` forçado espera o próximo conteúdo.
+  bool _forcedPending = false;
+
+  /// Regras de fragmentação valem (fluxo paginado).
+  bool get _fragmenting => fragmentainerHeight.isFinite;
+
   DocumentTree get _tree => document.tree;
 
   /// `true` depois que o último [step] devolveu [FlowEnd].
@@ -357,6 +391,7 @@ final class FlowLayouter {
         if (f.child < f.children.length) {
           _openChild(f, f.children[f.child++]);
         } else {
+          _breakRulesOnClose(f);
           _closeBlock(f);
           _stack.removeLast();
         }
@@ -369,6 +404,18 @@ final class FlowLayouter {
 
   void _openChild(_BlockFrame parent, LayoutBox child) {
     final ctx = parent.ctx;
+    if (_fragmenting && identical(ctx, _rootCtx)) {
+      // Quebra forçada: `break-after` do que fechou antes ou
+      // `break-before` deste filho (sem página em branco, §4).
+      var forced = _forcedPending;
+      if (child is BlockBox || child is TableBox || child is ImageBox) {
+        forced |= _forced(_own(child), PropertyId.breakBefore);
+      }
+      if (forced) {
+        _forcedPending = false;
+        _forcedBreak();
+      }
+    }
     switch (child) {
       case InlineContentBox():
         _stack.add(_ParagraphFrame(ctx, child, parent));
@@ -499,6 +546,12 @@ final class FlowLayouter {
       deliver: deliver,
       floats: bfc || outer == null ? FloatContext() : outer,
     )..suppressBackground = suppressBackground;
+    if (_fragmenting && identical(ctx, _rootCtx) && !root && !plain) {
+      f
+        ..avoidInside = _avoids(s, PropertyId.breakInside)
+        ..avoidBefore = _avoids(s, PropertyId.breakBefore);
+      if (f.avoidInside) _avoidDepth++;
+    }
     if (root || plain) {
       f.top = 0;
       ctx.y = e.bt + e.pt;
@@ -626,17 +679,204 @@ final class FlowLayouter {
   /// Corta antes da unidade em [top] com [height] px (que precisa de
   /// corte, [_needsCut]). Se ela começa abaixo do fim da página e um float
   /// cortado continua no meio, as páginas intermediárias saem primeiro
-  /// (cada uma com a sua fatia do float); depois, se a unidade ainda não
-  /// cabe, a página corta no topo dela.
-  void _cutBefore(double top, double height) {
+  /// (cada uma com a sua fatia do float); depois, enquanto a unidade não
+  /// cabe, a página corta no ponto escolhido por [chooseBreak] entre os
+  /// candidatos dela ([_breakAt]) — o conteúdo depois do ponto vai para a
+  /// página seguinte. Para depois de um corte que mudou os floats (quem
+  /// chama mede de novo). Com [implicit], o próprio [top] (fim do
+  /// conteúdo) é um candidato.
+  void _cutBefore(double top, double height, {bool implicit = false}) {
+    final h = fragmentainerHeight;
+    _floatPages(top);
+    for (var guard = 0; guard < 1 << 16; guard++) {
+      if (!(top > _pageTop + _epsilon &&
+          top + height > _pageTop + h + _epsilon)) {
+        return;
+      }
+      _floatsChanged = false;
+      _breakAt(top, implicit: implicit);
+      if (_floatsChanged) return;
+    }
+  }
+
+  /// Páginas intermediárias com as fatias de floats cortados, até a que
+  /// contém [top].
+  void _floatPages(double top) {
     final h = fragmentainerHeight;
     while (top > _pageTop + h + _epsilon &&
         _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
       _cut(_pageTop + h);
     }
-    if (top > _pageTop + _epsilon && top + height > _pageTop + h + _epsilon) {
-      _cut(top);
+  }
+
+  /// Um corte de página antes de [top]: o melhor candidato da página
+  /// ([chooseBreak]) até [top]. A unidade em [top] já ofereceu o seu
+  /// candidato (o último da lista), salvo com [implicit]: aí um candidato
+  /// em [top] com as penalidades pendentes entra no fim.
+  void _breakAt(double top, {bool implicit = false}) {
+    final pool = <BreakCandidate>[];
+    final starts = <DocumentPosition?>[];
+    final last = _candidates.isEmpty ? null : _candidates.last;
+    for (final c in _candidates) {
+      final y = c.c.y;
+      if (y <= _pageTop + _epsilon || y > top + _epsilon) continue;
+      // Ao lado de um float que atravessa o ponto não se recua (só o corte
+      // da própria unidade, o guloso).
+      if (c.crossed && (implicit || !identical(c, last))) continue;
+      pool.add(c.c);
+      starts.add(c.start);
     }
+    if (implicit &&
+        top > _pageTop + _epsilon &&
+        (pool.isEmpty || pool.last.y < top - _epsilon)) {
+      pool.add(
+        BreakCandidate(
+          top,
+          BreakClass.betweenBlocks,
+          _afterBits | (_avoidDepth > 0 ? BreakCandidate.avoidInside : 0),
+        ),
+      );
+      starts.add(null);
+    }
+    if (pool.isEmpty) {
+      _cut(top, floatsFrom: top);
+      return;
+    }
+    final chosen = chooseBreak(
+      pool,
+      math.max(_pageTop + fragmentainerHeight, top),
+    );
+    final i = pool.indexOf(chosen);
+    if (chosen.penalty & BreakCandidate.avoidInside != 0) {
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message:
+              'bloco com break-inside: avoid maior que a página: cortado '
+              'entre linhas',
+          location: document.path,
+        ),
+      );
+    }
+    _cut(chosen.y, start: i >= 0 ? starts[i] : null, floatsFrom: top);
+  }
+
+  /// Oferece um ponto de corte (só no fluxo principal paginado). Só conta
+  /// com conteúdo antes dele na página: cortar ali não deixa página vazia.
+  void _offer(_Candidate c) {
+    final y = c.c.y;
+    if (!_pageHasContent || y <= _pageTop + _epsilon) return;
+    while (_candidates.isNotEmpty && _candidates.last.c.y >= y - _epsilon) {
+      _candidates.removeLast();
+    }
+    _candidates.add(c);
+  }
+
+  /// Candidato antes de uma unidade (primeira linha de um parágrafo,
+  /// imagem, tabela) em [top]: sobe pelos blocos que abrem ali sem conteúdo
+  /// ainda (o corte fica antes da borda deles; a margem de cima fica na
+  /// página anterior, truncada) e leva as penalidades pendentes. [own]: o
+  /// estilo da própria unidade (imagem, tabela).
+  _Candidate _blockStart(
+    double top,
+    DocumentPosition start, {
+    ComputedStyle? own,
+  }) {
+    var y = top;
+    var penalty = _afterBits;
+    var chainAvoid = 0;
+    for (var i = _stack.length - 1; i >= 0; i--) {
+      final f = _stack[i];
+      if (f is _ParagraphFrame) continue;
+      if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.hasContent) {
+        break;
+      }
+      f.hasContent = true;
+      if (!f.top.isNaN && f.top < y) y = f.top;
+      if (f.avoidBefore) penalty |= BreakCandidate.avoidBefore;
+      if (f.avoidInside) chainAvoid++;
+    }
+    if (_avoids(own, PropertyId.breakBefore)) {
+      penalty |= BreakCandidate.avoidBefore;
+    }
+    if (_avoidDepth - chainAvoid > 0) penalty |= BreakCandidate.avoidInside;
+    _afterBits = 0;
+    return _Candidate(
+      BreakCandidate(y, BreakClass.betweenBlocks, penalty),
+      start,
+      crossed: _crossed(y),
+    );
+  }
+
+  /// Um float do fluxo principal atravessa [y].
+  bool _crossed(double y) {
+    for (final t in _trackedFloats) {
+      if (t.placed.top < y - _epsilon && t.placed.bottom > y + _epsilon) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Regras de quebra de [f] ao fechar (fluxo principal paginado):
+  /// `break-inside`, título e `break-after`.
+  void _breakRulesOnClose(_BlockFrame f) {
+    if (!_fragmenting || !identical(f.ctx, _rootCtx)) return;
+    if (f.avoidInside) _avoidDepth--;
+    if (f.local) return;
+    final s = f.style;
+    if (f.hasContent && _isHeading(f.box)) {
+      _afterBits |= BreakCandidate.keepHeading;
+    }
+    if (_avoids(s, PropertyId.breakAfter)) {
+      _afterBits |= BreakCandidate.avoidAfter;
+    }
+    if (_forced(s, PropertyId.breakAfter)) _forcedPending = true;
+  }
+
+  bool _isHeading(BlockBox box) {
+    final n = box.node;
+    if (n < 0 || n >= _tree.nodeCount) return false;
+    if (_tree.kindOf(n) != NodeKind.element) return false;
+    final name = _tree.localNameOf(n);
+    return name.length == 2 &&
+        name.codeUnitAt(0) == 0x68 &&
+        name.codeUnitAt(1) >= 0x31 &&
+        name.codeUnitAt(1) <= 0x36;
+  }
+
+  /// `break-*` de [s] força página (`page`, `left`, `right`, `recto`,
+  /// `verso`, `always`).
+  static bool _forced(ComputedStyle? s, int p) =>
+      switch (_keyword(s, p, CssKeywords.auto)) {
+        CssKeywords.page ||
+        CssKeywords.left ||
+        CssKeywords.right ||
+        CssKeywords.recto ||
+        CssKeywords.verso ||
+        CssKeywords.always => true,
+        _ => false,
+      };
+
+  /// `break-*` de [s] pede para evitar o corte (`avoid`, `avoid-page`).
+  static bool _avoids(ComputedStyle? s, int p) =>
+      switch (_keyword(s, p, CssKeywords.auto)) {
+        CssKeywords.avoid || CssKeywords.avoidPage => true,
+        _ => false,
+      };
+
+  /// Quebra forçada antes do próximo conteúdo do fluxo principal: a página
+  /// termina no fim do conteúdo (as margens pendentes antes da quebra são
+  /// truncadas; as de depois, mantidas). Numa página sem conteúdo, nada.
+  void _forcedBreak() {
+    if (!_pageHasContent) return;
+    final ctx = _rootCtx
+      ..strutPos = 0
+      ..strutNeg = 0;
+    final at = ctx.y;
+    _floatPages(at);
+    if (at > _pageTop + _epsilon && _pageHasContent) _cut(at);
   }
 
   /// Há float adiado de [floats] do lado [side] (`left`, `right`, `both`)
@@ -663,6 +903,7 @@ final class FlowLayouter {
       _cutBefore(
         at > _pageTop + _epsilon ? at : _pageTop + fragmentainerHeight,
         double.infinity,
+        implicit: true,
       );
       at = _pageTop;
       // O conteúdo segue nesta página, nunca numa anterior.
@@ -671,8 +912,18 @@ final class FlowLayouter {
   }
 
   /// Termina a página corrente em [at] (coordenada do fluxo) e começa a
-  /// próxima ali.
-  void _cut(double at) {
+  /// próxima ali. O que já foi posto depois de [at] (um corte recuado por
+  /// órfãs, viúvas, título...) passa para a página nova sem ser refeito: o
+  /// fluxo é contínuo, então só muda de página ([_slice]). [start] é o
+  /// início da página nova quando há conteúdo passado. Os floats adiados
+  /// entram a partir de [floatsFrom] (depois do conteúdo passado), salvo
+  /// com [placePending] `false` (uma tabela continua no topo).
+  void _cut(
+    double at, {
+    DocumentPosition? start,
+    double floatsFrom = double.negativeInfinity,
+    bool placePending = true,
+  }) {
     for (final f in _stack) {
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
         continue;
@@ -688,22 +939,36 @@ final class FlowLayouter {
         );
       }
     }
+    final old = _rootCtx.out;
+    final moved = _slice(old, at, double.infinity);
+    _rootCtx.out = _slice(old, double.negativeInfinity, at);
     _emitPage(fragmentainerHeight);
     final clipBottom = _pageTop + fragmentainerHeight;
-    _rootCtx.out = _Out();
+    final next = _rootCtx.out = _Out();
     _pageTop = at;
-    _pageHasContent = false;
-    _pageStart = null;
+    final carried = moved.entries.isNotEmpty || moved.positions.isNotEmpty;
+    _pageHasContent = carried;
+    _pageStart = carried ? start : null;
     _carryStart = null;
     for (final f in _stack) {
       if (f is _BlockFrame && identical(f.ctx, _rootCtx) && f.slot >= 0) {
-        f.slot = _rootCtx.out.reserve();
+        f.slot = next.reserve();
       }
     }
+    next.addAll(moved);
+    var drop = 0;
+    while (drop < _candidates.length &&
+        _candidates[drop].c.y <= at + _epsilon) {
+      drop++;
+    }
+    _candidates.removeRange(0, drop);
     _floatsAcrossCut(at, clipBottom);
-    // Floats adiados: no topo desta página, em ordem, enquanto couberem.
+    if (!placePending) return;
+    // Floats adiados: no topo desta página (depois do conteúdo passado),
+    // em ordem, enquanto couberem.
+    final from = math.max(at, floatsFrom);
     while (_pendingFloats.isNotEmpty &&
-        _tryPlaceFloat(_rootCtx, _pendingFloats.first, at)) {
+        _tryPlaceFloat(_rootCtx, _pendingFloats.first, from)) {
       _pendingFloats.removeFirst();
     }
   }
@@ -711,7 +976,8 @@ final class FlowLayouter {
   /// Floats do fluxo principal no corte em [at] (a página anterior foi
   /// pintada até [clipBottom]): os que terminaram nela saem; os que passam
   /// de [clipBottom] continuam no topo desta, a parte ainda não vista
-  /// começando em [at].
+  /// começando em [at]; os que começam depois de [at] passaram inteiros
+  /// para esta página com o conteúdo ([_cut]).
   void _floatsAcrossCut(double at, double clipBottom) {
     if (_trackedFloats.isEmpty) return;
     final keep = <_TrackedFloat>[];
@@ -719,6 +985,14 @@ final class FlowLayouter {
     for (final t in _trackedFloats) {
       final placed = t.placed;
       if (placed.bottom <= at + _epsilon) continue;
+      if (placed.top >= at - _epsilon) {
+        if (_pageStart == null) {
+          _pageHasContent = true;
+          _pageStart = DocumentPosition(spineIndex, t.node, 0);
+        }
+        keep.add(t);
+        continue;
+      }
       _floatsChanged = true;
       if (placed.bottom <= clipBottom + _epsilon) {
         t.floats.retire(placed, at);
@@ -784,6 +1058,123 @@ final class FlowLayouter {
             DocumentPosition(spineIndex, tree.root.node, 0),
       ),
     );
+  }
+
+  /// O que [src] (só o nível de cima; os fragmentos embutidos não são
+  /// copiados) tem em `[lo, hi)`: linhas pelo centro (um item de várias
+  /// linhas é partido), fragmentos embutidos pela âncora, marcadores pela
+  /// linha de base, imagens e posições pelo centro; fundos e bordas
+  /// recortados, sem a borda do lado cortado. Lugares reservados vazios
+  /// ficam de fora.
+  static _Out _slice(_Out src, double lo, double hi) {
+    final out = _Out();
+    bool inside(double v) => v >= lo - _epsilon && v < hi - _epsilon;
+    for (final e in src.entries) {
+      switch (e) {
+        case _Embed():
+          if (inside(e.anchor)) out.entries.add(e);
+        case TextLinesItem():
+          // As linhas de um pedaço descem em ordem: busca binária pelo
+          // centro (uma célula alta é recortada a cada página sem varrer
+          // todas as linhas dela).
+          final m = src.paragraphs[e.paragraph];
+          final a = e.firstLine;
+          final b = e.firstLine + (e.lineCount > 0 ? e.lineCount : 0);
+          int lower(double v) {
+            var l = a;
+            var h = b;
+            while (l < h) {
+              final mid = (l + h) >> 1;
+              final line = m.lineAt(mid);
+              if (e.dy + line.top + line.height / 2 < v) {
+                l = mid + 1;
+              } else {
+                h = mid;
+              }
+            }
+            return l;
+          }
+          final first = lower(lo - _epsilon);
+          final end = lower(hi - _epsilon);
+          if (end > first) {
+            out.entries.add(
+              TextLinesItem(out.paragraph(m), first, end - first, e.dx, e.dy),
+            );
+          }
+        case BoxDecorationItem():
+          final r = e.rect;
+          if (r.height <= _epsilon) {
+            if (inside(r.top)) out.entries.add(e);
+            break;
+          }
+          final top = math.max(r.top, lo);
+          final bottom = math.min(r.bottom, hi);
+          if (bottom - top <= _epsilon) break;
+          final cutTop = top > r.top + _epsilon;
+          final cutBottom = bottom < r.bottom - _epsilon;
+          if (!cutTop && !cutBottom) {
+            out.entries.add(e);
+            break;
+          }
+          out.entries.add(
+            BoxDecorationItem(
+              LayoutRect(r.left, top, r.width, bottom - top),
+              e.background,
+              List.unmodifiable([
+                cutTop ? BorderSide.none : e.sides[0],
+                e.sides[1],
+                cutBottom ? BorderSide.none : e.sides[2],
+                e.sides[3],
+              ]),
+              e.radii,
+            ),
+          );
+        case ImageItem():
+          if (inside(e.rect.top + e.rect.height / 2)) out.entries.add(e);
+        case ListMarkerItem():
+          if (inside(e.baseline - 2 * _epsilon)) out.entries.add(e);
+        default:
+          break;
+      }
+    }
+    for (final p in src.positions) {
+      if (inside(p.rect.top + p.rect.height / 2)) out.positions.add(p);
+    }
+    return out;
+  }
+
+  /// Itens indivisíveis do nível de cima de [out] (linhas e fragmentos
+  /// embutidos, os que se sobrepõem unidos), em `y` crescente: os
+  /// `cellLines` do [TableFragmenter].
+  static List<(double, double)> _itemsOf(_Out? out) {
+    if (out == null) return const [];
+    final raw = <(double, double)>[];
+    for (final e in out.entries) {
+      switch (e) {
+        case TextLinesItem():
+          final m = out.paragraphs[e.paragraph];
+          for (var i = e.firstLine; i < e.firstLine + e.lineCount; i++) {
+            final l = m.lineAt(i);
+            raw.add((e.dy + l.top, e.dy + l.top + l.height));
+          }
+        case _Embed():
+          raw.add((e.dy, e.dy + math.max(0.0, e.height)));
+        default:
+          break;
+      }
+    }
+    raw.sort((a, b) => a.$1.compareTo(b.$1));
+    final items = <(double, double)>[];
+    for (final it in raw) {
+      if (!it.$1.isFinite || !it.$2.isFinite) continue;
+      if (items.isNotEmpty && it.$1 < items.last.$2 - _epsilon) {
+        final last = items.removeLast();
+        items.add((last.$1, math.max(last.$2, it.$2)));
+      } else {
+        items.add(it);
+      }
+    }
+    return items;
   }
 
   static void _addPositions(
@@ -937,23 +1328,33 @@ final class FlowLayouter {
       }
       return;
     }
-    final fragment = _imageFragment(box, size, parent.contentWidth);
+    final cw = parent.contentWidth;
+    final fragment = _imageFragment(box, size, cw);
     _placeBlockFragment(
       parent.ctx,
       parent.contentLeft,
-      parent.contentWidth,
+      cw,
       fragment,
       box.node,
       floats: parent.floats,
       style: _own(box),
+      refit: (maxHeight) =>
+          _imageFragment(box, size, cw, maxHeight: math.max(1.0, maxHeight)),
     );
   }
 
-  /// Caixa da imagem (origem na caixa de borda) num contêiner de [cw] px.
-  _Fragment _imageFragment(ImageBox box, ImageSize size, double cw) {
+  /// Caixa da imagem (origem na caixa de borda) num contêiner de [cw] px,
+  /// com a caixa de borda de no máximo [maxHeight] px de altura (padrão: a
+  /// do fragmentador).
+  _Fragment _imageFragment(
+    ImageBox box,
+    ImageSize size,
+    double cw, {
+    double? maxHeight,
+  }) {
     final s = _own(box);
     final e = _edges(s, cw);
-    final (w, h) = _imageContentSize(s, e, size, cw);
+    final (w, h) = _imageContentSize(s, e, size, cw, maxHeight: maxHeight);
     final bbw = w + e.h;
     final bbh = h + e.v;
     final out = _Out();
@@ -988,14 +1389,15 @@ final class FlowLayouter {
 
   /// Tamanho do conteúdo da imagem: `width`/`height` CSS (um só → pela
   /// proporção; nenhum → o intrínseco), `max-*`/`min-*`, e depois reduzida
-  /// na proporção para caber em [cw] e na altura do fragmentador. Lados
-  /// ≤ 0 ou não finitos viram 1.
+  /// na proporção para caber em [cw] e na altura do fragmentador (ou em
+  /// [maxHeight], a da caixa de borda). Lados ≤ 0 ou não finitos viram 1.
   (double, double) _imageContentSize(
     ComputedStyle? s,
     _Edges e,
     ImageSize size,
-    double cw,
-  ) {
+    double cw, {
+    double? maxHeight,
+  }) {
     final borderBox =
         _keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
         CssKeywords.borderBox;
@@ -1028,7 +1430,7 @@ final class FlowLayouter {
       }
     }
     final availW = cw - e.ml - e.mr - e.h;
-    final availH = fragmentainerHeight - e.v;
+    final availH = (maxHeight ?? fragmentainerHeight) - e.v;
     var scale = 1.0;
     if (availW.isFinite && w > availW && w > 0) scale = availW / w;
     if (availH.isFinite && h * scale > availH && h > 0) scale = availH / h;
@@ -1042,6 +1444,14 @@ final class FlowLayouter {
   /// Põe um fragmento atômico (imagem, tabela) em nível de bloco, ao lado
   /// dos [floats] se couber na faixa, senão abaixo deles; `clear` de
   /// [style] desce até eles.
+  ///
+  /// No fluxo principal paginado: oferece o corte antes dele; [refit]
+  /// refaz o fragmento com outra altura máxima da caixa de borda (imagem
+  /// no início de uma página sem conteúdo, abaixo de margens: reduzida ao
+  /// espaço que resta em vez de cortada — Carry T8); com [split] (tabela),
+  /// um fragmento que não cabe no resto da página é partido: o corte antes
+  /// dele só acontece se nem a primeira unidade ([_TableSplit.firstUnit])
+  /// cabe.
   void _placeBlockFragment(
     _Ctx ctx,
     double cl,
@@ -1050,6 +1460,8 @@ final class FlowLayouter {
     int node, {
     FloatContext? floats,
     ComputedStyle? style,
+    _Fragment Function(double maxHeight)? refit,
+    _TableSplit? split,
   }) {
     final e = fragment.edges;
     _addMargin(ctx, e.mt);
@@ -1075,7 +1487,7 @@ final class FlowLayouter {
       final r = floats.fit(
         top,
         need,
-        fragment.height,
+        split?.firstUnit ?? fragment.height,
         containerLeft: cl,
         containerWidth: cw,
       );
@@ -1085,17 +1497,40 @@ final class FlowLayouter {
     }
 
     fit();
+    final paged = _fragmenting && identical(ctx, _rootCtx);
+    final unit = split?.firstUnit ?? fragment.height;
+    _Candidate? candidate;
     // Um corte pode trazer floats adiados para o topo da página nova:
     // refaz a faixa (cada volta corta uma página; termina quando a caixa
     // fica no topo de uma página).
     for (var guard = 0; guard < 1 << 16; guard++) {
-      if (!_needsCut(ctx, top, fragment.height)) break;
+      if (paged) {
+        _offer(
+          candidate ??= _blockStart(
+            top,
+            DocumentPosition(spineIndex, node, 0),
+            own: style,
+          ),
+        );
+      }
+      if (!_needsCut(ctx, top, unit)) break;
       _floatsChanged = false;
-      _cutBefore(top, fragment.height);
+      _cutBefore(top, unit);
       if (!_floatsChanged) break;
       fcl = cl;
       fcw = cw;
       fit();
+    }
+    // Numa página ainda sem conteúdo, a caixa não muda de página (ficaria
+    // em branco): é reduzida ao espaço que resta (também abaixo da fatia de
+    // um float cortado — caso raro).
+    if (paged &&
+        refit != null &&
+        !_pageHasContent &&
+        top > _pageTop + _epsilon &&
+        top < _pageTop + fragmentainerHeight &&
+        top + fragment.height > _pageTop + fragmentainerHeight + _epsilon) {
+      fragment = refit(_pageTop + fragmentainerHeight - top);
     }
     floats?.release(top);
     double left;
@@ -1108,8 +1543,16 @@ final class FlowLayouter {
     }
     _mark(ctx, node, 0);
     if (ctx.pendingMarkers > 0) _resolveMarkers(ctx, double.nan, top);
-    ctx.out.entries.add(_Embed(fragment.out, left, top));
-    ctx.y = top + fragment.height;
+    if (split != null &&
+        paged &&
+        top + fragment.height > _pageTop + fragmentainerHeight + _epsilon) {
+      ctx.y = split.place(top, left);
+    } else {
+      ctx.out.entries.add(
+        _Embed(fragment.out, left, top, height: fragment.height),
+      );
+      ctx.y = top + fragment.height;
+    }
     _addMargin(ctx, e.mb);
   }
 
@@ -1226,7 +1669,11 @@ final class FlowLayouter {
     );
     final dx = placed.left + e.ml;
     final dy = placed.top + e.mt;
-    ctx.out.entries.add(_Embed(fragment.out, dx, dy));
+    // Num corte, o float muda de página pelo topo da caixa de margem (o
+    // mesmo critério de [_floatsAcrossCut]).
+    ctx.out.entries.add(
+      _Embed(fragment.out, dx, dy, height: fragment.height, anchor: placed.top),
+    );
     _floatsChanged = true;
     if (ctx.paged) {
       _mark(ctx, p.box.node, 0);
@@ -1378,7 +1825,15 @@ final class FlowLayouter {
           startsBlock: box.startsBlock,
           firstLineStyle: box.firstLineStyle,
         );
+        // Uma reconstrução (imagem reduzida) mantém o marcador.
+        f.box = box;
       }
+    }
+    if (_fragmenting && identical(ctx, _rootCtx)) {
+      final s = _styleOfNode(box.node) ?? f.block.style;
+      f
+        ..orphans = _count(s, PropertyId.orphans)
+        ..widows = _count(s, PropertyId.widows);
     }
     final p = buildInlineParagraph(
       box,
@@ -1475,6 +1930,11 @@ final class FlowLayouter {
       layout.dispose();
       return true;
     }
+    if (_shrinkImages(f, layout, y0)) {
+      layout.dispose();
+      _buildParagraph(f);
+      return false;
+    }
     // Uma linha ao lado de floats que partiu a sua primeira unidade
     // inquebrável (a faixa não a comporta): ela e as seguintes são
     // refeitas abaixo do float que aperta.
@@ -1522,6 +1982,56 @@ final class FlowLayouter {
       ..charsPerLine = (lines.last.sourceEnd - f.resume) / lines.length
       ..resume = lines.last.sourceEnd;
     return f.resume >= n;
+  }
+
+  /// Carry T8: uma linha com imagem em linha que passaria da página (mais
+  /// alta que ela, ou, na primeira linha de uma página ainda sem conteúdo,
+  /// mais alta que o espaço abaixo das margens) tem as imagens reduzidas
+  /// pelo excesso; `true` se reduziu (o parágrafo é refeito). Cada imagem
+  /// é reduzida no máximo uma vez.
+  bool _shrinkImages(_ParagraphFrame f, ParagraphLayout layout, double y0) {
+    if (!_fragmenting || !identical(f.ctx, _rootCtx)) return false;
+    final p = f.p!;
+    final lines = layout.lines;
+    final objects = f.objects;
+    if (objects.isEmpty) return false;
+    final h = fragmentainerHeight;
+    var changed = false;
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final top = y0 + line.top;
+      var room = h;
+      if (i == 0 && !_pageHasContent && top > _pageTop + _epsilon) {
+        room = _pageTop + h - top;
+      }
+      final over = line.height - room;
+      if (!(over > _epsilon) || room <= 0) continue;
+      for (
+        var g = _lowerBound(objects, line.sourceStart);
+        g < objects.length && objects[g] < line.sourceEnd;
+        g++
+      ) {
+        if (g >= p.spec.placeholders.length) break;
+        final spec = p.spec.placeholders[g];
+        if (spec.kind != PlaceholderKind.image) continue;
+        final ref = spec.ref;
+        if (ref < 0 || ref >= p.atomics.length) continue;
+        final box = p.atomics[ref].box;
+        if (box is! ImageBox || f.shrunk.contains(box)) continue;
+        final a = f.atomics[box];
+        final size = _sizeOf(box);
+        if (a == null || size == null || a.height <= over) continue;
+        f.atomics[box] = _imageFragment(
+          box,
+          size,
+          f.block.contentWidth,
+          maxHeight: a.height - over,
+        );
+        f.shrunk.add(box);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   /// Largura da unidade inquebrável que começa em [start] (até o primeiro
@@ -1587,16 +2097,59 @@ final class FlowLayouter {
       extras.clear();
     }
 
+    final paged = _fragmenting && identical(ctx, _rootCtx);
+    // Linhas que faltam depois de cada uma, se o parágrafo termina nesta
+    // medida (senão, viúvas satisfeitas: há mais pedaços).
+    final ends =
+        layout.lines.isNotEmpty &&
+        layout.lines.last.sourceEnd >= p.spec.text.length;
     var painted = 0;
     for (; painted < limit; painted++) {
       final line = layout.lines[painted];
       final top = y0 + line.top;
+      if (paged) {
+        final start = DocumentPosition(
+          spineIndex,
+          p.source.nodeAt(line.sourceStart),
+          p.source.nodeOffsetAt(line.sourceStart),
+        );
+        if (f.lineIndex == 0) {
+          _offer(f.first ??= _blockStart(top, start));
+        } else {
+          var penalty = 0;
+          if (f.lineIndex < f.orphans) penalty |= BreakCandidate.orphans;
+          if (ends && layout.lines.length - painted < f.widows) {
+            penalty |= BreakCandidate.widows;
+          }
+          if (_avoidDepth > 0) penalty |= BreakCandidate.avoidInside;
+          _offer(
+            _Candidate(
+              BreakCandidate(top, BreakClass.betweenLines, penalty),
+              start,
+              crossed: _crossed(top),
+            ),
+          );
+        }
+      }
       if (_needsCut(ctx, top, line.height)) {
         flush();
         _floatsChanged = false;
         _cutBefore(top, line.height);
         if (_floatsChanged) break;
       }
+      if (paged && line.height > fragmentainerHeight + _epsilon) {
+        context.sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.info,
+            code: DiagnosticCodes.layoutOversizedContent,
+            message:
+                'linha mais alta que a página (${line.height} px): '
+                'recortada na borda',
+            location: document.path,
+          ),
+        );
+      }
+      f.lineIndex++;
       _mark(
         ctx,
         p.source.nodeAt(line.sourceStart),
@@ -1686,7 +2239,13 @@ final class FlowLayouter {
           final a = f.atomics[p.atomics[ref].box];
           if (a == null) break;
           extras.add(
-            _Embed(a.out, rect.left + a.edges.ml, rect.top + a.edges.mt),
+            _Embed(
+              a.out,
+              rect.left + a.edges.ml,
+              rect.top + a.edges.mt,
+              height: a.height,
+              anchor: rect.top + rect.height / 2,
+            ),
           );
         case PlaceholderKind.ruby:
           if (ref < 0 || ref >= p.rubyTexts.length) break;
@@ -1917,6 +2476,7 @@ final class FlowLayouter {
         if (deliver != null) {
           deliver(fragment);
         } else {
+          final rows = g.rowTops.length;
           _placeBlockFragment(
             f.ctx,
             f.cl,
@@ -1925,6 +2485,17 @@ final class FlowLayouter {
             f.table.node,
             floats: f.floats,
             style: _own(f.table),
+            split: _fragmenting && identical(f.ctx, _rootCtx)
+                ? _TableSplit(
+                    rows == 0
+                        ? fragment.height
+                        : math.min(
+                            fragment.height,
+                            g.rowTops[0] + g.rowHeights[0],
+                          ),
+                    (top, left) => _splitTable(f, g, top, left),
+                  )
+                : null,
           );
         }
     }
@@ -1988,6 +2559,256 @@ final class FlowLayouter {
       );
     }
     return _Fragment(out, g.width, g.height, double.nan, f.e);
+  }
+
+  /// Põe a tabela [f] (geometria [g]) partida entre páginas a partir de
+  /// [top] (já no fluxo principal, com a borda esquerda em [left]): cada
+  /// página recebe o fragmento que o [TableFragmenter] distribui; entre
+  /// fragmentos, a página corta no fim do anterior. Devolve o fim da
+  /// tabela no fluxo.
+  double _splitTable(_TableFrame f, TableGeometry g, double top, double left) {
+    final ctx = _rootCtx;
+    final items = List<List<(double, double)>?>.filled(g.cells.length, null);
+    List<(double, double)> itemsOf(int i) =>
+        items[i] ??= _itemsOf(f.cells[i]?.out);
+    final fr = TableFragmenter(
+      g,
+      cellLines: itemsOf,
+      fragmentainerHeight: fragmentainerHeight,
+      sink: context.sink,
+      location: document.path,
+    );
+    final paint = _TablePaint();
+    var y = top;
+    for (var guard = 0; guard < 1 << 24 && !fr.done; guard++) {
+      final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
+      final frag = fr.next(_pageTop + fragmentainerHeight - y, atTop: atTop);
+      if (frag.isEmpty) {
+        // Nada coube no resto da página: corta antes (com os candidatos;
+        // o título antes da tabela vai junto).
+        _floatPages(y);
+        if (y > _pageTop + _epsilon) {
+          _breakAt(y);
+        } else {
+          _cut(_pageTop + fragmentainerHeight);
+        }
+        continue;
+      }
+      ctx.out.entries.add(
+        _Embed(
+          _tableFragmentOut(f, g, frag, paint, itemsOf),
+          left,
+          y,
+          height: frag.height,
+        ),
+      );
+      _mark(ctx, f.table.node, 0);
+      y += frag.height;
+      if (!fr.done) {
+        // A página acabou dentro da tabela: a seguinte continua no topo
+        // (os floats adiados esperam o fim dela).
+        final at = math.max(y, _pageTop + _epsilon * 2);
+        _cut(at, placePending: false);
+        y = at;
+      }
+    }
+    return y;
+  }
+
+  /// Pintura de um fragmento [frag] da tabela [f] (origem no topo do
+  /// fragmento, `x` da caixa da tabela): bordas da tabela e das células só
+  /// nos fragmentos em que começam/terminam, fundos de linhas, bordas
+  /// colapsadas das linhas visíveis, conteúdo das células pelos itens
+  /// distribuídos ([_slice]) e a legenda.
+  _Out _tableFragmentOut(
+    _TableFrame f,
+    TableGeometry g,
+    TableFragment frag,
+    _TablePaint st,
+    List<(double, double)> Function(int) itemsOf,
+  ) {
+    final out = _Out();
+    final table = f.table;
+    final collapsed = g.collapsedBorders;
+    void add(PaintItem? item) {
+      if (item != null) out.entries.add(item);
+    }
+
+    final gridVisible = st.gridOpen || frag.tableTop != null;
+    if (gridVisible) {
+      final t = frag.tableTop ?? 0.0;
+      final b = frag.tableBottom ?? frag.height;
+      add(
+        _decoration(
+          _own(table),
+          LayoutRect(
+            g.gridRect.left,
+            t,
+            g.gridRect.width,
+            math.max(0.0, b - t),
+          ),
+          top: frag.tableTop != null,
+          bottom: frag.tableBottom != null,
+          borders: collapsed == null,
+        ),
+      );
+    }
+    st.gridOpen = gridVisible && frag.tableBottom == null;
+    final rows = table.rows;
+    for (final rp in frag.rows) {
+      if (rp.row >= rows.length) continue;
+      final bg = _backgroundOf(_own(rows[rp.row]));
+      if (bg == null) continue;
+      out.entries.add(
+        BoxDecorationItem(
+          LayoutRect(
+            g.gridRect.left,
+            rp.top,
+            g.gridRect.width,
+            math.max(0.0, rp.bottom - rp.top),
+          ),
+          bg,
+          _noSides,
+          _noRadii,
+        ),
+      );
+    }
+    for (final part in frag.parts) {
+      final r = g.cellRects[part.cell];
+      add(
+        _decoration(
+          _own(g.cells[part.cell]),
+          LayoutRect(
+            r.left,
+            part.boxTop,
+            r.width,
+            math.max(0.0, part.boxBottom - part.boxTop),
+          ),
+          top: part.starts,
+          bottom: part.ends,
+          borders: collapsed == null,
+        ),
+      );
+    }
+    if (collapsed != null) _collapsedBordersPart(out, g, collapsed, frag.rows);
+    for (final part in frag.parts) {
+      final content = f.cells[part.cell];
+      if (content == null) continue;
+      final its = itemsOf(part.cell);
+      final _Out shown;
+      if (its.isEmpty) {
+        if (!part.starts) continue;
+        shown = content.out;
+      } else {
+        if (part.lineCount <= 0) continue;
+        final end = part.firstLine + part.lineCount;
+        shown = _slice(
+          content.out,
+          part.firstLine == 0
+              ? double.negativeInfinity
+              : its[part.firstLine].$1,
+          end >= its.length ? double.infinity : its[end].$1,
+        );
+      }
+      out.entries.add(_Embed(shown, g.contentRects[part.cell].left, part.dy));
+    }
+    final caption = f.caption;
+    final captionRect = g.captionRect;
+    final captionTop = frag.captionTop;
+    if (caption != null && captionRect != null && captionTop != null) {
+      out.entries.add(
+        _Embed(
+          caption.out,
+          captionRect.left + caption.edges.ml,
+          captionTop + caption.edges.mt,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Bordas colapsadas das linhas [rows] de um fragmento: horizontais onde
+  /// uma linha começa (ou a última termina) aqui, verticais na extensão
+  /// das linhas visíveis.
+  static void _collapsedBordersPart(
+    _Out out,
+    TableGeometry g,
+    TableCollapsedBorders b,
+    List<TableRowPart> rows,
+  ) {
+    final columns = b.columns;
+    if (columns <= 0 || b.rows <= 0 || rows.isEmpty) return;
+    final xs = Float64List(columns + 1);
+    xs[0] = g.gridRect.left + b.columnLineWidths[0] / 2;
+    for (var c = 0; c < columns && c < g.columnWidths.length; c++) {
+      xs[c + 1] = xs[c] + g.columnWidths[c];
+    }
+    BorderSide side(TableBorder t) => BorderSide(t.width, t.style, t.color);
+    final byRow = <int, TableRowPart>{for (final r in rows) r.row: r};
+    var r0 = rows.first.row;
+    var r1 = rows.first.row;
+    for (final r in rows) {
+      if (r.row < r0) r0 = r.row;
+      if (r.row > r1) r1 = r.row;
+    }
+    void horizontal(int line, double y) {
+      if (line < 0 || line > b.rows) return;
+      final (from, to) = b.horizontalRange(line);
+      for (var i = from; i < to; i++) {
+        final s = b.horizontalSegments[i];
+        final w = s.border.width;
+        if (!(w > 0) || s.end > columns) continue;
+        out.entries.add(
+          BoxDecorationItem(
+            LayoutRect(xs[s.start], y - w / 2, xs[s.end] - xs[s.start], w),
+            null,
+            [side(s.border), BorderSide.none, BorderSide.none, BorderSide.none],
+            _noRadii,
+          ),
+        );
+      }
+    }
+
+    for (final r in rows) {
+      if (r.starts) horizontal(r.row, r.top);
+      if (r.ends && r.row == b.rows - 1) horizontal(b.rows, r.bottom);
+    }
+    for (var line = 0; line <= columns; line++) {
+      final (from, to) = b.verticalRange(line);
+      // Primeiro trecho que termina depois de r0.
+      var lo = from;
+      var hi = to;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (b.verticalSegments[mid].end <= r0) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      for (var i = lo; i < to; i++) {
+        final s = b.verticalSegments[i];
+        if (s.start > r1) break;
+        final w = s.border.width;
+        if (!(w > 0)) continue;
+        final first = byRow[math.max(s.start, r0)];
+        final last = byRow[math.min(s.end - 1, r1)];
+        if (first == null || last == null) continue;
+        out.entries.add(
+          BoxDecorationItem(
+            LayoutRect(
+              xs[s.line] - w / 2,
+              first.top,
+              w,
+              math.max(0.0, last.bottom - first.top),
+            ),
+            null,
+            [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
+            _noRadii,
+          ),
+        );
+      }
+    }
   }
 
   /// Segmentos das bordas colapsadas, centrados nas linhas da grade.
@@ -2244,6 +3065,21 @@ final class FlowLayouter {
   );
 
   // --------------------------------------------------------------- estilo
+
+  /// Estilo do elemento [node], se houver.
+  ComputedStyle? _styleOfNode(int node) {
+    if (node < 0 || node >= styled.elementStyles.length) return null;
+    final i = styled.elementStyles[node];
+    if (i < 0 || i >= styled.styles.length) return null;
+    return styled.styles[i];
+  }
+
+  /// `orphans`/`widows` de [s] (inteiro ≥ 1; padrão 2).
+  static int _count(ComputedStyle? s, int p) {
+    final v = s?[p];
+    if (v is! CssNumber || !v.value.isFinite) return 2;
+    return v.value.clamp(1, 1000).toInt();
+  }
 
   ComputedStyle? _own(LayoutBox box) {
     final i = box.style;
@@ -2540,6 +3376,21 @@ bool _holdsFirstUnit(String text, int start, int end) {
 /// mostrado): evita milhões de páginas com `height` absurdo.
 const int _maxFloatPages = 64;
 
+/// Tabela do fluxo principal que pode ser partida: a altura da primeira
+/// unidade (legenda de cima e primeira linha) e quem a põe partida.
+final class _TableSplit {
+  _TableSplit(this.firstUnit, this.place);
+
+  final double firstUnit;
+  final double Function(double top, double left) place;
+}
+
+/// Estado da pintura dos fragmentos de uma tabela.
+final class _TablePaint {
+  /// A caixa da tabela já começou e não terminou.
+  bool gridOpen = false;
+}
+
 /// Float ainda por pôr (adiado para a próxima página) e o que é preciso
 /// para pô-lo.
 final class _PendingFloat {
@@ -2640,25 +3491,61 @@ final class _Out {
   final List<Object?> entries = [];
   final List<MeasuredParagraph> paragraphs = [];
   final List<PositionSpan> positions = [];
+  final Map<MeasuredParagraph, int> _index = Map.identity();
 
   int reserve() {
     entries.add(null);
     return entries.length - 1;
   }
 
-  int paragraph(MeasuredParagraph m) {
+  /// Índice de [m] em [paragraphs] (cada parágrafo entra uma vez).
+  int paragraph(MeasuredParagraph m) => _index[m] ??= () {
     paragraphs.add(m);
     return paragraphs.length - 1;
+  }();
+
+  /// Acrescenta as entradas e posições de [other], com os índices dos
+  /// parágrafos refeitos.
+  void addAll(_Out other) {
+    for (final e in other.entries) {
+      entries.add(
+        e is TextLinesItem
+            ? TextLinesItem(
+                paragraph(other.paragraphs[e.paragraph]),
+                e.firstLine,
+                e.lineCount,
+                e.dx,
+                e.dy,
+              )
+            : e,
+      );
+    }
+    positions.addAll(other.positions);
   }
 }
 
-/// Fragmento embutido em ([dx], [dy]) no contexto que o contém.
+/// Fragmento embutido em ([dx], [dy]) no contexto que o contém, com
+/// [height] px; num corte, vai para a página de [anchor] (o topo, salvo os
+/// átomos em linha: o centro, dentro da linha).
 final class _Embed {
-  _Embed(this.fragment, this.dx, this.dy);
+  _Embed(this.fragment, this.dx, this.dy, {this.height = 0, double? anchor})
+    : anchor = anchor ?? dy;
 
   final _Out fragment;
   final double dx;
   final double dy;
+  final double height;
+  final double anchor;
+}
+
+/// Ponto de corte oferecido no fluxo principal: o [BreakCandidate], o
+/// início da página que ele abriria e se um float o atravessa.
+final class _Candidate {
+  _Candidate(this.c, this.start, {this.crossed = false});
+
+  final BreakCandidate c;
+  final DocumentPosition? start;
+  final bool crossed;
 }
 
 /// Estado do achatamento iterativo de uma página.
@@ -2759,6 +3646,15 @@ final class _BlockFrame extends _Frame {
   bool suppressBackground = false;
   String? marker;
   bool markerInside = false;
+
+  /// Já pôs conteúdo (uma unidade) no fluxo principal.
+  bool hasContent = false;
+
+  /// `break-inside: avoid` (fluxo principal paginado).
+  bool avoidInside = false;
+
+  /// `break-before: avoid` (fluxo principal paginado).
+  bool avoidBefore = false;
 }
 
 final class _ParagraphFrame extends _Frame {
@@ -2776,6 +3672,17 @@ final class _ParagraphFrame extends _Frame {
   double charsPerLine = 0;
   _Out? indexOut;
   final Map<MeasuredParagraph, int> index = Map.identity();
+
+  /// Linhas já pintadas (para `orphans`/`widows`).
+  int lineIndex = 0;
+  int orphans = 2;
+  int widows = 2;
+
+  /// Candidato antes da primeira linha (calculado uma vez).
+  _Candidate? first;
+
+  /// Imagens em linha já reduzidas (Carry T8).
+  final Set<ImageBox> shrunk = Set.identity();
 }
 
 final class _TableFrame extends _Frame {
