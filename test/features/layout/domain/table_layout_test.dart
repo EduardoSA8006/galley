@@ -105,7 +105,10 @@ List<TableFragment> _fragments(
   final out = <TableFragment>[];
   var guard = 0;
   while (!f.done) {
-    out.add(f.next(page, atTop: true));
+    final frag = f.next(page, atTop: true);
+    // No topo de um fragmentador vazio a tabela sempre avança.
+    expect(frag.isEmpty, isFalse, reason: 'fragmento vazio no topo');
+    out.add(frag);
     if (++guard > 10000) fail('sem progresso');
   }
   return out;
@@ -541,6 +544,47 @@ void main() {
       expect(frags[1].height, closeTo(500, 1e-6));
     });
 
+    for (final (css, page) in [
+      ('border-top:700px solid', 576.0),
+      ('border-spacing:700px', 576.0),
+      ('border-spacing:10px', 10.0),
+    ]) {
+      test('moldura antes da 1ª linha ≥ página termina ($css, $page)', () {
+        final c = chapter(
+          '<table style="$css"><tr><td>a</td></tr><tr><td>b</td></tr>'
+          '</table>',
+          css: _css,
+        );
+        final fake = _Fake(c);
+        final g = fake.layout(_firstTable(c), 400);
+        final frags = _fragments(_fragmenter(fake, g, page: page), page: page);
+        _checkParts(g, fake.linesOf(g), frags, page: page);
+        // Sem item mais alto que a página, nada da altura se perde (com
+        // página de 10 px as linhas de 19,2 são recortadas e a sobra não
+        // ocupa espaço).
+        if (page > 19.2) {
+          final total = frags.fold<double>(0, (a, f) => a + f.height);
+          expect(total, greaterThanOrEqualTo(g.height - 0.01));
+        }
+      });
+    }
+
+    test('moldura de baixo maior que a página não se perde', () {
+      final c = chapter(
+        '<table style="border-bottom:700px solid"><tr><td>a</td></tr>'
+        '</table>',
+        css: _css,
+      );
+      final fake = _Fake(c);
+      final g = fake.layout(_firstTable(c), 400);
+      expect(g.height, closeTo(719.2, 1e-6));
+      final frags = _fragments(_fragmenter(fake, g));
+      _checkParts(g, fake.linesOf(g), frags);
+      expect(frags.map((f) => f.height), [576, closeTo(143.2, 1e-6)]);
+      expect(frags[0].tableBottom, isNull);
+      expect(frags[1].tableBottom, closeTo(143.2, 1e-6));
+    });
+
     test('fuzz: rowspan, vertical-align e alturas variadas', () {
       var seed = 12345;
       int rnd(int n) {
@@ -549,11 +593,21 @@ void main() {
       }
 
       const aligns = ['top', 'middle', 'bottom'];
-      for (var t = 0; t < 40; t++) {
+      for (var t = 0; t < 80; t++) {
         final rows = 1 + rnd(8);
         final cols = 1 + rnd(3);
         final busy = List<int>.filled(cols, 0);
-        final html = StringBuffer('<table>');
+        final tableStyle = StringBuffer();
+        if (rnd(3) == 0) tableStyle.write('border-spacing:${rnd(800)}px;');
+        if (rnd(3) == 0) tableStyle.write('border-top:${rnd(800)}px solid;');
+        if (rnd(3) == 0) {
+          tableStyle.write('border-bottom:${rnd(800)}px solid;');
+        }
+        if (rnd(4) == 0) tableStyle.write('border-collapse:collapse;');
+        if (rnd(4) == 0) {
+          tableStyle.write('padding:${rnd(60)}px;');
+        }
+        final html = StringBuffer('<table style="$tableStyle">');
         for (var r = 0; r < rows; r++) {
           html.write('<tr>');
           for (var col = 0; col < cols; col++) {
@@ -577,7 +631,11 @@ void main() {
         final c = chapter(html.toString(), css: _css);
         final fake = _Fake(c);
         final g = fake.layout(_firstTable(c), 400);
-        final page = rnd(2) == 0 ? 576.0 : 200.0 + rnd(300);
+        final page = switch (rnd(3)) {
+          0 => 576.0,
+          1 => 200.0 + rnd(300),
+          _ => 5.0 + rnd(46),
+        };
         final frags = _fragments(_fragmenter(fake, g, page: page), page: page);
         _checkParts(g, fake.linesOf(g), frags, page: page);
       }

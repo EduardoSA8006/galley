@@ -1589,6 +1589,10 @@ final class TableFragmenter {
   int _current = -1;
   double _gridTop = double.nan;
   double _gridBottom = double.nan;
+
+  /// Início de uma linha empurrada para o próximo fragmentador (sem a
+  /// moldura de antes); NaN fora disso.
+  double _pushedStart = double.nan;
   double _captionStart = double.nan;
   final List<int> _placing = [];
   final List<int> _live = [];
@@ -1596,7 +1600,8 @@ final class TableFragmenter {
   int _reportedRow = -2;
 
   /// Se a tabela inteira já foi distribuída.
-  bool get done => _phase == 3 && _live.isEmpty && _liveRows.isEmpty;
+  bool get done =>
+      _phase == 3 && _live.isEmpty && _liveRows.isEmpty && _gridBottom.isNaN;
 
   List<(double, double)> _itemsOf(int cell) =>
       _items[cell] ??= _sanitize(cellLines(cell));
@@ -1691,7 +1696,8 @@ final class TableFragmenter {
     final room = space.isFinite && space > 0 ? space : 0.0;
     final f0 = _pageStart;
     final f1 = f0 + (room > 0 ? room : (atTop ? 1.0 : 0.0));
-    var placed = _live.isNotEmpty || _liveRows.isNotEmpty;
+    var placed = _live.isNotEmpty || _liveRows.isNotEmpty || !_gridBottom.isNaN;
+    var frameTo = f0;
     final firstOf = <int, int>{};
     final dyOf = <int, double>{};
     final countOf = <int, int>{};
@@ -1721,7 +1727,7 @@ final class TableFragmenter {
       if (end > f1 + _kBreakEpsilon && !atPageTop()) {
         if (height <= _pageHeight) {
           if (!placed) return null;
-          _boundary = f1;
+          if (_boundary < f1) _boundary = f1;
           return false;
         }
       }
@@ -1791,21 +1797,35 @@ final class TableFragmenter {
               : geometry.rowTops[r] -
                     geometry.rowTops[r - 1] -
                     geometry.rowHeights[r - 1];
-          final start = _boundary + leadIn;
+          final start = _pushedStart.isNaN ? _boundary + leadIn : _pushedStart;
           final height = geometry.rowHeights[r];
           if (start >= f1 - _kBreakEpsilon) {
-            if (!placed) empty = true;
-            break loop;
-          }
-          final fits = start + height <= f1 + _kBreakEpsilon;
-          if (!fits && !atPageTop() && leadIn + height <= _pageHeight) {
-            if (!placed) {
+            // A moldura antes da linha (borda, espaçamento) ocupa o resto
+            // do fragmentador; a linha vem num seguinte.
+            if (!placed && !atTop) {
               empty = true;
               break loop;
             }
-            _boundary = f1;
+            placed = true;
+            if (f1 > frameTo) frameTo = f1;
             break loop;
           }
+          final rowAtTop = atTop && start <= f0 + _kBreakEpsilon;
+          final fits = start + height <= f1 + _kBreakEpsilon;
+          if (!fits && !rowAtTop && height <= _pageHeight) {
+            if (!placed && !atTop) {
+              empty = true;
+              break loop;
+            }
+            // Vai inteira para o topo do próximo (sem a moldura de antes,
+            // que fica neste).
+            placed = true;
+            if (start > frameTo) frameTo = start;
+            _pushedStart = f1;
+            if (_boundary < f1) _boundary = f1;
+            break loop;
+          }
+          _pushedStart = double.nan;
           if (!fits) _report(r);
           placed = true;
           _rowStart[r] = start;
@@ -1843,7 +1863,7 @@ final class TableFragmenter {
     if (empty) return TableFragment._empty;
 
     // Monta o fragmento.
-    var used = f0;
+    var used = frameTo;
     final parts = <TableCellPart>[];
     for (final cell in _live) {
       final boxEnd = _boxEnd[cell];
@@ -1894,8 +1914,9 @@ final class TableFragmenter {
     final tableBottom = _gridBottom.isNaN || _gridBottom <= f0
         ? null
         : local(_gridBottom);
-    if (!_gridBottom.isNaN && _gridBottom > used && _gridBottom <= f1) {
-      used = _gridBottom;
+    if (!_gridBottom.isNaN && _gridBottom > used) {
+      // A moldura de baixo continua nos fragmentos seguintes se passar.
+      used = _gridBottom < f1 ? _gridBottom : f1;
     }
     if (tableTop != null && f0 + tableTop > used) used = f0 + tableTop;
     _pageStart = f1;
