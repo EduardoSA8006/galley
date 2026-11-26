@@ -103,15 +103,34 @@ List<TableFragment> _fragments(
   double page = kTestContentHeight,
 }) {
   final out = <TableFragment>[];
-  var guard = 0;
+  final bound = _callBound(f, page);
   while (!f.done) {
     final frag = f.next(page, atTop: true);
     // No topo de um fragmentador vazio a tabela sempre avança.
     expect(frag.isEmpty, isFalse, reason: 'fragmento vazio no topo');
     out.add(frag);
-    if (++guard > 10000) fail('sem progresso');
+    if (out.length > bound) fail('sem progresso: mais de $bound chamadas');
   }
   return out;
+}
+
+/// Teto de chamadas a `next` no topo de páginas de [page] px: cada chamada
+/// põe ao menos uma unidade (item, linha da tabela, moldura, legenda) ou
+/// consome uma página inteira de extensão. A extensão é a altura natural
+/// mais o que os empurrões podem acrescentar (menos que a altura do item,
+/// da linha ou da legenda empurrados).
+int _callBound(TableFragmenter f, double page) {
+  final g = f.geometry;
+  var units = g.rowTops.length + 4; // + molduras, legenda e a final
+  var extent = 2 * g.height + (g.captionRect?.height ?? 0);
+  for (var i = 0; i < g.cells.length; i++) {
+    final items = f.cellLines(i);
+    units += items.length;
+    for (final it in items) {
+      extent += it.$2 - it.$1;
+    }
+  }
+  return units + (extent / page).ceil() + 1;
 }
 
 /// Fragmentador de [g] com os itens do medidor falso.
@@ -585,7 +604,59 @@ void main() {
       expect(frags[1].tableBottom, closeTo(143.2, 1e-6));
     });
 
-    test('fuzz: rowspan, vertical-align e alturas variadas', () {
+    // Linha de altura 0 que começa exatamente no fim de um fragmentador
+    // (antes: `tableBottom` nunca saía e a tabela não terminava).
+    for (final (name, body, page) in [
+      (
+        'height:100px + linha vazia, página 100',
+        '<tr style="height:100px"><td></td></tr><tr><td></td></tr>',
+        100.0,
+      ),
+      (
+        'height:100px + linha vazia + legenda de baixo, página 100',
+        '<caption style="caption-side:bottom">x</caption>'
+            '<tr style="height:100px"><td></td></tr><tr><td></td></tr>',
+        100.0,
+      ),
+      (
+        'height:576px + linha vazia, página 576',
+        '<tr style="height:576px"><td></td></tr><tr><td></td></tr>',
+        576.0,
+      ),
+      (
+        '30 linhas de texto + linha vazia',
+        '${'<tr><td>a</td></tr>' * 30}<tr><td></td></tr>',
+        576.0,
+      ),
+      (
+        '30 linhas de texto + linha vazia com height:0',
+        '${'<tr><td>a</td></tr>' * 30}<tr style="height:0"><td></td></tr>',
+        576.0,
+      ),
+      (
+        'height:100px + duas linhas vazias, página 50',
+        '<tr style="height:100px"><td></td></tr>'
+            '<tr><td></td></tr><tr><td></td></tr>',
+        50.0,
+      ),
+    ]) {
+      test('linha de altura 0 no fim da página termina ($name)', () {
+        final c = chapter('<table>$body</table>', css: _css);
+        final fake = _Fake(c);
+        final g = fake.layout(_firstTable(c), 400);
+        final f = _fragmenter(fake, g, page: page);
+        final frags = _fragments(f, page: page);
+        expect(f.done, isTrue);
+        _checkParts(g, fake.linesOf(g), frags, page: page);
+        // O fim da tabela sai uma vez só, e nada da altura se perde.
+        expect(frags.where((x) => x.tableBottom != null), hasLength(1));
+        final total = frags.fold<double>(0, (a, x) => a + x.height);
+        expect(total, closeTo(g.height, 0.01));
+        expect(f.next(page, atTop: true).isEmpty, isTrue);
+      });
+    }
+
+    test('fuzz: rowspan, vertical-align, alturas 0 e múltiplas da página', () {
       var seed = 12345;
       int rnd(int n) {
         seed = (seed * 1103515245 + 12345) & 0x7fffffff;
@@ -593,7 +664,16 @@ void main() {
       }
 
       const aligns = ['top', 'middle', 'bottom'];
-      for (var t = 0; t < 80; t++) {
+      final sink = CollectingDiagnosticSink();
+      for (var t = 0; t < 120; t++) {
+        final page = switch (rnd(4)) {
+          0 => 576.0,
+          1 => 200.0 + rnd(300),
+          2 => 100.0,
+          _ => 5.0 + rnd(46),
+        };
+        // Altura que cai exatamente numa quebra de página (ou 0).
+        String exact() => '${(rnd(3) * page).toInt()}px';
         final rows = 1 + rnd(8);
         final cols = 1 + rnd(3);
         final busy = List<int>.filled(cols, 0);
@@ -609,7 +689,11 @@ void main() {
         }
         final html = StringBuffer('<table style="$tableStyle">');
         for (var r = 0; r < rows; r++) {
-          html.write('<tr>');
+          html.write(switch (rnd(5)) {
+            0 => '<tr style="height:${exact()}">',
+            1 => '<tr style="height:0">',
+            _ => '<tr>',
+          });
           for (var col = 0; col < cols; col++) {
             if (busy[col] > r) continue;
             final span = 1 + rnd(rows - r);
@@ -617,8 +701,13 @@ void main() {
             final style = StringBuffer(
               'vertical-align:${aligns[rnd(3)]};padding:${rnd(9)}px',
             );
-            if (rnd(5) == 0) style.write(';height:${100 + rnd(900)}px');
-            final text = rnd(4) == 0
+            switch (rnd(6)) {
+              case 0:
+                style.write(';height:${100 + rnd(900)}px');
+              case 1:
+                style.write(';height:${exact()}');
+            }
+            final text = rnd(3) == 0
                 ? ''
                 : (rnd(2) == 0
                       ? wordsForLines(1 + rnd(45))
@@ -631,14 +720,23 @@ void main() {
         final c = chapter(html.toString(), css: _css);
         final fake = _Fake(c);
         final g = fake.layout(_firstTable(c), 400);
-        final page = switch (rnd(3)) {
-          0 => 576.0,
-          1 => 200.0 + rnd(300),
-          _ => 5.0 + rnd(46),
-        };
-        final frags = _fragments(_fragmenter(fake, g, page: page), page: page);
+        final frags = _fragments(
+          _fragmenter(fake, g, page: page, sink: sink),
+          page: page,
+        );
         _checkParts(g, fake.linesOf(g), frags, page: page);
+        // O fim da tabela sai uma vez (tabela de altura 0: nada a pôr).
+        expect(
+          frags.where((x) => x.tableBottom != null),
+          hasLength(g.height > 0 ? 1 : 0),
+          reason: '$html (página $page)',
+        );
       }
+      // A salvaguarda de término nunca dispara.
+      expect(
+        sink.diagnostics.where((d) => d.message.contains('sem progresso')),
+        isEmpty,
+      );
     });
   });
 

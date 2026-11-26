@@ -1469,7 +1469,8 @@ final class TableFragment {
       parts.isEmpty &&
       rows.isEmpty &&
       captionTop == null &&
-      tableTop == null;
+      tableTop == null &&
+      tableBottom == null;
 }
 
 /// Fragmenta uma tabela já posicionada entre fragmentadores (páginas).
@@ -1492,6 +1493,10 @@ final class TableFragment {
 /// - a legenda é indivisível.
 ///
 /// Um `layout.oversizedContent` por linha da tabela (ou legenda) partida.
+/// Término: toda chamada no topo de um fragmentador vazio põe ao menos uma
+/// unidade (item, linha da tabela, moldura, legenda, fim da tabela) ou
+/// consome altura; se não, uma salvaguarda encerra a tabela (com um
+/// `layout.oversizedContent`) em vez de repetir fragmentos vazios.
 /// Custo: linear nas células, linhas e itens, mais as células abertas por
 /// fragmento.
 final class TableFragmenter {
@@ -1599,6 +1604,12 @@ final class TableFragmenter {
   final List<int> _liveRows = [];
   int _reportedRow = -2;
 
+  /// Contador de avanço: sobe a cada item, linha da tabela, moldura,
+  /// legenda ou fronteira publicada. Uma chamada no topo que não consome
+  /// altura nem move este contador encerra a tabela (salvaguarda de
+  /// término; não deveria acontecer).
+  int _progress = 0;
+
   /// Se a tabela inteira já foi distribuída.
   bool get done =>
       _phase == 3 && _live.isEmpty && _liveRows.isEmpty && _gridBottom.isNaN;
@@ -1669,6 +1680,26 @@ final class TableFragmenter {
     return end;
   }
 
+  /// Fim da linha [r] se ela começar em [start], pelas células que
+  /// terminam nela (infinito se uma delas, vinda de cima, ainda tem itens).
+  double _rowEndAt(int r, double start) {
+    final g = geometry;
+    if (_lastHead[r] < 0) return start + g.rowHeights[r];
+    var end = start;
+    for (var c = _lastHead[r]; c >= 0; c = _lastNext[c]) {
+      final double e;
+      if (g.cellRows[c] == r) {
+        e = start + g.cellRects[c].bottom - g.rowTops[r];
+      } else if (!_itemsDone(c)) {
+        return double.infinity;
+      } else {
+        e = _cellEnd(c);
+      }
+      if (e > end) end = e;
+    }
+    return end;
+  }
+
   void _report(int row) {
     if (_reportedRow == row) return;
     _reportedRow = row;
@@ -1685,6 +1716,28 @@ final class TableFragmenter {
     );
   }
 
+  /// Salvaguarda de término: encerra a tabela que parou de avançar,
+  /// publicando o fim dela, com um `layout.oversizedContent`.
+  TableFragment _abandon(double f0) {
+    sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: 'fragmentação de tabela sem progresso encerrada',
+        location: location,
+      ),
+    );
+    _phase = 3;
+    _current = -1;
+    _placing.clear();
+    _live.clear();
+    _liveRows.clear();
+    _gridTop = double.nan;
+    _gridBottom = double.nan;
+    _captionStart = double.nan;
+    return const TableFragment._(0, [], [], null, null, 0);
+  }
+
   /// Distribui o próximo fragmento num fragmentador com [space] px livres.
   ///
   /// Se nada cabe e o fragmentador já tem conteúdo ([atTop] `false`),
@@ -1693,6 +1746,7 @@ final class TableFragmenter {
   /// avança.
   TableFragment next(double space, {required bool atTop}) {
     if (done) return TableFragment._empty;
+    final progressBefore = _progress;
     final room = space.isFinite && space > 0 ? space : 0.0;
     final f0 = _pageStart;
     final f1 = f0 + (room > 0 ? room : (atTop ? 1.0 : 0.0));
@@ -1705,7 +1759,9 @@ final class TableFragmenter {
     void placeCell(int cell) {
       firstOf[cell] = _next[cell];
       dyOf[cell] = _origin(cell) - f0;
-      countOf[cell] = (countOf[cell] ?? 0) + _place(cell, f0, f1, atTop);
+      final n = _place(cell, f0, f1, atTop);
+      countOf[cell] = (countOf[cell] ?? 0) + n;
+      _progress += n;
     }
 
     // Células abertas continuam.
@@ -1757,6 +1813,7 @@ final class TableFragmenter {
         _boundary = end;
         _current = -1;
         _row = r + 1;
+        _progress++;
         continue;
       }
       switch (_phase) {
@@ -1764,6 +1821,7 @@ final class TableFragmenter {
           if (!_captionAtTop) {
             _phase = 1;
             _gridTop = _boundary;
+            _progress++;
             continue;
           }
           final ok = unit(_captionHeight);
@@ -1777,6 +1835,7 @@ final class TableFragmenter {
           placed = true;
           _phase = 1;
           _gridTop = _boundary;
+          _progress++;
         case 1:
           final rows = geometry.rowTops.length;
           if (_row >= rows) {
@@ -1789,6 +1848,7 @@ final class TableFragmenter {
             _boundary = _gridBottom;
             _phase = 2;
             placed = true;
+            _progress++;
             continue;
           }
           final r = _row;
@@ -1799,7 +1859,18 @@ final class TableFragmenter {
                     geometry.rowHeights[r - 1];
           final start = _pushedStart.isNaN ? _boundary + leadIn : _pushedStart;
           final height = geometry.rowHeights[r];
-          if (start >= f1 - _kBreakEpsilon) {
+          // Altura que a linha ocupa de fato: a natural, ou menos se as
+          // células de `rowspan` que terminam nela já passaram do fim dela.
+          final rowEnd = _rowEndAt(r, start);
+          final need = rowEnd - start < height ? rowEnd - start : height;
+          // Uma linha que terminaria onde começa (altura 0, ou já coberta)
+          // e começa no fim do fragmentador ainda cabe nele (senão o fim
+          // dela, ou o da tabela, cairia sozinho num fragmento de altura 0
+          // no seguinte).
+          final beyond = need > _kBreakEpsilon
+              ? start >= f1 - _kBreakEpsilon
+              : start > f1 + _kBreakEpsilon;
+          if (beyond) {
             // A moldura antes da linha (borda, espaçamento) ocupa o resto
             // do fragmentador; a linha vem num seguinte.
             if (!placed && !atTop) {
@@ -1811,7 +1882,7 @@ final class TableFragmenter {
             break loop;
           }
           final rowAtTop = atTop && start <= f0 + _kBreakEpsilon;
-          final fits = start + height <= f1 + _kBreakEpsilon;
+          final fits = start + need <= f1 + _kBreakEpsilon;
           if (!fits && !rowAtTop && height <= _pageHeight) {
             if (!placed && !atTop) {
               empty = true;
@@ -1828,6 +1899,7 @@ final class TableFragmenter {
           _pushedStart = double.nan;
           if (!fits) _report(r);
           placed = true;
+          _progress++;
           _rowStart[r] = start;
           _current = r;
           _liveRows.add(r);
@@ -1844,6 +1916,7 @@ final class TableFragmenter {
         case 2:
           if (_captionHeight <= 0 || _captionAtTop) {
             _phase = 3;
+            _progress++;
             break loop;
           }
           final ok = unit(_captionHeight);
@@ -1855,6 +1928,7 @@ final class TableFragmenter {
           _captionStart = _boundary;
           _boundary += _captionHeight;
           _phase = 3;
+          _progress++;
           break loop;
         default:
           break loop;
@@ -1911,9 +1985,11 @@ final class TableFragmenter {
     final tableTop = _gridTop.isNaN || _gridTop >= f1 - _kBreakEpsilon
         ? null
         : local(_gridTop);
-    final tableBottom = _gridBottom.isNaN || _gridBottom <= f0
+    // O fim da tabela sai no primeiro fragmento que o alcança (um fim
+    // anterior a f0 sai no topo): nunca fica pendente.
+    final tableBottom = _gridBottom.isNaN || _gridBottom > f1 + _kBreakEpsilon
         ? null
-        : local(_gridBottom);
+        : (_gridBottom > f0 ? _gridBottom - f0 : 0.0);
     if (!_gridBottom.isNaN && _gridBottom > used) {
       // A moldura de baixo continua nos fragmentos seguintes se passar.
       used = _gridBottom < f1 ? _gridBottom : f1;
@@ -1921,9 +1997,19 @@ final class TableFragmenter {
     if (tableTop != null && f0 + tableTop > used) used = f0 + tableTop;
     _pageStart = f1;
     // A legenda e o topo da tabela saem no fragmento em que começam.
+    if (captionTop != null) _progress++;
     _captionStart = double.nan;
-    if (tableTop != null) _gridTop = double.nan;
-    if (tableBottom != null) _gridBottom = double.nan;
+    if (tableTop != null) {
+      _gridTop = double.nan;
+      _progress++;
+    }
+    if (tableBottom != null) {
+      _gridBottom = double.nan;
+      _progress++;
+    }
+    if (atTop && used - f0 <= _kBreakEpsilon && _progress == progressBefore) {
+      return _abandon(f0);
+    }
     return TableFragment._(
       used - f0,
       parts,
