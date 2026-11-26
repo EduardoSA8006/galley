@@ -137,16 +137,20 @@ void main() {
     });
   });
 
-  test('SHA-1 dos padrões embutidos', () {
+  test('padrões embutidos: bytes UTF-8 com o SHA-1 do original', () {
     final sources = {
-      kHyphPtSource: kHyphPtSha1,
-      kHyphEnUsSource: kHyphEnUsSha1,
-      kHyphEsSource: kHyphEsSha1,
-      kHyphFrSource: kHyphFrSha1,
-      kHyphDe1996Source: kHyphDe1996Sha1,
+      kHyphPtUtf8: kHyphPtSha1,
+      kHyphEnUsUtf8: kHyphEnUsSha1,
+      kHyphEsUtf8: kHyphEsSha1,
+      kHyphFrUtf8: kHyphFrSha1,
+      kHyphDe1996Utf8: kHyphDe1996Sha1,
     };
     for (final MapEntry(key: source, value: digest) in sources.entries) {
-      expect(_hex(sha1(utf8.encode(source))), digest);
+      // Uma unidade de código por byte (0–255): fica em Latin-1 no AOT.
+      expect(source.codeUnits.every((u) => u <= 0xFF), isTrue);
+      expect(_hex(sha1(source.codeUnits)), digest);
+      // UTF-8 válido, com o cabeçalho de licença do hyph-utf8.
+      expect(utf8.decode(source.codeUnits), contains('% title: '));
     }
   });
 
@@ -268,13 +272,14 @@ void main() {
     test('montar o hifenizador de-1996 < 200 ms', () {
       // Aquecimento com outro idioma (JIT), depois a medida.
       LiangHyphenator.fromTex(
-        kHyphFrSource,
+        utf8.decode(kHyphFrUtf8.codeUnits),
         leftMin: kHyphFrLeftMin,
         rightMin: kHyphFrRightMin,
       );
+      // Mede decodificação dos bytes + montagem, como no catálogo.
       final watch = Stopwatch()..start();
       final h = LiangHyphenator.fromTex(
-        kHyphDe1996Source,
+        utf8.decode(kHyphDe1996Utf8.codeUnits),
         leftMin: kHyphDe1996LeftMin,
         rightMin: kHyphDe1996RightMin,
       );

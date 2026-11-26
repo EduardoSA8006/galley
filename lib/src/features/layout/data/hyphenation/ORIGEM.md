@@ -1,9 +1,13 @@
 # Origem dos padrões de hifenização
 
-Os arquivos `hyph_<idioma>.dart` deste diretório embutem, numa string crua
-(`kHyph<Idioma>Source`), o arquivo de padrões TeX do pacote **hyph-utf8**
-**byte a byte igual ao original** — sem nenhuma modificação, cabeçalho de
-licença incluído. O SHA-1 dos bytes UTF-8 de cada string está em
+Os arquivos `hyph_<idioma>.dart` deste diretório embutem os **bytes UTF-8**
+do arquivo de padrões TeX do pacote **hyph-utf8**, **byte a byte iguais ao
+original** — sem nenhuma modificação, cabeçalho de licença incluído — numa
+string com uma unidade de código (0–255) por byte (`kHyph<Idioma>Utf8`; o
+texto é `utf8.decode(kHyph<Idioma>Utf8.codeUnits)`). Assim a string fica em
+Latin-1 no AOT (1 byte por byte do original); como texto, qualquer caractere
+acima de U+00FF (as aspas “ ” da licença do alemão, o `œ` do francês) a
+faria ir para UTF-16 e dobrar o custo no APK. O SHA-1 desses bytes está em
 `kHyph<Idioma>Sha1` e é conferido nos testes
 (`test/features/layout/data/hyphenator_test.dart`).
 
@@ -19,16 +23,30 @@ licença incluído. O SHA-1 dos bytes UTF-8 de cada string está em
 `leftMin`/`rightMin` vêm dos metadados `hyphenmins: typesetting:` do
 cabeçalho de cada arquivo (mesmos valores do `language.dat` do hyph-utf8).
 
+## Tamanho no APK
+
+Os `.dart` são maiores que os `.tex` (bytes não ASCII viram `\xHH` no
+fonte), mas o que conta é o APK. Medido com `dart run tool/bench.dart size`
+(arm64), num experimento local em que o app `with_galley` chama
+`HyphenationCatalog.forLanguage` nos cinco idiomas (delta sem isso:
+393.516 bytes):
+
+| Forma embutida | Delta do APK | Custo dos padrões + motor |
+|---|---|---|
+| texto em string crua (1ª versão) | 1.114.412 | +720.896 (704 KiB) |
+| base64 | 917.804 | +524.288 (512 KiB) |
+| **bytes UTF-8 em string Latin-1 (atual)** | **786.732** | **+393.216 (384 KiB)** |
+
 ## Arquivos
 
 | Arquivo | Bytes do `.tex` | SHA-1 do `.tex` | Licença | leftMin/rightMin | Bytes do `.dart` |
 |---|---|---|---|---|---|
-| `hyph-pt.tex` → `hyph_pt.dart` | 5.487 | `038fbf16822565de52c0cd0fb02e47cd2fb7a9a3` | BSD 3-clause | 2 / 3 | 6.105 |
-| `hyph-en-us.tex` → `hyph_en_us.dart` | 34.128 | `fe9db9b27d68e303c0a34fa48914d7dadf440bcb` | permissiva (all-permissive) | 2 / 3 | 34.763 |
-| `hyph-es.tex` → `hyph_es.dart` | 42.602 | `5a0f400eb938b887976ae7ccc90043f6265dada7` | MIT/X11 | 2 / 2 | 43.220 |
-| `hyph-fr.tex` → `hyph_fr.dart` | 30.353 | `9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645` | MIT | 2 / 2 | 30.971 |
-| `hyph-de-1996.tex` → `hyph_de_1996.dart` | 274.609 | `0054a31b17c8ade185b6d3c6d1f9093b41a13e2a` | MIT | 2 / 2 | 275.256 |
-| **Total** | 387.179 | | | | **390.315** (381,2 KiB) |
+| `hyph-pt.tex` → `hyph_pt.dart` | 5.487 | `038fbf16822565de52c0cd0fb02e47cd2fb7a9a3` | BSD 3-clause | 2 / 3 | 7.661 |
+| `hyph-en-us.tex` → `hyph_en_us.dart` | 34.128 | `fe9db9b27d68e303c0a34fa48914d7dadf440bcb` | permissiva (all-permissive) | 2 / 3 | 34.821 |
+| `hyph-es.tex` → `hyph_es.dart` | 42.602 | `5a0f400eb938b887976ae7ccc90043f6265dada7` | MIT/X11 | 2 / 2 | 52.635 |
+| `hyph-fr.tex` → `hyph_fr.dart` | 30.353 | `9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645` | MIT | 2 / 2 | 33.085 |
+| `hyph-de-1996.tex` → `hyph_de_1996.dart` | 274.609 | `0054a31b17c8ade185b6d3c6d1f9093b41a13e2a` | MIT | 2 / 2 | 294.345 |
+| **Total** | 387.179 | | | | **422.547** (412,6 KiB) |
 
 URLs (no commit fixo):
 

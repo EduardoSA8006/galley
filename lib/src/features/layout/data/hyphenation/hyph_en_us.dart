@@ -1,10 +1,11 @@
 // GERADO por tool/hyphenation/import_patterns.dart — não editar.
 // Origem, commit e licença: ORIGEM.md (mesmo diretório).
 
-/// Padrões de hifenização `hyph-en-us.tex` do hyph-utf8, byte a byte
-/// iguais ao original (licença no cabeçalho do próprio texto).
-const String kHyphEnUsSource =
-    r'''% title: Hyphenation patterns for American English
+/// Bytes UTF-8 de `hyph-en-us.tex` (hyph-utf8), um por unidade de
+/// código (0–255), byte a byte iguais ao original (licença no
+/// cabeçalho do próprio texto). Texto: `utf8.decode(…codeUnits)`.
+const String kHyphEnUsUtf8 =
+    '''% title: Hyphenation patterns for American English
 % copyright: Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken
 % notice: This file is part of the hyph-utf8 package.
 %     See http://www.hyphenation.org/tex for more information.
@@ -46,7 +47,7 @@ const String kHyphEnUsSource =
 % These patterns are based on the Hyphenation Exception Log
 % published in TUGboat, Volume 10 (1989), No. 3, pp. 337-341,
 % and a large number of incorrectly hyphenated words not yet published.
-% If added to Liang's before the closing bracket } of \patterns,
+% If added to Liang's before the closing bracket } of \\patterns,
 % the patterns run errorfree as far as known at this moment.
 %
 % These patterns find all admissible hyphens of the words in
@@ -55,7 +56,7 @@ const String kHyphEnUsSource =
 % Please send bugs or suggestions to tex-live (at) tug.org.
 %
 % 2005-05-30 (karl): in the past, ushyphmax.tex was a file containing
-% only the additional patterns, without the \patterns command, etc.
+% only the additional patterns, without the \\patterns command, etc.
 % This turned out not to be very useful, since in practice the TeX
 % distributions need one self-contained file for a language.  Therefore,
 % ushyphmax.tex now contains both the additional patterns from
@@ -63,7 +64,7 @@ const String kHyphEnUsSource =
 % hyphen.tex.
 %
 % The Plain TeX hyphenation tables.
-\patterns{ % just type <return> if you're not using INITEX
+\\patterns{ % just type <return> if you're not using INITEX
 .ach4
 .ad4der
 .af1t
@@ -5006,7 +5007,7 @@ z2z3w
 % end of additional patterns.
 }
 % DEK's hyphenation exception list, from hyphen.tex; not changed.
-\hyphenation{
+\\hyphenation{
 as-so-ciate
 as-so-ciates
 dec-li-na-tion
@@ -5024,7 +5025,7 @@ ta-ble
 }
 ''';
 
-/// SHA-1 (hex) dos bytes UTF-8 de [kHyphEnUsSource].
+/// SHA-1 (hex) dos bytes de [kHyphEnUsUtf8].
 const String kHyphEnUsSha1 = 'fe9db9b27d68e303c0a34fa48914d7dadf440bcb';
 
 /// Mínimo de letras antes do primeiro hífen (`hyphenmins`).

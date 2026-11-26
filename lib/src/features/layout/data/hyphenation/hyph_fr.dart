@@ -1,9 +1,10 @@
 // GERADO por tool/hyphenation/import_patterns.dart — não editar.
 // Origem, commit e licença: ORIGEM.md (mesmo diretório).
 
-/// Padrões de hifenização `hyph-fr.tex` do hyph-utf8, byte a byte
-/// iguais ao original (licença no cabeçalho do próprio texto).
-const String kHyphFrSource = r'''% title: Hyphenation patterns for French
+/// Bytes UTF-8 de `hyph-fr.tex` (hyph-utf8), um por unidade de
+/// código (0–255), byte a byte iguais ao original (licença no
+/// cabeçalho do próprio texto). Texto: `utf8.decode(…codeUnits)`.
+const String kHyphFrUtf8 = '''% title: Hyphenation patterns for French
 % copyright: Copyright (C) 1994-2002 Daniel Flipo, Bernard Gaulle, 2016 Arthur Reutenauer
 % notice: This file is part of the hyph-utf8 package.
 %     See http://www.hyphenation.org/tex for more information.
@@ -74,7 +75,7 @@ const String kHyphFrSource = r'''% title: Hyphenation patterns for French
 % did their best effort to improve the list of patterns.
 %
 %
-\patterns{
+\\patterns{
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
@@ -86,13 +87,13 @@ const String kHyphFrSource = r'''% title: Hyphenation patterns for French
 %%a
 .a4
 'a4
-.â4
-'â4
+.\xc3\xa24
+'\xc3\xa24
 ab2h % df-bg 1998/02/07 for abhorrer
-                    .ab3réa
-                    'ab3réa
-ad2h % df-bg 1998/02/07 for adhèsion & co
-                    a1è2dre
+                    .ab3r\xc3\xa9a
+                    'ab3r\xc3\xa9a
+ad2h % df-bg 1998/02/07 for adh\xc3\xa8sion & co
+                    a1\xc3\xa82dre
                     .ae3s4ch
                     'ae3s4ch
                     1alcool
@@ -102,22 +103,22 @@ ad2h % df-bg 1998/02/07 for adhèsion & co
                     'amino1a2c
                     .ana3s4tr
                     'ana3s4tr
-                    1a2nesthési
-                    '2a2nesthési
+                    1a2nesth\xc3\xa9si
+                    '2a2nesth\xc3\xa9si
                     .anti1a2
                     'anti1a2
                     .anti1e2
                     'anti1e2
-                    .anti1é2
+                    .anti1\xc3\xa92
                     .anti2enne
                     'anti2enne
-                    'anti1é2
+                    'anti1\xc3\xa92
                     .anti1s2
                     'anti1s2
                     .apo2s3ta
                     'apo2s3ta
                     apo2s3tr
-                    archi1é2pis
+                    archi1\xc3\xa92pis
                     .as2ta
                     'as2ta
                     a2s3tro
@@ -126,17 +127,17 @@ ad2h % df-bg 1998/02/07 for adhèsion & co
 %-------------------%-----------------------%
 %%b
 1ba
-1bâ
+1b\xc3\xa2
                     .bai2se3main % hyphen disappeared from french  5/2/94
 1be
-1bé
-1bè
-1bê
+1b\xc3\xa9
+1b\xc3\xa8
+1b\xc3\xaa
 4be.
 4bes.
 2bent. % mute syllable: tombent (df) 22/02/94
 1bi
-1bî
+1b\xc3\xae
                     .bi1a2c
                     .bi1a2t % like .tri1a2t for tri-athlon bg 12/27/93
                     .bi1au
@@ -148,35 +149,35 @@ ad2h % df-bg 1998/02/07 for adhèsion & co
 4bles.
 2blent. % mute syllable: troublent (df) 28/02/94
 1bo
-1bô
+1b\xc3\xb4
 1b2r
 4bre.
 4bres.
 2brent. % mute syllable: palabrent (df) 28/02/94
 1bu
-1bû
+1b\xc3\xbb
 1by
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%c
-1ç
+1\xc3\xa7
 1ca
-1câ
+1c\xc3\xa2
 ca3ou3t2 % for caoutchou... added 3/1/94 df-bg
 1ce
-1cé
-1cè
-1cê
+1c\xc3\xa9
+1c\xc3\xa8
+1c\xc3\xaa
 4ce.
 4ces.
 % words ending with -cent (df) 22/02/94
         2cent.
       ja3cent.
       ac3cent.
-       é3cent.
+       \xc3\xa93cent.
   munifi3cent.
-    réti3cent.
+    r\xc3\xa9ti3cent.
 privatdo3cent.
     inno3cent.
       es3cent.
@@ -191,13 +192,13 @@ privatdo3cent.
 4che.
 4ches.
 2chent. % mute syllable: touchent (df) 22/02/94
-                    .chè2vre3feuille % hyphen disappeared from french 5/2/94
+                    .ch\xc3\xa82vre3feuille % hyphen disappeared from french 5/2/94
 2chg
 ch2l
 4chle.
 4chles.
                     chlo2r3a2c
-                    chlo2r3é2t
+                    chlo2r3\xc3\xa92t
 2chm
 2chn
 2chp
@@ -208,7 +209,7 @@ ch2r
 2cht
 2chw
 1ci
-1cî
+1c\xc3\xae
                     .ci2s1alp
 1c2k
 4ck.
@@ -227,7 +228,7 @@ ch2r
 4cles.
 2clent. % mute syllable: encerclent (df) 28/02/94
 1co
-1cô
+1c\xc3\xb4
                     co1acc
                     co1acq
                     co1a2d
@@ -237,15 +238,15 @@ ch2r
                     co1assur
                     co1au
                     co1ax
-1cœ
-                    co1é2
+1c\xc5\x93
+                    co1\xc3\xa92
                     co1ef
                     co1en
                     co1ex
                     .con4  % missing from nb list
                     .cons4 % missing from nb list
                     .contre1s2c
-                    .contre3maître % hyphen disappeared from french 5/2/94
+                    .contre3ma\xc3\xaetre % hyphen disappeared from french 5/2/94
                     co2nurb
                     .co1o2
                     .co2o3lie
@@ -254,7 +255,7 @@ ch2r
 4cres.
 2crent. % mute syllable: massacrent (df) 28/02/94
 1cu
-1cû
+1c\xc3\xbb
 1cy
 .cul4 % -- as .con4 .cons4 (march 92)
 %-------------------%-----------------------%
@@ -263,19 +264,19 @@ ch2r
 %%d
 1d'
 1da
-1dâ
+1d\xc3\xa2
                     .dacryo1a2
 d1d2h
 1de
-1dé
-1dè
-1dê
+1d\xc3\xa9
+1d\xc3\xa8
+1d\xc3\xaa
 4de.
 4des.
 % words ending with -dent (df) 22/02/94
      2dent.
- déca3dent.
-    é3dent.
+ d\xc3\xa9ca3dent.
+    \xc3\xa93dent.
   cci3dent.
  inci3dent.
 confi3dent.
@@ -286,54 +287,54 @@ chien3dent.
  impu3dent.
   pru3dent.
 %
-                    .dé1a2
-                    .dé1io
-                    .dé1o2
-                    .dé2s % originaly in JD file
-                    %.dé2s1a2 removed 09/17/92 because wrong for the
+                    .d\xc3\xa91a2
+                    .d\xc3\xa91io
+                    .d\xc3\xa91o2
+                    .d\xc3\xa92s % originaly in JD file
+                    %.d\xc3\xa92s1a2 removed 09/17/92 because wrong for the
                     % original JD 500 words test
-                    .dé3s2a3cr
-                    .dés2a3m % .dés2a2mi introduced 09/17/92 bec. i
-                               % can't see why désamidonner ran in JD.
-                               % Moved to .dés2a3m df 12/27/93.
-                    .dé3s2a3tell
-                    .dé3s2astr
-                    .dé3s2c % 1 moved 3 due to .dé2s 09/17/92
-                    %.dé2s1e2 removed 09/17/92 because wrong for the
+                    .d\xc3\xa93s2a3cr
+                    .d\xc3\xa9s2a3m % .d\xc3\xa9s2a2mi introduced 09/17/92 bec. i
+                               % can't see why d\xc3\xa9samidonner ran in JD.
+                               % Moved to .d\xc3\xa9s2a3m df 12/27/93.
+                    .d\xc3\xa93s2a3tell
+                    .d\xc3\xa93s2astr
+                    .d\xc3\xa93s2c % 1 moved 3 due to .d\xc3\xa92s 09/17/92
+                    %.d\xc3\xa92s1e2 removed 09/17/92 because wrong for the
                     % original JD 500 words test
-                    .dé2s1é2
-                    .dé3s2é3gr
-                    .dé3s2ensib
-                    .dé3s2ert
-                    .dé3s2exu
-                    %.dé2s3h removed 09/17/92 because wrong for the
+                    .d\xc3\xa92s1\xc3\xa92
+                    .d\xc3\xa93s2\xc3\xa93gr
+                    .d\xc3\xa93s2ensib
+                    .d\xc3\xa93s2ert
+                    .d\xc3\xa93s2exu
+                    %.d\xc3\xa92s3h removed 09/17/92 because wrong for the
                     % original JD 500 words test
-                    .dé2s1i2
-                    .dé3s2i3d
-                    .dé3s2i3gn
-                    .dé3s2i3li
-                    .dé3s2i3nen
-                    .dé3s2invo
-                    .dé3s2i3r
-                    .dé3s2ist
-                    %.dé2s1o2 removed 09/17/92 because wrong for the
+                    .d\xc3\xa92s1i2
+                    .d\xc3\xa93s2i3d
+                    .d\xc3\xa93s2i3gn
+                    .d\xc3\xa93s2i3li
+                    .d\xc3\xa93s2i3nen
+                    .d\xc3\xa93s2invo
+                    .d\xc3\xa93s2i3r
+                    .d\xc3\xa93s2ist
+                    %.d\xc3\xa92s1o2 removed 09/17/92 because wrong for the
                     % original JD 500 words test
-                    .dé3s2o3dé
-                    .dé2s1œ
-                    .dé3s2o3l
-                    .dé3s2o3pil
-                    .dé3s2orm
-                    .dé3s2orp
-                    .dé3s2oufr
-                    .dé3s2p % 1 moved 3 due to .dé2s 09/17/92
-                    .dé3s2t % 1 moved 3 due to .dé2s 09/17/92
-                    .dé2s1u2n
+                    .d\xc3\xa93s2o3d\xc3\xa9
+                    .d\xc3\xa92s1\xc5\x93
+                    .d\xc3\xa93s2o3l
+                    .d\xc3\xa93s2o3pil
+                    .d\xc3\xa93s2orm
+                    .d\xc3\xa93s2orp
+                    .d\xc3\xa93s2oufr
+                    .d\xc3\xa93s2p % 1 moved 3 due to .d\xc3\xa92s 09/17/92
+                    .d\xc3\xa93s2t % 1 moved 3 due to .d\xc3\xa92s 09/17/92
+                    .d\xc3\xa92s1u2n
                     3d2hal
                     3d2houd
 1di
-1dî
+1d\xc3\xae
                     di2s3cop
-                    .di1a2cé
+                    .di1a2c\xc3\xa9
                     .di1a2cid
                     .di1ald
                     .di1a2mi
@@ -342,14 +343,14 @@ chien3dent.
                     .di2s3h
 2dlent. % mute syllable: jodlent (df) 28/02/94
 1do
-1dô
+1d\xc3\xb4
 1d2r
 4dre.
 4dres.
 2drent. % mute syllable: engendrent (df) 28/02/94
 d1s2
 1du
-1dû
+1d\xc3\xbb
 1dy
                     .dy2s3
                     .dy2s1a2
@@ -362,25 +363,25 @@ d1s2
 %%e
 .e4
 'e4
-.ê4
-'ê4
-.é4
-'é4
-.è4
-'è4
-éd2hi % df-bg 1998/02/07 for rédhibitoire
-                    1é2drie
-                    1é2drique
-                    1é2lectr
-                    1é2lément
+.\xc3\xaa4
+'\xc3\xaa4
+.\xc3\xa94
+'\xc3\xa94
+.\xc3\xa84
+'\xc3\xa84
+\xc3\xa9d2hi % df-bg 1998/02/07 for r\xc3\xa9dhibitoire
+                    1\xc3\xa92drie
+                    1\xc3\xa92drique
+                    1\xc3\xa92lectr
+                    1\xc3\xa92l\xc3\xa9ment
                     .en1a2
                     'en1a2
-                    1é2nerg
+                    1\xc3\xa92nerg
                     e2n1i2vr
                     .en1o2
                     'en1o2
-                    épi2s3cop
-                    épi3s4cope
+                    \xc3\xa9pi2s3cop
+                    \xc3\xa9pi3s4cope
                     e2s3cop
                     .eu2r1a2
                     'eu2r1a2
@@ -393,46 +394,46 @@ d1s2
 %-------------------%-----------------------%
 %%f
 1fa
-1fâ
+1f\xc3\xa2
 1fe
-1fé
-1fè
-1fê
+1f\xc3\xa9
+1f\xc3\xa8
+1f\xc3\xaa
 4fe.
 4fes.
 2fent. % mute syllable: agrafent chauffent (df) 22/02/94
 %
 1fi
-1fî
+1f\xc3\xae
 1f2l
 4fle.
 4fles.
 2flent. % mute syllable: gonflent (df) 28/02/94
 1fo
-1fô
+1f\xc3\xb4
 1f2r
 4fre.
 4fres.
 2frent. % mute syllable: balafrent (df) 28/02/94
 f1s2
 1fu
-1fû
+1f\xc3\xbb
 1fy
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%g
 1ga
-1gâ
+1g\xc3\xa2
 1ge
-1gé
-1gè
-1gê
+1g\xc3\xa9
+1g\xc3\xa8
+1g\xc3\xaa
 4ge.
 4ges.
 % words ending with -gent (df) 22/02/94
        2gent.
-     ré3gent.
+     r\xc3\xa93gent.
   entre3gent.
    indi3gent.
    dili3gent.
@@ -445,7 +446,7 @@ intelli3gent.
     'ar3gent.
     ser3gent.
     ter3gent.
-résur3gent.
+r\xc3\xa9sur3gent.
 %
 1g2ha
 1g2he
@@ -453,7 +454,7 @@ résur3gent.
 1g2ho
 1g2hy
 1gi
-1gî
+1g\xc3\xae
 1g2l
 4gle.
 4gles.
@@ -463,8 +464,8 @@ résur3gent.
   .a2g3nat     % (df) 16/01/02
    a2g3nos     % (df) 16/01/02 (pattern dia2g3n deleted)
   co2g3niti    % (df) 16/01/02
-  'i2g3né      % (df) 16/01/02
-  .i2g3né      % (df) 16/01/02
+  'i2g3n\xc3\xa9      % (df) 16/01/02
+  .i2g3n\xc3\xa9      % (df) 16/01/02
   'i2g3ni      % (df) 16/01/02
   .i2g3ni      % (df) 16/01/02
  .ma2g3nicide  % (df) 16/01/02
@@ -482,13 +483,13 @@ résur3gent.
 4gnes.
 2gnent. % mute syllable: accompagnent (df) 28/02/94
 1go
-1gô
+1g\xc3\xb4
 1g2r
 4gre.
 4gres.
 2grent. % mute syllable: immigrent (df) 28/02/94
 1gu
-1gû
+1g\xc3\xbb
 g1s2
 4gue.
 4gues.
@@ -503,25 +504,25 @@ g1s2
 %-------------------%-----------------------%
 %%h
 1ha
-1hâ
+1h\xc3\xa2
 1he
-1hé
-1hè
-1hê
-                    hémi1é
-                    hémo1p2t
+1h\xc3\xa9
+1h\xc3\xa8
+1h\xc3\xaa
+                    h\xc3\xa9mi1\xc3\xa9
+                    h\xc3\xa9mo1p2t
 4he.
 4hes.
 1hi
-1hî
+1h\xc3\xae
 1ho
-1hô
+1h\xc3\xb4
 1hu
-1hû
+1h\xc3\xbb
 1hy
                     hypera2
                     hypere2
-                    hyperé2
+                    hyper\xc3\xa92
                     hyperi2
                     hypero2
                     hypers2
@@ -529,7 +530,7 @@ g1s2
                     hyperu2
                     hypo1a2
                     hypo1e2 % missing from nb list
-                    hypo1é2
+                    hypo1\xc3\xa92
                     hypo1i2
                     hypo1o2
                     hypo1s2
@@ -540,11 +541,11 @@ g1s2
 %%i
 .i4
 'i4
-.î4
-'î4
+.\xc3\xae4
+'\xc3\xae4
                     i1algi
                     i1arthr
-                    i1è2dre
+                    i1\xc3\xa82dre
 % ill patterns missing from nb list
     il2l
    cil3l
@@ -557,7 +558,7 @@ g1s2
      l3lion
    mil3l
    mil4let
-  émil4l
+  \xc3\xa9mil4l
  semil4l
   rmil4l
  armil5l
@@ -596,14 +597,14 @@ chevil4l
                     'in2augur
                     .in1e2
                     'in1e2
-                    .in1é2
-                    'in1é2
+                    .in1\xc3\xa92
+                    'in1\xc3\xa92
                     .in2effab % missing from nb list
                     'in2effab
-                    .in2é3lucta
-                    'in2é3lucta
-                    .in2é3narra
-                    'in2é3narra
+                    .in2\xc3\xa93lucta
+                    'in2\xc3\xa93lucta
+                    .in2\xc3\xa93narra
+                    'in2\xc3\xa93narra
                     .in2ept
                     'in2ept
                     .in2er
@@ -631,8 +632,8 @@ chevil4l
                     'intera2
                     .intere2
                     'intere2
-                    .interé2
-                    'interé2
+                    .inter\xc3\xa92
+                    'inter\xc3\xa92
                     .interi2
                     'interi2
                     .intero2
@@ -659,17 +660,17 @@ chevil4l
 2jk
 4je.
 4jes.
-2jent. % mute syllable: galèjent (df) 22/02/94
+2jent. % mute syllable: gal\xc3\xa8jent (df) 22/02/94
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%k
 1ka
-1kâ
+1k\xc3\xa2
 1ke
-1ké
-1kè
-1kê
+1k\xc3\xa9
+1k\xc3\xa8
+1k\xc3\xaa
 4ke.
 4kes.
 2kent. % mute syllable: jerkent (df) 22/02/94
@@ -677,32 +678,32 @@ chevil4l
 4kh.
 .kh4
 1ki
-1kî
+1k\xc3\xae
 1ko
-1kô
+1k\xc3\xb4
 1k2r
 1ku
-1kû
+1k\xc3\xbb
 1ky
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%l
 1la
-1lâ
-1là
+1l\xc3\xa2
+1l\xc3\xa0
                     la2w3re
 1le
-1lé
-1lè
-1lê
+1l\xc3\xa9
+1l\xc3\xa8
+1l\xc3\xaa
 4le.
 4les.
 % words ending with -lent (df) 22/02/94
       2lent.
    .ta3lent.
    iva3lent.
-équiva4lent.
+\xc3\xa9quiva4lent.
 monova3lent.
 polyva3lent.
     re3lent.
@@ -711,7 +712,7 @@ polyva3lent.
   inso3lent.
  turbu3lent.
  succu3lent.
-  fécu3lent.
+  f\xc3\xa9cu3lent.
  trucu3lent.
    opu3lent.
  corpu3lent.
@@ -719,24 +720,24 @@ polyva3lent.
  sporu4lent.
 %
 1li
-1lî
+1l\xc3\xae
 1lo
-1lô
+1l\xc3\xb4
 l1s2t
 1lu
-1lû
+1l\xc3\xbb
 1ly
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%m
 1ma
-1mâ
+1m\xc3\xa2
                     .ma2c3k
                     .macro1s2c
                     .ma2l1a2dres
                     .ma2l1a2dro
-                    .ma2l1aisé
+                    .ma2l1ais\xc3\xa9
                     .ma2l1ap
                     .ma2l1a2v
                     .ma2l1en
@@ -745,46 +746,46 @@ l1s2t
                     .ma2l1o2d
                     .ma2r1x % nb (jbb: ?)
 1me
-1mé
-1mè
-1mê
-                    .mé2g1oh
-                    .mé2sa % missing from nb list
-                    .mé3san % missing from nb list
-                    .mé2s1es
-                    .mé2s1i
-                    .mé2s1u2s
-                    .méta1s2ta
+1m\xc3\xa9
+1m\xc3\xa8
+1m\xc3\xaa
+                    .m\xc3\xa92g1oh
+                    .m\xc3\xa92sa % missing from nb list
+                    .m\xc3\xa93san % missing from nb list
+                    .m\xc3\xa92s1es
+                    .m\xc3\xa92s1i
+                    .m\xc3\xa92s1u2s
+                    .m\xc3\xa9ta1s2ta
 4me.
 4mes.
 % words ending with -ment (df) 22/02/94
-       â2ment.
+       \xc3\xa22ment.
        da2ment.
        fa2ment.
    amalga2ment.
       cla2ment.
        ra2ment.
-  tempéra3ment.
+  temp\xc3\xa9ra3ment.
        ta2ment.
     testa3ment.
       qua2ment.
-        è2ment.
-     carê2ment.
+        \xc3\xa82ment.
+     car\xc3\xaa2ment.
  diaphrag2ment.
      ryth2ment.
        ai2ment.
       rai3ment.
-      abî2ment.
-      éci2ment.
+      ab\xc3\xae2ment.
+      \xc3\xa9ci2ment.
      vidi2ment.
     subli2ment.
-      éli2ment.
+      \xc3\xa9li2ment.
      reli2ment.
        mi2ment.
       ani2ment.
      veni2ment.
        ri2ment.
-    détri3ment.
+    d\xc3\xa9tri3ment.
     nutri3ment.
      inti2ment.
      esti2ment.
@@ -794,7 +795,7 @@ l1s2t
      .gem2ment.
        om2ment.
      .com3ment.
-        ô2ment.
+        \xc3\xb42ment.
     slalo2ment.
      chro2ment.
        to2ment.
@@ -807,7 +808,7 @@ l1s2t
        or2ment.
        as2ment.
        au2ment.
-      écu2ment.
+      \xc3\xa9cu2ment.
        fu2ment.
        hu2ment.
     fichu3ment.
@@ -819,62 +820,62 @@ l1s2t
        tu2ment.
 %
 1mi
-1mî
+1m\xc3\xae
                     .milli1am
-                    1m2némo
-                    1m2nès
-                    1m2nési
+                    1m2n\xc3\xa9mo
+                    1m2n\xc3\xa8s
+                    1m2n\xc3\xa9si
 1mo
-1mô
-1mœ
+1m\xc3\xb4
+1m\xc5\x93
                     .mono1a2
                     .mono1e2
-                    .mono1é2
+                    .mono1\xc3\xa92
                     .mono1i2
-                    .mono1ï2dé
+                    .mono1\xc3\xaf2d\xc3\xa9
                     .mono1o2
                     .mono1u2
                     .mono1s2
-                    mon2t3réal % missing from nb list
+                    mon2t3r\xc3\xa9al % missing from nb list
 m1s2
 1mu
-1mû
+1m\xc3\xbb
 1my
-                    moye2n1â2g
+                    moye2n1\xc3\xa22g
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%n
 1na
-1nâ
+1n\xc3\xa2
 1ne
-1né
-1nè
-1nê
+1n\xc3\xa9
+1n\xc3\xa8
+1n\xc3\xaa
 4ne.
 4nes.
 % words ending with -nent (df) 22/02/94
       2nent. % fric-tionnent - syllable muette - bg 27/12/93
-  réma3nent.
+  r\xc3\xa9ma3nent.
   imma3nent.
  perma3nent.
-  .émi3nent.
-préémi3nent.
-proémi3nent.
-surémi3nent.
+  .\xc3\xa9mi3nent.
+pr\xc3\xa9\xc3\xa9mi3nent.
+pro\xc3\xa9mi3nent.
+sur\xc3\xa9mi3nent.
   immi3nent.
  conti3nent.
  perti3nent.
  absti3nent.
 %
 1ni
-1nî
+1n\xc3\xae
 1no
-1nô
-1nœ
+1n\xc3\xb4
+1n\xc5\x93
                     .no2n1obs
 1nu
-1nû
+1n\xc3\xbb
                     n3s2at.
                     n3s2ats.
 n1x
@@ -885,20 +886,20 @@ n1x
 %%o
 .o4
 'o4
-'ô4
-.ô4
-%'\"o2 % mjf % deleted 3/1/94 df-bg
+'\xc3\xb44
+.\xc3\xb44
+%'\\"o2 % mjf % deleted 3/1/94 df-bg
                     o2b3long
                     1octet % missing from nb list
                     '2octet
                     o1d2l
-                    o1è2dre
+                    o1\xc3\xa82dre
                     o1ioni
                     ombud2s3
                     omni1s2
                     o1s2tas
                     o1s2tat
-                    o1s2téro
+                    o1s2t\xc3\xa9ro
                     o1s2tim
                     o1s2tom
                     o1s2trad
@@ -914,22 +915,22 @@ n1x
 %-------------------%-----------------------%
 %%p
 1pa
-1pâ
-                    paléo1é2
+1p\xc3\xa2
+                    pal\xc3\xa9o1\xc3\xa92
                     .pa2n1a2f
-                    .pa2n1a2mé
+                    .pa2n1a2m\xc3\xa9
                     .pa2n1a2ra
                     .pa2n1is
                     .pa2n1o2ph
                     .pa2n1opt
                     .pa2r1a2che
-                    .pa2r1a2chè
+                    .pa2r1a2ch\xc3\xa8
                     .para1s2
-                    .pa2r3hé
+                    .pa2r3h\xc3\xa9
 1pe
-1pé
-1pè
-1pê
+1p\xc3\xa9
+1p\xc3\xa8
+1p\xc3\xaa
 4pe.
 4pes.
 % words ending with -pent (df) 22/02/94
@@ -941,20 +942,20 @@ ser3pent.
 %
                     .pen2ta % pent- or penta- but never pen-ta bg 12/27/93
                     per3h
-                    pé2nul % pé2n1ul moved back 09/17/92 to JD def.
+                    p\xc3\xa92nul % p\xc3\xa92n1ul moved back 09/17/92 to JD def.
                     .pe4r
                     .per1a2
                     .per1e2
-                    .per1é2
+                    .per1\xc3\xa92
                     .per1i2
                     .per1o2
                     .per1u2
-                    pé1r2é2q % 2r1 moved 09/17/92 to 1r2(it was a typo)
-                    .péri1os
-                    .péri1s2
-                    .péri2s3s
-                    .péri2s3ta
-                    .péri1u2
+                    p\xc3\xa91r2\xc3\xa92q % 2r1 moved 09/17/92 to 1r2(it was a typo)
+                    .p\xc3\xa9ri1os
+                    .p\xc3\xa9ri1s2
+                    .p\xc3\xa9ri2s3s
+                    .p\xc3\xa9ri2s3ta
+                    .p\xc3\xa9ri1u2
 1p2h
 .ph4
 4ph.
@@ -972,27 +973,27 @@ ph2r
 4phres.
 2phs
 2pht
-                    3ph2talé
+                    3ph2tal\xc3\xa9
                     3ph2tis
 %%%% Here is an example of a pb involving phonetic and etymologic patterns 5/94
 %%%%                .phyto3ph2 % originaly, but wrong for phy-toph-thora   9/92
 %%%%                .phy2topha % for -pharmacie but wrong for phyto-biol.. 5/94
 1pi
-1pî
+1p\xc3\xae
 1p2l
 4ple.
 4ples.
 2plent. % mute syllable: accouplent (df) 28/02/94
                     .pluri1a
-                    1p2né
+                    1p2n\xc3\xa9
                     1p2neu
 1po
-1pô
+1p\xc3\xb4
                     po1astre
                     poly1a2
                     poly1e2
-                    poly1é2
-                    poly1è2
+                    poly1\xc3\xa92
+                    poly1\xc3\xa82
                     poly1i2
                     poly1o2
                     poly1s2
@@ -1007,26 +1008,26 @@ ph2r
 4pre.
 4pres.
 2prent. % mute syllable: empourprent (df) 28/02/94
-                    .pré1a2
-                    .pré2a3la % missing from nb list
-                    .pré2au
-                    .pré1é2
-                    .pré1e2
-                    .pré1i2
-                    .pré1o2
-                    .pré1u2
-                    .pré1s2
-                    .pro1é2
-                    .pro1s2cé
+                    .pr\xc3\xa91a2
+                    .pr\xc3\xa92a3la % missing from nb list
+                    .pr\xc3\xa92au
+                    .pr\xc3\xa91\xc3\xa92
+                    .pr\xc3\xa91e2
+                    .pr\xc3\xa91i2
+                    .pr\xc3\xa91o2
+                    .pr\xc3\xa91u2
+                    .pr\xc3\xa91s2
+                    .pro1\xc3\xa92
+                    .pro1s2c\xc3\xa9
                     pro2s3tat
                     .prou3d2h
                     1p2sych
                     .psycho1a2n
-                    1p2tèr
-                    1p2tér
+                    1p2t\xc3\xa8r
+                    1p2t\xc3\xa9r
 1pu
                     .pud1d2l
-1pû
+1p\xc3\xbb
 1py
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
@@ -1037,33 +1038,33 @@ ph2r
 4ques.
 % words ending with -quent (df) 22/02/94
         2quent.
-     é3quent.
-   élo3quent.
+     \xc3\xa93quent.
+   \xc3\xa9lo3quent.
 grandilo3quent.
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%r
 1ra
-1râ
+1r\xc3\xa2
                     radio1a2 % missing from nb list
 1re
-1ré
-1rè
-1rê
-                    .ré1a2
-                    .ré2a3le
-                    .ré2a3lis
-                    .ré2a3lit
-                    .ré2aux
-                    .ré1é2
-                    .ré1e2
-                    .ré2el
-                    .ré2er
-                    .ré2èr
-                    .ré1i2
-                    .ré2i3fi
-                    .ré1o2
+1r\xc3\xa9
+1r\xc3\xa8
+1r\xc3\xaa
+                    .r\xc3\xa91a2
+                    .r\xc3\xa92a3le
+                    .r\xc3\xa92a3lis
+                    .r\xc3\xa92a3lit
+                    .r\xc3\xa92aux
+                    .r\xc3\xa91\xc3\xa92
+                    .r\xc3\xa91e2
+                    .r\xc3\xa92el
+                    .r\xc3\xa92er
+                    .r\xc3\xa92\xc3\xa8r
+                    .r\xc3\xa91i2
+                    .r\xc3\xa92i3fi
+                    .r\xc3\xa91o2
                     .re1s2
                     .re2s3cap
                     .re2s3cisi % for res-cision  09/17/92 (missing from nb)
@@ -1081,8 +1082,8 @@ grandilo3quent.
                     .re3s4tag
                     .re3s4tand
                     .re3s4tat
-                    .re3s4tén
-                    .re3s4tér
+                    .re3s4t\xc3\xa9n
+                    .re3s4t\xc3\xa9r
                     .re3s4tim
                     .re3s4tip
                     .re3s4toc
@@ -1093,18 +1094,18 @@ grandilo3quent.
                     .re4s5trin
                     .re3s4tu
                     .re3s4ty
-                    .réu2 %.ré1u2 % pattern rejected 12/2/92
-                            % (don't hyphenate as ré-union nor réu-nion)
-                    .ré2uss
-                    .rétro1a2
+                    .r\xc3\xa9u2 %.r\xc3\xa91u2 % pattern rejected 12/2/92
+                            % (don't hyphenate as r\xc3\xa9-union nor r\xc3\xa9u-nion)
+                    .r\xc3\xa92uss
+                    .r\xc3\xa9tro1a2
 4re.
 4res.
 % words ending with -rent (df) 22/02/94
-       2rent. % es-pèrent - syllable muette - bg 27/12/93
+       2rent. % es-p\xc3\xa8rent - syllable muette - bg 27/12/93
     .pa3rent.
    appa3rent.
 transpa3rent.
-    é3rent.
+    \xc3\xa93rent.
     tor3rent.
     cur3rent.
 %
@@ -1114,25 +1115,25 @@ transpa3rent.
                     2r3heur
                     2r3hydr
 1ri
-1rî
+1r\xc3\xae
 1ro
-1rô
+1r\xc3\xb4
 1ru
-1rû
+1r\xc3\xbb
 1ry
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
 %-------------------%-----------------------%
 %%s
 1sa
-1sâ
+1s\xc3\xa2
 .sch4
                     1s2caph
-                    1s2clér
+                    1s2cl\xc3\xa9r
                     1s2cop
  1s2ch
 e2s3ch
-i2s3ché
+i2s3ch\xc3\xa9
 i2s3chia
 i2s3chio
 4sch.
@@ -1140,16 +1141,16 @@ i2s3chio
 4sches.
 2schs
 1se
-1sé
-1sè
-1sê
+1s\xc3\xa9
+1s\xc3\xa8
+1s\xc3\xaa
                     sesqui1a2
 4se.
 4ses.
 % words ending with -sent (df) 22/02/94
     2sent. % massent - syllable muette - bg 27/12/93
   ab3sent.
- pré3sent.
+ pr\xc3\xa93sent.
 .res3sent.
 %
 .seu2le % jbb
@@ -1164,22 +1165,22 @@ i2s3chio
 2shr
 2shs
 1si
-1sî
+1s\xc3\xae
                     1s2lav
                     1s2lov
 1so
-1sô
-1sœ
+1s\xc3\xb4
+1s\xc5\x93
                     1s2patia
                     1s2perm
                     1s2por
-                    1s2phèr
-                    1s2phér
+                    1s2ph\xc3\xa8r
+                    1s2ph\xc3\xa9r
                     1s2piel
                     1s2piros
                     1s2tandard
                     1s2tein
-                    stéréo1s2
+                    st\xc3\xa9r\xc3\xa9o1s2
                     1s2tigm
                     1s2tock
                     1s2tomos
@@ -1187,11 +1188,11 @@ i2s3chio
                     1s2tructu
                     1s2tyle
 1su
-1sû
+1s\xc3\xbb
                     .su2b1a2
                     .su3b2alt
-                    .su2b1é2
-                    .su3b2é3r
+                    .su2b1\xc3\xa92
+                    .su3b2\xc3\xa93r
                     .su2b1in
                     .su2b3limin
                     .su2b3lin
@@ -1208,7 +1209,7 @@ i2s3chio
                     .su3r2eau
                     .su3r2ell
                     .su3r2et
-                    .su2r1é2
+                    .su2r1\xc3\xa92
                     .su2r3h
                     .su2r1i2m
                     .su2r1inf
@@ -1221,31 +1222,31 @@ i2s3chio
 %-------------------%-----------------------%
 %%t
 1ta
-1tâ
-1tà
+1t\xc3\xa2
+1t\xc3\xa0
                     tachy1a2
                     tchin3t2
 1te
-1té
-1tè
-1tê
-                    télé1e2
-                    télé1i2
-                    télé1o2b
-                    télé1o2p
-                    télé1s2
+1t\xc3\xa9
+1t\xc3\xa8
+1t\xc3\xaa
+                    t\xc3\xa9l\xc3\xa91e2
+                    t\xc3\xa9l\xc3\xa91i2
+                    t\xc3\xa9l\xc3\xa91o2b
+                    t\xc3\xa9l\xc3\xa91o2p
+                    t\xc3\xa9l\xc3\xa91s2
 4te.
 4tes.
 % words ending with -tent (df) 22/02/94
         2tent. % mentent - syllable muette - bg 27/12/93
      .la3tent.
      .pa3tent.
-   compé3tent.
-     éni3tent.
-   mécon3tent.
+   comp\xc3\xa93tent.
+     \xc3\xa9ni3tent.
+   m\xc3\xa9con3tent.
   omnipo3tent.
 ventripo3tent.
-  équipo3tent.
+  \xc3\xa9quipo3tent.
     impo3tent.
      mit3tent.
 %
@@ -1264,9 +1265,9 @@ th2r
 4thres.
 2ths
 1ti
-1tî
+1t\xc3\xae
 1to
-1tô
+1t\xc3\xb4
 1t2r
                     tran2s1a2
                     tran3s2act
@@ -1284,7 +1285,7 @@ th2r
                     .tri1o2n
                     t1t2l
 1tu
-1tû
+1t\xc3\xbb
 tung2s3
 1ty
 %-------------------%-----------------------%
@@ -1293,8 +1294,8 @@ tung2s3
 %%u
 .u4
 'u4
-.û4
-'û4
+.\xc3\xbb4
+'\xc3\xbb4
                     uni1o2v
                     uni1a2x
                     u2s3tr
@@ -1303,12 +1304,12 @@ tung2s3
 %-------------------%-----------------------%
 %%v
 1va
-1vâ
+1v\xc3\xa2
 1ve
-1vé
-1vè
-1vê
-                    vélo1s2ki
+1v\xc3\xa9
+1v\xc3\xa8
+1v\xc3\xaa
+                    v\xc3\xa9lo1s2ki
 4ve.
 4ves.
 % words ending with -vent (df) 22/02/94
@@ -1317,16 +1318,16 @@ conni3vent.
  .sou3vent.
 %
 1vi
-1vî
+1v\xc3\xae
 1vo
-1vô
+1v\xc3\xb4
                     vol2t1amp
 1v2r
 4vre.
 4vres.
 2vrent. % mute syllable: recouvrent (df) 28/02/94
 1vu
-1vû
+1v\xc3\xbb
 1vy
 %-------------------%-----------------------%
 % phonetic patterns % etymological patterns %
@@ -1361,8 +1362,8 @@ conni3vent.
 %%z
 1za
 1ze
-1zé
-1zè
+1z\xc3\xa9
+1z\xc3\xa8
 4ze.
 4zes.
 % words ending with -zent (df) 22/02/94
@@ -1377,7 +1378,7 @@ privatdo3zent.
 
 ''';
 
-/// SHA-1 (hex) dos bytes UTF-8 de [kHyphFrSource].
+/// SHA-1 (hex) dos bytes de [kHyphFrUtf8].
 const String kHyphFrSha1 = '9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645';
 
 /// Mínimo de letras antes do primeiro hífen (`hyphenmins`).

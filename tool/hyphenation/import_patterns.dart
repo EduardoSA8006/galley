@@ -3,10 +3,18 @@
 /// Uso: `dart run tool/hyphenation/import_patterns.dart <dir>`, onde `<dir>`
 /// contém os `hyph-<idioma>.tex` do hyph-utf8 (ver
 /// `lib/src/features/layout/data/hyphenation/ORIGEM.md`). Para cada idioma,
-/// grava `lib/src/features/layout/data/hyphenation/hyph_<idioma>.dart` com o
-/// arquivo `.tex` **verbatim** numa string crua, o SHA-1 dele e os mínimos
+/// grava `lib/src/features/layout/data/hyphenation/hyph_<idioma>.dart` com os
+/// **bytes UTF-8 do `.tex`, sem modificação**, numa string de um byte por
+/// unidade de código (0–255), o SHA-1 desses bytes e os mínimos
 /// `left`/`right` de composição tirados dos metadados `hyphenmins` do próprio
-/// cabeçalho. Recusa arquivo que não caiba numa string crua `r'''…'''`.
+/// cabeçalho.
+///
+/// Por que bytes e não o texto: o AOT guarda em UTF-16 (2 bytes/caractere)
+/// toda string com algum caractere acima de U+00FF — bastam as aspas “ ” da
+/// licença do alemão para dobrar o custo no APK. Uma string só com unidades
+/// 0–255 fica em Latin-1 (1 byte/unidade), e os bytes UTF-8 cabem nela 1:1
+/// (base64 custaria 4/3; lista `const` de inteiros, 4 bytes ou mais por
+/// elemento). O hifenizador decodifica com `utf8.decode(s.codeUnits)`.
 ///
 /// Fica fora do pacote publicado (`.pubignore`).
 library;
@@ -38,18 +46,6 @@ void main(List<String> args) {
     final file = File('${args[0]}/hyph-$lang.tex');
     final bytes = file.readAsBytesSync();
     final source = utf8.decode(bytes);
-    if (source.contains("'''") || source.endsWith("'")) {
-      stderr.writeln(
-        "${file.path}: contém ''' ou termina em '; não cabe em r'''…'''",
-      );
-      exitCode = 65;
-      return;
-    }
-    if (source.contains('\r')) {
-      stderr.writeln('${file.path}: tem CR; a string crua não o preservaria');
-      exitCode = 65;
-      return;
-    }
     final (left, right) = _hyphenMins(source, file.path);
     final digest = sha1(bytes)
         .map((b) => b.toRadixString(16).padLeft(2, '0'))
@@ -60,11 +56,12 @@ void main(List<String> args) {
       '// GERADO por tool/hyphenation/import_patterns.dart — não editar.\n'
       '// Origem, commit e licença: ORIGEM.md (mesmo diretório).\n'
       '\n'
-      '/// Padrões de hifenização `hyph-$lang.tex` do hyph-utf8, byte a byte\n'
-      '/// iguais ao original (licença no cabeçalho do próprio texto).\n'
-      "const String kHyph${name}Source = r'''$source''';\n"
+      '/// Bytes UTF-8 de `hyph-$lang.tex` (hyph-utf8), um por unidade de\n'
+      '/// código (0–255), byte a byte iguais ao original (licença no\n'
+      '/// cabeçalho do próprio texto). Texto: `utf8.decode(…codeUnits)`.\n'
+      "const String kHyph${name}Utf8 = '''${_latin1Literal(bytes)}''';\n"
       '\n'
-      '/// SHA-1 (hex) dos bytes UTF-8 de [kHyph${name}Source].\n'
+      '/// SHA-1 (hex) dos bytes de [kHyph${name}Utf8].\n'
       "const String kHyph${name}Sha1 = '$digest';\n"
       '\n'
       '/// Mínimo de letras antes do primeiro hífen (`hyphenmins`).\n'
@@ -77,7 +74,7 @@ void main(List<String> args) {
     stdout.writeln('${out.path}: sha1 $digest, left $left, right $right');
   }
   // Formata como o CI exige (`dart format --set-exit-if-changed`): a
-  // string em si não muda, só a quebra antes de `r'''`.
+  // string em si não muda, só a quebra antes de `'''`.
   final format = Process.runSync('dart', [
     'format',
     for (final out in outputs) out.path,
@@ -139,6 +136,35 @@ void main(List<String> args) {
   }
   return (left, right);
 }
+
+/// Corpo de um literal `'''…'''` (não cru) cujas unidades de código são
+/// exatamente [bytes]: ASCII imprimível e `\n` literais; `\\`, `\$` e o
+/// `'` que formaria `'''` (ou fecharia o literal) escapados; o resto em
+/// `\xHH`. O primeiro byte em branco também vai escapado, para a regra de
+/// "primeira linha em branco" do literal multilinha não o descartar.
+String _latin1Literal(List<int> bytes) {
+  final out = StringBuffer();
+  for (var i = 0; i < bytes.length; i++) {
+    final b = bytes[i];
+    final last = i == bytes.length - 1;
+    if (i == 0 && (b == 0x0A || b == 0x20 || b == 0x09)) {
+      out.write(_hex(b));
+    } else if (b == 0x5C) {
+      out.write(r'\\');
+    } else if (b == 0x24) {
+      out.write(r'\$');
+    } else if (b == 0x27 && (last || bytes[i + 1] == 0x27)) {
+      out.write(_hex(b));
+    } else if (b == 0x0A || (b >= 0x20 && b <= 0x7E)) {
+      out.writeCharCode(b);
+    } else {
+      out.write(_hex(b));
+    }
+  }
+  return out.toString();
+}
+
+String _hex(int b) => '\\x${b.toRadixString(16).padLeft(2, '0')}';
 
 String _camel(String snake) =>
     snake.split('_').map((p) => p[0].toUpperCase() + p.substring(1)).join();

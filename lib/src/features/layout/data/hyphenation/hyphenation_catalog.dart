@@ -2,6 +2,8 @@
 /// de-1996), por etiqueta de idioma.
 library;
 
+import 'dart:convert';
+
 import 'package:galley/src/features/layout/data/hyphenation/hyph_de_1996.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_en_us.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_es.dart';
@@ -43,27 +45,27 @@ abstract final class HyphenationCatalog {
 
   static Hyphenator _build(String key) => switch (key) {
     'pt' => LiangHyphenator.fromTex(
-      kHyphPtSource,
+      utf8.decode(kHyphPtUtf8.codeUnits),
       leftMin: kHyphPtLeftMin,
       rightMin: kHyphPtRightMin,
     ),
     'en-us' => LiangHyphenator.fromTex(
-      kHyphEnUsSource,
+      utf8.decode(kHyphEnUsUtf8.codeUnits),
       leftMin: kHyphEnUsLeftMin,
       rightMin: kHyphEnUsRightMin,
     ),
     'es' => LiangHyphenator.fromTex(
-      kHyphEsSource,
+      utf8.decode(kHyphEsUtf8.codeUnits),
       leftMin: kHyphEsLeftMin,
       rightMin: kHyphEsRightMin,
     ),
     'fr' => LiangHyphenator.fromTex(
-      kHyphFrSource,
+      utf8.decode(kHyphFrUtf8.codeUnits),
       leftMin: kHyphFrLeftMin,
       rightMin: kHyphFrRightMin,
     ),
     _ => LiangHyphenator.fromTex(
-      kHyphDe1996Source,
+      utf8.decode(kHyphDe1996Utf8.codeUnits),
       leftMin: kHyphDe1996LeftMin,
       rightMin: kHyphDe1996RightMin,
     ),
