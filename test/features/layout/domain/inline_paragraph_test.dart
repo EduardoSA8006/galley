@@ -48,6 +48,7 @@ InlineParagraph paragraphOf(
   DiagnosticSink sink = const NullDiagnosticSink(),
   int index = 0,
   AtomicSize? atomicSize,
+  double viewportWidth = 448,
 }) {
   final c = chapter(body, css: css, prefs: prefs);
   return buildInlineParagraph(
@@ -55,6 +56,8 @@ InlineParagraph paragraphOf(
     c.styled,
     c.document.tree,
     containingWidth: kTestContentWidth,
+    viewportWidth: viewportWidth,
+    viewportHeight: 624,
     fonts: fonts,
     measurer: FakeTextMeasurer(),
     bookLanguage: bookLanguage,
@@ -89,6 +92,19 @@ void main() {
       expect(p.spec.text, '￼aaaa');
       expect(p.spec.placeholders.single.width, 0);
       expect(p.indent, -10);
+    });
+
+    test('vw sobre a página e calc(1em + 5vw)', () {
+      final vw = paragraphOf(
+        '<p style="text-indent:10vw">aaaa</p>',
+        viewportWidth: 600,
+      );
+      expect(vw.spec.placeholders.single.width, closeTo(60, 1e-9));
+      final calc = paragraphOf(
+        '<p style="text-indent:calc(1em + 5vw)">aaaa</p>',
+        viewportWidth: 600,
+      );
+      expect(calc.spec.placeholders.single.width, closeTo(46, 1e-9));
     });
 
     test('percentual sobre a largura do contêiner', () {
@@ -138,6 +154,22 @@ void main() {
     test('nowrap colapsa e troca espaço por U+00A0', () {
       final p = paragraphOf('<p style="white-space:nowrap">a   b</p>');
       expect(p.spec.text, 'a b');
+    });
+
+    test('quebra forçada no fim do bloco não abre linha vazia', () {
+      final m = FakeTextMeasurer();
+      final br = paragraphOf('<p>a<br/></p>');
+      expect(br.spec.text, 'a');
+      expect(m.layout(br.spec, kTestContentWidth).lineCount, 1);
+      final pre = paragraphOf('<pre>x\n</pre>');
+      expect(pre.spec.text, 'x');
+      expect(m.layout(pre.spec, kTestContentWidth).lineCount, 1);
+      final two = paragraphOf('<p>a<br/><br/></p>');
+      expect(two.spec.text, 'a\n');
+      expect(m.layout(two.spec, kTestContentWidth).lineCount, 2);
+      // O mapa de origem continua coerente sem o \n tirado.
+      expect(br.source.nodeOffsetAt(0), 0);
+      expect(br.source.offsetOf(br.source.nodeAt(0), 1), 1);
     });
 
     test('<br> vira \\n sem os espaços em volta', () {
@@ -310,6 +342,8 @@ void main() {
         c.styled,
         c.document.tree,
         containingWidth: kTestContentWidth,
+        viewportWidth: 448,
+        viewportHeight: 624,
         fonts: const FontContext(fallbackFamilies: ['Noto Sans']),
         measurer: FakeTextMeasurer(),
         sink: const NullDiagnosticSink(),
@@ -391,6 +425,36 @@ void main() {
       expect(p.source.offsetOf(p.source.nodeAt(0), 3), 3);
     });
 
+    test('próximo ponto visível: âncora vazia, nó oculto, espaço', () {
+      final c = chapter(
+        '<p>um <a id="x"></a>dois<span style="display:none">zz</span>'
+        ' três  quatro</p>',
+      );
+      final p = buildInlineParagraph(
+        inlineBoxes(c).single,
+        c.styled,
+        c.document.tree,
+        containingWidth: kTestContentWidth,
+        viewportWidth: 448,
+        viewportHeight: 624,
+        fonts: const FontContext(),
+        measurer: FakeTextMeasurer(),
+        sink: const NullDiagnosticSink(),
+      );
+      expect(p.spec.text, 'um dois três quatro');
+      final tree = c.document.tree;
+      final anchor = tree.elementById('x')!;
+      expect(p.source.offsetOf(anchor, 0), 3); // "d" de "dois"
+      final span = tree.nextSiblingOf(tree.nextSiblingOf(anchor));
+      expect(tree.localNameOf(span), 'span');
+      expect(p.source.offsetOf(span, 0), 7); // o espaço depois de "dois"
+      expect(p.source.offsetOf(tree.firstChildOf(span), 1), 7);
+      final last = tree.nextSiblingOf(span);
+      // " três  quatro": o 2º espaço (deslocamento 6) foi colapsado.
+      expect(p.source.offsetOf(last, 6), 13); // "q"
+      expect(p.source.offsetOf(last, 100), p.spec.text.length);
+    });
+
     test('U+FFFC do sup vale o elemento; dentro dele cai no U+FFFC', () {
       final c = chapter('<p>a<sup>12</sup>b</p>');
       final p = buildInlineParagraph(
@@ -398,6 +462,8 @@ void main() {
         c.styled,
         c.document.tree,
         containingWidth: kTestContentWidth,
+        viewportWidth: 448,
+        viewportHeight: 624,
         fonts: const FontContext(),
         measurer: FakeTextMeasurer(),
         sink: const NullDiagnosticSink(),
@@ -421,6 +487,8 @@ void main() {
         c.styled,
         c.document.tree,
         containingWidth: kTestContentWidth,
+        viewportWidth: 448,
+        viewportHeight: 624,
         fonts: const FontContext(),
         measurer: FakeTextMeasurer(),
         sink: const NullDiagnosticSink(),
@@ -437,8 +505,9 @@ void main() {
       expect(p.source.nodeAt(3), second);
       expect(p.source.nodeOffsetAt(3), 0);
       expect(p.source.offsetOf(second, 1), 7);
-      // Espaço colapsado (o segundo) cai no caractere anterior que ficou.
-      expect(p.source.offsetOf(first, 3), 2);
+      // Espaço colapsado (o segundo) cai no próximo ponto visível ("c";
+      // o texto gerado não vem do documento).
+      expect(p.source.offsetOf(first, 3), 6);
     });
   });
 }

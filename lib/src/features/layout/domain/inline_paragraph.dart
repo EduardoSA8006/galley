@@ -80,7 +80,9 @@ final class SourceMap {
     this._pieceNode,
     this._pieceStart,
     this._pieceFixed,
+    this._pieceEnd,
     this._logicalCount,
+    this._length,
     this._fallbackNode,
   );
 
@@ -94,7 +96,14 @@ final class SourceMap {
   final Int32List _pieceNode;
   final Int32List _pieceStart;
   final Uint8List _pieceFixed;
+
+  /// Primeiro nó depois da subárvore do elemento de um U+FFFC (−1 nos
+  /// demais trechos).
+  final Int32List _pieceEnd;
   final int _logicalCount;
+
+  /// Comprimento do texto do parágrafo.
+  final int _length;
 
   /// Nó de um parágrafo sem nenhum caractere do documento (o bloco).
   final int _fallbackNode;
@@ -116,9 +125,11 @@ final class SourceMap {
   }
 
   /// Posição no texto do parágrafo da posição de origem ([node],
-  /// [nodeOffset]): o último caractere que vem de uma posição até ela (um
-  /// espaço colapsado cai no caractere anterior que ficou; dentro de um
-  /// ruby ou `sup`, no U+FFFC dele); 0 antes de tudo.
+  /// [nodeOffset]): o **próximo ponto visível** — o primeiro caractere que
+  /// vem de uma posição a partir dela. Uma âncora vazia, um nó oculto
+  /// (`display: none`) ou um espaço colapsado caem no caractere seguinte;
+  /// dentro de um ruby, `sup` ou caixa atômica, no U+FFFC dele; depois de
+  /// tudo, o fim do texto.
   int offsetOf(int node, int nodeOffset) {
     final n = _pieceNode.length;
     var lo = 0;
@@ -135,19 +146,26 @@ final class SourceMap {
       }
     }
     final piece = lo - 1;
-    if (piece < 0) return 0;
-    final start = _pieceLogical[piece];
-    final length =
-        (piece + 1 < n ? _pieceLogical[piece + 1] : _logicalCount) - start;
-    int logical;
-    if (_pieceFixed[piece] != 0) {
-      logical = start;
-    } else if (_pieceNode[piece] == node) {
-      logical = start + math.min(nodeOffset - _pieceStart[piece], length - 1);
-    } else {
-      logical = start + length - 1;
+    if (piece >= 0) {
+      final start = _pieceLogical[piece];
+      final pieceStart = _pieceStart[piece];
+      if (_pieceFixed[piece] != 0) {
+        final end = _pieceEnd[piece];
+        final covers = end >= 0
+            ? node < end
+            : _pieceNode[piece] == node && nodeOffset == pieceStart;
+        if (covers) return _paragraphOffsetOf(start);
+      } else if (_pieceNode[piece] == node) {
+        final length =
+            (piece + 1 < n ? _pieceLogical[piece + 1] : _logicalCount) - start;
+        if (nodeOffset - pieceStart < length) {
+          return _paragraphOffsetOf(start + nodeOffset - pieceStart);
+        }
+      }
     }
-    return _paragraphOffsetOf(logical);
+    // Próximo trecho visível.
+    if (piece + 1 >= n) return _length;
+    return _paragraphOffsetOf(_pieceLogical[piece + 1]);
   }
 
   int _logicalAt(int offset) {
@@ -290,15 +308,25 @@ final class InlineParagraph {
 ///   [hyphenation] (sem ele, `auto` vale como `manual`); `none` tira os
 ///   U+00AD do texto. Não hifeniza texto que não quebra (`nowrap`, `pre`).
 ///
+/// `vw`/`vh` (também dentro de `calc()`) em `text-indent`,
+/// `letter-spacing`, `word-spacing` e `vertical-align` são sobre
+/// [viewportWidth] × [viewportHeight] — as mesmas bases do SP4 (a página
+/// do `StyleEnvironment`).
+///
+/// Uma quebra forçada no fim da caixa (`<br>` final, `\n` final de `pre`)
+/// só termina a linha corrente, sem linha vazia (como no navegador); duas
+/// seguidas geram uma linha vazia.
+///
 /// Simplificações: a decoração de texto se propaga só dos elementos em
-/// linha abertos na caixa (e do bloco); `vw`/`vh` em `text-indent`,
-/// `letter-spacing`, `word-spacing` e `vertical-align` valem 0; `%` de
-/// `word-spacing` é sobre 1/4 em (a largura típica do espaço).
+/// linha abertos na caixa (e do bloco); `%` de `word-spacing` é sobre 1/4
+/// em (a largura típica do espaço).
 InlineParagraph buildInlineParagraph(
   InlineContentBox box,
   StyledDocument styled,
   DocumentTree tree, {
   required double containingWidth,
+  required double viewportWidth,
+  required double viewportHeight,
   required FontContext fonts,
   required TextMeasurer measurer,
   String? bookLanguage,
@@ -316,6 +344,8 @@ InlineParagraph buildInlineParagraph(
     sink: sink,
     atomicSize: atomicSize,
     blockNode: box.node,
+    viewportWidth: viewportWidth,
+    viewportHeight: viewportHeight,
   );
   return ctx.build(box, containingWidth);
 }
@@ -344,6 +374,8 @@ final class _Context {
     required this.sink,
     required this.atomicSize,
     required this.blockNode,
+    required this.viewportWidth,
+    required this.viewportHeight,
   }) : blockStyleIndex = _styleIndexOf(styled, blockNode),
        _xmlLang = tree.names.lookup(Namespaces.xml, 'lang'),
        _htmlLang = tree.names.lookup(Namespaces.none, 'lang');
@@ -359,6 +391,25 @@ final class _Context {
 
   /// Elemento do bloco.
   final int blockNode;
+
+  /// Base de `vw` (a mesma do SP4: a largura da página do
+  /// `StyleEnvironment`).
+  final double viewportWidth;
+
+  /// Base de `vh`.
+  final double viewportHeight;
+
+  /// [v] em px (`%` sobre [percentBase], `vw`/`vh` sobre a página); 0 se
+  /// não for comprimento ou não for finito.
+  double length(CssValue v, double percentBase) {
+    final px = resolveLength(
+      v,
+      percentBase: percentBase,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
+    );
+    return px.isFinite ? px : 0;
+  }
 
   /// Estilo do bloco ou −1 (vale o estilo inicial).
   final int blockStyleIndex;
@@ -449,8 +500,8 @@ final class _Context {
         _ => 400,
       },
       italic: style == CssKeywords.italic || style == CssKeywords.oblique,
-      letterSpacing: _spacing(s[PropertyId.letterSpacing], fontSize),
-      wordSpacing: _spacing(s[PropertyId.wordSpacing], fontSize / 4),
+      letterSpacing: length(s[PropertyId.letterSpacing], fontSize),
+      wordSpacing: length(s[PropertyId.wordSpacing], fontSize / 4),
       lineHeight: switch (lineHeight) {
         CssNumber(:final value) => value,
         CssLength(:final px) when fontSize > 0 => px / fontSize,
@@ -475,13 +526,8 @@ final class _Context {
 
     var indent = 0.0;
     if (box.startsBlock) {
-      final v = resolveLength(
-        block[PropertyId.textIndent],
-        percentBase: containingWidth,
-        viewportWidth: double.nan,
-        viewportHeight: double.nan,
-      );
-      if (v.isFinite && v != 0) {
+      final v = length(block[PropertyId.textIndent], containingWidth);
+      if (v != 0) {
         sink
           ..unit(_objectReplacement, baseStyle)
           ..ignore()
@@ -504,6 +550,7 @@ final class _Context {
       blockDeco,
       box.node,
     ).run(box.segments, 0, box.segments.length, allowShift: true);
+    sink.dropTrailingLineFeed();
 
     final firstLineIndex = box.startsBlock ? box.firstLineStyle : null;
     return InlineParagraph(
@@ -553,6 +600,15 @@ final class _Context {
     };
   }
 
+  /// Primeiro nó (pré-ordem) depois da subárvore de [element].
+  int subtreeEnd(int element) {
+    for (var n = element; n >= 0; n = tree.parentOf(n)) {
+      final next = tree.nextSiblingOf(n);
+      if (next >= 0) return next;
+    }
+    return tree.nodeCount;
+  }
+
   /// Mede [spec] numa linha só: largura, altura e ascent da 1ª linha.
   ({double width, double height, double ascent}) measureLine(
     ParagraphSpec spec,
@@ -578,18 +634,6 @@ TextDirectionSpec _direction(ComputedStyle s) =>
 int _keyword(CssValue v) => v is CssKeyword ? v.id : -1;
 
 double _px(CssValue v) => v is CssLength ? v.px : 0;
-
-/// `letter-spacing`/`word-spacing` em px (`normal` = 0); `%` sobre
-/// [percentBase].
-double _spacing(CssValue v, double percentBase) {
-  final px = resolveLength(
-    v,
-    percentBase: percentBase,
-    viewportWidth: double.nan,
-    viewportHeight: double.nan,
-  );
-  return px.isFinite ? px : 0;
-}
 
 /// Máscara de `text-decoration-line`: 1 sublinhado, 2 sobrelinha, 4
 /// tachado.
@@ -680,6 +724,7 @@ final class _TextSink {
   final List<int> _pieceNode = [];
   final List<int> _pieceStart = [];
   final List<int> _pieceFixed = [];
+  final List<int> _pieceEnd = [];
   int _logical = 0;
 
   int get length => units.length;
@@ -701,11 +746,15 @@ final class _TextSink {
 
   /// A última unidade vem de ([node], [offset]); [fixed] = a posição não
   /// avança com o trecho (elemento, expansão).
-  void source(int node, int offset, {bool fixed = false}) {
+  ///
+  /// [subtreeEnd] (U+FFFC de um elemento) é o primeiro nó depois da
+  /// subárvore dele: posições dentro dela caem no U+FFFC.
+  void source(int node, int offset, {bool fixed = false, int subtreeEnd = -1}) {
     if (!track) return;
     final n = _pieceNode.length;
     final extends_ =
         !fixed &&
+        subtreeEnd < 0 &&
         n > 0 &&
         _pieceFixed[n - 1] == 0 &&
         _pieceNode[n - 1] == node &&
@@ -715,8 +764,30 @@ final class _TextSink {
       _pieceNode.add(node);
       _pieceStart.add(offset);
       _pieceFixed.add(fixed ? 1 : 0);
+      _pieceEnd.add(subtreeEnd);
     }
     _logical++;
+  }
+
+  /// Tira um `\n` final (quebra forçada no fim do bloco não abre linha).
+  void dropTrailingLineFeed() {
+    if (units.isEmpty || units.last != _lf) return;
+    final index = units.length - 1;
+    units.removeLast();
+    if (!track) return;
+    if (_ignored.isNotEmpty && _ignored.last == index) {
+      _ignored.removeLast();
+      return;
+    }
+    _logical--;
+    final n = _pieceLogical.length;
+    if (n > 0 && _pieceLogical[n - 1] == _logical) {
+      _pieceLogical.removeLast();
+      _pieceNode.removeLast();
+      _pieceStart.removeLast();
+      _pieceFixed.removeLast();
+      _pieceEnd.removeLast();
+    }
   }
 
   /// A última unidade não vem do documento.
@@ -750,7 +821,9 @@ final class _TextSink {
     Int32List.fromList(_pieceNode),
     Int32List.fromList(_pieceStart),
     Uint8List.fromList(_pieceFixed),
+    Int32List.fromList(_pieceEnd),
     _logical,
+    units.length,
     fallbackNode,
   );
 }
@@ -885,7 +958,7 @@ final class _Flow {
       ..unit(_objectReplacement, _currentSpec())
       ..placeholders.add(placeholder);
     if (element >= 0) {
-      out.source(element, 0, fixed: true);
+      out.source(element, 0, fixed: true, subtreeEnd: ctx.subtreeEnd(element));
     } else {
       out.ignore();
     }
@@ -960,13 +1033,7 @@ final class _Flow {
     } else {
       final lh = spec.baseStyle;
       final lineHeight = (lh.lineHeight ?? 1.2) * lh.fontSize;
-      final shift = resolveLength(
-        v,
-        percentBase: lineHeight,
-        viewportWidth: double.nan,
-        viewportHeight: double.nan,
-      );
-      baseline = m.ascent + (shift.isFinite ? shift : 0);
+      baseline = m.ascent + ctx.length(v, lineHeight);
     }
     final ref = ctx.shifted.length;
     ctx.shifted.add(spec);
