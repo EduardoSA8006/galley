@@ -41,6 +41,7 @@ import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
+import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
 
 const String _css = 'body{margin:0} p{margin:0}';
@@ -644,6 +645,17 @@ _Res _check(String src, double width, double h, bool hyph) {
     if (counts.first < o) res.soft.add('órfãs $id ${counts.join('/')} o=$o');
     if (counts.last < w) res.soft.add('viúvas $id ${counts.join('/')} w=$w');
   });
+  // Conservação de elementos (Task 21): nada visível some.
+  final kept = checkConservation(
+    tree: tree,
+    styled: c.styled,
+    pages: pages,
+    diagnostics: sink.diagnostics,
+    documentPath: c.document.path,
+  );
+  for (final v in kept.violations.take(3)) {
+    res.problems.add('conservação: $v');
+  }
   if (oversized < 0) res.problems.add('');
   return res;
 }

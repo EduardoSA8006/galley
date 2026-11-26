@@ -342,6 +342,13 @@ final class _FakeLayout {
   }
 }
 
+/// Texto do parágrafo [p] medido pelo [FakeTextMeasurer] (o
+/// `ParagraphSpec.text`, com U+FFFC nos placeholders), ou `null` se [p] veio
+/// de outro medidor. Usado pelo verificador de conservação
+/// (`conservation.dart`) para achar o texto gerado nas linhas pintadas.
+String? fakeParagraphText(MeasuredParagraph p) =>
+    p is _FakeParagraph ? p._spec.text : null;
+
 final class _FakeParagraph implements MeasuredParagraph {
   _FakeParagraph(
     this._spec,

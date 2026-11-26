@@ -8,6 +8,7 @@ import 'package:galley/src/features/layout/domain/table_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 
+import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
 
 /// Folha base dos testes: sem espaçamento nem padding.
@@ -672,6 +673,7 @@ void main() {
 
       const aligns = ['top', 'middle', 'bottom'];
       final sink = CollectingDiagnosticSink();
+      final conserved = <String?>[];
       for (var t = 0; t < 120; t++) {
         final page = switch (rnd(4)) {
           0 => 576.0,
@@ -738,7 +740,25 @@ void main() {
           hasLength(g.height > 0 ? 1 : 0),
           reason: '$html (página $page)',
         );
+        // Conservação de elementos (Task 21) no fluxo paginado inteiro.
+        // Falhas conhecidas (relatório da Task 21), toleradas só aqui: o
+        // fundo/borda da própria `<table>` some quando a página fica só com
+        // ele (filtro de páginas só com decoração, em correção na Task 11)
+        // ou quando o topo da grade (borda + `border-spacing`) passa da
+        // página. Qualquer outra falha reprova.
+        final out = paginate(c.document, c.styled, height: page);
+        final kept = conservationOf(c, out.pages, out.diagnostics);
+        final fresh = kept.violations.where(
+          (v) =>
+              !(v.kind == ConservationKind.decorationMissing &&
+                  v.reason.contains('<table>#')),
+        );
+        conserved.add(
+          fresh.isEmpty ? null : '$html (página $page): ${fresh.take(3)}',
+        );
       }
+      final broken = conserved.whereType<String>().toList();
+      expect(broken, isEmpty, reason: broken.take(3).join('\n'));
       // A salvaguarda de término nunca dispara.
       expect(
         sink.diagnostics.where((d) => d.message.contains('sem progresso')),

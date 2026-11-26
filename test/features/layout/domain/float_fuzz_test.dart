@@ -20,6 +20,7 @@ import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
+import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
 
 const String _css = 'body{margin:0} p{margin:0}';
@@ -32,10 +33,13 @@ const Map<String, ImageSize?> _sizes = {
 };
 
 final class _Run {
-  _Run(this.pages, this.tree);
+  _Run(this.pages, this.tree, this.conservation);
 
   final List<PageContent> pages;
   final DocumentTree tree;
+
+  /// Conservação de elementos (Task 21).
+  final ConservationReport conservation;
 
   List<T> items<T extends PaintItem>(int page) =>
       pages[page].items.whereType<T>().toList();
@@ -43,6 +47,7 @@ final class _Run {
 
 _Run _layout(String body, double width) {
   final c = chapter(body, css: _css);
+  final sink = CollectingDiagnosticSink();
   final flow = FlowLayouter(
     c.boxes(),
     c.document,
@@ -53,7 +58,7 @@ _Run _layout(String body, double width) {
       imageSizes: _sizes,
       viewportWidth: 448,
       viewportHeight: 624,
-      sink: CollectingDiagnosticSink(),
+      sink: sink,
     ),
     spineIndex: 0,
     contentWidth: width,
@@ -66,7 +71,11 @@ _Run _layout(String body, double width) {
     if (step is FlowPage) pages.add(step.page);
     if (step is FlowEnd) break;
   }
-  return _Run(pages, c.document.tree);
+  return _Run(
+    pages,
+    c.document.tree,
+    conservationOf(c, pages, sink.diagnostics),
+  );
 }
 
 bool _overlap(LayoutRect a, LayoutRect b) =>
@@ -249,6 +258,9 @@ List<String> _check(String src, double width) {
   if (floatImageCount != floatImages) {
     problems.add('imagens em float: $floatImageCount != $floatImages');
   }
+  problems.addAll(
+    r.conservation.violations.take(3).map((v) => 'conservação: $v'),
+  );
   return problems;
 }
 

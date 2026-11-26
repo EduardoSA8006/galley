@@ -1,0 +1,1089 @@
+/// Verificador de conservação de elementos (Task 21): nenhum elemento
+/// visível pode sumir do layout.
+///
+/// Interno: não é API pública (não sai em `galley.dart`). Fica em `lib/` só
+/// para os testes (`test/support/conservation.dart`) e o pacote de
+/// benchmark (modo `wide`, job de PR — Task 20) usarem a mesma lógica; não
+/// depende de `dart:ui`.
+///
+/// O que se espera vem de um percurso **independente da árvore de caixas**
+/// sobre o `DocumentTree` (SP3) e o `StyledDocument` (SP4) — assim uma
+/// perda no construtor de caixas também aparece —, que replica só as
+/// decisões de visibilidade do construtor: `display: none` corta a
+/// subárvore; `body` (ou o elemento raiz) é a raiz; `<svg>` é imagem (capa
+/// se a única coisa visível é um `<image>`); `ruby` achata a base e junta os
+/// `rt`/`rtc` na anotação (`rp` some); partes de tabela, `contents`,
+/// colunas e `br`/`wbr` como no construtor.
+///
+/// Confere, por capítulo:
+/// - **texto**: cada caractere não branco (fora de espaço, tab, LF, CR, FF)
+///   de cada nó de texto visível é coberto por exatamente um
+///   [PositionSpan] das páginas (buraco = 0, repetição = 2 ou mais; um
+///   trecho idêntico — mesmo nó, intervalo e caixa — na mesma página conta
+///   uma vez, como a linha hifenizada remontada). Só contam os trechos
+///   dentro do recorte da página ([PageContent.clip], na vertical): um
+///   trecho fora dele (fatia de float cortado) não aparece; um trecho
+///   cortado na borda cobre (não é buraco), mas só um inteiro conta como
+///   repetição. Não visível: pai com
+///   `visibility: hidden/collapse`, `font-size: 0`, ou dentro de caixa de
+///   tamanho zero por estilo (`overflow` ≠ `visible` com `width`,
+///   `max-width`, `height` ou `max-height` 0);
+/// - **imagens** (`<img>`, `<svg>`, capa SVG): um [PositionSpan] do
+///   elemento e, se pintável (`<img>` ou capa), um [ImageItem] dentro dele
+///   na mesma página. Imagem com `layout.imageUnreadable` vale pelo `alt`
+///   (como texto gerado); sem `alt`, é exceção;
+/// - **fundos e bordas** de blocos, `inline-block`, legendas, tabelas,
+///   células (só o fundo com bordas colapsadas), linhas (só o fundo) e
+///   imagens: contagem de [BoxDecorationItem] por assinatura (fundo, borda
+///   esquerda, borda direita — os lados que um corte de página não muda) ≥
+///   a de caixas esperadas; e, para quem tem borda de cima (de baixo), a
+///   contagem dos itens com essa borda — o primeiro (último) fragmento — ≥
+///   a esperada. O item não traz o nó, então a perda de um fragmento do
+///   meio de uma caixa partida sem bordas não é vista;
+/// - **marcadores de lista**: [ListMarkerItem] por estilo do item ≥ itens
+///   de lista visíveis com marcador;
+/// - **texto gerado** (`::before`/`::after`, `alt` em lugar da imagem,
+///   anotação de ruby): aparece no texto das linhas pintadas (sem brancos e
+///   sem caixa; procura em ordem, com volta ao início). Só com
+///   [checkConservation]`(paragraphText:)` que lê o texto dos parágrafos —
+///   o padrão lê os do medidor falso; com o medidor real fica de fora
+///   ([ConservationReport.generatedChecked] `false`).
+///
+/// Fundos e bordas de elementos **em linha** não são pintados pelo layout
+/// (fora do escopo do SP5), então não são cobrados.
+///
+/// Exceções: um `layout.oversizedContent` (corte de último recurso) torna
+/// as faltas (não as repetições) exceções, listadas com o motivo. O
+/// diagnóstico não traz o nó, então vale para o capítulo todo — passe só
+/// os diagnósticos do capítulo verificado.
+///
+/// Custo: linear no tamanho do documento mais o das páginas (a procura do
+/// texto gerado volta ao início só quando não acha adiante). Sem recursão.
+library;
+
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/path/epub_path.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/layout/domain/box_builder.dart'
+    show listMarker;
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_style.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/computed_style.dart';
+import 'package:galley/src/features/style/domain/css_value.dart';
+import 'package:galley/src/features/style/domain/properties.dart';
+import 'package:galley/src/features/style/domain/selector.dart'
+    show PseudoElement;
+import 'package:galley/src/features/style/domain/styled_document.dart';
+
+/// Tipo de uma falha de conservação.
+enum ConservationKind {
+  /// Caractere visível sem nenhum [PositionSpan].
+  textHole,
+
+  /// Caractere visível em mais de um [PositionSpan].
+  textRepeated,
+
+  /// Imagem sem [PositionSpan] ou sem [ImageItem].
+  imageMissing,
+
+  /// Caixa com fundo ou borda sem [BoxDecorationItem].
+  decorationMissing,
+
+  /// Item de lista sem [ListMarkerItem].
+  markerMissing,
+
+  /// Texto gerado (ou `alt`, ou anotação de ruby) fora das linhas pintadas.
+  generatedMissing,
+}
+
+/// Uma falha (ou exceção) de conservação: o nó, o tipo e o motivo.
+final class ConservationIssue {
+  /// Cria a falha.
+  const ConservationIssue(this.node, this.kind, this.reason);
+
+  /// Nó da `DocumentTree` (o elemento, ou o nó de texto).
+  final int node;
+
+  /// O tipo.
+  final ConservationKind kind;
+
+  /// Descrição legível (com trecho do texto ou nome do elemento).
+  final String reason;
+
+  @override
+  String toString() => '${kind.name} nó $node: $reason';
+}
+
+/// Resultado de [checkConservation].
+final class ConservationReport {
+  /// Cria o relatório.
+  ConservationReport({
+    required List<ConservationIssue> violations,
+    required List<ConservationIssue> exceptions,
+    required this.generatedChecked,
+  }) : violations = List.unmodifiable(violations),
+       exceptions = List.unmodifiable(exceptions);
+
+  /// Falhas: elementos visíveis que sumiram (ou se repetiram).
+  final List<ConservationIssue> violations;
+
+  /// Faltas aceitas, cada uma com o motivo (corte de último recurso,
+  /// imagem ilegível sem `alt`).
+  final List<ConservationIssue> exceptions;
+
+  /// Se o texto gerado foi conferido (precisa do texto dos parágrafos).
+  final bool generatedChecked;
+
+  /// `true` sem nenhuma falha.
+  bool get ok => violations.isEmpty;
+
+  /// As primeiras [max] falhas, uma por linha (para `reason:` de teste).
+  String describe({int max = 20}) {
+    final b = StringBuffer(
+      '${violations.length} falha(s), ${exceptions.length} exceção(ões)',
+    );
+    for (final v in violations.take(max)) {
+      b.write('\n  $v');
+    }
+    if (violations.length > max) {
+      b.write('\n  ... mais ${violations.length - max}');
+    }
+    return b.toString();
+  }
+
+  @override
+  String toString() => describe();
+}
+
+/// Confere que nada visível de [tree] (estilizado por [styled]) sumiu de
+/// [pages] (as páginas do capítulo, em ordem) — ver o cabeçalho do
+/// arquivo. [diagnostics] são os do layout do capítulo.
+///
+/// [documentPath] é o caminho do documento no EPUB, para resolver `src`
+/// de imagens como o construtor de caixas (sem ele, todo `src` não vazio
+/// sem esquema conta como resolvível). [paragraphText] lê o texto de um
+/// parágrafo medido (padrão: o do medidor falso; `null` no real desliga a
+/// conferência do texto gerado). [viewportWidth] × [viewportHeight] são a
+/// base de `vw`/`vh` das larguras de borda.
+ConservationReport checkConservation({
+  required DocumentTree tree,
+  required StyledDocument styled,
+  required List<PageContent> pages,
+  required List<Diagnostic> diagnostics,
+  String? documentPath,
+  String? Function(MeasuredParagraph paragraph)? paragraphText =
+      fakeParagraphText,
+  double viewportWidth = 448,
+  double viewportHeight = 624,
+}) => _Checker(
+  tree,
+  styled,
+  pages,
+  diagnostics,
+  documentPath,
+  paragraphText,
+  viewportWidth,
+  viewportHeight,
+).run();
+
+// ------------------------------------------------------------------ interno
+
+const int _zeroBox = 1;
+const int _inRuby = 2;
+const int _inAnnotation = 4;
+
+bool _blank(int c) =>
+    c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C;
+
+const List<(int, int, int)> _sideProps = [
+  (
+    PropertyId.borderTopWidth,
+    PropertyId.borderTopStyle,
+    PropertyId.borderTopColor,
+  ),
+  (
+    PropertyId.borderRightWidth,
+    PropertyId.borderRightStyle,
+    PropertyId.borderRightColor,
+  ),
+  (
+    PropertyId.borderBottomWidth,
+    PropertyId.borderBottomStyle,
+    PropertyId.borderBottomColor,
+  ),
+  (
+    PropertyId.borderLeftWidth,
+    PropertyId.borderLeftStyle,
+    PropertyId.borderLeftColor,
+  ),
+];
+
+/// Imagem esperada.
+final class _Image {
+  _Image(this.node, this.path, this.paintable, this.alt);
+
+  final int node;
+
+  /// Caminho resolvido (`null` = desconhecido: sem [documentPath]).
+  final String? path;
+  final bool paintable;
+  final String? alt;
+}
+
+/// Caixa decorada esperada.
+final class _Deco {
+  _Deco(this.node, this.background, this.sides);
+
+  final int node;
+  final int? background;
+  final List<BorderSide> sides;
+
+  (int?, BorderSide, BorderSide) get key => (background, sides[3], sides[1]);
+}
+
+/// Texto gerado esperado.
+final class _Generated {
+  _Generated(this.node, this.text, this.what);
+
+  final int node;
+  final String text;
+  final String what;
+}
+
+final class _Checker {
+  _Checker(
+    this.tree,
+    this.styled,
+    this.pages,
+    this.diagnostics,
+    this.documentPath,
+    this.paragraphText,
+    this.viewportWidth,
+    this.viewportHeight,
+  ) : styles = styled.styles;
+
+  final DocumentTree tree;
+  final StyledDocument styled;
+  final List<ComputedStyle> styles;
+  final List<PageContent> pages;
+  final List<Diagnostic> diagnostics;
+  final String? documentPath;
+  final String? Function(MeasuredParagraph)? paragraphText;
+  final double viewportWidth;
+  final double viewportHeight;
+
+  /// Nós de texto a cobrir.
+  final List<int> _texts = [];
+  final List<_Image> _images = [];
+  final List<_Deco> _decos = [];
+
+  /// Itens de lista com marcador, por estilo.
+  final Map<int, List<int>> _markers = {};
+  final List<_Generated> _generated = [];
+
+  final List<ConservationIssue> _violations = [];
+  final List<ConservationIssue> _exceptions = [];
+  String? _oversized;
+
+  ConservationReport run() {
+    for (final d in diagnostics) {
+      if (d.code == DiagnosticCodes.layoutOversizedContent) {
+        _oversized ??= d.message;
+      }
+    }
+    _collect();
+    _checkTexts();
+    _checkImages();
+    _checkDecorations();
+    _checkMarkers();
+    final checked = _checkGenerated();
+    return ConservationReport(
+      violations: _violations,
+      exceptions: _exceptions,
+      generatedChecked: checked,
+    );
+  }
+
+  /// Uma falta: exceção se houve corte de último recurso.
+  void _missing(int node, ConservationKind kind, String reason) {
+    final o = _oversized;
+    if (o != null) {
+      _exceptions.add(
+        ConservationIssue(node, kind, '$reason (layout.oversizedContent: $o)'),
+      );
+    } else {
+      _violations.add(ConservationIssue(node, kind, reason));
+    }
+  }
+
+  // ----------------------------------------------------------- estilo
+
+  ComputedStyle? _style(int element) {
+    if (element < 0 || element >= styled.elementStyles.length) return null;
+    final s = styled.elementStyles[element];
+    return s < 0 ? null : styles[s];
+  }
+
+  static int _kw(ComputedStyle s, int property) {
+    final v = s[property];
+    return v is CssKeyword ? v.id : -1;
+  }
+
+  static bool _hidden(ComputedStyle s) {
+    final v = _kw(s, PropertyId.visibility);
+    return v == CssKeywords.hidden || v == CssKeywords.collapse;
+  }
+
+  double _px(CssValue v) => resolveLength(
+    v,
+    percentBase: double.nan,
+    viewportWidth: viewportWidth,
+    viewportHeight: viewportHeight,
+  );
+
+  bool _zero(CssValue v) => v is CssLength && _px(v) == 0;
+
+  /// Caixa de tamanho zero por estilo: recorta o conteúdo e tem uma
+  /// dimensão 0.
+  bool _zeroSized(ComputedStyle s) {
+    if (_kw(s, PropertyId.overflow) == CssKeywords.visible) return false;
+    return _zero(s[PropertyId.width]) ||
+        _zero(s[PropertyId.maxWidth]) ||
+        _zero(s[PropertyId.height]) ||
+        _zero(s[PropertyId.maxHeight]);
+  }
+
+  static int? _background(ComputedStyle? s) {
+    if (s == null) return null;
+    final v = s[PropertyId.backgroundColor];
+    if (v is CssColor && (v.argb >>> 24) != 0) return v.argb;
+    return null;
+  }
+
+  /// A decoração que o layout pintaria para [s] (como `_decoration`).
+  void _deco(
+    int node,
+    ComputedStyle s, {
+    bool background = true,
+    bool borders = true,
+  }) {
+    final bg = background ? _background(s) : null;
+    final sides = List<BorderSide>.filled(4, BorderSide.none);
+    var any = false;
+    if (borders) {
+      for (var i = 0; i < 4; i++) {
+        final (w, st, c) = _sideProps[i];
+        final px = _px(s[w]);
+        final width = px.isFinite && px > 0 ? px : 0.0;
+        if (width <= 0) continue;
+        final color = s[c];
+        final style = _kw(s, st);
+        sides[i] = BorderSide(
+          width,
+          style < 0 ? CssKeywords.none : style,
+          color is CssColor ? color.argb : -1,
+        );
+        any = true;
+      }
+    }
+    if (bg == null && !any) return;
+    _decos.add(_Deco(node, bg, sides));
+  }
+
+  // --------------------------------------------------------- percurso
+
+  String _name(int e) => '<${tree.localNameOf(e)}>';
+
+  String _snippet(int textNode, int at) {
+    final t = tree.textOf(textNode);
+    final a = at - 15 < 0 ? 0 : at - 15;
+    final b = at + 15 > t.length ? t.length : at + 15;
+    return '"${t.substring(a, b).replaceAll('\n', ' ')}"';
+  }
+
+  String? _resolve(String href) {
+    final base = documentPath;
+    if (base == null) {
+      return RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(href) ? null : href;
+    }
+    return resolveHref(base, href)?.path;
+  }
+
+  void _collect() {
+    var docElement = -1;
+    for (var c = tree.firstChildOf(0); c != -1; c = tree.nextSiblingOf(c)) {
+      if (tree.kindOf(c) == NodeKind.element) {
+        docElement = c;
+        break;
+      }
+    }
+    if (docElement == -1) return;
+    final rootStyle = _style(docElement);
+    if (tree.namespaceOf(docElement) == Namespaces.svg &&
+        tree.localNameOf(docElement) == 'svg') {
+      if (rootStyle != null &&
+          _kw(rootStyle, PropertyId.display) == CssKeywords.none) {
+        return;
+      }
+      _svg(docElement, rootStyle);
+      return;
+    }
+    var container = docElement;
+    for (
+      var c = tree.firstChildOf(docElement);
+      c != -1;
+      c = tree.nextSiblingOf(c)
+    ) {
+      if (tree.kindOf(c) == NodeKind.element &&
+          tree.namespaceOf(c) == Namespaces.xhtml &&
+          tree.localNameOf(c) == 'body') {
+        container = c;
+        break;
+      }
+    }
+    final s = _style(container);
+    if (s == null ||
+        _kw(s, PropertyId.display) == CssKeywords.none ||
+        (container != docElement &&
+            rootStyle != null &&
+            _kw(rootStyle, PropertyId.display) == CssKeywords.none)) {
+      return;
+    }
+    // Fundo do `body` propagado para a página quando o `html` não tem.
+    final html = container != docElement ? rootStyle : null;
+    final propagated = _background(html) == null;
+    if (!_hidden(s)) _deco(container, s, background: !propagated);
+    _pseudo(container);
+    final rootFlags = _zeroSized(s) ? _zeroBox : 0;
+    var flags = rootFlags;
+    // Pré-ordem sem recursão: (nó, flags do contexto dos filhos).
+    final path = <int>[];
+    final pathFlags = <int>[];
+    var n = tree.firstChildOf(container);
+    while (true) {
+      if (n == -1) {
+        if (path.isEmpty) return;
+        final p = path.removeLast();
+        pathFlags.removeLast();
+        flags = pathFlags.isEmpty ? rootFlags : pathFlags.last;
+        n = tree.nextSiblingOf(p);
+        continue;
+      }
+      final childFlags = _enter(n, flags);
+      if (childFlags != null) {
+        final c = tree.firstChildOf(n);
+        if (c != -1) {
+          path.add(n);
+          pathFlags.add(childFlags);
+          flags = childFlags;
+          n = c;
+          continue;
+        }
+      }
+      n = tree.nextSiblingOf(n);
+    }
+  }
+
+  /// Registra o que [n] deve mostrar; devolve as flags dos filhos, ou
+  /// `null` para não descer.
+  int? _enter(int n, int flags) {
+    switch (tree.kindOf(n)) {
+      case NodeKind.text:
+        _text(n, flags);
+        return null;
+      case NodeKind.element:
+        break;
+      default:
+        return null;
+    }
+    final s = _style(n);
+    if (s == null) return flags; // sem estilo: transparente.
+    final display = _kw(s, PropertyId.display);
+    if (display == CssKeywords.none) return null;
+    final childFlags = flags | (_zeroSized(s) ? _zeroBox : 0);
+    final hidden = _hidden(s);
+    final ns = tree.namespaceOf(n);
+    final name = tree.localNameOf(n);
+    if (flags & _inRuby != 0) {
+      // Dentro de ruby (como `_ruby` do construtor): tudo em linha.
+      final xhtml = ns == Namespaces.xhtml;
+      if (xhtml && name == 'rp') return null;
+      if ((xhtml && (name == 'rt' || name == 'rtc')) ||
+          display == CssKeywords.rubyText ||
+          display == CssKeywords.rubyTextContainer) {
+        return childFlags | _inAnnotation;
+      }
+      if (flags & _inAnnotation != 0) return childFlags;
+      if (xhtml && name == 'br') return null;
+      if (xhtml && name == 'img') {
+        final src = tree.attribute(n, Namespaces.none, 'src');
+        final path = src == null || src.trim().isEmpty
+            ? null
+            : _resolve(src.trim());
+        if (path != null && !hidden) {
+          _images.add(
+            _Image(n, path, true, tree.attribute(n, Namespaces.none, 'alt')),
+          );
+          _deco(n, s);
+        }
+        return null;
+      }
+      return childFlags;
+    }
+
+    final floatValue = _kw(s, PropertyId.float);
+    var mapped = _mapDisplay(display);
+    final isFloat =
+        (floatValue == CssKeywords.left ||
+            floatValue == CssKeywords.right ||
+            floatValue == CssKeywords.inlineStart ||
+            floatValue == CssKeywords.inlineEnd) &&
+        !_isTableInternal(mapped) &&
+        mapped != CssKeywords.contents;
+    if (isFloat) {
+      mapped = switch (mapped) {
+        CssKeywords.inlineTable || CssKeywords.table => CssKeywords.table,
+        CssKeywords.listItem => CssKeywords.listItem,
+        CssKeywords.flowRoot => CssKeywords.flowRoot,
+        _ => CssKeywords.block,
+      };
+    }
+
+    if (ns == Namespaces.xhtml) {
+      switch (name) {
+        case 'br' || 'wbr':
+          return null;
+        case 'img':
+          final src = tree.attribute(n, Namespaces.none, 'src');
+          final alt = tree.attribute(n, Namespaces.none, 'alt');
+          final path = src == null || src.trim().isEmpty
+              ? null
+              : _resolve(src.trim());
+          if (hidden) return null;
+          if (path == null) {
+            if (alt != null && alt.trim().isNotEmpty) {
+              _generated.add(_Generated(n, alt, 'alt de ${_name(n)}'));
+            }
+          } else {
+            _images.add(_Image(n, path, true, alt));
+            _deco(n, s);
+          }
+          return null;
+      }
+    } else if (ns == Namespaces.svg) {
+      if (name == 'svg') {
+        if (!hidden) _svg(n, s);
+        return null;
+      }
+      if (name == 'image') {
+        if (!hidden) {
+          final href = _svgHref(n);
+          if (href != null) {
+            _images.add(_Image(n, href, true, null));
+            _deco(n, s);
+          }
+        }
+        return null;
+      }
+    }
+
+    switch (mapped) {
+      case CssKeywords.contents:
+        return childFlags;
+      case CssKeywords.ruby:
+        return childFlags | _inRuby;
+      case CssKeywords.tableColumn || CssKeywords.tableColumnGroup:
+        return null;
+      case CssKeywords.table || CssKeywords.inlineTable:
+        if (!hidden) {
+          _deco(n, s, borders: !_collapsed(s));
+        }
+        return childFlags;
+      case CssKeywords.tableRowGroup ||
+          CssKeywords.tableHeaderGroup ||
+          CssKeywords.tableFooterGroup:
+        return childFlags;
+      case CssKeywords.tableRow:
+        if (!hidden) _deco(n, s, borders: false);
+        return childFlags;
+      case CssKeywords.tableCell:
+        if (!hidden) _deco(n, s, borders: !_collapsed(s));
+        _pseudo(n);
+        return childFlags;
+      case CssKeywords.block ||
+          CssKeywords.listItem ||
+          CssKeywords.flowRoot ||
+          CssKeywords.inlineBlock ||
+          CssKeywords.tableCaption:
+        if (!hidden) {
+          _deco(n, s);
+          if (mapped == CssKeywords.listItem) {
+            final marker = listMarker(s[PropertyId.listStyleType], 1);
+            if (marker != null && marker.trim().isNotEmpty) {
+              _markers.putIfAbsent(styled.elementStyles[n], () => []).add(n);
+            }
+          }
+        }
+        _pseudo(n);
+        return childFlags;
+      default:
+        _pseudo(n);
+        return childFlags;
+    }
+  }
+
+  bool _collapsed(ComputedStyle s) =>
+      _kw(s, PropertyId.borderCollapse) == CssKeywords.collapse;
+
+  void _text(int n, int flags) {
+    final parent = tree.parentOf(n);
+    final s = _style(parent);
+    if (s == null) return;
+    if (tree.textEndOf(n) == tree.textStartOf(n)) return;
+    if (_hidden(s) || flags & _zeroBox != 0) return;
+    final fs = s[PropertyId.fontSize];
+    if (fs is CssLength && _px(fs) == 0) return;
+    if (flags & _inAnnotation != 0) {
+      final t = tree.textOf(n);
+      if (t.trim().isNotEmpty) {
+        _generated.add(_Generated(n, t, 'anotação de ruby'));
+      }
+      return;
+    }
+    _texts.add(n);
+  }
+
+  void _pseudo(int element) {
+    for (final kind in const [PseudoElement.before, PseudoElement.after]) {
+      final text = styled.generatedTextOf(element, kind);
+      if (text == null || text.trim().isEmpty) continue;
+      final style = styled.pseudoStyleOf(element, kind);
+      if (style == null) continue;
+      final ps = styles[style];
+      if (_kw(ps, PropertyId.display) == CssKeywords.none) continue;
+      if (_hidden(ps)) continue;
+      _generated.add(
+        _Generated(element, text, '::${kind.name} de ${_name(element)}'),
+      );
+    }
+  }
+
+  /// `<svg>`: capa se a única coisa visível é um `<image>` com `href`
+  /// (como `_svgImage` do construtor).
+  void _svg(int svg, ComputedStyle? s) {
+    var visible = 0;
+    var image = -1;
+    final stack = <int>[];
+    for (var c = tree.firstChildOf(svg); c != -1; c = tree.nextSiblingOf(c)) {
+      stack.add(c);
+    }
+    // A ordem não importa: só se conta.
+    while (stack.isNotEmpty && visible <= 1) {
+      final n = stack.removeLast();
+      switch (tree.kindOf(n)) {
+        case NodeKind.text:
+          if (tree.textOf(n).trim().isNotEmpty) visible++;
+        case NodeKind.element:
+          final es = _style(n);
+          if (es != null && _kw(es, PropertyId.display) == CssKeywords.none) {
+            continue;
+          }
+          if (tree.namespaceOf(n) != Namespaces.svg) {
+            visible++;
+            continue;
+          }
+          switch (tree.localNameOf(n)) {
+            case 'g' || 'a' || 'switch' || 'svg':
+              for (
+                var c = tree.firstChildOf(n);
+                c != -1;
+                c = tree.nextSiblingOf(c)
+              ) {
+                stack.add(c);
+              }
+            case 'defs' ||
+                'title' ||
+                'desc' ||
+                'metadata' ||
+                'style' ||
+                'script' ||
+                'clipPath' ||
+                'mask' ||
+                'pattern' ||
+                'symbol' ||
+                'marker' ||
+                'filter' ||
+                'linearGradient' ||
+                'radialGradient':
+              break;
+            case 'image':
+              visible++;
+              image = n;
+            default:
+              visible++;
+          }
+        default:
+          break;
+      }
+    }
+    final href = visible == 1 && image != -1 ? _svgHref(image) : null;
+    if (href != null) {
+      _images.add(_Image(svg, href, true, null));
+    } else {
+      _images.add(_Image(svg, documentPath, false, null));
+    }
+    if (s != null) _deco(svg, s);
+  }
+
+  String? _svgHref(int image) {
+    final href =
+        tree.attribute(image, Namespaces.none, 'href') ??
+        tree.attribute(image, Namespaces.xlink, 'href');
+    if (href == null || href.trim().isEmpty) return null;
+    return _resolve(href.trim());
+  }
+
+  static int _mapDisplay(int display) => switch (display) {
+    CssKeywords.flex ||
+    CssKeywords.grid ||
+    CssKeywords.runIn => CssKeywords.block,
+    CssKeywords.inlineFlex || CssKeywords.inlineGrid => CssKeywords.inlineBlock,
+    CssKeywords.block ||
+    CssKeywords.listItem ||
+    CssKeywords.flowRoot ||
+    CssKeywords.inlineBlock ||
+    CssKeywords.table ||
+    CssKeywords.inlineTable ||
+    CssKeywords.tableRowGroup ||
+    CssKeywords.tableHeaderGroup ||
+    CssKeywords.tableFooterGroup ||
+    CssKeywords.tableRow ||
+    CssKeywords.tableCell ||
+    CssKeywords.tableColumn ||
+    CssKeywords.tableColumnGroup ||
+    CssKeywords.tableCaption ||
+    CssKeywords.contents ||
+    CssKeywords.ruby => display,
+    _ => CssKeywords.inline,
+  };
+
+  static bool _isTableInternal(int display) =>
+      display == CssKeywords.tableRowGroup ||
+      display == CssKeywords.tableHeaderGroup ||
+      display == CssKeywords.tableFooterGroup ||
+      display == CssKeywords.tableRow ||
+      display == CssKeywords.tableCell ||
+      display == CssKeywords.tableColumn ||
+      display == CssKeywords.tableColumnGroup ||
+      display == CssKeywords.tableCaption;
+
+  // -------------------------------------------------------- conferência
+
+  /// Como [r] aparece na página de recorte [clip] (na vertical; o texto
+  /// pode vazar na horizontal): 0 fora, 1 em parte (cortado na borda), 2
+  /// inteiro.
+  static int _shown(LayoutRect r, LayoutRect clip) {
+    const eps = 0.5;
+    final top = r.top;
+    final bottom = r.top + r.height;
+    if (top >= clip.top - eps && bottom <= clip.bottom + eps) return 2;
+    if (bottom > clip.top + eps && top < clip.bottom - eps) return 1;
+    return 0;
+  }
+
+  void _checkTexts() {
+    // Cobertura por nó: quantas vezes cada unidade UTF-16 aparece inteira
+    // numa página ([full]) e se aparece ao menos em parte ([any]). Trecho
+    // fora do recorte da página (fatia de float cortado) não conta.
+    final full = <int, Uint8List>{};
+    final any = <int, Uint8List>{};
+    for (final n in _texts) {
+      full[n] = Uint8List(tree.textEndOf(n) - tree.textStartOf(n));
+      any[n] = Uint8List(tree.textEndOf(n) - tree.textStartOf(n));
+    }
+    for (final page in pages) {
+      final seen = <(int, int, int, double, double)>{};
+      for (final p in page.positions) {
+        final counts = full[p.node];
+        if (counts == null || p.end <= p.start) continue;
+        final shown = _shown(p.rect, page.clip);
+        if (shown == 0) continue;
+        if (!seen.add((p.node, p.start, p.end, p.rect.left, p.rect.top))) {
+          continue;
+        }
+        final seenAny = any[p.node]!;
+        final end = p.end < counts.length ? p.end : counts.length;
+        for (var k = p.start < 0 ? 0 : p.start; k < end; k++) {
+          seenAny[k] = 1;
+          if (shown == 2 && counts[k] < 255) counts[k]++;
+        }
+      }
+    }
+    for (final n in _texts) {
+      final counts = full[n]!;
+      final seenAny = any[n]!;
+      final text = tree.textOf(n);
+      var hole = -1;
+      var repeated = -1;
+      for (var k = 0; k < counts.length; k++) {
+        if (_blank(text.codeUnitAt(k))) continue;
+        if (seenAny[k] == 0 && hole < 0) hole = k;
+        if (counts[k] > 1 && repeated < 0) repeated = k;
+      }
+      if (hole >= 0) {
+        _missing(
+          n,
+          ConservationKind.textHole,
+          'texto sem linha a partir de $hole: ${_snippet(n, hole)}',
+        );
+      }
+      if (repeated >= 0) {
+        _violations.add(
+          ConservationIssue(
+            n,
+            ConservationKind.textRepeated,
+            'texto repetido em $repeated (${counts[repeated]}×): '
+            '${_snippet(n, repeated)}',
+          ),
+        );
+      }
+    }
+  }
+
+  void _checkImages() {
+    final unreadable = <String>{};
+    for (final d in diagnostics) {
+      if (d.code != DiagnosticCodes.layoutImageUnreadable) continue;
+      final i = d.message.indexOf(': ');
+      if (i >= 0) unreadable.add(d.message.substring(i + 2));
+    }
+    if (_images.isEmpty) return;
+    // Posição de cada imagem: (página, caixa).
+    final spans = <int, List<(int, LayoutRect)>>{};
+    final wanted = {for (final im in _images) im.node};
+    for (var i = 0; i < pages.length; i++) {
+      for (final p in pages[i].positions) {
+        if (p.start == 0 &&
+            p.end == 0 &&
+            wanted.contains(p.node) &&
+            _shown(p.rect, pages[i].clip) > 0) {
+          spans.putIfAbsent(p.node, () => []).add((i, p.rect));
+        }
+      }
+    }
+    for (final im in _images) {
+      final path = im.path;
+      if (path != null && unreadable.contains(path)) {
+        final alt = im.alt;
+        if (alt != null && alt.trim().isNotEmpty) {
+          _generated.add(_Generated(im.node, alt, 'alt de ${_name(im.node)}'));
+        } else {
+          _exceptions.add(
+            ConservationIssue(
+              im.node,
+              ConservationKind.imageMissing,
+              '${_name(im.node)} ilegível ($path) e sem alt '
+              '(layout.imageUnreadable)',
+            ),
+          );
+        }
+        continue;
+      }
+      final at = spans[im.node];
+      if (at == null) {
+        _missing(
+          im.node,
+          ConservationKind.imageMissing,
+          '${_name(im.node)} ($path) sem posição em nenhuma página',
+        );
+        continue;
+      }
+      if (!im.paintable) continue;
+      var painted = false;
+      for (final (page, rect) in at) {
+        for (final item in pages[page].items) {
+          if (item is ImageItem &&
+              (path == null || item.path == path) &&
+              _within(item.rect, rect)) {
+            painted = true;
+            break;
+          }
+        }
+        if (painted) break;
+      }
+      if (!painted) {
+        _missing(
+          im.node,
+          ConservationKind.imageMissing,
+          '${_name(im.node)} ($path) com posição mas sem ImageItem',
+        );
+      }
+    }
+  }
+
+  static bool _within(LayoutRect inner, LayoutRect outer) =>
+      inner.left >= outer.left - 0.5 &&
+      inner.top >= outer.top - 0.5 &&
+      inner.right <= outer.right + 0.5 &&
+      inner.bottom <= outer.bottom + 0.5;
+
+  void _checkDecorations() {
+    if (_decos.isEmpty) return;
+    final unreadable = <String>{};
+    for (final d in diagnostics) {
+      if (d.code != DiagnosticCodes.layoutImageUnreadable) continue;
+      final i = d.message.indexOf(': ');
+      if (i >= 0) unreadable.add(d.message.substring(i + 2));
+    }
+    final skip = <int>{
+      for (final im in _images)
+        if (im.path != null && unreadable.contains(im.path)) im.node,
+    };
+    final expected = <(int?, BorderSide, BorderSide), List<_Deco>>{};
+    for (final d in _decos) {
+      if (skip.contains(d.node)) continue;
+      expected.putIfAbsent(d.key, () => []).add(d);
+    }
+    final all = <(int?, BorderSide, BorderSide), int>{};
+    final tops = <(int?, BorderSide, BorderSide, BorderSide), int>{};
+    final bottoms = <(int?, BorderSide, BorderSide, BorderSide), int>{};
+    for (final page in pages) {
+      for (final item in page.items) {
+        if (item is! BoxDecorationItem) continue;
+        final key = (item.background, item.sides[3], item.sides[1]);
+        if (!expected.containsKey(key)) continue;
+        all[key] = (all[key] ?? 0) + 1;
+        final (bg, l, r) = key;
+        final top = (bg, l, r, item.sides[0]);
+        tops[top] = (tops[top] ?? 0) + 1;
+        final bottom = (bg, l, r, item.sides[2]);
+        bottoms[bottom] = (bottoms[bottom] ?? 0) + 1;
+      }
+    }
+    for (final MapEntry(:key, value: list) in expected.entries) {
+      final have = all[key] ?? 0;
+      if (have < list.length) {
+        _decoMissing(list, '${list.length} caixa(s) e $have item(ns)');
+        continue;
+      }
+      // Primeiro e último fragmentos, pelas bordas de cima e de baixo.
+      final wantTop = <BorderSide, List<_Deco>>{};
+      final wantBottom = <BorderSide, List<_Deco>>{};
+      for (final d in list) {
+        if (d.sides[0].width > 0) {
+          wantTop.putIfAbsent(d.sides[0], () => []).add(d);
+        }
+        if (d.sides[2].width > 0) {
+          wantBottom.putIfAbsent(d.sides[2], () => []).add(d);
+        }
+      }
+      final (bg, l, r) = key;
+      for (final MapEntry(key: side, value: ds) in wantTop.entries) {
+        final n = tops[(bg, l, r, side)] ?? 0;
+        if (n < ds.length) {
+          _decoMissing(ds, '${ds.length} começo(s) com borda e $n item(ns)');
+        }
+      }
+      for (final MapEntry(key: side, value: ds) in wantBottom.entries) {
+        final n = bottoms[(bg, l, r, side)] ?? 0;
+        if (n < ds.length) {
+          _decoMissing(ds, '${ds.length} fim(ns) com borda e $n item(ns)');
+        }
+      }
+    }
+  }
+
+  void _decoMissing(List<_Deco> list, String counts) {
+    final d = list.first;
+    final names = list.take(5).map((d) => '${_name(d.node)}#${d.node}');
+    _missing(
+      d.node,
+      ConservationKind.decorationMissing,
+      'fundo/borda (fundo ${d.background?.toRadixString(16)}, '
+      'esq. ${d.sides[3]}, dir. ${d.sides[1]}): $counts — '
+      '${names.join(', ')}${list.length > 5 ? '...' : ''}',
+    );
+  }
+
+  void _checkMarkers() {
+    if (_markers.isEmpty) return;
+    final have = <int, int>{};
+    for (final page in pages) {
+      for (final item in page.items) {
+        if (item is ListMarkerItem) {
+          have[item.style] = (have[item.style] ?? 0) + 1;
+        }
+      }
+    }
+    for (final MapEntry(key: style, value: items) in _markers.entries) {
+      final n = have[style] ?? 0;
+      if (n < items.length) {
+        _missing(
+          items.first,
+          ConservationKind.markerMissing,
+          '${items.length} item(ns) de lista e $n marcador(es) no estilo '
+          '$style (${items.take(5).map((e) => '<li>#$e').join(', ')})',
+        );
+      }
+    }
+  }
+
+  static String _normalize(String s) {
+    final b = StringBuffer();
+    for (final r in s.runes) {
+      if (_blank(r) || r == 0xAD || r == 0xFFFC || r == 0xA0) continue;
+      b.writeCharCode(r);
+    }
+    return b.toString().toLowerCase();
+  }
+
+  bool _checkGenerated() {
+    final read = paragraphText;
+    if (_generated.isEmpty) return read != null;
+    if (read == null) return false;
+    final painted = StringBuffer();
+    for (final page in pages) {
+      for (final item in page.items) {
+        if (item is! TextLinesItem) continue;
+        if (item.paragraph < 0 || item.paragraph >= page.paragraphs.length) {
+          continue;
+        }
+        final p = page.paragraphs[item.paragraph];
+        final text = read(p);
+        if (text == null) return false;
+        final last = item.firstLine + item.lineCount;
+        for (var i = item.firstLine; i < last && i < p.lineCount; i++) {
+          final line = p.lineAt(i);
+          final s = line.start.clamp(0, text.length);
+          final e = line.end.clamp(s, text.length);
+          painted.write(text.substring(s, e));
+        }
+      }
+    }
+    final all = _normalize(painted.toString());
+    var cursor = 0;
+    for (final g in _generated) {
+      final want = _normalize(g.text);
+      if (want.isEmpty) continue;
+      var at = all.indexOf(want, cursor);
+      if (at < 0) at = all.indexOf(want);
+      if (at < 0) {
+        _missing(
+          g.node,
+          ConservationKind.generatedMissing,
+          '${g.what} "${g.text}" fora das linhas pintadas',
+        );
+        continue;
+      }
+      cursor = at + want.length;
+    }
+    return true;
+  }
+}

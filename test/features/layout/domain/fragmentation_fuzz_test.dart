@@ -22,6 +22,7 @@ import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
+import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
 
 const String _css = 'body{margin:0} p{margin:0}';
@@ -258,6 +259,9 @@ List<String> _check(String src, double width) {
       }
     }
   }
+  // Conservação de elementos (Task 21): nada visível some.
+  final kept = conservationOf(c, pages, sink.diagnostics);
+  problems.addAll(kept.violations.take(3).map((v) => 'conservação: $v'));
   return problems;
 }
 
