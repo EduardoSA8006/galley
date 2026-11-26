@@ -178,4 +178,32 @@ abstract final class DiagnosticCodes {
   /// documento cai para os estilos da folha padrão (error). Sinal de bug do
   /// Galley.
   static const String cssInternalError = 'css.internalError';
+
+  /// Construção de layout fora do suportado (por exemplo `position`,
+  /// colunas, escrita vertical); o conteúdo segue no fluxo normal (info).
+  static const String layoutUnsupported = 'layout.unsupported';
+
+  /// Imagem ausente ou ilegível (tamanho desconhecido); vira uma caixa
+  /// substituta (warning).
+  static const String layoutImageUnreadable = 'layout.imageUnreadable';
+
+  /// Idioma sem padrões de hifenização disponíveis (ausentes ou com licença
+  /// que não permite redistribuir); texto sem hifenização (info).
+  static const String layoutHyphenationUnavailable =
+      'layout.hyphenationUnavailable';
+
+  /// Conteúdo maior que a página que não pode ser fragmentado (imagem,
+  /// linha de tabela, bloco indivisível); cortado ou reduzido (info).
+  static const String layoutOversizedContent = 'layout.oversizedContent';
+
+  /// Defeito interno (exceção inesperada) no layout de um capítulo; o
+  /// capítulo fica com 0 páginas (error). Sinal de bug do Galley.
+  static const String layoutInternalError = 'layout.internalError';
+
+  /// Fonte do livro que não pôde ser usada; vale o fallback (info).
+  static const String layoutFontUnusable = 'layout.fontUnusable';
+
+  /// Capítulo que o provedor não conseguiu entregar (ou item do spine sem
+  /// documento paginável); fica com 0 páginas (warning).
+  static const String layoutChapterUnavailable = 'layout.chapterUnavailable';
 }

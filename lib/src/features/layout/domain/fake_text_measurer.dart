@@ -1,0 +1,367 @@
+/// Medidor de texto falso e determinístico, em Dart puro: base dos testes e
+/// do gate de instruções do layout.
+///
+/// Convenções:
+/// - cada unidade UTF-16 avança `0,5 × fontSize + letterSpacing` (o espaço
+///   U+0020 soma ainda `wordSpacing`); U+00AD e `\n` avançam 0; U+FFFC
+///   avança a largura do seu placeholder;
+/// - `line-height: normal` = `1,2 × fontSize`; `ascent = 0,8·fs + (lh − fs)/2`
+///   e `descent = lh − ascent`; numa linha, vale o maior ascent e o maior
+///   descent dos caracteres dela, e cada placeholder exige
+///   `ascent ≥ baselineOffset` e `descent ≥ height − baselineOffset`;
+/// - quebra gulosa nas oportunidades: depois de espaço (os espaços finais
+///   ficam na linha e não contam na largura), depois de U+00AD (sem hífen
+///   nem largura reservada, como o Flutter), dos dois lados de U+FFFC e
+///   junto de ideogramas/kana (U+3040–U+30FF, U+4E00–U+9FFF) ou depois de
+///   `、。」）！？` — nunca antes de `、。」）！？`; sem oportunidade na linha,
+///   quebra por caractere; `\n` força a quebra e fica no fim da linha;
+/// - alinhamento só desloca `left`; `justify` vale como `start`; `rtl` só
+///   espelha `start`/`end` (não há reordenação bidi);
+/// - as métricas devolvidas são quantizadas a 1e-6 px, para que somas de
+///   decimais (3 × 19,2) deem o valor decimal esperado (57,6).
+library;
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+
+/// Relógio manual: só anda com [advance].
+final class FakeClock implements LayoutClock {
+  int _micros = 0;
+
+  @override
+  int get elapsedMicros => _micros;
+
+  /// Avança [micros] microssegundos.
+  void advance(int micros) {
+    _micros += micros;
+  }
+}
+
+/// [TextMeasurer] determinístico com as convenções desta biblioteca.
+final class FakeTextMeasurer implements TextMeasurer {
+  /// Medidor que, a cada [layout], avança [clock] (se dado) em
+  /// `microsPerChar × text.length` microssegundos.
+  FakeTextMeasurer({this.clock, this.microsPerChar = 0});
+
+  /// Relógio avançado a cada [layout] (opcional).
+  final FakeClock? clock;
+
+  /// Custo simulado por unidade UTF-16, em microssegundos.
+  final double microsPerChar;
+  int _layoutCalls = 0;
+
+  /// Quantas vezes [layout] foi chamado.
+  int get layoutCalls => _layoutCalls;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    _layoutCalls++;
+    clock?.advance((microsPerChar * spec.text.length).round());
+    return _FakeLayout(spec, width).run();
+  }
+}
+
+const int _space = 0x20;
+const int _newline = 0x0A;
+const int _softHyphen = 0xAD;
+const int _objectReplacement = 0xFFFC;
+const double _epsilon = 1e-6;
+
+double _q(double v) => v.isFinite ? (v * 1e6).roundToDouble() / 1e6 : v;
+
+/// `、。」）！？`: nunca começam linha.
+bool _noBreakBefore(int c) =>
+    c == 0x3001 ||
+    c == 0x3002 ||
+    c == 0x300D ||
+    c == 0xFF09 ||
+    c == 0xFF01 ||
+    c == 0xFF1F;
+
+bool _isCjk(int c) =>
+    (c >= 0x3040 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF);
+
+double _lineHeightOf(TextStyleSpec s) => (s.lineHeight ?? 1.2) * s.fontSize;
+
+double _ascentOf(TextStyleSpec s) =>
+    0.8 * s.fontSize + (_lineHeightOf(s) - s.fontSize) / 2;
+
+final class _FakeLayout {
+  _FakeLayout(this.spec, this.width)
+    : text = spec.text,
+      n = spec.text.length,
+      styleAt = List.filled(spec.text.length, spec.baseStyle),
+      advance = Float64List(spec.text.length),
+      placeholderAt = Int32List(spec.text.length);
+
+  final ParagraphSpec spec;
+  final double width;
+  final String text;
+  final int n;
+  final List<TextStyleSpec> styleAt;
+  final Float64List advance;
+
+  /// Índice do placeholder de cada U+FFFC (`-1` nos demais caracteres e nos
+  /// U+FFFC sem placeholder, que valem caixa vazia).
+  final Int32List placeholderAt;
+
+  MeasuredParagraph run() {
+    _resolveCharacters();
+    final lines = <LineInfo>[];
+    final boxes = List<LayoutRect>.filled(
+      spec.placeholders.length,
+      const LayoutRect(0, 0, 0, 0),
+    );
+    var top = 0.0;
+    var lineStart = 0;
+    var x = 0.0;
+    var lastBreak = -1;
+    var i = 0;
+    while (i < n) {
+      final c = text.codeUnitAt(i);
+      if (c == _newline) {
+        top = _emit(lines, boxes, lineStart, i + 1, top, hard: true);
+        lineStart = i + 1;
+        x = 0;
+        lastBreak = -1;
+        i++;
+        continue;
+      }
+      final adv = advance[i];
+      if (c != _space && i > lineStart && x + adv > width + _epsilon) {
+        final brk = lastBreak > lineStart ? lastBreak : i;
+        top = _emit(lines, boxes, lineStart, brk, top, hard: false);
+        lineStart = brk;
+        x = 0;
+        lastBreak = -1;
+        i = brk;
+        continue;
+      }
+      x += adv;
+      i++;
+      if (i < n && _canBreakBefore(i)) lastBreak = i;
+    }
+    top = _emit(lines, boxes, lineStart, n, top, hard: false);
+    return _FakeParagraph(
+      width: width,
+      height: _q(top),
+      lines: lines,
+      placeholderBoxes: boxes,
+      minIntrinsicWidth: _minIntrinsic(),
+      maxIntrinsicWidth: _maxIntrinsic(),
+    );
+  }
+
+  void _resolveCharacters() {
+    for (final run in spec.runs) {
+      final end = math.min(run.end, n);
+      for (var k = math.max(run.start, 0); k < end; k++) {
+        styleAt[k] = run.style;
+      }
+    }
+    var nextPlaceholder = 0;
+    for (var k = 0; k < n; k++) {
+      final c = text.codeUnitAt(k);
+      placeholderAt[k] = -1;
+      if (c == _softHyphen || c == _newline) {
+        advance[k] = 0;
+      } else if (c == _objectReplacement) {
+        if (nextPlaceholder < spec.placeholders.length) {
+          placeholderAt[k] = nextPlaceholder;
+          advance[k] = spec.placeholders[nextPlaceholder].width;
+          nextPlaceholder++;
+        } else {
+          advance[k] = 0;
+        }
+      } else {
+        final s = styleAt[k];
+        advance[k] =
+            0.5 * s.fontSize +
+            s.letterSpacing +
+            (c == _space ? s.wordSpacing : 0);
+      }
+    }
+  }
+
+  /// Há oportunidade de quebra entre `p − 1` e `p` (`0 < p < n`)?
+  bool _canBreakBefore(int p) {
+    final prev = text.codeUnitAt(p - 1);
+    final next = text.codeUnitAt(p);
+    if (next == _space || next == _newline || prev == _newline) return false;
+    if (prev == _space || prev == _softHyphen) return true;
+    if (_noBreakBefore(next)) return false;
+    if (prev == _objectReplacement || next == _objectReplacement) return true;
+    return _isCjk(prev) || _isCjk(next) || _noBreakBefore(prev);
+  }
+
+  /// Largura visível de `[start, end)`: sem espaços nem `\n` finais.
+  double _visibleWidth(int start, int end) {
+    var contentEnd = end;
+    while (contentEnd > start) {
+      final c = text.codeUnitAt(contentEnd - 1);
+      if (c != _space && c != _newline) break;
+      contentEnd--;
+    }
+    var w = 0.0;
+    for (var k = start; k < contentEnd; k++) {
+      w += advance[k];
+    }
+    return w;
+  }
+
+  /// Acrescenta a linha `[start, end)` com topo [top]; devolve o topo da
+  /// seguinte.
+  double _emit(
+    List<LineInfo> lines,
+    List<LayoutRect> boxes,
+    int start,
+    int end,
+    double top, {
+    required bool hard,
+  }) {
+    var ascent = 0.0;
+    var descent = 0.0;
+    if (start == end) {
+      final s = start < n ? styleAt[start] : spec.baseStyle;
+      ascent = _ascentOf(s);
+      descent = _lineHeightOf(s) - ascent;
+    }
+    for (var k = start; k < end; k++) {
+      final s = styleAt[k];
+      final a = _ascentOf(s);
+      ascent = math.max(ascent, a);
+      descent = math.max(descent, _lineHeightOf(s) - a);
+      final ph = placeholderAt[k];
+      if (ph >= 0) {
+        final p = spec.placeholders[ph];
+        ascent = math.max(ascent, p.baselineOffset);
+        descent = math.max(descent, p.height - p.baselineOffset);
+      }
+    }
+    final lineWidth = _visibleWidth(start, end);
+    final left = _alignOffset(lineWidth);
+    var x = left;
+    for (var k = start; k < end; k++) {
+      final ph = placeholderAt[k];
+      if (ph >= 0) {
+        final p = spec.placeholders[ph];
+        boxes[ph] = LayoutRect(
+          _q(x),
+          _q(top + ascent - p.baselineOffset),
+          p.width,
+          p.height,
+        );
+      }
+      x += advance[k];
+    }
+    final height = _q(ascent + descent);
+    lines.add(
+      LineInfo(
+        start: start,
+        end: end,
+        top: _q(top),
+        height: height,
+        baseline: _q(top + ascent),
+        left: _q(left),
+        width: _q(lineWidth),
+        hardBreak: hard,
+      ),
+    );
+    return _q(top + height);
+  }
+
+  double _alignOffset(double lineWidth) {
+    var free = width - lineWidth;
+    if (!free.isFinite || free < 0) free = 0;
+    final ltr = spec.direction == TextDirectionSpec.ltr;
+    return switch (spec.align) {
+      TextAlignSpec.left => 0,
+      TextAlignSpec.right => free,
+      TextAlignSpec.center => free / 2,
+      TextAlignSpec.justify || TextAlignSpec.start => ltr ? 0 : free,
+      TextAlignSpec.end => ltr ? free : 0,
+    };
+  }
+
+  /// Maior trecho entre oportunidades de quebra (ou quebras forçadas).
+  double _minIntrinsic() {
+    var best = 0.0;
+    var segStart = 0;
+    for (var p = 1; p <= n; p++) {
+      final atEnd = p == n;
+      if (atEnd || text.codeUnitAt(p - 1) == _newline || _canBreakBefore(p)) {
+        best = math.max(best, _visibleWidth(segStart, p));
+        segStart = p;
+      }
+    }
+    return _q(best);
+  }
+
+  /// Maior linha entre quebras forçadas.
+  double _maxIntrinsic() {
+    var best = 0.0;
+    var segStart = 0;
+    for (var p = 1; p <= n; p++) {
+      if (p == n || text.codeUnitAt(p - 1) == _newline) {
+        best = math.max(best, _visibleWidth(segStart, p));
+        segStart = p;
+      }
+    }
+    return _q(best);
+  }
+}
+
+final class _FakeParagraph implements MeasuredParagraph {
+  _FakeParagraph({
+    required this.width,
+    required this.height,
+    required this.lines,
+    required this.placeholderBoxes,
+    required this.minIntrinsicWidth,
+    required this.maxIntrinsicWidth,
+  });
+
+  final List<LineInfo> lines;
+
+  @override
+  final double width;
+
+  @override
+  final double height;
+
+  @override
+  final List<LayoutRect> placeholderBoxes;
+
+  @override
+  final double minIntrinsicWidth;
+
+  @override
+  final double maxIntrinsicWidth;
+
+  @override
+  int get lineCount => lines.length;
+
+  @override
+  LineInfo lineAt(int index) => lines[index];
+
+  @override
+  int lineNumberAt(int offset) {
+    var lo = 0;
+    var hi = lines.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (lines[mid].start <= offset) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  @override
+  void dispose() {}
+}
