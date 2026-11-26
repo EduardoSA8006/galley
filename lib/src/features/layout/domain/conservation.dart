@@ -1,7 +1,7 @@
 /// Verificador de conservação de elementos (Task 21): nenhum elemento
 /// visível pode sumir do layout.
 ///
-/// Interno: não é API pública (não sai em `galley.dart`). Fica em `lib/` só
+/// Interno (`@internal`): não é API pública (não sai em `galley.dart`). Fica em `lib/` só
 /// para os testes (`test/support/conservation.dart`) e o pacote de
 /// benchmark (modo `wide`, job de PR — Task 20) usarem a mesma lógica; não
 /// depende de `dart:ui`.
@@ -24,7 +24,13 @@
 ///   dentro do recorte da página ([PageContent.clip], na vertical): um
 ///   trecho fora dele (fatia de float cortado) não aparece; um trecho
 ///   cortado na borda cobre (não é buraco), mas só um inteiro conta como
-///   repetição. Não visível: pai com
+///   repetição. Além disso, cada trecho tem de cair numa linha **de fato
+///   pintada** na mesma página (linha de um [TextLinesItem] — a remontada
+///   de F-17 pinta só pelo pedaço remontado — cujo retângulo contém o
+///   centro vertical do trecho e o cruza na horizontal): sem ela, o texto
+///   não foi desenhado (`textUnpainted`). A mesma linha (parágrafo medido,
+///   índice) pintada inteira mais de uma vez, na mesma página ou em outra,
+///   é repetição. Não visível: pai com
 ///   `visibility: hidden/collapse`, `font-size: 0`, ou dentro de caixa de
 ///   tamanho zero por estilo (`overflow` ≠ `visible` com `width`,
 ///   `max-width`, `height` ou `max-height` 0);
@@ -44,7 +50,9 @@
 ///   de lista visíveis com marcador;
 /// - **texto gerado** (`::before`/`::after`, `alt` em lugar da imagem,
 ///   anotação de ruby): aparece no texto das linhas pintadas (sem brancos e
-///   sem caixa; procura em ordem, com volta ao início). Só com
+///   sem caixa) ao menos tantas vezes quantas é esperado (ocorrências
+///   contadas com hash deslizante, uma passada por comprimento distinto).
+///   Um texto curto pode ser achado em outro lugar (`1` num número). Só com
 ///   [checkConservation]`(paragraphText:)` que lê o texto dos parágrafos —
 ///   o padrão lê os do medidor falso; com o medidor real fica de fora
 ///   ([ConservationReport.generatedChecked] `false`).
@@ -57,8 +65,10 @@
 /// diagnóstico não traz o nó, então vale para o capítulo todo — passe só
 /// os diagnósticos do capítulo verificado.
 ///
-/// Custo: linear no tamanho do documento mais o das páginas (a procura do
-/// texto gerado volta ao início só quando não acha adiante). Sem recursão.
+/// Custo: linear no tamanho do documento mais o das páginas, vezes o
+/// número de comprimentos distintos dos textos gerados; as linhas e as
+/// imagens de cada página são indexadas (ordenação e grade), sem
+/// comparação de todos contra todos. Sem recursão.
 library;
 
 import 'dart:typed_data';
@@ -81,14 +91,21 @@ import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/selector.dart'
     show PseudoElement;
 import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:meta/meta.dart';
 
 /// Tipo de uma falha de conservação.
+@internal
 enum ConservationKind {
   /// Caractere visível sem nenhum [PositionSpan].
   textHole,
 
-  /// Caractere visível em mais de um [PositionSpan].
+  /// Caractere visível em mais de um [PositionSpan], ou a mesma linha
+  /// pintada mais de uma vez.
   textRepeated,
+
+  /// [PositionSpan] de texto sem linha pintada ([TextLinesItem]) que o
+  /// contenha na mesma página.
+  textUnpainted,
 
   /// Imagem sem [PositionSpan] ou sem [ImageItem].
   imageMissing,
@@ -104,12 +121,19 @@ enum ConservationKind {
 }
 
 /// Uma falha (ou exceção) de conservação: o nó, o tipo e o motivo.
+@internal
 final class ConservationIssue {
   /// Cria a falha.
-  const ConservationIssue(this.node, this.kind, this.reason);
+  const ConservationIssue(this.node, this.kind, this.reason, {List<int>? nodes})
+    : nodes = nodes ?? const [];
 
-  /// Nó da `DocumentTree` (o elemento, ou o nó de texto).
+  /// Nó da `DocumentTree` (o elemento, ou o nó de texto); −1 se não se
+  /// sabe.
   final int node;
+
+  /// Todos os nós candidatos, quando a falha vale para um grupo que não se
+  /// distingue (decorações conferidas por contagem); vazio nos demais.
+  final List<int> nodes;
 
   /// O tipo.
   final ConservationKind kind;
@@ -122,6 +146,7 @@ final class ConservationIssue {
 }
 
 /// Resultado de [checkConservation].
+@internal
 final class ConservationReport {
   /// Cria o relatório.
   ConservationReport({
@@ -172,6 +197,7 @@ final class ConservationReport {
 /// parágrafo medido (padrão: o do medidor falso; `null` no real desliga a
 /// conferência do texto gerado). [viewportWidth] × [viewportHeight] são a
 /// base de `vw`/`vh` das larguras de borda.
+@internal
 ConservationReport checkConservation({
   required DocumentTree tree,
   required StyledDocument styled,
@@ -248,6 +274,16 @@ final class _Deco {
   (int?, BorderSide, BorderSide) get key => (background, sides[3], sides[1]);
 }
 
+/// Linha pintada de uma página: o parágrafo medido, o índice da linha e o
+/// retângulo na página.
+final class _PaintedLine {
+  _PaintedLine(this.paragraph, this.index, this.rect);
+
+  final MeasuredParagraph paragraph;
+  final int index;
+  final LayoutRect rect;
+}
+
 /// Texto gerado esperado.
 final class _Generated {
   _Generated(this.node, this.text, this.what);
@@ -300,6 +336,7 @@ final class _Checker {
     }
     _collect();
     _checkTexts();
+    _checkPainted();
     _checkImages();
     _checkDecorations();
     _checkMarkers();
@@ -312,14 +349,24 @@ final class _Checker {
   }
 
   /// Uma falta: exceção se houve corte de último recurso.
-  void _missing(int node, ConservationKind kind, String reason) {
+  void _missing(
+    int node,
+    ConservationKind kind,
+    String reason, {
+    List<int>? nodes,
+  }) {
     final o = _oversized;
     if (o != null) {
       _exceptions.add(
-        ConservationIssue(node, kind, '$reason (layout.oversizedContent: $o)'),
+        ConservationIssue(
+          node,
+          kind,
+          '$reason (layout.oversizedContent: $o)',
+          nodes: nodes,
+        ),
       );
     } else {
-      _violations.add(ConservationIssue(node, kind, reason));
+      _violations.add(ConservationIssue(node, kind, reason, nodes: nodes));
     }
   }
 
@@ -857,6 +904,117 @@ final class _Checker {
     }
   }
 
+  /// Cada trecho de texto visível cai numa linha pintada da mesma página;
+  /// a mesma linha não é pintada inteira duas vezes.
+  void _checkPainted() {
+    if (_texts.isEmpty) return;
+    final wanted = _texts.toSet();
+    final unpainted = <int, String>{};
+    // Linha pintada inteira: (parágrafo, índice) → vezes; e o nó achado.
+    final paintedTimes = Map<MeasuredParagraph, Map<int, int>>.identity();
+    final paintedNode = Map<MeasuredParagraph, Map<int, int>>.identity();
+    for (var pi = 0; pi < pages.length; pi++) {
+      final page = pages[pi];
+      final lines = <_PaintedLine>[];
+      for (final item in page.items) {
+        if (item is! TextLinesItem) continue;
+        if (item.paragraph < 0 || item.paragraph >= page.paragraphs.length) {
+          continue;
+        }
+        final m = page.paragraphs[item.paragraph];
+        final last = item.firstLine + item.lineCount;
+        for (var i = item.firstLine; i < last && i < m.lineCount; i++) {
+          final info = m.lineAt(i);
+          final rect = LayoutRect(
+            item.dx + info.left,
+            item.dy + info.top,
+            info.width < 0 ? 0 : info.width,
+            info.height,
+          );
+          lines.add(_PaintedLine(m, i, rect));
+          if (_shown(rect, page.clip) == 2) {
+            final times = paintedTimes[m] ??= {};
+            times[i] = (times[i] ?? 0) + 1;
+          }
+        }
+      }
+      lines.sort((a, b) => a.rect.top.compareTo(b.rect.top));
+      var maxHeight = 0.0;
+      for (final l in lines) {
+        if (l.rect.height > maxHeight) maxHeight = l.rect.height;
+      }
+      final tops = Float64List(lines.length);
+      for (var i = 0; i < lines.length; i++) {
+        tops[i] = lines[i].rect.top;
+      }
+      for (final p in page.positions) {
+        if (p.end <= p.start || !wanted.contains(p.node)) continue;
+        if (_shown(p.rect, page.clip) == 0) continue;
+        final line = _paintedAt(lines, tops, maxHeight, p.rect);
+        if (line == null) {
+          unpainted.putIfAbsent(
+            p.node,
+            () =>
+                'trecho ${p.start}..${p.end} sem linha pintada na página '
+                '$pi: ${_snippet(p.node, p.start)}',
+          );
+        } else {
+          (paintedNode[line.paragraph] ??= {})[line.index] = p.node;
+        }
+      }
+    }
+    for (final MapEntry(key: n, value: reason) in unpainted.entries) {
+      _missing(n, ConservationKind.textUnpainted, reason);
+    }
+    for (final MapEntry(key: m, value: times) in paintedTimes.entries) {
+      for (final MapEntry(key: i, value: count) in times.entries) {
+        if (count < 2) continue;
+        final node = paintedNode[m]?[i] ?? -1;
+        _violations.add(
+          ConservationIssue(
+            node,
+            ConservationKind.textRepeated,
+            'linha $i de um parágrafo pintada inteira $count×'
+            '${node >= 0 ? ': ${_snippet(node, 0)}' : ''}',
+          ),
+        );
+      }
+    }
+  }
+
+  /// A linha pintada (de [lines], em ordem de [tops]) que contém o centro
+  /// vertical de [r] e o cruza na horizontal, ou `null`.
+  static _PaintedLine? _paintedAt(
+    List<_PaintedLine> lines,
+    Float64List tops,
+    double maxHeight,
+    LayoutRect r,
+  ) {
+    const eps = 0.5;
+    final cy = r.top + r.height / 2;
+    // Primeira linha com topo ≥ cy − maxHeight − eps (busca binária).
+    var lo = 0;
+    var hi = tops.length;
+    final from = cy - maxHeight - eps;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (tops[mid] < from) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    for (var i = lo; i < lines.length && tops[i] <= cy + eps; i++) {
+      final l = lines[i].rect;
+      if (cy > l.top + l.height + eps) continue;
+      if (r.left <= l.left + l.width + eps &&
+          l.left <= r.left + r.width + eps) {
+        return lines[i];
+      }
+    }
+    return null;
+  }
+
   void _checkImages() {
     final unreadable = <String>{};
     for (final d in diagnostics) {
@@ -908,15 +1066,10 @@ final class _Checker {
       if (!im.paintable) continue;
       var painted = false;
       for (final (page, rect) in at) {
-        for (final item in pages[page].items) {
-          if (item is ImageItem &&
-              (path == null || item.path == path) &&
-              _within(item.rect, rect)) {
-            painted = true;
-            break;
-          }
+        if (_imageIn(page, rect, path)) {
+          painted = true;
+          break;
         }
-        if (painted) break;
       }
       if (!painted) {
         _missing(
@@ -926,6 +1079,51 @@ final class _Checker {
         );
       }
     }
+  }
+
+  /// Grade das [ImageItem] de cada página, pelo centro (montada uma vez
+  /// por página, sob demanda).
+  final Map<int, Map<int, List<ImageItem>>> _imageGrids = {};
+
+  static const double _cell = 64;
+
+  static int _bucket(int bx, int by) => bx * 1000003 + by;
+
+  /// Se a página [page] tem um [ImageItem] de [path] (qualquer, sem ele)
+  /// dentro de [rect]: só as células da grade que [rect] cobre.
+  bool _imageIn(int page, LayoutRect rect, String? path) {
+    final grid = _imageGrids.putIfAbsent(page, () {
+      final g = <int, List<ImageItem>>{};
+      for (final item in pages[page].items) {
+        if (item is! ImageItem) continue;
+        final r = item.rect;
+        final bx = ((r.left + r.width / 2) / _cell).floor();
+        final by = ((r.top + r.height / 2) / _cell).floor();
+        (g[_bucket(bx, by)] ??= []).add(item);
+      }
+      return g;
+    });
+    if (grid.isEmpty) return false;
+    final x0 = ((rect.left - 0.5) / _cell).floor();
+    final x1 = ((rect.left + rect.width + 0.5) / _cell).floor();
+    final y0 = ((rect.top - 0.5) / _cell).floor();
+    final y1 = ((rect.top + rect.height + 0.5) / _cell).floor();
+    bool matches(ImageItem item) =>
+        (path == null || item.path == path) && _within(item.rect, rect);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > grid.length) {
+      // Caixa maior que a grade ocupada: percorre as células ocupadas.
+      for (final list in grid.values) {
+        if (list.any(matches)) return true;
+      }
+      return false;
+    }
+    for (var bx = x0; bx <= x1; bx++) {
+      for (var by = y0; by <= y1; by++) {
+        final list = grid[_bucket(bx, by)];
+        if (list != null && list.any(matches)) return true;
+      }
+    }
+    return false;
   }
 
   static bool _within(LayoutRect inner, LayoutRect outer) =>
@@ -1009,6 +1207,7 @@ final class _Checker {
       'fundo/borda (fundo ${d.background?.toRadixString(16)}, '
       'esq. ${d.sides[3]}, dir. ${d.sides[1]}): $counts — '
       '${names.join(', ')}${list.length > 5 ? '...' : ''}',
+      nodes: [for (final d in list) d.node],
     );
   }
 
@@ -1044,6 +1243,45 @@ final class _Checker {
     return b.toString().toLowerCase();
   }
 
+  static const int _hashMod = 2147483647; // 2^31 − 1
+  static const int _hashBase = 257;
+
+  /// Ocorrências (sobrepostas) em [text] das cadeias [wants], todas de
+  /// comprimento [length]: uma passada com hash deslizante (Rabin–Karp),
+  /// comparando o texto só quando o hash bate.
+  static Map<String, int> _occurrences(
+    String text,
+    int length,
+    Set<String> wants,
+  ) {
+    final found = <String, int>{};
+    if (length > text.length) return found;
+    int hashOf(String t, int from) {
+      var h = 0;
+      for (var i = from; i < from + length; i++) {
+        h = (h * _hashBase + t.codeUnitAt(i)) % _hashMod;
+      }
+      return h;
+    }
+
+    final hashes = <int>{for (final w in wants) hashOf(w, 0)};
+    var pow = 1;
+    for (var i = 1; i < length; i++) {
+      pow = pow * _hashBase % _hashMod;
+    }
+    var h = hashOf(text, 0);
+    for (var i = 0; ; i++) {
+      if (hashes.contains(h)) {
+        final sub = text.substring(i, i + length);
+        if (wants.contains(sub)) found[sub] = (found[sub] ?? 0) + 1;
+      }
+      if (i + length >= text.length) break;
+      h = (h - text.codeUnitAt(i) * pow % _hashMod + _hashMod) % _hashMod;
+      h = (h * _hashBase + text.codeUnitAt(i + length)) % _hashMod;
+    }
+    return found;
+  }
+
   bool _checkGenerated() {
     final read = paragraphText;
     if (_generated.isEmpty) return read != null;
@@ -1068,21 +1306,29 @@ final class _Checker {
       }
     }
     final all = _normalize(painted.toString());
-    var cursor = 0;
+    // Quantas vezes cada texto é esperado, por comprimento.
+    final byLength = <int, Map<String, int>>{};
+    final firstOf = <String, _Generated>{};
     for (final g in _generated) {
       final want = _normalize(g.text);
       if (want.isEmpty) continue;
-      var at = all.indexOf(want, cursor);
-      if (at < 0) at = all.indexOf(want);
-      if (at < 0) {
+      final m = byLength[want.length] ??= {};
+      m[want] = (m[want] ?? 0) + 1;
+      firstOf.putIfAbsent(want, () => g);
+    }
+    for (final MapEntry(key: length, value: wants) in byLength.entries) {
+      final found = _occurrences(all, length, wants.keys.toSet());
+      for (final MapEntry(key: want, value: need) in wants.entries) {
+        final have = found[want] ?? 0;
+        if (have >= need) continue;
+        final g = firstOf[want]!;
         _missing(
           g.node,
           ConservationKind.generatedMissing,
-          '${g.what} "${g.text}" fora das linhas pintadas',
+          '${g.what} "${g.text}" fora das linhas pintadas '
+          '($need esperado(s), $have achado(s))',
         );
-        continue;
       }
-      cursor = at + want.length;
     }
     return true;
   }

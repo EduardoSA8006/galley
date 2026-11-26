@@ -748,10 +748,12 @@ void main() {
         // página. Qualquer outra falha reprova.
         final out = paginate(c.document, c.styled, height: page);
         final kept = conservationOf(c, out.pages, out.diagnostics);
+        final table = _firstTable(c).node;
         final fresh = kept.violations.where(
           (v) =>
               !(v.kind == ConservationKind.decorationMissing &&
-                  v.reason.contains('<table>#')),
+                  v.nodes.isNotEmpty &&
+                  v.nodes.every((n) => n == table)),
         );
         conserved.add(
           fresh.isEmpty ? null : '$html (página $page): ${fresh.take(3)}',

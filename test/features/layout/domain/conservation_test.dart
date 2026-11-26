@@ -237,19 +237,22 @@ void main() {
     test('texto duplicado (em outra página)', () {
       final (:c, :out) = _layout('<p>um texto</p><p>outro</p>');
       final node = _textNode(c, 'outro');
-      final span = out.pages.first.positions.firstWhere((s) => s.node == node);
+      final first = out.pages.first;
+      final span = first.positions.firstWhere((s) => s.node == node);
+      final line = first.items.whereType<TextLinesItem>().last;
       final pages = [
         ...out.pages,
         _copy(
-          out.pages.first,
-          keepItem: (_) => false,
+          first,
+          keepItem: (i) => identical(i, line),
           keepPosition: (_) => false,
           extraPositions: [span],
         ),
       ];
       final r = _check(c, pages);
+      // O trecho e a linha pintada, ambos repetidos.
       expect(_kinds(r), [ConservationKind.textRepeated]);
-      expect(r.violations.single.node, node);
+      expect(r.violations.map((v) => v.node).toSet(), {node});
     });
 
     test('marcador de lista sumido', () {
@@ -270,8 +273,95 @@ void main() {
           _copy(p, keepItem: (i) => i is! TextLinesItem),
       ];
       final r = _check(c, pages);
-      expect(_kinds(r), [ConservationKind.generatedMissing]);
-      expect(r.violations.single.reason, contains('[fim]'));
+      // Sem as linhas, o texto do documento também não é pintado.
+      expect(_kinds(r), contains(ConservationKind.generatedMissing));
+      expect(
+        r.violations
+            .singleWhere((v) => v.kind == ConservationKind.generatedMissing)
+            .reason,
+        contains('[fim]'),
+      );
+    });
+
+    // Sondas da revisão da Task 21: o texto conferido só pelas posições
+    // não via o que de fato é desenhado.
+    test('uma linha a menos pintada (TextLinesItem com lineCount − 1)', () {
+      final (:c, :out) = _layout('<p>${wordsForLines(3)}</p>');
+      final pages = [
+        for (final p in out.pages)
+          PageContent(
+            paragraphs: p.paragraphs,
+            items: [
+              for (final i in p.items)
+                if (i is TextLinesItem)
+                  TextLinesItem(
+                    i.paragraph,
+                    i.firstLine,
+                    i.lineCount - 1,
+                    i.dx,
+                    i.dy,
+                  )
+                else
+                  i,
+            ],
+            positions: p.positions,
+            clip: p.clip,
+            background: p.background,
+            start: p.start,
+          ),
+      ];
+      final r = _check(c, pages);
+      expect(_kinds(r), [ConservationKind.textUnpainted]);
+    });
+
+    test('nenhum TextLinesItem (texto não pintado)', () {
+      final (:c, :out) = _layout('<p>abc</p>');
+      final pages = [
+        for (final p in out.pages)
+          _copy(p, keepItem: (i) => i is! TextLinesItem),
+      ];
+      final r = _check(c, pages);
+      expect(_kinds(r), [ConservationKind.textUnpainted]);
+      expect(r.violations.single.node, _textNode(c, 'abc'));
+    });
+
+    test('a mesma linha pintada duas vezes', () {
+      final (:c, :out) = _layout('<p>abc</p>');
+      final p = out.pages.single;
+      final t = p.items.whereType<TextLinesItem>().single;
+      final pages = [
+        PageContent(
+          paragraphs: p.paragraphs,
+          items: [
+            ...p.items,
+            TextLinesItem(t.paragraph, t.firstLine, t.lineCount, t.dx, 100),
+          ],
+          positions: p.positions,
+          clip: p.clip,
+          background: p.background,
+          start: p.start,
+        ),
+      ];
+      final r = _check(c, pages);
+      expect(_kinds(r), [ConservationKind.textRepeated]);
+      expect(r.violations.single.node, _textNode(c, 'abc'));
+    });
+
+    test('decoração de célula com a mesma borda da tabela: grupo nomeia '
+        'os dois nós', () {
+      final (:c, :out) = _layout(
+        '<table style="border:1px solid"><tr>'
+        '<td style="border:1px solid">a</td></tr></table>',
+      );
+      final p = out.pages.single;
+      final last = p.items.whereType<BoxDecorationItem>().last;
+      final pages = [_copy(p, keepItem: (i) => !identical(i, last))];
+      final r = _check(c, pages);
+      expect(_kinds(r), [ConservationKind.decorationMissing]);
+      expect(
+        r.violations.single.nodes,
+        unorderedEquals([_element(c, 'table'), _element(c, 'td')]),
+      );
     });
   });
 }
