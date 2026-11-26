@@ -77,4 +77,40 @@ void main() {
       expect(decodeText(Uint8List.fromList([0xFF, 0xFE])), '');
     });
   });
+
+  group('decodeText UTF-16: faixa latina e unidades largas', () {
+    /// [units] em UTF-16 com BOM, LE ou BE, e um byte ímpar opcional.
+    Uint8List encode(List<int> units, {bool le = true, bool odd = false}) =>
+        Uint8List.fromList([
+          if (le) ...[0xFF, 0xFE] else ...[0xFE, 0xFF],
+          for (final u in units)
+            if (le) ...[u & 0xFF, u >> 8] else ...[u >> 8, u & 0xFF],
+          if (odd) 0x7A,
+        ]);
+
+    final latin = [for (var i = 0; i < 300; i++) i % 256];
+    final late = [...latin, 0x4E2D, 0x41, 0xD83D, 0xDE00, 0xDC00, 0xE9];
+    for (final le in [true, false]) {
+      final order = le ? 'LE' : 'BE';
+      test('$order: só U+0000..U+00FF (inclui NUL e C1)', () {
+        expect(decodeText(encode(latin, le: le)), String.fromCharCodes(latin));
+        expect(
+          decodeText(encode(latin, le: le, odd: true)),
+          String.fromCharCodes(latin),
+        );
+      });
+      test('$order: unidade larga depois de um prefixo latino', () {
+        // Inclui par substituto e substituto solto, preservados como unidades.
+        expect(decodeText(encode(late, le: le)), String.fromCharCodes(late));
+        expect(
+          decodeText(encode(late, le: le, odd: true)),
+          String.fromCharCodes(late),
+        );
+      });
+      test('$order: unidade larga logo na primeira posição', () {
+        final units = [0x20AC, ...latin];
+        expect(decodeText(encode(units, le: le)), String.fromCharCodes(units));
+      });
+    }
+  });
 }
