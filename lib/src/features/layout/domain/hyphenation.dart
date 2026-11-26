@@ -3,6 +3,10 @@
 /// ficam em `data/` e são injetados de fora.
 library;
 
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+
 /// Hifenizador de um idioma.
 abstract interface class Hyphenator {
   /// Mínimo de letras antes do primeiro ponto de quebra.
@@ -23,6 +27,49 @@ abstract interface class Hyphenator {
 /// Hifenizador para uma etiqueta de idioma BCP 47 (`pt-BR`, `en`…), ou
 /// `null` se não houver padrões para ela.
 typedef HyphenatorLookup = Hyphenator? Function(String languageTag);
+
+/// Hifenizadores de um livro: consulta a [HyphenatorLookup] injetada uma
+/// vez por idioma e emite `layout.hyphenationUnavailable` **uma vez por
+/// idioma** (subetiqueta primária, sem distinção de maiúsculas) para os que
+/// não têm padrões. O paginador cria um por livro.
+final class HyphenationContext {
+  /// Contexto sobre [lookup] (em produção, `HyphenationCatalog.forLanguage`).
+  HyphenationContext(this._lookup);
+
+  final HyphenatorLookup _lookup;
+  final Map<String, Hyphenator?> _byTag = {};
+  final Set<String> _reported = {};
+
+  /// Hifenizador de [languageTag], ou `null` sem padrões — nesse caso, na
+  /// primeira vez do idioma, reporta o diagnóstico em [sink].
+  Hyphenator? hyphenatorFor(
+    String languageTag,
+    DiagnosticSink sink, {
+    String? location,
+  }) {
+    final tag = languageTag.toLowerCase();
+    if (_byTag.containsKey(tag)) return _byTag[tag];
+    final h = _lookup(languageTag);
+    _byTag[tag] = h;
+    if (h == null) {
+      final dash = tag.indexOf(RegExp('[-_]'));
+      final primary = dash < 0 ? tag : tag.substring(0, dash);
+      if (_reported.add(primary)) {
+        sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.info,
+            code: DiagnosticCodes.layoutHyphenationUnavailable,
+            message:
+                'sem padrões de hifenização para "$languageTag"; '
+                'hyphens: auto vale como manual',
+            location: location,
+          ),
+        );
+      }
+    }
+    return h;
+  }
+}
 
 /// Hífen condicional (U+00AD, `&shy;`).
 const int kSoftHyphen = 0x00AD;
