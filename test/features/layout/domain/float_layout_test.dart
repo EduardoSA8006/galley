@@ -23,6 +23,7 @@ const Map<String, ImageSize?> _sizes = {
   'OEBPS/text/b.png': ImageSize(100, 300),
   'OEBPS/text/c.png': ImageSize(150, 50),
   'OEBPS/text/d.png': ImageSize(400, 2000),
+  'OEBPS/text/i.png': ImageSize(230, 20),
 };
 
 final class _Run {
@@ -93,6 +94,7 @@ FloatBox _box({bool right = false}) => FloatBox(
 
 void main() {
   _fixRound1();
+  _fixRound2();
   group('FloatContext', () {
     test('slot ao lado de left e right; clearY; faixa abaixo inteira', () {
       final f = FloatContext()
@@ -748,6 +750,128 @@ void _fixRound1() {
         }
         _expectNoOverlap(r, heights.keys.toSet());
       }
+    });
+  });
+}
+
+/// Floats de fundo `rgb(0,0,n)` visíveis em cada página: nenhum sobre
+/// outro.
+void _expectFloatsApart(_Run r, Set<int> colors) {
+  for (var i = 0; i < r.pages.length; i++) {
+    final floats = [
+      for (final b in r.items<BoxDecorationItem>(i))
+        if (colors.contains(b.background))
+          LayoutRect(
+            b.rect.left,
+            math.max(0.0, b.rect.top),
+            b.rect.width,
+            math.max(
+              0.0,
+              math.min(576, b.rect.top + b.rect.height) -
+                  math.max(0.0, b.rect.top),
+            ),
+          ),
+      for (final im in r.items<ImageItem>(i)) im.rect,
+    ];
+    for (var a = 0; a < floats.length; a++) {
+      for (var b = a + 1; b < floats.length; b++) {
+        expect(
+          _overlap(floats[a], floats[b]),
+          isFalse,
+          reason: 'página $i: ${floats[a]} e ${floats[b]}',
+        );
+      }
+    }
+  }
+}
+
+/// (página, topo) do primeiro item que satisfaz [test], para ordenar no
+/// fluxo.
+(int, double) _where(_Run r, bool Function(PageContent, Object) test) {
+  for (var i = 0; i < r.pages.length; i++) {
+    final page = r.pages[i];
+    for (final l in _lines(page)) {
+      if (test(page, l)) return (i, l.rect.top);
+    }
+    for (final im in page.items.whereType<ImageItem>()) {
+      if (test(page, im)) return (i, im.rect.top);
+    }
+  }
+  return (-1, 0);
+}
+
+void _fixRound2() {
+  group('fix round 2', () {
+    const blue1 = 0xFF000001;
+    const blue2 = 0xFF000002;
+
+    test('N1: BFC com clear descarrega o adiado com as páginas do meio', () {
+      final r = _layout(
+        '<div style="float:right;width:95px;height:1296px;'
+        'background-color:rgb(0,0,1)"></div>'
+        '<div style="overflow:hidden;clear:both">'
+        '<div style="float:left;width:266px;height:977px;'
+        'background-color:rgb(0,0,2)"></div></div>',
+        height: 576,
+      );
+      expect(_visible(r, blue1, 576), closeTo(1296, 1e-6));
+      expect(_visible(r, blue2, 576), closeTo(977, 1e-6));
+      _expectFloatsApart(r, {blue1, blue2});
+    });
+
+    for (final (name, open, close) in const [
+      ('p com clear', '<p style="clear:left">', '</p>'),
+      ('BFC com clear', '<div style="overflow:hidden;clear:left">', '</div>'),
+    ]) {
+      test('N2: float adiado não sobe acima do seu bloco ($name)', () {
+        final r = _layout(
+          '<div style="float:left;width:300px;height:1000px;'
+          'background-color:red"></div>'
+          '$open<img style="float:right" src="b.png"/>texto$close',
+          height: 576,
+        );
+        final text = _where(r, (_, o) => o is PositionSpan);
+        final image = _where(r, (_, o) => o is ImageItem);
+        expect(text.$1, greaterThanOrEqualTo(0));
+        expect(image.$1, greaterThanOrEqualTo(0));
+        // O float fica na página do texto (ou depois), não acima dele.
+        expect(
+          image.$1 > text.$1 || (image.$1 == text.$1 && image.$2 >= text.$2),
+          isTrue,
+          reason: 'texto $text, float $image',
+        );
+        expect(_visible(r, _red, 576), closeTo(1000, 1e-6));
+        _expectNoOverlap(r, {_red});
+      });
+    }
+
+    test('I1: BFC com clear:left também descarrega adiado à direita', () {
+      final r = _layout(
+        '<p style="line-height:20px">${wordsForLines(20)}</p>'
+        '<div style="float:right;width:200px;height:300px;'
+        'background-color:rgb(0,0,1)"></div>'
+        '<div style="overflow:hidden;clear:left">'
+        '<div style="float:right;width:150px;height:100px;'
+        'background-color:rgb(0,0,2)"></div>x</div>',
+        height: 576,
+      );
+      expect(_visible(r, blue1, 576), closeTo(300, 1e-6));
+      expect(_visible(r, blue2, 576), closeTo(100, 1e-6));
+      _expectFloatsApart(r, {blue1, blue2});
+      _expectNoOverlap(r, {blue1, blue2});
+    });
+
+    test('I3: átomo em linha mais largo que a faixa desce do float', () {
+      final r = _layout(
+        '<p><img style="float:right" src="c.png"/>aaaa aaaa'
+        '<img src="i.png"/></p>',
+        width: 340,
+      );
+      final images = r.items<ImageItem>();
+      final float = images.firstWhere((i) => i.rect.width == 150).rect;
+      final atom = images.firstWhere((i) => i.rect.width == 230).rect;
+      expect(_overlap(float, atom), isFalse, reason: '$atom sobre $float');
+      expect(atom.top, greaterThanOrEqualTo(50));
     });
   });
 }

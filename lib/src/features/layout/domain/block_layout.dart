@@ -442,9 +442,7 @@ final class FlowLayouter {
         final clear = _clearOf(s);
         // `clear` e um bloco de contexto próprio (que pode atravessar a
         // página) vêm depois dos floats adiados do seu contexto.
-        final side = clear != CssKeywords.none
-            ? clear
-            : (bfc ? CssKeywords.both : CssKeywords.none);
+        final side = bfc ? CssKeywords.both : clear;
         if (side != CssKeywords.none && _hasPending(ctx, outer, side)) {
           _resolve(ctx);
           _flushPending(outer, side);
@@ -661,8 +659,14 @@ final class FlowLayouter {
     var at = _rootCtx.y;
     for (var guard = 0; guard < 1 << 16; guard++) {
       if (!_hasPending(_rootCtx, floats, side)) return;
-      _cut(at > _pageTop + _epsilon ? at : _pageTop + fragmentainerHeight);
+      // Com as páginas intermediárias de um float cortado (N1).
+      _cutBefore(
+        at > _pageTop + _epsilon ? at : _pageTop + fragmentainerHeight,
+        double.infinity,
+      );
       at = _pageTop;
+      // O conteúdo segue nesta página, nunca numa anterior.
+      if (_rootCtx.y < _pageTop) _rootCtx.y = _pageTop;
     }
   }
 
@@ -1165,6 +1169,7 @@ final class FlowLayouter {
       parent.contentWidth,
       right: _floatSide(box, s),
       clear: _clearOf(s),
+      minY: ctx.y + ctx.strutPos + ctx.strutNeg,
     );
     final paged = ctx.paged && fragmentainerHeight.isFinite;
     // Um float não sobe acima de um anterior: com floats adiados, vai junto.
@@ -1172,8 +1177,9 @@ final class FlowLayouter {
       _pendingFloats.add(pending);
       return;
     }
-    final atY = ctx.y + ctx.strutPos + ctx.strutNeg;
-    if (!_tryPlaceFloat(ctx, pending, atY)) _pendingFloats.add(pending);
+    if (!_tryPlaceFloat(ctx, pending, pending.minY)) {
+      _pendingFloats.add(pending);
+    }
   }
 
   /// Põe [p] no contexto dele a partir de [atY]; `false` (sem pôr) se, no
@@ -1184,7 +1190,8 @@ final class FlowLayouter {
     final e = fragment.edges;
     final w = _nonNegative(e.ml + fragment.width + e.mr);
     var h = _nonNegative(e.mt + fragment.height + e.mb);
-    var y0 = atY;
+    // Um float adiado nunca sobe acima de onde apareceu no fluxo (N2).
+    var y0 = math.max(atY, p.minY);
     if (p.clear != CssKeywords.none) {
       y0 = math.max(y0, p.floats.clearY(p.clear));
     }
@@ -1201,8 +1208,9 @@ final class FlowLayouter {
         containerWidth: p.cw,
         right: p.right,
       );
-      if (_pageHasContent &&
-          y > _pageTop + _epsilon &&
+      // Não cabe no resto da página e não está no topo dela: vai para a
+      // próxima (também numa página sem conteúdo — imagem não é cortada).
+      if (y > _pageTop + _epsilon &&
           y + h > _pageTop + fragmentainerHeight + _epsilon) {
         return false;
       }
@@ -1477,11 +1485,14 @@ final class FlowLayouter {
         final line = lines[i];
         final top = y0 + line.top;
         if (top >= end) break;
-        if (_holdsFirstUnit(p.spec.text, line.sourceStart, line.sourceEnd)) {
-          continue;
-        }
         final slot = floats.slotAt(top, line.height, width, containerLeft: cl);
         if (!narrowed(slot)) continue;
+        // Partiu a primeira unidade, ou ela (palavra, átomo em linha) passa
+        // da faixa.
+        if (_holdsFirstUnit(p.spec.text, line.sourceStart, line.sourceEnd) &&
+            line.width <= slot.width + _unitTolerance) {
+          continue;
+        }
         if (i == 0) {
           // Já no início: desce para baixo do float e mede de novo (a
           // faixa estreitada tem float cruzando, então `next` > `top`).
@@ -2466,6 +2477,9 @@ const List<int> _radiusProps = [
   PropertyId.borderBottomLeftRadius,
 ];
 
+/// Folga para a largura medida de uma linha caber na faixa.
+const double _unitTolerance = 0.5;
+
 /// Teto da varredura de uma unidade inquebrável (uma palavra maior que
 /// isso já não cabe ao lado de float nenhum).
 const int _maxUnit = 512;
@@ -2483,6 +2497,11 @@ bool _breaksAfter(int c) =>
 /// kana/hangul (quebra entre quaisquer dois).
 bool _alone(int c) =>
     c == 0xFFFC ||
+    // Escritas sem espaço entre palavras (tailandês, lao, birmanês, khmer):
+    // a quebra é do medidor; aqui, cada caractere conta como unidade (N4).
+    (c >= 0x0E00 && c <= 0x0EFF) ||
+    (c >= 0x1000 && c <= 0x109F) ||
+    (c >= 0x1780 && c <= 0x17FF) ||
     (c >= 0x2E80 && c <= 0x9FFF) ||
     (c >= 0xAC00 && c <= 0xD7AF) ||
     (c >= 0xF900 && c <= 0xFAFF) ||
@@ -2532,8 +2551,12 @@ final class _PendingFloat {
     this.cw, {
     required this.right,
     required this.clear,
+    required this.minY,
   });
 
+  /// Onde o float apareceu no fluxo (com as margens pendentes): ele nunca
+  /// é posto acima disso.
+  final double minY;
   final FloatBox box;
   final _Fragment fragment;
   final FloatContext floats;
