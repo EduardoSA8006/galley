@@ -4,7 +4,9 @@
 /// pintura.
 ///
 /// Coordenadas (F-08): (0, 0) é o canto superior esquerdo da **área de
-/// conteúdo** da página; quem monta a página desloca pelas margens.
+/// conteúdo** da página, deslocado na saída por
+/// ([FlowLayouter.originLeft], [FlowLayouter.originTop]) — as margens, que o
+/// paginador passa; com origem 0, coordenadas da área de conteúdo.
 ///
 /// Fluxo e fragmentação (Task 11, `fragmentation.dart`): o fluxo é
 /// contínuo (`y` cresce sem saltos). Com `fragmentainerHeight` finito, cada
@@ -220,7 +222,10 @@ final class FlowLayouter {
     required this.spineIndex,
     required double contentWidth,
     required double fragmentainerHeight,
-  }) : contentWidth = _area(contentWidth),
+    this.originLeft = 0,
+    this.originTop = 0,
+  }) : chunkChars = context.chunkChars,
+       contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
            ? double.infinity
            : _area(fragmentainerHeight),
@@ -284,6 +289,19 @@ final class FlowLayouter {
 
   /// Altura de cada página (≥ 1 ou `double.infinity`).
   final double fragmentainerHeight;
+
+  /// Canto esquerdo da área de conteúdo na página (F-08: o paginador passa
+  /// a margem esquerda); os itens, as posições e o `clip` das páginas saem
+  /// deslocados por ele.
+  final double originLeft;
+
+  /// Topo da área de conteúdo na página (a margem de cima).
+  final double originTop;
+
+  /// Tamanho dos pedaços de parágrafo, em unidades UTF-16 (começa no de
+  /// [LayoutContext.chunkChars]; o paginador recalibra entre passos pelo
+  /// custo observado). Vale a partir do próximo pedaço.
+  int chunkChars;
 
   final TableStyles _tableStyles;
   late final _Ctx _rootCtx;
@@ -365,6 +383,46 @@ final class FlowLayouter {
         return const FlowPaused();
       }
     }
+    _finish();
+    if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
+    return const FlowEnd();
+  }
+
+  /// Faz exatamente uma unidade de trabalho (a mesma de [step]: um bloco
+  /// aberto ou fechado, um pedaço de parágrafo, uma fase de tabela, uma
+  /// página de tabela partida) e devolve a próxima página pronta,
+  /// [FlowPaused] se nenhuma ficou pronta, ou [FlowEnd] no fim. O
+  /// paginador (Task 12) controla o orçamento por fora, unidade a unidade,
+  /// prevendo o custo da próxima por [nextUnitChars].
+  FlowStep unit() {
+    if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
+    if (_finished) return const FlowEnd();
+    if (_stack.isNotEmpty) {
+      _advance();
+    } else {
+      _finish();
+    }
+    if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
+    return _finished ? const FlowEnd() : const FlowPaused();
+  }
+
+  /// Unidades UTF-16 que a próxima unidade de trabalho vai medir (um pedaço
+  /// de parágrafo: o restante do texto, até [chunkChars]); 0 para as
+  /// unidades que não medem texto (abrir/fechar bloco, montar o parágrafo,
+  /// fases de tabela). Base da previsão de custo do paginador.
+  int get nextUnitChars {
+    if (_ready.isNotEmpty || _stack.isEmpty) return 0;
+    final f = _stack.last;
+    if (f is! _ParagraphFrame || f.state < 2) return 0;
+    final p = f.p;
+    if (p == null) return 0;
+    final rest = p.spec.text.length - f.resume;
+    if (rest <= 0) return 0;
+    return math.min(rest, math.max(1, chunkChars));
+  }
+
+  /// Fim do fluxo: floats que sobram e a última página.
+  void _finish() {
     _finished = true;
     if (fragmentainerHeight.isFinite) {
       // Floats adiados e floats cortados que passam da última página.
@@ -382,8 +440,6 @@ final class FlowLayouter {
           : math.max(1.0, math.max(_rootCtx.y, _flowFloatBottom) - _pageTop);
       _emitPage(h);
     }
-    if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
-    return const FlowEnd();
   }
 
   // ------------------------------------------------------------- despacho
@@ -403,6 +459,8 @@ final class FlowLayouter {
         _advanceParagraph(f);
       case _TableFrame():
         _advanceTable(f);
+      case _SplitFrame():
+        _advanceSplit(f);
     }
   }
 
@@ -843,7 +901,7 @@ final class FlowLayouter {
     var chainAvoid = 0;
     for (var i = _stack.length - 1; i >= 0; i--) {
       final f = _stack[i];
-      if (f is _ParagraphFrame) continue;
+      if (f is _ParagraphFrame || f is _SplitFrame) continue;
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.hasContent) {
         break;
       }
@@ -1090,12 +1148,14 @@ final class FlowLayouter {
     final paragraphs = <MeasuredParagraph>[];
     final items = <PaintItem>[];
     final positions = <PositionSpan>[];
-    final stack = <_Flatten>[_Flatten(out, 0, -_pageTop, 0)];
+    final stack = <_Flatten>[
+      _Flatten(out, originLeft, originTop - _pageTop, 0),
+    ];
     var solid = false;
     // Algo começa nesta página (texto, imagem, caixa decorada nova).
     var fresh = false;
     paragraphs.addAll(out.paragraphs);
-    _addPositions(positions, out, 0, -_pageTop);
+    _addPositions(positions, out, originLeft, originTop - _pageTop);
     while (stack.isNotEmpty) {
       final top = stack.last;
       if (top.index >= top.out.entries.length) {
@@ -1130,7 +1190,7 @@ final class FlowLayouter {
         paragraphs: paragraphs,
         items: items,
         positions: positions,
-        clip: LayoutRect(0, 0, contentWidth, height),
+        clip: LayoutRect(originLeft, originTop, contentWidth, height),
         background: _pageBackground,
         start:
             _pageStart ??
@@ -1554,6 +1614,7 @@ final class FlowLayouter {
     ComputedStyle? style,
     _Fragment Function(double maxHeight)? refit,
     _TableSplit? split,
+    void Function()? then,
   }) {
     final e = fragment.edges;
     _addMargin(ctx, e.mt);
@@ -1638,14 +1699,21 @@ final class FlowLayouter {
     if (split != null &&
         paged &&
         top + fragment.height > _pageTop + fragmentainerHeight + _epsilon) {
-      ctx.y = split.place(top, left);
-    } else {
-      ctx.out.entries.add(
-        _Embed(fragment.out, left, top, height: fragment.height),
-      );
-      ctx.y = top + fragment.height;
+      // Partida página a página em unidades ([_SplitFrame]); o resto
+      // (margem de baixo, [then]) quando ela termina.
+      split.place(top, left, (y) {
+        ctx.y = y;
+        _addMargin(ctx, e.mb);
+        then?.call();
+      });
+      return;
     }
+    ctx.out.entries.add(
+      _Embed(fragment.out, left, top, height: fragment.height),
+    );
+    ctx.y = top + fragment.height;
     _addMargin(ctx, e.mb);
+    then?.call();
   }
 
   // ---------------------------------------------------------------- floats
@@ -1972,15 +2040,11 @@ final class FlowLayouter {
     final p = f.p!;
     final n = p.spec.text.length;
     if (f.resume >= n) return true;
-    final chunk = math.max(1, context.chunkChars);
-    final int maxLines;
-    if (n - f.resume <= chunk) {
-      maxLines = 1 << 30;
-    } else if (f.charsPerLine > 0) {
-      maxLines = math.max(1, (chunk / f.charsPerLine).floor());
-    } else {
-      maxLines = 8;
-    }
+    final chunk = math.max(1, chunkChars);
+    // Parágrafo maior que o pedaço: cada unidade mede uma janela de
+    // [chunkChars] e para (custo ≈ caracteres previstos pelo paginador,
+    // Task 12); o restante cabendo num pedaço vai de uma vez.
+    final big = n - f.resume > chunk;
     final width = f.block.contentWidth;
     final cl = f.block.contentLeft;
     final floats = f.block.floats;
@@ -2021,7 +2085,8 @@ final class FlowLayouter {
       measurer: context.measurer,
       slots: slots,
       fromSourceOffset: f.resume,
-      maxLines: maxLines,
+      maxMeasurements: big ? 1 : 1 << 30,
+      firstWindowChars: big ? chunk : null,
       chunkChars: chunk,
     );
     final lines = layout.lines;
@@ -2070,16 +2135,11 @@ final class FlowLayouter {
     if (painted < lines.length) {
       final next = lines[painted];
       ctx.y = y0 + next.top;
-      if (painted > 0) {
-        f.charsPerLine = (next.sourceStart - f.resume) / painted;
-      }
       f.resume = next.sourceStart;
       return false;
     }
     ctx.y = y0 + layout.height;
-    f
-      ..charsPerLine = (lines.last.sourceEnd - f.resume) / lines.length
-      ..resume = lines.last.sourceEnd;
+    f.resume = lines.last.sourceEnd;
     return f.resume >= n;
   }
 
@@ -2572,20 +2632,27 @@ final class FlowLayouter {
     switch (f.phase) {
       case 0:
         var t = _tableLayouters.remove(f.table);
-        if (t == null) {
-          t = TableLayouter(f.table, _tableStyles);
-          if (t.needsIntrinsicWidths) {
-            for (var i = 0; i < t.cellCount; i++) {
-              final (mn, mx) = _contentIntrinsic(t.cellAt(i));
-              t.setIntrinsicWidths(i, mn, mx);
-            }
-          }
+        final fresh = t == null;
+        t ??= TableLayouter(f.table, _tableStyles);
+        f.t = t;
+        if (fresh && t.needsIntrinsicWidths && t.cellCount > 0) {
+          // Larguras intrínsecas uma célula por unidade (Task 12: uma
+          // tabela grande não estoura a fatia).
+          f
+            ..cell = 0
+            ..phase = 3;
+          return;
         }
-        f
-          ..t = t
-          ..cells = List.filled(t.cellCount, null)
-          ..phase = 1;
-        t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
+        _resolveTable(f);
+      case 3:
+        final t = f.t!;
+        final i = f.cell++;
+        final (mn, mx) = _contentIntrinsic(t.cellAt(i));
+        t.setIntrinsicWidths(i, mn, mx);
+        if (f.cell >= t.cellCount) {
+          f.cell = 0;
+          _resolveTable(f);
+        }
       case 1:
         final t = f.t!;
         if (f.cell < t.cellCount) {
@@ -2666,15 +2733,24 @@ final class FlowLayouter {
                             fragment.height,
                             g.rowTops[0] + g.rowHeights[0],
                           ),
-                    (top, left) => _splitTable(f, g, top, left),
+                    (top, left, done) => _splitTable(f, g, top, left, done),
                   )
                 : null,
+            then: flowCaption && t.captionBottom
+                ? () => _flowTall(f.ctx, captionLeft, caption, f.table.node)
+                : null,
           );
-          if (flowCaption && t.captionBottom) {
-            _flowTall(f.ctx, captionLeft, caption, f.table.node);
-          }
         }
     }
+  }
+
+  /// Larguras resolvidas: a tabela [f] passa a pôr as células.
+  void _resolveTable(_TableFrame f) {
+    final t = f.t!;
+    f
+      ..cells = List.filled(t.cellCount, null)
+      ..phase = 1;
+    t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
   }
 
   _Fragment _tableFragment(_TableFrame f, TableGeometry g) {
@@ -2809,71 +2885,101 @@ final class FlowLayouter {
   /// página recebe o fragmento que o [TableFragmenter] distribui; entre
   /// fragmentos, a página corta no fim do anterior. Devolve o fim da
   /// tabela no fluxo.
-  double _splitTable(_TableFrame f, TableGeometry g, double top, double left) {
-    final ctx = _rootCtx;
+  void _splitTable(
+    _TableFrame f,
+    TableGeometry g,
+    double top,
+    double left,
+    void Function(double y) done,
+  ) {
     final items = List<List<(double, double)>?>.filled(g.cells.length, null);
-    List<(double, double)> itemsOf(int i) =>
-        items[i] ??= _itemsOf(f.cells[i]?.out);
     final fr = TableFragmenter(
       g,
-      cellLines: itemsOf,
+      cellLines: (i) => items[i] ??= _itemsOf(f.cells[i]?.out),
       fragmentainerHeight: fragmentainerHeight,
       sink: context.sink,
       location: document.path,
     );
-    final paint = _TablePaint(g.cells.length);
-    var y = top;
-    for (var guard = 0; guard < 1 << 24 && !fr.done; guard++) {
-      final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
-      final frag = fr.next(_pageTop + fragmentainerHeight - y, atTop: atTop);
-      if (frag.isEmpty) {
-        // Nada coube no resto da página: corta antes (com os candidatos;
-        // o título antes da tabela vai junto).
-        _floatPages(y);
-        if (y > _pageTop + _epsilon) {
-          _breakAt(y);
-        } else {
-          _cut(_pageTop + fragmentainerHeight);
-        }
-        continue;
-      }
-      // Um fragmento de página inteira (a partir do topo de uma página
-      // ainda vazia) só com o meio de caixas — nenhum item, e nada começa
-      // nem termina nele (altura natural ou `vertical-align` de uma linha
-      // alta antes do conteúdo) — não vira página: a tabela segue na mesma
-      // (Fix round 1, nenhuma página só com bordas de célula; Fix round 2:
-      // fragmento parcial, começo ou fim de caixa sempre aparecem). Cada
-      // volta consome uma página inteira da tabela, então termina.
-      if (y <= _pageTop + _epsilon &&
-          frag.height >= fragmentainerHeight - _epsilon &&
-          _pageBlank() &&
-          frag.captionTop == null &&
-          frag.tableTop == null &&
-          frag.tableBottom == null &&
-          frag.rows.every((r) => !r.starts && !r.ends) &&
-          frag.parts.every((p) => p.lineCount == 0 && !p.starts && !p.ends)) {
-        _bordersOnly(paint, frag);
-        continue;
-      }
-      ctx.out.entries.add(
-        _Embed(
-          _tableFragmentOut(f, g, frag, paint, itemsOf),
-          left,
-          y,
-          height: frag.height,
-        ),
-      );
-      _mark(ctx, f.table.node, 0);
-      y += frag.height;
-      if (!fr.done) {
-        // A página acabou dentro da tabela: a seguinte continua no topo
-        // (os floats adiados esperam o fim dela).
-        final at = math.max(y, _pageTop + _epsilon * 2);
-        _cut(at, placePending: false);
-        y = at;
-      }
+    _stack.add(
+      _SplitFrame(
+        _rootCtx,
+        f,
+        g,
+        fr,
+        _TablePaint(g.cells.length),
+        items,
+        left,
+        top,
+        done,
+      ),
+    );
+  }
+
+  /// Uma volta da partição de [s]: um fragmento (uma página da tabela) ou
+  /// um corte antes; no fim, tira o quadro e chama a continuação.
+  void _advanceSplit(_SplitFrame s) {
+    final fr = s.fr;
+    if (fr.done || s.guard++ >= 1 << 24) {
+      _stack.removeLast();
+      s.done(s.y);
+      return;
     }
-    return y;
+    final f = s.table;
+    final g = s.g;
+    final paint = s.paint;
+    final ctx = _rootCtx;
+    List<(double, double)> itemsOf(int i) =>
+        s.items[i] ??= _itemsOf(f.cells[i]?.out);
+    final y = s.y;
+    final left = s.left;
+    final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
+    final frag = fr.next(_pageTop + fragmentainerHeight - y, atTop: atTop);
+    if (frag.isEmpty) {
+      // Nada coube no resto da página: corta antes (com os candidatos;
+      // o título antes da tabela vai junto).
+      _floatPages(y);
+      if (y > _pageTop + _epsilon) {
+        _breakAt(y);
+      } else {
+        _cut(_pageTop + fragmentainerHeight);
+      }
+      return;
+    }
+    // Um fragmento de página inteira (a partir do topo de uma página
+    // ainda vazia) só com o meio de caixas — nenhum item, e nada começa
+    // nem termina nele (altura natural ou `vertical-align` de uma linha
+    // alta antes do conteúdo) — não vira página: a tabela segue na mesma
+    // (Fix round 1, nenhuma página só com bordas de célula; Fix round 2:
+    // fragmento parcial, começo ou fim de caixa sempre aparecem). Cada
+    // volta consome uma página inteira da tabela, então termina.
+    if (y <= _pageTop + _epsilon &&
+        frag.height >= fragmentainerHeight - _epsilon &&
+        _pageBlank() &&
+        frag.captionTop == null &&
+        frag.tableTop == null &&
+        frag.tableBottom == null &&
+        frag.rows.every((r) => !r.starts && !r.ends) &&
+        frag.parts.every((p) => p.lineCount == 0 && !p.starts && !p.ends)) {
+      _bordersOnly(paint, frag);
+      return;
+    }
+    ctx.out.entries.add(
+      _Embed(
+        _tableFragmentOut(f, g, frag, paint, itemsOf),
+        left,
+        y,
+        height: frag.height,
+      ),
+    );
+    _mark(ctx, f.table.node, 0);
+    s.y = y + frag.height;
+    if (!fr.done) {
+      // A página acabou dentro da tabela: a seguinte continua no topo
+      // (os floats adiados esperam o fim dela).
+      final at = math.max(s.y, _pageTop + _epsilon * 2);
+      _cut(at, placePending: false);
+      s.y = at;
+    }
   }
 
   /// A página corrente ainda não tem nada além de fundos e bordas (nem
@@ -3679,7 +3785,11 @@ final class _TableSplit {
   _TableSplit(this.firstUnit, this.place);
 
   final double firstUnit;
-  final double Function(double top, double left) place;
+
+  /// Começa a partição em ([top], [left]); `done` recebe o fim da tabela
+  /// no fluxo quando ela termina (em unidades seguintes).
+  final void Function(double top, double left, void Function(double y) done)
+  place;
 }
 
 /// Estado da pintura dos fragmentos de uma tabela.
@@ -4082,7 +4192,6 @@ final class _ParagraphFrame extends _Frame {
   InlineParagraph? p;
   Int32List objects = Int32List(0);
   int resume = 0;
-  double charsPerLine = 0;
   _Out? indexOut;
   final Map<MeasuredParagraph, int> index = Map.identity();
 
@@ -4096,6 +4205,34 @@ final class _ParagraphFrame extends _Frame {
 
   /// Quantas vezes cada imagem em linha foi reduzida (Carry T8).
   final Map<ImageBox, int> shrunk = Map.identity();
+}
+
+/// Tabela do fluxo principal sendo partida entre páginas: uma página (um
+/// fragmento do [TableFragmenter]) por unidade.
+final class _SplitFrame extends _Frame {
+  _SplitFrame(
+    super.ctx,
+    this.table,
+    this.g,
+    this.fr,
+    this.paint,
+    this.items,
+    this.left,
+    this.y,
+    this.done,
+  );
+
+  final _TableFrame table;
+  final TableGeometry g;
+  final TableFragmenter fr;
+  final _TablePaint paint;
+  final List<List<(double, double)>?> items;
+  final double left;
+
+  /// Fim do que já foi posto (no fluxo).
+  double y;
+  int guard = 0;
+  final void Function(double y) done;
 }
 
 final class _TableFrame extends _Frame {

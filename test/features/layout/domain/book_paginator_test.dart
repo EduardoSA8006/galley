@@ -1,0 +1,636 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
+import 'package:galley/src/features/layout/data/image_header.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/font_registry.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/style/domain/css_value.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:galley/src/features/style/domain/stylesheet.dart';
+
+import '../../../support/layout_fixture.dart';
+
+const LayoutConfig _config = LayoutConfig(
+  viewportWidth: 448,
+  viewportHeight: 624,
+);
+
+ChapterInput _input(TestChapter c) =>
+    ChapterInput(document: c.document, styled: c.styled);
+
+/// Capítulo de [lines] linhas num só `<p>`.
+TestChapter _lines(int lines) => chapter('<p>${wordsForLines(lines)}</p>');
+
+/// Provedor sobre uma lista; registra os pedidos em [calls].
+final class _Book {
+  _Book(this.chapters, {this.failing = const {}, this.override = const {}});
+
+  final List<TestChapter?> chapters;
+  final Set<int> failing;
+  final Map<int, ChapterInput> override;
+  final List<int> calls = [];
+
+  Future<ChapterInput> provide(int spine) async {
+    calls.add(spine);
+    if (failing.contains(spine)) {
+      throw ResourceNotFoundException('capítulo $spine');
+    }
+    final o = override[spine];
+    if (o != null) return o;
+    return _input(chapters[spine]!);
+  }
+}
+
+BookPaginator _paginator(
+  _Book book, {
+  LayoutConfig config = _config,
+  FakeTextMeasurer? measurer,
+  FakeClock? clock,
+  CollectingDiagnosticSink? sink,
+  bool hyphenate = false,
+  String? language,
+  FontRegistry? fonts,
+}) => BookPaginator(
+  chapterCount: book.chapters.length,
+  provider: book.provide,
+  measurer: measurer ?? FakeTextMeasurer(clock: clock),
+  config: config,
+  resources: (_) async => null,
+  imageSizes: resolveImageSizes,
+  sink: sink,
+  clock: clock,
+  hyphenators: hyphenate ? HyphenationCatalog.forLanguage : null,
+  bookLanguage: language,
+  fonts: fonts,
+);
+
+/// Passos até o fim; devolve quantos.
+Future<int> _finish(
+  BookPaginator p, {
+  DocumentPosition target = const DocumentPosition(0, 0, 0),
+  int budget = 1 << 30,
+}) async {
+  for (var i = 0; i < 100000; i++) {
+    if (await p.step(target: target, budgetMicros: budget) ==
+        LayoutStep.complete) {
+      return i + 1;
+    }
+  }
+  fail('a paginação não termina');
+}
+
+/// Primeiro nó de texto de [t] cujo texto contém [needle].
+int _textNode(DocumentTree t, String needle) {
+  for (var n = 0; n < t.nodeCount; n++) {
+    if (t.kindOf(n) == NodeKind.text && t.textOf(n).contains(needle)) {
+      return n;
+    }
+  }
+  fail('sem nó de texto com "$needle"');
+}
+
+int _count(CollectingDiagnosticSink s, String code) =>
+    s.diagnostics.where((d) => d.code == code).length;
+
+void main() {
+  group('índice de páginas', () {
+    test('3 capítulos de 100, 1 e 45 linhas → 4 + 1 + 2 páginas', () async {
+      final p = _paginator(_Book([_lines(100), _lines(1), _lines(45)]));
+      await _finish(p);
+      expect(p.complete, isTrue);
+      expect(p.index.length, 7);
+      expect(p.index.firstPageOfChapter(0), 0);
+      expect(p.index.firstPageOfChapter(1), 4);
+      expect(p.index.firstPageOfChapter(2), 5);
+      expect(p.positionOf(4).spineIndex, 1);
+      expect(
+        [for (var i = 0; i < 7; i++) p.index.spineOf(i)],
+        [0, 0, 0, 0, 1, 2, 2],
+      );
+    });
+
+    test('bytesPerPage <= 12', () async {
+      final p = _paginator(_Book([_lines(100)]));
+      await _finish(p);
+      expect(p.index.bytesPerPage, lessThanOrEqualTo(12));
+      // Arranjos aparados no fim do capítulo: 8 bytes por página + o fixo.
+      expect(p.index.retainedBytes, lessThanOrEqualTo(4 * 8 + 64));
+    });
+
+    test('pageOf: 3ª linha da página 2 → 2; antes do livro → 0', () async {
+      final c = _lines(100);
+      final p = _paginator(_Book([c]));
+      await _finish(p);
+      final node = _textNode(c.document.tree, 'aaaa');
+      // Página 2 começa na linha 60; a 3ª linha dela é a 62.
+      expect(p.pageOf(DocumentPosition(0, node, 62 * 50 + 10)), 2);
+      expect(p.pageOf(DocumentPosition(0, node, 60 * 50)), 2);
+      expect(p.pageOf(DocumentPosition(0, node, 60 * 50 - 1)), 1);
+      expect(p.pageOf(const DocumentPosition(-1, 0, 0)), 0);
+      expect(p.pageOf(const DocumentPosition(0, 0, 0)), 0);
+      expect(p.pageOf(const DocumentPosition(9, 0, 0)), 3);
+      for (var i = 0; i < p.index.length; i++) {
+        expect(p.pageOf(p.positionOf(i)), i);
+      }
+    });
+
+    test('páginas deslocadas pelas margens (F-08)', () async {
+      final p = _paginator(_Book([_lines(3)]));
+      await _finish(p);
+      final page = await p.page(0);
+      expect(page.clip, const LayoutRect(24, 24, 400, 576));
+      final item = page.items.whereType<TextLinesItem>().single;
+      expect(item.dx, 24);
+      expect(item.dy, 24);
+      expect(page.positions.first.rect.left, 24);
+      expect(page.positions.first.rect.top, 24);
+    });
+  });
+
+  group('prioridade', () {
+    test('o capítulo do alvo vem antes; repetir termina o livro', () async {
+      final book = _Book([_lines(100), _lines(1), _lines(45)]);
+      final p = _paginator(book);
+      const target = DocumentPosition(2, 0, 0);
+      expect(
+        await p.step(target: target, budgetMicros: 1 << 30),
+        LayoutStep.targetReady,
+      );
+      expect(p.index.pageCountOf(2), 2);
+      // Uma atrás: a última do capítulo 1; o capítulo 0 ainda não.
+      expect(p.index.isComplete(1), isTrue);
+      expect(p.index.isStarted(0), isFalse);
+      expect(book.calls, [2, 1]);
+      expect(p.pageOf(target), 1);
+      await _finish(p, target: target);
+      expect(p.index.length, 7);
+      expect(p.pageOf(target), 5);
+    });
+
+    test('alvo no meio: página dele + 2 à frente + 1 atrás', () async {
+      final c = _lines(300); // 10 páginas
+      final p = _paginator(_Book([c, _lines(100)]));
+      final node = _textNode(c.document.tree, 'aaaa');
+      final target = DocumentPosition(0, node, 150 * 50); // página 5
+      expect(
+        await p.step(target: target, budgetMicros: 1 << 30),
+        LayoutStep.targetReady,
+      );
+      expect(p.index.pageCountOf(0), 8);
+      expect(p.index.isComplete(0), isFalse);
+      expect(p.pageOf(target), 5);
+      // Perto do fim: as 2 à frente atravessam para o capítulo seguinte.
+      final end = DocumentPosition(0, node, 290 * 50);
+      expect(
+        await p.step(target: end, budgetMicros: 1 << 30),
+        LayoutStep.targetReady,
+      );
+      expect(p.index.isComplete(0), isTrue);
+      expect(p.index.pageCountOf(1), 2);
+      expect(p.index.isComplete(1), isFalse);
+    });
+
+    test('pageOf é null enquanto a página não se sabe', () async {
+      final c = _lines(300);
+      final p = _paginator(_Book([c]));
+      final node = _textNode(c.document.tree, 'aaaa');
+      expect(p.pageOf(DocumentPosition(0, node, 0)), isNull);
+      await p.step(target: DocumentPosition(0, node, 0), budgetMicros: 1 << 30);
+      expect(p.pageOf(DocumentPosition(0, node, 0)), 0);
+      expect(p.pageOf(DocumentPosition(0, node, 280 * 50)), isNull);
+    });
+  });
+
+  group('orçamento', () {
+    test('100 parágrafos de 500 caracteres: passos ≤ 4000 µs', () async {
+      final clock = FakeClock();
+      final measurer = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      final body = List.filled(
+        100,
+        '<p>${List.filled(100, 'aaaa').join(' ')}</p>',
+      ).join();
+      final p = _paginator(
+        _Book([chapter(body)]),
+        measurer: measurer,
+        clock: clock,
+      );
+      var steps = 0;
+      while (true) {
+        final before = clock.elapsedMicros;
+        final r = await p.step(target: const DocumentPosition(0, 0, 0));
+        steps++;
+        expect(clock.elapsedMicros - before, lessThanOrEqualTo(4000));
+        if (r == LayoutStep.complete) break;
+      }
+      expect(p.budgetOverruns, 0);
+      expect(steps, greaterThan(10));
+      expect(p.index.length, greaterThan(0));
+    });
+
+    test('parágrafo de 50.000 caracteres: passos ≤ 4000 µs', () async {
+      final clock = FakeClock();
+      final measurer = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      final text = List.filled(10000, 'aaaa').join(' ');
+      final p = _paginator(
+        _Book([chapter('<p>$text</p>')]),
+        measurer: measurer,
+        clock: clock,
+      );
+      var steps = 0;
+      while (true) {
+        final before = clock.elapsedMicros;
+        final r = await p.step(target: const DocumentPosition(0, 0, 0));
+        steps++;
+        expect(clock.elapsedMicros - before, lessThanOrEqualTo(4000));
+        if (r == LayoutStep.complete) break;
+      }
+      expect(p.budgetOverruns, 0);
+      expect(steps, greaterThan(10));
+      expect(p.index.length, 34); // 1000 linhas / 30
+    });
+
+    test('orçamento 100 com blocos de 500: 1 pedaço por passo, '
+        'cada um conta estouro', () async {
+      final clock = FakeClock();
+      final measurer = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      final body = List.filled(
+        20,
+        '<p>${List.filled(100, 'aaaa').join(' ')}</p>',
+      ).join();
+      final p = _paginator(
+        _Book([chapter(body)]),
+        measurer: measurer,
+        clock: clock,
+      );
+      var measuring = 0;
+      var over = 0;
+      while (true) {
+        final before = clock.elapsedMicros;
+        final calls = measurer.layoutCalls;
+        final r = await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 100,
+        );
+        final dt = clock.elapsedMicros - before;
+        if (dt > 100) over++;
+        if (dt > 0) {
+          measuring++;
+          // Uma unidade só: um pedaço (até ~200 caracteres medidos).
+          expect(dt, lessThanOrEqualTo(300));
+          expect(measurer.layoutCalls - calls, 1);
+        }
+        if (r == LayoutStep.complete) break;
+      }
+      expect(measuring, greaterThan(20));
+      // Todo passo que mede passa de 100 µs, salvo o resto de 99
+      // caracteres de cada parágrafo (3 pedaços: 200 + 200 + 99).
+      expect(over, 40);
+      expect(p.budgetOverruns, over);
+    });
+
+    test('tabela grande (Carry T11): larguras e partição em unidades, '
+        'passos ≤ 4000 µs', () async {
+      final clock = FakeClock();
+      final measurer = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      final rows = List.generate(
+        2000,
+        (i) => '<tr><td>linha $i</td><td>bb cc</td><td>ddd</td></tr>',
+      ).join();
+      final p = _paginator(
+        _Book([chapter('<table>$rows</table>')]),
+        measurer: measurer,
+        clock: clock,
+      );
+      var steps = 0;
+      while (true) {
+        final before = clock.elapsedMicros;
+        final r = await p.step(target: const DocumentPosition(0, 0, 0));
+        steps++;
+        expect(clock.elapsedMicros - before, lessThanOrEqualTo(4000));
+        if (r == LayoutStep.complete) break;
+      }
+      expect(p.budgetOverruns, 0);
+      expect(steps, greaterThan(5));
+      expect(p.index.length, greaterThan(50));
+    });
+
+    test('pedaços: clamp(orçamento/2 ÷ µs por caractere, 200, 6000)', () async {
+      final clock = FakeClock();
+      final measurer = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      final text = List.filled(10000, 'aaaa').join(' ');
+      final p = _paginator(
+        _Book([chapter('<p>$text</p>')]),
+        measurer: measurer,
+        clock: clock,
+      );
+      await p.step(target: const DocumentPosition(0, 0, 0), budgetMicros: 2000);
+      // 1000 caracteres por pedaço: cada passo mede ~1 pedaço.
+      final before = clock.elapsedMicros;
+      await p.step(target: const DocumentPosition(0, 0, 0), budgetMicros: 2000);
+      expect(clock.elapsedMicros - before, inInclusiveRange(900, 2000));
+    });
+  });
+
+  group('capítulos que não dá para ler (Revisão 5)', () {
+    test('provedor com GalleyException → 0 páginas e diagnóstico', () async {
+      final sink = CollectingDiagnosticSink();
+      final p = _paginator(
+        _Book([_lines(100), _lines(10), _lines(45)], failing: {1}),
+        sink: sink,
+      );
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 0);
+      expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
+      expect(p.index.pageCountOf(0), 4);
+      expect(p.index.pageCountOf(2), 2);
+      expect(
+        p.pageOf(const DocumentPosition(1, 0, 0)),
+        p.index.firstPageOfChapter(2),
+      );
+      expect(p.hadInternalError(1), isFalse);
+    });
+
+    test(
+      'exceção não-Galley do provedor → internalError e 0 páginas',
+      () async {
+        final sink = CollectingDiagnosticSink();
+        final book = _Book([_lines(10), _lines(10)]);
+        final p = BookPaginator(
+          chapterCount: 2,
+          provider: (s) async {
+            if (s == 0) throw StateError('defeito');
+            return book.provide(s);
+          },
+          measurer: FakeTextMeasurer(),
+          config: _config,
+          resources: (_) async => null,
+          imageSizes: resolveImageSizes,
+          sink: sink,
+        );
+        await _finish(p);
+        expect(p.index.pageCountOf(0), 0);
+        expect(p.index.pageCountOf(1), 1);
+        expect(_count(sink, DiagnosticCodes.layoutInternalError), 1);
+        expect(p.hadInternalError(0), isTrue);
+      },
+    );
+
+    test('body{display:none} → 0; capa SVG sem texto → 1', () async {
+      final hidden = chapter(
+        '<p>${wordsForLines(5)}</p>',
+        css: 'body{display:none}',
+      );
+      final cover = chapterSource(
+        '<svg xmlns="http://www.w3.org/2000/svg" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
+        'width="100%" height="100%" viewBox="0 0 600 800">'
+        '<image width="600" height="800" xlink:href="capa.jpg"/></svg>',
+        path: 'OEBPS/capa.svg',
+        mediaType: 'image/svg+xml',
+      );
+      final p = _paginator(_Book([hidden, cover, _lines(10)]));
+      await _finish(p);
+      expect(p.index.pageCountOf(0), 0);
+      expect(p.index.pageCountOf(1), 1);
+      expect(p.index.pageCountOf(2), 1);
+      expect(p.pageOf(const DocumentPosition(0, 3, 0)), 0);
+      final page = await p.page(0);
+      expect(page.items.whereType<ImageItem>(), hasLength(1));
+    });
+
+    test('capítulo vazio no fim → pageOf dá a última página', () async {
+      final p = _paginator(_Book([_lines(40), chapter('')]));
+      await _finish(p);
+      expect(p.index.length, 2);
+      expect(p.index.pageCountOf(1), 0);
+      expect(p.pageOf(const DocumentPosition(1, 0, 0)), 1);
+      expect(p.pageOf(const DocumentPosition(1, 99, 3)), 1);
+    });
+
+    test('erro interno no layout → layout simples com o texto', () async {
+      final sink = CollectingDiagnosticSink();
+      final good = chapter('<p>primeiro parágrafo</p><p>segundo</p>');
+      final s = good.styled;
+      final broken = StyledDocument(
+        styles: s.styles,
+        elementStyles: Int32List(2), // curto demais: índice fora
+        pseudoElements: Int32List(0),
+        pseudoKinds: Uint8List(0),
+        pseudoStyles: Int32List(0),
+        generatedTexts: const [],
+        fontFaces: const [],
+        pageMargins: null,
+      );
+      final p = _paginator(
+        _Book(
+          [_lines(10), good, _lines(10)],
+          override: {1: ChapterInput(document: good.document, styled: broken)},
+        ),
+        sink: sink,
+      );
+      await _finish(p);
+      expect(_count(sink, DiagnosticCodes.layoutInternalError), 1);
+      expect(p.hadInternalError(1), isTrue);
+      expect(p.index.pageCountOf(1), 1);
+      final page = await p.page(p.index.firstPageOfChapter(1));
+      final texts = [
+        for (final s in page.positions)
+          good.document.tree.textOf(s.node).substring(s.start, s.end),
+      ];
+      expect(texts, ['primeiro parágrafo', 'segundo']);
+      expect(page.items.whereType<TextLinesItem>(), hasLength(2));
+      expect(page.clip, const LayoutRect(24, 24, 400, 576));
+      // Vizinhos intactos.
+      expect(p.index.pageCountOf(0), 1);
+      expect(p.index.pageCountOf(2), 1);
+    });
+  });
+
+  group('página degenerada (Revisão 3)', () {
+    for (final (w, h) in [(0.0, -10.0), (1.0, 1.0), (double.nan, 600.0)]) {
+      test('viewport $w × $h termina sem exceção', () async {
+        final c = LayoutConfig(viewportWidth: w, viewportHeight: h);
+        expect(c.pageWidth, greaterThanOrEqualTo(1));
+        expect(c.pageHeight, greaterThanOrEqualTo(1));
+        final p = _paginator(
+          _Book([chapter('<p>aaaa bbbb</p><img src="x.png"/>'), _lines(1)]),
+          config: c,
+        );
+        await _finish(p);
+        expect(p.complete, isTrue);
+        expect(p.index.length, greaterThan(0));
+      });
+    }
+  });
+
+  group('posição em conteúdo que muda de forma (Revisão 4)', () {
+    test('nó display:none na fronteira → página do visível seguinte', () async {
+      final c = chapter(
+        '<p>${wordsForLines(30)}</p>'
+        '<p style="display:none">escondido</p>'
+        '<p>${wordsForLines(5)}</p>',
+      );
+      final p = _paginator(_Book([c]));
+      await _finish(p);
+      expect(p.index.length, 2);
+      final hidden = _textNode(c.document.tree, 'escondido');
+      expect(p.pageOf(DocumentPosition(0, hidden, 3)), 1);
+      expect(p.pageOf(DocumentPosition(0, hidden - 1, 0)), 1);
+      final first = _textNode(c.document.tree, 'aaaa');
+      expect(p.pageOf(DocumentPosition(0, first, 30 * 50 - 2)), 0);
+    });
+
+    test('deslocamento dentro de palavra hifenizada → página da linha '
+        'dela', () async {
+      final word = 'extraordinarily';
+      final text = List.generate(
+        800,
+        (i) => i % 3 == 0 ? word : 'ab',
+      ).join(' ');
+      final c = chapter(
+        '<p lang="en">$text</p>',
+        css: 'body{margin:0} p{margin:0; hyphens:auto}',
+      );
+      final p = _paginator(_Book([c]), hyphenate: true);
+      await _finish(p);
+      final tree = c.document.tree;
+      var splitWords = 0;
+      for (var i = 0; i < p.index.length; i++) {
+        final page = await p.page(i);
+        for (final s in page.positions) {
+          if (tree.kindOf(s.node) != NodeKind.text) continue;
+          for (var o = s.start; o < s.end; o++) {
+            expect(
+              p.pageOf(DocumentPosition(0, s.node, o)),
+              i,
+              reason: 'offset $o',
+            );
+          }
+          final t = tree.textOf(s.node);
+          if (i > 0 &&
+              identical(s, page.positions.first) &&
+              s.start > 0 &&
+              t.codeUnitAt(s.start - 1) != 0x20) {
+            splitWords++;
+          }
+        }
+      }
+      expect(
+        splitWords,
+        greaterThan(0),
+        reason: 'nenhuma página partiu palavra',
+      );
+    });
+  });
+
+  group('memória e provedor', () {
+    test('page(n) de capítulo descarregado pede o capítulo de novo', () async {
+      final book = _Book([_lines(100), _lines(100), _lines(100)]);
+      final p = _paginator(book);
+      await _finish(p, target: const DocumentPosition(2, 0, 0));
+      final before = book.calls.length;
+      final page = await p.page(1);
+      expect(book.calls.length, before + 1);
+      expect(book.calls.last, 0);
+      expect(page.start, p.positionOf(1));
+      expect(page.items.whereType<TextLinesItem>(), isNotEmpty);
+      // Já guardado: não pede de novo.
+      await p.page(2);
+      expect(book.calls.length, before + 1);
+    });
+  });
+
+  group('margens efetivas (F-09)', () {
+    test('max(app, min(@page, 12,5%))', () {
+      const c = LayoutConfig(viewportWidth: 400, viewportHeight: 800);
+      final m = c.effectiveMargins(
+        const PageMargins(
+          top: CssLengthSpec(px: 200), // 12,5% de 800 = 100
+          right: CssLengthSpec(px: 10), // menor que o app (24)
+          bottom: CssLengthSpec(em: 3), // 48
+          left: CssLengthSpec(percent: 10), // 40
+        ),
+      );
+      expect(m, const PageInsets(top: 100, right: 24, bottom: 48, left: 40));
+      expect(c.effectiveMargins(null), const PageInsets.all(24));
+    });
+
+    test('o @page do capítulo desloca o conteúdo', () async {
+      final c = chapter(
+        '<p>${wordsForLines(2)}</p>',
+        css:
+            '@page{margin-left:60px; margin-top:40px} body{margin:0} '
+            'p{margin:0}',
+      );
+      final p = _paginator(_Book([c]));
+      await _finish(p);
+      expect(p.marginsOf(0)!.left, 56); // 12,5% de 448
+      expect(p.marginsOf(0)!.top, 40);
+      final page = await p.page(0);
+      expect(page.clip.left, 56);
+      expect(page.clip.top, 40);
+      expect(page.clip.width, 448 - 56 - 24);
+    });
+
+    test('spread: (largura − gap) / 2; layoutHash muda com o modo', () {
+      const a = LayoutConfig(
+        viewportWidth: 900,
+        viewportHeight: 600,
+        mode: ReadingMode.spread,
+        spreadGap: 4,
+      );
+      expect(a.pageWidth, 448);
+      const b = LayoutConfig(viewportWidth: 900, viewportHeight: 600);
+      expect(a.layoutHash, isNot(b.layoutHash));
+      expect(
+        b.layoutHash,
+        const LayoutConfig(viewportWidth: 900, viewportHeight: 600).layoutHash,
+      );
+    });
+  });
+
+  group('fontes do livro', () {
+    test('registra as @font-face usadas antes do layout', () async {
+      final loaded = <String>[];
+      final read = <String>[];
+      final registry = FontRegistry(_Loader(loaded), (path) async {
+        read.add(path);
+        return Uint8List.fromList([...'true'.codeUnits, 0, 1, 2, 3]);
+      });
+      final c = chapter(
+        '<p class="a">texto</p>',
+        css:
+            '@font-face{font-family:Corpo; src:url(corpo.ttf)} '
+            '@font-face{font-family:Outra; src:url(outra.ttf)} '
+            'body{margin:0} p.a{margin:0; font-family:Corpo}',
+      );
+      final p = _paginator(_Book([c]), fonts: registry);
+      await _finish(p);
+      expect(read, ['OEBPS/text/corpo.ttf']);
+      expect(loaded, hasLength(1));
+      expect(loaded.single, contains('corpo'));
+    });
+  });
+}
+
+final class _Loader implements FontLoader {
+  _Loader(this.loaded);
+
+  final List<String> loaded;
+
+  @override
+  Future<bool> load(String internalFamily, Uint8List bytes) async {
+    loaded.add(internalFamily);
+    return true;
+  }
+}

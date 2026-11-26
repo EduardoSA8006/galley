@@ -186,6 +186,14 @@ final class ParagraphLayout {
 /// bloco) e reconsultado uma vez com a altura medida.
 ///
 /// Texto vazio → nenhuma linha.
+///
+/// Para o layout em unidades com custo previsível (Task 12): com
+/// [maxMeasurements] = 1, só a primeira medição (e as remedições de um
+/// corte dentro dela) é aceita — a unidade mede uma janela e para; com
+/// [firstWindowChars], a primeira janela é essa (limitada a [chunkChars])
+/// em vez de ~16 linhas estimadas — a continuação de um parágrafo grande
+/// mede um pedaço inteiro de uma vez, sem descartar o fim de janelas
+/// menores. Toda chamada aceita ao menos uma linha (passo 5).
 ParagraphLayout layoutParagraph(
   InlineParagraph p, {
   required TextMeasurer measurer,
@@ -193,12 +201,16 @@ ParagraphLayout layoutParagraph(
   int fromSourceOffset = 0,
   int maxLines = 1 << 30,
   int chunkChars = kDefaultChunkChars,
+  int maxMeasurements = 1 << 30,
+  int? firstWindowChars,
 }) => _LineLayouter(
   p,
   measurer,
   slots,
   maxLines,
   math.max(1, chunkChars),
+  maxMeasurements: math.max(1, maxMeasurements),
+  firstWindowChars: firstWindowChars,
 ).run(fromSourceOffset);
 
 /// Sub-parágrafo de [p] com o texto `[sourceStart, sourceEnd)` (até o fim
@@ -439,19 +451,28 @@ TextStyleSpec Function(TextStyleSpec) _firstLineMapper(
 double _sanitize(double width) => width.isNaN || width < 0 ? 0 : width;
 
 final class _LineLayouter {
-  _LineLayouter(this.p, this.measurer, this.slots, this.maxLines, this.chunk)
-    : src = _SpecSource(p.spec),
-      text = p.spec.text,
-      n = p.spec.text.length,
-      _hint = _sanitize(
-        (p.spec.baseStyle.lineHeight ?? 1.2) * p.spec.baseStyle.fontSize,
-      );
+  _LineLayouter(
+    this.p,
+    this.measurer,
+    this.slots,
+    this.maxLines,
+    this.chunk, {
+    this.maxMeasurements = 1 << 30,
+    this.firstWindowChars,
+  }) : src = _SpecSource(p.spec),
+       text = p.spec.text,
+       n = p.spec.text.length,
+       _hint = _sanitize(
+         (p.spec.baseStyle.lineHeight ?? 1.2) * p.spec.baseStyle.fontSize,
+       );
 
   final InlineParagraph p;
   final TextMeasurer measurer;
   final LineSlots slots;
   final int maxLines;
   final int chunk;
+  final int maxMeasurements;
+  final int? firstWindowChars;
   final _SpecSource src;
   final String text;
   final int n;
@@ -480,8 +501,13 @@ final class _LineLayouter {
   ParagraphLayout run(int from) {
     try {
       var start = from.clamp(0, n);
-      _window = _windowOf(_firstWindowLines);
-      while (start < n && lines.length < maxLines) {
+      final firstWindow = firstWindowChars;
+      _window = firstWindow == null
+          ? _windowOf(_firstWindowLines)
+          : math.min(chunk, math.max(32, firstWindow));
+      var steps = 0;
+      while (start < n && lines.length < maxLines && steps < maxMeasurements) {
+        steps++;
         final next = _step(start);
         if (next > start) {
           start = next;

@@ -38,3 +38,11 @@ final class ImageSize {
 /// Fonte dos bytes de um recurso do livro por caminho (ou `null` se não
 /// existir). Implementada fora do layout (ex.: sobre o `EpubBook`).
 typedef ResourceBytes = Future<Uint8List?> Function(String path);
+
+/// Lê as dimensões das imagens [paths] por [read] (`null` = ilegível); nunca
+/// lança. Implementada na camada de dados (`resolveImageSizes`, pelo
+/// cabeçalho) e injetada no paginador.
+typedef ImageSizeResolver = Future<Map<String, ImageSize?>> Function(
+  Iterable<String> paths,
+  ResourceBytes read,
+);
