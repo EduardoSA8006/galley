@@ -26,9 +26,32 @@
 /// passada em pós-ordem com pilha própria e guardadas por caixa, então cada
 /// subárvore é medida uma vez.
 ///
-/// Simplificações (documentadas para as tasks seguintes): floats entram no
-/// fluxo como blocos comuns até a Task 9; a tabela é uma unidade
-/// indivisível no fluxo até a Task 11 (a costura é o `TableFragmenter`); a
+/// Floats (Task 9, `float_layout.dart`): cada contexto de formatação de
+/// bloco tem um [FloatContext]; o float é posto como um contexto local
+/// (shrink-to-fit, como o `inline-block`) e as linhas dos parágrafos ao
+/// lado são medidas na faixa estreita ([FloatContext.slotAt] como
+/// [LineSlots]; ao passar do float, o restante segue pelo corte de
+/// `line_layout` na largura cheia). Tabelas, imagens de bloco e blocos que
+/// formam contexto próprio (`flow-root`, `overflow` ≠ `visible`) não se
+/// sobrepõem a floats: ficam ao lado, se couberem na faixa do seu topo, ou
+/// abaixo. `clear` desce o bloco (ou float) até [FloatContext.clearY]. Uma
+/// linha cuja faixa fica mais estreita que 1 em desce para baixo dos floats
+/// que a apertam. Paginado: um float que não cabe no resto da página vai
+/// para o topo da seguinte (com os floats seguintes, em ordem) e o texto
+/// continua na página atual na largura cheia; um float mais alto que a
+/// página inteira é cortado pelas bordas das páginas como último recurso
+/// (`layout.oversizedContent`; no máximo [_maxFloatPages] páginas) — a
+/// parte ainda não vista continua no topo da página seguinte. Costura da
+/// Task 11: [FlowLayouter._tryPlaceFloat] decide o adiamento e
+/// [FlowLayouter._cut] repõe os floats adiados e os que atravessam o corte.
+///
+/// Simplificações (documentadas para as tasks seguintes): a tabela é uma
+/// unidade indivisível no fluxo até a Task 11 (a costura é o
+/// `TableFragmenter`); um bloco que não se sobrepõe a floats só os evita na
+/// altura do seu topo (pode passar ao lado de um float mais abaixo) e a
+/// largura dele é a da faixa; o float fica no `y` corrente com as margens
+/// pendentes já colapsadas (sem resolvê-las); margens negativas que puxem
+/// conteúdo para cima de floats já passados não os veem; a
 /// linha de base de `inline-table` é a borda de baixo da margem;
 /// `visibility`, `position: relative` e `max-height` não mudam o layout;
 /// num contêiner `rtl`, margens `auto` e restrição excessiva seguem a regra
@@ -46,6 +69,7 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/float_layout.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
@@ -257,6 +281,23 @@ final class FlowLayouter {
   final Map<LayoutBox, (double, double)> _intrinsic = Map.identity();
   final Map<TableBox, TableLayouter> _tableLayouters = Map.identity();
 
+  /// Floats do fluxo principal adiados para a próxima página, em ordem.
+  final Queue<_PendingFloat> _pendingFloats = Queue();
+
+  /// Floats do fluxo principal que podem atravessar um corte de página.
+  List<_TrackedFloat> _trackedFloats = [];
+
+  /// Algum float do fluxo principal mudou (posto, retirado ou continuado)
+  /// desde que a flag foi zerada: as linhas já medidas abaixo dali são
+  /// refeitas.
+  bool _floatsChanged = false;
+
+  /// Maior fundo de um float do fluxo principal.
+  double _flowFloatBottom = double.negativeInfinity;
+
+  /// Início da página que só continua um float cortado (sem conteúdo novo).
+  DocumentPosition? _carryStart;
+
   DocumentTree get _tree => document.tree;
 
   /// `true` depois que o último [step] devolveu [FlowEnd].
@@ -282,11 +323,20 @@ final class FlowLayouter {
       }
     }
     _finished = true;
+    if (fragmentainerHeight.isFinite) {
+      // Floats adiados e floats cortados que passam da última página.
+      while (_pendingFloats.isNotEmpty ||
+          _trackedFloats.any(
+            (t) => t.placed.bottom > _pageTop + fragmentainerHeight + _epsilon,
+          )) {
+        _cut(_pageTop + fragmentainerHeight);
+      }
+    }
     final out = _rootCtx.out;
     if (_pageHasContent || out.entries.any((e) => e != null)) {
       final h = fragmentainerHeight.isFinite
           ? fragmentainerHeight
-          : math.max(1.0, _rootCtx.y - _pageTop);
+          : math.max(1.0, math.max(_rootCtx.y, _flowFloatBottom) - _pageTop);
       _emitPage(h);
     }
     if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
@@ -325,17 +375,23 @@ final class FlowLayouter {
             _edges(_own(child), parent.contentWidth),
             parent.contentLeft,
             parent.contentWidth,
+            floats: parent.floats,
           ),
         );
       case BlockBox():
         _stack.add(
-          _openBlock(ctx, child, parent.contentLeft, parent.contentWidth),
+          _openBlock(
+            ctx,
+            child,
+            parent.contentLeft,
+            parent.contentWidth,
+            outer: parent.floats,
+          ),
         );
       case ImageBox():
         _blockImage(parent, child);
-      case FloatBox(:final content):
-        // Até a Task 9, o float entra no fluxo como um bloco comum.
-        _openChild(parent, content);
+      case FloatBox():
+        _openFloat(parent, child);
       case TableRowBox():
         break;
     }
@@ -348,7 +404,9 @@ final class FlowLayouter {
   /// [root]: raiz de um contexto local (`inline-block`, legenda): a caixa
   /// de borda fica em (0, 0) e as margens vão para quem embute. [plain]:
   /// conteúdo de célula (sem margens, bordas nem padding próprios — a
-  /// tabela cuida deles). [shrink]: largura `auto` shrink-to-fit.
+  /// tabela cuida deles). [shrink]: largura `auto` shrink-to-fit. [outer]:
+  /// floats do contexto em que o bloco está (para `clear` e, se o bloco
+  /// forma contexto próprio, para ficar ao lado ou abaixo deles).
   _BlockFrame _openBlock(
     _Ctx ctx,
     BlockBox box,
@@ -359,9 +417,47 @@ final class FlowLayouter {
     bool shrink = false,
     bool suppressBackground = false,
     void Function(_Fragment)? deliver,
+    FloatContext? outer,
   }) {
     final s = plain ? null : _own(box);
     final e = _edges(s, cw);
+    final overflow = _keyword(s, PropertyId.overflow, CssKeywords.visible);
+    final kind = box.kind;
+    final bfc =
+        root ||
+        plain ||
+        kind == BlockKind.flowRoot ||
+        kind == BlockKind.inlineBlock ||
+        kind == BlockKind.tableCaption ||
+        box is TableCellBox ||
+        (overflow != CssKeywords.visible && overflow != CssKeywords.clip);
+    if (!root && !plain) {
+      _addMargin(ctx, e.mt);
+      if (outer != null && !outer.isEmpty) {
+        final clear = _clearOf(s);
+        if (clear != CssKeywords.none) {
+          final y = outer.clearY(clear);
+          if (y > ctx.y + ctx.strutPos + ctx.strutNeg) {
+            _resolve(ctx);
+            ctx.y = y;
+          }
+        }
+        if (bfc && !outer.isEmpty) {
+          // Não se sobrepõe aos floats: ao lado, se couber, ou abaixo.
+          _resolve(ctx);
+          final fit = outer.fit(
+            ctx.y,
+            _bfcMinWidth(box, s, cw),
+            0,
+            containerLeft: cl,
+            containerWidth: cw,
+          );
+          ctx.y = fit.y;
+          cl += fit.slot.left;
+          cw = fit.slot.width;
+        }
+      }
+    }
     final double bbw;
     if (plain) {
       bbw = _nonNegative(cw);
@@ -374,16 +470,6 @@ final class FlowLayouter {
       bbw = _blockWidth(s, e, cw);
     }
     final left = root || plain ? 0.0 : cl + e.ml;
-    final overflow = _keyword(s, PropertyId.overflow, CssKeywords.visible);
-    final kind = box.kind;
-    final bfc =
-        root ||
-        plain ||
-        kind == BlockKind.flowRoot ||
-        kind == BlockKind.inlineBlock ||
-        kind == BlockKind.tableCaption ||
-        box is TableCellBox ||
-        (overflow != CssKeywords.visible && overflow != CssKeywords.clip);
     final f = _BlockFrame(
       ctx,
       box,
@@ -397,12 +483,12 @@ final class FlowLayouter {
       local: root || plain,
       minHeight: _minBorderBoxHeight(s, e),
       deliver: deliver,
+      floats: bfc || outer == null ? FloatContext() : outer,
     )..suppressBackground = suppressBackground;
     if (root || plain) {
       f.top = 0;
       ctx.y = e.bt + e.pt;
     } else {
-      _addMargin(ctx, e.mt);
       if (e.bt > 0 || e.pt > 0 || bfc) {
         _resolve(ctx);
         f.top = ctx.y;
@@ -441,6 +527,11 @@ final class FlowLayouter {
       _resolve(ctx);
     }
     if (!collapseBottom) _resolve(ctx);
+    if (f.bfc) {
+      // Contexto próprio: contém os seus floats.
+      final floats = f.floats.maxBottom;
+      if (floats > ctx.y) ctx.y = floats;
+    }
     var bottom = ctx.y + e.pb + e.bb;
     if (f.minHeight > 0 && f.top + f.minHeight > bottom) {
       bottom = f.top + f.minHeight;
@@ -531,15 +622,52 @@ final class FlowLayouter {
       }
     }
     _emitPage(fragmentainerHeight);
+    final clipBottom = _pageTop + fragmentainerHeight;
     _rootCtx.out = _Out();
     _pageTop = at;
     _pageHasContent = false;
     _pageStart = null;
+    _carryStart = null;
     for (final f in _stack) {
       if (f is _BlockFrame && identical(f.ctx, _rootCtx) && f.slot >= 0) {
         f.slot = _rootCtx.out.reserve();
       }
     }
+    _floatsAcrossCut(at, clipBottom);
+    // Floats adiados: no topo desta página, em ordem, enquanto couberem.
+    while (_pendingFloats.isNotEmpty &&
+        _tryPlaceFloat(_rootCtx, _pendingFloats.first, at)) {
+      _pendingFloats.removeFirst();
+    }
+  }
+
+  /// Floats do fluxo principal no corte em [at] (a página anterior foi
+  /// pintada até [clipBottom]): os que terminaram nela saem; os que passam
+  /// de [clipBottom] continuam no topo desta, a parte ainda não vista
+  /// começando em [at].
+  void _floatsAcrossCut(double at, double clipBottom) {
+    if (_trackedFloats.isEmpty) return;
+    final keep = <_TrackedFloat>[];
+    final shift = math.max(0.0, clipBottom - at);
+    for (final t in _trackedFloats) {
+      final placed = t.placed;
+      if (placed.bottom <= at + _epsilon) continue;
+      _floatsChanged = true;
+      if (placed.bottom <= clipBottom + _epsilon) {
+        t.floats.retire(placed, at);
+        continue;
+      }
+      t.floats.resume(
+        placed,
+        math.max(at, placed.top - shift),
+        placed.bottom - shift,
+      );
+      t.dy -= shift;
+      _rootCtx.out.entries.add(_Embed(t.out, t.dx, t.dy));
+      _carryStart ??= DocumentPosition(spineIndex, t.node, 0);
+      keep.add(t);
+    }
+    _trackedFloats = keep;
   }
 
   /// Marca conteúdo na página corrente (a primeira marca é o início dela).
@@ -583,7 +711,10 @@ final class FlowLayouter {
         positions: positions,
         clip: LayoutRect(0, 0, contentWidth, height),
         background: _pageBackground,
-        start: _pageStart ?? DocumentPosition(spineIndex, tree.root.node, 0),
+        start:
+            _pageStart ??
+            _carryStart ??
+            DocumentPosition(spineIndex, tree.root.node, 0),
       ),
     );
   }
@@ -746,6 +877,8 @@ final class FlowLayouter {
       parent.contentWidth,
       fragment,
       box.node,
+      floats: parent.floats,
+      style: _own(box),
     );
   }
 
@@ -839,32 +972,250 @@ final class FlowLayouter {
     return (_atLeastOne(w), _atLeastOne(h));
   }
 
-  /// Põe um fragmento atômico (imagem, tabela) em nível de bloco.
+  /// Põe um fragmento atômico (imagem, tabela) em nível de bloco, ao lado
+  /// dos [floats] se couber na faixa, senão abaixo deles; `clear` de
+  /// [style] desce até eles.
   void _placeBlockFragment(
     _Ctx ctx,
     double cl,
     double cw,
     _Fragment fragment,
-    int node,
-  ) {
+    int node, {
+    FloatContext? floats,
+    ComputedStyle? style,
+  }) {
     final e = fragment.edges;
     _addMargin(ctx, e.mt);
     _resolve(ctx);
-    final top = ctx.y;
+    var top = ctx.y;
+    var fcl = cl;
+    var fcw = cw;
+    void fit() {
+      if (floats == null || floats.isEmpty) return;
+      final clear = _clearOf(style);
+      if (clear != CssKeywords.none) {
+        top = math.max(top, floats.clearY(clear));
+      }
+      final need =
+          fragment.width + (e.mlAuto ? 0 : e.ml) + (e.mrAuto ? 0 : e.mr);
+      final r = floats.fit(
+        top,
+        need,
+        fragment.height,
+        containerLeft: cl,
+        containerWidth: cw,
+      );
+      top = r.y;
+      fcl = cl + r.slot.left;
+      fcw = r.slot.width;
+    }
+
+    fit();
+    // Um corte pode trazer floats adiados para o topo da página nova:
+    // refaz a faixa (cada volta corta uma página; termina quando a caixa
+    // fica no topo de uma página).
+    for (var guard = 0; guard < 1 << 16; guard++) {
+      if (!_needsCut(ctx, top, fragment.height)) break;
+      _floatsChanged = false;
+      _cut(top);
+      if (!_floatsChanged) break;
+      fcl = cl;
+      fcw = cw;
+      fit();
+    }
+    floats?.release(top);
     double left;
     if (e.mlAuto && e.mrAuto) {
-      left = cl + math.max(0, (cw - fragment.width) / 2);
+      left = fcl + math.max(0, (fcw - fragment.width) / 2);
     } else if (e.mlAuto) {
-      left = cl + math.max(0, cw - fragment.width - e.mr);
+      left = fcl + math.max(0, fcw - fragment.width - e.mr);
     } else {
-      left = cl + e.ml;
+      left = fcl + e.ml;
     }
-    if (_needsCut(ctx, top, fragment.height)) _cut(top);
     _mark(ctx, node, 0);
     if (ctx.pendingMarkers > 0) _resolveMarkers(ctx, double.nan, top);
     ctx.out.entries.add(_Embed(fragment.out, left, top));
     ctx.y = top + fragment.height;
     _addMargin(ctx, e.mb);
+  }
+
+  // ---------------------------------------------------------------- floats
+
+  /// Abre o float [box] de [parent]: o conteúdo vira um contexto local
+  /// (shrink-to-fit) e o fragmento é posto ao ser entregue.
+  void _openFloat(_BlockFrame parent, FloatBox box) {
+    final content = box.content;
+    final cw = parent.contentWidth;
+    void deliver(_Fragment fragment) => _placeFloat(parent, box, fragment);
+    switch (content) {
+      case ImageBox():
+        final size = _sizeOf(content);
+        if (size == null) {
+          // Ilegível: o `alt` entra no fluxo como texto.
+          _blockImage(parent, content);
+          return;
+        }
+        deliver(_imageFragment(content, size, cw));
+      case TableBox():
+        _stack.add(
+          _TableFrame(
+            _Ctx(_Out()),
+            content,
+            _edges(_own(content), cw),
+            0,
+            cw,
+            deliver: deliver,
+          ),
+        );
+      case BlockBox():
+        _stack.add(
+          _openBlock(
+            _Ctx(_Out()),
+            content,
+            0,
+            cw,
+            root: true,
+            shrink: true,
+            deliver: deliver,
+          ),
+        );
+      default:
+        _openChild(parent, content);
+    }
+  }
+
+  void _placeFloat(_BlockFrame parent, FloatBox box, _Fragment fragment) {
+    final ctx = parent.ctx;
+    final s = _own(box);
+    final pending = _PendingFloat(
+      box,
+      fragment,
+      parent.floats,
+      parent.contentLeft,
+      parent.contentWidth,
+      right: _floatSide(box, s),
+      clear: _clearOf(s),
+    );
+    final paged = ctx.paged && fragmentainerHeight.isFinite;
+    // Um float não sobe acima de um anterior: com floats adiados, vai junto.
+    if (paged && _pendingFloats.isNotEmpty) {
+      _pendingFloats.add(pending);
+      return;
+    }
+    final atY = ctx.y + ctx.strutPos + ctx.strutNeg;
+    if (!_tryPlaceFloat(ctx, pending, atY)) _pendingFloats.add(pending);
+  }
+
+  /// Põe [p] no contexto dele a partir de [atY]; `false` (sem pôr) se, no
+  /// fluxo paginado, ele não cabe no resto de uma página que já tem
+  /// conteúdo — vai para a próxima (costura da Task 11).
+  bool _tryPlaceFloat(_Ctx ctx, _PendingFloat p, double atY) {
+    final fragment = p.fragment;
+    final e = fragment.edges;
+    final w = _nonNegative(e.ml + fragment.width + e.mr);
+    var h = _nonNegative(e.mt + fragment.height + e.mb);
+    var y0 = atY;
+    if (p.clear != CssKeywords.none) {
+      y0 = math.max(y0, p.floats.clearY(p.clear));
+    }
+    final paged = ctx.paged && fragmentainerHeight.isFinite;
+    final oversized = paged && fragment.height > fragmentainerHeight + _epsilon;
+    if (paged) {
+      // Último recurso: cortado pelas páginas, até um teto.
+      h = math.min(h, _maxFloatPages * fragmentainerHeight);
+      final (y, _) = p.floats.locate(
+        w,
+        h,
+        y0,
+        containerLeft: p.cl,
+        containerWidth: p.cw,
+        right: p.right,
+      );
+      if (_pageHasContent &&
+          y > _pageTop + _epsilon &&
+          y + h > _pageTop + fragmentainerHeight + _epsilon) {
+        return false;
+      }
+    }
+    final placed = p.floats.place(
+      p.box,
+      w,
+      h,
+      y0,
+      containerLeft: p.cl,
+      containerWidth: p.cw,
+      right: p.right,
+    );
+    final dx = placed.left + e.ml;
+    final dy = placed.top + e.mt;
+    ctx.out.entries.add(_Embed(fragment.out, dx, dy));
+    _floatsChanged = true;
+    if (ctx.paged) {
+      _mark(ctx, p.box.node, 0);
+      if (placed.bottom > _flowFloatBottom) _flowFloatBottom = placed.bottom;
+      if (paged) {
+        _trackedFloats.add(
+          _TrackedFloat(p.floats, placed, fragment.out, dx, dy, p.box.node),
+        );
+      }
+      if (oversized) {
+        context.sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.warning,
+            code: DiagnosticCodes.layoutOversizedContent,
+            message:
+                'float mais alto que a página (${fragment.height} px): '
+                'cortado entre páginas',
+            location: document.path,
+          ),
+        );
+      }
+    }
+    return true;
+  }
+
+  /// Lado do float (`true` = direita): `inline-start`/`inline-end` pela
+  /// direção do elemento (herdada do contêiner).
+  bool _floatSide(FloatBox box, ComputedStyle? s) {
+    final rtl =
+        _keyword(s, PropertyId.direction, CssKeywords.ltr) == CssKeywords.rtl;
+    return switch (_keyword(s, PropertyId.float, CssKeywords.none)) {
+      CssKeywords.left => false,
+      CssKeywords.right => true,
+      CssKeywords.inlineStart => rtl,
+      CssKeywords.inlineEnd => !rtl,
+      _ => box.right,
+    };
+  }
+
+  /// `clear` de [s] como `left`, `right`, `both` ou `none` (os lógicos
+  /// pela direção do elemento).
+  static int _clearOf(ComputedStyle? s) {
+    final rtl =
+        _keyword(s, PropertyId.direction, CssKeywords.ltr) == CssKeywords.rtl;
+    return switch (_keyword(s, PropertyId.clear, CssKeywords.none)) {
+      CssKeywords.left => CssKeywords.left,
+      CssKeywords.right => CssKeywords.right,
+      CssKeywords.both => CssKeywords.both,
+      CssKeywords.inlineStart => rtl ? CssKeywords.right : CssKeywords.left,
+      CssKeywords.inlineEnd => rtl ? CssKeywords.left : CssKeywords.right,
+      _ => CssKeywords.none,
+    };
+  }
+
+  /// Largura (com as margens) que um bloco de contexto próprio precisa ao
+  /// lado de floats: a da caixa com `width`, senão a mínima do conteúdo.
+  double _bfcMinWidth(BlockBox box, ComputedStyle? s, double cw) {
+    final e = _edges(s, cw);
+    final width = s == null ? double.nan : _length(s[PropertyId.width], cw);
+    final double bbw;
+    if (width.isFinite) {
+      bbw = _blockWidth(s, e, cw);
+    } else {
+      final (mn, _) = _borderBoxIntrinsic(box);
+      bbw = mn;
+    }
+    return _nonNegative(bbw + e.ml + e.mr);
   }
 
   // ----------------------------------------------------------- parágrafos
@@ -999,10 +1350,37 @@ final class FlowLayouter {
       maxLines = 8;
     }
     final width = f.block.contentWidth;
+    final cl = f.block.contentLeft;
+    final floats = f.block.floats;
+    final ctx = f.ctx;
+    _resolve(ctx);
+    var y0 = ctx.y;
+    LineSlots slots = (_, _) => LineSlot(0, width);
+    var minWidth = 0.0;
+    if (!floats.isEmpty) {
+      final style = p.spec.baseStyle;
+      minWidth = math.min(width, _nonNegative(style.fontSize));
+      final hint = _nonNegative((style.lineHeight ?? 1.2) * style.fontSize);
+      // Faixa mais estreita que 1 em no início: desce até ela abrir (cada
+      // volta passa o fundo de um float).
+      while (true) {
+        final slot = floats.slotAt(y0, hint, width, containerLeft: cl);
+        if (slot.width >= minWidth) break;
+        final next = floats.bandEnd(y0, hint);
+        if (!next.isFinite || next <= y0) break;
+        y0 = next;
+        floats.release(y0);
+      }
+      ctx.y = y0;
+      floats.release(y0);
+      final top0 = y0;
+      slots = (top, h) =>
+          floats.slotAt(top0 + top, h, width, containerLeft: cl);
+    }
     final layout = layoutParagraph(
       p,
       measurer: context.measurer,
-      slots: (_, _) => LineSlot(0, width),
+      slots: slots,
       fromSourceOffset: f.resume,
       maxLines: maxLines,
       chunkChars: chunk,
@@ -1012,10 +1390,32 @@ final class FlowLayouter {
       layout.dispose();
       return true;
     }
-    final ctx = f.ctx;
-    _resolve(ctx);
-    final y0 = ctx.y;
-    _paintLines(f, layout, y0);
+    // Uma linha (depois da primeira) numa faixa mais estreita que 1 em:
+    // as linhas a partir dela são refeitas abaixo dos floats.
+    var limit = lines.length;
+    if (minWidth > 0) {
+      final end = floats.maxBottom;
+      for (var i = 1; i < lines.length; i++) {
+        final line = lines[i];
+        final top = y0 + line.top;
+        if (top >= end) break;
+        final slot = floats.slotAt(top, line.height, width, containerLeft: cl);
+        if (slot.width < minWidth) {
+          limit = i;
+          break;
+        }
+      }
+    }
+    final painted = _paintLines(f, layout, y0, limit);
+    if (painted < lines.length) {
+      final next = lines[painted];
+      ctx.y = y0 + next.top;
+      if (painted > 0) {
+        f.charsPerLine = (next.sourceStart - f.resume) / painted;
+      }
+      f.resume = next.sourceStart;
+      return false;
+    }
     ctx.y = y0 + layout.height;
     f
       ..charsPerLine = (lines.last.sourceEnd - f.resume) / lines.length
@@ -1023,7 +1423,15 @@ final class FlowLayouter {
     return f.resume >= n;
   }
 
-  void _paintLines(_ParagraphFrame f, ParagraphLayout layout, double y0) {
+  /// Pinta as linhas `[0, limit)` de [layout] a partir de [y0]; devolve
+  /// quantas pintou (menos que [limit] se um corte de página mudou os
+  /// floats: as seguintes precisam ser medidas de novo).
+  int _paintLines(
+    _ParagraphFrame f,
+    ParagraphLayout layout,
+    double y0,
+    int limit,
+  ) {
     final ctx = f.ctx;
     final p = f.p!;
     final cl = f.block.contentLeft;
@@ -1057,11 +1465,15 @@ final class FlowLayouter {
       extras.clear();
     }
 
-    for (final line in layout.lines) {
+    var painted = 0;
+    for (; painted < limit; painted++) {
+      final line = layout.lines[painted];
       final top = y0 + line.top;
       if (_needsCut(ctx, top, line.height)) {
         flush();
+        _floatsChanged = false;
         _cut(top);
+        if (_floatsChanged) break;
       }
       _mark(
         ctx,
@@ -1116,6 +1528,7 @@ final class FlowLayouter {
     for (var i = 0; i < pieces.length; i++) {
       if (!used[i]) pieces[i].dispose();
     }
+    return painted;
   }
 
   /// Pintura do que os placeholders da linha reservam: caixas atômicas,
@@ -1382,7 +1795,15 @@ final class FlowLayouter {
         if (deliver != null) {
           deliver(fragment);
         } else {
-          _placeBlockFragment(f.ctx, f.cl, f.cw, fragment, f.table.node);
+          _placeBlockFragment(
+            f.ctx,
+            f.cl,
+            f.cw,
+            fragment,
+            f.table.node,
+            floats: f.floats,
+            style: _own(f.table),
+          );
         }
     }
   }
@@ -1934,6 +2355,54 @@ const List<int> _radiusProps = [
   PropertyId.borderBottomLeftRadius,
 ];
 
+/// Teto, em páginas, de um float mais alto que a página (o resto não é
+/// mostrado): evita milhões de páginas com `height` absurdo.
+const int _maxFloatPages = 64;
+
+/// Float ainda por pôr (adiado para a próxima página) e o que é preciso
+/// para pô-lo.
+final class _PendingFloat {
+  _PendingFloat(
+    this.box,
+    this.fragment,
+    this.floats,
+    this.cl,
+    this.cw, {
+    required this.right,
+    required this.clear,
+  });
+
+  final FloatBox box;
+  final _Fragment fragment;
+  final FloatContext floats;
+  final double cl;
+  final double cw;
+  final bool right;
+  final int clear;
+}
+
+/// Float posto no fluxo principal paginado (para os cortes de página).
+final class _TrackedFloat {
+  _TrackedFloat(
+    this.floats,
+    this.placed,
+    this.out,
+    this.dx,
+    this.dy,
+    this.node,
+  );
+
+  final FloatContext floats;
+  final PlacedFloat placed;
+  final _Out out;
+  final double dx;
+
+  /// Deslocamento vertical do fragmento na página corrente (sobe a cada
+  /// corte que ele atravessa).
+  double dy;
+  final int node;
+}
+
 /// Área degenerada (não finita, ≤ 0 ou < 1) vira 1 (Revisão 3).
 double _area(double v) => v.isFinite && v >= 1 ? v : 1;
 
@@ -2076,8 +2545,13 @@ final class _BlockFrame extends _Frame {
     required this.bfc,
     required this.local,
     required this.minHeight,
+    required this.floats,
     this.deliver,
   }) : children = box.children;
+
+  /// Floats do contexto em que os filhos são postos (o próprio, se o bloco
+  /// forma contexto; senão o do pai).
+  final FloatContext floats;
 
   final BlockBox box;
   final ComputedStyle? style;
@@ -2120,12 +2594,23 @@ final class _ParagraphFrame extends _Frame {
 }
 
 final class _TableFrame extends _Frame {
-  _TableFrame(super.ctx, this.table, this.e, this.cl, this.cw, {this.deliver});
+  _TableFrame(
+    super.ctx,
+    this.table,
+    this.e,
+    this.cl,
+    this.cw, {
+    this.deliver,
+    this.floats,
+  });
 
   final TableBox table;
   final _Edges e;
   final double cl;
   final double cw;
+
+  /// Floats do contexto (tabela de bloco).
+  final FloatContext? floats;
 
   /// Tabela em linha: entrega o fragmento em vez de pô-lo no fluxo.
   final void Function(_Fragment)? deliver;
