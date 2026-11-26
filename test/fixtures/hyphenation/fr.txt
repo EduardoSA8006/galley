@@ -1,0 +1,47 @@
+# Referência de hifenização (fr) gerada pelo oráculo, não à mão.
+# Motor: This is LuaTeX, Version 1.24.0 (TeX Live 2026/Arch Linux)
+# Padrões: hyph-fr.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f).
+# Gerado por tool/hyphenation/make_references.sh. Comando: \newlanguage\testlang \language=\testlang
+#   \lefthyphenmin=2 \righthyphenmin=2 \input hyph-fr.tex
+#   \showhyphens{<palavra>} (luatex, plain), uma chamada por palavra.
+# Formato: palavra<TAB>hifenização mostrada pelo TeX.
+extraordinaire	ex-tra-or-di-naire
+cœur	cœur
+élève	élève
+français	fran-çais
+hôpital	hô-pi-tal
+déjà	dé-jà
+être	être
+où	où
+ça	ça
+anticonstitutionnellement	an-ti-cons-ti-tu-tion-nel-le-ment
+bibliothèque	bi-blio-thèque
+ordinateur	or-di-na-teur
+développement	dé-ve-lop-pe-ment
+mathématiques	ma-thé-ma-tiques
+électricité	élec-tri-ci-té
+naïveté	naï-ve-té
+Noël	Noël
+œuvre	œuvre
+château	châ-teau
+forêt	fo-rêt
+fenêtre	fe-nêtre
+garçon	gar-çon
+maïs	maïs
+aiguë	ai-guë
+papillon	pa-pillon
+grenouille	gre-nouille
+chocolat	cho-co-lat
+bonheur	bon-heur
+écureuil	écu-reuil
+hippopotame	hip-po-po-tame
+Paris	Pa-ris
+téléphone	té-lé-phone
+université	uni-ver-si-té
+transatlantique	trans-at-lan-tique
+manœuvre	ma-nœuvre
+soeur	soeur
+il	il
+lumière	lu-mière
+quelquefois	quel-que-fois
+ambiguïté	am-bi-guï-té

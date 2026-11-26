@@ -1,0 +1,47 @@
+# Referência de hifenização (de-1996) gerada pelo oráculo, não à mão.
+# Motor: This is LuaTeX, Version 1.24.0 (TeX Live 2026/Arch Linux)
+# Padrões: hyph-de-1996.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f).
+# Gerado por tool/hyphenation/make_references.sh. Comando: \newlanguage\testlang \language=\testlang
+#   \lefthyphenmin=2 \righthyphenmin=2 \input hyph-de-1996.tex
+#   \showhyphens{<palavra>} (luatex, plain), uma chamada por palavra.
+# Formato: palavra<TAB>hifenização mostrada pelo TeX.
+Donaudampfschifffahrt	Do-nau-dampf-schiff-fahrt
+Straße	Stra-ße
+Mädchen	Mäd-chen
+Übung	Übung
+Rechtschreibung	Recht-schrei-bung
+Silbentrennung	Sil-ben-tren-nung
+Kindergarten	Kin-der-gar-ten
+Schifffahrt	Schiff-fahrt
+größer	grö-ßer
+Öl	Öl
+Häuser	Häu-ser
+Fußball	Fuß-ball
+Bäckerei	Bä-cke-rei
+Lebensversicherungsgesellschaft	Le-bens-ver-si-che-rungs-ge-sell-schaft
+Zusammenarbeit	Zu-sam-men-ar-beit
+Universität	Uni-ver-si-tät
+Mathematik	Ma-the-ma-tik
+Weltanschauung	Welt-an-schau-ung
+Freundschaft	Freund-schaft
+Eichhörnchen	Eich-hörn-chen
+zu	zu
+ja	ja
+Bibliothek	Bi-blio-thek
+Fernseher	Fern-se-her
+Schmetterling	Schmet-ter-ling
+Krankenhaus	Kran-ken-haus
+Geschwindigkeitsbegrenzung	Ge-schwin-dig-keits-be-gren-zung
+Wörterbuch	Wör-ter-buch
+Brötchen	Bröt-chen
+Frühstück	Früh-stück
+Glühbirne	Glüh-bir-ne
+außergewöhnlich	au-ßer-ge-wöhn-lich
+Hindernis	Hin-der-nis
+Staubsauger	Staub-sauger
+Regenschirm	Re-gen-schirm
+Erdbeere	Erd-bee-re
+Handschuh	Hand-schuh
+Verantwortung	Ver-ant-wor-tung
+Zahnarzt	Zahn-arzt
+Kühlschrank	Kühl-schrank

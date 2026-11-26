@@ -41,3 +41,4 @@ example/build/
 /benchmark/
 /corpus/
 /.corpus-cache/
+/tool/

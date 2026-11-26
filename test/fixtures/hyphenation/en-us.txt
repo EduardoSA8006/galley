@@ -1,0 +1,47 @@
+# Referência de hifenização (en-us) gerada pelo oráculo, não à mão.
+# Motor: This is LuaTeX, Version 1.24.0 (TeX Live 2026/Arch Linux)
+# Padrões: hyph-en-us.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f).
+# Gerado por tool/hyphenation/make_references.sh. Comando: \newlanguage\testlang \language=\testlang
+#   \lefthyphenmin=2 \righthyphenmin=3 \input hyph-en-us.tex
+#   \showhyphens{<palavra>} (luatex, plain), uma chamada por palavra.
+# Formato: palavra<TAB>hifenização mostrada pelo TeX.
+hyphenation	hy-phen-ation
+associate	as-so-ciate
+associates	as-so-ciates
+declination	dec-li-na-tion
+obligatory	oblig-a-tory
+philanthropic	phil-an-thropic
+present	present
+presents	presents
+project	project
+projects	projects
+reciprocity	reci-procity
+recognizance	re-cog-ni-zance
+reformation	ref-or-ma-tion
+retribution	ret-ri-bu-tion
+table	ta-ble
+cat	cat
+it	it
+computer	com-puter
+algorithm	al-go-rithm
+beautiful	beau-ti-ful
+extraordinary	ex-tra-or-di-nary
+information	in-for-ma-tion
+communication	com-mu-ni-ca-tion
+development	de-vel-op-ment
+international	in-ter-na-tional
+understanding	un-der-stand-ing
+responsibility	re-spon-si-bil-ity
+characteristic	char-ac-ter-is-tic
+encyclopedia	en-cy-clo-pe-dia
+democracy	democ-racy
+typography	ty-pog-ra-phy
+paragraph	para-graph
+mathematics	math-e-mat-ics
+University	Uni-ver-sity
+environment	en-vi-ron-ment
+government	gov-ern-ment
+knowledge	knowl-edge
+photograph	pho-to-graph
+café	café
+naïveté	naïveté
