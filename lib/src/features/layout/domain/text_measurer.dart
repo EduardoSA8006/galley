@@ -48,6 +48,10 @@ final class TextStyleSpec {
   final double wordSpacing;
 
   /// Altura da linha como fator de [fontSize]; `null` = `normal`.
+  ///
+  /// O entrelinhamento (`lh − altura da fonte`) é distribuído **por igual**
+  /// acima e abaixo do texto, como no CSS; o medidor real usa
+  /// `TextHeightBehavior(leadingDistribution: TextLeadingDistribution.even)`.
   final double? lineHeight;
 
   /// Linhas de decoração (máscara opaca; só pintura).
@@ -354,7 +358,9 @@ final class LineInfo {
   /// Borda esquerda do conteúdo visível da linha (efeito do alinhamento).
   final double left;
 
-  /// Largura do conteúdo visível (sem os espaços finais).
+  /// Largura **natural** do conteúdo visível (sem os espaços finais),
+  /// também nas linhas de um parágrafo `justify`: o esticamento da
+  /// justificação nunca entra aqui (ver [TextMeasurer]).
   final double width;
 
   /// A linha termina num `\n` (quebra forçada).
@@ -398,9 +404,30 @@ abstract interface class MeasuredParagraph {
 }
 
 /// Mede parágrafos numa largura.
+///
+/// Contrato comum às implementações:
+/// - [LineInfo.width] é sempre a largura natural da linha. Um parágrafo
+///   [TextAlignSpec.justify] é **medido com alinhamento `start`** (as quebras
+///   gulosas são as mesmas) e o parágrafo de pintura justificado é montado à
+///   parte; assim a regra "largura + hífen ≤ largura disponível" vale igual
+///   no medidor falso e no real;
+/// - o entrelinhamento é distribuído por igual acima e abaixo (CSS; no real,
+///   `TextLeadingDistribution.even`).
 abstract interface class TextMeasurer {
   /// Mede [spec] em [width] px.
   MeasuredParagraph layout(ParagraphSpec spec, double width);
+
+  /// Mede de novo, em [width], o parágrafo já medido em [previous] (vindo
+  /// deste medidor). O resultado é igual ao de um [layout] novo na mesma
+  /// largura.
+  ///
+  /// Implementações reais podem reaproveitar o objeto interno (o
+  /// `ui.Paragraph` já montado, ~12× mais barato que remontar) e, com isso,
+  /// **invalidar [previous]**: depois desta chamada, [previous] não pode mais
+  /// ser usado (nem descartado — o novo resultado herda os recursos). O
+  /// medidor falso recalcula e, com asserts ligados, marca [previous] como
+  /// inválido para pegar uso indevido.
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width);
 }
 
 /// Relógio monotônico do orçamento de layout.

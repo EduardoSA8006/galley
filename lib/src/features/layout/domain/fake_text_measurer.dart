@@ -15,7 +15,8 @@
 ///   junto de ideogramas/kana (U+3040–U+30FF, U+4E00–U+9FFF) ou depois de
 ///   `、。」）！？` — nunca antes de `、。」）！？`; sem oportunidade na linha,
 ///   quebra por caractere; `\n` força a quebra e fica no fim da linha;
-/// - alinhamento só desloca `left`; `justify` vale como `start`; `rtl` só
+/// - alinhamento só desloca `left`; `justify` vale como `start` e a
+///   largura das linhas é a natural (contrato de [TextMeasurer]); `rtl` só
 ///   espelha `start`/`end` (não há reordenação bidi);
 /// - as métricas devolvidas são quantizadas a 1e-6 px, para que somas de
 ///   decimais (3 × 19,2) deem o valor decimal esperado (57,6).
@@ -61,6 +62,32 @@ final class FakeTextMeasurer implements TextMeasurer {
     _layoutCalls++;
     clock?.advance((microsPerChar * spec.text.length).round());
     return _FakeLayout(spec, width).run();
+  }
+
+  /// Quantas das chamadas contadas em [layoutCalls] foram [relayout].
+  int get relayoutCalls => _relayoutCalls;
+  int _relayoutCalls = 0;
+
+  /// Recalcula do zero (conta em [layoutCalls] e em [relayoutCalls]); com
+  /// asserts ligados, [previous] fica inválido e qualquer uso dele depois
+  /// dispara um `AssertionError`.
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) {
+    if (previous is! _FakeParagraph) {
+      throw ArgumentError.value(
+        previous,
+        'previous',
+        'não foi medido por um FakeTextMeasurer',
+      );
+    }
+    previous._checkValid();
+    final spec = previous._spec;
+    assert(() {
+      previous._valid = false;
+      return true;
+    }());
+    _relayoutCalls++;
+    return layout(spec, width);
   }
 }
 
@@ -146,12 +173,13 @@ final class _FakeLayout {
     }
     top = _emit(lines, boxes, lineStart, n, top, hard: false);
     return _FakeParagraph(
-      width: width,
-      height: _q(top),
-      lines: lines,
-      placeholderBoxes: boxes,
-      minIntrinsicWidth: _minIntrinsic(),
-      maxIntrinsicWidth: _maxIntrinsic(),
+      spec,
+      width,
+      _q(top),
+      lines,
+      boxes,
+      _minIntrinsic(),
+      _maxIntrinsic(),
     );
   }
 
@@ -315,45 +343,81 @@ final class _FakeLayout {
 }
 
 final class _FakeParagraph implements MeasuredParagraph {
-  _FakeParagraph({
-    required this.width,
-    required this.height,
-    required this.lines,
-    required this.placeholderBoxes,
-    required this.minIntrinsicWidth,
-    required this.maxIntrinsicWidth,
-  });
+  _FakeParagraph(
+    this._spec,
+    this._width,
+    this._height,
+    this._lines,
+    this._placeholderBoxes,
+    this._minIntrinsicWidth,
+    this._maxIntrinsicWidth,
+  );
 
-  final List<LineInfo> lines;
+  final ParagraphSpec _spec;
+  final double _width;
+  final double _height;
+  final List<LineInfo> _lines;
+  final List<LayoutRect> _placeholderBoxes;
+  final double _minIntrinsicWidth;
+  final double _maxIntrinsicWidth;
 
-  @override
-  final double width;
+  /// Falso depois de um [FakeTextMeasurer.relayout] (só com asserts).
+  bool _valid = true;
 
-  @override
-  final double height;
-
-  @override
-  final List<LayoutRect> placeholderBoxes;
-
-  @override
-  final double minIntrinsicWidth;
-
-  @override
-  final double maxIntrinsicWidth;
-
-  @override
-  int get lineCount => lines.length;
+  void _checkValid() {
+    assert(_valid, 'MeasuredParagraph usado depois de relayout');
+  }
 
   @override
-  LineInfo lineAt(int index) => lines[index];
+  double get width {
+    _checkValid();
+    return _width;
+  }
+
+  @override
+  double get height {
+    _checkValid();
+    return _height;
+  }
+
+  @override
+  List<LayoutRect> get placeholderBoxes {
+    _checkValid();
+    return _placeholderBoxes;
+  }
+
+  @override
+  double get minIntrinsicWidth {
+    _checkValid();
+    return _minIntrinsicWidth;
+  }
+
+  @override
+  double get maxIntrinsicWidth {
+    _checkValid();
+    return _maxIntrinsicWidth;
+  }
+
+  @override
+  int get lineCount {
+    _checkValid();
+    return _lines.length;
+  }
+
+  @override
+  LineInfo lineAt(int index) {
+    _checkValid();
+    return _lines[index];
+  }
 
   @override
   int lineNumberAt(int offset) {
+    _checkValid();
     var lo = 0;
-    var hi = lines.length - 1;
+    var hi = _lines.length - 1;
     while (lo < hi) {
       final mid = (lo + hi + 1) >> 1;
-      if (lines[mid].start <= offset) {
+      if (_lines[mid].start <= offset) {
         lo = mid;
       } else {
         hi = mid - 1;
@@ -363,5 +427,7 @@ final class _FakeParagraph implements MeasuredParagraph {
   }
 
   @override
-  void dispose() {}
+  void dispose() {
+    _checkValid();
+  }
 }

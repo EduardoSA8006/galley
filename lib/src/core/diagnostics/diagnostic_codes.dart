@@ -197,7 +197,9 @@ abstract final class DiagnosticCodes {
   static const String layoutOversizedContent = 'layout.oversizedContent';
 
   /// Defeito interno (exceção inesperada) no layout de um capítulo; o
-  /// capítulo fica com 0 páginas (error). Sinal de bug do Galley.
+  /// capítulo cai para o layout simples (blocos de texto sem estilo), como
+  /// no SP3/SP4 (spec §8.10); só fica com 0 páginas se nem o documento
+  /// puder ser obtido do provedor (error). Sinal de bug do Galley.
   static const String layoutInternalError = 'layout.internalError';
 
   /// Fonte do livro que não pôde ser usada; vale o fallback (info).

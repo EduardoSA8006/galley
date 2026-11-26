@@ -229,6 +229,62 @@ void main() {
     });
   });
 
+  group('contrato entre medidores', () {
+    test('justify: largura natural, mesmas quebras e left de start', () {
+      final text = wordsForLines(3);
+      final start = measurer.layout(plainParagraph(text), kTestContentWidth);
+      final just = measurer.layout(
+        plainParagraph(text, align: TextAlignSpec.justify),
+        kTestContentWidth,
+      );
+      expect(just.lineCount, start.lineCount);
+      for (var i = 0; i < just.lineCount; i++) {
+        expect(just.lineAt(i).start, start.lineAt(i).start);
+        expect(just.lineAt(i).end, start.lineAt(i).end);
+        expect(just.lineAt(i).width, start.lineAt(i).width);
+        expect(just.lineAt(i).left, 0);
+      }
+      expect(just.lineAt(0).width, 392);
+    });
+
+    test('entrelinhamento distribuído por igual acima e abaixo', () {
+      const tall = TextStyleSpec(
+        fontFamilies: ['serif'],
+        fontSize: 20,
+        lineHeight: 2,
+      );
+      final p = measurer.layout(plainParagraph('aaaa', style: tall), 400);
+      // lh 40, fonte 20 (ascent 16, descent 4): 10 de entrelinha de cada lado.
+      expect(p.lineAt(0).height, 40);
+      expect(p.lineAt(0).baseline, 26);
+    });
+
+    test('relayout dá o mesmo que um layout novo na mesma largura', () {
+      final m = FakeTextMeasurer();
+      final spec = plainParagraph(wordsForLines(3));
+      final first = m.layout(spec, kTestContentWidth);
+      final again = m.relayout(first, 200);
+      final fresh = m.layout(spec, 200);
+      expect(again.lineCount, fresh.lineCount);
+      expect(again.height, fresh.height);
+      expect(again.width, 200);
+      for (var i = 0; i < fresh.lineCount; i++) {
+        expect(again.lineAt(i).toString(), fresh.lineAt(i).toString());
+      }
+      expect(m.layoutCalls, 3);
+      expect(m.relayoutCalls, 1);
+    });
+
+    test('usar previous depois do relayout dispara assert', () {
+      final m = FakeTextMeasurer();
+      final first = m.layout(plainParagraph('aaaa'), 400);
+      m.relayout(first, 100);
+      expect(() => first.lineCount, throwsA(isA<AssertionError>()));
+      expect(() => first.lineAt(0), throwsA(isA<AssertionError>()));
+      expect(() => m.relayout(first, 50), throwsA(isA<AssertionError>()));
+    });
+  });
+
   group('relógio e contadores', () {
     test('FakeClock avança microsPerChar × tamanho do texto', () {
       final clock = FakeClock();
