@@ -1029,9 +1029,8 @@ void main() {
       // Antes: ~45 s (1e9 cortes de páginas invisíveis); agora ms. Limite
       // folgado: só pega o laço proporcional ao padding.
       expect(sw.elapsedMilliseconds, lessThan(10000));
-      final texts = [
-        for (final p in r.pages) ...p.positions.map(r.textOf),
-      ].join(' ');
+      final texts = [for (final p in r.pages) ...p.positions.map(r.textOf)]
+          .join(' ');
       expect(texts, contains('depois'));
     }, timeout: const Timeout(Duration(seconds: 30)));
 
