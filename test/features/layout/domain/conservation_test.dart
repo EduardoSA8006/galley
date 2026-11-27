@@ -23,11 +23,13 @@ PageContent _copy(
   bool Function(PaintItem)? keepItem,
   bool Function(PositionSpan)? keepPosition,
   List<PositionSpan> extraPositions = const [],
+  List<PaintItem> extraItems = const [],
 }) => PageContent(
   paragraphs: p.paragraphs,
   items: [
     for (final i in p.items)
       if (keepItem?.call(i) ?? true) i,
+    ...extraItems,
   ],
   positions: [
     for (final s in p.positions)
@@ -72,6 +74,33 @@ int _element(TestChapter c, String name) {
 void _expectInside(LayoutRect r, LayoutRect clip, String reason) {
   expect(r.left, greaterThanOrEqualTo(clip.left - 0.5), reason: reason);
   expect(r.right, lessThanOrEqualTo(clip.right + 0.5), reason: reason);
+}
+
+/// Se a posição (nó, deslocamento) está sob um `layout.oversizedContent` de
+/// [diagnostics]: na faixa dele (Ruling r7) ou, sem faixa, sob o nó.
+bool Function(int node, int offset) _cutBy(
+  TestChapter c,
+  List<Diagnostic> diagnostics,
+) {
+  final nodes = <int>{};
+  final ranges = <NodeRange>[];
+  for (final d in diagnostics) {
+    if (d.code != DiagnosticCodes.layoutOversizedContent) continue;
+    final range = rangeOfLocation(d.location);
+    if (range != null) {
+      ranges.add(range);
+    } else if (nodeOfLocation(d.location) case final n?) {
+      nodes.add(n);
+    }
+  }
+  final tree = c.document.tree;
+  return (node, offset) {
+    if (ranges.any((r) => rangeContains(r, node, offset))) return true;
+    for (var x = node; x >= 0; x = tree.parentOf(x)) {
+      if (nodes.contains(x)) return true;
+    }
+    return false;
+  };
 }
 
 List<int> _elements(TestChapter c, String name) {
@@ -1280,27 +1309,16 @@ void main() {
         expect(r.violations, isEmpty, reason: '$body\n${r.describe()}');
         // Corte de último recurso (oversizedContent: tabela que não cabe
         // nem com colunas de 1em) vale só para o nó cortado e a subárvore.
-        final cut = {
-          for (final d in out.diagnostics)
-            if (d.code == DiagnosticCodes.layoutOversizedContent)
-              ?nodeOfLocation(d.location),
-        };
-        final tree = c.document.tree;
-        bool underCut(int n) {
-          for (var x = n; x >= 0; x = tree.parentOf(x)) {
-            if (cut.contains(x)) return true;
-          }
-          return false;
-        }
+        final underCut = _cutBy(c, out.diagnostics);
 
         for (final p in out.pages) {
           for (final s in p.positions) {
-            if (s.end <= s.start || underCut(s.node)) continue;
+            if (s.end <= s.start || underCut(s.node, s.start)) continue;
             expect(s.rect.width, greaterThanOrEqualTo(0), reason: body);
             _expectInside(s.rect, p.clip, '$s $body');
           }
           for (final d in p.items.whereType<BoxDecorationItem>()) {
-            if (d.rect.width <= 0 || underCut(d.node)) continue;
+            if (d.rect.width <= 0 || underCut(d.node, 0)) continue;
             _expectInside(d.rect, p.clip, '$d $body');
           }
           for (final i in p.items.whereType<ImageItem>()) {
@@ -1461,22 +1479,11 @@ void main() {
         final out = paginate(c.document, c.styled);
         final r = conservationOf(c, out.pages, out.diagnostics);
         expect(r.violations, isEmpty, reason: '$body\n${r.describe()}');
-        final cut = {
-          for (final d in out.diagnostics)
-            if (d.code == DiagnosticCodes.layoutOversizedContent)
-              ?nodeOfLocation(d.location),
-        };
-        final tree = c.document.tree;
-        bool underCut(int n) {
-          for (var x = n; x >= 0; x = tree.parentOf(x)) {
-            if (cut.contains(x)) return true;
-          }
-          return false;
-        }
+        final underCut = _cutBy(c, out.diagnostics);
 
         for (final p in out.pages) {
           for (final s in p.positions) {
-            if (s.end <= s.start || underCut(s.node)) continue;
+            if (s.end <= s.start || underCut(s.node, s.start)) continue;
             _expectInside(s.rect, p.clip, '$s $body');
           }
         }
@@ -1497,5 +1504,228 @@ void main() {
           .toSet(),
       {_element(c, 'p')},
     );
+  });
+
+  group('Task 21b, rodada 7', () {
+    test('margem direita negativa de tabela em RTL não a estende além da '
+        'página (caso da semente 11)', () {
+      const body =
+          '<div style="margin-left:-60px;direction:rtl;"><table '
+          'style="margin-right:-60px;margin-left:-60px;"><tr><td>aa '
+          'supercalifragilistic supercalifragilistic</td><td '
+          'style="text-indent:200px;"><p style="padding-left:30px;'
+          'margin-left:-300px;">aa supercalifragilistic xx <span '
+          'style="display:inline-block;">aa palavra aa xx supercalifragilistic '
+          'xx aa supercalifragilistic xx</span></p> aa supercalifragilistic '
+          'supercalifragilistic</td></tr></table> aa</div>';
+      final c = chapter(body, css: _css);
+      final out = paginate(c.document, c.styled, width: 400);
+      final r = conservationOf(c, out.pages, out.diagnostics);
+      expect(r.violations, isEmpty, reason: r.describe());
+      expect(
+        out.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+        ),
+        isEmpty,
+      );
+      for (final p in out.pages) {
+        for (final s in p.positions) {
+          if (s.end <= s.start) continue;
+          _expectInside(s.rect, p.clip, '$s');
+        }
+      }
+    });
+
+    test('linha larga isenta só a própria faixa: o resto do parágrafo e o '
+        'texto solto continuam cobrados', () {
+      // Página alta: só a largura corta (a linha de 508 px).
+      const body =
+          '<p>solto <span style="letter-spacing:500px">a</span> fim</p>'
+          '<p>outro texto</p>';
+      final c = chapter(body, css: _css);
+      final out = paginate(c.document, c.styled, width: 400, height: 2000);
+      final wide = [
+        for (final d in out.diagnostics)
+          if (d.code == DiagnosticCodes.layoutOversizedContent) d,
+      ];
+      expect(wide, hasLength(1));
+      final a = _textNode(c, 'a');
+      final range = rangeOfLocation(wide.single.location);
+      expect(range, isNotNull);
+      expect(rangeContains(range!, a, 0), isTrue);
+      expect(rangeContains(range, _textNode(c, 'solto '), 0), isFalse);
+      expect(rangeContains(range, _textNode(c, ' fim'), 1), isFalse);
+      final r = _check(c, out.pages, out.diagnostics);
+      expect(r.violations, isEmpty, reason: r.describe());
+      expect(r.exceptions.map((e) => e.node).toSet(), {a});
+      // O texto de fora da faixa some: falta sem motivo, mesmo com a linha
+      // larga no mesmo parágrafo (antes a isenção cobria o bloco inteiro).
+      for (final gone in ['solto ', ' fim', 'outro texto']) {
+        final n = _textNode(c, gone);
+        final pages = [
+          for (final p in out.pages) _copy(p, keepPosition: (s) => s.node != n),
+        ];
+        final cut = _check(c, pages, out.diagnostics);
+        expect(
+          cut.violations.map((v) => v.node),
+          contains(n),
+          reason: '$gone: ${cut.describe()}',
+        );
+      }
+    });
+
+    test('caractere mais largo que a página: a faixa é só ele', () {
+      final (:c, :out) = _layout('<p style="font-size:1000px">x</p>');
+      final d = out.diagnostics.singleWhere(
+        (d) =>
+            d.code == DiagnosticCodes.layoutOversizedContent &&
+            d.message.startsWith('linha mais larga'),
+      );
+      final x = _textNode(c, 'x');
+      expect(rangeOfLocation(d.location), (
+        fromNode: x,
+        fromOffset: 0,
+        toNode: x,
+        toOffset: 1,
+      ));
+    });
+
+    test('a área mínima é a largura mínima do conteúdo: palavra inteira '
+        'numa linha (margem que apertava a área)', () {
+      for (final body in [
+        '<p dir="rtl" style="margin-left:380px">palavra longa</p>',
+        '<div style="float:left;margin-left:300px;width:300px;'
+            'padding-right:95px">palavra longa</div>',
+      ]) {
+        final c = chapter(body, css: _css);
+        final out = paginate(c.document, c.styled, width: 400);
+        final r = conservationOf(c, out.pages, out.diagnostics);
+        expect(r.violations, isEmpty, reason: '$body\n${r.describe()}');
+        final n = _textNode(c, 'palavra longa');
+        final tops = {
+          for (final p in out.pages)
+            for (final s in p.positions)
+              if (s.node == n && s.start < 7 && s.end > s.start) s.rect.top,
+        };
+        expect(tops, hasLength(1), reason: '"palavra" partida: $body');
+        for (final p in out.pages) {
+          for (final s in p.positions) {
+            if (s.end <= s.start) continue;
+            _expectInside(s.rect, p.clip, '$s $body');
+          }
+        }
+      }
+    });
+  });
+
+  group('Task 21b, rodada 7: verificador com página sintética', () {
+    List<PageContent> moved(
+      List<PageContent> pages,
+      bool Function(PositionSpan) which,
+      double dx,
+    ) => [
+      for (final p in pages)
+        _copy(
+          p,
+          keepPosition: (s) => !which(s),
+          extraPositions: [
+            for (final s in p.positions)
+              if (which(s))
+                PositionSpan(s.rect.translate(dx, 0), s.node, s.start, s.end),
+          ],
+        ),
+    ];
+
+    test('texto cortado na direita ou na esquerda é falta', () {
+      final (:c, :out) = _layout('<p>abcdef</p>');
+      final t = _textNode(c, 'abcdef');
+      final clip = out.pages.first.clip;
+      for (final dx in [clip.width - 10, -clip.left - 10 - 0.0]) {
+        final pages = moved(out.pages, (s) => s.node == t, dx);
+        final r = _check(c, pages);
+        expect(_kinds(r), contains(ConservationKind.textHole), reason: '$dx');
+        expect(r.exceptions, isEmpty);
+      }
+    });
+
+    test('imagem cortada na borda é falta', () {
+      final (:c, :out) = _layout('<p><img src="a.png"/></p>');
+      final img = _element(c, 'img');
+      final pages = moved(out.pages, (s) => s.node == img, 400);
+      final r = _check(c, pages);
+      expect(_kinds(r), contains(ConservationKind.imageMissing));
+    });
+
+    test('fundo/borda cortado na borda é falta', () {
+      final (:c, :out) = _layout(
+        '<div style="background-color:#ff0;height:10px"></div>',
+      );
+      final pages = [
+        for (final p in out.pages)
+          _copy(
+            p,
+            keepItem: (i) => i is! BoxDecorationItem,
+            extraItems: [
+              for (final i in p.items.whereType<BoxDecorationItem>())
+                BoxDecorationItem(
+                  i.rect.translate(p.clip.width - 5, 0),
+                  i.background,
+                  i.sides,
+                  i.radii,
+                  node: i.node,
+                ),
+            ],
+          ),
+      ];
+      final r = _check(c, pages);
+      expect(_kinds(r), contains(ConservationKind.decorationMissing));
+    });
+
+    test('isenção estreita: falta dentro da faixa é exceção, fora dela é '
+        'violação', () {
+      final (:c, :out) = _layout('<p>abcdef</p>');
+      final t = _textNode(c, 'abcdef');
+      final p = _element(c, 'p');
+      // "ab" fica; "cdef" sai da página.
+      final pages = [
+        for (final pg in out.pages)
+          _copy(
+            pg,
+            keepPosition: (s) => s.node != t,
+            extraPositions: [
+              for (final s in pg.positions)
+                if (s.node == t) ...[
+                  PositionSpan(s.rect, t, 0, 2),
+                  PositionSpan(s.rect.translate(1000, 0), t, 2, 6),
+                ],
+            ],
+          ),
+      ];
+      Diagnostic cut(int from, int to) => Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: 'teste',
+        location: nodeLocation(
+          c.document.path,
+          p,
+          range: (fromNode: t, fromOffset: from, toNode: t, toOffset: to),
+        ),
+      );
+      final inside = _check(c, pages, [cut(2, 6)]);
+      expect(inside.violations, isEmpty, reason: inside.describe());
+      expect(inside.exceptions.map((e) => e.node), [t]);
+      final outside = _check(c, pages, [cut(0, 2)]);
+      expect(outside.violations.map((v) => v.node), [t]);
+      // Sem faixa, o nó inteiro (e a subárvore) fica isento.
+      final whole = _check(c, pages, [
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message: 'teste',
+          location: nodeLocation(c.document.path, p),
+        ),
+      ]);
+      expect(whole.violations, isEmpty);
+    });
   });
 }

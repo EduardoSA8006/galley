@@ -132,6 +132,26 @@ final class SourceMap {
     return _pieceStart[piece] + logical - _pieceLogical[piece];
   }
 
+  /// Posição de origem logo depois do caractere em [offset] (o fim,
+  /// excluído, de uma faixa que o inclui): no texto, o caractere seguinte
+  /// do nó; num U+FFFC de elemento, o primeiro nó depois da subárvore; num
+  /// `br` ou expansão, o deslocamento seguinte.
+  ({int node, int offset}) sourceEndAt(int offset) {
+    final logical = _logicalAt(offset);
+    if (logical < 0) return (node: _fallbackNode, offset: 0);
+    final piece = _pieceOfLogical(logical);
+    final end = _pieceEnd[piece];
+    if (end >= 0) return (node: end, offset: 0);
+    final node = _pieceNode[piece];
+    if (_pieceFixed[piece] != 0) {
+      return (node: node, offset: _pieceStart[piece] + 1);
+    }
+    return (
+      node: node,
+      offset: _pieceStart[piece] + logical - _pieceLogical[piece] + 1,
+    );
+  }
+
   /// Posição no texto do parágrafo da posição de origem ([node],
   /// [nodeOffset]): o **próximo ponto visível** — o primeiro caractere que
   /// vem de uma posição a partir dela. Uma âncora vazia, um nó oculto

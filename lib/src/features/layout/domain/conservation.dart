@@ -369,8 +369,13 @@ final class _Checker {
   final List<ConservationIssue> _violations = [];
   final List<ConservationIssue> _exceptions = [];
 
-  /// Nós cortados por `layout.oversizedContent` → o motivo.
+  /// Nós cortados por `layout.oversizedContent` sem faixa (a subárvore
+  /// inteira) → o motivo.
   final Map<int, String> _oversized = {};
+
+  /// Faixas exatas cortadas (linha larga ou alta, conteúdo além de um
+  /// teto) → o motivo: só o que está dentro delas é isento.
+  final List<(NodeRange, String)> _cutRanges = [];
 
   /// Para cada nó já consultado, o motivo do corte que o alcança (dele ou
   /// de um ancestral), ou `null`.
@@ -385,7 +390,13 @@ final class _Checker {
     for (final d in diagnostics) {
       if (d.code != DiagnosticCodes.layoutOversizedContent) continue;
       final node = nodeOfLocation(d.location);
-      if (node != null) _oversized.putIfAbsent(node, () => d.message);
+      if (node == null) continue;
+      final range = rangeOfLocation(d.location);
+      if (range != null) {
+        _cutRanges.add((range, d.message));
+      } else {
+        _oversized.putIfAbsent(node, () => d.message);
+      }
     }
     _collect();
     _checkTexts();
@@ -402,9 +413,15 @@ final class _Checker {
   }
 
   /// Uma falta: exceção se [node] (ou um ancestral) foi cortado como
-  /// último recurso.
-  void _missing(int node, ConservationKind kind, String reason) {
-    final o = _cutOf(node);
+  /// último recurso, ou se a falta ([node], [offset] — no texto, o
+  /// caractere; num elemento, o próprio nó) cai numa faixa cortada.
+  void _missing(
+    int node,
+    ConservationKind kind,
+    String reason, {
+    int offset = 0,
+  }) {
+    final o = _cutOf(node) ?? _cutRangeOf(node, offset);
     if (o != null) {
       _exceptions.add(
         ConservationIssue(node, kind, '$reason (layout.oversizedContent: $o)'),
@@ -412,6 +429,35 @@ final class _Checker {
     } else {
       _violations.add(ConservationIssue(node, kind, reason));
     }
+  }
+
+  /// O motivo da faixa cortada que contém ([node], [offset]), ou `null`.
+  /// Um elemento em linha (`span`) cuja faixa cortada começa dentro dele
+  /// também é dela: o fundo/borda dele está na linha cortada.
+  String? _cutRangeOf(int node, int offset) {
+    if (_cutRanges.isEmpty) return null;
+    for (final (range, message) in _cutRanges) {
+      if (rangeContains(range, node, offset)) return message;
+    }
+    if (tree.kindOf(node) != NodeKind.element) return null;
+    final s = _style(node);
+    if (s == null || _kw(s, PropertyId.display) != CssKeywords.inline) {
+      return null;
+    }
+    final end = _subtreeEnd(node);
+    for (final (range, message) in _cutRanges) {
+      if (range.fromNode > node && range.fromNode < end) return message;
+    }
+    return null;
+  }
+
+  /// Primeiro nó (pré-ordem) depois da subárvore de [node].
+  int _subtreeEnd(int node) {
+    for (var n = node; n >= 0; n = tree.parentOf(n)) {
+      final next = tree.nextSiblingOf(n);
+      if (next >= 0) return next;
+    }
+    return tree.nodeCount;
   }
 
   /// O motivo do `layout.oversizedContent` de [node] ou do ancestral mais
@@ -1155,17 +1201,36 @@ final class _Checker {
       final seenAny = any[n]!;
       final text = tree.textOf(n);
       var hole = -1;
+      var exempt = -1;
       var repeated = -1;
+      final cut = _cutOf(n) != null;
       for (var k = 0; k < counts.length; k++) {
         if (_blank(text.codeUnitAt(k))) continue;
-        if (seenAny[k] == 0 && hole < 0) hole = k;
+        if (seenAny[k] == 0 && hole < 0) {
+          // Isenção estreita: só o caractere dentro de uma faixa cortada
+          // (ou sob um nó cortado inteiro).
+          if (cut || _cutRangeOf(n, k) != null) {
+            if (exempt < 0) exempt = k;
+          } else {
+            hole = k;
+          }
+        }
         if (counts[k] > 1 && repeated < 0) repeated = k;
       }
       if (hole >= 0) {
+        _violations.add(
+          ConservationIssue(
+            n,
+            ConservationKind.textHole,
+            'texto sem linha a partir de $hole: ${_snippet(n, hole)}',
+          ),
+        );
+      } else if (exempt >= 0) {
         _missing(
           n,
           ConservationKind.textHole,
-          'texto sem linha a partir de $hole: ${_snippet(n, hole)}',
+          'texto sem linha a partir de $exempt: ${_snippet(n, exempt)}',
+          offset: exempt,
         );
       }
       if (repeated >= 0) {
@@ -1186,6 +1251,7 @@ final class _Checker {
   void _checkPainted() {
     if (_texts.isEmpty) return;
     final wanted = _texts.toSet();
+    final unpaintedAt = <int, int>{};
     final unpainted = <int, String>{};
     // Linha pintada inteira: (parágrafo, índice) → vezes; e o nó achado.
     final paintedTimes = Map<MeasuredParagraph, Map<int, int>>.identity();
@@ -1229,6 +1295,7 @@ final class _Checker {
         if (_shown(p.rect, page.clip) == 0) continue;
         final line = _paintedAt(lines, tops, maxHeight, p.rect);
         if (line == null) {
+          unpaintedAt.putIfAbsent(p.node, () => p.start);
           unpainted.putIfAbsent(
             p.node,
             () =>
@@ -1241,7 +1308,12 @@ final class _Checker {
       }
     }
     for (final MapEntry(key: n, value: reason) in unpainted.entries) {
-      _missing(n, ConservationKind.textUnpainted, reason);
+      _missing(
+        n,
+        ConservationKind.textUnpainted,
+        reason,
+        offset: unpaintedAt[n] ?? 0,
+      );
     }
     for (final MapEntry(key: m, value: times) in paintedTimes.entries) {
       for (final MapEntry(key: i, value: count) in times.entries) {

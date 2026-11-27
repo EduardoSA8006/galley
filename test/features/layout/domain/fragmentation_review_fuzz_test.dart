@@ -629,11 +629,20 @@ _Res _check(String src, double width, double h, bool hyph) {
   // Cobertura (texto sob um nó cortado como último recurso, com o nó no
   // `layout.oversizedContent`, pode não ter posição: o que não aparece nem
   // é posto — a conservação abaixo confere o visível).
+  // Com faixa (Ruling r7), só o que está nela; sem faixa, a subárvore.
   final cutNodes = <int>{
     for (final d in sink.diagnostics)
-      if (d.code == DiagnosticCodes.layoutOversizedContent)
+      if (d.code == DiagnosticCodes.layoutOversizedContent &&
+          rangeOfLocation(d.location) == null)
         ?nodeOfLocation(d.location),
   };
+  final cutRanges = [
+    for (final d in sink.diagnostics)
+      if (d.code == DiagnosticCodes.layoutOversizedContent)
+        ?rangeOfLocation(d.location),
+  ];
+  bool inCut(int node, int k) =>
+      cutRanges.any((r) => rangeContains(r, node, k));
   for (var n = 0; n < tree.nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.text) continue;
     final text = tree.textOf(n);
@@ -654,7 +663,7 @@ _Res _check(String src, double width, double h, bool hyph) {
     var at = 0;
     for (final (s, e, _) in spans) {
       for (var k = at; k < s && k < text.length; k++) {
-        if (!_space(text.codeUnitAt(k))) {
+        if (!_space(text.codeUnitAt(k)) && !inCut(n, k)) {
           res.problems.add(
             'buraco no nó $n em $k ($at..$s) len ${text.length}',
           );
@@ -664,7 +673,7 @@ _Res _check(String src, double width, double h, bool hyph) {
       if (e > at) at = e;
     }
     for (var k = at; k < text.length; k++) {
-      if (!_space(text.codeUnitAt(k))) {
+      if (!_space(text.codeUnitAt(k)) && !inCut(n, k)) {
         res.problems.add(
           'fim do nó $n faltando a partir de $k (len ${text.length})',
         );

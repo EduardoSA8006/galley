@@ -330,8 +330,9 @@ final class FlowLayouter {
 
   final Map<InlineContentBox, InlineContentBox> _rewrites = Map.identity();
 
-  /// Blocos com linha mais larga que a página já relatados.
-  final Set<int> _wideBlocks = {};
+  /// Linhas (nó do bloco, início no texto) mais largas que a página já
+  /// relatadas.
+  final Set<(int, int)> _wideLines = {};
 
   /// Nós com margem/padding já limitados ([_keepInside]: um diagnóstico por
   /// nó).
@@ -473,7 +474,8 @@ final class FlowLayouter {
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
-        if (f.child < f.children.length && _beyondLocalCap(f.ctx, f.box)) {
+        if (f.child < f.children.length &&
+            _beyondLocalCap(f.ctx, f.box, _startOf(f.children[f.child]))) {
           f.child = f.children.length;
         }
         if (f.child < f.children.length) {
@@ -661,29 +663,38 @@ final class FlowLayouter {
     }
     if (!plain && bbw.isFinite) {
       // A caixa de borda não passa da borda direita da página (largura
-      // explícita, padding enorme, float empurrado): a largura encolhe até
-      // 1 px de conteúdo, depois o padding e a borda da direita e da
-      // esquerda (Task 21b, I2).
-      final double rightMax;
-      if (atom) {
-        // O átomo cabe no espaço da linha até a borda direita da página (a
-        // partir do começo da área do bloco, onde as linhas depois da
-        // primeira começam).
-        rightMax = outerMax + bbw;
-      } else if (root) {
-        final w = cw.isFinite ? cw : 0.0;
-        rightMax = math.max(outerMax + w - e.mr, outerMax + e.ml + bbw);
-      } else {
-        rightMax = ctx.absMax + cl + e.ml + bbw;
+      // explícita, padding enorme, float empurrado): primeiro a margem
+      // esquerda, depois a largura até a área mínima do conteúdo (a
+      // largura mínima dele — Ruling r7), o padding e a borda da direita e
+      // da esquerda, e só então a área abaixo dela, até 1 px (Task 21b,
+      // I2).
+      double rightMax() {
+        if (atom) {
+          // O átomo cabe no espaço da linha até a borda direita da página
+          // (a partir do começo da área do bloco, onde as linhas depois da
+          // primeira começam).
+          return outerMax + bbw;
+        }
+        if (root) {
+          final w = cw.isFinite ? cw : 0.0;
+          return math.max(outerMax + w - e.mr, outerMax + e.ml + bbw);
+        }
+        return ctx.absMax + cl + e.ml + bbw;
       }
+
       var over = _intoSpan(
         box.node,
         0,
-        rightMax,
+        rightMax(),
         'caixa mais larga que a página: reduzida para caber nela',
       ).down;
+      if (over > 0 && !atom && e.ml > 0) {
+        e.ml -= math.min(e.ml, over);
+        over = math.max(0.0, rightMax() - contentWidth);
+      }
       if (over > 0) {
-        final cut = math.min(over, math.max(0.0, bbw - e.h - 1));
+        final need = _minArea(box, s);
+        final cut = math.min(over, math.max(0.0, bbw - e.h - need));
         bbw -= cut;
         over -= cut;
         double take(double v) {
@@ -699,6 +710,7 @@ final class FlowLayouter {
           ..br = take(e.br)
           ..pl = take(e.pl)
           ..bl = take(e.bl);
+        if (over > 0) bbw -= math.min(over, math.max(0.0, bbw - e.h - 1));
       }
     }
     final left = root || plain ? 0.0 : cl + e.ml;
@@ -796,15 +808,13 @@ final class FlowLayouter {
     }
     if (!cw.isFinite) return;
     // A área mínima do conteúdo: a largura mínima dele (palavra mais
-    // longa, imagem, tabela), até a página inteira — calculada só quando
-    // margens e padding chegam perto de não deixar 1em (custo: uma medição
-    // das larguras intrínsecas da caixa).
-    final em = _emOf(_own(box));
+    // longa, imagem, tabela; no mínimo 1em), até a página inteira — sempre
+    // que margens, bordas e padding positivos estreitam a área (Ruling r7:
+    // uma palavra não se parte letra a letra porque a margem a apertou).
+    // Custo: as larguras intrínsecas da caixa, medidas uma vez
+    // ([_intrinsic]).
     double? needCache;
-    double need() => needCache ??= math.min(
-      contentWidth,
-      math.max(math.min(em, contentWidth), _contentIntrinsic(box).$1),
-    );
+    double need() => needCache ??= _minArea(box, _own(box));
     double take(double v, double Function() left, void Function(double) set) {
       if (v <= 0) return v;
       final t = math.min(v, left());
@@ -830,7 +840,7 @@ final class FlowLayouter {
     // Página: o começo da área mais a área mínima cabem até a borda direita.
     if (outerMax.isFinite && !atom) {
       final begin = outerMax + e.ml + e.bl + e.pl;
-      if (begin + math.min(em, contentWidth) > contentWidth) {
+      if (begin > _epsilon) {
         final down = _intoSpan(node, 0, begin + need(), what).down;
         if (down > 0) reduceLeft(down);
       }
@@ -843,7 +853,7 @@ final class FlowLayouter {
         pos(e.bl) +
         pos(e.pl) +
         (autoWidth ? pos(e.mr) + pos(e.br) + pos(e.pr) : 0);
-    if (edges + math.min(em, cw) > cw) {
+    if (edges > _epsilon) {
       final down = _intoSpan(
         node,
         0,
@@ -853,10 +863,22 @@ final class FlowLayouter {
       ).down;
       if (down > 0) reduceLeft(down);
     }
-    // A margem direita negativa não precisa de trava aqui: a largura da
-    // caixa (bloco) não passa da borda direita da página ([_openBlock]), a
-    // do átomo é limitada em [_atom], e um float empurrado para fora é
-    // trazido para a página na montagem ([_pageShift]).
+    // Direita: a margem direita negativa não estende a caixa (largura
+    // `auto`, tabela) além da borda direita da página — a trava da largura
+    // em [_openBlock] não alcança a tabela nem o que ela põe nas células
+    // (Ruling r7, caso da semente 11). O átomo é limitado em [_atom].
+    if (!atom && outerMax.isFinite && e.mr < 0) {
+      final down = _intoSpan(node, 0, outerMax + cw - e.mr, what).down;
+      if (down > 0) e.mr = math.min(0.0, e.mr + down);
+    }
+  }
+
+  /// A área mínima do conteúdo de [box] (estilo [s]): a largura mínima
+  /// dele, no mínimo 1em, até a página inteira (Ruling r7).
+  double _minArea(LayoutBox box, ComputedStyle? s) {
+    final em = math.min(_emOf(s), contentWidth);
+    final (mn, _) = _hasEntry(box) ? _contentIntrinsic(box) : (0.0, 0.0);
+    return math.min(contentWidth, math.max(em, mn));
   }
 
   /// 1em de [s] (o `font-size`; 16 sem estilo).
@@ -1071,7 +1093,11 @@ final class FlowLayouter {
           severity: DiagnosticSeverity.info,
           code: DiagnosticCodes.layoutOversizedContent,
           message: 'fim de caixa alto demais para partir: recortado',
-          location: nodeLocation(document.path, f.box.node),
+          location: nodeLocation(
+            document.path,
+            f.box.node,
+            range: _elementOnly(f.box.node),
+          ),
         ),
       );
     }
@@ -1234,7 +1260,13 @@ final class FlowLayouter {
           message:
               'bloco com break-inside: avoid maior que a página: cortado '
               'entre linhas',
-          location: nodeLocation(document.path, _avoidNode()),
+          // Nada se perde (só a quebra pedida não é cumprida): faixa
+          // vazia, sem isenção.
+          location: nodeLocation(
+            document.path,
+            _avoidNode(),
+            range: _nothing(_avoidNode()),
+          ),
         ),
       );
     }
@@ -1447,7 +1479,11 @@ final class FlowLayouter {
                 'começo de bloco abaixo do fim da página (a primeira linha '
                 'não cabe abaixo da borda dele): borda e padding de cima '
                 'recortados',
-            location: nodeLocation(document.path, f.box.node),
+            location: nodeLocation(
+              document.path,
+              f.box.node,
+              range: _elementOnly(f.box.node),
+            ),
           ),
         );
       }
@@ -2411,7 +2447,19 @@ final class FlowLayouter {
             message:
                 'float mais alto que a página (${fragment.height} px): '
                 'cortado entre páginas',
-            location: nodeLocation(document.path, p.box.node),
+            // Partido entre páginas até o teto de [_maxFloatPages]
+            // páginas: só o que passa do teto não aparece — a faixa vai do
+            // primeiro trecho além dele ao fim do float (vazia se nada
+            // passa).
+            location: nodeLocation(
+              document.path,
+              p.box.node,
+              range: _beyondFloatCap(
+                p.box.node,
+                fragment.out,
+                _maxFloatPages * fragmentainerHeight - e.mt,
+              ),
+            ),
           ),
         );
       }
@@ -2534,7 +2582,8 @@ final class FlowLayouter {
         _buildParagraph(f);
         f.state = 2;
       default:
-        if (_beyondLocalCap(f.ctx, f.block.box) || _layoutChunk(f)) {
+        if (_beyondLocalCap(f.ctx, f.block.box, _resumeOf(f)) ||
+            _layoutChunk(f)) {
           _stack.removeLast();
         }
     }
@@ -2563,8 +2612,9 @@ final class FlowLayouter {
   /// contexto atômico (`inline-block`, célula de tabela aninhada: o item é
   /// recortado na página) — e o resto não é posto: o custo fica limitado
   /// pelo que pode aparecer, com um `layout.oversizedContent` no dono do
-  /// contexto (uma vez por contexto).
-  bool _beyondLocalCap(_Ctx ctx, LayoutBox box) {
+  /// contexto (uma vez por contexto) cuja faixa vai de [from] (o primeiro
+  /// conteúdo não posto) ao fim da subárvore do dono (Ruling r7).
+  bool _beyondLocalCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
     if (identical(ctx, _rootCtx) || !_fragmenting) return false;
     final cap = ctx.atomic
         ? fragmentainerHeight
@@ -2581,15 +2631,138 @@ final class FlowLayouter {
                     'não é posto (seria recortado)'
               : 'conteúdo local mais alto que $_maxFloatPages páginas: o '
                     'resto não é posto',
-          location: nodeLocation(
-            document.path,
-            ctx.owner >= 0 ? ctx.owner : box.node,
-          ),
+          location: () {
+            final owner = ctx.owner >= 0 ? ctx.owner : box.node;
+            return nodeLocation(
+              document.path,
+              owner,
+              range: (
+                fromNode: from.node,
+                fromOffset: from.offset,
+                toNode: _subtreeEnd(owner),
+                toOffset: 0,
+              ),
+            );
+          }(),
         ),
       );
     }
     return true;
   }
+
+  /// Primeiro nó (pré-ordem) depois da subárvore de [node].
+  int _subtreeEnd(int node) {
+    for (var n = node; n >= 0; n = _tree.parentOf(n)) {
+      final next = _tree.nextSiblingOf(n);
+      if (next >= 0) return next;
+    }
+    return _tree.nodeCount;
+  }
+
+  /// A primeira posição de origem do conteúdo de [box] (o começo da faixa
+  /// não posta quando um teto local corta antes dela).
+  static ({int node, int offset}) _startOf(LayoutBox box) {
+    var b = box;
+    while (b is BlockBox &&
+        b.kind == BlockKind.anonymous &&
+        b.children.isNotEmpty) {
+      b = b.children.first;
+    }
+    if (b is InlineContentBox) {
+      for (final s in b.segments) {
+        switch (s) {
+          case TextSegment():
+            return (node: s.node, offset: s.start);
+          case AtomicSegment():
+            return (node: s.box.node, offset: 0);
+          case RubySegment():
+            return (node: s.element, offset: 0);
+          case LineBreakSegment():
+            return (node: s.node, offset: 0);
+          case InlineStart():
+            return (node: s.element, offset: 0);
+          case GeneratedTextSegment():
+            return (node: s.element, offset: 0);
+          case InlineEnd():
+            continue;
+        }
+      }
+    }
+    return (node: b.node, offset: 0);
+  }
+
+  /// A posição de origem onde o parágrafo [f] retoma (o primeiro caractere
+  /// ainda não posto).
+  static ({int node, int offset}) _resumeOf(_ParagraphFrame f) {
+    final p = f.p;
+    if (p == null) return _startOf(f.box);
+    final n = p.spec.text.length;
+    if (f.resume >= n) return p.source.sourceEndAt(n - 1);
+    return (
+      node: p.source.nodeAt(f.resume),
+      offset: p.source.nodeOffsetAt(f.resume),
+    );
+  }
+
+  /// A faixa de origem da linha [start]..[end] do texto de [source]: do
+  /// primeiro caractere ao fim do último que vem do documento (com a
+  /// subárvore de um átomo no fim).
+  static NodeRange _lineRange(SourceMap source, int start, int end) {
+    final from = source.nodeAt(start);
+    final fromOffset = source.nodeOffsetAt(start);
+    var last = end - 1;
+    while (last > start && !source.fromDocument(last)) {
+      last--;
+    }
+    if (end <= start || !source.fromDocument(last)) {
+      return (
+        fromNode: from,
+        fromOffset: fromOffset,
+        toNode: from,
+        toOffset: fromOffset,
+      );
+    }
+    final to = source.sourceEndAt(last);
+    return (
+      fromNode: from,
+      fromOffset: fromOffset,
+      toNode: to.node,
+      toOffset: to.offset,
+    );
+  }
+
+  /// A faixa do float [node] que passa de [limit] px (no fragmento [out]):
+  /// do menor ponto de origem de um trecho cujo fundo passa do limite ao
+  /// fim da subárvore; vazia se tudo cabe.
+  NodeRange _beyondFloatCap(int node, _Out out, double limit) {
+    var fromNode = -1;
+    var fromOffset = 0;
+    for (final ps in out.positions) {
+      if (!(ps.rect.top + ps.rect.height > limit + _epsilon)) continue;
+      if (fromNode < 0 ||
+          ps.node < fromNode ||
+          (ps.node == fromNode && ps.start < fromOffset)) {
+        fromNode = ps.node;
+        fromOffset = ps.start;
+      }
+    }
+    if (fromNode < 0) return _nothing(node);
+    return (
+      fromNode: fromNode,
+      fromOffset: fromOffset,
+      toNode: _subtreeEnd(node),
+      toOffset: 0,
+    );
+  }
+
+  /// Faixa só do elemento [node] (a caixa dele: fundo, bordas), sem o
+  /// conteúdo.
+  static NodeRange _elementOnly(int node) =>
+      (fromNode: node, fromOffset: 0, toNode: node, toOffset: 1);
+
+  /// Faixa vazia em [node]: o diagnóstico não isenta nada.
+  static NodeRange _nothing(int node) =>
+      (fromNode: node, fromOffset: 0, toNode: node, toOffset: 0);
 
   void _buildParagraph(_ParagraphFrame f) {
     final ctx = f.ctx;
@@ -3034,15 +3207,20 @@ final class FlowLayouter {
             message:
                 'linha mais alta que a página (${line.height} px): '
                 'recortada na borda',
-            location: nodeLocation(document.path, f.block.box.node),
+            location: nodeLocation(
+              document.path,
+              f.block.box.node,
+              range: _lineRange(p.source, line.sourceStart, line.sourceEnd),
+            ),
           ),
         );
       }
       // Linha mais larga que a página inteira (um caractere ou átomo maior
       // que a largura): não há trava que a faça caber — corte de último
-      // recurso, relatado uma vez por bloco.
+      // recurso, relatado uma vez por linha com a faixa dela (Ruling r7:
+      // só ela fica isenta).
       if (line.width > contentWidth + _epsilon &&
-          _wideBlocks.add(f.block.box.node)) {
+          _wideLines.add((f.block.box.node, line.sourceStart))) {
         context.sink.report(
           Diagnostic(
             severity: DiagnosticSeverity.info,
@@ -3050,7 +3228,11 @@ final class FlowLayouter {
             message:
                 'linha mais larga que a página (${line.width} px): '
                 'recortada na borda',
-            location: nodeLocation(document.path, f.block.box.node),
+            location: nodeLocation(
+              document.path,
+              f.block.box.node,
+              range: _lineRange(p.source, line.sourceStart, line.sourceEnd),
+            ),
           ),
         );
       }
