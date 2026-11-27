@@ -120,12 +120,16 @@ void main() {
       );
     });
 
-    test('bytesPerPage <= 12', () async {
+    test('bytes do índice por página: posição de leitura (8) + uma faixa '
+        '(12) no texto corrido', () async {
       final p = _paginator(_Book([_lines(100)]));
       await _finish(p);
-      expect(p.index.bytesPerPage, lessThanOrEqualTo(12));
-      // Arranjos aparados no fim do capítulo: 8 bytes por página + o fixo.
-      expect(p.index.retainedBytes, lessThanOrEqualTo(4 * 8 + 64));
+      expect(p.index.length, 4);
+      // Texto corrido: uma faixa por página depois de juntar as vizinhas.
+      expect(p.index.runCountOf(0), 4);
+      // Arranjos aparados no fim do capítulo: 20 bytes por página + o fixo.
+      expect(p.index.retainedBytes, lessThanOrEqualTo(4 * 20 + 64));
+      expect(p.index.bytesPerPage, lessThanOrEqualTo(20 + 64 ~/ 4));
     });
 
     test('pageOf: 3ª linha da página 2 → 2; antes do livro → 0', () async {

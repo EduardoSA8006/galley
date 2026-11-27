@@ -1,7 +1,9 @@
-// Início de página e manutenção da posição na repaginação (Task 12, fix
-// round 3, Ruling T12): para cada página i paginada num tamanho, a posição
-// dela (positionOf) cai, no outro tamanho, numa página que mostra algo da
-// página i; e a ida e volta posição ↔ página vale em todas as páginas.
+// Modelo de posição por faixas (Task 12, fix round 4, Ruling T12 modelo de
+// posição): pageOf(pos) = a página que mostra pos; ida e volta posição ↔
+// página em toda página que mostra algo; toda posição mostrada mapeia para
+// uma página que a mostra; e, na repaginação entre dois tamanhos (nos dois
+// sentidos), positionOf(i) num tamanho cai, no outro, numa página que mostra
+// essa posição.
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -61,6 +63,30 @@ final Map<String, String> _probes = {
       '<p>antes</p><table>'
       '${List.generate(400, (i) => '<tr><td>linha $i</td><td>${_words(10)}</td></tr>').join()}'
       '</table><p>depois</p>',
+  // Rodada 4 (modelo de posição por faixas).
+  'combo':
+      '<p>${wordsForLines(10)}</p><div style="float:left;width:100px">'
+      '${_words(400)}</div><p>${wordsForLines(5)}</p>'
+      '<p>${wordsForLines(10)}</p><table><tr>'
+      '<td>${List.generate(80, (i) => 'linha $i').join('<br/>')}</td>'
+      '<td>curto</td></tr></table><p>${wordsForLines(40)}</p>',
+  'float-mid-paras':
+      '${List.generate(10, (i) => '<p>a$i ${_words(60)}</p>').join()}'
+      '<div style="float:right;width:140px">${_words(500)}</div>'
+      '${List.generate(20, (i) => '<p>b$i ${_words(60)}</p>').join()}',
+  'float-alone-long-after':
+      '<p>${wordsForLines(10)}</p><div style="float:left;width:100px">'
+      '${_words(400)}</div><p>${wordsForLines(60)}</p>',
+  'cell-short-tall':
+      '<p>${wordsForLines(10)}</p><table><tr><td>curto</td>'
+      '<td>${List.generate(80, (i) => 'linha $i').join('<br/>')}</td>'
+      '</tr></table><p>${wordsForLines(40)}</p>',
+  'cell-3col':
+      '<table><tr>'
+      '<td>${List.generate(90, (i) => 'x$i').join('<br/>')}</td>'
+      '<td>${List.generate(40, (i) => 'y$i').join('<br/>')}</td>'
+      '<td>${List.generate(120, (i) => 'z$i').join('<br/>')}</td>'
+      '</tr></table><p>${wordsForLines(20)}</p>',
 };
 
 final class _Paged {
@@ -97,43 +123,71 @@ bool _shown(PositionSpan s, PageContent page) =>
     s.rect.bottom > page.clip.top + 0.01 &&
     s.rect.top < page.clip.bottom - 0.01;
 
-/// As duas páginas mostram algo em comum (mesmo nó, trechos que se tocam).
-bool _shares(PageContent a, PageContent b, int spineA, int spineB) {
-  if (spineA != spineB) return false;
-  for (final x in a.positions) {
-    if (!_shown(x, a)) continue;
-    for (final y in b.positions) {
-      if (!_shown(y, b) || y.node != x.node) continue;
-      if (x.start == x.end || y.start == y.end) return true;
-      if (x.start < y.end && y.start < x.end) return true;
+/// A página mostra algo (algum trecho de posição dentro do recorte).
+bool _showsAny(PageContent page) => page.positions.any((s) => _shown(s, page));
+
+/// A página [page] (do capítulo [spine]) mostra a posição [pos]: um trecho
+/// dentro do recorte cobre o deslocamento (trecho sem extensão: o próprio
+/// ponto).
+bool _showsPos(PageContent page, int spine, DocumentPosition pos) {
+  if (pos.spineIndex != spine) return false;
+  for (final s in page.positions) {
+    if (!_shown(s, page) || s.node != pos.node) continue;
+    if (s.start == s.end
+        ? pos.offset == s.start
+        : pos.offset >= s.start && pos.offset < s.end) {
+      return true;
     }
   }
   return false;
 }
 
+/// Ida e volta em toda página que mostra algo.
 void _expectRoundTrip(_Paged r, String name) {
   for (var i = 0; i < r.pages.length; i++) {
+    if (!_showsAny(r.pages[i])) continue;
     expect(r.p.pageOf(r.p.positionOf(i)), i, reason: '$name: página $i');
+    expect(
+      _showsPos(r.pages[i], r.p.index.spineOf(i), r.p.positionOf(i)),
+      isTrue,
+      reason: '$name: página $i não mostra ${r.p.positionOf(i)}',
+    );
   }
 }
 
+/// Exaustivo: todo deslocamento de todo trecho mostrado tem pageOf numa
+/// página que o mostra.
+void _expectShownMapsToShowing(_Paged r, String name) {
+  final bad = <String>[];
+  for (var i = 0; i < r.pages.length; i++) {
+    final page = r.pages[i];
+    final spine = r.p.index.spineOf(i);
+    for (final s in page.positions) {
+      if (!_shown(s, page)) continue;
+      final end = s.end > s.start ? s.end : s.start + 1;
+      for (var o = s.start; o < end; o++) {
+        final pos = DocumentPosition(spine, s.node, o);
+        final j = r.p.pageOf(pos);
+        if (j == null || !_showsPos(r.pages[j], r.p.index.spineOf(j), pos)) {
+          if (bad.length < 5) bad.add('$pos (mostrada em $i) → $j');
+          if (bad.length >= 5) break;
+        }
+      }
+    }
+  }
+  expect(bad, isEmpty, reason: '$name: ${bad.join('; ')}');
+}
+
+/// Repaginação: a posição de cada página (que mostra algo) de [from] cai,
+/// em [to], numa página que mostra essa posição.
 void _expectKeeps(_Paged from, _Paged to, String name) {
   final bad = <String>[];
   for (var i = 0; i < from.pages.length; i++) {
+    if (!_showsAny(from.pages[i])) continue;
     final pos = from.p.positionOf(i);
     final j = to.p.pageOf(pos);
-    if (j == null ||
-        !_shares(
-          from.pages[i],
-          to.pages[j],
-          from.p.index.spineOf(i),
-          to.p.index.spineOf(j),
-        )) {
-      // Página só de conteúdo invisível ao mapeamento (sem posições
-      // mostradas) não conta.
-      if (from.pages[i].positions.any((s) => _shown(s, from.pages[i]))) {
-        bad.add('página $i ($pos) → $j');
-      }
+    if (j == null || !_showsPos(to.pages[j], to.p.index.spineOf(j), pos)) {
+      bad.add('página $i ($pos) → $j');
     }
   }
   expect(bad, isEmpty, reason: '$name: ${bad.join('; ')}');
@@ -144,6 +198,8 @@ Future<void> _check(String name, List<ChapterInput> book) async {
   final b = await _paginate(book, _medium);
   _expectRoundTrip(a, '$name @ pequeno');
   _expectRoundTrip(b, '$name @ médio');
+  _expectShownMapsToShowing(a, '$name @ pequeno');
+  _expectShownMapsToShowing(b, '$name @ médio');
   _expectKeeps(a, b, '$name pequeno → médio');
   _expectKeeps(b, a, '$name médio → pequeno');
 }
@@ -224,15 +280,17 @@ void main() {
     }
   });
 
-  test('float sozinho em 260×320: ida e volta e inícios crescentes', () async {
+  test('float sozinho em 260×320: ida e volta e uma posição por página '
+      '(a continuação do float é a posição das páginas dela)', () async {
     final r = await _paginate([
       _input(chapter(_probes['float-alone']!)),
     ], _small);
     expect(r.pages.length, greaterThan(6));
     _expectRoundTrip(r, 'float-alone');
-    for (var i = 1; i < r.pages.length; i++) {
-      expect(r.p.positionOf(i) > r.p.positionOf(i - 1), isTrue, reason: '$i');
-    }
+    final positions = {
+      for (var i = 0; i < r.pages.length; i++) r.p.positionOf(i),
+    };
+    expect(positions, hasLength(r.pages.length));
   });
 
   test('texto em fluxo ao lado de float: cada linha inteira mapeia para '
