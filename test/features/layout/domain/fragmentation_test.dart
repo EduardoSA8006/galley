@@ -942,6 +942,39 @@ void main() {
       );
     });
   });
+
+  group('Task 17 (fuzz de estilos extremos)', () {
+    test('float adiado muito abaixo do fim do fluxo (margem de 1e9 px) '
+        'não corta página vazia a página: termina na hora', () {
+      final r = _layout(
+        '<div style="margin-top:1e9px"><div style="float:left;width:10px;'
+        'height:5px;background:red"></div></div>',
+        height: 1,
+      );
+      // O float (5 px numa página de 1 px) sai em fatias, sem páginas
+      // vazias antes dele.
+      final withFloat = r.pages
+          .where((p) => p.items.whereType<BoxDecorationItem>().isNotEmpty)
+          .length;
+      expect(withFloat, greaterThan(0));
+      expect(r.pages.length, lessThanOrEqualTo(6));
+    }, timeout: const Timeout(Duration(seconds: 30)));
+
+    test('float alto sem nada visível não gera páginas em branco', () {
+      final r = _layout(
+        '<p>antes</p><div style="float:left;width:10px;height:5000px">'
+        '</div><p>depois</p>',
+      );
+      for (var i = 0; i < r.pages.length; i++) {
+        final p = r.pages[i];
+        expect(
+          p.items.isNotEmpty || p.positions.isNotEmpty,
+          isTrue,
+          reason: 'página $i em branco',
+        );
+      }
+    });
+  });
 }
 
 TableBox _firstTable(TestChapter c) {

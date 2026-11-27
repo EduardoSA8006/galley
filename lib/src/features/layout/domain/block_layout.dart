@@ -462,6 +462,7 @@ final class FlowLayouter {
           _trackedFloats.any(
             (t) => t.placed.bottom > _pageTop + fragmentainerHeight + _epsilon,
           )) {
+        _skipEmptyPages();
         _cut(_pageTop + fragmentainerHeight);
       }
     }
@@ -472,6 +473,28 @@ final class FlowLayouter {
           : math.max(1.0, math.max(_rootCtx.y, _flowFloatBottom) - _pageTop);
       _emitPage(h);
     }
+  }
+
+  /// No fim do fluxo, com a página atual vazia, nenhum float cortado
+  /// atravessando o fim dela e o primeiro float adiado começando (pela
+  /// origem no fluxo, que ele nunca sobe — N2) várias páginas abaixo:
+  /// avança [_pageTop] pela grade de páginas até a anterior à dele. As
+  /// páginas puladas sairiam vazias (não são emitidas), então o resultado
+  /// é o mesmo de cortar uma a uma — sem o laço proporcional à distância
+  /// (margem de 1e9 px numa página de 1 px: 1e9 cortes; Task 17).
+  void _skipEmptyPages() {
+    final h = fragmentainerHeight;
+    if (_pendingFloats.isEmpty ||
+        _pageHasContent ||
+        _stack.isNotEmpty ||
+        _rootCtx.out.entries.any((e) => e != null) ||
+        _rootCtx.out.positions.isNotEmpty ||
+        _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
+      return;
+    }
+    final pages = (_pendingFloats.first.minY - _pageTop) / h;
+    if (!pages.isFinite || pages < 2) return;
+    _pageTop += (pages.floor() - 1) * h;
   }
 
   // ------------------------------------------------------------- despacho
@@ -1752,7 +1775,9 @@ final class FlowLayouter {
         case null:
           break;
         case _Embed(:final fragment, :final dy):
-          if (entry.solid) solid = true;
+          // Um float sem nada dentro (nem texto, nem item, nem posição)
+          // não segura a página: só espaço vazio (Task 17).
+          if (entry.solid && !_blank(fragment)) solid = true;
           final dx = entry.dx + _pageShift(entry, top.dx + entry.dx);
           final base = paragraphs.length;
           paragraphs.addAll(fragment.paragraphs);
@@ -1873,6 +1898,13 @@ final class FlowLayouter {
     final wb = d.sides[2].width;
     return wb > 0 && band(r.bottom - wb, r.bottom);
   }
+
+  /// [out] não tem nada a pintar nem posição (nenhuma entrada, só
+  /// lugares reservados vazios).
+  static bool _blank(_Out out) =>
+      out.paragraphs.isEmpty &&
+      out.positions.isEmpty &&
+      out.entries.every((e) => e == null);
 
   /// O que [src] (só o nível de cima; os fragmentos embutidos não são
   /// copiados) tem em `[lo, hi)`: linhas pelo centro (um item de várias
