@@ -2949,13 +2949,23 @@ final class FlowLayouter {
   NodeRange _beyondFloatCap(int node, _Out out, double limit) {
     var fromNode = -1;
     var fromOffset = 0;
-    for (final ps in out.positions) {
-      if (!(ps.rect.top + ps.rect.height > limit + _epsilon)) continue;
-      if (fromNode < 0 ||
-          ps.node < fromNode ||
-          (ps.node == fromNode && ps.start < fromOffset)) {
-        fromNode = ps.node;
-        fromOffset = ps.start;
+    // Também as posições dos fragmentos embutidos (tabela, float ou átomo
+    // dentro do float), cada um no seu deslocamento — sem recursão
+    // (Ruling T17b: o conteúdo além do teto fica coberto pela faixa).
+    final stack = <(_Out, double)>[(out, 0)];
+    while (stack.isNotEmpty) {
+      final (o, dy) = stack.removeLast();
+      for (final ps in o.positions) {
+        if (!(dy + ps.rect.top + ps.rect.height > limit + _epsilon)) continue;
+        if (fromNode < 0 ||
+            ps.node < fromNode ||
+            (ps.node == fromNode && ps.start < fromOffset)) {
+          fromNode = ps.node;
+          fromOffset = ps.start;
+        }
+      }
+      for (final e in o.entries) {
+        if (e is _Embed) stack.add((e.fragment, dy + e.dy));
       }
     }
     if (fromNode < 0) return _nothing(node);

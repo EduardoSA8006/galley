@@ -140,7 +140,7 @@ void main() {
         h: 40,
       );
     });
-  }, skip: 'T17b: em correção');
+  });
 
   group('verificador: linha de altura ~0 na borda do recorte', () {
     test('float com linha de fonte 1e-9 px em página 1×1 (só uma página)', () {
