@@ -551,7 +551,11 @@ _Res _check(String src, double width, double h, bool hyph) {
   // as bordas de cima (topo na página ou abaixo — átomos maiores que a
   // página são recortados) somam ao menos as do mesmo capítulo numa página
   // só (altura infinita). Continuações de float podem contar a mais.
-  {
+  // Capítulo com mais de 2000 páginas (tabelas aninhadas encolhidas numa
+  // página estreita): o relayout de altura infinita mede tudo sem os tetos
+  // do paginado e domina o tempo; ali vale só a conservação, que confere a
+  // borda de cima visível de cada caixa decorada, nó a nó (Task 21b).
+  if (pages.length <= 2000) {
     int tops(Iterable<PageContent> ps) {
       var n = 0;
       for (final p in ps) {
