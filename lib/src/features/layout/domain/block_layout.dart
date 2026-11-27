@@ -2983,7 +2983,19 @@ final class FlowLayouter {
         }
       }
       for (final e in o.entries) {
-        if (e is _Embed) stack.add((e.fragment, dy + e.dy));
+        if (e is _Embed) {
+          stack.add((e.fragment, dy + e.dy));
+        } else if (e is BoxDecorationItem &&
+            e.node >= 0 &&
+            dy + e.rect.top + e.rect.height > limit + _epsilon) {
+          // Fundo/borda que passa do teto: a caixa dele também é cortada.
+          if (fromNode < 0 ||
+              e.node < fromNode ||
+              (e.node == fromNode && fromOffset > 0)) {
+            fromNode = e.node;
+            fromOffset = 0;
+          }
+        }
       }
     }
     if (fromNode < 0) return _nothing(node);
@@ -4439,7 +4451,7 @@ final class FlowLayouter {
       final (from, to) = b.horizontalRange(line);
       for (var i = from; i < to; i++) {
         final s = b.horizontalSegments[i];
-        final w = s.border.width;
+        final w = _horizontalBorder(g, s.border.width);
         if (!(w > 0) || s.end > columns) continue;
         final item = BoxDecorationItem(
           LayoutRect(xs[s.start], y - w / 2, xs[s.end] - xs[s.start], w),
@@ -4473,18 +4485,13 @@ final class FlowLayouter {
       for (var i = lo; i < to; i++) {
         final s = b.verticalSegments[i];
         if (s.start > r1) break;
-        final w = s.border.width;
-        if (!(w > 0)) continue;
+        if (!(s.border.width > 0)) continue;
         final first = byRow[math.max(s.start, r0)];
         final last = byRow[math.min(s.end - 1, r1)];
         if (first == null || last == null) continue;
+        final (x, w) = _verticalBorder(g, xs[s.line], s.border.width);
         final item = BoxDecorationItem(
-          LayoutRect(
-            xs[s.line] - w / 2,
-            first.top,
-            w,
-            math.max(0.0, last.bottom - first.top),
-          ),
+          LayoutRect(x, first.top, w, math.max(0.0, last.bottom - first.top)),
           null,
           [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
           _noRadii,
@@ -4495,6 +4502,23 @@ final class FlowLayouter {
       }
     }
   }
+
+  /// Trecho vertical das bordas colapsadas centrado em [x] com largura
+  /// [w], limitado à grade da tabela (Ruling T17b: uma borda de 1e6 px
+  /// não sai da página — a grade já cabe nela): `(esquerda, largura)`.
+  static (double, double) _verticalBorder(TableGeometry g, double x, double w) {
+    final grid = g.gridRect;
+    final width = math.min(w, math.max(0.0, grid.width));
+    var left = x - width / 2;
+    if (left + width > grid.right) left = grid.right - width;
+    if (left < grid.left) left = grid.left;
+    return (left, width);
+  }
+
+  /// Espessura de um trecho horizontal das bordas colapsadas, limitada à
+  /// altura da grade (Ruling T17b).
+  static double _horizontalBorder(TableGeometry g, double w) =>
+      math.min(w, math.max(0.0, g.gridRect.height));
 
   /// Lados do trecho de uma linha horizontal das bordas colapsadas (o
   /// retângulo tem a altura da borda): o lado de cima, salvo a linha de
@@ -4528,16 +4552,11 @@ final class FlowLayouter {
     ys[rows] = g.rowTops[rows - 1] + g.rowHeights[rows - 1];
     BorderSide side(TableBorder t) => BorderSide(t.width, t.style, t.color);
     for (final s in b.verticalSegments) {
-      final w = s.border.width;
-      if (!(w > 0) || s.line > columns || s.end > rows) continue;
+      if (!(s.border.width > 0) || s.line > columns || s.end > rows) continue;
+      final (x, w) = _verticalBorder(g, xs[s.line], s.border.width);
       out.entries.add(
         BoxDecorationItem(
-          LayoutRect(
-            xs[s.line] - w / 2,
-            ys[s.start],
-            w,
-            ys[s.end] - ys[s.start],
-          ),
+          LayoutRect(x, ys[s.start], w, ys[s.end] - ys[s.start]),
           null,
           [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
           _noRadii,
@@ -4546,7 +4565,7 @@ final class FlowLayouter {
       );
     }
     for (final s in b.horizontalSegments) {
-      final w = s.border.width;
+      final w = _horizontalBorder(g, s.border.width);
       if (!(w > 0) || s.line > rows || s.end > columns) continue;
       out.entries.add(
         BoxDecorationItem(

@@ -213,5 +213,5 @@ void main() {
         h: 100,
       );
     });
-  }, skip: 'T17b: em correção');
+  });
 }
