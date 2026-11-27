@@ -934,4 +934,111 @@ void main() {
       ]);
     });
   });
+
+  group('Task 21b, rodada 3', () {
+    List<int> limited(PaginatedChapter out) => [
+      for (final d in out.diagnostics)
+        if (d.code == DiagnosticCodes.layoutContentLimited)
+          ?nodeOfLocation(d.location),
+    ];
+
+    test('tabela com margin-left maior que a página: margem reduzida até a '
+        'largura mínima dela, texto visível sem isenção', () {
+      final (:c, :out) = _layout(
+        '<table style="margin-left:500px"><tr><td>xx</td></tr></table>',
+      );
+      final r = _check(c, out.pages, out.diagnostics);
+      expectConserved(r);
+      expect(r.exceptions, isEmpty);
+      final page = out.pages.single;
+      final xx = page.positions.where((s) => s.node == _textNode(c, 'xx'));
+      expect(xx, isNotEmpty);
+      for (final x in xx) {
+        expect(x.rect.right, lessThanOrEqualTo(page.clip.right));
+      }
+      expect(
+        out.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+        ),
+        isEmpty,
+      );
+      expect(limited(out), [_element(c, 'table')]);
+    });
+
+    test('tabela com margin-left negativo: limitada ao começo do contêiner; '
+        'dentro de padding, a margem negativa legítima fica', () {
+      final (:c, :out) = _layout(
+        '<table style="margin-left:-500px"><tr><td>xx</td></tr></table>'
+        '<div style="padding-left:40px"><table style="margin-left:-20px">'
+        '<tr><td>yy</td></tr></table></div>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final page = out.pages.single;
+      for (final s in page.positions) {
+        expect(s.rect.left, greaterThanOrEqualTo(0), reason: '$s');
+      }
+      final yy = page.positions.firstWhere((s) => s.node == _textNode(c, 'yy'));
+      expect(yy.rect.left, lessThan(40));
+      expect(limited(out), [_elements(c, 'table').first]);
+    });
+
+    test('um só layout.contentLimited por nó (margem e spacing na tabela)', () {
+      final (:c, :out) = _layout(
+        '<table style="margin-left:500px;border-spacing:200px"><tr>'
+        '<td>a</td><td>b</td></tr></table>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      expect(limited(out), [_element(c, 'table')]);
+    });
+
+    test('margem negativa legítima de inline-block e de float fica', () {
+      final ib = _layout(
+        '<p>aaaa <span style="display:inline-block;margin-left:-16px">ib'
+        '</span></p>',
+      );
+      expectConserved(_check(ib.c, ib.out.pages, ib.out.diagnostics));
+      final s = ib.out.pages.single.positions.singleWhere(
+        (s) => s.node == _textNode(ib.c, 'ib'),
+      );
+      expect(s.rect.left, closeTo(24, 1e-6));
+      expect(limited(ib.out), isEmpty);
+
+      final fl = _layout(
+        '<div style="margin-left:40px"><div style="float:left;'
+        'margin-left:-20px;width:50px">fl</div><p>b</p></div>',
+      );
+      expectConserved(_check(fl.c, fl.out.pages, fl.out.diagnostics));
+      final f = fl.out.pages.single.positions.singleWhere(
+        (s) => s.node == _textNode(fl.c, 'fl'),
+      );
+      expect(f.rect.left, closeTo(20, 1e-6));
+      expect(limited(fl.out), isEmpty);
+    });
+
+    test(
+      'U+00A0 do documento segue inquebrável no nowrap forçado a quebrar',
+      () {
+        final c = chapter(
+          '<p style="white-space:nowrap">aaaa bb&#160;cc dd</p>',
+          css: _css,
+        );
+        final out = paginate(c.document, c.styled, width: 64);
+        expectConserved(conservationOf(c, out.pages, out.diagnostics));
+        final starts = {
+          for (final s in out.pages.single.positions)
+            if (s.end > s.start) s.start,
+        };
+        expect(starts, {0, 5});
+      },
+    );
+
+    test('text-indent negativo limitado à área de conteúdo', () {
+      final (:c, :out) = _layout('<p style="text-indent:-500px">fora</p>');
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      for (final s in out.pages.single.positions) {
+        expect(s.rect.left, greaterThanOrEqualTo(0), reason: '$s');
+      }
+      expect(limited(out), [_element(c, 'p')]);
+    });
+  });
 }

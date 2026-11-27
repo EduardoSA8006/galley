@@ -527,6 +527,25 @@ final class TableLayouter {
   /// O `border-spacing` horizontal do estilo ([_hs] pode ser reduzido).
   double _hsDeclared = 0;
 
+  /// A menor largura em que a tabela cabe sem transbordar: a moldura
+  /// (borda e padding; meias linhas no modelo colapsado) e cada coluna no
+  /// piso — a mínima dela até 1em ([_em]; 1 px no layout fixo), sem
+  /// espaçamento (que [resolveWidths] pode reduzir).
+  double get fitMinimum {
+    final frame = _overheadH - (_collapse ? 0 : (_columns + 1) * _hs);
+    var floor = 0.0;
+    if (_fixed) {
+      floor = _columns.toDouble();
+    } else if (_columns > 0) {
+      _columnBounds();
+      final em = _em;
+      for (final m in _colMin!) {
+        floor += m < em ? m : em;
+      }
+    }
+    return frame + floor;
+  }
+
   /// [resolveWidths] encolheu as colunas abaixo das larguras mínimas (a
   /// tabela não cabia): as células quebram em qualquer ponto.
   bool get squeezed => _squeezed;

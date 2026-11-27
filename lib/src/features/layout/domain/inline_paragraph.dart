@@ -339,6 +339,21 @@ final class InlineParagraph {
     );
   }
 
+  /// O mesmo parágrafo com o recuo negativo da primeira linha [indent]
+  /// (limitado pelo layout à área de conteúdo).
+  InlineParagraph withIndent(double indent) => InlineParagraph(
+    spec: spec,
+    source: source,
+    atomics: atomics,
+    rubies: rubies,
+    rubyTexts: rubyTexts,
+    shifted: shifted,
+    shiftedSources: shiftedSources,
+    indent: indent,
+    firstLineStyle: firstLineStyle,
+    noWrap: noWrap,
+  );
+
   /// O bloco não quebra linhas sozinho (`white-space: nowrap` ou `pre`):
   /// só as quebras forçadas valem; o layout de linhas mede sem limite de
   /// largura (o conteúdo que passa do slot é cortado pelo clip da página).

@@ -525,7 +525,7 @@ final class FlowLayouter {
           _TableFrame(
             ctx,
             child,
-            _keptEdges(child, parent.contentWidth),
+            _keptEdges(child, parent.contentWidth, left: parent.contentLeft),
             parent.contentLeft,
             parent.contentWidth,
             floats: parent.floats,
@@ -571,6 +571,7 @@ final class FlowLayouter {
     bool suppressBackground = false,
     void Function(_Fragment)? deliver,
     FloatContext? outer,
+    double outerLeft = double.infinity,
   }) {
     final s = plain ? null : _own(box);
     final e = _edges(s, cw);
@@ -620,7 +621,10 @@ final class FlowLayouter {
         }
       }
     }
-    if (!plain) _keepInside(box, e, cw, left: root ? 0 : cl);
+    // Raiz de contexto local: a margem negativa vale até o começo do
+    // contêiner real ([outerLeft]: o do float; num átomo em linha, a posição
+    // dele na linha só se sabe ao embuti-lo — [_placeholders]).
+    if (!plain) _keepInside(box, e, cw, left: root ? outerLeft : cl);
     final double bbw;
     if (plain) {
       bbw = _nonNegative(cw);
@@ -711,24 +715,34 @@ final class FlowLayouter {
         ..pl = take(e.pl)
         ..bl = take(e.bl);
     }
-    if (!limited || !_limitedNodes.add(box.node)) return;
+    if (!limited) return;
+    _reportLimited(
+      box.node,
+      'margem/padding da esquerda que punham o conteúdo fora da área: '
+      'reduzidos para ele ficar na página',
+    );
+  }
+
+  /// Um `layout.contentLimited` em [node] (um só por nó, qualquer que seja
+  /// o limite): nada foi cortado, o conteúdo só foi trazido para a área.
+  void _reportLimited(int node, String message) {
+    if (!_limitedNodes.add(node)) return;
     context.sink.report(
       Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutContentLimited,
-        message:
-            'margem/padding da esquerda que punham o conteúdo fora da '
-            'área: reduzidos para ele ficar na página',
-        location: nodeLocation(document.path, box.node),
+        message: message,
+        location: nodeLocation(document.path, node),
       ),
     );
   }
 
-  /// [_edges] de [box] num contêiner de [cw] px, limitados por
-  /// [_keepInside].
-  _Edges _keptEdges(LayoutBox box, double cw) {
+  /// [_edges] de [box] num contêiner de [cw] px que começa em [left] no
+  /// contexto, limitados por [_keepInside] (infinito: átomo em linha, cuja
+  /// posição só se sabe ao embuti-lo).
+  _Edges _keptEdges(LayoutBox box, double cw, {required double left}) {
     final e = _edges(_own(box), cw);
-    _keepInside(box, e, cw);
+    _keepInside(box, e, cw, left: left);
     return e;
   }
 
@@ -1963,7 +1977,7 @@ final class FlowLayouter {
           _TableFrame(
             _Ctx(_Out())..owner = content.node,
             content,
-            _keptEdges(content, cw),
+            _keptEdges(content, cw, left: parent.contentLeft),
             0,
             cw,
             deliver: deliver,
@@ -1979,6 +1993,7 @@ final class FlowLayouter {
             root: true,
             shrink: true,
             deliver: deliver,
+            outerLeft: parent.contentLeft,
           ),
         );
       default:
@@ -2177,7 +2192,7 @@ final class FlowLayouter {
                     ..owner = box.node
                     ..atomic = true,
                   box,
-                  _keptEdges(box, cw),
+                  _keptEdges(box, cw, left: double.infinity),
                   0,
                   cw,
                   deliver: (fragment) => f.atomics[box] = fragment,
@@ -2299,7 +2314,18 @@ final class FlowLayouter {
     // da página sumiria — Task 21b, I2). Medida com limite, ela só quebra
     // quando não cabe: primeiro nos espaços do documento (como `pre-wrap`)
     // e, no meio de uma palavra, só quando ela sozinha não cabe.
-    f.p = p.noWrap ? p.wrapping((i) => _documentSpace(p.source, i)) : p;
+    var q = p.noWrap ? p.wrapping((i) => _documentSpace(p.source, i)) : p;
+    // `text-indent` negativo que poria a primeira linha antes do começo do
+    // contexto: limitado (Task 21b, I2).
+    final cl = f.block.contentLeft;
+    if (q.indent < -cl - _epsilon) {
+      q = q.withIndent(-math.max(0.0, cl));
+      _reportLimited(
+        f.block.box.node,
+        'text-indent negativo punha o texto fora da área: limitado',
+      );
+    }
+    f.p = q;
     final text = p.spec.text;
     final objects = <int>[];
     for (var i = 0; i < text.length; i++) {
@@ -2735,12 +2761,24 @@ final class FlowLayouter {
           break;
         case PlaceholderKind.image || PlaceholderKind.inlineBlock:
           if (ref < 0 || ref >= p.atomics.length) break;
-          final a = f.atomics[p.atomics[ref].box];
+          final atom = p.atomics[ref].box;
+          final a = f.atomics[atom];
           if (a == null) break;
+          // Margem negativa que poria o átomo antes do começo do contexto:
+          // limitada (Task 21b, I2).
+          var x = rect.left + a.edges.ml;
+          if (x < -_epsilon) {
+            x = 0;
+            _reportLimited(
+              atom.node,
+              'margem negativa de caixa em linha punha o conteúdo fora da '
+              'área: limitada',
+            );
+          }
           extras.add(
             _Embed(
               a.out,
-              rect.left + a.edges.ml,
+              x,
               rect.top + a.edges.mt,
               height: a.height,
               anchor: rect.top + rect.height / 2,
@@ -3092,18 +3130,27 @@ final class FlowLayouter {
     f
       ..cells = List.filled(t.cellCount, null)
       ..phase = 1;
+    // Margem que não deixa a tabela caber nem na largura mínima dela
+    // (moldura e colunas no piso de 1em): reduzida — a da esquerda primeiro
+    // — até ela caber (Task 21b, I2).
+    final need = t.fitMinimum;
+    var excess = need - (f.cw - f.e.ml - f.e.mr);
+    if (excess > _epsilon && (f.e.ml > 0 || f.e.mr > 0)) {
+      final l = math.min(math.max(0.0, f.e.ml), excess);
+      f.e.ml -= l;
+      excess -= l;
+      if (excess > 0 && f.e.mr > 0) f.e.mr -= math.min(f.e.mr, excess);
+      _reportLimited(
+        f.table.node,
+        'margem de tabela não deixava a largura mínima dela: reduzida',
+      );
+    }
     t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
     for (final i in t.limitedCells) {
-      if (!_limitedNodes.add(t.cellAt(i).node)) continue;
-      context.sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutContentLimited,
-          message:
-              'padding/borda de célula maior que a coluna: reduzidos para o '
-              'conteúdo ficar na página',
-          location: nodeLocation(document.path, t.cellAt(i).node),
-        ),
+      _reportLimited(
+        t.cellAt(i).node,
+        'padding/borda de célula maior que a coluna: reduzidos para o '
+        'conteúdo ficar na página',
       );
     }
     if (t.overflowing) {
@@ -3119,15 +3166,10 @@ final class FlowLayouter {
       );
     }
     if (t.spacingLimited) {
-      context.sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutContentLimited,
-          message:
-              'border-spacing maior que a largura disponível: reduzido para '
-              'a tabela caber',
-          location: nodeLocation(document.path, f.table.node),
-        ),
+      _reportLimited(
+        f.table.node,
+        'border-spacing maior que a largura disponível: reduzido para a '
+        'tabela caber',
       );
     }
   }
