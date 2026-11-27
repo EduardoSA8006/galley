@@ -975,6 +975,32 @@ void main() {
       expect(r.pages.length, lessThanOrEqualTo(4));
     }, timeout: const Timeout(Duration(seconds: 30)));
 
+    test('float cortado com margem de cima maior que a página: a '
+        'continuação não se acumula (a linha sai uma vez)', () {
+      // ul com fonte de 10000 px: margem de 1em = 10000 px acima do
+      // conteúdo (de fonte minúscula).
+      final r = _layout(
+        '<ul style="font-size:10000px;float:left">'
+        '<li style="font-size:1e-9px">paralelepípedo o e</li></ul>',
+      );
+      var painted = 0;
+      for (final p in r.pages) {
+        for (final t in p.items.whereType<TextLinesItem>()) {
+          final m = p.paragraphs[t.paragraph];
+          for (var i = t.firstLine; i < t.firstLine + t.lineCount; i++) {
+            final y = t.dy + m.lineAt(i).top;
+            if (y >= p.clip.top && y < p.clip.bottom) painted++;
+          }
+        }
+        expect(
+          p.items.whereType<TextLinesItem>().length,
+          lessThanOrEqualTo(1),
+          reason: 'continuações do float acumuladas na página',
+        );
+      }
+      expect(painted, 1);
+    });
+
     test('float alto sem nada visível não gera páginas em branco', () {
       final r = _layout(
         '<p>antes</p><div style="float:left;width:10px;height:5000px">'

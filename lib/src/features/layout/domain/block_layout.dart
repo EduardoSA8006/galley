@@ -1735,8 +1735,13 @@ final class FlowLayouter {
         placed.bottom - shift,
       );
       t.dy -= shift;
+      // Âncora no topo da página: a continuação pertence a esta página
+      // mesmo que o conteúdo do float (abaixo de uma margem de cima
+      // maior que a página) comece mais abaixo — senão o próximo corte a
+      // levaria junto e uma nova seria acrescentada, acumulando cópias
+      // (Task 17).
       _rootCtx.out.entries.add(
-        _Embed(t.out, t.dx, t.dy, solid: true, owner: t.node),
+        _Embed(t.out, t.dx, t.dy, anchor: at, solid: true, owner: t.node),
       );
       _carryStart ??= DocumentPosition(spineIndex, t.node, 0);
       keep.add(t);
