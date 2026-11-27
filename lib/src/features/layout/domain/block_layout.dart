@@ -1017,12 +1017,18 @@ final class FlowLayouter {
         // para a seguinte inteira — sem isso, a borda de cima ficava além
         // do pé, recortada, e a caixa perdia altura visível.
         final unit = math.min(bottom - f.top, fragmentainerHeight);
+        // As penalidades pendentes (título antes, `break-after: avoid`)
+        // valem também para o bloco depois da caixa: um <hr> logo depois do
+        // título não o deixa sozinho no pé (o keep passa adiante).
+        final pending = _afterBits;
         _offer(_blockStart(f.top, DocumentPosition(spineIndex, f.box.node, 0)));
         // Também numa página ainda sem conteúdo: a que fica para trás não
         // sai (não tem nada).
         if (f.top > _pageTop + _epsilon &&
             f.top + unit > _pageTop + fragmentainerHeight + _epsilon) {
           _cutBefore(f.top, unit);
+        } else {
+          _afterBits |= pending;
         }
       }
       _tailPages(f, contentEnd, bottom);
@@ -1182,7 +1188,15 @@ final class FlowLayouter {
     for (var guard = 0; guard < 1 << 16; guard++) {
       if (!(top > _pageTop + _epsilon &&
           top + height > _pageTop + h + _epsilon &&
-          (guard == 0 || _pageHasContent || top >= _pageTop + h - _epsilon))) {
+          (guard == 0 ||
+              _pageHasContent ||
+              top >= _pageTop + h - _epsilon ||
+              // Só a fatia de um bloco decorado (borda/padding de cima)
+              // antes da unidade: a página sai com ela, e a unidade vai
+              // para a seguinte se lá couber.
+              (height <= h + _epsilon &&
+                  top + (minHeight ?? height) > _pageTop + h + _epsilon &&
+                  _openPaintBefore(top))))) {
         return;
       }
       _floatsChanged = false;
@@ -1288,6 +1302,59 @@ final class FlowLayouter {
       );
     }
     _cut(chosen.y, start: i >= 0 ? starts[i] : null, floatsFrom: top);
+  }
+
+  /// [at] trazido para antes da primeira pintura de um bloco decorado
+  /// aberto do fluxo principal entre o fim da página e [at] ([_cut]).
+  double _paintedCut(double at) {
+    final foot = _pageTop + fragmentainerHeight;
+    if (!(at > foot + _epsilon)) return at;
+    var paint = at;
+    for (final f in _stack) {
+      if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
+        continue;
+      }
+      if (f.top.isNaN || !(f.top < at - _epsilon) || !_paints(f)) continue;
+      final y = math.max(f.top, foot);
+      if (y < paint) paint = y;
+    }
+    if (!(paint < at - _epsilon)) return at;
+    // Só recua por cima de margem/padding: conteúdo posto entre os dois
+    // pontos (uma linha mais alta que a página, recortada como último
+    // recurso) fica onde está — recuar o faria mudar de página.
+    final band = _slice(_rootCtx.out, paint, at);
+    if (band.positions.isNotEmpty ||
+        band.entries.any((e) => e is TextLinesItem || e is _Embed)) {
+      return at;
+    }
+    return paint;
+  }
+
+  /// [f] pinta algo (fundo que não é suprimido, ou borda).
+  bool _paints(_BlockFrame f) {
+    final s = f.style;
+    if (s == null) return false;
+    if (!f.suppressBackground && _backgroundOf(s) != null) return true;
+    for (final (w, _, _) in _borderProps) {
+      if (_nonNegative(_length(s[w], double.nan)) > 0) return true;
+    }
+    return false;
+  }
+
+  /// Um bloco decorado aberto do fluxo principal pinta nesta página antes
+  /// de [y] (a fatia dele é conteúdo — Ruling T21b I1).
+  bool _openPaintBefore(double y) {
+    for (final f in _stack) {
+      if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
+        continue;
+      }
+      if (f.top.isNaN || !_paints(f)) continue;
+      final top = math.max(f.top, _pageTop);
+      if (top < y - _epsilon && top < _pageTop + fragmentainerHeight) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// O bloco aberto mais externo com `break-inside: avoid` do fluxo
@@ -1475,34 +1542,17 @@ final class FlowLayouter {
     bool placePending = true,
     bool bareStarts = false,
   }) {
-    final clipBottom0 = _pageTop + fragmentainerHeight;
+    // O corte nunca fica além do fim da página quando há pintura entre o
+    // fim e ele (Ruling T20 fix, I-1): um bloco decorado aberto que já
+    // atravessa o fim corta no fim (o resto dele vai para a página
+    // seguinte); um que começa entre o fim e o corte corta no começo dele
+    // (a margem antes dele é truncada, e a borda/padding de cima abrem a
+    // página seguinte). Só margem entre o fim e o corte: o corte fica.
+    final requested = at;
+    at = _paintedCut(at);
     for (final f in _stack) {
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
         continue;
-      }
-      // Corte além do fim da página (a unidade não cabe nem abaixo da borda
-      // dos blocos que abrem ali — [_breakAt]): o começo de um bloco
-      // decorado entre o fim da página e o corte não aparece (último
-      // recurso, relatado com o nó).
-      if (!f.top.isNaN &&
-          f.top >= clipBottom0 - _epsilon &&
-          f.top < at - _epsilon &&
-          _decorated(f.style)) {
-        context.sink.report(
-          Diagnostic(
-            severity: DiagnosticSeverity.info,
-            code: DiagnosticCodes.layoutOversizedContent,
-            message:
-                'começo de bloco abaixo do fim da página (a primeira linha '
-                'não cabe abaixo da borda dele): borda e padding de cima '
-                'recortados',
-            location: nodeLocation(
-              document.path,
-              f.box.node,
-              range: _elementOnly(f.box.node),
-            ),
-          ),
-        );
       }
       if (!f.top.isNaN && f.top < at) {
         final top = math.max(f.top, _pageTop);
@@ -1526,6 +1576,16 @@ final class FlowLayouter {
     }
     final old = _rootCtx.out;
     final moved = _slice(old, at, double.infinity);
+    if (start != null && at < requested - _epsilon) {
+      // Corte trazido para antes de [requested]: o que estava entre os dois
+      // também passa, e o início da página nova é o primeiro dele.
+      for (final p in moved.positions) {
+        if (p.node < start!.node ||
+            (p.node == start.node && p.start < start.offset)) {
+          start = DocumentPosition(spineIndex, p.node, p.start);
+        }
+      }
+    }
     _rootCtx.out = _slice(old, double.negativeInfinity, at);
     _emitPage(fragmentainerHeight);
     final clipBottom = _pageTop + fragmentainerHeight;
@@ -2772,6 +2832,20 @@ final class FlowLayouter {
     );
   }
 
+  /// `location` de [node] com a faixa da subárvore inteira dele (uma linha
+  /// ou célula de tabela, uma tabela larga demais: o corte pode cair em
+  /// qualquer parte dela).
+  String _subtreeLocation(int node) => nodeLocation(
+    document.path,
+    node,
+    range: (
+      fromNode: node,
+      fromOffset: 0,
+      toNode: _subtreeEnd(node),
+      toOffset: 0,
+    ),
+  );
+
   /// Faixa só do elemento [node] (a caixa dele: fundo, bordas), sem o
   /// conteúdo.
   static NodeRange _elementOnly(int node) =>
@@ -3185,22 +3259,34 @@ final class FlowLayouter {
       // Página ainda sem conteúdo, a linha cabe numa página mas não abaixo
       // do padding/borda/margem dos blocos que abrem nela, nem reduzindo as
       // imagens: vai para o topo da seguinte (a que sobra só tem fundos e
-      // bordas e não sai — [_emitPage]).
-      if (paged &&
-          !_pageHasContent &&
-          top > _pageTop + _epsilon &&
-          line.height <= fragmentainerHeight + _epsilon &&
-          top + line.height > _pageTop + fragmentainerHeight + _epsilon &&
-          top - _pageTop + _lineMinHeight(f, line) >
-              fragmentainerHeight + _epsilon) {
+      // bordas e não sai — [_emitPage]). O corte não passa da pintura além
+      // do pé ([_cut]): pode precisar de mais de uma volta (uma página com
+      // a fatia do bloco decorado, depois a linha no topo da seguinte).
+      var lineMoved = false;
+      for (var guard = 0; guard < 1 << 16; guard++) {
+        if (!(paged &&
+            !_pageHasContent &&
+            top > _pageTop + _epsilon &&
+            line.height <= fragmentainerHeight + _epsilon &&
+            top + line.height > _pageTop + fragmentainerHeight + _epsilon &&
+            top - _pageTop + _lineMinHeight(f, line) >
+                fragmentainerHeight + _epsilon)) {
+          break;
+        }
         flush();
         _floatsChanged = false;
         _floatPages(top);
+        final before = _pageTop;
         if (top > _pageTop + _epsilon) {
           _cut(top, floatsFrom: top, bareStarts: true);
         }
-        if (_floatsChanged) break;
+        if (_floatsChanged) {
+          lineMoved = true;
+          break;
+        }
+        if (!(_pageTop > before + _epsilon)) break;
       }
+      if (lineMoved) break;
       if (_needsCut(ctx, top, line.height)) {
         flush();
         _floatsChanged = false;
@@ -3785,7 +3871,7 @@ final class FlowLayouter {
           message:
               'tabela mais larga que a área mesmo com colunas de 1em: '
               'recortada na borda',
-          location: nodeLocation(document.path, f.table.node),
+          location: _subtreeLocation(f.table.node),
         ),
       );
     }
@@ -3909,7 +3995,7 @@ final class FlowLayouter {
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
             message: 'linha de legenda mais alta que a página: recortada',
-            location: nodeLocation(document.path, node),
+            location: _subtreeLocation(node),
           ),
         );
       }
@@ -3952,15 +4038,15 @@ final class FlowLayouter {
       cellLines: (i) => items[i] ??= _itemsOf(f.cells[i]?.out),
       fragmentainerHeight: fragmentainerHeight,
       sink: context.sink,
-      location: nodeLocation(document.path, f.table.node),
+      location: _subtreeLocation(f.table.node),
       rowLocation: (r) {
         final table = f.table;
         final node = r < 0
             ? table.caption?.node ?? table.node
             : (r < table.rows.length ? table.rows[r].node : table.node);
-        return nodeLocation(document.path, node);
+        return _subtreeLocation(node);
       },
-      cellLocation: (i) => nodeLocation(document.path, g.cells[i].node),
+      cellLocation: (i) => _subtreeLocation(g.cells[i].node),
     );
     _stack.add(
       _SplitFrame(

@@ -328,6 +328,67 @@ void main() {
     // numa página sem conteúdo, a de cima cortada com oversizedContent).
     const hrCss = '$_css hr{width:33%;margin:2em auto}';
 
+    test('título seguido de <hr> perto do pé não fica sozinho', () {
+      // Fix round 1 (minor a): o candidato do <hr> consumia o keep do
+      // título; título + <hr> ficavam no pé e o parágrafo ia inteiro para
+      // a seguinte.
+      for (var sp = 470; sp <= 530; sp += 5) {
+        final r = _layout(
+          '<div style="height:${sp}px"></div><p>a</p><h2>T</h2><hr/>'
+          '<p>${wordsForLines(5)}</p>',
+          css: hrCss,
+        );
+        for (final (i, p) in r.pages.indexed) {
+          final texts = [for (final s in p.positions) r.textOf(s)];
+          if (!texts.contains('T')) continue;
+          expect(
+            texts.indexOf('T'),
+            lessThan(texts.length - 1),
+            reason: 'espaçador $sp: título sozinho no pé da página $i',
+          );
+        }
+      }
+    });
+
+    test('Fix round 1 (I-1): o corte não passa do pé com pintura entre '
+        'o pé e ele; a linha que não cabe abaixo da borda vai inteira para '
+        'a seguinte', () {
+      for (final h in const [20.0, 24.0, 30.0]) {
+        final r = _layout(
+          '<div style="border:1px solid;padding:4px;margin:10px 0;'
+          'background-color:#eee"><div style="border:2px solid;'
+          'margin-top:19px"><p>aa</p><p>bb</p></div></div>',
+          height: h,
+        );
+        for (final (i, p) in r.pages.indexed) {
+          for (final item in p.items) {
+            if (item is TextLinesItem) {
+              final top = _lineTop(
+                p,
+                p.items.whereType<TextLinesItem>().toList().indexOf(item),
+              );
+              final line = p.paragraphs[item.paragraph].lineAt(item.firstLine);
+              expect(top, greaterThanOrEqualTo(-1e-6), reason: 'h=$h p$i');
+              expect(
+                top + line.height,
+                lessThanOrEqualTo(h + 1e-6),
+                reason: 'h=$h p$i: linha passa do pé',
+              );
+            }
+            if (item is BoxDecorationItem && item.sides[2].width == 0) {
+              // Fatia que continua na página seguinte: não passa do pé.
+              expect(
+                item.rect.bottom,
+                lessThanOrEqualTo(h + 1e-6),
+                reason: 'h=$h p$i: fundo/borda além do pé',
+              );
+            }
+          }
+        }
+        expect(r.count(DiagnosticCodes.layoutOversizedContent), 0);
+      }
+    });
+
     for (final before in const ['<p>a</p>', '']) {
       final label = before.isEmpty ? 'página sem conteúdo' : 'depois de texto';
       test('vai inteiro para a página seguinte ($label)', () {

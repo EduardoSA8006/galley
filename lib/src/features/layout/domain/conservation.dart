@@ -73,9 +73,10 @@
 /// (fora do escopo do SP5), então não são cobrados.
 ///
 /// Exceções: um `layout.oversizedContent` (corte de último recurso) torna
-/// exceções, listadas com o motivo, as faltas (não as repetições) **do nó
-/// cortado e da subárvore dele** — o nó vem na `location` do diagnóstico
-/// (`nodeLocation`); sem nó, o diagnóstico não abre exceção nenhuma.
+/// exceções, listadas com o motivo, as faltas (não as repetições) **dentro
+/// da faixa** que ele carrega na `location` (`nodeLocation` com
+/// `&range=`: a linha, o átomo, ou a subárvore de uma linha/célula/tabela
+/// cortada); sem faixa, só as do próprio nó; sem nó, nenhuma.
 ///
 /// Custo: linear no tamanho do documento mais o das páginas, vezes o
 /// número de comprimentos distintos dos textos gerados; as linhas e as
@@ -83,6 +84,7 @@
 /// comparação de todos contra todos. Sem recursão.
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -369,17 +371,13 @@ final class _Checker {
   final List<ConservationIssue> _violations = [];
   final List<ConservationIssue> _exceptions = [];
 
-  /// Nós cortados por `layout.oversizedContent` sem faixa (a subárvore
-  /// inteira) → o motivo.
+  /// Nós cortados por `layout.oversizedContent` sem faixa (só o próprio
+  /// nó) → o motivo.
   final Map<int, String> _oversized = {};
 
   /// Faixas exatas cortadas (linha larga ou alta, conteúdo além de um
   /// teto) → o motivo: só o que está dentro delas é isento.
   final List<(NodeRange, String)> _cutRanges = [];
-
-  /// Para cada nó já consultado, o motivo do corte que o alcança (dele ou
-  /// de um ancestral), ou `null`.
-  final Map<int, String?> _cutMemo = {};
 
   /// Quantas coisas visíveis o percurso já registrou (texto, imagem, texto
   /// gerado, marcador, caixa com altura).
@@ -460,30 +458,10 @@ final class _Checker {
     return tree.nodeCount;
   }
 
-  /// O motivo do `layout.oversizedContent` de [node] ou do ancestral mais
-  /// próximo cortado, ou `null` (sobe pelos pais, guardando o resultado no
-  /// caminho: custo amortizado linear).
-  String? _cutOf(int node) {
-    if (_oversized.isEmpty || node < 0) return null;
-    final path = <int>[];
-    String? found;
-    for (var n = node; n >= 0; n = tree.parentOf(n)) {
-      if (_cutMemo.containsKey(n)) {
-        found = _cutMemo[n];
-        break;
-      }
-      path.add(n);
-      final o = _oversized[n];
-      if (o != null) {
-        found = o;
-        break;
-      }
-    }
-    for (final n in path) {
-      _cutMemo[n] = found;
-    }
-    return found;
-  }
+  /// O motivo do `layout.oversizedContent` sem faixa de [node] (só o
+  /// próprio nó: a caixa dele, ou o texto, se é um nó de texto), ou `null`.
+  /// Um corte que alcança a subárvore traz a faixa dela.
+  String? _cutOf(int node) => node < 0 ? null : _oversized[node];
 
   // ----------------------------------------------------------- estilo
 
@@ -1208,7 +1186,7 @@ final class _Checker {
         if (_blank(text.codeUnitAt(k))) continue;
         if (seenAny[k] == 0 && hole < 0) {
           // Isenção estreita: só o caractere dentro de uma faixa cortada
-          // (ou sob um nó cortado inteiro).
+          // (ou no próprio nó cortado, sem faixa).
           if (cut || _cutRangeOf(n, k) != null) {
             if (exempt < 0) exempt = k;
           } else {
@@ -1566,10 +1544,40 @@ final class _Checker {
         }
         continue;
       }
+      // Continuidade por página (Ruling T20 fix): o que um fragmento põe
+      // abaixo do recorte tem de aparecer na página seguinte. Fragmento
+      // refeito (topo no recorte): nada pode passar do pé, salvo no último
+      // (fim recortado). Fragmento deslocado (o mesmo retângulo, mais
+      // acima — floats, faixas da rolagem): o que fica acima do recorte é
+      // o que as páginas anteriores mostraram. Só vale quando o meio da
+      // caixa pinta (fundo, bordas laterais).
+      for (var k = 0; middle && k < items.length; k++) {
+        final (pi, item, _, _) = items[k];
+        final clip = pages[pi].clip;
+        final r = item.rect;
+        final above = math.max(0.0, clip.top - r.top);
+        final below = math.max(0.0, r.bottom - clip.bottom);
+        final shown = math.max(0.0, r.height - above - below);
+        if (below <= 0.5) continue;
+        if (k + 1 < items.length && items[k + 1].$1 == pi + 1) {
+          final (ni, next, _, _) = items[k + 1];
+          final nextAbove = math.max(0.0, pages[ni].clip.top - next.rect.top);
+          if (nextAbove > 0.5 && (nextAbove - (above + shown)).abs() <= 0.5) {
+            continue;
+          }
+        }
+        final what =
+            '${below.toStringAsFixed(1)} px abaixo do fim da página $pi não '
+            'aparecem na seguinte';
+        _decoMissingUnlessCut(d, what, [pi]);
+        break;
+      }
       // Altura coberta: a soma das partes visíveis (no recorte) não é menor
       // que a altura mínima do estilo — uma página com um pedaço da caixa
-      // que não saiu deixa a soma curta.
-      if (d.minHeight > 0) {
+      // que não saiu deixa a soma curta. Só quando o meio pinta: uma caixa
+      // só com borda de cima/baixo não mostra o padding (não pinta nada
+      // ali), e as bordas são conferidas à parte.
+      if (d.minHeight > 0 && middle) {
         var covered = 0.0;
         for (final (pi, item, _, _) in items) {
           final clip = pages[pi].clip;
@@ -1598,7 +1606,13 @@ final class _Checker {
       }
       if (d.sides[0].width > 0 &&
           !items.any((e) => e.$2.sides[0] == d.sides[0] && e.$4)) {
-        _decoMissing(d, 'sem o começo (borda de cima) na página');
+        // A borda de cima cai abaixo do pé da primeira página em que a
+        // caixa aparece (ou da anterior) só sob um corte de último recurso.
+        final first = items.first.$1;
+        _decoMissingUnlessCut(d, 'sem o começo (borda de cima) na página', [
+          first,
+          if (first > 0) first - 1,
+        ]);
       }
       if (d.sides[2].width > 0 &&
           !items.any((e) => e.$2.sides[2] == d.sides[2] && e.$3)) {
@@ -1616,6 +1630,37 @@ final class _Checker {
       return r.top >= clip.top - eps && r.top <= clip.bottom + eps;
     }
     return r.top + r.height > clip.top + 0.01 && r.top < clip.bottom - 0.01;
+  }
+
+  /// O motivo de um `layout.oversizedContent` que cobre uma posição
+  /// mostrada na página [pi], ou `null`.
+  String? _pageCut(int pi) {
+    if (_cutRanges.isEmpty && _oversized.isEmpty) return null;
+    for (final s in pages[pi].positions) {
+      final o = _cutOf(s.node) ?? _cutRangeOf(s.node, s.start);
+      if (o != null) return o;
+    }
+    return null;
+  }
+
+  /// Como [_decoMissing], mas exceção se uma das páginas [pis] tem um
+  /// corte de último recurso (linha ou átomo mais alto que ela): a caixa em
+  /// volta dele vai junto com o recorte.
+  void _decoMissingUnlessCut(_Deco d, String what, List<int> pis) {
+    for (final pi in pis) {
+      final cut = _pageCut(pi);
+      if (cut == null) continue;
+      _exceptions.add(
+        ConservationIssue(
+          d.node,
+          ConservationKind.decorationMissing,
+          'fundo/borda de ${_name(d.node)}#${d.node}: $what '
+          '(layout.oversizedContent: $cut)',
+        ),
+      );
+      return;
+    }
+    _decoMissing(d, what);
   }
 
   void _decoMissing(_Deco d, String what) {

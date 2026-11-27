@@ -77,7 +77,7 @@ void _expectInside(LayoutRect r, LayoutRect clip, String reason) {
 }
 
 /// Se a posição (nó, deslocamento) está sob um `layout.oversizedContent` de
-/// [diagnostics]: na faixa dele (Ruling r7) ou, sem faixa, sob o nó.
+/// [diagnostics]: na faixa dele (Ruling r7) ou, sem faixa, no próprio nó.
 bool Function(int node, int offset) _cutBy(
   TestChapter c,
   List<Diagnostic> diagnostics,
@@ -93,13 +93,9 @@ bool Function(int node, int offset) _cutBy(
       nodes.add(n);
     }
   }
-  final tree = c.document.tree;
   return (node, offset) {
     if (ranges.any((r) => rangeContains(r, node, offset))) return true;
-    for (var x = node; x >= 0; x = tree.parentOf(x)) {
-      if (nodes.contains(x)) return true;
-    }
-    return false;
+    return nodes.contains(node);
   };
 }
 
@@ -176,25 +172,40 @@ void main() {
       expect(_check(c, pages).violations, isEmpty);
     });
 
-    test('falta no nó do layout.oversizedContent (ou abaixo dele) vira '
-        'exceção com o motivo', () {
+    test('falta na subárvore do layout.oversizedContent com a faixa dela '
+        'vira exceção com o motivo; sem faixa, só o nó', () {
       final (:c, :out) = _layout('<p>um texto</p><div><p>outro</p></div>');
       final node = _textNode(c, 'outro');
+      final div = _element(c, 'div');
       final pages = [
         for (final p in out.pages)
           _copy(p, keepPosition: (s) => s.node != node),
       ];
-      final cut = Diagnostic(
+      Diagnostic cut({NodeRange? range}) => Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutOversizedContent,
         message: 'linha de tabela mais alta que 10 páginas: limitada',
-        location: nodeLocation(c.document.path, _element(c, 'div')),
+        location: nodeLocation(c.document.path, div, range: range),
       );
-      final r = _check(c, pages, [cut]);
+      // A subárvore do div: do próprio div até o fim do documento (ele é
+      // o último filho do body).
+      final r = _check(c, pages, [
+        cut(
+          range: (
+            fromNode: div,
+            fromOffset: 0,
+            toNode: c.document.tree.nodeCount,
+            toOffset: 0,
+          ),
+        ),
+      ]);
       expect(r.violations, isEmpty);
       expect(r.exceptions, hasLength(1));
       expect(r.exceptions.single.node, node);
       expect(r.exceptions.single.reason, contains('limitada'));
+      // Sem faixa: só o próprio div; o texto de dentro é cobrado.
+      final bare = _check(c, pages, [cut()]);
+      expect(bare.violations.map((v) => v.node), [node]);
     });
 
     test('imagem ilegível vale pelo alt', () {
@@ -1716,16 +1727,109 @@ void main() {
       expect(inside.exceptions.map((e) => e.node), [t]);
       final outside = _check(c, pages, [cut(0, 2)]);
       expect(outside.violations.map((v) => v.node), [t]);
-      // Sem faixa, o nó inteiro (e a subárvore) fica isento.
-      final whole = _check(c, pages, [
-        Diagnostic(
-          severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutOversizedContent,
-          message: 'teste',
-          location: nodeLocation(c.document.path, p),
-        ),
+      // Sem faixa, só o próprio nó (o <p>) fica isento, não o texto dele;
+      // sem faixa no nó de texto, o texto inteiro.
+      Diagnostic bare(int node) => Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: 'teste',
+        location: nodeLocation(c.document.path, node),
+      );
+      expect(_check(c, pages, [bare(p)]).violations.map((v) => v.node), [t]);
+      expect(_check(c, pages, [bare(t)]).violations, isEmpty);
+    });
+  });
+
+  group('Task 20 fix: continuidade das caixas entre páginas', () {
+    BoxDecorationItem moved(BoxDecorationItem d, double top, double height) =>
+        BoxDecorationItem(
+          LayoutRect(d.rect.left, top, d.rect.width, height),
+          d.background,
+          d.sides,
+          d.radii,
+          node: d.node,
+        );
+
+    test('caixa com fundo partida no pé: sem falha no layout real', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="background-color:#ccc;padding-top:570px">'
+        '<p>x</p></div>',
+      );
+      expect(out.pages, hasLength(2));
+      expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
+    });
+
+    test('faixa de fundo abaixo do recorte que não reaparece: acusa', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="background-color:#ccc;padding-top:570px">'
+        '<p>x</p></div>',
+      );
+      final div = _element(c, 'div');
+      // O defeito do I-1: o 1º fragmento passa 13 px do pé e o 2º começa
+      // no topo como se nada faltasse (a soma das alturas ainda bate).
+      final pages = [
+        for (final (i, p) in out.pages.indexed)
+          _copy(
+            p,
+            keepItem: (it) => !(it is BoxDecorationItem && it.node == div),
+            extraItems: [
+              for (final it in p.items)
+                if (it is BoxDecorationItem && it.node == div)
+                  i == 0 ? moved(it, it.rect.top, it.rect.height + 13) : it,
+            ],
+          ),
+      ];
+      final r = _check(c, pages, out.diagnostics);
+      expect(r.violations.map((v) => (v.kind, v.node)), [
+        (ConservationKind.decorationMissing, div),
       ]);
-      expect(whole.violations, isEmpty);
+      expect(r.violations.single.reason, contains('abaixo do fim da página'));
+    });
+
+    test('fragmento deslocado (o mesmo retângulo mais acima) continua', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="background-color:#ccc;height:900px"><p>b</p></div>',
+      );
+      final div = _element(c, 'div');
+      final first = out.pages.first.items
+          .whereType<BoxDecorationItem>()
+          .firstWhere((d) => d.node == div);
+      final clip = out.pages.first.clip;
+      final whole = moved(first, first.rect.top, 900);
+      final shown = clip.bottom - whole.rect.top;
+      final pages = [
+        _copy(
+          out.pages[0],
+          keepItem: (it) => !(it is BoxDecorationItem && it.node == div),
+          extraItems: [whole],
+        ),
+        _copy(
+          out.pages[1],
+          keepItem: (it) => !(it is BoxDecorationItem && it.node == div),
+          extraItems: [moved(whole, clip.top - shown, 900)],
+        ),
+      ];
+      expect(_check(c, pages, out.diagnostics).violations, isEmpty);
+      // Deslocado de menos: uma faixa não aparece.
+      final wrong = [
+        pages[0],
+        _copy(
+          out.pages[1],
+          keepItem: (it) => !(it is BoxDecorationItem && it.node == div),
+          extraItems: [moved(whole, clip.top - shown + 20, 900)],
+        ),
+      ];
+      expect(_check(c, wrong, out.diagnostics).violations.map((v) => v.node), [
+        div,
+      ]);
+    });
+
+    test('só borda de cima e padding grande: sem falha falsa', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="border-top:2px solid;padding-top:570px">'
+        '<p>x</p></div>',
+      );
+      expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
     });
   });
 }

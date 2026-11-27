@@ -254,6 +254,9 @@ Texto e medidor:
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
   pontuação acima de U+00C0; `text-transform` sem expansão do `ß`.
+- Testes faltando do parágrafo em linha (Task 5): `lang` do elemento
+  prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
+  `vw`/`vh` em linha.
 - `::first-line` e recuo negativo medem o restante do parágrafo duas vezes;
   uma linha refeita pode deixar o hífen além da margem; `text-transform` do
   pseudo-elemento; o `word-spacing` do `::first-line` anula a justificação
