@@ -154,8 +154,8 @@ String _inline(math.Random rnd) {
   final n = switch (rnd.nextInt(5)) {
     0 => 0,
     1 => 1 + rnd.nextInt(2),
-    2 => 80 + rnd.nextInt(200),
-    _ => 3 + rnd.nextInt(30),
+    2 => _tiny ? 4 : 80 + rnd.nextInt(200),
+    _ => 3 + rnd.nextInt(_tiny ? 6 : 30),
   };
   final b = StringBuffer(_text(rnd, n));
   if (rnd.nextInt(3) == 0) b.write(' ${_span(rnd)} ${_text(rnd, 3)}');
@@ -172,7 +172,7 @@ String _span0(math.Random rnd) =>
     rnd.nextBool() ? '0' : '${const [1, 2, 3, 7, 1000][rnd.nextInt(5)]}';
 
 String _table(math.Random rnd, int depth) {
-  final rows = 1 + rnd.nextInt(6);
+  final rows = 1 + rnd.nextInt(_tiny ? 2 : 6);
   final cols = 1 + rnd.nextInt(5);
   final b = StringBuffer('<table${_style(rnd)}>');
   if (rnd.nextInt(4) == 0) {
@@ -223,9 +223,13 @@ String _block(math.Random rnd, int depth) {
 /// Um documento do fuzz: corpo e tamanho da página de conteúdo.
 typedef _Doc = ({String body, double width, double height});
 
+/// Página minúscula (1 × 1, 30 × 40): o documento é menor — numa página
+/// de 1 px cada caractere de texto `nowrap`/`pre` quebrado em qualquer
+/// ponto vira uma linha e cada linha uma página, e um documento grande
+/// passa de 2 milhões de páginas (volume, não custo superlinear).
+bool _tiny = false;
+
 _Doc _generate(math.Random rnd) {
-  final n = 1 + rnd.nextInt(6);
-  final body = List.generate(n, (_) => _block(rnd, 0)).join();
   final (w, h) = const [
     (400.0, 576.0),
     (400.0, 576.0),
@@ -233,6 +237,9 @@ _Doc _generate(math.Random rnd) {
     (30.0, 40.0),
     (1.0, 1.0),
   ][rnd.nextInt(5)];
+  _tiny = h <= 40;
+  final n = _tiny ? 1 + rnd.nextInt(2) : 1 + rnd.nextInt(6);
+  final body = List.generate(n, (_) => _block(rnd, 0)).join();
   return (body: body, width: w, height: h);
 }
 
@@ -372,10 +379,10 @@ final int _workLimit = int.parse(
 );
 
 /// Medido (2026-11-27, Random(42), 1.000 documentos, depois da Task 21b
-/// — `nowrap`/`pre` quebram em qualquer ponto, o que multiplica as linhas
-/// em páginas de 1 px): o maior é 6.595.651 (documento 203; antes da 21b,
-/// 582.125); teto ~3× o maior, como no fuzz da revisão.
-const int _kWorkLimit = 20000000;
+/// e com documentos menores nas páginas minúsculas — [_tiny]): o maior é
+/// 1.151.166 (documento 642); teto ~3× o maior, como no fuzz da revisão.
+/// O fuzz de 1.000 leva ~5 min nesta máquina (job `heavy`).
+const int _kWorkLimit = 3500000;
 
 /// Margens e recuos negativos (`margin*`/`text-indent` com valor
 /// começando em `-`): o caso da Task 21b.
