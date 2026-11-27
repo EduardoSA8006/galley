@@ -1945,7 +1945,10 @@ final class TableFragmenter {
         _compressed[cell];
     final items = _itemsOf(cell);
     if (items.isNotEmpty) {
-      final last = _origin(cell) + items.last.$2 + geometry._bottomInsets[cell];
+      // O recuo de baixo (padding/borda) com o teto das linhas: uma sobra
+      // de 1e9 px seria percorrida página a página (Task 17).
+      final last =
+          _origin(cell) + items.last.$2 + _capped(geometry._bottomInsets[cell]);
       if (last > end) end = last;
     }
     return end;

@@ -1018,6 +1018,23 @@ void main() {
       expect(shown, contains('paralelepípedo'));
     });
 
+    test('célula com padding de 1e9 px numa página de 1 px: a sobra '
+        'invisível depois do conteúdo não é percorrida página a página', () {
+      final sw = Stopwatch()..start();
+      final r = _layout(
+        '<table><tr><td style="padding:1e9px">a</td></tr></table>'
+        '<p>depois</p>',
+        height: 1,
+      );
+      // Antes: ~45 s (1e9 cortes de páginas invisíveis); agora ms. Limite
+      // folgado: só pega o laço proporcional ao padding.
+      expect(sw.elapsedMilliseconds, lessThan(10000));
+      final texts = [
+        for (final p in r.pages) ...p.positions.map(r.textOf),
+      ].join(' ');
+      expect(texts, contains('depois'));
+    }, timeout: const Timeout(Duration(seconds: 30)));
+
     test('float alto sem nada visível não gera páginas em branco', () {
       final r = _layout(
         '<p>antes</p><div style="float:left;width:10px;height:5000px">'
