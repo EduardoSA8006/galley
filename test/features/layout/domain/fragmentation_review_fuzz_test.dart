@@ -39,6 +39,7 @@ import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
@@ -369,6 +370,9 @@ _Res _check(String src, double width, double h, bool hyph) {
   }
   final tree = c.document.tree;
   final seen = <int, List<(int, int, int)>>{};
+  final seenEnd = <int, int>{};
+  final seenExact = <int, Set<(int, int)>>{};
+  final repeatedOnce = <int>{};
   const eps = 0.02;
   for (var i = 0; i < pages.length; i++) {
     final page = pages[i];
@@ -470,15 +474,34 @@ _Res _check(String src, double width, double h, bool hyph) {
       }
       if (tree.kindOf(l.node) != NodeKind.text) continue;
       final spans = seen.putIfAbsent(l.node, () => []);
-      final wh = _where(tree, l.node);
-      for (final (s, e, pg) in spans) {
-        if (l.start < e && s < l.end) {
+      // As linhas de um nó vêm em ordem: só um começo antes do maior fim já
+      // visto pode repetir (a varredura da lista fica para esse caso raro —
+      // milhares de linhas de um nó numa coluna estreita não ficam
+      // quadráticas).
+      final maxEnd = seenEnd[l.node] ?? -1;
+      final exact = (seenExact[l.node] ??= <(int, int)>{});
+      if (!exact.add((l.start, l.end))) {
+        // O mesmo trecho de novo (float cortado posto inteiro em cada
+        // página): relatado uma vez por nó, sem varrer a lista.
+        if (repeatedOnce.add(l.node)) {
+          final wh = _where(tree, l.node);
           (wh == 'float' ? res.soft : res.problems).add(
-            '[$wh] '
-            'p$i texto repetido nó ${l.node} $s..$e (p$pg) e ${l.start}..${l.end}',
+            '[$wh] p$i texto repetido nó ${l.node} ${l.start}..${l.end}',
           );
         }
+      } else if (l.start < maxEnd) {
+        final wh = _where(tree, l.node);
+        for (final (s, e, pg) in spans) {
+          if (l.start < e && s < l.end) {
+            (wh == 'float' ? res.soft : res.problems).add(
+              '[$wh] '
+              'p$i texto repetido nó ${l.node} $s..$e (p$pg) e '
+              '${l.start}..${l.end}',
+            );
+          }
+        }
       }
+      if (l.end > maxEnd) seenEnd[l.node] = l.end;
       spans.add((l.start, l.end, i));
     }
     // Título no pé.
@@ -574,13 +597,22 @@ _Res _check(String src, double width, double h, bool hyph) {
       res.problems.add('caixa decorada sumiu: $got bordas de cima de $want');
     }
   }
-  // Cobertura.
+  // Cobertura (texto sob um nó cortado como último recurso, com o nó no
+  // `layout.oversizedContent`, pode não ter posição: o que não aparece nem
+  // é posto — a conservação abaixo confere o visível).
+  final cutNodes = <int>{
+    for (final d in sink.diagnostics)
+      if (d.code == DiagnosticCodes.layoutOversizedContent)
+        ?nodeOfLocation(d.location),
+  };
   for (var n = 0; n < tree.nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.text) continue;
     final text = tree.textOf(n);
     var parent = tree.parentOf(n);
     var inBody = false;
+    var cut = false;
     while (parent >= 0) {
+      if (cutNodes.contains(parent)) cut = true;
       if (tree.kindOf(parent) == NodeKind.element &&
           tree.localNameOf(parent) == 'body') {
         inBody = true;
@@ -588,7 +620,7 @@ _Res _check(String src, double width, double h, bool hyph) {
       }
       parent = tree.parentOf(parent);
     }
-    if (!inBody) continue;
+    if (!inBody || cut) continue;
     final spans = [...?seen[n]]..sort((a, b) => a.$1.compareTo(b.$1));
     var at = 0;
     for (final (s, e, _) in spans) {
@@ -612,17 +644,16 @@ _Res _check(String src, double width, double h, bool hyph) {
     }
   }
   // Órfãs/viúvas: parágrafos de fluxo principal marcados.
-  final perP = <int, List<Set<double>>>{};
+  // Por parágrafo, as linhas de cada página em que ele aparece (esparso:
+  // uma lista densa por página seria quadrática com milhares de páginas).
+  final perP = <int, Map<int, Set<double>>>{};
   for (var i = 0; i < pages.length; i++) {
     for (final l in pages[i].positions) {
       if (tree.kindOf(l.node) != NodeKind.text || l.end <= l.start) continue;
       final p = _ancestorP(tree, l.node);
       if (p < 0) continue;
-      final list = perP.putIfAbsent(p, () => []);
-      while (list.length <= i) {
-        list.add(<double>{});
-      }
-      list[i].add((l.rect.top * 100).roundToDouble());
+      final byPage = perP.putIfAbsent(p, () => <int, Set<double>>{});
+      (byPage[i] ??= <double>{}).add((l.rect.top * 100).roundToDouble());
     }
   }
   perP.forEach((p, list) {
@@ -651,8 +682,8 @@ _Res _check(String src, double width, double h, bool hyph) {
       wm == null ? 2 : int.parse(wm[1]!),
     );
     final counts = [
-      for (final s in list)
-        if (s.isNotEmpty) s.length,
+      for (final i in list.keys.toList()..sort())
+        if (list[i]!.isNotEmpty) list[i]!.length,
     ];
     if (counts.length < 2) return;
     final total = counts.fold(0, (a, b) => a + b);
@@ -829,6 +860,11 @@ void reduceMain() {
   print(out.length > 3000 ? '${out.substring(0, 3000)}...' : out);
 }
 
+/// Limite por documento (layout e conferências), em ms (`DOC_LIMIT_MS`).
+final int _docLimitMs = int.parse(
+  Platform.environment['DOC_LIMIT_MS'] ?? '20000',
+);
+
 void _fuzz({required int seed0, required int seeds, required int rounds}) {
   final dir = Platform.environment['FUZZ_DIR'];
   final out = StringBuffer();
@@ -852,7 +888,31 @@ void _fuzz({required int seed0, required int seeds, required int rounds}) {
       ][rnd.nextInt(8)];
       final w = const [30.0, 100.0, 250.0, 400.0, 400.0][rnd.nextInt(5)];
       final hyph = rnd.nextBool();
+      if (dir != null) {
+        File('$dir/progress.txt')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('$seed/$round w=$w h=$h hyph=$hyph\n');
+        File('$dir/cases/current.html')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('<!-- w=$w h=$h hyph=$hyph -->\n$src');
+      }
+      final sw = Stopwatch()..start();
       final r = _check(src, w, h, hyph);
+      final ms = sw.elapsedMilliseconds;
+      // Guarda: nenhum documento (layout + conferências) passa do limite —
+      // o fuzz nunca trava em silêncio.
+      if (ms > _docLimitMs) {
+        r.problems.add('lento: documento inteiro em $ms ms (> $_docLimitMs)');
+      }
+      if (dir != null && ms > 2000) {
+        File('$dir/slow.txt').writeAsStringSync(
+          '$seed/$round w=$w h=$h hyph=$hyph ${ms}ms\n',
+          mode: FileMode.append,
+        );
+        File('$dir/cases/slow_${seed}_$round.html')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('<!-- w=$w h=$h hyph=$hyph -->\n$src');
+      }
       if (r.problems.isNotEmpty) {
         hard++;
         out.writeln(

@@ -460,6 +460,9 @@ final class FlowLayouter {
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
+        if (f.child < f.children.length && _beyondLocalCap(f.ctx, f.box)) {
+          f.child = f.children.length;
+        }
         if (f.child < f.children.length) {
           _openChild(f, f.children[f.child++]);
         } else {
@@ -1927,7 +1930,7 @@ final class FlowLayouter {
       case TableBox():
         _stack.add(
           _TableFrame(
-            _Ctx(_Out()),
+            _Ctx(_Out())..owner = content.node,
             content,
             _edges(_own(content), cw),
             0,
@@ -1938,7 +1941,7 @@ final class FlowLayouter {
       case BlockBox():
         _stack.add(
           _openBlock(
-            _Ctx(_Out()),
+            _Ctx(_Out())..owner = content.node,
             content,
             0,
             cw,
@@ -2124,7 +2127,9 @@ final class FlowLayouter {
             case BlockBox():
               _stack.add(
                 _openBlock(
-                  _Ctx(_Out()),
+                  _Ctx(_Out())
+                    ..owner = box.node
+                    ..atomic = true,
                   box,
                   0,
                   cw,
@@ -2137,7 +2142,9 @@ final class FlowLayouter {
             case TableBox():
               _stack.add(
                 _TableFrame(
-                  _Ctx(_Out()),
+                  _Ctx(_Out())
+                    ..owner = box.node
+                    ..atomic = true,
                   box,
                   _edges(_own(box), cw),
                   0,
@@ -2153,8 +2160,48 @@ final class FlowLayouter {
         _buildParagraph(f);
         f.state = 2;
       default:
-        if (_layoutChunk(f)) _stack.removeLast();
+        if (_beyondLocalCap(f.ctx, f.block.box) || _layoutChunk(f)) {
+          _stack.removeLast();
+        }
     }
+  }
+
+  /// As células e a legenda de uma tabela posta em [ctx] são atômicas:
+  /// a tabela está numa célula (é um item dela) ou num átomo.
+  static bool _atomicInside(_Ctx ctx) => ctx.isCell || ctx.atomic;
+
+  /// Num contexto local (célula, float, `inline-block`, legenda), o
+  /// conteúdo já passou do que pode aparecer — [_maxFloatPages] páginas (a
+  /// linha da tabela e o float param nesse teto), ou uma página num
+  /// contexto atômico (`inline-block`, célula de tabela aninhada: o item é
+  /// recortado na página) — e o resto não é posto: o custo fica limitado
+  /// pelo que pode aparecer, com um `layout.oversizedContent` no dono do
+  /// contexto (uma vez por contexto).
+  bool _beyondLocalCap(_Ctx ctx, LayoutBox box) {
+    if (identical(ctx, _rootCtx) || !_fragmenting) return false;
+    final cap = ctx.atomic
+        ? fragmentainerHeight
+        : _maxFloatPages * fragmentainerHeight;
+    if (!(ctx.y > cap)) return false;
+    if (!ctx.truncated) {
+      ctx.truncated = true;
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message: ctx.atomic
+              ? 'conteúdo de caixa atômica mais alto que a página: o resto '
+                    'não é posto (seria recortado)'
+              : 'conteúdo local mais alto que $_maxFloatPages páginas: o '
+                    'resto não é posto',
+          location: nodeLocation(
+            document.path,
+            ctx.owner >= 0 ? ctx.owner : box.node,
+          ),
+        ),
+      );
+    }
+    return true;
   }
 
   void _buildParagraph(_ParagraphFrame f) {
@@ -2906,7 +2953,10 @@ final class FlowLayouter {
           final i = f.cell++;
           _stack.add(
             _openBlock(
-              _Ctx(_Out()),
+              _Ctx(_Out())
+                ..owner = t.cellAt(i).node
+                ..isCell = true
+                ..atomic = _atomicInside(f.ctx),
               t.cellAt(i),
               0,
               t.cellContentWidth(i),
@@ -2924,7 +2974,9 @@ final class FlowLayouter {
         if (caption != null) {
           _stack.add(
             _openBlock(
-              _Ctx(_Out()),
+              _Ctx(_Out())
+                ..owner = caption.node
+                ..atomic = _atomicInside(f.ctx),
               caption,
               0,
               t.width,
@@ -2998,6 +3050,18 @@ final class FlowLayouter {
       ..cells = List.filled(t.cellCount, null)
       ..phase = 1;
     t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
+    if (t.overflowing) {
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message:
+              'tabela mais larga que a área mesmo com colunas de 1em: '
+              'recortada na borda',
+          location: nodeLocation(document.path, f.table.node),
+        ),
+      );
+    }
     if (t.spacingLimited) {
       context.sink.report(
         Diagnostic(
@@ -4384,6 +4448,20 @@ final class _Ctx {
 
   /// Linha de base da última linha posta.
   double lastBaseline = double.nan;
+
+  /// O conteúdo passou do teto de um contexto local ([FlowLayouter]
+  /// `_beyondLocalCap`) e o resto não foi posto.
+  bool truncated = false;
+
+  /// Nó dono de um contexto local (célula, float, átomo, legenda).
+  int owner = -1;
+
+  /// Contexto de célula de tabela.
+  bool isCell = false;
+
+  /// O conteúdo aparece como um item só, recortado numa página (átomo em
+  /// linha, ou tabela dentro de célula ou de outro átomo).
+  bool atomic = false;
 }
 
 sealed class _Frame {

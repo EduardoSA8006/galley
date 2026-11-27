@@ -536,6 +536,20 @@ final class TableLayouter {
   /// caber na área (vale um `layout.oversizedContent` na tabela).
   bool get spacingLimited => _spacingLimited;
   bool _spacingLimited = false;
+
+  /// Mesmo encolhida até 1em por coluna, a tabela passa da área (vale um
+  /// `layout.oversizedContent` na tabela: o que passa da página é recortado).
+  bool get overflowing => _overflowing;
+  bool _overflowing = false;
+
+  /// 1em da tabela (o `font-size` dela; 16 sem estilo).
+  double get _em {
+    final ts = _tableStyle;
+    if (ts == null) return 16;
+    final v = styles.length(ts[PropertyId.fontSize], double.nan);
+    return v.isFinite && v > 0 ? v : 16;
+  }
+
   double _vs = 0;
 
   final List<TableCellBox> _cells = [];
@@ -624,6 +638,7 @@ final class TableLayouter {
         : availableWidth;
     _squeezed = false;
     _spacingLimited = false;
+    _overflowing = false;
     _hs = _hsDeclared;
     // Espaçamento que não deixa 1 px por coluna na área: reduzido (o
     // conteúdo não pode sair da página — Task 21b, I2).
@@ -659,16 +674,34 @@ final class TableLayouter {
           ? specified - overhead
           : (sumMax < available - overhead ? sumMax : available - overhead);
       if (target < sumMin) target = sumMin;
-      // A tabela não cabe na área: até a largura mínima, as colunas
-      // encolhem na proporção das mínimas e as células quebram em
-      // qualquer ponto ([squeezed]).
+      // A tabela não cabe na área: abaixo da largura mínima, cada coluna
+      // fica com a sua mínima até a parte igual da área, e o resto vai na
+      // proporção do que falta a cada uma; as células quebram em qualquer
+      // ponto ([squeezed]). Colunas estreitas não viram uma letra por linha
+      // por causa de uma larga.
       if (target > cap) target = cap;
       if (target < sumMin - 1e-6) {
         _squeezed = true;
+        // Nenhuma coluna abaixo de 1em (a menos que a mínima dela seja
+        // menor): mais estreita, o texto viraria uma letra por linha e o
+        // capítulo, milhares de páginas. Se nem assim cabe, a tabela passa
+        // da área como último recurso ([overflowing]).
+        final em = _em;
+        var share = target / _columns;
+        if (share < em) share = em;
+        var base = 0.0;
+        var short = 0.0;
         for (var c = 0; c < _columns; c++) {
-          widths[c] = sumMin > 0
-              ? colMin[c] * target / sumMin
-              : target / _columns;
+          widths[c] = colMin[c] < share ? colMin[c] : share;
+          base += widths[c];
+          short += colMin[c] - widths[c];
+        }
+        if (base > target + 1e-6) _overflowing = true;
+        final rest = target - base;
+        for (var c = 0; c < _columns; c++) {
+          if (short > 0 && rest > 0) {
+            widths[c] += rest * (colMin[c] - widths[c]) / short;
+          }
         }
       } else if (target <= sumMax) {
         final range = sumMax - sumMin;

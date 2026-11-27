@@ -760,4 +760,24 @@ void main() {
       },
     );
   });
+
+  group('Task 21b, fix round 2 (tempo)', () {
+    test('tabelas aninhadas com URLs nowrap numa página estreita: termina '
+        'depressa e nada some', () {
+      final url = 'http://example.com/${'x' * 300}';
+      String cell(int depth) => depth == 0
+          ? '<td style="white-space:nowrap;border:1px solid">$url</td>'
+                '<td style="border:1px solid">aaaa bbbb</td>'
+          : '<td style="border:1px solid"><table style="border:1px solid">'
+                '<tr>${cell(depth - 1)}</tr></table></td>'
+                '<td style="border:1px solid">${'palavra ' * 20}</td>';
+      final body = '<table><tr>${cell(3)}</tr></table>' * 3;
+      final sw = Stopwatch()..start();
+      final c = chapter(body, css: _css);
+      final out = paginate(c.document, c.styled, width: 250, height: 300);
+      final r = _check(c, out.pages, out.diagnostics);
+      expect(sw.elapsedMilliseconds, lessThan(5000));
+      expectConserved(r);
+    });
+  });
 }
