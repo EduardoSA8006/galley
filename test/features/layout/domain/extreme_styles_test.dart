@@ -64,4 +64,31 @@ void main() {
       expect(_limited(x.r), isTrue);
     });
   });
+
+  group('trava vertical: nada acima do topo da página', () {
+    test('margem de cima de -5000px', () {
+      final x = _check(
+        '<p style="margin-top:-5000px;border:1px solid black">e e</p>',
+        w: 250,
+        h: 100,
+      );
+      for (final p in x.r.pages) {
+        for (final s in p.positions) {
+          expect(s.rect.top, greaterThanOrEqualTo(p.clip.top - 0.01));
+        }
+      }
+      expect(_limited(x.r), isTrue);
+    });
+
+    test('margem negativa moderada ainda sobrepõe o irmão anterior', () {
+      final x = _check(
+        '<p>a</p><p style="margin-top:-10px">b</p>',
+        w: 400,
+        h: 576,
+      );
+      final tops = [for (final s in x.r.pages.first.positions) s.rect.top];
+      expect(tops.last, closeTo(19.2 - 10, 0.01));
+      expect(_limited(x.r), isFalse);
+    });
+  });
 }

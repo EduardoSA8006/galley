@@ -918,6 +918,16 @@ final class FlowLayouter {
     return v.isFinite && v > 0 ? v : 16;
   }
 
+  /// Nó do bloco mais interno aberto em [ctx] (o dono de um contexto
+  /// local, ou −1).
+  int _innermostNode(_Ctx ctx) {
+    for (var i = _stack.length - 1; i >= 0; i--) {
+      final f = _stack[i];
+      if (f is _BlockFrame && identical(f.ctx, ctx)) return f.box.node;
+    }
+    return ctx.owner;
+  }
+
   /// A trava horizontal comum: o item que vai de [leftMin] a [rightMax]
   /// precisa caber em `[0, right]` (padrão: a página, `[0, contentWidth]`;
   /// também a área de um contêiner) — devolve quanto o lado esquerdo sobe
@@ -1170,8 +1180,22 @@ final class FlowLayouter {
   /// Fecha as margens pendentes de [ctx] (há conteúdo a pôr): o `y` avança
   /// pela margem colapsada e os blocos com topo pendente ganham o topo.
   void _resolve(_Ctx ctx) {
+    var y = ctx.y + ctx.strutPos + ctx.strutNeg;
+    // Trava vertical (Ruling T17b), simétrica à horizontal: a margem
+    // negativa não leva o conteúdo acima do topo da área da página (no
+    // fluxo principal) nem do topo do contexto local; sobrepor o irmão
+    // anterior dentro da página continua valendo.
+    final floor = identical(ctx, _rootCtx) ? _pageTop : 0.0;
+    if (ctx.strutNeg < 0 && y < floor - _epsilon) {
+      y = floor;
+      _reportLimited(
+        _innermostNode(ctx),
+        'margem negativa que punha o conteúdo acima do topo da página: '
+        'reduzida',
+      );
+    }
     ctx
-      ..y += ctx.strutPos + ctx.strutNeg
+      ..y = y
       ..strutPos = 0
       ..strutNeg = 0;
     for (var i = _stack.length - 1; i >= 0 && ctx.unresolved > 0; i--) {
