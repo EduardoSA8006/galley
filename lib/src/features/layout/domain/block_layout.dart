@@ -3946,7 +3946,13 @@ final class FlowLayouter {
         if (flowCaption) {
           f.caption = null;
           if (!t.captionBottom) {
-            _flowTall(f.ctx, captionLeft, caption, f.table.node);
+            _flowTall(
+              f.ctx,
+              captionLeft,
+              caption,
+              f.table.node,
+              box: f.table.caption?.node,
+            );
           }
         }
         final fragment = _tableFragment(f, g);
@@ -3975,7 +3981,13 @@ final class FlowLayouter {
                   )
                 : null,
             then: flowCaption && t.captionBottom
-                ? () => _flowTall(f.ctx, captionLeft, caption, f.table.node)
+                ? () => _flowTall(
+                    f.ctx,
+                    captionLeft,
+                    caption,
+                    f.table.node,
+                    box: f.table.caption?.node,
+                  )
                 : null,
           );
         }
@@ -4143,7 +4155,7 @@ final class FlowLayouter {
   /// fragmento local [fr] (legenda) mais alto que a página: partido entre
   /// os seus itens (linhas e átomos), cada página com os que cabem; um item
   /// mais alto que a página vai sozinho, recortado.
-  void _flowTall(_Ctx ctx, double left, _Fragment fr, int node) {
+  void _flowTall(_Ctx ctx, double left, _Fragment fr, int node, {int? box}) {
     final e = fr.edges;
     _addMargin(ctx, e.mt);
     _resolve(ctx);
@@ -4153,6 +4165,24 @@ final class FlowLayouter {
     final start = DocumentPosition(spineIndex, node, 0);
     _offer(_blockStart(origin, start));
     if (items.isEmpty) {
+      // Só a caixa (fundo/borda), mais alta que a página: recortada na
+      // página dela — o corte vertical vale para a caixa da legenda
+      // (Ruling T17b).
+      if (fr.height > h + _epsilon) {
+        final owner = box ?? node;
+        context.sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.info,
+            code: DiagnosticCodes.layoutOversizedContent,
+            message: 'legenda sem conteúdo mais alta que a página: recortada',
+            location: nodeLocation(
+              document.path,
+              owner,
+              range: _elementOnly(owner),
+            ),
+          ),
+        );
+      }
       ctx.out.entries.add(_Embed(fr.out, left, origin, height: fr.height));
       _mark(ctx, node, 0);
       ctx.y = origin + fr.height;

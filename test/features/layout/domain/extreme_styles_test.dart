@@ -218,6 +218,19 @@ void main() {
         );
       }
     });
+    test('legenda vazia com borda de 1e6 px (400×576)', () {
+      final x = _check(
+        '<table><caption style="border:1e6px solid black"></caption></table>',
+        w: 400,
+        h: 576,
+      );
+      expect(
+        x.r.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+        ),
+        isNotEmpty,
+      );
+    });
     test('célula com borda de 1e6 px em tabela colapsada (250×100)', () {
       _check(
         '<table style="border-collapse:collapse"><tr><td></td>'
