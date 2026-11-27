@@ -68,6 +68,12 @@ int _element(TestChapter c, String name) {
   throw StateError('sem <$name>');
 }
 
+/// [r] inteiro em [clip] na horizontal (folga de arredondamento).
+void _expectInside(LayoutRect r, LayoutRect clip, String reason) {
+  expect(r.left, greaterThanOrEqualTo(clip.left - 0.5), reason: reason);
+  expect(r.right, lessThanOrEqualTo(clip.right + 0.5), reason: reason);
+}
+
 List<int> _elements(TestChapter c, String name) {
   final t = c.document.tree;
   return [
@@ -1215,9 +1221,9 @@ void main() {
 
   group('Task 21b, rodada 5: propriedade (margens ± aninhadas)', () {
     // Combinações de margens ± em 1 a 3 níveis × float/inline-block/tabela/
-    // célula × LTR/RTL × text-indent ±: nada some e todo item começa dentro
-    // da página ([0, largura)). O fim de um item pode passar da borda
-    // direita: o limite deixa ao menos 1 px de área (corte parcial).
+    // célula × LTR/RTL × text-indent ±: nada some e todo item (texto,
+    // imagem, fundo/borda) fica INTEIRO na página (Ruling r6), salvo sob
+    // layout.oversizedContent.
     final rnd = math.Random(2111);
     String pick(List<String> xs) => xs[rnd.nextInt(xs.length)];
     String margins() {
@@ -1291,21 +1297,14 @@ void main() {
           for (final s in p.positions) {
             if (s.end <= s.start || underCut(s.node)) continue;
             expect(s.rect.width, greaterThanOrEqualTo(0), reason: body);
-            expect(
-              s.rect.left,
-              greaterThanOrEqualTo(-1e-6),
-              reason: '$s $body',
-            );
-            // Marca de largura 0 (o U+FFFC de um átomo na linha) não pinta
-            // nada: o conteúdo do átomo é conferido nas posições dele.
-            if (s.rect.width > 0) {
-              expect(s.rect.left, lessThan(p.clip.right), reason: '$s $body');
-            }
+            _expectInside(s.rect, p.clip, '$s $body');
           }
           for (final d in p.items.whereType<BoxDecorationItem>()) {
             if (d.rect.width <= 0 || underCut(d.node)) continue;
-            expect(d.rect.right, greaterThan(p.clip.left), reason: '$d $body');
-            expect(d.rect.left, lessThan(p.clip.right), reason: '$d $body');
+            _expectInside(d.rect, p.clip, '$d $body');
+          }
+          for (final i in p.items.whereType<ImageItem>()) {
+            _expectInside(i.rect, p.clip, '$i $body');
           }
         }
       });
@@ -1406,5 +1405,82 @@ void main() {
       16,
       limits: 1,
     );
+  });
+
+  group('Task 21b, rodada 6: fuzz do revisor (semente 4242)', () {
+    // O gerador do revisor da rodada 5 (rv_r5f): 300 casos com margens,
+    // padding, text-indent, larguras e RTL em div, float, inline-block,
+    // tabela e p aninhados; 16 deles cortavam texto à direita sem
+    // diagnóstico. Agora: nada some e todo trecho fica inteiro na página,
+    // salvo sob layout.oversizedContent.
+    final rnd = math.Random(4242);
+    String m() => [
+      '',
+      'margin-left:${[-300, -60, 60, 300][rnd.nextInt(4)]}px;',
+      'margin-right:${[-300, -60, 60][rnd.nextInt(3)]}px;',
+      'padding-left:${[30, 390][rnd.nextInt(2)]}px;',
+      'text-indent:${[-200, 200, 390][rnd.nextInt(3)]}px;',
+      'width:${[20, 150, 600][rnd.nextInt(3)]}px;',
+      'direction:rtl;',
+    ][rnd.nextInt(7)];
+    String box(int d) {
+      final words = List.generate(
+        1 + rnd.nextInt(6),
+        (i) => const [
+          'aa',
+          'palavra',
+          'xx',
+          'supercalifragilistic',
+        ][rnd.nextInt(4)],
+      ).join(' ');
+      if (d == 0) return words;
+      final k = rnd.nextInt(5);
+      final inner = '${box(d - 1)} ${rnd.nextBool() ? words : ''}';
+      final st = m() + m();
+      return switch (k) {
+        0 => '<div style="$st">$inner</div>',
+        1 =>
+          '<div style="float:${rnd.nextBool() ? 'left' : 'right'};$st">'
+              '$inner</div>',
+        2 =>
+          '$words <span style="display:inline-block;$st">$inner</span> '
+              '$words',
+        3 =>
+          '<table style="$st"><tr><td>$words</td><td style="${m()}">$inner'
+              '</td></tr></table>',
+        _ =>
+          '<p style="$st">$words <span style="display:inline-block;${m()}">'
+              '$inner</span></p>',
+      };
+    }
+
+    for (var n = 0; n < 300; n++) {
+      final body = box(1 + rnd.nextInt(3));
+      test('caso $n', () {
+        final c = chapter(body, css: _css);
+        final out = paginate(c.document, c.styled);
+        final r = conservationOf(c, out.pages, out.diagnostics);
+        expect(r.violations, isEmpty, reason: '$body\n${r.describe()}');
+        final cut = {
+          for (final d in out.diagnostics)
+            if (d.code == DiagnosticCodes.layoutOversizedContent)
+              ?nodeOfLocation(d.location),
+        };
+        final tree = c.document.tree;
+        bool underCut(int n) {
+          for (var x = n; x >= 0; x = tree.parentOf(x)) {
+            if (cut.contains(x)) return true;
+          }
+          return false;
+        }
+
+        for (final p in out.pages) {
+          for (final s in p.positions) {
+            if (s.end <= s.start || underCut(s.node)) continue;
+            _expectInside(s.rect, p.clip, '$s $body');
+          }
+        }
+      });
+    }
   });
 }

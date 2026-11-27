@@ -65,9 +65,9 @@
 ///   o padrão lê os do medidor falso; com o medidor real fica de fora
 ///   ([ConservationReport.generatedChecked] `false`).
 ///
-/// Na horizontal, todo trecho de texto, imagem e fundo/borda tem de cruzar a
-/// página (o corte parcial na borda direita é aceito); inteiro fora dela
-/// conta como não mostrado.
+/// Na horizontal, todo trecho de texto, imagem e fundo/borda tem de estar
+/// inteiro na página (com folga de arredondamento); cortado na borda conta
+/// como não mostrado — salvo sob `layout.oversizedContent`.
 ///
 /// Fundos e bordas de elementos **em linha** não são pintados pelo layout
 /// (fora do escopo do SP5), então não são cobrados.
@@ -1100,12 +1100,11 @@ final class _Checker {
   // -------------------------------------------------------- conferência
 
   /// Como [r] aparece na página de recorte [clip] (na vertical; na
-  /// horizontal basta cruzar a página): 0 fora, 1 em parte (cortado na
-  /// borda), 2 inteiro.
+  /// horizontal tem de estar inteiro): 0 fora, 1 em parte (cortado na
+  /// borda de cima ou de baixo), 2 inteiro.
   static int _shown(LayoutRect r, LayoutRect clip) {
     const eps = 0.5;
-    // Na horizontal basta cruzar a página (o corte parcial — `pre`, URL
-    // longa — é aceito); inteiro fora dela não aparece (Task 21b, I2).
+    // Na horizontal, inteiro na página (Task 21b, I2 e Ruling r6).
     if (!_crossesH(r, clip)) return 0;
     final top = r.top;
     final bottom = r.top + r.height;
@@ -1114,14 +1113,13 @@ final class _Checker {
     return 0;
   }
 
-  /// [r] cruza [clip] na horizontal (uma caixa de largura ~0 vale se cai
-  /// dentro).
+  /// [r] está inteiro no recorte [clip] na horizontal (com folga de
+  /// arredondamento): um trecho ou uma caixa cortada na borda esquerda ou
+  /// direita conta como não mostrada (Task 21b, Ruling r6) — o corte só
+  /// vale sob `layout.oversizedContent`, que torna a falta exceção.
   static bool _crossesH(LayoutRect r, LayoutRect clip) {
-    const eps = 0.01;
-    if (r.width <= eps) {
-      return r.left >= clip.left - eps && r.left <= clip.right + eps;
-    }
-    return r.left < clip.right - eps && r.right > clip.left + eps;
+    const eps = 0.5;
+    return r.left >= clip.left - eps && r.left + r.width <= clip.right + eps;
   }
 
   void _checkTexts() {

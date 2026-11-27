@@ -640,6 +640,9 @@ final class FlowLayouter {
         outerMin: root ? outerMin : ctx.absMin + cl,
         outerMax: root ? outerMax : ctx.absMax + cl,
         atom: atom,
+        autoWidth:
+            !root &&
+            _keyword(s, PropertyId.width, CssKeywords.auto) == CssKeywords.auto,
       );
     }
     double bbw;
@@ -660,14 +663,17 @@ final class FlowLayouter {
       // esquerda (Task 21b, I2).
       final double rightMax;
       if (atom) {
-        rightMax = bbw;
+        // O átomo cabe no espaço da linha até a borda direita da página (a
+        // partir do começo da área do bloco, onde as linhas depois da
+        // primeira começam).
+        rightMax = outerMax + bbw;
       } else if (root) {
         final w = cw.isFinite ? cw : 0.0;
         rightMax = math.max(outerMax + w - e.mr, outerMax + e.ml + bbw);
       } else {
         rightMax = ctx.absMax + cl + e.ml + bbw;
       }
-      var over = _intoPage(
+      var over = _intoSpan(
         box.node,
         0,
         rightMax,
@@ -761,7 +767,7 @@ final class FlowLayouter {
 
   /// Margens, borda e padding de [e] (caixa [box] num contêiner de [cw] px
   /// cuja borda esquerda fica, na página, entre [outerMin] e [outerMax])
-  /// trazidos para a página ([_intoPage]): a margem esquerda negativa até a
+  /// trazidos para a página ([_intoSpan]): a margem esquerda negativa até a
   /// borda esquerda dela (não num átomo em linha, cuja posição só se sabe
   /// ao embuti-lo); margem, padding e borda da esquerda até sobrar 1 px de
   /// área no contêiner e na página (a margem primeiro); a margem direita
@@ -774,64 +780,105 @@ final class FlowLayouter {
     required double outerMin,
     required double outerMax,
     bool atom = false,
+    bool autoWidth = false,
   }) {
     const what =
         'margem/padding que punham o conteúdo fora da página: reduzidos para '
         'ele ficar nela';
-    final width = cw.isFinite ? cw : 0.0;
+    final node = box.node;
     // Esquerda: a caixa de borda não começa antes da página.
     if (!atom && outerMin.isFinite) {
-      final up = _intoPage(box.node, outerMin + e.ml, 0, what).up;
+      final up = _intoSpan(node, outerMin + e.ml, 0, what).up;
       if (up > 0) e.ml += up;
     }
-    // Área de conteúdo: começa antes do fim do contêiner e da página.
-    if (cw.isFinite) {
-      final start = e.ml + e.bl + e.pl;
-      var excess = math.max(
-        start - math.max(0.0, width - 1),
-        outerMax.isFinite && !atom
-            ? _intoPage(
-                box.node,
-                0,
-                outerMax + e.ml + e.bl + e.pl + 1,
-                what,
-              ).down
-            : 0.0,
-      );
-      if (excess > _epsilon) {
-        _reportLimited(box.node, what);
-        double take(double v) {
-          if (v <= 0 || excess <= 0) return v;
-          final t = math.min(v, excess);
-          excess -= t;
-          return v - t;
-        }
+    if (!cw.isFinite) return;
+    // A área mínima do conteúdo: a largura mínima dele (palavra mais
+    // longa, imagem, tabela), até a página inteira — calculada só quando
+    // margens e padding chegam perto de não deixar 1em (custo: uma medição
+    // das larguras intrínsecas da caixa).
+    final em = _emOf(_own(box));
+    double? needCache;
+    double need() => needCache ??= math.min(
+      contentWidth,
+      math.max(math.min(em, contentWidth), _contentIntrinsic(box).$1),
+    );
+    double take(double v, double Function() left, void Function(double) set) {
+      if (v <= 0) return v;
+      final t = math.min(v, left());
+      set(t);
+      return v - t;
+    }
 
+    void reduceLeft(double excess) {
+      var x = excess;
+      double sub(double v) => take(v, () => x, (t) => x -= t);
+      e
+        ..ml = sub(e.ml)
+        ..pl = sub(e.pl)
+        ..bl = sub(e.bl);
+      if (x > 0 && autoWidth) {
         e
-          ..ml = take(e.ml)
-          ..pl = take(e.pl)
-          ..bl = take(e.bl);
-      }
-      // Direita: margem direita negativa não leva a caixa além da página.
-      if (outerMax.isFinite && e.mr < 0) {
-        final down = _intoPage(box.node, 0, outerMax + width - e.mr, what).down;
-        if (down > 0) e.mr += down;
+          ..mr = sub(e.mr)
+          ..pr = sub(e.pr)
+          ..br = sub(e.br);
       }
     }
+
+    // Página: o começo da área mais a área mínima cabem até a borda direita.
+    if (outerMax.isFinite && !atom) {
+      final begin = outerMax + e.ml + e.bl + e.pl;
+      if (begin + math.min(em, contentWidth) > contentWidth) {
+        final down = _intoSpan(node, 0, begin + need(), what).down;
+        if (down > 0) reduceLeft(down);
+      }
+    }
+    // Contêiner: margens, bordas e padding deixam a área mínima nele (o que
+    // não cabe nem assim passa do contêiner, mas fica na página — acima).
+    double pos(double v) => v > 0 ? v : 0;
+    final edges =
+        pos(e.ml) +
+        pos(e.bl) +
+        pos(e.pl) +
+        (autoWidth ? pos(e.mr) + pos(e.br) + pos(e.pr) : 0);
+    if (edges + math.min(em, cw) > cw) {
+      final down = _intoSpan(
+        node,
+        0,
+        edges + math.min(need(), cw),
+        what,
+        right: math.max(0.0, cw),
+      ).down;
+      if (down > 0) reduceLeft(down);
+    }
+    // A margem direita negativa não precisa de trava aqui: a largura da
+    // caixa (bloco) não passa da borda direita da página ([_openBlock]), a
+    // do átomo é limitada em [_atom], e um float empurrado para fora é
+    // trazido para a página na montagem ([_pageShift]).
   }
 
-  /// A trava horizontal comum: o item que, na página, pode ir de
-  /// [leftMin] a [rightMax] precisa caber em `[0, contentWidth]` — devolve
-  /// quanto o lado esquerdo sobe ([up]) e o direito desce ([down]) e, se
-  /// algum for positivo, um `layout.contentLimited` no [node] (um por nó).
-  ({double up, double down}) _intoPage(
+  /// 1em de [s] (o `font-size`; 16 sem estilo).
+  double _emOf(ComputedStyle? s) {
+    if (s == null) return 16;
+    final v = _length(s[PropertyId.fontSize], double.nan);
+    return v.isFinite && v > 0 ? v : 16;
+  }
+
+  /// A trava horizontal comum: o item que vai de [leftMin] a [rightMax]
+  /// precisa caber em `[0, right]` (padrão: a página, `[0, contentWidth]`;
+  /// também a área de um contêiner) — devolve quanto o lado esquerdo sobe
+  /// ([up]) e o direito desce ([down]) e, se algum for positivo, um
+  /// `layout.contentLimited` no [node] (um por nó). Toda trava horizontal
+  /// passa por aqui; [_pageShift] é a rede de segurança na montagem da
+  /// página (move um contexto embutido inteiro pela posição real dele).
+  ({double up, double down}) _intoSpan(
     int node,
     double leftMin,
     double rightMax,
-    String message,
-  ) {
+    String message, {
+    double? right,
+  }) {
     final up = leftMin < -_epsilon ? -leftMin : 0.0;
-    final over = rightMax - contentWidth;
+    final over = rightMax - (right ?? contentWidth);
     final down = over > _epsilon ? over : 0.0;
     if (up > 0 || down > 0) _reportLimited(node, message);
     return (up: up, down: down);
@@ -841,20 +888,34 @@ final class FlowLayouter {
   /// largura dele na linha (margem + caixa + margem) negativa — a linha não
   /// encolhe nem recua por ele (Task 21b, I2); a posição na página é
   /// limitada ao embuti-lo ([_placeholders]).
-  _Fragment _atom(LayoutBox box, _Fragment fragment) {
+  _Fragment _atom(LayoutBox box, _Fragment fragment, double cw) {
     final e = fragment.edges;
     final w = math.max(0.0, fragment.width);
-    const what = 'margem negativa de caixa em linha maior que ela: limitada';
-    // Cada margem por si: a direita não recua além da própria caixa, e a
-    // esquerda não deixa a largura na linha (margem + caixa + margem)
-    // negativa.
-    if (e.mr < -w - _epsilon) {
-      e.mr = -w;
-      _reportLimited(box.node, what);
-    }
-    if (e.ml < -(w + e.mr) - _epsilon) {
-      e.ml = -(w + e.mr);
-      _reportLimited(box.node, what);
+    const what = 'margem de caixa em linha que a punha fora da linha: limitada';
+    // Cada margem por si, pela trava comum: a direita não recua além da
+    // própria caixa (a caixa vai de 0 a w; a margem direita negativa a
+    // "termina" em w + mr), e a esquerda não deixa a largura na linha
+    // (margem + caixa + margem) negativa.
+    final upR = _intoSpan(box.node, w + e.mr, 0, what).up;
+    if (upR > 0) e.mr += upR;
+    final upL = _intoSpan(box.node, e.ml + w + e.mr, 0, what).up;
+    if (upL > 0) e.ml += upL;
+    // A caixa de margem cabe na linha (a área do bloco, ou a própria caixa
+    // se ela já é maior): margens positivas reduzidas, a direita primeiro.
+    if (cw.isFinite) {
+      var down = _intoSpan(
+        box.node,
+        0,
+        e.ml + w + e.mr,
+        what,
+        right: math.max(w, cw),
+      ).down;
+      if (down > 0 && e.mr > 0) {
+        final t = math.min(e.mr, down);
+        e.mr -= t;
+        down -= t;
+      }
+      if (down > 0 && e.ml > 0) e.ml -= math.min(e.ml, down);
     }
     return fragment;
   }
@@ -1556,19 +1617,18 @@ final class FlowLayouter {
 
   /// Deslocamento horizontal que põe o conteúdo de um contexto local
   /// embutido (float, átomo, célula) na página, com a posição real dele
-  /// ([x], absoluta): o começo de tudo o que ele põe fica entre a borda
-  /// esquerda e 1 px antes da direita — a esquerda vence se as duas não
-  /// cabem; os contextos embutidos nele se ajustam depois, cada um pela
-  /// própria posição. É o fecho das travas horizontais ([_intoPage], que limitam
+  /// ([x], absoluta): tudo o que ele põe fica entre a borda esquerda e a
+  /// direita — a esquerda vence se as duas não cabem; os contextos embutidos nele se ajustam depois, cada um pela
+  /// própria posição. É o fecho das travas horizontais ([_intoSpan], que limitam
   /// margens e recuos já no layout pela posição possível): só se move o
   /// contexto inteiro, sem refazer linhas (Task 21b, I2).
   double _pageShift(_Embed embed, double x) {
-    final (minLeft, maxStart) = _extent(embed.fragment);
-    if (minLeft > maxStart) return 0;
+    final (minLeft, maxRight) = _extent(embed.fragment);
+    if (minLeft > maxRight) return 0;
     final left = originLeft;
-    final right = originLeft + contentWidth - 1;
+    final right = originLeft + contentWidth;
     var shift = 0.0;
-    if (x + maxStart > right + _epsilon) shift = right - (x + maxStart);
+    if (x + maxRight > right + _epsilon) shift = right - (x + maxRight);
     if (x + minLeft + shift < left - _epsilon) shift = left - (x + minLeft);
     if (shift.abs() > _epsilon && embed.owner >= 0) {
       _reportLimited(
@@ -1579,8 +1639,8 @@ final class FlowLayouter {
     return shift.abs() > _epsilon ? shift : 0;
   }
 
-  /// O menor `left` e o maior começo (`left`) de texto, imagem e
-  /// fundo/borda postos diretamente em [out] (os fragmentos embutidos nele
+  /// O menor `left` e o maior `right` de texto, imagem e fundo/borda
+  /// postos diretamente em [out] (os fragmentos embutidos nele
   /// se ajustam sozinhos ao serem achatados — [_pageShift]); guardado por
   /// fragmento. Vazio: (+∞, −∞).
   (double, double) _extent(_Out out) {
@@ -1588,20 +1648,21 @@ final class FlowLayouter {
     if (cached != null) return cached;
     var lo = double.infinity;
     var hi = double.negativeInfinity;
-    void see(double l) {
-      if (l < lo) lo = l;
-      if (l > hi) hi = l;
+    void span(LayoutRect r) {
+      if (r.width <= 0) return;
+      if (r.left < lo) lo = r.left;
+      if (r.right > hi) hi = r.right;
     }
 
     for (final p in out.positions) {
-      if (p.end > p.start && p.rect.width > 0) see(p.rect.left);
+      if (p.end > p.start) span(p.rect);
     }
     for (final e in out.entries) {
       switch (e) {
         case BoxDecorationItem():
-          if (e.rect.width > 0) see(e.rect.left);
+          span(e.rect);
         case ImageItem():
-          if (e.rect.width > 0) see(e.rect.left);
+          span(e.rect);
         default:
           break;
       }
@@ -2417,7 +2478,7 @@ final class FlowLayouter {
             case ImageBox():
               final size = _sizeOf(box);
               if (size != null) {
-                f.atomics[box] = _atom(box, _imageFragment(box, size, cw));
+                f.atomics[box] = _atom(box, _imageFragment(box, size, cw), cw);
               }
             case BlockBox():
               _stack.add(
@@ -2433,7 +2494,8 @@ final class FlowLayouter {
                   atom: true,
                   outerMin: _lineStartMin(f),
                   outerMax: f.ctx.absMax + f.block.contentLeft,
-                  deliver: (fragment) => f.atomics[box] = _atom(box, fragment),
+                  deliver: (fragment) =>
+                      f.atomics[box] = _atom(box, fragment, cw),
                 ),
               );
               return;
@@ -2457,7 +2519,8 @@ final class FlowLayouter {
                   ),
                   0,
                   cw,
-                  deliver: (fragment) => f.atomics[box] = _atom(box, fragment),
+                  deliver: (fragment) =>
+                      f.atomics[box] = _atom(box, fragment, cw),
                 ),
               );
               return;
@@ -2601,7 +2664,7 @@ final class FlowLayouter {
       final areaRightMax = f.ctx.inAtom
           ? double.infinity
           : f.ctx.absMax + f.block.contentLeft + f.block.contentWidth;
-      final limit = _intoPage(
+      final limit = _intoSpan(
         f.block.box.node,
         rtl ? 0 : areaLeftMin + q.indent,
         rtl ? areaRightMax - q.indent : 0,
@@ -2614,10 +2677,10 @@ final class FlowLayouter {
     // além da área ou da página: limitado a deixar 1 px.
     if (q.spec.direction != TextDirectionSpec.rtl) {
       final areaLeftMax = f.ctx.absMax + f.block.contentLeft;
-      final room = math.max(
-        0.0,
-        math.min(f.block.contentWidth, contentWidth - areaLeftMax) - 1,
-      );
+      // Sobra ao menos 1em (até a área inteira) para a primeira palavra.
+      final space = math.min(f.block.contentWidth, contentWidth - areaLeftMax);
+      final em = _emOf(f.block.style);
+      final room = math.max(0.0, space - math.min(em, space));
       final limited = q.withPositiveIndentAtMost(room);
       if (!identical(limited, q)) {
         q = limited;
@@ -2789,6 +2852,7 @@ final class FlowLayouter {
             f.block.contentWidth,
             maxHeight: a.height - over,
           ),
+          f.block.contentWidth,
         );
         f.shrunk[box] = (f.shrunk[box] ?? 0) + 1;
         changed = true;
@@ -4912,7 +4976,7 @@ final class _Ctx {
   /// célula, float, átomo, legenda — vai de onde a caixa dele pode ficar
   /// mais à esquerda até onde pode ficar mais à direita, com as margens
   /// dela e as de todos os ancestrais). Toda trava horizontal compõe as
-  /// posições sobre ele ([FlowLayouter._intoPage]; Task 21b, I2).
+  /// posições sobre ele ([FlowLayouter._intoSpan]; Task 21b, I2).
   double absMin = 0;
   double absMax = 0;
 
