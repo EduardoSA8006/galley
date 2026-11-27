@@ -961,6 +961,14 @@ final class FlowLayouter {
     // própria caixa (a caixa vai de 0 a w; a margem direita negativa a
     // "termina" em w + mr), e a esquerda não deixa a largura na linha
     // (margem + caixa + margem) negativa.
+    // Trava vertical (Ruling T17b): margem de cima/baixo negativa não
+    // tira o átomo da faixa da linha (ele subiria acima do topo da página).
+    if (e.mt < 0 || e.mb < 0) {
+      e
+        ..mt = math.max(0.0, e.mt)
+        ..mb = math.max(0.0, e.mb);
+      _reportLimited(box.node, what);
+    }
     final upR = _intoSpan(box.node, w + e.mr, 0, what).up;
     if (upR > 0) e.mr += upR;
     final upL = _intoSpan(box.node, e.ml + w + e.mr, 0, what).up;
@@ -2592,12 +2600,22 @@ final class FlowLayouter {
       final room = _maxFloatPages * fragmentainerHeight - fragment.height;
       if (mt > room) mt = math.max(0.0, room);
     }
-    var h = _nonNegative(mt + fragment.height + e.mb);
     // Um float adiado nunca sobe acima de onde apareceu no fluxo (N2).
     var y0 = math.max(atY, p.minY);
     if (p.clear != CssKeywords.none) {
       y0 = math.max(y0, p.floats.clearY(p.clear));
     }
+    // Trava vertical (Ruling T17b): a margem de cima negativa não leva o
+    // conteúdo acima do topo da página (ou do contexto local).
+    final floor = identical(ctx, _rootCtx) ? _pageTop : 0.0;
+    if (mt < 0 && y0 + mt < floor - _epsilon) {
+      mt = math.min(0.0, floor - y0);
+      _reportLimited(
+        p.box.node,
+        'margem negativa que punha o float acima do topo da página: reduzida',
+      );
+    }
+    var h = _nonNegative(mt + fragment.height + e.mb);
     final paged = ctx.paged && fragmentainerHeight.isFinite;
     final oversized = paged && fragment.height > fragmentainerHeight + _epsilon;
     if (paged) {

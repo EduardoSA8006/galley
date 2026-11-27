@@ -163,4 +163,55 @@ void main() {
       );
     });
   });
+
+  group('trava vertical em átomos e floats', () {
+    test('imagem em linha com margin-top:-5000px (250×100)', () {
+      final x = _check(
+        '<img src="big.png" style="margin-top:-5000px"/><div><ul><li>e '
+        'extraordinariamente paralelepípedo aaaa extraordinariamente aaaa '
+        'http://exemplo.com/um/caminho/muito/longo/sem/espacos</li></ul>'
+        '</div>',
+        w: 250,
+        h: 100,
+        sizes: const {'OEBPS/text/big.png': ImageSize(10000, 10000)},
+      );
+      expect(_limited(x.r), isTrue);
+    });
+    test('float com margin-top:-5000px (30×40)', () {
+      final x = _check(
+        '<div style="float:left;margin-top:-5000px"><p>aaaa extraor</p></div>',
+        w: 30,
+        h: 40,
+      );
+      expect(_limited(x.r), isTrue);
+    });
+    test('float em linha com margin-top:-5000px (400×576)', () {
+      _check(
+        '<ol><li><span style="margin-top:-5000px;float:right">o e</span>'
+        '</li></ol>',
+        w: 400,
+        h: 576,
+      );
+    });
+  });
+
+  group('bordas além do teto de 64 páginas', () {
+    test('float com borda de 1e6 px (1×1 e 30×40)', () {
+      for (final (w, h) in const [(1.0, 1.0), (30.0, 40.0)]) {
+        _check(
+          '<ul><li style="border:1e6px solid black;float:left"></li></ul>',
+          w: w,
+          h: h,
+        );
+      }
+    });
+    test('célula com borda de 1e6 px em tabela colapsada (250×100)', () {
+      _check(
+        '<table style="border-collapse:collapse"><tr><td></td>'
+        '<td style="border:1e6px solid black"></td><td></td></tr></table>',
+        w: 250,
+        h: 100,
+      );
+    });
+  }, skip: 'T17b: em correção');
 }
