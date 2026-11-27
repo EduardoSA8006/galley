@@ -23,6 +23,7 @@ import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/restyle.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
 
 import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
@@ -716,12 +717,95 @@ void main() {
           expect(calls.where((x) => x == c), hasLength(1), reason: 'cap $c');
         }
       }
+      // Uma vez por provedor (N3: provedor novo zera os já reportados).
       expect(
         sink.diagnostics.where(
           (d) => d.code == DiagnosticCodes.layoutChapterUnavailable,
         ),
-        hasLength(1),
+        hasLength(3),
       );
+    });
+
+    test('N1: diagnóstico novo de outra configuração sai; repetido '
+        'idêntico não', () async {
+      final sink = CollectingDiagnosticSink();
+      final c = chapter(
+        '<div style="break-inside:avoid">${wordsForLines(40)}</div>',
+      );
+      final p = _paginator(
+        [c],
+        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 4000),
+        sink: sink,
+      );
+      await _finish(p);
+      int oversized() => sink.diagnostics
+          .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+          .length;
+      expect(oversized(), 0);
+      const keep = DocumentPosition(0, 0, 0);
+      await p.reconfigure(config: _single, keep: keep);
+      await _finish(p, target: keep);
+      expect(oversized(), 1);
+      // Ida e volta: o mesmo diagnóstico não se repete.
+      await p.reconfigure(
+        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 4000),
+        keep: keep,
+      );
+      await p.reconfigure(
+        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 625),
+        keep: keep,
+      );
+      await _finish(p, target: keep);
+      await p.reconfigure(config: _single, keep: keep);
+      await _finish(p, target: keep);
+      final again = oversized();
+      expect(again, lessThanOrEqualTo(2));
+      // De novo em 448×624 (do cache ou refeito): nada novo.
+      await p.reconfigure(
+        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 4000),
+        keep: keep,
+      );
+      await p.reconfigure(config: _single, keep: keep);
+      await _finish(p, target: keep);
+      expect(oversized(), again);
+    });
+
+    test('N2: capítulo com erro interno refeito depois de repaginar continua '
+        'com hadInternalError', () async {
+      final good = chapter('<p>primeiro parágrafo</p><p>segundo</p>');
+      final s = good.styled;
+      final broken = StyledDocument(
+        styles: s.styles,
+        elementStyles: Int32List(2), // curto demais: índice fora
+        pseudoElements: Int32List(0),
+        pseudoKinds: Uint8List(0),
+        pseudoStyles: Int32List(0),
+        generatedTexts: const [],
+        fontFaces: const [],
+        pageMargins: null,
+      );
+      final sink = CollectingDiagnosticSink();
+      final p = BookPaginator(
+        chapterCount: 2,
+        provider: (i) async => i == 1
+            ? ChapterInput(document: good.document, styled: broken)
+            : _input(_lines(10)),
+        measurer: FakeTextMeasurer(),
+        config: _single,
+        resources: (_) async => null,
+        imageSizes: _fixedSizes,
+        sink: sink,
+      );
+      await _finish(p);
+      expect(p.hadInternalError(1), isTrue);
+      const keep = DocumentPosition(1, 0, 0);
+      await p.reconfigure(
+        config: const LayoutConfig(viewportWidth: 300, viewportHeight: 500),
+        keep: keep,
+      );
+      await _finish(p, target: keep);
+      expect(p.hadInternalError(1), isTrue);
+      expect(p.index.pageCountOf(1), greaterThan(0));
     });
 
     test('mudar só a configuração não pede os capítulos do cache', () async {

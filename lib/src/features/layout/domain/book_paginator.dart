@@ -247,12 +247,11 @@ final class BookPaginator {
   /// Capítulos pedidos por [reconfigure] e ainda não paginados.
   final Map<int, _Chapter> _prefetched = {};
 
-  /// Capítulos cuja indisponibilidade já foi reportada.
-  final Set<int> _unavailableReported = {};
-
-  /// Capítulos cujo layout já reportou diagnósticos (um novo layout dele,
-  /// noutra configuração, fica quieto).
-  final Set<int> _laidOut = {};
+  /// Diagnósticos já reportados, por (capítulo, código, mensagem, local):
+  /// um novo layout do capítulo (outra configuração) não repete os
+  /// idênticos, mas reporta os novos (ex.: `layout.oversizedContent` de um
+  /// bloco que deixou de caber). Zera quando o provedor muda.
+  final Set<(int, String, String, String?)> _reported = {};
 
   DocumentPosition _target = const DocumentPosition(0, 0, 0);
   double _microsPerChar = kInitialMicrosPerChar;
@@ -497,6 +496,7 @@ final class BookPaginator {
     if (provider != null) {
       _provider = provider;
       _known.fillRange(0, _known.length, null);
+      _reported.clear();
     }
     for (var c = 0; c < chapterCount; c++) {
       index.resetChapter(c);
@@ -663,14 +663,13 @@ final class BookPaginator {
       _chapters[spine] = ch;
       return;
     }
-    if (!await _ensureResources(ch, quiet: _laidOut.contains(spine))) {
+    if (!await _ensureResources(ch, quiet: false)) {
       _chapters.remove(spine);
       _emptyChapter(spine);
       return;
     }
     _simple[spine] = false;
-    ch.flow = _makeFlow(ch, quiet: _laidOut.contains(spine));
-    _laidOut.add(spine);
+    ch.flow = _makeFlow(ch, quiet: false);
     _chapters[spine] = ch;
     memory.dropChapter(spine);
     index.beginChapter(spine);
@@ -733,23 +732,18 @@ final class BookPaginator {
     try {
       input = await _provider(spine);
     } on GalleyException catch (e) {
-      if (_unavailableReported.add(spine)) {
-        _sink.report(
-          Diagnostic(
-            severity: DiagnosticSeverity.warning,
-            code: DiagnosticCodes.layoutChapterUnavailable,
-            message: 'capítulo $spine indisponível (${e.runtimeType})',
-            location: 'spine[$spine]',
-          ),
-        );
-      }
+      _report(
+        spine,
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: DiagnosticCodes.layoutChapterUnavailable,
+          message: 'capítulo $spine indisponível (${e.runtimeType})',
+          location: 'spine[$spine]',
+        ),
+      );
       return null;
     } on Object catch (e) {
-      if (_unavailableReported.add(spine)) {
-        _internalError(spine, e, 'spine[$spine]', simple: false);
-      } else {
-        _internalErrors[spine] = true;
-      }
+      _internalError(spine, e, 'spine[$spine]', simple: false);
       return null;
     }
     final _Known known;
@@ -792,7 +786,8 @@ final class BookPaginator {
     try {
       await _fonts?.ensure(input.styled.fontFaces, _usedFamilies(input.styled));
     } on GalleyException catch (e) {
-      _sink.report(
+      _report(
+        spine,
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.layoutChapterUnavailable,
@@ -807,12 +802,16 @@ final class BookPaginator {
       boxes = buildBoxTree(
         input.document,
         input.styled,
-        sink: quiet ? const NullDiagnosticSink() : _sink,
+        sink: quiet ? const NullDiagnosticSink() : _ChapterSink(this, spine),
       );
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
-      if (!quiet) _internalError(spine, e, location, simple: true);
+      if (quiet) {
+        _internalErrors[spine] = true;
+      } else {
+        _internalError(spine, e, location, simple: true);
+      }
       ch
         ..simple = true
         ..ready = true;
@@ -822,7 +821,8 @@ final class BookPaginator {
     try {
       sizes = await _imageSizes(boxes.imagePaths, _resources);
     } on GalleyException catch (e) {
-      _sink.report(
+      _report(
+        spine,
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.layoutChapterUnavailable,
@@ -865,7 +865,9 @@ final class BookPaginator {
           viewportWidth: _config.pageWidth,
           viewportHeight: _config.pageHeight,
           bookLanguage: bookLanguage,
-          sink: quiet ? const NullDiagnosticSink() : _sink,
+          sink: quiet
+              ? const NullDiagnosticSink()
+              : _ChapterSink(this, ch.spine),
           clock: _clock,
           hyphenation: _hyphenation,
           chunkChars: kMaxChunkChars,
@@ -883,7 +885,9 @@ final class BookPaginator {
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
-      if (!quiet) {
+      if (quiet) {
+        _internalErrors[ch.spine] = true;
+      } else {
         _internalError(ch.spine, e, input.document.path, simple: true);
       }
       ch.simple = true;
@@ -926,7 +930,8 @@ final class BookPaginator {
     required bool simple,
   }) {
     _internalErrors[spine] = true;
-    _sink.report(
+    _report(
+      spine,
       Diagnostic(
         severity: DiagnosticSeverity.error,
         code: DiagnosticCodes.layoutInternalError,
@@ -1353,7 +1358,8 @@ final class BookPaginator {
       rethrow;
     } on Object catch (e) {
       _internalErrors[ch.spine] = true;
-      _sink.report(
+      _report(
+        ch.spine,
         Diagnostic(
           severity: DiagnosticSeverity.error,
           code: DiagnosticCodes.layoutInternalError,
@@ -1557,6 +1563,14 @@ final class BookPaginator {
 
   // ------------------------------------------------------------- internos
 
+  /// Reporta [d] do capítulo [spine], sem repetir um idêntico (mesmo
+  /// capítulo, código, mensagem e local) já reportado.
+  void _report(int spine, Diagnostic d) {
+    if (_reported.add((spine, d.code, d.message, d.location))) {
+      _sink.report(d);
+    }
+  }
+
   /// Uma operação por vez (um passo não corre junto com [page]).
   Future<T> _serial<T>(Future<T> Function() f) {
     final result = _tail.then((_) => f());
@@ -1597,6 +1611,17 @@ final class _Chapter {
 
   /// Nós fora do fluxo (float), calculados uma vez.
   Uint8List? outOfFlow;
+}
+
+/// Destino dos diagnósticos do layout de um capítulo (sem repetições).
+final class _ChapterSink implements DiagnosticSink {
+  _ChapterSink(this._owner, this._spine);
+
+  final BookPaginator _owner;
+  final int _spine;
+
+  @override
+  void report(Diagnostic diagnostic) => _owner._report(_spine, diagnostic);
 }
 
 /// Medidor de um layout (`FlowLayouter`): guarda os parágrafos que ele

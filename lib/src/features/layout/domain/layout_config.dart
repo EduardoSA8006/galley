@@ -20,9 +20,10 @@ enum ReadingMode {
 
   /// Rolagem contínua (spec §8.12 item 5): o capítulo é posto numa faixa
   /// contínua (sem regras de fragmentação: quebra forçada vira espaço de
-  /// 2em da fonte da raiz — F-24 —, floats não são adiados) e cortado, só para virtualização, em faixas da
-  /// altura da tela com bordas invisíveis; capítulos seguidos ficam
-  /// separados por [kScrollChapterGap].
+  /// 2em da fonte da raiz — F-24 —, floats não são adiados) e cortado, só
+  /// para virtualização, em faixas da altura da tela com bordas
+  /// invisíveis; capítulos seguidos ficam separados por
+  /// [kScrollChapterGap].
   scroll,
 }
 
