@@ -389,6 +389,39 @@ void main() {
       }
     });
 
+    for (final (label, body, h) in const [
+      (
+        'padding-top:1e9px',
+        '<div style="background-color:#ccc;padding-top:1e9px"><p>x</p>'
+            '</div><p>y</p>',
+        576.0,
+      ),
+      (
+        'border-width:1e6px numa página de 1 px',
+        '<div style="border:1e6px solid"><p>x</p></div><p>y</p>',
+        1.0,
+      ),
+      (
+        'height:1e9px',
+        '<div style="background-color:#ccc;height:1e9px"><p>x</p></div>'
+            '<p>y</p>',
+        576.0,
+      ),
+    ]) {
+      test('Fix round 2 (N2): $label — no máximo 64 páginas só de '
+          'borda/padding, o texto não some e o corte é relatado', () {
+        final r = _layout(body, height: h);
+        expect(r.pages.length, lessThanOrEqualTo(2 * 64 + 8));
+        final texts = {
+          for (final p in r.pages)
+            for (final s in p.positions)
+              if (s.end > s.start) r.textOf(s),
+        };
+        expect(texts, containsAll(['x', 'y']));
+        expect(r.count(DiagnosticCodes.layoutOversizedContent), greaterThan(0));
+      });
+    }
+
     for (final before in const ['<p>a</p>', '']) {
       final label = before.isEmpty ? 'página sem conteúdo' : 'depois de texto';
       test('vai inteiro para a página seguinte ($label)', () {

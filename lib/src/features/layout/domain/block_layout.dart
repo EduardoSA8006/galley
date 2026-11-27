@@ -326,6 +326,13 @@ final class FlowLayouter {
 
   double _pageTop = 0;
   bool _pageHasContent = false;
+
+  /// Cortes seguidos recuados para fatias de pintura sem conteúdo
+  /// ([_paintedCut]).
+  int _edgeRun = 0;
+
+  /// Nós já relatados pelo teto de [_paintedCut].
+  final Set<int> _edgeReported = {};
   DocumentPosition? _pageStart;
 
   final Map<InlineContentBox, InlineContentBox> _rewrites = Map.identity();
@@ -1097,7 +1104,10 @@ final class FlowLayouter {
       _floatPages(contentEnd);
     }
     final borderTop = bottom - f.e.bb;
-    for (var guard = 0; guard < 1 << 16; guard++) {
+    // Teto: [_maxFloatPages] páginas só com o fim da caixa (padding,
+    // altura mínima, borda enormes); o resto fica recortado e relatado
+    // (Ruling T20 r2, N2).
+    for (var guard = 0; guard < _maxFloatPages; guard++) {
       if (!(bottom > _pageTop + h + _epsilon)) return;
       var at = _pageTop + h;
       if (borderTop < at - _epsilon && borderTop > _pageTop + _epsilon) {
@@ -1108,7 +1118,7 @@ final class FlowLayouter {
       _cut(at);
       _carryStart ??= DocumentPosition(spineIndex, f.box.node, 0);
     }
-    // Teto de voltas (página degenerada com fim de caixa enorme): o resto
+    // Teto de páginas (fim de caixa enorme, ou página degenerada): o resto
     // fica num item só, recortado — relatado com o nó.
     if (bottom > _pageTop + h + _epsilon) {
       context.sink.report(
@@ -1319,13 +1329,60 @@ final class FlowLayouter {
       if (y < paint) paint = y;
     }
     if (!(paint < at - _epsilon)) return at;
+    // Teto (Ruling T20 r2, N2): no máximo [_maxFloatPages] páginas seguidas
+    // só com fatias de borda/padding/fundo (padding ou borda enormes); daí
+    // em diante o corte vai direto a [at] — o conteúdo segue na página
+    // seguinte e a pintura pulada é relatada com o nó.
+    if (_edgeRun >= _maxFloatPages) {
+      for (final f in _stack) {
+        if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
+          continue;
+        }
+        if (f.top.isNaN || !(f.top < at - _epsilon) || !_paints(f)) continue;
+        if (!_edgeReported.add(f.box.node)) continue;
+        context.sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.info,
+            code: DiagnosticCodes.layoutOversizedContent,
+            message:
+                'borda/padding mais altos que $_maxFloatPages páginas: o '
+                'resto é pulado',
+            location: nodeLocation(
+              document.path,
+              f.box.node,
+              range: _elementOnly(f.box.node),
+            ),
+          ),
+        );
+      }
+      _edgeRun = 0;
+      return at;
+    }
     // Só recua por cima de margem/padding: conteúdo posto entre os dois
     // pontos (uma linha mais alta que a página, recortada como último
-    // recurso) fica onde está — recuar o faria mudar de página.
+    // recurso) fica onde está — recuar o faria mudar de página. O corte
+    // então vai para logo depois dele (a borda/padding de um bloco que
+    // começa ali ainda passa para a página seguinte).
     final band = _slice(_rootCtx.out, paint, at);
     if (band.positions.isNotEmpty ||
         band.entries.any((e) => e is TextLinesItem || e is _Embed)) {
-      return at;
+      if (band.positions.isEmpty) return at;
+      var end = paint;
+      for (final p in band.positions) {
+        final b = p.rect.top + p.rect.height;
+        if (b > end) end = b;
+      }
+      if (!(end < at - _epsilon)) return at;
+      // Algum bloco decorado que começa depois do conteúdo?
+      var next = at;
+      for (final f in _stack) {
+        if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
+          continue;
+        }
+        if (f.top.isNaN || !_paints(f)) continue;
+        if (f.top >= end - _epsilon && f.top < next) next = f.top;
+      }
+      return next < at - _epsilon ? math.max(next, end) : at;
     }
     return paint;
   }
@@ -1534,13 +1591,15 @@ final class FlowLayouter {
   /// com [placePending] `false` (uma tabela continua no topo). Com
   /// [bareStarts], os blocos abertos que começam nesta página sem borda de
   /// cima contam como continuação (a página só com o padding/fundo deles
-  /// não sai).
+  /// não sai). Sem [keepPaint] (itens de um fragmento alto), o corte não
+  /// recua para a pintura além do pé ([_paintedCut]).
   void _cut(
     double at, {
     DocumentPosition? start,
     double floatsFrom = double.negativeInfinity,
     bool placePending = true,
     bool bareStarts = false,
+    bool keepPaint = true,
   }) {
     // O corte nunca fica além do fim da página quando há pintura entre o
     // fim e ele (Ruling T20 fix, I-1): um bloco decorado aberto que já
@@ -1549,7 +1608,13 @@ final class FlowLayouter {
     // (a margem antes dele é truncada, e a borda/padding de cima abrem a
     // página seguinte). Só margem entre o fim e o corte: o corte fica.
     final requested = at;
-    at = _paintedCut(at);
+    if (keepPaint) at = _paintedCut(at);
+    // Páginas seguidas só com fatias de pintura pelo recuo do corte.
+    if (at < requested - _epsilon && !_pageHasContent) {
+      _edgeRun++;
+    } else if (_pageHasContent) {
+      _edgeRun = 0;
+    }
     for (final f in _stack) {
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
         continue;
@@ -4013,7 +4078,9 @@ final class FlowLayouter {
       lo = hi;
       k = j;
       if (k < items.length) {
-        _cut(origin + items[k].$1, placePending: false);
+        // Corte entre itens do fragmento alto (não recua para a pintura:
+        // o item seguinte abre a página, como sempre).
+        _cut(origin + items[k].$1, placePending: false, keepPaint: false);
       }
     }
     ctx.y = origin + fr.height;
