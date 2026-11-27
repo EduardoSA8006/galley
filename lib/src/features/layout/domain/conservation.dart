@@ -277,10 +277,6 @@ final class _Deco {
   final List<BorderSide> sides;
   final bool collapsed;
 
-  /// Caixa que pode ter altura 0 (bloco que colapsa as margens através de
-  /// si): só é cobrada se algo visível entrar nela.
-  bool mayCollapse = false;
-
   /// Cobrada (falso: bloco vazio de altura 0, ou imagem ilegível).
   bool expected = true;
 
@@ -816,7 +812,6 @@ final class _Checker {
             _zeroLength(s[PropertyId.paddingTop]) &&
             _zeroLength(s[PropertyId.paddingBottom]) &&
             !_hasMinHeight(s);
-        deco?.mayCollapse = collapsible;
         _opened.add(
           _Open(n, before, collapsible ? deco : null, content: !collapsible),
         );

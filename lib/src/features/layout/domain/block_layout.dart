@@ -746,12 +746,11 @@ final class FlowLayouter {
 
   /// O fim de [f] (margem de baixo do último filho, padding de baixo,
   /// altura mínima e borda de baixo, de [contentEnd] até [bottom]) passa da
-  /// página: é fragmentado (F4). A
-  /// página corta no fim dela — antes da borda de baixo, se a borda não
-  /// cabe e há espaço antes dela; nunca antes do fim do conteúdo — até o
-  /// fim da caixa caber; o último pedaço, com a borda de baixo, sai na
-  /// página em que a caixa termina (as do meio, só com o fundo dela, não
-  /// saem — [_emitPage]).
+  /// página: é fragmentado (F4). A página corta no fim dela — antes da
+  /// borda de baixo, se a borda não cabe e há espaço antes dela; nunca
+  /// antes do fim do conteúdo — até o fim da caixa caber; o último pedaço,
+  /// com a borda de baixo, sai na página em que a caixa termina (as do
+  /// meio, só com o fundo dela, não saem — [_emitPage]).
   void _tailPages(_BlockFrame f, double contentEnd, double bottom) {
     final h = fragmentainerHeight;
     // Conteúdo que passa da página (floats contidos que atravessam o corte,
