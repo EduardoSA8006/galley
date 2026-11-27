@@ -14,6 +14,7 @@ import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart';
@@ -621,6 +622,143 @@ void main() {
       expect(loaded.single, contains('corpo'));
     });
   });
+
+  group('Fix round 1', () {
+    test('I-1: tabela partida — ida e volta posição ↔ página em todas as '
+        'páginas', () async {
+      final rows = List.generate(
+        400,
+        (i) => '<tr><td>linha $i</td><td>${wordsForLines(1)}</td></tr>',
+      ).join();
+      final c = chapter('<p>antes</p><table>$rows</table><p>depois</p>');
+      final p = _paginator(_Book([c]));
+      await _finish(p);
+      expect(p.index.length, greaterThan(20));
+      final tree = c.document.tree;
+      for (var i = 0; i < p.index.length; i++) {
+        expect(p.pageOf(p.positionOf(i)), i, reason: 'página $i');
+        if (i > 0) expect(p.positionOf(i) > p.positionOf(i - 1), isTrue);
+        final page = await p.page(i);
+        for (final sp in page.positions) {
+          if (tree.kindOf(sp.node) != NodeKind.text || sp.end <= sp.start) {
+            continue;
+          }
+          expect(
+            p.pageOf(DocumentPosition(0, sp.node, sp.start)),
+            i,
+            reason: 'página $i, nó ${sp.node}',
+          );
+        }
+      }
+    });
+
+    test('I-2: capítulo com erro interno é refeito pelo layout simples, '
+        'uma vez', () async {
+      final body = List.filled(10, '<p>${wordsForLines(20)}</p>').join();
+      final book = _Book([chapter(body), _lines(10), _lines(10)]);
+      final measurer = _ThrowingMeasurer(throwAt: 5);
+      final sink = CollectingDiagnosticSink();
+      final p = BookPaginator(
+        chapterCount: 3,
+        provider: book.provide,
+        measurer: measurer,
+        config: _config,
+        resources: (_) async => null,
+        imageSizes: resolveImageSizes,
+        sink: sink,
+      );
+      await _finish(p);
+      expect(p.hadInternalError(0), isTrue);
+      final count = p.index.pageCountOf(0);
+      expect(count, greaterThan(1));
+      List<int> linesOf(PageContent page) => [
+        for (final i in page.items.whereType<TextLinesItem>()) i.lineCount,
+      ];
+      final before = [for (var i = 0; i < count; i++) linesOf(await p.page(i))];
+      // Sai da janela: o capítulo 0 é descarregado.
+      await p.step(target: const DocumentPosition(2, 0, 0));
+      final calls = book.calls.length;
+      final after = [for (var i = 0; i < count; i++) linesOf(await p.page(i))];
+      expect(after, before);
+      expect(book.calls.length, calls + 1);
+      expect(after.every((l) => l.isNotEmpty), isTrue);
+    });
+
+    test('I-3: capítulo grande de fundo não recomeça com viradas de '
+        'página', () async {
+      final clock = FakeClock();
+      final measurer = FakeTextMeasurer(clock: clock, microsPerChar: 1);
+      final book = _Book([
+        _lines(3000),
+        for (var i = 0; i < 20; i++) _lines(40),
+      ]);
+      final p = _paginator(book, measurer: measurer, clock: clock);
+      var steps = 0;
+      for (; steps < 100000 && !p.complete; steps++) {
+        final target = DocumentPosition(1 + (steps ~/ 3) % 20, 0, 0);
+        await p.step(target: target);
+      }
+      expect(p.complete, isTrue);
+      expect(book.calls.where((c) => c == 0), hasLength(1));
+      expect(p.index.pageCountOf(0), 100);
+    });
+
+    test('(b) página menor que as margens: área 1×1 dentro da página', () {
+      for (final (w, h) in [(10.0, 10.0), (1.0, 1.0), (30.0, 47.0)]) {
+        final c = LayoutConfig(viewportWidth: w, viewportHeight: h);
+        final a = c.contentAreaFor(c.margins);
+        expect(a.width, greaterThanOrEqualTo(1));
+        expect(a.height, greaterThanOrEqualTo(1));
+        expect(a.left, greaterThanOrEqualTo(0));
+        expect(a.top, greaterThanOrEqualTo(0));
+        expect(a.right, lessThanOrEqualTo(c.pageWidth + 1e-9));
+        expect(a.bottom, lessThanOrEqualTo(c.pageHeight + 1e-9));
+      }
+      const big = LayoutConfig(viewportWidth: 448, viewportHeight: 624);
+      expect(
+        big.contentAreaFor(big.margins),
+        const LayoutRect(24, 24, 400, 576),
+      );
+    });
+
+    test('(c) GalleyException na leitura das imagens → capítulo '
+        'indisponível', () async {
+      final sink = CollectingDiagnosticSink();
+      final book = _Book([chapter('<img src="a.png"/>'), _lines(3)]);
+      final p = BookPaginator(
+        chapterCount: 2,
+        provider: book.provide,
+        measurer: FakeTextMeasurer(),
+        config: _config,
+        resources: (_) async => throw const BookClosedException(),
+        imageSizes: resolveImageSizes,
+        sink: sink,
+      );
+      await _finish(p);
+      expect(p.index.pageCountOf(0), 0);
+      expect(p.index.pageCountOf(1), 1);
+      expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
+    });
+  });
+}
+
+/// Medidor falso que lança uma vez, na chamada [throwAt].
+final class _ThrowingMeasurer implements TextMeasurer {
+  _ThrowingMeasurer({required this.throwAt});
+
+  final int throwAt;
+  final FakeTextMeasurer _inner = FakeTextMeasurer();
+  int _calls = 0;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    if (++_calls == throwAt) throw StateError('defeito simulado');
+    return _inner.layout(spec, width);
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      _inner.relayout(previous, width);
 }
 
 final class _Loader implements FontLoader {

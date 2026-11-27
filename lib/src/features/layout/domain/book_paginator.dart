@@ -212,7 +212,7 @@ final class BookPaginator {
     final budget = math.max(1, budgetMicros);
     var window = _window();
     final wasReady = window.job == null;
-    _release(window.chapters, window.job ?? _firstIncomplete());
+    _release(window.chapters, {?window.job, ?_firstIncomplete()});
     final run = _Run(budget);
     while (true) {
       window = _window();
@@ -242,10 +242,9 @@ final class BookPaginator {
     if (n < 0 || n >= total) throw RangeError.range(n, 0, total - 1, 'n');
     final spine = index.spineOf(n);
     final local = n - index.firstPageOfChapter(spine);
-    var ch = _chapters[spine];
-    if (ch == null || local >= ch.pages.length) {
-      ch = await _relayout(spine);
-    }
+    // Só um capítulo descarregado é refeito (uma vez); um capítulo em
+    // memória já tem todas as páginas do índice.
+    final ch = _chapters[spine] ?? await _relayout(spine);
     if (ch != null && local < ch.pages.length) return ch.pages[local];
     return _blankPage(spine, index.startOf(n));
   });
@@ -351,13 +350,15 @@ final class BookPaginator {
     return null;
   }
 
-  /// Descarta o que não está na janela [keep] nem é o trabalho [job]: um
-  /// capítulo em andamento fora dela volta a "não paginado" (refeito
-  /// depois, do zero) — a memória fica limitada à janela.
-  void _release(Set<int> keep, int? job) {
+  /// Descarta o que não está na janela [keep] nem em [jobs] (o trabalho da
+  /// janela e o capítulo de fundo — o primeiro incompleto, que é retomado,
+  /// nunca recomeçado): um capítulo em andamento fora deles (uma janela
+  /// antiga) volta a "não paginado" — a memória fica limitada à janela e
+  /// ao capítulo de fundo.
+  void _release(Set<int> keep, Set<int> jobs) {
     final drop = [
       for (final s in _chapters.keys)
-        if (!keep.contains(s) && s != job) s,
+        if (!keep.contains(s) && !jobs.contains(s)) s,
     ];
     for (final s in drop) {
       final ch = _chapters.remove(s)!;
@@ -431,6 +432,18 @@ final class BookPaginator {
       Map<String, ImageSize?> sizes;
       try {
         sizes = await _imageSizes(boxes.imagePaths, _resources);
+      } on GalleyException catch (e) {
+        _sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.warning,
+            code: DiagnosticCodes.layoutChapterUnavailable,
+            message:
+                'imagens do capítulo $spine indisponíveis '
+                '(${e.runtimeType})',
+            location: location,
+          ),
+        );
+        return null;
       } on Object {
         sizes = const {};
       }
@@ -604,9 +617,15 @@ final class BookPaginator {
   /// último conteúdo visível da anterior (Revisão 4: posição em conteúdo
   /// invisível entre duas páginas vai para a seguinte).
   void _addPage(_Chapter ch, PageContent page) {
+    // O início do FlowLayouter pode ser o de uma caixa que começou antes
+    // (toda página de uma tabela partida começa no nó da tabela): depois
+    // da primeira página, vale o ponto logo depois do último visível da
+    // anterior (Revisão 4: o invisível entre as duas vai para esta). Um
+    // conteúdo anterior a ele posto aqui (float adiado, cabeçalho
+    // repetido) continua mapeado para a página onde a leitura o deixou.
     var start = page.start;
     final after = ch.afterLast;
-    if (after != null && after < start) start = after;
+    if (after != null) start = after;
     final previous = ch.lastStart;
     if (previous != null && start < previous) start = previous;
     final stored = start == page.start
@@ -776,6 +795,13 @@ final class BookPaginator {
     if (old != null) _disposePages(old.pages);
     final ch = await _prepare(spine, quiet: true);
     if (ch == null) return null;
+    // Capítulo que teve erro interno: as páginas do índice vieram do
+    // layout simples, então o refazer também vem dele.
+    if (_internalErrors[spine]) {
+      ch
+        ..simple = true
+        ..flow = null;
+    }
     try {
       if (ch.simple) {
         ch.pages.addAll(_simpleLayout(ch));

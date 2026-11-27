@@ -108,14 +108,24 @@ final class LayoutConfig {
     );
   }
 
-  /// Área de conteúdo da página com as margens [m]: no mínimo 1 × 1 px
-  /// (margens maiores que a página não a anulam).
-  LayoutRect contentAreaFor(PageInsets m) => LayoutRect(
-    _margin(m.left),
-    _margin(m.top),
-    math.max(1, pageWidth - _margin(m.left) - _margin(m.right)),
-    math.max(1, pageHeight - _margin(m.top) - _margin(m.bottom)),
-  );
+  /// Área de conteúdo da página com as margens [m]: no mínimo 1 × 1 px e
+  /// sempre dentro da página — margens que somam mais que a página menos
+  /// 1 px são reduzidas na proporção entre os dois lados.
+  LayoutRect contentAreaFor(PageInsets m) {
+    final (left, width) = _axis(pageWidth, _margin(m.left), _margin(m.right));
+    final (top, height) = _axis(pageHeight, _margin(m.top), _margin(m.bottom));
+    return LayoutRect(left, top, width, height);
+  }
+
+  static (double, double) _axis(double size, double a, double b) {
+    final room = math.max(0.0, size - 1);
+    if (a + b > room) {
+      final f = a + b > 0 ? room / (a + b) : 0.0;
+      a *= f;
+      b *= f;
+    }
+    return (a, math.max(1.0, size - a - b));
+  }
 
   /// Hash estável (FNV-1a) do que nesta configuração afeta o layout:
   /// tamanho da página, modo, margens do app e fontes de reserva. A chave de

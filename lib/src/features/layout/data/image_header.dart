@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../core/errors/galley_exception.dart';
 import '../../document/data/parse_document.dart';
 import '../../document/domain/document_tree.dart';
 import '../domain/svg_size.dart';
@@ -50,7 +51,8 @@ ImageSize? readImageSize(Uint8List bytes, {String? mediaType}) {
 ///
 /// Recurso ausente, ilegível, que não é imagem (ex.: um documento XHTML com
 /// `<svg>` embutido, cujo "caminho" é o próprio XHTML) ou cuja leitura
-/// lança vira `null` na chave; nunca lança.
+/// lança vira `null` na chave. Uma `GalleyException` da leitura (ex.:
+/// livro fechado) propaga, sem resultado parcial.
 Future<Map<String, ImageSize?>> resolveImageSizes(
   Iterable<String> paths,
   ResourceBytes read,
@@ -61,6 +63,8 @@ Future<Map<String, ImageSize?>> resolveImageSizes(
     try {
       final bytes = await read(path);
       result[path] = bytes == null ? null : readImageSize(bytes);
+    } on GalleyException {
+      rethrow;
     } on Object {
       result[path] = null;
     }
