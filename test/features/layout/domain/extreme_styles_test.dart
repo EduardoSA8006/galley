@@ -1,0 +1,67 @@
+// Estilos extremos que perdiam conteúdo no fuzz da Task 17 (Ruling T17b):
+// um teste por categoria, com o caso mínimo reduzido do fuzz. Cada um
+// confere a conservação de elementos (nada visível some) e o princípio da
+// categoria (nenhum avanço negativo, nada acima do topo da página…).
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+
+import '../../../support/conservation.dart';
+import '../../../support/layout_fixture.dart';
+
+/// Pagina [body] em [w] × [h] e confere a conservação.
+({TestChapter c, PaginatedChapter r}) _check(
+  String body, {
+  required double w,
+  required double h,
+  Map<String, ImageSize?>? sizes,
+}) {
+  final c = chapter(body);
+  final r = paginate(
+    c.document,
+    c.styled,
+    width: w,
+    height: h,
+    imageSizes: sizes,
+  );
+  expectConserved(conservationOf(c, r.pages, r.diagnostics), context: body);
+  return (c: c, r: r);
+}
+
+bool _limited(PaginatedChapter r) =>
+    r.diagnostics.any((d) => d.code == DiagnosticCodes.layoutContentLimited);
+
+/// Linhas pintadas de [r] com largura natural negativa.
+List<String> _negativeLines(PaginatedChapter r) => [
+  for (final p in r.pages)
+    for (final t in p.items.whereType<TextLinesItem>())
+      for (var i = t.firstLine; i < t.firstLine + t.lineCount; i++)
+        if (p.paragraphs[t.paragraph].lineAt(i).width < 0)
+          '${p.paragraphs[t.paragraph].lineAt(i)}',
+];
+
+void main() {
+  group('spacing negativo: nenhum avanço abaixo de 0', () {
+    test('word-spacing: -500px', () {
+      final x = _check(
+        '<p style="word-spacing:-500px">  inconstitucionalissimamente pa</p>',
+        w: 400,
+        h: 576,
+      );
+      expect(_negativeLines(x.r), isEmpty);
+      expect(_limited(x.r), isTrue);
+    });
+
+    test('letter-spacing: -100px', () {
+      final x = _check(
+        '<p style="letter-spacing:-100px;break-inside:avoid">'
+        'responsabilidade o o o responsabilidade</p>',
+        w: 250,
+        h: 100,
+      );
+      expect(_negativeLines(x.r), isEmpty);
+      expect(_limited(x.r), isTrue);
+    });
+  });
+}

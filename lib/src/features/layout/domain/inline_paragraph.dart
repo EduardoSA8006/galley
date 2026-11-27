@@ -472,6 +472,7 @@ InlineParagraph buildInlineParagraph(
   HyphenationContext? hyphenation,
   required DiagnosticSink sink,
   AtomicSize? atomicSize,
+  void Function(int node)? onLimited,
 }) {
   final ctx = _Context(
     tree: tree,
@@ -486,8 +487,18 @@ InlineParagraph buildInlineParagraph(
     viewportWidth: viewportWidth,
     viewportHeight: viewportHeight,
   );
-  return ctx.build(box, containingWidth);
+  final paragraph = ctx.build(box, containingWidth);
+  if (ctx.spacingLimited) onLimited?.call(box.node);
+  return paragraph;
 }
+
+/// Menor `letter-spacing`, em em: o avanço de um glifo estreito (~0,2–0,3
+/// em nas fontes de texto) não fica negativo (Ruling T17b).
+const double kMinLetterSpacingEm = -0.2;
+
+/// Avanço suposto do espaço, em em, para limitar o `word-spacing`: espaço
+/// + `letter-spacing` + `word-spacing` nunca abaixo de 0 (Ruling T17b).
+const double kSpaceAdvanceEm = 0.25;
 
 // ------------------------------------------------------------------ interno
 
@@ -558,6 +569,9 @@ final class _Context {
 
   final int? _xmlLang;
   final int? _htmlLang;
+
+  /// Algum `letter-spacing`/`word-spacing` negativo foi reduzido.
+  bool spacingLimited = false;
 
   final List<AtomicSegment> atomics = [];
   final List<RubySegment> rubies = [];
@@ -632,6 +646,22 @@ final class _Context {
     final style = _keyword(s[PropertyId.fontStyle]);
     final lineHeight = s[PropertyId.lineHeight];
     final color = s[PropertyId.color];
+    // Espaçamentos negativos limitados: nenhum avanço de glifo ou de espaço
+    // abaixo de 0 (senão a linha teria largura negativa e o texto sairia da
+    // caixa dela — Ruling T17b).
+    final size = fontSize.isFinite && fontSize > 0 ? fontSize : 0.0;
+    var letterSpacing = length(s[PropertyId.letterSpacing], fontSize);
+    final minLetter = kMinLetterSpacingEm * size;
+    if (letterSpacing < minLetter) {
+      letterSpacing = minLetter;
+      spacingLimited = true;
+    }
+    var wordSpacing = length(s[PropertyId.wordSpacing], fontSize / 4);
+    final minWord = math.min(0.0, -(kSpaceAdvanceEm * size + letterSpacing));
+    if (wordSpacing < minWord) {
+      wordSpacing = minWord;
+      spacingLimited = true;
+    }
     return TextStyleSpec(
       fontFamilies: fonts.familiesFor(
         s[PropertyId.fontFamily] as CssFontFamilies,
@@ -643,8 +673,8 @@ final class _Context {
         _ => 400,
       },
       italic: style == CssKeywords.italic || style == CssKeywords.oblique,
-      letterSpacing: length(s[PropertyId.letterSpacing], fontSize),
-      wordSpacing: length(s[PropertyId.wordSpacing], fontSize / 4),
+      letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
       lineHeight: switch (lineHeight) {
         CssNumber(:final value) => value,
         CssLength(:final px) when fontSize > 0 => px / fontSize,

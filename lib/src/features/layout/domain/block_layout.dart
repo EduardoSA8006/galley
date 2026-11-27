@@ -3013,6 +3013,7 @@ final class FlowLayouter {
       bookLanguage: context.bookLanguage,
       hyphenation: context.hyphenation,
       sink: context.sink,
+      onLimited: _spacingLimited,
       atomicSize: (segment) {
         final a = f.atomics[segment.box];
         if (a == null) return (width: 0, height: 0, baseline: 0);
@@ -4705,6 +4706,15 @@ final class FlowLayouter {
     hyphenation: context.hyphenation,
     sink: context.sink,
     atomicSize: atomicSize,
+    onLimited: _spacingLimited,
+  );
+
+  /// `letter-spacing`/`word-spacing` negativo reduzido no parágrafo de
+  /// [node] (Ruling T17b).
+  void _spacingLimited(int node) => _reportLimited(
+    node,
+    'letter-spacing/word-spacing negativo: reduzido para nenhum avanço '
+    'ficar abaixo de 0',
   );
 
   // --------------------------------------------------------------- estilo
