@@ -1889,6 +1889,134 @@ void main() {
       expect(r.violations, isEmpty, reason: r.describe());
     });
 
+    /// [pages] com a decoração de [node] trocada por [map] (`null` tira).
+    List<PageContent> damage(
+      List<PageContent> pages,
+      int node,
+      BoxDecorationItem? Function(int page, BoxDecorationItem d) map,
+    ) => [
+      for (final (i, p) in pages.indexed)
+        _copy(
+          p,
+          keepItem: (it) => !(it is BoxDecorationItem && it.node == node),
+          extraItems: [
+            for (final it in p.items)
+              if (it is BoxDecorationItem && it.node == node) ?map(i, it),
+          ],
+        ),
+    ];
+
+    BoxDecorationItem withoutTop(BoxDecorationItem d) => BoxDecorationItem(
+      d.rect,
+      d.background,
+      [BorderSide.none, ...d.sides.skip(1)],
+      d.radii,
+      node: d.node,
+    );
+
+    test('Fix round 3: corte HORIZONTAL dentro da caixa não isenta a perda '
+        'vertical dela', () {
+      final (:c, :out) = _layout(
+        '<div style="background-color:#ccc;border-top:3px solid">'
+        '<p style="font-size:900px;line-height:20px">W</p>'
+        '${'<p>${wordsForLines(1)}</p>' * 40}</div>',
+      );
+      final div = _element(c, 'div');
+      final wide = out.diagnostics.where(
+        (d) =>
+            d.code == DiagnosticCodes.layoutOversizedContent &&
+            isHorizontalCut(d.location),
+      );
+      expect(wide, isNotEmpty);
+      expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
+      final longer = damage(
+        out.pages,
+        div,
+        (i, d) => i == 0 ? moved(d, d.rect.top, d.rect.height + 50) : d,
+      );
+      expect(_check(c, longer, out.diagnostics).violations.map((v) => v.node), [
+        div,
+      ]);
+      final noTop = damage(out.pages, div, (i, d) => withoutTop(d));
+      expect(_check(c, noTop, out.diagnostics).violations.map((v) => v.node), [
+        div,
+      ]);
+    });
+
+    test('Fix round 3: corte VERTICAL fora da caixa (float irmão mais alto '
+        'que a página) não isenta a perda dela', () {
+      final (:c, :out) = _layout(
+        '<div style="float:left;width:30%;height:1500px">f</div>'
+        '<div class="b" style="background-color:#ccc;border-top:3px solid">'
+        '${'<p>${wordsForLines(1)}</p>' * 40}</div>',
+      );
+      final divs = _elements(c, 'div');
+      final box = divs[1];
+      final tall = out.diagnostics.where(
+        (d) =>
+            d.code == DiagnosticCodes.layoutOversizedContent &&
+            !isHorizontalCut(d.location),
+      );
+      expect(tall, isNotEmpty);
+      expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
+      final longer = damage(
+        out.pages,
+        box,
+        (i, d) => i == 0 ? moved(d, d.rect.top, d.rect.height + 50) : d,
+      );
+      expect(_check(c, longer, out.diagnostics).violations.map((v) => v.node), [
+        box,
+      ]);
+      final noTop = damage(out.pages, box, (i, d) => withoutTop(d));
+      expect(_check(c, noTop, out.diagnostics).violations.map((v) => v.node), [
+        box,
+      ]);
+    });
+
+    test('Fix round 3: corte VERTICAL fora da caixa (linha alta na página '
+        'anterior, irmã) não isenta a borda de cima perdida', () {
+      final (:c, :out) = _layout(
+        '<p style="font-size:700px;line-height:1">T</p>'
+        '<div style="background-color:#ccc;border-top:3px solid">'
+        '${'<p>${wordsForLines(1)}</p>' * 40}</div>',
+      );
+      final box = _element(c, 'div');
+      expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
+      final noTop = damage(out.pages, box, (i, d) => withoutTop(d));
+      expect(_check(c, noTop, out.diagnostics).violations.map((v) => v.node), [
+        box,
+      ]);
+    });
+
+    test('Fix round 3: legenda mais alta que a página dentro de div '
+        'decorado, com vão entre os itens, não perde nada', () {
+      // Caso reduzido do fuzz pesado: o corte entre itens da legenda
+      // (posta pelo fluxo) recua para a borda do <div>; o item seguinte
+      // não pode cair além da página nova.
+      for (final (gap, h) in const [(100, 40.0), (300, 40.0)]) {
+        final c = chapter(
+          '<div style="border:1px solid;padding:1px"><table><caption>'
+          '<p style="margin:0 0 ${gap}px">a</p><p>b</p><p>c</p>'
+          '</caption><tr><td>d</td></tr></table></div>',
+          css: _css,
+        );
+        final out = paginate(c.document, c.styled, height: h);
+        expectConserved(
+          _check(c, out.pages, out.diagnostics),
+          context: 'vão $gap, página $h',
+        );
+        // Nenhum item da legenda é mais alto que a página: nada de corte de
+        // último recurso (que isentaria a perda).
+        expect(
+          out.diagnostics.where(
+            (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+          ),
+          isEmpty,
+          reason: 'vão $gap',
+        );
+      }
+    });
+
     test('só borda de cima e padding grande: sem falha falsa', () {
       final (:c, :out) = _layout(
         '<p>a</p><div style="border-top:2px solid;padding-top:570px">'

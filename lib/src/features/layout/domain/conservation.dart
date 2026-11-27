@@ -377,7 +377,11 @@ final class _Checker {
 
   /// Faixas exatas cortadas (linha larga ou alta, conteúdo além de um
   /// teto) → o motivo: só o que está dentro delas é isento.
-  final List<(NodeRange, String)> _cutRanges = [];
+  final List<(NodeRange, String, bool)> _cutRanges = [];
+
+  /// Nós com `layout.oversizedContent` sem faixa marcados como corte só
+  /// horizontal (`&axis=x`).
+  final Set<int> _horizontalNodes = {};
 
   /// Quantas coisas visíveis o percurso já registrou (texto, imagem, texto
   /// gerado, marcador, caixa com altura).
@@ -390,10 +394,12 @@ final class _Checker {
       final node = nodeOfLocation(d.location);
       if (node == null) continue;
       final range = rangeOfLocation(d.location);
+      final horizontal = isHorizontalCut(d.location);
       if (range != null) {
-        _cutRanges.add((range, d.message));
+        _cutRanges.add((range, d.message, horizontal));
       } else {
         _oversized.putIfAbsent(node, () => d.message);
+        if (horizontal) _horizontalNodes.add(node);
       }
     }
     _collect();
@@ -434,7 +440,7 @@ final class _Checker {
   /// também é dela: o fundo/borda dele está na linha cortada.
   String? _cutRangeOf(int node, int offset) {
     if (_cutRanges.isEmpty) return null;
-    for (final (range, message) in _cutRanges) {
+    for (final (range, message, _) in _cutRanges) {
       if (rangeContains(range, node, offset)) return message;
     }
     if (tree.kindOf(node) != NodeKind.element) return null;
@@ -443,7 +449,7 @@ final class _Checker {
       return null;
     }
     final end = _subtreeEnd(node);
-    for (final (range, message) in _cutRanges) {
+    for (final (range, message, _) in _cutRanges) {
       if (range.fromNode > node && range.fromNode < end) return message;
     }
     return null;
@@ -1633,8 +1639,8 @@ final class _Checker {
   }
 
   /// O motivo de um corte VERTICAL de último recurso (linha, átomo,
-  /// célula ou float mais alto que a página — não os horizontais, "mais
-  /// larga") que cobre uma posição mostrada na página [pi] **dentro da
+  /// célula ou float mais alto que a página — não os marcados como só
+  /// horizontais, `&axis=x`) que cobre uma posição mostrada na página [pi] **dentro da
   /// subárvore de [box]**, ou `null`: só a caixa em volta do conteúdo
   /// recortado vai junto com o recorte (Ruling T20 r2, N1).
   String? _verticalCutInside(int pi, int box) {
@@ -1642,9 +1648,9 @@ final class _Checker {
     for (final s in pages[pi].positions) {
       if (!_inSubtree(s.node, box)) continue;
       final own = _cutOf(s.node);
-      if (own != null && !own.contains('mais larga')) return own;
-      for (final (range, message) in _cutRanges) {
-        if (message.contains('mais larga')) continue;
+      if (own != null && !_horizontalNodes.contains(s.node)) return own;
+      for (final (range, message, horizontal) in _cutRanges) {
+        if (horizontal) continue;
         if (rangeContains(range, s.node, s.start)) return message;
       }
     }

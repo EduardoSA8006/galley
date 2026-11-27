@@ -1591,15 +1591,13 @@ final class FlowLayouter {
   /// com [placePending] `false` (uma tabela continua no topo). Com
   /// [bareStarts], os blocos abertos que começam nesta página sem borda de
   /// cima contam como continuação (a página só com o padding/fundo deles
-  /// não sai). Sem [keepPaint] (itens de um fragmento alto), o corte não
-  /// recua para a pintura além do pé ([_paintedCut]).
+  /// não sai).
   void _cut(
     double at, {
     DocumentPosition? start,
     double floatsFrom = double.negativeInfinity,
     bool placePending = true,
     bool bareStarts = false,
-    bool keepPaint = true,
   }) {
     // O corte nunca fica além do fim da página quando há pintura entre o
     // fim e ele (Ruling T20 fix, I-1): um bloco decorado aberto que já
@@ -1608,7 +1606,7 @@ final class FlowLayouter {
     // (a margem antes dele é truncada, e a borda/padding de cima abrem a
     // página seguinte). Só margem entre o fim e o corte: o corte fica.
     final requested = at;
-    if (keepPaint) at = _paintedCut(at);
+    at = _paintedCut(at);
     // Páginas seguidas só com fatias de pintura pelo recuo do corte.
     if (at < requested - _epsilon && !_pageHasContent) {
       _edgeRun++;
@@ -2900,9 +2898,10 @@ final class FlowLayouter {
   /// `location` de [node] com a faixa da subárvore inteira dele (uma linha
   /// ou célula de tabela, uma tabela larga demais: o corte pode cair em
   /// qualquer parte dela).
-  String _subtreeLocation(int node) => nodeLocation(
+  String _subtreeLocation(int node, {bool horizontal = false}) => nodeLocation(
     document.path,
     node,
+    horizontal: horizontal,
     range: (
       fromNode: node,
       fromOffset: 0,
@@ -3400,6 +3399,7 @@ final class FlowLayouter {
               document.path,
               f.block.box.node,
               range: _lineRange(p.source, line.sourceStart, line.sourceEnd),
+              horizontal: true,
             ),
           ),
         );
@@ -3936,7 +3936,7 @@ final class FlowLayouter {
           message:
               'tabela mais larga que a área mesmo com colunas de 1em: '
               'recortada na borda',
-          location: _subtreeLocation(f.table.node),
+          location: _subtreeLocation(f.table.node, horizontal: true),
         ),
       );
     }
@@ -4053,6 +4053,13 @@ final class FlowLayouter {
           _cutBefore(at, items[k].$2 - items[k].$1);
           continue;
         }
+        // O item começa além do pé (o corte anterior recuou para a pintura
+        // de um bloco decorado em volta, [_cut]): mais uma página com a
+        // fatia dela, até ele começar nesta — nunca posto fora da página.
+        if (at >= _pageTop + h - _epsilon) {
+          _cut(at, placePending: false);
+          continue;
+        }
         // Mais alto que a página: sozinho, recortado.
         j = k + 1;
         context.sink.report(
@@ -4078,9 +4085,7 @@ final class FlowLayouter {
       lo = hi;
       k = j;
       if (k < items.length) {
-        // Corte entre itens do fragmento alto (não recua para a pintura:
-        // o item seguinte abre a página, como sempre).
-        _cut(origin + items[k].$1, placePending: false, keepPaint: false);
+        _cut(origin + items[k].$1, placePending: false);
       }
     }
     ctx.y = origin + fr.height;
