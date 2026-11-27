@@ -2,6 +2,8 @@
 // devem acusar falha (com `PageContent` sintético, tirando itens das
 // páginas de um layout real) e casos que não devem; e (Task 21b) as perdas
 // corrigidas no layout (F1–F4) e a conferência por nó (P1, P2).
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
@@ -1209,5 +1211,200 @@ void main() {
       expect(s.rect.left, closeTo(84, 1e-6));
       expect(limited(out), isEmpty);
     });
+  });
+
+  group('Task 21b, rodada 5: propriedade (margens ± aninhadas)', () {
+    // Combinações de margens ± em 1 a 3 níveis × float/inline-block/tabela/
+    // célula × LTR/RTL × text-indent ±: nada some e todo item começa dentro
+    // da página ([0, largura)). O fim de um item pode passar da borda
+    // direita: o limite deixa ao menos 1 px de área (corte parcial).
+    final rnd = math.Random(2111);
+    String pick(List<String> xs) => xs[rnd.nextInt(xs.length)];
+    String margins() {
+      final b = StringBuffer();
+      for (final side in const ['margin-left', 'margin-right']) {
+        b.write(
+          '$side:${pick(const ['0', '40px', '-40px', '500px', '-500px'])};',
+        );
+      }
+      if (rnd.nextBool()) {
+        b.write('padding-left:${pick(const ['0', '40px', '300px'])};');
+      }
+      if (rnd.nextInt(3) == 0) b.write('direction:rtl;');
+      return b.toString();
+    }
+
+    String inner() {
+      final ti = pick(const ['0', '-40px', '-500px', '20px']);
+      final ib = pick(const ['-16px', '-500px', '30px', '0']);
+      final ibr = pick(const ['0', '-500px', '-10px']);
+      return '<p style="text-indent:$ti;${margins()}">aaaa bbbb '
+          '<span style="display:inline-block;margin-left:$ib;'
+          'margin-right:$ibr">ib</span> cccc dddd</p>';
+    }
+
+    String wrap(String content) => switch (rnd.nextInt(5)) {
+      0 => '<div style="${margins()}">$content</div>',
+      1 =>
+        '<div style="float:${pick(const ['left', 'right'])};width:'
+            '${pick(const ['80px', '200px'])};${margins()}">$content</div>'
+            '<p>depois</p>',
+      2 =>
+        '<p>xx <span style="display:inline-block;${margins()}">$content'
+            '</span> yy</p>',
+      3 =>
+        '<table style="${margins()}"><tr><td style="${margins()}">'
+            '$content</td><td>c</td></tr></table>',
+      _ =>
+        '<div style="${margins()}"><div style="${margins()}">$content'
+            '</div></div>',
+    };
+
+    for (var k = 0; k < 300; k++) {
+      var body = inner();
+      final levels = 1 + rnd.nextInt(3);
+      for (var l = 0; l < levels; l++) {
+        body = wrap(body);
+      }
+      final width = rnd.nextBool() ? 400.0 : 250.0;
+      test('caso $k (largura $width)', () {
+        final c = chapter(body, css: _css);
+        final out = paginate(c.document, c.styled, width: width);
+        final r = conservationOf(c, out.pages, out.diagnostics);
+        expect(r.violations, isEmpty, reason: '$body\n${r.describe()}');
+        // Corte de último recurso (oversizedContent: tabela que não cabe
+        // nem com colunas de 1em) vale só para o nó cortado e a subárvore.
+        final cut = {
+          for (final d in out.diagnostics)
+            if (d.code == DiagnosticCodes.layoutOversizedContent)
+              ?nodeOfLocation(d.location),
+        };
+        final tree = c.document.tree;
+        bool underCut(int n) {
+          for (var x = n; x >= 0; x = tree.parentOf(x)) {
+            if (cut.contains(x)) return true;
+          }
+          return false;
+        }
+
+        for (final p in out.pages) {
+          for (final s in p.positions) {
+            if (s.end <= s.start || underCut(s.node)) continue;
+            expect(s.rect.width, greaterThanOrEqualTo(0), reason: body);
+            expect(
+              s.rect.left,
+              greaterThanOrEqualTo(-1e-6),
+              reason: '$s $body',
+            );
+            // Marca de largura 0 (o U+FFFC de um átomo na linha) não pinta
+            // nada: o conteúdo do átomo é conferido nas posições dele.
+            if (s.rect.width > 0) {
+              expect(s.rect.left, lessThan(p.clip.right), reason: '$s $body');
+            }
+          }
+          for (final d in p.items.whereType<BoxDecorationItem>()) {
+            if (d.rect.width <= 0 || underCut(d.node)) continue;
+            expect(d.rect.right, greaterThan(p.clip.left), reason: '$d $body');
+            expect(d.rect.left, lessThan(p.clip.right), reason: '$d $body');
+          }
+        }
+      });
+    }
+  });
+
+  group('Task 21b, rodada 5: posições exatas', () {
+    List<(int, double, double)> spans(PaginatedChapter out) => [
+      for (final s in out.pages.single.positions)
+        if (s.end > s.start && s.rect.width > 0)
+          (s.node, s.rect.left, s.rect.right),
+    ];
+    int limited(PaginatedChapter out) => out.diagnostics
+        .where((d) => d.code == DiagnosticCodes.layoutContentLimited)
+        .length;
+
+    void exact(
+      String name,
+      String body,
+      String text,
+      double left,
+      double right, {
+      required int limits,
+    }) {
+      test(name, () {
+        final (:c, :out) = _layout(body);
+        expectConserved(_check(c, out.pages, out.diagnostics));
+        final n = _textNode(c, text);
+        final s = spans(out).where((s) => s.$1 == n).single;
+        expect(s.$2, closeTo(left, 1e-6), reason: '$s');
+        expect(s.$3, closeTo(right, 1e-6), reason: '$s');
+        expect(limited(out), limits);
+      });
+    }
+
+    exact(
+      'margin-right negativo de inline-block não empurra a margem esquerda',
+      '<p>aaaa <span style="display:inline-block;margin-right:-500px">ib'
+          '</span> zz</p>',
+      'ib',
+      40,
+      56,
+      limits: 1,
+    );
+    exact(
+      'float com margin-left −40 em div com margin-left 40 e p −40 dentro: '
+          'o texto para na borda da página',
+      '<div style="margin-left:40px"><div style="float:left;'
+          'margin-left:-40px;width:80px"><p style="margin-left:-40px">tx</p>'
+          '</div><p>b</p></div>',
+      'tx',
+      0,
+      16,
+      limits: 1,
+    );
+    exact(
+      'RTL: text-indent −500 vai até a borda direita da página',
+      '<p dir="rtl" style="text-indent:-500px">fora daqui</p>',
+      'fora daqui',
+      320,
+      400,
+      limits: 1,
+    );
+    exact(
+      'RTL em div com margin-left 40: até a borda direita da página',
+      '<div style="margin-left:40px"><p dir="rtl" style="text-indent:-500px">'
+          'fora daqui</p></div>',
+      'fora daqui',
+      320,
+      400,
+      limits: 1,
+    );
+    exact(
+      'RTL em float à direita: até a borda direita da página',
+      '<div style="float:right;width:100px;direction:rtl;'
+          'text-indent:-500px">fora</div><p>b</p>',
+      'fora',
+      368,
+      400,
+      limits: 1,
+    );
+    exact(
+      'margem negativa legítima dentro de átomo num bloco recuado',
+      '<div style="margin-left:100px"><p>a <span style="display:'
+          'inline-block"><span style="display:block;margin-left:-50px">x'
+          '</span></span></p></div>',
+      'x',
+      66,
+      74,
+      limits: 0,
+    );
+    exact(
+      'tabela −40 em div com padding 40 e célula com text-indent −40',
+      '<div style="padding-left:40px"><table style="margin-left:-40px"><tr>'
+          '<td style="text-indent:-40px">ti</td></tr></table></div>',
+      'ti',
+      0,
+      16,
+      limits: 1,
+    );
   });
 }

@@ -339,6 +339,42 @@ final class InlineParagraph {
     );
   }
 
+  /// O mesmo parágrafo com o recuo positivo da primeira linha (o
+  /// placeholder `indent`) de no máximo [max] px; ele mesmo se já cabe.
+  InlineParagraph withPositiveIndentAtMost(double max) {
+    final ps = spec.placeholders;
+    final i = ps.indexWhere((p) => p.kind == PlaceholderKind.indent);
+    if (i < 0 || ps[i].width <= max) return this;
+    final old = ps[i];
+    final list = [...ps];
+    list[i] = PlaceholderSpec(
+      width: max < 0 ? 0 : max,
+      height: old.height,
+      baselineOffset: old.baselineOffset,
+      kind: old.kind,
+      ref: old.ref,
+    );
+    return InlineParagraph(
+      spec: ParagraphSpec(
+        text: spec.text,
+        runs: spec.runs,
+        placeholders: List.unmodifiable(list),
+        direction: spec.direction,
+        align: spec.align,
+        baseStyle: spec.baseStyle,
+      ),
+      source: source,
+      atomics: atomics,
+      rubies: rubies,
+      rubyTexts: rubyTexts,
+      shifted: shifted,
+      shiftedSources: shiftedSources,
+      indent: indent,
+      firstLineStyle: firstLineStyle,
+      noWrap: noWrap,
+    );
+  }
+
   /// O mesmo parágrafo com o recuo negativo da primeira linha [indent]
   /// (limitado pelo layout à área de conteúdo).
   InlineParagraph withIndent(double indent) => InlineParagraph(

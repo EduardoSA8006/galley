@@ -524,6 +524,9 @@ final class TableLayouter {
   late final _Sides _tableSides;
   double _hs = 0;
 
+  /// O padding da esquerda e da direita do estilo (reduzível).
+  (double, double)? _padDeclared;
+
   /// O `border-spacing` horizontal do estilo ([_hs] pode ser reduzido).
   double _hsDeclared = 0;
 
@@ -555,8 +558,8 @@ final class TableLayouter {
   bool get squeezed => _squeezed;
   bool _squeezed = false;
 
-  /// [resolveWidths] reduziu o `border-spacing` horizontal para a tabela
-  /// caber na área (vale um `layout.oversizedContent` na tabela).
+  /// [resolveWidths] reduziu o padding ou o `border-spacing` horizontal
+  /// para a tabela caber na área (vale um `layout.contentLimited` nela).
   bool get spacingLimited => _spacingLimited;
   bool _spacingLimited = false;
 
@@ -663,6 +666,25 @@ final class TableLayouter {
     _spacingLimited = false;
     _overflowing = false;
     _hs = _hsDeclared;
+    // Padding da tabela que, com a borda e as colunas no piso, não cabe na
+    // área: reduzido — o da esquerda primeiro (Task 21b, I2).
+    if (!_collapse) {
+      final pad = _tableSides.padding;
+      final declared = _padDeclared ??= (pad[_left], pad[_right]);
+      pad[_left] = declared.$1;
+      pad[_right] = declared.$2;
+      var excess =
+          _overheadH - (_columns + 1) * _hs + _columnFloor() - available;
+      if (excess > 1e-6 && (pad[_left] > 0 || pad[_right] > 0)) {
+        final l = excess < pad[_left] ? excess : pad[_left];
+        pad[_left] -= l;
+        excess -= l;
+        if (excess > 0) {
+          pad[_right] = pad[_right] > excess ? pad[_right] - excess : 0;
+        }
+        _spacingLimited = true;
+      }
+    }
     // Espaçamento que não deixa as colunas no piso da área — a mínima de
     // cada uma até 1em ([_em]; 1 px por coluna no layout fixo): reduzido
     // (o conteúdo não pode sair da página — Task 21b, I2). Só transborda
@@ -802,6 +824,11 @@ final class TableLayouter {
 
   /// Largura da caixa da tabela, depois de [resolveWidths].
   double get width => _width;
+
+  /// Onde começa o conteúdo da célula [index] na caixa da tabela, depois de
+  /// [resolveWidths] (a coluna mais o recuo da esquerda).
+  double cellContentLeft(int index) =>
+      _colX![_cellCol[index]] + _inset[index * 4 + _left];
 
   /// Largura do conteúdo da célula [index], depois de [resolveWidths].
   double cellContentWidth(int index) {
