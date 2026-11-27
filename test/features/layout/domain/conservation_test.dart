@@ -1,10 +1,13 @@
 // Testes do verificador de conservação de elementos (Task 21): casos que
 // devem acusar falha (com `PageContent` sintético, tirando itens das
-// páginas de um layout real) e casos que não devem.
+// páginas de um layout real) e casos que não devem; e (Task 21b) as perdas
+// corrigidas no layout (F1–F4) e a conferência por nó (P1, P2).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
 import '../../../support/conservation.dart';
@@ -61,6 +64,14 @@ int _element(TestChapter c, String name) {
     if (t.kindOf(n) == NodeKind.element && t.localNameOf(n) == name) return n;
   }
   throw StateError('sem <$name>');
+}
+
+List<int> _elements(TestChapter c, String name) {
+  final t = c.document.tree;
+  return [
+    for (var n = 0; n < t.nodeCount; n++)
+      if (t.kindOf(n) == NodeKind.element && t.localNameOf(n) == name) n,
+  ];
 }
 
 List<ConservationKind> _kinds(ConservationReport r) =>
@@ -128,19 +139,21 @@ void main() {
       expect(_check(c, pages).violations, isEmpty);
     });
 
-    test('falta com layout.oversizedContent vira exceção com o motivo', () {
-      final (:c, :out) = _layout('<p>um texto</p><p>outro</p>');
+    test('falta no nó do layout.oversizedContent (ou abaixo dele) vira '
+        'exceção com o motivo', () {
+      final (:c, :out) = _layout('<p>um texto</p><div><p>outro</p></div>');
       final node = _textNode(c, 'outro');
       final pages = [
         for (final p in out.pages)
           _copy(p, keepPosition: (s) => s.node != node),
       ];
-      const cut = Diagnostic(
+      final cut = Diagnostic(
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.layoutOversizedContent,
         message: 'linha de tabela mais alta que 10 páginas: limitada',
+        location: nodeLocation(c.document.path, _element(c, 'div')),
       );
-      final r = _check(c, pages, const [cut]);
+      final r = _check(c, pages, [cut]);
       expect(r.violations, isEmpty);
       expect(r.exceptions, hasLength(1));
       expect(r.exceptions.single.node, node);
@@ -156,6 +169,29 @@ void main() {
   });
 
   group('acusa falha', () {
+    test('layout.oversizedContent de outro nó (ou sem nó) não vale para a '
+        'falta', () {
+      final (:c, :out) = _layout('<p>um texto</p><div><p>outro</p></div>');
+      final node = _textNode(c, 'outro');
+      final pages = [
+        for (final p in out.pages)
+          _copy(p, keepPosition: (s) => s.node != node),
+      ];
+      Diagnostic cut(String? location) => Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: 'linha mais alta que a página: recortada',
+        location: location,
+      );
+      final r = _check(c, pages, [
+        cut(nodeLocation(c.document.path, _element(c, 'p'))),
+        cut(c.document.path),
+        cut(null),
+      ]);
+      expect(_kinds(r), [ConservationKind.textHole]);
+      expect(r.exceptions, isEmpty);
+    });
+
     test('página filtrada apagando tabela de células vazias', () {
       // Sozinha no capítulo, a página só tem bordas: o filtro de páginas
       // "só com decoração" de `_emitPage` a descartava (nenhuma página).
@@ -347,8 +383,8 @@ void main() {
       expect(r.violations.single.node, _textNode(c, 'abc'));
     });
 
-    test('decoração de célula com a mesma borda da tabela: grupo nomeia '
-        'os dois nós', () {
+    test('decoração de célula com a mesma borda da tabela: acusa o nó '
+        'exato', () {
       final (:c, :out) = _layout(
         '<table style="border:1px solid"><tr>'
         '<td style="border:1px solid">a</td></tr></table>',
@@ -358,10 +394,217 @@ void main() {
       final pages = [_copy(p, keepItem: (i) => !identical(i, last))];
       final r = _check(c, pages);
       expect(_kinds(r), [ConservationKind.decorationMissing]);
-      expect(
-        r.violations.single.nodes,
-        unorderedEquals([_element(c, 'table'), _element(c, 'td')]),
+      expect(r.violations.single.node, _element(c, 'td'));
+    });
+  });
+
+  group('Task 21b: perdas corrigidas (layout real, sem tolerância)', () {
+    test('F1: texto de sup/sub e base de ruby têm PositionSpan', () {
+      final (:c, :out) = _layout(
+        '<p>x<sup>2</sup> <sub>3</sub> <ruby>a<rt>b</rt></ruby></p>',
       );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final page = out.pages.single;
+      for (final t in ['2', '3', 'a']) {
+        final n = _textNode(c, t);
+        final span = page.positions.where((s) => s.node == n).single;
+        expect((span.start, span.end), (0, 1), reason: t);
+        // A caixa é a do texto deslocado pintado, não a da linha inteira.
+        expect(span.rect.width, lessThan(20), reason: t);
+      }
+    });
+
+    test('F1: imagem e ruby dentro de sup são pintados e mapeados', () {
+      final (:c, :out) = _layout(
+        '<p>a<sup>x<img src="a.png"/>y</sup> '
+        '<sup><ruby>b<rt>c</rt></ruby></sup> '
+        '<ruby>d<img src="b.png"/><rt>e</rt></ruby></p>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final page = out.pages.single;
+      expect(page.items.whereType<ImageItem>(), hasLength(2));
+      for (final t in ['x', 'y', 'b', 'd']) {
+        final n = _textNode(c, t);
+        expect(page.positions.where((s) => s.node == n), hasLength(1));
+      }
+    });
+
+    test('F2: fundo e borda da tabela com borda + border-spacing maior que '
+        'a página', () {
+      final c = chapter(
+        '<p>a</p><table style="border-spacing:400px;border-top:44px solid;'
+        'background-color:#eee"><tr><td>b</td></tr></table>',
+        css: _css,
+      );
+      final out = paginate(c.document, c.styled, height: 326);
+      expectConserved(conservationOf(c, out.pages, out.diagnostics));
+      final table = _element(c, 'table');
+      final decos = [
+        for (final p in out.pages)
+          ...p.items.whereType<BoxDecorationItem>().where(
+            (d) => d.node == table,
+          ),
+      ];
+      expect(decos.first.sides[0].width, 44);
+      expect(decos.first.background, 0xFFEEEEEE);
+    });
+
+    test('F3: linha de baixo de tabela colapsada no fim do capítulo', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><table style="border-collapse:collapse"><tr>'
+        '<td style="height:575px;border:1px solid black">c</td></tr></table>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final table = _element(c, 'table');
+      expect(
+        out.pages.last.items.whereType<BoxDecorationItem>().any(
+          (d) => d.node == table && d.sides[2].width == 1,
+        ),
+        isTrue,
+      );
+      // Sem a última página (o filtro antigo a descartava), a linha de
+      // baixo some e o verificador acusa a tabela.
+      final r = _check(
+        c,
+        out.pages.sublist(0, out.pages.length - 1),
+        out.diagnostics,
+      );
+      expect(r.violations.map((v) => (v.kind, v.node)), [
+        (ConservationKind.decorationMissing, table),
+      ]);
+    });
+
+    test('F4: padding-bottom maior que a página é fragmentado e a borda de '
+        'baixo aparece', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="padding-bottom:600px;border-bottom:4px solid red;'
+        'background-color:#eee"><p>x</p></div>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      expect(out.pages, hasLength(2));
+      final div = _element(c, 'div');
+      final end = out.pages.last.items.whereType<BoxDecorationItem>().single;
+      expect(end.node, div);
+      expect(end.sides[2].width, 4);
+      expect(end.rect.bottom, lessThanOrEqualTo(out.pages.last.clip.bottom));
+      // Uma só caixa passando da página (como antes): a borda de baixo fica
+      // fora do recorte e o verificador acusa.
+      final first = out.pages.first;
+      final start = first.items.whereType<BoxDecorationItem>().single;
+      final whole = BoxDecorationItem(
+        LayoutRect(
+          start.rect.left,
+          start.rect.top,
+          start.rect.width,
+          start.rect.height + end.rect.height,
+        ),
+        start.background,
+        [start.sides[0], start.sides[1], end.sides[2], start.sides[3]],
+        start.radii,
+        node: div,
+      );
+      final pages = [
+        PageContent(
+          paragraphs: first.paragraphs,
+          items: [
+            for (final i in first.items) i is BoxDecorationItem ? whole : i,
+          ],
+          positions: first.positions,
+          clip: first.clip,
+          background: first.background,
+          start: first.start,
+        ),
+      ];
+      final r = _check(c, pages, out.diagnostics);
+      expect(r.violations.map((v) => (v.kind, v.node)), [
+        (ConservationKind.decorationMissing, div),
+      ]);
+    });
+
+    test('P1: BoxDecorationItem traz o nó de origem', () {
+      final (:c, :out) = _layout(
+        '<div style="border:1px solid"><img src="a.png" '
+        'style="display:block;border:1px solid"/></div>'
+        '<table style="background-color:#eee"><tr style="background-color:'
+        '#ddd"><td style="background-color:#ccc">a</td></tr></table>'
+        '<table style="border-collapse:collapse"><tr>'
+        '<td style="border:1px solid">b</td></tr></table>',
+      );
+      final nodes = {
+        for (final d in out.pages.single.items.whereType<BoxDecorationItem>())
+          d.node,
+      };
+      final tables = _elements(c, 'table');
+      expect(nodes, {
+        _element(c, 'div'),
+        _element(c, 'img'),
+        tables[0],
+        _element(c, 'tr'),
+        _element(c, 'td'),
+        // Os trechos das bordas colapsadas são da tabela.
+        tables[1],
+      });
+    });
+
+    test('P2: layout.oversizedContent aponta o nó cortado', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="font-size:700px">x</div>',
+      );
+      final cut = out.diagnostics
+          .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+          .toList();
+      expect(cut, isNotEmpty);
+      expect(cut.map((d) => nodeOfLocation(d.location)).toSet(), {
+        _element(c, 'div'),
+      });
+    });
+  });
+
+  group('Task 21b: verificador exato por nó', () {
+    test('fragmento do meio de uma caixa partida que some', () {
+      final (:c, :out) = _layout(
+        '<div style="background-color:#eee">'
+        '${'<p>${wordsForLines(1)}</p>' * 70}</div>',
+      );
+      expect(out.pages.length, greaterThanOrEqualTo(3));
+      final div = _element(c, 'div');
+      final pages = [
+        for (var i = 0; i < out.pages.length; i++)
+          i == 1
+              ? _copy(
+                  out.pages[i],
+                  keepItem: (it) =>
+                      !(it is BoxDecorationItem && it.node == div),
+                )
+              : out.pages[i],
+      ];
+      final r = _check(c, pages);
+      expect(r.violations.map((v) => (v.kind, v.node)), [
+        (ConservationKind.decorationMissing, div),
+      ]);
+      expect(r.violations.single.reason, contains('fragmento ausente'));
+    });
+
+    test('bloco vazio de altura 0 (margens colapsam através dele) não é '
+        'cobrado; com conteúdo, é', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="background-color:red"></div>'
+        '<div style="border-left:3px solid"><span></span></div>'
+        '<div style="background-color:#eee"><p>b</p></div>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final full = _elements(c, 'div')[2];
+      final pages = [
+        for (final p in out.pages)
+          _copy(
+            p,
+            keepItem: (it) => !(it is BoxDecorationItem && it.node == full),
+          ),
+      ];
+      final r = _check(c, pages);
+      expect(r.violations.map((v) => (v.kind, v.node)), [
+        (ConservationKind.decorationMissing, full),
+      ]);
     });
   });
 }

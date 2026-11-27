@@ -375,13 +375,14 @@ _Res _check(String src, double width, double h, bool hyph) {
       res.problems.add('p$i página vazia');
     }
     // Página sem texto nem imagem: só vale se alguma caixa decorada começa
-    // nela (tabela de células vazias, <hr>, div decorada — Fix round 2).
-    // Só continuações (no topo da página, sem borda de cima: o resto de
-    // uma caixa cortada, bordas de célula repetidas) é problema.
+    // nela (tabela de células vazias, <hr>, div decorada — Fix round 2) ou
+    // termina nela com a borda de baixo (o fim de uma caixa — Task 21b).
+    // Só continuações (no topo da página, sem borda de cima nem de baixo:
+    // o meio de uma caixa cortada, bordas de célula repetidas) é problema.
     if (!page.items.any((e) => e is TextLinesItem || e is ImageItem) &&
         !page.positions.any((p) => p.end > p.start)) {
       final starts = page.items.whereType<BoxDecorationItem>().any(
-        (d) => d.rect.top > eps || d.sides[0].width > 0,
+        (d) => d.rect.top > eps || d.sides[0].width > 0 || d.sides[2].width > 0,
       );
       if (!starts) res.problems.add('p$i página só com continuação de bordas');
     }

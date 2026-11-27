@@ -110,9 +110,22 @@ final class BorderSide {
 /// topo-esquerda, topo-direita, baixo-direita, baixo-esquerda. Uma caixa
 /// partida entre páginas tem um item por página, sem a borda do lado do
 /// corte.
+///
+/// [node] é o elemento de origem na `DocumentTree` (o bloco, a célula, a
+/// linha ou a tabela; os trechos das bordas colapsadas são da tabela), para
+/// o SP7 e o verificador de conservação conferirem cada caixa.
 final class BoxDecorationItem extends PaintItem {
   /// Cria o item.
-  const BoxDecorationItem(this.rect, this.background, this.sides, this.radii);
+  const BoxDecorationItem(
+    this.rect,
+    this.background,
+    this.sides,
+    this.radii, {
+    required this.node,
+  });
+
+  /// Elemento de origem (−1 se a caixa não vem de um elemento).
+  final int node;
 
   /// Caixa de borda.
   final LayoutRect rect;
@@ -128,7 +141,7 @@ final class BoxDecorationItem extends PaintItem {
 
   @override
   String toString() =>
-      'BoxDecorationItem($rect, '
+      'BoxDecorationItem(nó $node, $rect, '
       'fundo ${background?.toRadixString(16)}, $sides)';
 }
 

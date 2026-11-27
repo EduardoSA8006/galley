@@ -740,23 +740,12 @@ void main() {
           hasLength(g.height > 0 ? 1 : 0),
           reason: '$html (página $page)',
         );
-        // Conservação de elementos (Task 21) no fluxo paginado inteiro.
-        // Falhas conhecidas (relatório da Task 21), toleradas só aqui: o
-        // fundo/borda da própria `<table>` some quando a página fica só com
-        // ele (filtro de páginas só com decoração, em correção na Task 11)
-        // ou quando o topo da grade (borda + `border-spacing`) passa da
-        // página. Qualquer outra falha reprova.
+        // Conservação de elementos (Task 21) no fluxo paginado inteiro, sem
+        // tolerância (Task 21b).
         final out = paginate(c.document, c.styled, height: page);
         final kept = conservationOf(c, out.pages, out.diagnostics);
-        final table = _firstTable(c).node;
-        final fresh = kept.violations.where(
-          (v) =>
-              !(v.kind == ConservationKind.decorationMissing &&
-                  v.nodes.isNotEmpty &&
-                  v.nodes.every((n) => n == table)),
-        );
         conserved.add(
-          fresh.isEmpty ? null : '$html (página $page): ${fresh.take(3)}',
+          kept.ok ? null : '$html (página $page): ${kept.violations.take(3)}',
         );
       }
       final broken = conserved.whereType<String>().toList();

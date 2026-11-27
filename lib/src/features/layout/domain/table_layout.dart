@@ -1547,6 +1547,8 @@ final class TableFragmenter {
     required double fragmentainerHeight,
     this.sink = const NullDiagnosticSink(),
     this.location,
+    this.rowLocation,
+    this.cellLocation,
   }) : _pageHeight = fragmentainerHeight.isFinite && fragmentainerHeight > 0
            ? fragmentainerHeight
            : double.infinity {
@@ -1593,7 +1595,7 @@ final class TableFragmenter {
             message:
                 'linha de tabela mais alta que $_kMaxRowPages páginas: '
                 'limitada',
-            location: location,
+            location: _locationOf(r),
           ),
         );
         break;
@@ -1614,6 +1616,19 @@ final class TableFragmenter {
 
   /// Local dos diagnósticos (caminho do documento).
   final String? location;
+
+  /// Local do diagnóstico da linha `row` da tabela (−1: a legenda) — o nó
+  /// cortado; sem ele, [location].
+  final String? Function(int row)? rowLocation;
+
+  /// Local do diagnóstico da célula `cell` (índice em
+  /// `TableGeometry.cells`) com um item recortado; sem ele, [location].
+  final String? Function(int cell)? cellLocation;
+
+  String? _locationOf(int row) => rowLocation?.call(row) ?? location;
+
+  /// Células com item recortado já relatado.
+  final Set<int> _clippedCells = {};
 
   final double _pageHeight;
 
@@ -1716,6 +1731,16 @@ final class TableFragmenter {
         // sobra recortada não ocupa espaço (os itens seguintes sobem).
         k++;
         final spill = bottom - f1;
+        if (spill > _kBreakEpsilon && _clippedCells.add(cell)) {
+          sink.report(
+            Diagnostic(
+              severity: DiagnosticSeverity.info,
+              code: DiagnosticCodes.layoutOversizedContent,
+              message: 'item de célula mais alto que a página: recortado',
+              location: cellLocation?.call(cell) ?? location,
+            ),
+          );
+        }
         _shift[cell] -= spill;
         _compressed[cell] += spill;
         break;
@@ -1780,7 +1805,7 @@ final class TableFragmenter {
             ? 'linha de tabela maior que a página partida entre os itens '
                   'das células'
             : 'legenda de tabela maior que a página recortada',
-        location: location,
+        location: _locationOf(row),
       ),
     );
   }

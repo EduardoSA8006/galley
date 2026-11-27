@@ -232,8 +232,13 @@ final class SourceMap {
   }
 }
 
-/// Base e anotação de um ruby, já como parágrafos (medidos em linha única).
-typedef RubyText = ({ParagraphSpec base, ParagraphSpec annotation});
+/// Base e anotação de um ruby, já como parágrafos (medidos em linha única),
+/// e a ligação do texto da base com o documento (a anotação é texto gerado).
+typedef RubyText = ({
+  ParagraphSpec base,
+  SourceMap baseSource,
+  ParagraphSpec annotation,
+});
 
 /// Tamanho de uma caixa atômica em linha (imagem, `inline-block`), dado
 /// pelo chamador; [baseline] é a distância do topo à linha de base.
@@ -255,6 +260,7 @@ final class InlineParagraph {
     required this.rubies,
     required this.rubyTexts,
     required this.shifted,
+    required this.shiftedSources,
     required this.indent,
     this.firstLineStyle,
     this.noWrap = false,
@@ -278,6 +284,10 @@ final class InlineParagraph {
   /// Trechos com `vertical-align` deslocado (`super`, `sub`, comprimento),
   /// cada um um parágrafo de uma linha pintado dentro do seu placeholder.
   final List<ParagraphSpec> shifted;
+
+  /// Ligação do texto de cada trecho de [shifted] com o documento
+  /// (paralelo a ele).
+  final List<SourceMap> shiftedSources;
 
   /// Deslocamento que o bloco aplica à primeira linha: o `text-indent`
   /// **negativo** (o positivo já está no placeholder `indent`); 0 sem recuo
@@ -441,6 +451,7 @@ final class _Context {
   final List<RubySegment> rubies = [];
   final List<RubyText> rubyTexts = [];
   final List<ParagraphSpec> shifted = [];
+  final List<SourceMap> shiftedSources = [];
 
   final Map<int, String?> _declaredLang = {};
   final Map<(int, int, String?), TextStyleSpec> _specs = {};
@@ -584,6 +595,7 @@ final class _Context {
       rubies: List.unmodifiable(rubies),
       rubyTexts: List.unmodifiable(rubyTexts),
       shifted: List.unmodifiable(shifted),
+      shiftedSources: List.unmodifiable(shiftedSources),
       indent: indent,
       firstLineStyle: firstLineIndex == null
           ? null
@@ -1011,15 +1023,16 @@ final class _Flow {
   static double _finite(double? v) => v != null && v.isFinite ? v : 0;
 
   /// Sub-parágrafo de uma linha sobre `segments[from, to)` com o estilo
-  /// [style] (de [element]) aberto.
-  ParagraphSpec _subParagraph(
+  /// [style] (de [element]) aberto, e a ligação do texto dele com o
+  /// documento (para as posições do que ele mostra).
+  (ParagraphSpec, SourceMap) _subParagraph(
     List<InlineSegment> segments,
     int from,
     int to,
     int element,
     int style,
   ) {
-    final sink = _TextSink(track: false);
+    final sink = _TextSink(track: true);
     final flow =
         _Flow(ctx, sink, _currentStyle, _currentDecoration, _elements.last)
           .._push(element, style)
@@ -1027,7 +1040,7 @@ final class _Flow {
     // Começa a sub-linha numa base inteira (outro deslocamento dentro dela
     // vale como `baseline`).
     flow.run(segments, from, to, allowShift: false);
-    return sink.toSpec(
+    final spec = sink.toSpec(
       direction: TextDirectionSpec.ltr,
       align: TextAlignSpec.start,
       baseStyle: ctx.specOf(
@@ -1036,6 +1049,7 @@ final class _Flow {
         ctx.languageOf(element),
       ),
     );
+    return (spec, sink.toSourceMap(element));
   }
 
   void _shift(
@@ -1046,7 +1060,7 @@ final class _Flow {
     int style,
   ) {
     final parentSize = _px(ctx.styleAt(_currentStyle)[PropertyId.fontSize]);
-    final spec = _subParagraph(segments, from, to, element, style);
+    final (spec, source) = _subParagraph(segments, from, to, element, style);
     final m = ctx.measureLine(spec);
     final v = ctx.styleAt(style)[PropertyId.verticalAlign];
     double baseline;
@@ -1061,6 +1075,7 @@ final class _Flow {
     }
     final ref = ctx.shifted.length;
     ctx.shifted.add(spec);
+    ctx.shiftedSources.add(source);
     _object(
       PlaceholderSpec(
         width: m.width,
@@ -1075,7 +1090,13 @@ final class _Flow {
 
   void _ruby(RubySegment s) {
     final rubyStyle = _Context._styleIndexOf(ctx.styled, s.element);
-    final base = _subParagraph(s.base, 0, s.base.length, s.element, rubyStyle);
+    final (base, baseSource) = _subParagraph(
+      s.base,
+      0,
+      s.base.length,
+      s.element,
+      rubyStyle,
+    );
     final annotationSink = _TextSink(track: false);
     _Flow(
       ctx,
@@ -1105,7 +1126,11 @@ final class _Flow {
     final a = ctx.measureLine(annotation);
     final ref = ctx.rubies.length;
     ctx.rubies.add(s);
-    ctx.rubyTexts.add((base: base, annotation: annotation));
+    ctx.rubyTexts.add((
+      base: base,
+      baseSource: baseSource,
+      annotation: annotation,
+    ));
     _object(
       PlaceholderSpec(
         width: math.max(b.width, a.width),

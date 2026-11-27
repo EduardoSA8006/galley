@@ -40,12 +40,17 @@
 ///   (como texto gerado); sem `alt`, é exceção;
 /// - **fundos e bordas** de blocos, `inline-block`, legendas, tabelas,
 ///   células (só o fundo com bordas colapsadas), linhas (só o fundo) e
-///   imagens: contagem de [BoxDecorationItem] por assinatura (fundo, borda
-///   esquerda, borda direita — os lados que um corte de página não muda) ≥
-///   a de caixas esperadas; e, para quem tem borda de cima (de baixo), a
-///   contagem dos itens com essa borda — o primeiro (último) fragmento — ≥
-///   a esperada. O item não traz o nó, então a perda de um fragmento do
-///   meio de uma caixa partida sem bordas não é vista;
+///   imagens, **por nó** ([BoxDecorationItem.node]): cada caixa esperada tem
+///   itens visíveis (no recorte) em páginas seguidas, sem buraco no meio
+///   (um fragmento do meio que some é visto); um deles com a assinatura
+///   dela (fundo, borda esquerda, borda direita — os lados que um corte de
+///   página não muda); e, com borda de cima (de baixo), um com essa borda
+///   (o primeiro — o último — fragmento). Tabela com bordas colapsadas:
+///   além do fundo, as linhas de fora da grade dos lados em que a própria
+///   tabela tem borda (a de baixo é o lado de baixo do trecho). Um bloco
+///   vazio que colapsa as margens através de si (sem borda nem padding em
+///   cima e embaixo, sem altura e sem nada visível dentro) tem altura 0 e
+///   não pinta nada: não é cobrado;
 /// - **marcadores de lista**: [ListMarkerItem] por estilo do item ≥ itens
 ///   de lista visíveis com marcador;
 /// - **texto gerado** (`::before`/`::after`, `alt` em lugar da imagem,
@@ -61,9 +66,9 @@
 /// (fora do escopo do SP5), então não são cobrados.
 ///
 /// Exceções: um `layout.oversizedContent` (corte de último recurso) torna
-/// as faltas (não as repetições) exceções, listadas com o motivo. O
-/// diagnóstico não traz o nó, então vale para o capítulo todo — passe só
-/// os diagnósticos do capítulo verificado.
+/// exceções, listadas com o motivo, as faltas (não as repetições) **do nó
+/// cortado e da subárvore dele** — o nó vem na `location` do diagnóstico
+/// (`nodeLocation`); sem nó, o diagnóstico não abre exceção nenhuma.
 ///
 /// Custo: linear no tamanho do documento mais o das páginas, vezes o
 /// número de comprimentos distintos dos textos gerados; as linhas e as
@@ -83,6 +88,7 @@ import 'package:galley/src/features/layout/domain/box_builder.dart'
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
+import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
@@ -124,16 +130,11 @@ enum ConservationKind {
 @internal
 final class ConservationIssue {
   /// Cria a falha.
-  const ConservationIssue(this.node, this.kind, this.reason, {List<int>? nodes})
-    : nodes = nodes ?? const [];
+  const ConservationIssue(this.node, this.kind, this.reason);
 
   /// Nó da `DocumentTree` (o elemento, ou o nó de texto); −1 se não se
   /// sabe.
   final int node;
-
-  /// Todos os nós candidatos, quando a falha vale para um grupo que não se
-  /// distingue (decorações conferidas por contagem); vazio nos demais.
-  final List<int> nodes;
 
   /// O tipo.
   final ConservationKind kind;
@@ -265,13 +266,46 @@ final class _Image {
 
 /// Caixa decorada esperada.
 final class _Deco {
-  _Deco(this.node, this.background, this.sides);
+  _Deco(this.node, this.background, this.sides, {this.collapsed = false});
 
   final int node;
   final int? background;
-  final List<BorderSide> sides;
 
-  (int?, BorderSide, BorderSide) get key => (background, sides[3], sides[1]);
+  /// Os lados (topo, direita, baixo, esquerda). Tabela com bordas
+  /// colapsadas ([collapsed]): os da própria tabela, que cobram as linhas
+  /// de fora da grade.
+  final List<BorderSide> sides;
+  final bool collapsed;
+
+  /// Caixa que pode ter altura 0 (bloco que colapsa as margens através de
+  /// si): só é cobrada se algo visível entrar nela.
+  bool mayCollapse = false;
+
+  /// Cobrada (falso: bloco vazio de altura 0, ou imagem ilegível).
+  bool expected = true;
+
+  /// Tabela com bordas colapsadas cuja linha de baixo da grade tem
+  /// largura (borda de baixo da tabela, da última linha, do grupo dela ou
+  /// de uma célula dela).
+  bool bottomLine = false;
+}
+
+/// Elemento aberto no percurso, para decidir na saída se um bloco que pode
+/// ter altura 0 ficou vazio.
+final class _Open {
+  _Open(this.element, this.contentBefore, this.deco, {required this.content});
+
+  final int element;
+
+  /// O contador de conteúdo visível na entrada.
+  final int contentBefore;
+
+  /// A decoração esperada dele, se pode colapsar (`null` nos demais).
+  final _Deco? deco;
+
+  /// O elemento é conteúdo por si (tem altura ou borda/padding em cima ou
+  /// embaixo, ou forma contexto próprio).
+  final bool content;
 }
 
 /// Linha pintada de uma página: o parágrafo medido, o índice da linha e o
@@ -326,13 +360,24 @@ final class _Checker {
 
   final List<ConservationIssue> _violations = [];
   final List<ConservationIssue> _exceptions = [];
-  String? _oversized;
+
+  /// Nós cortados por `layout.oversizedContent` → o motivo.
+  final Map<int, String> _oversized = {};
+
+  /// Para cada nó já consultado, o motivo do corte que o alcança (dele ou
+  /// de um ancestral), ou `null`.
+  final Map<int, String?> _cutMemo = {};
+
+  /// Quantas coisas visíveis o percurso já registrou (texto, imagem, texto
+  /// gerado, marcador, caixa com altura).
+  int _content = 0;
+  final List<_Open> _opened = [];
 
   ConservationReport run() {
     for (final d in diagnostics) {
-      if (d.code == DiagnosticCodes.layoutOversizedContent) {
-        _oversized ??= d.message;
-      }
+      if (d.code != DiagnosticCodes.layoutOversizedContent) continue;
+      final node = nodeOfLocation(d.location);
+      if (node != null) _oversized.putIfAbsent(node, () => d.message);
     }
     _collect();
     _checkTexts();
@@ -348,26 +393,42 @@ final class _Checker {
     );
   }
 
-  /// Uma falta: exceção se houve corte de último recurso.
-  void _missing(
-    int node,
-    ConservationKind kind,
-    String reason, {
-    List<int>? nodes,
-  }) {
-    final o = _oversized;
+  /// Uma falta: exceção se [node] (ou um ancestral) foi cortado como
+  /// último recurso.
+  void _missing(int node, ConservationKind kind, String reason) {
+    final o = _cutOf(node);
     if (o != null) {
       _exceptions.add(
-        ConservationIssue(
-          node,
-          kind,
-          '$reason (layout.oversizedContent: $o)',
-          nodes: nodes,
-        ),
+        ConservationIssue(node, kind, '$reason (layout.oversizedContent: $o)'),
       );
     } else {
-      _violations.add(ConservationIssue(node, kind, reason, nodes: nodes));
+      _violations.add(ConservationIssue(node, kind, reason));
     }
+  }
+
+  /// O motivo do `layout.oversizedContent` de [node] ou do ancestral mais
+  /// próximo cortado, ou `null` (sobe pelos pais, guardando o resultado no
+  /// caminho: custo amortizado linear).
+  String? _cutOf(int node) {
+    if (_oversized.isEmpty || node < 0) return null;
+    final path = <int>[];
+    String? found;
+    for (var n = node; n >= 0; n = tree.parentOf(n)) {
+      if (_cutMemo.containsKey(n)) {
+        found = _cutMemo[n];
+        break;
+      }
+      path.add(n);
+      final o = _oversized[n];
+      if (o != null) {
+        found = o;
+        break;
+      }
+    }
+    for (final n in path) {
+      _cutMemo[n] = found;
+    }
+    return found;
   }
 
   // ----------------------------------------------------------- estilo
@@ -414,17 +475,20 @@ final class _Checker {
     return null;
   }
 
-  /// A decoração que o layout pintaria para [s] (como `_decoration`).
-  void _deco(
+  /// A decoração que o layout pintaria para [s] (como `_decoration`);
+  /// [collapsed]: tabela com bordas colapsadas (os lados dela cobram as
+  /// linhas de fora da grade).
+  _Deco? _deco(
     int node,
     ComputedStyle s, {
     bool background = true,
     bool borders = true,
+    bool collapsed = false,
   }) {
     final bg = background ? _background(s) : null;
     final sides = List<BorderSide>.filled(4, BorderSide.none);
     var any = false;
-    if (borders) {
+    if (borders || collapsed) {
       for (var i = 0; i < 4; i++) {
         final (w, st, c) = _sideProps[i];
         final px = _px(s[w]);
@@ -440,8 +504,10 @@ final class _Checker {
         any = true;
       }
     }
-    if (bg == null && !any) return;
-    _decos.add(_Deco(node, bg, sides));
+    if (bg == null && !any) return null;
+    final d = _Deco(node, bg, sides, collapsed: collapsed);
+    _decos.add(d);
+    return d;
   }
 
   // --------------------------------------------------------- percurso
@@ -520,6 +586,7 @@ final class _Checker {
         final p = path.removeLast();
         pathFlags.removeLast();
         flags = pathFlags.isEmpty ? rootFlags : pathFlags.last;
+        _exit(p);
         n = tree.nextSiblingOf(p);
         continue;
       }
@@ -533,9 +600,41 @@ final class _Checker {
           n = c;
           continue;
         }
+        _exit(n);
       }
       n = tree.nextSiblingOf(n);
     }
+  }
+
+  /// Fim da subárvore de [n]: um bloco que pode ter altura 0 e ficou sem
+  /// nada visível dentro não é cobrado; os demais contam como conteúdo do
+  /// pai.
+  void _exit(int n) {
+    if (_opened.isEmpty || _opened.last.element != n) return;
+    final o = _opened.removeLast();
+    if (!o.content && _content == o.contentBefore) {
+      o.deco?.expected = false;
+      return;
+    }
+    _content++;
+  }
+
+  /// Comprimento de [v] (px) é 0 (`auto`, nenhum, 0); um percentual sem
+  /// base conhecida conta como não zero.
+  bool _zeroLength(CssValue v) {
+    if (v is! CssLength) return true;
+    final px = _px(v);
+    return px.isFinite && px <= 0;
+  }
+
+  /// Altura mínima por estilo (`height`/`min-height` em px; percentual não
+  /// vale, como no layout).
+  bool _hasMinHeight(ComputedStyle s) {
+    for (final p in const [PropertyId.height, PropertyId.minHeight]) {
+      final px = _px(s[p]);
+      if (px.isFinite && px > 0) return true;
+    }
+    return false;
   }
 
   /// Registra o que [n] deve mostrar; devolve as flags dos filhos, ou
@@ -579,6 +678,7 @@ final class _Checker {
             _Image(n, path, true, tree.attribute(n, Namespaces.none, 'alt')),
           );
           _deco(n, s);
+          _content++;
         }
         return null;
       }
@@ -617,16 +717,19 @@ final class _Checker {
           if (path == null) {
             if (alt != null && alt.trim().isNotEmpty) {
               _generated.add(_Generated(n, alt, 'alt de ${_name(n)}'));
+              _content++;
             }
           } else {
             _images.add(_Image(n, path, true, alt));
             _deco(n, s);
+            _content++;
           }
           return null;
       }
     } else if (ns == Namespaces.svg) {
       if (name == 'svg') {
         if (!hidden) _svg(n, s);
+        _content++;
         return null;
       }
       if (name == 'image') {
@@ -637,6 +740,7 @@ final class _Checker {
             _deco(n, s);
           }
         }
+        _content++;
         return null;
       }
     }
@@ -645,13 +749,27 @@ final class _Checker {
       case CssKeywords.contents:
         return childFlags;
       case CssKeywords.ruby:
+        _content++;
         return childFlags | _inRuby;
       case CssKeywords.tableColumn || CssKeywords.tableColumnGroup:
         return null;
       case CssKeywords.table || CssKeywords.inlineTable:
         if (!hidden) {
-          _deco(n, s, borders: !_collapsed(s));
+          final collapsed = _collapsed(s);
+          final d = _deco(n, s, borders: !collapsed, collapsed: collapsed);
+          if (collapsed) {
+            final bottom = _collapsedBottom(n, s);
+            if (bottom && d == null) {
+              _decos.add(
+                _Deco(n, null, List.filled(4, BorderSide.none), collapsed: true)
+                  ..bottomLine = true,
+              );
+            } else {
+              d?.bottomLine = bottom;
+            }
+          }
         }
+        _content++;
         return childFlags;
       case CssKeywords.tableRowGroup ||
           CssKeywords.tableHeaderGroup ||
@@ -669,15 +787,39 @@ final class _Checker {
           CssKeywords.flowRoot ||
           CssKeywords.inlineBlock ||
           CssKeywords.tableCaption:
+        final before = _content;
+        _Deco? deco;
         if (!hidden) {
-          _deco(n, s);
+          deco = _deco(n, s);
           if (mapped == CssKeywords.listItem) {
             final marker = listMarker(s[PropertyId.listStyleType], 1);
             if (marker != null && marker.trim().isNotEmpty) {
               _markers.putIfAbsent(styled.elementStyles[n], () => []).add(n);
+              _content++;
             }
           }
         }
+        // Bloco que colapsa as margens através de si quando vazio (como
+        // `_closeBlock`): sem contexto próprio, sem borda/padding em cima
+        // e embaixo, sem altura mínima.
+        final overflow = _kw(s, PropertyId.overflow);
+        final collapsible =
+            mapped != CssKeywords.flowRoot &&
+            mapped != CssKeywords.inlineBlock &&
+            mapped != CssKeywords.tableCaption &&
+            !isFloat &&
+            (overflow == CssKeywords.visible ||
+                overflow == CssKeywords.clip ||
+                overflow < 0) &&
+            _zeroLength(s[PropertyId.borderTopWidth]) &&
+            _zeroLength(s[PropertyId.borderBottomWidth]) &&
+            _zeroLength(s[PropertyId.paddingTop]) &&
+            _zeroLength(s[PropertyId.paddingBottom]) &&
+            !_hasMinHeight(s);
+        deco?.mayCollapse = collapsible;
+        _opened.add(
+          _Open(n, before, collapsible ? deco : null, content: !collapsible),
+        );
         _pseudo(n);
         return childFlags;
       default:
@@ -689,6 +831,91 @@ final class _Checker {
   bool _collapsed(ComputedStyle s) =>
       _kw(s, PropertyId.borderCollapse) == CssKeywords.collapse;
 
+  /// Largura da borda de baixo de [s] > 0, e `hidden` (que no modelo
+  /// colapsado suprime a linha).
+  (bool, bool) _bottomOf(ComputedStyle? s) {
+    if (s == null) return (false, false);
+    final hidden = _kw(s, PropertyId.borderBottomStyle) == CssKeywords.hidden;
+    final px = _px(s[PropertyId.borderBottomWidth]);
+    return (!hidden && px.isFinite && px > 0, hidden);
+  }
+
+  /// A linha de baixo da grade da tabela colapsada [table] (estilo [s]) tem
+  /// largura: a borda de baixo da tabela, da última linha (a do primeiro
+  /// `tfoot`, que vai para o fim, ou a última dos demais grupos e linhas
+  /// soltas), do grupo dela ou de uma célula dela — sem `hidden` na tabela,
+  /// na linha ou no grupo. Percorre só os grupos, as linhas e as células.
+  bool _collapsedBottom(int table, ComputedStyle s) {
+    final (own, ownHidden) = _bottomOf(s);
+    if (ownHidden) return false;
+    var footer = -1;
+    var lastRow = -1;
+    var lastGroup = -1;
+    var footerRow = -1;
+    var header = -1;
+    for (var c = tree.firstChildOf(table); c != -1; c = tree.nextSiblingOf(c)) {
+      if (tree.kindOf(c) != NodeKind.element) continue;
+      final cs = _style(c);
+      if (cs == null) continue;
+      final d = _kw(cs, PropertyId.display);
+      if (d == CssKeywords.tableRow) {
+        lastRow = c;
+        lastGroup = -1;
+        continue;
+      }
+      final isFooter = d == CssKeywords.tableFooterGroup;
+      final isHeader = d == CssKeywords.tableHeaderGroup;
+      if (!isFooter && !isHeader && d != CssKeywords.tableRowGroup) continue;
+      var row = -1;
+      for (var r = tree.firstChildOf(c); r != -1; r = tree.nextSiblingOf(r)) {
+        if (tree.kindOf(r) != NodeKind.element) continue;
+        final rs = _style(r);
+        if (rs != null && _kw(rs, PropertyId.display) == CssKeywords.tableRow) {
+          row = r;
+        }
+      }
+      if (row == -1) continue;
+      if (isFooter && footer == -1) {
+        footer = c;
+        footerRow = row;
+      } else if (isHeader && header == -1) {
+        // O primeiro `thead` vai para o topo: só é o último sem outros.
+        header = c;
+        if (lastRow == -1) {
+          lastRow = row;
+          lastGroup = c;
+        }
+      } else {
+        lastRow = row;
+        lastGroup = c;
+      }
+    }
+    if (footer != -1) {
+      lastRow = footerRow;
+      lastGroup = footer;
+    }
+    if (lastRow == -1) return own;
+    final (rowBottom, rowHidden) = _bottomOf(_style(lastRow));
+    final (groupBottom, groupHidden) = lastGroup == -1
+        ? (false, false)
+        : _bottomOf(_style(lastGroup));
+    if (rowHidden || groupHidden) return false;
+    if (own || rowBottom || groupBottom) return true;
+    for (
+      var cell = tree.firstChildOf(lastRow);
+      cell != -1;
+      cell = tree.nextSiblingOf(cell)
+    ) {
+      if (tree.kindOf(cell) != NodeKind.element) continue;
+      final cs = _style(cell);
+      if (cs == null || _kw(cs, PropertyId.display) != CssKeywords.tableCell) {
+        continue;
+      }
+      if (_bottomOf(cs).$1) return true;
+    }
+    return false;
+  }
+
   void _text(int n, int flags) {
     final parent = tree.parentOf(n);
     final s = _style(parent);
@@ -697,14 +924,21 @@ final class _Checker {
     if (_hidden(s) || flags & _zeroBox != 0) return;
     final fs = s[PropertyId.fontSize];
     if (fs is CssLength && _px(fs) == 0) return;
+    final t = tree.textOf(n);
     if (flags & _inAnnotation != 0) {
-      final t = tree.textOf(n);
       if (t.trim().isNotEmpty) {
         _generated.add(_Generated(n, t, 'anotação de ruby'));
+        _content++;
       }
       return;
     }
     _texts.add(n);
+    for (var k = 0; k < t.length; k++) {
+      if (!_blank(t.codeUnitAt(k))) {
+        _content++;
+        break;
+      }
+    }
   }
 
   void _pseudo(int element) {
@@ -719,6 +953,7 @@ final class _Checker {
       _generated.add(
         _Generated(element, text, '::${kind.name} de ${_name(element)}'),
       );
+      _content++;
     }
   }
 
@@ -1140,74 +1375,118 @@ final class _Checker {
       final i = d.message.indexOf(': ');
       if (i >= 0) unreadable.add(d.message.substring(i + 2));
     }
-    final skip = <int>{
-      for (final im in _images)
-        if (im.path != null && unreadable.contains(im.path)) im.node,
-    };
-    final expected = <(int?, BorderSide, BorderSide), List<_Deco>>{};
-    for (final d in _decos) {
-      if (skip.contains(d.node)) continue;
-      expected.putIfAbsent(d.key, () => []).add(d);
-    }
-    final all = <(int?, BorderSide, BorderSide), int>{};
-    final tops = <(int?, BorderSide, BorderSide, BorderSide), int>{};
-    final bottoms = <(int?, BorderSide, BorderSide, BorderSide), int>{};
-    for (final page in pages) {
-      for (final item in page.items) {
-        if (item is! BoxDecorationItem) continue;
-        final key = (item.background, item.sides[3], item.sides[1]);
-        if (!expected.containsKey(key)) continue;
-        all[key] = (all[key] ?? 0) + 1;
-        final (bg, l, r) = key;
-        final top = (bg, l, r, item.sides[0]);
-        tops[top] = (tops[top] ?? 0) + 1;
-        final bottom = (bg, l, r, item.sides[2]);
-        bottoms[bottom] = (bottoms[bottom] ?? 0) + 1;
+    for (final im in _images) {
+      if (im.path == null || !unreadable.contains(im.path)) continue;
+      for (final d in _decos) {
+        if (d.node == im.node) d.expected = false;
       }
     }
-    for (final MapEntry(:key, value: list) in expected.entries) {
-      final have = all[key] ?? 0;
-      if (have < list.length) {
-        _decoMissing(list, '${list.length} caixa(s) e $have item(ns)');
+    final wanted = <int, _Deco>{
+      for (final d in _decos)
+        if (d.expected) d.node: d,
+    };
+    if (wanted.isEmpty) return;
+    // Itens visíveis de cada caixa esperada: a página, o item, se o lado
+    // de baixo e o de cima ficam dentro do recorte.
+    final found = <int, List<(int, BoxDecorationItem, bool, bool)>>{};
+    for (var pi = 0; pi < pages.length; pi++) {
+      final page = pages[pi];
+      for (final item in page.items) {
+        if (item is! BoxDecorationItem || !wanted.containsKey(item.node)) {
+          continue;
+        }
+        final r = item.rect;
+        if (!_decoShown(r, page.clip)) continue;
+        const eps = 0.5;
+        (found[item.node] ??= []).add((
+          pi,
+          item,
+          r.top + r.height <= page.clip.bottom + eps,
+          r.top >= page.clip.top - eps,
+        ));
+      }
+    }
+    for (final d in wanted.values) {
+      final items = found[d.node];
+      if (items == null) {
+        _decoMissing(d, 'nenhum item visível');
         continue;
       }
-      // Primeiro e último fragmentos, pelas bordas de cima e de baixo.
-      final wantTop = <BorderSide, List<_Deco>>{};
-      final wantBottom = <BorderSide, List<_Deco>>{};
-      for (final d in list) {
-        if (d.sides[0].width > 0) {
-          wantTop.putIfAbsent(d.sides[0], () => []).add(d);
-        }
-        if (d.sides[2].width > 0) {
-          wantBottom.putIfAbsent(d.sides[2], () => []).add(d);
+      // Páginas seguidas: um fragmento do meio que some deixa um buraco
+      // (só quando o meio pinta algo: fundo, ou borda dos lados fora do
+      // modelo colapsado).
+      final middle =
+          d.background != null ||
+          (!d.collapsed && (d.sides[1].width > 0 || d.sides[3].width > 0));
+      for (var k = 1; middle && k < items.length; k++) {
+        final gap = items[k].$1 - items[k - 1].$1;
+        if (gap > 1) {
+          _decoMissing(
+            d,
+            'fragmento ausente entre as páginas ${items[k - 1].$1} e '
+            '${items[k].$1}',
+          );
+          break;
         }
       }
-      final (bg, l, r) = key;
-      for (final MapEntry(key: side, value: ds) in wantTop.entries) {
-        final n = tops[(bg, l, r, side)] ?? 0;
-        if (n < ds.length) {
-          _decoMissing(ds, '${ds.length} começo(s) com borda e $n item(ns)');
+      if (d.collapsed) {
+        // Tabela com bordas colapsadas: o fundo e as linhas de fora da
+        // grade dos lados em que ela tem borda (o traço é centrado na linha
+        // e pode passar do recorte: basta aparecer).
+        if (d.background != null &&
+            !items.any((e) => e.$2.background == d.background)) {
+          _decoMissing(d, 'sem o fundo');
         }
+        if (d.sides[0].width > 0 &&
+            !items.any((e) => e.$2.sides[0].width > 0)) {
+          _decoMissing(d, 'sem a linha de cima da grade');
+        }
+        if (d.bottomLine && !items.any((e) => e.$2.sides[2].width > 0)) {
+          _decoMissing(d, 'sem a linha de baixo da grade');
+        }
+        if ((d.sides[1].width > 0 || d.sides[3].width > 0) &&
+            !items.any((e) => e.$2.sides[3].width > 0)) {
+          _decoMissing(d, 'sem as linhas dos lados da grade');
+        }
+        continue;
       }
-      for (final MapEntry(key: side, value: ds) in wantBottom.entries) {
-        final n = bottoms[(bg, l, r, side)] ?? 0;
-        if (n < ds.length) {
-          _decoMissing(ds, '${ds.length} fim(ns) com borda e $n item(ns)');
-        }
+      final signature = items.any(
+        (e) =>
+            e.$2.background == d.background &&
+            e.$2.sides[1] == d.sides[1] &&
+            e.$2.sides[3] == d.sides[3],
+      );
+      if (!signature) {
+        _decoMissing(d, 'nenhum item com o fundo e os lados esperados');
+        continue;
+      }
+      if (d.sides[0].width > 0 &&
+          !items.any((e) => e.$2.sides[0] == d.sides[0] && e.$4)) {
+        _decoMissing(d, 'sem o começo (borda de cima) na página');
+      }
+      if (d.sides[2].width > 0 &&
+          !items.any((e) => e.$2.sides[2] == d.sides[2] && e.$3)) {
+        _decoMissing(d, 'sem o fim (borda de baixo) na página');
       }
     }
   }
 
-  void _decoMissing(List<_Deco> list, String counts) {
-    final d = list.first;
-    final names = list.take(5).map((d) => '${_name(d.node)}#${d.node}');
+  /// Fundo/borda em [r] aparece na página de recorte [clip] (na vertical);
+  /// um item de altura 0 conta se está dentro.
+  static bool _decoShown(LayoutRect r, LayoutRect clip) {
+    const eps = 0.5;
+    if (r.height <= 0) {
+      return r.top >= clip.top - eps && r.top <= clip.bottom + eps;
+    }
+    return r.top + r.height > clip.top + 0.01 && r.top < clip.bottom - 0.01;
+  }
+
+  void _decoMissing(_Deco d, String what) {
     _missing(
       d.node,
       ConservationKind.decorationMissing,
-      'fundo/borda (fundo ${d.background?.toRadixString(16)}, '
-      'esq. ${d.sides[3]}, dir. ${d.sides[1]}): $counts — '
-      '${names.join(', ')}${list.length > 5 ? '...' : ''}',
-      nodes: [for (final d in list) d.node],
+      'fundo/borda de ${_name(d.node)}#${d.node} '
+      '(fundo ${d.background?.toRadixString(16)}, lados ${d.sides}): $what',
     );
   }
 

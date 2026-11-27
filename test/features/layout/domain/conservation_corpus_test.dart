@@ -34,26 +34,6 @@ const List<String> _books = [
   'epub2-ncx',
 ];
 
-/// Falhas reais já conhecidas (relatório da Task 21), por documento: o
-/// texto dentro de `vertical-align` (`sup`, `sub`, chamada de nota) e a
-/// base de `ruby` são pintados num parágrafo à parte e ficam sem
-/// `PositionSpan` (o SP7 não os mapeia). O teste falha se aparecer outra
-/// falha **ou** se uma destas sumir (então tire-a daqui).
-const Map<String, Set<(ConservationKind, int)>> _known = {
-  'typography/cap1.xhtml': {
-    (ConservationKind.textHole, 30), // H<sub>2</sub>O
-    (ConservationKind.textHole, 33), // x<sup>2</sup>
-  },
-  'notes/cap1.xhtml': {
-    (ConservationKind.textHole, 21), // a.noteref (vertical-align: super)
-    (ConservationKind.textHole, 24),
-    (ConservationKind.textHole, 30),
-  },
-  'cjk/cap1.xhtml': {
-    (ConservationKind.textHole, 24), // <ruby>微笑<rt>ほほえ</rt></ruby>
-  },
-};
-
 Directory _corpusRoot() {
   var dir = Directory.current.absolute;
   while (true) {
@@ -115,17 +95,9 @@ void main() {
             documentPath: document.path,
           );
           expect(report.generatedChecked, isTrue);
-          final known = _known[path] ?? const {};
-          final got = {for (final v in report.violations) (v.kind, v.node)};
-          final fresh = report.violations
-              .where((v) => !known.contains((v.kind, v.node)))
-              .toList();
-          if (fresh.isNotEmpty) {
-            failures.add('$path @ $width: ${fresh.join('; ')}');
-          }
-          final fixed = known.difference(got);
-          if (fixed.isNotEmpty) {
-            failures.add('$path @ $width: conhecidas que sumiram $fixed');
+          // Sem tolerância (Task 21b): nenhuma falha.
+          if (!report.ok) {
+            failures.add('$path @ $width: ${report.violations.join('; ')}');
           }
         }
       }
