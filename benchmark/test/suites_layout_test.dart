@@ -9,7 +9,7 @@ final _idFormat = RegExp(r'^[a-z0-9][a-z0-9/._-]{0,127}$');
 
 void main() {
   final ids = <String>[
-    'layout/chapter-large-1mib',
+    'layout/chapter-large-256kib',
     'layout/repaginate-font-size',
     'layout/fragment-many-breaks',
     'layout/table-large',

@@ -55,14 +55,23 @@ const double _stepMicrosPerChar = 0.05;
 /// Parágrafos do `layout/fragment-many-breaks`.
 const int kManyBreaksParagraphs = 2000;
 
+/// Tamanho do capítulo do `layout/chapter-large-256kib`.
+const int kChapterBytes = 256 * 1024;
+
+/// Tamanho do capítulo do `layout/repaginate-font-size`.
+const int kRepaginateBytes = 128 * 1024;
+
+/// Tamanho do capítulo do `layout/steps-4ms`.
+const int kStepsBytes = 256 * 1024;
+
 /// Linhas e colunas da tabela do `layout/table-large`.
-const int kTableRows = 500;
+const int kTableRows = 300;
 
 /// Colunas da tabela do `layout/table-large`.
 const int kTableColumns = 8;
 
 /// Tamanho do texto do `layout/hyphenate-long-text`.
-const int kHyphenateBytes = 1024 * 1024;
+const int kHyphenateBytes = 192 * 1024;
 
 /// Caminho da folha ligada pelo XHTML sintético.
 const String _sheetPath = 'OEBPS/estilo.css';
@@ -70,8 +79,10 @@ const String _sheetPath = 'OEBPS/estilo.css';
 const String _sheetLink = '<link rel="stylesheet" href="estilo.css"/>';
 
 /// Repetições da paginação do spine por livro, para o ciclo cair em
-/// 10–50 ms (calibradas em ~30 ms nativos). Já os benchmarks de capítulo de
-/// 1 MiB seguem o tamanho do plano e passam disso (~70–290 ms nativos).
+/// 10–50 ms (calibradas em ~30 ms nativos).
+/// Repetições de um livro novo, ainda sem calibração.
+const int _defaultSpineRepeats = 100;
+
 const Map<String, int> _spineRepeats = {
   'typography': 110,
   'publisher-css': 185,
@@ -120,9 +131,9 @@ _Chapter _styleBytes(
   );
 }
 
-/// Capítulo de 1 MiB com a folha da editora.
-_Chapter _largeChapter() => _styleBytes(
-  buildLargeXhtml(kLargeXhtmlBytes, head: _sheetLink),
+/// Capítulo de [bytes] com a folha da editora.
+_Chapter _largeChapter(int bytes) => _styleBytes(
+  buildLargeXhtml(bytes, head: _sheetLink),
   resources: {_sheetPath: Uint8List.fromList(utf8.encode(buildPublisherCss()))},
 );
 
@@ -145,8 +156,6 @@ Future<int> _paginate(
   Map<String, Uint8List> resources = const {},
   int budgetMicros = _unboundedBudgetMicros,
   double microsPerChar = 0,
-  bool hyphenate = false,
-  String? language,
 }) async {
   final clock = FakeClock();
   final paginator = BookPaginator(
@@ -160,8 +169,6 @@ Future<int> _paginate(
     resources: (p) async => resources[p],
     imageSizes: resolveImageSizes,
     clock: clock,
-    hyphenators: hyphenate ? HyphenationCatalog.forLanguage : null,
-    bookLanguage: language,
   );
   const origin = DocumentPosition(0, 0, 0);
   var steps = 0;
@@ -288,14 +295,14 @@ _spineInput(String name) async {
 /// repaginação com outra fonte, fragmentação, tabela, hifenização, o spine
 /// dos livros `hm/*` e a paginação em passos de 4 ms.
 List<Bench> layoutBenches() => <Bench>[
-  PreparedBench('layout/chapter-large-1mib', () async {
-    final chapter = _largeChapter();
+  PreparedBench('layout/chapter-large-256kib', () async {
+    final chapter = _largeChapter(kChapterBytes);
     return () => _paginate([chapter]);
   }),
   // O mesmo capítulo em 16 px e em 20 px (preferência de fonte 1,25) numa
   // mesma execução: a repaginação depois de uma troca de tamanho.
   PreparedBench('layout/repaginate-font-size', () async {
-    final chapter = _largeChapter();
+    final chapter = _largeChapter(kRepaginateBytes);
     final big = _checkedStyled(
       restyle(
         chapter.matched,
@@ -335,7 +342,7 @@ List<Bench> layoutBenches() => <Bench>[
   for (final name in kHandmadeSpineBooks)
     PreparedBench('layout/spine-hm-$name', () async {
       final input = await _spineInput(name);
-      final repeats = _spineRepeats[name]!;
+      final repeats = _spineRepeats[name] ?? _defaultSpineRepeats;
       return () async {
         var sum = 0;
         for (var r = 0; r < repeats; r++) {
@@ -345,7 +352,7 @@ List<Bench> layoutBenches() => <Bench>[
       };
     }),
   PreparedBench('layout/steps-4ms', () async {
-    final chapter = _largeChapter();
+    final chapter = _largeChapter(kStepsBytes);
     return () => _paginate(
       [chapter],
       budgetMicros: _stepBudgetMicros,

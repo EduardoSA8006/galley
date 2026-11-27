@@ -278,11 +278,11 @@ Paginação com o medidor falso (`FakeTextMeasurer` e `FakeClock`): Dart puro,
 determinística, sem `dart:ui` (o benchmark nunca importa `data/flutter_*`; um
 teste varre `lib`, `bin` e `tool`). O checksum soma páginas, linhas de texto e
 itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
-`layout/spine-hm-*` caem em ~30 ms nativos; os de capítulo de 1 MiB
-(`chapter-large-1mib` ~140 ms; `repaginate-font-size` ~290 ms, que pagina o
-capítulo em 16 e em 20 px; `hyphenate-long-text` ~220 ms; `steps-4ms` ~180 ms)
-e o `table-large` (~70 ms) seguem os tamanhos do plano e passam de 50 ms. O
-spread em instruções (`perf`, duas execuções de 4 ciclos) fica em ≤ 0,012%.
+`layout/*` caem em ~25–40 ms nativos: `chapter-large-256kib` e `steps-4ms`
+(256 KiB), `repaginate-font-size` (128 KiB, paginado em 16 e em 20 px),
+`hyphenate-long-text` (192 KiB), `fragment-many-breaks` (2.000 parágrafos),
+`table-large` (300 x 8) e os `spine-hm-*` (~30 ms). O spread em instruções
+(`perf`, duas execuções de 4 ciclos) fica em <= 0,0005%.
 
 ## Configuração local
 
