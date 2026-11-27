@@ -1041,4 +1041,173 @@ void main() {
       expect(limited(out), [_element(c, 'p')]);
     });
   });
+
+  group('Task 21b, rodada 4 (margens negativas, shrink, RTL)', () {
+    List<int> limited(PaginatedChapter out) => [
+      for (final d in out.diagnostics)
+        if (d.code == DiagnosticCodes.layoutContentLimited)
+          ?nodeOfLocation(d.location),
+    ];
+
+    const ib = 'display:inline-block';
+    const it = 'display:inline-table';
+    const cellIt =
+        '<span style="display:table-row"><span style="display:table-cell">'
+        'xx</span></span>';
+    for (final (name, body, width) in [
+      (
+        'IB −100 no meio',
+        '<p>aaaa <span style="$ib;margin-left:-100px">ib'
+            '</span> zz</p>',
+        400.0,
+      ),
+      (
+        'IB −500 no meio',
+        '<p>aaaa <span style="$ib;margin-left:-500px">ib'
+            '</span></p>',
+        400.0,
+      ),
+      (
+        'IB −500 no começo da linha',
+        '<p><span style="$ib;'
+            'margin-left:-500px">ib</span> resto</p>',
+        400.0,
+      ),
+      (
+        'IB −16 no começo da linha',
+        '<p><span style="$ib;margin-left:-16px">'
+            'ib</span> resto</p>',
+        400.0,
+      ),
+      (
+        'IB −500 em div com padding',
+        '<div style="padding-left:40px"><p>aaaa '
+            '<span style="$ib;margin-left:-500px">ib</span> zz</p></div>',
+        400.0,
+      ),
+      (
+        'IB −500 com quebra de linha',
+        '<p>aaaa bbbb cccc dddd eeee ffff gggg '
+            'hhhh iiii jjjj kkkk llll mmmm <span style="$ib;'
+            'margin-left:-500px">ib</span> nnnn oooo</p>',
+        120.0,
+      ),
+      (
+        'inline-table −500',
+        '<p>aaaa <span style="$it;margin-left:-500px">'
+            '$cellIt</span></p>',
+        400.0,
+      ),
+      (
+        'imagem em linha −500',
+        '<p>aaaa <img src="a.png" '
+            'style="margin-left:-500px"/></p>',
+        400.0,
+      ),
+      (
+        'IB dentro de IB −500',
+        '<p>aa <span style="$ib"><span style="$ib;'
+            'margin-left:-500px">ib</span></span></p>',
+        400.0,
+      ),
+      (
+        'float −500 dentro de div com margin-left 40',
+        '<div style="'
+            'margin-left:40px"><div style="float:left;margin-left:-500px;'
+            'width:50px">fl</div><p>b</p></div>',
+        400.0,
+      ),
+      (
+        'tabela float −500',
+        '<table style="float:left;margin-left:-500px">'
+            '<tr><td>xx</td></tr></table><p>b</p>',
+        400.0,
+      ),
+      (
+        'p com margin-left 500 dentro de float',
+        '<div style="float:left">'
+            '<p style="margin-left:500px">xx</p></div><p>b</p>',
+        400.0,
+      ),
+      (
+        'tabela com margin-left 500 dentro de float',
+        '<div style="'
+            'float:left"><table style="margin-left:500px"><tr><td>xx</td></tr>'
+            '</table></div><p>b</p>',
+        400.0,
+      ),
+      (
+        'tabela com margin-left 500 dentro de inline-block',
+        '<p>a <span '
+            'style="$ib"><table style="margin-left:500px"><tr><td>xx</td>'
+            '</tr></table></span></p>',
+        400.0,
+      ),
+      (
+        'text-indent −500 RTL',
+        '<p dir="rtl" style="text-indent:-500px">'
+            'fora daqui</p>',
+        400.0,
+      ),
+      (
+        'text-indent −500 RTL em div com margin-left 40',
+        '<div style="'
+            'margin-left:40px"><p dir="rtl" style="text-indent:-500px">fora '
+            'daqui</p></div>',
+        400.0,
+      ),
+      (
+        'text-indent −500 RTL em div com padding-left 40',
+        '<div style="'
+            'padding-left:40px"><p dir="rtl" style="text-indent:-500px">fora '
+            'daqui</p></div>',
+        400.0,
+      ),
+      (
+        'text-indent −500 em float',
+        '<div style="margin-left:100px"><div '
+            'style="float:left;width:80px;text-indent:-500px">fl</div></div>'
+            '<p>b</p>',
+        400.0,
+      ),
+      (
+        'text-indent −500 em célula',
+        '<table><tr><td style="'
+            'text-indent:-500px">fora</td></tr></table>',
+        400.0,
+      ),
+    ]) {
+      test('$name: nada antes nem depois da página, sem isenção', () {
+        final c = chapter(body, css: _css);
+        final out = paginate(c.document, c.styled, width: width);
+        final r = conservationOf(c, out.pages, out.diagnostics);
+        expectConserved(r);
+        expect(r.exceptions, isEmpty);
+        for (final p in out.pages) {
+          for (final s in p.positions) {
+            expect(s.rect.width, greaterThanOrEqualTo(0), reason: '$s');
+            expect(s.rect.left, greaterThanOrEqualTo(-1e-6), reason: '$s');
+            // Na direita, basta cruzar a página (o limite deixa ao menos 1
+            // px de área: corte parcial aceito).
+            expect(s.rect.left, lessThan(p.clip.right), reason: '$s');
+          }
+        }
+      });
+    }
+
+    test('IB com margem −16 dentro de float: vai até a página (x=84), sem '
+        'contentLimited', () {
+      final (:c, :out) = _layout(
+        '<div style="margin-left:100px"><div style="float:left;width:80px">'
+        '<span style="display:inline-block;margin-left:-16px">ib</span>'
+        '</div></div><p>b</p>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final s = out.pages.single.positions.singleWhere(
+        (s) => s.node == _textNode(c, 'ib'),
+      );
+      expect(s.rect.left, closeTo(84, 1e-6));
+      expect(limited(out), isEmpty);
+    });
+  });
 }

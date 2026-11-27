@@ -525,7 +525,11 @@ final class FlowLayouter {
           _TableFrame(
             ctx,
             child,
-            _keptEdges(child, parent.contentWidth, left: parent.contentLeft),
+            _keptEdges(
+              child,
+              parent.contentWidth,
+              left: ctx.pageLeft + parent.contentLeft,
+            ),
             parent.contentLeft,
             parent.contentWidth,
             floats: parent.floats,
@@ -624,7 +628,9 @@ final class FlowLayouter {
     // Raiz de contexto local: a margem negativa vale até o começo do
     // contêiner real ([outerLeft]: o do float; num átomo em linha, a posição
     // dele na linha só se sabe ao embuti-lo — [_placeholders]).
-    if (!plain) _keepInside(box, e, cw, left: root ? outerLeft : cl);
+    if (!plain) {
+      _keepInside(box, e, cw, left: root ? outerLeft : ctx.pageLeft + cl);
+    }
     final double bbw;
     if (plain) {
       bbw = _nonNegative(cw);
@@ -721,6 +727,23 @@ final class FlowLayouter {
       'margem/padding da esquerda que punham o conteúdo fora da área: '
       'reduzidos para ele ficar na página',
     );
+  }
+
+  /// Átomo em linha [box] ([fragment]): a margem negativa não deixa a
+  /// largura dele na linha (margem + caixa + margem) negativa — a linha não
+  /// encolhe nem recua por ele (Task 21b, I2); a posição na página é
+  /// limitada ao embuti-lo ([_placeholders]).
+  _Fragment _atom(LayoutBox box, _Fragment fragment) {
+    final e = fragment.edges;
+    final min = -(math.max(0.0, fragment.width) + e.mr);
+    if (e.ml < min - _epsilon) {
+      e.ml = min;
+      _reportLimited(
+        box.node,
+        'margem negativa de caixa em linha maior que ela: limitada',
+      );
+    }
+    return fragment;
   }
 
   /// Um `layout.contentLimited` em [node] (um só por nó, qualquer que seja
@@ -1975,9 +1998,15 @@ final class FlowLayouter {
       case TableBox():
         _stack.add(
           _TableFrame(
-            _Ctx(_Out())..owner = content.node,
+            _Ctx(_Out())
+              ..owner = content.node
+              ..pageLeft = parent.ctx.pageLeft + parent.contentLeft,
             content,
-            _keptEdges(content, cw, left: parent.contentLeft),
+            _keptEdges(
+              content,
+              cw,
+              left: parent.ctx.pageLeft + parent.contentLeft,
+            ),
             0,
             cw,
             deliver: deliver,
@@ -1986,14 +2015,16 @@ final class FlowLayouter {
       case BlockBox():
         _stack.add(
           _openBlock(
-            _Ctx(_Out())..owner = content.node,
+            _Ctx(_Out())
+              ..owner = content.node
+              ..pageLeft = parent.ctx.pageLeft + parent.contentLeft,
             content,
             0,
             cw,
             root: true,
             shrink: true,
             deliver: deliver,
-            outerLeft: parent.contentLeft,
+            outerLeft: parent.ctx.pageLeft + parent.contentLeft,
           ),
         );
       default:
@@ -2168,20 +2199,21 @@ final class FlowLayouter {
             case ImageBox():
               final size = _sizeOf(box);
               if (size != null) {
-                f.atomics[box] = _imageFragment(box, size, cw);
+                f.atomics[box] = _atom(box, _imageFragment(box, size, cw));
               }
             case BlockBox():
               _stack.add(
                 _openBlock(
                   _Ctx(_Out())
                     ..owner = box.node
-                    ..atomic = true,
+                    ..atomic = true
+                    ..pageLeft = f.ctx.pageLeft + f.block.contentLeft,
                   box,
                   0,
                   cw,
                   root: true,
                   shrink: true,
-                  deliver: (fragment) => f.atomics[box] = fragment,
+                  deliver: (fragment) => f.atomics[box] = _atom(box, fragment),
                 ),
               );
               return;
@@ -2190,12 +2222,13 @@ final class FlowLayouter {
                 _TableFrame(
                   _Ctx(_Out())
                     ..owner = box.node
-                    ..atomic = true,
+                    ..atomic = true
+                    ..pageLeft = f.ctx.pageLeft + f.block.contentLeft,
                   box,
                   _keptEdges(box, cw, left: double.infinity),
                   0,
                   cw,
-                  deliver: (fragment) => f.atomics[box] = fragment,
+                  deliver: (fragment) => f.atomics[box] = _atom(box, fragment),
                 ),
               );
               return;
@@ -2317,9 +2350,16 @@ final class FlowLayouter {
     var q = p.noWrap ? p.wrapping((i) => _documentSpace(p.source, i)) : p;
     // `text-indent` negativo que poria a primeira linha antes do começo do
     // contexto: limitado (Task 21b, I2).
-    final cl = f.block.contentLeft;
-    if (q.indent < -cl - _epsilon) {
-      q = q.withIndent(-math.max(0.0, cl));
+    // LTR: a linha começa `indent` antes do começo da área; RTL: termina
+    // `indent` depois do fim dela — nos dois, até a borda da página (a
+    // origem do contexto na página é [_Ctx.pageLeft]).
+    final rtl = q.spec.direction == TextDirectionSpec.rtl;
+    final room = rtl
+        ? contentWidth -
+              (f.ctx.pageLeft + f.block.contentLeft + f.block.contentWidth)
+        : f.ctx.pageLeft + f.block.contentLeft;
+    if (q.indent < -room - _epsilon) {
+      q = q.withIndent(-math.max(0.0, room));
       _reportLimited(
         f.block.box.node,
         'text-indent negativo punha o texto fora da área: limitado',
@@ -2479,11 +2519,14 @@ final class FlowLayouter {
         final a = f.atomics[box];
         final size = _sizeOf(box);
         if (a == null || size == null || a.height <= over) continue;
-        f.atomics[box] = _imageFragment(
+        f.atomics[box] = _atom(
           box,
-          size,
-          f.block.contentWidth,
-          maxHeight: a.height - over,
+          _imageFragment(
+            box,
+            size,
+            f.block.contentWidth,
+            maxHeight: a.height - over,
+          ),
         );
         f.shrunk[box] = (f.shrunk[box] ?? 0) + 1;
         changed = true;
@@ -2767,8 +2810,9 @@ final class FlowLayouter {
           // Margem negativa que poria o átomo antes do começo do contexto:
           // limitada (Task 21b, I2).
           var x = rect.left + a.edges.ml;
-          if (x < -_epsilon) {
-            x = 0;
+          final min = -f.ctx.pageLeft;
+          if (x < min - _epsilon) {
+            x = min;
             _reportLimited(
               atom.node,
               'margem negativa de caixa em linha punha o conteúdo fora da '
@@ -3037,7 +3081,8 @@ final class FlowLayouter {
               _Ctx(_Out())
                 ..owner = t.cellAt(i).node
                 ..isCell = true
-                ..atomic = _atomicInside(f.ctx),
+                ..atomic = _atomicInside(f.ctx)
+                ..pageLeft = f.ctx.pageLeft + f.cl,
               t.cellAt(i),
               0,
               t.cellContentWidth(i),
@@ -3057,7 +3102,8 @@ final class FlowLayouter {
             _openBlock(
               _Ctx(_Out())
                 ..owner = caption.node
-                ..atomic = _atomicInside(f.ctx),
+                ..atomic = _atomicInside(f.ctx)
+                ..pageLeft = f.ctx.pageLeft + f.cl,
               caption,
               0,
               t.width,
@@ -3965,7 +4011,13 @@ final class FlowLayouter {
       bbw = toBorderBox(width);
     } else if (shrinkMin != null && shrinkMax != null) {
       // Disponível sem as margens `auto` (valem 0).
-      bbw = math.min(math.max(shrinkMin, available), shrinkMax);
+      // Shrink-to-fit nunca passa da área disponível (a mínima do conteúdo
+      // maior que ela — margem enorme de um filho — é limitada dentro:
+      // Task 21b, I2).
+      final fit = math.min(math.max(shrinkMin, available), shrinkMax);
+      bbw = available.isFinite && fit > available
+          ? math.max(0.0, available)
+          : fit;
     } else {
       bbw = available;
     }
@@ -4553,6 +4605,12 @@ final class _Ctx {
 
   /// Nó dono de um contexto local (célula, float, átomo, legenda).
   int owner = -1;
+
+  /// Menor `x` possível da origem do contexto na página (o fluxo principal:
+  /// 0; um contexto local: a borda esquerda do contêiner dele, que só fica
+  /// igual ou mais à direita). Limita margens e recuos negativos: nada
+  /// começa antes da página (Task 21b, I2).
+  double pageLeft = 0;
 
   /// Contexto de célula de tabela.
   bool isCell = false;

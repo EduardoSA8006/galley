@@ -533,17 +533,21 @@ final class TableLayouter {
   /// espaçamento (que [resolveWidths] pode reduzir).
   double get fitMinimum {
     final frame = _overheadH - (_collapse ? 0 : (_columns + 1) * _hs);
+    return frame + _columnFloor();
+  }
+
+  /// Soma do piso das colunas: a mínima de cada uma até 1em ([_em]); 1 px
+  /// por coluna no layout fixo.
+  double _columnFloor() {
+    if (_columns <= 0) return 0;
+    if (_fixed) return _columns.toDouble();
+    _columnBounds();
+    final em = _em;
     var floor = 0.0;
-    if (_fixed) {
-      floor = _columns.toDouble();
-    } else if (_columns > 0) {
-      _columnBounds();
-      final em = _em;
-      for (final m in _colMin!) {
-        floor += m < em ? m : em;
-      }
+    for (final m in _colMin!) {
+      floor += m < em ? m : em;
     }
-    return frame + floor;
+    return floor;
   }
 
   /// [resolveWidths] encolheu as colunas abaixo das larguras mínimas (a
@@ -665,17 +669,7 @@ final class TableLayouter {
     // se o piso sozinho não couber.
     if (!_collapse && _columns > 0 && _hs > 0) {
       final frame = _overheadH - (_columns + 1) * _hs;
-      var floor = 0.0;
-      if (_fixed) {
-        floor = _columns.toDouble();
-      } else {
-        _columnBounds();
-        final em = _em;
-        for (final m in _colMin!) {
-          floor += m < em ? m : em;
-        }
-      }
-      final room = available - frame - floor;
+      final room = available - frame - _columnFloor();
       if ((_columns + 1) * _hs > room + 1e-6) {
         _hs = room > 0 ? room / (_columns + 1) : 0;
         _spacingLimited = true;
