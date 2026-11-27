@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
@@ -362,7 +363,7 @@ final class BookPaginator {
     ];
     for (final s in drop) {
       final ch = _chapters.remove(s)!;
-      _disposePages(ch.pages);
+      _disposePages(ch.dropPages());
       if (!index.isComplete(s)) index.resetChapter(s);
     }
   }
@@ -567,12 +568,10 @@ final class BookPaginator {
         rethrow;
       } on Object catch (e) {
         _internalError(ch.spine, e, ch.input.document.path, simple: true);
-        _disposePages(ch.pages);
+        _disposePages(ch.dropPages());
         ch
-          ..pages.clear()
           ..flow = null
-          ..simple = true
-          ..resetStarts();
+          ..simple = true;
         index.beginChapter(ch.spine);
         continue;
       }
@@ -612,46 +611,77 @@ final class BookPaginator {
     return v.floor().clamp(kMinChunkChars, kMaxChunkChars);
   }
 
-  /// Registra a página [page] do capítulo [ch] no índice. O início
-  /// guardado é o mais cedo entre o da página e o ponto logo depois do
-  /// último conteúdo visível da anterior (Revisão 4: posição em conteúdo
-  /// invisível entre duas páginas vai para a seguinte).
+  /// Recebe a página [page] do capítulo [ch]: a anterior, que esperava
+  /// por ela (olhar uma página adiante), vai para o índice.
   void _addPage(_Chapter ch, PageContent page) {
-    // A primeira página do capítulo começa onde o fluxo diz. Nas outras,
-    // o início do fluxo nem sempre serve (toda página de uma tabela partida
-    // começa no nó da tabela; um float adiado posto no topo começa antes do
-    // texto que continua): o índice guarda um início só, e o conteúdo de
-    // uma página nem sempre vem em ordem de documento (célula alta ao lado
-    // de uma curta, float ao lado do texto). Entre os candidatos — o ponto
-    // logo depois do último visível da anterior (Revisão 4: o invisível
-    // entre as duas vai para esta), o primeiro visível desta que vem
-    // depois do início da anterior e o início do fluxo —, fica o que deixa
-    // menos texto visível mapeado para a página errada; empate → o menor.
+    final pending = ch.pending;
+    ch.pending = page;
+    if (pending != null) _commit(ch, pending, page);
+  }
+
+  /// Registra a página que espera (a última do capítulo).
+  void _flushPending(_Chapter ch) {
+    final pending = ch.pending;
+    ch.pending = null;
+    if (pending != null) _commit(ch, pending, null);
+  }
+
+  /// Registra [page] no índice, olhando a seguinte [next] (`null` no fim).
+  ///
+  /// Início (Ruling T12, determinístico): a primeira página do capítulo
+  /// começa onde o fluxo diz. Nas outras, o menor ponto **em fluxo** (fora
+  /// de float e de célula de tabela) mostrado na página e estritamente
+  /// depois do início da anterior; float/célula só como candidato seguinte
+  /// (página sem conteúdo em fluxo depois dele, como numa tabela partida
+  /// ou na continuação de um float). Um candidato só vale se [next] mostra
+  /// alguma posição maior que ele (senão a seguinte ficaria sem início
+  /// próprio). Revisão 4: o ponto logo depois do último visível da
+  /// anterior, se vem antes, fica como início (o invisível entre as duas
+  /// vai para esta).
+  void _commit(_Chapter ch, PageContent page, PageContent? next) {
     var start = page.start;
     final previous = ch.lastStart;
-    if (previous != null && ch.pages.isNotEmpty) {
-      final candidates = <DocumentPosition>{
-        ?ch.afterLast,
-        ?_firstVisibleAfter(ch.spine, page, previous),
-        page.start,
-      }.where((c) => c > previous).toList()..sort();
-      if (candidates.isEmpty) {
-        start = previous;
-      } else {
-        final last = ch.pages.last;
-        var best = candidates.first;
-        var bestCost = -1;
-        for (final c in candidates) {
-          final cost =
-              _misplaced(ch.spine, page, previous, c, before: true) +
-              _misplaced(ch.spine, last, previous, c, before: false);
-          if (bestCost < 0 || cost < bestCost) {
-            best = c;
-            bestCost = cost;
-          }
+    if (previous != null) {
+      final flags = ch.outOfFlow ??= _outOfFlowFlags(ch.input);
+      DocumentPosition? inFlow;
+      DocumentPosition? outFlow;
+      for (final sp in page.positions) {
+        if (!_shown(sp, page)) continue;
+        final p = DocumentPosition(ch.spine, sp.node, sp.start);
+        if (p <= previous) continue;
+        final out =
+            sp.node >= 0 && sp.node < flags.length && flags[sp.node] != 0;
+        if (out) {
+          if (outFlow == null || p < outFlow) outFlow = p;
+        } else if (inFlow == null || p < inFlow) {
+          inFlow = p;
         }
-        start = best;
       }
+      bool valid(DocumentPosition c) {
+        if (next == null) return true;
+        for (final sp in next.positions) {
+          if (!_shown(sp, next)) continue;
+          if (DocumentPosition(ch.spine, sp.node, sp.start) > c) return true;
+        }
+        return false;
+      }
+
+      final candidates = [?inFlow, ?outFlow];
+      DocumentPosition? chosen;
+      for (final c in candidates) {
+        if (valid(c)) {
+          chosen = c;
+          break;
+        }
+      }
+      chosen ??= candidates.isNotEmpty
+          ? candidates.first
+          : (page.start > previous ? page.start : previous);
+      final after = ch.afterLast;
+      if (after != null && after > previous && after < chosen) {
+        chosen = after;
+      }
+      start = chosen;
     }
     final stored = start == page.start
         ? page
@@ -670,50 +700,35 @@ final class BookPaginator {
     index.addPage(ch.spine, start.node, start.offset);
   }
 
+  /// Por nó: 1 se está dentro de um float ou de uma célula de tabela
+  /// (fora do fluxo para o início de página). Pré-ordem: o pai vem antes.
+  static Uint8List _outOfFlowFlags(ChapterInput input) {
+    final tree = input.document.tree;
+    final n = tree.nodeCount;
+    final flags = Uint8List(n);
+    final es = input.styled.elementStyles;
+    final styles = input.styled.styles;
+    for (var i = 1; i < n; i++) {
+      final parent = tree.parentOf(i);
+      var f = parent >= 0 && parent < i ? flags[parent] : 0;
+      if (f == 0 && tree.kindOf(i) == NodeKind.element && i < es.length) {
+        final si = es[i];
+        if (si >= 0 && si < styles.length) {
+          final float = styles[si][PropertyId.float];
+          if (float is CssKeyword && float.id != CssKeywords.none) f = 1;
+        }
+      }
+      flags[i] = f;
+    }
+    return flags;
+  }
+
   /// O trecho [s] aparece dentro do recorte de [page] (um float cortado
   /// repete as posições das linhas das páginas anteriores, acima do
   /// recorte).
   static bool _shown(PositionSpan s, PageContent page) =>
       s.rect.bottom > page.clip.top + 0.01 &&
       s.rect.top < page.clip.bottom - 0.01;
-
-  /// Unidades de texto (imagem = 1) mostradas em [page] que um início
-  /// [start] mapearia para outra página: com [before], as desta página
-  /// (depois de [previous], o início da anterior) antes de [start]; sem,
-  /// as da página anterior em [start] ou depois.
-  static int _misplaced(
-    int spine,
-    PageContent page,
-    DocumentPosition previous,
-    DocumentPosition start, {
-    required bool before,
-  }) {
-    var n = 0;
-    for (final s in page.positions) {
-      if (!_shown(s, page)) continue;
-      final p = DocumentPosition(spine, s.node, s.start);
-      final wrong = before ? (p > previous && p < start) : p >= start;
-      if (wrong) n += math.max(1, s.end - s.start);
-    }
-    return n;
-  }
-
-  /// O menor ponto visível de [page] estritamente depois de [after]
-  /// (`null` se nenhum).
-  static DocumentPosition? _firstVisibleAfter(
-    int spine,
-    PageContent page,
-    DocumentPosition? after,
-  ) {
-    DocumentPosition? best;
-    for (final s in page.positions) {
-      if (!_shown(s, page)) continue;
-      final p = DocumentPosition(spine, s.node, s.start);
-      if (after != null && p <= after) continue;
-      if (best == null || p < best) best = p;
-    }
-    return best;
-  }
 
   /// O ponto logo depois do último conteúdo visível de [page] (`null` sem
   /// posições).
@@ -744,6 +759,7 @@ final class BookPaginator {
   }
 
   void _finishChapter(_Chapter ch) {
+    _flushPending(ch);
     ch.flow = null;
     index.completeChapter(ch.spine);
     if (!_window().chapters.contains(ch.spine)) {
@@ -776,10 +792,7 @@ final class BookPaginator {
           location: ch.input.document.path,
         ),
       );
-      _disposePages(ch.pages);
-      ch
-        ..pages.clear()
-        ..resetStarts();
+      _disposePages(ch.dropPages());
       index.beginChapter(ch.spine);
     }
     ch.simple = false;
@@ -863,7 +876,7 @@ final class BookPaginator {
   /// próximo [step] que o deixe fora da janela.
   Future<_Chapter?> _relayout(int spine) async {
     final old = _chapters.remove(spine);
-    if (old != null) _disposePages(old.pages);
+    if (old != null) _disposePages(old.dropPages());
     final ch = await _prepare(spine, quiet: true);
     if (ch == null) return null;
     // Capítulo que teve erro interno: as páginas do índice vieram do
@@ -969,9 +982,21 @@ final class _Chapter {
   /// Ponto logo depois do último conteúdo visível já registrado.
   DocumentPosition? afterLast;
 
-  void resetStarts() {
+  /// A última página recebida, esperando a seguinte para entrar no
+  /// índice.
+  PageContent? pending;
+
+  /// Nós fora do fluxo (float, célula), calculados uma vez.
+  Uint8List? outOfFlow;
+
+  /// Esquece as páginas (devolve as que precisam de descarte).
+  List<PageContent> dropPages() {
+    final all = [...pages, ?pending];
+    pages.clear();
+    pending = null;
     lastStart = null;
     afterLast = null;
+    return all;
   }
 }
 

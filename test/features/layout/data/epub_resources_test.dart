@@ -79,7 +79,7 @@ void main() {
         const CorruptArchiveException('x'),
         DrmProtectedException(['x']),
         const ArchiveLimitExceededException('x'),
-        StateError('x'),
+        const FormatException('x'),
       ]) {
         final read = resourceBytesOver((_) async => throw e);
         expect(await read('a.png'), isNull, reason: '$e');
@@ -91,6 +91,11 @@ void main() {
       await expectLater(closed('a'), throwsA(isA<BookClosedException>()));
     },
   );
+
+  test('um Error (bug) propaga, não vira recurso ilegível', () async {
+    final read = resourceBytesOver((_) async => throw StateError('bug'));
+    await expectLater(read('a.png'), throwsA(isA<StateError>()));
+  });
 
   test('fonte numa entrada ilegível: inutilizável, sem lançar', () async {
     final loader = _Loader();
