@@ -10,7 +10,8 @@ O `galley` depende de `flutter: sdk: flutter` (o medidor de texto real usa
 de `flutter/bin/dart`, o mesmo do CI); um Dart SDK avulso não resolve o
 pacote `flutter`. O benchmark nunca importa os dois arquivos que usam
 `dart:ui` (`lib/src/features/layout/data/flutter_*.dart`), então `dart test`
-e `dart compile exe` continuam funcionando.
+e `dart compile exe` continuam funcionando. Quem os importa é só o app Linux
+do modo `flutter-layout` (`flutter_layout/`), um pacote Flutter à parte.
 
 ```
 dart run tool/bench.dart <modo> [opções]     # dentro de benchmark/
@@ -26,6 +27,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 |---|---|---|---|
 | `instructions` | CI (Valgrind) e local (`--counter perf`) | instruções por benchmark curto, base × head no mesmo job | **gate do PR**: reprova com regressão > 0,5% (`--threshold`); o noturno usa 0.10 contra a tag `bench-baseline` |
 | `ab` | CI | tempo de parede base × head, rodadas intercaladas em 4 deslocamentos de código, IC 95% bootstrap da razão das medianas das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
+| `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
 | `size` | CI noturno e local | bytes que o Galley acrescenta ao APK release arm64 | teto de **2 MiB** (2.097.152 bytes); acima disso sai com 1 |
@@ -37,6 +39,7 @@ Exemplos:
 ```
 dart run tool/bench.dart instructions --base origin/main --head HEAD --out instr.json --report instr.md
 dart run tool/bench.dart ab --base origin/main --head HEAD --out ab.json
+dart run tool/bench.dart flutter-layout --base origin/main --head HEAD --out fl.json --report fl.md
 dart run tool/bench.dart local --out local.json --report local.md [--upload]
 dart run tool/bench.dart compare --out compare.json
 dart run tool/bench.dart size --out size.json
@@ -284,6 +287,75 @@ itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
 `table-large` (300 x 8) e os `spine-hm-*` (~30 ms). O spread em instruções
 (`perf`, duas execuções de 4 ciclos) fica em <= 0,0005%.
 
+### O modo `flutter-layout` (medidor real, informativo)
+
+As suítes `layout/*` usam o medidor falso; o custo real do layout (shaping
+do SkParagraph, HarfBuzz, ICU) só aparece com o `FlutterTextMeasurer`, que
+precisa do motor do Flutter. O modo compila o app de `flutter_layout/`
+(`flutter build linux --profile`, AOT) nos checkouts de `--base` e
+`--head` e roda cada benchmark como o `ab`: `k` calibrado no head para
+~500 ms por amostra (no mínimo 2: a 1ª iteração esquenta e não conta),
+`--rounds` (padrão 9) rodadas intercaladas em ordem alternada, mediana por
+iteração e IC 95% bootstrap da razão das medianas (um executável por lado:
+sem deslocamentos de código). O app tem a interface do `bench_runner`
+(`--list`; `--bench <id> --iterations <k> --timing` imprime `ns=` e
+`checksum=`; no `steps-4ms`, também `overruns=` e `max-step-ns=`) e sai sem
+desenhar nada (nenhum `runApp`). Sem `DISPLAY`/`WAYLAND_DISPLAY` (o CI), o
+app roda sob `xvfb-run -a`. A base sem `benchmark/flutter_layout/` entra
+como `added`.
+
+**Informativo:** sai com 0 mesmo com `regressed` ou checksum divergente entre
+base e head; 70 só se a medição falhar (app que cai, saída inesperada,
+checksum instável num lado). Virar gate depende de decisão registrada, com
+base nos números abaixo e no histórico do Bencher (`github-ubuntu-flutter`).
+
+Benchmarks (página 412 × 800 px, margens de 24 px, Noto Serif embutida como
+asset do app — o subconjunto latino de `test/fixtures/fonts/`, registrado
+pelo `FlutterFontLoader`; as famílias genéricas apontam para ela, então
+nenhuma fonte do sistema entra):
+
+- `flutter/chapter-large`: capítulo de 100 mil palavras sintéticas
+  (pseudo-português determinístico, parágrafos de 120 palavras, um título a
+  cada 20), paginado inteiro;
+- `flutter/relayout-width`: o mesmo capítulo em 360 px e depois em 412 px
+  (`reconfigure`);
+- `flutter/hyphenated-justify`: 20 mil palavras em `pt-BR` com
+  `text-align: justify` e `hyphens: auto` (padrões `pt` do catálogo), em
+  360 px;
+- `flutter/steps-4ms`: o capítulo grande em passos de 4.000 µs com o
+  `StopwatchClock` (relógio real). Além do tempo, o BMF leva
+  `flutter/steps-4ms/budget-overruns` (`count`: passos acima do orçamento, o
+  pior das iterações medidas) e `flutter/steps-4ms/max-step`
+  (`wall-time-ns`: o maior passo). As quebras não dependem do orçamento
+  (F-17): o checksum é o mesmo do `chapter-large`.
+
+O checksum soma páginas, itens de pintura e linhas de texto (nunca os
+estouros, que dependem do relógio).
+
+Números de referência (2026-11-27, máquina do mantenedor, Flutter 3.47.5,
+`--base origin/main --head HEAD`, medianas de 9 rodadas):
+
+| benchmark | tempo por iteração | estouros (4 ms) | maior passo |
+|---|---:|---:|---:|
+| `flutter/chapter-large` (100 mil palavras, 1 capítulo) | 484 ms | — | — |
+| `flutter/relayout-width` (360 px + 412 px) | 1.135 ms | — | — |
+| `flutter/hyphenated-justify` (20 mil palavras) | 359 ms | — | — |
+| `flutter/steps-4ms` | 547 ms | 1 | 4,02 ms |
+
+No CI (`ubuntu-latest`, xvfb, validação da Task 19): `chapter-large`
+515 ms, `relayout-width` 1.043 ms, `hyphenated-justify` 310 ms,
+`steps-4ms` 520 ms com 1–3 estouros e maior passo de 4,05–4,21 ms. Um A/A
+(`--base HEAD --head HEAD`) no CI deu `inconclusive_or_ok` em todos, com
+ICs dentro de −3,1% … +1,6%; o job inteiro (duas compilações em perfil e as
+duas medições) levou ~5 min. Na máquina do mantenedor com outras cargas, o
+A/A abriu ICs de até −19% … +11% (uma amostra por execução, `k` = 2). Os
+estouros ficam no limite (a unidade mínima passa um pouco dos 4 ms), sem
+passos longos.
+
+O app tem a sua análise (`cd benchmark/flutter_layout && flutter analyze
+--fatal-infos`, também no CI) e fica fora do `flutter analyze` da raiz e do
+`dart analyze` de `benchmark/` (`analysis_options.yaml`).
+
 ## Configuração local
 
 - **Contador de instruções com `perf`:** o processo precisa poder usar
@@ -329,7 +401,11 @@ itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
   obrigatórios. Regressão (código 1) ou checksum divergente (2) passam com
   aviso se o PR tiver o rótulo `perf-regression-accepted` (ver
   [Aceitar uma regressão intencional](#aceitar-uma-regressão-intencional));
-  falha de medição (69, 70) reprova sempre. O catálogo usa só livros escritos
+  falha de medição (69, 70) reprova sempre. O job **`flutter-layout`**
+  (informativo, não obrigatório) instala `clang cmake ninja-build pkg-config
+  libgtk-3-dev xvfb`, mede base × head com o modo `flutter-layout` e publica
+  o relatório no resumo e o BMF no artefato `bench-flutter-layout`. O
+  catálogo usa só livros escritos
   à mão e sintéticos: não há rede nos gates. O "antes × depois" do PR está no
   resumo desses jobs (relatório do harness, base × head no mesmo job).
 - **`bench-pr-upload.yml`** (`workflow_run` do `bench-pr`): baixa os
@@ -339,22 +415,25 @@ itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
   qualquer passo (ids no formato do catálogo, medidas conhecidas, números
   finitos, no máximo 2000 benchmarks e 512 KiB; senão pula com aviso) e
   envia ao Bencher (`--branch pr-<número>`, `--start-point main`, nos
-  testbeds `github-ubuntu-valgrind` e `github-ubuntu-ab`, comentário no PR).
+  testbeds `github-ubuntu-valgrind`, `github-ubuntu-ab` e
+  `github-ubuntu-flutter`, comentário no PR).
   Sem `BENCHER_API_KEY`, pula com aviso. O GitHub
   só dispara `workflow_run` a partir da cópia do arquivo na branch padrão: o
   envio começa a valer depois do merge.
 - **`bench-nightly.yml`** (diário às 06:00 UTC, a cada push na `main` e
   manual): `instructions` (com a regressão gradual contra `bench-baseline`,
   10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (32
-  rodadas, 4 deslocamentos, só o head), `compare` (só relatório; nunca
+  rodadas, 4 deslocamentos, só o head), `flutter-layout` (só o head,
+  informativo), `compare` (só relatório; nunca
   reprova o noturno),
   `size`, `docdiff` (diferencial de documentos; **reprova** o noturno com
   divergência ou erro interno), `wide` (job independente, prazo de 150 min
   por causa da primeira execução sem cache; roda **só na agenda e no
   disparo manual**, nunca a cada push) e o envio de tudo ao Bencher
   (`--branch main`) em jobs sem checkout: instruções em
-  `github-ubuntu-valgrind` e A/B em `github-ubuntu-ab` (os mesmos testbeds
-  do PR, para o `--start-point main` do PR trazer este histórico),
+  `github-ubuntu-valgrind`, A/B em `github-ubuntu-ab` e `flutter-layout` em
+  `github-ubuntu-flutter` (os mesmos testbeds do PR, para o
+  `--start-point main` do PR trazer este histórico),
   `compare`, `size`, `docdiff` e `wide` em `github-ubuntu-nightly`. Os
   caches de corpus do `compare`, do `docdiff` (mesmo prefixo de chave do
   `compare`, com sufixo próprio no save) e do `wide` usam
@@ -394,6 +473,7 @@ PR e noturno usam o mesmo testbed por tipo de medida):
 |---|---|---|
 | `github-ubuntu-valgrind` | instruções | PR (`pr-<número>`) e noturno (`main`) |
 | `github-ubuntu-ab` | A/B de tempo de parede | PR (`pr-<número>`) e noturno (`main`) |
+| `github-ubuntu-flutter` | `flutter-layout` (medidor real, informativo) | PR (`pr-<número>`) e noturno (`main`) |
 | `github-ubuntu-nightly` | `compare`, `size`, `wide`, `docdiff` | só o noturno (`main`) |
 | `local-dev` | modo `local` | máquina do mantenedor (branch atual) |
 
@@ -409,8 +489,8 @@ Nada disto é feito pelo código; exige a sua conta.
    (Settings > Secrets and variables > Actions). Para rodar `local --upload`,
    exporte a mesma variável no seu shell.
 3. Criar os testbeds (o primeiro `bencher run` também os cria sozinho):
-   `github-ubuntu-valgrind`, `github-ubuntu-ab`, `github-ubuntu-nightly` e
-   `local-dev`.
+   `github-ubuntu-valgrind`, `github-ubuntu-ab`, `github-ubuntu-flutter`,
+   `github-ubuntu-nightly` e `local-dev`.
 4. Criar o rótulo **`perf-regression-accepted`** no repositório (Issues >
    Labels), com uma descrição como "Regressão de desempenho ou checksum de
    benchmark aceitos de propósito".

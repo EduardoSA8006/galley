@@ -14,8 +14,9 @@
 # Se não passar, o envio é pulado com aviso.
 #
 # Os testbeds são os mesmos do noturno por tipo de medida
-# (`github-ubuntu-valgrind` e `github-ubuntu-ab`), para que o
-# `--start-point main` traga o histórico da `main` ao PR.
+# (`github-ubuntu-valgrind`, `github-ubuntu-ab` e, para o layout com o
+# medidor real, `github-ubuntu-flutter`), para que o `--start-point main`
+# traga o histórico da `main` ao PR.
 #
 # Atenção: o GitHub só dispara workflow_run a partir da cópia deste arquivo
 # na branch padrão; ele passa a valer depois do merge.
@@ -51,6 +52,9 @@ jobs:
             testbed: github-ubuntu-valgrind
           - kind: ab
             testbed: github-ubuntu-ab
+          # Informativo (o job no bench-pr nunca reprova); só histórico.
+          - kind: flutter-layout
+            testbed: github-ubuntu-flutter
     steps:
       - name: Verificar a chave do Bencher
         id: key

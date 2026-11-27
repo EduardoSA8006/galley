@@ -1,0 +1,4 @@
+# Saídas do Flutter/Dart (o app é compilado pelo modo flutter-layout).
+.dart_tool/
+.flutter-plugins-dependencies
+/build/

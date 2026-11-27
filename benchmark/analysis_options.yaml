@@ -6,3 +6,6 @@ analyzer:
     - competitors/**
     # Apps Flutter do modo size (dependem do SDK do Flutter); análise própria.
     - size/**
+    # App Linux do modo flutter-layout (depende do SDK do Flutter e importa
+    # `dart:ui`); análise própria no CI.
+    - flutter_layout/**

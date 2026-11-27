@@ -255,19 +255,23 @@ String _time(double? ns) {
 }
 
 /// Relatório Markdown do modo `ab`; com [layoutVariants] > 1, cita os
-/// deslocamentos de código.
+/// deslocamentos de código. [title] troca o título; com [informative], o
+/// critério diz que `regressed` só informa (o modo não reprova).
 String renderAbReport(
   AbResult r, {
   required int rounds,
   int layoutVariants = 1,
+  String title = 'Comparação de tempo (A/B)',
+  bool informative = false,
 }) {
+  final limit = '+${(r.threshold * 100).toStringAsFixed(0)}%';
   final b = StringBuffer()
-    ..writeln('# Comparação de tempo (A/B)')
+    ..writeln('# $title')
     ..writeln()
     ..writeln(
       '$rounds rodadas intercaladas · mediana por iteração · '
       'IC 95% bootstrap da razão head/base · '
-      'reprova se o IC fica inteiro acima de +${(r.threshold * 100).toStringAsFixed(0)}%',
+      '${informative ? 'informativo: `regressed` (IC inteiro acima de $limit) não reprova' : 'reprova se o IC fica inteiro acima de $limit'}',
     )
     ..writeln();
   if (layoutVariants > 1) {

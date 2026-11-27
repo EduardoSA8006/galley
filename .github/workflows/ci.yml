@@ -40,6 +40,13 @@ jobs:
           dart pub get
           dart analyze --fatal-infos
           dart test -x slow
+      # App Linux do modo flutter-layout (importa dart:ui): fora da análise
+      # do pacote de benchmark, com a sua própria.
+      - name: Analisar o app flutter_layout do benchmark
+        working-directory: benchmark/flutter_layout
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
       # O epubx (image ^3) não resolve junto com o epub_plus/epub_pro (image
       # ^4): tem pacote e executável próprios para o modo compare.
       - name: Analisar e testar o runner do epubx

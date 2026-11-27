@@ -1,0 +1,23 @@
+name: galley_flutter_layout
+description: App Linux do modo flutter-layout do benchmark (layout do Galley com o medidor real, dart:ui).
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  galley:
+    path: ../..
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  assets:
+    # Noto Serif (subconjunto latino, SIL OFL 1.1): a mesma fonte dos testes
+    # do medidor real (test/fixtures/fonts/ORIGEM.md), carregada pelo
+    # FlutterFontLoader; nada de fontes do sistema.
+    - assets/fonts/NotoSerif-Regular-subset.ttf
