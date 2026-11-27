@@ -172,6 +172,22 @@ Reserva do `restyle` (defeito interno):
 - Exibe `head`/`title`; perde o `colorScheme` (`restyle.dart:97`); o
   diagnóstico interno leva só o tipo da exceção.
 
+## SP5 — Layout
+
+- **Página fora da janela de memória é refeita do início do capítulo**
+  (Task 13). O `FlowLayouter` não retoma no meio do capítulo, então voltar
+  a uma página descartada (ou refazer a janela depois de trocar o tema ou de
+  voltar a uma configuração do cache) mede os parágrafos do início do
+  capítulo até ela — não só os da janela. Otimização futura: fluxo
+  retomável a partir de um ponto salvo (estado do fluxo por página, ou
+  pontos de retomada a cada N páginas).
+- **Rolagem contínua: teto de 2000 parágrafos por capítulo**
+  (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
+  inteiro posto e as faixas são fatias dele (medições lineares). Acima,
+  ficam só as faixas da janela e cada faixa fora dela refaz o capítulo
+  inteiro (custo quadrático ao rolar). Mesma otimização: fluxo retomável no
+  meio do capítulo.
+
 ## SP6 — Render e API
 
 - Chamar `BookStyleContext.flush` no fim do livro (totais de diagnósticos

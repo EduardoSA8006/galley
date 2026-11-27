@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -335,7 +337,8 @@ void main() {
       ]);
     });
 
-    test('break-before: page não cria faixa nova nem espaço', () async {
+    test('break-before: page vira espaço de 2em (fonte da raiz), sem faixa '
+        'nova', () async {
       final plain = _paginator([
         chapter('<p>${wordsForLines(40)}</p><p>${wordsForLines(40)}</p>'),
       ], config: _scroll);
@@ -345,21 +348,63 @@ void main() {
           '<p style="break-before:page">${wordsForLines(40)}</p>',
         ),
       ], config: _scroll);
+      final after = _paginator([
+        chapter(
+          '<p style="break-after:page">${wordsForLines(40)}</p>'
+          '<p>${wordsForLines(40)}</p>',
+        ),
+      ], config: _scroll);
       await _finish(plain);
       await _finish(forced);
-      // 24 + 80 × 19,2 + 24 = 1584 → 3 faixas.
+      await _finish(after);
+      // 24 + 80 × 19,2 + 24 = 1584 (+ 32 = 1616) → 3 faixas.
       expect(plain.index.length, 3);
       expect(forced.index.length, 3);
-      for (var i = 0; i < 3; i++) {
-        final a = await _focusPage(plain, i);
-        final b = await _focusPage(forced, i);
-        expect(b.clip, a.clip);
-        expect(
-          [for (final s in b.positions) s.rect],
-          [for (final s in a.positions) s.rect],
-          reason: 'faixa $i',
-        );
+      expect(after.index.length, 3);
+      Future<List<double>> tops(BookPaginator p) async {
+        final out = <double>[];
+        for (var i = 0; i < p.index.length; i++) {
+          final page = await _focusPage(p, i);
+          for (final s in page.positions) {
+            if (_shown(s, page) && s.rect.top >= -0.01) {
+              out.add(s.rect.top + i * 624);
+            }
+          }
+        }
+        return out;
       }
+
+      final a = await tops(plain);
+      final b = await tops(forced);
+      final c = await tops(after);
+      expect(b.length, a.length);
+      expect(c.length, a.length);
+      for (var i = 0; i < a.length; i++) {
+        // As 40 primeiras linhas não mudam; as seguintes descem 2em = 32.
+        final shift = i < 40 ? 0.0 : 32.0;
+        expect(b[i], closeTo(a[i] + shift, 0.01), reason: 'linha $i');
+        expect(c[i], closeTo(a[i] + shift, 0.01), reason: 'linha $i');
+      }
+      final last = await _focusPage(forced, 2);
+      expect(last.clip.bottom, closeTo(1616 - 2 * 624, 0.01));
+    });
+
+    test('marcador de lista na borda: inteiro na faixa da primeira linha '
+        'do item', () async {
+      final c = chapter(
+        '<p>${wordsForLines(31)}</p><ul><li>item</li></ul>',
+        css: 'body{margin:0} p{margin:0} ul{margin:0}',
+      );
+      final p = _paginator([c], config: _scroll);
+      await _finish(p);
+      // A linha do item: topo 24 + 31 × 19,2 = 619,2 (cruza 624); a linha
+      // de base cai na faixa 1, mas o marcador também está na faixa 0.
+      final s0 = await _focusPage(p, 0);
+      final m0 = s0.items.whereType<ListMarkerItem>().toList();
+      expect(m0, hasLength(1));
+      expect(m0.single.baseline, greaterThan(624));
+      final s1 = await _focusPage(p, 1);
+      expect(s1.items.whereType<ListMarkerItem>(), hasLength(1));
     });
 
     test('uma linha que cruza y = 624 aparece nas faixas 0 e 1', () async {
@@ -468,21 +513,79 @@ void main() {
       expect(p.hadInternalError(0), isFalse);
     });
 
-    test('rolagem: só as faixas da janela ficam', () async {
+    test('rolagem: o capítulo atual fica inteiro (contado), ler faixa a '
+        'faixa mede cada parágrafo uma vez e trocar de capítulo libera o '
+        'anterior', () async {
+      final measurer = _TrackingMeasurer();
+      final book = [_paras(200, 3), _paras(200, 3), _paras(200, 3), _lines(5)];
+      final p = _paginator(book, config: _scroll, measurer: measurer);
+      await _finish(p);
+      final measured = measurer.layoutCalls;
+      expect(p.index.pageCountOf(0), greaterThan(15));
+      // Lê o capítulo 0 faixa a faixa, pintando a janela.
+      final calls0 = measurer.layoutCalls;
+      for (var n = 0; n < p.index.pageCountOf(0); n++) {
+        p.memory.focus(n);
+        for (var i = n; i <= n + 2 && i < p.index.length; i++) {
+          await p.page(i);
+        }
+        expect(p.memory.heldChapters, contains(0));
+        expect(p.memory.paragraphCount, greaterThanOrEqualTo(200));
+      }
+      // Linear: no máximo o capítulo 0 e o 1 medidos de novo uma vez.
+      expect(measurer.layoutCalls - calls0, lessThanOrEqualTo(2 * 200 + 10));
+      expect(measured, lessThan(4 * 200 + 10));
+      // O capítulo preso conta no paragraphCount e nos vivos.
+      expect(measurer.live, greaterThanOrEqualTo(p.memory.paragraphCount));
+      // Vai para o capítulo 2: o 0 (fora de atual ± 1) é liberado.
+      p.memory.focus(p.index.firstPageOfChapter(2) + 3);
+      await p.page(p.index.firstPageOfChapter(2) + 3);
+      expect(p.memory.heldChapters, isNot(contains(0)));
+      expect(p.memory.heldChapters, contains(2));
+      expect(p.memory.paragraphCount, lessThanOrEqualTo(2 * 200 + 5));
+      expect(measurer.live, lessThanOrEqualTo(2 * 200 + 5));
+      expect(p.hadInternalError(0), isFalse);
+    });
+
+    test('rolagem: capítulo acima do teto de parágrafos guarda só a '
+        'janela', () async {
       final measurer = _TrackingMeasurer();
       final p = _paginator(
-        [_paras(240, 3)],
+        [_paras(kScrollHoldMaxParagraphs + 1, 1)],
         config: _scroll,
         measurer: measurer,
       );
       await _finish(p);
-      expect(p.index.length, greaterThan(20));
-      for (var n = 0; n < p.index.length; n++) {
+      expect(p.memory.heldChapters, isEmpty);
+      for (final n in [0, 5, 6]) {
         p.memory.focus(n);
         await p.page(n);
+        expect(p.memory.heldChapters, isEmpty);
         expect(p.memory.pageCount, lessThanOrEqualTo(4));
+        // 624 px / 19,2 ≈ 33 parágrafos por faixa.
+        expect(p.memory.paragraphCount, lessThanOrEqualTo(4 * 34));
       }
       expect(p.hadInternalError(0), isFalse);
+    });
+
+    test('layouts largados liberam os parágrafos: depois de repaginar, '
+        'só a janela fica viva', () async {
+      final measurer = _TrackingMeasurer();
+      final book = [_paras(60, 3), _paras(60, 3), _paras(60, 3)];
+      final p = _paginator(book, measurer: measurer);
+      await _finish(p);
+      expect(measurer.live, p.memory.paragraphCount);
+      // Repagina no meio do capítulo 1 (o layout dele fica largado).
+      final pos = p.positionOf(p.index.firstPageOfChapter(1) + 2);
+      await p.step(target: pos, budgetMicros: 1);
+      await p.reconfigure(config: _scroll, keep: pos);
+      await _finish(p, target: pos);
+      await p.reconfigure(
+        config: const LayoutConfig(viewportWidth: 300, viewportHeight: 400),
+        keep: pos,
+      );
+      await _finish(p, target: pos);
+      expect(measurer.live, p.memory.paragraphCount);
     });
   });
 
@@ -564,7 +667,11 @@ void main() {
     test('Revisão 4: keep num nó que não existe no capítulo restilizado → '
         'início do capítulo, sem exceção', () async {
       final big = [_lines(100), _lines(100)];
-      final small = [_lines(100), chapter('<p>curto</p>')];
+      // Estilo diferente (outro layoutStyleHash): restilo de verdade.
+      final small = [
+        _lines(100),
+        chapter('<p>curto</p>', css: 'body{margin:0} p{font-size:20px}'),
+      ];
       final p = _paginator(big);
       await _finish(p);
       final n = await p.reconfigure(
@@ -574,6 +681,47 @@ void main() {
       await _finish(p, target: const DocumentPosition(1, 0, 0));
       expect(p.index.spineOf(n), 1);
       expect(n, p.index.firstPageOfChapter(1));
+      expect(p.index.pageCountOf(1), 1);
+    });
+
+    test('provedor novo: capítulos antes de keep pedidos uma vez e '
+        'indisponível reportado uma vez', () async {
+      final calls = <int>[];
+      final sink = CollectingDiagnosticSink();
+      final base = [_lines(40), _lines(40), _lines(40), _lines(40)];
+      Future<ChapterInput> Function(int) provider(String css) => (s) async {
+        calls.add(s);
+        if (s == 1) throw ResourceNotFoundException('capítulo 1');
+        return _input(chapter('<p>${wordsForLines(40)}</p>', css: css));
+      };
+      final p = BookPaginator(
+        chapterCount: base.length,
+        provider: provider('body{margin:0} p{margin:0}'),
+        measurer: FakeTextMeasurer(),
+        config: _single,
+        resources: (_) async => null,
+        imageSizes: _fixedSizes,
+        sink: sink,
+      );
+      await _finish(p);
+      const keep = DocumentPosition(3, 0, 0);
+      for (final size in ['20px', '24px']) {
+        calls.clear();
+        await p.reconfigure(
+          provider: provider('body{margin:0} p{margin:0;font-size:$size}'),
+          keep: keep,
+        );
+        await _finish(p, target: keep);
+        for (var c = 0; c < base.length; c++) {
+          expect(calls.where((x) => x == c), hasLength(1), reason: 'cap $c');
+        }
+      }
+      expect(
+        sink.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutChapterUnavailable,
+        ),
+        hasLength(1),
+      );
     });
 
     test('mudar só a configuração não pede os capítulos do cache', () async {
@@ -681,6 +829,7 @@ void main() {
           pages: pages,
           diagnostics: sink.diagnostics,
           documentPath: c.document.path,
+          paragraphText: _frozenText,
           viewportWidth: config.pageWidth,
           viewportHeight: config.pageHeight,
         ),
@@ -723,6 +872,7 @@ void main() {
               pages: pages,
               diagnostics: sink.diagnostics,
               documentPath: book[c].document.path,
+              paragraphText: _frozenText,
               viewportWidth: config.pageWidth,
               viewportHeight: config.pageHeight,
             );
@@ -751,7 +901,71 @@ Future<PageContent> _focusPage(BookPaginator p, int n) {
   return p.page(n);
 }
 
-/// Todas as páginas do livro, em ordem.
-Future<List<PageContent>> _allPages(BookPaginator p) async => [
-  for (var i = 0; i < p.index.length; i++) await _focusPage(p, i),
-];
+/// Todas as páginas do livro, em ordem, congeladas enquanto estão vivas
+/// (a janela descarta os parágrafos das que ficam para trás): cada
+/// parágrafo vira uma cópia da geometria e do texto, a mesma cópia para o
+/// mesmo parágrafo.
+Future<List<PageContent>> _allPages(BookPaginator p) async {
+  final frozen = Map<MeasuredParagraph, _Frozen>.identity();
+  return [
+    for (var i = 0; i < p.index.length; i++)
+      _freeze(await _focusPage(p, i), frozen),
+  ];
+}
+
+PageContent _freeze(PageContent page, Map<MeasuredParagraph, _Frozen> f) =>
+    PageContent(
+      paragraphs: [for (final m in page.paragraphs) f[m] ??= _Frozen(m)],
+      items: page.items,
+      positions: page.positions,
+      clip: page.clip,
+      background: page.background,
+      start: page.start,
+    );
+
+/// Texto dos parágrafos congelados (para o verificador).
+String? _frozenText(MeasuredParagraph p) =>
+    p is _Frozen ? p.text : fakeParagraphText(p);
+
+/// Cópia da geometria (e do texto, no medidor falso) de um parágrafo.
+final class _Frozen implements MeasuredParagraph {
+  _Frozen(MeasuredParagraph m)
+    : width = m.width,
+      height = m.height,
+      lineCount = m.lineCount,
+      _lines = [for (var i = 0; i < m.lineCount; i++) m.lineAt(i)],
+      placeholderBoxes = List.of(m.placeholderBoxes),
+      minIntrinsicWidth = m.minIntrinsicWidth,
+      maxIntrinsicWidth = m.maxIntrinsicWidth,
+      text = fakeParagraphText(m);
+
+  final List<LineInfo> _lines;
+  final String? text;
+
+  @override
+  final double width;
+  @override
+  final double height;
+  @override
+  final int lineCount;
+  @override
+  final List<LayoutRect> placeholderBoxes;
+  @override
+  final double minIntrinsicWidth;
+  @override
+  final double maxIntrinsicWidth;
+
+  @override
+  LineInfo lineAt(int index) => _lines[index];
+
+  @override
+  int lineNumberAt(int offset) {
+    for (var i = _lines.length - 1; i > 0; i--) {
+      if (_lines[i].start <= offset) return i;
+    }
+    return 0;
+  }
+
+  @override
+  void dispose() {}
+}

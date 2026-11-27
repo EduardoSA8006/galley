@@ -89,6 +89,16 @@ const int kMaxChunkChars = 6000;
 /// Tamanho da fonte do layout simples (erro interno).
 const double kSimpleLayoutFontSize = 16;
 
+/// Na rolagem, um capítulo com até tantos parágrafos fica inteiro posto
+/// enquanto é o atual (Ruling T13); acima disso, só as faixas da janela
+/// ficam e as outras são refeitas do início do capítulo (pendência:
+/// fluxo retomável no meio do capítulo).
+const int kScrollHoldMaxParagraphs = 2000;
+
+/// Capítulos pedidos na repaginação (antes do de `keep`, fora do cache)
+/// guardados para o layout não os pedir de novo.
+const int _kPrefetchedChapters = 4;
+
 /// Folga da previsão de uma unidade que não mede texto: granularidade do
 /// relógio, para ruído de 1–2 µs não contar como estouro.
 const double _clockSlackMicros = 2;
@@ -123,7 +133,8 @@ typedef _Known = ({
 /// igual (no lado a lado a página tem meia tela; [spreadOf] dá os pares,
 /// com a página par à direita em `rtl`). [ReadingMode.scroll] (§8.12.5):
 /// o capítulo é posto com altura infinita — nenhuma regra de fragmentação,
-/// quebras forçadas sem efeito, floats nunca adiados — e a faixa contínua
+/// quebra forçada vira espaço de 2em da fonte da raiz (F-24), floats
+/// nunca adiados — e a faixa contínua
 /// (margem de cima, conteúdo, margem de baixo e, exceto no último
 /// capítulo, [kScrollChapterGap]) é cortada em "páginas" da altura da tela,
 /// alinhadas ao início de cada capítulo (os capítulos são paginados fora de
@@ -131,7 +142,10 @@ typedef _Known = ({
 /// capítulos; a última faixa de cada capítulo é mais baixa). As bordas são
 /// invisíveis: um item que cruza a borda está nas duas faixas, cada uma em
 /// coordenadas próprias (topo da faixa = 0) e recortada pelo `clip`
-/// (`(margem esquerda, 0, largura do conteúdo, altura da faixa)`).
+/// (`(margem esquerda, 0, largura do conteúdo, altura da faixa)`). Ruling
+/// T13: o capítulo atual (até [kScrollHoldMaxParagraphs] parágrafos) fica
+/// inteiro posto na [memory] — as faixas são fatias dele, sem layout por
+/// faixa — e os de fora de `atual ± 1` são descartados.
 ///
 /// Capítulo que não dá para ler (Revisão 5): provedor que lança
 /// `GalleyException` → `layout.chapterUnavailable` e 0 páginas; outra
@@ -227,6 +241,16 @@ final class BookPaginator {
   /// Capítulos com estado em memória (carregados, em andamento ou sendo
   /// refeitos).
   final Map<int, _Chapter> _chapters = {};
+
+  /// Capítulos pedidos por [reconfigure] e ainda não paginados.
+  final Map<int, _Chapter> _prefetched = {};
+
+  /// Capítulos cuja indisponibilidade já foi reportada.
+  final Set<int> _unavailableReported = {};
+
+  /// Capítulos cujo layout já reportou diagnósticos (um novo layout dele,
+  /// noutra configuração, fica quieto).
+  final Set<int> _laidOut = {};
 
   DocumentPosition _target = const DocumentPosition(0, 0, 0);
   double _microsPerChar = kInitialMicrosPerChar;
@@ -394,6 +418,7 @@ final class BookPaginator {
       _dropFlows(ch);
     }
     _chapters.clear();
+    _prefetched.clear();
     memory.clear();
     if (config != null) _config = config;
     if (provider != null) {
@@ -418,8 +443,12 @@ final class BookPaginator {
           _emptyChapter(c);
           continue;
         }
-        _tryRestore(c, ch.key);
-        if (c == k) _chapters[c] = ch;
+        if (_tryRestore(c, ch.key)) continue;
+        if (c == k) {
+          _chapters[c] = ch;
+        } else if (_prefetched.length < _kPrefetchedChapters) {
+          _prefetched[c] = ch;
+        }
       }
       final known = _known[k];
       if (known != null && keep.node >= known.nodeCount) {
@@ -526,13 +555,21 @@ final class BookPaginator {
 
   /// Solta os layouts em andamento de [ch] (e as páginas presas por eles).
   void _dropFlows(_Chapter ch) {
-    final flow = ch.flow;
-    if (flow != null) memory.pin(flow, null);
-    final replay = ch.replay;
-    if (replay != null) memory.pin(replay, null);
+    _abandon(ch.flow);
+    _abandon(ch.replay);
     ch
       ..flow = null
       ..replay = null;
+  }
+
+  /// Larga o layout [flow]: solta a página presa por ele e descarta os
+  /// parágrafos que ele mediu e nenhuma página guardada mostra (também os
+  /// ainda não emitidos).
+  void _abandon(FlowLayouter? flow) {
+    if (flow == null) return;
+    memory.pin(flow, null);
+    final m = flow.context.measurer;
+    if (m is _FlowMeasurer) m.abandon();
   }
 
   // ------------------------------------------------------- carregamento
@@ -541,7 +578,7 @@ final class BookPaginator {
   /// dele está lá; senão abre o layout dele no índice. Sem documento, o
   /// capítulo termina com 0 páginas.
   Future<void> _load(int spine) async {
-    var ch = _chapters[spine];
+    var ch = _chapters[spine] ?? _prefetched.remove(spine);
     if (ch == null) {
       ch = await _prepare(spine);
       if (ch == null) {
@@ -553,13 +590,14 @@ final class BookPaginator {
       _chapters[spine] = ch;
       return;
     }
-    if (!await _ensureResources(ch, quiet: false)) {
+    if (!await _ensureResources(ch, quiet: _laidOut.contains(spine))) {
       _chapters.remove(spine);
       _emptyChapter(spine);
       return;
     }
     _simple[spine] = false;
-    ch.flow = _makeFlow(ch, quiet: false);
+    ch.flow = _makeFlow(ch, quiet: _laidOut.contains(spine));
+    _laidOut.add(spine);
     _chapters[spine] = ch;
     memory.dropChapter(spine);
     index.beginChapter(spine);
@@ -622,17 +660,23 @@ final class BookPaginator {
     try {
       input = await _provider(spine);
     } on GalleyException catch (e) {
-      _sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.warning,
-          code: DiagnosticCodes.layoutChapterUnavailable,
-          message: 'capítulo $spine indisponível (${e.runtimeType})',
-          location: 'spine[$spine]',
-        ),
-      );
+      if (_unavailableReported.add(spine)) {
+        _sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.warning,
+            code: DiagnosticCodes.layoutChapterUnavailable,
+            message: 'capítulo $spine indisponível (${e.runtimeType})',
+            location: 'spine[$spine]',
+          ),
+        );
+      }
       return null;
     } on Object catch (e) {
-      _internalError(spine, e, 'spine[$spine]', simple: false);
+      if (_unavailableReported.add(spine)) {
+        _internalError(spine, e, 'spine[$spine]', simple: false);
+      } else {
+        _internalErrors[spine] = true;
+      }
       return null;
     }
     final _Known known;
@@ -742,7 +786,7 @@ final class BookPaginator {
         input.document,
         input.styled,
         LayoutContext(
-          measurer: _measurer,
+          measurer: _FlowMeasurer(_measurer, memory),
           fonts: _config.fonts,
           imageSizes: ch.sizes,
           viewportWidth: _config.pageWidth,
@@ -758,6 +802,10 @@ final class BookPaginator {
         fragmentainerHeight: _scroll ? double.infinity : area.height,
         originLeft: area.left,
         originTop: area.top,
+        // F-24: na rolagem, quebra forçada = espaço de 2em da raiz.
+        unpagedBreakGap: _scroll
+            ? 2 * (_known[ch.spine]?.rootFontSize ?? 16)
+            : 0,
       );
     } on GalleyException {
       rethrow;
@@ -858,9 +906,8 @@ final class BookPaginator {
         rethrow;
       } on Object catch (e) {
         _internalError(ch.spine, e, ch.input.document.path, simple: true);
-        memory
-          ..pin(flow, null)
-          ..dropChapter(ch.spine);
+        memory.dropChapter(ch.spine);
+        _abandon(flow);
         ch
           ..flow = null
           ..simple = true;
@@ -870,11 +917,15 @@ final class BookPaginator {
       var stop = false;
       var ended = false;
       switch (r) {
-        case FlowPage(:final page):
+        case FlowPage(page: final raw):
+          final page = _unwrap(raw);
           memory.pin(flow, page);
-          for (final p in _scroll ? _strips(ch, page) : [page]) {
-            _addPage(ch, p);
+          if (_scroll) {
+            _addScroll(ch, page);
+          } else {
+            _addPaged(ch, page);
           }
+          (flow.context.measurer as _FlowMeasurer).prune();
           stop = ready != null && ready();
         case FlowEnd():
           _finishChapter(ch);
@@ -910,8 +961,8 @@ final class BookPaginator {
   /// guarda as faixas de posições que a página mostra (só o que está dentro
   /// do recorte) e devolve a posição de leitura dela — a menor posição em
   /// fluxo (fora de float) que ela é a primeira a mostrar; ver [PageIndex].
-  /// A página vai para a [memory] (fica se está na janela).
-  void _addPage(_Chapter ch, PageContent page) {
+  /// Devolve a página com essa posição.
+  PageContent _addPage(_Chapter ch, PageContent page) {
     final shown = [
       for (final sp in page.positions)
         if (_shown(sp, page)) sp,
@@ -922,10 +973,57 @@ final class BookPaginator {
       fallback: page.start,
       outOfFlow: ch.outOfFlow ??= _outOfFlowFlags(ch.input),
     );
-    memory.offer(
-      ch.spine,
-      index.pageCountOf(ch.spine) - 1,
-      start == page.start ? page : _withStart(page, start),
+    return start == page.start ? page : _withStart(page, start);
+  }
+
+  /// Modo paginado: registra [page] no índice e a oferece à [memory].
+  void _addPaged(_Chapter ch, PageContent page) {
+    final local = index.pageCountOf(ch.spine);
+    memory.offer(ch.spine, local, _addPage(ch, page));
+  }
+
+  /// Rolagem: registra as faixas da página única [whole] de [ch] no índice
+  /// e as entrega à [memory] — o capítulo inteiro preso, se tem até
+  /// [kScrollHoldMaxParagraphs] parágrafos; senão as faixas uma a uma.
+  void _addScroll(_Chapter ch, PageContent whole) {
+    final first = index.pageCountOf(ch.spine);
+    final strips = [for (final s in _strips(ch, whole)) _addPage(ch, s)];
+    _deliverScroll(ch.spine, first, whole, strips, null);
+  }
+
+  void _deliverScroll(
+    int spine,
+    int first,
+    PageContent whole,
+    List<PageContent> strips,
+    int? want,
+  ) {
+    if (first == 0 && whole.paragraphs.length <= kScrollHoldMaxParagraphs) {
+      memory.hold(spine, whole, strips, requested: want != null);
+      return;
+    }
+    for (var i = 0; i < strips.length; i++) {
+      memory.offer(spine, first + i, strips[i], requested: want == first + i);
+    }
+  }
+
+  /// [page] com os parágrafos medidos (sem o invólucro do layout).
+  static PageContent _unwrap(PageContent page) {
+    var wrapped = false;
+    for (final p in page.paragraphs) {
+      if (p is _Owned) {
+        wrapped = true;
+        break;
+      }
+    }
+    if (!wrapped) return page;
+    return PageContent(
+      paragraphs: [for (final p in page.paragraphs) p is _Owned ? p.inner : p],
+      items: page.items,
+      positions: page.positions,
+      clip: page.clip,
+      background: page.background,
+      start: page.start,
     );
   }
 
@@ -972,8 +1070,7 @@ final class BookPaginator {
   /// O capítulo terminou: guarda as páginas dele no cache e, fora da
   /// janela, descarta o estado dele.
   void _finishChapter(_Chapter ch) {
-    final flow = ch.flow;
-    if (flow != null) memory.pin(flow, null);
+    _abandon(ch.flow);
     ch.flow = null;
     index.completeChapter(ch.spine);
     _caches[ch.spine].store(
@@ -1024,6 +1121,37 @@ final class BookPaginator {
       var b = bottom.isFinite ? ((bottom - 0.01) / h).floor() : a;
       b = b.clamp(a, count - 1);
       return (a, b);
+    }
+
+    // Linhas (topo, fundo), em ordem de topo: o marcador de lista vai para
+    // as faixas da linha que contém a linha de base dele (inteiro na faixa
+    // da primeira linha do item, mesmo cortado na borda).
+    final lines = <(double, double)>[];
+    for (final item in page.items) {
+      if (item is! TextLinesItem) continue;
+      final para = page.paragraphs[item.paragraph];
+      for (var l = item.firstLine; l < item.firstLine + item.lineCount; l++) {
+        final info = para.lineAt(l);
+        final top = item.dy + info.top;
+        lines.add((top, top + info.height));
+      }
+    }
+    lines.sort((a, b) => a.$1.compareTo(b.$1));
+    (double, double) lineAround(double y) {
+      var lo = 0;
+      var hi = lines.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (lines[mid].$1 <= y) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      for (var i = lo - 1; i >= 0 && i >= lo - 8; i--) {
+        if (lines[i].$2 >= y) return lines[i];
+      }
+      return (y, y);
     }
 
     for (final item in page.items) {
@@ -1091,7 +1219,8 @@ final class BookPaginator {
             );
           }
         case ListMarkerItem():
-          final (a, b) = range(item.baseline, item.baseline);
+          final line = lineAround(item.baseline);
+          final (a, b) = range(line.$1, line.$2);
           for (var k = a; k <= b; k++) {
             strips[k].items.add(
               ListMarkerItem(
@@ -1138,9 +1267,14 @@ final class BookPaginator {
     _simple[ch.spine] = true;
     final owner = Object();
     try {
-      for (final p in _simplePages(ch)) {
+      final pages = _simpleLayout(ch);
+      for (final p in pages) {
         memory.pin(owner, p);
-        _addPage(ch, p);
+        if (_scroll) {
+          _addScroll(ch, p);
+        } else {
+          _addPaged(ch, p);
+        }
       }
     } on GalleyException {
       rethrow;
@@ -1161,13 +1295,6 @@ final class BookPaginator {
     }
     memory.pin(owner, null);
     _finishChapter(ch);
-  }
-
-  /// As páginas do layout simples (faixas, na rolagem).
-  List<PageContent> _simplePages(_Chapter ch) {
-    final pages = _simpleLayout(ch);
-    if (!_scroll) return pages;
-    return [for (final p in pages) ..._strips(ch, p)];
   }
 
   /// Cada nó de texto não vazio do corpo (ou do documento, sem `<head>`)
@@ -1255,7 +1382,7 @@ final class BookPaginator {
     final spine = ch.spine;
     var flow = ch.replay;
     if (flow != null && ch.replayNext > local) {
-      memory.pin(flow, null);
+      _abandon(flow);
       flow = ch.replay = null;
     }
     if (flow == null) {
@@ -1267,9 +1394,9 @@ final class BookPaginator {
         // Capítulo no layout simples: refeito inteiro numa vez.
         final owner = Object();
         try {
-          for (final p in _simplePages(ch)) {
+          for (final p in _simpleLayout(ch)) {
             memory.pin(owner, p);
-            _offerReplayed(ch, p, local);
+            _deliverReplayed(ch, p, local);
           }
         } on GalleyException {
           rethrow;
@@ -1286,12 +1413,18 @@ final class BookPaginator {
       for (var guard = 0; ch.replayNext <= local && guard < 1 << 30; guard++) {
         final r = flow.unit();
         if (r is FlowPage) {
-          memory.pin(flow, r.page);
-          for (final p in _scroll ? _strips(ch, r.page) : [r.page]) {
-            _offerReplayed(ch, p, local);
+          final page = _unwrap(r.page);
+          memory.pin(flow, page);
+          _deliverReplayed(ch, page, local);
+          (flow.context.measurer as _FlowMeasurer).prune();
+          // Na rolagem a página única é o capítulo inteiro: acabou.
+          if (_scroll) {
+            _abandon(flow);
+            ch.replay = null;
+            break;
           }
         } else if (r is FlowEnd) {
-          memory.pin(flow, null);
+          _abandon(flow);
           ch.replay = null;
           break;
         }
@@ -1300,22 +1433,38 @@ final class BookPaginator {
       rethrow;
     } on Object {
       // O primeiro layout já reportou; fica com o que houver.
-      memory.pin(flow, null);
+      _abandon(flow);
       ch.replay = null;
     }
     return memory.lookup(spine, local);
   }
 
-  /// Oferece à [memory] a próxima página [page] refeita de [ch], com a
-  /// posição de leitura guardada no índice; [want] é a pedida.
-  void _offerReplayed(_Chapter ch, PageContent page, int want) {
-    final l = ch.replayNext++;
-    var p = page;
-    if (l < index.pageCountOf(ch.spine)) {
-      final start = index.startOf(index.firstPageOfChapter(ch.spine) + l);
-      if (p.start != start) p = _withStart(p, start);
+  /// Entrega à [memory] a página refeita [page] de [ch] (na rolagem, as
+  /// faixas dela; o capítulo preso inteiro, se cabe no teto), com as
+  /// posições de leitura guardadas no índice; [want] é a pedida.
+  void _deliverReplayed(_Chapter ch, PageContent page, int want) {
+    if (!_scroll) {
+      final l = ch.replayNext++;
+      memory.offer(
+        ch.spine,
+        l,
+        _indexedStart(ch, l, page),
+        requested: l == want,
+      );
+      return;
     }
-    memory.offer(ch.spine, l, p, requested: l == want);
+    final first = ch.replayNext;
+    final strips = [
+      for (final s in _strips(ch, page)) _indexedStart(ch, ch.replayNext++, s),
+    ];
+    _deliverScroll(ch.spine, first, page, strips, want);
+  }
+
+  /// [page] (local [l] de [ch]) com a posição de leitura do índice.
+  PageContent _indexedStart(_Chapter ch, int l, PageContent page) {
+    if (l >= index.pageCountOf(ch.spine)) return page;
+    final start = index.startOf(index.firstPageOfChapter(ch.spine) + l);
+    return page.start == start ? page : _withStart(page, start);
   }
 
   PageContent _blankPage(int spine, DocumentPosition start) {
@@ -1375,6 +1524,94 @@ final class _Chapter {
 
   /// Nós fora do fluxo (float), calculados uma vez.
   Uint8List? outOfFlow;
+}
+
+/// Medidor de um layout (`FlowLayouter`): guarda os parágrafos que ele
+/// mede para, quando o layout é largado, descartar os que nenhuma página
+/// guardada mostra — inclusive os medidos e ainda não emitidos. Os
+/// parágrafos saem embrulhados ([_Owned], para saber quais o próprio layout
+/// já descartou); as páginas são desembrulhadas antes de sair do paginador.
+final class _FlowMeasurer implements TextMeasurer {
+  _FlowMeasurer(this._inner, this._memory);
+
+  final TextMeasurer _inner;
+  final MemoryWindow _memory;
+  final List<_Owned> _owned = [];
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    final p = _Owned(_inner.layout(spec, width), _memory);
+    _owned.add(p);
+    return p;
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) {
+    if (previous is! _Owned) return _inner.relayout(previous, width);
+    // O novo herda os recursos do anterior, que não pode mais ser usado
+    // nem descartado.
+    previous.gone = true;
+    final p = _Owned(_inner.relayout(previous.inner, width), _memory);
+    _owned.add(p);
+    return p;
+  }
+
+  /// Esquece os já descartados (depois de cada página emitida).
+  void prune() =>
+      _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+
+  /// O layout foi largado: descarta o que ninguém mostra.
+  void abandon() {
+    _memory.disposeUnused([
+      for (final p in _owned)
+        if (!p.gone) p.inner,
+    ]);
+    _owned.clear();
+  }
+}
+
+/// Parágrafo medido por um layout do paginador (delega a [inner]).
+final class _Owned implements MeasuredParagraph {
+  _Owned(this.inner, this._memory);
+
+  final MeasuredParagraph inner;
+  final MemoryWindow _memory;
+
+  /// Descartado pelo layout (ou substituído por um `relayout`).
+  bool gone = false;
+
+  @override
+  double get width => inner.width;
+
+  @override
+  double get height => inner.height;
+
+  @override
+  int get lineCount => inner.lineCount;
+
+  @override
+  LineInfo lineAt(int index) => inner.lineAt(index);
+
+  @override
+  int lineNumberAt(int offset) => inner.lineNumberAt(offset);
+
+  @override
+  List<LayoutRect> get placeholderBoxes => inner.placeholderBoxes;
+
+  @override
+  double get minIntrinsicWidth => inner.minIntrinsicWidth;
+
+  @override
+  double get maxIntrinsicWidth => inner.maxIntrinsicWidth;
+
+  @override
+  void dispose() {
+    if (gone) return;
+    gone = true;
+    if (_memory.isDisposed(inner)) return;
+    _memory.markDisposed(inner);
+    inner.dispose();
+  }
 }
 
 /// Contas do orçamento de um passo.

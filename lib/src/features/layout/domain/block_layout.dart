@@ -224,6 +224,7 @@ final class FlowLayouter {
     required double fragmentainerHeight,
     this.originLeft = 0,
     this.originTop = 0,
+    this.unpagedBreakGap = 0,
   }) : chunkChars = context.chunkChars,
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
@@ -297,6 +298,12 @@ final class FlowLayouter {
 
   /// Topo da área de conteúdo na página (a margem de cima).
   final double originTop;
+
+  /// Sem páginas (`fragmentainerHeight` infinito — rolagem contínua, spec
+  /// §8.1/F-24): uma quebra forçada (`break-before/after: page`…) depois de
+  /// algum conteúdo vira este espaço vertical, em px, somado depois das
+  /// margens pendentes (o paginador passa 2em da fonte da raiz).
+  final double unpagedBreakGap;
 
   /// Tamanho dos pedaços de parágrafo, em unidades UTF-16 (começa no de
   /// [LayoutContext.chunkChars]; o paginador recalibra entre passos pelo
@@ -476,6 +483,20 @@ final class FlowLayouter {
       if (forced) {
         _forcedPending = false;
         _forcedBreak();
+      }
+    }
+    if (!_fragmenting && identical(ctx, _rootCtx)) {
+      var forced = _forcedPending;
+      if (child is BlockBox || child is TableBox || child is ImageBox) {
+        forced |= _forced(_own(child), PropertyId.breakBefore);
+      }
+      _forcedPending = false;
+      if (forced &&
+          _pageHasContent &&
+          unpagedBreakGap.isFinite &&
+          unpagedBreakGap > 0) {
+        _resolve(ctx);
+        ctx.y += unpagedBreakGap;
       }
     }
     switch (child) {
@@ -935,7 +956,14 @@ final class FlowLayouter {
   /// Regras de quebra de [f] ao fechar (fluxo principal paginado):
   /// `break-inside`, título e `break-after`.
   void _breakRulesOnClose(_BlockFrame f) {
-    if (!_fragmenting || !identical(f.ctx, _rootCtx)) return;
+    if (!identical(f.ctx, _rootCtx)) return;
+    if (!_fragmenting) {
+      // Sem páginas: só o `break-after` forçado conta (vira espaço).
+      if (!f.local && _forced(f.style, PropertyId.breakAfter)) {
+        _forcedPending = true;
+      }
+      return;
+    }
     if (f.avoidInside) _avoidDepth--;
     if (f.local) return;
     final s = f.style;
