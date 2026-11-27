@@ -298,6 +298,21 @@ final class InlineParagraph {
   /// `null` sem pseudo-elemento ou se a caixa não abre o bloco.
   final TextStyleSpec? firstLineStyle;
 
+  /// O mesmo parágrafo quebrando linhas ([noWrap] falso): o layout de
+  /// blocos não deixa a linha passar da área (o texto não pode sair da
+  /// página); [noWrap] segue valendo para as larguras intrínsecas.
+  InlineParagraph wrapping() => InlineParagraph(
+    spec: spec,
+    source: source,
+    atomics: atomics,
+    rubies: rubies,
+    rubyTexts: rubyTexts,
+    shifted: shifted,
+    shiftedSources: shiftedSources,
+    indent: indent,
+    firstLineStyle: firstLineStyle,
+  );
+
   /// O bloco não quebra linhas sozinho (`white-space: nowrap` ou `pre`):
   /// só as quebras forçadas valem; o layout de linhas mede sem limite de
   /// largura (o conteúdo que passa do slot é cortado pelo clip da página).

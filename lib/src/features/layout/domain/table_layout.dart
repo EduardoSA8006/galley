@@ -476,7 +476,9 @@ final class TableLayouter {
     if (!_collapse && inh != null) {
       final spacing = inh[PropertyId.borderSpacing];
       if (spacing is CssList && spacing.items.length == 2) {
-        _hs = _nonNegative(styles.length(spacing.items[0], double.nan));
+        _hs = _hsDeclared = _nonNegative(
+          styles.length(spacing.items[0], double.nan),
+        );
         _vs = _nonNegative(styles.length(spacing.items[1], double.nan));
       }
     }
@@ -521,6 +523,19 @@ final class TableLayouter {
   late final ComputedStyle? _tableStyle;
   late final _Sides _tableSides;
   double _hs = 0;
+
+  /// O `border-spacing` horizontal do estilo ([_hs] pode ser reduzido).
+  double _hsDeclared = 0;
+
+  /// [resolveWidths] encolheu as colunas abaixo das larguras mínimas (a
+  /// tabela não cabia): as células quebram em qualquer ponto.
+  bool get squeezed => _squeezed;
+  bool _squeezed = false;
+
+  /// [resolveWidths] reduziu o `border-spacing` horizontal para a tabela
+  /// caber na área (vale um `layout.oversizedContent` na tabela).
+  bool get spacingLimited => _spacingLimited;
+  bool _spacingLimited = false;
   double _vs = 0;
 
   final List<TableCellBox> _cells = [];
@@ -607,14 +622,29 @@ final class TableLayouter {
     final available = availableWidth.isNaN || availableWidth < 0
         ? 0.0
         : availableWidth;
+    _squeezed = false;
+    _spacingLimited = false;
+    _hs = _hsDeclared;
+    // Espaçamento que não deixa 1 px por coluna na área: reduzido (o
+    // conteúdo não pode sair da página — Task 21b, I2).
+    if (!_collapse && _columns > 0 && _hs > 0) {
+      final frame = _overheadH - (_columns + 1) * _hs;
+      final room = available - frame - _columns;
+      if ((_columns + 1) * _hs > room + 1e-6) {
+        _hs = room > 0 ? room / (_columns + 1) : 0;
+        _spacingLimited = true;
+      }
+    }
     final overhead = _overheadH;
     final ts = _tableStyle;
     final specified = ts == null
         ? double.nan
         : _borderBoxWidth(styles.length(ts[PropertyId.width], available));
     final widths = Float64List(_columns);
+    final cap = available - overhead > 0 ? available - overhead : 0.0;
     if (_fixed && specified.isFinite) {
-      _fixedColumns(widths, specified, specified - overhead);
+      final w = specified - overhead > cap ? cap + overhead : specified;
+      _fixedColumns(widths, w, w - overhead);
     } else {
       _columnBounds();
       final colMin = _colMin!;
@@ -629,7 +659,18 @@ final class TableLayouter {
           ? specified - overhead
           : (sumMax < available - overhead ? sumMax : available - overhead);
       if (target < sumMin) target = sumMin;
-      if (target <= sumMax) {
+      // A tabela não cabe na área: até a largura mínima, as colunas
+      // encolhem na proporção das mínimas e as células quebram em
+      // qualquer ponto ([squeezed]).
+      if (target > cap) target = cap;
+      if (target < sumMin - 1e-6) {
+        _squeezed = true;
+        for (var c = 0; c < _columns; c++) {
+          widths[c] = sumMin > 0
+              ? colMin[c] * target / sumMin
+              : target / _columns;
+        }
+      } else if (target <= sumMax) {
         final range = sumMax - sumMin;
         final extra = target - sumMin;
         for (var c = 0; c < _columns; c++) {

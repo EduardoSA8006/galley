@@ -376,7 +376,9 @@ void main() {
             .join(),
       );
       expect(r.lines.every((n) => n >= 1), isTrue);
-      expect(r.lines.fold(0, (a, b) => a + b), 100);
+      // A URL de 2400 px quebra em 6 linhas na página de 400 (Task 21b, I2:
+      // nada passa da largura da página).
+      expect(r.lines.fold(0, (a, b) => a + b), 600);
     });
 
     test('break-inside: avoid de 40 linhas → cortado 30 + 10 com '
@@ -709,7 +711,8 @@ void main() {
       });
 
       test('bloco de fundo sem borda que começa no topo e cujo conteúdo '
-          'não cabe abaixo do padding: sem página só com o fundo', () {
+          'não cabe abaixo do padding: a página sem texto mostra o fundo '
+          '(Task 21b, I1: fatia visível é conteúdo)', () {
         final r = _layout(
           '<p style="break-after:page">a</p>'
           '<div style="padding:5px;background-color:#eee">'
@@ -717,9 +720,18 @@ void main() {
           height: 20,
         );
         for (final p in r.pages) {
-          expect(p.positions.where((s) => s.end > s.start), isNotEmpty);
+          if (p.positions.any((s) => s.end > s.start)) continue;
+          expect(
+            p.items.whereType<BoxDecorationItem>().any(
+              (d) => d.background != null && d.rect.height > 0,
+            ),
+            isTrue,
+          );
         }
-        expect(r.textOf(r.pages.last.positions.last), 'linha');
+        expect(
+          r.pages.expand((p) => p.positions).map(r.textOf),
+          contains('linha'),
+        );
       });
 
       test('com borda de cima, o começo do bloco fica', () {

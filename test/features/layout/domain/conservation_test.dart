@@ -516,9 +516,9 @@ void main() {
         ),
       ];
       final r = _check(c, pages, out.diagnostics);
-      expect(r.violations.map((v) => (v.kind, v.node)), [
+      expect(r.violations.map((v) => (v.kind, v.node)).toSet(), {
         (ConservationKind.decorationMissing, div),
-      ]);
+      });
     });
 
     test('P1: BoxDecorationItem traz o nó de origem', () {
@@ -606,5 +606,158 @@ void main() {
         (ConservationKind.decorationMissing, full),
       ]);
     });
+  });
+
+  group('Task 21b, fix round 1 (I1–I3)', () {
+    double visibleHeight(PaginatedChapter out, int node) {
+      var sum = 0.0;
+      for (final p in out.pages) {
+        for (final d in p.items.whereType<BoxDecorationItem>()) {
+          if (d.node != node) continue;
+          final a = d.rect.top > p.clip.top ? d.rect.top : p.clip.top;
+          final b = d.rect.bottom < p.clip.bottom
+              ? d.rect.bottom
+              : p.clip.bottom;
+          if (b > a) sum += b - a;
+        }
+      }
+      return sum;
+    }
+
+    for (final (name, body, height) in const [
+      (
+        'I1: height alta só com fundo',
+        '<div style="height:1500px;background-color:#eee">x</div>',
+        1500.0,
+      ),
+      (
+        'I1: padding-bottom sem borda no fim do capítulo',
+        '<p>a</p><div style="padding-bottom:600px;background-color:#eee">'
+            '<p>x</p></div>',
+        619.2,
+      ),
+      (
+        'I1: min-height só com fundo no meio do capítulo',
+        '<div style="min-height:1500px;background-color:#eee">x</div>'
+            '<p>y</p>',
+        1500.0,
+      ),
+    ]) {
+      test('$name: o fundo aparece inteiro', () {
+        final (:c, :out) = _layout(body);
+        expectConserved(_check(c, out.pages, out.diagnostics));
+        expect(visibleHeight(out, _element(c, 'div')), closeTo(height, 0.5));
+      });
+    }
+
+    test('I1: página do meio que não sai é acusada (altura visível curta)', () {
+      final (:c, :out) = _layout(
+        '<div style="min-height:1500px;background-color:#eee">x</div>'
+        '<p>y</p>',
+      );
+      expect(out.pages, hasLength(3));
+      final div = _element(c, 'div');
+      final r = _check(c, [out.pages[0], out.pages[2]], out.diagnostics);
+      expect(r.violations.map((v) => (v.kind, v.node)).toSet(), {
+        (ConservationKind.decorationMissing, div),
+      });
+      expect(r.violations.first.reason, contains('altura visível'));
+    });
+
+    test('I2: tabela larga de células nowrap cabe na página', () {
+      final (:c, :out) = _layout(
+        '<table><tr>'
+        '${List.generate(8, (i) => '<td style="white-space:nowrap">'
+            'celula${i}xxxx</td>').join()}'
+        '</tr></table>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      for (final p in out.pages) {
+        for (final s in p.positions) {
+          expect(s.rect.left, lessThan(p.clip.right), reason: '$s');
+        }
+      }
+    });
+
+    test('I2: margin-left maior que a página é limitado, com '
+        'layout.oversizedContent no nó', () {
+      final (:c, :out) = _layout('<p style="margin-left:500px">fora</p>');
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      for (final span in out.pages.single.positions) {
+        expect(span.rect.left, lessThan(400));
+      }
+      expect(
+        out.diagnostics
+            .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+            .map((d) => nodeOfLocation(d.location)),
+        [_element(c, 'p')],
+      );
+    });
+
+    test('I2: border-spacing maior que a página é reduzido, com '
+        'layout.oversizedContent na tabela', () {
+      final (:c, :out) = _layout(
+        '<table style="border-spacing:400px"><tr><td>b</td></tr></table>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      expect(
+        out.diagnostics
+            .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+            .map((d) => nodeOfLocation(d.location)),
+        contains(_element(c, 'table')),
+      );
+    });
+
+    test('I2: pre largo com vários nós quebra a linha', () {
+      final (:c, :out) = _layout(
+        '<pre>${'a' * 60} <b>${'b' * 60}</b> <img src="a.png"/></pre>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+    });
+
+    test('I2: trecho inteiro fora da página na horizontal é acusado', () {
+      final (:c, :out) = _layout('<p>um texto</p>');
+      final p = out.pages.single;
+      final node = _textNode(c, 'um texto');
+      final pages = [
+        _copy(
+          p,
+          keepPosition: (s) => s.node != node,
+          extraPositions: [
+            for (final s in p.positions)
+              if (s.node == node)
+                PositionSpan(
+                  s.rect.translate(p.clip.right + 10, 0),
+                  s.node,
+                  s.start,
+                  s.end,
+                ),
+          ],
+        ),
+      ];
+      expect(_kinds(_check(c, pages)), contains(ConservationKind.textHole));
+    });
+
+    test(
+      'I3: bloco com float que atravessa a página e padding/borda no fim',
+      () {
+        final (:c, :out) = _layout(
+          '<p>a</p><div style="display:flow-root;padding-bottom:300px;'
+          'border-bottom:4px solid red;background-color:#eee">'
+          '<div style="float:left;width:50px;height:900px;'
+          'background-color:#f00"></div><p>x</p></div>',
+        );
+        expectConserved(_check(c, out.pages, out.diagnostics));
+        final div = _elements(c, 'div').first;
+        final ends = [
+          for (final p in out.pages)
+            for (final d in p.items.whereType<BoxDecorationItem>())
+              if (d.node == div && d.sides[2].width == 4)
+                (d.rect.bottom, p.clip.bottom),
+        ];
+        expect(ends, hasLength(1));
+        expect(ends.single.$1, lessThanOrEqualTo(ends.single.$2));
+      },
+    );
   });
 }

@@ -215,12 +215,13 @@ void main() {
       expect(g.width, 48);
     });
 
-    test('auto: soma dos min maior que o disponível transborda', () {
+    test('auto: soma dos min maior que o disponível encolhe na proporção '
+        'das mínimas (Task 21b, I2: nada sai da página)', () {
       final g = _layout(
         '<table><tr><td>${'a' * 30}</td><td>${'b' * 30}</td></tr></table>',
       );
-      expect(g.columnWidths, [240, 240]);
-      expect(g.width, 480);
+      expect(g.columnWidths, [200, 200]);
+      expect(g.width, 400);
     });
 
     test('auto: width da tabela maior que a soma dos max', () {

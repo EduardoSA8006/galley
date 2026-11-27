@@ -607,6 +607,7 @@ final class FlowLayouter {
         }
       }
     }
+    if (!root && !plain) _keepInside(box, e, cw);
     final double bbw;
     if (plain) {
       bbw = _nonNegative(cw);
@@ -664,6 +665,39 @@ final class FlowLayouter {
       if (f.markerInside) ctx.pendingInside++;
     }
     return f;
+  }
+
+  /// Margem, borda e padding da esquerda de [e] que põem a área de
+  /// conteúdo de [box] além da borda direita do contêiner de [cw] px
+  /// (`margin-left` maior que a página): reduzidos — a margem primeiro,
+  /// depois o padding e a borda — para sobrar ao menos 1 px de área dentro
+  /// dele, com `layout.oversizedContent` no nó (Task 21b, I2: o conteúdo
+  /// não sai da página).
+  void _keepInside(LayoutBox box, _Edges e, double cw) {
+    final limit = math.max(0.0, cw - 1);
+    var excess = e.ml + e.bl + e.pl - limit;
+    if (!(excess > _epsilon)) return;
+    double take(double v) {
+      if (v <= 0 || excess <= 0) return v;
+      final t = math.min(v, excess);
+      excess -= t;
+      return v - t;
+    }
+
+    e
+      ..ml = take(e.ml)
+      ..pl = take(e.pl)
+      ..bl = take(e.bl);
+    context.sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message:
+            'margem/padding da esquerda maior que a largura disponível: '
+            'reduzidos para o conteúdo ficar na página',
+        location: nodeLocation(document.path, box.node),
+      ),
+    );
   }
 
   /// Fecha [f] (ainda no topo da pilha).
@@ -753,13 +787,17 @@ final class FlowLayouter {
   /// meio, só com o fundo dela, não saem — [_emitPage]).
   void _tailPages(_BlockFrame f, double contentEnd, double bottom) {
     final h = fragmentainerHeight;
-    // Conteúdo que passa da página: com floats que atravessam o corte, o
-    // próximo conteúdo fatia as páginas ([_floatPages]); sem eles (linha
-    // recortada como último recurso), o corte fica no fim do conteúdo e o
-    // fim da caixa vai para a página seguinte.
+    // Conteúdo que passa da página com floats contidos que atravessam o
+    // corte: sem fim de caixa depois deles, o próximo conteúdo fatia as
+    // páginas ([_floatPages]); com fim (padding, borda), as páginas com as
+    // fatias dos floats saem já, até o fim do conteúdo (I3), e o fim da
+    // caixa é partido depois. Sem floats (linha recortada como último
+    // recurso), o corte fica no fim do conteúdo e o fim da caixa vai para
+    // a página seguinte.
     if (contentEnd > _pageTop + h + _epsilon &&
         _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
-      return;
+      if (!(bottom > contentEnd + _epsilon)) return;
+      _floatPages(contentEnd);
     }
     final borderTop = bottom - f.e.bb;
     for (var guard = 0; guard < 1 << 16; guard++) {
@@ -769,9 +807,21 @@ final class FlowLayouter {
         at = borderTop;
       }
       if (at < contentEnd) at = contentEnd;
-      if (!(at > _pageTop + _epsilon)) return;
+      if (!(at > _pageTop + _epsilon)) break;
       _cut(at);
       _carryStart ??= DocumentPosition(spineIndex, f.box.node, 0);
+    }
+    // Teto de voltas (página degenerada com fim de caixa enorme): o resto
+    // fica num item só, recortado — relatado com o nó.
+    if (bottom > _pageTop + h + _epsilon) {
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message: 'fim de caixa alto demais para partir: recortado',
+          location: nodeLocation(document.path, f.box.node),
+        ),
+      );
     }
   }
 
@@ -1278,22 +1328,24 @@ final class FlowLayouter {
           _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
           stack.add(_Flatten(fragment, top.dx + dx, top.dy + dy, base));
         case PaintItem():
-          // O fim de uma caixa com borda de baixo também é conteúdo da
-          // página (F3/F4): a última fatia não some.
-          if (entry is! BoxDecorationItem ||
+          final moved = _moved(entry, top.dx, top.dy, top.base);
+          // Uma fatia de caixa com pintura visível na página (fundo ou
+          // borda) é conteúdo dela, também a continuação de uma caixa
+          // começada antes (Task 21b, I1): nada visível some.
+          if (moved is! BoxDecorationItem ||
               _continued[entry] != true ||
-              entry.sides[2].width > 0) {
+              _paintsIn(moved, originTop, originTop + height)) {
             fresh = true;
           }
-          items.add(_moved(entry, top.dx, top.dy, top.base));
+          items.add(moved);
       }
     }
-    // Nunca uma página sem nada (M1: margem maior que a página) nem só com
-    // continuações de fundos e bordas de caixas começadas antes (padding de
-    // um bloco ou bordas de célula que sobram de um corte): o fluxo segue
-    // na próxima. Uma caixa decorada que começa aqui (tabela de células
-    // vazias, <hr>, div decorada vazia) é conteúdo (Fix round 2), e uma que
-    // termina aqui com a borda de baixo também (Task 21b, F3/F4).
+    // Nunca uma página sem nada (M1: margem maior que a página): o fluxo
+    // segue na próxima. Uma caixa decorada que começa aqui (tabela de
+    // células vazias, <hr>, div decorada vazia) é conteúdo (Fix round 2), e
+    // também qualquer fatia de caixa que pinta algo visível na página —
+    // fundo ou borda, o meio ou o fim dela (Task 21b, I1); só fatias sem
+    // pintura nenhuma não seguram a página.
     if (!solid && !fresh && positions.isEmpty) return;
     _ready.add(
       PageContent(
@@ -1308,6 +1360,29 @@ final class FlowLayouter {
             DocumentPosition(spineIndex, tree.root.node, 0),
       ),
     );
+  }
+
+  /// [d] pinta algo visível entre [top] e [bottom] (fundo, ou um lado de
+  /// borda que cai na faixa).
+  static bool _paintsIn(BoxDecorationItem d, double top, double bottom) {
+    final r = d.rect;
+    final a = math.max(r.top, top);
+    final b = math.min(r.bottom, bottom);
+    if (b < a - _epsilon) return false;
+    final tall = b - a > _epsilon;
+    if (tall &&
+        (d.background != null ||
+            d.sides[1].width > 0 ||
+            d.sides[3].width > 0)) {
+      return true;
+    }
+    // Lados de cima e de baixo: só se a borda cai na faixa.
+    if (d.sides[0].width > 0 && r.top >= top - _epsilon && r.top < bottom) {
+      return true;
+    }
+    return d.sides[2].width > 0 &&
+        r.bottom <= bottom + _epsilon &&
+        r.bottom > top;
   }
 
   /// O que [src] (só o nível de cima; os fragmentos embutidos não são
@@ -2142,7 +2217,12 @@ final class FlowLayouter {
         );
       },
     );
-    f.p = p;
+    // `white-space: nowrap`/`pre`: a linha não passa da área (o que passasse
+    // da página sumiria — Task 21b, I2). Medida com limite, ela só quebra
+    // quando não cabe — nos espaços de `pre`, ou em qualquer ponto (o
+    // `nowrap` troca os espaços por U+00A0): numa coluna de tabela
+    // encolhida, no `pre` largo.
+    f.p = p.noWrap ? p.wrapping() : p;
     final text = p.spec.text;
     final objects = <int>[];
     for (var i = 0; i < text.length; i++) {
@@ -2918,6 +2998,18 @@ final class FlowLayouter {
       ..cells = List.filled(t.cellCount, null)
       ..phase = 1;
     t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
+    if (t.spacingLimited) {
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message:
+              'border-spacing maior que a largura disponível: reduzido para '
+              'a tabela caber',
+          location: nodeLocation(document.path, f.table.node),
+        ),
+      );
+    }
   }
 
   _Fragment _tableFragment(_TableFrame f, TableGeometry g) {
@@ -3129,24 +3221,9 @@ final class FlowLayouter {
       }
       return;
     }
-    // Um fragmento de página inteira (a partir do topo de uma página
-    // ainda vazia) só com o meio de caixas — nenhum item, e nada começa
-    // nem termina nele (altura natural ou `vertical-align` de uma linha
-    // alta antes do conteúdo) — não vira página: a tabela segue na mesma
-    // (Fix round 1, nenhuma página só com bordas de célula; Fix round 2:
-    // fragmento parcial, começo ou fim de caixa sempre aparecem). Cada
-    // volta consome uma página inteira da tabela, então termina.
-    if (y <= _pageTop + _epsilon &&
-        frag.height >= fragmentainerHeight - _epsilon &&
-        _pageBlank() &&
-        frag.captionTop == null &&
-        frag.tableTop == null &&
-        frag.tableBottom == null &&
-        frag.rows.every((r) => !r.starts && !r.ends) &&
-        frag.parts.every((p) => p.lineCount == 0 && !p.starts && !p.ends)) {
-      _bordersOnly(paint, frag);
-      return;
-    }
+    // Um fragmento só com o meio de caixas (bordas e fundos de células
+    // que atravessam a página) também sai: a pintura dele é visível
+    // (Task 21b, I1).
     ctx.out.entries.add(
       _Embed(
         _tableFragmentOut(f, g, frag, paint, itemsOf),
@@ -3164,23 +3241,6 @@ final class FlowLayouter {
       _cut(at, placePending: false);
       s.y = at;
     }
-  }
-
-  /// A página corrente ainda não tem nada além de fundos e bordas (nem
-  /// texto, nem imagem, nem fragmento embutido).
-  bool _pageBlank() {
-    final out = _rootCtx.out;
-    if (out.positions.isNotEmpty) return false;
-    for (final e in out.entries) {
-      if (e != null && e is! BoxDecorationItem) return false;
-    }
-    return true;
-  }
-
-  /// Estado da pintura depois de um fragmento [frag] que não foi pintado.
-  static void _bordersOnly(_TablePaint st, TableFragment frag) {
-    final gridVisible = st.gridOpen || frag.tableTop != null;
-    st.gridOpen = gridVisible && frag.tableBottom == null;
   }
 
   /// Pintura de um fragmento [frag] da tabela [f] (origem no topo do

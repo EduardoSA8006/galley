@@ -8,8 +8,9 @@
 // Invariantes duras (a contagem `hard` tem de ser 0): termina (e em menos de
 // 20 s por documento); sem exceção nem erro interno; nenhuma página sem
 // conteúdo (o Galley não gera página em branco nem por quebra forçada da
-// editora: a quebra numa página vazia não corta) e nenhuma página só com
-// continuações de fundos/bordas (bordas de célula repetidas); toda caixa
+// editora: a quebra numa página vazia não corta) — sem texto nem imagem,
+// a página tem de pintar algo visível (fundo ou borda de uma caixa, também
+// o meio ou o fim dela: Task 21b, I1); toda caixa
 // decorada que começa no capítulo aparece em alguma página (caixas com
 // borda de cima contadas contra o layout de altura infinita); início da
 // página antes do
@@ -374,17 +375,31 @@ _Res _check(String src, double width, double h, bool hyph) {
     if (page.items.isEmpty && page.positions.isEmpty) {
       res.problems.add('p$i página vazia');
     }
-    // Página sem texto nem imagem: só vale se alguma caixa decorada começa
-    // nela (tabela de células vazias, <hr>, div decorada — Fix round 2) ou
-    // termina nela com a borda de baixo (o fim de uma caixa — Task 21b).
-    // Só continuações (no topo da página, sem borda de cima nem de baixo:
-    // o meio de uma caixa cortada, bordas de célula repetidas) é problema.
+    // Página sem texto nem imagem: só vale se alguma caixa decorada pinta
+    // algo visível nela — fundo, ou borda dentro do recorte (começo, meio
+    // ou fim da caixa: Task 21b, I1). Página sem pintura visível nenhuma é
+    // página em branco.
     if (!page.items.any((e) => e is TextLinesItem || e is ImageItem) &&
         !page.positions.any((p) => p.end > p.start)) {
-      final starts = page.items.whereType<BoxDecorationItem>().any(
-        (d) => d.rect.top > eps || d.sides[0].width > 0 || d.sides[2].width > 0,
-      );
-      if (!starts) res.problems.add('p$i página só com continuação de bordas');
+      final clip = page.clip;
+      final paints = page.items.whereType<BoxDecorationItem>().any((d) {
+        final r = d.rect;
+        final a = math.max(r.top, clip.top);
+        final b = math.min(r.bottom, clip.bottom);
+        if (b - a > eps &&
+            (d.background != null ||
+                d.sides[1].width > 0 ||
+                d.sides[3].width > 0)) {
+          return true;
+        }
+        return (d.sides[0].width > 0 &&
+                r.top >= clip.top - eps &&
+                r.top < clip.bottom) ||
+            (d.sides[2].width > 0 &&
+                r.bottom <= clip.bottom + eps &&
+                r.bottom > clip.top);
+      });
+      if (!paints) res.problems.add('p$i página sem pintura visível');
     }
     final tallLine = page.positions.any((p) => p.rect.height > h + eps);
     {

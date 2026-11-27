@@ -44,8 +44,11 @@
 ///   itens visíveis (no recorte) em páginas seguidas, sem buraco no meio
 ///   (um fragmento do meio que some é visto); um deles com a assinatura
 ///   dela (fundo, borda esquerda, borda direita — os lados que um corte de
-///   página não muda); e, com borda de cima (de baixo), um com essa borda
-///   (o primeiro — o último — fragmento). Tabela com bordas colapsadas:
+///   página não muda); com borda de cima (de baixo), um com essa borda
+///   dentro do recorte (o primeiro — o último — fragmento); e a soma das
+///   alturas visíveis não menor que a altura mínima do estilo (bordas,
+///   padding, `height`/`min-height`): uma página com um pedaço da caixa que
+///   não saiu aparece. Tabela com bordas colapsadas:
 ///   além do fundo, as linhas de fora da grade dos lados em que a própria
 ///   tabela tem borda (a de baixo é o lado de baixo do trecho). Um bloco
 ///   vazio que colapsa as margens através de si (sem borda nem padding em
@@ -61,6 +64,10 @@
 ///   [checkConservation]`(paragraphText:)` que lê o texto dos parágrafos —
 ///   o padrão lê os do medidor falso; com o medidor real fica de fora
 ///   ([ConservationReport.generatedChecked] `false`).
+///
+/// Na horizontal, todo trecho de texto, imagem e fundo/borda tem de cruzar a
+/// página (o corte parcial na borda direita é aceito); inteiro fora dela
+/// conta como não mostrado.
 ///
 /// Fundos e bordas de elementos **em linha** não são pintados pelo layout
 /// (fora do escopo do SP5), então não são cobrados.
@@ -279,6 +286,11 @@ final class _Deco {
 
   /// Cobrada (falso: bloco vazio de altura 0, ou imagem ilegível).
   bool expected = true;
+
+  /// Altura mínima da caixa de borda pelo estilo (bordas e padding de cima
+  /// e de baixo, `height`/`min-height` em px): a soma das alturas visíveis
+  /// dos itens dela não pode ser menor (pega página descartada inteira).
+  double minHeight = 0;
 
   /// Tabela com bordas colapsadas cuja linha de baixo da grade tem
   /// largura (borda de baixo da tabela, da última linha, do grupo dela ou
@@ -623,6 +635,30 @@ final class _Checker {
     return px.isFinite && px <= 0;
   }
 
+  /// Altura mínima da caixa de borda por estilo (como `_minBorderBoxHeight`
+  /// do layout, mais bordas e padding; percentual de padding conta 0).
+  double _styleHeight(ComputedStyle s) {
+    double len(int p) {
+      final px = _px(s[p]);
+      return px.isFinite && px > 0 ? px : 0;
+    }
+
+    final edges =
+        len(PropertyId.borderTopWidth) +
+        len(PropertyId.borderBottomWidth) +
+        len(PropertyId.paddingTop) +
+        len(PropertyId.paddingBottom);
+    final borderBox = _kw(s, PropertyId.boxSizing) == CssKeywords.borderBox;
+    var h = edges;
+    for (final p in const [PropertyId.height, PropertyId.minHeight]) {
+      final v = len(p);
+      if (v <= 0) continue;
+      final bb = borderBox ? (v > edges ? v : edges) : v + edges;
+      if (bb > h) h = bb;
+    }
+    return h;
+  }
+
   /// Altura mínima por estilo (`height`/`min-height` em px; percentual não
   /// vale, como no layout).
   bool _hasMinHeight(ComputedStyle s) {
@@ -786,7 +822,7 @@ final class _Checker {
         final before = _content;
         _Deco? deco;
         if (!hidden) {
-          deco = _deco(n, s);
+          deco = _deco(n, s)?..minHeight = _styleHeight(s);
           if (mapped == CssKeywords.listItem) {
             final marker = listMarker(s[PropertyId.listStyleType], 1);
             if (marker != null && marker.trim().isNotEmpty) {
@@ -1063,16 +1099,29 @@ final class _Checker {
 
   // -------------------------------------------------------- conferência
 
-  /// Como [r] aparece na página de recorte [clip] (na vertical; o texto
-  /// pode vazar na horizontal): 0 fora, 1 em parte (cortado na borda), 2
-  /// inteiro.
+  /// Como [r] aparece na página de recorte [clip] (na vertical; na
+  /// horizontal basta cruzar a página): 0 fora, 1 em parte (cortado na
+  /// borda), 2 inteiro.
   static int _shown(LayoutRect r, LayoutRect clip) {
     const eps = 0.5;
+    // Na horizontal basta cruzar a página (o corte parcial — `pre`, URL
+    // longa — é aceito); inteiro fora dela não aparece (Task 21b, I2).
+    if (!_crossesH(r, clip)) return 0;
     final top = r.top;
     final bottom = r.top + r.height;
     if (top >= clip.top - eps && bottom <= clip.bottom + eps) return 2;
     if (bottom > clip.top + eps && top < clip.bottom - eps) return 1;
     return 0;
+  }
+
+  /// [r] cruza [clip] na horizontal (uma caixa de largura 0 vale se cai
+  /// dentro).
+  static bool _crossesH(LayoutRect r, LayoutRect clip) {
+    const eps = 0.01;
+    if (r.width <= 0) {
+      return r.left >= clip.left - eps && r.left <= clip.right + eps;
+    }
+    return r.left < clip.right - eps && r.right > clip.left + eps;
   }
 
   void _checkTexts() {
@@ -1376,10 +1425,12 @@ final class _Checker {
         if (d.node == im.node) d.expected = false;
       }
     }
-    final wanted = <int, _Deco>{
-      for (final d in _decos)
-        if (d.expected) d.node: d,
-    };
+    final wanted = <int, _Deco>{};
+    for (final d in _decos) {
+      if (!d.expected) continue;
+      assert(!wanted.containsKey(d.node), 'nó ${d.node} com duas decorações');
+      wanted[d.node] = d;
+    }
     if (wanted.isEmpty) return;
     // Itens visíveis de cada caixa esperada: a página, o item, se o lado
     // de baixo e o de cima ficam dentro do recorte.
@@ -1445,6 +1496,26 @@ final class _Checker {
         }
         continue;
       }
+      // Altura coberta: a soma das partes visíveis (no recorte) não é menor
+      // que a altura mínima do estilo — uma página com um pedaço da caixa
+      // que não saiu deixa a soma curta.
+      if (d.minHeight > 0) {
+        var covered = 0.0;
+        for (final (pi, item, _, _) in items) {
+          final clip = pages[pi].clip;
+          final r = item.rect;
+          final a = r.top > clip.top ? r.top : clip.top;
+          final b = r.bottom < clip.bottom ? r.bottom : clip.bottom;
+          if (b > a) covered += b - a;
+        }
+        if (covered < d.minHeight - 0.5) {
+          _decoMissing(
+            d,
+            'altura visível ${covered.toStringAsFixed(1)} px de no mínimo '
+            '${d.minHeight.toStringAsFixed(1)} px',
+          );
+        }
+      }
       final signature = items.any(
         (e) =>
             e.$2.background == d.background &&
@@ -1470,6 +1541,7 @@ final class _Checker {
   /// um item de altura 0 conta se está dentro.
   static bool _decoShown(LayoutRect r, LayoutRect clip) {
     const eps = 0.5;
+    if (!_crossesH(r, clip)) return false;
     if (r.height <= 0) {
       return r.top >= clip.top - eps && r.top <= clip.bottom + eps;
     }
