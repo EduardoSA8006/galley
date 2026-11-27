@@ -188,6 +188,17 @@ Reserva do `restyle` (defeito interno):
   inteiro (custo quadrático ao rolar). Mesma otimização: fluxo retomável no
   meio do capítulo.
 
+Estimativa de páginas (`lib/src/features/layout/domain/estimate.dart`, Task 14):
+- `line-height: normal` é estimado como 1,2 × tamanho da fonte, mas o layout
+  usa as métricas da fonte (`lineHeight: null`). A calibração pode medir também
+  a altura `normal` por chave, já que a mesma medição devolve a altura. Retomar
+  se o erro da estimativa em livros reais vier dessa diferença.
+- A chave de calibração (`'<família>|<peso>|<itálico>'`) não tem o tamanho da
+  fonte, enquanto a spec §8.7 fala em "por família/tamanho/peso". Tamanhos da
+  mesma chave entram na média em em, porque a largura em em quase não muda com o
+  tamanho (com o medidor real, 12 e 30 px ficam a menos de 0,02 em). Pôr o
+  tamanho na chave se uma fonte com ajuste óptico mostrar diferença relevante.
+
 ## SP6 — Render e API
 
 - Chamar `BookStyleContext.flush` no fim do livro (totais de diagnósticos

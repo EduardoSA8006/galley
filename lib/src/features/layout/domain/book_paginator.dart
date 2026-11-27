@@ -261,6 +261,9 @@ final class BookPaginator {
   Future<void> _tail = Future.value();
   List<int>? _estimates;
 
+  /// Área de conteúdo (px²) da configuração em que [_estimates] foi feita.
+  double _estimateArea = 0;
+
   static Hyphenator? _noHyphenator(String _) => null;
 
   /// Configuração de layout atual (muda por [reconfigure]).
@@ -395,9 +398,10 @@ final class BookPaginator {
   /// Páginas estimadas por capítulo (§8.7), vindas de fora
   /// (`estimatePageCount`, no worker do SP6). Só entram em
   /// [estimatedTotalPages] e [progressOf] — nunca em [pageOf] nem em
-  /// [positionOf]. Continuam valendo depois de [reconfigure] até a próxima
-  /// chamada; quem configura deve estimar de novo quando mudam tamanho,
-  /// modo ou fontes.
+  /// [positionOf]. Depois de [reconfigure], até a próxima chamada, valem
+  /// reescaladas pela razão entre a área de conteúdo de quando foram feitas
+  /// e a atual (linhas por página × largura da linha); quem configura deve
+  /// estimar de novo quando mudam tamanho, modo ou fontes.
   void setEstimates(List<int> pagesPerChapter) {
     if (pagesPerChapter.length != chapterCount) {
       throw ArgumentError.value(
@@ -407,6 +411,7 @@ final class BookPaginator {
       );
     }
     _estimates = [for (final n in pagesPerChapter) math.max(0, n)];
+    _estimateArea = _contentArea(_config);
   }
 
   /// Total de páginas para exibir: o exato nos capítulos paginados e, nos
@@ -447,7 +452,14 @@ final class BookPaginator {
     final done = index.pageCountOf(c);
     if (index.isComplete(c)) return done;
     final estimate = _estimates?[c] ?? 0;
-    return math.max(done, estimate);
+    if (estimate == 0) return done;
+    final scale = _estimateArea / _contentArea(_config);
+    return math.max(done, (estimate * scale - 1e-9).ceil());
+  }
+
+  static double _contentArea(LayoutConfig config) {
+    final r = config.contentAreaFor(config.margins);
+    return r.width * r.height;
   }
 
   /// A posição de leitura da página [page]: a menor posição em fluxo que

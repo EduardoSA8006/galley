@@ -229,4 +229,118 @@ void main() {
       expect(p.progressOf(const DocumentPosition(0, 0, 0)), 0);
     });
   });
+
+  group('revisão (fix round 1)', () {
+    List<int> chars(TestChapter c) => [
+      for (final b in chapterStats(c.document, c.styled).blocks) b.$4,
+    ];
+
+    test('texto dentro de SVG não conta, mas marca conteúdo não textual', () {
+      final c = chapter(
+        '<p>ab<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text>XYZ</text></svg>cd</p>',
+      );
+      final stats = chapterStats(c.document, c.styled);
+      expect([for (final b in stats.blocks) b.$4], [4]);
+      expect(stats.hasNonTextContent, isTrue);
+    });
+
+    test('line-height explícito entra na altura', () {
+      final factor = chapter(
+        '<p style="line-height:2">${wordsForLines(18)}</p>',
+      );
+      final stats = chapterStats(factor.document, factor.styled);
+      expect(stats.blocks.single.$3, 32);
+      // 18 linhas × 32 = 576 → 1 página; 19 → 2.
+      expect(_estimate(factor), 1);
+      expect(
+        _estimate(chapter('<p style="line-height:2">${wordsForLines(19)}</p>')),
+        2,
+      );
+      final px = chapter('<p style="line-height:24px">abc</p>');
+      expect(chapterStats(px.document, px.styled).blocks.single.$3, 24);
+    });
+
+    test('<br> e quebras de pre/pre-wrap/pre-line contam como linhas', () {
+      expect(chars(chapter('<p>x<br/>y</p>')), [1, 1]);
+      expect(chars(chapter('<p>x<br/><br/>y</p>')), [1, 0, 1]);
+      expect(chars(chapter('<p>x <br/> y</p>')), [1, 1]);
+      expect(chars(chapter('<pre>l1\nl2\n</pre>')), [2, 2]);
+      expect(chars(chapter('<p style="white-space:pre-wrap">a\n\nb</p>')), [
+        1,
+        0,
+        1,
+      ]);
+      // pre-line: espaços colapsam, quebras ficam.
+      expect(
+        chars(chapter('<p style="white-space:pre-line">a  \n  b\nc</p>')),
+        [1, 1, 1],
+      );
+      // 30 linhas vazias de 19,2 px cabem numa página; 31, não.
+      expect(_estimate(chapter('<p>${'<br/>' * 30}</p>')), 1);
+      expect(_estimate(chapter('<p>${'<br/>' * 31}</p>')), 2);
+    });
+
+    test('capítulo sem texto com imagem, SVG ou tabela → 1 página', () {
+      expect(_estimate(chapter('<div><img src="a.png" alt=""/></div>')), 1);
+      expect(
+        _estimate(
+          chapter(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="10" '
+            'height="10"></svg>',
+          ),
+        ),
+        1,
+      );
+      expect(_estimate(chapter('<table><tr><td></td></tr></table>')), 1);
+      expect(_estimate(chapter('<div style="display:none"><img/></div>')), 0);
+    });
+
+    test('capítulo em andamento: total nunca abaixo das páginas feitas e '
+        'progresso exato dentro dele', () async {
+      final clock = FakeClock();
+      final p = _paginator([_lines(360)], clock: clock, microsPerChar: 1)
+        ..setEstimates(const [5]);
+      for (var i = 0; i < 100000 && p.index.pageCountOf(0) <= 6; i++) {
+        await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 2000,
+        );
+      }
+      expect(p.index.isComplete(0), isFalse);
+      final done = p.index.pageCountOf(0);
+      expect(done, greaterThan(6));
+      expect(p.estimatedTotalPages, done);
+      expect(p.estimatedTotalPages, greaterThanOrEqualTo(p.index.length));
+      expect(p.progressOf(p.positionOf(1)), 1 / done);
+    });
+
+    test('reconfigure com metade da altura: a estimativa antiga é '
+        'reescalada (total dobra e fica estável)', () async {
+      final p = _paginator([_lines(300), _lines(300), _lines(300), _lines(300)])
+        ..setEstimates(const [10, 10, 10, 10]);
+      await _finish(p);
+      expect(p.estimatedTotalPages, 40);
+      // Conteúdo 400 × 288: metade das linhas por página.
+      await p.reconfigure(
+        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 336),
+        keep: const DocumentPosition(0, 0, 0),
+      );
+      expect(p.complete, isFalse);
+      final totals = <int>{p.estimatedTotalPages};
+      for (var i = 0; i < 100000; i++) {
+        final s = await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 1 << 30,
+        );
+        totals.add(p.estimatedTotalPages);
+        if (s == LayoutStep.complete) break;
+      }
+      expect(p.index.length, 80);
+      expect(totals, {80});
+      // Uma estimativa nova vale na área nova, sem reescala.
+      p.setEstimates(const [20, 20, 20, 20]);
+      expect(p.estimatedTotalPages, 80);
+    });
+  });
 }

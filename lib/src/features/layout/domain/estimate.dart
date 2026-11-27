@@ -150,28 +150,52 @@ CharWidthCalibration calibrate(
 }
 
 /// Estatística de texto de um capítulo para a estimativa: um registro por
-/// bloco de texto (cada trecho contínuo de texto em linha entre bordas de
-/// bloco), com a fonte dominante (a que tem mais caracteres) — chave
-/// [calibrationKey], tamanho em px, altura da linha em px — e o número de
-/// caracteres depois de colapsar os espaços. Só tipos simples: pode ser
-/// enviada entre isolates.
+/// linha de bloco — cada trecho contínuo de texto em linha entre bordas de
+/// bloco ou quebras forçadas (`<br>`, `\n` em `pre`, `pre-wrap`,
+/// `pre-line` e `break-spaces`) — com a fonte dominante (a que tem mais
+/// caracteres): chave [calibrationKey], tamanho em px, altura da linha em
+/// px e o número de caracteres depois de colapsar os espaços (0 numa linha
+/// vazia entre quebras forçadas, que ainda ocupa uma linha). Só tipos
+/// simples: pode ser enviada entre isolates.
 final class ChapterStats {
-  /// Estatística com [blocks].
-  const ChapterStats(this.blocks);
+  /// Estatística com [blocks]; [hasNonTextContent] marca imagens, SVG,
+  /// MathML, tabelas e afins visíveis.
+  const ChapterStats(this.blocks, {this.hasNonTextContent = false});
 
-  /// Os blocos, em ordem de documento.
+  /// Os registros, em ordem de documento.
   final List<(String key, double fontSize, double lineHeight, int chars)>
   blocks;
+
+  /// O capítulo mostra conteúdo que não é texto (imagem, SVG, MathML,
+  /// tabela, vídeo...): mesmo sem texto, ocupa ao menos uma página.
+  final bool hasNonTextContent;
 }
+
+/// Elementos XHTML que mostram conteúdo sem texto.
+const Set<String> _nonTextElements = {
+  'img',
+  'svg',
+  'math',
+  'video',
+  'audio',
+  'object',
+  'embed',
+  'canvas',
+  'iframe',
+  'table',
+  'hr',
+};
 
 /// Calcula a [ChapterStats] de um capítulo (Dart puro, iterativo; roda no
 /// isolate de estilo do SP6). Conta o texto dos elementos XHTML visíveis
 /// do `<body>` (ou do elemento raiz) e o texto gerado de `::before` e
-/// `::after`; `display: none` e elementos de outros namespaces (SVG,
-/// MathML) ficam de fora. Espaços colapsam como em `white-space: normal`
-/// (exceto `pre`, `pre-wrap` e `break-spaces`, que contam todos) e os das
-/// bordas do bloco não contam. Documento e estilo incoerentes (número de
-/// nós diferente) → sem blocos.
+/// `::after`; `display: none` e o texto de elementos de outros namespaces
+/// (SVG, MathML) ficam de fora — esses, como `<img>` e tabelas, só marcam
+/// [ChapterStats.hasNonTextContent]. Espaços colapsam como em
+/// `white-space: normal` (`pre`, `pre-wrap` e `break-spaces` contam todos;
+/// `pre-line` colapsa os espaços e mantém as quebras) e os das bordas da
+/// linha não contam. Documento e estilo incoerentes (número de nós
+/// diferente) → sem registros.
 ChapterStats chapterStats(ParsedDocument d, StyledDocument s) {
   final tree = d.tree;
   final elementStyles = s.elementStyles;
@@ -182,6 +206,10 @@ ChapterStats chapterStats(ParsedDocument d, StyledDocument s) {
   final rootStyle = elementStyles[root];
   if (rootStyle < 0 || acc.display(rootStyle) == CssKeywords.none) {
     return const ChapterStats([]);
+  }
+  if (tree.namespaceOf(root) != Namespaces.xhtml) {
+    // Documento SVG (ou outro) inteiro: uma imagem.
+    return const ChapterStats([], hasNonTextContent: true);
   }
   acc
     ..flush()
@@ -195,13 +223,23 @@ ChapterStats chapterStats(ParsedDocument d, StyledDocument s) {
         acc.text(tree.textOf(n), elementStyles[tree.parentOf(n)]);
       case NodeKind.element:
         final style = elementStyles[n];
-        if (tree.namespaceOf(n) == Namespaces.xhtml &&
-            style >= 0 &&
-            acc.display(style) != CssKeywords.none) {
-          if (_isBlockLevel(acc.display(style))) acc.flush();
-          acc.generated(n, PseudoElement.before);
-          descend = true;
+        final visible = style < 0 || acc.display(style) != CssKeywords.none;
+        if (!visible) break;
+        final xhtml = tree.namespaceOf(n) == Namespaces.xhtml;
+        final name = tree.localNameOf(n);
+        if (!xhtml) {
+          if (name == 'svg' || name == 'math') acc.nonText = true;
+          break;
         }
+        if (style < 0) break;
+        if (_nonTextElements.contains(name)) acc.nonText = true;
+        if (name == 'br') {
+          acc.lineBreak(style);
+          break;
+        }
+        if (_isBlockLevel(acc.display(style))) acc.flush();
+        acc.generated(n, PseudoElement.before);
+        descend = true;
       case NodeKind.document:
         break;
     }
@@ -221,7 +259,10 @@ ChapterStats chapterStats(ParsedDocument d, StyledDocument s) {
   acc
     ..generated(root, PseudoElement.after)
     ..flush();
-  return ChapterStats(List.unmodifiable(acc.blocks));
+  return ChapterStats(
+    List.unmodifiable(acc.blocks),
+    hasNonTextContent: acc.nonText,
+  );
 }
 
 /// O `<body>` XHTML filho do elemento raiz; sem ele, o elemento raiz; sem
@@ -234,9 +275,7 @@ int _bodyOf(DocumentTree tree) {
       break;
     }
   }
-  if (docElement < 0 || tree.namespaceOf(docElement) != Namespaces.xhtml) {
-    return -1;
-  }
+  if (docElement < 0) return -1;
   for (
     var c = tree.firstChildOf(docElement);
     c != -1;
@@ -274,9 +313,10 @@ typedef _Font = ({
   double fontSize,
   double lineHeight,
   bool preserveSpaces,
+  bool keepNewlines,
 });
 
-/// Acumula o bloco de texto corrente e fecha registros.
+/// Acumula a linha de bloco corrente e fecha registros.
 final class _BlockAccumulator {
   _BlockAccumulator(this.styled)
     : _fonts = List<_Font?>.filled(styled.styles.length, null);
@@ -285,11 +325,14 @@ final class _BlockAccumulator {
   final List<_Font?> _fonts;
   final List<(String, double, double, int)> blocks = [];
 
-  /// Caracteres do bloco corrente por fonte (índice do estilo → contagem).
+  /// Viu conteúdo visível que não é texto.
+  bool nonText = false;
+
+  /// Caracteres da linha corrente por fonte (índice do estilo → contagem).
   final Map<int, int> _chars = {};
   int _total = 0;
 
-  /// O último caractere contado foi um espaço colapsável (ou o bloco
+  /// O último caractere contado foi um espaço colapsável (ou a linha
   /// ainda não tem texto: espaços iniciais não contam).
   bool _afterSpace = true;
   bool _trailingSpace = false;
@@ -323,30 +366,41 @@ final class _BlockAccumulator {
     final lineHeight = switch (lh) {
       CssNumber(:final value) => value * fontSize,
       CssLength(:final px) => px,
+      // `normal`: 1,2 × fs (o layout usa as métricas da fonte; ver
+      // docs/PENDENCIAS.md).
       _ => 1.2 * fontSize,
     };
     final ws = s[PropertyId.whiteSpace];
     final wsId = ws is CssKeyword ? ws.id : CssKeywords.normal;
+    final preserve =
+        wsId == CssKeywords.pre ||
+        wsId == CssKeywords.preWrap ||
+        wsId == CssKeywords.breakSpaces;
     return (
       key: calibrationKey(family, weight, italic),
       fontSize: fontSize,
       lineHeight: lineHeight.isFinite && lineHeight > 0 ? lineHeight : 0.0,
-      preserveSpaces:
-          wsId == CssKeywords.pre ||
-          wsId == CssKeywords.preWrap ||
-          wsId == CssKeywords.breakSpaces,
+      preserveSpaces: preserve,
+      keepNewlines: preserve || wsId == CssKeywords.preLine,
     );
   }
 
-  /// Soma o [text] com o estilo [style] ao bloco corrente.
+  /// Soma o [text] com o estilo [style] à linha corrente; `\n` que o
+  /// `white-space` mantém fecha a linha.
   void text(String text, int style) {
     if (style < 0 || text.isEmpty) return;
-    final preserve = _fontOf(style).preserveSpaces;
+    final f = _fontOf(style);
     var count = 0;
     for (var i = 0; i < text.length; i++) {
       final c = text.codeUnitAt(i);
+      if (c == 0x0A && f.keepNewlines) {
+        _add(style, count);
+        count = 0;
+        lineBreak(style);
+        continue;
+      }
       final space = c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D;
-      if (space && !preserve) {
+      if (space && !f.preserveSpaces) {
         if (_afterSpace) continue;
         _afterSpace = true;
         _trailingSpace = true;
@@ -358,6 +412,10 @@ final class _BlockAccumulator {
         count++;
       }
     }
+    _add(style, count);
+  }
+
+  void _add(int style, int count) {
     if (count == 0) return;
     _chars[style] = (_chars[style] ?? 0) + count;
     _total += count;
@@ -380,8 +438,14 @@ final class _BlockAccumulator {
     if (style >= 0 && _isBlockLevel(display(style))) flush();
   }
 
+  /// Quebra forçada com o estilo [style]: fecha a linha corrente, mesmo
+  /// vazia (uma linha vazia ainda ocupa altura).
+  void lineBreak(int style) => _close(style);
+
   /// Fecha o bloco corrente (sem texto, nenhum registro).
-  void flush() {
+  void flush() => _close(-1);
+
+  void _close(int forcedStyle) {
     if (_trailingSpace) {
       final left = _chars[_trailingStyle]! - 1;
       if (left == 0) {
@@ -402,6 +466,9 @@ final class _BlockAccumulator {
       }
       final f = _fontOf(best);
       blocks.add((f.key, f.fontSize, f.lineHeight, _total));
+    } else if (forcedStyle >= 0) {
+      final f = _fontOf(forcedStyle);
+      blocks.add((f.key, f.fontSize, f.lineHeight, 0));
     }
     _chars.clear();
     _total = 0;
@@ -415,10 +482,11 @@ final class _BlockAccumulator {
 const double _epsilon = 1e-6;
 
 /// Páginas estimadas de um capítulo (Dart puro; roda em qualquer isolate):
-/// por bloco, linhas = `ceil(chars × emPerChar × fontSize / contentWidth)`
-/// e altura = linhas × altura da linha; páginas = `ceil(altura total /
-/// contentHeight)`, no mínimo 1 se houver texto (0 sem texto). Dimensões
-/// não finitas ou menores que 1 valem 1.
+/// por registro, linhas = `max(1, ceil(chars × emPerChar × fontSize /
+/// contentWidth))` e altura = linhas × altura da linha; páginas =
+/// `ceil(altura total / contentHeight)`, no mínimo 1 se houver texto ou
+/// conteúdo que não é texto ([ChapterStats.hasNonTextContent]), 0 se não
+/// houver nada. Dimensões não finitas ou menores que 1 valem 1.
 int estimatePageCount(
   ChapterStats stats,
   CharWidthCalibration cal, {
@@ -428,14 +496,11 @@ int estimatePageCount(
   final width = contentWidth.isFinite ? math.max(1.0, contentWidth) : 1.0;
   final height = contentHeight.isFinite ? math.max(1.0, contentHeight) : 1.0;
   var total = 0.0;
-  var any = false;
   for (final (key, fontSize, lineHeight, chars) in stats.blocks) {
-    if (chars <= 0) continue;
-    any = true;
-    final textWidth = chars * cal._forKey(key) * fontSize;
+    final textWidth = math.max(0, chars) * cal._forKey(key) * fontSize;
     final lines = math.max(1, (textWidth / width - _epsilon).ceil());
     total += lines * lineHeight;
   }
-  if (!any) return 0;
+  if (stats.blocks.isEmpty) return stats.hasNonTextContent ? 1 : 0;
   return math.max(1, (total / height - _epsilon).ceil());
 }
