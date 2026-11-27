@@ -313,22 +313,24 @@ Future<int> runFlutterLayoutOn({
         ..writeln('## Orçamento por passo')
         ..writeln()
         ..writeln(
-          'Medianas das rodadas: passos acima do orçamento (pior iteração '
-          'medida) e o maior passo.',
+          'Medianas das rodadas: passos acima do orçamento e o maior passo '
+          'de cada execução (o pior das iterações medidas; com 1 iteração '
+          'medida, o valor dela).',
         )
         ..writeln()
         ..writeln(
-          '| benchmark | estouros base | estouros head | '
+          '| benchmark | iterações medidas | estouros base | estouros head | '
           'maior passo base | maior passo head |',
         )
-        ..writeln('|---|---:|---:|---:|---:|');
+        ..writeln('|---|---:|---:|---:|---:|---:|');
       double? med(List<double>? xs) =>
           xs == null || xs.isEmpty ? null : median(xs);
       for (final id in budgeted) {
         final b = baseSides[id];
         final h = headSides[id]!;
         report.writeln(
-          '| `$id` | ${_count(med(b?.overruns))} | '
+          '| `$id` | ${headSamples[id]!.iterations - 1} | '
+          '${_count(med(b?.overruns))} | '
           '${_count(med(h.overruns))} | ${_ms(med(b?.maxStep))} | '
           '${_ms(med(h.maxStep))} |',
         );

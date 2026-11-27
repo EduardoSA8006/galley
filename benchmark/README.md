@@ -299,7 +299,9 @@ precisa do motor do Flutter. O modo compila o app de `flutter_layout/`
 iteração e IC 95% bootstrap da razão das medianas (um executável por lado:
 sem deslocamentos de código). O app tem a interface do `bench_runner`
 (`--list`; `--bench <id> --iterations <k> --timing` imprime `ns=` e
-`checksum=`; no `steps-4ms`, também `overruns=` e `max-step-ns=`) e sai sem
+`checksum=`; no `steps-4ms`, também `overruns=` e `max-step-ns=`; o tempo
+cobre só a paginação, e o checksum de cada iteração, conferido igual em
+todas, é calculado fora do cronômetro) e sai sem
 desenhar nada (nenhum `runApp`). Sem `DISPLAY`/`WAYLAND_DISPLAY` (o CI), o
 app roda sob `xvfb-run -a`. A base sem `benchmark/flutter_layout/` entra
 como `added`.
@@ -325,35 +327,42 @@ nenhuma fonte do sistema entra):
 - `flutter/steps-4ms`: o capítulo grande em passos de 4.000 µs com o
   `StopwatchClock` (relógio real). Além do tempo, o BMF leva
   `flutter/steps-4ms/budget-overruns` (`count`: passos acima do orçamento, o
-  pior das iterações medidas) e `flutter/steps-4ms/max-step`
-  (`wall-time-ns`: o maior passo). As quebras não dependem do orçamento
-  (F-17): o checksum é o mesmo do `chapter-large`.
+  pior das iterações medidas — com `k` = 2, a única; o relatório mostra
+  quantas foram) e `flutter/steps-4ms/max-step` (`wall-time-ns`: o maior
+  passo).
 
-O checksum soma páginas, itens de pintura e linhas de texto (nunca os
-estouros, que dependem do relógio).
+O checksum sai **só do índice de páginas**: o número de páginas e a posição
+onde cada uma começa (`indexChecksum`, sem refazer páginas). Ele é
+invariante ao orçamento e ao relógio: com o `StopwatchClock`, o tamanho dos
+pedaços de medição (`chunkChars`) varia com o custo observado e, com ele, o
+número de `TextLinesItem` por página (um por pedaço), mas as quebras não
+(F-17). Por isso os itens de pintura ficam de fora, e o checksum do
+`steps-4ms` é o mesmo do `chapter-large`. O teste
+`flutter_layout/test/checksum_test.dart` (medidor falso, custos de 0 a
+10 µs por caractere) garante isso.
 
 Números de referência (2026-11-27, máquina do mantenedor, Flutter 3.47.5,
 `--base origin/main --head HEAD`, medianas de 9 rodadas):
 
 | benchmark | tempo por iteração | estouros (4 ms) | maior passo |
 |---|---:|---:|---:|
-| `flutter/chapter-large` (100 mil palavras, 1 capítulo) | 484 ms | — | — |
-| `flutter/relayout-width` (360 px + 412 px) | 1.135 ms | — | — |
-| `flutter/hyphenated-justify` (20 mil palavras) | 359 ms | — | — |
-| `flutter/steps-4ms` | 547 ms | 1 | 4,02 ms |
+| `flutter/chapter-large` (100 mil palavras, 1 capítulo) | 299 ms | — | — |
+| `flutter/relayout-width` (360 px + 412 px) | 542 ms | — | — |
+| `flutter/hyphenated-justify` (20 mil palavras) | 181 ms | — | — |
+| `flutter/steps-4ms` | 276 ms | 3 | 4,07 ms |
 
-No CI (`ubuntu-latest`, xvfb, validação da Task 19): `chapter-large`
-515 ms, `relayout-width` 1.043 ms, `hyphenated-justify` 310 ms,
-`steps-4ms` 520 ms com 1–3 estouros e maior passo de 4,05–4,21 ms. Um A/A
-(`--base HEAD --head HEAD`) no CI deu `inconclusive_or_ok` em todos, com
-ICs dentro de −3,1% … +1,6%; o job inteiro (duas compilações em perfil e as
-duas medições) levou ~5 min. Na máquina do mantenedor com outras cargas, o
-A/A abriu ICs de até −19% … +11% (uma amostra por execução, `k` = 2). Os
-estouros ficam no limite (a unidade mínima passa um pouco dos 4 ms), sem
-passos longos.
+No CI (`ubuntu-latest`, xvfb, validação do fix round 1 da Task 19):
+`chapter-large` 256 ms, `relayout-width` 520 ms, `hyphenated-justify`
+156 ms, `steps-4ms` 258 ms com 1–3 estouros e maior passo de 4,1–4,2 ms
+(`k` = 3: 2 iterações medidas). Um A/A (`--base HEAD --head HEAD`) no CI
+deu `inconclusive_or_ok` em todos, com ICs dentro de −3,6% … +1,5%; o job
+inteiro (duas compilações em perfil e as duas medições) levou ~4 min. Na
+máquina do mantenedor com outras cargas, o A/A abriu ICs de até
+−12,5% … +10,6%. Os estouros ficam no limite (a unidade mínima passa um
+pouco dos 4 ms), sem passos longos.
 
-O app tem a sua análise (`cd benchmark/flutter_layout && flutter analyze
---fatal-infos`, também no CI) e fica fora do `flutter analyze` da raiz e do
+O app tem a sua análise e o seu teste (`cd benchmark/flutter_layout &&
+flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `flutter analyze` da raiz e do
 `dart analyze` de `benchmark/` (`analysis_options.yaml`).
 
 ## Configuração local
@@ -401,14 +410,18 @@ O app tem a sua análise (`cd benchmark/flutter_layout && flutter analyze
   obrigatórios. Regressão (código 1) ou checksum divergente (2) passam com
   aviso se o PR tiver o rótulo `perf-regression-accepted` (ver
   [Aceitar uma regressão intencional](#aceitar-uma-regressão-intencional));
-  falha de medição (69, 70) reprova sempre. O job **`flutter-layout`**
-  (informativo, não obrigatório) instala `clang cmake ninja-build pkg-config
-  libgtk-3-dev xvfb`, mede base × head com o modo `flutter-layout` e publica
-  o relatório no resumo e o BMF no artefato `bench-flutter-layout`. O
-  catálogo usa só livros escritos
-  à mão e sintéticos: não há rede nos gates. O "antes × depois" do PR está no
+  falha de medição (69, 70) reprova sempre. O catálogo usa só livros
+  escritos à mão e sintéticos: não há rede nos gates. O "antes × depois" do PR está no
   resumo desses jobs (relatório do harness, base × head no mesmo job).
-- **`bench-pr-upload.yml`** (`workflow_run` do `bench-pr`): baixa os
+- **`bench-flutter-layout.yml`** (`pull_request` opened/synchronize/
+  reopened, sem secrets, informativo e não obrigatório): instala `clang cmake
+  ninja-build pkg-config libgtk-3-dev xvfb`, mede base (`merge-base`) × head
+  com o modo `flutter-layout` e publica o relatório no resumo e o BMF no
+  artefato `bench-flutter-layout`. Fica fora do `bench-pr.yml` para não
+  rodar de novo (duas compilações) quando o rótulo
+  `perf-regression-accepted` entra ou sai, nem ser cancelado por isso.
+- **`bench-pr-upload.yml`** (`workflow_run` do `bench-pr` e do
+  `bench-flutter-layout`; cada tipo da matriz só envia o do seu workflow): baixa os
   artefatos, sem checkout nem execução de código do PR, identifica o PR pela
   API do GitHub (PR aberto cujo head é o commit medido; nada vem do
   artefato além do BMF), valida o BMF com `jq` antes de a chave entrar em
@@ -424,7 +437,8 @@ O app tem a sua análise (`cd benchmark/flutter_layout && flutter analyze
   manual): `instructions` (com a regressão gradual contra `bench-baseline`,
   10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (32
   rodadas, 4 deslocamentos, só o head), `flutter-layout` (só o head,
-  informativo), `compare` (só relatório; nunca
+  informativo; como no `ab`, a base é o commit raiz, que não tem o app, e
+  tudo entra como `added`), `compare` (só relatório; nunca
   reprova o noturno),
   `size`, `docdiff` (diferencial de documentos; **reprova** o noturno com
   divergência ou erro interno), `wide` (job independente, prazo de 150 min

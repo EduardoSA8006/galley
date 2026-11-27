@@ -16,6 +16,7 @@ final class _FakeApp implements FlutterLayoutApp {
     this.overruns,
     this.maxStepNs,
     this.checksumSalt = 0,
+    this.unstableChecksum = false,
   });
 
   /// ns por iteração de cada benchmark.
@@ -23,6 +24,10 @@ final class _FakeApp implements FlutterLayoutApp {
   final int? overruns;
   final int? maxStepNs;
   final int checksumSalt;
+
+  /// Checksum muda a cada execução (pedaços de medição dependentes do
+  /// relógio, como no defeito da revisão da Task 19).
+  final bool unstableChecksum;
   final List<String> calls = [];
   var _tick = 0;
 
@@ -36,7 +41,7 @@ final class _FakeApp implements FlutterLayoutApp {
     final ns = (nsPerIteration[id]! * (iterations - 1) * noise).round();
     return [
       'ns=$ns',
-      'checksum=${id.length * 31 + checksumSalt}',
+      'checksum=${id.length * 31 + checksumSalt + (unstableChecksum ? _tick : 0)}',
       if (overruns != null) 'overruns=$overruns',
       if (maxStepNs != null) 'max-step-ns=$maxStepNs',
       '',
@@ -175,6 +180,19 @@ void main() {
       final report = File('${tmp.path}/report.md').readAsStringSync();
       expect(report, contains('removed'));
       expect(report, contains('added'));
+    });
+
+    test('checksum instável entre rodadas de um lado: saída 70', () async {
+      final log = StringBuffer();
+      final code = await runFlutterLayoutOn(
+        base: null,
+        head: _FakeApp({'flutter/steps-4ms': 1e8}, unstableChecksum: true),
+        baseRef: 'base',
+        rounds: 3,
+        log: log,
+      );
+      expect(code, exitMeasurementFailure);
+      expect(log.toString(), contains('checksum instável'));
     });
 
     test('falha de medição: saída 70', () async {

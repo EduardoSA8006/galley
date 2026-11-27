@@ -7,7 +7,8 @@
 /// - `--list`: um id por linha;
 /// - `--bench <id> --iterations <k> --timing`: `k ≥ 2` iterações; a
 ///   primeira esquenta e não conta. Imprime `ns=` (relógio das iterações
-///   2 a `k`) e `checksum=`; nos benchmarks com orçamento por passo, também
+///   2 a `k`; o checksum de cada iteração, igual em todas, é calculado
+///   fora do cronômetro) e `checksum=`; nos benchmarks com orçamento por passo, também
 ///   `overruns=` (o pior das iterações medidas) e `max-step-ns=` (o maior
 ///   passo).
 ///
@@ -22,6 +23,7 @@ import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
 
 import 'benches.dart';
+import 'paging.dart' show kBenchSerif;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -82,13 +84,22 @@ Future<int> _run(List<String> args) async {
 
   final iteration = matches.first.prepare();
   final clock = Stopwatch();
-  var checksum = 0;
+  int? checksum;
   int? overruns;
   int? maxStep;
   for (var i = 0; i < iterations; i++) {
-    if (i == 1) clock.start();
+    if (i >= 1) clock.start();
     final r = await iteration();
-    checksum = r.checksum;
+    clock.stop();
+    // Fora do cronômetro: o checksum lê o índice já pronto.
+    final sum = r.checksum();
+    if (checksum != null && sum != checksum) {
+      stderr.writeln(
+        'checksum instável entre iterações: $checksum e $sum (iteração $i)',
+      );
+      return 70;
+    }
+    checksum = sum;
     if (i >= 1) {
       if (r.overruns != null && r.overruns! > (overruns ?? -1)) {
         overruns = r.overruns;
@@ -98,7 +109,6 @@ Future<int> _run(List<String> args) async {
       }
     }
   }
-  clock.stop();
   stdout
     ..writeln('ns=${(clock.elapsedTicks * 1e9 / clock.frequency).round()}')
     ..writeln('checksum=$checksum');

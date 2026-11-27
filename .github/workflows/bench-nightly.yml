@@ -163,7 +163,9 @@ jobs:
         working-directory: benchmark
         run: |
           mkdir -p "$RUNNER_TEMP/out"
-          # Base sem o app (primeiro commit): mede só o head.
+          # Só o head: a base é o commit raiz, que não tem
+          # benchmark/flutter_layout/ (o modo pula a compilação dela e põe
+          # tudo como `added`; mesmo truque do `ab` acima).
           base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
           dart run tool/bench.dart flutter-layout \
             --base "$base" --head HEAD \

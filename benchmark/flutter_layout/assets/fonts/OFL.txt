@@ -1,14 +1,13 @@
-Fontes de teste deste diretório (subconjuntos; ver ORIGEM.md):
+Fonte deste diretório (asset do app do modo flutter-layout): cópia de
+test/fixtures/fonts/NotoSerif-Regular-subset.ttf, subconjunto latino da
+Noto Serif 2.015 (origem e comando de geração em
+test/fixtures/fonts/ORIGEM.md, na raiz do repositório).
 
 - NotoSerif-Regular-subset.ttf
   Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
-- NotoSansArabic-Regular-subset.ttf
-  Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
-- NotoSansCJKjp-Regular-subset.otf
-  Copyright © 2014-2021 Adobe (http://www.adobe.com/)
 
-Todas sob a SIL Open Font License, Version 1.1 (texto abaixo). Nenhuma das
-fontes originais declara Reserved Font Name.
+Sob a SIL Open Font License, Version 1.1 (texto abaixo). A fonte original
+não declara Reserved Font Name.
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

@@ -1,5 +1,5 @@
-# Envio dos resultados do bench-pr ao Bencher (só histórico e comentário no
-# PR).
+# Envio dos resultados do bench-pr e do bench-flutter-layout ao Bencher (só
+# histórico e comentário no PR).
 #
 # Roda no contexto da `main` (workflow_run), com acesso ao secret
 # BENCHER_API_KEY, e por isso NUNCA faz checkout nem executa código do PR:
@@ -24,7 +24,7 @@ name: bench-pr-upload
 
 on:
   workflow_run:
-    workflows: [bench-pr]
+    workflows: [bench-pr, bench-flutter-layout]
     types: [completed]
 
 permissions: {}
@@ -50,18 +50,26 @@ jobs:
         include:
           - kind: instructions
             testbed: github-ubuntu-valgrind
+            workflow: bench-pr
           - kind: ab
             testbed: github-ubuntu-ab
-          # Informativo (o job no bench-pr nunca reprova); só histórico.
+            workflow: bench-pr
+          # Informativo (o bench-flutter-layout nunca reprova); só histórico.
           - kind: flutter-layout
             testbed: github-ubuntu-flutter
+            workflow: bench-flutter-layout
     steps:
       - name: Verificar a chave do Bencher
         id: key
         env:
           BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+          # Cada tipo vem de um workflow; os demais tipos da matriz pulam.
+          RUN_WORKFLOW: ${{ github.event.workflow_run.name }}
+          KIND_WORKFLOW: ${{ matrix.workflow }}
         run: |
-          if [ -z "$BENCHER_API_KEY" ]; then
+          if [ "$RUN_WORKFLOW" != "$KIND_WORKFLOW" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$BENCHER_API_KEY" ]; then
             echo "::notice::Envio ao Bencher pulado: o secret BENCHER_API_KEY não está definido."
             echo "present=false" >> "$GITHUB_OUTPUT"
           else
