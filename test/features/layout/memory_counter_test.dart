@@ -1,0 +1,216 @@
+// Tetos de memória do layout (Task 17, spec §8.9 "Contadores
+// determinísticos"): bytes do índice de páginas por página (modelo de
+// faixas de posições, Ruling T12), parágrafos vivos na janela de memória
+// navegando 200 páginas (paginado e lado a lado; rolagem com o capítulo
+// atual preso, Ruling T13) e caixas por KiB de XHTML no XHTML sintético de
+// 1 MiB. Os tetos são o medido × 1,25 (arredondado para cima), com o valor
+// medido no comentário; um aumento de mais de 25% reprova.
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/box_builder.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/style/data/book_style_context.dart';
+import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+
+import '../../support/layout_fixture.dart';
+import '../../support/synthetic_xhtml.dart';
+
+/// Teto de `PageIndex.bytesPerPage` (8 da posição de leitura + 12 por
+/// faixa + a parte fixa por capítulo, rateada).
+///
+/// Medido (2026-11-27): 25 no livro variado (216 páginas) e 32 no de
+/// floats e células (144 páginas); teto = 32 × 1,25 = 40.
+const int kMaxPageIndexBytesPerPage = 40;
+
+/// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas, nos modos
+/// paginado e lado a lado.
+///
+/// Medido (2026-11-27): 51 nos dois modos; teto = 51 × 1,25 = 63,75 → 64.
+const int kMaxWindowParagraphs = 64;
+
+/// Teto de caixas da árvore de caixas por KiB de XHTML (sintético de
+/// 1 MiB).
+///
+/// Medido (2026-11-27): 41.432 caixas em 1.061 KiB = 39,03 por KiB; teto
+/// = 39,03 × 1,25 = 48,79 → 48,8.
+const double kMaxChapterBoxesPerKiB = 48.8;
+
+/// Teto de `MemoryWindow.paragraphCount` na rolagem (capítulo atual preso
+/// até `kScrollHoldMaxParagraphs` e os vizinhos descartados).
+///
+/// Medido (2026-11-27): 238; teto = 238 × 1,25 = 297,5 → 298.
+const int kMaxScrollParagraphs = 298;
+
+const LayoutConfig _page = LayoutConfig(
+  viewportWidth: 448,
+  viewportHeight: 624,
+);
+
+/// Livro de [chapters] capítulos variados: texto corrido, parágrafos
+/// curtos, uma tabela, um float e uma imagem por capítulo.
+List<ChapterInput> _book(int chapters) => [
+  for (var c = 0; c < chapters; c++)
+    () {
+      final t = chapter(
+        '<h1>Capítulo $c</h1>'
+        '${List.generate(40, (i) => '<p>${wordsForLines(1 + (i * 7 + c) % 6)}</p>').join()}'
+        '<div style="float:left;width:120px">${wordsForLines(4)}</div>'
+        '<p>${wordsForLines(30)}</p>'
+        '<table>${List.generate(20, (i) => '<tr><td>célula $i</td><td>${wordsForLines(1)}</td></tr>').join()}</table>'
+        '<p><img src="a.png"/></p>'
+        '${List.generate(30, (i) => '<p>curto $i</p>').join()}',
+      );
+      return ChapterInput(document: t.document, styled: t.styled);
+    }(),
+];
+
+/// Livro de [chapters] capítulos com floats altos ao lado de parágrafos e
+/// células altas lado a lado (várias faixas de posições por página, Ruling
+/// T12).
+List<ChapterInput> _floatBook(int chapters) => [
+  for (var c = 0; c < chapters; c++)
+    () {
+      final t = chapter(
+        '${List.generate(10, (i) => '<p>a$i ${wordsForLines(3)}</p>').join()}'
+        '<div style="float:right;width:140px">${wordsForLines(60)}</div>'
+        '${List.generate(20, (i) => '<p>b$i ${wordsForLines(4)}</p>').join()}'
+        '<table><tr>'
+        '<td>${List.generate(90, (i) => 'x$i').join('<br/>')}</td>'
+        '<td>${List.generate(40, (i) => 'y$i').join('<br/>')}</td>'
+        '<td>${List.generate(120, (i) => 'z$i').join('<br/>')}</td>'
+        '</tr></table>'
+        '<div style="float:left;width:100px">${wordsForLines(40)}</div>'
+        '<p>${wordsForLines(20)}</p>',
+      );
+      return ChapterInput(document: t.document, styled: t.styled);
+    }(),
+];
+
+BookPaginator _paginator(
+  List<ChapterInput> book, {
+  LayoutConfig config = _page,
+}) => BookPaginator(
+  chapterCount: book.length,
+  provider: (s) async => book[s],
+  measurer: FakeTextMeasurer(),
+  config: config,
+  resources: (_) async => null,
+  imageSizes: (paths, _) async => {
+    for (final path in paths) path: const ImageSize(120, 80),
+  },
+);
+
+Future<void> _finish(BookPaginator p) async {
+  for (var i = 0; i < 1000000; i++) {
+    if (await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 1 << 30,
+        ) ==
+        LayoutStep.complete) {
+      return;
+    }
+  }
+  fail('não terminou');
+}
+
+/// Maior `paragraphCount` navegando as primeiras 200 páginas de [p], uma a
+/// uma (foco e página).
+Future<int> _navigate(BookPaginator p) async {
+  expect(p.index.length, greaterThanOrEqualTo(200));
+  var most = 0;
+  for (var n = 0; n < 200; n++) {
+    p.memory.focus(n);
+    await p.page(n);
+    if (p.memory.paragraphCount > most) most = p.memory.paragraphCount;
+  }
+  return most;
+}
+
+void main() {
+  test(
+    'índice de páginas: bytes por página <= kMaxPageIndexBytesPerPage',
+    () async {
+      for (final (name, book) in [
+        ('variado', _book(24)),
+        ('floats e células', _floatBook(8)),
+      ]) {
+        final p = _paginator(book);
+        await _finish(p);
+        final measured = p.index.bytesPerPage;
+        // ignore: avoid_print
+        print('$name: bytesPerPage = $measured (${p.index.length} páginas)');
+        expect(
+          measured,
+          lessThanOrEqualTo(kMaxPageIndexBytesPerPage),
+          reason: name,
+        );
+      }
+    },
+  );
+
+  test('janela de memória: navegando 200 páginas, paragraphCount <= '
+      'kMaxWindowParagraphs (paginado e lado a lado)', () async {
+    for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+      final p = _paginator(
+        _book(24),
+        config: LayoutConfig(
+          viewportWidth: mode == ReadingMode.spread ? 896 : 448,
+          viewportHeight: 624,
+          mode: mode,
+        ),
+      );
+      await _finish(p);
+      final most = await _navigate(p);
+      // ignore: avoid_print
+      print('$mode: paragraphCount máximo = $most');
+      expect(most, lessThanOrEqualTo(kMaxWindowParagraphs), reason: '$mode');
+      expect(p.hadInternalError(0), isFalse);
+    }
+  });
+
+  test('janela de memória na rolagem: navegando 200 faixas, paragraphCount '
+      '<= kMaxScrollParagraphs', () async {
+    final p = _paginator(
+      _book(24),
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+    );
+    await _finish(p);
+    final most = await _navigate(p);
+    // ignore: avoid_print
+    print('rolagem: paragraphCount máximo = $most');
+    expect(most, lessThanOrEqualTo(kMaxScrollParagraphs));
+  });
+
+  test('árvore de caixas: caixas por KiB do XHTML sintético de 1 MiB <= '
+      'kMaxChapterBoxesPerKiB', () {
+    final Uint8List bytes = syntheticXhtml(1024 * 1024);
+    final document = parseDocumentBytes(bytes, path: 'OEBPS/sintetico.xhtml');
+    final styled = styleDocument(
+      BookStyleContext(resolve: (_) => null, bookKey: 'livro'),
+      document,
+      kLayoutTestEnvironment,
+      ReaderPreferences.none,
+    );
+    final boxes = buildBoxTree(
+      document,
+      styled,
+      sink: const NullDiagnosticSink(),
+    );
+    final perKiB = boxes.boxCount / (bytes.length / 1024);
+    // ignore: avoid_print
+    print('caixas = ${boxes.boxCount}, por KiB = $perKiB');
+    expect(perKiB, lessThanOrEqualTo(kMaxChapterBoxesPerKiB));
+  });
+}
