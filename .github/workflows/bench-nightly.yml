@@ -366,8 +366,8 @@ jobs:
 
   # Robustez no corpus amplo (300 livros do Project Gutenberg). A primeira
   # execução sem cache baixa tudo do espelho (pode levar ~1,5 h); depois o
-  # cache cobre. Só `crashed` reprova. Job independente: não atrasa os demais
-  # nem o envio deles.
+  # cache cobre. Reprovam `crashed` e falha de conservação. Job
+  # independente: não atrasa os demais nem o envio deles.
   wide:
     # Só no agendamento e no disparo manual: a cada push na `main`, a
     # primeira carga a frio sobrecarregaria o espelho.

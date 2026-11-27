@@ -53,6 +53,7 @@ A posição de leitura continua em termos do documento (caminho na árvore + des
 ## 6. Restrições
 
 - Herdadas: só `GalleyException` escapa; recuperáveis viram `Diagnostic`; dependências de runtime só `xml` e `meta` (padrões de hifenização são dados embutidos, não dependência); docs/commits em pt-BR; feature-first (`lib/src/features/layout/`, camadas `data`/`domain`).
+- *(Ruling F-25)* O pubspec ganha `flutter: sdk: flutter`: o Galley é pacote Flutter (spec pai §1) e medir texto exige `dart:ui`. É o SDK, não um pacote do pub; `dart:ui` fica confinado aos arquivos `data/flutter_*` do layout.
 - Roda no isolate raiz (plano B do pai). A lógica de layout depende de um **medidor de texto abstrato**; só a implementação real usa `dart:ui`.
 - Gates do SP2 valem; o gate de instruções roda em Dart puro, sem `dart:ui` (por isso o medidor abstrato, §8.9).
 - Teto de 2 MiB no APK: os padrões de hifenização contam; medir no job `size`.
@@ -74,7 +75,7 @@ Evolução prevista dentro de C, se a qualidade do justify ou o kinsoku estrito 
 
 - **Página única:** o layout preenche a caixa da página e corta.
 - **Duas lado a lado:** duas páginas comuns por vista, sem layout próprio. Ordem pela direção de progressão do livro (`page-progression-direction` do spine; `rtl` põe a primeira página à direita).
-- **Rolagem contínua:** o mesmo motor fragmenta em faixas da altura da tela (virtualização); quebras forçadas da editora viram espaço, sem página nova.
+- **Rolagem contínua:** o mesmo motor fragmenta em faixas da altura da tela (virtualização); quebras forçadas da editora viram espaço, sem página nova. *(Rulings F-24/T13)* O espaço é de `2em` da fonte da raiz. As faixas são por capítulo (a última de cada um é mais baixa). O capítulo atual fica inteiro posto e as faixas são fatias dele, sem layout por faixa; os capítulos fora de `atual ± 1` são descartados. Acima de 2.000 parágrafos o capítulo não fica inteiro: uma faixa fora da janela é refeita do início do capítulo (pendência).
 - **Capítulos:** cada item do spine começa em página nova; sem página em branco para alinhar à direita.
 
 ### 8.2 Árvore de caixas
@@ -104,12 +105,16 @@ Construída do `DocumentTree` (SP3) com o `StyledDocument` (SP4): `display` calc
 - **Título nunca sozinho no pé da página** (`h1`–`h6`, ou `break-after: avoid`): vai junto com o primeiro bloco seguinte.
 - **Imagens e `break-inside: avoid`** não são cortados; se não couberem nem numa página inteira, são reduzidos (imagem) ou cortados como último recurso (bloco).
 - **Corte de parágrafo** pela linha: o fragmento guarda o intervalo de linhas; o clip é feito na borda da página, não da linha (acentos vazam da caixa da linha).
+- *(Rulings T21b)* **Nada fica fora da largura da página.** `white-space: nowrap`/`pre` quebram quando a linha não cabe: primeiro nos U+00A0 (como `pre-wrap`), e em qualquer ponto só quando uma palavra sozinha não cabe. Isso diverge do navegador, como o `overflow-wrap` dos leitores. Margens, padding, `border-spacing`, `text-indent` e margens negativas são limitados até o conteúdo caber, com `layout.contentLimited` (info). Uma só função trava todo item no intervalo absoluto da página. Só o que não cabe nem na página inteira (glifo, átomo) é cortado, com `layout.oversizedContent`. Uma fatia de caixa com pintura visível (fundo ou borda) é conteúdo: a página sai mesmo sem texto.
 
 ### 8.6 Layout em fatias e índice de páginas
 
 - **Orçamento** de ~4 ms por fatia; o layout é retomável (cursor por bloco e por linha) e para antes de estourar.
 - **Prioridade:** páginas à frente da posição atual primeiro (e uma atrás, para voltar); o resto do livro em quadros ociosos.
-- **Índice de páginas:** por página, só o ponto do documento onde ela começa (caminho na árvore + deslocamento) e o capítulo. Compacto (arranjos tipados), guardado para o livro inteiro.
+- **Índice de páginas** *(Ruling T12: modelo de faixas)*: por página, o capítulo, o início e as **faixas de posições do documento que ela mostra** (pares `[início, fim)` de (nó, deslocamento), compactas, em arranjos tipados), guardado para o livro inteiro. O nó é o índice em pré-ordem; o caminho por filhos sai de `pathOf` (para o CFI do SP7).
+  - `pageOf(posição)` dá a página que **mostra** a posição. Se duas mostram, vale a primeira. Uma posição não mostrada vai para a página da próxima posição mostrada.
+  - `positionOf(página)` dá a menor posição **em fluxo** que a página mostra. Células de tabela contam como fluxo; floats ficam de fora. Sem nada em fluxo, vale a menor posição mostrada.
+  - Assim a ida e volta (`pageOf(positionOf(p)) == p`) e a repaginação valem por construção, com floats e células em qualquer ordem. "Só o ponto onde começa" não garantia isso: um float ou uma célula partida repetiam o início.
 - **Janela de memória:** objetos `Paragraph` e listas de pintura só para as páginas perto da posição atual; fora da janela, recria pelo índice (relayout é barato).
 - **Cache por capítulo**, chave = (hash dos estilos do capítulo, largura, altura, modo, preferências que afetam layout). Mudar fonte/tamanho/espaçamentos invalida; mudar só o tema não refaz layout.
 - **Repaginação** depois de mudança de preferência ou de tamanho mantém a posição de leitura (ponto do documento), não o número da página.
@@ -127,7 +132,7 @@ Por página: lista de itens de pintura em coordenadas da página — trechos de 
 - **Medidor de texto abstrato** (`TextMeasurer`): o algoritmo de layout (caixas, fragmentação, órfãs/viúvas, floats, tabelas, hifenização) só fala com ele. Implementações: real (`dart:ui`) e **falsa determinística** (avanço fixo por caractere, métricas fixas) para testes e para o gate de instruções em Dart puro — quase toda a lógica de layout fica medida com precisão a cada PR.
 - **Modo novo no benchmark** para o custo real do texto do Flutter: um app Linux em modo profile no CI, base × PR no mesmo esquema de rodadas e intervalo de confiança do `ab`.
 - **Gate `ab` robusto ao layout do código AOT** (primeira tarefa): base e PR medidos com alguns deslocamentos de código diferentes e comparados pela mediana, para que a CPU sorteada pelo runner não reprove o PR sem motivo (casos vistos no SP4: `deobfuscate-idpf`, `decode-text-utf16`, `nav/opf/ncx-parse-large`, `open-fonts-idpf`). Os benchmarks sensíveis entram em `docs/PENDENCIAS.md` até o gate novo provar que os estabilizou.
-- **Suítes:** layout de capítulo grande sintético, repaginação após trocar tamanho, fragmentação com muitas quebras/órfãs/viúvas, tabela grande, hifenização de texto longo; macro por livro `hm/*`; `wide` passa a paginar o spine (com o medidor falso) e reprova em erro interno.
+- **Suítes:** layout de capítulo grande sintético, repaginação após trocar tamanho, fragmentação com muitas quebras/órfãs/viúvas, tabela grande, hifenização de texto longo; macro por livro `hm/*`; `wide` passa a paginar o spine (com o medidor falso) e reprova em erro interno ou em falha de conservação (§8.13).
 - **Contadores determinísticos:** bytes do índice de páginas por página e tamanho da janela de memória, com tetos calibrados.
 
 ### 8.10 Onde a etapa se encaixa
@@ -160,6 +165,17 @@ Por página: lista de itens de pintura em coordenadas da página — trechos de 
 9. **Fallback final de fonte:** depois das famílias do livro e das genéricas mapeadas pelo app, vale o fallback do sistema. O cache de layout é local ao aparelho, então o determinismo exigido é por aparelho; os testes declaram fontes explícitas.
 10. **Modo Flutter do benchmark** começa **informativo** (como o `compare`); vira gate só depois de mostrar estabilidade, por decisão registrada.
 11. **Ruby está no escopo** (CJK horizontal é meta da 1.0 e é central em light novels): placeholder com o texto base e o texto ruby (`rt`) acima, com testes.
+
+### 8.13 Conservação de elementos *(Rulings T21/T21b, pedido do usuário: "comer elementos não pode passar")*
+
+- **Verificador** (`lib/src/features/layout/domain/conservation.dart`, `@internal`, sem `dart:ui`). Percorre a `DocumentTree` e o `StyledDocument` sem passar pela árvore de caixas e confere, por capítulo:
+  - cada caractere visível coberto uma vez por um `PositionSpan` dentro de uma linha de fato pintada;
+  - imagens, fundos e bordas por nó (sem buraco entre páginas e com a altura mínima do estilo);
+  - marcadores de lista e texto gerado.
+
+  Também exige que cada item caiba inteiro na largura da página.
+- **Isenção estreita:** só o `layout.oversizedContent` (corte de último recurso) isenta, e só a faixa exata que ele carrega na `location` (nó + `&range=`). Sem faixa, isenta o nó cortado. `layout.contentLimited` (limitado sem corte) não isenta nada.
+- Ligado aos fuzz de fragmentação, aos livros `hm/*` nos três modos e ao `wide` do noturno. Uma falha reprova (é bug do Galley).
 
 ## 9. Decisões do usuário (registradas)
 

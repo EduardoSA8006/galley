@@ -63,12 +63,13 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///
 /// - `wide`: robustez no corpus amplo do Project Gutenberg
 ///   (`corpus/pg-wide.json`, 300 livros; cache em `.corpus-cache/pg-wide/`):
-///   abre cada livro, lê todos os recursos do manifest e parseia os
-///   documentos do spine (os do modo tolerante são contados), classificando em
+///   abre cada livro, lê todos os recursos do manifest, parseia e estiliza
+///   os documentos do spine (os do modo tolerante são contados) e pagina o
+///   spine conferindo a conservação de elementos, classificando em
 ///   `ok`, `diagnostics-error`, `failed`, `crashed`, `drift` e `unavailable`.
-///   Aceita `--out` (BMF com `wide/<classe>`) e `--report`. Sai com 1
-///   **só** se houver `crashed` (bug do Galley) e com 70 em falha de
-///   preparação.
+///   Aceita `--out` (BMF com `wide/<classe>`, páginas e conservação) e
+///   `--report`. Sai com 1 se houver `crashed` ou falha de conservação (bug
+///   do Galley) e com 70 em falha de preparação.
 /// - `docdiff`: diferencial de documentos no corpus público
 ///   (`corpus/manifest.json`, cache em `.corpus-cache/`): compara, em cada
 ///   documento do spine, a sequência de eventos da árvore do Galley com a do

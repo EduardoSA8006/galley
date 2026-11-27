@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -18,11 +19,15 @@ import '../corpus/fetcher.dart';
 import '../corpus/manifest.dart';
 import '../corpus/pg_wide.dart';
 import 'docdiff.dart' show DocumentBytesParser, documentMediaTypes;
+import 'wide_paginate.dart';
+
+export 'wide_paginate.dart'
+    show BookPaginate, BookPagination, WideLayoutInternalError, paginateBook;
 
 /// Classe de resultado de um livro do corpus amplo.
 enum WideClass {
-  /// Abriu, leu todos os recursos, parseou e estilizou os documentos do spine e não
-  /// houve diagnóstico `error` no livro.
+  /// Abriu, leu todos os recursos, parseou, estilizou e paginou os
+  /// documentos do spine e não houve diagnóstico `error` no livro.
   ok('ok'),
 
   /// Abriu e leu tudo, mas com algum diagnóstico `error`.
@@ -58,6 +63,7 @@ final class WideResult {
     this.documents = 0,
     this.tolerantDocuments = 0,
     this.styledDocuments = 0,
+    this.pagination = const BookPagination(pages: 0),
   ]);
 
   /// O livro.
@@ -77,6 +83,18 @@ final class WideResult {
 
   /// Documentos do spine estilizados sem erro interno.
   final int styledDocuments;
+
+  /// Paginação e conservação do livro.
+  final BookPagination pagination;
+
+  /// Páginas do livro.
+  int get pages => pagination.pages;
+
+  /// Capítulos conferidos pelo verificador de conservação.
+  int get conservationChecked => pagination.chapters;
+
+  /// Falhas de conservação do livro.
+  int get conservationViolations => pagination.violations;
 }
 
 /// O que o [WideReader] leu de um livro.
@@ -87,6 +105,7 @@ final class WideRead {
     this.documents = 0,
     this.tolerantDocuments = 0,
     this.styledDocuments = 0,
+    this.pagination = const BookPagination(pages: 0),
   });
 
   /// Se o livro teve diagnóstico `error`.
@@ -100,6 +119,12 @@ final class WideRead {
 
   /// Documentos do spine estilizados.
   final int styledDocuments;
+
+  /// Paginação e conservação do livro.
+  final BookPagination pagination;
+
+  /// Páginas do livro.
+  int get pages => pagination.pages;
 }
 
 /// Abre [file], lê todos os recursos do manifest e parseia os documentos do
@@ -112,15 +137,18 @@ typedef DocumentStyler = StyledDocument Function(
   ParsedDocument document,
 );
 
-/// Estilizador padrão: `styleDocument` em uma página de 600 × 800 e sem
-/// preferências do leitor.
+/// Estilizador padrão: `styleDocument` na página do paginador
+/// ([kWidePageWidth] × [kWidePageHeight]) e sem preferências do leitor.
 StyledDocument defaultDocumentStyler(
   BookStyleContext context,
   ParsedDocument document,
 ) => styleDocument(
   context,
   document,
-  const StyleEnvironment(pageWidth: 600, pageHeight: 800),
+  const StyleEnvironment(
+    pageWidth: kWidePageWidth,
+    pageHeight: kWidePageHeight,
+  ),
   ReaderPreferences.none,
 );
 
@@ -129,15 +157,19 @@ StyledDocument defaultDocumentStyler(
 /// recursos do estilo, para as folhas já estarem disponíveis), depois
 /// [parse] (por padrão `parseDocumentBytes`) e [style] (por padrão
 /// [defaultDocumentStyler], com um `BookStyleContext` por livro) de cada
-/// documento do spine (itens que não são documento ficam de fora).
+/// documento do spine (itens que não são documento ficam de fora) e, por
+/// fim, [paginate] (por padrão [paginateBook]: paginação com o medidor
+/// falso e o verificador de conservação) sobre os documentos estilizados.
 ///
 /// Um documento com `internalError` no parse ou no estilo (exceção inesperada
-/// capturada pelo leitor: bug do Galley) lança [WideInternalError], que
-/// [runWide] classifica como `crashed`.
+/// capturada pelo leitor: bug do Galley) lança [WideInternalError], e um
+/// `layout.internalError` lança [WideLayoutInternalError]; [runWide]
+/// classifica os dois como `crashed`.
 Future<WideRead> readWholeBook(
   File file, {
   DocumentBytesParser parse = parseDocumentBytes,
   DocumentStyler style = defaultDocumentStyler,
+  BookPaginate paginate = paginateBook,
 }) async {
   final book = await EpubBook.open(file.path);
   try {
@@ -161,6 +193,7 @@ Future<WideRead> readWholeBook(
     var documents = 0;
     var tolerant = 0;
     var styled = 0;
+    final chapters = <ChapterInput>[];
     for (final item in spineDocuments) {
       final parsed = parse(
         resources[item.path]!,
@@ -177,7 +210,9 @@ Future<WideRead> readWholeBook(
         throw WideInternalError(item.path, styleInternal);
       }
       styled++;
+      chapters.add(ChapterInput(document: parsed, styled: result));
     }
+    final pagination = await paginate(book, chapters, resources);
     return WideRead(
       hasError: book.diagnostics.any(
         (d) => d.severity == DiagnosticSeverity.error,
@@ -185,6 +220,7 @@ Future<WideRead> readWholeBook(
       documents: documents,
       tolerantDocuments: tolerant,
       styledDocuments: styled,
+      pagination: pagination,
     );
   } finally {
     await book.close();
@@ -231,11 +267,37 @@ final class WideReport {
   /// Documentos do spine estilizados, somando todos os livros.
   int get styledDocuments => results.fold(0, (s, r) => s + r.styledDocuments);
 
-  /// 1 só se houve `crashed`; as demais classes não reprovam.
-  int get exitCode => counts[WideClass.crashed]! > 0 ? 1 : 0;
+  /// Páginas, somando todos os livros.
+  int get pages => results.fold(0, (s, r) => s + r.pages);
 
-  /// BMF com `wide/<classe>`, `wide/documents`, `wide/documents-tolerant` e
-  /// `wide/documents-styled` → `count`.
+  /// Capítulos conferidos pelo verificador de conservação.
+  int get conservationChecked =>
+      results.fold(0, (s, r) => s + r.pagination.chapters);
+
+  /// Falhas de conservação, somando todos os livros.
+  int get conservationViolations =>
+      results.fold(0, (s, r) => s + r.pagination.violations);
+
+  /// Livros com ao menos uma falha de conservação.
+  int get booksWithViolations =>
+      results.where((r) => r.pagination.violations > 0).length;
+
+  /// Faltas aceitas pelo verificador, somando todos os livros.
+  int get conservationExceptions =>
+      results.fold(0, (s, r) => s + r.pagination.exceptions);
+
+  /// Diagnósticos `layout.oversizedContent`, somando todos os livros.
+  int get oversized => results.fold(0, (s, r) => s + r.pagination.oversized);
+
+  /// 1 se houve `crashed` ou falha de conservação (algo visível sumiu do
+  /// layout: bug do Galley); as demais classes não reprovam.
+  int get exitCode =>
+      counts[WideClass.crashed]! > 0 || conservationViolations > 0 ? 1 : 0;
+
+  /// BMF com `wide/<classe>`, `wide/documents`, `wide/documents-tolerant`,
+  /// `wide/documents-styled`, `wide/pages`, `wide/conservation-violations`,
+  /// `wide/conservation-books`, `wide/conservation-exceptions` e
+  /// `wide/oversized-content` → `count`.
   Map<String, Object> toBmf() => bmf.toBmf({
     for (final e in counts.entries)
       'wide/${e.key.slug}': [
@@ -256,6 +318,16 @@ final class WideReport {
         value: styledDocuments.toDouble(),
       ),
     ],
+    for (final (id, value) in [
+      ('pages', pages),
+      ('conservation-violations', conservationViolations),
+      ('conservation-books', booksWithViolations),
+      ('conservation-exceptions', conservationExceptions),
+      ('oversized-content', oversized),
+    ])
+      'wide/$id': [
+        bmf.Measure(slug: bmf.MeasureSlug.count, value: value.toDouble()),
+      ],
   });
 
   /// Resumo em texto: contagem por classe e os livros de cada classe que
@@ -270,6 +342,23 @@ final class WideReport {
       'documentos do spine: $documents '
       '(modo tolerante: $tolerantDocuments; estilizados: $styledDocuments)',
     );
+    b.writeln(
+      'páginas: $pages; conservação: $conservationChecked capítulos, '
+      '$conservationViolations falha(s) em $booksWithViolations livro(s), '
+      '$conservationExceptions exceção(ões); '
+      'layout.oversizedContent: $oversized',
+    );
+    // Só o número do livro e as contagens: o motivo de cada falha traz
+    // trechos do texto e fica fora do relatório.
+    final violating = [
+      for (final r in results)
+        if (r.pagination.violations > 0)
+          '#${r.entry.ebookNo} (${r.pagination.violations} em '
+              '${r.pagination.violatingChapters} capítulo(s))',
+    ];
+    if (violating.isNotEmpty) {
+      b.writeln('  livros com falha de conservação: ${violating.join(', ')}');
+    }
     final tolerantBooks = [
       for (final r in results)
         if (r.tolerantDocuments > 0)
@@ -308,7 +397,8 @@ final class WideReport {
 ///
 /// [fetcher] e [reader] são injetáveis (padrões: [CorpusFetcher] com pausa de
 /// [pgPause] e [readWholeBook]); [documentParser] troca o parse de
-/// documentos e [documentStyler] o estilo do leitor padrão. Progresso em [log] (padrão: stderr).
+/// documentos, [documentStyler] o estilo e [bookPaginate] a paginação do
+/// leitor padrão. Progresso em [log] (padrão: stderr).
 Future<WideReport> runWide(
   List<PgWideEntry> entries, {
   required Directory cacheDir,
@@ -316,6 +406,7 @@ Future<WideReport> runWide(
   WideReader? reader,
   DocumentBytesParser? documentParser,
   DocumentStyler? documentStyler,
+  BookPaginate? bookPaginate,
   StringSink? log,
 }) async {
   final out = log ?? stderr;
@@ -326,6 +417,7 @@ Future<WideReport> runWide(
         file,
         parse: documentParser ?? parseDocumentBytes,
         style: documentStyler ?? defaultDocumentStyler,
+        paginate: bookPaginate ?? paginateBook,
       );
   final results = <WideResult>[];
   try {
@@ -409,6 +501,7 @@ Future<({WideResult result, Duration? retryAfter})> _classify(
         r.documents,
         r.tolerantDocuments,
         r.styledDocuments,
+        r.pagination,
       ),
       retryAfter: null,
     );
@@ -430,7 +523,7 @@ Future<({WideResult result, Duration? retryAfter})> _classify(
 /// [runWide], imprime o resumo em [log] e grava o BMF em [outPath] e o
 /// relatório em [reportPath] (se dados).
 ///
-/// Devolve 1 **só** se houver `crashed`; senão 0.
+/// Devolve 1 se houver `crashed` ou falha de conservação; senão 0.
 Future<int> runWideMode({
   required String manifestPath,
   required Directory cacheDir,

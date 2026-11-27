@@ -31,7 +31,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
 | `size` | CI noturno e local | bytes que o Galley acrescenta ao APK release arm64 | teto de **2 MiB** (2.097.152 bytes); acima disso sai com 1 |
-| `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia e estiliza todos os documentos do spine e conta por classe | sai com 1 **só** se houver `crashed` (exceção que não é `GalleyException`: bug do Galley) |
+| `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia, estiliza e pagina todos os documentos do spine (com o verificador de conservação) e conta por classe | sai com 1 se houver `crashed` (exceção que não é `GalleyException` ou erro interno: bug do Galley) ou falha de conservação |
 | `docdiff` | CI noturno e local | diferencial: em cada documento do spine do corpus público, a árvore do Galley × o DOM do `package:xml` | sai com 1 se houver **divergência** ou **erro interno** (bug do Galley); 70 se nenhum documento foi comparado |
 
 Exemplos:
@@ -202,25 +202,122 @@ mediana das medianas:
   absorve. O workflow manual `bench-ab-layout-check.yml` roda várias
   execuções do `ab` nos benchmarks sensíveis, com a CPU de cada job no resumo.
 
+#### Validação no CI (SP5, Task 1)
+
+A/A: `main` contra `main` + código morto polimórfico em `restyle.dart`
+(mesmas instruções executadas; o código do container muda de endereço).
+Run 45842962715, 2 tentativas, 32 jobs de 16 rodadas, matriz
+`--layout-variants 1` (gate antigo) × `4` (novo). Variação head/base em %
+(min … max) por CPU; entre parênteses, os jobs; `reg` = jobs que deram
+`regressed`.
+
+| benchmark | CPU | antigo (n) | novo (n) |
+|---|---|---|---|
+| crc32-1mib | EPYC 7763 | −0,1 … +0,0 (4) | −0,1 … +0,1 (2) |
+| crc32-1mib | EPYC 9V74 | +0,0 … +0,1 (3) | +0,0 … +0,0 (4) |
+| crc32-1mib | Xeon 8573C | −0,1 … −0,1 (2) | +0,0 … +0,4 (4) |
+| crc32-1mib | Xeon 6973P | −0,3 … +0,0 (2) | +0,0 (1) |
+| crc32-1mib | Xeon 6975P | +0,0 … +0,1 (3) | −0,1 … +0,1 (5) |
+| decode-text-utf16 | EPYC 7763 | +6,3 … +7,3 (4, reg 4) | +1,5 … +2,6 (2) |
+| decode-text-utf16 | EPYC 9V74 | +0,2 … +0,4 (3) | +0,2 … +0,8 (4) |
+| decode-text-utf16 | Xeon 8573C | +6,7 … +6,9 (2, reg 2) | +8,3 … +8,8 (4, reg 4) |
+| decode-text-utf16 | Xeon 6973P | +5,2 … +5,3 (2) | +5,8 (1) |
+| decode-text-utf16 | Xeon 6975P | +6,5 … +6,8 (3, reg 3) | +5,8 … +7,7 (5, reg 5) |
+| deobfuscate-idpf | EPYC 7763 | −1,0 … +1,1 (4) | −0,3 … −0,2 (2) |
+| deobfuscate-idpf | EPYC 9V74 | −0,6 … +1,0 (3) | −1,6 … +1,4 (4) |
+| deobfuscate-idpf | Xeon 8573C | −0,6 … +0,0 (2) | −2,4 … +1,8 (4) |
+| deobfuscate-idpf | Xeon 6973P | +0,0 … +0,9 (2) | +0,3 (1) |
+| deobfuscate-idpf | Xeon 6975P | −1,2 … +1,0 (3) | −1,5 … +1,6 (5) |
+| nav-parse-large | EPYC 7763 | −3,6 … −0,4 (4) | −0,7 … −0,6 (2) |
+| nav-parse-large | EPYC 9V74 | −1,4 … +1,1 (3) | −0,9 … +1,6 (4) |
+| nav-parse-large | Xeon 8573C | −0,8 (2) | −1,1 … −0,3 (4) |
+| nav-parse-large | Xeon 6973P | −0,6 … +0,6 (2) | +0,1 (1) |
+| nav-parse-large | Xeon 6975P | −0,5 … +0,3 (3) | −0,4 … +0,3 (5) |
+| ncx-parse-large | EPYC 7763 | −1,8 … +0,6 (4) | −1,8 … −0,6 (2) |
+| ncx-parse-large | EPYC 9V74 | −0,3 … +0,6 (3) | −0,2 … +0,9 (4) |
+| ncx-parse-large | Xeon 8573C | −0,8 … −0,1 (2) | −0,7 … +0,5 (4) |
+| ncx-parse-large | Xeon 6973P | −1,7 … +0,6 (2) | +0,5 (1) |
+| ncx-parse-large | Xeon 6975P | −2,3 … −0,5 (3) | −0,3 … +0,1 (5) |
+| open-fonts-idpf | EPYC 7763 | −0,8 … +0,4 (4) | −0,6 … +0,8 (2) |
+| open-fonts-idpf | EPYC 9V74 | +0,1 … +1,0 (3) | +0,1 … +1,4 (4) |
+| open-fonts-idpf | Xeon 8573C | +0,3 … +0,4 (2) | −0,4 … +0,7 (4) |
+| open-fonts-idpf | Xeon 6973P | −0,6 … −0,2 (2) | −0,7 (1) |
+| open-fonts-idpf | Xeon 6975P | −0,6 … −0,4 (3) | −0,8 … +0,6 (5) |
+| opf-parse-large | EPYC 7763 | −1,1 … +1,6 (4) | −1,0 … +0,1 (2) |
+| opf-parse-large | EPYC 9V74 | −1,9 … +0,4 (3) | +0,0 … +1,4 (4) |
+| opf-parse-large | Xeon 8573C | −2,4 … −0,4 (2) | −0,7 … +2,5 (4) |
+| opf-parse-large | Xeon 6973P | −1,0 … +2,9 (2) | +0,1 (1) |
+| opf-parse-large | Xeon 6975P | −1,1 … +1,8 (3) | +0,0 … +1,6 (5) |
+| zip-central-dir-2000 | EPYC 7763 | −1,6 … −0,8 (4) | −0,3 … −0,1 (2) |
+| zip-central-dir-2000 | EPYC 9V74 | −4,0 … −3,7 (3) | −1,0 … −0,6 (4) |
+| zip-central-dir-2000 | Xeon 8573C | −2,2 … −1,8 (2) | −2,1 … −1,1 (4) |
+| zip-central-dir-2000 | Xeon 6973P | −3,6 … −3,3 (2) | +1,3 (1) |
+| zip-central-dir-2000 | Xeon 6975P | −2,9 … −2,5 (3) | +1,5 … +1,8 (5) |
+
+(O gate antigo também caiu em EPYC 9V45 em 2 jobs: decode +2,1…+2,2,
+ncx −5,7…+1,1, zip −3,1…−2,9.)
+
+Fora o `decode-text-utf16`, o gate novo deixou tudo em ±2,5% (critério ±3%)
+em EPYC 7763/9V74 e Xeon 8573C/6973P/6975P, sem `regressed`; o antigo
+chegava a −4,0% (`zip-central-dir-2000`, 9V74). O `decode-text-utf16`
+reprovava nos dois gates por um efeito relativo (chamada despachada
+`Uint16List.[]` por elemento dentro do `String.fromCharCodes`), que
+deslocamentos uniformes não neutralizam. A correção foi no laço
+(`_decodeUtf16` monta a faixa latina por `Uint8List`, −73% de instruções),
+e o A/A só desse id, com o gate novo (run 45845598034, 24 jobs), ficou
+estável:
+
+| CPU | jobs | variação (min … max) | regressed |
+|---|---:|---|---:|
+| EPYC 7763 | 6 | −0,1 … +3,3% | 0 |
+| EPYC 9V74 | 5 | −1,0 … +0,6% | 0 |
+| EPYC 9V45 | 7 | −2,0 … +0,6% | 0 |
+| Xeon 8573C | 1 | −2,5% | 0 |
+| Xeon 8370C | 1 | +0,9% | 0 |
+| Xeon 6973P | 2 | +0,2 … +0,6% | 0 |
+| Xeon 6975P | 2 | −0,7 … +0,5% | 0 |
+
+Limites desta validação: o IC de 95% vale para 4 deslocamentos (com
+vários benchmarks, sobra ~7% de chance de um falso `regressed` por PR);
+depois da correção, o 7763 chegou a +3,3% e há poucos jobs em
+8573C/6973P; o teste lento de `layout_variants_test.dart` é a única guarda
+de que os deslocamentos ainda movem o código e não roda no CI.
+
 ### O modo `wide`
 
 Baixa (uma vez; cache em `.corpus-cache/pg-wide/`, pausa de 2 s entre
 requisições ao espelho oficial) e abre os 300 livros de `corpus/pg-wide.json`,
 lendo cada recurso do manifest uma vez (os bytes ficam num mapa que serve de
 resolvedor de recursos do estilo) e, depois, parseando com
-`parseDocumentBytes` e estilizando com `styleDocument` (página 600 × 800, sem
+`parseDocumentBytes` e estilizando com `styleDocument` (página 448 × 624, sem
 preferências) os bytes já lidos de cada documento do spine, com um
-`BookStyleContext` por livro. Cada livro cai em uma classe:
+`BookStyleContext` por livro. Por fim, pagina o spine
+(`paginateBook`, em `lib/src/modes/wide_paginate.dart`): `BookPaginator`
+com o medidor falso, página 448 × 624 em `singlePage`, relógio falso,
+hifenização pelo catálogo e `dc:language` de reserva; depois percorre as
+páginas e confere cada capítulo com o verificador de conservação
+(`checkConservation`, `@internal` do pacote: o uso fica confinado a esse
+arquivo). Cada livro cai em uma classe:
 `ok`, `diagnostics-error`, `failed` (`GalleyException`), `crashed` (qualquer
 outra exceção, ou um documento com `internalError`, a exceção inesperada que
-o leitor de documentos ou o de estilo capturou: bug), `drift` (o PG regerou o arquivo;
+o leitor de documentos ou o de estilo capturou, ou um `layout.internalError`
+do paginador: bug), `drift` (o PG regerou o arquivo;
 `sha256` mudou) ou `unavailable` (404, rede, prazo). O BMF traz
 `wide/<classe>` com `count`, e o resumo lista os números dos ebooks de cada
 classe que importa (para `crashed`, com o início da stack e, num
 `internalError`, o tipo da exceção e o caminho do documento). Os documentos
 que caíram no modo tolerante não reprovam: são contados (`wide/documents` e
-`wide/documents-tolerant` e `wide/documents-styled` no BMF; no resumo, os livros que os têm). Só
-`crashed` reprova. Como e por que os 300 livros foram escolhidos:
+`wide/documents-tolerant` e `wide/documents-styled` no BMF; no resumo, os livros que os têm).
+O BMF traz também `wide/pages`, `wide/conservation-violations`,
+`wide/conservation-books`, `wide/conservation-exceptions` (faltas aceitas
+pelo verificador: corte de último recurso, imagem ilegível sem `alt`) e
+`wide/oversized-content`. O resumo lista só o número e as contagens dos
+livros com falha de conservação, nunca o motivo (que traz trechos do
+texto). Reprovam `crashed` e qualquer falha de conservação (algo visível
+sumiu do layout). Execução local (2026-11-27, 300 livros do cache, i5-11400H):
+~91 s, 4.064 documentos, 112.816 páginas, 0 falhas, 2.178 exceções e 226
+`layout.oversizedContent` (linha de tabela, linha ou átomo maiores que a
+página, bloco `avoid` maior que a página). Como e por que os 300 livros foram escolhidos:
 `corpus/README.md`. Um `Retry-After` longo (acima de 2 min) faz o `wide`
 parar de pedir ao espelho: os livros que ainda não estão no cache viram
 `unavailable`.
@@ -285,7 +382,11 @@ itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
 (256 KiB), `repaginate-font-size` (128 KiB, paginado em 16 e em 20 px),
 `hyphenate-long-text` (192 KiB), `fragment-many-breaks` (2.000 parágrafos),
 `table-large` (300 x 8) e os `spine-hm-*` (~30 ms). O spread em instruções
-(`perf`, duas execuções de 4 ciclos) fica em <= 0,0005%.
+(`perf`, duas execuções de 4 ciclos) fica em <= 0,0005%. O capítulo de
+1 MiB (o mesmo XHTML sintético com a folha da editora, paginado inteiro
+com o medidor falso) não é suíte (passaria do ciclo de 50 ms); medido à
+mão em 2026-11-27 (AOT, i5-11400H, 12 execuções): 965 páginas,
+mediana ~195 ms (mínimo ~171 ms).
 
 ### O modo `flutter-layout` (medidor real, informativo)
 
@@ -619,8 +720,18 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       medida (registro permanente, acima). O `wide` estiliza todos os
       documentos do spine (`wide/documents-styled`); erro interno de estilo
       reprova (`crashed`).
-- [ ] **SP5, layout:** paginação, repaginação ao mudar a fonte, medição
-      fatiada.
+- [x] **SP5, layout:** paginação, repaginação ao mudar a fonte, medição
+      fatiada. Catálogo `layout/*` (medidor falso, Dart puro):
+      `layout/chapter-large-256kib`, `layout/repaginate-font-size`,
+      `layout/fragment-many-breaks`, `layout/table-large`,
+      `layout/hyphenate-long-text`, `layout/spine-hm-<livro>` e
+      `layout/steps-4ms` (com `budgetOverruns` no checksum). Modo
+      `flutter-layout` (medidor real, app Linux em profile, informativo
+      até decisão registrada). Tetos de memória do layout:
+      `test/features/layout/memory_counter_test.dart`. O `wide` pagina o
+      spine e confere a conservação de elementos (reprova em erro interno
+      do layout ou em falha de conservação). Validação do gate `ab` com
+      deslocamentos de código: tabelas acima.
 - [ ] **SP6, render e API:** FPS/jank, memória real em dispositivo,
       compatibilidade visual contra Chromium e comparação com os leitores que
       renderizam.

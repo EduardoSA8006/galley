@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 import 'package:galley_benchmark/src/corpus/fetcher.dart';
 import 'package:galley_benchmark/src/corpus/handmade.dart';
@@ -44,6 +45,7 @@ void main() {
     WideReader? reader,
     DocumentBytesParser? documentParser,
     DocumentStyler? documentStyler,
+    BookPaginate? bookPaginate,
   }) async {
     final fetcher = CorpusFetcher(cacheDir: cacheDir);
     addTearDown(fetcher.close);
@@ -54,6 +56,7 @@ void main() {
       reader: reader,
       documentParser: documentParser,
       documentStyler: documentStyler,
+      bookPaginate: bookPaginate,
       log: StringBuffer(),
     );
   }
@@ -223,6 +226,102 @@ void main() {
     expect((report.toBmf()['wide/documents-styled']! as Map)['count'], {
       'value': r.styledDocuments.toDouble(),
     });
+  });
+
+  test('paginador que lança StateError: crashed, exit 1', () async {
+    routes[16] = good;
+    final report = await run(
+      [entry(16)],
+      bookPaginate: (book, chapters, resources) =>
+          throw StateError('bug no layout'),
+    );
+
+    final r = report.results.single;
+    expect(r.cls, WideClass.crashed);
+    expect(r.detail, contains('StateError'));
+    expect(r.detail, contains('bug no layout'));
+    expect(report.exitCode, 1);
+  });
+
+  test('layout.internalError do paginador: crashed, exit 1', () async {
+    routes[17] = good;
+    final report = await run(
+      [entry(17)],
+      bookPaginate: (book, chapters, resources) => paginateBook(
+        book,
+        chapters,
+        resources,
+        measurer: _ThrowingMeasurer(),
+      ),
+    );
+
+    final r = report.results.single;
+    expect(r.cls, WideClass.crashed);
+    expect(r.detail, contains('layout.internalError'));
+    expect(report.exitCode, 1);
+  });
+
+  test('hm/typography: páginas > 0 e nada visível some', () async {
+    final books = await buildHandmadeCorpus();
+    routes[18] = books['hm/typography']!;
+    final report = await run([entry(18)]);
+
+    final r = report.results.single;
+    expect(r.cls, WideClass.ok, reason: r.detail);
+    expect(r.pages, greaterThan(0));
+    expect(r.conservationChecked, r.styledDocuments);
+    expect(r.conservationViolations, 0);
+    expect(report.pages, r.pages);
+    expect(report.summary(), contains('páginas'));
+    final bmf = report.toBmf();
+    expect((bmf['wide/pages']! as Map)['count'], {'value': r.pages.toDouble()});
+    expect((bmf['wide/conservation-violations']! as Map)['count'], {
+      'value': 0.0,
+    });
+    expect(report.exitCode, 0);
+  });
+
+  test('violação de conservação: agregados por livro e exit 1', () async {
+    routes[19] = good;
+    routes[20] = good;
+    var calls = 0;
+    final report = await run(
+      [entry(19), entry(20)],
+      bookPaginate: (book, chapters, resources) async => calls++ == 0
+          ? const BookPagination(
+              pages: 4,
+              chapters: 2,
+              violations: 3,
+              violatingChapters: 1,
+              exceptions: 2,
+              oversized: 1,
+            )
+          : const BookPagination(pages: 5, chapters: 1, exceptions: 1),
+    );
+
+    expect(report.results.map((r) => r.cls), [WideClass.ok, WideClass.ok]);
+    expect(report.pages, 9);
+    expect(report.conservationViolations, 3);
+    expect(report.booksWithViolations, 1);
+    expect(report.conservationExceptions, 3);
+    expect(report.oversized, 1);
+    expect(report.exitCode, 1);
+    final summary = report.summary();
+    expect(summary, contains('conservação'));
+    expect(summary, contains('#19'));
+    expect(summary, isNot(contains('#20')));
+    final bmf = report.toBmf();
+    expect(
+      bmf.keys,
+      containsAll([
+        'wide/pages',
+        'wide/conservation-violations',
+        'wide/conservation-books',
+        'wide/conservation-exceptions',
+        'wide/oversized-content',
+      ]),
+    );
+    expect((bmf['wide/conservation-books']! as Map)['count'], {'value': 1.0});
   });
 
   test('livro bom: parseia todos os documentos do spine', () async {
@@ -418,4 +517,16 @@ void main() {
       expect(report.exitCode, 0);
     },
   );
+}
+
+/// Medidor que lança uma exceção que não é `GalleyException`: o paginador
+/// a captura e emite `layout.internalError`.
+final class _ThrowingMeasurer implements TextMeasurer {
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
+      throw StateError('medidor quebrado');
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      throw StateError('medidor quebrado');
 }
