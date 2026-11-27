@@ -652,6 +652,77 @@ void main() {
       }
     });
 
+    for (final (name, body) in [
+      (
+        'célula alta partida ao lado de uma curta',
+        '<p>${wordsForLines(10)}</p><table><tr>'
+            '<td>${List.filled(80, wordsForLines(1)).join('<br/>')}</td>'
+            '<td>curto</td></tr></table><p>${wordsForLines(40)}</p>',
+      ),
+      (
+        'float alto que continua sozinho depois do texto',
+        '<p>${wordsForLines(10)}</p><div style="float:left;width:100px">'
+            '${List.filled(240, 'aaaa').join(' ')}</div>'
+            '<p>${wordsForLines(5)}</p>',
+      ),
+      (
+        'float adiado para a página seguinte',
+        '<p>${wordsForLines(10)}</p><div style="float:left;width:100px">'
+            '${List.filled(240, 'aaaa').join(' ')}</div>'
+            '<p>${wordsForLines(200)}</p>',
+      ),
+      (
+        'float mais alto que a página ao lado de texto',
+        '<div style="float:left;width:100px">'
+            '${List.filled(240, 'aaaa').join(' ')}</div>'
+            '<p>${wordsForLines(200)}</p>',
+      ),
+    ]) {
+      test('I-1 (round 2): $name — ida e volta em todas as páginas', () async {
+        final c = chapter(body);
+        final p = _paginator(_Book([c]));
+        await _finish(p);
+        // O texto corrido (o maior nó de texto, fora do float/da célula
+        // curta) sempre mapeia para a página que o mostra.
+        final tree = c.document.tree;
+        var main = -1;
+        for (var n = 0; n < tree.nodeCount; n++) {
+          if (tree.kindOf(n) == NodeKind.text &&
+              (main < 0 || tree.textOf(n).length > tree.textOf(main).length)) {
+            main = n;
+          }
+        }
+        for (var i = 0; i < p.index.length; i++) {
+          final page = await p.page(i);
+          for (final sp in page.positions) {
+            // Só linhas inteiras na página (a cortada na borda aparece nas
+            // duas).
+            if (sp.node != main ||
+                sp.rect.top < page.clip.top - 0.01 ||
+                sp.rect.bottom > page.clip.bottom + 0.01) {
+              continue;
+            }
+            expect(
+              p.pageOf(DocumentPosition(0, sp.node, sp.start)),
+              i,
+              reason: 'página $i, ${sp.start}',
+            );
+          }
+        }
+        expect(p.index.length, greaterThan(4));
+        for (var i = 0; i < p.index.length; i++) {
+          expect(p.pageOf(p.positionOf(i)), i, reason: 'página $i');
+          if (i > 0) {
+            expect(
+              p.positionOf(i) > p.positionOf(i - 1),
+              isTrue,
+              reason: 'início da página $i: ${p.positionOf(i)}',
+            );
+          }
+        }
+      });
+    }
+
     test('I-2: capítulo com erro interno é refeito pelo layout simples, '
         'uma vez', () async {
       final body = List.filled(10, '<p>${wordsForLines(20)}</p>').join();

@@ -617,17 +617,42 @@ final class BookPaginator {
   /// último conteúdo visível da anterior (Revisão 4: posição em conteúdo
   /// invisível entre duas páginas vai para a seguinte).
   void _addPage(_Chapter ch, PageContent page) {
-    // O início do FlowLayouter pode ser o de uma caixa que começou antes
-    // (toda página de uma tabela partida começa no nó da tabela): depois
-    // da primeira página, vale o ponto logo depois do último visível da
-    // anterior (Revisão 4: o invisível entre as duas vai para esta). Um
-    // conteúdo anterior a ele posto aqui (float adiado, cabeçalho
-    // repetido) continua mapeado para a página onde a leitura o deixou.
+    // A primeira página do capítulo começa onde o fluxo diz. Nas outras,
+    // o início do fluxo nem sempre serve (toda página de uma tabela partida
+    // começa no nó da tabela; um float adiado posto no topo começa antes do
+    // texto que continua): o índice guarda um início só, e o conteúdo de
+    // uma página nem sempre vem em ordem de documento (célula alta ao lado
+    // de uma curta, float ao lado do texto). Entre os candidatos — o ponto
+    // logo depois do último visível da anterior (Revisão 4: o invisível
+    // entre as duas vai para esta), o primeiro visível desta que vem
+    // depois do início da anterior e o início do fluxo —, fica o que deixa
+    // menos texto visível mapeado para a página errada; empate → o menor.
     var start = page.start;
-    final after = ch.afterLast;
-    if (after != null) start = after;
     final previous = ch.lastStart;
-    if (previous != null && start < previous) start = previous;
+    if (previous != null && ch.pages.isNotEmpty) {
+      final candidates = <DocumentPosition>{
+        ?ch.afterLast,
+        ?_firstVisibleAfter(ch.spine, page, previous),
+        page.start,
+      }.where((c) => c > previous).toList()..sort();
+      if (candidates.isEmpty) {
+        start = previous;
+      } else {
+        final last = ch.pages.last;
+        var best = candidates.first;
+        var bestCost = -1;
+        for (final c in candidates) {
+          final cost =
+              _misplaced(ch.spine, page, previous, c, before: true) +
+              _misplaced(ch.spine, last, previous, c, before: false);
+          if (bestCost < 0 || cost < bestCost) {
+            best = c;
+            bestCost = cost;
+          }
+        }
+        start = best;
+      }
+    }
     final stored = start == page.start
         ? page
         : PageContent(
@@ -645,12 +670,58 @@ final class BookPaginator {
     index.addPage(ch.spine, start.node, start.offset);
   }
 
+  /// O trecho [s] aparece dentro do recorte de [page] (um float cortado
+  /// repete as posições das linhas das páginas anteriores, acima do
+  /// recorte).
+  static bool _shown(PositionSpan s, PageContent page) =>
+      s.rect.bottom > page.clip.top + 0.01 &&
+      s.rect.top < page.clip.bottom - 0.01;
+
+  /// Unidades de texto (imagem = 1) mostradas em [page] que um início
+  /// [start] mapearia para outra página: com [before], as desta página
+  /// (depois de [previous], o início da anterior) antes de [start]; sem,
+  /// as da página anterior em [start] ou depois.
+  static int _misplaced(
+    int spine,
+    PageContent page,
+    DocumentPosition previous,
+    DocumentPosition start, {
+    required bool before,
+  }) {
+    var n = 0;
+    for (final s in page.positions) {
+      if (!_shown(s, page)) continue;
+      final p = DocumentPosition(spine, s.node, s.start);
+      final wrong = before ? (p > previous && p < start) : p >= start;
+      if (wrong) n += math.max(1, s.end - s.start);
+    }
+    return n;
+  }
+
+  /// O menor ponto visível de [page] estritamente depois de [after]
+  /// (`null` se nenhum).
+  static DocumentPosition? _firstVisibleAfter(
+    int spine,
+    PageContent page,
+    DocumentPosition? after,
+  ) {
+    DocumentPosition? best;
+    for (final s in page.positions) {
+      if (!_shown(s, page)) continue;
+      final p = DocumentPosition(spine, s.node, s.start);
+      if (after != null && p <= after) continue;
+      if (best == null || p < best) best = p;
+    }
+    return best;
+  }
+
   /// O ponto logo depois do último conteúdo visível de [page] (`null` sem
   /// posições).
   static DocumentPosition? _afterVisible(_Chapter ch, PageContent page) {
     var node = -1;
     var end = 0;
     for (final s in page.positions) {
+      if (!_shown(s, page)) continue;
       if (s.node > node || (s.node == node && s.end > end)) {
         node = s.node;
         end = s.end;

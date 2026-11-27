@@ -40,8 +40,9 @@ final class ImageSize {
 typedef ResourceBytes = Future<Uint8List?> Function(String path);
 
 /// Lê as dimensões das imagens [paths] por [read] (`null` = ilegível); só
-/// uma `GalleyException` da leitura escapa (o capítulo fica indisponível). Implementada na camada de dados (`resolveImageSizes`, pelo
-/// cabeçalho) e injetada no paginador.
+/// uma `GalleyException` da leitura escapa (o capítulo fica
+/// indisponível). Implementada na camada de dados (`resolveImageSizes`,
+/// pelo cabeçalho) e injetada no paginador.
 typedef ImageSizeResolver = Future<Map<String, ImageSize?>> Function(
   Iterable<String> paths,
   ResourceBytes read,

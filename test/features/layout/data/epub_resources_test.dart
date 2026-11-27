@@ -71,6 +71,46 @@ void main() {
     await book.close();
   });
 
+  test(
+    'erro de uma entrada vira null; só BookClosedException escapa',
+    () async {
+      for (final e in <Object>[
+        const ResourceNotFoundException('x'),
+        const CorruptArchiveException('x'),
+        DrmProtectedException(['x']),
+        const ArchiveLimitExceededException('x'),
+        StateError('x'),
+      ]) {
+        final read = resourceBytesOver((_) async => throw e);
+        expect(await read('a.png'), isNull, reason: '$e');
+        expect(await resolveImageSizes(['a.png'], read), {'a.png': null});
+      }
+      final closed = resourceBytesOver(
+        (_) async => throw const BookClosedException(),
+      );
+      await expectLater(closed('a'), throwsA(isA<BookClosedException>()));
+    },
+  );
+
+  test('fonte numa entrada ilegível: inutilizável, sem lançar', () async {
+    final loader = _Loader();
+    final registry = FontRegistry(
+      loader,
+      resourceBytesOver((_) async => throw DrmProtectedException(['x'])),
+    );
+    await registry.ensure(
+      const [
+        FontFaceRule(
+          family: 'Serif',
+          internalFamily: 'livro-serif',
+          sources: [FontUrlSource('a.ttf', 'truetype')],
+        ),
+      ],
+      {'livro-serif'},
+    );
+    expect(loader.loaded, isEmpty);
+  });
+
   test('recurso ausente → null; livro fechado propaga', () async {
     final book = await _book(fixtureFontBytes(kRealFontFiles[kSerif]!));
     final read = epubResourceBytes(book);
