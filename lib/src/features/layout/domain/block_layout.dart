@@ -2605,9 +2605,17 @@ final class FlowLayouter {
     if (p.clear != CssKeywords.none) {
       y0 = math.max(y0, p.floats.clearY(p.clear));
     }
-    // Trava vertical (Ruling T17b): a margem de cima negativa não leva o
-    // conteúdo acima do topo da página (ou do contexto local).
+    // Trava vertical (Ruling T17b): nem a margem de cima negativa do
+    // float nem a pendente no fluxo (de um irmão ou ancestral, ainda não
+    // resolvida) o levam acima do topo da página (ou do contexto local).
     final floor = identical(ctx, _rootCtx) ? _pageTop : 0.0;
+    if (y0 < floor - _epsilon) {
+      y0 = floor;
+      _reportLimited(
+        p.box.node,
+        'margem negativa que punha o float acima do topo da página: reduzida',
+      );
+    }
     if (mt < 0 && y0 + mt < floor - _epsilon) {
       mt = math.min(0.0, floor - y0);
       _reportLimited(

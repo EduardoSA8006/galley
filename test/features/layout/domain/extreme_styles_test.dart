@@ -185,6 +185,19 @@ void main() {
       );
       expect(_limited(x.r), isTrue);
     });
+    test('float depois de margem negativa pendente (30×40)', () {
+      const sizes = {'OEBPS/text/big.png': ImageSize(10000, 10000)};
+      for (final body in const [
+        '<p style="margin:-1e6px"></p><div style="float:left"><p>aaaa '
+            'extraor</p></div>',
+        '<p style="margin:-1e6px"></p><div style="float:left">'
+            '<img src="big.png"/></div>',
+        '<div style="margin-top:-5000px"><div><img src="big.png" '
+            'style="float:left"/></div></div>',
+      ]) {
+        _check(body, w: 30, h: 40, sizes: sizes);
+      }
+    });
     test('float em linha com margin-top:-5000px (400×576)', () {
       _check(
         '<ol><li><span style="margin-top:-5000px;float:right">o e</span>'
