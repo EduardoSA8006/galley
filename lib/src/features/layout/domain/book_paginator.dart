@@ -4,6 +4,8 @@
 /// converte posição ↔ página, monta os três modos de leitura, guarda as
 /// páginas perto da atual ([MemoryWindow]) e o layout de cada capítulo por
 /// configuração ([ChapterCache]) e repagina mantendo a posição de leitura.
+/// Total e progresso para exibir somam a estimativa dos capítulos ainda
+/// não paginados (§8.7, `estimate.dart`).
 /// O worker em isolate e o agendamento por quadro são do SP6.
 library;
 
@@ -257,6 +259,7 @@ final class BookPaginator {
   double _microsPerUnit = 0;
   int _budgetOverruns = 0;
   Future<void> _tail = Future.value();
+  List<int>? _estimates;
 
   static Hyphenator? _noHyphenator(String _) => null;
 
@@ -387,6 +390,64 @@ final class BookPaginator {
     }
     final page = index.pageOf(p);
     return page < 0 ? null : page;
+  }
+
+  /// Páginas estimadas por capítulo (§8.7), vindas de fora
+  /// (`estimatePageCount`, no worker do SP6). Só entram em
+  /// [estimatedTotalPages] e [progressOf] — nunca em [pageOf] nem em
+  /// [positionOf]. Continuam valendo depois de [reconfigure] até a próxima
+  /// chamada; quem configura deve estimar de novo quando mudam tamanho,
+  /// modo ou fontes.
+  void setEstimates(List<int> pagesPerChapter) {
+    if (pagesPerChapter.length != chapterCount) {
+      throw ArgumentError.value(
+        pagesPerChapter.length,
+        'pagesPerChapter',
+        'esperado um valor por capítulo ($chapterCount)',
+      );
+    }
+    _estimates = [for (final n in pagesPerChapter) math.max(0, n)];
+  }
+
+  /// Total de páginas para exibir: o exato nos capítulos paginados e, nos
+  /// outros, o maior entre a estimativa e as páginas já feitas (sem
+  /// estimativa, só as feitas). Com o livro completo, é `index.length`.
+  int get estimatedTotalPages {
+    var total = 0;
+    for (var c = 0; c < chapterCount; c++) {
+      total += _pagesFor(c);
+    }
+    return total;
+  }
+
+  /// Progresso de leitura em `[0, 1]` para exibir: páginas antes de [p]
+  /// (as de [_pagesFor] dos capítulos anteriores mais a página local de
+  /// [p], se já se sabe; senão, as páginas já feitas do capítulo dele) ÷
+  /// [estimatedTotalPages]. Antes do livro, 0; depois, 1; sem total, 0.
+  double progressOf(DocumentPosition p) {
+    if (p.spineIndex < 0 || chapterCount <= 0) return 0;
+    if (p.spineIndex >= chapterCount) return 1;
+    final total = estimatedTotalPages;
+    if (total <= 0) return 0;
+    var before = 0;
+    for (var c = 0; c < p.spineIndex; c++) {
+      before += _pagesFor(c);
+    }
+    final c = p.spineIndex;
+    final done = index.pageCountOf(c);
+    if (done > 0 && (index.isComplete(c) || index.isDetermined(c, p))) {
+      before += index.localPageOf(c, p);
+    } else {
+      before += done;
+    }
+    return (before / total).clamp(0.0, 1.0);
+  }
+
+  int _pagesFor(int c) {
+    final done = index.pageCountOf(c);
+    if (index.isComplete(c)) return done;
+    final estimate = _estimates?[c] ?? 0;
+    return math.max(done, estimate);
   }
 
   /// A posição de leitura da página [page]: a menor posição em fluxo que
