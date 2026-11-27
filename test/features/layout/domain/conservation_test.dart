@@ -1483,4 +1483,19 @@ void main() {
       });
     }
   });
+
+  test('Task 21b, rodada 6: caractere mais largo que a página é corte de '
+      'último recurso (oversizedContent no bloco), não falta sem motivo', () {
+    final (:c, :out) = _layout('<p style="font-size:1000px">x</p>');
+    final r = _check(c, out.pages, out.diagnostics);
+    expect(r.violations, isEmpty, reason: r.describe());
+    expect(r.exceptions.map((e) => e.node), [_textNode(c, 'x')]);
+    expect(
+      out.diagnostics
+          .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+          .map((d) => nodeOfLocation(d.location))
+          .toSet(),
+      {_element(c, 'p')},
+    );
+  });
 }

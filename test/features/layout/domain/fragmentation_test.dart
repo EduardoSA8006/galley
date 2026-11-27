@@ -399,7 +399,9 @@ void main() {
       expect(r.pages[1].positions.single.rect.top, closeTo(0, 1e-6));
       expect(r.textOf(r.pages[2].positions.single), 'c');
       expect(r.pages[2].positions.single.rect.top, closeTo(0, 1e-6));
-      expect(r.count(DiagnosticCodes.layoutOversizedContent), 1);
+      // Mais alta e mais larga que a página (o "b" tem 1000 px): os dois
+      // cortes são relatados (Task 21b, rodada 6).
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), 2);
     });
   });
 

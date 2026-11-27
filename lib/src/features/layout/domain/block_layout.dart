@@ -330,6 +330,9 @@ final class FlowLayouter {
 
   final Map<InlineContentBox, InlineContentBox> _rewrites = Map.identity();
 
+  /// Blocos com linha mais larga que a página já relatados.
+  final Set<int> _wideBlocks = {};
+
   /// Nós com margem/padding já limitados ([_keepInside]: um diagnóstico por
   /// nó).
   final Set<int> _limitedNodes = {};
@@ -3030,6 +3033,22 @@ final class FlowLayouter {
             code: DiagnosticCodes.layoutOversizedContent,
             message:
                 'linha mais alta que a página (${line.height} px): '
+                'recortada na borda',
+            location: nodeLocation(document.path, f.block.box.node),
+          ),
+        );
+      }
+      // Linha mais larga que a página inteira (um caractere ou átomo maior
+      // que a largura): não há trava que a faça caber — corte de último
+      // recurso, relatado uma vez por bloco.
+      if (line.width > contentWidth + _epsilon &&
+          _wideBlocks.add(f.block.box.node)) {
+        context.sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.info,
+            code: DiagnosticCodes.layoutOversizedContent,
+            message:
+                'linha mais larga que a página (${line.width} px): '
                 'recortada na borda',
             location: nodeLocation(document.path, f.block.box.node),
           ),
