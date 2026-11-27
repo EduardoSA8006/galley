@@ -122,4 +122,45 @@ void main() {
       });
     }
   });
+
+  group('floats além do teto de 64 páginas e aninhados', () {
+    test('tabela em float com linhas de 1e6 px (400×576)', () {
+      _check(
+        '<table style="float:left"><tr><td style="line-height:1e6px">aaaa '
+        'paralelepípedo de inconstitucionalissimamente e</td></tr></table>',
+        w: 400,
+        h: 576,
+      );
+    });
+    test('floats aninhados com line-height:1e6 (30×40)', () {
+      _check(
+        '<div style="float:left"><ul style="float:left">'
+        '<li style="line-height:1e6">de e de aaaa</li></ul></div>',
+        w: 30,
+        h: 40,
+      );
+    });
+  }, skip: 'T17b: em correção');
+
+  group('verificador: linha de altura ~0 na borda do recorte', () {
+    test('float com linha de fonte 1e-9 px em página 1×1 (só uma página)', () {
+      _check(
+        '<div style="float:right"><ol><li style="font-size:1e-9px">o e o '
+        'responsabilidade</li></ol></div>',
+        w: 1,
+        h: 1,
+      );
+    });
+  });
+
+  group('tabela com colspan enorme', () {
+    test('<td colspan="1000"></td><td>e e http:</td> (250×100)', () {
+      _check(
+        '<table><tr><td rowspan="1" colspan="1000"></td><td>e  e http:</td>'
+        '</tr></table>',
+        w: 250,
+        h: 100,
+      );
+    });
+  }, skip: 'T17b: em correção');
 }

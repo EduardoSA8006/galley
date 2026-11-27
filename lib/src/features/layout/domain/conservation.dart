@@ -1138,6 +1138,14 @@ final class _Checker {
     if (!_crossesH(r, clip)) return 0;
     final top = r.top;
     final bottom = r.top + r.height;
+    // Altura ~0 (fonte de 1e-9 px, `line-height: 0`): um ponto, mostrado só
+    // em `[topo, pé)` — exatamente no pé do recorte ele é o topo da página
+    // seguinte (o float cortado repete o conteúdo inteiro em cada página,
+    // e a folga contaria o mesmo ponto nas duas; Ruling T17b).
+    if (r.height < eps) {
+      const tiny = 1e-6;
+      return top >= clip.top - tiny && top < clip.bottom - tiny ? 2 : 0;
+    }
     if (top >= clip.top - eps && bottom <= clip.bottom + eps) return 2;
     if (bottom > clip.top + eps && top < clip.bottom - eps) return 1;
     return 0;
