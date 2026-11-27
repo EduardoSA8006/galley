@@ -1114,11 +1114,11 @@ final class _Checker {
     return 0;
   }
 
-  /// [r] cruza [clip] na horizontal (uma caixa de largura 0 vale se cai
+  /// [r] cruza [clip] na horizontal (uma caixa de largura ~0 vale se cai
   /// dentro).
   static bool _crossesH(LayoutRect r, LayoutRect clip) {
     const eps = 0.01;
-    if (r.width <= 0) {
+    if (r.width <= eps) {
       return r.left >= clip.left - eps && r.left <= clip.right + eps;
     }
     return r.left < clip.right - eps && r.right > clip.left + eps;

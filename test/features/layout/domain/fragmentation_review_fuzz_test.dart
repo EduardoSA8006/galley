@@ -396,12 +396,13 @@ _Res _check(String src, double width, double h, bool hyph) {
                 d.sides[3].width > 0)) {
           return true;
         }
-        return (d.sides[0].width > 0 &&
-                r.top >= clip.top - eps &&
-                r.top < clip.bottom) ||
-            (d.sides[2].width > 0 &&
-                r.bottom <= clip.bottom + eps &&
-                r.bottom > clip.top);
+        // A faixa da borda de cima (de baixo) cruza a página.
+        bool band(double a0, double b0) =>
+            math.min(b0, clip.bottom) - math.max(a0, clip.top) > eps;
+        final wt = d.sides[0].width;
+        final wb = d.sides[2].width;
+        return (wt > 0 && band(r.top, r.top + wt)) ||
+            (wb > 0 && band(r.bottom - wb, r.bottom));
       });
       if (!paints) res.problems.add('p$i página sem pintura visível');
     }

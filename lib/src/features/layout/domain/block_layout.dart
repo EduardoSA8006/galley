@@ -1335,8 +1335,9 @@ final class FlowLayouter {
           // Uma fatia de caixa com pintura visível na página (fundo ou
           // borda) é conteúdo dela, também a continuação de uma caixa
           // começada antes (Task 21b, I1): nada visível some.
+          // Começo ou não, só segura a página o que aparece nela (um começo
+          // abaixo do recorte — corte além da página — não mostra nada).
           if (moved is! BoxDecorationItem ||
-              _continued[entry] != true ||
               _paintsIn(moved, originTop, originTop + height)) {
             fresh = true;
           }
@@ -1379,13 +1380,13 @@ final class FlowLayouter {
             d.sides[3].width > 0)) {
       return true;
     }
-    // Lados de cima e de baixo: só se a borda cai na faixa.
-    if (d.sides[0].width > 0 && r.top >= top - _epsilon && r.top < bottom) {
-      return true;
-    }
-    return d.sides[2].width > 0 &&
-        r.bottom <= bottom + _epsilon &&
-        r.bottom > top;
+    // Lados de cima e de baixo: a faixa da borda cruza a página.
+    bool band(double a0, double b0) =>
+        math.min(b0, bottom) - math.max(a0, top) > _epsilon;
+    final wt = d.sides[0].width;
+    if (wt > 0 && band(r.top, r.top + wt)) return true;
+    final wb = d.sides[2].width;
+    return wb > 0 && band(r.bottom - wb, r.bottom);
   }
 
   /// O que [src] (só o nível de cima; os fragmentos embutidos não são
