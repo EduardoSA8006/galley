@@ -91,4 +91,35 @@ void main() {
       expect(_limited(x.r), isFalse);
     });
   });
+
+  group('imagens na trava horizontal', () {
+    const sizes = {
+      'OEBPS/text/big.png': ImageSize(10000, 10000),
+      'OEBPS/text/w.png': ImageSize(4000, 20),
+    };
+    for (final src in ['big.png', 'w.png']) {
+      test('<img src="$src"> com margin-left:-5000px em 30×40', () {
+        final x = _check(
+          '<img src="$src" style="margin-left:-5000px"/>',
+          w: 30,
+          h: 40,
+          sizes: sizes,
+        );
+        for (final p in x.r.pages) {
+          for (final i in p.items.whereType<ImageItem>()) {
+            expect(i.rect.right, greaterThan(p.clip.left));
+            expect(i.rect.left, lessThan(p.clip.right));
+          }
+        }
+      });
+      test('<p><img src="$src"> em linha com margin-left:-5000px', () {
+        _check(
+          '<p><img src="$src" style="margin-left:-5000px"/></p>',
+          w: 30,
+          h: 40,
+          sizes: sizes,
+        );
+      });
+    }
+  });
 }

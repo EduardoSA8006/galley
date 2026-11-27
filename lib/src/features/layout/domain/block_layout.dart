@@ -2348,7 +2348,9 @@ final class FlowLayouter {
         h = maxH;
       }
     }
-    final availW = cw - e.ml - e.mr - e.h;
+    // Margens negativas não alargam a área disponível: a imagem cabe na
+    // largura do contêiner (Ruling T17b — imagens na trava horizontal).
+    final availW = cw - math.max(0.0, e.ml) - math.max(0.0, e.mr) - e.h;
     final availH = (maxHeight ?? fragmentainerHeight) - e.v;
     var scale = 1.0;
     if (availW.isFinite && w > availW && w > 0) scale = availW / w;
