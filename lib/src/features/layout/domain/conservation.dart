@@ -1632,23 +1632,40 @@ final class _Checker {
     return r.top + r.height > clip.top + 0.01 && r.top < clip.bottom - 0.01;
   }
 
-  /// O motivo de um `layout.oversizedContent` que cobre uma posição
-  /// mostrada na página [pi], ou `null`.
-  String? _pageCut(int pi) {
+  /// O motivo de um corte VERTICAL de último recurso (linha, átomo,
+  /// célula ou float mais alto que a página — não os horizontais, "mais
+  /// larga") que cobre uma posição mostrada na página [pi] **dentro da
+  /// subárvore de [box]**, ou `null`: só a caixa em volta do conteúdo
+  /// recortado vai junto com o recorte (Ruling T20 r2, N1).
+  String? _verticalCutInside(int pi, int box) {
     if (_cutRanges.isEmpty && _oversized.isEmpty) return null;
     for (final s in pages[pi].positions) {
-      final o = _cutOf(s.node) ?? _cutRangeOf(s.node, s.start);
-      if (o != null) return o;
+      if (!_inSubtree(s.node, box)) continue;
+      final own = _cutOf(s.node);
+      if (own != null && !own.contains('mais larga')) return own;
+      for (final (range, message) in _cutRanges) {
+        if (message.contains('mais larga')) continue;
+        if (rangeContains(range, s.node, s.start)) return message;
+      }
     }
     return null;
   }
 
+  /// [node] é [box] ou descende dele.
+  bool _inSubtree(int node, int box) {
+    for (var n = node; n >= 0; n = tree.parentOf(n)) {
+      if (n == box) return true;
+      if (n < box) return false;
+    }
+    return false;
+  }
+
   /// Como [_decoMissing], mas exceção se uma das páginas [pis] tem um
-  /// corte de último recurso (linha ou átomo mais alto que ela): a caixa em
-  /// volta dele vai junto com o recorte.
+  /// corte vertical de último recurso dentro da caixa
+  /// ([_verticalCutInside]).
   void _decoMissingUnlessCut(_Deco d, String what, List<int> pis) {
     for (final pi in pis) {
-      final cut = _pageCut(pi);
+      final cut = _verticalCutInside(pi, d.node);
       if (cut == null) continue;
       _exceptions.add(
         ConservationIssue(

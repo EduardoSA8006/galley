@@ -1824,6 +1824,71 @@ void main() {
       ]);
     });
 
+    test('N1: corte sem relação com a caixa (glifo largo) não isenta a '
+        'perda dela', () {
+      final (:c, :out) = _layout(
+        '<p style="font-size:900px;line-height:20px">W</p>'
+        '<div style="background-color:#ccc;border-top:2px solid">'
+        '${'<p>${wordsForLines(1)}</p>' * 40}</div>',
+      );
+      expect(
+        out.diagnostics.any(
+          (d) =>
+              d.code == DiagnosticCodes.layoutOversizedContent &&
+              d.message.contains('mais larga'),
+        ),
+        isTrue,
+      );
+      final div = _element(c, 'div');
+      expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
+      // Dano 1: o fragmento da página 0 passa 50 px do pé.
+      final longer = [
+        for (final (i, p) in out.pages.indexed)
+          _copy(
+            p,
+            keepItem: (it) => !(it is BoxDecorationItem && it.node == div),
+            extraItems: [
+              for (final it in p.items)
+                if (it is BoxDecorationItem && it.node == div)
+                  i == 0 ? moved(it, it.rect.top, it.rect.height + 50) : it,
+            ],
+          ),
+      ];
+      final r1 = _check(c, longer, out.diagnostics);
+      expect(r1.violations.map((v) => v.node), [div], reason: r1.describe());
+      // Dano 2: sem a borda de cima.
+      final noTop = [
+        for (final p in out.pages)
+          _copy(
+            p,
+            keepItem: (it) => !(it is BoxDecorationItem && it.node == div),
+            extraItems: [
+              for (final it in p.items)
+                if (it is BoxDecorationItem && it.node == div)
+                  BoxDecorationItem(
+                    it.rect,
+                    it.background,
+                    [const BorderSide(0, 0, -1), ...it.sides.skip(1)],
+                    it.radii,
+                    node: it.node,
+                  ),
+            ],
+          ),
+      ];
+      final r2 = _check(c, noTop, out.diagnostics);
+      expect(r2.violations.map((v) => v.node), [div], reason: r2.describe());
+    });
+
+    test('N1: linha mais alta que a página dentro da caixa leva a borda '
+        'junto (exceção, não violação)', () {
+      final (:c, :out) = _layout(
+        '<p>a</p><div style="margin-top:600px;border:2px solid">'
+        '<p style="font-size:700px;line-height:1">x</p><p>y</p></div>',
+      );
+      final r = _check(c, out.pages, out.diagnostics);
+      expect(r.violations, isEmpty, reason: r.describe());
+    });
+
     test('só borda de cima e padding grande: sem falha falsa', () {
       final (:c, :out) = _layout(
         '<p>a</p><div style="border-top:2px solid;padding-top:570px">'
