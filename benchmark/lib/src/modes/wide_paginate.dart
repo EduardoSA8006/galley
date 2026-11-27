@@ -74,6 +74,39 @@ typedef BookPaginate = Future<BookPagination> Function(
   Map<String, Uint8List> resources,
 );
 
+/// Resultado da conferência de um capítulo: falhas e faltas aceitas.
+typedef ChapterCheckResult = ({int violations, int exceptions});
+
+/// Confere o capítulo [chapter] paginado em [pages] (congeladas), com os
+/// diagnósticos do layout dele ([diagnostics]).
+typedef ChapterCheck = ChapterCheckResult Function(
+  ChapterInput chapter,
+  List<PageContent> pages,
+  List<Diagnostic> diagnostics,
+);
+
+/// Conferência padrão: o verificador de conservação na página do `wide`.
+ChapterCheckResult conservationCheck(
+  ChapterInput chapter,
+  List<PageContent> pages,
+  List<Diagnostic> diagnostics,
+) {
+  final report = checkConservation(
+    tree: chapter.document.tree,
+    styled: chapter.styled,
+    pages: pages,
+    diagnostics: diagnostics,
+    documentPath: chapter.document.path,
+    paragraphText: _frozenText,
+    viewportWidth: kWidePageWidth,
+    viewportHeight: kWidePageHeight,
+  );
+  return (
+    violations: report.violations.length,
+    exceptions: report.exceptions.length,
+  );
+}
+
 /// Paginador padrão do `wide`: `BookPaginator` com o medidor falso
 /// ([measurer] troca, para testes), página [kWidePageWidth] ×
 /// [kWidePageHeight] em `singlePage`, relógio falso, hifenização pelo
@@ -84,17 +117,15 @@ typedef BookPaginate = Future<BookPagination> Function(
 /// verificador de conservação, com os diagnósticos do layout daquele
 /// documento.
 ///
-/// Um `layout.internalError` lança [WideLayoutInternalError] (`crashed`).
-///
-/// [onViolations] recebe, para investigação local, o caminho e a descrição
-/// das falhas de cada capítulo que as tem (a descrição traz trechos do
-/// texto do livro: não vai para o relatório).
+/// Um `layout.internalError` (na paginação ou ao refazer as páginas para
+/// a conferência) lança [WideLayoutInternalError] (`crashed`). [check]
+/// troca a conferência de cada capítulo (testes).
 Future<BookPagination> paginateBook(
   EpubBook book,
   List<ChapterInput> chapters,
   Map<String, Uint8List> resources, {
   TextMeasurer? measurer,
-  void Function(String path, String description)? onViolations,
+  ChapterCheck check = conservationCheck,
 }) async {
   final clock = FakeClock();
   final sink = CollectingDiagnosticSink();
@@ -123,12 +154,15 @@ Future<BookPagination> paginateBook(
     if (r == LayoutStep.complete) break;
     if (steps > _maxSteps) throw StateError('a paginação não termina');
   }
-  for (final d in sink.diagnostics) {
-    if (d.code == DiagnosticCodes.layoutInternalError) {
-      throw WideLayoutInternalError(d.location ?? '', d.message);
+  void internalErrors() {
+    for (final d in sink.diagnostics) {
+      if (d.code == DiagnosticCodes.layoutInternalError) {
+        throw WideLayoutInternalError(d.location ?? '', d.message);
+      }
     }
   }
 
+  internalErrors();
   var violations = 0;
   var violatingChapters = 0;
   var exceptions = 0;
@@ -143,28 +177,16 @@ Future<BookPagination> paginateBook(
       paginator.memory.focus(n);
       pages.add(_freeze(await paginator.page(n), frozen));
     }
-    final document = chapters[c].document;
-    final prefix = '${document.path}#';
-    final report = checkConservation(
-      tree: document.tree,
-      styled: chapters[c].styled,
-      pages: pages,
-      diagnostics: [
-        for (final d in sink.diagnostics)
-          if (d.location?.startsWith(prefix) ?? false) d,
-      ],
-      documentPath: document.path,
-      paragraphText: _frozenText,
-      viewportWidth: kWidePageWidth,
-      viewportHeight: kWidePageHeight,
-    );
+    internalErrors();
+    final prefix = '${chapters[c].document.path}#';
+    final r = check(chapters[c], pages, [
+      for (final d in sink.diagnostics)
+        if (d.location?.startsWith(prefix) ?? false) d,
+    ]);
     checked++;
-    violations += report.violations.length;
-    if (!report.ok) {
-      violatingChapters++;
-      onViolations?.call(document.path, report.describe());
-    }
-    exceptions += report.exceptions.length;
+    violations += r.violations;
+    if (r.violations > 0) violatingChapters++;
+    exceptions += r.exceptions;
   }
   return BookPagination(
     pages: total,

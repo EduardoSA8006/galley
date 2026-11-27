@@ -261,6 +261,47 @@ void main() {
     expect(report.exitCode, 1);
   });
 
+  test('paginateBook real: conta as falhas por capítulo e filtra os '
+      'diagnósticos pelo documento', () async {
+    routes[21] = buildMiniEpub([
+      '<html xmlns="$_xhtmlNs"><body><p>a</p></body></html>',
+      '<html xmlns="$_xhtmlNs"><body>'
+          '<p style="font-size:900px;line-height:1">b</p></body></html>',
+    ]);
+    final seen = <String, List<String>>{};
+    final report = await run(
+      [entry(21)],
+      bookPaginate: (book, chapters, resources) => paginateBook(
+        book,
+        chapters,
+        resources,
+        check: (chapter, pages, diagnostics) {
+          final path = chapter.document.path;
+          seen[path] = [for (final d in diagnostics) d.code];
+          final real = conservationCheck(chapter, pages, diagnostics);
+          // O primeiro capítulo "perde" 2 elementos.
+          return path == 'c0.xhtml'
+              ? (violations: real.violations + 2, exceptions: real.exceptions)
+              : real;
+        },
+      ),
+    );
+
+    final r = report.results.single;
+    expect(r.cls, WideClass.ok, reason: r.detail);
+    expect(seen.keys, ['c0.xhtml', 'c1.xhtml']);
+    // A linha de 900 px é cortada (último recurso) só no segundo
+    // documento: o diagnóstico chega só à conferência dele.
+    expect(seen['c0.xhtml'], isEmpty);
+    expect(seen['c1.xhtml'], contains('layout.oversizedContent'));
+    expect(r.pagination.violations, 2);
+    expect(r.pagination.violatingChapters, 1);
+    expect(r.pagination.exceptions, greaterThan(0));
+    expect(r.pagination.oversized, greaterThan(0));
+    expect(report.booksWithViolations, 1);
+    expect(report.exitCode, 1);
+  });
+
   test('hm/typography: páginas > 0 e nada visível some', () async {
     final books = await buildHandmadeCorpus();
     routes[18] = books['hm/typography']!;

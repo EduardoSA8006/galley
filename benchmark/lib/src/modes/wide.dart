@@ -22,7 +22,14 @@ import 'docdiff.dart' show DocumentBytesParser, documentMediaTypes;
 import 'wide_paginate.dart';
 
 export 'wide_paginate.dart'
-    show BookPaginate, BookPagination, WideLayoutInternalError, paginateBook;
+    show
+        BookPaginate,
+        BookPagination,
+        ChapterCheck,
+        ChapterCheckResult,
+        WideLayoutInternalError,
+        conservationCheck,
+        paginateBook;
 
 /// Classe de resultado de um livro do corpus amplo.
 enum WideClass {

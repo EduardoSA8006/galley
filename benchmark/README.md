@@ -315,7 +315,7 @@ pelo verificador: corte de último recurso, imagem ilegível sem `alt`) e
 livros com falha de conservação, nunca o motivo (que traz trechos do
 texto). Reprovam `crashed` e qualquer falha de conservação (algo visível
 sumiu do layout). Execução local (2026-11-27, 300 livros do cache, i5-11400H):
-~91 s, 4.064 documentos, 112.816 páginas, 0 falhas, 2.178 exceções e 226
+~91 s, 4.064 documentos, 112.819 páginas, 0 falhas, 2.177 exceções e 224
 `layout.oversizedContent` (linha de tabela, linha ou átomo maiores que a
 página, bloco `avoid` maior que a página). Como e por que os 300 livros foram escolhidos:
 `corpus/README.md`. Um `Retry-After` longo (acima de 2 min) faz o `wide`
