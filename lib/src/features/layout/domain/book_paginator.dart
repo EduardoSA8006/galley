@@ -1293,6 +1293,7 @@ final class BookPaginator {
                 item.background,
                 item.sides,
                 item.radii,
+                node: item.node,
               ),
             );
           }
