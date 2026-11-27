@@ -6,6 +6,7 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:galley/src/features/layout/domain/chapter_cache.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
@@ -484,6 +485,50 @@ final class PageIndex {
         _runCounts[spine] = kept;
       }
     }
+    _states[spine] = _complete;
+    _dirty = true;
+  }
+
+  /// Instantâneo das páginas do capítulo [spine] (terminado) para o cache
+  /// por capítulo (Task 13); `null` se ele não terminou. [simple]: as
+  /// páginas vieram do layout simples.
+  ChapterPages? snapshotChapter(int spine, {bool simple = false}) {
+    if (_states[spine] != _complete) return null;
+    final n = _counts[spine];
+    final runs = _runCounts[spine];
+    return ChapterPages(
+      pageCount: n,
+      startNodes: _nodes[spine] ?? Int32List(0),
+      startOffsets: _offsets[spine] ?? Int32List(0),
+      runNodes: runs == 0 ? Int32List(0) : _runNodes[spine]!,
+      runEnds: runs == 0 ? Int32List(0) : _runEnds[spine]!,
+      runPages: runs == 0 ? Int32List(0) : _runPages[spine]!,
+      headNode: _heads[2 * spine],
+      headOffset: _heads[2 * spine + 1],
+      simple: simple,
+    );
+  }
+
+  /// Põe no capítulo [spine] as páginas [pages] de um instantâneo
+  /// ([snapshotChapter]); o capítulo fica terminado. Os arranjos são
+  /// compartilhados (o índice nunca muda os de um capítulo terminado).
+  void restoreChapter(int spine, ChapterPages pages) {
+    final n = pages.pageCount;
+    _counts[spine] = n;
+    _nodes[spine] = n == 0 ? null : pages.startNodes;
+    _offsets[spine] = n == 0 ? null : pages.startOffsets;
+    final runs = n == 0 ? 0 : pages.runNodes.length;
+    if (runs == 0) {
+      _clearRuns(spine);
+    } else {
+      _runCounts[spine] = runs;
+      _runNodes[spine] = pages.runNodes;
+      _runStarts[spine] = null;
+      _runEnds[spine] = pages.runEnds;
+      _runPages[spine] = pages.runPages;
+    }
+    _heads[2 * spine] = pages.headNode;
+    _heads[2 * spine + 1] = pages.headOffset;
     _states[spine] = _complete;
     _dirty = true;
   }

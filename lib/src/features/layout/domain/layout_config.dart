@@ -18,8 +18,38 @@ enum ReadingMode {
   /// Duas páginas comuns lado a lado.
   spread,
 
-  /// Rolagem contínua (faixas da altura da tela; Task 13).
+  /// Rolagem contínua (spec §8.12 item 5): o capítulo é posto numa faixa
+  /// contínua (sem regras de fragmentação: quebras forçadas não fazem nada,
+  /// floats não são adiados) e cortado, só para virtualização, em faixas da
+  /// altura da tela com bordas invisíveis; capítulos seguidos ficam
+  /// separados por [kScrollChapterGap].
   scroll,
+}
+
+/// Espaço vertical entre dois capítulos na rolagem contínua, em px.
+const double kScrollChapterGap = 48.0;
+
+/// As duas páginas de uma vista lado a lado (índices globais; `null` onde
+/// não há página — a última sozinha no par).
+final class Spread {
+  /// Cria a vista.
+  const Spread({required this.left, required this.right});
+
+  /// Página à esquerda.
+  final int? left;
+
+  /// Página à direita.
+  final int? right;
+
+  @override
+  bool operator ==(Object other) =>
+      other is Spread && other.left == left && other.right == right;
+
+  @override
+  int get hashCode => Object.hash(left, right);
+
+  @override
+  String toString() => 'Spread($left, $right)';
 }
 
 /// Fração máxima da dimensão da página que a margem do `@page` da editora
