@@ -1001,6 +1001,23 @@ void main() {
       expect(painted, 1);
     });
 
+    test('float com margem de cima além do teto de 64 páginas: a margem '
+        'é reduzida e o conteúdo aparece', () {
+      final r = _layout(
+        '<div style="float:left;margin-top:1e6px">'
+        '<p>paralelepípedo</p></div>',
+        height: 100,
+      );
+      final shown = [
+        for (final p in r.pages)
+          for (final s in p.positions)
+            if (s.rect.top >= p.clip.top - 0.01 &&
+                s.rect.bottom <= p.clip.bottom + 0.01)
+              r.textOf(s),
+      ];
+      expect(shown, contains('paralelepípedo'));
+    });
+
     test('float alto sem nada visível não gera páginas em branco', () {
       final r = _layout(
         '<p>antes</p><div style="float:left;width:10px;height:5000px">'

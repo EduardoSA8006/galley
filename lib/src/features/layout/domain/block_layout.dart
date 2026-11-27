@@ -2557,7 +2557,16 @@ final class FlowLayouter {
     final fragment = p.fragment;
     final e = fragment.edges;
     final w = _nonNegative(e.ml + fragment.width + e.mr);
-    var h = _nonNegative(e.mt + fragment.height + e.mb);
+    final paged0 = ctx.paged && fragmentainerHeight.isFinite;
+    // Margem de cima que levaria o conteúdo para além do teto de
+    // [_maxFloatPages] páginas (onde ele não seria mostrado): reduzida
+    // para o conteúdo caber no teto (Task 17: `ul` com fonte de 10000 px).
+    var mt = e.mt;
+    if (paged0) {
+      final room = _maxFloatPages * fragmentainerHeight - fragment.height;
+      if (mt > room) mt = math.max(0.0, room);
+    }
+    var h = _nonNegative(mt + fragment.height + e.mb);
     // Um float adiado nunca sobe acima de onde apareceu no fluxo (N2).
     var y0 = math.max(atY, p.minY);
     if (p.clear != CssKeywords.none) {
@@ -2593,7 +2602,7 @@ final class FlowLayouter {
       right: p.right,
     );
     final dx = placed.left + e.ml;
-    final dy = placed.top + e.mt;
+    final dy = placed.top + mt;
     // Num corte, o float muda de página pelo topo da caixa de margem (o
     // mesmo critério de [_floatsAcrossCut]).
     ctx.out.entries.add(
