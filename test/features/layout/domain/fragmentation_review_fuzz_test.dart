@@ -273,6 +273,8 @@ bool _space(int c) =>
     c == 0x20 || c == 0x0A || c == 0x09 || c == 0x0D || c == 0xAD;
 
 final class _Res {
+  /// Trabalho determinístico do layout paginado ([layoutWork]).
+  int work = 0;
   final problems = <String>[];
   final soft = <String>[]; // heurísticos: investigar
 }
@@ -347,14 +349,17 @@ _Res _check(String src, double width, double h, bool hyph) {
         res.problems.add('não termina (${pages.length} páginas)');
         return res;
       }
-      if (sw.elapsedMilliseconds > 20000) {
-        res.problems.add('lento: >20 s (${pages.length} páginas)');
+      if (sw.elapsedMilliseconds > _docLimitMs) {
+        res.problems.add(
+          'travado? layout > $_docLimitMs ms (${pages.length} páginas)',
+        );
         return res;
       }
       final step = flow.step();
       if (step is FlowPage) pages.add(step.page);
       if (step is FlowEnd) break;
     }
+    res.work = layoutWork(flow, pages);
   } on Object catch (e, st) {
     res.problems.add(
       'exceção $e ${st.toString().split('\n').take(6).join(' | ')}',
@@ -556,10 +561,20 @@ _Res _check(String src, double width, double h, bool hyph) {
   // do paginado e domina o tempo; ali vale só a conservação, que confere a
   // borda de cima visível de cada caixa decorada, nó a nó (Task 21b).
   if (pages.length <= 2000) {
+    // Começos de bloco abaixo do fim da página (corte além dela, relatados
+    // com o nó como último recurso) não aparecem: a página só com eles não
+    // sai (não pinta nada visível). Ficam de fora dos dois lados, nó a nó.
+    final cutStarts = {
+      for (final d in sink.diagnostics)
+        if (d.code == DiagnosticCodes.layoutOversizedContent &&
+            d.message.startsWith('começo de bloco abaixo'))
+          ?nodeOfLocation(d.location),
+    };
     int tops(Iterable<PageContent> ps) {
       var n = 0;
       for (final p in ps) {
         for (final d in p.items.whereType<BoxDecorationItem>()) {
+          if (cutStarts.contains(d.node)) continue;
           // Só caixas (fundo/bordas de um bloco, célula ou tabela): os
           // trechos finos das bordas colapsadas usam o lado de cima também
           // para a linha de baixo da tabela, que é fim (continuação), não
@@ -604,19 +619,10 @@ _Res _check(String src, double width, double h, bool hyph) {
     }
     final want = tops(whole);
     final got = tops(pages);
-    // Começos de bloco abaixo do fim da página (corte além dela, relatados
-    // com o nó como último recurso) não aparecem: a página só com eles
-    // não sai (não pinta nada visível).
-    final cutStarts = {
-      for (final d in sink.diagnostics)
-        if (d.code == DiagnosticCodes.layoutOversizedContent &&
-            d.message.startsWith('começo de bloco abaixo'))
-          d.location,
-    }.length;
-    if (got + cutStarts < want) {
+    if (got < want) {
       res.problems.add(
         'caixa decorada sumiu: $got bordas de cima de $want '
-        '($cutStarts começos cortados)',
+        '(${cutStarts.length} começos cortados fora da conta)',
       );
     }
   }
@@ -883,15 +889,30 @@ void reduceMain() {
   print(out.length > 3000 ? '${out.substring(0, 3000)}...' : out);
 }
 
-/// Limite por documento (layout e conferências), em ms (`DOC_LIMIT_MS`).
+/// Guarda de travamento por documento (layout e conferências), em ms
+/// (`DOC_LIMIT_MS`): só pega laço que não termina — o custo é conferido
+/// pelo contador determinístico ([_workLimit]).
 final int _docLimitMs = int.parse(
-  Platform.environment['DOC_LIMIT_MS'] ?? '20000',
+  Platform.environment['DOC_LIMIT_MS'] ?? '120000',
 );
+
+/// Teto do trabalho determinístico por documento ([layoutWork]: unidades
+/// de layout + linhas pintadas + páginas), ~3× o maior medido nos 4 × 150
+/// documentos do job pesado (`WORK_LIMIT`). Invariante dura: um caso
+/// superlinear estoura o contador em qualquer máquina.
+final int _workLimit = int.parse(
+  Platform.environment['WORK_LIMIT'] ?? '$_kWorkLimit',
+);
+
+/// Medido (2026-11-27): o maior é 530 467 (documento 100/48).
+const int _kWorkLimit = 1600000;
 
 void _fuzz({required int seed0, required int seeds, required int rounds}) {
   final dir = Platform.environment['FUZZ_DIR'];
   final out = StringBuffer();
   var hard = 0;
+  var maxWork = 0;
+  var maxWorkAt = '';
   final softKinds = <String, int>{};
   for (var seed = seed0; seed < seed0 + seeds; seed++) {
     final rnd = math.Random(seed);
@@ -922,8 +943,16 @@ void _fuzz({required int seed0, required int seeds, required int rounds}) {
       final sw = Stopwatch()..start();
       final r = _check(src, w, h, hyph);
       final ms = sw.elapsedMilliseconds;
-      // Guarda: nenhum documento (layout + conferências) passa do limite —
+      // Guardas: trabalho determinístico acima do teto reprova (custo
+      // superlinear); tempo de parede acima do limite também (travamento) —
       // o fuzz nunca trava em silêncio.
+      if (r.work > _workLimit) {
+        r.problems.add('trabalho ${r.work} > teto $_workLimit');
+      }
+      if (r.work > maxWork) {
+        maxWork = r.work;
+        maxWorkAt = '$seed/$round';
+      }
       if (ms > _docLimitMs) {
         r.problems.add('lento: documento inteiro em $ms ms (> $_docLimitMs)');
       }
@@ -966,7 +995,7 @@ void _fuzz({required int seed0, required int seeds, required int rounds}) {
       }
     }
   }
-  out.writeln('hard=$hard soft=$softKinds');
+  out.writeln('hard=$hard maxWork=$maxWork ($maxWorkAt) soft=$softKinds');
   if (dir != null) {
     File('$dir/fuzz_out.txt').writeAsStringSync(out.toString());
   }

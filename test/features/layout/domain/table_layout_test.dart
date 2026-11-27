@@ -224,6 +224,18 @@ void main() {
       expect(g.width, 400);
     });
 
+    test('auto: encolhida, nenhuma coluna abaixo de 1em (Task 21b); sem '
+        'caber nem assim, a tabela transborda', () {
+      final g = _layout(
+        '<table><tr>${List.generate(40, (i) => '<td>c$i</td>').join()}'
+        '</tr></table>',
+      );
+      for (final w in g.columnWidths) {
+        expect(w, greaterThanOrEqualTo(16 - 1e-6));
+      }
+      expect(g.width, greaterThan(400));
+    });
+
     test('auto: width da tabela maior que a soma dos max', () {
       final g = _layout(
         '<table style="width:400px"><tr><td>aa</td><td>aaaaaa</td></tr>'

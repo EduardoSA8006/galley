@@ -301,17 +301,43 @@ final class InlineParagraph {
   /// O mesmo parágrafo quebrando linhas ([noWrap] falso): o layout de
   /// blocos não deixa a linha passar da área (o texto não pode sair da
   /// página); [noWrap] segue valendo para as larguras intrínsecas.
-  InlineParagraph wrapping() => InlineParagraph(
-    spec: spec,
-    source: source,
-    atomics: atomics,
-    rubies: rubies,
-    rubyTexts: rubyTexts,
-    shifted: shifted,
-    shiftedSources: shiftedSources,
-    indent: indent,
-    firstLineStyle: firstLineStyle,
-  );
+  ///
+  /// Os U+00A0 em [spaces] (os que eram espaço no documento — `nowrap` e
+  /// `pre` trocam o espaço por U+00A0) voltam a ser espaço: a linha quebra
+  /// primeiro neles (como `pre-wrap`) e, no meio de uma palavra, só quando
+  /// ela sozinha não cabe. Um U+00A0 do próprio documento segue inquebrável.
+  InlineParagraph wrapping(bool Function(int offset) spaces) {
+    final text = spec.text;
+    final units = text.codeUnits.toList();
+    var changed = false;
+    for (var i = 0; i < units.length; i++) {
+      if (units[i] == _nbsp && spaces(i)) {
+        units[i] = _space;
+        changed = true;
+      }
+    }
+    final s = !changed
+        ? spec
+        : ParagraphSpec(
+            text: String.fromCharCodes(units),
+            runs: spec.runs,
+            placeholders: spec.placeholders,
+            direction: spec.direction,
+            align: spec.align,
+            baseStyle: spec.baseStyle,
+          );
+    return InlineParagraph(
+      spec: s,
+      source: source,
+      atomics: atomics,
+      rubies: rubies,
+      rubyTexts: rubyTexts,
+      shifted: shifted,
+      shiftedSources: shiftedSources,
+      indent: indent,
+      firstLineStyle: firstLineStyle,
+    );
+  }
 
   /// O bloco não quebra linhas sozinho (`white-space: nowrap` ou `pre`):
   /// só as quebras forçadas valem; o layout de linhas mede sem limite de

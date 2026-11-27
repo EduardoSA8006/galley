@@ -196,6 +196,11 @@ abstract final class DiagnosticCodes {
   /// linha de tabela, bloco indivisível); cortado ou reduzido (info).
   static const String layoutOversizedContent = 'layout.oversizedContent';
 
+  /// Margem, padding ou `border-spacing` que poriam conteúdo fora da área
+  /// foram limitados para ele caber; nada foi cortado (info). A `location`
+  /// aponta o nó.
+  static const String layoutContentLimited = 'layout.contentLimited';
+
   /// Defeito interno (exceção inesperada) no layout de um capítulo; o
   /// capítulo cai para o layout simples (blocos de texto sem estilo), como
   /// no SP3/SP4 (spec §8.10); só fica com 0 páginas se nem o documento

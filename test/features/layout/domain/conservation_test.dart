@@ -680,7 +680,7 @@ void main() {
     });
 
     test('I2: margin-left maior que a página é limitado, com '
-        'layout.oversizedContent no nó', () {
+        'layout.contentLimited no nó', () {
       final (:c, :out) = _layout('<p style="margin-left:500px">fora</p>');
       expectConserved(_check(c, out.pages, out.diagnostics));
       for (final span in out.pages.single.positions) {
@@ -688,21 +688,21 @@ void main() {
       }
       expect(
         out.diagnostics
-            .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+            .where((d) => d.code == DiagnosticCodes.layoutContentLimited)
             .map((d) => nodeOfLocation(d.location)),
         [_element(c, 'p')],
       );
     });
 
     test('I2: border-spacing maior que a página é reduzido, com '
-        'layout.oversizedContent na tabela', () {
+        'layout.contentLimited na tabela', () {
       final (:c, :out) = _layout(
         '<table style="border-spacing:400px"><tr><td>b</td></tr></table>',
       );
       expectConserved(_check(c, out.pages, out.diagnostics));
       expect(
         out.diagnostics
-            .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+            .where((d) => d.code == DiagnosticCodes.layoutContentLimited)
             .map((d) => nodeOfLocation(d.location)),
         contains(_element(c, 'table')),
       );
@@ -772,12 +772,166 @@ void main() {
                 '<tr>${cell(depth - 1)}</tr></table></td>'
                 '<td style="border:1px solid">${'palavra ' * 20}</td>';
       final body = '<table><tr>${cell(3)}</tr></table>' * 3;
-      final sw = Stopwatch()..start();
       final c = chapter(body, css: _css);
       final out = paginate(c.document, c.styled, width: 250, height: 300);
       final r = _check(c, out.pages, out.diagnostics);
-      expect(sw.elapsedMilliseconds, lessThan(5000));
+      // Trabalho determinístico (unidades + linhas + páginas; ~1500 hoje):
+      // teto de ~3×, independente da máquina.
+      expect(out.work, lessThan(4500));
       expectConserved(r);
+    });
+  });
+
+  group('Task 21b, rodada 2 (I2 estendido, contentLimited, pre-wrap)', () {
+    List<int> limited(PaginatedChapter out) => [
+      for (final d in out.diagnostics)
+        if (d.code == DiagnosticCodes.layoutContentLimited)
+          ?nodeOfLocation(d.location),
+    ];
+
+    for (final (name, body, tag) in const [
+      (
+        'float com margin-left maior que a página',
+        '<div style="float:left;margin-left:500px;width:50px">fl</div>'
+            '<p>b</p>',
+        'div',
+      ),
+      (
+        'inline-block com margin-left maior que a página',
+        '<p>a <span style="display:inline-block;margin-left:500px">ib</span>'
+            '</p>',
+        'span',
+      ),
+      (
+        'célula com padding-left maior que a página',
+        '<table><tr><td style="padding-left:600px">x</td></tr></table>',
+        'td',
+      ),
+      (
+        'legenda com padding-left maior que a página',
+        '<table><caption style="padding-left:600px">leg</caption>'
+            '<tr><td>x</td></tr></table>',
+        'caption',
+      ),
+      (
+        'imagem em bloco com margin-left maior que a página',
+        '<img src="a.png" style="display:block;margin-left:500px"/>',
+        'img',
+      ),
+      ('margin-left negativo', '<p style="margin-left:-500px">fora</p>', 'p'),
+    ]) {
+      test('$name: fica na página, com layout.contentLimited no nó', () {
+        final (:c, :out) = _layout(body);
+        expectConserved(_check(c, out.pages, out.diagnostics));
+        for (final p in out.pages) {
+          for (final s in p.positions) {
+            expect(s.rect.left, lessThan(p.clip.right), reason: '$s');
+            expect(s.rect.right, greaterThan(p.clip.left), reason: '$s');
+          }
+        }
+        expect(limited(out), contains(_element(c, tag)));
+      });
+    }
+
+    test('border-spacing reduzido depois do piso de 1em: 8 células cabem', () {
+      final (:c, :out) = _layout(
+        '<table style="border-spacing:60px"><tr>'
+        '${List.generate(8, (i) => '<td>c$i</td>').join()}</tr></table>',
+      );
+      expectConserved(_check(c, out.pages, out.diagnostics));
+      final page = out.pages.single;
+      for (final s in page.positions) {
+        expect(s.rect.right, lessThanOrEqualTo(page.clip.right), reason: '$s');
+      }
+      expect(limited(out), [_element(c, 'table')]);
+    });
+
+    test(
+      'contentLimited não isenta: texto apagado sob nó limitado é acusado',
+      () {
+        for (final body in const [
+          '<div style="margin-left:500px"><p>alfa</p><p>beta</p></div>',
+          '<table style="border-spacing:200px"><tr><td>alfa</td>'
+              '<td>beta</td></tr></table>',
+        ]) {
+          final (:c, :out) = _layout(body);
+          expect(limited(out), isNotEmpty);
+          final node = _textNode(c, 'beta');
+          final pages = [
+            for (final p in out.pages)
+              _copy(p, keepPosition: (s) => s.node != node),
+          ];
+          final r = _check(c, pages, out.diagnostics);
+          expect(r.violations.map((v) => v.node), contains(node), reason: body);
+          expect(r.exceptions, isEmpty, reason: body);
+        }
+      },
+    );
+
+    test(
+      'nowrap/pre forçados a quebrar: primeiro nos espaços do documento',
+      () {
+        for (final body in const [
+          '<p style="white-space:nowrap">aaaa bbbb cccc dddd</p>',
+          '<pre>aaaa bbbb cccc dddd</pre>',
+        ]) {
+          // 8 caracteres por linha (64 px): uma palavra de 4 por linha.
+          final c = chapter(body, css: '$_css pre{margin:0}');
+          final out = paginate(c.document, c.styled, width: 64);
+          expectConserved(conservationOf(c, out.pages, out.diagnostics));
+          final starts = {
+            for (final s in out.pages.single.positions)
+              if (s.end > s.start) s.start,
+          };
+          expect(starts, {0, 5, 10, 15}, reason: body);
+        }
+      },
+    );
+
+    test(
+      'nowrap: palavra sozinha maior que a linha quebra em qualquer ponto',
+      () {
+        final c = chapter(
+          '<p style="white-space:nowrap">${'x' * 30}</p>',
+          css: _css,
+        );
+        final out = paginate(c.document, c.styled, width: 80);
+        expectConserved(conservationOf(c, out.pages, out.diagnostics));
+        expect(out.pages.single.positions.length, 3);
+      },
+    );
+
+    test('decoração inteira fora da página na horizontal é acusada', () {
+      final (:c, :out) = _layout(
+        '<div style="background-color:#eee"><p>x</p></div>',
+      );
+      final p = out.pages.single;
+      final div = _element(c, 'div');
+      final pages = [
+        PageContent(
+          paragraphs: p.paragraphs,
+          items: [
+            for (final i in p.items)
+              if (i is BoxDecorationItem && i.node == div)
+                BoxDecorationItem(
+                  i.rect.translate(p.clip.right + 10, 0),
+                  i.background,
+                  i.sides,
+                  i.radii,
+                  node: i.node,
+                )
+              else
+                i,
+          ],
+          positions: p.positions,
+          clip: p.clip,
+          background: p.background,
+          start: p.start,
+        ),
+      ];
+      expect(_check(c, pages).violations.map((v) => (v.kind, v.node)), [
+        (ConservationKind.decorationMissing, div),
+      ]);
     });
   });
 }

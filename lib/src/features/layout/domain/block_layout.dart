@@ -329,6 +329,10 @@ final class FlowLayouter {
   DocumentPosition? _pageStart;
 
   final Map<InlineContentBox, InlineContentBox> _rewrites = Map.identity();
+
+  /// Nós com margem/padding já limitados ([_keepInside]: um diagnóstico por
+  /// nó).
+  final Set<int> _limitedNodes = {};
   final Set<ImageBox> _unreadable = Set.identity();
   bool _svgReported = false;
   final Map<LayoutBox, (double, double)> _intrinsic = Map.identity();
@@ -372,6 +376,11 @@ final class FlowLayouter {
   bool get _fragmenting => fragmentainerHeight.isFinite;
 
   DocumentTree get _tree => document.tree;
+
+  /// Unidades de trabalho feitas até agora (cada abrir/fechar bloco, pedaço
+  /// de parágrafo, fase ou volta de tabela): medida determinística do
+  /// custo, para testes e fuzz (independe da máquina).
+  int workUnits = 0;
 
   /// `true` depois que o último [step] devolveu [FlowEnd].
   bool get done => _finished && _ready.isEmpty;
@@ -457,6 +466,7 @@ final class FlowLayouter {
   // ------------------------------------------------------------- despacho
 
   void _advance() {
+    workUnits++;
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
@@ -515,7 +525,7 @@ final class FlowLayouter {
           _TableFrame(
             ctx,
             child,
-            _edges(_own(child), parent.contentWidth),
+            _keptEdges(child, parent.contentWidth),
             parent.contentLeft,
             parent.contentWidth,
             floats: parent.floats,
@@ -610,7 +620,7 @@ final class FlowLayouter {
         }
       }
     }
-    if (!root && !plain) _keepInside(box, e, cw);
+    if (!plain) _keepInside(box, e, cw, left: root ? 0 : cl);
     final double bbw;
     if (plain) {
       bbw = _nonNegative(cw);
@@ -674,33 +684,52 @@ final class FlowLayouter {
   /// conteúdo de [box] além da borda direita do contêiner de [cw] px
   /// (`margin-left` maior que a página): reduzidos — a margem primeiro,
   /// depois o padding e a borda — para sobrar ao menos 1 px de área dentro
-  /// dele, com `layout.oversizedContent` no nó (Task 21b, I2: o conteúdo
-  /// não sai da página).
-  void _keepInside(LayoutBox box, _Edges e, double cw) {
-    final limit = math.max(0.0, cw - 1);
-    var excess = e.ml + e.bl + e.pl - limit;
-    if (!(excess > _epsilon)) return;
-    double take(double v) {
-      if (v <= 0 || excess <= 0) return v;
-      final t = math.min(v, excess);
-      excess -= t;
-      return v - t;
+  /// dele; e a margem negativa que poria a caixa à esquerda do começo do
+  /// contexto ([left] = onde o contêiner começa nele), limitada. Com
+  /// `layout.contentLimited` no nó (uma vez por nó; nada é cortado — Task
+  /// 21b, I2: o conteúdo não sai da página). Vale para blocos, floats,
+  /// `inline-block`, legendas, tabelas e imagens.
+  void _keepInside(LayoutBox box, _Edges e, double cw, {double left = 0}) {
+    var limited = false;
+    if (e.ml < -left - _epsilon) {
+      e.ml = -left;
+      limited = true;
     }
+    final limit = math.max(0.0, (cw.isFinite ? cw : 0) - 1);
+    var excess = e.ml + e.bl + e.pl - limit;
+    if (cw.isFinite && excess > _epsilon) {
+      limited = true;
+      double take(double v) {
+        if (v <= 0 || excess <= 0) return v;
+        final t = math.min(v, excess);
+        excess -= t;
+        return v - t;
+      }
 
-    e
-      ..ml = take(e.ml)
-      ..pl = take(e.pl)
-      ..bl = take(e.bl);
+      e
+        ..ml = take(e.ml)
+        ..pl = take(e.pl)
+        ..bl = take(e.bl);
+    }
+    if (!limited || !_limitedNodes.add(box.node)) return;
     context.sink.report(
       Diagnostic(
         severity: DiagnosticSeverity.info,
-        code: DiagnosticCodes.layoutOversizedContent,
+        code: DiagnosticCodes.layoutContentLimited,
         message:
-            'margem/padding da esquerda maior que a largura disponível: '
-            'reduzidos para o conteúdo ficar na página',
+            'margem/padding da esquerda que punham o conteúdo fora da '
+            'área: reduzidos para ele ficar na página',
         location: nodeLocation(document.path, box.node),
       ),
     );
+  }
+
+  /// [_edges] de [box] num contêiner de [cw] px, limitados por
+  /// [_keepInside].
+  _Edges _keptEdges(LayoutBox box, double cw) {
+    final e = _edges(_own(box), cw);
+    _keepInside(box, e, cw);
+    return e;
   }
 
   /// Fecha [f] (ainda no topo da pilha).
@@ -1697,6 +1726,7 @@ final class FlowLayouter {
   }) {
     final s = _own(box);
     final e = _edges(s, cw);
+    _keepInside(box, e, cw);
     final (w, h) = _imageContentSize(s, e, size, cw, maxHeight: maxHeight);
     final bbw = w + e.h;
     final bbh = h + e.v;
@@ -1933,7 +1963,7 @@ final class FlowLayouter {
           _TableFrame(
             _Ctx(_Out())..owner = content.node,
             content,
-            _edges(_own(content), cw),
+            _keptEdges(content, cw),
             0,
             cw,
             deliver: deliver,
@@ -2147,7 +2177,7 @@ final class FlowLayouter {
                     ..owner = box.node
                     ..atomic = true,
                   box,
-                  _edges(_own(box), cw),
+                  _keptEdges(box, cw),
                   0,
                   cw,
                   deliver: (fragment) => f.atomics[box] = fragment,
@@ -2267,10 +2297,9 @@ final class FlowLayouter {
     );
     // `white-space: nowrap`/`pre`: a linha não passa da área (o que passasse
     // da página sumiria — Task 21b, I2). Medida com limite, ela só quebra
-    // quando não cabe — nos espaços de `pre`, ou em qualquer ponto (o
-    // `nowrap` troca os espaços por U+00A0): numa coluna de tabela
-    // encolhida, no `pre` largo.
-    f.p = p.noWrap ? p.wrapping() : p;
+    // quando não cabe: primeiro nos espaços do documento (como `pre-wrap`)
+    // e, no meio de uma palavra, só quando ela sozinha não cabe.
+    f.p = p.noWrap ? p.wrapping((i) => _documentSpace(p.source, i)) : p;
     final text = p.spec.text;
     final objects = <int>[];
     for (var i = 0; i < text.length; i++) {
@@ -2803,6 +2832,19 @@ final class FlowLayouter {
     }
   }
 
+  /// O caractere [offset] do parágrafo de [source] é um branco no texto do
+  /// documento (espaço, tab, quebra) — não texto gerado nem U+00A0 do livro.
+  bool _documentSpace(SourceMap source, int offset) {
+    if (!source.fromDocument(offset)) return false;
+    final node = source.nodeAt(offset);
+    if (node < 0 || node >= _tree.nodeCount) return false;
+    if (_tree.kindOf(node) != NodeKind.text) return false;
+    final at = _tree.textStartOf(node) + source.nodeOffsetAt(offset);
+    if (at >= _tree.textEndOf(node)) return false;
+    final c = _tree.text.codeUnitAt(at);
+    return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C;
+  }
+
   /// Mede [spec] numa linha, alinhado à esquerda (largura = a do texto).
   MeasuredParagraph _oneLine(ParagraphSpec spec) {
     final m = context.measurer.layout(spec, double.infinity);
@@ -3051,6 +3093,19 @@ final class FlowLayouter {
       ..cells = List.filled(t.cellCount, null)
       ..phase = 1;
     t.resolveWidths(_nonNegative(f.cw - f.e.ml - f.e.mr));
+    for (final i in t.limitedCells) {
+      if (!_limitedNodes.add(t.cellAt(i).node)) continue;
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutContentLimited,
+          message:
+              'padding/borda de célula maior que a coluna: reduzidos para o '
+              'conteúdo ficar na página',
+          location: nodeLocation(document.path, t.cellAt(i).node),
+        ),
+      );
+    }
     if (t.overflowing) {
       context.sink.report(
         Diagnostic(
@@ -3067,7 +3122,7 @@ final class FlowLayouter {
       context.sink.report(
         Diagnostic(
           severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutOversizedContent,
+          code: DiagnosticCodes.layoutContentLimited,
           message:
               'border-spacing maior que a largura disponível: reduzido para '
               'a tabela caber',

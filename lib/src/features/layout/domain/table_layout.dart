@@ -640,11 +640,23 @@ final class TableLayouter {
     _spacingLimited = false;
     _overflowing = false;
     _hs = _hsDeclared;
-    // Espaçamento que não deixa 1 px por coluna na área: reduzido (o
-    // conteúdo não pode sair da página — Task 21b, I2).
+    // Espaçamento que não deixa as colunas no piso da área — a mínima de
+    // cada uma até 1em ([_em]; 1 px por coluna no layout fixo): reduzido
+    // (o conteúdo não pode sair da página — Task 21b, I2). Só transborda
+    // se o piso sozinho não couber.
     if (!_collapse && _columns > 0 && _hs > 0) {
       final frame = _overheadH - (_columns + 1) * _hs;
-      final room = available - frame - _columns;
+      var floor = 0.0;
+      if (_fixed) {
+        floor = _columns.toDouble();
+      } else {
+        _columnBounds();
+        final em = _em;
+        for (final m in _colMin!) {
+          floor += m < em ? m : em;
+        }
+      }
+      final room = available - frame - floor;
       if ((_columns + 1) * _hs > room + 1e-6) {
         _hs = room > 0 ? room / (_columns + 1) : 0;
         _spacingLimited = true;
@@ -739,7 +751,41 @@ final class TableLayouter {
       _width = x[_columns] + ts.padding[_right] + ts.width[_right];
     }
     _colX = x;
+    _limitInsets();
   }
+
+  /// Células cujo recuo (borda e padding) da esquerda e da direita não deixa
+  /// 1 px de conteúdo na coluna (`padding-left: 600px` numa coluna
+  /// estreita): o recuo é reduzido — o da esquerda primeiro — e a célula
+  /// entra em [limitedCells] (vale um `layout.contentLimited` nela).
+  void _limitInsets() {
+    final declared = _insetDeclared ??= Float64List.fromList(_inset);
+    _inset.setAll(0, declared);
+    _limitedCells.clear();
+    final x = _colX!;
+    for (var i = 0; i < _cells.length; i++) {
+      final c = _cellCol[i];
+      final avail = x[c + _colspan[i]] - x[c] - (_collapse ? 0 : _hs);
+      final l = i * 4 + _left;
+      final r = i * 4 + _right;
+      var excess = _inset[l] + _inset[r] - (avail - 1);
+      if (!(excess > 1e-6)) continue;
+      final takeL = excess < _inset[l] ? excess : _inset[l];
+      _inset[l] -= takeL;
+      excess -= takeL;
+      if (excess > 0) {
+        _inset[r] = _inset[r] > excess ? _inset[r] - excess : 0;
+      }
+      _limitedCells.add(i);
+    }
+  }
+
+  Float64List? _insetDeclared;
+
+  /// Células com o recuo reduzido por [resolveWidths] (índices em
+  /// `TableGeometry.cells`).
+  List<int> get limitedCells => _limitedCells;
+  final List<int> _limitedCells = [];
 
   /// Largura da caixa da tabela, depois de [resolveWidths].
   double get width => _width;

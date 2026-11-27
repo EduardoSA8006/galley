@@ -40,6 +40,7 @@ export 'package:galley/src/features/layout/domain/conservation.dart';
 typedef PaginatedChapter = ({
   List<PageContent> pages,
   List<Diagnostic> diagnostics,
+  int work,
 });
 
 /// Pagina [document] estilizado por [styled] com o medidor falso, em
@@ -82,7 +83,24 @@ PaginatedChapter paginate(
     if (step is FlowPage) pages.add(step.page);
     if (step is FlowEnd) break;
   }
-  return (pages: pages, diagnostics: List.of(sink.diagnostics));
+  return (
+    pages: pages,
+    diagnostics: List.of(sink.diagnostics),
+    work: layoutWork(flow, pages),
+  );
+}
+
+/// Trabalho determinístico de um layout: as unidades de [flow], as linhas
+/// pintadas e as páginas de [pages] (o custo cresce com elas; independe da
+/// máquina).
+int layoutWork(FlowLayouter flow, List<PageContent> pages) {
+  var lines = 0;
+  for (final p in pages) {
+    for (final item in p.items) {
+      if (item is TextLinesItem) lines += item.lineCount;
+    }
+  }
+  return flow.workUnits + lines + pages.length;
 }
 
 /// [checkConservation] do capítulo [c] com [pages] e [diagnostics].
