@@ -974,9 +974,12 @@ final class _BoxBuilder {
           clipped = true;
           continue;
         }
-        final colspan = cell.colspan > kMaxTableColumns - col
-            ? kMaxTableColumns - col
-            : cell.colspan;
+        // O `colspan` deixa uma coluna para cada célula seguinte da linha:
+        // uma célula com `colspan` enorme não empurra as outras para fora
+        // do teto (o conteúdo delas sumiria; Ruling T17b).
+        final room = kMaxTableColumns - col - (cells.length - 1 - i);
+        final cap = room < 1 ? 1 : room;
+        final colspan = cell.colspan > cap ? cap : cell.colspan;
         final rowspan = cell.rowspan > remaining ? remaining : cell.rowspan;
         if (colspan != cell.colspan) clipped = true;
         if (colspan != cell.colspan || rowspan != cell.rowspan) {

@@ -526,10 +526,12 @@ void main() {
       final sink = CollectingDiagnosticSink();
       final table = boxesOf<TableBox>(c.boxes(sink: sink).root).single;
       final cells = boxesOf<TableCellBox>(table);
-      // c ocupa as 1000 colunas por 3 linhas (rowspan até o fim da
-      // seção); a, b, d, e, f começariam além do teto e saem.
-      expect(cells.map((x) => x.colspan), [1000]);
-      expect(cells.map((x) => x.rowspan), [3]);
+      // c fica com 998 colunas (deixa uma para a e uma para b — Ruling
+      // T17b: o colspan enorme não empurra as outras células para fora do
+      // teto) por 3 linhas (rowspan até o fim da seção); d, e e f cabem
+      // nas colunas 998 e 999 das linhas de baixo.
+      expect(cells.map((x) => x.colspan), [998, 1, 1, 1, 1, 1]);
+      expect(cells.map((x) => x.rowspan), [3, 1, 1, 1, 2, 1]);
       expect(table.columnCount, 1000);
       expect(sink.diagnostics.single.code, DiagnosticCodes.layoutUnsupported);
     });
@@ -557,7 +559,10 @@ void main() {
       watch.stop();
       expect(watch.elapsedMilliseconds, lessThan(2000));
       expect(table.columnCount, 1000);
-      expect(table.rows.first.cells.single.rowspan, k + 1);
+      // Uma coluna para cada célula até o teto (Ruling T17b); as que
+      // começariam além dele saem.
+      expect(table.rows.first.cells, hasLength(1000));
+      expect(table.rows.first.cells.first.rowspan, k + 1);
     });
 
     test('rowspan ocupa colunas da linha seguinte', () {
