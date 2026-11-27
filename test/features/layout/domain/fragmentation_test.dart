@@ -321,6 +321,50 @@ void main() {
     });
   });
 
+  group('Task 20 (wide): caixa decorada vazia no pé da página', () {
+    // Achado do `wide` no corpus: um <hr> (2 px de borda, sem conteúdo)
+    // cuja borda de cima começava a menos de 2 px do pé ficava partido — a
+    // borda de cima além do recorte e só a de baixo na página seguinte (ou,
+    // numa página sem conteúdo, a de cima cortada com oversizedContent).
+    const hrCss = '$_css hr{width:33%;margin:2em auto}';
+
+    for (final before in const ['<p>a</p>', '']) {
+      final label = before.isEmpty ? 'página sem conteúdo' : 'depois de texto';
+      test('vai inteiro para a página seguinte ($label)', () {
+        // A borda de cima do <hr> começa de 0,1 a 2,9 px antes do pé.
+        final spacer = before.isEmpty ? 0.0 : 19.0;
+        for (var tenths = 1; tenths < 30; tenths++) {
+          final top = _h - tenths / 10;
+          final h = (top - 32 - spacer).toStringAsFixed(1);
+          final r = _layout(
+            '$before<div style="height:${h}px"></div><hr/><p>x</p>',
+            css: hrCss,
+          );
+          final items = [
+            for (final (i, p) in r.pages.indexed)
+              for (final item in p.items.whereType<BoxDecorationItem>())
+                (i, item),
+          ];
+          final where = 'borda de cima a ${tenths / 10} px do pé';
+          expect(items, hasLength(1), reason: where);
+          final (page, item) = items.single;
+          expect(item.rect.height, closeTo(2, 1e-6), reason: where);
+          expect(item.sides.every((s) => s.width == 1), isTrue, reason: where);
+          expect(
+            item.rect.bottom,
+            lessThanOrEqualTo(r.pages[page].clip.bottom + 1e-6),
+            reason: where,
+          );
+          expect(
+            r.count(DiagnosticCodes.layoutOversizedContent),
+            0,
+            reason: where,
+          );
+        }
+      });
+    }
+  });
+
   test('parágrafo de 100 linhas: 30, 30, 30, 10, sem buraco nem repetição; '
       'clip na área de conteúdo', () {
     final r = _layout('<p>${wordsForLines(100)}</p>');

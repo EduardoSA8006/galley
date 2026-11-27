@@ -1008,6 +1008,23 @@ final class FlowLayouter {
       bottom = f.top + f.minHeight;
     }
     if (identical(ctx, _rootCtx) && _fragmenting && !f.local) {
+      if (f.slot >= 0 && !f.hasContent && !f.top.isNaN) {
+        // Caixa decorada sem conteúdo (<hr>, div só com borda/fundo): nada
+        // dentro dela ofereceu o ponto de corte antes da borda de cima, e
+        // o corte do fim ([_tailPages]) não sobe acima do fim do
+        // "conteúdo" (a borda e o padding de cima). Ela é uma unidade
+        // (até a altura da página): se não cabe no resto da página, vai
+        // para a seguinte inteira — sem isso, a borda de cima ficava além
+        // do pé, recortada, e a caixa perdia altura visível.
+        final unit = math.min(bottom - f.top, fragmentainerHeight);
+        _offer(_blockStart(f.top, DocumentPosition(spineIndex, f.box.node, 0)));
+        // Também numa página ainda sem conteúdo: a que fica para trás não
+        // sai (não tem nada).
+        if (f.top > _pageTop + _epsilon &&
+            f.top + unit > _pageTop + fragmentainerHeight + _epsilon) {
+          _cutBefore(f.top, unit);
+        }
+      }
       _tailPages(f, contentEnd, bottom);
     }
     ctx.y = bottom;
