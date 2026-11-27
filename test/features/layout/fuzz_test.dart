@@ -684,12 +684,6 @@ void main() {
       },
       tags: tags,
       timeout: const Timeout(Duration(minutes: 45)),
-      skip:
-          'Task 21b: margem negativa e extremos horizontais tiram conteúdo '
-          'da página — ex.: <p style="margin-top:-5000px;border:1px solid '
-          'black">e e</p> (texto em y = −4999, sem diagnóstico) e '
-          '<p style="letter-spacing:-100px">responsabilidade o o o</p> '
-          '(linha de largura negativa, texto sem linha pintada)',
     );
   }
 }
