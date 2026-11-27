@@ -1,0 +1,66 @@
+import 'dart:io';
+
+import 'package:galley_benchmark/src/catalog.dart';
+import 'package:galley_benchmark/src/suites/document_suites.dart';
+import 'package:test/test.dart';
+
+/// Formato dos ids do catálogo (o mesmo que o `bench-pr-upload` valida).
+final _idFormat = RegExp(r'^[a-z0-9][a-z0-9/._-]{0,127}$');
+
+void main() {
+  final ids = <String>[
+    'layout/chapter-large-1mib',
+    'layout/repaginate-font-size',
+    'layout/fragment-many-breaks',
+    'layout/table-large',
+    'layout/hyphenate-long-text',
+    for (final b in kHandmadeSpineBooks) 'layout/spine-hm-$b',
+    'layout/steps-4ms',
+  ];
+
+  test('os ids de layout existem no catálogo, são únicos e bem formados', () {
+    final all = [for (final b in Catalog.all()) b.id];
+    expect(all.toSet().length, all.length);
+    expect(all, containsAll(ids));
+    for (final id in ids) {
+      expect(_idFormat.hasMatch(id), isTrue, reason: id);
+    }
+    expect(ids.toSet().length, ids.length);
+  });
+
+  for (final id in ids) {
+    test('$id: 2 execuções dão o mesmo checksum diferente de 0', () async {
+      final bench = Catalog.byId(id);
+      await bench.setUp();
+      try {
+        final first = await bench.run();
+        final second = await bench.run();
+        expect(second, first);
+        expect(first, isNot(0));
+      } finally {
+        await bench.tearDown();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }
+
+  test('o benchmark não importa os arquivos data/flutter_* (dart:ui)', () {
+    // F-11: vale para lib, bin e tool do benchmark (o app Flutter da Task 19
+    // importa esses arquivos; o benchmark, Dart puro, não pode).
+    final flutterImport = RegExp(
+      r'''^\s*(import|export)\s+['"][^'"]*data/flutter_[a-z_]+\.dart['"]''',
+      multiLine: true,
+    );
+    final offenders = <String>[];
+    for (final dir in ['lib', 'bin', 'tool']) {
+      final root = Directory(dir);
+      if (!root.existsSync()) continue;
+      for (final f in root.listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.dart')) continue;
+        if (flutterImport.hasMatch(f.readAsStringSync())) {
+          offenders.add(f.path);
+        }
+      }
+    }
+    expect(offenders, isEmpty);
+  });
+}

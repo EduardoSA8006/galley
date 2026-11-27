@@ -272,6 +272,18 @@ bytes entre os dois APKs, gravada como `size-bytes` em
 (`cd benchmark/size/with_galley && flutter analyze`), e os dois ficam fora do
 `flutter analyze` da raiz e do `dart analyze` de `benchmark/`.
 
+### Suítes de layout (`layout/*`)
+
+Paginação com o medidor falso (`FakeTextMeasurer` e `FakeClock`): Dart puro,
+determinística, sem `dart:ui` (o benchmark nunca importa `data/flutter_*`; um
+teste varre `lib`, `bin` e `tool`). O checksum soma páginas, linhas de texto e
+itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
+`layout/spine-hm-*` caem em ~30 ms nativos; os de capítulo de 1 MiB
+(`chapter-large-1mib` ~140 ms; `repaginate-font-size` ~290 ms, que pagina o
+capítulo em 16 e em 20 px; `hyphenate-long-text` ~220 ms; `steps-4ms` ~180 ms)
+e o `table-large` (~70 ms) seguem os tamanhos do plano e passam de 50 ms. O
+spread em instruções (`perf`, duas execuções de 4 ciclos) fica em ≤ 0,012%.
+
 ## Configuração local
 
 - **Contador de instruções com `perf`:** o processo precisa poder usar

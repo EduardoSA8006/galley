@@ -1,0 +1,355 @@
+// ignore_for_file: implementation_imports
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:galley/galley.dart';
+import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/document/domain/parsed_document.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
+import 'package:galley/src/features/layout/data/image_header.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/style/data/book_style_context.dart';
+import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/domain/matched_document.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/restyle.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
+
+import '../bench.dart';
+import '../corpus/handmade.dart';
+import 'document_suites.dart';
+import 'style_suites.dart';
+
+// Estas suítes só usam o medidor falso (Dart puro): nada aqui importa os
+// arquivos `data/flutter_*` do layout, que arrastam `dart:ui` (o
+// `dart compile exe` do bench_runner não os compila). O verificador de
+// conservação (`conservation.dart`, `@internal`) também fica de fora: a
+// conservação é conferida pelos testes do pacote, não pelo benchmark.
+
+/// Página dos benchmarks de layout (a mesma dos testes: 448 × 624).
+const LayoutConfig _config = LayoutConfig(
+  viewportWidth: 448,
+  viewportHeight: 624,
+);
+
+/// Ambiente de estilo da página de [_config].
+const StyleEnvironment _env = StyleEnvironment(pageWidth: 448, pageHeight: 624);
+
+/// Orçamento (µs) de um passo que não deve parar por tempo: o paginador é
+/// levado ao fim num só passo por capítulo.
+const int _unboundedBudgetMicros = 1 << 30;
+
+/// Passo do `layout/steps-4ms`.
+const int _stepBudgetMicros = 4000;
+
+/// Custo simulado por unidade UTF-16 no `layout/steps-4ms`.
+const double _stepMicrosPerChar = 0.05;
+
+/// Parágrafos do `layout/fragment-many-breaks`.
+const int kManyBreaksParagraphs = 2000;
+
+/// Linhas e colunas da tabela do `layout/table-large`.
+const int kTableRows = 500;
+
+/// Colunas da tabela do `layout/table-large`.
+const int kTableColumns = 8;
+
+/// Tamanho do texto do `layout/hyphenate-long-text`.
+const int kHyphenateBytes = 1024 * 1024;
+
+/// Caminho da folha ligada pelo XHTML sintético.
+const String _sheetPath = 'OEBPS/estilo.css';
+
+const String _sheetLink = '<link rel="stylesheet" href="estilo.css"/>';
+
+/// Repetições da paginação do spine por livro, para o ciclo cair em
+/// 10–50 ms (calibradas em ~30 ms nativos). Já os benchmarks de capítulo de
+/// 1 MiB seguem o tamanho do plano e passam disso (~70–290 ms nativos).
+const Map<String, int> _spineRepeats = {
+  'typography': 110,
+  'publisher-css': 185,
+  'tables': 110,
+  'notes': 230,
+  'images': 230,
+  'cjk': 300,
+  'rtl-bidi': 215,
+  'fonts-idpf': 680,
+  'fonts-adobe': 710,
+  'epub2-ncx': 450,
+};
+
+/// Um capítulo pronto para o paginador.
+typedef _Chapter = ({
+  ParsedDocument document,
+  MatchedDocument matched,
+  StyledDocument styled,
+});
+
+BookStyleContext _context(Map<String, Uint8List> resources, String key) =>
+    BookStyleContext(resolve: (p) => resources[p], bookKey: key);
+
+StyledDocument _checkedStyled(StyledDocument s) {
+  if (s.internalError != null) {
+    throw StateError('erro interno no estilo: ${s.internalError}');
+  }
+  return s;
+}
+
+_Chapter _styleBytes(
+  Uint8List xhtml, {
+  Map<String, Uint8List> resources = const {},
+  String path = 'OEBPS/grande.xhtml',
+  String key = 'layout',
+}) {
+  final document = parseDocumentBytes(xhtml, path: path);
+  final matched = matchDocument(_context(resources, key), document, _env);
+  if (matched.internalError != null) {
+    throw StateError('erro interno no casamento: ${matched.internalError}');
+  }
+  return (
+    document: document,
+    matched: matched,
+    styled: _checkedStyled(restyle(matched, ReaderPreferences.none)),
+  );
+}
+
+/// Capítulo de 1 MiB com a folha da editora.
+_Chapter _largeChapter() => _styleBytes(
+  buildLargeXhtml(kLargeXhtmlBytes, head: _sheetLink),
+  resources: {_sheetPath: Uint8List.fromList(utf8.encode(buildPublisherCss()))},
+);
+
+Uint8List _page(String body, {String css = ''}) => Uint8List.fromList(
+  utf8.encode(
+    '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
+    '<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head>'
+    '<title>Layout</title><style>$css</style></head><body>$body</body></html>',
+  ),
+);
+
+/// Paginação completa de [chapters] com o medidor falso; devolve a soma de
+/// páginas, linhas e itens de pintura (e, com [countOverruns], os passos
+/// que estouraram o orçamento).
+///
+/// O relógio é sempre um [FakeClock] (nunca o cronômetro real): o orçamento
+/// de tempo não influi no resultado, que é determinístico.
+Future<int> _paginate(
+  List<_Chapter> chapters, {
+  Map<String, Uint8List> resources = const {},
+  int budgetMicros = _unboundedBudgetMicros,
+  double microsPerChar = 0,
+  bool hyphenate = false,
+  String? language,
+}) async {
+  final clock = FakeClock();
+  final paginator = BookPaginator(
+    chapterCount: chapters.length,
+    provider: (i) async => ChapterInput(
+      document: chapters[i].document,
+      styled: chapters[i].styled,
+    ),
+    measurer: FakeTextMeasurer(clock: clock, microsPerChar: microsPerChar),
+    config: _config,
+    resources: (p) async => resources[p],
+    imageSizes: resolveImageSizes,
+    clock: clock,
+    hyphenators: hyphenate ? HyphenationCatalog.forLanguage : null,
+    bookLanguage: language,
+  );
+  const origin = DocumentPosition(0, 0, 0);
+  var steps = 0;
+  while (true) {
+    final r = await paginator.step(target: origin, budgetMicros: budgetMicros);
+    if (r == LayoutStep.complete) break;
+    // Cada passo avança; o teto evita laço infinito num defeito do paginador.
+    if (++steps > 10000000) throw StateError('a paginação não termina');
+  }
+  var sum = paginator.index.length * 7 + paginator.budgetOverruns * 1009;
+  for (var n = 0; n < paginator.index.length; n++) {
+    final content = await paginator.page(n);
+    sum += content.items.length;
+    for (final item in content.items) {
+      if (item is TextLinesItem) sum += item.lineCount;
+    }
+  }
+  if (paginator.index.length == 0) {
+    throw StateError('o livro não paginou nenhuma página');
+  }
+  return sum;
+}
+
+String _breakHeadings(int i) => i % 25 == 0 ? '<h2>Título $i</h2>' : '';
+
+/// 2.000 parágrafos curtos com `break-before` alternado (`page`, `avoid`,
+/// `auto`), títulos e `orphans/widows: 3`.
+Uint8List buildManyBreaksXhtml() {
+  const breaks = <String>['page', 'avoid', 'auto', 'column'];
+  final b = StringBuffer();
+  for (var i = 0; i < kManyBreaksParagraphs; i++) {
+    b.write(
+      '${_breakHeadings(i)}<p style="break-before:${breaks[i % 4]}">'
+      'Parágrafo curto número $i, com algumas palavras para ocupar duas ou '
+      'três linhas na página de leitura e testar órfãs e viúvas.</p>',
+    );
+  }
+  return _page(
+    b.toString(),
+    css:
+        'body{margin:0} p{margin:0 0 0.5em;orphans:3;widows:3} '
+        'h2{break-after:avoid;margin:1em 0 0.5em}',
+  );
+}
+
+/// Tabela de [kTableRows] × [kTableColumns] com `colspan`.
+Uint8List buildLargeTableXhtml() {
+  final b = StringBuffer('<table class="t"><tbody>');
+  for (var r = 0; r < kTableRows; r++) {
+    b.write('<tr>');
+    if (r % 7 == 3) {
+      b.write('<td colspan="3">mescla $r</td>');
+      for (var c = 3; c < kTableColumns; c++) {
+        b.write('<td>${r * c}</td>');
+      }
+    } else {
+      for (var c = 0; c < kTableColumns; c++) {
+        b.write('<td>L$r C$c ${r * 31 + c}</td>');
+      }
+    }
+    b.write('</tr>');
+  }
+  b.write('</tbody></table>');
+  return _page(
+    b.toString(),
+    css:
+        'body{margin:0} table.t{border-collapse:collapse;width:100%} '
+        'td{padding:2px 4px;border:1px solid #888}',
+  );
+}
+
+/// Texto de pelo menos [targetBytes] bytes, em parágrafos alternando pt e en.
+List<(String, String)> buildHyphenationText(int targetBytes) {
+  const pt =
+      'A impressionantemente extraordinária responsabilidade administrativa '
+      'determinou que os desenvolvedores reconsiderassem completamente as '
+      'recomendações tipográficas internacionais anteriormente aprovadas. ';
+  const en =
+      'The extraordinarily comprehensive internationalization requirements '
+      'necessitated understanding characteristically uncompromising '
+      'typographical considerations throughout the documentation. ';
+  final out = <(String, String)>[];
+  var bytes = 0;
+  var i = 0;
+  while (bytes < targetBytes) {
+    final unit = i.isEven ? pt : en;
+    final text = unit * 6;
+    out.add((i.isEven ? 'pt' : 'en', text));
+    bytes += utf8.encode(text).length;
+    i++;
+  }
+  return out;
+}
+
+/// Capítulos estilizados do spine de `hm/<name>` e os recursos (imagens).
+Future<({List<_Chapter> chapters, Map<String, Uint8List> resources})>
+_spineInput(String name) async {
+  final corpus = await buildHandmadeCorpus();
+  final book = await EpubBook.fromBytes(corpus['hm/$name']!);
+  try {
+    final resources = <String, Uint8List>{
+      for (final item in book.manifest.values)
+        if (item.mediaType != 'application/xhtml+xml')
+          item.path: await book.resource(item.path),
+    };
+    final chapters = <_Chapter>[];
+    for (final item in book.spine.items) {
+      chapters.add(
+        _styleBytes(
+          await book.resource(item.item.path),
+          resources: resources,
+          path: item.item.path,
+          key: 'hm/$name',
+        ),
+      );
+    }
+    return (chapters: chapters, resources: resources);
+  } finally {
+    await book.close();
+  }
+}
+
+/// Benchmarks de layout com o medidor falso: paginação de capítulo grande,
+/// repaginação com outra fonte, fragmentação, tabela, hifenização, o spine
+/// dos livros `hm/*` e a paginação em passos de 4 ms.
+List<Bench> layoutBenches() => <Bench>[
+  PreparedBench('layout/chapter-large-1mib', () async {
+    final chapter = _largeChapter();
+    return () => _paginate([chapter]);
+  }),
+  // O mesmo capítulo em 16 px e em 20 px (preferência de fonte 1,25) numa
+  // mesma execução: a repaginação depois de uma troca de tamanho.
+  PreparedBench('layout/repaginate-font-size', () async {
+    final chapter = _largeChapter();
+    final big = _checkedStyled(
+      restyle(
+        chapter.matched,
+        const ReaderPreferences(fontSize: Preference(1.25)),
+      ),
+    );
+    final scaled = (
+      document: chapter.document,
+      matched: chapter.matched,
+      styled: big,
+    );
+    return () async => await _paginate([chapter]) + await _paginate([scaled]);
+  }),
+  PreparedBench('layout/fragment-many-breaks', () async {
+    final chapter = _styleBytes(buildManyBreaksXhtml());
+    return () => _paginate([chapter]);
+  }),
+  PreparedBench('layout/table-large', () async {
+    final chapter = _styleBytes(buildLargeTableXhtml());
+    return () => _paginate([chapter]);
+  }),
+  PreparedBench('layout/hyphenate-long-text', () async {
+    final paragraphs = buildHyphenationText(kHyphenateBytes);
+    // Os padrões são montados uma vez (no primeiro pedido), fora da medição.
+    final hyphenators = <String, Hyphenator>{
+      'pt': HyphenationCatalog.forLanguage('pt')!,
+      'en': HyphenationCatalog.forLanguage('en')!,
+    };
+    return () {
+      var sum = 0;
+      for (final (language, text) in paragraphs) {
+        sum += insertSoftHyphens(text, hyphenators[language]!).length;
+      }
+      return sum;
+    };
+  }),
+  for (final name in kHandmadeSpineBooks)
+    PreparedBench('layout/spine-hm-$name', () async {
+      final input = await _spineInput(name);
+      final repeats = _spineRepeats[name]!;
+      return () async {
+        var sum = 0;
+        for (var r = 0; r < repeats; r++) {
+          sum += await _paginate(input.chapters, resources: input.resources);
+        }
+        return sum;
+      };
+    }),
+  PreparedBench('layout/steps-4ms', () async {
+    final chapter = _largeChapter();
+    return () => _paginate(
+      [chapter],
+      budgetMicros: _stepBudgetMicros,
+      microsPerChar: _stepMicrosPerChar,
+    );
+  }),
+];
