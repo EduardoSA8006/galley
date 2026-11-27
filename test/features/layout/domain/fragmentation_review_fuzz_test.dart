@@ -468,9 +468,15 @@ _Res _check(String src, double width, double h, bool hyph) {
           if (where == 'main' && (r.top - firstTop).abs() <= eps) {
             where = 'main+primeira';
           }
-          (where == 'main' ? res.problems : res.soft).add(
-            'p$i linha cortada[$where] $r ${tree.kindOf(l.node).name}',
-          );
+          // Fora da página inteira (fatia de float ou célula posta toda e
+          // recortada) não é linha cortada, e sim não mostrada — a
+          // conservação confere; como `soft`, só infla o relatório.
+          final out = r.bottom <= eps || r.top >= h - eps;
+          if (where == 'main' || !out) {
+            (where == 'main' ? res.problems : res.soft).add(
+              'p$i linha cortada[$where] $r ${tree.kindOf(l.node).name}',
+            );
+          }
         }
       }
       if (tree.kindOf(l.node) != NodeKind.text) continue;
@@ -594,8 +600,20 @@ _Res _check(String src, double width, double h, bool hyph) {
     }
     final want = tops(whole);
     final got = tops(pages);
-    if (got < want) {
-      res.problems.add('caixa decorada sumiu: $got bordas de cima de $want');
+    // Começos de bloco abaixo do fim da página (corte além dela, relatados
+    // com o nó como último recurso) não aparecem: a página só com eles
+    // não sai (não pinta nada visível).
+    final cutStarts = {
+      for (final d in sink.diagnostics)
+        if (d.code == DiagnosticCodes.layoutOversizedContent &&
+            d.message.startsWith('começo de bloco abaixo'))
+          d.location,
+    }.length;
+    if (got + cutStarts < want) {
+      res.problems.add(
+        'caixa decorada sumiu: $got bordas de cima de $want '
+        '($cutStarts começos cortados)',
+      );
     }
   }
   // Cobertura (texto sob um nó cortado como último recurso, com o nó no
