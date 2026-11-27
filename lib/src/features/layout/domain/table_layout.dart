@@ -1912,6 +1912,23 @@ final class TableFragmenter {
     return k - first;
   }
 
+  /// No topo de um fragmentador em [f0]: se o próximo item de [cell] está
+  /// mais de [_cap] (o teto de uma linha, 64 páginas) abaixo — vão de
+  /// padding, margem ou linha de 1e6 px —, o vão não ocupa espaço e o item
+  /// sobe para [f0], como a sobra recortada de [_place]. Sem isso a tabela
+  /// seria percorrida página vazia a página vazia (Task 17: milhões de
+  /// páginas num só passo).
+  void _skipGap(int cell, double f0) {
+    final items = _itemsOf(cell);
+    final k = _next[cell];
+    if (k >= items.length) return;
+    final gap = _origin(cell) + items[k].$1 - f0;
+    if (gap > _cap + _kBreakEpsilon) {
+      _shift[cell] -= gap;
+      _compressed[cell] += gap;
+    }
+  }
+
   bool _itemsDone(int cell) => _next[cell] >= _itemsOf(cell).length;
 
   double _capped(double v) => v > _cap ? _cap : v;
@@ -2016,6 +2033,7 @@ final class TableFragmenter {
     final countOf = <int, int>{};
 
     void placeCell(int cell) {
+      if (atTop) _skipGap(cell, f0);
       firstOf[cell] = _next[cell];
       dyOf[cell] = _origin(cell) - f0;
       final n = _place(cell, f0, f1, atTop);
@@ -2099,11 +2117,16 @@ final class TableFragmenter {
         case 1:
           final rows = geometry.rowTops.length;
           if (_row >= rows) {
-            final frame = rows == 0
-                ? geometry.gridRect.height
-                : geometry.gridRect.bottom -
-                      (geometry.rowTops[rows - 1] +
-                          geometry.rowHeights[rows - 1]);
+            // Moldura de baixo (padding, espaçamento, borda) com o teto das
+            // linhas: só espaço sem conteúdo, que de outro modo seria
+            // percorrido página a página (Task 17: padding de 1e6 px).
+            final frame = _capped(
+              rows == 0
+                  ? geometry.gridRect.height
+                  : geometry.gridRect.bottom -
+                        (geometry.rowTops[rows - 1] +
+                            geometry.rowHeights[rows - 1]),
+            );
             _gridBottom = _boundary + frame;
             _boundary = _gridBottom;
             _phase = 2;
@@ -2112,11 +2135,14 @@ final class TableFragmenter {
             continue;
           }
           final r = _row;
-          final leadIn = r == 0
-              ? geometry.rowTops[0] - geometry.gridRect.top
-              : geometry.rowTops[r] -
-                    geometry.rowTops[r - 1] -
-                    geometry.rowHeights[r - 1];
+          // Moldura antes da linha, com o teto das linhas (ver a de baixo).
+          final leadIn = _capped(
+            r == 0
+                ? geometry.rowTops[0] - geometry.gridRect.top
+                : geometry.rowTops[r] -
+                      geometry.rowTops[r - 1] -
+                      geometry.rowHeights[r - 1],
+          );
           final start = _pushedStart.isNaN ? _boundary + leadIn : _pushedStart;
           final height = _rowHeight(r);
           // Altura que a linha ocupa de fato: a natural, ou menos se as

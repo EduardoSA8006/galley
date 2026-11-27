@@ -960,6 +960,21 @@ void main() {
       expect(r.pages.length, lessThanOrEqualTo(6));
     }, timeout: const Timeout(Duration(seconds: 30)));
 
+    test('tabela partida com conteúdo de célula 1e10 px abaixo não '
+        'percorre as páginas vazias uma a uma (o vão não ocupa espaço)', () {
+      final r = _layout(
+        '<table><tr><td><p style="margin-top:1e10px">x</p></td>'
+        '<td>y</td></tr></table><p>depois</p>',
+        height: 40,
+      );
+      final texts = [for (final p in r.pages) ...p.positions.map(r.textOf)]
+          .join(' ');
+      for (final t in ['x', 'y', 'depois']) {
+        expect(texts, contains(t));
+      }
+      expect(r.pages.length, lessThanOrEqualTo(4));
+    }, timeout: const Timeout(Duration(seconds: 30)));
+
     test('float alto sem nada visível não gera páginas em branco', () {
       final r = _layout(
         '<p>antes</p><div style="float:left;width:10px;height:5000px">'
