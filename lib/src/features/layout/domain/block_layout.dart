@@ -753,10 +753,14 @@ final class FlowLayouter {
   /// meio, só com o fundo dela, não saem — [_emitPage]).
   void _tailPages(_BlockFrame f, double contentEnd, double bottom) {
     final h = fragmentainerHeight;
-    // Conteúdo que passa da página (floats contidos que atravessam o corte,
-    // que o próximo conteúdo fatia — [_floatPages] —, ou o recortado como
-    // último recurso): nada a fragmentar aqui.
-    if (contentEnd > _pageTop + h + _epsilon) return;
+    // Conteúdo que passa da página: com floats que atravessam o corte, o
+    // próximo conteúdo fatia as páginas ([_floatPages]); sem eles (linha
+    // recortada como último recurso), o corte fica no fim do conteúdo e o
+    // fim da caixa vai para a página seguinte.
+    if (contentEnd > _pageTop + h + _epsilon &&
+        _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
+      return;
+    }
     final borderTop = bottom - f.e.bb;
     for (var guard = 0; guard < 1 << 16; guard++) {
       if (!(bottom > _pageTop + h + _epsilon)) return;
