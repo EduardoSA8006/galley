@@ -70,10 +70,8 @@
 /// [FlowLayouter._cut] repõe os floats adiados e os que atravessam o corte.
 ///
 /// Simplificações (documentadas para as tasks seguintes): não se recua o
-/// corte para um ponto atravessado por um float (só o corte guloso); com
-/// o parágrafo medido em pedaços, `widows` só vê as linhas do pedaço
-/// corrente (adiante há mais, então vale); as margens pendentes antes de
-/// uma quebra forçada são descartadas (também a de um pai que abre ali);
+/// corte para um ponto atravessado por um float (só o corte guloso); as
+/// margens pendentes antes de uma quebra forçada são descartadas (também a de um pai que abre ali);
 /// uma tabela partida mantém a posição horizontal da primeira página e os
 /// floats adiados esperam o fim dela; um bloco de contexto próprio evita todos os floats
 /// vivos que terminam abaixo do seu topo (conservador: a altura dele não é
@@ -3530,20 +3528,46 @@ final class FlowLayouter {
       slots = (top, h) =>
           floats.slotAt(top0 + top, h, width, containerLeft: cl);
     }
-    final layout = layoutParagraph(
-      p,
-      measurer: context.measurer,
-      slots: slots,
-      fromSourceOffset: f.resume,
-      maxMeasurements: big ? 1 : 1 << 30,
-      firstWindowChars: big ? chunk : null,
-      chunkChars: chunk,
-    );
+    // `widows` (F-17): um pedaço que não termina o parágrafo guarda as
+    // últimas `widows − 2` linhas aceitas para o pedaço seguinte (a medida
+    // já deixa a última de fora, ou o parágrafo segue depois do pedaço).
+    // Assim toda linha pintada de um pedaço que não é o último tem ao
+    // menos `widows` linhas dali ao fim do parágrafo, e a penalidade das
+    // viúvas (que só o último pedaço vê) fica certa por construção — as
+    // quebras não dependem do tamanho do pedaço. Um pedaço com linhas de
+    // menos para guardar é medido de novo, maior (no máximo até o fim).
+    final hold = f.widows > 2 ? f.widows - 2 : 0;
+    var size = chunk;
+    var measurements = big ? 1 : 1 << 30;
+    ParagraphLayout layout;
+    while (true) {
+      layout = layoutParagraph(
+        p,
+        measurer: context.measurer,
+        slots: slots,
+        fromSourceOffset: f.resume,
+        maxMeasurements: measurements,
+        firstWindowChars: big ? size : null,
+        chunkChars: size,
+      );
+      final l = layout.lines;
+      if (hold == 0 ||
+          l.isEmpty ||
+          l.last.sourceEnd >= n ||
+          l.length > hold ||
+          measurements >= 1 << 30) {
+        break;
+      }
+      layout.dispose();
+      size = size >= n ? n : 2 * size;
+      measurements = size >= n - f.resume ? 1 << 30 : 2 * measurements;
+    }
     final lines = layout.lines;
     if (lines.isEmpty) {
       layout.dispose();
       return true;
     }
+    final held = lines.last.sourceEnd >= n ? 0 : hold;
     if (_shrinkImages(f, layout, y0)) {
       layout.dispose();
       _buildParagraph(f);
@@ -3581,6 +3605,8 @@ final class FlowLayouter {
         break;
       }
     }
+    // Ao menos uma linha (avanço garantido).
+    if (held > 0) limit = math.min(limit, math.max(1, lines.length - held));
     final painted = _paintLines(f, layout, y0, limit);
     if (painted < lines.length) {
       final next = lines[painted];
@@ -5404,14 +5430,13 @@ final class FlowLayouter {
 
 // ------------------------------------------------------------------ interno
 
-const double _epsilon = 0.01;
+const double _epsilon = kLayoutEpsilon;
 
-/// Abaixo desta altura um item é um ponto para a página (a mesma regra do
-/// verificador de conservação: mostrado só em `[topo, pé)` do recorte).
-const double _pointHeight = 0.5;
+/// [kPointHeight] (compartilhado com o verificador de conservação).
+const double _pointHeight = kPointHeight;
 
-/// Folga do ponto no pé da página (a do verificador).
-const double _pointTolerance = 1e-6;
+/// [kPointTolerance] (compartilhado com o verificador).
+const double _pointTolerance = kPointTolerance;
 
 /// A altura em que um item de [height] px em [top] fica para os cortes
 /// (comparada com a folga de [_epsilon] — `[lo − ε, hi − ε)`): o centro;
