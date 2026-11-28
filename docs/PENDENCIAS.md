@@ -6,10 +6,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Migrar `xml` 6.6.1 → 7.x** quando o upstream lançar uma versão com os PRs
-  já mergeados (2026-11-25): renggli/dart-xml#222 (decodificação linear de
-  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e #225
-  (normalização de espaço em atributos, §3.3.3). Falta só a release. Ao migrar:
+- **Migrar `xml` 6.6.1 → 7.x:** a 7.1.0 saiu (o `pub` a anuncia em
+  2026-11-28) e deve trazer os PRs mergeados em 2026-11-25:
+  renggli/dart-xml#222 (decodificação linear de entidades, issue #221), #224
+  (parser de nomes, +10–30 % nos eventos) e #225 (normalização de espaço em
+  atributos, §3.3.3). Conferir no changelog que os três estão nela; a
+  migração fica fora do SP5 (subprojeto próprio ou o próximo passe do SP3).
+  Ao migrar:
   remover `LinearHtml5EntityMapping`
   (`lib/src/features/document/data/event_adapter.dart`, manter os testes de
   equivalência e de tempo), a normalização de CRLF do mesmo arquivo
@@ -73,24 +76,23 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **Gate `ab` com deslocamentos (SP5, Task 1):** o teste lento de
   `test/modes/layout_variants_test.dart` é a única guarda de que os
   deslocamentos ainda movem o código e não roda no CI (e só confere as
-  variantes 0 e 2); as entradas do `bench-ab-layout-check.yml` não são
-  validadas (o workflow só as escreve). Depois da correção do
+  variantes 0 e 2). Depois da correção do
   `decode-text-utf16`, o A/A deu +3,3% num EPYC 7763 e teve poucos jobs em
   Xeon 8573C/6973P; repetir o A/A se algum benchmark reprovar sem mudança.
   A mudança do gate deixa um degrau nas séries do Bencher.
-- **Suítes `layout/*` (SP5):** parâmetros `hyphenate`/`language` sem uso no
-  catálogo; o teste de determinismo do checksum roda só no mesmo processo.
-  O capítulo de 1 MiB não é suíte (passaria do ciclo de 50 ms); o número
-  local está no README do benchmark.
-- **Estouros do orçamento de 4 ms (SP5, Task 12)**, medidos só no
-  `flutter-layout`: unidades monolíticas de tabela grande
-  (`TableLayouter(...)` ~21 ms e `finish` + `_tableFragment` ~24 ms com
-  20 mil linhas), `buildInlineParagraph` hifenizando um parágrafo inteiro e
-  o layout simples (erro interno) do capítulo inteiro numa unidade. A
-  previsão do passo não tem folga (no estresse com o relógio falso, 40
-  estouros de 4.004–7.260 µs): prever com folga (ex.: × 1,25) ou parar em
-  90% do orçamento. A primeira unidade que mede texto sempre roda, mesmo
-  depois de unidades sem texto já terem gastado o orçamento.
+- **Suítes `layout/*` (SP5):** o teste de determinismo do checksum roda só
+  no mesmo processo. O capítulo de 1 MiB não é suíte (passaria do ciclo de
+  50 ms); o número local está no README do benchmark. Os contadores de bytes
+  do índice por página e da janela de memória não saem no BMF: a interface
+  `Bench` devolve só um `int` por ciclo (sem canal de contadores), e a janela
+  não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
+  pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
+  quisermos a série no Bencher (Task 18).
+- **Detalhe de `crashed` do `wide`** imprime o `location` do
+  `WideLayoutInternalError` (caminho do documento dentro do EPUB) e a pilha
+  no resumo e no log do CI. O corpus do `wide` é público (Project
+  Gutenberg), então não vaza nada; rever se um corpus privado passar pelo
+  mesmo caminho (Task 20).
 
 ## SP4 — Estilo
 
@@ -214,9 +216,19 @@ Decisões de escopo (spec do SP5):
   `overflow-wrap` dos leitores. O recuo de continuação não é preservado.
 - **Teto de 64 páginas por float** (e por conteúdo local de átomo/célula):
   o conteúdo além dele é cortado, com `layout.oversizedContent`.
+- **Limites com perda e diagnóstico** (spec §8.14): 64 níveis de elementos
+  em linha abertos (a decoração dos mais fundos se perde, Task 3); 1000
+  colunas por tabela (Task 3); imagem com lado acima de 100.000 px vira
+  tamanho desconhecido (Task 7); fonte acima de 32 MiB e mais de 512 faces
+  por livro são ignoradas (Task 15).
+- **Simplificações de float aceitas (Task 9), divergências do CSS:** a
+  tabela não encolhe ao lado de um float (desce e deixa espaço em branco ao
+  lado, sem sobreposição); o BFC evita o float só na faixa do topo (falha
+  com float que começa abaixo do topo do BFC, empurrado ou adiado).
 - **Modo `flutter-layout`** é informativo até uma decisão registrada; os
   estouros do orçamento só são medidos nele.
 
+Paginação, janela e rolagem:
 - **Página fora da janela de memória é refeita do início do capítulo**
   (Task 13). O `FlowLayouter` não retoma no meio do capítulo, então voltar
   a uma página descartada (ou refazer a janela depois de trocar o tema ou de
@@ -245,6 +257,17 @@ Decisões de escopo (spec do SP5):
   base; `reconfigure` com provedor novo pede capítulos duas vezes; layouts
   abandonados não liberam parágrafos ainda não emitidos; faltam testes de
   conservação com parágrafos descartados.
+- `pageOf` com `spineIndex < 0` devolve 0 mesmo com o capítulo 0 não
+  iniciado (a página 0 pode ser de outro capítulo) (Task 12).
+- **Estouros do orçamento de 4 ms (SP5, Task 12)**, medidos só no
+  `flutter-layout`: unidades monolíticas de tabela grande
+  (`TableLayouter(...)` ~21 ms e `finish` + `_tableFragment` ~24 ms com
+  20 mil linhas), `buildInlineParagraph` hifenizando um parágrafo inteiro e
+  o layout simples (erro interno) do capítulo inteiro numa unidade. A
+  previsão do passo não tem folga (no estresse com o relógio falso, 40
+  estouros de 4.004–7.260 µs): prever com folga (ex.: × 1,25) ou parar em
+  90% do orçamento. A primeira unidade que mede texto sempre roda, mesmo
+  depois de unidades sem texto já terem gastado o orçamento.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par
@@ -257,8 +280,13 @@ Texto e medidor:
 - Testes faltando do parágrafo em linha (Task 5): `lang` do elemento
   prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
   `vw`/`vh` em linha.
-- `::first-line` e recuo negativo medem o restante do parágrafo duas vezes;
-  uma linha refeita pode deixar o hífen além da margem; `text-transform` do
+- Parágrafo em linha (Task 5): o espaço na borda de um trecho deslocado
+  some (`a<sup> 2</sup>`); `vertical-align` de comprimento sem teto de
+  largura; `<span dir=rtl>` sem os isolantes U+2067/U+2069;
+  `layout.hyphenationUnavailable` sem `location`.
+- Testes faltando (Task 6): `::first-line` com hífen, corte de pedaço com
+  hífen perto do limite e linha refeita em `rtl`/`center`.
+- Uma linha refeita pode deixar o hífen além da margem; `text-transform` do
   pseudo-elemento; o `word-spacing` do `::first-line` anula a justificação
   da linha 0; um `MeasuredParagraph` não usado fica nos pedaços quando o
   espaço tem menos de 1 caractere.
@@ -279,6 +307,19 @@ Hifenização (Task 4):
   ruby; `rowspan=0` vira 1 e atravessa seções.
 - Span de imagem em linha é `[0,1)` no elemento e o de imagem em bloco
   `[0,0)` (o contrato documenta `[0,0)`).
+- Ruby ignora pseudo-elemento, float, bloco e svg dentro dele;
+  `_listStart` lê `start` de qualquer elemento, não só de `<ol>`.
+
+Floats (Task 9):
+- A direção do float e do `clear` sai do próprio elemento, não do
+  contêiner.
+- Float com margem vertical maior que a página é cortado sem
+  `layout.oversizedContent`.
+- Num bloco com `clear` sem borda nem padding, o `margin-top` do primeiro
+  filho soma depois do `clearY` (o CSS o absorveria na clearance).
+- O laço do `_placeBlockFragment` tem guarda de 65.536 voltas sem
+  diagnóstico (o teto de 64 páginas limita na prática).
+- Faltam testes de `clear` com float adiado para a página seguinte.
 
 Tabelas (Task 10):
 - `%` de célula ignorado no algoritmo automático; `height` da tabela (que
@@ -291,8 +332,7 @@ Tabelas (Task 10):
 
 Fragmentação (Task 11):
 - A margem antes de uma quebra forçada; aviso de `avoid` quando caberia;
-  imagem de página inteira em célula com borda/padding cortada; título
-  seguido só de float pode ficar no pé.
+  título seguido só de float pode ficar no pé.
 
 Imagens (Task 7):
 - PNG CgBI e SVG em UTF-16 → tamanho desconhecido; EXIF só em JPEG; faltam
@@ -304,6 +344,11 @@ Fontes (Task 15):
   persistente relê a fonte a cada capítulo; o teto de 32 MiB é checado
   depois de ler; diagnóstico de família redundante; faltam testes (loader
   que recusa, `ensure` concorrente, memorização da face inutilizável).
+- Medidor real (Task 16): conferir a frase do `test/fixtures/fonts/OFL.txt`
+  de que nenhuma fonte original declara Reserved Font Name (o `LICENSE` do
+  noto-cjk, derivado do Source Han, pode declarar "Source"; o nome do
+  subconjunto não usa "Source", então não há violação, só a frase pode
+  estar imprecisa).
 
 Verificador de conservação (Task 21):
 - Um texto gerado curto pode ser achado em outro lugar (`1` num número);
@@ -321,6 +366,8 @@ Estimativa de páginas (`lib/src/features/layout/domain/estimate.dart`, Task 14)
   mesma chave entram na média em em, porque a largura em em quase não muda com o
   tamanho (com o medidor real, 12 e 30 px ficam a menos de 0,02 em). Pôr o
   tamanho na chave se uma fonte com ajuste óptico mostrar diferença relevante.
+
+Robustez (Task 17):
 - `letter-spacing` negativo é limitado a −0,4 em (`kMinLetterSpacingEm`,
   Ruling T17b/T17c). É uma heurística: sem as métricas dos glifos não dá para
   garantir avanço ≥ 0 em cada glifo (um glifo estreito de ~0,25 em ainda pode
@@ -337,9 +384,16 @@ Estimativa de páginas (`lib/src/features/layout/domain/estimate.dart`, Task 14)
   recuo do blockquote inteiro (texto incluído) com `contentLimited`: a largura
   mínima intrínseca de uma imagem escalável não deveria contar como
   inquebrável. É anterior à Task 17 (revisão da T17, minor 6).
+- `kMaxPageIndexBytesPerPage = 40` vem do livro de floats (o variado mede
+  25 e tem teto próprio de 32).
 
 ## SP6 — Render e API
 
+- **Hifenizadores ao paginador:** o `BookPaginator` só hifeniza com
+  `hyphenators` (sem ele, `hyphens: auto` vale como `manual`, com
+  `layout.hyphenationUnavailable`). O SP6 passa
+  `HyphenationCatalog.forLanguage` (e o `bookLanguage` do `dc:language`) ao
+  montar o paginador.
 - **Pintor e o hífen do U+00AD:** a partir do Flutter 3.50 o motor desenha
   o hífen do U+00AD por padrão. Pintar as linhas que terminam em U+00AD só
   pelo pedaço remontado e recortar o pedaço base por faixa de linha.
