@@ -565,5 +565,13 @@ void main() {
         h: 100,
       );
     });
+    test('margem de cima negativa de bloco vazio com marcador: o fim do '
+        'conteúdo não fica abaixo do topo (250×100)', () {
+      _check(
+        '<div style="min-height:1e7px"/><li style="margin-top:-5000px"></li>e',
+        w: 250,
+        h: 100,
+      );
+    });
   });
 }

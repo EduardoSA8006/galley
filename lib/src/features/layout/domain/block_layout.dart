@@ -1145,6 +1145,10 @@ final class FlowLayouter {
         return;
       }
       _resolve(ctx);
+      // A margem de cima negativa pendente sobe o topo: o fim do conteúdo
+      // não fica abaixo dele (o corte do fim levaria a caixa — e o que
+      // vem depois — para além do que foi posto; T17d).
+      if (ctx.y < contentEnd) contentEnd = ctx.y;
     }
     if (!collapseBottom) _resolve(ctx);
     if (f.bfc) {
