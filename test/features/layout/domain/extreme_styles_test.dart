@@ -583,5 +583,14 @@ void main() {
         sizes: const {'OEBPS/text/z.png': ImageSize(0, 0)},
       );
     });
+    test('P1: ponto logo antes de um corte fica na página do topo dele, não '
+        'acima da seguinte (400×576)', () {
+      _check(
+        '<table><tr/></table><div style="line-height:1e6"><p '
+        'style="font-size:1e-9px">i</p>c</div>',
+        w: 400,
+        h: 576,
+      );
+    });
   });
 }

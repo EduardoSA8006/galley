@@ -2139,7 +2139,9 @@ final class FlowLayouter {
       _sliceEntry(src, e, lo, hi, out);
     }
     for (final p in src.positions) {
-      if (_inside(p.rect.top + p.rect.height / 2, lo, hi)) out.positions.add(p);
+      if (_inside(_anchorY(p.rect.top, p.rect.height), lo, hi)) {
+        out.positions.add(p);
+      }
     }
     return out;
   }
@@ -2168,7 +2170,7 @@ final class FlowLayouter {
           while (l < h) {
             final mid = (l + h) >> 1;
             final line = m.lineAt(mid);
-            if (e.dy + line.top + line.height / 2 < v) {
+            if (_anchorY(e.dy + line.top, line.height) < v) {
               l = mid + 1;
             } else {
               h = mid;
@@ -2215,7 +2217,7 @@ final class FlowLayouter {
         if (cutTop || _continued[e] == true) _continuation(part);
         out.entries.add(part);
       case ImageItem():
-        if (inside(e.rect.top + e.rect.height / 2)) out.entries.add(e);
+        if (inside(_anchorY(e.rect.top, e.rect.height))) out.entries.add(e);
       case ListMarkerItem():
         if (inside(e.baseline - 2 * _epsilon)) out.entries.add(e);
       default:
@@ -5334,6 +5336,13 @@ const double _pointHeight = 0.5;
 /// Folga do ponto no pé da página (a do verificador).
 const double _pointTolerance = 1e-6;
 
+/// A altura em que um item de [height] px em [top] fica para os cortes
+/// (comparada com a folga de [_epsilon] — `[lo − ε, hi − ε)`): o centro;
+/// um ponto ([_pointHeight]) vale pelo topo, como no verificador — fica na
+/// página que contém o topo, nunca na seguinte acima do topo dela (P1).
+double _anchorY(double top, double height) =>
+    height < _pointHeight ? top - _epsilon : top + height / 2;
+
 /// Tolerância para duas linhas de um pedaço terem a mesma origem (o
 /// deslocamento é o mesmo em aritmética exata; a soma em ponto flutuante
 /// difere no último bit).
@@ -5504,7 +5513,7 @@ final class _CellSlicer {
     final ps = src.positions;
     _centers = Float64List(ps.length);
     for (var i = 0; i < ps.length; i++) {
-      _centers[i] = ps[i].rect.top + ps[i].rect.height / 2;
+      _centers[i] = _anchorY(ps[i].rect.top, ps[i].rect.height);
     }
     _posOrder = List<int>.generate(ps.length, (i) => i)
       ..sort((a, b) {
@@ -5534,11 +5543,14 @@ final class _CellSlicer {
         final m = src.paragraphs[e.paragraph];
         final a = m.lineAt(e.firstLine);
         final b = m.lineAt(e.firstLine + e.lineCount - 1);
-        return (e.dy + a.top + a.height / 2, e.dy + b.top + b.height / 2);
+        return (
+          _anchorY(e.dy + a.top, a.height),
+          _anchorY(e.dy + b.top, b.height),
+        );
       case BoxDecorationItem():
         return (e.rect.top, e.rect.bottom);
       case ImageItem():
-        final c = e.rect.top + e.rect.height / 2;
+        final c = _anchorY(e.rect.top, e.rect.height);
         return (c, c);
       case ListMarkerItem():
         final c = e.baseline - 2 * _epsilon;
