@@ -155,26 +155,50 @@ String _gen(math.Random rnd, int depth) {
   return b.toString();
 }
 
-String _f(double v) => (v.abs() < 0.005 ? 0.0 : v).toStringAsFixed(2);
+/// Posições de cada página: nó, início, fim, topo e esquerda.
+typedef _Pages = List<List<(int, int, int, double, double)>>;
 
-/// Assinatura das páginas: nó, início, fim, topo e esquerda de cada
-/// posição, página a página.
-String _sig(List<PageContent> pages) {
-  final b = StringBuffer();
-  for (var i = 0; i < pages.length; i++) {
-    b.write('P$i:');
-    for (final s in pages[i].positions) {
-      b.write('${s.node}:${s.start}-${s.end}@${_f(s.rect.top)},');
-      b.write('${_f(s.rect.left)};');
+/// Folga das coordenadas: topos somados de modos diferentes (pedaço
+/// grande ou pequeno) diferem em ~1e-13; uma quebra diferente muda o
+/// topo em uma linha inteira.
+const double _tolerance = 0.05;
+
+_Pages _sig(List<PageContent> pages) => [
+  for (final p in pages)
+    [
+      for (final s in p.positions)
+        (s.node, s.start, s.end, s.rect.top, s.rect.left),
+    ],
+];
+
+/// A primeira diferença entre [a] e [b] (nó, início e fim exatos; topo e
+/// esquerda com a folga [_tolerance]), ou `null`.
+String? _diff(_Pages a, _Pages b) {
+  if (a.length != b.length) return 'páginas: ${a.length} vs ${b.length}';
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.length != y.length) {
+      return 'página $i: ${x.length} vs ${y.length} posições';
     }
-    b.write('\n');
+    for (var j = 0; j < x.length; j++) {
+      final (n, s, e, t, l) = x[j];
+      final (n2, s2, e2, t2, l2) = y[j];
+      if (n != n2 ||
+          s != s2 ||
+          e != e2 ||
+          (t - t2).abs() > _tolerance ||
+          (l - l2).abs() > _tolerance) {
+        return 'página $i, posição $j: $n:$s-$e@$t,$l vs $n2:$s2-$e2@$t2,$l2';
+      }
+    }
   }
-  return b.toString();
+  return null;
 }
 
 /// Pagina [src] com o pedaço de [chunk] (consultado antes de cada
 /// unidade, como o paginador recalibra entre passos).
-String _run(String src, int Function() chunk) {
+_Pages _run(String src, int Function() chunk) {
   final c = chapter(src, css: _css);
   final flow = FlowLayouter(
     c.boxes(),
@@ -206,25 +230,6 @@ String _run(String src, int Function() chunk) {
   return _sig(pages);
 }
 
-/// A primeira diferença entre as assinaturas [a] e [b].
-String _firstDiff(String a, String b) {
-  final la = a.split('\n');
-  final lb = b.split('\n');
-  for (var i = 0; i < math.min(la.length, lb.length); i++) {
-    if (la[i] == lb[i]) continue;
-    final x = la[i];
-    final y = lb[i];
-    var j = 0;
-    while (j < x.length && j < y.length && x[j] == y[j]) {
-      j++;
-    }
-    final s = math.max(0, j - 40);
-    return 'página $i: ...${x.substring(s, math.min(x.length, j + 60))} '
-        'vs ...${y.substring(s, math.min(y.length, j + 60))}';
-  }
-  return 'páginas: ${la.length - 1} vs ${lb.length - 1}';
-}
-
 /// Sementes de [from] a [to] (exclusivo): páginas idênticas às do pedaço
 /// de 6000 com cada tamanho de pedaço.
 void _expectInvariant(int from, int to) {
@@ -240,8 +245,8 @@ void _expectInvariant(int from, int to) {
       'aleatório': () => 200 + rnd.nextInt(5800),
     };
     for (final MapEntry(key: name, value: chunk) in variants.entries) {
-      final got = _run(src, chunk);
-      if (got != ref) bad.add('semente $seed, $name: ${_firstDiff(ref, got)}');
+      final diff = _diff(ref, _run(src, chunk));
+      if (diff != null) bad.add('semente $seed, $name: $diff');
     }
   }
   expect(bad, isEmpty, reason: bad.take(5).join('\n'));
@@ -281,7 +286,11 @@ void main() {
         '<img src="i.png"/></p>';
     final ref = _run(src, () => 6000);
     for (final chunk in const [100, 150, 200, 700]) {
-      expect(_run(src, () => chunk), ref, reason: 'pedaço $chunk');
+      expect(
+        _diff(ref, _run(src, () => chunk)),
+        isNull,
+        reason: 'pedaço $chunk',
+      );
     }
   });
 
@@ -291,8 +300,8 @@ void main() {
       final ref = _run(src, () => 6000);
       for (var chunk = 200; chunk < 2000; chunk += 23) {
         expect(
-          _run(src, () => chunk),
-          ref,
+          _diff(ref, _run(src, () => chunk)),
+          isNull,
           reason: '$lines linhas, pedaço $chunk',
         );
       }
@@ -306,8 +315,8 @@ void main() {
       final ref = _run(src, () => 6000);
       for (final chunk in const [60, 200, 500, 1300]) {
         expect(
-          _run(src, () => chunk),
-          ref,
+          _diff(ref, _run(src, () => chunk)),
+          isNull,
           reason: 'widows $widows, pedaço $chunk',
         );
       }
