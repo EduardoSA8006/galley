@@ -374,6 +374,12 @@ Future<List<String>> _checkBook(_Doc doc) async {
   return out;
 }
 
+/// Documentos do fuzz no job `heavy`.
+const int _heavyDocs = 1000;
+
+/// Testes (fatias) em que o job `heavy` divide os [_heavyDocs].
+const int _heavySlices = 4;
+
 /// Guarda de travamento por documento (ms): só pega laço que não termina;
 /// o custo é conferido pelo contador de trabalho.
 const int _wallGuardMs = 120000;
@@ -457,14 +463,24 @@ final class _Summary {
   int maxWorkAt = -1;
 }
 
-Future<_Summary> _fuzz({required int seed, required int docs}) async {
+/// Gera os [docs] documentos de `Random(seed)` e confere os de índice em
+/// `[from, to)` (os anteriores são gerados e descartados: cada documento é
+/// o mesmo rodando tudo ou uma fatia).
+Future<_Summary> _fuzz({
+  required int seed,
+  required int docs,
+  int from = 0,
+  int? to,
+}) async {
   final dir = Platform.environment['FUZZ_DIR'];
   final only = int.tryParse(Platform.environment['FUZZ_ONLY'] ?? '');
   final rnd = math.Random(seed);
   final sum = _Summary();
+  final end = to ?? docs;
   var classified = 0;
-  for (var i = 0; i < docs; i++) {
+  for (var i = 0; i < end; i++) {
     final doc = _generate(rnd);
+    if (i < from) continue;
     if (only != null && i != only) continue;
     if (dir != null) {
       File('$dir/current.html')
@@ -525,7 +541,7 @@ Future<_Summary> _fuzz({required int seed, required int docs}) async {
     }
   }
   print(
-    'fuzz semente $seed, $docs documentos: trabalho máximo ${sum.maxWork} '
+    'fuzz semente $seed, documentos $from..${end - 1}: trabalho máximo ${sum.maxWork} '
     '(documento ${sum.maxWorkAt}); falhas ${sum.failures.length}; '
     'conservação ${sum.conservation.length}; conservação só com '
     'margens/recuos negativos (21b) ${sum.negative.length}; demais da '
@@ -672,37 +688,39 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  // Fuzz: uma passada por tamanho para os testes de cada grupo. O padrão
-  // (100 documentos) roda em toda execução; os 1.000 do brief, no job
-  // `heavy` do CI.
+  // Fuzz: o padrão (100 documentos) roda em toda execução, numa passada só
+  // para os dois testes; os 1.000 do brief, no job `heavy` do CI.
   final seed = int.parse(env['FUZZ_SEED'] ?? '42');
-  for (final (docs, tags) in [
-    (int.parse(env['FUZZ_DOCS'] ?? '100'), const <String>[]),
-    (1000, const ['heavy']),
-  ]) {
-    Future<_Summary>? run;
-    Future<_Summary> summary() => run ??= _fuzz(seed: seed, docs: docs);
-    test(
-      'fuzz de estilos extremos, Random($seed), $docs documentos: sem '
+  final docs = int.parse(env['FUZZ_DOCS'] ?? '100');
+  Future<_Summary>? run;
+  Future<_Summary> summary() => run ??= _fuzz(seed: seed, docs: docs);
+  test('fuzz de estilos extremos, Random($seed), $docs documentos: sem '
       'exceção nem erro interno, termina, trabalho no teto e coordenadas '
-      'finitas',
-      () async {
-        final s = await summary();
-        expect(s.failures, isEmpty, reason: s.failures.take(5).join('\n'));
-      },
-      tags: tags,
-      timeout: const Timeout(Duration(minutes: 45)),
-    );
-    test(
-      'fuzz de estilos extremos, $docs documentos: conservação de '
-      'elementos',
-      () async {
-        final s = await summary();
-        final all = [...s.conservation, ...s.all21b];
-        expect(all, isEmpty, reason: all.take(5).join('\n'));
-      },
-      tags: tags,
-      timeout: const Timeout(Duration(minutes: 45)),
-    );
+      'finitas', () async {
+    final s = await summary();
+    expect(s.failures, isEmpty, reason: s.failures.take(5).join('\n'));
+  }, timeout: const Timeout(Duration(minutes: 45)));
+  test('fuzz de estilos extremos, $docs documentos: conservação de '
+      'elementos', () async {
+    final s = await summary();
+    final all = [...s.conservation, ...s.all21b];
+    expect(all, isEmpty, reason: all.take(5).join('\n'));
+  }, timeout: const Timeout(Duration(minutes: 45)));
+
+  // Job `heavy`: os 1.000 documentos em [_heavySlices] testes de 250, cada
+  // um com as duas conferências. O CI reparte os testes de cada arquivo
+  // entre as fatias (`--total-shards 4`): a fatia `k` roda só o `k`-ésimo
+  // quarto, sem refazer os 1.000. O tempo limite é o da tag `heavy`.
+  for (var k = 0; k < _heavySlices; k++) {
+    final from = _heavyDocs * k ~/ _heavySlices;
+    final to = _heavyDocs * (k + 1) ~/ _heavySlices;
+    test('fuzz de estilos extremos, Random($seed), documentos $from..${to - 1} '
+        'de $_heavyDocs: sem exceção nem erro interno, termina, trabalho no '
+        'teto, coordenadas finitas e conservação de elementos', () async {
+      final s = await _fuzz(seed: seed, docs: _heavyDocs, from: from, to: to);
+      expect(s.failures, isEmpty, reason: s.failures.take(5).join('\n'));
+      final all = [...s.conservation, ...s.all21b];
+      expect(all, isEmpty, reason: all.take(5).join('\n'));
+    }, tags: ['heavy']);
   }
 }
