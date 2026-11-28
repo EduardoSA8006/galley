@@ -106,24 +106,26 @@ final class FlutterTextMeasurer implements TextMeasurer {
 
 /// Parágrafo medido pelo [FlutterTextMeasurer].
 final class FlutterMeasuredParagraph implements MeasuredParagraph {
-  FlutterMeasuredParagraph._(
-    this.spec,
-    this._paragraph,
-    this._width,
-    this._align,
-  );
+  FlutterMeasuredParagraph._(this.spec, this._engine, this._width, this._align);
 
   /// O parágrafo que foi medido.
   final ParagraphSpec spec;
 
-  final ui.Paragraph _paragraph;
+  final ui.Paragraph _engine;
   final double _width;
   final ui.TextAlign _align;
 
-  /// Consultas `getLineNumberAt` feitas para achar inícios de linha (todas
-  /// as instâncias): o custo determinístico de [lineAt] nos testes.
+  /// Acessos ao `ui.Paragraph` do motor (todas as instâncias; cada consulta
+  /// passa por [_paragraph]): o custo determinístico de [lineAt] e dos
+  /// outros getters nos testes.
   @visibleForTesting
-  static int lineNumberQueries = 0;
+  static int engineCalls = 0;
+
+  /// O `ui.Paragraph` do motor, contado em [engineCalls].
+  ui.Paragraph get _paragraph {
+    engineCalls++;
+    return _engine;
+  }
 
   /// Falso depois de um [FlutterTextMeasurer.relayout] sobre esta instância.
   bool _valid = true;
@@ -283,7 +285,6 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
     var lo = 1;
     var hi = spec.text.length;
     while (lo < hi) {
-      lineNumberQueries++;
       final mid = (lo + hi) >> 1;
       if ((_paragraph.getLineNumberAt(mid) ?? after) >= index) {
         hi = mid;

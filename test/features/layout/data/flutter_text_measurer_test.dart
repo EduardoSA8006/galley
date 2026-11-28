@@ -178,25 +178,26 @@ void main() {
       }
     });
 
-    // Revisão final (teste instável): contagem em vez de tempo de relógio.
-    test('lineAt: busca binária, ≤ log2(texto) + 1 consultas ao motor por '
-        'linha', () {
+    // Revisão final: contagem em vez de tempo; Rodada 2 (Minor 1): conta
+    // todo acesso ao motor, não só a busca binária.
+    test('lineAt: ≤ log2(texto) + 3 acessos ao motor por linha (busca '
+        'binária, sem trabalho O(linhas) por linha)', () {
       final text = pseudoWords(2000, seed: 11);
       final m = measure(realParagraph(text), 360);
       addTearDown(m.dispose);
-      final before = FlutterMeasuredParagraph.lineNumberQueries;
+      final before = FlutterMeasuredParagraph.engineCalls;
       for (var i = 0; i < m.lineCount; i++) {
         m.lineAt(i);
       }
-      final queries = FlutterMeasuredParagraph.lineNumberQueries - before;
+      final queries = FlutterMeasuredParagraph.engineCalls - before;
       final perLine = (math.log(text.length) / math.ln2).ceil() + 1;
       expect(queries, greaterThan(0));
-      expect(queries, lessThanOrEqualTo(m.lineCount * perLine));
+      expect(queries, lessThanOrEqualTo(m.lineCount * (perLine + 2) + 4));
       // Em cache: a segunda volta não consulta o motor.
       for (var i = 0; i < m.lineCount; i++) {
         m.lineAt(i);
       }
-      expect(FlutterMeasuredParagraph.lineNumberQueries - before, queries);
+      expect(FlutterMeasuredParagraph.engineCalls - before, queries);
     });
   });
 

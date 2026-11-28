@@ -256,8 +256,8 @@ ImageSize? _bmp(Uint8List b) {
 
 bool _containsSvgTag(Uint8List head) {
   final end = head.length - 4;
-  _scanSteps += end < 0 ? 0 : end + 1;
   for (var i = 0; i <= end; i++) {
+    _scanSteps++;
     if (head[i] == 0x3C && // "<svg"
         head[i + 1] == 0x73 &&
         head[i + 2] == 0x76 &&

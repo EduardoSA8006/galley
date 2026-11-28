@@ -21,6 +21,9 @@ const int _dot = 0x2E;
 /// direta; os demais, num mapa.
 const int _fastLimit = 0x3000;
 
+/// Ver [LiangHyphenator.buildSteps].
+int _buildSteps = 0;
+
 /// Hifenizador pelo algoritmo de Liang (o do TeX).
 ///
 /// A trie dos padrões fica em forma compacta (CSR): os filhos de cada nó
@@ -73,9 +76,11 @@ final class LiangHyphenator implements Hyphenator {
     final letterLists = <List<int>>[];
     final valueLists = <List<int>>[];
     for (final pattern in patterns) {
+      _buildSteps++;
       final letters = <int>[];
       final digits = <int>[0];
       for (final rune in pattern.runes) {
+        _buildSteps++;
         if (rune >= 0x30 && rune <= 0x39) {
           digits[digits.length - 1] = rune - 0x30;
         } else {
@@ -94,8 +99,10 @@ final class LiangHyphenator implements Hyphenator {
     var nodeCount = 1;
     final nodeValues = <int, List<int>>{};
     for (var p = 0; p < letterLists.length; p++) {
+      _buildSteps++;
       var node = 0;
       for (final letter in letterLists[p]) {
+        _buildSteps++;
         node = edges[node * width + letter] ??= nodeCount++;
       }
       final values = valueLists[p];
@@ -105,6 +112,7 @@ final class LiangHyphenator implements Hyphenator {
       } else {
         // Padrão repetido: o TeX guarda o maior valor de cada posição.
         for (var i = 0; i < values.length; i++) {
+          _buildSteps++;
           if (values[i] > previous[i]) previous[i] = values[i];
         }
       }
@@ -117,6 +125,7 @@ final class LiangHyphenator implements Hyphenator {
     final childChar = Int32List(keys.length);
     final childNode = Int32List(keys.length);
     for (var e = 0; e < keys.length; e++) {
+      _buildSteps++;
       final key = keys[e];
       final parent = key ~/ width;
       childStart[parent + 1]++;
@@ -124,6 +133,7 @@ final class LiangHyphenator implements Hyphenator {
       childNode[e] = edges[key]!;
     }
     for (var n = 0; n < nodeCount; n++) {
+      _buildSteps++;
       childStart[n + 1] += childStart[n];
     }
 
@@ -131,11 +141,13 @@ final class LiangHyphenator implements Hyphenator {
     final valueLength = Uint8List(nodeCount);
     var poolSize = 0;
     for (final v in nodeValues.values) {
+      _buildSteps++;
       poolSize += v.length;
     }
     final values = Uint8List(poolSize);
     var cursor = 0;
     nodeValues.forEach((node, v) {
+      _buildSteps++;
       if (!v.any((x) => x > 0)) return;
       valueStart[node] = cursor;
       valueLength[node] = v.length;
@@ -145,10 +157,12 @@ final class LiangHyphenator implements Hyphenator {
 
     final exceptions = <String, List<int>>{};
     for (final entry in exceptionWords) {
+      _buildSteps++;
       final points = <int>[];
       final letters = StringBuffer();
       var count = 0;
       for (final rune in entry.runes) {
+        _buildSteps++;
         if (rune == 0x2D) {
           points.add(count);
         } else {
@@ -189,6 +203,12 @@ final class LiangHyphenator implements Hyphenator {
   final Uint8List _valueLength;
   final Uint8List _values;
   final Map<String, List<int>> _exceptions;
+
+  /// Iterações dos laços de montagem (leitura do TeX, padrões, trie, CSR,
+  /// valores e exceções) de todas as montagens do processo: o trabalho
+  /// determinístico de [LiangHyphenator.fromTex] nos testes.
+  @visibleForTesting
+  static int get buildSteps => _buildSteps;
 
   /// Nós da trie (com a raiz): o tamanho determinístico da montagem.
   @visibleForTesting
@@ -355,9 +375,11 @@ void _scanTex(String s, List<String> patterns, List<String> exceptions) {
   // Pula espaços e comentários; devolve a nova posição.
   int skipBlank(int at) {
     while (at < length) {
+      _buildSteps++;
       final c = s.codeUnitAt(at);
       if (c == 0x25) {
         while (at < length && s.codeUnitAt(at) != 0x0A) {
+          _buildSteps++;
           at++;
         }
       } else if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) {
@@ -370,6 +392,7 @@ void _scanTex(String s, List<String> patterns, List<String> exceptions) {
   }
 
   while (i < length) {
+    _buildSteps++;
     final c = s.codeUnitAt(i);
     if (c == 0x25) {
       i = skipBlank(i);
@@ -382,6 +405,7 @@ void _scanTex(String s, List<String> patterns, List<String> exceptions) {
     // Comando: `\` + letras ASCII.
     var j = i + 1;
     while (j < length && _isAsciiLetter(s.codeUnitAt(j))) {
+      _buildSteps++;
       j++;
     }
     final name = s.substring(i + 1, j);
@@ -398,6 +422,7 @@ void _scanTex(String s, List<String> patterns, List<String> exceptions) {
       // Grupo de outro comando: pula com chaves equilibradas.
       var depth = 1;
       while (i < length && depth > 0) {
+        _buildSteps++;
         final d = s.codeUnitAt(i);
         if (d == 0x25) {
           i = skipBlank(i);
@@ -411,6 +436,7 @@ void _scanTex(String s, List<String> patterns, List<String> exceptions) {
     }
     // Palavras separadas por espaço até `}`.
     while (true) {
+      _buildSteps++;
       i = skipBlank(i);
       if (i >= length) return;
       if (s.codeUnitAt(i) == 0x7D) {
@@ -419,6 +445,7 @@ void _scanTex(String s, List<String> patterns, List<String> exceptions) {
       }
       final start = i;
       while (i < length) {
+        _buildSteps++;
         final d = s.codeUnitAt(i);
         if (d == 0x20 ||
             d == 0x09 ||

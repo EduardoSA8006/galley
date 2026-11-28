@@ -208,6 +208,16 @@ void main() {
       });
     }
 
+    // Rodada 2 (Minor 1): o laço do `<svg` conta por byte.
+    test('1 MiB de texto sem <svg>: um passo por byte dos 64 KiB lidos', () {
+      final bytes = Uint8List(1 << 20)..fillRange(0, 1 << 20, 0x3C);
+      final before = imageHeaderScanSteps;
+      expect(readImageSize(bytes), isNull);
+      final steps = imageHeaderScanSteps - before;
+      expect(steps, greaterThan((64 << 10) - 8));
+      expect(steps, lessThanOrEqualTo(64 << 10));
+    });
+
     test('JPEG de 2 MiB só de preenchimento: para no teto de 1 MiB', () {
       final bytes = Uint8List(2 << 20)..fillRange(0, 2 << 20, 0xFF);
       bytes[1] = 0xD8;

@@ -341,12 +341,17 @@ void main() {
     test('montar o hifenizador de-1996: tamanho da trie fixo e proporcional '
         'aos padrões', () {
       final source = utf8.decode(kHyphDe1996Utf8.codeUnits);
+      final before = LiangHyphenator.buildSteps;
       final h = LiangHyphenator.fromTex(
         source,
         leftMin: kHyphDe1996LeftMin,
         rightMin: kHyphDe1996RightMin,
       );
+      final steps = LiangHyphenator.buildSteps - before;
       expect(h.breakpoints('Silbentrennung'), [3, 6, 10]);
+      // Rodada 2 (Minor 1): iterações dos laços da montagem, lineares no
+      // tamanho dos padrões. Medido: 1.059.211 (3,9 × a fonte).
+      expect(steps, lessThanOrEqualTo(4 * source.length));
       // Os padrões têm SHA-1 fixo (grupo acima): a trie também. Cada nó
       // novo vem de uma letra de padrão (nós ≤ letras + 1).
       expect(h.trieNodeCount, 57875);
@@ -354,6 +359,22 @@ void main() {
       expect(h.valuePoolSize, 219949);
       expect(h.trieNodeCount, lessThanOrEqualTo(source.length));
     });
+
+    // Rodada 2 (Minor 1): o contador não vê custo escondido numa chamada de
+    // biblioteca (ex.: `patterns.indexOf` dentro do laço deixa a montagem
+    // quadrática, ~9 s). Guarda de tempo folgada (20× o pior medido, 98 ms
+    // no JIT), na tag heavy, que roda no CI e não na suíte comum.
+    test('montar o hifenizador de-1996 < 2 s', () {
+      final watch = Stopwatch()..start();
+      final h = LiangHyphenator.fromTex(
+        utf8.decode(kHyphDe1996Utf8.codeUnits),
+        leftMin: kHyphDe1996LeftMin,
+        rightMin: kHyphDe1996RightMin,
+      );
+      watch.stop();
+      expect(h.breakpoints('Silbentrennung'), [3, 6, 10]);
+      expect(watch.elapsedMilliseconds, lessThan(2000));
+    }, tags: ['heavy']);
   });
 }
 
