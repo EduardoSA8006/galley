@@ -230,12 +230,19 @@ Decisões de escopo (spec do SP5):
 
 Paginação, janela e rolagem:
 - **Página fora da janela de memória é refeita do início do capítulo**
-  (Task 13). O `FlowLayouter` não retoma no meio do capítulo, então voltar
-  a uma página descartada (ou refazer a janela depois de trocar o tema ou de
-  voltar a uma configuração do cache) mede os parágrafos do início do
-  capítulo até ela — não só os da janela. Otimização futura: fluxo
-  retomável a partir de um ponto salvo (estado do fluxo por página, ou
-  pontos de retomada a cada N páginas).
+  (Task 13). O `FlowLayouter` não retoma no meio do capítulo, então saltar
+  para uma página descartada (ou refazer a janela depois de trocar o tema
+  ou de voltar a uma configuração do cache) mede os parágrafos do início do
+  capítulo até ela. Ler para trás caía nisso a cada virada (96 páginas:
+  22.607 medições contra 960 para a frente). Desde a revisão final, o
+  refazer até a página `k` guarda `k − max(4, k/2)` … `k − 1` numa reserva
+  da janela (teto de 512 parágrafos e 64 páginas; sai quando o foco passa
+  de `k`), e o lado a lado guarda a vista anterior inteira: ler para trás
+  custa ~1× ler para a frente em capítulos de até ~1.000 parágrafos, 3,5×
+  com 4.000 e 7,4× com 8.000. Acima do teto continua quadrático (dividido
+  por ~512 parágrafos), e todo salto longe dentro do capítulo refaz até
+  ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
+  (pontos de retomada a cada N páginas, guardados no índice).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
   inteiro posto e as faixas são fatias dele (medições lineares). Acima,
@@ -268,6 +275,15 @@ Paginação, janela e rolagem:
   estouros de 4.004–7.260 µs): prever com folga (ex.: × 1,25) ou parar em
   90% do orçamento. A primeira unidade que mede texto sempre roda, mesmo
   depois de unidades sem texto já terem gastado o orçamento.
+- **Montagem do hifenizador dentro de um passo** (revisão final):
+  `HyphenationCatalog.forLanguage` monta a trie na primeira palavra do
+  idioma, no isolate raiz; o de-1996 (57.875 nós) leva 38–98 ms no JIT e
+  estoura o orçamento de 4 ms. SP6: pré-montar fora do quadro ou num
+  isolate (é Dart puro). O teste comum conta as iterações da montagem; o
+  tempo só é guardado por um teste `heavy` folgado (< 2 s).
+- **`resolveImageSizes` descomprime a imagem inteira** para ler o
+  cabeçalho (o JPEG precisa de no máximo 1 MiB, o resto de 64 KiB). Leitura
+  parcial quando o SP2 oferecer stream de entrada.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par
@@ -275,6 +291,10 @@ Texto e medidor:
   `sup`/`sub` e ruby são montados sempre LTR e sem cache de medição.
 - `strut` do CSS não é modelado; hash de estilo de 32 bits (o cache confere
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
+  A chave do cache por capítulo (`ChapterLayoutKey.styleHash`/`configHash`,
+  FNV-1a de 32 bits) não confere igualdade: na memória (4 entradas por
+  capítulo) o risco é ~1e-9 por consulta; no cache em disco do SP6, usar
+  64 bits ou guardar a chave inteira.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
   pontuação acima de U+00C0; `text-transform` sem expansão do `ß`.
 - Testes faltando do parágrafo em linha (Task 5): `lang` do elemento
@@ -298,8 +318,7 @@ Texto e medidor:
 
 Hifenização (Task 4):
 - Acento decomposto (NFD) parte a palavra; letra desconhecida não fecha a
-  palavra como no TeX; doc dos pontos de quebra; o teste de 200 ms só vale
-  no JIT.
+  palavra como no TeX; doc dos pontos de quebra.
 
 Árvore de caixas (Task 3):
 - `::first-letter`/`::first-line` não chegam ao primeiro bloco
@@ -402,6 +421,10 @@ Robustez (Task 17):
   `layout.hyphenationUnavailable`). O SP6 passa
   `HyphenationCatalog.forLanguage` (e o `bookLanguage` do `dc:language`) ao
   montar o paginador.
+- **Fontes registradas no motor nunca saem:** `ui.loadFontFromList`
+  registra para sempre; reabrir o mesmo livro (um `FontRegistry` novo)
+  carrega de novo as mesmas famílias e a memória do processo cresce a cada
+  abertura. Registro global por `fontPrefix` (ou hash dos bytes).
 - **Pintor e o hífen do U+00AD:** a partir do Flutter 3.50 o motor desenha
   o hífen do U+00AD por padrão. Pintar as linhas que terminam em U+00AD só
   pelo pedaço remontado e recortar o pedaço base por faixa de linha.

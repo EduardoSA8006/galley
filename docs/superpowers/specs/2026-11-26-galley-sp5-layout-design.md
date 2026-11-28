@@ -114,18 +114,18 @@ Construída do `DocumentTree` (SP3) com o `StyledDocument` (SP4): `display` calc
 ### 8.6 Layout em fatias e índice de páginas
 
 - **Orçamento** de ~4 ms por fatia; o layout é retomável (cursor por bloco e por linha) e para antes de estourar.
-- **Prioridade:** páginas à frente da posição atual primeiro (e uma atrás, para voltar); o resto do livro em quadros ociosos.
+- **Prioridade:** páginas à frente da posição atual primeiro (e as de trás que a janela guarda, para voltar); o resto do livro em quadros ociosos.
 - **Índice de páginas** *(Ruling T12: modelo de faixas)*: por página, o capítulo, o início e as **faixas de posições do documento que ela mostra** (pares `[início, fim)` de (nó, deslocamento), compactas, em arranjos tipados), guardado para o livro inteiro. O nó é o índice em pré-ordem; o caminho por filhos sai de `pathOf` (para o CFI do SP7).
   - `pageOf(posição)` dá a página que **mostra** a posição. Se duas mostram, vale a primeira. Uma posição não mostrada vai para a página da próxima posição mostrada.
   - `positionOf(página)` dá a menor posição **em fluxo** que a página mostra. Células de tabela contam como fluxo; floats ficam de fora. Sem nada em fluxo, vale a menor posição mostrada.
   - Assim a ida e volta (`pageOf(positionOf(p)) == p`) e a repaginação valem por construção, com floats e células em qualquer ordem. "Só o ponto onde começa" não garantia isso: um float ou uma célula partida repetiam o início.
-- **Janela de memória:** objetos `Paragraph` e listas de pintura só para as páginas perto da posição atual; fora da janela, recria pelo índice (relayout é barato).
+- **Janela de memória:** objetos `Paragraph` e listas de pintura só para as páginas perto da posição atual; fora da janela, recria pelo índice (relayout é barato). *(Revisão final, B-I1)* A janela é `[atual − 1, atual + 2]`; no lado a lado, `atual − 2` (a vista anterior inteira, com o foco na primeira página da vista). Como o fluxo não retoma no meio do capítulo, uma página fora da janela é refeita do início dele; ao refazer até a página `k`, as páginas de `k − max(4, k/2)` a `k − 1` ficam numa reserva (teto de 512 parágrafos e 64 páginas), para ler para trás não refazer a cada virada. A reserva sai quando o foco passa de `k` (um salto seguido de leitura para a frente não a mantém).
 - **Cache por capítulo**, chave = (hash dos estilos do capítulo, largura, altura, modo, preferências que afetam layout). Mudar fonte/tamanho/espaçamentos invalida; mudar só o tema não refaz layout.
 - **Repaginação** depois de mudança de preferência ou de tamanho mantém a posição de leitura (ponto do documento), não o número da página.
 
 ### 8.7 Estimativa em isolate
 
-Larguras médias por caractere calibradas com medições reais do raiz (por família/tamanho/peso), aplicadas ao texto dos capítulos ainda não paginados, dão **total de páginas e progresso** imediatos. Os números são corrigidos conforme o layout exato avança, e a estimativa nunca é usada como posição.
+Larguras médias por caractere calibradas com medições reais do raiz (por família/tamanho/peso), aplicadas ao texto dos capítulos ainda não paginados, dão **total de páginas e progresso** imediatos. Os números são corrigidos conforme o layout exato avança, e a estimativa nunca é usada como posição. *(Revisão final, carry T14)* Depois de `reconfigure`, até chegar uma estimativa nova, a antiga é reescalada pela razão entre as capacidades da área de conteúdo (linhas por página × caracteres por linha, cada um no mínimo 1, com linha de 1,2 × 16 px e caractere de 0,5 em), com teto de 10¹² páginas por capítulo: uma área menor que uma linha não multiplica as páginas sem limite.
 
 ### 8.8 Saída para o SP6
 
@@ -143,7 +143,7 @@ Por página: lista de itens de pintura em coordenadas da página — trechos de 
 
 - **Feature nova:** `lib/src/features/layout/` (`domain`: caixas, fragmentação, índice de páginas, itens de pintura, `TextMeasurer`; `data`: medidor real com `dart:ui`, hifenização e padrões, leitura de dimensões de imagem).
 - **Entradas internas** *(nomes finais no plano)*: um paginador por livro, que recebe `StyledDocument`s, o tamanho da página, o modo e o medidor, e expõe "paginar até a posição X dentro do orçamento", índice de páginas, página N como itens de pintura e posição ↔ página.
-- **Diagnósticos** `layout.*` (lista no plano): `layout.unsupported`, `layout.imageUnreadable`, `layout.hyphenationUnavailable`, `layout.oversizedContent`, `layout.internalError`.
+- **Diagnósticos** `layout.*` (lista no plano): `layout.unsupported`, `layout.imageUnreadable`, `layout.hyphenationUnavailable`, `layout.oversizedContent`, `layout.internalError`. *(Revisão final)* `layout.oversizedContent` é sempre `info`, como `layout.contentLimited`: é o corte de último recurso quando a página é menor que algo indivisível, depende da tela e não de defeito do livro (`warning` fica para recurso ausente ou ilegível).
 - **Erro interno** marcado no resultado e o capítulo cai para um layout simples (blocos de texto sem estilo), como no SP3/SP4.
 
 ### 8.11 Testes
@@ -206,7 +206,7 @@ Tetos contra entrada hostil ou absurda em que parte do conteúdo **se perde de p
 - Quebras forçadas viram espaço na rolagem contínua.
 - Imagem que não cabe na página é reduzida, nunca cortada.
 - Linha de tabela só é cortada se sozinha for maior que a página.
-- Orçamento de ~4 ms por fatia; uma página atrás mantida na janela.
+- Orçamento de ~4 ms por fatia; uma página atrás mantida na janela (no lado a lado, a vista anterior inteira), mais a reserva do refazer (§8.6).
 - Mudança só de tema não refaz layout.
 - Padrões de hifenização embutidos como dados, com licença conferida (compatível com BSD-3) antes de entrar; tamanho medido no job `size`.
 - `position`/flex/grid como bloco comum com diagnóstico até o SP8.
