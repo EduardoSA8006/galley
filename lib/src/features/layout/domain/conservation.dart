@@ -1251,8 +1251,8 @@ final class _Checker {
     // numa página ([full]) e se está coberta ([any]). Na vertical, um
     // trecho só conta como coberto se aparece inteiro em alguma página, ou
     // se as partes visíveis dele nas páginas (fatias de um float ou de uma
-    // linha cortada no pé que continua no topo da seguinte) somam a altura
-    // dele: uma linha cortada na borda de cima ou de baixo, sem o resto em
+    // linha cortada no pé que continua no topo da seguinte), unidas na
+    // altura do trecho, cobrem a altura dele: uma linha cortada na borda de cima ou de baixo, sem o resto em
     // outra página, é falta (a isenção é a faixa sob
     // `layout.oversizedContent`). Trecho fora do recorte da página não
     // conta.
@@ -1262,9 +1262,10 @@ final class _Checker {
       full[n] = Uint8List(tree.textEndOf(n) - tree.textStartOf(n));
       any[n] = Uint8List(tree.textEndOf(n) - tree.textStartOf(n));
     }
-    // Partes visíveis de trechos cortados: (nó, início, fim) → (soma das
-    // alturas visíveis, altura do trecho).
-    final parts = <(int, int, int), (double, double)>{};
+    // Partes visíveis de trechos cortados: (nó, início, fim) → (faixas
+    // visíveis, relativas ao topo do trecho; altura do trecho). A mesma
+    // parte vista duas vezes (duas páginas, ou dois lugares) conta uma.
+    final parts = <(int, int, int), (List<(double, double)>, double)>{};
     void cover(int node, int start, int end) {
       final seenAny = any[node]!;
       final last = end < seenAny.length ? end : seenAny.length;
@@ -1286,9 +1287,13 @@ final class _Checker {
         if (shown == 1) {
           final top = math.max(p.rect.top, page.clip.top);
           final bottom = math.min(p.rect.bottom, page.clip.bottom);
+          if (bottom <= top) continue;
           final key = (p.node, p.start, p.end);
-          final (sum, _) = parts[key] ?? (0.0, 0.0);
-          parts[key] = (sum + math.max(0.0, bottom - top), p.rect.height);
+          final (list, _) = parts[key] ??= (
+            <(double, double)>[],
+            p.rect.height,
+          );
+          list.add((top - p.rect.top, bottom - p.rect.top));
           continue;
         }
         cover(p.node, p.start, p.end);
@@ -1298,9 +1303,24 @@ final class _Checker {
         }
       }
     }
-    for (final MapEntry(key: (node, start, end), value: (sum, height))
+    for (final MapEntry(key: (node, start, end), value: (list, height))
         in parts.entries) {
-      if (sum >= height - 0.5) {
+      // Comprimento da união das faixas.
+      list.sort((a, b) => a.$1.compareTo(b.$1));
+      var union = 0.0;
+      var lo = double.negativeInfinity;
+      var hi = double.negativeInfinity;
+      for (final (a, b) in list) {
+        if (a > hi) {
+          if (hi > lo) union += hi - lo;
+          lo = a;
+          hi = b;
+        } else if (b > hi) {
+          hi = b;
+        }
+      }
+      if (hi > lo) union += hi - lo;
+      if (union >= height - 0.5) {
         cover(node, start, end);
       }
     }
@@ -1696,7 +1716,11 @@ final class _Checker {
         if (k + 1 < items.length && items[k + 1].$1 == pi + 1) {
           final (ni, next, _, _) = items[k + 1];
           final nextAbove = math.max(0.0, pages[ni].clip.top - next.rect.top);
-          if (nextAbove > 0.5 && (nextAbove - (above + shown)).abs() <= 0.5) {
+          // Deslocado: acima do recorte, o que esta página mostrou — também
+          // quando ela mostrou menos de 0,5 px (a caixa começa no pé): aí o
+          // seguinte é o mesmo retângulo (a mesma altura), mais acima.
+          if ((nextAbove > 0.5 || (next.rect.height - r.height).abs() <= 0.5) &&
+              (nextAbove - (above + shown)).abs() <= 0.5) {
             continue;
           }
         }

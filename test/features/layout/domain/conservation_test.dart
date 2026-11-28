@@ -2093,5 +2093,16 @@ void main() {
       final b5 = shifted(p, p.clip.top - (h - 5));
       expect(_kinds(_check(c, [a5, b5])), contains(ConservationKind.textHole));
     });
+
+    test('onda A2: a mesma metade vista em duas páginas não cobre a linha '
+        '(união das partes, não soma)', () {
+      final (:c, :out) = _layout('<p>abcdef</p>');
+      final p = out.pages.single;
+      final h = p.positions.single.rect.height;
+      // A metade de cima da linha no pé das duas páginas: a de baixo nunca
+      // aparece.
+      final a = shifted(p, p.clip.bottom - h / 2 - 0.1);
+      expect(_kinds(_check(c, [a, a])), contains(ConservationKind.textHole));
+    });
   });
 }
