@@ -35,7 +35,9 @@ migrate_working_dir/
 .superpowers/
 
 # Fora do pacote publicado
-docs/superpowers/
+# docs/ guarda notas internas (specs, planos, PENDENCIAS): fica no
+# repositório, fora do pacote (o README aponta para lá pelo repositório).
+/docs/
 doc/logo/gen.py
 example/build/
 /benchmark/
@@ -43,3 +45,7 @@ example/build/
 /.corpus-cache/
 /tool/
 /test/fixtures/fonts/
+# Fuzz da revisão da Task 11: gerador, laço e o harness de depuração
+# (DUMP/CASE/PRED), só para o desenvolvimento.
+/test/support/review_fuzz.dart
+/test/features/layout/domain/fragmentation_review_fuzz*_test.dart
