@@ -12,6 +12,20 @@ AbSamples _s(double ns, {int checksum = 7, double spread = 0}) => AbSamples(
   nsPerIteration: [for (var i = -2; i <= 2; i++) ns + i * spread],
 );
 
+/// Amostras em [means].length variantes (5 por variante, ruído ±0,5).
+AbSamples _v(List<double> means) => AbSamples(
+  iterations: 5,
+  checksum: 7,
+  nsPerIteration: [
+    for (final m in means)
+      for (var i = -2; i <= 2; i++) m + i * 0.25,
+  ],
+  variants: [
+    for (var v = 0; v < means.length; v++)
+      for (var i = 0; i < 5; i++) v,
+  ],
+);
+
 void main() {
   group('parseTimedRun', () {
     test('lê ns e checksum', () {
@@ -185,6 +199,66 @@ void main() {
     });
   });
 
+  group('evaluateAb com deslocamentos', () {
+    test('layout trocado entre os lados não reprova', () {
+      final r = evaluateAb(
+        base: {
+          'x': _v([100, 100, 100, 108]),
+        },
+        head: {
+          'x': _v([108, 100, 100, 100]),
+        },
+      );
+      expect(r.rows.single.verdict, isNot(AbVerdict.regressed));
+      expect(r.rows.single.base, closeTo(100, 1e-9));
+      expect(r.rows.single.head, closeTo(100, 1e-9));
+    });
+    test('regressão em todas as variantes reprova', () {
+      final r = evaluateAb(
+        base: {
+          'x': _v([100, 100, 100, 100]),
+        },
+        head: {
+          'x': _v([108, 108, 108, 108]),
+        },
+      );
+      expect(r.rows.single.verdict, AbVerdict.regressed);
+      expect(r.exitCode, 1);
+    });
+    test('uma variante só = gate antigo (bootstrapMedianRatio)', () {
+      final b = _s(1000, spread: 10);
+      final h = _s(1040, spread: 10);
+      final r = evaluateAb(base: {'x': b}, head: {'x': h});
+      final ci = bootstrapMedianRatio(b.nsPerIteration, h.nsPerIteration);
+      expect(
+        (r.rows.single.ci!.lower, r.rows.single.ci!.upper),
+        (ci.lower, ci.upper),
+      );
+    });
+    test('relatório cita os deslocamentos', () {
+      final r = evaluateAb(
+        base: {
+          'x': _v([100, 100, 100, 100]),
+        },
+        head: {
+          'x': _v([100, 100, 100, 100]),
+        },
+      );
+      final md = renderAbReport(r, rounds: 16, layoutVariants: 4);
+      expect(
+        md,
+        contains(
+          '4 deslocamentos de código por lado; mediana das medianas por '
+          'deslocamento',
+        ),
+      );
+      expect(
+        renderAbReport(r, rounds: 16),
+        isNot(contains('deslocamentos de código')),
+      );
+    });
+  });
+
   group('CLI ab', () {
     Future<ProcessResult> cli(List<String> args) => Process.run(
       Platform.resolvedExecutable,
@@ -198,6 +272,43 @@ void main() {
         'HEAD',
         '--rounds',
         '2',
+      ]);
+      expect(r.exitCode, 64, reason: '${r.stderr}');
+    });
+    test('--rounds 15 com --layout-variants 4 sai com 64', () async {
+      final r = await cli([
+        '--base',
+        'HEAD',
+        '--head',
+        'HEAD',
+        '--rounds',
+        '15',
+        '--layout-variants',
+        '4',
+      ]);
+      expect(r.exitCode, 64, reason: '${r.stderr}');
+    });
+    test('--rounds 4 com --layout-variants 4 sai com 64 (< 2 × 4)', () async {
+      final r = await cli([
+        '--base',
+        'HEAD',
+        '--head',
+        'HEAD',
+        '--rounds',
+        '4',
+        '--layout-variants',
+        '4',
+      ]);
+      expect(r.exitCode, 64, reason: '${r.stderr}');
+    });
+    test('--layout-variants 0 sai com 64', () async {
+      final r = await cli([
+        '--base',
+        'HEAD',
+        '--head',
+        'HEAD',
+        '--layout-variants',
+        '0',
       ]);
       expect(r.exitCode, 64, reason: '${r.stderr}');
     });

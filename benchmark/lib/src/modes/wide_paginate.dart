@@ -1,0 +1,285 @@
+// ignore_for_file: implementation_imports, invalid_use_of_internal_member
+//
+// O verificador de conservação (`conservation.dart`) é `@internal` do
+// pacote `galley`: fica em `lib/src` só para os testes do pacote e este
+// modo usarem a mesma lógica (sem `dart:ui`). O uso fora do pacote é
+// confinado a este arquivo — o aviso `invalid_use_of_internal_member` é
+// silenciado só aqui, como o `implementation_imports` do resto do
+// benchmark —, e nada dele chega à API pública (`galley.dart`).
+
+import 'dart:typed_data';
+
+import 'package:galley/galley.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
+import 'package:galley/src/features/layout/data/image_header.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/conservation.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+
+/// Largura da página do `wide` (a dos testes e dos benchmarks de layout).
+const double kWidePageWidth = 448;
+
+/// Altura da página do `wide`.
+const double kWidePageHeight = 624;
+
+/// Orçamento de um passo do `wide`: o paginador vai ao fim de cada
+/// capítulo num passo só (o relógio é falso; o tempo não influi).
+const int _unboundedBudgetMicros = 1 << 30;
+
+/// Teto de passos do paginador por livro (guarda contra laço infinito).
+const int _maxSteps = 10000000;
+
+/// O que a paginação de um livro no `wide` produziu.
+final class BookPagination {
+  /// Cria o resultado.
+  const BookPagination({
+    required this.pages,
+    this.chapters = 0,
+    this.violations = 0,
+    this.violatingChapters = 0,
+    this.exceptions = 0,
+    this.oversized = 0,
+  });
+
+  /// Total de páginas do livro.
+  final int pages;
+
+  /// Capítulos conferidos pelo verificador de conservação.
+  final int chapters;
+
+  /// Falhas de conservação (algo visível sumiu ou se repetiu).
+  final int violations;
+
+  /// Capítulos com ao menos uma falha.
+  final int violatingChapters;
+
+  /// Faltas aceitas pelo verificador (corte de último recurso sob
+  /// `layout.oversizedContent`, imagem ilegível sem `alt`).
+  final int exceptions;
+
+  /// Diagnósticos `layout.oversizedContent` do livro.
+  final int oversized;
+}
+
+/// Pagina [chapters] (os documentos do spine já estilizados) de [book];
+/// [resources] são os recursos do manifest já lidos (fontes desofuscadas).
+typedef BookPaginate = Future<BookPagination> Function(
+  EpubBook book,
+  List<ChapterInput> chapters,
+  Map<String, Uint8List> resources,
+);
+
+/// Resultado da conferência de um capítulo: falhas e faltas aceitas.
+typedef ChapterCheckResult = ({int violations, int exceptions});
+
+/// Confere o capítulo [chapter] paginado em [pages] (congeladas), com os
+/// diagnósticos do layout dele ([diagnostics]).
+typedef ChapterCheck = ChapterCheckResult Function(
+  ChapterInput chapter,
+  List<PageContent> pages,
+  List<Diagnostic> diagnostics,
+);
+
+/// Conferência padrão: o verificador de conservação na página do `wide`.
+ChapterCheckResult conservationCheck(
+  ChapterInput chapter,
+  List<PageContent> pages,
+  List<Diagnostic> diagnostics,
+) {
+  final report = checkConservation(
+    tree: chapter.document.tree,
+    styled: chapter.styled,
+    pages: pages,
+    diagnostics: diagnostics,
+    documentPath: chapter.document.path,
+    paragraphText: _frozenText,
+    viewportWidth: kWidePageWidth,
+    viewportHeight: kWidePageHeight,
+  );
+  return (
+    violations: report.violations.length,
+    exceptions: report.exceptions.length,
+  );
+}
+
+/// Paginador padrão do `wide`: `BookPaginator` com o medidor falso
+/// ([measurer] troca, para testes), página [kWidePageWidth] ×
+/// [kWidePageHeight] em `singlePage`, relógio falso, hifenização pelo
+/// catálogo e `dc:language` como idioma de reserva.
+///
+/// Depois de paginar, percorre as páginas em ordem (cada uma congelada
+/// enquanto está na janela de memória) e confere cada capítulo com o
+/// verificador de conservação, com os diagnósticos do layout daquele
+/// documento.
+///
+/// Um `layout.internalError` (na paginação ou ao refazer as páginas para
+/// a conferência) lança [WideLayoutInternalError] (`crashed`). [check]
+/// troca a conferência de cada capítulo (testes).
+Future<BookPagination> paginateBook(
+  EpubBook book,
+  List<ChapterInput> chapters,
+  Map<String, Uint8List> resources, {
+  TextMeasurer? measurer,
+  ChapterCheck check = conservationCheck,
+}) async {
+  final clock = FakeClock();
+  final sink = CollectingDiagnosticSink();
+  final languages = book.metadata.languages;
+  final paginator = BookPaginator(
+    chapterCount: chapters.length,
+    provider: (i) async => chapters[i],
+    measurer: measurer ?? FakeTextMeasurer(clock: clock),
+    config: const LayoutConfig(
+      viewportWidth: kWidePageWidth,
+      viewportHeight: kWidePageHeight,
+    ),
+    resources: (p) async => resources[p],
+    imageSizes: resolveImageSizes,
+    bookLanguage: languages.isEmpty ? null : languages.first,
+    hyphenators: HyphenationCatalog.forLanguage,
+    sink: sink,
+    clock: clock,
+  );
+  const origin = DocumentPosition(0, 0, 0);
+  for (var steps = 0; ; steps++) {
+    final r = await paginator.step(
+      target: origin,
+      budgetMicros: _unboundedBudgetMicros,
+    );
+    if (r == LayoutStep.complete) break;
+    if (steps > _maxSteps) throw StateError('a paginação não termina');
+  }
+  void internalErrors() {
+    for (final d in sink.diagnostics) {
+      if (d.code == DiagnosticCodes.layoutInternalError) {
+        throw WideLayoutInternalError(d.location ?? '', d.message);
+      }
+    }
+  }
+
+  internalErrors();
+  var violations = 0;
+  var violatingChapters = 0;
+  var exceptions = 0;
+  var checked = 0;
+  final total = paginator.index.length;
+  var n = 0;
+  for (var c = 0; c < chapters.length; c++) {
+    final pages = <PageContent>[];
+    final frozen = Map<MeasuredParagraph, _Frozen>.identity();
+    final count = paginator.index.pageCountOf(c);
+    for (var k = 0; k < count && n < total; k++, n++) {
+      paginator.memory.focus(n);
+      pages.add(_freeze(await paginator.page(n), frozen));
+    }
+    internalErrors();
+    final prefix = '${chapters[c].document.path}#';
+    final r = check(chapters[c], pages, [
+      for (final d in sink.diagnostics)
+        if (d.location?.startsWith(prefix) ?? false) d,
+    ]);
+    checked++;
+    violations += r.violations;
+    if (r.violations > 0) violatingChapters++;
+    exceptions += r.exceptions;
+  }
+  return BookPagination(
+    pages: total,
+    chapters: checked,
+    violations: violations,
+    violatingChapters: violatingChapters,
+    exceptions: exceptions,
+    oversized: sink.diagnostics
+        .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
+        .length,
+  );
+}
+
+/// O paginador emitiu `layout.internalError`: uma exceção inesperada no
+/// layout (bug do Galley).
+final class WideLayoutInternalError implements Exception {
+  /// Cria o erro com o local e a mensagem do diagnóstico.
+  const WideLayoutInternalError(this.location, this.message);
+
+  /// `Diagnostic.location` do diagnóstico.
+  final String location;
+
+  /// `Diagnostic.message` do diagnóstico.
+  final String message;
+
+  @override
+  String toString() =>
+      'erro interno do Galley (layout.internalError) em $location: $message';
+}
+
+PageContent _freeze(PageContent page, Map<MeasuredParagraph, _Frozen> f) =>
+    PageContent(
+      paragraphs: [for (final m in page.paragraphs) f[m] ??= _Frozen(m)],
+      items: page.items,
+      positions: page.positions,
+      clip: page.clip,
+      background: page.background,
+      start: page.start,
+    );
+
+String? _frozenText(MeasuredParagraph p) =>
+    p is _Frozen ? p.text : fakeParagraphText(p);
+
+/// Cópia da geometria (e do texto, no medidor falso) de um parágrafo: a
+/// janela de memória descarta os parágrafos das páginas que ficam para
+/// trás, e o verificador confere o capítulo inteiro de uma vez.
+final class _Frozen implements MeasuredParagraph {
+  _Frozen(MeasuredParagraph m)
+    : width = m.width,
+      height = m.height,
+      lineCount = m.lineCount,
+      _lines = [for (var i = 0; i < m.lineCount; i++) m.lineAt(i)],
+      placeholderBoxes = List.of(m.placeholderBoxes),
+      minIntrinsicWidth = m.minIntrinsicWidth,
+      maxIntrinsicWidth = m.maxIntrinsicWidth,
+      text = fakeParagraphText(m);
+
+  final List<LineInfo> _lines;
+
+  /// Texto do parágrafo (só no medidor falso).
+  final String? text;
+
+  @override
+  final double width;
+  @override
+  final double height;
+  @override
+  final int lineCount;
+  @override
+  final List<LayoutRect> placeholderBoxes;
+  @override
+  final double minIntrinsicWidth;
+  @override
+  final double maxIntrinsicWidth;
+
+  @override
+  LineInfo lineAt(int index) => _lines[index];
+
+  @override
+  int lineNumberAt(int offset) {
+    var lo = 0;
+    var hi = _lines.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (_lines[mid].start <= offset) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  @override
+  void dispose() {}
+}

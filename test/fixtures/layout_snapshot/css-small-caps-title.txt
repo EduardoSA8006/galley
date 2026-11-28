@@ -1,0 +1,12 @@
+### 400.0x576.0
+page 0 lines 3
+  pos 7:0-11 0.00,0.00,168.96,38.40
+  pos 9:0-42 0.00,70.40,352.00,19.20
+  pos 9:42-57 0.00,89.60,120.00,19.20
+diag layout.contentLimited margem negativa que punha o conteúdo acima do topo da página: reduzida
+### 250.0x320.0
+page 0 lines 3
+  pos 7:0-11 0.00,0.00,168.96,38.40
+  pos 9:0-29 0.00,70.40,248.00,19.20
+  pos 9:29-57 0.00,89.60,224.00,19.20
+diag layout.contentLimited margem negativa que punha o conteúdo acima do topo da página: reduzida

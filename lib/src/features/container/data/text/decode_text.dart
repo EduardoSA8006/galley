@@ -40,15 +40,39 @@ String decodeText(Uint8List bytes) {
 /// Junta os pares de bytes a partir de [start] em unidades UTF-16 (um byte
 /// ímpar no fim é ignorado).
 ///
-/// As unidades vão para um [Uint16List] do tamanho exato, não para uma lista
-/// que cresce: em documentos grandes, a lista crescente realocava um array de
-/// 8 bytes por unidade várias vezes, e essas alocações grandes disparavam
-/// mark-sweeps do heap velho, cujo custo cresce com o tamanho do programa.
+/// Caso comum (texto ocidental): todas as unidades em U+0000..U+00FF, isto é,
+/// todo byte alto é zero. Aí os bytes baixos vão para um [Uint8List] e o
+/// `String.fromCharCodes` desse tipo copia direto para uma string de 1 byte.
+/// Passar um [Uint16List] ao `String.fromCharCodes` varre e copia as
+/// unidades chamando `[]` por elemento pela tabela de despacho
+/// (`_scanCodeUnits`/`_createOneByteString`): mais lento e sensível ao
+/// layout do código AOT (README do benchmark). Com alguma unidade acima de
+/// U+00FF, as unidades vão para um [Uint16List] do tamanho exato.
+///
+/// Os buffers têm o tamanho exato, não uma lista que cresce: em documentos
+/// grandes, a lista crescente realocava um array de 8 bytes por unidade
+/// várias vezes, e essas alocações grandes disparavam mark-sweeps do heap
+/// velho, cujo custo cresce com o tamanho do programa.
 String _decodeUtf16(Uint8List bytes, int start, {required bool littleEndian}) {
-  final units = Uint16List((bytes.length - start) >> 1);
+  final count = (bytes.length - start) >> 1;
   final hi = littleEndian ? 1 : 0;
   final lo = 1 - hi;
-  for (var u = 0, i = start; u < units.length; u++, i += 2) {
+  var wide = false;
+  for (var u = 0, i = start + hi; u < count; u++, i += 2) {
+    if (bytes[i] != 0) {
+      wide = true;
+      break;
+    }
+  }
+  if (!wide) {
+    final latin = Uint8List(count);
+    for (var u = 0, i = start + lo; u < count; u++, i += 2) {
+      latin[u] = bytes[i];
+    }
+    return String.fromCharCodes(latin);
+  }
+  final units = Uint16List(count);
+  for (var u = 0, i = start; u < count; u++, i += 2) {
     units[u] = (bytes[i + hi] << 8) | bytes[i + lo];
   }
   return String.fromCharCodes(units);

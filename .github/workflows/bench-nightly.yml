@@ -6,10 +6,11 @@
 # BENCHER_API_KEY, e eles não fazem checkout nem executam código do
 # repositório: baixam os BMFs e chamam a CLI do Bencher.
 #
-# Testbeds no Bencher (branch main): instruções em `github-ubuntu-valgrind`
-# e A/B em `github-ubuntu-ab`, os mesmos do PR, para que o
-# `--start-point main` do PR traga este histórico; compare, size, wide e
-# docdiff (só do noturno) em `github-ubuntu-nightly`.
+# Testbeds no Bencher (branch main): instruções em `github-ubuntu-valgrind`,
+# A/B em `github-ubuntu-ab` e o layout com o medidor real (informativo) em
+# `github-ubuntu-flutter`, os mesmos do PR, para que o `--start-point main`
+# do PR traga este histórico; compare, size, wide e docdiff (só do noturno)
+# em `github-ubuntu-nightly`.
 #
 # O `wide` (corpus amplo, downloads longos) roda só no agendamento e no
 # disparo manual, nunca a cada push.
@@ -114,7 +115,7 @@ jobs:
           # Base sem benchmark/ (primeiro commit): mede só o head.
           base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
           dart run tool/bench.dart ab \
-            --base "$base" --head HEAD --rounds 31 \
+            --base "$base" --head HEAD --rounds 32 --layout-variants 4 \
             --out "$RUNNER_TEMP/out/bmf.json" \
             --report "$RUNNER_TEMP/out/report.md"
       - name: Resumo
@@ -131,6 +132,58 @@ jobs:
         if: always()
         with:
           name: nightly-ab
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Layout com o medidor real (app Linux em perfil, sob xvfb-run), só do
+  # head: histórico informativo, nunca reprova por desempenho.
+  flutter-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Dependências do Linux desktop
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev xvfb
+      - name: Dependências do benchmark
+        working-directory: benchmark
+        run: dart pub get
+      - name: Layout com o medidor real (informativo)
+        working-directory: benchmark
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          # Só o head: a base é o commit raiz, que não tem
+          # benchmark/flutter_layout/ (o modo pula a compilação dela e põe
+          # tudo como `added`; mesmo truque do `ab` acima).
+          base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+          dart run tool/bench.dart flutter-layout \
+            --base "$base" --head HEAD \
+            --out "$RUNNER_TEMP/out/bmf.json" \
+            --report "$RUNNER_TEMP/out/report.md"
+      - name: Resumo
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/out/report.md" ]; then
+            cat "$RUNNER_TEMP/out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)
+          echo "CPU do runner: $cpu"
+          printf '\nCPU do runner: %s\n' "$cpu" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: nightly-flutter-layout
           path: ${{ runner.temp }}/out/
           if-no-files-found: warn
           retention-days: 30
@@ -313,8 +366,8 @@ jobs:
 
   # Robustez no corpus amplo (300 livros do Project Gutenberg). A primeira
   # execução sem cache baixa tudo do espelho (pode levar ~1,5 h); depois o
-  # cache cobre. Só `crashed` reprova. Job independente: não atrasa os demais
-  # nem o envio deles.
+  # cache cobre. Reprovam `crashed` e falha de conservação. Job
+  # independente: não atrasa os demais nem o envio deles.
   wide:
     # Só no agendamento e no disparo manual: a cada push na `main`, a
     # primeira carga a frio sobrecarregaria o espelho.
@@ -388,7 +441,7 @@ jobs:
   # repositório. Instruções e A/B nos mesmos testbeds do PR.
   upload:
     name: upload (${{ matrix.kind }})
-    needs: [instructions, ab, compare, size, docdiff]
+    needs: [instructions, ab, flutter-layout, compare, size, docdiff]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -400,6 +453,8 @@ jobs:
             testbed: github-ubuntu-valgrind
           - kind: ab
             testbed: github-ubuntu-ab
+          - kind: flutter-layout
+            testbed: github-ubuntu-flutter
           - kind: compare
             testbed: github-ubuntu-nightly
           - kind: size

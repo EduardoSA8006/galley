@@ -5,6 +5,7 @@ import 'package:galley_benchmark/src/corpus/pg_wide.dart';
 import 'package:galley_benchmark/src/modes/ab.dart';
 import 'package:galley_benchmark/src/modes/compare.dart';
 import 'package:galley_benchmark/src/modes/docdiff.dart';
+import 'package:galley_benchmark/src/modes/flutter_layout.dart';
 import 'package:galley_benchmark/src/modes/instructions.dart';
 import 'package:galley_benchmark/src/modes/build.dart' show repoRoot;
 import 'package:galley_benchmark/src/modes/local.dart';
@@ -23,10 +24,24 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   usa `--base bench-baseline --threshold 0.10`) e com 2 se os checksums
 ///   da base e do head divergirem.
 /// - `ab`: comparação de tempo de parede entre `--base` e `--head`, em
-///   `--rounds` rodadas intercaladas (padrão 15) e IC 95% bootstrap da razão
-///   das medianas. Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
+///   `--rounds` rodadas intercaladas (padrão 16) e IC 95% bootstrap da razão
+///   das medianas. Cada lado é compilado em `--layout-variants` deslocamentos
+///   de código (padrão 4; a rodada i usa o deslocamento i mod n) e a razão é
+///   a das medianas das medianas por deslocamento, com bootstrap
+///   estratificado; `--layout-variants 1` é o gate antigo. `--rounds` precisa
+///   ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`.
+///   Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
 ///   Sai com 1 se o IC de algum benchmark fica inteiro acima de +5%, com 2
 ///   se os checksums divergem e com 70 em falha.
+/// - `flutter-layout`: layout com o medidor real (`dart:ui`), informativo.
+///   Compila o app de `benchmark/flutter_layout/` em perfil
+///   (`flutter build linux --profile`) em `--base` e `--head` e compara o
+///   tempo em `--rounds` rodadas intercaladas (padrão 9), com a estatística
+///   do `ab` (IC 95% bootstrap da razão das medianas). Sem display, roda o
+///   app sob `xvfb-run -a`. Aceita `--out` (BMF `wall-time-ns` e, no
+///   `flutter/steps-4ms`, `count` dos estouros e o maior passo) e
+///   `--report`. **Nunca reprova**: sai com 0 mesmo com `regressed` e com
+///   70 só em falha de medição.
 /// - `local`: mede o checkout atual na máquina do mantenedor (tempo absoluto,
 ///   RSS de pico e instruções nativas com `perf`) em livros sintéticos de 50 e
 ///   300 MiB, no corpus público e no privado (`GALLEY_PRIVATE_CORPUS`,
@@ -48,12 +63,13 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///
 /// - `wide`: robustez no corpus amplo do Project Gutenberg
 ///   (`corpus/pg-wide.json`, 300 livros; cache em `.corpus-cache/pg-wide/`):
-///   abre cada livro, lê todos os recursos do manifest e parseia os
-///   documentos do spine (os do modo tolerante são contados), classificando em
+///   abre cada livro, lê todos os recursos do manifest, parseia e estiliza
+///   os documentos do spine (os do modo tolerante são contados) e pagina o
+///   spine conferindo a conservação de elementos, classificando em
 ///   `ok`, `diagnostics-error`, `failed`, `crashed`, `drift` e `unavailable`.
-///   Aceita `--out` (BMF com `wide/<classe>`) e `--report`. Sai com 1
-///   **só** se houver `crashed` (bug do Galley) e com 70 em falha de
-///   preparação.
+///   Aceita `--out` (BMF com `wide/<classe>`, páginas e conservação) e
+///   `--report`. Sai com 1 se houver `crashed` ou falha de conservação (bug
+///   do Galley) e com 70 em falha de preparação.
 /// - `docdiff`: diferencial de documentos no corpus público
 ///   (`corpus/manifest.json`, cache em `.corpus-cache/`): compara, em cada
 ///   documento do spine, a sequência de eventos da árvore do Galley com a do
@@ -113,7 +129,16 @@ Future<void> main(List<String> args) async {
     ..addOption(
       'rounds',
       defaultsTo: '$defaultRounds',
-      help: 'Rodadas intercaladas por benchmark (≥ 3).',
+      help:
+          'Rodadas intercaladas por benchmark (≥ 3, múltiplo de '
+          '--layout-variants e ≥ 2 × --layout-variants).',
+    )
+    ..addOption(
+      'layout-variants',
+      defaultsTo: '$defaultLayoutVariants',
+      help:
+          'Deslocamentos de código por lado (1 = gate antigo: um executável '
+          'por lado, mediana simples).',
     )
     ..addOption('out', help: 'Arquivo BMF (JSON) de saída.')
     ..addOption('report', help: 'Relatório em Markdown.')
@@ -127,6 +152,21 @@ Future<void> main(List<String> args) async {
       'timeout-minutes',
       defaultsTo: '${defaultAbTimeout.inMinutes}',
       help: 'Tempo máximo de cada execução do bench_runner.',
+    );
+  final flutterLayout = ArgParser()
+    ..addOption('base', mandatory: true, help: 'Ref git da base.')
+    ..addOption('head', mandatory: true, help: 'Ref git do head.')
+    ..addOption(
+      'rounds',
+      defaultsTo: '$defaultFlutterLayoutRounds',
+      help: 'Rodadas intercaladas por benchmark (≥ 3).',
+    )
+    ..addOption('out', help: 'Arquivo BMF (JSON) de saída.')
+    ..addOption('report', help: 'Relatório em Markdown.')
+    ..addOption(
+      'timeout-minutes',
+      defaultsTo: '${defaultFlutterLayoutTimeout.inMinutes}',
+      help: 'Tempo máximo de cada execução do app.',
     );
   final local = ArgParser()
     ..addOption('out', help: 'Arquivo BMF (JSON) de saída.')
@@ -170,11 +210,13 @@ Future<void> main(List<String> args) async {
     ..addCommand('compare', compare)
     ..addCommand('local', local)
     ..addCommand('instructions', instructions)
-    ..addCommand('ab', ab);
+    ..addCommand('ab', ab)
+    ..addCommand('flutter-layout', flutterLayout);
 
   final usages = {
     'instructions': instructions,
     'ab': ab,
+    'flutter-layout': flutterLayout,
     'local': local,
     'compare': compare,
     'size': size,
@@ -188,8 +230,8 @@ Future<void> main(List<String> args) async {
     final command = parsed.command;
     if (command == null) {
       throw const FormatException(
-        'informe o modo (instructions, ab, local, compare, size, wide, '
-        'docdiff ou wide-refresh)',
+        'informe o modo (instructions, ab, flutter-layout, local, compare, '
+        'size, wide, docdiff ou wide-refresh)',
       );
     }
     if (command.name == 'wide') {
@@ -244,10 +286,25 @@ Future<void> main(List<String> args) async {
         upload: command.flag('upload'),
         allowDirty: command.flag('allow-dirty'),
       );
-    } else if (command.name == 'ab') {
+    } else if (command.name == 'flutter-layout') {
       final rounds = int.parse(command.option('rounds')!);
       final minutes = int.parse(command.option('timeout-minutes')!);
       if (rounds < 3) throw const FormatException('rounds < 3');
+      if (minutes < 1) throw const FormatException('timeout-minutes < 1');
+      code = await runFlutterLayout(
+        baseRef: command.option('base')!,
+        headRef: command.option('head')!,
+        rounds: rounds,
+        outPath: command.option('out'),
+        reportPath: command.option('report'),
+        timeout: Duration(minutes: minutes),
+      );
+    } else if (command.name == 'ab') {
+      final rounds = int.parse(command.option('rounds')!);
+      final variants = int.parse(command.option('layout-variants')!);
+      final minutes = int.parse(command.option('timeout-minutes')!);
+      final problem = checkAbRounds(rounds, variants);
+      if (problem != null) throw FormatException(problem);
       if (minutes < 1) throw const FormatException('timeout-minutes < 1');
       code = await runAb(
         baseRef: command.option('base')!,
@@ -258,6 +315,7 @@ Future<void> main(List<String> args) async {
         only: command.multiOption('bench'),
         shard: Shard.parse(command.option('shard')!),
         timeout: Duration(minutes: minutes),
+        layoutVariants: variants,
       );
     } else {
       final low = int.parse(command.option('low-iterations')!);
@@ -303,7 +361,8 @@ Future<Never> _invalidArgs(
   stderr.writeln(
     'Argumentos inválidos: $message\n'
     'Uso: dart run tool/bench.dart '
-    '<instructions|ab|local|compare|size|wide|docdiff|wide-refresh> [opções]\n'
+    '<instructions|ab|flutter-layout|local|compare|size|wide|docdiff|'
+    'wide-refresh> [opções]\n'
     '${[for (final e in usages.entries) '${e.key}:\n${e.value.usage}'].join('\n')}',
   );
   await stderr.flush();

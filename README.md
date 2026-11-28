@@ -24,7 +24,7 @@ O Galley abre e renderiza livros EPUB 2 e 3 com um motor próprio de estilo e la
 | 2. Benchmark e corpus | ✅ concluído |
 | 3. Documento (XHTML → árvore própria) | ✅ concluído |
 | 4. Estilo (motor CSS + preferências do leitor) | ✅ concluído |
-| 5. Layout e paginação | planejado |
+| 5. Layout e paginação | ✅ concluído |
 | 6. Render e API pública (widget, controller) | planejado |
 | 7. Recursos de leitura (seleção, CFI, busca, TTS) | planejado |
 | 8. Casos difíceis (layout fixo, texto vertical) | planejado |

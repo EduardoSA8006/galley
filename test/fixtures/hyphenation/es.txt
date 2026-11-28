@@ -1,0 +1,51 @@
+# Referência de hifenização (es) gerada pelo oráculo, não à mão.
+# Motor: This is LuaTeX, Version 1.24.0 (TeX Live 2026/Arch Linux)
+# Padrões: hyph-es.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f).
+# Gerado por tool/hyphenation/make_references.sh. Comando: \newlanguage\testlang \language=\testlang
+#   \lefthyphenmin=2 \righthyphenmin=2 \input hyph-es.tex
+#   \showhyphens{<palavra>} (luatex, plain), uma chamada por palavra.
+# Formato: palavra<TAB>hifenização mostrada pelo TeX.
+extraordinario	ex-tra-or-di-na-rio
+corazón	co-ra-zón
+pájaro	pá-ja-ro
+niño	ni-ño
+árbol	ár-bol
+educación	edu-ca-ción
+información	in-for-ma-ción
+murciélago	mur-cié-la-go
+desarrollo	de-sa-rro-llo
+ferrocarril	fe-rro-ca-rril
+otorrinolaringólogo	oto-rri-no-la-rin-gó-lo-go
+pingüino	pin-güino
+el	el
+sí	sí
+año	año
+España	Es-pa-ña
+biblioteca	bi-blio-te-ca
+computadora	compu-tado-ra
+electricidad	elec-tri-ci-dad
+mariposa	ma-ri-po-sa
+felicidad	fe-li-ci-dad
+canción	can-ción
+lápiz	lá-piz
+último	úl-ti-mo
+teléfono	te-lé-fono
+chocolate	cho-co-la-te
+guitarra	gui-ta-rra
+universidad	uni-ver-si-dad
+pequeño	pe-que-ño
+montaña	mon-ta-ña
+Constantinopla	Cons-tan-ti-no-pla
+desafortunadamente	des-afor-tu-na-da-men-te
+reloj	re-loj
+llorar	llo-rar
+caballero	ca-ba-lle-ro
+cigüeña	ci-güe-ña
+hipopótamo	hi-po-pó-ta-mo
+transatlántico	trans-atlán-ti-co
+ojo	ojo
+anticonstitucionalidad	an-ti-cons-ti-tu-cio-na-li-dad
+pa'lante	pa'lan-te
+O'Donnell	O'Don-nell
+d'Artagnan	d'Ar-tag-nan
+mi’extraordinario	mi’ex-tra-or-di-na-rio

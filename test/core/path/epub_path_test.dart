@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/src/features/container/data/path/epub_path.dart';
+import 'package:galley/src/core/path/epub_path.dart';
 
 void main() {
   group('resolveHref', () {

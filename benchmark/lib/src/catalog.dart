@@ -2,6 +2,7 @@ import 'bench.dart';
 import 'suites/container_macro.dart';
 import 'suites/container_micro.dart';
 import 'suites/document_suites.dart';
+import 'suites/layout_suites.dart';
 import 'suites/style_suites.dart';
 
 /// Benchmark vazio, usado para descontar a partida do processo.
@@ -33,6 +34,7 @@ final class Catalog {
     ...containerMacroBenches(),
     ...documentBenches(),
     ...styleBenches(),
+    ...layoutBenches(),
   ];
 
   /// Devolve o benchmark de [id]; lança [ArgumentError] se não existir.

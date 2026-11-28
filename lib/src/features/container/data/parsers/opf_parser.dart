@@ -8,7 +8,7 @@ import '../../domain/models/manifest.dart';
 import '../../domain/models/opf_document.dart';
 import '../../domain/models/rendition.dart';
 import '../../domain/models/spine.dart';
-import '../path/epub_path.dart';
+import '../../../../core/path/epub_path.dart';
 import 'opf_metadata_parser.dart';
 import 'opf_xml.dart';
 

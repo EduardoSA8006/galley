@@ -4,7 +4,7 @@ import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../core/diagnostics/limited_diagnostic_sink.dart';
-import '../../container/data/path/epub_path.dart';
+import '../../../core/path/epub_path.dart';
 import '../domain/document_head.dart';
 import '../domain/document_tree.dart';
 import '../domain/names.dart';

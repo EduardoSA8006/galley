@@ -4,7 +4,7 @@ import 'package:xml/xml.dart';
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
-import '../path/epub_path.dart';
+import '../../../../core/path/epub_path.dart';
 
 const String _location = 'META-INF/encryption.xml';
 

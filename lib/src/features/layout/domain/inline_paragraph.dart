@@ -1,0 +1,1519 @@
+/// Parágrafo de layout (spec §8.3): de um [InlineContentBox] (Task 3) com
+/// os estilos do SP4, monta o [ParagraphSpec] que o medidor mede — trechos
+/// com estilo, recuo da primeira linha, `vertical-align`, ruby, caixas
+/// atômicas e hifenização inserida — e o [SourceMap] que liga cada posição
+/// do texto ao nó da `DocumentTree`.
+library;
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:galley/src/features/layout/domain/layout_style.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/computed_style.dart';
+import 'package:galley/src/features/style/domain/css_value.dart';
+import 'package:galley/src/features/style/domain/properties.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:galley/src/features/style/domain/value_computer.dart'
+    show ValueComputer;
+
+/// Fontes do leitor para o layout.
+///
+/// As famílias calculadas já vêm do SP4 com os nomes internos do livro e as
+/// genéricas mapeadas pelas preferências (`ReaderPreferences.
+/// genericFamilies`, F-13): aqui só se **acrescentam** as famílias de
+/// reserva ([fallbackFamilies]) no fim, para glifos que faltem.
+final class FontContext {
+  /// Contexto com [fallbackFamilies] em ordem de preferência.
+  const FontContext({this.fallbackFamilies = const []});
+
+  /// Famílias de reserva, acrescentadas no fim de toda lista.
+  final List<String> fallbackFamilies;
+
+  /// Nomes das famílias de [families] (genéricas pelo nome, `serif`...)
+  /// seguidos de [fallbackFamilies], sem repetir nomes.
+  List<String> familiesFor(CssFontFamilies families) {
+    final out = <String>[];
+    for (final f in families.families) {
+      if (!out.contains(f.name)) out.add(f.name);
+    }
+    for (final f in fallbackFamilies) {
+      if (!out.contains(f)) out.add(f);
+    }
+    return List.unmodifiable(out);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! FontContext) return false;
+    final a = other.fallbackFamilies;
+    if (a.length != fallbackFamilies.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != fallbackFamilies[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(fallbackFamilies);
+}
+
+/// Ligação entre o texto de um [InlineParagraph] e a `DocumentTree`.
+///
+/// Os U+00AD inseridos pela hifenização, o U+FFFC do recuo e o texto gerado
+/// (`::before`/`::after`) não vêm do documento: valem como o caractere
+/// seguinte que vem. O U+FFFC de ruby, `vertical-align` ou caixa atômica
+/// vale como o elemento (deslocamento 0); a quebra `<br>`, como o `br`.
+///
+/// As posições de origem crescem em ordem de documento ao longo do texto
+/// (nó em pré-ordem, depois deslocamento), o que permite [offsetOf] por
+/// busca binária.
+final class SourceMap {
+  SourceMap._(
+    this._ignored,
+    this._pieceLogical,
+    this._pieceNode,
+    this._pieceStart,
+    this._pieceFixed,
+    this._pieceEnd,
+    this._logicalCount,
+    this._length,
+    this._fallbackNode,
+  );
+
+  /// Posições (no texto do parágrafo) que não vêm do documento, crescentes.
+  final Int32List _ignored;
+
+  /// Trechos contíguos: início lógico (contando só os caracteres que vêm do
+  /// documento), nó, deslocamento no nó e se todo o trecho vale o mesmo
+  /// deslocamento (`1`, para elemento ou expansão de `text-transform`).
+  final Int32List _pieceLogical;
+  final Int32List _pieceNode;
+  final Int32List _pieceStart;
+  final Uint8List _pieceFixed;
+
+  /// Primeiro nó depois da subárvore do elemento de um U+FFFC (−1 nos
+  /// demais trechos).
+  final Int32List _pieceEnd;
+  final int _logicalCount;
+
+  /// Comprimento do texto do parágrafo.
+  final int _length;
+
+  /// Nó de um parágrafo sem nenhum caractere do documento (o bloco).
+  final int _fallbackNode;
+
+  /// Nó da `DocumentTree` do caractere em [offset] (texto, ou o elemento de
+  /// um U+FFFC / `br`).
+  int nodeAt(int offset) {
+    final piece = _pieceAt(offset);
+    return piece < 0 ? _fallbackNode : _pieceNode[piece];
+  }
+
+  /// `true` se o caractere em [offset] vem do documento (não é U+00AD
+  /// inserido pela hifenização, U+FFFC do recuo nem texto gerado).
+  bool fromDocument(int offset) {
+    if (offset < 0 || offset >= _length || _logicalCount == 0) return false;
+    final k = _lowerBound(_ignored, offset);
+    return k >= _ignored.length || _ignored[k] != offset;
+  }
+
+  /// Deslocamento, no texto do nó [nodeAt], do caractere em [offset].
+  int nodeOffsetAt(int offset) {
+    final logical = _logicalAt(offset);
+    if (logical < 0) return 0;
+    final piece = _pieceOfLogical(logical);
+    if (_pieceFixed[piece] != 0) return _pieceStart[piece];
+    return _pieceStart[piece] + logical - _pieceLogical[piece];
+  }
+
+  /// Posição de origem logo depois do caractere em [offset] (o fim,
+  /// excluído, de uma faixa que o inclui): no texto, o caractere seguinte
+  /// do nó; num U+FFFC de elemento, o primeiro nó depois da subárvore; num
+  /// `br` ou expansão, o deslocamento seguinte.
+  ({int node, int offset}) sourceEndAt(int offset) {
+    final logical = _logicalAt(offset);
+    if (logical < 0) return (node: _fallbackNode, offset: 0);
+    final piece = _pieceOfLogical(logical);
+    final end = _pieceEnd[piece];
+    if (end >= 0) return (node: end, offset: 0);
+    final node = _pieceNode[piece];
+    if (_pieceFixed[piece] != 0) {
+      return (node: node, offset: _pieceStart[piece] + 1);
+    }
+    return (
+      node: node,
+      offset: _pieceStart[piece] + logical - _pieceLogical[piece] + 1,
+    );
+  }
+
+  /// Posição no texto do parágrafo da posição de origem ([node],
+  /// [nodeOffset]): o **próximo ponto visível** — o primeiro caractere que
+  /// vem de uma posição a partir dela. Uma âncora vazia, um nó oculto
+  /// (`display: none`) ou um espaço colapsado caem no caractere seguinte;
+  /// dentro de um ruby, `sup` ou caixa atômica, no U+FFFC dele; depois de
+  /// tudo, o fim do texto.
+  int offsetOf(int node, int nodeOffset) {
+    final n = _pieceNode.length;
+    var lo = 0;
+    var hi = n;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      final pn = _pieceNode[mid];
+      final before =
+          pn < node || (pn == node && _pieceStart[mid] <= nodeOffset);
+      if (before) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    final piece = lo - 1;
+    if (piece >= 0) {
+      final start = _pieceLogical[piece];
+      final pieceStart = _pieceStart[piece];
+      if (_pieceFixed[piece] != 0) {
+        final end = _pieceEnd[piece];
+        final covers = end >= 0
+            ? node < end
+            : _pieceNode[piece] == node && nodeOffset == pieceStart;
+        if (covers) return _paragraphOffsetOf(start);
+      } else if (_pieceNode[piece] == node) {
+        final length =
+            (piece + 1 < n ? _pieceLogical[piece + 1] : _logicalCount) - start;
+        if (nodeOffset - pieceStart < length) {
+          return _paragraphOffsetOf(start + nodeOffset - pieceStart);
+        }
+      }
+    }
+    // Próximo trecho visível.
+    if (piece + 1 >= n) return _length;
+    return _paragraphOffsetOf(_pieceLogical[piece + 1]);
+  }
+
+  int _logicalAt(int offset) {
+    if (_logicalCount == 0) return -1;
+    final logical = offset - _lowerBound(_ignored, offset);
+    return logical.clamp(0, _logicalCount - 1);
+  }
+
+  int _pieceAt(int offset) {
+    final logical = _logicalAt(offset);
+    return logical < 0 ? -1 : _pieceOfLogical(logical);
+  }
+
+  int _pieceOfLogical(int logical) {
+    var lo = 0;
+    var hi = _pieceLogical.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_pieceLogical[mid] <= logical) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo - 1;
+  }
+
+  /// Posição no texto do [logical]-ésimo caractere que vem do documento.
+  int _paragraphOffsetOf(int logical) {
+    // `_ignored[k] − k` é não decrescente: conta os ignorados antes dele.
+    var lo = 0;
+    var hi = _ignored.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_ignored[mid] - mid <= logical) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return logical + lo;
+  }
+
+  static int _lowerBound(Int32List list, int value) {
+    var lo = 0;
+    var hi = list.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (list[mid] < value) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+}
+
+/// Base e anotação de um ruby, já como parágrafos (medidos em linha única),
+/// e a ligação do texto da base com o documento (a anotação é texto gerado).
+typedef RubyText = ({
+  ParagraphSpec base,
+  SourceMap baseSource,
+  ParagraphSpec annotation,
+});
+
+/// Tamanho de uma caixa atômica em linha (imagem, `inline-block`), dado
+/// pelo chamador; [baseline] é a distância do topo à linha de base.
+typedef AtomicSize = ({double width, double height, double baseline}) Function(
+  AtomicSegment segment,
+);
+
+/// Parágrafo de layout pronto para medir.
+///
+/// Cada U+FFFC de [spec] tem um placeholder; o `ref` dele aponta para:
+/// [atomics] (`image`/`inlineBlock`), [rubies] e [rubyTexts] (`ruby`) ou
+/// [shifted] (`verticalAlign`); o do recuo é −1.
+final class InlineParagraph {
+  /// Cria o parágrafo; use [buildInlineParagraph].
+  InlineParagraph({
+    required this.spec,
+    required this.source,
+    required this.atomics,
+    required this.rubies,
+    required this.rubyTexts,
+    required this.shifted,
+    required this.shiftedSources,
+    required this.indent,
+    this.firstLineStyle,
+    this.noWrap = false,
+  });
+
+  /// O parágrafo a medir.
+  final ParagraphSpec spec;
+
+  /// Texto do [spec] ↔ posições do documento.
+  final SourceMap source;
+
+  /// Caixas atômicas em linha, na ordem dos placeholders delas.
+  final List<AtomicSegment> atomics;
+
+  /// Rubis, na ordem dos placeholders deles.
+  final List<RubySegment> rubies;
+
+  /// Base e anotação de cada ruby (paralelo a [rubies]), para a pintura.
+  final List<RubyText> rubyTexts;
+
+  /// Trechos com `vertical-align` deslocado (`super`, `sub`, comprimento),
+  /// cada um um parágrafo de uma linha pintado dentro do seu placeholder.
+  final List<ParagraphSpec> shifted;
+
+  /// Ligação do texto de cada trecho de [shifted] com o documento
+  /// (paralelo a ele).
+  final List<SourceMap> shiftedSources;
+
+  /// Deslocamento que o bloco aplica à primeira linha: o `text-indent`
+  /// **negativo** (o positivo já está no placeholder `indent`); 0 sem recuo
+  /// negativo.
+  final double indent;
+
+  /// Estilo do `::first-line` do bloco, para a primeira linha (Task 6);
+  /// `null` sem pseudo-elemento ou se a caixa não abre o bloco.
+  final TextStyleSpec? firstLineStyle;
+
+  /// O mesmo parágrafo quebrando linhas ([noWrap] falso): o layout de
+  /// blocos não deixa a linha passar da área (o texto não pode sair da
+  /// página); [noWrap] segue valendo para as larguras intrínsecas.
+  ///
+  /// Os U+00A0 em [spaces] (os que eram espaço no documento — `nowrap` e
+  /// `pre` trocam o espaço por U+00A0) voltam a ser espaço: a linha quebra
+  /// primeiro neles (como `pre-wrap`) e, no meio de uma palavra, só quando
+  /// ela sozinha não cabe. Um U+00A0 do próprio documento segue inquebrável.
+  InlineParagraph wrapping(bool Function(int offset) spaces) {
+    final text = spec.text;
+    final units = text.codeUnits.toList();
+    var changed = false;
+    for (var i = 0; i < units.length; i++) {
+      if (units[i] == _nbsp && spaces(i)) {
+        units[i] = _space;
+        changed = true;
+      }
+    }
+    final s = !changed
+        ? spec
+        : ParagraphSpec(
+            text: String.fromCharCodes(units),
+            runs: spec.runs,
+            placeholders: spec.placeholders,
+            direction: spec.direction,
+            align: spec.align,
+            baseStyle: spec.baseStyle,
+          );
+    return InlineParagraph(
+      spec: s,
+      source: source,
+      atomics: atomics,
+      rubies: rubies,
+      rubyTexts: rubyTexts,
+      shifted: shifted,
+      shiftedSources: shiftedSources,
+      indent: indent,
+      firstLineStyle: firstLineStyle,
+    );
+  }
+
+  /// O mesmo parágrafo com o recuo positivo da primeira linha (o
+  /// placeholder `indent`) de no máximo [max] px; ele mesmo se já cabe.
+  InlineParagraph withPositiveIndentAtMost(double max) {
+    final ps = spec.placeholders;
+    final i = ps.indexWhere((p) => p.kind == PlaceholderKind.indent);
+    if (i < 0 || ps[i].width <= max) return this;
+    final old = ps[i];
+    final list = [...ps];
+    list[i] = PlaceholderSpec(
+      width: max < 0 ? 0 : max,
+      height: old.height,
+      baselineOffset: old.baselineOffset,
+      kind: old.kind,
+      ref: old.ref,
+    );
+    return InlineParagraph(
+      spec: ParagraphSpec(
+        text: spec.text,
+        runs: spec.runs,
+        placeholders: List.unmodifiable(list),
+        direction: spec.direction,
+        align: spec.align,
+        baseStyle: spec.baseStyle,
+      ),
+      source: source,
+      atomics: atomics,
+      rubies: rubies,
+      rubyTexts: rubyTexts,
+      shifted: shifted,
+      shiftedSources: shiftedSources,
+      indent: indent,
+      firstLineStyle: firstLineStyle,
+      noWrap: noWrap,
+    );
+  }
+
+  /// O mesmo parágrafo com o recuo negativo da primeira linha [indent]
+  /// (limitado pelo layout à área de conteúdo).
+  InlineParagraph withIndent(double indent) => InlineParagraph(
+    spec: spec,
+    source: source,
+    atomics: atomics,
+    rubies: rubies,
+    rubyTexts: rubyTexts,
+    shifted: shifted,
+    shiftedSources: shiftedSources,
+    indent: indent,
+    firstLineStyle: firstLineStyle,
+    noWrap: noWrap,
+  );
+
+  /// O bloco não quebra linhas sozinho (`white-space: nowrap` ou `pre`):
+  /// só as quebras forçadas valem; o layout de linhas mede sem limite de
+  /// largura (o conteúdo que passa do slot é cortado pelo clip da página).
+  final bool noWrap;
+}
+
+/// Monta o parágrafo de layout de [box] com os estilos de [styled] sobre
+/// [tree].
+///
+/// - `white-space`: `normal`/`nowrap`/`pre-line` colapsam espaço (tab e LF
+///   viram espaço, exceto o LF de `pre-line`; sequências viram um; espaço
+///   no início e no fim do bloco, e em volta de quebras, some; espaço
+///   depois de espaço entre trechos some); `pre`/`pre-wrap`/`break-spaces`
+///   mantêm tudo; `nowrap`/`pre` trocam o espaço por U+00A0. `<br>` → `\n`.
+///   `text-transform` é aplicado aqui.
+/// - Recuo (`text-indent`, % de [containingWidth]) só se a caixa abre o
+///   bloco: U+FFFC inicial com placeholder `indent`; negativo → largura 0 e
+///   [InlineParagraph.indent] negativo.
+/// - `vertical-align: super`/`sub`/comprimento: o trecho é medido à parte
+///   (largura e altura de uma linha) e embutido como placeholder
+///   `verticalAlign` com a base a `ascent + fs/3`, `ascent − fs/5` ou
+///   `ascent + valor` (fs = tamanho da fonte do pai); `top`, `middle`,
+///   `bottom` e `text-*` valem como `baseline`. Dentro do trecho, outro
+///   deslocamento vale como `baseline`.
+/// - Ruby: placeholder com `max(base, anotação)` de largura, a soma das
+///   alturas e a base a `altura da anotação + ascent da base`.
+/// - Caixas atômicas: placeholder com o tamanho de [atomicSize] (0×0 sem
+///   ele).
+/// - Hifenização: com `hyphens: auto`, U+00AD inseridos por trecho de texto
+///   pelo hifenizador do idioma do elemento (`xml:lang`/`lang` mais
+///   próximo; senão [bookLanguage]; sem idioma, nada) vindo de
+///   [hyphenation] (sem ele, `auto` vale como `manual`); `none` tira os
+///   U+00AD do texto. Não hifeniza texto que não quebra (`nowrap`, `pre`).
+///
+/// `vw`/`vh` (também dentro de `calc()`) em `text-indent`,
+/// `letter-spacing`, `word-spacing` e `vertical-align` são sobre
+/// [viewportWidth] × [viewportHeight] — as mesmas bases do SP4 (a página
+/// do `StyleEnvironment`).
+///
+/// Um U+FFFC do próprio texto do livro (ou de texto gerado) vira U+FFFD:
+/// no texto do parágrafo, todo U+FFFC é um placeholder.
+///
+/// Uma quebra forçada no fim da caixa (`<br>` final, `\n` final de `pre`)
+/// só termina a linha corrente, sem linha vazia (como no navegador); duas
+/// seguidas geram uma linha vazia.
+///
+/// Simplificações: a decoração de texto se propaga só dos elementos em
+/// linha abertos na caixa (e do bloco); `%` de `word-spacing` é sobre 1/4
+/// em (a largura típica do espaço).
+InlineParagraph buildInlineParagraph(
+  InlineContentBox box,
+  StyledDocument styled,
+  DocumentTree tree, {
+  required double containingWidth,
+  required double viewportWidth,
+  required double viewportHeight,
+  required FontContext fonts,
+  required TextMeasurer measurer,
+  String? bookLanguage,
+  HyphenationContext? hyphenation,
+  required DiagnosticSink sink,
+  AtomicSize? atomicSize,
+  void Function(int node)? onLimited,
+}) {
+  final ctx = _Context(
+    tree: tree,
+    styled: styled,
+    fonts: fonts,
+    measurer: measurer,
+    bookLanguage: bookLanguage,
+    hyphenation: hyphenation,
+    sink: sink,
+    atomicSize: atomicSize,
+    blockNode: box.node,
+    viewportWidth: viewportWidth,
+    viewportHeight: viewportHeight,
+  );
+  final paragraph = ctx.build(box, containingWidth);
+  if (ctx.spacingLimited) onLimited?.call(box.node);
+  return paragraph;
+}
+
+/// Menor `letter-spacing`, em em (Ruling T17b): heurística — sem as
+/// métricas dos glifos não dá para garantir avanço ≥ 0 em cada glifo; −0,4
+/// em mantém os títulos apertados reais (−0,3 em, Ruling T17c: nada muda
+/// em conteúdo normal) e impede o caso extremo (−100 px) de levar a linha
+/// a largura negativa. Registrado em docs/PENDENCIAS.md.
+const double kMinLetterSpacingEm = -0.4;
+
+/// Avanço suposto do espaço, em em, para limitar o `word-spacing`: espaço
+/// + `letter-spacing` + `word-spacing` nunca abaixo de 0 (Ruling T17b).
+const double kSpaceAdvanceEm = 0.25;
+
+// ------------------------------------------------------------------ interno
+
+const int _space = 0x20;
+const int _tab = 0x09;
+const int _lf = 0x0A;
+const int _cr = 0x0D;
+const int _ff = 0x0C;
+const int _nbsp = 0xA0;
+const int _shy = 0x00AD;
+const int _objectReplacement = 0xFFFC;
+
+/// U+FFFD: substitui um U+FFFC que vem do texto do livro.
+const int _replacement = 0xFFFD;
+
+/// Estado compartilhado por um parágrafo e os seus sub-parágrafos (ruby,
+/// `vertical-align`).
+final class _Context {
+  _Context({
+    required this.tree,
+    required this.styled,
+    required this.fonts,
+    required this.measurer,
+    required this.bookLanguage,
+    required this.hyphenation,
+    required this.sink,
+    required this.atomicSize,
+    required this.blockNode,
+    required this.viewportWidth,
+    required this.viewportHeight,
+  }) : blockStyleIndex = _styleIndexOf(styled, blockNode),
+       _xmlLang = tree.names.lookup(Namespaces.xml, 'lang'),
+       _htmlLang = tree.names.lookup(Namespaces.none, 'lang');
+
+  final DocumentTree tree;
+  final StyledDocument styled;
+  final FontContext fonts;
+  final TextMeasurer measurer;
+  final String? bookLanguage;
+  final HyphenationContext? hyphenation;
+  final DiagnosticSink sink;
+  final AtomicSize? atomicSize;
+
+  /// Elemento do bloco.
+  final int blockNode;
+
+  /// Base de `vw` (a mesma do SP4: a largura da página do
+  /// `StyleEnvironment`).
+  final double viewportWidth;
+
+  /// Base de `vh`.
+  final double viewportHeight;
+
+  /// [v] em px (`%` sobre [percentBase], `vw`/`vh` sobre a página); 0 se
+  /// não for comprimento ou não for finito.
+  double length(CssValue v, double percentBase) {
+    final px = resolveLength(
+      v,
+      percentBase: percentBase,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
+    );
+    return px.isFinite ? px : 0;
+  }
+
+  /// Estilo do bloco ou −1 (vale o estilo inicial).
+  final int blockStyleIndex;
+
+  final int? _xmlLang;
+  final int? _htmlLang;
+
+  /// Algum `letter-spacing`/`word-spacing` negativo foi reduzido.
+  bool spacingLimited = false;
+
+  final List<AtomicSegment> atomics = [];
+  final List<RubySegment> rubies = [];
+  final List<RubyText> rubyTexts = [];
+  final List<ParagraphSpec> shifted = [];
+  final List<SourceMap> shiftedSources = [];
+
+  final Map<int, String?> _declaredLang = {};
+  final Map<(int, int, String?), TextStyleSpec> _specs = {};
+
+  static ComputedStyle? _initial;
+
+  static int _styleIndexOf(StyledDocument styled, int node) {
+    if (node < 0 || node >= styled.elementStyles.length) return -1;
+    return styled.elementStyles[node];
+  }
+
+  ComputedStyle styleAt(int index) {
+    if (index >= 0) return styled.styles[index];
+    if (blockStyleIndex >= 0) return styled.styles[blockStyleIndex];
+    return _initial ??= ComputedStyle(ValueComputer.initialValues);
+  }
+
+  /// `xml:lang`/`lang` declarado no elemento mais próximo (aparado; `''` =
+  /// idioma desconhecido declarado), ou `null` sem declaração. Guarda o
+  /// resultado em todo o caminho percorrido: custo amortizado linear.
+  String? _declared(int element) {
+    final path = <int>[];
+    String? found;
+    for (
+      var n = element;
+      n >= 0 && tree.kindOf(n) == NodeKind.element;
+      n = tree.parentOf(n)
+    ) {
+      if (_declaredLang.containsKey(n)) {
+        found = _declaredLang[n];
+        break;
+      }
+      path.add(n);
+      final xml = _xmlLang;
+      final html = _htmlLang;
+      final value =
+          (xml == null ? null : tree.attributeById(n, xml)) ??
+          (html == null ? null : tree.attributeById(n, html));
+      if (value != null) {
+        found = value.trim();
+        break;
+      }
+    }
+    for (final n in path) {
+      _declaredLang[n] = found;
+    }
+    return found;
+  }
+
+  /// Idioma efetivo de [element]: o declarado; sem declaração, o do livro;
+  /// `lang=""` → nenhum.
+  String? languageOf(int element) {
+    final declared = element < 0 ? null : _declared(element);
+    if (declared == null) return bookLanguage;
+    return declared.isEmpty ? null : declared;
+  }
+
+  TextStyleSpec specOf(int styleIndex, int decoration, String? lang) {
+    final key = (styleIndex, decoration, lang);
+    return _specs[key] ??= _buildSpec(styleAt(styleIndex), decoration, lang);
+  }
+
+  TextStyleSpec _buildSpec(ComputedStyle s, int decoration, String? lang) {
+    final fontSize = _px(s[PropertyId.fontSize]);
+    final weight = s[PropertyId.fontWeight];
+    final style = _keyword(s[PropertyId.fontStyle]);
+    final lineHeight = s[PropertyId.lineHeight];
+    final color = s[PropertyId.color];
+    // Espaçamentos negativos limitados: nenhum avanço de glifo ou de espaço
+    // abaixo de 0 (senão a linha teria largura negativa e o texto sairia da
+    // caixa dela — Ruling T17b).
+    final size = fontSize.isFinite && fontSize > 0 ? fontSize : 0.0;
+    var letterSpacing = length(s[PropertyId.letterSpacing], fontSize);
+    final minLetter = kMinLetterSpacingEm * size;
+    if (letterSpacing < minLetter) {
+      letterSpacing = minLetter;
+      spacingLimited = true;
+    }
+    var wordSpacing = length(s[PropertyId.wordSpacing], fontSize / 4);
+    final minWord = math.min(0.0, -(kSpaceAdvanceEm * size + letterSpacing));
+    if (wordSpacing < minWord) {
+      wordSpacing = minWord;
+      spacingLimited = true;
+    }
+    return TextStyleSpec(
+      fontFamilies: fonts.familiesFor(
+        s[PropertyId.fontFamily] as CssFontFamilies,
+      ),
+      fontSize: fontSize,
+      fontWeight: switch (weight) {
+        CssNumber(:final value) => value.round().clamp(1, 1000),
+        CssKeyword(id: CssKeywords.bold) => 700,
+        _ => 400,
+      },
+      italic: style == CssKeywords.italic || style == CssKeywords.oblique,
+      letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
+      lineHeight: switch (lineHeight) {
+        CssNumber(:final value) => value,
+        CssLength(:final px) when fontSize > 0 => px / fontSize,
+        _ => null,
+      },
+      decorationLines: decoration,
+      decorationStyle: _keyword(s[PropertyId.textDecorationStyle]),
+      color: color is CssColor ? color.argb : 0xFF000000,
+      fontFeatures: _features(s),
+      locale: lang,
+    );
+  }
+
+  // ------------------------------------------------------------ montagem
+
+  InlineParagraph build(InlineContentBox box, double containingWidth) {
+    final block = styleAt(blockStyleIndex);
+    final blockLang = languageOf(box.node);
+    final blockDeco = _decorationOf(block);
+    final baseStyle = specOf(blockStyleIndex, blockDeco, blockLang);
+    final sink = _TextSink(track: true);
+
+    var indent = 0.0;
+    if (box.startsBlock) {
+      final v = length(block[PropertyId.textIndent], containingWidth);
+      if (v != 0) {
+        sink
+          ..unit(_objectReplacement, baseStyle)
+          ..ignore()
+          ..placeholders.add(
+            PlaceholderSpec(
+              width: v > 0 ? v : 0,
+              height: 0,
+              baselineOffset: 0,
+              kind: PlaceholderKind.indent,
+            ),
+          );
+        if (v < 0) indent = v;
+      }
+    }
+
+    _Flow(
+      this,
+      sink,
+      blockStyleIndex,
+      blockDeco,
+      box.node,
+    ).run(box.segments, 0, box.segments.length, allowShift: true);
+    sink.dropTrailingLineFeed();
+
+    final firstLineIndex = box.startsBlock ? box.firstLineStyle : null;
+    return InlineParagraph(
+      spec: sink.toSpec(
+        direction: _direction(block),
+        align: _align(block, box.node),
+        baseStyle: baseStyle,
+      ),
+      source: sink.toSourceMap(box.node),
+      atomics: List.unmodifiable(atomics),
+      rubies: List.unmodifiable(rubies),
+      rubyTexts: List.unmodifiable(rubyTexts),
+      shifted: List.unmodifiable(shifted),
+      shiftedSources: List.unmodifiable(shiftedSources),
+      indent: indent,
+      firstLineStyle: firstLineIndex == null
+          ? null
+          : specOf(firstLineIndex, blockDeco, blockLang),
+      noWrap: switch (_keyword(block[PropertyId.whiteSpace])) {
+        CssKeywords.nowrap || CssKeywords.pre => true,
+        _ => false,
+      },
+    );
+  }
+
+  TextAlignSpec _align(ComputedStyle block, int node) {
+    var id = _keyword(block[PropertyId.textAlign]);
+    var direction = block;
+    if (id == CssKeywords.matchParent) {
+      final parent = tree.parentOf(node);
+      final ps = _styleIndexOf(styled, parent);
+      if (ps < 0) {
+        id = CssKeywords.start;
+      } else {
+        direction = styled.styles[ps];
+        id = _keyword(direction[PropertyId.textAlign]);
+        final rtl = _direction(direction) == TextDirectionSpec.rtl;
+        if (id == CssKeywords.start) {
+          id = rtl ? CssKeywords.right : CssKeywords.left;
+        } else if (id == CssKeywords.end) {
+          id = rtl ? CssKeywords.left : CssKeywords.right;
+        }
+      }
+    }
+    return switch (id) {
+      CssKeywords.end => TextAlignSpec.end,
+      CssKeywords.left => TextAlignSpec.left,
+      CssKeywords.right => TextAlignSpec.right,
+      CssKeywords.center => TextAlignSpec.center,
+      CssKeywords.justify => TextAlignSpec.justify,
+      _ => TextAlignSpec.start,
+    };
+  }
+
+  /// Primeiro nó (pré-ordem) depois da subárvore de [element].
+  int subtreeEnd(int element) {
+    for (var n = element; n >= 0; n = tree.parentOf(n)) {
+      final next = tree.nextSiblingOf(n);
+      if (next >= 0) return next;
+    }
+    return tree.nodeCount;
+  }
+
+  /// Mede [spec] numa linha só: largura, altura e ascent da 1ª linha.
+  ({double width, double height, double ascent}) measureLine(
+    ParagraphSpec spec,
+  ) {
+    final m = measurer.layout(spec, double.infinity);
+    try {
+      return (
+        width: m.maxIntrinsicWidth,
+        height: m.height,
+        ascent: m.lineAt(0).baseline,
+      );
+    } finally {
+      m.dispose();
+    }
+  }
+}
+
+TextDirectionSpec _direction(ComputedStyle s) =>
+    _keyword(s[PropertyId.direction]) == CssKeywords.rtl
+    ? TextDirectionSpec.rtl
+    : TextDirectionSpec.ltr;
+
+int _keyword(CssValue v) => v is CssKeyword ? v.id : -1;
+
+double _px(CssValue v) => v is CssLength ? v.px : 0;
+
+/// Máscara de `text-decoration-line`: 1 sublinhado, 2 sobrelinha, 4
+/// tachado.
+int _decorationOf(ComputedStyle s) {
+  final v = s[PropertyId.textDecorationLine];
+  var mask = 0;
+  void add(CssValue item) {
+    mask |= switch (_keyword(item)) {
+      CssKeywords.underline => 1,
+      CssKeywords.overline => 2,
+      CssKeywords.lineThrough => 4,
+      _ => 0,
+    };
+  }
+
+  if (v is CssList) {
+    v.items.forEach(add);
+  } else {
+    add(v);
+  }
+  return mask;
+}
+
+/// Recursos OpenType de `font-variant` e `font-variant-numeric`.
+List<String> _features(ComputedStyle s) {
+  final out = <String>[];
+  void add(CssValue item) {
+    switch (_keyword(item)) {
+      case CssKeywords.smallCaps:
+        out.add('smcp');
+      case CssKeywords.allSmallCaps:
+        out.addAll(const ['smcp', 'c2sc']);
+      case CssKeywords.petiteCaps:
+        out.add('pcap');
+      case CssKeywords.allPetiteCaps:
+        out.addAll(const ['pcap', 'c2pc']);
+      case CssKeywords.unicase:
+        out.add('unic');
+      case CssKeywords.titlingCaps:
+        out.add('titl');
+      case CssKeywords.liningNums:
+        out.add('lnum');
+      case CssKeywords.oldstyleNums:
+        out.add('onum');
+      case CssKeywords.proportionalNums:
+        out.add('pnum');
+      case CssKeywords.tabularNums:
+        out.add('tnum');
+      case CssKeywords.diagonalFractions:
+        out.add('frac');
+      case CssKeywords.stackedFractions:
+        out.add('afrc');
+      case CssKeywords.ordinal:
+        out.add('ordn');
+      case CssKeywords.slashedZero:
+        out.add('zero');
+    }
+  }
+
+  for (final p in const [
+    PropertyId.fontVariant,
+    PropertyId.fontVariantNumeric,
+  ]) {
+    final v = s[p];
+    if (v is CssList) {
+      v.items.forEach(add);
+    } else {
+      add(v);
+    }
+  }
+  return out.isEmpty ? const [] : List.unmodifiable(out);
+}
+
+/// Texto em montagem: unidades, trechos de estilo, placeholders e, se
+/// [track], o mapa de origem.
+final class _TextSink {
+  _TextSink({required this.track});
+
+  final bool track;
+  final List<int> units = [];
+  final List<TextRunSpec> runs = [];
+  final List<PlaceholderSpec> placeholders = [];
+  TextStyleSpec? _runStyle;
+  int _runStart = 0;
+
+  final List<int> _ignored = [];
+  final List<int> _pieceLogical = [];
+  final List<int> _pieceNode = [];
+  final List<int> _pieceStart = [];
+  final List<int> _pieceFixed = [];
+  final List<int> _pieceEnd = [];
+  int _logical = 0;
+
+  int get length => units.length;
+
+  /// Acrescenta a unidade [u] com [style]; em seguida chame [source] ou
+  /// [ignore] (quando [track]).
+  void unit(int u, TextStyleSpec style) {
+    final current = _runStyle;
+    if (current == null) {
+      _runStyle = style;
+      _runStart = units.length;
+    } else if (!identical(current, style) && current != style) {
+      runs.add(TextRunSpec(_runStart, units.length, current));
+      _runStyle = style;
+      _runStart = units.length;
+    }
+    units.add(u);
+  }
+
+  /// A última unidade vem de ([node], [offset]); [fixed] = a posição não
+  /// avança com o trecho (elemento, expansão).
+  ///
+  /// [subtreeEnd] (U+FFFC de um elemento) é o primeiro nó depois da
+  /// subárvore dele: posições dentro dela caem no U+FFFC.
+  void source(int node, int offset, {bool fixed = false, int subtreeEnd = -1}) {
+    if (!track) return;
+    final n = _pieceNode.length;
+    final extends_ =
+        !fixed &&
+        subtreeEnd < 0 &&
+        n > 0 &&
+        _pieceFixed[n - 1] == 0 &&
+        _pieceNode[n - 1] == node &&
+        offset == _pieceStart[n - 1] + _logical - _pieceLogical[n - 1];
+    if (!extends_) {
+      _pieceLogical.add(_logical);
+      _pieceNode.add(node);
+      _pieceStart.add(offset);
+      _pieceFixed.add(fixed ? 1 : 0);
+      _pieceEnd.add(subtreeEnd);
+    }
+    _logical++;
+  }
+
+  /// Tira um `\n` final (quebra forçada no fim do bloco não abre linha).
+  void dropTrailingLineFeed() {
+    if (units.isEmpty || units.last != _lf) return;
+    final index = units.length - 1;
+    units.removeLast();
+    if (!track) return;
+    if (_ignored.isNotEmpty && _ignored.last == index) {
+      _ignored.removeLast();
+      return;
+    }
+    _logical--;
+    final n = _pieceLogical.length;
+    if (n > 0 && _pieceLogical[n - 1] == _logical) {
+      _pieceLogical.removeLast();
+      _pieceNode.removeLast();
+      _pieceStart.removeLast();
+      _pieceFixed.removeLast();
+      _pieceEnd.removeLast();
+    }
+  }
+
+  /// A última unidade não vem do documento.
+  void ignore() {
+    if (track) _ignored.add(units.length - 1);
+  }
+
+  ParagraphSpec toSpec({
+    required TextDirectionSpec direction,
+    required TextAlignSpec align,
+    required TextStyleSpec baseStyle,
+  }) {
+    final style = _runStyle;
+    if (style != null && units.length > _runStart) {
+      runs.add(TextRunSpec(_runStart, units.length, style));
+    }
+    _runStyle = null;
+    return ParagraphSpec(
+      text: String.fromCharCodes(units),
+      runs: List.unmodifiable(runs),
+      placeholders: List.unmodifiable(placeholders),
+      direction: direction,
+      align: align,
+      baseStyle: baseStyle,
+    );
+  }
+
+  SourceMap toSourceMap(int fallbackNode) => SourceMap._(
+    Int32List.fromList(_ignored),
+    Int32List.fromList(_pieceLogical),
+    Int32List.fromList(_pieceNode),
+    Int32List.fromList(_pieceStart),
+    Uint8List.fromList(_pieceFixed),
+    Int32List.fromList(_pieceEnd),
+    _logical,
+    units.length,
+    fallbackNode,
+  );
+}
+
+/// Espaço colapsável guardado até se saber se fica (não fica no fim do
+/// bloco, antes de quebra nem depois de outro espaço).
+typedef _Pending = ({int unit, TextStyleSpec style, int node, int offset});
+
+/// Percorre segmentos escrevendo num [_TextSink], com o estado do colapso
+/// de espaço e da pilha de elementos em linha.
+final class _Flow {
+  _Flow(this.ctx, this.out, int baseStyle, int baseDecoration, int baseElement)
+    : _styles = [baseStyle],
+      _elements = [baseElement],
+      _decorations = [baseDecoration];
+
+  final _Context ctx;
+  final _TextSink out;
+
+  /// Pilha dos elementos em linha abertos: estilo, elemento e decoração
+  /// acumulada (a base é o bloco).
+  final List<int> _styles;
+  final List<int> _elements;
+  final List<int> _decorations;
+
+  _Pending? _pending;
+  bool _atLineStart = true;
+  bool _prevWordChar = false;
+
+  int get _currentStyle => _styles.last;
+  int get _currentDecoration => _decorations.last;
+
+  TextStyleSpec _currentSpec() => ctx.specOf(
+    _currentStyle,
+    _currentDecoration,
+    ctx.languageOf(_elements.last),
+  );
+
+  void run(
+    List<InlineSegment> segments,
+    int from,
+    int to, {
+    required bool allowShift,
+  }) {
+    for (var i = from; i < to; i++) {
+      final s = segments[i];
+      switch (s) {
+        case TextSegment(:final node, :final start, :final end, :final style):
+          final base = ctx.tree.textStartOf(node);
+          _text(
+            ctx.tree.text,
+            base + start,
+            base + end,
+            style,
+            ctx.tree.parentOf(node),
+            node,
+            start,
+          );
+        case GeneratedTextSegment(:final text, :final style, :final element):
+          _text(text, 0, text.length, style, element, -1, 0);
+        case AtomicSegment():
+          _atomic(s);
+        case RubySegment():
+          _ruby(s);
+        case LineBreakSegment(:final node):
+          _pending = null;
+          out.unit(_lf, _currentSpec());
+          out.source(node, 0, fixed: true);
+          _atLineStart = true;
+          _prevWordChar = false;
+        case InlineStart(:final element, :final style):
+          if (allowShift && _isShifted(style)) {
+            final end = _matchingEnd(segments, i, to, element);
+            _shift(segments, i + 1, end, element, style);
+            i = end;
+          } else {
+            _push(element, style);
+          }
+        case InlineEnd(:final element):
+          if (_elements.length > 1 && _elements.last == element) {
+            _styles.removeLast();
+            _elements.removeLast();
+            _decorations.removeLast();
+          }
+      }
+    }
+  }
+
+  void _push(int element, int style) {
+    _styles.add(style);
+    _elements.add(element);
+    _decorations.add(_currentDecoration | _decorationOf(ctx.styleAt(style)));
+  }
+
+  static int _matchingEnd(
+    List<InlineSegment> segments,
+    int start,
+    int to,
+    int element,
+  ) {
+    for (var j = start + 1; j < to; j++) {
+      final s = segments[j];
+      if (s is InlineEnd && s.element == element) return j;
+    }
+    return to;
+  }
+
+  bool _isShifted(int style) {
+    final v = ctx.styleAt(style)[PropertyId.verticalAlign];
+    if (v is CssKeyword) {
+      return v.id == CssKeywords.superKeyword || v.id == CssKeywords.sub;
+    }
+    return v is CssLength;
+  }
+
+  void _flushPending() {
+    final p = _pending;
+    if (p == null) return;
+    _pending = null;
+    out.unit(p.unit, p.style);
+    if (p.node < 0) {
+      out.ignore();
+    } else {
+      out.source(p.node, p.offset);
+    }
+  }
+
+  /// Emite um U+FFFC com [placeholder], vindo do elemento [element].
+  void _object(PlaceholderSpec placeholder, int element) {
+    _flushPending();
+    out
+      ..unit(_objectReplacement, _currentSpec())
+      ..placeholders.add(placeholder);
+    if (element >= 0) {
+      out.source(element, 0, fixed: true, subtreeEnd: ctx.subtreeEnd(element));
+    } else {
+      out.ignore();
+    }
+    _atLineStart = false;
+    _prevWordChar = false;
+  }
+
+  void _atomic(AtomicSegment s) {
+    final size = ctx.atomicSize?.call(s);
+    final ref = ctx.atomics.length;
+    ctx.atomics.add(s);
+    _object(
+      PlaceholderSpec(
+        width: _finite(size?.width),
+        height: _finite(size?.height),
+        baselineOffset: _finite(size?.baseline),
+        kind: s.box is ImageBox
+            ? PlaceholderKind.image
+            : PlaceholderKind.inlineBlock,
+        ref: ref,
+      ),
+      s.box.node,
+    );
+  }
+
+  static double _finite(double? v) => v != null && v.isFinite ? v : 0;
+
+  /// Sub-parágrafo de uma linha sobre `segments[from, to)` com o estilo
+  /// [style] (de [element]) aberto, e a ligação do texto dele com o
+  /// documento (para as posições do que ele mostra).
+  (ParagraphSpec, SourceMap) _subParagraph(
+    List<InlineSegment> segments,
+    int from,
+    int to,
+    int element,
+    int style,
+  ) {
+    final sink = _TextSink(track: true);
+    final flow =
+        _Flow(ctx, sink, _currentStyle, _currentDecoration, _elements.last)
+          .._push(element, style)
+          .._prevWordChar = _prevWordChar;
+    // Começa a sub-linha numa base inteira (outro deslocamento dentro dela
+    // vale como `baseline`).
+    flow.run(segments, from, to, allowShift: false);
+    final spec = sink.toSpec(
+      direction: TextDirectionSpec.ltr,
+      align: TextAlignSpec.start,
+      baseStyle: ctx.specOf(
+        style,
+        flow._decorations[1],
+        ctx.languageOf(element),
+      ),
+    );
+    return (spec, sink.toSourceMap(element));
+  }
+
+  void _shift(
+    List<InlineSegment> segments,
+    int from,
+    int to,
+    int element,
+    int style,
+  ) {
+    final parentSize = _px(ctx.styleAt(_currentStyle)[PropertyId.fontSize]);
+    final (spec, source) = _subParagraph(segments, from, to, element, style);
+    final m = ctx.measureLine(spec);
+    final v = ctx.styleAt(style)[PropertyId.verticalAlign];
+    double baseline;
+    if (v is CssKeyword && v.id == CssKeywords.superKeyword) {
+      baseline = m.ascent + parentSize / 3;
+    } else if (v is CssKeyword) {
+      baseline = m.ascent - parentSize / 5;
+    } else {
+      final lh = spec.baseStyle;
+      final lineHeight = (lh.lineHeight ?? 1.2) * lh.fontSize;
+      baseline = m.ascent + ctx.length(v, lineHeight);
+    }
+    final ref = ctx.shifted.length;
+    ctx.shifted.add(spec);
+    ctx.shiftedSources.add(source);
+    _object(
+      PlaceholderSpec(
+        width: m.width,
+        height: m.height,
+        baselineOffset: baseline,
+        kind: PlaceholderKind.verticalAlign,
+        ref: ref,
+      ),
+      element,
+    );
+  }
+
+  void _ruby(RubySegment s) {
+    final rubyStyle = _Context._styleIndexOf(ctx.styled, s.element);
+    final (base, baseSource) = _subParagraph(
+      s.base,
+      0,
+      s.base.length,
+      s.element,
+      rubyStyle,
+    );
+    final annotationSink = _TextSink(track: false);
+    _Flow(
+      ctx,
+      annotationSink,
+      s.annotationStyle,
+      _currentDecoration,
+      s.element,
+    )._text(
+      s.annotation,
+      0,
+      s.annotation.length,
+      s.annotationStyle,
+      s.element,
+      -1,
+      0,
+    );
+    final annotation = annotationSink.toSpec(
+      direction: TextDirectionSpec.ltr,
+      align: TextAlignSpec.start,
+      baseStyle: ctx.specOf(
+        s.annotationStyle,
+        _currentDecoration,
+        ctx.languageOf(s.element),
+      ),
+    );
+    final b = ctx.measureLine(base);
+    final a = ctx.measureLine(annotation);
+    final ref = ctx.rubies.length;
+    ctx.rubies.add(s);
+    ctx.rubyTexts.add((
+      base: base,
+      baseSource: baseSource,
+      annotation: annotation,
+    ));
+    _object(
+      PlaceholderSpec(
+        width: math.max(b.width, a.width),
+        height: b.height + a.height,
+        baselineOffset: a.height + b.ascent,
+        kind: PlaceholderKind.ruby,
+        ref: ref,
+      ),
+      s.element,
+    );
+  }
+
+  /// Trecho `source[start, end)` com o estilo [styleIndex], do elemento
+  /// [element]; [node] ≥ 0 é o nó de texto (deslocamento [nodeStart] no
+  /// início), −1 para texto gerado.
+  void _text(
+    String source,
+    int start,
+    int end,
+    int styleIndex,
+    int element,
+    int node,
+    int nodeStart,
+  ) {
+    final style = ctx.styleAt(styleIndex);
+    final ws = _keyword(style[PropertyId.whiteSpace]);
+    final transform = _keyword(style[PropertyId.textTransform]);
+    final lang = ctx.languageOf(element);
+    final spec = ctx.specOf(
+      styleIndex,
+      _currentDecoration | _decorationOf(style),
+      lang,
+    );
+    final collapse =
+        ws != CssKeywords.pre &&
+        ws != CssKeywords.preWrap &&
+        ws != CssKeywords.breakSpaces;
+    final keepLf = ws != CssKeywords.normal && ws != CssKeywords.nowrap;
+    final nbsp = ws == CssKeywords.nowrap || ws == CssKeywords.pre;
+    final spaceUnit = nbsp ? _nbsp : _space;
+
+    // Unidades do trecho e a origem de cada uma: `offset << 1 | fixo`, ou
+    // −1 para o que não vem do documento.
+    final units = <int>[];
+    final origins = <int>[];
+    var lineStart = _atLineStart;
+    var prevSpace = _pending != null;
+    var trailingSpace = false;
+
+    for (var k = start; k < end; k++) {
+      final c = source.codeUnitAt(k);
+      final offset = node < 0 ? -1 : (nodeStart + k - start) << 1;
+      if (c == _lf && keepLf) {
+        if (trailingSpace) {
+          units.removeLast();
+          origins.removeLast();
+        } else if (units.isEmpty) {
+          _pending = null;
+        }
+        units.add(_lf);
+        origins.add(offset < 0 ? -1 : offset);
+        lineStart = true;
+        prevSpace = false;
+        trailingSpace = false;
+        _prevWordChar = false;
+        continue;
+      }
+      final isSpace =
+          c == _space || c == _tab || c == _lf || c == _cr || c == _ff;
+      if (collapse && isSpace) {
+        if (lineStart || prevSpace) continue;
+        units.add(spaceUnit);
+        origins.add(offset);
+        prevSpace = true;
+        trailingSpace = true;
+        _prevWordChar = false;
+        continue;
+      }
+      lineStart = false;
+      prevSpace = false;
+      trailingSpace = false;
+      if (c == _space && nbsp) {
+        units.add(_nbsp);
+        origins.add(offset);
+        _prevWordChar = false;
+        continue;
+      }
+      if (transform != CssKeywords.uppercase &&
+          transform != CssKeywords.lowercase &&
+          transform != CssKeywords.capitalize) {
+        // Sem transformação: caminho rápido, sem alocar por caractere. Um
+        // U+FFFC do livro vira U+FFFD: o U+FFFC é reservado aos
+        // placeholders (cada um consome o próximo da lista).
+        units.add(c == _objectReplacement ? _replacement : c);
+        origins.add(offset);
+        _prevWordChar = c >= 0xC0 || _isWordChar(c);
+        continue;
+      }
+      // Par substituto inteiro para a transformação.
+      var length = 1;
+      if (c >= 0xD800 &&
+          c <= 0xDBFF &&
+          k + 1 < end &&
+          (source.codeUnitAt(k + 1) & 0xFC00) == 0xDC00) {
+        length = 2;
+      }
+      final original = source.substring(k, k + length);
+      final transformed = _transform(original, transform);
+      _prevWordChar = _isWordChar(c);
+      if (transformed.length == length) {
+        for (var u = 0; u < length; u++) {
+          final t = transformed.codeUnitAt(u);
+          units.add(t == _objectReplacement ? _replacement : t);
+          origins.add(offset < 0 ? -1 : offset + (u << 1));
+        }
+      } else {
+        for (var u = 0; u < transformed.length; u++) {
+          final t = transformed.codeUnitAt(u);
+          units.add(t == _objectReplacement ? _replacement : t);
+          origins.add(offset < 0 ? -1 : offset | 1);
+        }
+      }
+      k += length - 1;
+    }
+
+    _Pending? newPending;
+    if (trailingSpace) {
+      final origin = origins.removeLast();
+      newPending = (
+        unit: units.removeLast(),
+        style: spec,
+        node: origin < 0 ? -1 : node,
+        offset: origin < 0 ? 0 : origin >> 1,
+      );
+    }
+
+    _applyHyphens(style, ws, lang, units, origins);
+
+    if (units.isNotEmpty) {
+      _flushPending();
+      for (var u = 0; u < units.length; u++) {
+        out.unit(units[u], spec);
+        final origin = origins[u];
+        if (origin < 0 || node < 0) {
+          out.ignore();
+        } else {
+          out.source(node, origin >> 1, fixed: origin & 1 != 0);
+        }
+      }
+      _pending = newPending;
+    } else {
+      _pending ??= newPending;
+    }
+    _atLineStart = lineStart;
+  }
+
+  /// `hyphens`: `none` tira os U+00AD; `auto` insere (origem −1).
+  void _applyHyphens(
+    ComputedStyle style,
+    int ws,
+    String? lang,
+    List<int> units,
+    List<int> origins,
+  ) {
+    final hyphens = _keyword(style[PropertyId.hyphens]);
+    if (hyphens == CssKeywords.none) {
+      var w = 0;
+      for (var r = 0; r < units.length; r++) {
+        if (units[r] == _shy) continue;
+        units[w] = units[r];
+        origins[w] = origins[r];
+        w++;
+      }
+      units.length = w;
+      origins.length = w;
+      return;
+    }
+    if (hyphens != CssKeywords.auto || lang == null || units.isEmpty) return;
+    if (ws == CssKeywords.nowrap || ws == CssKeywords.pre) return;
+    final context = ctx.hyphenation;
+    if (context == null) return;
+    final h = context.hyphenatorFor(lang, ctx.sink);
+    if (h == null) return;
+    final text = String.fromCharCodes(units);
+    final hyphenated = insertSoftHyphens(text, h);
+    if (identical(hyphenated, text) || hyphenated.length == text.length) {
+      return;
+    }
+    // Caminha em paralelo: um U+00AD da saída que não casa com a entrada
+    // foi inserido (nunca fica antes de um U+00AD do texto, que faz a
+    // palavra ser pulada).
+    final newUnits = <int>[];
+    final newOrigins = <int>[];
+    var r = 0;
+    for (var w = 0; w < hyphenated.length; w++) {
+      final c = hyphenated.codeUnitAt(w);
+      if (r < units.length && units[r] == c) {
+        newUnits.add(c);
+        newOrigins.add(origins[r]);
+        r++;
+      } else {
+        newUnits.add(c);
+        newOrigins.add(-1);
+      }
+    }
+    units
+      ..clear()
+      ..addAll(newUnits);
+    origins
+      ..clear()
+      ..addAll(newOrigins);
+  }
+
+  String _transform(String s, int transform) {
+    switch (transform) {
+      case CssKeywords.uppercase:
+        return s.toUpperCase();
+      case CssKeywords.lowercase:
+        return s.toLowerCase();
+      case CssKeywords.capitalize:
+        return _prevWordChar ? s : s.toUpperCase();
+      default:
+        return s;
+    }
+  }
+
+  /// Letra, dígito ou apóstrofo (continua a palavra para `capitalize`).
+  static bool _isWordChar(int c) {
+    if ((c >= 0x30 && c <= 0x39) ||
+        (c >= 0x41 && c <= 0x5A) ||
+        (c >= 0x61 && c <= 0x7A) ||
+        c == 0x27 ||
+        c == 0x2019) {
+      return true;
+    }
+    if (c < 0xC0) return false;
+    if (c >= 0xD800 && c <= 0xDFFF) return true;
+    final s = String.fromCharCode(c);
+    return s.toUpperCase() != s.toLowerCase();
+  }
+}

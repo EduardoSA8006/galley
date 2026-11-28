@@ -1,5 +1,9 @@
 tags:
-  # Testes pesados (ex.: livro sintético de 300 MiB): fora da execução padrão
-  # nos jobs comuns do CI (`--exclude-tags heavy`), rodam no job `heavy`.
+  # Testes pesados (livro sintético de 300 MiB, os 1.000 documentos do fuzz
+  # de estilos, os 4 × 150 do fuzz da revisão, em fatias de um quarto, e a
+  # guarda de tempo da montagem do hifenizador de-1996, < 2 s):
+  # fora da execução padrão nos jobs comuns do CI (`--exclude-tags heavy`),
+  # rodam no job `heavy` (4 fatias, `--total-shards 4`). Os testes `heavy`
+  # não declaram tempo limite próprio: vale este, por teste.
   heavy:
-    timeout: 5m
+    timeout: 20m

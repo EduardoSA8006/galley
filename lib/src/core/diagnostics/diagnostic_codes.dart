@@ -178,4 +178,44 @@ abstract final class DiagnosticCodes {
   /// documento cai para os estilos da folha padrão (error). Sinal de bug do
   /// Galley.
   static const String cssInternalError = 'css.internalError';
+
+  /// Construção de layout fora do suportado (por exemplo `position`,
+  /// colunas, escrita vertical); o conteúdo segue no fluxo normal (info).
+  static const String layoutUnsupported = 'layout.unsupported';
+
+  /// Imagem ausente ou ilegível (tamanho desconhecido); vira uma caixa
+  /// substituta (warning).
+  static const String layoutImageUnreadable = 'layout.imageUnreadable';
+
+  /// Idioma sem padrões de hifenização disponíveis (ausentes ou com licença
+  /// que não permite redistribuir); texto sem hifenização (info).
+  static const String layoutHyphenationUnavailable =
+      'layout.hyphenationUnavailable';
+
+  /// Conteúdo maior que a página que não pode ser fragmentado (imagem,
+  /// linha de tabela, bloco indivisível); cortado ou reduzido (info).
+  ///
+  /// Sempre `info`, como o `layout.contentLimited`: é o corte de último
+  /// recurso quando a página é menor que algo indivisível — depende do
+  /// tamanho da tela, não de defeito do livro (`warning` fica para recurso
+  /// ausente ou ilegível) — e a faixa cortada vai na `location`.
+  static const String layoutOversizedContent = 'layout.oversizedContent';
+
+  /// Margem, padding ou `border-spacing` que poriam conteúdo fora da área
+  /// foram limitados para ele caber; nada foi cortado (info). A `location`
+  /// aponta o nó.
+  static const String layoutContentLimited = 'layout.contentLimited';
+
+  /// Defeito interno (exceção inesperada) no layout de um capítulo; o
+  /// capítulo cai para o layout simples (blocos de texto sem estilo), como
+  /// no SP3/SP4 (spec §8.10); só fica com 0 páginas se nem o documento
+  /// puder ser obtido do provedor (error). Sinal de bug do Galley.
+  static const String layoutInternalError = 'layout.internalError';
+
+  /// Fonte do livro que não pôde ser usada; vale o fallback (info).
+  static const String layoutFontUnusable = 'layout.fontUnusable';
+
+  /// Capítulo que o provedor não conseguiu entregar (ou item do spine sem
+  /// documento paginável); fica com 0 páginas (warning).
+  static const String layoutChapterUnavailable = 'layout.chapterUnavailable';
 }

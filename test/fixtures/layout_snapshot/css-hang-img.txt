@@ -1,0 +1,12 @@
+### 400.0x576.0
+page 0 lines 0
+  pos 7:0-0 0.00,0.00,400.00,200.00
+  img 0.00,0.00,400.00,200.00
+diag layout.contentLimited margem/padding que punham o conteúdo fora da página: reduzidos para ele ficar nela
+diag layout.contentLimited margem/padding que punham o conteúdo fora da página: reduzidos para ele ficar nela
+### 250.0x320.0
+page 0 lines 0
+  pos 7:0-0 0.00,0.00,250.00,125.00
+  img 0.00,0.00,250.00,125.00
+diag layout.contentLimited margem/padding que punham o conteúdo fora da página: reduzidos para ele ficar nela
+diag layout.contentLimited margem/padding que punham o conteúdo fora da página: reduzidos para ele ficar nela

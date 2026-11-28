@@ -2,7 +2,16 @@
 
 Pacote Dart separado (`publish_to: none`) que mede o Galley e o compara com
 outros parsers de EPUB. Fica fora do pacote publicado (`.pubignore`) e nunca
-entra nas dependências do `galley`, que continuam sendo só `xml` e `meta`.
+entra nas dependências do `galley`, que continuam sendo só `xml`, `meta` e o
+SDK do Flutter.
+
+O `galley` depende de `flutter: sdk: flutter` (o medidor de texto real usa
+`dart:ui`), então o `dart pub get` daqui precisa do `dart` **do Flutter** (o
+de `flutter/bin/dart`, o mesmo do CI); um Dart SDK avulso não resolve o
+pacote `flutter`. O benchmark nunca importa os dois arquivos que usam
+`dart:ui` (`lib/src/features/layout/data/flutter_*.dart`), então `dart test`
+e `dart compile exe` continuam funcionando. Quem os importa é só o app Linux
+do modo `flutter-layout` (`flutter_layout/`), um pacote Flutter à parte.
 
 ```
 dart run tool/bench.dart <modo> [opções]     # dentro de benchmark/
@@ -17,11 +26,12 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | Modo | Onde | O que mede | Limite / uso |
 |---|---|---|---|
 | `instructions` | CI (Valgrind) e local (`--counter perf`) | instruções por benchmark curto, base × head no mesmo job | **gate do PR**: reprova com regressão > 0,5% (`--threshold`); o noturno usa 0.10 contra a tag `bench-baseline` |
-| `ab` | CI | tempo de parede base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
+| `ab` | CI | tempo de parede base × head, rodadas intercaladas em 4 deslocamentos de código, IC 95% bootstrap da razão das medianas das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
+| `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
 | `size` | CI noturno e local | bytes que o Galley acrescenta ao APK release arm64 | teto de **2 MiB** (2.097.152 bytes); acima disso sai com 1 |
-| `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia e estiliza todos os documentos do spine e conta por classe | sai com 1 **só** se houver `crashed` (exceção que não é `GalleyException`: bug do Galley) |
+| `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia, estiliza e pagina todos os documentos do spine (com o verificador de conservação) e conta por classe | sai com 1 se houver `crashed` (exceção que não é `GalleyException` ou erro interno: bug do Galley) ou falha de conservação |
 | `docdiff` | CI noturno e local | diferencial: em cada documento do spine do corpus público, a árvore do Galley × o DOM do `package:xml` | sai com 1 se houver **divergência** ou **erro interno** (bug do Galley); 70 se nenhum documento foi comparado |
 
 Exemplos:
@@ -29,6 +39,7 @@ Exemplos:
 ```
 dart run tool/bench.dart instructions --base origin/main --head HEAD --out instr.json --report instr.md
 dart run tool/bench.dart ab --base origin/main --head HEAD --out ab.json
+dart run tool/bench.dart flutter-layout --base origin/main --head HEAD --out fl.json --report fl.md
 dart run tool/bench.dart local --out local.json --report local.md [--upload]
 dart run tool/bench.dart compare --out compare.json
 dart run tool/bench.dart size --out size.json
@@ -143,25 +154,170 @@ runner, procure chamadas indiretas ou despacho dinâmico no laço quente e
 prefira corrigir o laço (tipo exato, sem chamada por elemento). O limite de
 5% e o método não mudam; uma regressão real de tempo continua reprovando.
 
+#### Deslocamentos de código
+
+Corrigir o laço resolve um benchmark por vez; os casos acima mostram que
+qualquer mudança no executável (até um commit só de documentação, que muda o
+código de estilo) pode mover o código quente do container e reprovar o gate
+sem regressão. Por isso o `ab` mede cada lado em **4 deslocamentos de código**
+(`kAbLayoutVariants`, em `lib/src/modes/layout_variants.dart`) e compara pela
+mediana das medianas:
+
+- **Variantes.** A variante 0 é o `bench_runner` normal. A variante `v` > 0
+  escreve, no checkout temporário, `benchmark/lib/src/_layout_pad_<v>.dart`
+  com `v × 13` classes de enchimento (um método `pad` cada, com aritmética e
+  tamanho próprios, `vm:never-inline`) e um ponto de entrada
+  `benchmark/bin/bench_runner_layout_<v>.dart` que importa o enchimento e
+  chama `runner.main(args)`. O enchimento só rodaria com
+  `--galley-layout-pad-never`, que ninguém passa: o compilador não pode
+  provar que é morto e o mantém no executável. Cada variante tem arquivos
+  próprios; as 4 de um lado compilam em paralelo.
+- **Por que métodos polimórficos.** O AOT dispõe o código na ordem em que o
+  encontra ao serializar o programa; os alvos da tabela de despacho vêm
+  cedo, antes do código do Galley. Funções de topo chamadas pelo `main`
+  (diretamente ou por uma lista) caem no fim do executável e não deslocam
+  nada (conferido com `nm`: o `deobfuscateIdpf` ficava no mesmo endereço nas
+  variantes 1–3). Com os métodos, o `deobfuscateIdpf` muda de endereço e de
+  resto módulo 64 entre as variantes; o teste lento de
+  `test/modes/layout_variants_test.dart` confere isso com o ELF de símbolos
+  (`compileRunner(debugInfoPath: …)`, que passa `-S` ao `dart compile exe`).
+- **Medição.** A rodada `i` usa a variante `i mod 4` nos dois lados; a ordem
+  base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro de cada
+  variante). `k` é calibrado na variante 0 do head e vale para todas. O
+  checksum precisa ser igual em todas as variantes de um lado.
+- **Decisão.** O valor de cada lado é a mediana das medianas por
+  deslocamento (`medianOfMedians`), e o IC 95% vem de um bootstrap
+  estratificado (`bootstrapMedianOfMediansRatio`: reamostra dentro de cada
+  variante). Um benchmark que fica 8% mais lento só num layout de um lado e
+  noutro layout do outro lado (o caso do SP4) não reprova; uma regressão em
+  todos os layouts reprova como antes. O limite de 5% não muda.
+- **Custo no CI.** 16 rodadas por benchmark (4 por deslocamento; `--rounds`
+  precisa ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`),
+  4 compilações por lado em paralelo, e o `ab` do PR em 4 fatias em vez de
+  2 para caber nos ~15 min. O noturno usa 32 rodadas.
+- **Reproduzir localmente.**
+  `dart run tool/bench.dart ab --base origin/main --head HEAD` usa os 4
+  deslocamentos; `--layout-variants 1` é o gate antigo (um executável por
+  lado, mediana simples), útil para ver o efeito de layout que o gate novo
+  absorve. O workflow manual `bench-ab-layout-check.yml` roda várias
+  execuções do `ab` nos benchmarks sensíveis, com a CPU de cada job no resumo.
+
+#### Validação no CI (SP5, Task 1)
+
+A/A: `main` contra `main` + código morto polimórfico em `restyle.dart`
+(mesmas instruções executadas; o código do container muda de endereço).
+Run 45842962715, 2 tentativas, 32 jobs de 16 rodadas, matriz
+`--layout-variants 1` (gate antigo) × `4` (novo). Variação head/base em %
+(min … max) por CPU; entre parênteses, os jobs; `reg` = jobs que deram
+`regressed`.
+
+| benchmark | CPU | antigo (n) | novo (n) |
+|---|---|---|---|
+| crc32-1mib | EPYC 7763 | −0,1 … +0,0 (4) | −0,1 … +0,1 (2) |
+| crc32-1mib | EPYC 9V74 | +0,0 … +0,1 (3) | +0,0 … +0,0 (4) |
+| crc32-1mib | Xeon 8573C | −0,1 … −0,1 (2) | +0,0 … +0,4 (4) |
+| crc32-1mib | Xeon 6973P | −0,3 … +0,0 (2) | +0,0 (1) |
+| crc32-1mib | Xeon 6975P | +0,0 … +0,1 (3) | −0,1 … +0,1 (5) |
+| decode-text-utf16 | EPYC 7763 | +6,3 … +7,3 (4, reg 4) | +1,5 … +2,6 (2) |
+| decode-text-utf16 | EPYC 9V74 | +0,2 … +0,4 (3) | +0,2 … +0,8 (4) |
+| decode-text-utf16 | Xeon 8573C | +6,7 … +6,9 (2, reg 2) | +8,3 … +8,8 (4, reg 4) |
+| decode-text-utf16 | Xeon 6973P | +5,2 … +5,3 (2) | +5,8 (1) |
+| decode-text-utf16 | Xeon 6975P | +6,5 … +6,8 (3, reg 3) | +5,8 … +7,7 (5, reg 5) |
+| deobfuscate-idpf | EPYC 7763 | −1,0 … +1,1 (4) | −0,3 … −0,2 (2) |
+| deobfuscate-idpf | EPYC 9V74 | −0,6 … +1,0 (3) | −1,6 … +1,4 (4) |
+| deobfuscate-idpf | Xeon 8573C | −0,6 … +0,0 (2) | −2,4 … +1,8 (4) |
+| deobfuscate-idpf | Xeon 6973P | +0,0 … +0,9 (2) | +0,3 (1) |
+| deobfuscate-idpf | Xeon 6975P | −1,2 … +1,0 (3) | −1,5 … +1,6 (5) |
+| nav-parse-large | EPYC 7763 | −3,6 … −0,4 (4) | −0,7 … −0,6 (2) |
+| nav-parse-large | EPYC 9V74 | −1,4 … +1,1 (3) | −0,9 … +1,6 (4) |
+| nav-parse-large | Xeon 8573C | −0,8 (2) | −1,1 … −0,3 (4) |
+| nav-parse-large | Xeon 6973P | −0,6 … +0,6 (2) | +0,1 (1) |
+| nav-parse-large | Xeon 6975P | −0,5 … +0,3 (3) | −0,4 … +0,3 (5) |
+| ncx-parse-large | EPYC 7763 | −1,8 … +0,6 (4) | −1,8 … −0,6 (2) |
+| ncx-parse-large | EPYC 9V74 | −0,3 … +0,6 (3) | −0,2 … +0,9 (4) |
+| ncx-parse-large | Xeon 8573C | −0,8 … −0,1 (2) | −0,7 … +0,5 (4) |
+| ncx-parse-large | Xeon 6973P | −1,7 … +0,6 (2) | +0,5 (1) |
+| ncx-parse-large | Xeon 6975P | −2,3 … −0,5 (3) | −0,3 … +0,1 (5) |
+| open-fonts-idpf | EPYC 7763 | −0,8 … +0,4 (4) | −0,6 … +0,8 (2) |
+| open-fonts-idpf | EPYC 9V74 | +0,1 … +1,0 (3) | +0,1 … +1,4 (4) |
+| open-fonts-idpf | Xeon 8573C | +0,3 … +0,4 (2) | −0,4 … +0,7 (4) |
+| open-fonts-idpf | Xeon 6973P | −0,6 … −0,2 (2) | −0,7 (1) |
+| open-fonts-idpf | Xeon 6975P | −0,6 … −0,4 (3) | −0,8 … +0,6 (5) |
+| opf-parse-large | EPYC 7763 | −1,1 … +1,6 (4) | −1,0 … +0,1 (2) |
+| opf-parse-large | EPYC 9V74 | −1,9 … +0,4 (3) | +0,0 … +1,4 (4) |
+| opf-parse-large | Xeon 8573C | −2,4 … −0,4 (2) | −0,7 … +2,5 (4) |
+| opf-parse-large | Xeon 6973P | −1,0 … +2,9 (2) | +0,1 (1) |
+| opf-parse-large | Xeon 6975P | −1,1 … +1,8 (3) | +0,0 … +1,6 (5) |
+| zip-central-dir-2000 | EPYC 7763 | −1,6 … −0,8 (4) | −0,3 … −0,1 (2) |
+| zip-central-dir-2000 | EPYC 9V74 | −4,0 … −3,7 (3) | −1,0 … −0,6 (4) |
+| zip-central-dir-2000 | Xeon 8573C | −2,2 … −1,8 (2) | −2,1 … −1,1 (4) |
+| zip-central-dir-2000 | Xeon 6973P | −3,6 … −3,3 (2) | +1,3 (1) |
+| zip-central-dir-2000 | Xeon 6975P | −2,9 … −2,5 (3) | +1,5 … +1,8 (5) |
+
+(O gate antigo também caiu em EPYC 9V45 em 2 jobs: decode +2,1…+2,2,
+ncx −5,7…+1,1, zip −3,1…−2,9.)
+
+Fora o `decode-text-utf16`, o gate novo deixou tudo em ±2,5% (critério ±3%)
+em EPYC 7763/9V74 e Xeon 8573C/6973P/6975P, sem `regressed`; o antigo
+chegava a −4,0% (`zip-central-dir-2000`, 9V74). O `decode-text-utf16`
+reprovava nos dois gates por um efeito relativo (chamada despachada
+`Uint16List.[]` por elemento dentro do `String.fromCharCodes`), que
+deslocamentos uniformes não neutralizam. A correção foi no laço
+(`_decodeUtf16` monta a faixa latina por `Uint8List`, −73% de instruções),
+e o A/A só desse id, com o gate novo (run 45845598034, 24 jobs), ficou
+estável:
+
+| CPU | jobs | variação (min … max) | regressed |
+|---|---:|---|---:|
+| EPYC 7763 | 6 | −0,1 … +3,3% | 0 |
+| EPYC 9V74 | 5 | −1,0 … +0,6% | 0 |
+| EPYC 9V45 | 7 | −2,0 … +0,6% | 0 |
+| Xeon 8573C | 1 | −2,5% | 0 |
+| Xeon 8370C | 1 | +0,9% | 0 |
+| Xeon 6973P | 2 | +0,2 … +0,6% | 0 |
+| Xeon 6975P | 2 | −0,7 … +0,5% | 0 |
+
+Limites desta validação: o IC de 95% vale para 4 deslocamentos (com
+vários benchmarks, sobra ~7% de chance de um falso `regressed` por PR);
+depois da correção, o 7763 chegou a +3,3% e há poucos jobs em
+8573C/6973P; o teste lento de `layout_variants_test.dart` é a única guarda
+de que os deslocamentos ainda movem o código e não roda no CI.
+
 ### O modo `wide`
 
 Baixa (uma vez; cache em `.corpus-cache/pg-wide/`, pausa de 2 s entre
 requisições ao espelho oficial) e abre os 300 livros de `corpus/pg-wide.json`,
 lendo cada recurso do manifest uma vez (os bytes ficam num mapa que serve de
 resolvedor de recursos do estilo) e, depois, parseando com
-`parseDocumentBytes` e estilizando com `styleDocument` (página 600 × 800, sem
+`parseDocumentBytes` e estilizando com `styleDocument` (página 448 × 624, sem
 preferências) os bytes já lidos de cada documento do spine, com um
-`BookStyleContext` por livro. Cada livro cai em uma classe:
+`BookStyleContext` por livro. Por fim, pagina o spine
+(`paginateBook`, em `lib/src/modes/wide_paginate.dart`): `BookPaginator`
+com o medidor falso, página 448 × 624 em `singlePage`, relógio falso,
+hifenização pelo catálogo e `dc:language` de reserva; depois percorre as
+páginas e confere cada capítulo com o verificador de conservação
+(`checkConservation`, `@internal` do pacote: o uso fica confinado a esse
+arquivo). Cada livro cai em uma classe:
 `ok`, `diagnostics-error`, `failed` (`GalleyException`), `crashed` (qualquer
 outra exceção, ou um documento com `internalError`, a exceção inesperada que
-o leitor de documentos ou o de estilo capturou: bug), `drift` (o PG regerou o arquivo;
+o leitor de documentos ou o de estilo capturou, ou um `layout.internalError`
+do paginador: bug), `drift` (o PG regerou o arquivo;
 `sha256` mudou) ou `unavailable` (404, rede, prazo). O BMF traz
 `wide/<classe>` com `count`, e o resumo lista os números dos ebooks de cada
 classe que importa (para `crashed`, com o início da stack e, num
 `internalError`, o tipo da exceção e o caminho do documento). Os documentos
 que caíram no modo tolerante não reprovam: são contados (`wide/documents` e
-`wide/documents-tolerant` e `wide/documents-styled` no BMF; no resumo, os livros que os têm). Só
-`crashed` reprova. Como e por que os 300 livros foram escolhidos:
+`wide/documents-tolerant` e `wide/documents-styled` no BMF; no resumo, os livros que os têm).
+O BMF traz também `wide/pages`, `wide/conservation-violations`,
+`wide/conservation-books`, `wide/conservation-exceptions` (faltas aceitas
+pelo verificador: corte de último recurso, imagem ilegível sem `alt`) e
+`wide/oversized-content`. O resumo lista só o número e as contagens dos
+livros com falha de conservação, nunca o motivo (que traz trechos do
+texto). Reprovam `crashed` e qualquer falha de conservação (algo visível
+sumiu do layout). Execução local (2026-11-27, 300 livros do cache, i5-11400H):
+~91 s, 4.064 documentos, 112.819 páginas, 0 falhas, 2.177 exceções e 224
+`layout.oversizedContent` (linha de tabela, linha ou átomo maiores que a
+página, bloco `avoid` maior que a página). Como e por que os 300 livros foram escolhidos:
 `corpus/README.md`. Um `Retry-After` longo (acima de 2 min) faz o `wide`
 parar de pedir ao espelho: os livros que ainda não estão no cache viram
 `unavailable`.
@@ -216,6 +372,101 @@ bytes entre os dois APKs, gravada como `size-bytes` em
 (`cd benchmark/size/with_galley && flutter analyze`), e os dois ficam fora do
 `flutter analyze` da raiz e do `dart analyze` de `benchmark/`.
 
+### Suítes de layout (`layout/*`)
+
+Paginação com o medidor falso (`FakeTextMeasurer` e `FakeClock`): Dart puro,
+determinística, sem `dart:ui` (o benchmark nunca importa `data/flutter_*`; um
+teste varre `lib`, `bin` e `tool`). O checksum soma páginas, linhas de texto e
+itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
+`layout/*` caem em ~25–40 ms nativos: `chapter-large-256kib` e `steps-4ms`
+(256 KiB), `repaginate-font-size` (96 KiB num só paginador: 16 px, 20 px e
+de novo 16 px, trocando o estilo por `reconfigure`; a volta sai do cache),
+`hyphenate-long-text` (192 KiB), `fragment-many-breaks` (2.000 parágrafos),
+`table-large` (300 x 8) e os `spine-hm-*` (~30 ms). O spread em instruções
+(`perf`, duas execuções de 4 ciclos) fica em <= 0,0005%. O capítulo de
+1 MiB (o mesmo XHTML sintético com a folha da editora, paginado inteiro
+com o medidor falso) não é suíte (passaria do ciclo de 50 ms); medido à
+mão em 2026-11-27 (AOT, i5-11400H, 12 execuções): 965 páginas,
+mediana ~195 ms (mínimo ~171 ms).
+
+### O modo `flutter-layout` (medidor real, informativo)
+
+As suítes `layout/*` usam o medidor falso; o custo real do layout (shaping
+do SkParagraph, HarfBuzz, ICU) só aparece com o `FlutterTextMeasurer`, que
+precisa do motor do Flutter. O modo compila o app de `flutter_layout/`
+(`flutter build linux --profile`, AOT) nos checkouts de `--base` e
+`--head` e roda cada benchmark como o `ab`: `k` calibrado no head para
+~500 ms por amostra (no mínimo 2: a 1ª iteração esquenta e não conta),
+`--rounds` (padrão 9) rodadas intercaladas em ordem alternada, mediana por
+iteração e IC 95% bootstrap da razão das medianas (um executável por lado:
+sem deslocamentos de código). O app tem a interface do `bench_runner`
+(`--list`; `--bench <id> --iterations <k> --timing` imprime `ns=` e
+`checksum=`; no `steps-4ms`, também `overruns=` e `max-step-ns=`; o tempo
+cobre só a paginação, e o checksum de cada iteração, conferido igual em
+todas, é calculado fora do cronômetro) e sai sem
+desenhar nada (nenhum `runApp`). Sem `DISPLAY`/`WAYLAND_DISPLAY` (o CI), o
+app roda sob `xvfb-run -a`. A base sem `benchmark/flutter_layout/` entra
+como `added`.
+
+**Informativo:** sai com 0 mesmo com `regressed` ou checksum divergente entre
+base e head; 70 só se a medição falhar (app que cai, saída inesperada,
+checksum instável num lado). Virar gate depende de decisão registrada, com
+base nos números abaixo e no histórico do Bencher (`github-ubuntu-flutter`).
+
+Benchmarks (página 412 × 800 px, margens de 24 px, Noto Serif embutida como
+asset do app — o subconjunto latino de `test/fixtures/fonts/`, registrado
+pelo `FlutterFontLoader`; as famílias genéricas apontam para ela, então
+nenhuma fonte do sistema entra):
+
+- `flutter/chapter-large`: capítulo de 100 mil palavras sintéticas
+  (pseudo-português determinístico, parágrafos de 120 palavras, um título a
+  cada 20), paginado inteiro;
+- `flutter/relayout-width`: o mesmo capítulo em 360 px e depois em 412 px
+  (`reconfigure`);
+- `flutter/hyphenated-justify`: 20 mil palavras em `pt-BR` com
+  `text-align: justify` e `hyphens: auto` (padrões `pt` do catálogo), em
+  360 px;
+- `flutter/steps-4ms`: o capítulo grande em passos de 4.000 µs com o
+  `StopwatchClock` (relógio real). Além do tempo, o BMF leva
+  `flutter/steps-4ms/budget-overruns` (`count`: passos acima do orçamento, o
+  pior das iterações medidas — com `k` = 2, a única; o relatório mostra
+  quantas foram) e `flutter/steps-4ms/max-step` (`wall-time-ns`: o maior
+  passo).
+
+O checksum sai **só do índice de páginas**: o número de páginas e a posição
+onde cada uma começa (`indexChecksum`, sem refazer páginas). Ele é
+invariante ao orçamento e ao relógio: com o `StopwatchClock`, o tamanho dos
+pedaços de medição (`chunkChars`) varia com o custo observado e, com ele, o
+número de `TextLinesItem` por página (um por pedaço), mas as quebras não
+(F-17). Por isso os itens de pintura ficam de fora, e o checksum do
+`steps-4ms` é o mesmo do `chapter-large`. O teste
+`flutter_layout/test/checksum_test.dart` (medidor falso, custos de 0 a
+10 µs por caractere) garante isso.
+
+Números de referência (2026-11-27, máquina do mantenedor, Flutter 3.47.5,
+`--base origin/main --head HEAD`, medianas de 9 rodadas):
+
+| benchmark | tempo por iteração | estouros (4 ms) | maior passo |
+|---|---:|---:|---:|
+| `flutter/chapter-large` (100 mil palavras, 1 capítulo) | 299 ms | — | — |
+| `flutter/relayout-width` (360 px + 412 px) | 542 ms | — | — |
+| `flutter/hyphenated-justify` (20 mil palavras) | 181 ms | — | — |
+| `flutter/steps-4ms` | 276 ms | 3 | 4,07 ms |
+
+No CI (`ubuntu-latest`, xvfb, validação do fix round 1 da Task 19):
+`chapter-large` 256 ms, `relayout-width` 520 ms, `hyphenated-justify`
+156 ms, `steps-4ms` 258 ms com 1–3 estouros e maior passo de 4,1–4,2 ms
+(`k` = 3: 2 iterações medidas). Um A/A (`--base HEAD --head HEAD`) no CI
+deu `inconclusive_or_ok` em todos, com ICs dentro de −3,6% … +1,5%; o job
+inteiro (duas compilações em perfil e as duas medições) levou ~4 min. Na
+máquina do mantenedor com outras cargas, o A/A abriu ICs de até
+−12,5% … +10,6%. Os estouros ficam no limite (a unidade mínima passa um
+pouco dos 4 ms), sem passos longos.
+
+O app tem a sua análise e o seu teste (`cd benchmark/flutter_layout &&
+flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `flutter analyze` da raiz e do
+`dart analyze` de `benchmark/` (`analysis_options.yaml`).
+
 ## Configuração local
 
 - **Contador de instruções com `perf`:** o processo precisa poder usar
@@ -248,7 +499,8 @@ bytes entre os dois APKs, gravada como `size-bytes` em
 ## CI (`.github/workflows/`)
 
 - **`bench-pr.yml`** (`pull_request`, sem secrets): o gate `instructions`
-  (Valgrind) roda em 4 fatias paralelas e o `ab` (15 rodadas) em 2, com
+  (Valgrind) roda em 4 fatias paralelas e o `ab` (16 rodadas, 4 deslocamentos
+  de código por lado) em 4, com
   `--shard i/n` (os ids do catálogo, ordenados, repartidos em rodízio). A
   base é o `merge-base` entre a base do PR e o head. O índice e o total de
   cada fatia vêm de `strategy.job-index`/`strategy.job-total` (a lista da
@@ -260,37 +512,56 @@ bytes entre os dois APKs, gravada como `size-bytes` em
   obrigatórios. Regressão (código 1) ou checksum divergente (2) passam com
   aviso se o PR tiver o rótulo `perf-regression-accepted` (ver
   [Aceitar uma regressão intencional](#aceitar-uma-regressão-intencional));
-  falha de medição (69, 70) reprova sempre. O catálogo usa só livros escritos
-  à mão e sintéticos: não há rede nos gates. O "antes × depois" do PR está no
+  falha de medição (69, 70) reprova sempre. O catálogo usa só livros
+  escritos à mão e sintéticos: não há rede nos gates. O "antes × depois" do PR está no
   resumo desses jobs (relatório do harness, base × head no mesmo job).
-- **`bench-pr-upload.yml`** (`workflow_run` do `bench-pr`): baixa os
+- **`bench-flutter-layout.yml`** (`pull_request` opened/synchronize/
+  reopened, sem secrets, informativo e não obrigatório): instala `clang cmake
+  ninja-build pkg-config libgtk-3-dev xvfb`, mede base (`merge-base`) × head
+  com o modo `flutter-layout` e publica o relatório no resumo e o BMF no
+  artefato `bench-flutter-layout`. Fica fora do `bench-pr.yml` para não
+  rodar de novo (duas compilações) quando o rótulo
+  `perf-regression-accepted` entra ou sai, nem ser cancelado por isso.
+- **`bench-pr-upload.yml`** (`workflow_run` do `bench-pr` e do
+  `bench-flutter-layout`; cada tipo da matriz só envia o do seu workflow): baixa os
   artefatos, sem checkout nem execução de código do PR, identifica o PR pela
   API do GitHub (PR aberto cujo head é o commit medido; nada vem do
   artefato além do BMF), valida o BMF com `jq` antes de a chave entrar em
   qualquer passo (ids no formato do catálogo, medidas conhecidas, números
   finitos, no máximo 2000 benchmarks e 512 KiB; senão pula com aviso) e
   envia ao Bencher (`--branch pr-<número>`, `--start-point main`, nos
-  testbeds `github-ubuntu-valgrind` e `github-ubuntu-ab`, comentário no PR).
+  testbeds `github-ubuntu-valgrind`, `github-ubuntu-ab` e
+  `github-ubuntu-flutter`, comentário no PR).
   Sem `BENCHER_API_KEY`, pula com aviso. O GitHub
   só dispara `workflow_run` a partir da cópia do arquivo na branch padrão: o
   envio começa a valer depois do merge.
 - **`bench-nightly.yml`** (diário às 06:00 UTC, a cada push na `main` e
   manual): `instructions` (com a regressão gradual contra `bench-baseline`,
-  10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (31
-  rodadas, só o head), `compare` (só relatório; nunca reprova o noturno),
+  10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (32
+  rodadas, 4 deslocamentos, só o head), `flutter-layout` (só o head,
+  informativo; como no `ab`, a base é o commit raiz, que não tem o app, e
+  tudo entra como `added`), `compare` (só relatório; nunca
+  reprova o noturno),
   `size`, `docdiff` (diferencial de documentos; **reprova** o noturno com
   divergência ou erro interno), `wide` (job independente, prazo de 150 min
   por causa da primeira execução sem cache; roda **só na agenda e no
   disparo manual**, nunca a cada push) e o envio de tudo ao Bencher
   (`--branch main`) em jobs sem checkout: instruções em
-  `github-ubuntu-valgrind` e A/B em `github-ubuntu-ab` (os mesmos testbeds
-  do PR, para o `--start-point main` do PR trazer este histórico),
+  `github-ubuntu-valgrind`, A/B em `github-ubuntu-ab` e `flutter-layout` em
+  `github-ubuntu-flutter` (os mesmos testbeds do PR, para o
+  `--start-point main` do PR trazer este histórico),
   `compare`, `size`, `docdiff` e `wide` em `github-ubuntu-nightly`. Os
   caches de corpus do `compare`, do `docdiff` (mesmo prefixo de chave do
   `compare`, com sufixo próprio no save) e do `wide` usam
   `actions/cache/restore` e `actions/cache/save` com `if: always()`: são
   salvos mesmo se o job falhar (um `crashed`, uma divergência ou o prazo
   estourado), sempre que chegaram livros novos.
+- **`bench-ab-layout-check.yml`** (só manual, `workflow_dispatch`): `jobs`
+  execuções independentes do `ab` entre `base` e `head` nos benchmarks
+  sensíveis ao layout e em dois de controle, com `variants` deslocamentos
+  (1 = gate antigo) e a CPU de cada job no resumo. Serve para conferir o
+  gate com um A/A (`head` = `base` + código morto fora do container); ver
+  [Deslocamentos de código](#deslocamentos-de-código).
 
 Para medir uma fatia localmente:
 `dart run tool/bench.dart instructions --base origin/main --head HEAD --shard 2/4`.
@@ -318,6 +589,7 @@ PR e noturno usam o mesmo testbed por tipo de medida):
 |---|---|---|
 | `github-ubuntu-valgrind` | instruções | PR (`pr-<número>`) e noturno (`main`) |
 | `github-ubuntu-ab` | A/B de tempo de parede | PR (`pr-<número>`) e noturno (`main`) |
+| `github-ubuntu-flutter` | `flutter-layout` (medidor real, informativo) | PR (`pr-<número>`) e noturno (`main`) |
 | `github-ubuntu-nightly` | `compare`, `size`, `wide`, `docdiff` | só o noturno (`main`) |
 | `local-dev` | modo `local` | máquina do mantenedor (branch atual) |
 
@@ -333,8 +605,8 @@ Nada disto é feito pelo código; exige a sua conta.
    (Settings > Secrets and variables > Actions). Para rodar `local --upload`,
    exporte a mesma variável no seu shell.
 3. Criar os testbeds (o primeiro `bencher run` também os cria sozinho):
-   `github-ubuntu-valgrind`, `github-ubuntu-ab`, `github-ubuntu-nightly` e
-   `local-dev`.
+   `github-ubuntu-valgrind`, `github-ubuntu-ab`, `github-ubuntu-flutter`,
+   `github-ubuntu-nightly` e `local-dev`.
 4. Criar o rótulo **`perf-regression-accepted`** no repositório (Issues >
    Labels), com uma descrição como "Regressão de desempenho ou checksum de
    benchmark aceitos de propósito".
@@ -449,8 +721,18 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       medida (registro permanente, acima). O `wide` estiliza todos os
       documentos do spine (`wide/documents-styled`); erro interno de estilo
       reprova (`crashed`).
-- [ ] **SP5, layout:** paginação, repaginação ao mudar a fonte, medição
-      fatiada.
+- [x] **SP5, layout:** paginação, repaginação ao mudar a fonte, medição
+      fatiada. Catálogo `layout/*` (medidor falso, Dart puro):
+      `layout/chapter-large-256kib`, `layout/repaginate-font-size`,
+      `layout/fragment-many-breaks`, `layout/table-large`,
+      `layout/hyphenate-long-text`, `layout/spine-hm-<livro>` e
+      `layout/steps-4ms` (com `budgetOverruns` no checksum). Modo
+      `flutter-layout` (medidor real, app Linux em profile, informativo
+      até decisão registrada). Tetos de memória do layout:
+      `test/features/layout/memory_counter_test.dart`. O `wide` pagina o
+      spine e confere a conservação de elementos (reprova em erro interno
+      do layout ou em falha de conservação). Validação do gate `ab` com
+      deslocamentos de código: tabelas acima.
 - [ ] **SP6, render e API:** FPS/jank, memória real em dispositivo,
       compatibilidade visual contra Chromium e comparação com os leitores que
       renderizam.

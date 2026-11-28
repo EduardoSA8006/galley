@@ -1,0 +1,78 @@
+# Layout com o medidor real (dart:ui) num app Linux em perfil, sob
+# xvfb-run: base × head do PR com a estatística do `ab`, sem secrets.
+#
+# Informativo: o modo `flutter-layout` nunca reprova por desempenho (sai 0
+# com `regressed`; 70 só em falha de medição) e o job não é check
+# obrigatório da `main`. Fica fora do `bench-pr.yml` para não rodar de novo
+# (duas compilações, ~5 min) quando o rótulo `perf-regression-accepted`
+# entra ou sai: o rótulo só vale para os gates. O envio ao Bencher (testbed
+# `github-ubuntu-flutter`) fica no `bench-pr-upload.yml` (workflow_run),
+# que nunca executa código do PR.
+name: bench-flutter-layout
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-flutter-layout-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.13.4).
+  FLUTTER_VERSION: '3.47.5'
+
+jobs:
+  flutter-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Dependências do Linux desktop
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev xvfb
+      - name: Dependências do benchmark
+        working-directory: benchmark
+        run: dart pub get
+      - name: Layout com o medidor real (informativo)
+        working-directory: benchmark
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          echo "Base (merge-base): $base"
+          mkdir -p "$RUNNER_TEMP/out"
+          dart run tool/bench.dart flutter-layout \
+            --base "$base" --head HEAD \
+            --out "$RUNNER_TEMP/out/bmf.json" \
+            --report "$RUNNER_TEMP/out/report.md"
+      - name: Resumo
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/out/report.md" ]; then
+            cat "$RUNNER_TEMP/out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)
+          echo "CPU do runner: $cpu"
+          printf '\nCPU do runner: %s\n' "$cpu" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-flutter-layout
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
+          retention-days: 7

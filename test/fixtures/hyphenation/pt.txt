@@ -1,0 +1,52 @@
+# Referência de hifenização (pt) gerada pelo oráculo, não à mão.
+# Motor: This is LuaTeX, Version 1.24.0 (TeX Live 2026/Arch Linux)
+# Padrões: hyph-pt.tex do TeX Live 2026 (idênticos ao tex-hyphen 5684c0f).
+# Gerado por tool/hyphenation/make_references.sh. Comando: \newlanguage\testlang \language=\testlang
+#   \lefthyphenmin=2 \righthyphenmin=3 \input hyph-pt.tex
+#   \showhyphens{<palavra>} (luatex, plain), uma chamada por palavra.
+# Formato: palavra<TAB>hifenização mostrada pelo TeX.
+extraordinariamente	ex-tra-or-di-na-ri-a-mente
+Era	Era
+ai	ai
+pé	pé
+mãe	mãe
+hardware	hard-ware
+software	soft-ware
+coração	co-ra-ção
+pássaro	pás-saro
+ação	ação
+informação	in-for-ma-ção
+constituição	cons-ti-tu-i-ção
+paralelepípedo	pa-ra-le-le-pí-pedo
+desenvolvimento	de-sen-vol-vi-mento
+otorrinolaringologista	otor-ri-no-la-rin-go-lo-gista
+açúcar	açú-car
+ônibus	ôni-bus
+árvore	ár-vore
+cachorro	ca-chorro
+passarinho	pas-sa-ri-nho
+biblioteca	bi-bli-o-teca
+português	por-tu-guês
+eletricidade	ele-tri-ci-dade
+hipopótamo	hi-po-pó-tamo
+pneumático	pneu-má-tico
+psicologia	psi-co-lo-gia
+subliminar	su-bli-mi-nar
+transatlântico	tran-sa-tlân-tico
+ruído	ru-ído
+saúde	sa-úde
+caatinga	ca-a-tinga
+qualquer	qual-quer
+linguística	lin-guís-tica
+exceção	ex-ce-ção
+máquina	má-quina
+telefone	te-le-fone
+borboleta	bor-bo-leta
+felicidade	fe-li-ci-dade
+crianças	cri-an-ças
+amanhã	ama-nhã
+d'água	d'água
+d’Ávila	d’Ávila
+Sant'Ana	Sant'Ana
+d'alva	d'alva
+mãe'extraordinariamente	mãe'ex-tra-or-di-na-ri-a-mente

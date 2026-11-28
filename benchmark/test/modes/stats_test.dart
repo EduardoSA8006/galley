@@ -109,4 +109,81 @@ void main() {
       );
     });
   });
+
+  group('medianOfMedians', () {
+    test('mediana das medianas de cada grupo', () {
+      expect(
+        medianOfMedians([
+          [1, 2, 3],
+          [10, 11, 12],
+          [4, 5, 6],
+        ]),
+        5,
+      );
+      expect(
+        medianOfMedians([
+          [1],
+          [3],
+        ]),
+        2,
+      );
+    });
+    test('sem grupos ou grupo vazio lança ArgumentError', () {
+      expect(() => medianOfMedians([]), throwsArgumentError);
+      expect(
+        () => medianOfMedians([
+          [1],
+          [],
+        ]),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('bootstrapMedianOfMediansRatio', () {
+    /// Quatro variantes com as medianas [means], 5 amostras cada, ruído ±0,5.
+    List<List<double>> variants(List<double> means) => [
+      for (final m in means) [for (var i = -2; i <= 2; i++) m + i * 0.25],
+    ];
+
+    test('layout trocado entre os lados (caso do SP4) não reprova', () {
+      final ci = bootstrapMedianOfMediansRatio(
+        variants([100, 100, 100, 108]),
+        variants([108, 100, 100, 100]),
+      );
+      expect(decideAb(ci), isNot(AbVerdict.regressed));
+      expect(ci.point, closeTo(1.0, 1e-12));
+    });
+    test('regressão em todas as variantes reprova', () {
+      final ci = bootstrapMedianOfMediansRatio(
+        variants([100, 100, 100, 100]),
+        variants([108, 108, 108, 108]),
+      );
+      expect(decideAb(ci), AbVerdict.regressed);
+      expect(ci.point, closeTo(1.08, 1e-12));
+    });
+    test('mesma seed dá o mesmo IC', () {
+      final base = variants([100, 101, 99, 104]);
+      final head = variants([103, 100, 102, 101]);
+      final a = bootstrapMedianOfMediansRatio(base, head);
+      final b = bootstrapMedianOfMediansRatio(base, head);
+      expect((a.lower, a.point, a.upper), (b.lower, b.point, b.upper));
+      expect(a.lower, lessThanOrEqualTo(a.point));
+      expect(a.upper, greaterThanOrEqualTo(a.point));
+    });
+    test('grupos vazios ou parâmetros inválidos lançam ArgumentError', () {
+      expect(
+        () => bootstrapMedianOfMediansRatio([], variants([1])),
+        throwsArgumentError,
+      );
+      expect(
+        () => bootstrapMedianOfMediansRatio(
+          variants([1]),
+          variants([1]),
+          resamples: 0,
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
 }
