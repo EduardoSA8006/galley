@@ -337,8 +337,10 @@ final class FlowLayouter {
 
   final Map<InlineContentBox, InlineContentBox> _rewrites = Map.identity();
 
-  /// Linhas (nó do bloco, início no texto) mais largas que a página já
-  /// relatadas.
+  /// Linhas mais largas que a página já relatadas, pelo começo no
+  /// documento (nó, deslocamento): os parágrafos anônimos de um mesmo
+  /// bloco (antes e depois de um bloco embutido) contam o texto cada um
+  /// do zero.
   final Set<(int, int)> _wideLines = {};
 
   /// Nós com margem/padding já limitados ([_keepInside]: um diagnóstico por
@@ -3699,7 +3701,10 @@ final class FlowLayouter {
       // recurso, relatado uma vez por linha com a faixa dela (Ruling r7:
       // só ela fica isenta).
       if (line.width > contentWidth + _epsilon &&
-          _wideLines.add((f.block.box.node, line.sourceStart))) {
+          _wideLines.add((
+            p.source.nodeAt(line.sourceStart),
+            p.source.nodeOffsetAt(line.sourceStart),
+          ))) {
         context.sink.report(
           Diagnostic(
             severity: DiagnosticSeverity.info,

@@ -447,5 +447,14 @@ void main() {
         isNotEmpty,
       );
     });
+    test('linhas largas de dois parágrafos anônimos do mesmo bloco relatadas '
+        'cada uma (250×100)', () {
+      _check(
+        '<div style="letter-spacing:1000px"><ol><li>inconstitucion<span '
+        'style="display:list-item"></span> paralelepípedo ca</li></ol></div>',
+        w: 250,
+        h: 100,
+      );
+    });
   });
 }
