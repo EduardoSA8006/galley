@@ -479,32 +479,16 @@ final class _Checker {
   }
 
   /// O motivo da faixa cortada que contém ([node], [offset]), ou `null`.
-  /// Um elemento em linha (`span`) cuja faixa cortada começa dentro dele
-  /// também é dela: o fundo/borda dele está na linha cortada.
+  /// (Onda final A: saiu a regra que isentava um elemento em linha inteiro
+  /// quando a faixa começava dentro dele — sem caso que a alcançasse: o
+  /// fundo de um `span` vai na linha, não num `BoxDecorationItem`, e o
+  /// texto gerado dele numa linha recortada continua pintado.)
   String? _cutRangeOf(int node, int offset) {
     if (_cutRanges.isEmpty) return null;
     for (final (range, message, _) in _cutRanges) {
       if (rangeContains(range, node, offset)) return message;
     }
-    if (tree.kindOf(node) != NodeKind.element) return null;
-    final s = _style(node);
-    if (s == null || _kw(s, PropertyId.display) != CssKeywords.inline) {
-      return null;
-    }
-    final end = _subtreeEnd(node);
-    for (final (range, message, _) in _cutRanges) {
-      if (range.fromNode > node && range.fromNode < end) return message;
-    }
     return null;
-  }
-
-  /// Primeiro nó (pré-ordem) depois da subárvore de [node].
-  int _subtreeEnd(int node) {
-    for (var n = node; n >= 0; n = tree.parentOf(n)) {
-      final next = tree.nextSiblingOf(n);
-      if (next >= 0) return next;
-    }
-    return tree.nodeCount;
   }
 
   /// O motivo do `layout.oversizedContent` sem faixa de [node] (só o
