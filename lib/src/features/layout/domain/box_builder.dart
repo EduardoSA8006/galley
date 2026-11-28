@@ -951,7 +951,8 @@ final class _BoxBuilder {
   /// são os fins exclusivos de cabeçalho, corpo e rodapé) e colunas
   /// limitadas a [kMaxTableColumns] (células que começariam além do teto
   /// saem, `colspan` é cortado no teto), com `layout.unsupported`. Custo
-  /// O(células + linhas × [kMaxTableColumns]).
+  /// O(células + linhas × [kMaxTableColumns] + células com `colspan` × as
+  /// linhas que elas atravessam).
   int _fitGrid(List<TableRowBox> rows, List<int> sectionEnds) {
     final busyUntil = <int>[];
     var columns = 0;
@@ -974,13 +975,29 @@ final class _BoxBuilder {
           clipped = true;
           continue;
         }
-        // O `colspan` deixa uma coluna para cada célula seguinte da linha:
-        // uma célula com `colspan` enorme não empurra as outras para fora
-        // do teto (o conteúdo delas sumiria; Ruling T17b).
-        final room = kMaxTableColumns - col - (cells.length - 1 - i);
+        // O `colspan` deixa uma coluna para cada célula seguinte da linha
+        // e para cada célula das linhas que ela atravessa (`rowspan`): uma
+        // célula com `colspan` enorme não empurra as outras para fora do
+        // teto (o conteúdo delas sumiria; Ruling T17b, T17d).
+        final rowspan = cell.rowspan > remaining ? remaining : cell.rowspan;
+        var after = cells.length - 1 - i;
+        if (cell.colspan > 1) {
+          // Para no teto (colspan já reduzido a 1): no máximo
+          // min(rowspan, [kMaxTableColumns]) linhas por célula.
+          for (
+            var k = r + 1;
+            k < r + rowspan &&
+                k < rows.length &&
+                col + after < kMaxTableColumns;
+            k++
+          ) {
+            final n = rows[k].cells.length;
+            if (n > after) after = n;
+          }
+        }
+        final room = kMaxTableColumns - col - after;
         final cap = room < 1 ? 1 : room;
         final colspan = cell.colspan > cap ? cap : cell.colspan;
-        final rowspan = cell.rowspan > remaining ? remaining : cell.rowspan;
         if (colspan != cell.colspan) clipped = true;
         if (colspan != cell.colspan || rowspan != cell.rowspan) {
           cell = TableCellBox(

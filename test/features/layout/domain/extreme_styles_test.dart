@@ -552,5 +552,9 @@ void main() {
         h: 576,
       );
     });
+    test('colspan enorme com rowspan deixa coluna para as células das linhas '
+        'que atravessa (400×576)', () {
+      _check('<td rowspan="3" colspan="1000"/><tr>r</tr>', w: 400, h: 576);
+    });
   });
 }
