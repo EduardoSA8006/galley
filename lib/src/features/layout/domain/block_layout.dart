@@ -4124,13 +4124,15 @@ final class FlowLayouter {
             : caption.edges.mt + caption.height + caption.edges.mb;
         // Legenda mais alta que a página no fluxo principal: sai da tabela e
         // corre pelo fluxo como um bloco, partida entre linhas (Fix round 1;
-        // indivisível, seria recortada).
+        // indivisível, seria recortada). Conta a caixa dela: margens
+        // negativas não encolhem o que precisa caber (P2, Ruling T17c).
         final flowCaption =
             caption != null &&
             f.deliver == null &&
             _fragmenting &&
             identical(f.ctx, _rootCtx) &&
-            captionHeight > fragmentainerHeight + _epsilon;
+            math.max(captionHeight, caption.height) >
+                fragmentainerHeight + _epsilon;
         final g = t.finish(captionHeight: flowCaption ? 0 : captionHeight);
         final captionLeft =
             f.cl + (f.e.mlAuto ? 0 : f.e.ml) + (caption?.edges.ml ?? 0);

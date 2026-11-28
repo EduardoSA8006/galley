@@ -432,5 +432,20 @@ void main() {
         }
       });
     }
+    test('P2: legenda de 2e6 px com margens de -1e6 px sai como bloco alto, '
+        'com oversizedContent (400×576)', () {
+      final x = _check(
+        '<table><caption style="margin:-1e6px;border:1e6px solid black">'
+        '</caption></table>',
+        w: 400,
+        h: 576,
+      );
+      expect(
+        x.r.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+        ),
+        isNotEmpty,
+      );
+    });
   });
 }
