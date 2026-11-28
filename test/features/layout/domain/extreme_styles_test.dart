@@ -339,6 +339,45 @@ void main() {
     });
   });
 
+  group('corte dentro de linha já posta (onda final A, doc 589)', () {
+    test('caso mínimo do 589: o corte não atravessa a linha sobreposta', () {
+      final x = _check(
+        '<div style="margin:-1e6px"></div><ul><li>paralelepípedo</li></ul>'
+        '<div style="margin:-1e6px;"><ol style="display:inline-block">'
+        '<li style="line-height:1e6px;">inconstitucionalissimamente</li></ol>'
+        '<img src="w.png" style="float:right"/></div><div style=""><div '
+        'style=""><div style=""></div></div></div>',
+        w: 400,
+        h: 576,
+        sizes: const {'OEBPS/text/w.png': ImageSize(4000, 20)},
+      );
+      // Nenhuma posição de texto começa acima do topo da página.
+      for (final p in x.r.pages) {
+        for (final s in p.positions) {
+          if (s.end <= s.start || s.rect.height > p.clip.height) continue;
+          expect(s.rect.top, greaterThanOrEqualTo(p.clip.top - 0.01));
+        }
+      }
+    });
+
+    for (final (gap, n) in const [(10, 200), (18, 120), (1, 800)]) {
+      test('linhas sobrepostas em cascata (margem −$gap px, $n parágrafos): '
+          'termina, sem página vazia repetida', () {
+        final body = [
+          for (var i = 0; i < n; i++)
+            '<p style="margin-top:-${gap}px">linha $i</p>',
+        ].join();
+        final x = _check(body, w: 250, h: 100);
+        // Progresso: no máximo uma página por linha, e nenhuma página
+        // sem posição de texto.
+        expect(x.r.pages.length, lessThanOrEqualTo(n));
+        for (final p in x.r.pages) {
+          expect(p.positions.where((s) => s.end > s.start), isNotEmpty);
+        }
+      });
+    }
+  });
+
   group('isenção estreita do float além do teto (Ruling T17c)', () {
     test('caixa cortada no teto não isenta o conteúdo antes dele', () {
       final c = chapter(

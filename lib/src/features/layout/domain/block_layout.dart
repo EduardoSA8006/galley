@@ -1511,6 +1511,122 @@ final class FlowLayouter {
     _cut(chosen.y, start: i >= 0 ? starts[i] : null, floatsFrom: top);
   }
 
+  /// O corte em [at] nunca atravessa uma linha já posta no fluxo principal
+  /// desta página (onda final A, doc 589): margens negativas sobrepõem
+  /// linhas de blocos diferentes, e um ponto entre as linhas de um bloco
+  /// pode cair dentro da linha de outro — ela iria para a página seguinte
+  /// com o topo acima do recorte, ou ficaria nesta passando do pé (uma
+  /// linha que fica nesta e termina antes do pé não perde nada). Vale
+  /// para toda fonte de corte (candidato, fim de float, fatias): é o
+  /// "corte entre linhas" estendido às linhas sobrepostas.
+  ///
+  /// Um ponto dentro de uma linha recua para o topo dela; se esse topo é o
+  /// topo da página (nada antes dela), o corte avança para o pé da linha
+  /// e, daí em diante, só avança (cascata de linhas sobrepostas). Progresso
+  /// garantido: o corte fica sempre abaixo do topo da página. Avançando, o
+  /// corte não passa do fim da página (nem do pedido, se este já passa
+  /// dele): uma cascata mais alta que a página é cortada no fim como
+  /// último recurso, com `layout.oversizedContent` na faixa da linha
+  /// cortada.
+  double _lineCut(double at) {
+    if (!fragmentainerHeight.isFinite) return at;
+    final out = _rootCtx.out;
+    final lines = <(double, double)>[];
+    for (final e in out.entries) {
+      if (e is! TextLinesItem || e.lineCount <= 0) continue;
+      final m = out.paragraphs[e.paragraph];
+      for (var i = e.firstLine; i < e.firstLine + e.lineCount; i++) {
+        final l = m.lineAt(i);
+        final top = e.dy + l.top;
+        if (l.height < _pointHeight || top < _pageTop - _epsilon) continue;
+        lines.add((top, top + l.height));
+      }
+    }
+    if (lines.isEmpty) return at;
+    final foot = _pageTop + fragmentainerHeight;
+    final cap = math.max(at, foot);
+    var down = false;
+    // Cada volta usa uma linha diferente em cada sentido (recuando, o corte
+    // sobe de topo em topo; avançando, desce de pé em pé): no máximo duas
+    // por linha.
+    for (var guard = 0; guard <= 2 * lines.length; guard++) {
+      (double, double)? hit;
+      for (final l in lines) {
+        // A linha perde uma parte com o corte em [at]: vai para a página
+        // seguinte (pela âncora, como em [_slice]) com o topo acima do
+        // corte, ou fica nesta passando do pé (salvo a linha mais alta que
+        // a página, já recortada como último recurso).
+        final anchor = _anchorY(l.$1, l.$2 - l.$1);
+        final away = anchor >= at - _epsilon;
+        final harmed = away
+            ? l.$1 < at - _epsilon
+            : l.$2 > foot + _epsilon &&
+                  l.$2 - l.$1 <= fragmentainerHeight + _epsilon;
+        if (harmed) {
+          // Recuando, o topo mais alto; avançando, o pé mais baixo.
+          if (hit == null || (down ? l.$2 > hit.$2 : l.$1 < hit.$1)) hit = l;
+        }
+      }
+      if (hit == null) return at;
+      if (!down && hit.$1 > _pageTop + _epsilon) {
+        at = hit.$1;
+        continue;
+      }
+      down = true;
+      if (hit.$2 > cap + _epsilon) {
+        _reportCutLine(hit.$1, cap);
+        return cap;
+      }
+      at = hit.$2;
+    }
+    return at;
+  }
+
+  /// `layout.oversizedContent` da linha do fluxo principal em [top]
+  /// cortada em [at] por [_lineCut] (cascata de linhas sobrepostas mais
+  /// alta que a página): a faixa vai do primeiro ao último trecho dela.
+  void _reportCutLine(double top, double at) {
+    int? fromNode;
+    var fromOffset = 0;
+    int? toNode;
+    var toOffset = 0;
+    for (final p in _rootCtx.out.positions) {
+      if ((p.rect.top - top).abs() > _epsilon || p.end <= p.start) continue;
+      if (fromNode == null ||
+          p.node < fromNode ||
+          (p.node == fromNode && p.start < fromOffset)) {
+        fromNode = p.node;
+        fromOffset = p.start;
+      }
+      if (toNode == null ||
+          p.node > toNode ||
+          (p.node == toNode && p.end > toOffset)) {
+        toNode = p.node;
+        toOffset = p.end;
+      }
+    }
+    if (fromNode == null || toNode == null) return;
+    context.sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message:
+            'linhas sobrepostas (margem negativa) mais altas que a página: '
+            'a linha que atravessa o fim é recortada',
+        location: nodeLocation(
+          document.path,
+          fromNode,
+          range: (
+            fromNode: fromNode,
+            fromOffset: fromOffset,
+            toNode: toNode,
+            toOffset: toOffset,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// [at] trazido para antes da primeira pintura de um bloco decorado
   /// aberto do fluxo principal entre o fim da página e [at] ([_cut]).
   double _paintedCut(double at) {
@@ -1807,7 +1923,7 @@ final class FlowLayouter {
     // (a margem antes dele é truncada, e a borda/padding de cima abrem a
     // página seguinte). Só margem entre o fim e o corte: o corte fica.
     final requested = at;
-    at = _paintedCut(at);
+    at = _lineCut(_paintedCut(at));
     for (final f in _stack) {
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
         continue;
@@ -3648,6 +3764,16 @@ final class FlowLayouter {
     if (painted < lines.length) {
       final next = lines[painted];
       ctx.y = y0 + next.top;
+      // Trava vertical comum: a linha que ficou acima do topo de uma página
+      // nova (o corte passou do topo dela, [_lineCut]) recomeça nele.
+      if (_fragmenting && identical(ctx, _rootCtx)) {
+        ctx.y += _intoPageV(
+          f.block.box.node,
+          ctx.y,
+          'linha sobreposta por margem negativa partida pelo corte: '
+          'recomeça no topo da página',
+        );
+      }
       f.resume = next.sourceStart;
       return false;
     }
@@ -3874,7 +4000,10 @@ final class FlowLayouter {
         _floatsChanged = false;
         final minHeight = _lineMinHeight(f, line);
         _cutBefore(top, line.height, minHeight: minHeight);
-        if (_floatsChanged) break;
+        // O corte passou do topo da linha (ela atravessava uma linha já
+        // posta, [_lineCut]): ela é medida de novo a partir do topo da
+        // página nova ([_layoutChunk]), sem começar acima dele.
+        if (_floatsChanged || top < _pageTop - _epsilon) break;
         // Subiu até a borda de um bloco e a linha ainda passa da página
         // nova (sem conteúdo): medida de novo, com as imagens reduzidas ao
         // espaço que resta (Carry T8).
