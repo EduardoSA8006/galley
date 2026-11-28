@@ -339,6 +339,36 @@ void main() {
     });
   });
 
+  group('margem negativa interna em átomo, legenda e caixa (onda A2)', () {
+    String words(int n) => List.generate(n, (i) => 'palavra$i').join(' ');
+    // C3: a altura do conteúdo de uma caixa nunca é negativa — a borda de
+    // um float, `flow-root` ou `inline-block` cujo primeiro filho sobe
+    // mais que a altura do conteúdo continua visível.
+    for (final (name, body) in [
+      (
+        'float',
+        '<p>${words(30)}</p><div style="float:left;width:80%;border:1px '
+            'solid"><p style="margin-top:-60px">${words(5)}</p></div>'
+            '<p>depois</p>',
+      ),
+      (
+        'flow-root',
+        '<p>${words(30)}</p><div style="display:flow-root;border:1px solid">'
+            '<p style="margin-top:-100px">${words(5)}</p></div><p>depois</p>',
+      ),
+      (
+        'inline-block',
+        '<p>${words(30)}</p><p><span style="display:inline-block;'
+            'width:100px;border:1px solid"><span style="display:block;'
+            'margin-top:-100px">${words(5)}</span></span></p><p>depois</p>',
+      ),
+    ]) {
+      test('C3: borda de $name com conteúdo de altura negativa (250×320)', () {
+        _check(body, w: 250, h: 320);
+      });
+    }
+  });
+
   group('corte dentro de linha já posta (onda final A, doc 589)', () {
     test('caso mínimo do 589: o corte não atravessa a linha sobreposta', () {
       final x = _check(

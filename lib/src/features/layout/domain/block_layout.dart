@@ -1158,6 +1158,16 @@ final class FlowLayouter {
       if (ctx.y < contentEnd) contentEnd = ctx.y;
     }
     if (!collapseBottom) _resolve(ctx);
+    // A altura do conteúdo nunca é negativa (CSS 2.1 §10.6.3/§10.6.7): um
+    // primeiro filho que sobe mais que o resto do conteúdo (margem
+    // negativa grande) não leva o fim da caixa acima do topo do conteúdo —
+    // a borda de baixo fica onde ele começa, e a caixa não some (onda A2,
+    // C3).
+    if (!collapseBottom && !f.top.isNaN) {
+      final contentTop = f.top + e.bt + e.pt;
+      if (ctx.y < contentTop) ctx.y = contentTop;
+      if (contentEnd < contentTop) contentEnd = contentTop;
+    }
     if (f.bfc) {
       // Contexto próprio: contém os seus floats — também os adiados para
       // a página seguinte, que são postos agora.
