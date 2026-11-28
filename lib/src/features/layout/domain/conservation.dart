@@ -913,7 +913,10 @@ final class _Checker {
             n,
             before,
             collapsible ? deco : null,
-            content: !collapsible,
+            // Float sem fundo nem borda e sem conteúdo não pinta nada nem
+            // ocupa o fluxo: não é conteúdo do pai (o layout não segura
+            // página por ele; P1, Ruling T17c).
+            content: !collapsible && !(isFloat && deco == null),
             maybeBefore: _maybe,
             imagesBefore: _maybeImages.length,
           ),

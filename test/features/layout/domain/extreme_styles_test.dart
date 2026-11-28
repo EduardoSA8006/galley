@@ -523,5 +523,14 @@ void main() {
         h: 576,
       );
     });
+    test('verificador: float vazio sem fundo nem borda não é conteúdo do pai '
+        '(250×100)', () {
+      _check(
+        '<div style="border-left:5000px solid"><div style="float:right"/>'
+        '</div>',
+        w: 250,
+        h: 100,
+      );
+    });
   });
 }
