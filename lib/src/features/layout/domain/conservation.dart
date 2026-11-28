@@ -1264,14 +1264,31 @@ final class _Checker {
 
   void _checkTexts() {
     // Cobertura por nó: quantas vezes cada unidade UTF-16 aparece inteira
-    // numa página ([full]) e se aparece ao menos em parte ([any]). Trecho
-    // fora do recorte da página (fatia de float cortado) não conta.
+    // numa página ([full]) e se está coberta ([any]). Na vertical, um
+    // trecho só conta como coberto se aparece inteiro em alguma página, ou
+    // se as partes visíveis dele nas páginas (fatias de um float ou de uma
+    // linha cortada no pé que continua no topo da seguinte) somam a altura
+    // dele: uma linha cortada na borda de cima ou de baixo, sem o resto em
+    // outra página, é falta (a isenção é a faixa sob
+    // `layout.oversizedContent`). Trecho fora do recorte da página não
+    // conta.
     final full = <int, Uint8List>{};
     final any = <int, Uint8List>{};
     for (final n in _texts) {
       full[n] = Uint8List(tree.textEndOf(n) - tree.textStartOf(n));
       any[n] = Uint8List(tree.textEndOf(n) - tree.textStartOf(n));
     }
+    // Partes visíveis de trechos cortados: (nó, início, fim) → (soma das
+    // alturas visíveis, altura do trecho).
+    final parts = <(int, int, int), (double, double)>{};
+    void cover(int node, int start, int end) {
+      final seenAny = any[node]!;
+      final last = end < seenAny.length ? end : seenAny.length;
+      for (var k = start < 0 ? 0 : start; k < last; k++) {
+        seenAny[k] = 1;
+      }
+    }
+
     for (final page in pages) {
       final seen = <(int, int, int, double, double)>{};
       for (final p in page.positions) {
@@ -1282,12 +1299,25 @@ final class _Checker {
         if (!seen.add((p.node, p.start, p.end, p.rect.left, p.rect.top))) {
           continue;
         }
-        final seenAny = any[p.node]!;
+        if (shown == 1) {
+          final top = math.max(p.rect.top, page.clip.top);
+          final bottom = math.min(p.rect.bottom, page.clip.bottom);
+          final key = (p.node, p.start, p.end);
+          final (sum, _) = parts[key] ?? (0.0, 0.0);
+          parts[key] = (sum + math.max(0.0, bottom - top), p.rect.height);
+          continue;
+        }
+        cover(p.node, p.start, p.end);
         final end = p.end < counts.length ? p.end : counts.length;
         for (var k = p.start < 0 ? 0 : p.start; k < end; k++) {
-          seenAny[k] = 1;
-          if (shown == 2 && counts[k] < 255) counts[k]++;
+          if (counts[k] < 255) counts[k]++;
         }
+      }
+    }
+    for (final MapEntry(key: (node, start, end), value: (sum, height))
+        in parts.entries) {
+      if (sum >= height - 0.5) {
+        cover(node, start, end);
       }
     }
     for (final n in _texts) {

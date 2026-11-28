@@ -2025,4 +2025,62 @@ void main() {
       expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
     });
   });
+
+  group('Onda final A: linha cortada na borda de cima ou de baixo', () {
+    // A página de [p] com o texto e as linhas pintadas descidos [dy].
+    PageContent shifted(PageContent p, double dy) => _copy(
+      p,
+      keepItem: (i) => i is! TextLinesItem,
+      keepPosition: (_) => false,
+      extraItems: [
+        for (final i in p.items.whereType<TextLinesItem>())
+          TextLinesItem(i.paragraph, i.firstLine, i.lineCount, i.dx, i.dy + dy),
+      ],
+      extraPositions: [
+        for (final s in p.positions)
+          PositionSpan(s.rect.translate(0, dy), s.node, s.start, s.end),
+      ],
+    );
+
+    test('linha 10 px acima do recorte, sem diagnóstico: falta', () {
+      final (:c, :out) = _layout('<p>abcdef</p>');
+      final p = out.pages.single;
+      final r = _check(c, [shifted(p, p.clip.top - 10)]);
+      expect(_kinds(r), contains(ConservationKind.textHole));
+    });
+
+    test('a mesma linha sob layout.oversizedContent na faixa: exceção', () {
+      final (:c, :out) = _layout('<p>abcdef</p>');
+      final p = out.pages.single;
+      final t = _textNode(c, 'abcdef');
+      final cut = Diagnostic(
+        severity: DiagnosticSeverity.warning,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: 'teste',
+        location: nodeLocation(
+          c.document.path,
+          _element(c, 'p'),
+          range: (fromNode: t, fromOffset: 0, toNode: t, toOffset: 6),
+        ),
+      );
+      final r = _check(c, [shifted(p, p.clip.top - 10)], [cut]);
+      expect(r.violations, isEmpty, reason: r.describe());
+      expect(r.exceptions.map((e) => e.node), [t]);
+    });
+
+    test('linha cortada no pé que reaparece no topo da seguinte: as partes '
+        'somam a altura, sem falta', () {
+      final (:c, :out) = _layout('<p>abcdef</p>');
+      final p = out.pages.single;
+      final h = p.positions.single.rect.height;
+      // 10 px no pé da primeira página, o resto no topo da segunda.
+      final a = shifted(p, p.clip.bottom - 10);
+      final b = shifted(p, p.clip.top - 10);
+      expectConserved(_check(c, [a, b]));
+      // Partes que não somam a altura (5 px em cada página): falta.
+      final a5 = shifted(p, p.clip.bottom - 5);
+      final b5 = shifted(p, p.clip.top - (h - 5));
+      expect(_kinds(_check(c, [a5, b5])), contains(ConservationKind.textHole));
+    });
+  });
 }
