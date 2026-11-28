@@ -532,5 +532,16 @@ void main() {
         h: 100,
       );
     });
+    test('teto de 64 páginas só de fatias conta a página que sai, não a '
+        'unidade passada adiante (400×576)', () {
+      final x = _check(
+        '<div style="border:1e6px solid black"><li style="margin:1e9px"/>'
+        '<li></li><img src="w.png"/></div>',
+        w: 400,
+        h: 576,
+        sizes: const {'OEBPS/text/w.png': ImageSize(4000, 20)},
+      );
+      expect(x.r.pages.length, lessThan(1000));
+    });
   });
 }

@@ -1796,12 +1796,6 @@ final class FlowLayouter {
     // página seguinte). Só margem entre o fim e o corte: o corte fica.
     final requested = at;
     at = _paintedCut(at);
-    // Páginas seguidas só com fatias de pintura pelo recuo do corte.
-    if (at < requested - _epsilon && !_pageHasContent) {
-      _edgeRun++;
-    } else if (_pageHasContent) {
-      _edgeRun = 0;
-    }
     for (final f in _stack) {
       if (f is! _BlockFrame || !identical(f.ctx, _rootCtx) || f.slot < 0) {
         continue;
@@ -1838,7 +1832,21 @@ final class FlowLayouter {
         }
       }
     }
-    _rootCtx.out = _slice(old, double.negativeInfinity, at);
+    final kept = _rootCtx.out = _slice(old, double.negativeInfinity, at);
+    // Páginas seguidas só com fatias de pintura pelo recuo do corte: conta
+    // o que fica nesta página — o conteúdo além do corte (a unidade que o
+    // pede, passada adiante a cada volta) não a torna página de conteúdo
+    // (T17d: margem de 1e9 px num bloco decorado, 65.536 páginas).
+    final bare =
+        kept.positions.isEmpty &&
+        !kept.entries.any(
+          (e) => e is TextLinesItem || e is _Embed || e is ImageItem,
+        );
+    if (at < requested - _epsilon && bare) {
+      _edgeRun++;
+    } else if (!bare) {
+      _edgeRun = 0;
+    }
     _emitPage(fragmentainerHeight);
     final clipBottom = _pageTop + fragmentainerHeight;
     final next = _rootCtx.out = _Out();
