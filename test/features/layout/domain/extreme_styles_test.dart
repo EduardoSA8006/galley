@@ -372,4 +372,32 @@ void main() {
       _check('<table style="border-left:50px solid"></table>', w: 400, h: 576);
     });
   });
+
+  group('resíduo T17c por princípio (T17d)', () {
+    const sizes = {
+      'OEBPS/text/a.png': ImageSize(100, 100),
+      'OEBPS/text/big.png': ImageSize(10000, 10000),
+    };
+    test('P1: linha de altura 0 exatamente no pé vai para a página seguinte '
+        '(250×100)', () {
+      final x = _check(
+        '<img src="big.png"/><div><div><p><span style="font-size:1e-9px">'
+        'o o</span></p></div></div>',
+        w: 250,
+        h: 100,
+        sizes: sizes,
+      );
+      expect(x.r.pages, hasLength(2));
+    });
+    test('P1: borda de altura ~0 (fonte de 1e-9 px) é um ponto na página '
+        '(250×100)', () {
+      _check(
+        '<ul style="font-size:1e-9px"><li><img src="a.png" '
+        'style="border-left:5000px solid"/></li></ul>',
+        w: 250,
+        h: 100,
+        sizes: sizes,
+      );
+    });
+  });
 }

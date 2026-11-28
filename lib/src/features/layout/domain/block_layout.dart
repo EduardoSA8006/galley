@@ -1290,12 +1290,25 @@ final class FlowLayouter {
   /// página seguinte (só no fluxo principal). Ponto de corte da Task 11.
   /// Também quando a unidade começa abaixo do fim da página (conteúdo que
   /// desceu para baixo de um float alto), mesmo numa página sem conteúdo.
-  bool _needsCut(_Ctx ctx, double top, double height) =>
-      ctx.paged &&
-      fragmentainerHeight.isFinite &&
-      top > _pageTop + _epsilon &&
-      top + height > _pageTop + fragmentainerHeight + _epsilon &&
-      (_pageHasContent || top >= _pageTop + fragmentainerHeight - _epsilon);
+  ///
+  /// Uma unidade de altura ~0 (fonte de 1e-9 px) é um ponto (P1, Ruling
+  /// T17c): exatamente no pé da página ela é o topo da seguinte, como no
+  /// verificador — a página mostra `[topo, pé)`.
+  bool _needsCut(_Ctx ctx, double top, double height) {
+    if (!ctx.paged || !fragmentainerHeight.isFinite) return false;
+    final bottom = _pageTop + fragmentainerHeight;
+    return top > _pageTop + _epsilon &&
+        _pastFoot(top, height) &&
+        (_pageHasContent || top >= bottom - _epsilon);
+  }
+
+  /// A unidade em [top] com [height] px não cabe na página atual: passa
+  /// do pé, ou é um ponto (altura ~0) exatamente nele ([_needsCut]).
+  bool _pastFoot(double top, double height) {
+    final bottom = _pageTop + fragmentainerHeight;
+    return top + height > bottom + _epsilon ||
+        (height < _pointHeight && top >= bottom - _pointTolerance);
+  }
 
   /// Corta antes da unidade em [top] com [height] px (que precisa de
   /// corte, [_needsCut]). Se ela começa abaixo do fim da página e um float
@@ -1323,7 +1336,7 @@ final class FlowLayouter {
     _floatPages(top);
     for (var guard = 0; guard < 1 << 16; guard++) {
       if (!(top > _pageTop + _epsilon &&
-          top + height > _pageTop + h + _epsilon &&
+          _pastFoot(top, height) &&
           (guard == 0 ||
               _pageHasContent ||
               top >= _pageTop + h - _epsilon ||
@@ -5222,6 +5235,13 @@ final class FlowLayouter {
 // ------------------------------------------------------------------ interno
 
 const double _epsilon = 0.01;
+
+/// Abaixo desta altura um item é um ponto para a página (a mesma regra do
+/// verificador de conservação: mostrado só em `[topo, pé)` do recorte).
+const double _pointHeight = 0.5;
+
+/// Folga do ponto no pé da página (a do verificador).
+const double _pointTolerance = 1e-6;
 
 /// Tolerância para duas linhas de um pedaço terem a mesma origem (o
 /// deslocamento é o mesmo em aritmética exata; a soma em ponto flutuante

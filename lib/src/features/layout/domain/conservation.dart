@@ -1636,11 +1636,12 @@ final class _Checker {
   }
 
   /// Fundo/borda em [r] aparece na página de recorte [clip] (na vertical);
-  /// um item de altura 0 conta se está dentro.
+  /// um item de altura ~0 (até a folga com que a faixa conta, 0,01 px:
+  /// fonte de 1e-9 px) é um ponto e conta se está dentro (P1, Ruling T17c).
   static bool _decoShown(LayoutRect r, LayoutRect clip) {
     const eps = 0.5;
     if (!_crossesH(r, clip)) return false;
-    if (r.height <= 0) {
+    if (r.height <= 0.01) {
       return r.top >= clip.top - eps && r.top <= clip.bottom + eps;
     }
     return r.top + r.height > clip.top + 0.01 && r.top < clip.bottom - 0.01;
