@@ -2778,6 +2778,11 @@ final class FlowLayouter {
         );
       }
       if (oversized) {
+        final beyond = _beyondFloatCap(
+          p.box.node,
+          fragment.out,
+          _maxFloatPages * fragmentainerHeight - mt,
+        );
         context.sink.report(
           Diagnostic(
             severity: DiagnosticSeverity.warning,
@@ -2789,17 +2794,23 @@ final class FlowLayouter {
             // páginas: só o que passa do teto não aparece — a faixa vai do
             // primeiro trecho além dele ao fim do float (vazia se nada
             // passa).
-            location: nodeLocation(
-              document.path,
-              p.box.node,
-              range: _beyondFloatCap(
-                p.box.node,
-                fragment.out,
-                _maxFloatPages * fragmentainerHeight - mt,
-              ),
-            ),
+            location: nodeLocation(document.path, p.box.node, range: beyond.$1),
           ),
         );
+        for (final box in beyond.$2) {
+          context.sink.report(
+            Diagnostic(
+              severity: DiagnosticSeverity.warning,
+              code: DiagnosticCodes.layoutOversizedContent,
+              message: 'caixa de float além do teto de páginas: recortada',
+              location: nodeLocation(
+                document.path,
+                box,
+                range: _elementOnly(box),
+              ),
+            ),
+          );
+        }
       }
     }
     return true;
@@ -3071,10 +3082,13 @@ final class FlowLayouter {
 
   /// A faixa do float [node] que passa de [limit] px (no fragmento [out]):
   /// do menor ponto de origem de um trecho cujo fundo passa do limite ao
-  /// fim da subárvore; vazia se tudo cabe.
-  NodeRange _beyondFloatCap(int node, _Out out, double limit) {
+  /// fim da subárvore (vazia se nenhum trecho passa) e os nós das caixas
+  /// cujo fundo/borda passa do limite — estas isentas só como caixa
+  /// ([_elementOnly]), nunca o conteúdo delas antes do teto (Ruling T17c).
+  (NodeRange, Set<int>) _beyondFloatCap(int node, _Out out, double limit) {
     var fromNode = -1;
     var fromOffset = 0;
+    final boxes = <int>{};
     // Também as posições dos fragmentos embutidos (tabela, float ou átomo
     // dentro do float), cada um no seu deslocamento — sem recursão
     // (Ruling T17b: o conteúdo além do teto fica coberto pela faixa).
@@ -3097,21 +3111,19 @@ final class FlowLayouter {
             e.node >= 0 &&
             dy + e.rect.top + e.rect.height > limit + _epsilon) {
           // Fundo/borda que passa do teto: a caixa dele também é cortada.
-          if (fromNode < 0 ||
-              e.node < fromNode ||
-              (e.node == fromNode && fromOffset > 0)) {
-            fromNode = e.node;
-            fromOffset = 0;
-          }
+          boxes.add(e.node);
         }
       }
     }
-    if (fromNode < 0) return _nothing(node);
+    if (fromNode < 0) return (_nothing(node), boxes);
     return (
-      fromNode: fromNode,
-      fromOffset: fromOffset,
-      toNode: _subtreeEnd(node),
-      toOffset: 0,
+      (
+        fromNode: fromNode,
+        fromOffset: fromOffset,
+        toNode: _subtreeEnd(node),
+        toOffset: 0,
+      ),
+      boxes,
     );
   }
 

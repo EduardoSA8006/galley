@@ -4,6 +4,7 @@
 // categoria (nenhum avanço negativo, nada acima do topo da página…).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
@@ -272,6 +273,52 @@ void main() {
         h: 576,
       );
       expect(_limited(x.r), isTrue);
+    });
+  });
+
+  group('isenção estreita do float além do teto (Ruling T17c)', () {
+    test('caixa cortada no teto não isenta o conteúdo antes dele', () {
+      final c = chapter(
+        '<div style="float:left;width:50%;border:2px solid red"><p>primeiro '
+        'paragrafo visivel</p><div style="height:100000px"></div><p>fim</p>'
+        '</div><p>fluxo</p>',
+      );
+      final r = paginate(c.document, c.styled, width: 400, height: 576);
+      // Perda simulada: as linhas do primeiro parágrafo somem da página 0.
+      final p0 = r.pages.first;
+      final tree = c.document.tree;
+      final first = p0.positions
+          .firstWhere(
+            (s) =>
+                tree.kindOf(s.node) == NodeKind.text &&
+                tree.textOf(s.node).startsWith('primeiro'),
+          )
+          .node;
+      final pages = [
+        PageContent(
+          paragraphs: p0.paragraphs,
+          items: [
+            for (final i in p0.items)
+              if (i is! TextLinesItem) i,
+          ],
+          positions: [
+            for (final s in p0.positions)
+              if (s.node != first) s,
+          ],
+          clip: p0.clip,
+          background: p0.background,
+          start: p0.start,
+        ),
+        ...r.pages.skip(1),
+      ];
+      final v = conservationOf(c, pages, r.diagnostics);
+      expect(
+        v.violations.where((x) => x.node == first),
+        isNotEmpty,
+        reason: 'a perda do primeiro parágrafo tem de ser acusada',
+      );
+      // Sem a perda, nada falta.
+      expectConserved(conservationOf(c, r.pages, r.diagnostics));
     });
   });
 }
