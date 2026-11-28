@@ -464,7 +464,7 @@ final class FlowLayouter {
       // Floats adiados e floats cortados que passam da última página.
       while (_pendingFloats.isNotEmpty ||
           _trackedFloats.any(
-            (t) => t.placed.bottom > _pageTop + fragmentainerHeight + _epsilon,
+            (t) => t.bottom > _pageTop + fragmentainerHeight + _epsilon,
           )) {
         _skipEmptyPages();
         _cut(_pageTop + fragmentainerHeight);
@@ -493,7 +493,7 @@ final class FlowLayouter {
         _stack.isNotEmpty ||
         _rootCtx.out.entries.any((e) => e != null) ||
         _rootCtx.out.positions.isNotEmpty ||
-        _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
+        _trackedFloats.any((t) => t.bottom > _pageTop + h + _epsilon)) {
       return;
     }
     final pages = (_pendingFloats.first.minY - _pageTop) / h;
@@ -960,6 +960,25 @@ final class FlowLayouter {
     return originTop - (y + minTop);
   }
 
+  /// O maior topo de um ponto (posição de altura ~0, [_pointHeight]) de
+  /// [out] e dos fragmentos embutidos nele, sem recursão; −∞ sem nenhum.
+  double _lastPoint(_Out out) {
+    var hi = double.negativeInfinity;
+    final stack = <(_Out, double)>[(out, 0)];
+    while (stack.isNotEmpty) {
+      final (o, dy) = stack.removeLast();
+      for (final p in o.positions) {
+        if (p.rect.height < _pointHeight && dy + p.rect.top > hi) {
+          hi = dy + p.rect.top;
+        }
+      }
+      for (final e in o.entries) {
+        if (e is _Embed) stack.add((e.fragment, dy + e.dy));
+      }
+    }
+    return hi;
+  }
+
   /// O menor topo e o maior pé de texto, imagem e fundo/borda de [out] e
   /// dos fragmentos embutidos nele (cada um no seu deslocamento), sem
   /// recursão; um texto de altura 0 conta como ponto. Vazio: (+∞, −∞).
@@ -1216,7 +1235,7 @@ final class FlowLayouter {
     // recurso), o corte fica no fim do conteúdo e o fim da caixa vai para
     // a página seguinte.
     if (contentEnd > _pageTop + h + _epsilon &&
-        _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
+        _trackedFloats.any((t) => t.bottom > _pageTop + h + _epsilon)) {
       if (!(bottom > contentEnd + _epsilon)) return;
       _floatPages(contentEnd);
     }
@@ -1366,7 +1385,7 @@ final class FlowLayouter {
   void _floatPages(double top) {
     final h = fragmentainerHeight;
     while (top > _pageTop + h + _epsilon &&
-        _trackedFloats.any((t) => t.placed.bottom > _pageTop + h + _epsilon)) {
+        _trackedFloats.any((t) => t.bottom > _pageTop + h + _epsilon)) {
       _cut(_pageTop + h);
     }
   }
@@ -1837,7 +1856,7 @@ final class FlowLayouter {
     final shift = math.max(0.0, clipBottom - at);
     for (final t in _trackedFloats) {
       final placed = t.placed;
-      if (placed.bottom <= at + _epsilon) continue;
+      if (t.bottom <= at + _epsilon) continue;
       if (placed.top >= at - _epsilon) {
         if (_pageStart == null) {
           _pageHasContent = true;
@@ -1847,7 +1866,7 @@ final class FlowLayouter {
         continue;
       }
       _floatsChanged = true;
-      if (placed.bottom <= clipBottom + _epsilon) {
+      if (t.bottom <= clipBottom + _epsilon) {
         t.floats.retire(placed, at);
         continue;
       }
@@ -2855,7 +2874,18 @@ final class FlowLayouter {
       if (placed.bottom > _flowFloatBottom) _flowFloatBottom = placed.bottom;
       if (paged) {
         _trackedFloats.add(
-          _TrackedFloat(p.floats, placed, fragment.out, dx, dy, p.box.node),
+          _TrackedFloat(
+            p.floats,
+            placed,
+            fragment.out,
+            dx,
+            dy,
+            p.box.node,
+            bottom: math.max(
+              placed.bottom,
+              dy + _lastPoint(fragment.out) + 2 * _epsilon,
+            ),
+          ),
         );
       }
       if (oversized) {
@@ -5546,11 +5576,17 @@ final class _TrackedFloat {
     this.out,
     this.dx,
     this.dy,
-    this.node,
-  );
+    this.node, {
+    required this.bottom,
+  });
 
   final FloatContext floats;
   final PlacedFloat placed;
+
+  /// Fim do float para os cortes: o da caixa, ou logo abaixo de um ponto
+  /// (conteúdo de altura ~0) no fim dela — o ponto no pé da página é o
+  /// topo da seguinte (P1, [FlowLayouter._needsCut]).
+  final double bottom;
   final _Out out;
   final double dx;
 

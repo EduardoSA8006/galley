@@ -456,5 +456,16 @@ void main() {
         h: 100,
       );
     });
+    test('P1: ponto no fim de um float exatamente no pé vai para a página '
+        'seguinte (250×100)', () {
+      final x = _check(
+        '<div style="font-size:1e-9px"><ol style="float:left">'
+        '<img src="a.png"/><li>c</li></ol></div>',
+        w: 250,
+        h: 100,
+        sizes: sizes,
+      );
+      expect(x.r.pages, hasLength(2));
+    });
   });
 }
