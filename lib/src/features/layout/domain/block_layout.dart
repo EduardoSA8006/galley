@@ -947,12 +947,13 @@ final class FlowLayouter {
   /// da área dela ([originTop]), como [_intoPageV] no fluxo principal.
   /// Indivisíveis, movê-los não muda corte nenhum.
   ///
-  /// Floats e células não passam por aqui: quem os põe no fluxo principal
-  /// já os trava com a posição conhecida e o corte refeito, olhando o
-  /// conteúdo aninhado ([_tryPlaceFloat], [TableFragmenter] — Ruling T17e,
-  /// I2, estendido em profundidade na onda final). Um float que ainda
-  /// precisasse descer aqui é erro interno (`layout.internalError`; o
-  /// deslocamento fica como rede de segurança).
+  /// Floats e células, em regra, não precisam disto: quem os põe no fluxo
+  /// principal já os trava com a posição conhecida e o corte refeito,
+  /// olhando o conteúdo aninhado ([_tryPlaceFloat], [TableFragmenter] —
+  /// Ruling T17e, I2, estendido em profundidade na onda final). A exceção
+  /// é a margem negativa de mais de uma página acima da origem de um
+  /// contexto local (o limite do crescimento de uma célula, `3d4c8a8`):
+  /// o float aninhado ali só é trazido aqui, como rede de segurança.
   double _pageShiftV(_Embed embed, double y) {
     // Só um contexto local com dono (float, átomo, legenda) ancorado nesta
     // página (quem chama confere): fragmentos de tabela e de célula
@@ -962,32 +963,13 @@ final class FlowLayouter {
     final top = _deepV(embed.fragment).top;
     if (!top.isFinite) return 0;
     if (y + top >= originTop - _epsilon) return 0;
-    if (embed.solid) {
-      assert(false, 'float ${embed.owner} acima do topo da página');
-      if (_internalShift.add(embed.owner)) {
-        context.sink.report(
-          Diagnostic(
-            severity: DiagnosticSeverity.warning,
-            code: DiagnosticCodes.layoutInternalError,
-            message:
-                'float acima do topo da página não travado ao ser posto: '
-                'trazido ao montar a página',
-            location: nodeLocation(document.path, embed.owner),
-          ),
-        );
-      }
-    } else {
-      _reportLimited(
-        embed.owner,
-        'margem negativa que punha o conteúdo acima do topo da página: '
-        'reduzida',
-      );
-    }
+    _reportLimited(
+      embed.owner,
+      'margem negativa que punha o conteúdo acima do topo da página: '
+      'reduzida',
+    );
     return originTop - (y + top);
   }
-
-  /// Floats já relatados por [_pageShiftV] como erro interno.
-  final Set<int> _internalShift = {};
 
   /// [_TrackedFloat.pointBelow] do float [placed] cujo último ponto fica em
   /// [point]: só um ponto no fim da caixa (com a folga do corte) estende
