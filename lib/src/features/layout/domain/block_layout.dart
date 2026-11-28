@@ -1034,6 +1034,15 @@ final class FlowLayouter {
     // própria caixa (a caixa vai de 0 a w; a margem direita negativa a
     // "termina" em w + mr), e a esquerda não deixa a largura na linha
     // (margem + caixa + margem) negativa.
+    // Altura na linha (margem + caixa + margem) nunca negativa, pela margem
+    // de baixo (o conteúdo não se move; se ficar acima da página, quem
+    // monta a página o traz — [_pageShiftV]). Margens negativas moderadas
+    // (ícone na linha de base) não mudam (Ruling T17c).
+    final hh = math.max(0.0, fragment.height);
+    if (e.mt + hh + e.mb < 0) {
+      e.mb = -(e.mt + hh);
+      _reportLimited(box.node, what);
+    }
     final upR = _intoSpan(box.node, w + e.mr, 0, what).up;
     if (upR > 0) e.mr += upR;
     final upL = _intoSpan(box.node, e.ml + w + e.mr, 0, what).up;
