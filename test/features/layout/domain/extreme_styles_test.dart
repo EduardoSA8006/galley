@@ -740,6 +740,75 @@ void main() {
       final two = _rectOf(x, 'linha dois');
       expect(two.top, greaterThanOrEqualTo(box.rect.bottom - 0.01));
     });
+
+    // Onda final A (C1, C2): a trava de quem põe o contexto no fluxo
+    // principal olha o conteúdo inteiro, aninhado inclusive.
+    final nested = <String, String>{
+      'float dentro de float, mais alto que a página, no topo (C1)':
+          '<div style="float:left;width:90%"><div style="float:left;'
+          'width:80%;border:1px solid"><p style="margin-top:-1em">'
+          '${words(60)}</p></div>x</div><p>depois</p>',
+      'float dentro de float, curto, no topo':
+          '<div style="float:left;width:90%"><div style="float:left;'
+          'width:80%;border:1px solid"><p style="margin-top:-1em">'
+          '${words(14)}</p></div>x</div><p>${words(40)}</p>',
+      'tabela dentro de float no topo':
+          '<div style="float:left;width:90%"><table><tr><td>'
+          '<p style="margin-top:-1em">${words(60)}</p></td></tr></table>'
+          '</div><p>depois</p>',
+      'tabela dentro de célula no topo (C2)':
+          '<table><tr><td><table><tr><td><p style="margin-top:-1em">'
+          '${words(6)}</p></td></tr></table></td></tr></table><p>depois</p>',
+      'float dentro de célula no topo':
+          '<table><tr><td><div style="float:left;width:60%;border:1px solid">'
+          '<p style="margin-top:-1em">${words(6)}</p></div>texto da celula'
+          '</td></tr></table><p>depois</p>',
+      'float dentro de célula, partido':
+          '<table><tr><td><div style="float:left;width:60%;border:1px solid">'
+          '<p style="margin-top:-1em">${words(15)}</p></div>texto da celula'
+          '</td></tr></table><p>${words(30)}</p>',
+    };
+    for (final MapEntry(key: name, value: body) in nested.entries) {
+      test(name, () {
+        final x = _check(body, w: 250, h: 320);
+        expect(hidden(x.c, x.r), isEmpty);
+        expect(_limited(x.r), isTrue);
+        expect(
+          x.r.diagnostics.where(
+            (d) => d.code == DiagnosticCodes.layoutInternalError,
+          ),
+          isEmpty,
+        );
+        // Nada começa acima do topo da página (salvo a continuação de um
+        // float cortado, que repete acima do recorte o que já saiu).
+        final first = x.r.pages.first;
+        for (final s in first.positions) {
+          expect(s.rect.top, greaterThanOrEqualTo(first.clip.top - 0.01));
+        }
+      });
+    }
+
+    // Item de célula mais alto que a página (recortado, com
+    // `layout.oversizedContent`): a perda é diagnosticada.
+    for (final (name, body) in [
+      (
+        'float alto dentro de célula no topo',
+        '<table><tr><td><div style="float:left;width:60%;border:1px solid">'
+            '<p style="margin-top:-1em">${words(60)}</p></div>texto da celula'
+            '</td></tr></table><p>depois</p>',
+      ),
+      (
+        'tabela alta dentro de célula no topo',
+        '<table><tr><td><table><tr><td><p style="margin-top:-1em">'
+            '${words(60)}</p></td></tr></table></td></tr></table>'
+            '<p>depois</p>',
+      ),
+    ]) {
+      test(name, () {
+        final x = _check(body, w: 250, h: 320);
+        expect(_limited(x.r), isTrue);
+      });
+    }
   });
 }
 

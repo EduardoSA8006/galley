@@ -930,9 +930,12 @@ final class FlowLayouter {
   /// fica em [top] desce o que for preciso para não começar acima do topo
   /// da área da página ([_pageTop]) — com `layout.contentLimited` em
   /// [node]. No meio da página não age: margem negativa que não tira nada
-  /// da página fica como está. Contextos locais (células, floats, átomos,
-  /// legendas) não sabem a posição absoluta; o ajuste deles é
-  /// [_pageShiftV], ao montar a página.
+  /// da página fica como está. Um contexto local (float, célula) é travado
+  /// por quem o põe no fluxo principal, com a posição conhecida e olhando
+  /// o conteúdo inteiro dele, aninhado inclusive ([_deepV] em
+  /// [_tryPlaceFloat] e nos itens das células, [_itemsOf]); só átomos em
+  /// linha e legendas, indivisíveis, se ajustam ao montar a página
+  /// ([_pageShiftV]).
   double _intoPageV(int node, double top, String message) {
     final up = _pageTop - top;
     if (up <= _epsilon) return 0;
@@ -940,35 +943,53 @@ final class FlowLayouter {
     return up;
   }
 
-  /// Deslocamento vertical que traz para a página um contexto local
-  /// embutido ([embed]) cujo conteúdo, na posição real ([y], em
-  /// coordenadas da página), começaria acima do topo da área dela
-  /// ([originTop]), como [_intoPageV] no fluxo principal. A continuação de
-  /// um float cortado não se move.
+  /// Deslocamento vertical que traz para a página um átomo em linha ou uma
+  /// legenda ([embed]) cujo conteúdo (inteiro, aninhado inclusive), na
+  /// posição real ([y], em coordenadas da página), começaria acima do topo
+  /// da área dela ([originTop]), como [_intoPageV] no fluxo principal.
+  /// Indivisíveis, movê-los não muda corte nenhum.
   ///
-  /// Floats do fluxo principal e células de tabela do fluxo principal já
-  /// são travados ao serem postos, com a posição conhecida e o corte
-  /// refeito ([_tryPlaceFloat], [TableFragmenter.next] — Ruling T17e, I2);
-  /// para eles isto não age. Fica para o que só tem posição ao montar a
-  /// página: átomos em linha e legendas (indivisíveis — movê-los não muda
-  /// corte nenhum), e contextos aninhados num contexto local (float dentro
-  /// de célula ou de float), cuja posição na página só se sabe aqui.
+  /// Floats e células não passam por aqui: quem os põe no fluxo principal
+  /// já os trava com a posição conhecida e o corte refeito, olhando o
+  /// conteúdo aninhado ([_tryPlaceFloat], [TableFragmenter] — Ruling T17e,
+  /// I2, estendido em profundidade na onda final). Um float que ainda
+  /// precisasse descer aqui é erro interno (`layout.internalError`; o
+  /// deslocamento fica como rede de segurança).
   double _pageShiftV(_Embed embed, double y) {
     // Só um contexto local com dono (float, átomo, legenda) ancorado nesta
     // página (quem chama confere): fragmentos de tabela e de célula
     // partidos, e átomos de linhas de páginas anteriores, repetem o
     // conteúdo já mostrado acima, recortado pela página.
     if (embed.continuation || embed.owner < 0) return 0;
-    final (minTop, maxBottom) = _extentV(embed.fragment);
-    if (minTop > maxBottom) return 0;
-    if (y + minTop >= originTop - _epsilon) return 0;
-    _reportLimited(
-      embed.owner,
-      'margem negativa que punha o conteúdo acima do topo da página: '
-      'reduzida',
-    );
-    return originTop - (y + minTop);
+    final top = _deepV(embed.fragment).top;
+    if (!top.isFinite) return 0;
+    if (y + top >= originTop - _epsilon) return 0;
+    if (embed.solid) {
+      assert(false, 'float ${embed.owner} acima do topo da página');
+      if (_internalShift.add(embed.owner)) {
+        context.sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.warning,
+            code: DiagnosticCodes.layoutInternalError,
+            message:
+                'float acima do topo da página não travado ao ser posto: '
+                'trazido ao montar a página',
+            location: nodeLocation(document.path, embed.owner),
+          ),
+        );
+      }
+    } else {
+      _reportLimited(
+        embed.owner,
+        'margem negativa que punha o conteúdo acima do topo da página: '
+        'reduzida',
+      );
+    }
+    return originTop - (y + top);
   }
+
+  /// Floats já relatados por [_pageShiftV] como erro interno.
+  final Set<int> _internalShift = {};
 
   /// [_TrackedFloat.pointBelow] do float [placed] cujo último ponto fica em
   /// [point]: só um ponto no fim da caixa (com a folga do corte) estende
@@ -978,59 +999,55 @@ final class FlowLayouter {
       ? point + 2 * _epsilon - placed.bottom
       : 0;
 
-  /// O maior topo de um ponto (posição de altura ~0, [_pointHeight]) de
-  /// [out] e dos fragmentos embutidos nele, sem recursão; −∞ sem nenhum.
-  double _lastPoint(_Out out) {
-    var hi = double.negativeInfinity;
-    final stack = <(_Out, double)>[(out, 0)];
-    while (stack.isNotEmpty) {
-      final (o, dy) = stack.removeLast();
-      for (final p in o.positions) {
-        if (p.rect.height < _pointHeight && dy + p.rect.top > hi) {
-          hi = dy + p.rect.top;
-        }
-      }
-      for (final e in o.entries) {
-        if (e is _Embed) stack.add((e.fragment, dy + e.dy));
-      }
-    }
-    return hi;
-  }
-
-  /// O menor topo e o maior pé de texto, imagem e fundo/borda de [out] e
-  /// dos fragmentos embutidos nele sem dono (cada um no seu deslocamento),
-  /// sem recursão; um texto de altura 0 conta como ponto. Vazio: (+∞, −∞).
-  /// Um fragmento embutido com dono (float, átomo, célula, legenda) se
-  /// ajusta sozinho pela posição dele ([_pageShiftV]), como na horizontal
-  /// ([_extent]): não move quem o contém.
-  (double, double) _extentV(_Out out) {
+  /// A extensão vertical profunda de [out], sem recursão: o menor topo
+  /// ([top]) e o maior pé ([bottom]) de texto, imagem e fundo/borda de
+  /// [out] e dos fragmentos embutidos nele em qualquer nível — floats,
+  /// células e tabelas aninhados, cada um no seu deslocamento —, salvo o
+  /// que se ajusta sozinho ao montar a página ([_Embed.selfAdjusts]:
+  /// átomos em linha e legendas, [_pageShiftV]); um texto de altura 0
+  /// conta como ponto. E o maior topo de um ponto (posição de altura ~0,
+  /// [_pointHeight]) em qualquer fragmento embutido ([point]). Vazio:
+  /// (+∞, −∞, −∞).
+  ///
+  /// É a medida de quem põe um contexto local no fluxo principal: a trava
+  /// vertical olha o conteúdo inteiro, aninhado inclusive (um float dentro
+  /// de um float, uma tabela dentro de uma célula), porque o contexto
+  /// aninhado não conhece a própria posição na página.
+  static ({double top, double bottom, double point}) _deepV(_Out out) {
     var lo = double.infinity;
     var hi = double.negativeInfinity;
+    var point = double.negativeInfinity;
     void span(double top, double bottom) {
       if (top < lo) lo = top;
       if (bottom > hi) hi = bottom;
     }
 
-    final stack = <(_Out, double)>[(out, 0)];
+    // (fragmento, deslocamento, conta na extensão).
+    final stack = <(_Out, double, bool)>[(out, 0, true)];
     while (stack.isNotEmpty) {
-      final (o, dy) = stack.removeLast();
+      final (o, dy, counted) = stack.removeLast();
       for (final p in o.positions) {
-        if (p.end > p.start) span(dy + p.rect.top, dy + p.rect.bottom);
+        if (p.rect.height < _pointHeight && dy + p.rect.top > point) {
+          point = dy + p.rect.top;
+        }
+        if (counted && p.end > p.start) {
+          span(dy + p.rect.top, dy + p.rect.bottom);
+        }
       }
       for (final e in o.entries) {
         switch (e) {
           case _Embed():
-            if (e.owner < 0) stack.add((e.fragment, dy + e.dy));
-          case BoxDecorationItem():
+            stack.add((e.fragment, dy + e.dy, counted && !e.selfAdjusts));
+          case BoxDecorationItem() when counted:
             span(dy + e.rect.top, dy + e.rect.bottom);
-          case ImageItem():
+          case ImageItem() when counted:
             span(dy + e.rect.top, dy + e.rect.bottom);
           default:
             break;
         }
       }
     }
-    return (lo, hi);
+    return (top: lo, bottom: hi, point: point);
   }
 
   /// Nó do bloco mais interno aberto em [ctx] (o dono de um contexto
@@ -2251,7 +2268,15 @@ final class FlowLayouter {
             raw.add((e.dy + l.top, e.dy + l.top + l.height));
           }
         case _Embed():
-          raw.add((e.dy, e.dy + math.max(0.0, e.height)));
+          // O topo é o do conteúdo inteiro, aninhado inclusive ([_deepV]):
+          // uma tabela ou um float dentro da célula com margem negativa
+          // começa acima do próprio topo, e o fragmentador (que traz o
+          // conteúdo da célula para a página) e o [_cellsTop] o veem.
+          final deep = _deepV(e.fragment).top;
+          raw.add((
+            e.dy + (deep.isFinite ? math.min(0.0, deep) : 0.0),
+            e.dy + math.max(0.0, e.height),
+          ));
         default:
           break;
       }
@@ -2901,7 +2926,7 @@ final class FlowLayouter {
       // e o que ela ocupa crescem, e os cortes o veem (antes, a página o
       // movia ao ser montada, e a cauda passava do pé).
       if (identical(ctx, _rootCtx)) {
-        final (contentTop, _) = _extentV(fragment.out);
+        final contentTop = _deepV(fragment.out).top;
         final need = contentTop.isFinite
             ? _pageTop - (y + mt + contentTop)
             : 0.0;
@@ -2970,7 +2995,7 @@ final class FlowLayouter {
             dx,
             dy,
             p.box.node,
-            pointBelow: _pointAtEnd(dy + _lastPoint(fragment.out), placed),
+            pointBelow: _pointAtEnd(dy + _deepV(fragment.out).point, placed),
           ),
         );
       }
@@ -5822,6 +5847,12 @@ final class _Embed {
   /// Continuação de um float cortado (o conteúdo acima da página é o que
   /// já saiu na anterior): [FlowLayouter._pageShiftV] não a move.
   final bool continuation;
+
+  /// Átomo em linha ou legenda: indivisível, ajusta-se sozinho pela
+  /// posição real ao montar a página ([FlowLayouter._pageShiftV]) e não
+  /// conta na extensão de quem o contém ([FlowLayouter._deepV]). Floats
+  /// ([solid]) e fragmentos sem dono (células, tabelas) contam.
+  bool get selfAdjusts => owner >= 0 && !solid;
 }
 
 /// Ponto de corte oferecido no fluxo principal: o [BreakCandidate], o
