@@ -415,5 +415,22 @@ void main() {
         }
       });
     }
+    for (final body in [
+      '<table><tr><td style="display:list-item;margin:-1e6px">paralelepípe'
+          '</td></tr></table>',
+      '<table><tr><td rowspan="1000"><span style="margin-top:-5000px;'
+          'display:list-item">extraordina</span></td></tr></table>',
+    ]) {
+      test('margem negativa enorme dentro de célula: o conteúdo vem para a '
+          'página ($body)', () {
+        final x = _check(body, w: 400, h: 576);
+        expect(_limited(x.r), isTrue);
+        for (final p in x.r.pages) {
+          for (final s in p.positions) {
+            expect(s.rect.top, greaterThanOrEqualTo(p.clip.top - 0.01));
+          }
+        }
+      });
+    }
   });
 }

@@ -4326,7 +4326,12 @@ final class FlowLayouter {
       final content = f.cells[i];
       if (content == null) continue;
       final r = g.contentRects[i];
-      out.entries.add(_Embed(content.out, r.left, r.top));
+      // Com dono: margem negativa que poria o conteúdo da célula acima do
+      // topo da página é trazida para ela ao montar a página
+      // ([_pageShiftV], Ruling T17c).
+      out.entries.add(
+        _Embed(content.out, r.left, r.top, owner: g.cells[i].node),
+      );
     }
     final caption = f.caption;
     final captionRect = g.captionRect;
@@ -4636,7 +4641,19 @@ final class FlowLayouter {
           end >= its.length ? double.infinity : its[end].$1,
         );
       }
-      out.entries.add(_Embed(shown, g.contentRects[part.cell].left, part.dy));
+      // A parte em que a célula começa tem dono ([_pageShiftV]: nada acima
+      // do topo da página, Ruling T17c); as seguintes repetem o conteúdo já
+      // mostrado acima, recortado pela página.
+      out.entries.add(
+        _Embed(
+          shown,
+          g.contentRects[part.cell].left,
+          part.dy,
+          owner: part.starts && part.firstLine == 0
+              ? g.cells[part.cell].node
+              : -1,
+        ),
+      );
     }
     final caption = f.caption;
     final captionRect = g.captionRect;
