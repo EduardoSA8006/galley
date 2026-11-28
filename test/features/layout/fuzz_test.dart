@@ -18,7 +18,10 @@
 // Variáveis de ambiente: FUZZ_SEED (semente, padrão 42), FUZZ_DOCS
 // (documentos, padrão 1000), WORK_LIMIT (teto do trabalho), FUZZ_DIR
 // (grava os casos que falham), FUZZ_ONLY=<i> (só o documento i, imprime o
-// fonte).
+// fonte). No job `heavy` os 1.000 documentos rodam em 4 testes de um quarto
+// cada: o teto FUZZ_CLASSIFIED vale por quarto (não pelos 1.000), e com
+// FUZZ_DIR os quartos escrevem no mesmo diretório (`current.html` e
+// `log.txt` se misturam). Para depurar, rode um quarto só (`--plain-name`).
 // ignore_for_file: avoid_print
 import 'dart:convert';
 import 'dart:io';

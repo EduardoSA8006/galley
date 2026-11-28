@@ -891,6 +891,10 @@ const int kReviewFuzzRounds = 150;
 /// em paralelo localmente): [kReviewFuzzSlices] testes, um por quarto dos
 /// [kReviewFuzzRounds] documentos. O tempo limite é o da tag `heavy`
 /// (`dart_test.yaml`).
+///
+/// Com FUZZ_DIR, os quartos e as sementes (arquivos em paralelo) escrevem no
+/// mesmo diretório e sobrescrevem `progress.txt` e `fuzz_out.txt`: para
+/// depurar, rode um quarto só (`--plain-name`).
 void reviewFuzzHeavy(int seed) {
   for (var k = 0; k < kReviewFuzzSlices; k++) {
     final from = kReviewFuzzRounds * k ~/ kReviewFuzzSlices;
