@@ -543,5 +543,14 @@ void main() {
       );
       expect(x.r.pages.length, lessThan(1000));
     });
+    test('duas linhas largas que começam no mesmo ponto (a primeira só com o '
+        'recuo) relatadas cada uma (400×576)', () {
+      _check(
+        '<ul style="text-indent:5000px;direction:rtl"><li '
+        'style="letter-spacing:1000px">o</li></ul>',
+        w: 400,
+        h: 576,
+      );
+    });
   });
 }
