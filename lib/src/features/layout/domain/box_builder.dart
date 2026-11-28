@@ -1020,8 +1020,11 @@ final class _BoxBuilder {
         final rowspan = cell.rowspan > remaining ? remaining : cell.rowspan;
         var after = cells.length - 1 - i;
         if (cell.colspan > 1) {
-          // Para no teto (colspan já reduzido a 1): no máximo
-          // min(rowspan, [kMaxTableColumns]) linhas por célula.
+          // Para no teto (colspan já reduzido a 1) ou no fim do `rowspan`:
+          // até `rowspan` linhas por célula com `colspan` > 1 — O(linhas ×
+          // células com `colspan`) no pior caso (N linhas, cada uma com
+          // `colspan>1 rowspan=N`: O(N²), adversarial; o custo está no doc
+          // de [_fitGrid]).
           for (
             var k = r + 1;
             k < r + rowspan &&
