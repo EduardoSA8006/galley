@@ -573,5 +573,15 @@ void main() {
         h: 100,
       );
     });
+    test('verificador: bloco só com floats e imagens ilegíveis sem alt '
+        'colapsa (250×100)', () {
+      _check(
+        '<div style="border-left:5000px solid"><div style="float:right">e'
+        '</div><img src="z.png"/></div>',
+        w: 250,
+        h: 100,
+        sizes: const {'OEBPS/text/z.png': ImageSize(0, 0)},
+      );
+    });
   });
 }

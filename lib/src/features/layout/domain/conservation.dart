@@ -696,12 +696,21 @@ final class _Checker {
       _floatContent++;
       return;
     }
-    if (!o.content && _content - o.contentBefore == _maybe - o.maybeBefore) {
+    // Só floats e imagens sem `alt` (fora de floats): cobrado se alguma
+    // imagem for legível.
+    if (!o.content &&
+        inside == _floatContent - o.floatBefore + _maybe - o.maybeBefore) {
       o.deco?.onlyImages = _maybeImages.sublist(o.imagesBefore);
       _maybe++;
     }
     _content++;
-    if (o.isFloat) _floatContent = o.floatBefore + inside + 1;
+    if (o.isFloat) {
+      // Tudo dentro do float é conteúdo de float: as imagens dele não
+      // contam como as de quem o contém.
+      _floatContent = o.floatBefore + inside + 1;
+      _maybe = o.maybeBefore;
+      _maybeImages.length = o.imagesBefore;
+    }
   }
 
   /// Comprimento de [v] (px) é 0 (`auto`, nenhum, 0); um percentual sem
@@ -832,8 +841,9 @@ final class _Checker {
             _images.add(_Image(n, path, true, alt));
             _deco(n, s);
             _content++;
-            if (isFloat) _floatContent++;
-            if (alt == null || alt.trim().isEmpty) {
+            if (isFloat) {
+              _floatContent++;
+            } else if (alt == null || alt.trim().isEmpty) {
               _maybe++;
               _maybeImages.add(path);
             }
