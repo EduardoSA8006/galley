@@ -289,6 +289,11 @@ final class _Deco {
   /// Cobrada (falso: bloco vazio de altura 0, ou imagem ilegível).
   bool expected = true;
 
+  /// Bloco que pode ter altura 0 cujo único conteúdo são imagens sem
+  /// `alt` destes caminhos: se todas são ilegíveis (`layout.imageUnreadable`,
+  /// o layout não as desenha), ele fica vazio e não é cobrado.
+  List<String>? onlyImages;
+
   /// Altura mínima da caixa de borda pelo estilo (bordas e padding de cima
   /// e de baixo, `height`/`min-height` em px): a soma das alturas visíveis
   /// dos itens dela não pode ser menor (pega página descartada inteira).
@@ -303,7 +308,19 @@ final class _Deco {
 /// Elemento aberto no percurso, para decidir na saída se um bloco que pode
 /// ter altura 0 ficou vazio.
 final class _Open {
-  _Open(this.element, this.contentBefore, this.deco, {required this.content});
+  _Open(
+    this.element,
+    this.contentBefore,
+    this.deco, {
+    required this.content,
+    required this.maybeBefore,
+    required this.imagesBefore,
+  });
+
+  /// `_maybe` e o tamanho de `_maybeImages` do verificador na
+  /// entrada.
+  final int maybeBefore;
+  final int imagesBefore;
 
   final int element;
 
@@ -387,6 +404,11 @@ final class _Checker {
   /// gerado, marcador, caixa com altura).
   int _content = 0;
   final List<_Open> _opened = [];
+
+  /// Quantas das coisas de [_content] somem se as imagens sem `alt` de
+  /// [_maybeImages] forem ilegíveis (as imagens e os blocos que só as têm).
+  int _maybe = 0;
+  final List<String> _maybeImages = [];
 
   ConservationReport run() {
     for (final d in diagnostics) {
@@ -654,6 +676,10 @@ final class _Checker {
       o.deco?.expected = false;
       return;
     }
+    if (!o.content && _content - o.contentBefore == _maybe - o.maybeBefore) {
+      o.deco?.onlyImages = _maybeImages.sublist(o.imagesBefore);
+      _maybe++;
+    }
     _content++;
   }
 
@@ -785,6 +811,10 @@ final class _Checker {
             _images.add(_Image(n, path, true, alt));
             _deco(n, s);
             _content++;
+            if (alt == null || alt.trim().isEmpty) {
+              _maybe++;
+              _maybeImages.add(path);
+            }
           }
           return null;
       }
@@ -879,7 +909,14 @@ final class _Checker {
             _zeroLength(s[PropertyId.paddingBottom]) &&
             !_hasMinHeight(s);
         _opened.add(
-          _Open(n, before, collapsible ? deco : null, content: !collapsible),
+          _Open(
+            n,
+            before,
+            collapsible ? deco : null,
+            content: !collapsible,
+            maybeBefore: _maybe,
+            imagesBefore: _maybeImages.length,
+          ),
         );
         _pseudo(n);
         return childFlags;
@@ -1486,6 +1523,10 @@ final class _Checker {
       for (final d in _decos) {
         if (d.node == im.node) d.expected = false;
       }
+    }
+    for (final d in _decos) {
+      final only = d.onlyImages;
+      if (only != null && only.every(unreadable.contains)) d.expected = false;
     }
     final wanted = <int, _Deco>{};
     for (final d in _decos) {

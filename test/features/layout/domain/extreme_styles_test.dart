@@ -467,5 +467,14 @@ void main() {
       );
       expect(x.r.pages, hasLength(2));
     });
+    test('verificador: bloco que só tem imagem ilegível sem alt fica vazio '
+        '(250×100)', () {
+      _check(
+        '<div style="border-left:50px solid"><img src="z.png"/></div>',
+        w: 250,
+        h: 100,
+        sizes: const {'OEBPS/text/z.png': ImageSize(0, 0)},
+      );
+    });
   });
 }
