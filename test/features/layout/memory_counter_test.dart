@@ -42,22 +42,40 @@ const int kMaxPageIndexBytesPerPagePlain = 32;
 /// Medido (2026-11-27): 51; teto = 51 × 1,25 = 63,75 → 64.
 const int kMaxWindowParagraphs = 64;
 
-/// O mesmo teto no lado a lado, cuja janela guarda a vista anterior
-/// inteira (`kSpreadWindowPagesBehind` = 2: 5 páginas em vez de 4;
-/// Revisão final B-I1).
+/// O mesmo teto no lado a lado, navegando por vista (foco na primeira
+/// página, as duas pedidas), cuja janela guarda a vista anterior inteira
+/// (`kSpreadWindowPagesBehind` = 2: 5 páginas em vez de 4; Revisão final
+/// B-I1).
 ///
-/// Medido (2026-11-28): 73 (era 51 com 1 página atrás); teto = 73 × 1,25
-/// = 91,25 → 92.
-const int kMaxSpreadWindowParagraphs = 92;
+/// Medido (2026-11-28, por vista): 81 (página a página dava 73; com
+/// 1 página atrás, 72); teto = 81 × 1,25 = 101,25 → 102.
+const int kMaxSpreadWindowParagraphs = 102;
 
 /// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas para trás
 /// (do fim para o início), nos modos paginado e lado a lado: a janela mais
 /// a reserva do refazer (`kReplayReserveMaxParagraphs` = 512; Revisão
 /// final B-I1).
 ///
-/// Medido (2026-11-28): 104 nos dois modos (capítulos de ~9 páginas: a
-/// reserva não chega ao teto dela); teto = 104 × 1,25 = 130.
+/// Medido (2026-11-28): 104 nos dois modos (capítulos de ~9 páginas: a reserva
+/// não chega ao teto dela); teto = 104 × 1,25 = 130.
 const int kMaxBackwardParagraphs = 130;
+
+/// Teto de `MemoryWindow.paragraphCount` num capítulo longo (4.000
+/// parágrafos, 400 páginas): salto para o meio, 100 páginas para trás, salto
+/// adiante e 50 para a frente, nos modos paginado e lado a lado. Pega o pico
+/// da reserva (até `kReplayReserveMaxParagraphs` = 512 mais a janela;
+/// Rodada 2, I-1).
+///
+/// Medido (2026-11-28): 530 no paginado e 550 no lado a lado; teto =
+/// 550 × 1,25 = 687,5 → 688.
+const int kMaxLongChapterParagraphs = 688;
+
+/// Teto de `MemoryWindow.paragraphCount` no fim do mesmo roteiro, depois de
+/// ler para a frente: a reserva já saiu e só a janela fica.
+///
+/// Medido (2026-11-28): 20 no paginado e 40 no lado a lado (antes da
+/// Rodada 2, ~530: a reserva do salto ficava); teto = 40 × 1,25 = 50.
+const int kMaxAfterForwardParagraphs = 50;
 
 /// Teto de caixas da árvore de caixas por KiB de XHTML (sintético de
 /// 1 MiB).
@@ -145,17 +163,34 @@ Future<void> _finish(BookPaginator p) async {
 }
 
 /// Maior `paragraphCount` navegando as primeiras 200 páginas de [p], uma a
-/// uma (foco e página); com [backward], da 199 para a 0.
-Future<int> _navigate(BookPaginator p, {bool backward = false}) async {
+/// uma (foco e página) ou, com [spread], vista a vista (foco na primeira
+/// página, as duas pedidas); com [backward], da 199 para a 0.
+Future<int> _navigate(
+  BookPaginator p, {
+  bool backward = false,
+  bool spread = false,
+}) async {
   expect(p.index.length, greaterThanOrEqualTo(200));
+  final step = spread ? 2 : 1;
+  final views = [for (var n = 0; n < 200; n += step) n];
   var most = 0;
-  for (var i = 0; i < 200; i++) {
-    final n = backward ? 199 - i : i;
+  for (final n in backward ? views.reversed : views) {
     p.memory.focus(n);
-    await p.page(n);
+    for (var j = n; j < n + step; j++) {
+      await p.page(j);
+    }
     if (p.memory.paragraphCount > most) most = p.memory.paragraphCount;
   }
   return most;
+}
+
+/// Capítulo de 4.000 parágrafos de 3 linhas (400 páginas de 448×624).
+List<ChapterInput> _longChapter() {
+  final t = chapter(
+    List.filled(4000, '<p>${wordsForLines(3)}</p>').join(),
+    css: 'body{margin:0} p{margin:0}',
+  );
+  return [ChapterInput(document: t.document, styled: t.styled)];
 }
 
 void main() {
@@ -188,7 +223,7 @@ void main() {
         ),
       );
       await _finish(p);
-      final most = await _navigate(p);
+      final most = await _navigate(p, spread: mode == ReadingMode.spread);
       // ignore: avoid_print
       print('$mode: paragraphCount máximo = $most');
       expect(
@@ -216,10 +251,61 @@ void main() {
         ),
       );
       await _finish(p);
-      final most = await _navigate(p, backward: true);
+      final most = await _navigate(
+        p,
+        backward: true,
+        spread: mode == ReadingMode.spread,
+      );
       // ignore: avoid_print
       print('$mode para trás: paragraphCount máximo = $most');
       expect(most, lessThanOrEqualTo(kMaxBackwardParagraphs), reason: '$mode');
+      expect(p.hadInternalError(0), isFalse);
+    }
+  });
+
+  test('janela de memória num capítulo longo: salto, para trás, salto e para '
+      'a frente <= kMaxLongChapterParagraphs; no fim <= '
+      'kMaxAfterForwardParagraphs', () async {
+    for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+      final p = _paginator(
+        _longChapter(),
+        config: LayoutConfig(
+          viewportWidth: mode == ReadingMode.spread ? 896 : 448,
+          viewportHeight: 624,
+          mode: mode,
+        ),
+      );
+      await _finish(p);
+      expect(p.index.length, greaterThanOrEqualTo(380));
+      final step = mode == ReadingMode.spread ? 2 : 1;
+      var most = 0;
+      Future<void> visit(int n) async {
+        p.memory.focus(n);
+        for (var j = n; j < n + step; j++) {
+          await p.page(j);
+        }
+        if (p.memory.paragraphCount > most) most = p.memory.paragraphCount;
+      }
+
+      for (var n = 200; n > 100; n -= step) {
+        await visit(n);
+      }
+      for (var n = 300; n < 350; n += step) {
+        await visit(n);
+      }
+      final end = p.memory.paragraphCount;
+      // ignore: avoid_print
+      print('$mode capítulo longo: máximo = $most, no fim = $end');
+      expect(
+        most,
+        lessThanOrEqualTo(kMaxLongChapterParagraphs),
+        reason: '$mode',
+      );
+      expect(
+        end,
+        lessThanOrEqualTo(kMaxAfterForwardParagraphs),
+        reason: '$mode',
+      );
       expect(p.hadInternalError(0), isFalse);
     }
   });

@@ -1488,7 +1488,7 @@ final class BookPaginator {
     final spine = ch.spine;
     // Reserva (Revisão final B-I1): metade do caminho até a página pedida.
     final behind = math.max(kReplayPagesBehindMin, local ~/ 2);
-    memory.beginReserve(behind);
+    memory.beginReserve(spine, local, behind);
     var flow = ch.replay;
     if (flow != null && ch.replayNext > local) {
       _abandon(flow);

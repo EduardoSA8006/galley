@@ -636,6 +636,60 @@ void main() {
       });
     }
 
+    // Rodada 2, I-1: a reserva só serve enquanto o foco não passa da página
+    // que provocou o refazer.
+    test(
+      'salto: a reserva sai quando o foco passa da página saltada',
+      () async {
+        final measurer = _TrackingMeasurer();
+        final p = _paginator([_paras(960, 3)], measurer: measurer);
+        await _finish(p);
+        p.memory.focus(60);
+        await p.page(60);
+        expect(p.memory.pageCount, greaterThan(20), reason: 'reserva criada');
+        p.memory.focus(61);
+        await p.page(61);
+        // Só a janela: [60, 63], 10 parágrafos por página.
+        expect(p.memory.pageCount, lessThanOrEqualTo(4));
+        expect(p.memory.paragraphCount, lessThanOrEqualTo(4 * 10 + 2));
+        expect(measurer.live, lessThanOrEqualTo(p.memory.paragraphCount + 20));
+        // Voltar logo depois do salto ainda usa a reserva (antes de passar).
+        p.memory.focus(80);
+        await p.page(80);
+        final before = measurer.layoutCalls;
+        for (var n = 79; n >= 70; n--) {
+          p.memory.focus(n);
+          await p.page(n);
+        }
+        expect(measurer.layoutCalls, before);
+      },
+    );
+
+    // Rodada 2, Minor 4: página sem parágrafo (só imagem) conta 0 no teto de
+    // parágrafos; a reserva tem teto também em páginas.
+    test('reserva com teto de páginas num capítulo só de imagens', () async {
+      final book = [
+        chapter(
+          List.filled(
+            300,
+            '<img style="display:block;width:100px;height:500px" '
+            'src="a.png" alt=""/>',
+          ).join(),
+          css: 'body{margin:0}',
+        ),
+      ];
+      final p = _paginator(book);
+      await _finish(p);
+      final n = p.index.length;
+      expect(n, greaterThan(200));
+      p.memory.focus(n - 1);
+      await p.page(n - 1);
+      expect(
+        p.memory.pageCount,
+        lessThanOrEqualTo(kReplayReserveMaxPages + 1 + kWindowPagesAhead + 1),
+      );
+    });
+
     test('lado a lado: voltar uma vista depois de ler para a frente não '
         'refaz nada', () async {
       final measurer = _TrackingMeasurer();
