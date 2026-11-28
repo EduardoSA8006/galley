@@ -47,7 +47,7 @@ const int kReplayReserveMaxPages = 64;
 /// Reserva (Revisão final B-I1): uma página fora da janela é refeita do
 /// início do capítulo; as páginas antes da pedida que o refazer produz
 /// ([offer] com `reserve`) ficam guardadas enquanto estão em `[atual −
-/// alcance, atual + kWindowPagesAhead]` (o alcance de [beginReserve]), com
+/// alcance, alvo]` (o alvo e o alcance de [beginReserve]), com
 /// teto de [kReplayReserveMaxParagraphs] parágrafos e
 /// [kReplayReserveMaxPages] páginas. Assim ler para trás não refaz o
 /// capítulo a cada virada. A reserva só serve enquanto o foco não passou da
@@ -252,9 +252,12 @@ final class MemoryWindow {
       return false;
     }
     // Passou do alvo: a reserva (só útil para voltar) sai.
-    if (c > _index.firstPageOfChapter(ts) + tl) return false;
+    final target = _index.firstPageOfChapter(ts) + tl;
+    if (c > target) return false;
+    // Até o alvo (não só até atual + 2): voltar algumas páginas e avançar de
+    // novo não refaz o capítulo (re-revisão N-1).
     final g = _index.firstPageOfChapter(spine) + local;
-    return g >= c - _reserveSpan && g <= c + kWindowPagesAhead;
+    return g >= c - _reserveSpan && g <= target;
   }
 
   /// Começa a reserva de um refazer até a página [local] do capítulo

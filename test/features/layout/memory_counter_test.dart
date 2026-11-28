@@ -67,7 +67,8 @@ const int kMaxBackwardParagraphs = 130;
 /// Rodada 2, I-1).
 ///
 /// Medido (2026-11-28): 530 no paginado e 550 no lado a lado; teto =
-/// 550 × 1,25 = 687,5 → 688.
+/// 550 × 1,25 = 687,5 → 688. Com a reserva até o alvo (re-revisão N-1):
+/// 550 e 560, dentro do teto.
 const int kMaxLongChapterParagraphs = 688;
 
 /// Teto de `MemoryWindow.paragraphCount` no fim do mesmo roteiro, depois de

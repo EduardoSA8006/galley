@@ -665,6 +665,40 @@ void main() {
       },
     );
 
+    // Re-revisão (N-1, sonda oscillate_probe_test): a reserva fica até o
+    // alvo, não só até atual + 2; voltar algumas páginas e avançar de novo
+    // não refaz o capítulo a cada troca de direção.
+    test('vai e volta perto do alvo não refaz o capítulo', () async {
+      final measurer = _TrackingMeasurer();
+      final p = _paginator([_paras(960, 3)], measurer: measurer);
+      await _finish(p);
+      var c = p.index.length - 1;
+      Future<void> go(int i) async {
+        c = i;
+        p.memory.focus(i);
+        await p.page(i);
+      }
+
+      await go(c);
+      final base = measurer.layoutCalls;
+      for (var k = 0; k < 20; k++) {
+        await go(c - 1);
+      }
+      final back = measurer.layoutCalls - base;
+      for (var round = 0; round < 5; round++) {
+        for (var k = 0; k < 3; k++) {
+          await go(c + 1);
+        }
+        for (var k = 0; k < 3; k++) {
+          await go(c - 1);
+        }
+      }
+      expect(back, 0);
+      // Sem refazer: nenhuma medição nova (eram 3.955, ~4 capítulos).
+      expect(measurer.layoutCalls - base - back, 0);
+      expect(p.memory.paragraphCount, lessThanOrEqualTo(512 + 4 * 10));
+    });
+
     // Rodada 2, Minor 4: página sem parágrafo (só imagem) conta 0 no teto de
     // parágrafos; a reserva tem teto também em páginas.
     test('reserva com teto de páginas num capítulo só de imagens', () async {

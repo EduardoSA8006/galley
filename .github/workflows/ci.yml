@@ -66,8 +66,10 @@ jobs:
   # Testes pesados (tag `heavy`), isolados dos jobs comuns: livro sintético
   # de 300 MiB, fuzz de estilos extremos (1.000 documentos, ~13 min numa
   # máquina local livre) e fuzz da revisão da Task 11 (4 sementes × 150,
-  # ~24 min). Os fuzz têm 4 testes por arquivo (um quarto dos documentos
-  # cada) e o `--total-shards` reparte os testes de cada arquivo: a fatia k
+  # ~24 min), mais a guarda de tempo da montagem do hifenizador de-1996
+  # (< 2 s; pega custo que o contador de passos não vê). Os fuzz têm 4
+  # testes por arquivo (um quarto dos documentos cada) e o
+  # `--total-shards` reparte os testes de cada arquivo: a fatia k
   # roda o k-ésimo quarto de cada um. O índice vem da matriz (valor fixo),
   # passado por `env`.
   heavy:
