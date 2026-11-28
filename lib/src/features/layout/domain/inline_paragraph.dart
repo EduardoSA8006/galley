@@ -492,9 +492,12 @@ InlineParagraph buildInlineParagraph(
   return paragraph;
 }
 
-/// Menor `letter-spacing`, em em: o avanço de um glifo estreito (~0,2–0,3
-/// em nas fontes de texto) não fica negativo (Ruling T17b).
-const double kMinLetterSpacingEm = -0.2;
+/// Menor `letter-spacing`, em em (Ruling T17b): heurística — sem as
+/// métricas dos glifos não dá para garantir avanço ≥ 0 em cada glifo; −0,4
+/// em mantém os títulos apertados reais (−0,3 em, Ruling T17c: nada muda
+/// em conteúdo normal) e impede o caso extremo (−100 px) de levar a linha
+/// a largura negativa. Registrado em docs/PENDENCIAS.md.
+const double kMinLetterSpacingEm = -0.4;
 
 /// Avanço suposto do espaço, em em, para limitar o `word-spacing`: espaço
 /// + `letter-spacing` + `word-spacing` nunca abaixo de 0 (Ruling T17b).

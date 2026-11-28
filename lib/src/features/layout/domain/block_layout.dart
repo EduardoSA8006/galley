@@ -918,6 +918,77 @@ final class FlowLayouter {
     return v.isFinite && v > 0 ? v : 16;
   }
 
+  /// A trava vertical comum (Ruling T17c), simétrica a [_intoSpan]: um
+  /// fragmento cujo topo, em coordenadas ABSOLUTAS do fluxo principal,
+  /// fica em [top] desce o que for preciso para não começar acima do topo
+  /// da área da página ([_pageTop]) — com `layout.contentLimited` em
+  /// [node]. No meio da página não age: margem negativa que não tira nada
+  /// da página fica como está. Contextos locais (células, floats, átomos,
+  /// legendas) não sabem a posição absoluta; o ajuste deles é
+  /// [_pageShiftV], ao montar a página.
+  double _intoPageV(int node, double top, String message) {
+    final up = _pageTop - top;
+    if (up <= _epsilon) return 0;
+    _reportLimited(node, message);
+    return up;
+  }
+
+  /// Deslocamento vertical que traz para a página um contexto local
+  /// embutido ([embed]) cujo conteúdo, na posição real ([y], em
+  /// coordenadas da página), ficaria INTEIRO acima do topo da área dela
+  /// ([originTop]) — margem negativa dentro de célula, float, átomo ou
+  /// legenda (Ruling T17c). Um conteúdo só em parte acima (cortado na
+  /// borda) não se move; a continuação de um float cortado também não.
+  double _pageShiftV(_Embed embed, double y) {
+    // Só um contexto local com dono (float, átomo, legenda) ancorado nesta
+    // página (quem chama confere): fragmentos de tabela e de célula
+    // partidos, e átomos de linhas de páginas anteriores, repetem o
+    // conteúdo já mostrado acima, recortado pela página.
+    if (embed.continuation || embed.owner < 0) return 0;
+    final (minTop, maxBottom) = _extentV(embed.fragment);
+    if (minTop > maxBottom) return 0;
+    if (y + maxBottom > originTop + _epsilon) return 0;
+    _reportLimited(
+      embed.owner,
+      'margem negativa que punha o conteúdo acima do topo da página: '
+      'reduzida',
+    );
+    return originTop - (y + minTop);
+  }
+
+  /// O menor topo e o maior pé de texto, imagem e fundo/borda de [out] e
+  /// dos fragmentos embutidos nele (cada um no seu deslocamento), sem
+  /// recursão; um texto de altura 0 conta como ponto. Vazio: (+∞, −∞).
+  (double, double) _extentV(_Out out) {
+    var lo = double.infinity;
+    var hi = double.negativeInfinity;
+    void span(double top, double bottom) {
+      if (top < lo) lo = top;
+      if (bottom > hi) hi = bottom;
+    }
+
+    final stack = <(_Out, double)>[(out, 0)];
+    while (stack.isNotEmpty) {
+      final (o, dy) = stack.removeLast();
+      for (final p in o.positions) {
+        if (p.end > p.start) span(dy + p.rect.top, dy + p.rect.bottom);
+      }
+      for (final e in o.entries) {
+        switch (e) {
+          case _Embed():
+            stack.add((e.fragment, dy + e.dy));
+          case BoxDecorationItem():
+            span(dy + e.rect.top, dy + e.rect.bottom);
+          case ImageItem():
+            span(dy + e.rect.top, dy + e.rect.bottom);
+          default:
+            break;
+        }
+      }
+    }
+    return (lo, hi);
+  }
+
   /// Nó do bloco mais interno aberto em [ctx] (o dono de um contexto
   /// local, ou −1).
   int _innermostNode(_Ctx ctx) {
@@ -961,14 +1032,6 @@ final class FlowLayouter {
     // própria caixa (a caixa vai de 0 a w; a margem direita negativa a
     // "termina" em w + mr), e a esquerda não deixa a largura na linha
     // (margem + caixa + margem) negativa.
-    // Trava vertical (Ruling T17b): margem de cima/baixo negativa não
-    // tira o átomo da faixa da linha (ele subiria acima do topo da página).
-    if (e.mt < 0 || e.mb < 0) {
-      e
-        ..mt = math.max(0.0, e.mt)
-        ..mb = math.max(0.0, e.mb);
-      _reportLimited(box.node, what);
-    }
     final upR = _intoSpan(box.node, w + e.mr, 0, what).up;
     if (upR > 0) e.mr += upR;
     final upL = _intoSpan(box.node, e.ml + w + e.mr, 0, what).up;
@@ -1189,15 +1252,12 @@ final class FlowLayouter {
   /// pela margem colapsada e os blocos com topo pendente ganham o topo.
   void _resolve(_Ctx ctx) {
     var y = ctx.y + ctx.strutPos + ctx.strutNeg;
-    // Trava vertical (Ruling T17b), simétrica à horizontal: a margem
-    // negativa não leva o conteúdo acima do topo da área da página (no
-    // fluxo principal) nem do topo do contexto local; sobrepor o irmão
-    // anterior dentro da página continua valendo.
-    final floor = identical(ctx, _rootCtx) ? _pageTop : 0.0;
-    if (ctx.strutNeg < 0 && y < floor - _epsilon) {
-      y = floor;
-      _reportLimited(
+    // Trava vertical comum ([_intoPageV]): no fluxo principal a posição é
+    // absoluta; num contexto local, quem embute ajusta ([_pageShiftV]).
+    if (ctx.strutNeg < 0 && identical(ctx, _rootCtx)) {
+      y += _intoPageV(
         _innermostNode(ctx),
+        y,
         'margem negativa que punha o conteúdo acima do topo da página: '
         'reduzida',
       );
@@ -1773,7 +1833,15 @@ final class FlowLayouter {
       // levaria junto e uma nova seria acrescentada, acumulando cópias
       // (Task 17).
       _rootCtx.out.entries.add(
-        _Embed(t.out, t.dx, t.dy, anchor: at, solid: true, owner: t.node),
+        _Embed(
+          t.out,
+          t.dx,
+          t.dy,
+          anchor: at,
+          solid: true,
+          owner: t.node,
+          continuation: true,
+        ),
       );
       _carryStart ??= DocumentPosition(spineIndex, t.node, 0);
       keep.add(t);
@@ -1794,7 +1862,7 @@ final class FlowLayouter {
     final items = <PaintItem>[];
     final positions = <PositionSpan>[];
     final stack = <_Flatten>[
-      _Flatten(out, originLeft, originTop - _pageTop, 0),
+      _Flatten(out, originLeft, originTop - _pageTop, 0)..root = true,
     ];
     var solid = false;
     // Algo começa nesta página (texto, imagem, caixa decorada nova).
@@ -1811,15 +1879,28 @@ final class FlowLayouter {
       switch (entry) {
         case null:
           break;
-        case _Embed(:final fragment, :final dy):
+        case _Embed(:final fragment):
           // Um float sem nada dentro (nem texto, nem item, nem posição)
           // não segura a página: só espaço vazio (Task 17).
           if (entry.solid && !_blank(fragment)) solid = true;
           final dx = entry.dx + _pageShift(entry, top.dx + entry.dx);
+          // Ancorado nesta página: no nível de cima, pela âncora; dentro
+          // de um fragmento, pelo do pai.
+          // A continuação de um float cortado repete conteúdo já mostrado:
+          // nada dentro dela se move.
+          final here =
+              !entry.continuation &&
+              (top.root
+                  ? top.dy + entry.anchor >= originTop - _epsilon
+                  : top.here);
+          final dy =
+              entry.dy + (here ? _pageShiftV(entry, top.dy + entry.dy) : 0.0);
           final base = paragraphs.length;
           paragraphs.addAll(fragment.paragraphs);
           _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
-          stack.add(_Flatten(fragment, top.dx + dx, top.dy + dy, base));
+          stack.add(
+            _Flatten(fragment, top.dx + dx, top.dy + dy, base)..here = here,
+          );
         case PaintItem():
           final moved = _moved(entry, top.dx, top.dy, top.base);
           // Uma fatia de caixa com pintura visível na página (fundo ou
@@ -2279,7 +2360,14 @@ final class FlowLayouter {
       outerMax: outerMax,
       atom: !outerMin.isFinite,
     );
-    final (w, h) = _imageContentSize(s, e, size, cw, maxHeight: maxHeight);
+    final (w, h) = _imageContentSize(
+      s,
+      e,
+      size,
+      cw,
+      maxHeight: maxHeight,
+      placed: outerMin.isFinite,
+    );
     final bbw = w + e.h;
     final bbh = h + e.v;
     final out = _Out();
@@ -2326,6 +2414,7 @@ final class FlowLayouter {
     ImageSize size,
     double cw, {
     double? maxHeight,
+    bool placed = false,
   }) {
     final borderBox =
         _keyword(s, PropertyId.boxSizing, CssKeywords.contentBox) ==
@@ -2358,9 +2447,15 @@ final class FlowLayouter {
         h = maxH;
       }
     }
-    // Margens negativas não alargam a área disponível: a imagem cabe na
-    // largura do contêiner (Ruling T17b — imagens na trava horizontal).
-    final availW = cw - math.max(0.0, e.ml) - math.max(0.0, e.mr) - e.h;
+    // A imagem cabe no espaço entre as margens: com a posição na página
+    // dada ([placed], bloco), as margens negativas já vêm limitadas à
+    // página pela trava horizontal e alargam a área (imagem que sangra,
+    // Ruling T17c); num átomo em linha a posição só se sabe ao embutir,
+    // então a margem negativa não alarga (senão 5000 px de margem dariam
+    // uma imagem maior que a página).
+    final availW = placed
+        ? cw - e.ml - e.mr - e.h
+        : cw - math.max(0.0, e.ml) - math.max(0.0, e.mr) - e.h;
     final availH = (maxHeight ?? fragmentainerHeight) - e.v;
     var scale = 1.0;
     if (availW.isFinite && w > availW && w > 0) scale = availW / w;
@@ -2607,23 +2702,15 @@ final class FlowLayouter {
     if (p.clear != CssKeywords.none) {
       y0 = math.max(y0, p.floats.clearY(p.clear));
     }
-    // Trava vertical (Ruling T17b): nem a margem de cima negativa do
-    // float nem a pendente no fluxo (de um irmão ou ancestral, ainda não
-    // resolvida) o levam acima do topo da página (ou do contexto local).
-    final floor = identical(ctx, _rootCtx) ? _pageTop : 0.0;
-    if (y0 < floor - _epsilon) {
-      y0 = floor;
-      _reportLimited(
-        p.box.node,
-        'margem negativa que punha o float acima do topo da página: reduzida',
-      );
-    }
-    if (mt < 0 && y0 + mt < floor - _epsilon) {
-      mt = math.min(0.0, floor - y0);
-      _reportLimited(
-        p.box.node,
-        'margem negativa que punha o float acima do topo da página: reduzida',
-      );
+    // Trava vertical comum ([_intoPageV]): nem a margem de cima negativa
+    // do float nem a pendente no fluxo (de um irmão ou ancestral) o levam
+    // acima do topo da página; num contexto local, quem embute ajusta.
+    if (identical(ctx, _rootCtx)) {
+      const what =
+          'margem negativa que punha o float acima do topo da página: '
+          'reduzida';
+      y0 += _intoPageV(p.box.node, y0, what);
+      if (mt < 0) mt += _intoPageV(p.box.node, y0 + mt, what);
     }
     // Margem de baixo negativa de um float mais alto que a página: a caixa
     // de margem não fica menor que o conteúdo (o corte entre páginas segue
@@ -3933,21 +4020,7 @@ final class FlowLayouter {
               root: true,
               outerMin: _tableMinX(f),
               outerMax: _tableMaxX(f),
-              deliver: (fragment) {
-                // Trava vertical (Ruling T17b): margem negativa da legenda
-                // não a leva acima da tabela (nem do topo da página).
-                if (fragment.edges.mt < 0 || fragment.edges.mb < 0) {
-                  fragment.edges
-                    ..mt = math.max(0.0, fragment.edges.mt)
-                    ..mb = math.max(0.0, fragment.edges.mb);
-                  _reportLimited(
-                    caption.node,
-                    'margem negativa da legenda que a punha fora da tabela: '
-                    'reduzida',
-                  );
-                }
-                f.caption = fragment;
-              },
+              deliver: (fragment) => f.caption = fragment,
             ),
           );
         }
@@ -4172,6 +4245,7 @@ final class FlowLayouter {
           caption.out,
           captionRect.left + caption.edges.ml,
           captionRect.top + caption.edges.mt,
+          owner: f.table.caption?.node ?? -1,
         ),
       );
     }
@@ -4480,6 +4554,7 @@ final class FlowLayouter {
           caption.out,
           captionRect.left + caption.edges.ml,
           captionTop + caption.edges.mt,
+          owner: f.table.caption?.node ?? -1,
         ),
       );
     }
@@ -5457,6 +5532,7 @@ final class _Embed {
     this.height = 0,
     double? anchor,
     this.solid = false,
+    this.continuation = false,
     this.owner = -1,
   }) : anchor = anchor ?? dy;
 
@@ -5473,6 +5549,10 @@ final class _Embed {
   /// Conteúdo mesmo que só tenha fundos e bordas (float): a página que o
   /// mostra nunca é descartada.
   final bool solid;
+
+  /// Continuação de um float cortado (o conteúdo acima da página é o que
+  /// já saiu na anterior): [FlowLayouter._pageShiftV] não a move.
+  final bool continuation;
 }
 
 /// Ponto de corte oferecido no fluxo principal: o [BreakCandidate], o
@@ -5494,6 +5574,13 @@ final class _Flatten {
   final double dy;
   final int base;
   int index = 0;
+
+  /// A saída do fluxo principal (o nível de cima da página).
+  bool root = false;
+
+  /// O fragmento está ancorado nesta página (não é a repetição de um
+  /// fragmento partido que já saiu acima).
+  bool here = true;
 }
 
 /// Resultado de um contexto local: a caixa de borda [width] × [height]
