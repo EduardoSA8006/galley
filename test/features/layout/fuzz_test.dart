@@ -703,14 +703,6 @@ void main() {
       },
       tags: tags,
       timeout: const Timeout(Duration(minutes: 45)),
-      skip:
-          'T17b (resíduo, casos mínimos no task-17-report.md, seção T17b): '
-          '25 de 1.000 documentos ainda perdem conteúdo — ex.: '
-          '<p style="height:100vh;border-left:5000px solid"></p> (30×40, '
-          'páginas só de borda param antes do fim); <img src="a.png" '
-          'style="margin-left:-5000px;padding-left:120%"/> (30×40); legenda '
-          'de fonte 1e-9 px numa tabela com célula de padding 1e6 px; '
-          '<span style="display:list-item"> em letter-spacing 1000px',
     );
   }
 }
