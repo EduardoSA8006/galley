@@ -342,5 +342,35 @@ void main() {
       p.setEstimates(const [20, 20, 20, 20]);
       expect(p.estimatedTotalPages, 80);
     });
+
+    // Revisão final (carry T14): a reescala pela área não tinha limite;
+    // em 30×30 o conteúdo vira 1×1 e a escala ~2e5.
+    test('reconfigure para 30×30: a reescala fica na ordem do exato', () async {
+      const tiny = LayoutConfig(viewportWidth: 30, viewportHeight: 30);
+      final book = [_lines(30), _lines(30)];
+      final exact = _paginator(book);
+      await exact.reconfigure(
+        config: tiny,
+        keep: const DocumentPosition(0, 0, 0),
+      );
+      await _finish(exact);
+      final real = exact.index.length;
+      final p = _paginator(book)..setEstimates(const [1, 1]);
+      expect(p.estimatedTotalPages, 2);
+      await p.reconfigure(config: tiny, keep: const DocumentPosition(0, 0, 0));
+      final scaled = p.estimatedTotalPages;
+      expect(scaled, lessThanOrEqualTo(4 * real), reason: 'exato: $real');
+      expect(scaled, greaterThanOrEqualTo(real ~/ 4), reason: 'exato: $real');
+    });
+
+    test('estimativas enormes não estouram o total', () {
+      final p = _paginator([_lines(1), _lines(1), _lines(1)])
+        ..setEstimates(const [1 << 62, 1 << 62, 1 << 62]);
+      expect(p.estimatedTotalPages, greaterThan(0));
+      expect(
+        p.progressOf(const DocumentPosition(1, 0, 0)),
+        inInclusiveRange(0, 1),
+      );
+    });
   });
 }

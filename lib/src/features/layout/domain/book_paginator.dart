@@ -25,6 +25,8 @@ import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/chapter_cache.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/estimate.dart'
+    show kDefaultEmPerChar;
 import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
@@ -406,9 +408,10 @@ final class BookPaginator {
   /// (`estimatePageCount`, no worker do SP6). Só entram em
   /// [estimatedTotalPages] e [progressOf] — nunca em [pageOf] nem em
   /// [positionOf]. Depois de [reconfigure], até a próxima chamada, valem
-  /// reescaladas pela razão entre a área de conteúdo de quando foram feitas
-  /// e a atual (linhas por página × largura da linha); quem configura deve
-  /// estimar de novo quando mudam tamanho, modo ou fontes.
+  /// reescaladas pela razão entre a capacidade (linhas por página ×
+  /// caracteres por linha, cada um ao menos 1) de quando foram feitas e a
+  /// atual (com teto por capítulo); quem configura deve estimar de novo
+  /// quando mudam tamanho, modo ou fontes.
   void setEstimates(List<int> pagesPerChapter) {
     if (pagesPerChapter.length != chapterCount) {
       throw ArgumentError.value(
@@ -461,12 +464,26 @@ final class BookPaginator {
     final estimate = _estimates?[c] ?? 0;
     if (estimate == 0) return done;
     final scale = _estimateArea / _contentArea(_config);
-    return math.max(done, (estimate * scale - 1e-9).ceil());
+    final pages = math.min(estimate * scale, _maxChapterEstimate);
+    return math.max(done, (pages - 1e-9).ceil());
   }
 
+  /// Teto das páginas estimadas de um capítulo (a soma no total não estoura
+  /// o `int`).
+  static const double _maxChapterEstimate = 1e12;
+
+  /// Capacidade da área de conteúdo para a reescala (Revisão final, carry
+  /// T14): linhas por página × caracteres por linha, cada um no mínimo 1 —
+  /// o layout põe ao menos uma linha por página e uma palavra por linha,
+  /// então uma área menor que uma linha não multiplica as páginas sem
+  /// limite (em 30×30, a área 1×1 dava escala ~2e5). Linha de 1,2 × 16 px
+  /// e caractere de [kDefaultEmPerChar] × 16 px; nas áreas comuns, a razão
+  /// é a mesma das áreas.
   static double _contentArea(LayoutConfig config) {
     final r = config.contentAreaFor(config.margins);
-    return r.width * r.height;
+    const line = 1.2 * 16;
+    const char = kDefaultEmPerChar * 16;
+    return math.max(1.0, r.width / char) * math.max(1.0, r.height / line);
   }
 
   /// A posição de leitura da página [page]: a menor posição em fluxo que
