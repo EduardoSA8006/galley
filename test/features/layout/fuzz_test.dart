@@ -383,11 +383,10 @@ final int _workLimit = int.parse(
   Platform.environment['WORK_LIMIT'] ?? '$_kWorkLimit',
 );
 
-/// Medido (2026-11-27, Random(42), 1.000 documentos, depois da Task 21b
-/// e com documentos menores nas páginas minúsculas — [_tiny]): o maior é
-/// 1.151.166 (documento 642); teto ~3× o maior, como no fuzz da revisão.
-/// O fuzz de 1.000 leva ~5 min nesta máquina (job `heavy`).
-const int _kWorkLimit = 3500000;
+/// Medido (2026-11-27, Random(42), 1.000 documentos; contador com cortes e
+/// fragmentador de tabela — Ruling T17c): o maior é 2.674.470 (documento
+/// 529); teto ~3× o maior, como no fuzz da revisão.
+const int _kWorkLimit = 8000000;
 
 /// Margens e recuos negativos (`margin*`/`text-indent` com valor
 /// começando em `-`): o caso da Task 21b.
