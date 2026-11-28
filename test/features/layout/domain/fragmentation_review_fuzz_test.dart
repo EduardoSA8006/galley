@@ -913,8 +913,9 @@ final int _workLimit = int.parse(
   Platform.environment['WORK_LIMIT'] ?? '$_kWorkLimit',
 );
 
-/// Medido (2026-11-27): o maior é 530 467 (documento 100/48).
-const int _kWorkLimit = 1600000;
+/// Medido (2026-11-28, T17d, contador com cortes e fragmentador de
+/// tabela): o maior é 385 521 (documento 100/119).
+const int _kWorkLimit = 1200000;
 
 void _fuzz({required int seed0, required int seeds, required int rounds}) {
   final dir = Platform.environment['FUZZ_DIR'];
