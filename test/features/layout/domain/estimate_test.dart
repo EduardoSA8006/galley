@@ -345,23 +345,32 @@ void main() {
 
     // Revisão final (carry T14): a reescala pela área não tinha limite;
     // em 30×30 o conteúdo vira 1×1 e a escala ~2e5.
-    test('reconfigure para 30×30: a reescala fica na ordem do exato', () async {
-      const tiny = LayoutConfig(viewportWidth: 30, viewportHeight: 30);
-      final book = [_lines(30), _lines(30)];
-      final exact = _paginator(book);
-      await exact.reconfigure(
-        config: tiny,
-        keep: const DocumentPosition(0, 0, 0),
-      );
-      await _finish(exact);
-      final real = exact.index.length;
-      final p = _paginator(book)..setEstimates(const [1, 1]);
-      expect(p.estimatedTotalPages, 2);
-      await p.reconfigure(config: tiny, keep: const DocumentPosition(0, 0, 0));
-      final scaled = p.estimatedTotalPages;
-      expect(scaled, lessThanOrEqualTo(4 * real), reason: 'exato: $real');
-      expect(scaled, greaterThanOrEqualTo(real ~/ 4), reason: 'exato: $real');
-    });
+    // Rodada 2 (Minor 2): tolerância de 2× (a sonda da revisão deu razões
+    // entre 0,57 e 1,25).
+    for (final (w, h) in const [(30.0, 30.0), (100.0, 100.0), (60.0, 2000.0)]) {
+      test('reconfigure para ${w.toInt()}×${h.toInt()}: a reescala fica a até '
+          '2× do exato', () async {
+        final small = LayoutConfig(viewportWidth: w, viewportHeight: h);
+        // Estimativa exata em 448×624: 300 linhas → 10 páginas.
+        final book = [_lines(300), _lines(300)];
+        final exact = _paginator(book);
+        await exact.reconfigure(
+          config: small,
+          keep: const DocumentPosition(0, 0, 0),
+        );
+        await _finish(exact);
+        final real = exact.index.length;
+        final p = _paginator(book)..setEstimates(const [10, 10]);
+        expect(p.estimatedTotalPages, 20);
+        await p.reconfigure(
+          config: small,
+          keep: const DocumentPosition(0, 0, 0),
+        );
+        final scaled = p.estimatedTotalPages;
+        expect(scaled, lessThanOrEqualTo(2 * real), reason: 'exato: $real');
+        expect(scaled * 2, greaterThanOrEqualTo(real), reason: 'exato: $real');
+      });
+    }
 
     test('estimativas enormes não estouram o total', () {
       final p = _paginator([_lines(1), _lines(1), _lines(1)])
