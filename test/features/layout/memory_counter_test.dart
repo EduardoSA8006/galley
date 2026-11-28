@@ -24,11 +24,17 @@ import '../../support/layout_fixture.dart';
 import '../../support/synthetic_xhtml.dart';
 
 /// Teto de `PageIndex.bytesPerPage` (8 da posição de leitura + 12 por
-/// faixa + a parte fixa por capítulo, rateada).
+/// faixa + a parte fixa por capítulo, rateada) no livro de floats e
+/// células lado a lado (várias faixas por página).
 ///
-/// Medido (2026-11-27): 25 no livro variado (216 páginas) e 32 no de
-/// floats e células (144 páginas); teto = 32 × 1,25 = 40.
+/// Medido (2026-11-27): 32 (144 páginas); teto = 32 × 1,25 = 40.
 const int kMaxPageIndexBytesPerPage = 40;
+
+/// O mesmo teto no livro variado (uma faixa por página no texto corrido),
+/// para a guarda não aceitar +60% nele sem reprovar.
+///
+/// Medido (2026-11-27): 25 (216 páginas); teto = 25 × 1,25 = 31,25 → 32.
+const int kMaxPageIndexBytesPerPagePlain = 32;
 
 /// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas, nos modos
 /// paginado e lado a lado.
@@ -138,20 +144,16 @@ void main() {
   test(
     'índice de páginas: bytes por página <= kMaxPageIndexBytesPerPage',
     () async {
-      for (final (name, book) in [
-        ('variado', _book(24)),
-        ('floats e células', _floatBook(8)),
+      for (final (name, book, cap) in [
+        ('variado', _book(24), kMaxPageIndexBytesPerPagePlain),
+        ('floats e células', _floatBook(8), kMaxPageIndexBytesPerPage),
       ]) {
         final p = _paginator(book);
         await _finish(p);
         final measured = p.index.bytesPerPage;
         // ignore: avoid_print
         print('$name: bytesPerPage = $measured (${p.index.length} páginas)');
-        expect(
-          measured,
-          lessThanOrEqualTo(kMaxPageIndexBytesPerPage),
-          reason: name,
-        );
+        expect(measured, lessThanOrEqualTo(cap), reason: name);
       }
     },
   );

@@ -321,6 +321,22 @@ Estimativa de páginas (`lib/src/features/layout/domain/estimate.dart`, Task 14)
   mesma chave entram na média em em, porque a largura em em quase não muda com o
   tamanho (com o medidor real, 12 e 30 px ficam a menos de 0,02 em). Pôr o
   tamanho na chave se uma fonte com ajuste óptico mostrar diferença relevante.
+- `letter-spacing` negativo é limitado a −0,4 em (`kMinLetterSpacingEm`,
+  Ruling T17b/T17c). É uma heurística: sem as métricas dos glifos não dá para
+  garantir avanço ≥ 0 em cada glifo (um glifo estreito de ~0,25 em ainda pode
+  ficar negativo entre −0,25 e −0,4 em). Medir o avanço real no medidor de
+  texto se aparecer caso real.
+- `FlowLayouter._cut` fatia a saída inteira da página a cada corte
+  (O(páginas × entradas)). Página de 1 px com floats de muito texto: 9.207
+  páginas em ~10 s (fuzz da Task 17). O contador de trabalho do fuzz já conta
+  as entradas fatiadas. Corrigir se aparecer em livro real.
+- `_beyondFloatCap` percorre a subárvore de cada float acima do teto; com
+  floats aninhados, cada um acima do teto, o custo é O(profundidade × n).
+  Só acontece em casos extremos.
+- Uma imagem de 4000 px dentro de `<blockquote style="margin:0 2em">` zera o
+  recuo do blockquote inteiro (texto incluído) com `contentLimited`: a largura
+  mínima intrínseca de uma imagem escalável não deveria contar como
+  inquebrável. É anterior à Task 17 (revisão da T17, minor 6).
 
 ## SP6 — Render e API
 
