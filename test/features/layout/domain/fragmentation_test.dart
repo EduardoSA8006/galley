@@ -18,7 +18,10 @@ const String _css = 'body{margin:0} p{margin:0}';
 const double _h = kTestContentHeight;
 
 final class _Run {
-  _Run(this.pages, this.sink, this.chapter);
+  _Run(this.pages, this.sink, this.chapter, {this.work = 0});
+
+  /// Trabalho determinístico do layout (`FlowLayouter.workUnits`).
+  final int work;
 
   final List<PageContent> pages;
   final CollectingDiagnosticSink sink;
@@ -71,7 +74,7 @@ _Run _layout(
     if (step is FlowPage) pages.add(step.page);
     if (step is FlowEnd) break;
   }
-  return _Run(pages, sink, c);
+  return _Run(pages, sink, c, work: flow.workUnits);
 }
 
 /// Topo da primeira linha do [i]-ésimo item de texto de [page].
@@ -1020,15 +1023,14 @@ void main() {
 
     test('célula com padding de 1e9 px numa página de 1 px: a sobra '
         'invisível depois do conteúdo não é percorrida página a página', () {
-      final sw = Stopwatch()..start();
       final r = _layout(
         '<table><tr><td style="padding:1e9px">a</td></tr></table>'
         '<p>depois</p>',
         height: 1,
       );
-      // Antes: ~45 s (1e9 cortes de páginas invisíveis); agora ms. Limite
-      // folgado: só pega o laço proporcional ao padding.
-      expect(sw.elapsedMilliseconds, lessThan(10000));
+      // Antes: 1e9 cortes de páginas invisíveis (~45 s); o contador de
+      // trabalho (cortes e iterações do fragmentador) pega o laço.
+      expect(r.work, lessThan(10000));
       final texts = [for (final p in r.pages) ...p.positions.map(r.textOf)]
           .join(' ');
       expect(texts, contains('depois'));

@@ -1697,6 +1697,10 @@ final class TableFragment {
 /// Custo: linear nas células, linhas e itens, mais as células abertas por
 /// fragmento.
 final class TableFragmenter {
+  /// Trabalho feito ([next], fases, células postas): medida determinística
+  /// para testes e fuzz (Ruling T17c).
+  int work = 0;
+
   /// Fragmentador de [geometry] em fragmentadores de altura
   /// [fragmentainerHeight] (a de uma página inteira, para decidir se uma
   /// linha da tabela cabe em alguma). [cellLines] é chamada uma vez por
@@ -1740,9 +1744,12 @@ final class TableFragmenter {
     _boxEnd = Float64List(n)..fillRange(0, n, double.nan);
     _items = List<List<(double, double)>?>.filled(n, null);
     final caption = g.captionRect;
-    if (caption != null && caption.height > 0) {
+    // Uma legenda de altura 0 (fonte de 1e-9 px) ainda tem conteúdo: sai
+    // como as outras (Ruling T17c, P1 — tamanho ~0 não é vazio).
+    if (caption != null) {
+      _hasCaption = true;
       _captionHeight = caption.height;
-      _captionAtTop = caption.top == 0 && g.gridRect.top > 0;
+      _captionAtTop = caption.top <= g.gridRect.top;
     }
     _compressed = Float64List(n);
     _cap = _kMaxRowPages * _pageHeight;
@@ -1795,6 +1802,7 @@ final class TableFragmenter {
   /// Teto da altura natural de uma linha ou célula ([_kMaxRowPages]).
   late final double _cap;
   double _captionHeight = 0;
+  bool _hasCaption = false;
   bool _captionAtTop = false;
 
   late final Float64List _rowStart;
@@ -2019,6 +2027,7 @@ final class TableFragmenter {
   /// tabela continua no próximo. No topo de um fragmentador vazio sempre
   /// avança.
   TableFragment next(double space, {required bool atTop}) {
+    work++;
     if (done) return TableFragment._empty;
     final progressBefore = _progress;
     // Estado para desfazer uma legenda que ficaria sozinha no pé.
@@ -2036,6 +2045,7 @@ final class TableFragmenter {
     final countOf = <int, int>{};
 
     void placeCell(int cell) {
+      work++;
       if (atTop) _skipGap(cell, f0);
       firstOf[cell] = _next[cell];
       dyOf[cell] = _origin(cell) - f0;
@@ -2074,6 +2084,7 @@ final class TableFragmenter {
     var empty = false;
     loop:
     while (true) {
+      work++;
       if (_current >= 0) {
         final r = _current;
         if (_unclosed[r] > 0) break;
@@ -2208,7 +2219,7 @@ final class TableFragmenter {
             }
           }
         case 2:
-          if (_captionHeight <= 0 || _captionAtTop) {
+          if (!_hasCaption || _captionAtTop) {
             _phase = 3;
             _progress++;
             break loop;

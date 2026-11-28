@@ -269,8 +269,9 @@ _Result _check(_Doc doc) {
   final pages = <PageContent>[];
   final sw = Stopwatch()..start();
   var steps = 0;
+  late FlowLayouter flow;
   try {
-    final flow = FlowLayouter(
+    flow = FlowLayouter(
       c.boxes(),
       c.document,
       c.styled,
@@ -278,8 +279,10 @@ _Result _check(_Doc doc) {
         measurer: measurer,
         fonts: const FontContext(),
         imageSizes: _sizes,
-        viewportWidth: doc.width + 48,
-        viewportHeight: doc.height + 48,
+        // A base de `vw`/`vh` é a do estilo (página 448 × 624 de
+        // `kLayoutTestEnvironment`): o verificador confere pelo estilo.
+        viewportWidth: 448,
+        viewportHeight: 624,
         sink: sink,
         bookLanguage: 'pt',
         hyphenation: HyphenationContext(HyphenationCatalog.forLanguage),
@@ -304,7 +307,9 @@ _Result _check(_Doc doc) {
     );
     return res;
   }
-  res.work = measurer.chars + steps + pages.length;
+  // Medições + unidades do fluxo (cortes, fatias, fragmentador de
+  // tabela) + linhas e páginas (Ruling T17c).
+  res.work = measurer.chars + steps + layoutWork(flow, pages);
   if (res.work > _workLimit) {
     res.problems.add('trabalho ${res.work} > teto $_workLimit');
   }

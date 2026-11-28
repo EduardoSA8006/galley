@@ -321,4 +321,41 @@ void main() {
       expectConserved(conservationOf(c, r.pages, r.diagnostics));
     });
   });
+
+  group('resíduo T17b por princípio (Ruling T17c)', () {
+    const sizes = {
+      'OEBPS/text/a.png': ImageSize(100, 100),
+      'OEBPS/text/big.png': ImageSize(10000, 10000),
+    };
+    test('P3: posição e pintura da imagem pela mesma trava (30×40)', () {
+      _check(
+        '<div><img src="a.png" style="margin-left:-5000px;'
+        'padding-left:120%"/></div>',
+        w: 30,
+        h: 40,
+        sizes: sizes,
+      );
+    });
+    test(
+      'P4: imagem com padding de 1e6 px (em linha, bloco, list-item; 1×1)',
+      () {
+        for (final d in const ['', 'display:block;', 'display:list-item;']) {
+          _check(
+            '<img src="big.png" style="${d}padding:1e6px"/>',
+            w: 1,
+            h: 1,
+            sizes: sizes,
+          );
+        }
+      },
+    );
+    test('P1: legenda de fonte 1e-9 px numa tabela partida (30×40)', () {
+      _check(
+        '<table><caption style="font-size:1e-9px">paralelepíp</caption><tr>'
+        '<td>x</td></tr><tr><td style="padding:100px"></td></tr></table>',
+        w: 30,
+        h: 40,
+      );
+    });
+  });
 }

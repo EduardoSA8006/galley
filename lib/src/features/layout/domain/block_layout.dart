@@ -389,8 +389,10 @@ final class FlowLayouter {
   DocumentTree get _tree => document.tree;
 
   /// Unidades de trabalho feitas até agora (cada abrir/fechar bloco, pedaço
-  /// de parágrafo, fase ou volta de tabela): medida determinística do
-  /// custo, para testes e fuzz (independe da máquina).
+  /// de parágrafo, fase ou volta de tabela, cada corte de página com as
+  /// entradas que ele fatia e as iterações do fragmentador de tabela):
+  /// medida determinística do custo, para testes e fuzz (independe da
+  /// máquina).
   int workUnits = 0;
 
   /// `true` depois que o último [step] devolveu [FlowEnd].
@@ -935,10 +937,10 @@ final class FlowLayouter {
 
   /// Deslocamento vertical que traz para a página um contexto local
   /// embutido ([embed]) cujo conteúdo, na posição real ([y], em
-  /// coordenadas da página), ficaria INTEIRO acima do topo da área dela
+  /// coordenadas da página), começaria acima do topo da área dela
   /// ([originTop]) — margem negativa dentro de célula, float, átomo ou
-  /// legenda (Ruling T17c). Um conteúdo só em parte acima (cortado na
-  /// borda) não se move; a continuação de um float cortado também não.
+  /// legenda (Ruling T17c), como [_intoPageV] no fluxo principal. A
+  /// continuação de um float cortado não se move.
   double _pageShiftV(_Embed embed, double y) {
     // Só um contexto local com dono (float, átomo, legenda) ancorado nesta
     // página (quem chama confere): fragmentos de tabela e de célula
@@ -947,7 +949,7 @@ final class FlowLayouter {
     if (embed.continuation || embed.owner < 0) return 0;
     final (minTop, maxBottom) = _extentV(embed.fragment);
     if (minTop > maxBottom) return 0;
-    if (y + maxBottom > originTop + _epsilon) return 0;
+    if (y + minTop >= originTop - _epsilon) return 0;
     _reportLimited(
       embed.owner,
       'margem negativa que punha o conteúdo acima do topo da página: '
@@ -1714,6 +1716,10 @@ final class FlowLayouter {
     bool placePending = true,
     bool bareStarts = false,
   }) {
+    // Trabalho: um corte e as entradas que ele fatia (Ruling T17c — o
+    // contador pega laços de cortes de páginas vazias).
+    workUnits +=
+        1 + _rootCtx.out.entries.length + _rootCtx.out.positions.length;
     // O corte nunca fica além do fim da página quando há pintura entre o
     // fim e ele (Ruling T20 fix, I-1): um bloco decorado aberto que já
     // atravessa o fim corta no fim (o resto dele vai para a página
@@ -1977,9 +1983,11 @@ final class FlowLayouter {
     }
 
     // Texto de largura 0 (fonte de 1e-9 px) também conta: ele tem de cair
-    // na página (Ruling T17b).
+    // na página (Ruling T17b); e a posição de um elemento sem extensão (a
+    // da imagem: a caixa dela) também — posição e pintura vão juntas
+    // (Ruling T17c, P3).
     for (final p in out.positions) {
-      if (p.end > p.start) span(p.rect, point: true);
+      span(p.rect, point: true);
     }
     for (final e in out.entries) {
       switch (e) {
@@ -2360,6 +2368,37 @@ final class FlowLayouter {
       outerMax: outerMax,
       atom: !outerMin.isFinite,
     );
+    // Trava vertical do átomo indivisível (Ruling T17c, P4): borda e
+    // padding de cima e de baixo que sozinhos passam da página empurrariam
+    // a imagem para fora dela — reduzidos à metade da página, na mesma
+    // proporção, com `layout.contentLimited`.
+    if (cw.isFinite && cw > 0 && e.h >= cw) {
+      final k = cw / 2 / e.h;
+      e
+        ..bl *= k
+        ..pl *= k
+        ..pr *= k
+        ..br *= k;
+      _reportLimited(
+        box.node,
+        'padding/borda de imagem maior que a área: reduzidos para ela ficar '
+        'na página',
+      );
+    }
+    final page = maxHeight ?? fragmentainerHeight;
+    if (page.isFinite && page > 0 && e.v >= page) {
+      final k = page / 2 / e.v;
+      e
+        ..bt *= k
+        ..pt *= k
+        ..pb *= k
+        ..bb *= k;
+      _reportLimited(
+        box.node,
+        'padding/borda de imagem maior que a página: reduzidos para ela '
+        'ficar na página',
+      );
+    }
     final (w, h) = _imageContentSize(
       s,
       e,
@@ -4417,7 +4456,9 @@ final class FlowLayouter {
     final y = s.y;
     final left = s.left;
     final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
+    final work0 = fr.work;
     final frag = fr.next(_pageTop + fragmentainerHeight - y, atTop: atTop);
+    workUnits += fr.work - work0;
     if (frag.isEmpty) {
       // Nada coube no resto da página: corta antes (com os candidatos;
       // o título antes da tabela vai junto).
