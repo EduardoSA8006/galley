@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+# Só leitura: nenhum job escreve no repositório nem usa segredos.
+permissions:
+  contents: read
+
 jobs:
   analyze-test:
     runs-on: ubuntu-latest
@@ -19,8 +23,10 @@ jobs:
           # Última estável: sem flutter-version, a action instala a mais recente do canal.
           - name: stable
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: ${{ matrix.flutter-version }}
           channel: stable
@@ -57,20 +63,34 @@ jobs:
           dart analyze --fatal-infos
           dart test
 
-  # Testes pesados (livro sintético de 300 MiB), isolados dos jobs comuns.
-  # Inclui o fuzz da revisão da Task 11 (4 × 150 documentos, ~24 min numa
-  # máquina local livre) e o fuzz de estilos extremos (1.000, ~13 min).
+  # Testes pesados (tag `heavy`), isolados dos jobs comuns: livro sintético
+  # de 300 MiB, fuzz de estilos extremos (1.000 documentos, ~13 min numa
+  # máquina local livre) e fuzz da revisão da Task 11 (4 sementes × 150,
+  # ~24 min). Os fuzz têm 4 testes por arquivo (um quarto dos documentos
+  # cada) e o `--total-shards` reparte os testes de cada arquivo: a fatia k
+  # roda o k-ésimo quarto de cada um. O índice vem da matriz (valor fixo),
+  # passado por `env`.
   heavy:
+    name: heavy (fatia ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter test --tags heavy
+      - name: Testes heavy da fatia
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: flutter test --tags heavy --total-shards 4 --shard-index "$SHARD"
 
   integration:
     name: integration (${{ matrix.platform }})
@@ -94,8 +114,10 @@ jobs:
       run:
         working-directory: example
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.5'
           cache: true
@@ -151,7 +173,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Testes de integração (android)
         if: matrix.platform == 'android'
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
           arch: x86_64
