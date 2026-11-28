@@ -556,5 +556,14 @@ void main() {
         'que atravessa (400×576)', () {
       _check('<td rowspan="3" colspan="1000"/><tr>r</tr>', w: 400, h: 576);
     });
+    test('verificador: bloco só com floats colapsa e a borda dele não é '
+        'cobrada (250×100)', () {
+      _check(
+        '<div style="border-left:5000px solid"><div style="float:right">e'
+        '</div></div>',
+        w: 250,
+        h: 100,
+      );
+    });
   });
 }

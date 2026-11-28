@@ -315,7 +315,13 @@ final class _Open {
     required this.content,
     required this.maybeBefore,
     required this.imagesBefore,
+    required this.floatBefore,
+    required this.isFloat,
   });
+
+  /// `_floatContent` do verificador na entrada, e se o elemento é float.
+  final int floatBefore;
+  final bool isFloat;
 
   /// `_maybe` e o tamanho de `_maybeImages` do verificador na
   /// entrada.
@@ -409,6 +415,11 @@ final class _Checker {
   /// [_maybeImages] forem ilegíveis (as imagens e os blocos que só as têm).
   int _maybe = 0;
   final List<String> _maybeImages = [];
+
+  /// Quantas das coisas de [_content] estão em floats (os floats e o
+  /// conteúdo deles): não dão altura a um bloco que colapsa — como no
+  /// layout, um bloco só com floats colapsa através de si.
+  int _floatContent = 0;
 
   ConservationReport run() {
     for (final d in diagnostics) {
@@ -672,8 +683,17 @@ final class _Checker {
   void _exit(int n) {
     if (_opened.isEmpty || _opened.last.element != n) return;
     final o = _opened.removeLast();
-    if (!o.content && _content == o.contentBefore) {
+    final inside = _content - o.contentBefore;
+    if (!o.content && inside == 0) {
       o.deco?.expected = false;
+      return;
+    }
+    if (!o.content && inside == _floatContent - o.floatBefore) {
+      // Só floats dentro: o bloco colapsa (altura 0, sem pintura — P1);
+      // o conteúdo dos floats é cobrado neles.
+      o.deco?.expected = false;
+      _content++;
+      _floatContent++;
       return;
     }
     if (!o.content && _content - o.contentBefore == _maybe - o.maybeBefore) {
@@ -681,6 +701,7 @@ final class _Checker {
       _maybe++;
     }
     _content++;
+    if (o.isFloat) _floatContent = o.floatBefore + inside + 1;
   }
 
   /// Comprimento de [v] (px) é 0 (`auto`, nenhum, 0); um percentual sem
@@ -811,6 +832,7 @@ final class _Checker {
             _images.add(_Image(n, path, true, alt));
             _deco(n, s);
             _content++;
+            if (isFloat) _floatContent++;
             if (alt == null || alt.trim().isEmpty) {
               _maybe++;
               _maybeImages.add(path);
@@ -919,6 +941,8 @@ final class _Checker {
             content: !collapsible && !(isFloat && deco == null),
             maybeBefore: _maybe,
             imagesBefore: _maybeImages.length,
+            floatBefore: _floatContent,
+            isFloat: isFloat,
           ),
         );
         _pseudo(n);
