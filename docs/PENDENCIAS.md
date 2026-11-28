@@ -432,7 +432,9 @@ Margem negativa interna (onda A2 da área A):
   contexto local (célula, float) não é limitado no layout, como as margens
   de bloco (`3d4c8a8`), os átomos e as legendas (onda A2): só a rede da
   montagem ([`_pageShiftV`]) o traz, e o que passa do pé sai com
-  `layout.oversizedContent`. Estender a trava de `3d4c8a8` à margem do
+  `layout.oversizedContent`. A rede não é só do float: átomos aninhados
+  cuja subida somada passa de uma página (ex.: 3 × −280 px) também a
+  disparam e saem diagnosticados (`oversizedContent` mais o aviso da rede). Estender a trava de `3d4c8a8` à margem do
   float se aparecer em livro real.
 - `_lineRise` mede de novo (`_oneLine`) os trechos com `vertical-align` e
   as bases de ruby da linha que têm placeholders dentro (só esses), antes
@@ -445,6 +447,10 @@ Margem negativa interna (onda A2 da área A):
   recortada", uma por caixa, inclusive no próprio float; com só fundo além
   do teto, o float tem `contentLimited` "partido" e `oversizedContent`
   "recortada". Fundir no diagnóstico do float.
+- Lacunas do gerador do `negative_inner_fuzz_test` (heavy): não gera átomo
+  dentro de átomo, ruby ou `vertical-align` com átomo, `caption-side:
+  bottom`, `widows` nem cascatas de linhas sobrepostas. Ampliar o gerador
+  e pôr uma fatia rápida dele (~1 s) na suíte sem `heavy`.
 - `_reportCutLine` (minor 4) acha as posições pelo topo da linha (±ε): uma
   linha sem posição de texto (só imagem ou átomo) cortada no teto do avanço
   de `_lineCut` sai sem diagnóstico.

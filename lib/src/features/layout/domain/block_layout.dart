@@ -953,9 +953,12 @@ final class FlowLayouter {
   /// corte, olhando o conteúdo aninhado — átomos e legendas inclusive
   /// ([_tryPlaceFloat], [TableFragmenter], [_lineRise], a legenda em
   /// [_placeBlockFragment] e [_flowTall]; Ruling T17e, I2, e onda A2). A
-  /// exceção conhecida é a margem negativa de mais de uma página acima da
+  /// exceções conhecidas: a margem negativa de mais de uma página acima da
   /// origem de um contexto local (o limite do crescimento de uma célula,
-  /// `3d4c8a8`): o float aninhado ali só é trazido aqui.
+  /// `3d4c8a8`), em que o float aninhado ali só é trazido aqui, e os
+  /// átomos aninhados cuja subida somada passa de uma página (por exemplo
+  /// 3 × −280 px), que o limite por nível não alcança e que também caem
+  /// aqui, com `oversizedContent` mais o aviso da rede.
   ///
   /// Mover depois do corte pode levar conteúdo para além do pé da página
   /// ([height]): aí a perda é relatada com `layout.oversizedContent` na
