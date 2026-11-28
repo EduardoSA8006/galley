@@ -1,9 +1,9 @@
 // Tetos de memória do layout (Task 17, spec §8.9 "Contadores
 // determinísticos"): bytes do índice de páginas por página (modelo de
 // faixas de posições, Ruling T12), parágrafos vivos na janela de memória
-// navegando 200 páginas (paginado e lado a lado; rolagem com o capítulo
-// atual preso, Ruling T13) e caixas por KiB de XHTML no XHTML sintético de
-// 1 MiB. Os tetos são o medido × 1,25 (arredondado para cima), com o valor
+// navegando 200 páginas (paginado e lado a lado, para a frente e para trás;
+// rolagem com o capítulo atual preso, Ruling T13) e caixas por KiB de XHTML
+// no XHTML sintético de 1 MiB. Os tetos são o medido × 1,25 (arredondado para cima), com o valor
 // medido no comentário; um aumento de mais de 25% reprova.
 import 'dart:typed_data';
 
@@ -36,11 +36,28 @@ const int kMaxPageIndexBytesPerPage = 40;
 /// Medido (2026-11-27): 25 (216 páginas); teto = 25 × 1,25 = 31,25 → 32.
 const int kMaxPageIndexBytesPerPagePlain = 32;
 
-/// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas, nos modos
-/// paginado e lado a lado.
+/// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas no modo
+/// paginado.
 ///
-/// Medido (2026-11-27): 51 nos dois modos; teto = 51 × 1,25 = 63,75 → 64.
+/// Medido (2026-11-27): 51; teto = 51 × 1,25 = 63,75 → 64.
 const int kMaxWindowParagraphs = 64;
+
+/// O mesmo teto no lado a lado, cuja janela guarda a vista anterior
+/// inteira (`kSpreadWindowPagesBehind` = 2: 5 páginas em vez de 4;
+/// Revisão final B-I1).
+///
+/// Medido (2026-11-28): 73 (era 51 com 1 página atrás); teto = 73 × 1,25
+/// = 91,25 → 92.
+const int kMaxSpreadWindowParagraphs = 92;
+
+/// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas para trás
+/// (do fim para o início), nos modos paginado e lado a lado: a janela mais
+/// a reserva do refazer (`kReplayReserveMaxParagraphs` = 512; Revisão
+/// final B-I1).
+///
+/// Medido (2026-11-28): 104 nos dois modos (capítulos de ~9 páginas: a
+/// reserva não chega ao teto dela); teto = 104 × 1,25 = 130.
+const int kMaxBackwardParagraphs = 130;
 
 /// Teto de caixas da árvore de caixas por KiB de XHTML (sintético de
 /// 1 MiB).
@@ -128,11 +145,12 @@ Future<void> _finish(BookPaginator p) async {
 }
 
 /// Maior `paragraphCount` navegando as primeiras 200 páginas de [p], uma a
-/// uma (foco e página).
-Future<int> _navigate(BookPaginator p) async {
+/// uma (foco e página); com [backward], da 199 para a 0.
+Future<int> _navigate(BookPaginator p, {bool backward = false}) async {
   expect(p.index.length, greaterThanOrEqualTo(200));
   var most = 0;
-  for (var n = 0; n < 200; n++) {
+  for (var i = 0; i < 200; i++) {
+    final n = backward ? 199 - i : i;
     p.memory.focus(n);
     await p.page(n);
     if (p.memory.paragraphCount > most) most = p.memory.paragraphCount;
@@ -173,7 +191,35 @@ void main() {
       final most = await _navigate(p);
       // ignore: avoid_print
       print('$mode: paragraphCount máximo = $most');
-      expect(most, lessThanOrEqualTo(kMaxWindowParagraphs), reason: '$mode');
+      expect(
+        most,
+        lessThanOrEqualTo(
+          mode == ReadingMode.spread
+              ? kMaxSpreadWindowParagraphs
+              : kMaxWindowParagraphs,
+        ),
+        reason: '$mode',
+      );
+      expect(p.hadInternalError(0), isFalse);
+    }
+  });
+
+  test('janela de memória: navegando 200 páginas para trás, paragraphCount '
+      '<= kMaxBackwardParagraphs (paginado e lado a lado)', () async {
+    for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+      final p = _paginator(
+        _book(24),
+        config: LayoutConfig(
+          viewportWidth: mode == ReadingMode.spread ? 896 : 448,
+          viewportHeight: 624,
+          mode: mode,
+        ),
+      );
+      await _finish(p);
+      final most = await _navigate(p, backward: true);
+      // ignore: avoid_print
+      print('$mode para trás: paragraphCount máximo = $most');
+      expect(most, lessThanOrEqualTo(kMaxBackwardParagraphs), reason: '$mode');
       expect(p.hadInternalError(0), isFalse);
     }
   });

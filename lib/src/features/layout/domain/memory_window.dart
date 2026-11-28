@@ -10,14 +10,42 @@ import 'package:galley/src/features/layout/domain/page_index.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
-/// Páginas guardadas atrás da atual.
+/// Páginas guardadas atrás da atual (página única e rolagem).
 const int kWindowPagesBehind = 1;
+
+/// Páginas guardadas atrás da atual no lado a lado: a vista anterior
+/// inteira, com o foco na primeira página da vista.
+const int kSpreadWindowPagesBehind = 2;
 
 /// Páginas guardadas à frente da atual.
 const int kWindowPagesAhead = 2;
 
-/// Páginas guardadas: `[atual − kWindowPagesBehind, atual +
-/// kWindowPagesAhead]`.
+/// Mínimo de páginas da reserva: ao refazer o capítulo até a página `k`
+/// (pedida fora da janela), as páginas de `k − max(este, k ÷ 2)` a `k − 1`
+/// ficam guardadas (Revisão final B-I1).
+const int kReplayPagesBehindMin = 4;
+
+/// Teto de parágrafos da reserva (somados por página; um parágrafo partido
+/// conta nas duas). Ao passar, saem as páginas mais antigas.
+///
+/// A reserva de metade do caminho refeito torna ler para trás linear (cada
+/// refazer cobre a metade restante: `k + k/2 + k/4…` ≤ `2k`) em capítulos
+/// de até uns 2 × [kReplayReserveMaxParagraphs] parágrafos; acima disso,
+/// cada refazer adianta ~[kReplayReserveMaxParagraphs] parágrafos. Ler
+/// para a frente nunca cria reserva. O teto é um quarto do que a rolagem
+/// já prende por capítulo (`kScrollHoldMaxParagraphs` = 2000).
+const int kReplayReserveMaxParagraphs = 512;
+
+/// Páginas guardadas: `[atual − pagesBehind, atual + kWindowPagesAhead]`
+/// ([pagesBehind]: [kWindowPagesBehind], ou [kSpreadWindowPagesBehind] no
+/// lado a lado), mais a reserva do último refazer.
+///
+/// Reserva (Revisão final B-I1): uma página fora da janela é refeita do
+/// início do capítulo; as páginas antes da pedida que o refazer produz
+/// ([offer] com `reserve`) ficam guardadas enquanto estão em `[atual −
+/// alcance, atual + kWindowPagesAhead]` (o alcance de [beginReserve]), com
+/// teto de [kReplayReserveMaxParagraphs] parágrafos. Assim ler para trás
+/// não refaz o capítulo a cada virada.
 ///
 /// A âncora é uma página ([focus]) ou uma posição ([focusPosition], que o
 /// paginador usa com o alvo do passo e na repaginação); como os números
@@ -46,6 +74,19 @@ final class MemoryWindow {
 
   final PageIndex _index;
   final int? Function(DocumentPosition) _pageOf;
+
+  /// Páginas guardadas atrás da atual (o paginador ajusta pelo modo; vale
+  /// no próximo foco).
+  int pagesBehind = kWindowPagesBehind;
+
+  /// Páginas da reserva: (capítulo, página local) → parágrafos contados.
+  final Map<(int, int), int> _reserve = {};
+
+  /// Parágrafos somados das páginas da reserva.
+  int _reserveParagraphs = 0;
+
+  /// Alcance da reserva atrás da página atual.
+  int _reserveSpan = 0;
 
   int _anchorSpine = 0;
   int _anchorLocal = 0;
@@ -173,6 +214,9 @@ final class MemoryWindow {
     }
     _held[spine] = (whole, strips);
     final pages = _pages.remove(spine);
+    for (final k in [..._reserve.keys]) {
+      if (k.$1 == spine) _forgetReserve(k);
+    }
     final out = <PageContent>[?old?.$1, ...?old?.$2, ...?pages?.values];
     _release(out);
   }
@@ -183,14 +227,36 @@ final class MemoryWindow {
     final c = current;
     if (c == null) return spine == _anchorChapter;
     final g = _index.firstPageOfChapter(spine) + local;
-    return g >= c - kWindowPagesBehind && g <= c + kWindowPagesAhead;
+    return g >= c - pagesBehind && g <= c + kWindowPagesAhead;
   }
+
+  /// A página fica: na janela, ou na reserva e dentro do alcance dela.
+  bool _keeps(int spine, int local) {
+    if (covers(spine, local)) return true;
+    if (!_reserve.containsKey((spine, local))) return false;
+    final c = current;
+    if (c == null) return true;
+    if (local >= _index.pageCountOf(spine)) return false;
+    final g = _index.firstPageOfChapter(spine) + local;
+    return g >= c - _reserveSpan && g <= c + kWindowPagesAhead;
+  }
+
+  /// Alcance [span] (páginas atrás da atual) da reserva que um refazer vai
+  /// oferecer; as páginas da reserva anterior seguem o alcance novo.
+  void beginReserve(int span) => _reserveSpan = span;
 
   /// Oferece a página recém-feita [page] (capítulo [spine], local [local]):
   /// fica se está na janela (ou se [requested]: a página pedida, guardada
   /// até o próximo foco); senão é descartada. Uma página já guardada nesse
-  /// lugar fica (a nova é descartada).
-  void offer(int spine, int local, PageContent page, {bool requested = false}) {
+  /// lugar fica (a nova é descartada). Com [reserve] (página antes da
+  /// pedida, num refazer), fica também fora da janela, como reserva.
+  void offer(
+    int spine,
+    int local,
+    PageContent page, {
+    bool requested = false,
+    bool reserve = false,
+  }) {
     final old = lookup(spine, local);
     if (old != null && !identical(old, page)) {
       _release([page]);
@@ -200,17 +266,51 @@ final class MemoryWindow {
     if (requested) {
       _keepLoose(spine, local);
     } else if (!covers(spine, local)) {
-      _release([page]);
+      if (!reserve) {
+        _release([page]);
+        return;
+      }
+      (_pages[spine] ??= {})[local] = page;
+      _addReserve(spine, local, page.paragraphs.length);
       return;
     }
     (_pages[spine] ??= {})[local] = page;
     if (current == null) _evict();
   }
 
+  /// Põe (capítulo [spine], local [local]) na reserva e tira dela as
+  /// páginas mais antigas enquanto passa de [kReplayReserveMaxParagraphs].
+  void _addReserve(int spine, int local, int paragraphs) {
+    _reserve[(spine, local)] = paragraphs;
+    _reserveParagraphs += paragraphs;
+    while (_reserveParagraphs > kReplayReserveMaxParagraphs &&
+        _reserve.length > 1) {
+      (int, int)? oldest;
+      for (final k in _reserve.keys) {
+        if (oldest == null ||
+            k.$1 < oldest.$1 ||
+            (k.$1 == oldest.$1 && k.$2 < oldest.$2)) {
+          oldest = k;
+        }
+      }
+      final (s, l) = oldest!;
+      _forgetReserve(oldest);
+      final chapter = _pages[s];
+      final gone = chapter?.remove(l);
+      if (chapter != null && chapter.isEmpty) _pages.remove(s);
+      if (gone != null) _release([gone]);
+    }
+  }
+
+  void _forgetReserve((int, int) key) {
+    final n = _reserve.remove(key);
+    if (n != null) _reserveParagraphs -= n;
+  }
+
   void _keepLoose(int spine, int local) {
     final prev = _loose;
     _loose = (spine, local);
-    if (prev != null && prev != _loose && !covers(prev.$1, prev.$2)) {
+    if (prev != null && prev != _loose && !_keeps(prev.$1, prev.$2)) {
       final gone = _pages[prev.$1]?.remove(prev.$2);
       if (gone != null) _release([gone]);
     }
@@ -229,6 +329,9 @@ final class MemoryWindow {
   void dropChapter(int spine) {
     final chapter = _pages.remove(spine);
     final held = _held.remove(spine);
+    for (final k in [..._reserve.keys]) {
+      if (k.$1 == spine) _forgetReserve(k);
+    }
     _release([...?chapter?.values, ?held?.$1, ...?held?.$2]);
     if (_loose?.$1 == spine) _loose = null;
     if (_looseHeld == spine) _looseHeld = null;
@@ -242,6 +345,8 @@ final class MemoryWindow {
     ];
     _pages.clear();
     _held.clear();
+    _reserve.clear();
+    _reserveParagraphs = 0;
     _loose = null;
     _looseHeld = null;
     _release(all);
@@ -249,7 +354,7 @@ final class MemoryWindow {
 
   /// Tira as páginas fora da janela. Com o centro ainda desconhecido,
   /// fica só a última página guardada do capítulo da âncora e as
-  /// [kWindowPagesBehind] antes dela.
+  /// [pagesBehind] antes dela (e a reserva).
   void _evict() {
     final out = <PageContent>[];
     final c = current;
@@ -261,7 +366,7 @@ final class MemoryWindow {
         for (final l in chapter.keys) {
           if (l > last) last = l;
         }
-        keepFrom = last - kWindowPagesBehind;
+        keepFrom = last - pagesBehind;
       }
     }
     for (final spine in [..._pages.keys]) {
@@ -271,9 +376,13 @@ final class MemoryWindow {
         final keep =
             loose ||
             (c == null
-                ? spine == _anchorChapter && local >= keepFrom
-                : covers(spine, local));
-        if (!keep) out.add(chapter.remove(local)!);
+                ? (spine == _anchorChapter && local >= keepFrom) ||
+                      _reserve.containsKey((spine, local))
+                : _keeps(spine, local));
+        if (!keep) {
+          _forgetReserve((spine, local));
+          out.add(chapter.remove(local)!);
+        }
       }
       if (chapter.isEmpty) _pages.remove(spine);
     }

@@ -160,10 +160,11 @@ typedef _Known = ({
 ///
 /// Memória (§8.6, §8.12.6): árvore e estilo só dos capítulos da janela do
 /// alvo (e do capítulo em andamento); `PageContent` só das páginas da
-/// [memory] (`[atual − 1, atual + 2]`). [page] de uma página fora dela
-/// refaz o layout do capítulo do início até ela (pedindo o capítulo de
-/// novo ao provedor, se descarregado) e devolve as mesmas páginas do
-/// índice.
+/// [memory] (`[atual − 1, atual + 2]`; no lado a lado, `atual − 2`). [page]
+/// de uma página fora dela refaz o layout do capítulo do início até ela
+/// (pedindo o capítulo de novo ao provedor, se descarregado) e devolve as
+/// mesmas páginas do índice; as páginas antes dela ficam na reserva da
+/// [memory] (ler para trás não refaz a cada virada).
 ///
 /// Cache e repaginação (§8.6): ao terminar, cada capítulo guarda as páginas
 /// dele no [ChapterCache] sob a [ChapterLayoutKey] (estilo que afeta o
@@ -221,7 +222,14 @@ final class BookPaginator {
   final PageIndex index;
 
   /// Janela de memória: as páginas guardadas em volta da atual.
-  late final MemoryWindow memory = MemoryWindow(index, pageOf);
+  late final MemoryWindow memory = MemoryWindow(index, pageOf)
+    ..pagesBehind = _pagesBehind(_config);
+
+  /// Páginas atrás da atual na [memory]: a vista anterior inteira no lado a
+  /// lado.
+  static int _pagesBehind(LayoutConfig c) => c.mode == ReadingMode.spread
+      ? kSpreadWindowPagesBehind
+      : kWindowPagesBehind;
 
   LayoutConfig _config;
   ChapterProvider _provider;
@@ -493,6 +501,7 @@ final class BookPaginator {
     _prefetched.clear();
     memory.clear();
     if (config != null) _config = config;
+    memory.pagesBehind = _pagesBehind(_config);
     if (provider != null) {
       _provider = provider;
       _known.fillRange(0, _known.length, null);
@@ -1460,6 +1469,9 @@ final class BookPaginator {
   /// `null` se a página não sai (capítulo ilegível ou layout diferente).
   Future<PageContent?> _replay(_Chapter ch, int local) async {
     final spine = ch.spine;
+    // Reserva (Revisão final B-I1): metade do caminho até a página pedida.
+    final behind = math.max(kReplayPagesBehindMin, local ~/ 2);
+    memory.beginReserve(behind);
     var flow = ch.replay;
     if (flow != null && ch.replayNext > local) {
       _abandon(flow);
@@ -1476,7 +1488,7 @@ final class BookPaginator {
         try {
           for (final p in _simpleLayout(ch)) {
             memory.pin(owner, p);
-            _deliverReplayed(ch, p, local);
+            _deliverReplayed(ch, p, local, behind);
           }
         } on GalleyException {
           rethrow;
@@ -1495,7 +1507,7 @@ final class BookPaginator {
         if (r is FlowPage) {
           final page = _unwrap(r.page);
           memory.pin(flow, page);
-          _deliverReplayed(ch, page, local);
+          _deliverReplayed(ch, page, local, behind);
           (flow.context.measurer as _FlowMeasurer).prune();
           // Na rolagem a página única é o capítulo inteiro: acabou.
           if (_scroll) {
@@ -1521,8 +1533,9 @@ final class BookPaginator {
 
   /// Entrega à [memory] a página refeita [page] de [ch] (na rolagem, as
   /// faixas dela; o capítulo preso inteiro, se cabe no teto), com as
-  /// posições de leitura guardadas no índice; [want] é a pedida.
-  void _deliverReplayed(_Chapter ch, PageContent page, int want) {
+  /// posições de leitura guardadas no índice; [want] é a pedida, e as
+  /// [behind] páginas antes dela vão para a reserva da [memory].
+  void _deliverReplayed(_Chapter ch, PageContent page, int want, int behind) {
     if (!_scroll) {
       final l = ch.replayNext++;
       memory.offer(
@@ -1530,6 +1543,7 @@ final class BookPaginator {
         l,
         _indexedStart(ch, l, page),
         requested: l == want,
+        reserve: l < want && l >= want - behind,
       );
       return;
     }

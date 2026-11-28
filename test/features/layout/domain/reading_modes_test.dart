@@ -1,6 +1,7 @@
 // Modos de leitura, janela de memória, cache por capítulo e repaginação
 // (Task 13; spec §8.1, §8.6, §8.12 item 5).
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -587,6 +588,73 @@ void main() {
       );
       await _finish(p, target: pos);
       expect(measurer.live, p.memory.paragraphCount);
+    });
+
+    // Revisão final B-I1: fora da janela a página é refeita do início do
+    // capítulo; ler para trás não pode cair nisso a cada virada.
+    for (final config in [_single, _spread]) {
+      test('ler para trás (${config.mode.name}) custa no máximo 3× ler para '
+          'a frente, com a memória no teto', () async {
+        // 960 parágrafos de 3 linhas: 10 por página, 96 páginas.
+        final book = [_paras(960, 3)];
+        final step = config.mode == ReadingMode.spread ? 2 : 1;
+        Future<(int, int)> read({required bool backward}) async {
+          final measurer = _TrackingMeasurer();
+          final p = _paginator(book, config: config, measurer: measurer);
+          await _finish(p);
+          final n = p.index.length;
+          expect(n, greaterThanOrEqualTo(90));
+          final last = n - 1 - (n - 1) % step;
+          final views = [for (var i = 0; i <= last; i += step) i];
+          // Começa do lado oposto (página já pedida, fora da conta).
+          final first = backward ? views.last : views.first;
+          p.memory.focus(first);
+          await p.page(first);
+          final base = measurer.layoutCalls;
+          var most = 0;
+          for (final i in backward ? views.reversed : views) {
+            p.memory.focus(i);
+            for (var j = i; j < i + step && j < n; j++) {
+              await p.page(j);
+            }
+            most = math.max(most, p.memory.paragraphCount);
+          }
+          expect(p.hadInternalError(0), isFalse);
+          // Vivos: a janela e o refazer em andamento (uma página).
+          expect(
+            measurer.live,
+            lessThanOrEqualTo(p.memory.paragraphCount + 2 * 10),
+          );
+          return (measurer.layoutCalls - base, most);
+        }
+
+        final (forward, _) = await read(backward: false);
+        final (backward, most) = await read(backward: true);
+        expect(forward, lessThanOrEqualTo(960 + 10));
+        expect(backward, lessThanOrEqualTo(3 * forward));
+        expect(most, lessThanOrEqualTo(kReplayReserveMaxParagraphs + 6 * 10));
+      });
+    }
+
+    test('lado a lado: voltar uma vista depois de ler para a frente não '
+        'refaz nada', () async {
+      final measurer = _TrackingMeasurer();
+      final p = _paginator(
+        [_paras(400, 3)],
+        config: _spread,
+        measurer: measurer,
+      );
+      await _finish(p);
+      for (var i = 0; i <= 20; i += 2) {
+        p.memory.focus(i);
+        await p.page(i);
+        await p.page(i + 1);
+      }
+      final before = measurer.layoutCalls;
+      p.memory.focus(18);
+      await p.page(18);
+      await p.page(19);
+      expect(measurer.layoutCalls, before);
     });
   });
 
