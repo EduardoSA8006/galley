@@ -1293,6 +1293,20 @@ final class FlowLayouter {
         'margem negativa que punha o conteúdo acima do topo da página: '
         'reduzida',
       );
+    } else if (ctx.strutNeg < 0 &&
+        fragmentainerHeight.isFinite &&
+        y < -fragmentainerHeight - _epsilon) {
+      // Num contexto local a posição na página só se sabe ao montá-la
+      // ([_pageShiftV]), mas a origem dele está na página: subir mais de
+      // uma página acima dela tira o conteúdo de qualquer página — e o
+      // ajuste ao montar, que move o contexto inteiro, levaria o resto
+      // para além do pé. A margem negativa sai (Ruling T17c).
+      _reportLimited(
+        _innermostNode(ctx),
+        'margem negativa que punha o conteúdo acima do topo da página: '
+        'reduzida',
+      );
+      y = ctx.y + ctx.strutPos;
     }
     ctx
       ..y = y

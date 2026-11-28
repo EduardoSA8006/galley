@@ -476,5 +476,20 @@ void main() {
         sizes: const {'OEBPS/text/z.png': ImageSize(0, 0)},
       );
     });
+    for (final body in [
+      '<td>e<span style="display:list-item;margin:-1e6px">e</span></td>',
+      '<div style="float:left"><li style="margin:-1e6px">i</li>o</div>',
+      '<table><tr><td><p style="margin-top:-5000px">'
+          '${List.filled(600, 'aaaa').join(' ')}</p></td></tr></table>',
+    ]) {
+      test(
+        'contexto local: margem negativa de mais de uma página acima da '
+        'origem sai (${body.length > 80 ? body.substring(0, 80) : body})',
+        () {
+          final x = _check(body, w: 400, h: 576);
+          expect(_limited(x.r), isTrue);
+        },
+      );
+    }
   });
 }
