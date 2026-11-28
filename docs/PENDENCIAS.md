@@ -333,6 +333,14 @@ Tabelas (Task 10):
 Fragmentação (Task 11):
 - A margem antes de uma quebra forçada; aviso de `avoid` quando caberia;
   título seguido só de float pode ficar no pé.
+- **Imagem de página inteira dentro de célula com borda ou padding** sai
+  cortada, não reduzida (diverge do §8.5 do spec; tem
+  `layout.oversizedContent`, então não é perda silenciosa). Imagem 800×1600
+  em página de 576 px: com `<td style="padding:10px">` a imagem ocupa
+  y=0..576, por cima do padding; com texto antes da tabela e
+  `<td style="border:6px;padding:10px">` ela fica em y=18..594, cortada em
+  18 px. Correção esperada: reduzir a imagem para caber na área da célula
+  (página menos borda e padding), como no `div` com padding.
 
 Imagens (Task 7):
 - PNG CgBI e SVG em UTF-16 → tamanho desconhecido; EXIF só em JPEG; faltam
