@@ -379,7 +379,7 @@ Fontes (Task 15):
 
 Verificador de conservação (Task 21):
 - Um texto gerado curto pode ser achado em outro lugar (`1` num número);
-  na vertical, uma linha cortada na borda conta como coberta; `_imageIn`
+  `_imageIn`
   varre as células com imagem enorme; o casamento linha–trecho é por
   geometria.
 
@@ -404,6 +404,19 @@ Robustez (Task 17):
   (O(páginas × entradas)). Página de 1 px com floats de muito texto: 9.207
   páginas em ~10 s (fuzz da Task 17). O contador de trabalho do fuzz já conta
   as entradas fatiadas. Corrigir se aparecer em livro real.
+- Float partido entre páginas é achatado inteiro (`_emitPage`) e fatiado
+  (`_slice`) em cada página que atravessa: ~31 posições por página para o
+  mesmo float; O(páginas do float × itens), limitado pelo teto de 64
+  páginas, e a `PageContent` carrega tudo. Correção futura: emitir só os
+  itens do embutido que cruzam o recorte (busca binária no `dy`).
+- Legenda num `div` decorado em página minúscula infla o número de páginas
+  (148 em página de 1 px contra 12 sem o `div`; 34 contra 12 em 5 px). Sem
+  perda nem laço; páginas normais não mudam (Task 20).
+- `<img width="100" height="100">` ilegível não reserva espaço (o
+  navegador reserva) e o bloco colapsa; tem `layout.imageUnreadable` e o
+  `alt` entra no fluxo (revisão da T17, minor 7).
+- `<br style="clear:…">` no fim de parágrafo não tem `PositionSpan` próprio,
+  como todo `<br>` final; a posição cai no ponto visível seguinte.
 - `_beyondFloatCap` percorre a subárvore de cada float acima do teto; com
   floats aninhados, cada um acima do teto, o custo é O(profundidade × n).
   Só acontece em casos extremos.
