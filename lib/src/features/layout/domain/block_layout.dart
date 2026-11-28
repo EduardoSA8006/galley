@@ -931,9 +931,10 @@ final class FlowLayouter {
   /// da página fica como está. Um contexto local (float, célula) é travado
   /// por quem o põe no fluxo principal, com a posição conhecida e olhando
   /// o conteúdo inteiro dele, aninhado inclusive ([_deepV] em
-  /// [_tryPlaceFloat] e nos itens das células, [_itemsOf]); só átomos em
-  /// linha e legendas, indivisíveis, se ajustam ao montar a página
-  /// ([_pageShiftV]).
+  /// [_tryPlaceFloat] e nos itens das células, [_itemsOf]), átomos em
+  /// linha e legendas inclusive; no fluxo principal, a linha com átomos
+  /// ([_lineRise]) e a tabela com legenda descem do mesmo modo. A página
+  /// só move algo ao ser montada como rede de segurança ([_pageShiftV]).
   double _intoPageV(int node, double top, String message) {
     final up = _pageTop - top;
     if (up <= _epsilon) return 0;
@@ -941,34 +942,54 @@ final class FlowLayouter {
     return up;
   }
 
-  /// Deslocamento vertical que traz para a página um átomo em linha ou uma
-  /// legenda ([embed]) cujo conteúdo (inteiro, aninhado inclusive), na
-  /// posição real ([y], em coordenadas da página), começaria acima do topo
-  /// da área dela ([originTop]), como [_intoPageV] no fluxo principal.
-  /// Indivisíveis, movê-los não muda corte nenhum.
+  /// Rede de segurança: deslocamento vertical que traz para a página um
+  /// contexto local com dono ([embed]: float, átomo, legenda) cujo
+  /// conteúdo (inteiro, aninhado inclusive), na posição real ([y], em
+  /// coordenadas da página), começaria acima do topo da área dela
+  /// ([originTop]).
   ///
-  /// Floats e células, em regra, não precisam disto: quem os põe no fluxo
-  /// principal já os trava com a posição conhecida e o corte refeito,
-  /// olhando o conteúdo aninhado ([_tryPlaceFloat], [TableFragmenter] —
-  /// Ruling T17e, I2, estendido em profundidade na onda final). A exceção
-  /// é a margem negativa de mais de uma página acima da origem de um
-  /// contexto local (o limite do crescimento de uma célula, `3d4c8a8`):
-  /// o float aninhado ali só é trazido aqui, como rede de segurança.
-  double _pageShiftV(_Embed embed, double y) {
+  /// Em regra nada precisa disto: a trava vertical é de quem põe o
+  /// conteúdo no fluxo principal, com a posição conhecida e antes do
+  /// corte, olhando o conteúdo aninhado — átomos e legendas inclusive
+  /// ([_tryPlaceFloat], [TableFragmenter], [_lineRise], a legenda em
+  /// [_placeBlockFragment] e [_flowTall]; Ruling T17e, I2, e onda A2). A
+  /// exceção conhecida é a margem negativa de mais de uma página acima da
+  /// origem de um contexto local (o limite do crescimento de uma célula,
+  /// `3d4c8a8`): o float aninhado ali só é trazido aqui.
+  ///
+  /// Mover depois do corte pode levar conteúdo para além do pé da página
+  /// ([height]): aí a perda é relatada com `layout.oversizedContent` na
+  /// faixa do dono (onda A2); sem perda, `layout.contentLimited`.
+  double _pageShiftV(_Embed embed, double y, double height) {
     // Só um contexto local com dono (float, átomo, legenda) ancorado nesta
     // página (quem chama confere): fragmentos de tabela e de célula
     // partidos, e átomos de linhas de páginas anteriores, repetem o
     // conteúdo já mostrado acima, recortado pela página.
     if (embed.continuation || embed.owner < 0) return 0;
-    final top = _deepV(embed.fragment).top;
+    final deep = _deepV(embed.fragment);
+    final top = deep.top;
     if (!top.isFinite) return 0;
     if (y + top >= originTop - _epsilon) return 0;
-    _reportLimited(
-      embed.owner,
-      'margem negativa que punha o conteúdo acima do topo da página: '
-      'reduzida',
-    );
-    return originTop - (y + top);
+    final shift = originTop - (y + top);
+    if (y + shift + deep.bottom > originTop + height + _epsilon) {
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message:
+              'conteúdo trazido para a página ao montá-la passa do pé: '
+              'recortado',
+          location: _subtreeLocation(embed.owner),
+        ),
+      );
+    } else {
+      _reportLimited(
+        embed.owner,
+        'margem negativa que punha o conteúdo acima do topo da página: '
+        'reduzida',
+      );
+    }
+    return shift;
   }
 
   /// [_TrackedFloat.pointBelow] do float [placed] cujo último ponto fica em
@@ -982,10 +1003,9 @@ final class FlowLayouter {
   /// A extensão vertical profunda de [out], sem recursão: o menor topo
   /// ([top]) e o maior pé ([bottom]) de texto, imagem e fundo/borda de
   /// [out] e dos fragmentos embutidos nele em qualquer nível — floats,
-  /// células e tabelas aninhados, cada um no seu deslocamento —, salvo o
-  /// que se ajusta sozinho ao montar a página ([_Embed.selfAdjusts]:
-  /// átomos em linha e legendas, [_pageShiftV]); um texto de altura 0
-  /// conta como ponto. E o maior topo de um ponto (posição de altura ~0,
+  /// células, tabelas, átomos em linha e legendas aninhados, cada um no
+  /// seu deslocamento (onda A2: um átomo não se ajusta sozinho ao montar a
+  /// página, depois do corte); um texto de altura 0 conta como ponto. E o maior topo de um ponto (posição de altura ~0,
   /// [_pointHeight]) em qualquer fragmento embutido ([point]). Vazio:
   /// (+∞, −∞, −∞).
   ///
@@ -1002,25 +1022,25 @@ final class FlowLayouter {
       if (bottom > hi) hi = bottom;
     }
 
-    // (fragmento, deslocamento, conta na extensão).
-    final stack = <(_Out, double, bool)>[(out, 0, true)];
+    // (fragmento, deslocamento).
+    final stack = <(_Out, double)>[(out, 0)];
     while (stack.isNotEmpty) {
-      final (o, dy, counted) = stack.removeLast();
+      final (o, dy) = stack.removeLast();
       for (final p in o.positions) {
         if (p.rect.height < _pointHeight && dy + p.rect.top > point) {
           point = dy + p.rect.top;
         }
-        if (counted && p.end > p.start) {
+        if (p.end > p.start) {
           span(dy + p.rect.top, dy + p.rect.bottom);
         }
       }
       for (final e in o.entries) {
         switch (e) {
           case _Embed():
-            stack.add((e.fragment, dy + e.dy, counted && !e.selfAdjusts));
-          case BoxDecorationItem() when counted:
+            stack.add((e.fragment, dy + e.dy));
+          case BoxDecorationItem():
             span(dy + e.rect.top, dy + e.rect.bottom);
-          case ImageItem() when counted:
+          case ImageItem():
             span(dy + e.rect.top, dy + e.rect.bottom);
           default:
             break;
@@ -1074,10 +1094,26 @@ final class FlowLayouter {
     // "termina" em w + mr), e a esquerda não deixa a largura na linha
     // (margem + caixa + margem) negativa.
     // Altura na linha (margem + caixa + margem) nunca negativa, pela margem
-    // de baixo (o conteúdo não se move; se ficar acima da página, quem
-    // monta a página o traz — [_pageShiftV]). Margens negativas moderadas
+    // de baixo (o conteúdo não se move; se ficar acima da página, a linha
+    // ou o contexto que o contém desce — [_lineRise], [_deepV]). Margens
+    // negativas moderadas
     // (ícone na linha de base) não mudam (Ruling T17c).
     final hh = math.max(0.0, fragment.height);
+    // Conteúdo mais de uma página acima da linha: fora de qualquer página
+    // possível, e a trava que o traz (a linha ou o contexto que o contém
+    // descendo, [_lineRise], [_deepV]) levaria o resto para além do pé. As
+    // margens verticais negativas saem já no layout, como as de um
+    // contexto local em [_resolve] (`3d4c8a8`; onda A2, C1).
+    final deep = _deepTop(fragment.out);
+    if (fragmentainerHeight.isFinite &&
+        deep.isFinite &&
+        e.mt + deep < -fragmentainerHeight - _epsilon &&
+        (e.mt < 0 || e.mb < 0)) {
+      e
+        ..mt = math.max(0.0, e.mt)
+        ..mb = math.max(0.0, e.mb);
+      _reportLimited(box.node, what);
+    }
     if (e.mt + hh + e.mb < 0) {
       e.mb = -(e.mt + hh);
       _reportLimited(box.node, what);
@@ -1317,7 +1353,8 @@ final class FlowLayouter {
   void _resolve(_Ctx ctx) {
     var y = ctx.y + ctx.strutPos + ctx.strutNeg;
     // Trava vertical comum ([_intoPageV]): no fluxo principal a posição é
-    // absoluta; num contexto local, quem embute ajusta ([_pageShiftV]).
+    // absoluta; num contexto local, quem o põe no fluxo principal trava
+    // ([_deepV]).
     if (ctx.strutNeg < 0 && identical(ctx, _rootCtx)) {
       y += _intoPageV(
         _innermostNode(ctx),
@@ -1549,7 +1586,13 @@ final class FlowLayouter {
         final l = m.lineAt(i);
         final top = e.dy + l.top;
         if (l.height < _pointHeight || top < _pageTop - _epsilon) continue;
-        lines.add((top, top + l.height));
+        // Com o conteúdo dos átomos dela acima ([_risenLines]): a linha
+        // começa onde ele começa.
+        var rise = 0.0;
+        for (final (t, r) in _risenLines) {
+          if ((t - top).abs() <= _epsilon) rise = r;
+        }
+        lines.add((top - rise, top + l.height));
       }
     }
     if (lines.isEmpty) return at;
@@ -2118,7 +2161,8 @@ final class FlowLayouter {
                   ? top.dy + entry.anchor >= originTop - _epsilon
                   : top.here);
           final dy =
-              entry.dy + (here ? _pageShiftV(entry, top.dy + entry.dy) : 0.0);
+              entry.dy +
+              (here ? _pageShiftV(entry, top.dy + entry.dy, height) : 0.0);
           final base = paragraphs.length;
           paragraphs.addAll(fragment.paragraphs);
           _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
@@ -2765,6 +2809,8 @@ final class FlowLayouter {
     _Fragment Function(double maxHeight)? refit,
     _TableSplit? split,
     void Function()? then,
+    double rise = 0,
+    int? riseNode,
   }) {
     final e = fragment.edges;
     _addMargin(ctx, e.mt);
@@ -2816,6 +2862,11 @@ final class FlowLayouter {
           ),
         );
       }
+      // Conteúdo indivisível acima da caixa ([rise], a legenda com margem
+      // negativa interna) que chega ao topo da página: a caixa já está no
+      // topo dela — cortar antes não a faz caber (na página seguinte ela
+      // desceria o mesmo tanto).
+      if (paged && rise > 0 && top - rise <= _pageTop + _epsilon) break;
       if (!_needsCut(ctx, top, unit)) break;
       _floatsChanged = false;
       _cutBefore(top, unit, minHeight: refit != null ? 1 : null);
@@ -2823,6 +2874,16 @@ final class FlowLayouter {
       fcl = cl;
       fcw = cw;
       fit();
+    }
+    // Trava vertical comum, antes de pôr a caixa (onda A2, C1): o conteúdo
+    // acima dela não começa acima do topo da página — a caixa desce.
+    if (paged && rise > 0) {
+      top += _intoPageV(
+        riseNode ?? node,
+        top - rise,
+        'margem negativa que punha o conteúdo da legenda acima do topo da '
+        'página: a tabela desce',
+      );
     }
     // Numa página ainda sem conteúdo, a caixa não muda de página (ficaria
     // em branco): é reduzida ao espaço que resta (também abaixo da fatia de
@@ -3783,7 +3844,17 @@ final class FlowLayouter {
           'linha sobreposta por margem negativa partida pelo corte: '
           'recomeça no topo da página',
         );
+        // E o conteúdo dos átomos dela também ([_paintLines]).
+        if (f.rise > 0) {
+          ctx.y += _intoPageV(
+            f.block.box.node,
+            ctx.y - f.rise,
+            'margem negativa que punha o conteúdo de caixa em linha acima do '
+            'topo da página: a linha desce',
+          );
+        }
       }
+      f.rise = 0;
       f.resume = next.sourceStart;
       return false;
     }
@@ -3950,6 +4021,13 @@ final class FlowLayouter {
     for (; painted < limit; painted++) {
       final line = layout.lines[painted];
       final top = y0 + line.top;
+      // Trava vertical comum, antes do corte (onda A2, C1): o conteúdo dos
+      // átomos da linha que sobe acima dela ([rise]) não começa acima do
+      // topo da página — se começaria, a linha desce ([shift]). Com ele
+      // no topo da página, a linha está no topo dela: cortar antes não a
+      // faz caber (na página seguinte ela desceria o mesmo tanto).
+      final rise = paged ? _lineRise(f, line, pieces) : 0.0;
+      double shift() => rise > 0 ? math.max(0.0, _pageTop - (top - rise)) : 0.0;
       if (paged) {
         final start = DocumentPosition(
           spineIndex,
@@ -3984,7 +4062,7 @@ final class FlowLayouter {
       for (var guard = 0; guard < 1 << 16; guard++) {
         if (!(paged &&
             !_pageHasContent &&
-            top > _pageTop + _epsilon &&
+            top - rise > _pageTop + _epsilon &&
             line.height <= fragmentainerHeight + _epsilon &&
             top + line.height > _pageTop + fragmentainerHeight + _epsilon &&
             top - _pageTop + _lineMinHeight(f, line) >
@@ -4005,7 +4083,8 @@ final class FlowLayouter {
         if (!(_pageTop > before + _epsilon)) break;
       }
       if (lineMoved) break;
-      if (_needsCut(ctx, top, line.height)) {
+      if (top - rise > _pageTop + _epsilon &&
+          _needsCut(ctx, top, line.height)) {
         flush();
         _floatsChanged = false;
         final minHeight = _lineMinHeight(f, line);
@@ -4023,13 +4102,26 @@ final class FlowLayouter {
           break;
         }
       }
-      if (paged && line.height > fragmentainerHeight + _epsilon) {
+      // A linha desce: medida de novo a partir do topo novo
+      // ([_layoutChunk], com [_ParagraphFrame.rise]).
+      if (shift() > _epsilon) {
+        f.rise = rise;
+        break;
+      }
+      if (rise > 0) {
+        _risenLines
+          ..removeWhere((l) => l.$1 < _pageTop - _epsilon)
+          ..add((top, rise));
+      }
+      // Com o conteúdo dos átomos acima dela, a linha não cabe numa página
+      // (em posição nenhuma: no topo ela desce [rise]).
+      if (paged && line.height + rise > fragmentainerHeight + _epsilon) {
         context.sink.report(
           Diagnostic(
             severity: DiagnosticSeverity.info,
             code: DiagnosticCodes.layoutOversizedContent,
             message:
-                'linha mais alta que a página (${line.height} px): '
+                'linha mais alta que a página (${line.height + rise} px): '
                 'recortada na borda',
             location: nodeLocation(
               document.path,
@@ -4123,6 +4215,85 @@ final class FlowLayouter {
     }
     return painted;
   }
+
+  /// Quanto o conteúdo dos átomos em linha de [line] (`inline-block` e
+  /// imagens, também os dentro de ruby e de trechos com `vertical-align`)
+  /// sobe acima do topo dela (≥ 0), com a extensão profunda de cada um
+  /// ([_deepTop]) — a mesma geometria de [_placeholders], sem pintar.
+  double _lineRise(
+    _ParagraphFrame f,
+    LaidLine line,
+    List<MeasuredParagraph> pieces,
+  ) {
+    final objects = f.objects;
+    var g = _lowerBound(objects, line.sourceStart);
+    if (g >= objects.length || objects[g] >= line.sourceEnd) return 0;
+    final p = f.p!;
+    final remounted = line.remountedPiece;
+    final m = pieces[remounted ?? line.piece];
+    final info = m.lineAt(remounted == null ? line.lineInPiece : 0);
+    // Origem dos placeholders da peça, relativa ao topo da linha.
+    final oy = remounted != null
+        ? line.baseline - info.baseline - line.top
+        : -info.top;
+    final base = _lowerBound(objects, line.sourceStart - info.start);
+    final boxes = m.placeholderBoxes;
+    var top = 0.0;
+    final pending = <(ParagraphSpec, double)>[];
+    void visit(PlaceholderSpec spec, double at) {
+      final ref = spec.ref;
+      switch (spec.kind) {
+        case PlaceholderKind.indent:
+          break;
+        case PlaceholderKind.image || PlaceholderKind.inlineBlock:
+          if (ref < 0 || ref >= p.atomics.length) break;
+          final a = f.atomics[p.atomics[ref].box];
+          if (a == null) break;
+          final deep = _deepTop(a.out);
+          if (deep.isFinite) top = math.min(top, at + a.edges.mt + deep);
+        case PlaceholderKind.ruby:
+          if (ref < 0 || ref >= p.rubyTexts.length) break;
+          final texts = p.rubyTexts[ref];
+          if (texts.base.placeholders.isEmpty) break;
+          final annotation = _oneLine(texts.annotation);
+          pending.add((texts.base, at + annotation.height));
+          annotation.dispose();
+        case PlaceholderKind.verticalAlign:
+          if (ref < 0 || ref >= p.shifted.length) break;
+          if (p.shifted[ref].placeholders.isEmpty) break;
+          pending.add((p.shifted[ref], at));
+      }
+    }
+
+    for (; g < objects.length && objects[g] < line.sourceEnd; g++) {
+      final local = g - base;
+      if (local < 0 || local >= boxes.length) continue;
+      if (g >= p.spec.placeholders.length) break;
+      visit(p.spec.placeholders[g], boxes[local].top + oy);
+    }
+    for (var k = 0; k < pending.length; k++) {
+      final (spec, dy) = pending[k];
+      final sub = _oneLine(spec);
+      final subBoxes = sub.placeholderBoxes;
+      final n = math.min(spec.placeholders.length, subBoxes.length);
+      for (var i = 0; i < n; i++) {
+        visit(spec.placeholders[i], subBoxes[i].top + dy);
+      }
+      sub.dispose();
+    }
+    return -top;
+  }
+
+  /// O topo de [_deepV] de [out] (fragmento já entregue, que não muda),
+  /// guardado por fragmento.
+  double _deepTop(_Out out) => _deepTops[out] ??= _deepV(out).top;
+
+  final Map<_Out, double> _deepTops = Map.identity();
+
+  /// Linhas do fluxo principal postas com conteúdo de átomos acima delas:
+  /// (topo, quanto ele sobe — [_lineRise]). O corte as vê começando onde
+  /// esse conteúdo começa ([_lineCut]).
+  final List<(double, double)> _risenLines = [];
 
   /// Pintura do que os placeholders da linha reservam: caixas atômicas,
   /// ruby (base e anotação centralizadas) e trechos com `vertical-align` —
@@ -4466,9 +4637,31 @@ final class FlowLayouter {
         _stack.removeLast();
         final t = f.t!;
         final caption = f.caption;
+        // O conteúdo da legenda acima da caixa dela (margem negativa
+        // interna, [_deepV]): também precisa caber na página.
+        final captionTop = caption == null ? 0.0 : _deepTop(caption.out);
+        // Legenda com o conteúdo mais de uma página acima da tabela: as
+        // margens verticais negativas saem, como as de um átomo ([_atom]).
+        if (caption != null &&
+            fragmentainerHeight.isFinite &&
+            captionTop.isFinite &&
+            caption.edges.mt + captionTop < -fragmentainerHeight - _epsilon &&
+            (caption.edges.mt < 0 || caption.edges.mb < 0)) {
+          caption.edges
+            ..mt = math.max(0.0, caption.edges.mt)
+            ..mb = math.max(0.0, caption.edges.mb);
+          _reportLimited(
+            f.table.caption?.node ?? f.table.node,
+            'margem negativa que punha a legenda acima do topo da página: '
+            'reduzida',
+          );
+        }
         final captionHeight = caption == null
             ? 0.0
             : caption.edges.mt + caption.height + caption.edges.mb;
+        final captionRise = captionTop.isFinite
+            ? math.max(0.0, -captionTop)
+            : 0.0;
         // Legenda mais alta que a página no fluxo principal: sai da tabela e
         // corre pelo fluxo como um bloco, partida entre linhas (Fix round 1;
         // indivisível, seria recortada). Conta a caixa dela: margens
@@ -4478,7 +4671,7 @@ final class FlowLayouter {
             f.deliver == null &&
             _fragmenting &&
             identical(f.ctx, _rootCtx) &&
-            math.max(captionHeight, caption.height) >
+            math.max(captionHeight, caption.height + captionRise) >
                 fragmentainerHeight + _epsilon;
         final g = t.finish(captionHeight: flowCaption ? 0 : captionHeight);
         final captionLeft =
@@ -4501,12 +4694,19 @@ final class FlowLayouter {
           deliver(fragment);
         } else {
           final rows = g.rowTops.length;
+          // Quanto o conteúdo da legenda sobe acima da caixa da tabela.
+          final rect = g.captionRect;
+          final rise = f.caption != null && rect != null
+              ? math.max(0.0, -(rect.top + caption!.edges.mt + captionTop))
+              : 0.0;
           _placeBlockFragment(
             f.ctx,
             f.cl,
             f.cw,
             fragment,
             f.table.node,
+            rise: rise,
+            riseNode: f.table.caption?.node,
             floats: f.floats,
             style: _own(f.table),
             split: _fragmenting && identical(f.ctx, _rootCtx)
@@ -4718,11 +4918,22 @@ final class FlowLayouter {
     final e = fr.edges;
     _addMargin(ctx, e.mt);
     _resolve(ctx);
-    final origin = ctx.y;
+    var origin = ctx.y;
     final h = fragmentainerHeight;
     final items = _itemsOf(fr.out);
     final start = DocumentPosition(spineIndex, node, 0);
     _offer(_blockStart(origin, start));
+    // Trava vertical comum ([_intoPageV]; onda A2, C2): o primeiro item
+    // (linha, átomo — os itens vêm em ordem de topo) não começa acima do
+    // topo da página; a legenda desce.
+    if (items.isNotEmpty) {
+      origin += _intoPageV(
+        box ?? node,
+        origin + items.first.$1,
+        'margem negativa que punha o conteúdo da legenda acima do topo da '
+        'página: a legenda desce',
+      );
+    }
     if (items.isEmpty) {
       // Só a caixa (fundo/borda), mais alta que a página: recortada na
       // página dela — o corte vertical vale para a caixa da legenda
@@ -6048,12 +6259,6 @@ final class _Embed {
   /// Continuação de um float cortado (o conteúdo acima da página é o que
   /// já saiu na anterior): [FlowLayouter._pageShiftV] não a move.
   final bool continuation;
-
-  /// Átomo em linha ou legenda: indivisível, ajusta-se sozinho pela
-  /// posição real ao montar a página ([FlowLayouter._pageShiftV]) e não
-  /// conta na extensão de quem o contém ([FlowLayouter._deepV]). Floats
-  /// ([solid]) e fragmentos sem dono (células, tabelas) contam.
-  bool get selfAdjusts => owner >= 0 && !solid;
 }
 
 /// Ponto de corte oferecido no fluxo principal: o [BreakCandidate], o
@@ -6232,6 +6437,11 @@ final class _ParagraphFrame extends _Frame {
 
   /// Linhas já pintadas (para `orphans`/`widows`).
   int lineIndex = 0;
+
+  /// Quanto o conteúdo dos átomos da próxima linha sobe acima dela, quando
+  /// ela tem de descer para ele não começar acima do topo da página
+  /// ([FlowLayouter._lineRise]); 0 nos outros casos.
+  double rise = 0;
   int orphans = 2;
   int widows = 2;
 

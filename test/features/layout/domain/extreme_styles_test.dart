@@ -341,6 +341,57 @@ void main() {
 
   group('margem negativa interna em átomo, legenda e caixa (onda A2)', () {
     String words(int n) => List.generate(n, (i) => 'palavra$i').join(' ');
+    String ib(int m, int n, {int w = 240}) =>
+        '<span style="display:inline-block;width:${w}px"><span '
+        'style="display:block;margin-top:-${m}px">${words(n)}</span></span>';
+    String cap(int m, int n, {String style = 'width:240px'}) =>
+        '<table style="$style"><caption><div style="margin-top:-${m}px">'
+        '${words(n)}</div></caption><tr><td>celula</td></tr></table>';
+    bool internal(PaginatedChapter r) =>
+        r.diagnostics.any((d) => d.code == DiagnosticCodes.layoutInternalError);
+
+    // C1: o conteúdo do átomo (ou da legenda) acima da caixa dele é
+    // trazido para a página antes do corte, não ao montar a página.
+    final c1 = {
+      'átomo na raiz, no topo da página':
+          '<p>${ib(40, 50)} fim</p><p>${words(80)}</p>',
+      'átomo em float no topo da página':
+          '<div style="float:left;width:100%"><p>${ib(40, 50)} fim</p>'
+          '${words(80)}</div><p>depois</p>',
+      'legenda em float no topo da página':
+          '<div style="float:left;width:100%">${cap(40, 50)}${words(80)}'
+          '</div><p>depois</p>',
+      'átomo alto em float partido entre páginas':
+          '<div style="float:left;width:90%"><p>${ib(60, 90, w: 150)} fim'
+          '</p>${words(30)}</div><p>depois</p>',
+      'átomo alto na segunda linha de um float':
+          '<div style="float:left;width:90%"><p>${words(8)} '
+          '${ib(80, 85, w: 150)} fim</p>${words(30)}</div><p>depois</p>',
+      'legenda na raiz, no topo da página': '${cap(10, 50)}<p>depois</p>',
+    };
+    for (final MapEntry(key: name, value: body) in c1.entries) {
+      test('C1: $name (250×320)', () {
+        final x = _check(body, w: 250, h: 320);
+        expect(internal(x.r), isFalse);
+      });
+    }
+
+    // C2: a legenda mais alta que a página, que corre pelo fluxo, passa
+    // pela trava vertical comum.
+    for (final (name, body) in [
+      ('margem −10 px, tabela de 240 px', '${cap(10, 55)}<p>depois</p>'),
+      ('margem −40 px, tabela estreita', '${cap(40, 12, style: '')}<p>x</p>'),
+    ]) {
+      test('C2: legenda alta no topo da página, $name (250×320)', () {
+        final x = _check(body, w: 250, h: 320);
+        final first = x.r.pages.first;
+        for (final s in first.positions) {
+          if (s.end <= s.start) continue;
+          expect(s.rect.top, greaterThanOrEqualTo(first.clip.top - 0.01));
+        }
+      });
+    }
+
     // C3: a altura do conteúdo de uma caixa nunca é negativa — a borda de
     // um float, `flow-root` ou `inline-block` cujo primeiro filho sobe
     // mais que a altura do conteúdo continua visível.
@@ -367,6 +418,44 @@ void main() {
         _check(body, w: 250, h: 320);
       });
     }
+    test('C3/verificador: float com borda que desce até o pé (a página '
+        'mostra 0,1 px dele) continua inteiro na seguinte (200×100)', () {
+      _check(
+        '<div style="float:left;width:72%;border:2px solid"><p '
+        'style="margin-top:-101.9px">${words(18)}</p></div><p>depois</p>',
+        w: 200,
+        h: 100,
+      );
+    });
+
+    // Rede de segurança ([FlowLayouter._pageShiftV]): o float em célula
+    // com margem de mais de uma página acima dela só é trazido ao montar a
+    // página; o que isso leva além do pé é relatado como perda.
+    test('rede: float em célula trazido ao montar a página e passando do pé '
+        'relata oversizedContent no float (250×320)', () {
+      final x = _check(
+        '<table><tr><td>x<div style="float:right;margin-top:-1e6px;'
+        'width:80%">${words(40)}</div>y</td></tr></table><p>depois</p>',
+        w: 250,
+        h: 320,
+      );
+      final t = x.c.document.tree;
+      var div = -1;
+      for (var n = 0; n < t.nodeCount && div < 0; n++) {
+        if (t.kindOf(n) == NodeKind.element && t.localNameOf(n) == 'div') {
+          div = n;
+        }
+      }
+      expect(
+        x.r.diagnostics.where(
+          (d) =>
+              d.code == DiagnosticCodes.layoutOversizedContent &&
+              nodeOfLocation(d.location) == div &&
+              d.message.contains('passa do pé'),
+        ),
+        hasLength(1),
+      );
+    });
   });
 
   group('corte dentro de linha já posta (onda final A, doc 589)', () {
