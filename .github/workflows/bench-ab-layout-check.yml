@@ -52,18 +52,16 @@ jobs:
           BASE_REF: ${{ inputs.base }}
           HEAD_REF: ${{ inputs.head }}
         run: |
+          # Padrões fechados: sem número acima do int64 nem zero à esquerda
+          # (octal na aritmética do bash).
           case "$JOBS" in
-            ''|*[!0-9]*) echo "jobs inválido: $JOBS"; exit 1 ;;
+            [1-9]|[12][0-9]|3[0-2]) ;;
+            *) echo "jobs fora de 1..32: $JOBS"; exit 1 ;;
           esac
-          if [ "$JOBS" -lt 1 ] || [ "$JOBS" -gt 32 ]; then
-            echo "jobs fora de 1..32: $JOBS"; exit 1
-          fi
           case "$VARIANTS" in
-            ''|*[!0-9]*) echo "variants inválido: $VARIANTS"; exit 1 ;;
+            [1-8]) ;;
+            *) echo "variants fora de 1..8: $VARIANTS"; exit 1 ;;
           esac
-          if [ "$VARIANTS" -lt 1 ] || [ "$VARIANTS" -gt 8 ]; then
-            echo "variants fora de 1..8: $VARIANTS"; exit 1
-          fi
           for ref in "$BASE_REF" "$HEAD_REF"; do
             case "$ref" in
               ''|-*|*[!A-Za-z0-9._/-]*) echo "ref inválida: $ref"; exit 1 ;;
@@ -110,7 +108,8 @@ jobs:
           }
           # Já validados no job `matrix`; conferidos de novo antes do uso.
           case "$VARIANTS" in
-            ''|*[!0-9]*) echo "variants inválido"; exit 1 ;;
+            [1-8]) ;;
+            *) echo "variants inválido"; exit 1 ;;
           esac
           for ref in "$BASE_REF" "$HEAD_REF"; do
             case "$ref" in
