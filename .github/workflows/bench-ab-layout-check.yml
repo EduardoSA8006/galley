@@ -41,9 +41,16 @@ jobs:
     outputs:
       runs: ${{ steps.runs.outputs.runs }}
     steps:
+      # Valida todas as entradas antes de qualquer job do `ab`: `variants`
+      # entra numa expressão aritmética do bash (que avalia `a[$(cmd)]`) e
+      # `base`/`head` viram argumentos do git (sem `-` no início, que seria
+      # lido como opção).
       - id: runs
         env:
           JOBS: ${{ inputs.jobs }}
+          VARIANTS: ${{ inputs.variants }}
+          BASE_REF: ${{ inputs.base }}
+          HEAD_REF: ${{ inputs.head }}
         run: |
           case "$JOBS" in
             ''|*[!0-9]*) echo "jobs inválido: $JOBS"; exit 1 ;;
@@ -51,6 +58,17 @@ jobs:
           if [ "$JOBS" -lt 1 ] || [ "$JOBS" -gt 32 ]; then
             echo "jobs fora de 1..32: $JOBS"; exit 1
           fi
+          case "$VARIANTS" in
+            ''|*[!0-9]*) echo "variants inválido: $VARIANTS"; exit 1 ;;
+          esac
+          if [ "$VARIANTS" -lt 1 ] || [ "$VARIANTS" -gt 8 ]; then
+            echo "variants fora de 1..8: $VARIANTS"; exit 1
+          fi
+          for ref in "$BASE_REF" "$HEAD_REF"; do
+            case "$ref" in
+              ''|-*|*[!A-Za-z0-9._/-]*) echo "ref inválida: $ref"; exit 1 ;;
+            esac
+          done
           echo "runs=$(seq -s, 1 "$JOBS" | sed 's/^/[/; s/$/]/')" >> "$GITHUB_OUTPUT"
 
   ab:
@@ -90,6 +108,15 @@ jobs:
               echo "$1"
             fi
           }
+          # Já validados no job `matrix`; conferidos de novo antes do uso.
+          case "$VARIANTS" in
+            ''|*[!0-9]*) echo "variants inválido"; exit 1 ;;
+          esac
+          for ref in "$BASE_REF" "$HEAD_REF"; do
+            case "$ref" in
+              ''|-*|*[!A-Za-z0-9._/-]*) echo "ref inválida"; exit 1 ;;
+            esac
+          done
           base=$(resolve "$BASE_REF")
           head=$(resolve "$HEAD_REF")
           rounds=$((VARIANTS * 4))
