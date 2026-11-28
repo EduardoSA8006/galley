@@ -59,7 +59,7 @@ const int kManyBreaksParagraphs = 2000;
 const int kChapterBytes = 256 * 1024;
 
 /// Tamanho do capítulo do `layout/repaginate-font-size`.
-const int kRepaginateBytes = 128 * 1024;
+const int kRepaginateBytes = 96 * 1024;
 
 /// Tamanho do capítulo do `layout/steps-4ms`.
 const int kStepsBytes = 256 * 1024;
@@ -145,6 +145,58 @@ Uint8List _page(String body, {String css = ''}) => Uint8List.fromList(
   ),
 );
 
+/// Paginador de [chapters] com o medidor falso e o relógio [clock].
+BookPaginator _paginator(
+  List<_Chapter> chapters,
+  FakeTextMeasurer measurer,
+  FakeClock clock, {
+  Map<String, Uint8List> resources = const {},
+}) => BookPaginator(
+  chapterCount: chapters.length,
+  provider: _provider(chapters),
+  measurer: measurer,
+  config: _config,
+  resources: (p) async => resources[p],
+  imageSizes: resolveImageSizes,
+  clock: clock,
+);
+
+ChapterProvider _provider(List<_Chapter> chapters) =>
+    (i) async => ChapterInput(
+      document: chapters[i].document,
+      styled: chapters[i].styled,
+    );
+
+const DocumentPosition _origin = DocumentPosition(0, 0, 0);
+
+/// Leva [paginator] até `complete` em passos de [budgetMicros].
+Future<void> _runToEnd(BookPaginator paginator, int budgetMicros) async {
+  var steps = 0;
+  while (true) {
+    final r = await paginator.step(target: _origin, budgetMicros: budgetMicros);
+    if (r == LayoutStep.complete) break;
+    // Cada passo avança; o teto evita laço infinito num defeito do paginador.
+    if (++steps > 10000000) throw StateError('a paginação não termina');
+  }
+}
+
+/// Soma de páginas, passos que estouraram o orçamento, itens de pintura e
+/// linhas do livro já paginado por [paginator].
+Future<int> _checksum(BookPaginator paginator) async {
+  if (paginator.index.length == 0) {
+    throw StateError('o livro não paginou nenhuma página');
+  }
+  var sum = paginator.index.length * 7 + paginator.budgetOverruns * 1009;
+  for (var n = 0; n < paginator.index.length; n++) {
+    final content = await paginator.page(n);
+    sum += content.items.length;
+    for (final item in content.items) {
+      if (item is TextLinesItem) sum += item.lineCount;
+    }
+  }
+  return sum;
+}
+
 /// Paginação completa de [chapters] com o medidor falso; devolve a soma de
 /// páginas, linhas e itens de pintura (e, com [countOverruns], os passos
 /// que estouraram o orçamento).
@@ -158,38 +210,87 @@ Future<int> _paginate(
   double microsPerChar = 0,
 }) async {
   final clock = FakeClock();
-  final paginator = BookPaginator(
-    chapterCount: chapters.length,
-    provider: (i) async => ChapterInput(
-      document: chapters[i].document,
-      styled: chapters[i].styled,
-    ),
-    measurer: FakeTextMeasurer(clock: clock, microsPerChar: microsPerChar),
-    config: _config,
-    resources: (p) async => resources[p],
-    imageSizes: resolveImageSizes,
-    clock: clock,
+  final paginator = _paginator(
+    chapters,
+    FakeTextMeasurer(clock: clock, microsPerChar: microsPerChar),
+    clock,
+    resources: resources,
   );
-  const origin = DocumentPosition(0, 0, 0);
-  var steps = 0;
-  while (true) {
-    final r = await paginator.step(target: origin, budgetMicros: budgetMicros);
-    if (r == LayoutStep.complete) break;
-    // Cada passo avança; o teto evita laço infinito num defeito do paginador.
-    if (++steps > 10000000) throw StateError('a paginação não termina');
-  }
-  var sum = paginator.index.length * 7 + paginator.budgetOverruns * 1009;
-  for (var n = 0; n < paginator.index.length; n++) {
-    final content = await paginator.page(n);
-    sum += content.items.length;
-    for (final item in content.items) {
-      if (item is TextLinesItem) sum += item.lineCount;
+  await _runToEnd(paginator, budgetMicros);
+  return _checksum(paginator);
+}
+
+/// O capítulo de [bytes] em 16 px e em 20 px (preferência de fonte 1,25).
+({_Chapter normal, _Chapter big}) _repaginateInput(int bytes) {
+  final normal = _largeChapter(bytes);
+  final big = (
+    document: normal.document,
+    matched: normal.matched,
+    styled: _checkedStyled(
+      restyle(
+        normal.matched,
+        const ReaderPreferences(fontSize: Preference(1.25)),
+      ),
+    ),
+  );
+  return (normal: normal, big: big);
+}
+
+/// Um ciclo do `layout/repaginate-font-size` num só [BookPaginator]: pagina
+/// em 16 px, troca para 20 px por `reconfigure` (provedor com o estilo
+/// novo), pagina até o fim, volta a 16 px (do cache por capítulo) e pagina
+/// de novo. Devolve a soma dos checksums das três fases; [pages] recebe as
+/// páginas de cada fase e [measuredOnReturn] as medições da volta.
+Future<int> _repaginate(
+  _Chapter normal,
+  _Chapter big, {
+  List<int>? pages,
+  void Function(int calls)? measuredOnReturn,
+}) async {
+  final clock = FakeClock();
+  final measurer = FakeTextMeasurer(clock: clock);
+  final paginator = _paginator([normal], measurer, clock);
+  await _runToEnd(paginator, _unboundedBudgetMicros);
+  var sum = await _checksum(paginator);
+  pages?.add(paginator.index.length);
+  for (final (i, chapter) in [big, normal].indexed) {
+    final before = measurer.layoutCalls + measurer.relayoutCalls;
+    await paginator.reconfigure(provider: _provider([chapter]), keep: _origin);
+    await _runToEnd(paginator, _unboundedBudgetMicros);
+    if (i == 1) {
+      measuredOnReturn?.call(
+        measurer.layoutCalls + measurer.relayoutCalls - before,
+      );
     }
-  }
-  if (paginator.index.length == 0) {
-    throw StateError('o livro não paginou nenhuma página');
+    sum = sum * 31 + await _checksum(paginator);
+    pages?.add(paginator.index.length);
   }
   return sum;
+}
+
+/// Páginas das três fases do `layout/repaginate-font-size` (16 → 20 → 16
+/// px) pelo `reconfigure` ([reconfigured]) e por paginadores novos
+/// ([fresh]), e as medições da volta a 16 px ([measuredOnReturn]). Para os
+/// testes do benchmark.
+Future<({List<int> reconfigured, List<int> fresh, int measuredOnReturn})>
+repaginateFontSizePages({int bytes = kRepaginateBytes}) async {
+  final input = _repaginateInput(bytes);
+  final reconfigured = <int>[];
+  var measured = -1;
+  await _repaginate(
+    input.normal,
+    input.big,
+    pages: reconfigured,
+    measuredOnReturn: (n) => measured = n,
+  );
+  final fresh = <int>[];
+  for (final chapter in [input.normal, input.big, input.normal]) {
+    final clock = FakeClock();
+    final paginator = _paginator([chapter], FakeTextMeasurer(), clock);
+    await _runToEnd(paginator, _unboundedBudgetMicros);
+    fresh.add(paginator.index.length);
+  }
+  return (reconfigured: reconfigured, fresh: fresh, measuredOnReturn: measured);
 }
 
 String _breakHeadings(int i) => i % 25 == 0 ? '<h2>Título $i</h2>' : '';
@@ -299,22 +400,12 @@ List<Bench> layoutBenches() => <Bench>[
     final chapter = _largeChapter(kChapterBytes);
     return () => _paginate([chapter]);
   }),
-  // O mesmo capítulo em 16 px e em 20 px (preferência de fonte 1,25) numa
-  // mesma execução: a repaginação depois de uma troca de tamanho.
+  // O mesmo capítulo em 16, 20 e 16 px (preferência de fonte 1,25) num só
+  // paginador, trocando o estilo por `reconfigure`: a repaginação depois de
+  // uma troca de tamanho (descarte da janela, cache por capítulo).
   PreparedBench('layout/repaginate-font-size', () async {
-    final chapter = _largeChapter(kRepaginateBytes);
-    final big = _checkedStyled(
-      restyle(
-        chapter.matched,
-        const ReaderPreferences(fontSize: Preference(1.25)),
-      ),
-    );
-    final scaled = (
-      document: chapter.document,
-      matched: chapter.matched,
-      styled: big,
-    );
-    return () async => await _paginate([chapter]) + await _paginate([scaled]);
+    final input = _repaginateInput(kRepaginateBytes);
+    return () => _repaginate(input.normal, input.big);
   }),
   PreparedBench('layout/fragment-many-breaks', () async {
     final chapter = _styleBytes(buildManyBreaksXhtml());

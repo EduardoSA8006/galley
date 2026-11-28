@@ -379,7 +379,8 @@ determinística, sem `dart:ui` (o benchmark nunca importa `data/flutter_*`; um
 teste varre `lib`, `bin` e `tool`). O checksum soma páginas, linhas de texto e
 itens de pintura (no `layout/steps-4ms`, também `budgetOverruns`). Os
 `layout/*` caem em ~25–40 ms nativos: `chapter-large-256kib` e `steps-4ms`
-(256 KiB), `repaginate-font-size` (128 KiB, paginado em 16 e em 20 px),
+(256 KiB), `repaginate-font-size` (96 KiB num só paginador: 16 px, 20 px e
+de novo 16 px, trocando o estilo por `reconfigure`; a volta sai do cache),
 `hyphenate-long-text` (192 KiB), `fragment-many-breaks` (2.000 parágrafos),
 `table-large` (300 x 8) e os `spine-hm-*` (~30 ms). O spread em instruções
 (`perf`, duas execuções de 4 ciclos) fica em <= 0,0005%. O capítulo de

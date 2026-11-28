@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:galley_benchmark/src/catalog.dart';
 import 'package:galley_benchmark/src/suites/document_suites.dart';
+import 'package:galley_benchmark/src/suites/layout_suites.dart';
 import 'package:test/test.dart';
 
 /// Formato dos ids do catálogo (o mesmo que o `bench-pr-upload` valida).
@@ -42,6 +43,17 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
   }
+
+  test('repaginate-font-size repagina pelo reconfigure: 16 → 20 → 16 px dá '
+      'as mesmas páginas de paginadores novos', () async {
+    final r = await repaginateFontSizePages(bytes: 16 * 1024);
+    expect(r.reconfigured, hasLength(3));
+    expect(r.reconfigured, r.fresh);
+    expect(r.reconfigured[1], greaterThan(r.reconfigured[0]));
+    expect(r.reconfigured[2], r.reconfigured[0]);
+    // A volta a 16 px sai do cache por capítulo, sem medir de novo.
+    expect(r.measuredOnReturn, 0);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('o benchmark não importa os arquivos data/flutter_* (dart:ui)', () {
     // F-11: vale para lib, bin e tool do benchmark (o app Flutter da Task 19
