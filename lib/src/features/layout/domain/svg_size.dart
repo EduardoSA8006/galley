@@ -1,6 +1,6 @@
-import '../../document/domain/document_tree.dart';
-import '../../document/domain/names.dart';
-import 'image_size.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
 
 /// Tamanho intrínseco de um elemento `<svg>` da [tree], com o
 /// `preserveAspectRatio` dele; `null` se [element] não é um `<svg>` (SVG)
