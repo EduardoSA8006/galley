@@ -358,4 +358,18 @@ void main() {
       );
     });
   });
+
+  group('P1: tamanho ~0 não é vazio', () {
+    test('float de fonte 1e-9 px com margem de cima enorme (250×100)', () {
+      _check(
+        '<p style="margin-top:1e9px;font-size:1e-9px;float:left">casa de e '
+        'aaaa</p>',
+        w: 250,
+        h: 100,
+      );
+    });
+    test('tabela vazia só com borda lateral (400×576)', () {
+      _check('<table style="border-left:50px solid"></table>', w: 400, h: 576);
+    });
+  });
 }

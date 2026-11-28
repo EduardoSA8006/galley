@@ -2018,6 +2018,15 @@ final class FlowLayouter {
             d.sides[3].width > 0)) {
       return true;
     }
+    // Caixa de altura ~0 com borda lateral (tabela vazia, bloco vazio): um
+    // ponto de pintura — conta como conteúdo onde está (P1, Ruling T17c).
+    if (!tall &&
+        r.height <= _epsilon &&
+        (d.background != null ||
+            d.sides[1].width > 0 ||
+            d.sides[3].width > 0)) {
+      return true;
+    }
     // Lados de cima e de baixo: a faixa da borda cruza a página.
     bool band(double a0, double b0) =>
         math.min(b0, bottom) - math.max(a0, top) > _epsilon;
@@ -2733,7 +2742,11 @@ final class FlowLayouter {
     // para o conteúdo caber no teto (Task 17: `ul` com fonte de 10000 px).
     var mt = e.mt;
     if (paged0) {
-      final room = _maxFloatPages * fragmentainerHeight - fragment.height;
+      // O conteúdo começa no máximo no topo da última página do teto (um
+      // conteúdo de altura ~0 no fim exato do teto ficaria fora — P1).
+      final room =
+          _maxFloatPages * fragmentainerHeight -
+          math.max(fragment.height, fragmentainerHeight);
       if (mt > room) mt = math.max(0.0, room);
     }
     // Um float adiado nunca sobe acima de onde apareceu no fluxo (N2).
@@ -2762,7 +2775,12 @@ final class FlowLayouter {
         'margem de baixo negativa de float mais alto que a página: reduzida',
       );
     }
-    var h = _nonNegative(mt + fragment.height + mb);
+    // Conteúdo de altura ~0 (fonte de 1e-9 px) é um ponto que a caixa tem
+    // de conter: a caixa não termina exatamente nele (P1, Ruling T17c).
+    final fh = fragment.height < 2 * _epsilon && !_blank(fragment.out)
+        ? 2 * _epsilon
+        : fragment.height;
+    var h = _nonNegative(mt + fh + mb);
     final paged = ctx.paged && fragmentainerHeight.isFinite;
     final oversized = paged && fragment.height > fragmentainerHeight + _epsilon;
     if (paged) {
