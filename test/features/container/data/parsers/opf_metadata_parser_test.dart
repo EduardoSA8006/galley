@@ -59,15 +59,15 @@ void main() {
     test('criador com refines file-as e role', () {
       final sink = CollectingDiagnosticSink();
       final opf = _opfWith(
-        '<dc:creator id="c1">Yukiya Murasaki</dc:creator>'
-        '<meta refines="#c1" property="file-as">Murasaki, Yukiya</meta>'
+        '<dc:creator id="c1">Marina Quintela</dc:creator>'
+        '<meta refines="#c1" property="file-as">Quintela, Marina</meta>'
         '<meta refines="#c1" property="role" scheme="marc:relators">aut</meta>'
         '<meta refines="#zzz" property="role">xxx</meta>',
       );
       final m = _parse(opf, sink);
       expect(m.creators, hasLength(1));
-      expect(m.creators.single.name, 'Yukiya Murasaki');
-      expect(m.creators.single.fileAs, 'Murasaki, Yukiya');
+      expect(m.creators.single.name, 'Marina Quintela');
+      expect(m.creators.single.fileAs, 'Quintela, Marina');
       expect(m.creators.single.role, 'aut');
       expect(_codes(sink), isEmpty);
     });
