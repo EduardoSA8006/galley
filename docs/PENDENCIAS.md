@@ -427,6 +427,28 @@ Robustez (Task 17):
 - `kMaxPageIndexBytesPerPage = 40` vem do livro de floats (o variado mede
   25 e tem teto próprio de 32).
 
+Margem negativa interna (onda A2 da área A):
+- Float com a margem **própria** mais de uma página acima da origem de um
+  contexto local (célula, float) não é limitado no layout, como as margens
+  de bloco (`3d4c8a8`), os átomos e as legendas (onda A2): só a rede da
+  montagem ([`_pageShiftV`]) o traz, e o que passa do pé sai com
+  `layout.oversizedContent`. Estender a trava de `3d4c8a8` à margem do
+  float se aparecer em livro real.
+- `_lineRise` mede de novo (`_oneLine`) os trechos com `vertical-align` e
+  as bases de ruby da linha que têm placeholders dentro (só esses), antes
+  do corte; a pintura os mede outra vez.
+- O corte acha a linha com conteúdo de átomo acima dela ([`_risenLines`])
+  pelo topo (±0,01 px). Uma linha refeita (`remountedPiece`) cujo topo
+  somado difira mais que isso cai na rede da montagem.
+- T21b (revisão da onda final, minor 3): com caixas decoradas além do teto
+  de 64 páginas saem também "caixa de float além do teto de páginas:
+  recortada", uma por caixa, inclusive no próprio float; com só fundo além
+  do teto, o float tem `contentLimited` "partido" e `oversizedContent`
+  "recortada". Fundir no diagnóstico do float.
+- `_reportCutLine` (minor 4) acha as posições pelo topo da linha (±ε): uma
+  linha sem posição de texto (só imagem ou átomo) cortada no teto do avanço
+  de `_lineCut` sai sem diagnóstico.
+
 ## SP6 — Render e API
 
 - **Hifenizadores ao paginador:** o `BookPaginator` só hifeniza com
