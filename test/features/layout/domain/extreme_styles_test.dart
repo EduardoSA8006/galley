@@ -593,4 +593,62 @@ void main() {
       );
     });
   });
+
+  group('clearfix: o bloco contém os floats (Ruling T17e, I1)', () {
+    const float =
+        '<div style="float:left;width:50%">texto do float<br/>segunda '
+        'linha</div>';
+    const deco = 'background:#eee;border-left:5px solid red';
+    final cases = <String, (String, String)>{
+      'div com clear:both': (
+        '',
+        '<div style="$deco">$float<div style="clear:both"></div></div>',
+      ),
+      'br com clear:both': (
+        '',
+        '<div style="$deco">$float<br style="clear:both"/></div>',
+      ),
+      '::after com content:"" (micro-clearfix)': (
+        '.cf::after{content:"";display:table;clear:both}',
+        '<div class="cf" style="$deco">$float</div>',
+      ),
+      '::after com content:"." oculto': (
+        '.cf::after{content:".";display:block;height:0;'
+            'visibility:hidden;clear:both}',
+        '<div class="cf" style="$deco">$float</div>',
+      ),
+    };
+    for (final MapEntry(key: name, value: (css, body)) in cases.entries) {
+      test(name, () {
+        final c = chapter(
+          '$body<p>depois</p>',
+          css: 'body{margin:0} p{margin:0} $css',
+        );
+        final r = paginate(c.document, c.styled, width: 400, height: 576);
+        expectConserved(conservationOf(c, r.pages, r.diagnostics));
+        // O quadro cobre os floats (duas linhas: 38,4 px).
+        final box = r.pages.first.items
+            .whereType<BoxDecorationItem>()
+            .where((d) => d.background != null)
+            .single;
+        expect(box.rect.height, closeTo(38.4, 0.01));
+        // Perda simulada: sem o quadro, o verificador acusa.
+        final lost = [
+          for (final p in r.pages)
+            PageContent(
+              paragraphs: p.paragraphs,
+              items: [
+                for (final i in p.items)
+                  if (!(i is BoxDecorationItem && i.node == box.node)) i,
+              ],
+              positions: p.positions,
+              clip: p.clip,
+              background: p.background,
+              start: p.start,
+            ),
+        ];
+        expect(conservationOf(c, lost, r.diagnostics).violations, isNotEmpty);
+      });
+    }
+  });
 }

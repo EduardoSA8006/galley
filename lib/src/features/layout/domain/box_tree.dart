@@ -42,6 +42,12 @@ enum BlockKind {
 
   /// Bloco anônimo (raiz vazia, célula anônima).
   anonymous,
+
+  /// Bloco vazio que só leva o `clear` de um `<br>` ou de um
+  /// pseudo-elemento (o clearfix `::after{content:"";clear:both}`): sem
+  /// margens, bordas, padding nem pintura; o bloco que o contém cresce até
+  /// o fim dos floats que ele limpa (Ruling T17e, I1).
+  clearance,
 }
 
 /// Bloco com filhos em nível de bloco. O conteúdo em linha vem embrulhado

@@ -406,7 +406,11 @@ final class _BoxBuilder {
       switch (tree.localNameOf(e)) {
         case 'br':
           final pushed = _pushBlockTarget();
-          _addInline(_frames.last as _BlockFrame, LineBreakSegment(e));
+          final target = _frames.last as _BlockFrame;
+          _addInline(target, LineBreakSegment(e));
+          // `<br style="clear:both">`: o que vem depois desce abaixo dos
+          // floats, e o bloco os contém (Ruling T17e, I1).
+          if (_clears(s)) _clearance(target, e, s);
           _frames.length -= pushed;
           return null;
         case 'wbr':
@@ -849,10 +853,44 @@ final class _BoxBuilder {
 
   void _generated(_BlockFrame target, int element, PseudoElement kind) {
     final text = styled.generatedTextOf(element, kind);
-    if (text == null || text.isEmpty) return;
+    if (text == null) return;
     final style = styled.pseudoStyleOf(element, kind);
     if (style == null || _display(style) == CssKeywords.none) return;
-    _addInline(target, GeneratedTextSegment(text, style, element));
+    // Clearfix (`::after{content:"";clear:both}`, também com `content:"."`
+    // oculto): o bloco contém os floats, mesmo sem texto (Ruling T17e,
+    // I1). O texto do `::after` fica antes do `clear` (no clearfix antigo
+    // ele é um ponto oculto de altura 0: não acrescenta uma linha abaixo
+    // dos floats — o pseudo-elemento é sempre texto em linha aqui); o do
+    // `::before`, depois.
+    final clears = _clears(style);
+    final after = kind == PseudoElement.after;
+    if (clears && !after) _clearance(target, element, style);
+    if (text.isNotEmpty) {
+      _addInline(target, GeneratedTextSegment(text, style, element));
+    }
+    if (clears && after) _clearance(target, element, style);
+  }
+
+  /// [style] tem `clear` diferente de `none`.
+  bool _clears(int style) {
+    if (style < 0) return false;
+    final v = _keyword(style, PropertyId.clear);
+    return v != CssKeywords.none && v >= 0;
+  }
+
+  /// Bloco vazio que leva o `clear` de [element] (estilo [style]) para o
+  /// fluxo do bloco de [target] ([BlockKind.clearance]).
+  void _clearance(_BlockFrame target, int element, int style) {
+    _boxCount++;
+    _addChild(
+      target,
+      BlockBox(
+        node: element,
+        style: style,
+        kind: BlockKind.clearance,
+        children: [],
+      ),
+    );
   }
 
   // ---------------------------------------------------------------- tabelas

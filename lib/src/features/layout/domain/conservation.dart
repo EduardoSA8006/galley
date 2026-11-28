@@ -317,11 +317,15 @@ final class _Open {
     required this.imagesBefore,
     required this.floatBefore,
     required this.isFloat,
+    required this.clearBefore,
   });
 
   /// `_floatContent` do verificador na entrada, e se o elemento é float.
   final int floatBefore;
   final bool isFloat;
+
+  /// `_clears` do verificador na entrada.
+  final int clearBefore;
 
   /// `_maybe` e o tamanho de `_maybeImages` do verificador na
   /// entrada.
@@ -420,6 +424,12 @@ final class _Checker {
   /// conteúdo deles): não dão altura a um bloco que colapsa — como no
   /// layout, um bloco só com floats colapsa através de si.
   int _floatContent = 0;
+
+  /// Quantos elementos e pseudo-elementos em fluxo (fora de floats) com
+  /// `clear` já foram vistos: o `clear` faz o bloco que os contém crescer
+  /// até o fim dos floats (Ruling T17e, I1) — com ele, o bloco não
+  /// colapsa através dos floats.
+  int _clears = 0;
 
   ConservationReport run() {
     for (final d in diagnostics) {
@@ -688,7 +698,8 @@ final class _Checker {
       o.deco?.expected = false;
       return;
     }
-    if (!o.content && inside == _floatContent - o.floatBefore) {
+    final cleared = _clears != o.clearBefore;
+    if (!o.content && !cleared && inside == _floatContent - o.floatBefore) {
       // Só floats dentro: o bloco colapsa (altura 0, sem pintura — P1);
       // o conteúdo dos floats é cobrado neles.
       o.deco?.expected = false;
@@ -699,6 +710,7 @@ final class _Checker {
     // Só floats e imagens sem `alt` (fora de floats): cobrado se alguma
     // imagem for legível.
     if (!o.content &&
+        !cleared &&
         inside == _floatContent - o.floatBefore + _maybe - o.maybeBefore) {
       o.deco?.onlyImages = _maybeImages.sublist(o.imagesBefore);
       _maybe++;
@@ -710,6 +722,8 @@ final class _Checker {
       _floatContent = o.floatBefore + inside + 1;
       _maybe = o.maybeBefore;
       _maybeImages.length = o.imagesBefore;
+      // O `clear` dentro do float só afeta os floats dele.
+      _clears = o.clearBefore;
     }
   }
 
@@ -771,6 +785,7 @@ final class _Checker {
     if (s == null) return flags; // sem estilo: transparente.
     final display = _kw(s, PropertyId.display);
     if (display == CssKeywords.none) return null;
+    if (_clearsFloats(s)) _clears++;
     final childFlags = flags | (_zeroSized(s) ? _zeroBox : 0);
     final hidden = _hidden(s);
     final ns = tree.namespaceOf(n);
@@ -953,6 +968,7 @@ final class _Checker {
             imagesBefore: _maybeImages.length,
             floatBefore: _floatContent,
             isFloat: isFloat,
+            clearBefore: _clears,
           ),
         );
         _pseudo(n);
@@ -961,6 +977,15 @@ final class _Checker {
         _pseudo(n);
         return childFlags;
     }
+  }
+
+  /// [s] tem `clear` e não é float (um float com `clear` não faz o bloco
+  /// crescer).
+  bool _clearsFloats(ComputedStyle s) {
+    final c = _kw(s, PropertyId.clear);
+    if (c < 0 || c == CssKeywords.none) return false;
+    final f = _kw(s, PropertyId.float);
+    return f < 0 || f == CssKeywords.none;
   }
 
   bool _collapsed(ComputedStyle s) =>
@@ -1079,11 +1104,14 @@ final class _Checker {
   void _pseudo(int element) {
     for (final kind in const [PseudoElement.before, PseudoElement.after]) {
       final text = styled.generatedTextOf(element, kind);
-      if (text == null || text.trim().isEmpty) continue;
+      if (text == null) continue;
       final style = styled.pseudoStyleOf(element, kind);
       if (style == null) continue;
       final ps = styles[style];
       if (_kw(ps, PropertyId.display) == CssKeywords.none) continue;
+      // Clearfix: com qualquer `content` (também `""`), oculto ou não.
+      if (_clearsFloats(ps)) _clears++;
+      if (text.trim().isEmpty) continue;
       if (_hidden(ps)) continue;
       _generated.add(
         _Generated(element, text, '::${kind.name} de ${_name(element)}'),

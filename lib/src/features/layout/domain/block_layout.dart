@@ -619,7 +619,10 @@ final class FlowLayouter {
     double outerMax = 0,
     bool atom = false,
   }) {
-    final s = plain ? null : _own(box);
+    // Bloco de `clear` de um `<br>` ou pseudo-elemento: só o `clear` do
+    // estilo vale (sem caixa própria; Ruling T17e, I1).
+    final clearance = box.kind == BlockKind.clearance;
+    final s = plain || clearance ? null : _own(box);
     final e = _edges(s, cw);
     final overflow = _keyword(s, PropertyId.overflow, CssKeywords.visible);
     final kind = box.kind;
@@ -631,10 +634,10 @@ final class FlowLayouter {
         kind == BlockKind.tableCaption ||
         box is TableCellBox ||
         (overflow != CssKeywords.visible && overflow != CssKeywords.clip);
-    if (!root && !plain) {
+    if (!root && (!plain || clearance)) {
       _addMargin(ctx, e.mt);
       if (outer != null) {
-        final clear = _clearOf(s);
+        final clear = _clearOf(clearance ? _own(box) : s);
         // `clear` e um bloco de contexto próprio (que pode atravessar a
         // página) vêm depois dos floats adiados do seu contexto.
         final side = bfc ? CssKeywords.both : clear;
