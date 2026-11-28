@@ -240,4 +240,17 @@ void main() {
       );
     });
   });
+
+  group('fonte de 1e-9 px', () {
+    test('texto de largura 0 com text-indent negativo em célula fica na '
+        'página (400×576)', () {
+      _check(
+        '<div style="font-size:1e-9px"><table><tr style="text-indent:'
+        '-5000px"><td rowspan="1">de <span style="letter-spacing:1000px">'
+        'extraordinariament</span></td></tr></table></div>',
+        w: 400,
+        h: 576,
+      );
+    });
+  });
 }

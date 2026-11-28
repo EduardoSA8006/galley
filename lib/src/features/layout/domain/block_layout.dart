@@ -1889,14 +1889,16 @@ final class FlowLayouter {
     if (cached != null) return cached;
     var lo = double.infinity;
     var hi = double.negativeInfinity;
-    void span(LayoutRect r) {
-      if (r.width <= 0) return;
+    void span(LayoutRect r, {bool point = false}) {
+      if (r.width < 0 || (r.width == 0 && !point)) return;
       if (r.left < lo) lo = r.left;
       if (r.right > hi) hi = r.right;
     }
 
+    // Texto de largura 0 (fonte de 1e-9 px) também conta: ele tem de cair
+    // na página (Ruling T17b).
     for (final p in out.positions) {
-      if (p.end > p.start) span(p.rect);
+      if (p.end > p.start) span(p.rect, point: true);
     }
     for (final e in out.entries) {
       switch (e) {
