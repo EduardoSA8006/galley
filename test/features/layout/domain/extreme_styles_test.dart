@@ -467,6 +467,16 @@ void main() {
       );
       expect(x.r.pages, hasLength(2));
     });
+    test('P1: ponto além do fim de um float (conteúdo cortado) não estende '
+        'o fim dele para os cortes (250×100)', () {
+      final x = _check(
+        '<div style="float:left;height:10px"><p style="margin-top:1e6px;'
+        'font-size:1e-9px">a</p></div><p>b</p>',
+        w: 250,
+        h: 100,
+      );
+      expect(x.r.pages.length, lessThanOrEqualTo(65));
+    });
     test('verificador: bloco que só tem imagem ilegível sem alt fica vazio '
         '(250×100)', () {
       _check(

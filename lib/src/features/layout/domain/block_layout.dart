@@ -960,6 +960,14 @@ final class FlowLayouter {
     return originTop - (y + minTop);
   }
 
+  /// [_TrackedFloat.pointBelow] do float [placed] cujo último ponto fica em
+  /// [point]: só um ponto no fim da caixa (com a folga do corte) estende
+  /// o fim dela; conteúdo além do fim (corte de último recurso) não.
+  static double _pointAtEnd(double point, PlacedFloat placed) =>
+      (point - placed.bottom).abs() <= _epsilon
+      ? point + 2 * _epsilon - placed.bottom
+      : 0;
+
   /// O maior topo de um ponto (posição de altura ~0, [_pointHeight]) de
   /// [out] e dos fragmentos embutidos nele, sem recursão; −∞ sem nenhum.
   double _lastPoint(_Out out) {
@@ -2898,10 +2906,7 @@ final class FlowLayouter {
             dx,
             dy,
             p.box.node,
-            bottom: math.max(
-              placed.bottom,
-              dy + _lastPoint(fragment.out) + 2 * _epsilon,
-            ),
+            pointBelow: _pointAtEnd(dy + _lastPoint(fragment.out), placed),
           ),
         );
       }
@@ -5594,16 +5599,20 @@ final class _TrackedFloat {
     this.dx,
     this.dy,
     this.node, {
-    required this.bottom,
+    required this.pointBelow,
   });
 
   final FloatContext floats;
   final PlacedFloat placed;
 
-  /// Fim do float para os cortes: o da caixa, ou logo abaixo de um ponto
-  /// (conteúdo de altura ~0) no fim dela — o ponto no pé da página é o
-  /// topo da seguinte (P1, [FlowLayouter._needsCut]).
-  final double bottom;
+  /// Quanto o fim para os cortes passa do fim da caixa: com um ponto
+  /// (conteúdo de altura ~0) no fim dela, fica logo abaixo dele — o ponto
+  /// no pé da página é o topo da seguinte (P1, [FlowLayouter._needsCut]).
+  final double pointBelow;
+
+  /// Fim do float para os cortes (acompanha a caixa, que sobe a cada
+  /// corte que ela atravessa).
+  double get bottom => placed.bottom + pointBelow;
   final _Out out;
   final double dx;
 
