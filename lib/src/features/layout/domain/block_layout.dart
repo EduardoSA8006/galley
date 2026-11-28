@@ -980,8 +980,11 @@ final class FlowLayouter {
   }
 
   /// O menor topo e o maior pé de texto, imagem e fundo/borda de [out] e
-  /// dos fragmentos embutidos nele (cada um no seu deslocamento), sem
-  /// recursão; um texto de altura 0 conta como ponto. Vazio: (+∞, −∞).
+  /// dos fragmentos embutidos nele sem dono (cada um no seu deslocamento),
+  /// sem recursão; um texto de altura 0 conta como ponto. Vazio: (+∞, −∞).
+  /// Um fragmento embutido com dono (float, átomo, célula, legenda) se
+  /// ajusta sozinho pela posição dele ([_pageShiftV]), como na horizontal
+  /// ([_extent]): não move quem o contém.
   (double, double) _extentV(_Out out) {
     var lo = double.infinity;
     var hi = double.negativeInfinity;
@@ -999,7 +1002,7 @@ final class FlowLayouter {
       for (final e in o.entries) {
         switch (e) {
           case _Embed():
-            stack.add((e.fragment, dy + e.dy));
+            if (e.owner < 0) stack.add((e.fragment, dy + e.dy));
           case BoxDecorationItem():
             span(dy + e.rect.top, dy + e.rect.bottom);
           case ImageItem():

@@ -491,5 +491,17 @@ void main() {
         },
       );
     }
+    test('átomo com dono dentro de float se ajusta sozinho: o float não se '
+        'move por ele (400×576)', () {
+      final x = _check(
+        '<li style="float:left">d<img src="big.png" style="margin:-1e6px"/>'
+        '</li>',
+        w: 400,
+        h: 576,
+        sizes: sizes,
+      );
+      final d = x.r.pages.first.positions.where((p) => p.end > p.start);
+      expect(d.first.rect.top, lessThan(576));
+    });
   });
 }
