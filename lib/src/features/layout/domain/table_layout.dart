@@ -1954,6 +1954,32 @@ final class TableFragmenter {
     }
   }
 
+  /// A célula [cell] ainda não mostrou nada: se o primeiro item dela
+  /// começaria acima de [floor] (o topo da página, na coordenada de fluxo),
+  /// o conteúdo desce até ele (`layout.contentLimited` na célula).
+  void _intoPage(int cell, double floor) {
+    final items = _itemsOf(cell);
+    if (items.isEmpty) return;
+    final up = floor - (_origin(cell) + items.first.$1);
+    if (!(up > _kBreakEpsilon)) return;
+    _shift[cell] += up;
+    if (_limitedCells.add(cell)) {
+      sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutContentLimited,
+          message:
+              'margem negativa que punha o conteúdo da célula acima do topo '
+              'da página: reduzida',
+          location: cellLocation?.call(cell) ?? location,
+        ),
+      );
+    }
+  }
+
+  /// Células já trazidas para a página por [_intoPage].
+  final Set<int> _limitedCells = {};
+
   bool _itemsDone(int cell) => _next[cell] >= _itemsOf(cell).length;
 
   double _capped(double v) => v > _cap ? _cap : v;
@@ -2043,7 +2069,13 @@ final class TableFragmenter {
   /// devolve um fragmento vazio ([TableFragment.isEmpty]) sem avançar: a
   /// tabela continua no próximo. No topo de um fragmentador vazio sempre
   /// avança.
-  TableFragment next(double space, {required bool atTop}) {
+  ///
+  /// [above]: quanto do fragmentador fica acima do início deste fragmento
+  /// (a página começa [above] px antes dele; padrão: nada acima). O
+  /// conteúdo de uma célula que começa aqui nunca fica acima da página: uma
+  /// margem negativa que o poria lá desce a célula, que cresce — a linha e
+  /// as seguintes descem junto, e o corte as vê (Ruling T17e, I2).
+  TableFragment next(double space, {required bool atTop, double above = 0}) {
     work++;
     if (done) return TableFragment._empty;
     final progressBefore = _progress;
@@ -2061,8 +2093,10 @@ final class TableFragmenter {
     final dyOf = <int, double>{};
     final countOf = <int, int>{};
 
+    final floor = f0 - (above.isFinite && above > 0 ? above : 0.0);
     void placeCell(int cell) {
       work++;
+      if (_next[cell] == 0) _intoPage(cell, floor);
       if (atTop) _skipGap(cell, f0);
       firstOf[cell] = _next[cell];
       dyOf[cell] = _origin(cell) - f0;

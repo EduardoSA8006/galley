@@ -5,6 +5,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
@@ -651,4 +652,106 @@ void main() {
       });
     }
   });
+
+  group('trava vertical ao posicionar float e linha de tabela (Ruling T17e, '
+      'I2)', () {
+    String words(int n) => List.generate(n, (i) => 'palavra$i').join(' ');
+
+    /// Caracteres de texto sem ao menos metade da altura visível em alguma
+    /// página (cobertura real, além do verificador — a célula alta tem
+    /// `oversizedContent`).
+    List<String> hidden(TestChapter c, PaginatedChapter r) {
+      final tree = c.document.tree;
+      final seen = <int, List<int>>{};
+      for (final p in r.pages) {
+        for (final s in p.positions) {
+          if (s.end <= s.start) continue;
+          final top = s.rect.top;
+          final bottom = s.rect.top + s.rect.height;
+          final vis =
+              (bottom < p.clip.bottom ? bottom : p.clip.bottom) -
+              (top > p.clip.top ? top : p.clip.top);
+          if (vis < s.rect.height * 0.5) continue;
+          final l = seen.putIfAbsent(
+            s.node,
+            () => List.filled(tree.textOf(s.node).length, 0),
+          );
+          for (var i = s.start; i < s.end && i < l.length; i++) {
+            l[i]++;
+          }
+        }
+      }
+      return [
+        for (final e in seen.entries)
+          for (var i = 0; i < e.value.length; i++)
+            if (e.value[i] == 0 && tree.textOf(e.key)[i].trim().isNotEmpty)
+              'nó ${e.key}:$i',
+      ];
+    }
+
+    final cases = <String, String>{
+      'float com borda no topo da página':
+          '<div style="float:left;width:60%;'
+          'border:1px solid"><p style="margin-top:-1em">${words(40)}</p></div>'
+          '<p>${words(30)}</p>',
+      'float alto no topo da página':
+          '<div style="float:left;width:60%">'
+          '<p style="margin-top:-1em">${words(120)}</p></div>'
+          '<p>${words(30)}</p>',
+      'float no meio do capítulo':
+          '<p>${words(70)}</p><div '
+          'style="float:left;width:60%"><p style="margin-top:-2em">'
+          '${words(120)}</p></div><p>depois</p>',
+      'célula alta no topo da página':
+          '<table><tr><td><p '
+          'style="margin-top:-1em">${words(260)}</p></td></tr></table>'
+          '<p>depois</p>',
+      'célula alta no meio do capítulo':
+          '<p>${words(70)}</p><table><tr><td>'
+          '<p style="margin-top:-2em">${words(120)}</p></td></tr></table>'
+          '<p>depois</p>',
+    };
+    for (final MapEntry(key: name, value: body) in cases.entries) {
+      test(name, () {
+        final x = _check(body, w: 250, h: 320);
+        // A continuação de um float repete acima do recorte o que já saiu:
+        // o que conta é cada trecho visível em alguma página.
+        expect(hidden(x.c, x.r), isEmpty);
+        expect(_limited(x.r), isTrue);
+      });
+    }
+
+    test('célula no topo da página não cobre a linha seguinte', () {
+      final x = _check(
+        '<table><tr><td style="border:1px solid"><p style="margin-top:-1em">'
+        '${words(12)}</p></td><td>b</td></tr><tr><td>linha dois</td><td>c'
+        '</td></tr></table><p>depois</p>',
+        w: 250,
+        h: 320,
+      );
+      final page = x.r.pages.first;
+      final box = page.items.whereType<BoxDecorationItem>().single;
+      final first = [
+        for (final s in page.positions)
+          if (s.rect.top < box.rect.bottom && s.end > s.start) s.rect,
+      ];
+      final last = first.map((r) => r.bottom).reduce((a, b) => a > b ? a : b);
+      expect(last, lessThanOrEqualTo(box.rect.bottom + 0.01));
+      final two = _rectOf(x, 'linha dois');
+      expect(two.top, greaterThanOrEqualTo(box.rect.bottom - 0.01));
+    });
+  });
+}
+
+/// Retângulo da primeira posição do texto [text] em [x].
+LayoutRect _rectOf(({TestChapter c, PaginatedChapter r}) x, String text) {
+  final tree = x.c.document.tree;
+  for (final p in x.r.pages) {
+    for (final s in p.positions) {
+      if (s.end > s.start && tree.textOf(s.node).startsWith(text)) {
+        return s.rect;
+      }
+    }
+  }
+  throw StateError('sem $text');
 }

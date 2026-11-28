@@ -943,9 +943,16 @@ final class FlowLayouter {
   /// Deslocamento vertical que traz para a página um contexto local
   /// embutido ([embed]) cujo conteúdo, na posição real ([y], em
   /// coordenadas da página), começaria acima do topo da área dela
-  /// ([originTop]) — margem negativa dentro de célula, float, átomo ou
-  /// legenda (Ruling T17c), como [_intoPageV] no fluxo principal. A
-  /// continuação de um float cortado não se move.
+  /// ([originTop]), como [_intoPageV] no fluxo principal. A continuação de
+  /// um float cortado não se move.
+  ///
+  /// Floats do fluxo principal e células de tabela do fluxo principal já
+  /// são travados ao serem postos, com a posição conhecida e o corte
+  /// refeito ([_tryPlaceFloat], [TableFragmenter.next] — Ruling T17e, I2);
+  /// para eles isto não age. Fica para o que só tem posição ao montar a
+  /// página: átomos em linha e legendas (indivisíveis — movê-los não muda
+  /// corte nenhum), e contextos aninhados num contexto local (float dentro
+  /// de célula ou de float), cuja posição na página só se sabe aqui.
   double _pageShiftV(_Embed embed, double y) {
     // Só um contexto local com dono (float, átomo, legenda) ancorado nesta
     // página (quem chama confere): fragmentos de tabela e de célula
@@ -1314,11 +1321,12 @@ final class FlowLayouter {
     } else if (ctx.strutNeg < 0 &&
         fragmentainerHeight.isFinite &&
         y < -fragmentainerHeight - _epsilon) {
-      // Num contexto local a posição na página só se sabe ao montá-la
-      // ([_pageShiftV]), mas a origem dele está na página: subir mais de
-      // uma página acima dela tira o conteúdo de qualquer página — e o
-      // ajuste ao montar, que move o contexto inteiro, levaria o resto
-      // para além do pé. A margem negativa sai (Ruling T17c).
+      // A origem de um contexto local está na página: subir mais de uma
+      // página acima dela tira o conteúdo de qualquer página. A margem
+      // negativa sai já no layout (Ruling T17c). Não é redundante com a
+      // trava ao pôr o float ou a célula (Ruling T17e, I2): ela limita a
+      // menos de uma página o quanto o contexto cresce lá (sem ela, uma
+      // margem de −1e6 px faria a célula crescer 1e6 px).
       _reportLimited(
         _innermostNode(ctx),
         'margem negativa que punha o conteúdo acima do topo da página: '
@@ -2707,9 +2715,13 @@ final class FlowLayouter {
     }
     _mark(ctx, node, 0);
     if (ctx.pendingMarkers > 0) _resolveMarkers(ctx, double.nan, top);
+    // Partida também quando o conteúdo de uma célula subiria acima do topo
+    // da página: o fragmentador o traz para ela com a célula crescendo
+    // (Ruling T17e, I2).
     if (split != null &&
         paged &&
-        top + fragment.height > _pageTop + fragmentainerHeight + _epsilon) {
+        (top + fragment.height > _pageTop + fragmentainerHeight + _epsilon ||
+            top + split.contentTop < _pageTop - _epsilon)) {
       // Partida página a página em unidades ([_SplitFrame]); o resto
       // (margem de baixo, [then]) quando ela termina.
       split.place(top, left, (y) {
@@ -2875,7 +2887,7 @@ final class FlowLayouter {
     if (paged) {
       // Último recurso: cortado pelas páginas, até um teto.
       h = math.min(h, _maxFloatPages * fragmentainerHeight);
-      final (y, _) = p.floats.locate(
+      var (y, _) = p.floats.locate(
         w,
         h,
         y0,
@@ -2883,6 +2895,37 @@ final class FlowLayouter {
         containerWidth: p.cw,
         right: p.right,
       );
+      // Trava vertical do conteúdo, com a posição já conhecida (Ruling
+      // T17e, I2): uma margem negativa dentro do float que poria o
+      // conteúdo acima do topo da página desce o float no layout — a caixa
+      // e o que ela ocupa crescem, e os cortes o veem (antes, a página o
+      // movia ao ser montada, e a cauda passava do pé).
+      if (identical(ctx, _rootCtx)) {
+        final (contentTop, _) = _extentV(fragment.out);
+        final need = contentTop.isFinite
+            ? _pageTop - (y + mt + contentTop)
+            : 0.0;
+        if (need > _epsilon) {
+          _reportLimited(
+            p.box.node,
+            'margem negativa que punha o conteúdo do float acima do topo da '
+            'página: reduzida',
+          );
+          mt += need;
+          h = math.min(
+            _nonNegative(mt + fh + mb),
+            _maxFloatPages * fragmentainerHeight,
+          );
+          (y, _) = p.floats.locate(
+            w,
+            h,
+            y0,
+            containerLeft: p.cl,
+            containerWidth: p.cw,
+            right: p.right,
+          );
+        }
+      }
       // Não cabe no resto da página e não está no topo dela: vai para a
       // próxima (também numa página sem conteúdo — imagem não é cortada).
       if (y > _pageTop + _epsilon &&
@@ -4248,6 +4291,7 @@ final class FlowLayouter {
                             g.rowTops[0] + g.rowHeights[0],
                           ),
                     (top, left, done) => _splitTable(f, g, top, left, done),
+                    contentTop: _cellsTop(f, g),
                   )
                 : null,
             then: flowCaption && t.captionBottom
@@ -4262,6 +4306,19 @@ final class FlowLayouter {
           );
         }
     }
+  }
+
+  /// O topo mais alto do conteúdo das células de [f] na caixa da tabela
+  /// ([g]), pelos itens que o fragmentador distribui.
+  double _cellsTop(_TableFrame f, TableGeometry g) {
+    var top = 0.0;
+    for (var i = 0; i < g.cells.length; i++) {
+      final items = _itemsOf(f.cells[i]?.out);
+      if (items.isEmpty) continue;
+      final t = g.contentRects[i].top + items.first.$1;
+      if (t < top) top = t;
+    }
+    return top;
   }
 
   /// Onde a caixa da tabela [f] pode começar na página, no mínimo: a
@@ -4405,12 +4462,11 @@ final class FlowLayouter {
       final content = f.cells[i];
       if (content == null) continue;
       final r = g.contentRects[i];
-      // Com dono: margem negativa que poria o conteúdo da célula acima do
-      // topo da página é trazida para ela ao montar a página
-      // ([_pageShiftV], Ruling T17c).
-      out.entries.add(
-        _Embed(content.out, r.left, r.top, owner: g.cells[i].node),
-      );
+      // Sem dono: no fluxo principal, a tabela cujo conteúdo subiria
+      // acima da página é partida e o fragmentador o traz para ela
+      // ([_TableSplit.contentTop]); num contexto local, quem embute a
+      // tabela o vê (Ruling T17e, I2).
+      out.entries.add(_Embed(content.out, r.left, r.top));
     }
     final caption = f.caption;
     final captionRect = g.captionRect;
@@ -4581,7 +4637,11 @@ final class FlowLayouter {
     final left = s.left;
     final atTop = y <= _pageTop + _epsilon || !_pageHasContent;
     final work0 = fr.work;
-    final frag = fr.next(_pageTop + fragmentainerHeight - y, atTop: atTop);
+    final frag = fr.next(
+      _pageTop + fragmentainerHeight - y,
+      atTop: atTop,
+      above: y - _pageTop,
+    );
     workUnits += fr.work - work0;
     if (frag.isEmpty) {
       // Nada coube no resto da página: corta antes (com os candidatos;
@@ -4720,19 +4780,8 @@ final class FlowLayouter {
           end >= its.length ? double.infinity : its[end].$1,
         );
       }
-      // A parte em que a célula começa tem dono ([_pageShiftV]: nada acima
-      // do topo da página, Ruling T17c); as seguintes repetem o conteúdo já
-      // mostrado acima, recortado pela página.
-      out.entries.add(
-        _Embed(
-          shown,
-          g.contentRects[part.cell].left,
-          part.dy,
-          owner: part.starts && part.firstLine == 0
-              ? g.cells[part.cell].node
-              : -1,
-        ),
-      );
+      // O fragmentador já pôs o conteúdo na página (Ruling T17e, I2).
+      out.entries.add(_Embed(shown, g.contentRects[part.cell].left, part.dy));
     }
     final caption = f.caption;
     final captionRect = g.captionRect;
@@ -5469,9 +5518,13 @@ void _continuation(BoxDecorationItem? item) {
 /// Tabela do fluxo principal que pode ser partida: a altura da primeira
 /// unidade (legenda de cima e primeira linha) e quem a põe partida.
 final class _TableSplit {
-  _TableSplit(this.firstUnit, this.place);
+  _TableSplit(this.firstUnit, this.place, {this.contentTop = 0});
 
   final double firstUnit;
+
+  /// O topo mais alto do conteúdo das células, na caixa da tabela (abaixo
+  /// de 0: margem negativa que sobe o conteúdo acima da tabela).
+  final double contentTop;
 
   /// Começa a partição em ([top], [left]); `done` recebe o fim da tabela
   /// no fluxo quando ela termina (em unidades seguintes).

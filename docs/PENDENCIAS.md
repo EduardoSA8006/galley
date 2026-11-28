@@ -333,13 +333,6 @@ Estimativa de páginas (`lib/src/features/layout/domain/estimate.dart`, Task 14)
 - `_beyondFloatCap` percorre a subárvore de cada float acima do teto; com
   floats aninhados, cada um acima do teto, o custo é O(profundidade × n).
   Só acontece em casos extremos.
-- Contexto local (célula, float, átomo, legenda) com margem negativa que sobe
-  o conteúdo até uma página acima da origem: o ajuste ao montar a página
-  (`_pageShiftV`, T17c/T17d) move o contexto inteiro, sem refazer o corte, e
-  a cauda de um contexto mais alto que o resto da página pode passar do pé
-  (subir mais de uma página já tira a margem no layout, T17d). Não apareceu
-  no fuzz de 1.000 nem no `wide`; corrigir com o deslocamento conhecido pelo
-  fragmentador se aparecer em livro real.
 - Uma imagem de 4000 px dentro de `<blockquote style="margin:0 2em">` zera o
   recuo do blockquote inteiro (texto incluído) com `contentLimited`: a largura
   mínima intrínseca de uma imagem escalável não deveria contar como
