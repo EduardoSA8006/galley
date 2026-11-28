@@ -425,8 +425,11 @@ final List<(String, String Function(String))> _neutralize = [
 ];
 
 /// Documentos com falha de conservação classificados (cada um refaz o
-/// layout até 4 vezes); os demais entram como "não classificado".
-const int _maxClassified = 10;
+/// layout até 4 vezes; `FUZZ_CLASSIFIED`, padrão 0 para o fuzz caber no
+/// job `heavy`); os demais entram como "não classificado".
+final int _maxClassified = int.parse(
+  Platform.environment['FUZZ_CLASSIFIED'] ?? '0',
+);
 
 /// Resumo do fuzz.
 final class _Summary {
@@ -697,16 +700,13 @@ void main() {
       tags: tags,
       timeout: const Timeout(Duration(minutes: 45)),
       skip:
-          'Para a 21b (depois da integração, a5bc03a): conteúdo ainda some '
-          'com estilos extremos — casos mínimos no task-17-report.md, ex.: '
-          '<p style="margin-top:-5000px;border:1px solid black">e e</p> '
-          '(texto em y = −4999, sem diagnóstico); <p style="letter-spacing:'
-          '-100px;break-inside:avoid">responsabilidade o o o '
-          'responsabilidade</p> (linha sem '
-          'pintura); float com mais de 64 páginas perde as linhas além do '
-          'teto sem isenção (<table style="float:left"><tr><td '
-          'style="line-height:1e6px">aaaa paralelepípedo de '
-          'inconstitucionalissimamente e</td></tr></table>)',
+          'T17b (resíduo, casos mínimos no task-17-report.md, seção T17b): '
+          '25 de 1.000 documentos ainda perdem conteúdo — ex.: '
+          '<p style="height:100vh;border-left:5000px solid"></p> (30×40, '
+          'páginas só de borda param antes do fim); <img src="a.png" '
+          'style="margin-left:-5000px;padding-left:120%"/> (30×40); legenda '
+          'de fonte 1e-9 px numa tabela com célula de padding 1e6 px; '
+          '<span style="display:list-item"> em letter-spacing 1000px',
     );
   }
 }
