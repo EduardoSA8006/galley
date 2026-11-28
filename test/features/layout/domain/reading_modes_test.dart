@@ -814,28 +814,22 @@ void main() {
       await p.reconfigure(config: _single, keep: keep);
       await _finish(p, target: keep);
       expect(oversized(), 1);
-      // Ida e volta: o mesmo diagnóstico não se repete.
-      await p.reconfigure(
-        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 4000),
-        keep: keep,
-      );
-      await p.reconfigure(
-        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 625),
-        keep: keep,
-      );
-      await _finish(p, target: keep);
+      // Revisão final (T13 R2-1): ida e volta por configurações fora do
+      // cache (4 por capítulo), cada uma medida de novo, e de volta a
+      // 448×624 também refeita (saiu do cache): o mesmo diagnóstico
+      // (mesma mensagem e local) não se repete.
+      for (final h in <double>[625, 626, 627, 628, 624, 625]) {
+        await p.reconfigure(
+          config: LayoutConfig(viewportWidth: 448, viewportHeight: h),
+          keep: keep,
+        );
+        await _finish(p, target: keep);
+        expect(oversized(), 1, reason: 'altura $h');
+      }
+      // E do cache (448×625 e 448×624 estão lá): nada novo.
       await p.reconfigure(config: _single, keep: keep);
       await _finish(p, target: keep);
-      final again = oversized();
-      expect(again, lessThanOrEqualTo(2));
-      // De novo em 448×624 (do cache ou refeito): nada novo.
-      await p.reconfigure(
-        config: const LayoutConfig(viewportWidth: 448, viewportHeight: 4000),
-        keep: keep,
-      );
-      await p.reconfigure(config: _single, keep: keep);
-      await _finish(p, target: keep);
-      expect(oversized(), again);
+      expect(oversized(), 1);
     });
 
     test('N2: capítulo com erro interno refeito depois de repaginar continua '
@@ -874,6 +868,49 @@ void main() {
       await _finish(p, target: keep);
       expect(p.hadInternalError(1), isTrue);
       expect(p.index.pageCountOf(1), greaterThan(0));
+    });
+
+    // Revisão final (T13 R2-3): o ramo quieto (refazer sem diagnóstico).
+    test('N2, ramo quieto: erro interno só no refazer marca '
+        'hadInternalError sem diagnóstico novo', () async {
+      final good = chapter('<p>primeiro parágrafo</p><p>segundo</p>');
+      final s = good.styled;
+      final broken = StyledDocument(
+        styles: s.styles,
+        elementStyles: Int32List(2), // curto demais: índice fora
+        pseudoElements: Int32List(0),
+        pseudoKinds: Uint8List(0),
+        pseudoStyles: Int32List(0),
+        generatedTexts: const [],
+        fontFaces: const [],
+        pageMargins: null,
+      );
+      const bad = 4;
+      var asked = 0;
+      final sink = CollectingDiagnosticSink();
+      final p = BookPaginator(
+        chapterCount: 6,
+        // O capítulo 4 sai bom na primeira vez e quebrado ao ser pedido de
+        // novo (para refazer uma página descarregada).
+        provider: (i) async => i == bad && ++asked > 1
+            ? ChapterInput(document: good.document, styled: broken)
+            : (i == bad ? _input(good) : _input(_lines(60))),
+        measurer: FakeTextMeasurer(),
+        config: _single,
+        resources: (_) async => null,
+        imageSizes: _fixedSizes,
+        sink: sink,
+      );
+      await _finish(p);
+      expect(p.hadInternalError(bad), isFalse);
+      expect(asked, 1);
+      final reported = sink.diagnostics.length;
+      final n = p.index.firstPageOfChapter(bad);
+      p.memory.focus(n);
+      await p.page(n);
+      expect(asked, 2, reason: 'o capítulo foi pedido de novo');
+      expect(p.hadInternalError(bad), isTrue);
+      expect(sink.diagnostics.length, reported);
     });
 
     test('mudar só a configuração não pede os capítulos do cache', () async {
