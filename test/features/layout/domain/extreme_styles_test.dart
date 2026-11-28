@@ -513,5 +513,15 @@ void main() {
       final d = x.r.pages.first.positions.where((p) => p.end > p.start);
       expect(d.first.rect.top, lessThan(576));
     });
+    test('float que termina entre o pé e um corte além dele (linha mais alta '
+        'que a página) continua na página seguinte (400×576)', () {
+      _check(
+        '<div style="float:right;width:50%">'
+        '${List.filled(200, 'aaaa').join(' ')}</div>'
+        '<table><caption style="font-size:10000px">ca</caption></table>',
+        w: 400,
+        h: 576,
+      );
+    });
   });
 }

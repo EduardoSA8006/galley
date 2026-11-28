@@ -1878,10 +1878,14 @@ final class FlowLayouter {
   void _floatsAcrossCut(double at, double clipBottom) {
     if (_trackedFloats.isEmpty) return;
     final keep = <_TrackedFloat>[];
-    final shift = math.max(0.0, clipBottom - at);
+    // A parte não vista começa em [clipBottom]: sobe se o corte ficou antes
+    // do pé ([at] < [clipBottom]) e desce se ficou depois — corte de último
+    // recurso abaixo de uma unidade mais alta que a página: o float que
+    // termina entre o pé e o corte também continua (nada some; T17d).
+    final shift = clipBottom - at;
     for (final t in _trackedFloats) {
       final placed = t.placed;
-      if (t.bottom <= at + _epsilon) continue;
+      if (t.bottom <= math.min(at, clipBottom) + _epsilon) continue;
       if (placed.top >= at - _epsilon) {
         if (_pageStart == null) {
           _pageHasContent = true;
