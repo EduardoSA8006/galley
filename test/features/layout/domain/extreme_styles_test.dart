@@ -399,5 +399,21 @@ void main() {
         sizes: sizes,
       );
     });
+    for (final (w, h) in [(1.0, 1.0), (400.0, 576.0)]) {
+      test('borda lateral de tabela maior que a página reduzida '
+          '(${w.toInt()}×${h.toInt()})', () {
+        final x = _check(
+          '<table style="border-left:5000px solid"></table>',
+          w: w,
+          h: h,
+        );
+        expect(_limited(x.r), isTrue);
+        for (final p in x.r.pages) {
+          for (final d in p.items.whereType<BoxDecorationItem>()) {
+            expect(d.rect.right, lessThanOrEqualTo(p.clip.right + 0.01));
+          }
+        }
+      });
+    }
   });
 }

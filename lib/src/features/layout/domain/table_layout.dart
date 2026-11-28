@@ -524,8 +524,8 @@ final class TableLayouter {
   late final _Sides _tableSides;
   double _hs = 0;
 
-  /// O padding da esquerda e da direita do estilo (reduzível).
-  (double, double)? _padDeclared;
+  /// O padding e a borda da esquerda e da direita do estilo (reduzíveis).
+  (double, double, double, double)? _padDeclared;
 
   /// O `border-spacing` horizontal do estilo ([_hs] pode ser reduzido).
   double _hsDeclared = 0;
@@ -666,22 +666,39 @@ final class TableLayouter {
     _spacingLimited = false;
     _overflowing = false;
     _hs = _hsDeclared;
-    // Padding da tabela que, com a borda e as colunas no piso, não cabe na
-    // área: reduzido — o da esquerda primeiro (Task 21b, I2).
+    // Padding e borda da tabela que, com as colunas no piso, não cabem na
+    // área: reduzidos — o padding primeiro, o da esquerda antes do da
+    // direita (Task 21b, I2; a borda como a de um bloco, Ruling r6).
     if (!_collapse) {
       final pad = _tableSides.padding;
-      final declared = _padDeclared ??= (pad[_left], pad[_right]);
+      final border = _tableSides.width;
+      final declared = _padDeclared ??= (
+        pad[_left],
+        pad[_right],
+        border[_left],
+        border[_right],
+      );
       pad[_left] = declared.$1;
       pad[_right] = declared.$2;
+      border[_left] = declared.$3;
+      border[_right] = declared.$4;
       var excess =
-          _overheadH - (_columns + 1) * _hs + _columnFloor() - available;
-      if (excess > 1e-6 && (pad[_left] > 0 || pad[_right] > 0)) {
-        final l = excess < pad[_left] ? excess : pad[_left];
-        pad[_left] -= l;
-        excess -= l;
-        if (excess > 0) {
-          pad[_right] = pad[_right] > excess ? pad[_right] - excess : 0;
-        }
+          _overheadH -
+          (_columns > 0 ? (_columns + 1) * _hs : 0) +
+          _columnFloor() -
+          available;
+      for (final (list, side) in [
+        (pad, _left),
+        (pad, _right),
+        (border, _left),
+        (border, _right),
+      ]) {
+        if (!(excess > 1e-6)) break;
+        final v = list[side];
+        if (v <= 0) continue;
+        final t = excess < v ? excess : v;
+        list[side] = v - t;
+        excess -= t;
         _spacingLimited = true;
       }
     }
