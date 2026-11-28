@@ -1244,8 +1244,8 @@ final class _Checker {
     // em `[topo, pé)` — exatamente no pé do recorte ele é o topo da página
     // seguinte (o float cortado repete o conteúdo inteiro em cada página,
     // e a folga contaria o mesmo ponto nas duas; Ruling T17b).
-    if (r.height < eps) {
-      const tiny = 1e-6;
+    if (r.height < kPointHeight) {
+      const tiny = kPointTolerance;
       return top >= clip.top - tiny && top < clip.bottom - tiny ? 2 : 0;
     }
     if (top >= clip.top - eps && bottom <= clip.bottom + eps) return 2;
@@ -1772,15 +1772,20 @@ final class _Checker {
   }
 
   /// Fundo/borda em [r] aparece na página de recorte [clip] (na vertical);
-  /// um item de altura ~0 (até a folga com que a faixa conta, 0,01 px:
+  /// um item de altura ~0 (até a folga comum do layout, [kLayoutEpsilon]:
   /// fonte de 1e-9 px) é um ponto e conta se está dentro (P1, Ruling T17c).
+  /// A folga é a do layout, não a do ponto de texto ([kPointHeight]): é
+  /// com ela que o layout decide se uma fatia de caixa pinta na página
+  /// (`_paintsIn`); um texto mais baixo que [kPointHeight] é um ponto
+  /// porque não mostra glifo, e uma fatia de borda de 0,3 px mostra.
   static bool _decoShown(LayoutRect r, LayoutRect clip) {
     const eps = 0.5;
     if (!_crossesH(r, clip)) return false;
-    if (r.height <= 0.01) {
+    if (r.height <= kLayoutEpsilon) {
       return r.top >= clip.top - eps && r.top <= clip.bottom + eps;
     }
-    return r.top + r.height > clip.top + 0.01 && r.top < clip.bottom - 0.01;
+    return r.top + r.height > clip.top + kLayoutEpsilon &&
+        r.top < clip.bottom - kLayoutEpsilon;
   }
 
   /// O motivo de um corte VERTICAL de último recurso (linha, átomo,

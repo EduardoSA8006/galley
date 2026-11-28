@@ -28,6 +28,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:galley/src/features/layout/domain/box_tree.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 
@@ -187,8 +188,8 @@ final class FloatContext {
     for (var i = _lines.start; i < list.length; i++) {
       final f = list[i];
       if (_lines.gone(f)) continue;
-      if (f.top >= end) break;
-      if (f.bottom <= y) continue;
+      if (_above(f, y, end)) break;
+      if (_beforeBand(f, y)) continue;
       if (f.right) {
         if (f.left < right) right = f.left;
       } else {
@@ -209,8 +210,8 @@ final class FloatContext {
     for (var i = _lines.start; i < list.length; i++) {
       final f = list[i];
       if (_lines.gone(f)) continue;
-      if (f.top >= end) break;
-      if (f.bottom > y && f.bottom < min) min = f.bottom;
+      if (_above(f, y, end)) break;
+      if (!_beforeBand(f, y) && f.bottom < min) min = f.bottom;
     }
     return min;
   }
@@ -288,8 +289,8 @@ final class FloatContext {
       for (var i = view.start; i < list.length; i++) {
         final f = list[i];
         if (view.gone(f)) continue;
-        if (f.top >= end) break;
-        if (f.bottom <= y) continue;
+        if (_above(f, y, end)) break;
+        if (_beforeBand(f, y)) continue;
         overlap++;
         if (f.bottom < minBottom) minBottom = f.bottom;
         if (f.right) {
@@ -310,6 +311,19 @@ final class FloatContext {
 // ------------------------------------------------------------------ interno
 
 const double _epsilon = 1e-6;
+
+/// [f] começa no fim da faixa `[y, end)` ou abaixo dele (a lista está em
+/// ordem de topo: nenhum seguinte cruza a faixa). Com a folga comum do
+/// layout ([kLayoutEpsilon]): um topo a menos dela do fim é o fim — a
+/// soma de ponto flutuante que dá o topo de uma linha muda com o tamanho
+/// do pedaço (1194.3999999999999 ou 1194.4), e a quebra não pode mudar
+/// com ele (F-17). Uma faixa mais estreita que a folga (linha de altura
+/// ~0) ainda esbarra no float que começa no topo dela.
+bool _above(PlacedFloat f, double y, double end) =>
+    f.top >= math.max(end - kLayoutEpsilon, y + kLayoutEpsilon);
+
+/// [f] termina no topo [y] da faixa ou acima dele, com a mesma folga.
+bool _beforeBand(PlacedFloat f, double y) => f.bottom <= y + kLayoutEpsilon;
 
 /// Altura mínima de uma faixa de consulta (uma faixa de altura 0 ainda
 /// esbarra nos floats que cruzam o seu topo).

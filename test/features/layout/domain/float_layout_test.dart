@@ -110,6 +110,27 @@ void main() {
       expect(f.bandEnd(0, 10), 50);
     });
 
+    test('borda de float com a folga comum (F-17): o mesmo resultado com '
+        'a soma de ponto flutuante de um lado ou do outro da borda', () {
+      final f = FloatContext()
+        ..place(_box(), 100, 1194.4, 0, containerWidth: 400)
+        ..place(_box(right: true), 100, 300, 1194.4, containerWidth: 400);
+      // 1194.3999999999999 (pedaço grande) e 1194.4 (pedaço pequeno).
+      const below = 1194.4 - 3e-13;
+      expect(below, isNot(1194.4));
+      expect(f.slotAt(below, 19.2, 400), f.slotAt(1194.4, 19.2, 400));
+      expect(f.slotAt(below, 19.2, 400), const LineSlot(0, 300));
+      expect(f.bandEnd(below, 19.2), f.bandEnd(1194.4, 19.2));
+      // Uma linha que termina a menos da folga do topo do float de baixo
+      // não o cruza.
+      expect(
+        f.slotAt(1194.4 - 19.2 + 1e-9, 19.2, 400),
+        f.slotAt(1194.4 - 19.2, 19.2, 400),
+      );
+      // Uma faixa de altura ~0 no topo de um float ainda o cruza.
+      expect(f.slotAt(1194.4, 0, 400), const LineSlot(0, 300));
+    });
+
     test('slot em coordenadas do contêiner deslocado', () {
       final f = FloatContext()
         ..place(_box(), 100, 100, 0, containerLeft: 20, containerWidth: 300);

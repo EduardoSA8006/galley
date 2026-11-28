@@ -1,6 +1,21 @@
 /// Geometria do layout em pixels lógicos, sem `dart:ui`.
 library;
 
+/// Folga de arredondamento das comparações de coordenadas do layout: duas
+/// medidas a menos disto valem iguais. A mesma em todo o layout (blocos,
+/// floats, cortes) — uma comparação exata numa borda (topo de uma linha
+/// somado de outro jeito com outro tamanho de pedaço) mudaria a quebra
+/// (F-17).
+const double kLayoutEpsilon = 0.01;
+
+/// Abaixo desta altura um item é um ponto para a página: mostrado só em
+/// `[topo, pé)` do recorte, no layout e no verificador de conservação.
+const double kPointHeight = 0.5;
+
+/// Folga de um ponto ([kPointHeight]) na borda da página, no layout e no
+/// verificador.
+const double kPointTolerance = 1e-6;
+
 /// Retângulo alinhado aos eixos: canto superior esquerdo e tamanho.
 final class LayoutRect {
   /// Retângulo em ([left], [top]) com [width] × [height].
