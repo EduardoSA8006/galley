@@ -1,12 +1,13 @@
 import 'dart:typed_data';
 
-import '../../../core/errors/galley_exception.dart';
-import '../../document/data/parse_document.dart';
-import '../../document/domain/document_tree.dart';
-import '../domain/svg_size.dart';
-import '../domain/image_size.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/svg_size.dart';
+import 'package:meta/meta.dart';
 
-export '../domain/image_size.dart';
+export 'package:galley/src/features/layout/domain/image_size.dart';
 
 /// Máximo lido de qualquer formato (exceto JPEG).
 const int _maxHeaderBytes = 64 * 1024;
@@ -16,6 +17,14 @@ const int _maxSide = 100000;
 
 /// Máximo varrido num JPEG em busca do SOF.
 const int _maxJpegBytes = 1024 * 1024;
+
+int _scanSteps = 0;
+
+/// Passos dos laços de varredura (segmentos JPEG, entradas EXIF, bytes
+/// procurando `<svg`) desde o início do processo: o trabalho determinístico
+/// de [readImageSize] nos testes.
+@visibleForTesting
+int get imageHeaderScanSteps => _scanSteps;
 
 /// Lê as dimensões de [bytes] pelo cabeçalho, sem decodificar a imagem.
 ///
@@ -122,6 +131,7 @@ ImageSize? _jpeg(Uint8List b) {
   var orientation = 1;
   var i = 2;
   while (i + 4 <= end) {
+    _scanSteps++;
     if (b[i] != 0xFF) {
       i++; // lixo entre segmentos: ressincroniza (avança sempre)
       continue;
@@ -185,6 +195,7 @@ int? _exifOrientation(Uint8List b, int start, int end) {
   if (ifd < tiff || ifd + 2 > end) return null;
   final count = data.getUint16(ifd, endian);
   for (var e = 0; e < count; e++) {
+    _scanSteps++;
     final entry = ifd + 2 + e * 12;
     if (entry + 12 > end) return null;
     if (data.getUint16(entry, endian) == 0x0112) {
@@ -245,6 +256,7 @@ ImageSize? _bmp(Uint8List b) {
 
 bool _containsSvgTag(Uint8List head) {
   final end = head.length - 4;
+  _scanSteps += end < 0 ? 0 : end + 1;
   for (var i = 0; i <= end; i++) {
     if (head[i] == 0x3C && // "<svg"
         head[i + 1] == 0x73 &&

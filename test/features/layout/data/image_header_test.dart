@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -195,13 +196,25 @@ void main() {
   });
 
   group('hostil', () {
+    // Revisão final (teste instável): passos de varredura contados em vez de
+    // tempo de relógio; os laços andam ao menos um byte por passo e param
+    // no teto lido (JPEG 1 MiB, o resto 64 KiB).
     void fast(String name, Uint8List bytes) {
       test(name, () {
-        final sw = Stopwatch()..start();
+        final before = imageHeaderScanSteps;
         expect(readImageSize(bytes), isNull);
-        expect(sw.elapsedMilliseconds, lessThan(100));
+        final read = math.min(bytes.length, 1 << 20);
+        expect(imageHeaderScanSteps - before, lessThanOrEqualTo(2 * read + 16));
       });
     }
+
+    test('JPEG de 2 MiB só de preenchimento: para no teto de 1 MiB', () {
+      final bytes = Uint8List(2 << 20)..fillRange(0, 2 << 20, 0xFF);
+      bytes[1] = 0xD8;
+      final before = imageHeaderScanSteps;
+      expect(readImageSize(bytes), isNull);
+      expect(imageHeaderScanSteps - before, lessThanOrEqualTo(1 << 20));
+    });
 
     fast('PNG truncado no meio do IHDR', _png(10, 10).sublist(0, 18));
     fast(

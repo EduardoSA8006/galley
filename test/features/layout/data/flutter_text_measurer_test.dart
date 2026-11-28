@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -177,16 +178,25 @@ void main() {
       }
     });
 
-    test('lineAt custa < 50 µs por linha (sem getLineBoundary)', () {
+    // Revisão final (teste instável): contagem em vez de tempo de relógio.
+    test('lineAt: busca binária, ≤ log2(texto) + 1 consultas ao motor por '
+        'linha', () {
       final text = pseudoWords(2000, seed: 11);
       final m = measure(realParagraph(text), 360);
       addTearDown(m.dispose);
-      final watch = Stopwatch()..start();
+      final before = FlutterMeasuredParagraph.lineNumberQueries;
       for (var i = 0; i < m.lineCount; i++) {
         m.lineAt(i);
       }
-      watch.stop();
-      expect(watch.elapsedMicroseconds / m.lineCount, lessThan(50));
+      final queries = FlutterMeasuredParagraph.lineNumberQueries - before;
+      final perLine = (math.log(text.length) / math.ln2).ceil() + 1;
+      expect(queries, greaterThan(0));
+      expect(queries, lessThanOrEqualTo(m.lineCount * perLine));
+      // Em cache: a segunda volta não consulta o motor.
+      for (var i = 0; i < m.lineCount; i++) {
+        m.lineAt(i);
+      }
+      expect(FlutterMeasuredParagraph.lineNumberQueries - before, queries);
     });
   });
 

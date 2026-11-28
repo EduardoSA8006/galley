@@ -5,6 +5,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:meta/meta.dart';
 
 /// Palavra só de letras, com apóstrofos (`'`, U+2019) apenas entre letras.
 final RegExp _letterWord = RegExp(
@@ -188,6 +189,18 @@ final class LiangHyphenator implements Hyphenator {
   final Uint8List _valueLength;
   final Uint8List _values;
   final Map<String, List<int>> _exceptions;
+
+  /// Nós da trie (com a raiz): o tamanho determinístico da montagem.
+  @visibleForTesting
+  int get trieNodeCount => _childStart.length - 1;
+
+  /// Arestas da trie.
+  @visibleForTesting
+  int get trieEdgeCount => _childChar.length;
+
+  /// Bytes dos valores entre letras guardados.
+  @visibleForTesting
+  int get valuePoolSize => _values.length;
 
   /// Os padrões têm `'` (francês: `2'2`, `'a4`…): o apóstrofo conta como
   /// letra da palavra. Senão, é fronteira entre pedaços.

@@ -52,6 +52,7 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/css_value.dart'
     show CssKeywords;
+import 'package:meta/meta.dart';
 
 /// [TextMeasurer] sobre `ui.Paragraph`.
 final class FlutterTextMeasurer implements TextMeasurer {
@@ -111,6 +112,11 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   final ui.Paragraph _paragraph;
   final double _width;
   final ui.TextAlign _align;
+
+  /// Consultas `getLineNumberAt` feitas para achar inícios de linha (todas
+  /// as instâncias): o custo determinístico de [lineAt] nos testes.
+  @visibleForTesting
+  static int lineNumberQueries = 0;
 
   /// Falso depois de um [FlutterTextMeasurer.relayout] sobre esta instância.
   bool _valid = true;
@@ -260,6 +266,7 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
     var lo = 1;
     var hi = spec.text.length;
     while (lo < hi) {
+      lineNumberQueries++;
       final mid = (lo + hi) >> 1;
       if ((_paragraph.getLineNumberAt(mid) ?? after) >= index) {
         hi = mid;

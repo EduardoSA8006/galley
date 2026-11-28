@@ -313,9 +313,12 @@ void main() {
     });
   });
 
-  group('desempenho', () {
-    test('hifenizar 1 MiB de texto pt < 1 s', () {
-      final pt = HyphenationCatalog.forLanguage('pt')!;
+  // Revisão final (teste instável): contagens determinísticas em vez de
+  // tempo de relógio; o tempo fica no benchmark.
+  group('trabalho', () {
+    test('hifenizar 1 MiB de texto pt: cada palavra vai ao hifenizador uma '
+        'vez', () {
+      final pt = _CountingHyphenator(HyphenationCatalog.forLanguage('pt')!);
       final words = _readReference('pt').map((r) => r.$1).toList();
       final buf = StringBuffer();
       var i = 0;
@@ -326,30 +329,52 @@ void main() {
         i++;
       }
       final text = buf.toString();
-      final watch = Stopwatch()..start();
       final out = insertSoftHyphens(text, pt);
-      watch.stop();
       expect(out.length, greaterThan(text.length));
-      expect(watch.elapsedMilliseconds, lessThan(1000));
+      // Linear: no máximo uma consulta por palavra (i palavras escritas),
+      // e as letras consultadas não passam do texto.
+      expect(pt.calls, greaterThan(i ~/ 2));
+      expect(pt.calls, lessThanOrEqualTo(i));
+      expect(pt.letters, lessThanOrEqualTo(text.length));
     });
 
-    test('montar o hifenizador de-1996 < 200 ms', () {
-      // Aquecimento com outro idioma (JIT), depois a medida.
-      LiangHyphenator.fromTex(
-        utf8.decode(kHyphFrUtf8.codeUnits),
-        leftMin: kHyphFrLeftMin,
-        rightMin: kHyphFrRightMin,
-      );
-      // Mede decodificação dos bytes + montagem, como no catálogo.
-      final watch = Stopwatch()..start();
+    test('montar o hifenizador de-1996: tamanho da trie fixo e proporcional '
+        'aos padrões', () {
+      final source = utf8.decode(kHyphDe1996Utf8.codeUnits);
       final h = LiangHyphenator.fromTex(
-        utf8.decode(kHyphDe1996Utf8.codeUnits),
+        source,
         leftMin: kHyphDe1996LeftMin,
         rightMin: kHyphDe1996RightMin,
       );
-      watch.stop();
       expect(h.breakpoints('Silbentrennung'), [3, 6, 10]);
-      expect(watch.elapsedMilliseconds, lessThan(200));
+      // Os padrões têm SHA-1 fixo (grupo acima): a trie também. Cada nó
+      // novo vem de uma letra de padrão (nós ≤ letras + 1).
+      expect(h.trieNodeCount, 57875);
+      expect(h.trieEdgeCount, h.trieNodeCount - 1);
+      expect(h.valuePoolSize, 219949);
+      expect(h.trieNodeCount, lessThanOrEqualTo(source.length));
     });
   });
+}
+
+/// Hifenizador que conta as consultas e as letras consultadas.
+final class _CountingHyphenator implements Hyphenator {
+  _CountingHyphenator(this._inner);
+
+  final Hyphenator _inner;
+  int calls = 0;
+  int letters = 0;
+
+  @override
+  int get leftMin => _inner.leftMin;
+
+  @override
+  int get rightMin => _inner.rightMin;
+
+  @override
+  List<int> breakpoints(String word) {
+    calls++;
+    letters += word.length;
+    return _inner.breakpoints(word);
+  }
 }
