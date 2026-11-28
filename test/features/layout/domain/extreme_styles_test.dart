@@ -253,4 +253,25 @@ void main() {
       );
     });
   });
+
+  group('margens negativas de floats e legendas', () {
+    test('float mais alto que a página com margin-bottom/-1e6px (30×40)', () {
+      for (final m in const ['margin-bottom:-1e6px', 'margin:-1e6px']) {
+        _check(
+          '<div style="float:left;$m"><p>paralelepípedo d</p></div>',
+          w: 30,
+          h: 40,
+        );
+      }
+    });
+    test('legenda com margin-top:-5000px (400×576)', () {
+      final x = _check(
+        '<table><caption style="margin-top:-5000px">de aaaa de</caption>'
+        '</table>',
+        w: 400,
+        h: 576,
+      );
+      expect(_limited(x.r), isTrue);
+    });
+  });
 }

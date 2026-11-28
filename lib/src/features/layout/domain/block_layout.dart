@@ -2625,7 +2625,18 @@ final class FlowLayouter {
         'margem negativa que punha o float acima do topo da página: reduzida',
       );
     }
-    var h = _nonNegative(mt + fragment.height + e.mb);
+    // Margem de baixo negativa de um float mais alto que a página: a caixa
+    // de margem não fica menor que o conteúdo (o corte entre páginas segue
+    // a caixa de margem e o resto sumiria; Ruling T17b).
+    var mb = e.mb;
+    if (paged0 && mb < 0 && fragment.height > fragmentainerHeight + _epsilon) {
+      mb = 0;
+      _reportLimited(
+        p.box.node,
+        'margem de baixo negativa de float mais alto que a página: reduzida',
+      );
+    }
+    var h = _nonNegative(mt + fragment.height + mb);
     final paged = ctx.paged && fragmentainerHeight.isFinite;
     final oversized = paged && fragment.height > fragmentainerHeight + _epsilon;
     if (paged) {
@@ -2697,7 +2708,7 @@ final class FlowLayouter {
               range: _beyondFloatCap(
                 p.box.node,
                 fragment.out,
-                _maxFloatPages * fragmentainerHeight - e.mt,
+                _maxFloatPages * fragmentainerHeight - mt,
               ),
             ),
           ),
@@ -3922,7 +3933,21 @@ final class FlowLayouter {
               root: true,
               outerMin: _tableMinX(f),
               outerMax: _tableMaxX(f),
-              deliver: (fragment) => f.caption = fragment,
+              deliver: (fragment) {
+                // Trava vertical (Ruling T17b): margem negativa da legenda
+                // não a leva acima da tabela (nem do topo da página).
+                if (fragment.edges.mt < 0 || fragment.edges.mb < 0) {
+                  fragment.edges
+                    ..mt = math.max(0.0, fragment.edges.mt)
+                    ..mb = math.max(0.0, fragment.edges.mb);
+                  _reportLimited(
+                    caption.node,
+                    'margem negativa da legenda que a punha fora da tabela: '
+                    'reduzida',
+                  );
+                }
+                f.caption = fragment;
+              },
             ),
           );
         }
