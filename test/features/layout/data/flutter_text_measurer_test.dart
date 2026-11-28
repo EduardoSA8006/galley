@@ -352,6 +352,53 @@ void main() {
       final fake = FakeTextMeasurer();
       expect(width(fake, 5) - width(fake, 0), closeTo(5, 1e-6));
     });
+
+    // T16 M1/M2: todos os espaços Zs, U+0009 e U+000D, um a um.
+    test('cada espaço Zs, U+0009 e U+000D: diferença igual à do falso', () {
+      const spaces = [
+        0x0009, 0x000D, 0x0020, 0x00A0, 0x1680, //
+        0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007,
+        0x2008, 0x2009, 0x200A, 0x202F, 0x205F, 0x3000,
+      ];
+      double width(TextMeasurer t, String text, double ws) {
+        final m = t.layout(
+          realParagraph(text, style: realStyle(wordSpacing: ws)),
+          double.infinity,
+        );
+        try {
+          var w = 0.0;
+          for (final l in linesOf(m)) {
+            w += l.width;
+          }
+          return w;
+        } finally {
+          m.dispose();
+        }
+      }
+
+      final real = FlutterTextMeasurer();
+      final fake = FakeTextMeasurer();
+      for (final c in spaces) {
+        final text = 'a${String.fromCharCode(c)}b';
+        final name = 'U+${c.toRadixString(16).padLeft(4, '0').toUpperCase()}';
+        expect(
+          width(real, text, 5) - width(real, text, 0),
+          closeTo(width(fake, text, 5) - width(fake, text, 0), 0.01),
+          reason: name,
+        );
+      }
+    });
+  });
+
+  // T16 M4: o getter da pintura falha com StateError (não só assert).
+  test('paragraph depois de dispose ou de relayout → StateError', () {
+    final m = measure(realParagraph('abc'), 300);
+    final again = FlutterTextMeasurer().relayout(m, 200);
+    addTearDown(again.dispose);
+    expect(() => m.paragraph, throwsStateError);
+    final gone = measure(realParagraph('abc'), 300)..dispose();
+    expect(() => gone.paragraph, throwsStateError);
+    expect((again as FlutterMeasuredParagraph).paragraph, isNotNull);
   });
 
   group('normalizações', () {

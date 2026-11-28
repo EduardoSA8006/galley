@@ -29,12 +29,15 @@
 ///   marca também a última linha);
 /// - texto vazio (o motor não devolve linhas) → uma linha vazia com a
 ///   altura do parágrafo;
-/// - `wordSpacing` só no U+0020: o motor soma também em U+0009, U+1680,
-///   U+2000–U+2006, U+2008–U+200A, U+205F e U+3000 (não em U+00A0, U+2007
-///   e U+202F), que recebem um estilo com `wordSpacing` 0.
+/// - `wordSpacing` só no U+0020: o motor soma também em U+0009, U+000D,
+///   U+1680, U+2000–U+2006, U+2008–U+200A, U+205F e U+3000 (não em U+00A0,
+///   U+2007 e U+202F), que recebem um estilo com `wordSpacing` 0 (cada
+///   troca de estilo parte o run do HarfBuzz ali: sem kerning nem ligadura
+///   através desses espaços, o que não muda a largura medida).
 ///
-/// Diferenças conhecidas para o falso: as caixas de placeholder em `rtl`
-/// são espelhadas pela reordenação bidi (o falso só desloca `left`); a
+/// Diferenças conhecidas para o falso: em `rtl`, a posição de um
+/// placeholder sai espelhada pela reordenação bidi (o falso só desloca
+/// `left`), mas a ordem de vários placeholders entre si não se inverte; a
 /// primeira caixa alta na primeira linha começa em `baseline − altura`
 /// (−0,27 px), não em 0.
 ///
@@ -83,6 +86,10 @@ final class FlutterTextMeasurer implements TextMeasurer {
     if (!previous._valid || previous._disposed) {
       throw StateError('MeasuredParagraph já invalidado ou descartado');
     }
+    // T16 M5: [previous] fica inválido antes do layout novo. Se este
+    // lançar, [previous] não é mais usável nem libera o `ui.Paragraph`
+    // (o `dispose` dele pula quando inválido): aceito, o motor só lança
+    // aqui sem memória.
     previous._valid = false;
     final spec = previous.spec;
     final w = _sanitizeWidth(width);
@@ -129,8 +136,18 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
 
   /// O `ui.Paragraph` medido, para a pintura (alinhado como o [spec], com
   /// `justify` como `start`).
+  ///
+  /// Fronteira com a pintura: lança [StateError] depois de [dispose] ou de
+  /// um relayout (não só em modo debug), em vez de devolver um
+  /// `ui.Paragraph` descartado.
   ui.Paragraph get paragraph {
-    _checkValid();
+    if (_disposed || !_valid) {
+      throw StateError(
+        _disposed
+            ? 'MeasuredParagraph usado depois de dispose'
+            : 'MeasuredParagraph usado depois de relayout',
+      );
+    }
     return _paragraph;
   }
 
@@ -419,6 +436,7 @@ final class _ParagraphWriter {
 /// Flutter 3.47.5).
 bool _isOtherSpace(int c) =>
     c == 0x09 ||
+    c == 0x0D ||
     c == 0x1680 ||
     (c >= 0x2000 && c <= 0x2006) ||
     (c >= 0x2008 && c <= 0x200A) ||
