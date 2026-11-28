@@ -58,7 +58,8 @@ jobs:
           dart test
 
   # Testes pesados (livro sintético de 300 MiB), isolados dos jobs comuns.
-  # Inclui o fuzz da revisão da Task 11 (4 × 150 documentos, ~12 min).
+  # Inclui o fuzz da revisão da Task 11 (4 × 150 documentos, ~24 min numa
+  # máquina local livre) e o fuzz de estilos extremos (1.000, ~13 min).
   heavy:
     runs-on: ubuntu-latest
     timeout-minutes: 45
