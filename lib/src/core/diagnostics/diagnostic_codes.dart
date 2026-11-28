@@ -194,6 +194,11 @@ abstract final class DiagnosticCodes {
 
   /// Conteúdo maior que a página que não pode ser fragmentado (imagem,
   /// linha de tabela, bloco indivisível); cortado ou reduzido (info).
+  ///
+  /// Sempre `info`, como o `layout.contentLimited`: é o corte de último
+  /// recurso quando a página é menor que algo indivisível — depende do
+  /// tamanho da tela, não de defeito do livro (`warning` fica para recurso
+  /// ausente ou ilegível) — e a faixa cortada vai na `location`.
   static const String layoutOversizedContent = 'layout.oversizedContent';
 
   /// Margem, padding ou `border-spacing` que poriam conteúdo fora da área

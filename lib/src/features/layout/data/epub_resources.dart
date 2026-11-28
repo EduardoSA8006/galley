@@ -16,9 +16,10 @@ ResourceBytes epubResourceBytes(EpubBook book) =>
 
 /// [ResourceBytes] sobre [read]: só `BookClosedException` escapa (o livro
 /// inteiro acabou); qualquer outra `Exception` de uma entrada (ausente,
-/// corrompida, cifrada, acima dos limites) vira `null` — um `Error` propaga — o recurso fica ilegível (a
-/// imagem vira o `alt` com `layout.imageUnreadable`; a fonte, inutilizável
-/// com `layout.fontUnusable`) e o capítulo segue.
+/// corrompida, cifrada, acima dos limites) vira `null` e o recurso fica
+/// ilegível (a imagem vira o `alt` com `layout.imageUnreadable`; a fonte,
+/// inutilizável com `layout.fontUnusable`) e o capítulo segue. Um `Error`
+/// propaga.
 ResourceBytes resourceBytesOver(Future<Uint8List> Function(String path) read) =>
     (path) async {
       try {
