@@ -460,7 +460,10 @@ void main() {
         height: 576,
       );
       expect(r.pages.length, 4);
-      expect(r.count(DiagnosticCodes.layoutOversizedContent), 1);
+      // Partido entre páginas sem perder nada: `layout.contentLimited`, não
+      // `oversizedContent` de faixa vazia (onda final A, T21b).
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), 0);
+      expect(r.count(DiagnosticCodes.layoutContentLimited), 1);
       for (var i = 0; i < 4; i++) {
         expect(r.items<BoxDecorationItem>(i), hasLength(1), reason: 'pág. $i');
       }
@@ -492,7 +495,10 @@ void main() {
         height: 576,
       );
       expect(r.pages.length, lessThan(200));
-      expect(r.count(DiagnosticCodes.layoutOversizedContent), 1);
+      // O que passa do teto é só espaço vazio (sem fundo nem borda): nada
+      // se perde, só `layout.contentLimited` (onda final A, T21b).
+      expect(r.count(DiagnosticCodes.layoutOversizedContent), 0);
+      expect(r.count(DiagnosticCodes.layoutContentLimited), 1);
     });
 
     test('muitos floats: sem laço, texto abaixo deles, tempo linear', () {

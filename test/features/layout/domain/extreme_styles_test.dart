@@ -7,6 +7,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
 import '../../../support/conservation.dart';
@@ -274,6 +275,67 @@ void main() {
         h: 576,
       );
       expect(_limited(x.r), isTrue);
+    });
+  });
+
+  group('diagnóstico do float alto (onda final A, T21b)', () {
+    String words(int n) => List.generate(n, (i) => 'palavra$i').join(' ');
+    int floatNode(TestChapter c) {
+      final t = c.document.tree;
+      for (var n = 0; n < t.nodeCount; n++) {
+        if (t.kindOf(n) == NodeKind.element && t.localNameOf(n) == 'div') {
+          return n;
+        }
+      }
+      throw StateError('sem div');
+    }
+
+    test('float partido entre páginas sem perda: contentLimited, sem '
+        'oversizedContent de faixa vazia', () {
+      final x = _check(
+        '<div style="float:left;width:50%">'
+        '${List.filled(30, '<p>${words(60)}</p>').join()}</div><p>x</p>',
+        w: 400,
+        h: 300,
+      );
+      expect(x.r.pages.length, greaterThan(2));
+      expect(
+        x.r.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+        ),
+        isEmpty,
+      );
+      final node = floatNode(x.c);
+      expect(
+        x.r.diagnostics.where(
+          (d) =>
+              d.code == DiagnosticCodes.layoutContentLimited &&
+              nodeOfLocation(d.location) == node,
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('float além do teto de 64 páginas: um diagnóstico só no float, '
+        'dizendo que o resto não é mostrado', () {
+      final x = _check(
+        '<div style="float:left;width:50%">'
+        '${List.filled(450, '<p>${words(10)}</p>').join()}</div><p>x</p>',
+        w: 400,
+        h: 100,
+      );
+      final node = floatNode(x.c);
+      final own = [
+        for (final d in x.r.diagnostics)
+          if (d.code == DiagnosticCodes.layoutOversizedContent &&
+              nodeOfLocation(d.location) == node)
+            d,
+      ];
+      expect(own, hasLength(1), reason: own.map((d) => d.message).join('; '));
+      expect(own.single.message, contains('não é mostrado'));
+      final range = rangeOfLocation(own.single.location);
+      expect(range, isNotNull);
+      expect(range!.fromNode, greaterThan(node));
     });
   });
 

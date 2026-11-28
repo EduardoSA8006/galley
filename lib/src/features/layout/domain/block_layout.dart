@@ -2813,7 +2813,8 @@ final class FlowLayouter {
           _openBlock(
             _Ctx(_Out())
               ..owner = content.node
-              ..inAtom = parent.ctx.inAtom,
+              ..inAtom = parent.ctx.inAtom
+              ..rootFloat = identical(parent.ctx, _rootCtx),
             content,
             0,
             cw,
@@ -2997,30 +2998,54 @@ final class FlowLayouter {
           ),
         );
       }
+      final local = _floatCapFrom.remove(p.box.content.node);
       if (oversized) {
         final beyond = _beyondFloatCap(
           p.box.node,
           fragment.out,
           _maxFloatPages * fragmentainerHeight - mt,
         );
-        context.sink.report(
-          Diagnostic(
-            severity: DiagnosticSeverity.warning,
-            code: DiagnosticCodes.layoutOversizedContent,
-            message:
-                'float mais alto que a página (${fragment.height} px): '
-                'cortado entre páginas',
-            // Partido entre páginas até o teto de [_maxFloatPages]
-            // páginas: só o que passa do teto não aparece — a faixa vai do
-            // primeiro trecho além dele ao fim do float (vazia se nada
-            // passa).
-            location: nodeLocation(document.path, p.box.node, range: beyond.$1),
-          ),
-        );
+        // Partido entre páginas até o teto de [_maxFloatPages] páginas: só
+        // o que passa do teto não aparece — o que foi posto além dele
+        // ([beyond]) e o que nem foi posto ([local], o teto do conteúdo
+        // local). Um diagnóstico só, com a faixa do primeiro dos dois ao
+        // fim do float. Sem nada além do teto, nada se perde: só
+        // `layout.contentLimited`.
+        var range = beyond.$1;
+        if (local != null &&
+            (_emptyRange(range) ||
+                local.node < range.fromNode ||
+                (local.node == range.fromNode &&
+                    local.offset < range.fromOffset))) {
+          range = (
+            fromNode: local.node,
+            fromOffset: local.offset,
+            toNode: _subtreeEnd(p.box.node),
+            toOffset: 0,
+          );
+        }
+        if (_emptyRange(range)) {
+          _reportLimited(
+            p.box.node,
+            'float mais alto que a página: partido entre páginas',
+          );
+        } else {
+          context.sink.report(
+            Diagnostic(
+              severity: DiagnosticSeverity.info,
+              code: DiagnosticCodes.layoutOversizedContent,
+              message:
+                  'float mais alto que $_maxFloatPages páginas '
+                  '(${fragment.height} px): partido entre páginas até o '
+                  'teto; o resto não é mostrado',
+              location: nodeLocation(document.path, p.box.node, range: range),
+            ),
+          );
+        }
         for (final box in beyond.$2) {
           context.sink.report(
             Diagnostic(
-              severity: DiagnosticSeverity.warning,
+              severity: DiagnosticSeverity.info,
               code: DiagnosticCodes.layoutOversizedContent,
               message: 'caixa de float além do teto de páginas: recortada',
               location: nodeLocation(
@@ -3031,6 +3056,8 @@ final class FlowLayouter {
             ),
           );
         }
+      } else if (local != null) {
+        _reportLocalCap(p.box.content.node, local, atomic: false);
       }
     }
     return true;
@@ -3191,33 +3218,61 @@ final class FlowLayouter {
     if (!(ctx.y > cap)) return false;
     if (!ctx.truncated) {
       ctx.truncated = true;
-      context.sink.report(
-        Diagnostic(
-          severity: DiagnosticSeverity.info,
-          code: DiagnosticCodes.layoutOversizedContent,
-          message: ctx.atomic
-              ? 'conteúdo de caixa atômica mais alto que a página: o resto '
-                    'não é posto (seria recortado)'
-              : 'conteúdo local mais alto que $_maxFloatPages páginas: o '
-                    'resto não é posto',
-          location: () {
-            final owner = ctx.owner >= 0 ? ctx.owner : box.node;
-            return nodeLocation(
-              document.path,
-              owner,
-              range: (
-                fromNode: from.node,
-                fromOffset: from.offset,
-                toNode: _subtreeEnd(owner),
-                toOffset: 0,
-              ),
-            );
-          }(),
-        ),
+      // O float do fluxo principal relata o corte e o resto perdido num
+      // diagnóstico só, ao ser posto ([_tryPlaceFloat]): guarda o começo
+      // do que não foi posto.
+      if (ctx.rootFloat) {
+        _floatCapFrom[ctx.owner] = from;
+        return true;
+      }
+      _reportLocalCap(
+        ctx.owner >= 0 ? ctx.owner : box.node,
+        from,
+        atomic: ctx.atomic,
       );
     }
     return true;
   }
+
+  /// O `layout.oversizedContent` do teto de um contexto local de [owner]
+  /// ([_beyondLocalCap]): a faixa vai de [from] (o primeiro conteúdo não
+  /// posto) ao fim da subárvore do dono.
+  void _reportLocalCap(
+    int owner,
+    ({int node, int offset}) from, {
+    required bool atomic,
+  }) {
+    context.sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.layoutOversizedContent,
+        message: atomic
+            ? 'conteúdo de caixa atômica mais alto que a página: o resto '
+                  'não é posto (seria recortado)'
+            : 'conteúdo local mais alto que $_maxFloatPages páginas: o '
+                  'resto não é posto',
+        location: nodeLocation(
+          document.path,
+          owner,
+          range: (
+            fromNode: from.node,
+            fromOffset: from.offset,
+            toNode: _subtreeEnd(owner),
+            toOffset: 0,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Começo do conteúdo não posto de um float do fluxo principal que
+  /// passou do teto local, por nó do conteúdo do float: relatado junto com
+  /// o corte do float ao pô-lo ([_tryPlaceFloat]).
+  final Map<int, ({int node, int offset})> _floatCapFrom = {};
+
+  /// [r] é a faixa vazia ([_nothing]).
+  static bool _emptyRange(NodeRange r) =>
+      r.fromNode == r.toNode && r.fromOffset == r.toOffset;
 
   /// Primeiro nó (pré-ordem) depois da subárvore de [node].
   int _subtreeEnd(int node) {
@@ -5967,6 +6022,10 @@ final class _Ctx {
   /// conteúdo; uma linha não pode passar da borda direita da área (o
   /// `text-indent` negativo RTL não a estende).
   bool inAtom = false;
+
+  /// Contexto de um float posto no fluxo principal: o teto local dele é
+  /// relatado junto com o corte do float ([FlowLayouter._tryPlaceFloat]).
+  bool rootFloat = false;
 
   /// Contexto de célula de tabela.
   bool isCell = false;

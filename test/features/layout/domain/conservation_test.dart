@@ -1943,8 +1943,8 @@ void main() {
       ]);
     });
 
-    test('Fix round 3: corte VERTICAL fora da caixa (float irmão mais alto '
-        'que a página) não isenta a perda dela', () {
+    test('Fix round 3: float irmão mais alto que a página não isenta a '
+        'perda da caixa', () {
       final (:c, :out) = _layout(
         '<div style="float:left;width:30%;height:1500px">f</div>'
         '<div class="b" style="background-color:#ccc;border-top:3px solid">'
@@ -1952,12 +1952,23 @@ void main() {
       );
       final divs = _elements(c, 'div');
       final box = divs[1];
-      final tall = out.diagnostics.where(
-        (d) =>
-            d.code == DiagnosticCodes.layoutOversizedContent &&
-            !isHorizontalCut(d.location),
+      // Onda final A (T21b): o float partido entre páginas sem perda não
+      // tem mais `oversizedContent` de faixa vazia, só `contentLimited` —
+      // nada a isentar; a perda da caixa continua acusada.
+      expect(
+        out.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutOversizedContent,
+        ),
+        isEmpty,
       );
-      expect(tall, isNotEmpty);
+      expect(
+        out.diagnostics.where(
+          (d) =>
+              d.code == DiagnosticCodes.layoutContentLimited &&
+              nodeOfLocation(d.location) == divs.first,
+        ),
+        hasLength(1),
+      );
       expect(_check(c, out.pages, out.diagnostics).violations, isEmpty);
       final longer = damage(
         out.pages,
