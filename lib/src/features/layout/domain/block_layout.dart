@@ -326,15 +326,6 @@ final class FlowLayouter {
   final TableStyles _tableStyles;
   late final _Ctx _rootCtx;
 
-  /// Identidade, no capítulo, dos parágrafos medidos a que as
-  /// [PositionSpan] se referem enquanto não estão numa página (o índice na
-  /// página sai em [_emitPage]); `Expando`: não retém o parágrafo.
-  final Expando<int> _paragraphIds = Expando();
-  int _nextParagraphId = 0;
-
-  int _paragraphId(MeasuredParagraph m) =>
-      _paragraphIds[m] ??= _nextParagraphId++;
-
   final List<_Frame> _stack = [];
   final Queue<PageContent> _ready = Queue();
   bool _finished = false;
@@ -2260,21 +2251,20 @@ final class FlowLayouter {
     );
   }
 
-  /// [positions] com a identidade do parágrafo ([_paragraphId]) trocada
-  /// pelo índice dele em [paragraphs] (−1, e sem `textStart`, se ele não
-  /// está na página).
-  List<PositionSpan> _pagePositions(
+  /// [positions] com o parágrafo medido de cada trecho ([_LayoutSpan])
+  /// trocado pelo índice dele em [paragraphs] (−1, e sem `textStart`, se ele
+  /// não está na página).
+  static List<PositionSpan> _pagePositions(
     List<PositionSpan> positions,
     List<MeasuredParagraph> paragraphs,
   ) {
-    final index = <int, int>{};
+    final index = Map<MeasuredParagraph, int>.identity();
     for (var i = 0; i < paragraphs.length; i++) {
-      final id = _paragraphIds[paragraphs[i]];
-      if (id != null) index.putIfAbsent(id, () => i);
+      index.putIfAbsent(paragraphs[i], () => i);
     }
     return [
       for (final p in positions)
-        if (p.paragraph < 0)
+        if (p is! _LayoutSpan)
           p
         else
           PositionSpan(
@@ -2282,8 +2272,8 @@ final class FlowLayouter {
             p.node,
             p.start,
             p.end,
-            paragraph: index[p.paragraph] ?? -1,
-            textStart: index.containsKey(p.paragraph) ? p.textStart : -1,
+            paragraph: index[p.measured] ?? -1,
+            textStart: index.containsKey(p.measured) ? p.textStart : -1,
           ),
     ];
   }
@@ -2533,14 +2523,23 @@ final class FlowLayouter {
   ) {
     for (final p in out.positions) {
       into.add(
-        PositionSpan(
-          p.rect.translate(dx, dy),
-          p.node,
-          p.start,
-          p.end,
-          paragraph: p.paragraph,
-          textStart: p.textStart,
-        ),
+        p is _LayoutSpan
+            ? _LayoutSpan(
+                p.rect.translate(dx, dy),
+                p.node,
+                p.start,
+                p.end,
+                p.measured,
+                p.textStart,
+              )
+            : PositionSpan(
+                p.rect.translate(dx, dy),
+                p.node,
+                p.start,
+                p.end,
+                paragraph: p.paragraph,
+                textStart: p.textStart,
+              ),
       );
     }
   }
@@ -4301,7 +4300,7 @@ final class FlowLayouter {
         line.sourceStart,
         line.sourceEnd,
         LayoutRect(cl + line.left, top, line.width, line.height),
-        paragraph: _paragraphId(m),
+        paragraph: m,
         textOffset: info.start - line.sourceStart,
       );
       // As do texto em placeholders depois das da linha (ordem de
@@ -4468,14 +4467,7 @@ final class FlowLayouter {
             ..add(
               TextLinesItem(indexOf(rubyBase), 0, rubyBase.lineCount, bx, by),
             );
-          _subSpans(
-            spans,
-            rubyBase,
-            texts.baseSource,
-            bx,
-            by,
-            _paragraphId(rubyBase),
-          );
+          _subSpans(spans, rubyBase, texts.baseSource, bx, by);
           pending.add((texts.base, rubyBase, bx, by));
         case PlaceholderKind.verticalAlign:
           if (ref < 0 || ref >= p.shifted.length) break;
@@ -4496,7 +4488,6 @@ final class FlowLayouter {
               p.shiftedSources[ref],
               rect.left,
               rect.top,
-              _paragraphId(shifted),
             );
           }
           pending.add((p.shifted[ref], shifted, rect.left, rect.top));
@@ -4520,15 +4511,13 @@ final class FlowLayouter {
   }
 
   /// As [PositionSpan] das linhas do sub-parágrafo [m] (ligado ao documento
-  /// por [source]; [paragraph] é a identidade dele — [_paragraphId])
-  /// desenhado com a origem em ([dx], [dy]).
+  /// por [source]) desenhado com a origem em ([dx], [dy]).
   static void _subSpans(
     List<PositionSpan> into,
     MeasuredParagraph m,
     SourceMap source,
     double dx,
     double dy,
-    int paragraph,
   ) {
     for (var i = 0; i < m.lineCount; i++) {
       final l = m.lineAt(i);
@@ -4538,7 +4527,7 @@ final class FlowLayouter {
         l.start,
         l.end,
         LayoutRect(dx + l.left, dy + l.top, math.max(0, l.width), l.height),
-        paragraph: paragraph,
+        paragraph: m,
       );
     }
   }
@@ -4570,27 +4559,22 @@ final class FlowLayouter {
   /// (ou texto gerado) vale, no [SourceMap], como o caractere seguinte — que
   /// é da linha seguinte — e não pode estender o fim da linha.
   ///
-  /// [paragraph] é a identidade do parágrafo medido em que a linha foi
-  /// posta ([_paragraphId]; vira o índice na página em [_emitPage]) e o
-  /// deslocamento `o` de [source] é `o + textOffset` no texto dele.
+  /// [paragraph] é o parágrafo medido em que a linha foi posta (vira o
+  /// índice na página em [_emitPage]; ver [_LayoutSpan]) e o deslocamento
+  /// `o` de [source] é `o + textOffset` no texto dele.
   static void _lineSpans(
     List<PositionSpan> out,
     SourceMap source,
     int s,
     int e,
     LayoutRect rect, {
-    int paragraph = -1,
+    MeasuredParagraph? paragraph,
     int textOffset = 0,
   }) {
     if (s >= e) return;
-    PositionSpan span(int node, int start, int end, int at) => PositionSpan(
-      rect,
-      node,
-      start,
-      end,
-      paragraph: paragraph,
-      textStart: paragraph < 0 ? -1 : at + textOffset,
-    );
+    PositionSpan span(int node, int start, int end, int at) => paragraph == null
+        ? PositionSpan(rect, node, start, end)
+        : _LayoutSpan(rect, node, start, end, paragraph, at + textOffset);
     var last = e - 1;
     while (last >= s && !source.fromDocument(last)) {
       last--;
@@ -6497,6 +6481,23 @@ final class _Edges {
 
   /// Bordas e padding verticais.
   double get v => bt + pt + pb + bb;
+}
+
+/// [PositionSpan] ainda fora de uma página, com o parágrafo medido em que o
+/// trecho foi posto: [FlowLayouter._pagePositions] troca o parágrafo pelo
+/// índice dele na página (`paragraph` aqui só diz que há parágrafo).
+final class _LayoutSpan extends PositionSpan {
+  _LayoutSpan(
+    super.rect,
+    super.node,
+    super.start,
+    super.end,
+    this.measured,
+    int textStart,
+  ) : super(paragraph: 0, textStart: textStart);
+
+  /// O parágrafo medido do trecho.
+  final MeasuredParagraph measured;
 }
 
 /// Saída em construção de um contexto: entradas em ordem de pintura

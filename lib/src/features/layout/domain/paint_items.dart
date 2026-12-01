@@ -200,7 +200,10 @@ final class ListMarkerItem extends PaintItem {
 /// o trecho foi posto; −1 em imagem ou se ele não está na página) e
 /// [textStart] é o deslocamento, no texto desse parágrafo, que corresponde
 /// a [start] (−1 sem parágrafo).
-final class PositionSpan {
+///
+/// `base`: o layout estende a classe num trecho ainda fora de página, que
+/// leva o próprio parágrafo medido no lugar do índice.
+base class PositionSpan {
   /// Cria o trecho.
   const PositionSpan(
     this.rect,
