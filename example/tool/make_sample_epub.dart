@@ -8,19 +8,38 @@ import 'dart:typed_data';
 const _chapters = <(String, String)>[
   (
     'Primeiro capítulo',
-    'Era uma vez uma biblioteca que cabia dentro de um bolso. '
-        'Cada página chegava ao leitor sem navegador nenhum no caminho.',
+    'Era uma vez uma biblioteca que cabia dentro de um bolso.',
   ),
-  (
-    'Segundo capítulo',
-    'A tipografia faz o texto respirar: margens, entrelinhas e quebras de '
-        'linha decidem se a leitura flui ou tropeça.',
-  ),
-  (
-    'Terceiro capítulo',
-    'Fim da amostra. Este livro existe apenas para exercitar o Galley.',
-  ),
+  ('Segundo capítulo', 'A tipografia faz o texto respirar.'),
+  ('Terceiro capítulo', 'Fim da amostra, mas não do assunto.'),
 ];
+
+const _sentences = <String>[
+  'Cada página chegava ao leitor sem navegador nenhum no caminho, apenas texto, '
+      'imagem e a paciência de quem lê.',
+  'Margens, entrelinhas e quebras de linha decidem se a leitura flui ou '
+      'tropeça, e por isso o motor mede cada parágrafo antes de pintá-lo.',
+  'O leitor virou a página devagar, sentindo o peso das palavras que ainda '
+      'faltavam, e percebeu que a tarde já ia longe da janela.',
+  'Há livros que se leem de uma vez e livros que se leem aos poucos; este '
+      'existe apenas para exercitar o Galley em todos os modos.',
+];
+
+/// Parágrafos deterministas de um capítulo (texto suficiente para várias
+/// páginas, para exercitar a virada de página e a rolagem).
+String _paragraphs(int chapter, int section) {
+  final out = StringBuffer();
+  for (var p = 0; p < 6; p++) {
+    final text = StringBuffer();
+    for (var s = 0; s < 3; s++) {
+      text.write(
+        '${_sentences[(chapter + section + p + s) % _sentences.length]} ',
+      );
+    }
+    out.write('<p>${text.toString().trim()}</p>');
+  }
+  return out.toString();
+}
 
 void main() {
   final zip = _Zip()
@@ -71,7 +90,12 @@ String _opf() {
 String _nav() {
   final items = StringBuffer();
   for (var i = 0; i < _chapters.length; i++) {
-    items.write('<li><a href="cap${i + 1}.xhtml">${_chapters[i].$1}</a></li>');
+    items.write(
+      '<li><a href="cap${i + 1}.xhtml">${_chapters[i].$1}</a><ol>'
+      '<li><a href="cap${i + 1}.xhtml#s1">Seção ${i + 1}.1</a></li>'
+      '<li><a href="cap${i + 1}.xhtml#s2">Seção ${i + 1}.2</a></li>'
+      '</ol></li>',
+    );
   }
   return _xhtml(
     'Sumário',
@@ -82,7 +106,9 @@ String _nav() {
 
 String _chapter(int i) => _xhtml(
   _chapters[i].$1,
-  '<h1>${_chapters[i].$1}</h1><p>${_chapters[i].$2}</p>',
+  '<h1>${_chapters[i].$1}</h1><p>${_chapters[i].$2}</p>'
+  '<h2 id="s1">Seção ${i + 1}.1</h2>${_paragraphs(i, 0)}'
+  '<h2 id="s2">Seção ${i + 1}.2</h2>${_paragraphs(i, 1)}',
 );
 
 String _xhtml(String title, String body) =>

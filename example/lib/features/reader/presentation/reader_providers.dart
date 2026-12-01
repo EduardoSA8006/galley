@@ -1,0 +1,151 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:galley/galley.dart';
+
+import '../data/book_repository.dart';
+import '../domain/reader_settings.dart';
+
+/// Repositório de livros.
+final bookRepositoryProvider = Provider<BookRepository>(
+  (ref) => const BookRepository(),
+);
+
+/// O livro embutido, aberto uma vez e fechado quando o provedor morre.
+final bookProvider = FutureProvider<EpubBook>((ref) async {
+  final book = await ref.watch(bookRepositoryProvider).openSample();
+  ref.onDispose(() => unawaited(book.close()));
+  return book;
+});
+
+/// Configurações de leitura (tema, fonte, margens, modo).
+final readerSettingsProvider =
+    NotifierProvider<ReaderSettingsNotifier, ReaderSettings>(
+      ReaderSettingsNotifier.new,
+    );
+
+/// Dono das [ReaderSettings]: toda mudança é uma cópia nova.
+class ReaderSettingsNotifier extends Notifier<ReaderSettings> {
+  @override
+  ReaderSettings build() => const ReaderSettings();
+
+  /// Troca as configurações por `change(estado atual)`.
+  void update(ReaderSettings Function(ReaderSettings current) change) =>
+      state = change(state);
+}
+
+/// Posições salvas por livro, em JSON (só em memória; um app real gravaria
+/// em disco ou num banco).
+final savedPositionProvider =
+    NotifierProvider<SavedPositionNotifier, Map<String, String>>(
+      SavedPositionNotifier.new,
+    );
+
+/// Guarda `DocumentPosition.toJson` serializado, por identificador de livro.
+class SavedPositionNotifier extends Notifier<Map<String, String>> {
+  @override
+  Map<String, String> build() => const {};
+
+  /// Salva a posição de leitura de [bookId].
+  void save(String bookId, DocumentPosition position) =>
+      state = {...state, bookId: jsonEncode(position.toJson())};
+
+  /// A posição salva de [bookId], ou `null` se nunca foi lida.
+  DocumentPosition? load(String bookId) {
+    final json = state[bookId];
+    if (json == null) return null;
+    try {
+      return DocumentPosition.fromJson(jsonDecode(json));
+    } on Object {
+      return null;
+    }
+  }
+}
+
+/// O controller do leitor: criado ao entrar em `/reader`, descartado ao sair.
+///
+/// Abre o livro na posição salva, repassa as configurações (preferências e
+/// layout novos a cada mudança) e salva a posição em cada `PageChanged`.
+final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
+  ref,
+) async {
+  final book = await ref.watch(bookProvider.future);
+  final settings = ref.read(readerSettingsProvider);
+  final controller = GalleyController(
+    layout: settings.toLayout(),
+    preferences: settings.toPreferences(),
+  );
+  final events = controller.events.listen((event) {
+    if (event is PageChanged) {
+      ref
+          .read(savedPositionProvider.notifier)
+          .save(BookRepository.sampleId, event.position);
+    }
+  });
+  ref.onDispose(() {
+    unawaited(events.cancel());
+    controller.dispose();
+  });
+  ref.listen(readerSettingsProvider, (_, next) {
+    controller
+      ..preferences = next.toPreferences()
+      ..layout = next.toLayout();
+  });
+  // Sem `await`: o `open` espera o `GalleyReader` informar o tamanho.
+  unawaited(
+    controller.open(
+      book,
+      at: ref
+          .read(savedPositionProvider.notifier)
+          .load(BookRepository.sampleId),
+    ),
+  );
+  return controller;
+});
+
+/// Barras do leitor (topo e rodapé): visíveis ao abrir, somem após 3 s.
+final barsVisibleProvider = NotifierProvider.autoDispose<BarsNotifier, bool>(
+  BarsNotifier.new,
+);
+
+/// Dono da visibilidade das barras e do relógio que as esconde.
+class BarsNotifier extends Notifier<bool> {
+  /// Tempo até as barras sumirem sozinhas.
+  static const Duration hideDelay = Duration(seconds: 3);
+
+  Timer? _timer;
+
+  @override
+  bool build() {
+    ref.onDispose(() => _timer?.cancel());
+    _schedule();
+    return true;
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    _timer = Timer(hideDelay, hide);
+  }
+
+  /// Mostra as barras e reinicia a contagem.
+  void show() {
+    state = true;
+    _schedule();
+  }
+
+  /// Mostra as barras e as mantém (um painel está aberto).
+  void hold() {
+    _timer?.cancel();
+    state = true;
+  }
+
+  /// Esconde as barras.
+  void hide() {
+    _timer?.cancel();
+    state = false;
+  }
+
+  /// Alterna as barras (toque no centro).
+  void toggle() => state ? hide() : show();
+}
