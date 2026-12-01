@@ -261,14 +261,18 @@ final class FlowLayouter {
     // aqui só se decide se o fundo do `body` vai para a página.
     final propagated =
         _backgroundOf(htmlStyle) == null && _backgroundOf(body) != null;
-    final frame = _openBlock(
-      _rootCtx,
-      wrapper,
-      0,
-      this.contentWidth,
-      suppressBackground: propagated,
+    void open() => _stack.add(
+      _openBlock(
+        _rootCtx,
+        wrapper,
+        0,
+        this.contentWidth,
+        suppressBackground: propagated,
+      ),
     );
-    _stack.add(frame);
+    // A raiz com margem/padding pede a largura mínima do capítulo inteiro
+    // ([_keepInside]): medida em unidades antes de abri-la (Task 16b).
+    if (!_startWarm(wrapper, 0, this.contentWidth, open)) open();
   }
 
   /// A árvore de caixas do capítulo.
@@ -353,6 +357,14 @@ final class FlowLayouter {
   final Set<ImageBox> _unreadable = Set.identity();
   bool _svgReported = false;
   final Map<LayoutBox, (double, double)> _intrinsic = Map.identity();
+
+  /// Larguras intrínsecas medidas em unidades antes de abrir uma caixa
+  /// ([_startWarm]); `null` fora disso.
+  _Warmup? _warm;
+
+  /// Caixas que já tiveram as larguras intrínsecas medidas em unidades
+  /// (uma vez por caixa: o que ficou de fora é medido no lugar).
+  final Set<LayoutBox> _warmed = Set.identity();
   final Map<TableBox, TableLayouter> _tableLayouters = Map.identity();
 
   /// Floats do fluxo principal adiados para a próxima página, em ordem.
@@ -416,7 +428,7 @@ final class FlowLayouter {
         ? null
         : (_clock ??= context.clock ?? StopwatchClock());
     final start = clock?.elapsedMicros ?? 0;
-    while (_stack.isNotEmpty) {
+    while (_stack.isNotEmpty || _warm != null) {
       _advance();
       if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
       if (clock != null && clock.elapsedMicros - start >= budgetMicros!) {
@@ -437,7 +449,7 @@ final class FlowLayouter {
   FlowStep unit() {
     if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
     if (_finished) return const FlowEnd();
-    if (_stack.isNotEmpty) {
+    if (_stack.isNotEmpty || _warm != null) {
       _advance();
     } else {
       _finish();
@@ -449,9 +461,14 @@ final class FlowLayouter {
   /// Unidades UTF-16 que a próxima unidade de trabalho vai medir (um pedaço
   /// de parágrafo: o restante do texto, até [chunkChars]); 0 para as
   /// unidades que não medem texto (abrir/fechar bloco, montar o parágrafo,
-  /// fases de tabela). Base da previsão de custo do paginador.
+  /// fases de tabela; das larguras intrínsecas medidas em unidades, o
+  /// texto da próxima caixa medida). Base da previsão de custo do
+  /// paginador.
   int get nextUnitChars {
-    if (_ready.isNotEmpty || _stack.isEmpty) return 0;
+    if (_ready.isNotEmpty) return 0;
+    final w = _warm;
+    if (w != null) return w.nextChars;
+    if (_stack.isEmpty) return 0;
     final f = _stack.last;
     if (f is! _ParagraphFrame || f.state < 2) return 0;
     final p = f.p;
@@ -509,6 +526,11 @@ final class FlowLayouter {
 
   void _advance() {
     workUnits++;
+    final w = _warm;
+    if (w != null) {
+      _warmStep(w);
+      return;
+    }
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
@@ -517,7 +539,19 @@ final class FlowLayouter {
           f.child = f.children.length;
         }
         if (f.child < f.children.length) {
-          _openChild(f, f.children[f.child++]);
+          final child = f.children[f.child];
+          // As larguras intrínsecas do filho primeiro, em unidades; ele abre
+          // depois delas.
+          if (_startWarm(
+            child,
+            f.ctx.absMax + f.contentLeft,
+            f.contentWidth,
+            null,
+          )) {
+            return;
+          }
+          f.child++;
+          _openChild(f, child);
         } else {
           _breakRulesOnClose(f);
           _closeBlock(f);
@@ -5532,6 +5566,154 @@ final class FlowLayouter {
     }
   }
 
+  /// Começa a medir em unidades as larguras intrínsecas da subárvore de
+  /// [box] (um bloco ou tabela num contêiner de [cw] px cuja área de
+  /// conteúdo começa [offset] px depois da borda esquerda da página), se
+  /// abri-lo pode pedi-las: [_keepInside] pede a área mínima do conteúdo
+  /// ([_minArea]) quando margens, bordas ou padding positivos estreitam a
+  /// área. Sem isso, a abertura mede de uma vez o conteúdo inteiro (o
+  /// capítulo, se é o `body` com margem) numa só unidade, fora da previsão
+  /// do paginador (Task 16b). Depois, [open] (ou, sem ele, o bloco pai
+  /// abre o filho na próxima unidade). `true` se começou.
+  ///
+  /// A condição é uma estimativa (antes de floats e margens negativas):
+  /// errar só muda quando se mede — o que não foi medido aqui é medido no
+  /// lugar, como antes, e medir a mais não muda o resultado (as larguras
+  /// intrínsecas não dependem da ordem; a tabela medida deixa o
+  /// [TableLayouter] com as mesmas larguras que a fase por célula de
+  /// [_advanceTable] daria; e [_settleWarm] não emite diagnóstico).
+  bool _startWarm(
+    LayoutBox box,
+    double offset,
+    double cw,
+    void Function()? open,
+  ) {
+    if (box is! BlockBox && box is! TableBox) return false;
+    if (box is BlockBox && box.kind == BlockKind.clearance) return false;
+    if (!cw.isFinite || _intrinsic.containsKey(box)) return false;
+    if (_warmed.contains(box)) return false;
+    final e = _edges(_own(box), cw);
+    if (!(offset + e.ml + e.bl + e.pl > _epsilon ||
+        e.ml > 0 ||
+        e.bl > 0 ||
+        e.pl > 0 ||
+        e.mr > 0 ||
+        e.br > 0 ||
+        e.pr > 0)) {
+      return false;
+    }
+    _warmed.add(box);
+    final w = _Warmup(box, open);
+    _settleWarm(w);
+    if (w.done) return false;
+    _warm = w;
+    return true;
+  }
+
+  /// Uma unidade de [w]: mede a caixa de texto do topo e avança até a
+  /// próxima; no fim, abre o que esperava ([_Warmup.open]).
+  void _warmStep(_Warmup w) {
+    if (w.done) {
+      _warm = null;
+      w.open?.call();
+      return;
+    }
+    final (box, _) = w.stack.removeLast();
+    _intrinsic[box] = _computeIntrinsic(box);
+    _settleWarm(w);
+  }
+
+  /// A pós-ordem de [_ensureIntrinsic], parada antes de cada caixa de
+  /// texto (o custo: uma unidade cada, [_Warmup.nextChars]); blocos e
+  /// tabelas (máximos e somas dos filhos já medidos) vão junto. Uma caixa
+  /// de texto com imagem ilegível ainda não relatada fica de fora — e com
+  /// ela os ancestrais —, para o `layout.imageUnreadable` sair na mesma
+  /// ordem de antes (medida no lugar, [_rewritten]).
+  void _settleWarm(_Warmup w) {
+    final stack = w.stack;
+    while (stack.isNotEmpty) {
+      final (box, ready) = stack.last;
+      if (_intrinsic.containsKey(box)) {
+        stack.removeLast();
+        continue;
+      }
+      if (!ready) {
+        stack.removeLast();
+        if (box is InlineContentBox && _rewriteReports(box)) continue;
+        stack.add((box, true));
+        for (final child in _intrinsicChildren(box)) {
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+            stack.add((child, false));
+          }
+        }
+        continue;
+      }
+      if (!_intrinsicChildren(box)
+          .every((c) => !_hasEntry(c) || _intrinsic.containsKey(c))) {
+        // Um filho ficou de fora: esta também.
+        stack.removeLast();
+        continue;
+      }
+      if (box is InlineContentBox) {
+        w.nextChars = _intrinsicChars(_rewritten(box));
+        return;
+      }
+      stack.removeLast();
+      _intrinsic[box] = _computeIntrinsic(box);
+    }
+    w.nextChars = 0;
+  }
+
+  /// [_rewritten] de [box] relataria uma imagem em linha ilegível.
+  bool _rewriteReports(InlineContentBox box) {
+    if (_rewrites.containsKey(box)) return false;
+    bool scan(List<InlineSegment> segments) {
+      for (final s in segments) {
+        if (s is AtomicSegment) {
+          final image = s.box;
+          if (image is ImageBox &&
+              _sizeOf(image) == null &&
+              !_unreadable.contains(image)) {
+            return true;
+          }
+        } else if (s is RubySegment && scan(s.base)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    return scan(box.segments);
+  }
+
+  /// Unidades UTF-16 que [_computeIntrinsic] mede em [box] (já reescrita):
+  /// o texto, duas vezes com átomos (mínima e máxima).
+  static int _intrinsicChars(InlineContentBox box) {
+    var n = 0;
+    var atomics = false;
+    void count(List<InlineSegment> segments) {
+      for (final s in segments) {
+        switch (s) {
+          case TextSegment(:final start, :final end):
+            n += end - start;
+          case GeneratedTextSegment(:final text):
+            n += text.length;
+          case RubySegment(:final base, :final annotation):
+            n += annotation.length;
+            count(base);
+          case AtomicSegment():
+            atomics = true;
+            n++;
+          default:
+            n++;
+        }
+      }
+    }
+
+    count(box.segments);
+    return math.max(1, atomics ? 2 * n : n);
+  }
+
   Iterable<LayoutBox> _intrinsicChildren(LayoutBox box) sync* {
     switch (box) {
       case BlockBox(:final children):
@@ -6460,6 +6642,25 @@ final class _Ctx {
   /// O conteúdo aparece como um item só, recortado numa página (átomo em
   /// linha, ou tabela dentro de célula ou de outro átomo).
   bool atomic = false;
+}
+
+/// Larguras intrínsecas de uma subárvore medidas em unidades
+/// ([FlowLayouter._startWarm]): a pós-ordem pendente, com uma caixa de
+/// texto pronta para medir no topo.
+final class _Warmup {
+  _Warmup(LayoutBox root, this.open) : stack = [(root, false)];
+
+  /// (caixa, filhos já empilhados).
+  final List<(LayoutBox, bool)> stack;
+
+  /// Abre o que esperava as larguras (a raiz do fluxo); `null`: o bloco
+  /// pai abre o filho na próxima unidade.
+  final void Function()? open;
+
+  /// Unidades UTF-16 que a próxima unidade mede.
+  int nextChars = 0;
+
+  bool get done => stack.isEmpty;
 }
 
 sealed class _Frame {

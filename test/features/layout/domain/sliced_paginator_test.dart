@@ -447,6 +447,41 @@ void main() {
       expect(got.start, expected.start);
     });
 
+    test('body com margem (Task 16b): refazer o capítulo da página 200 '
+        'em fatias ≤ orçamento + uma unidade, as mesmas linhas', () async {
+      const css = 'body{margin:1em} p{margin:0}';
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [
+        for (var i = 0; i < 5; i++) _chapter(130, 10, css: css),
+      ];
+      // Uma unidade: o maior parágrafo (todos iguais).
+      final unit = wordsForLines(10).length;
+      final p = _paginator(_Book(chapters), m, clock);
+      await _finish(p);
+      expect(p.index.length, greaterThan(200));
+      expect(p.pageIfReady(200), isNull);
+      PageContent? got;
+      var slices = 0;
+      while (got == null) {
+        final before = clock.elapsedMicros;
+        got = await p.preparePage(200);
+        slices++;
+        expect(clock.elapsedMicros - before, lessThanOrEqualTo(4000 + unit));
+        expect(slices, lessThan(10000));
+      }
+      final twinClock = FakeClock();
+      final twin = _paginator(
+        _Book(chapters),
+        FakeTextMeasurer(clock: twinClock),
+        twinClock,
+      );
+      await _finish(twin);
+      final expected = await twin.page(200);
+      expect(_textItems(got), _textItems(expected));
+      expect(got.start, expected.start);
+    });
+
     test(
       'pedido antes de um reconfigure: null (vale o último pedido)',
       () async {
@@ -549,5 +584,38 @@ void main() {
       }
       expect(p.budgetOverruns, 0);
     });
+
+    // Task 16b: com margem positiva no `body`, abrir o capítulo pede a
+    // largura mínima do conteúdo dele ([FlowLayouter] `_keepInside`): medida
+    // um parágrafo por unidade, não o capítulo inteiro numa fatia.
+    for (final (name, css) in [
+      ('body{margin:1em}', 'body{margin:1em} p{margin:0}'),
+      ('div{margin:1em} envolvendo tudo', 'body{margin:0} div{margin:1em}'),
+    ]) {
+      test('$name, 30 parágrafos de 500 caracteres: cada passo ≤ '
+          'orçamento + uma unidade, sem estouro', () async {
+        final clock = FakeClock();
+        final m = _Tracking(clock);
+        final paragraphs = List.filled(
+          30,
+          '<p>${List.filled(100, 'aaaa').join(' ')}</p>',
+        ).join();
+        final body = css.startsWith('body{margin:0} div')
+            ? '<div>$paragraphs</div>'
+            : paragraphs;
+        final p = _paginator(_Book([chapter(body, css: css)]), m, clock);
+        var worst = 0;
+        while (true) {
+          final before = clock.elapsedMicros;
+          final r = await p.step(target: const DocumentPosition(0, 0, 0));
+          final dt = clock.elapsedMicros - before;
+          if (dt > worst) worst = dt;
+          if (r == LayoutStep.complete) break;
+        }
+        // Orçamento (4.000) mais uma unidade (um parágrafo de ~500).
+        expect(worst, lessThanOrEqualTo(4000 + 500));
+        expect(p.budgetOverruns, 0);
+      });
+    }
   });
 }
