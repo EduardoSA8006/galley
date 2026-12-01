@@ -1,0 +1,749 @@
+// Controller do leitor (SP6, Task 17): estados, eventos, navegação em
+// `PageKey`, preferências e layout (só cor × repaginação), tamanho de tela
+// degenerado ou mudando, interação mais rápida que o layout, bordas do livro
+// e posição salva que não casa. Tudo sobre os fakes (`FakeFrameDriver`,
+// `FakeClock`, `InProcessChapterSource`).
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+
+import '../../../support/controller_harness.dart';
+import '../../../support/reader_fixture.dart';
+import '../../../support/scheduler_rig.dart' show kRigCss;
+
+const ReaderTheme _dark = ReaderTheme(
+  background: 0xFF000000,
+  text: 0xFFEEEEEE,
+  link: 0xFF88AAFF,
+);
+
+/// 3 capítulos de 100 linhas: 4 páginas cada (30 linhas por página).
+Future<EpubBook> _book({
+  int chapters = 3,
+  int lines = 100,
+  String css = kRigCss,
+  String Function(int spine)? body,
+}) => readerBook(
+  chapters: chapters,
+  linesPerChapter: lines,
+  css: css,
+  body: body,
+);
+
+ControllerHarness _harness({
+  GalleyLayout layout = const GalleyLayout(),
+  ReaderPreferences preferences = ReaderPreferences.none,
+  ProbeChapterSource Function(ChapterSource inner)? wrap,
+  Object? failSource,
+}) {
+  final h = ControllerHarness(
+    layout: layout,
+    preferences: preferences,
+    wrap: wrap,
+    failSource: failSource,
+  );
+  addTearDown(h.close);
+  return h;
+}
+
+/// Sonda cujo `chapter` lança sempre.
+final class _Unreadable extends ProbeChapterSource {
+  _Unreadable(super.inner) {
+    chapterError = const ResourceNotFoundException('OEBPS/ch.xhtml');
+  }
+}
+
+/// Sonda cujo `chapter` do capítulo [slow] só sai quando [gate] completa.
+final class _Gated extends ProbeChapterSource {
+  _Gated(super.inner, this.slow, {this.gate = true});
+  final int slow;
+  bool gate;
+
+  @override
+  Future<ChapterInput> chapter(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    while (spine == slow && gate) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return super.chapter(spine, priority: priority);
+  }
+}
+
+void main() {
+  group('estados', () {
+    test('idle → opening → ready; sem tamanho fica em opening', () async {
+      final book = await _book();
+      final h = _harness();
+      expect(h.state.status, isA<ReaderIdle>());
+      expect(h.state, ReaderState.initial);
+      final f = h.controller.open(book);
+      expect(h.state.status, isA<ReaderOpening>());
+      await f; // sem tamanho, o open devolve logo
+      for (var i = 0; i < 20; i++) {
+        await h.settle();
+        await h.driver.pump();
+      }
+      expect(h.state.status, isA<ReaderOpening>());
+      expect(h.sources, isEmpty, reason: 'o worker espera o tamanho');
+
+      h.controller.engineAttach(448, 624);
+      await h.untilReady();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.page, 0);
+      expect(h.state.position, const DocumentPosition(0, 0, 0));
+      expect(h.state.position!.href, readerChapterPath(0));
+      expect(h.state.chapter!.spineIndex, 0);
+      expect(h.state.isFirstPage, isTrue);
+      expect(h.state.estimatedTotalPages, greaterThan(0));
+      await h.settle();
+      expect(h.pageChanges.single.origin, PageChangeOrigin.program);
+      // A ordem dos estados.
+      final statuses = [for (final s in h.states) s.status.runtimeType];
+      expect(statuses.first, ReaderOpening);
+      expect(statuses.last, ReaderReady);
+    });
+
+    test('sourceFactory que lança NotAnEpubException → ReaderFailed', () async {
+      final book = await _book();
+      const error = NotAnEpubException('não é zip');
+      final h = _harness(failSource: error);
+      h.controller.engineAttach(448, 624);
+      await h.controller.open(book);
+      await h.settle();
+      final status = h.state.status;
+      expect(status, isA<ReaderFailed>());
+      expect((status as ReaderFailed).error, same(error));
+    });
+
+    test('worker que cai duas vezes → ReaderFailed e 1 workerFailed', () async {
+      final book = await _book(chapters: 6);
+      final h = _harness();
+      await h.openReady(book);
+      final inner = h.inners.single;
+      inner.crashForTest();
+      await h.settle();
+      expect(
+        h.diagnostics(DiagnosticCodes.readerWorkerRestarted),
+        hasLength(1),
+      );
+      inner.crashForTest();
+      await h.settle();
+      await h.drain();
+      final status = h.state.status;
+      expect(status, isA<ReaderFailed>());
+      expect((status as ReaderFailed).error, isA<WorkerFailedException>());
+      expect(h.diagnostics(DiagnosticCodes.readerWorkerFailed), hasLength(1));
+      // Parado: navegar não faz nada nem lança.
+      await h.run(h.controller.next);
+      expect(h.state.status, isA<ReaderFailed>());
+    });
+  });
+
+  group('navegação e eventos', () {
+    test('open(at:) → restore; next → program, page + 1, href', () async {
+      final book = await _book();
+      final h = _harness();
+      final at = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      await h.openReady(book, at: at);
+      await h.settle();
+      expect(h.pageChanges.single.origin, PageChangeOrigin.restore);
+      expect(h.state.position, at);
+      final page = h.state.page!;
+      expect(h.currentPage, const PageKey(1, 0, 0));
+
+      await h.run(h.controller.next);
+      expect(h.pageChanges, hasLength(2));
+      final last = h.pageChanges.last;
+      expect(last.origin, PageChangeOrigin.program);
+      expect(last.page, page + 1);
+      expect(last.position.href, readerChapterPath(1));
+      expect(h.state.page, page + 1);
+      expect(h.currentPage, const PageKey(1, 1, 0));
+    });
+
+    test('próxima na última página: nada, isLastPage', () async {
+      final book = await _book(chapters: 2);
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      for (var i = 0; i < 20 && !h.state.isLastPage; i++) {
+        await h.run(h.controller.next);
+      }
+      expect(h.state.isLastPage, isTrue);
+      final events = h.pageChanges.length;
+      final key = h.currentPage;
+      await h.run(h.controller.next);
+      expect(h.pageChanges, hasLength(events));
+      expect(h.currentPage, key);
+      expect(h.state.isLastPage, isTrue);
+      expect(h.state.pagesLeftInChapter, 0);
+      // Anterior na primeira.
+      await h.run(() => h.controller.goToSpine(0));
+      expect(h.state.isFirstPage, isTrue);
+      final n = h.pageChanges.length;
+      await h.run(h.controller.previous);
+      expect(h.pageChanges, hasLength(n));
+    });
+
+    test('lado a lado por capítulo: (0,1) → (2,·) → (3,4)', () async {
+      final book = await _book(
+        chapters: 2,
+        body: (i) => '<p>${wordsForLines(i == 0 ? 75 : 45)}</p>',
+      );
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.spread));
+      await h.openReady(book, width: 896);
+      await h.drain();
+      final paginator = readerPaginatorOf(h.controller)!;
+      expect(paginator.index.pageCountOf(0), 3);
+      expect(paginator.index.pageCountOf(1), 2);
+      final session = h.engine.session!;
+      expect(session.currentView, (
+        left: const PageKey(0, 0, 0),
+        right: const PageKey(0, 1, 0),
+      ));
+      await h.run(h.controller.next);
+      expect(session.currentView, (left: const PageKey(0, 2, 0), right: null));
+      await h.run(h.controller.next);
+      expect(session.currentView, (
+        left: const PageKey(1, 0, 0),
+        right: const PageKey(1, 1, 0),
+      ));
+      expect(h.state.isLastPage, isTrue);
+      await h.settle();
+      expect(h.pageChanges, hasLength(3));
+    });
+
+    test(
+      'goToTocEntry com fragmento → a página que mostra o elemento',
+      () async {
+        final book = await _book(
+          body: (i) => i == 1
+              ? '<p>${wordsForLines(60)}</p><p id="nota">nota aqui</p>'
+                    '<p>${wordsForLines(30)}</p>'
+              : '<p>${wordsForLines(100)}</p>',
+        );
+        final h = _harness();
+        await h.openReady(book);
+        await h.run(
+          () => h.controller.goToTocEntry(
+            NavPoint(label: '', path: readerChapterPath(1), fragment: 'nota'),
+          ),
+        );
+        final node = await h.source.nodeOfId(1, 'nota');
+        final paginator = readerPaginatorOf(h.controller)!;
+        expect(h.currentPage!.spine, 1);
+        expect(h.globalPage, paginator.pageOf(DocumentPosition(1, node!, 0)));
+        expect(h.state.position!.spineIndex, 1);
+        // Sem fragmento: início do item; caminho desconhecido: nada.
+        await h.run(
+          () => h.controller.goToTocEntry(
+            NavPoint(label: '', path: readerChapterPath(2)),
+          ),
+        );
+        expect(h.currentPage, const PageKey(2, 0, 0));
+        await h.run(
+          () => h.controller.goToTocEntry(NavPoint(label: '', path: 'x.xhtml')),
+        );
+        expect(h.currentPage, const PageKey(2, 0, 0));
+      },
+    );
+
+    test(
+      'I2: o ocioso termina os capítulos anteriores, a PageKey fica',
+      () async {
+        final book = await _book(chapters: 4);
+        final h = _harness();
+        h.controller.engineAttach(448, 624);
+        final open = h.controller.open(
+          book,
+          at: DocumentPosition(3, 0, 0, href: readerChapterPath(3)),
+        );
+        await h.untilReady();
+        await open;
+        final key = h.currentPage;
+        expect(key, const PageKey(3, 0, 0));
+        // Os capítulos 0–2 ainda não foram paginados: no índice, a página
+        // na tela é a 0 (o número exibido já vem da estimativa).
+        final before = h.globalPage!;
+        expect(before, lessThan(12));
+        await h.drain();
+        expect(readerPaginatorOf(h.controller)!.complete, isTrue);
+        expect(h.currentPage, key);
+        expect(h.globalPage, 12);
+        expect(h.state.page, 12);
+        expect(h.state.pageIsEstimate, isFalse);
+      },
+    );
+
+    test('focusScroll com as três origens', () async {
+      final book = await _book();
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      var n = h.pageChanges.length;
+      for (final (i, origin) in [
+        (1, PageChangeOrigin.gesture),
+        (2, PageChangeOrigin.program),
+        (3, PageChangeOrigin.accessibility),
+      ]) {
+        final key = PageKey(0, i, session.generation);
+        final top = paginator.positionOf(i);
+        session.focusScroll(top, [key], origin: origin);
+        await h.settle();
+        expect(h.pageChanges, hasLength(++n));
+        expect(h.pageChanges.last.origin, origin);
+        expect(h.currentPage, key);
+        expect(h.state.position, top);
+        expect(h.state.position!.href, readerChapterPath(0));
+      }
+      // A mesma faixa no topo: sem evento.
+      session.focusScroll(paginator.positionOf(3), [
+        PageKey(0, 3, session.generation),
+      ], origin: PageChangeOrigin.gesture);
+      await h.settle();
+      expect(h.pageChanges, hasLength(n));
+    });
+  });
+
+  group('preferências e layout', () {
+    test('layout = margens 40 → posição mantida, geração + 1', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(
+        book,
+        at: DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+      await h.run(h.controller.next);
+      final position = h.state.position;
+      final key = h.currentPage!;
+      h.controller.layout = const GalleyLayout(margins: PageInsets.all(40));
+      await h.drain();
+      expect(h.state.position, position);
+      expect(h.state.position!.href, readerChapterPath(1));
+      expect(h.currentPage!.generation, key.generation + 1);
+      expect(readerPaginatorOf(h.controller)!.config.margins.top, 40);
+      expect(h.state.status, isA<ReaderReady>());
+    });
+
+    test('tema claro → escuro só troca cor; fontSize 1,2 repagina', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final measurer = h.measurer as FakeTextMeasurer;
+      final calls = measurer.layoutCalls;
+      final key = h.currentPage!;
+      final store = h.engine.pages!;
+      final before = store.snapshotOf(key)!;
+      expect(before.colorGeneration, 0);
+
+      h.controller.preferences = const ReaderPreferences(
+        theme: Preference(_dark),
+      );
+      await h.drain();
+      expect(measurer.layoutCalls, calls, reason: 'só cor: nada medido');
+      expect(h.currentPage, key);
+      final after = store.snapshotOf(key)!;
+      expect(after.colorGeneration, 1);
+      expect(identical(after.content, before.content), isTrue);
+      expect(after.colors.textColor(0), isNot(before.colors.textColor(0)));
+      expect(h.engine.paintContext.fallbackBackground, _dark.background);
+      expect(h.engine.paintContext.fallbackText, _dark.text);
+      expect(h.source.restyleEnvironments.last.colorScheme, ColorScheme.dark);
+
+      h.controller.preferences = const ReaderPreferences(
+        theme: Preference(_dark),
+        fontSize: Preference(1.2),
+      );
+      await h.drain();
+      expect(measurer.layoutCalls, greaterThan(calls));
+      expect(h.currentPage!.generation, key.generation + 1);
+      expect(h.state.status, isA<ReaderReady>());
+    });
+
+    test('fontSize NaN → 1 invalidPreference e layout igual', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final key = h.currentPage;
+      final restyles = h.source.restylePreferences.length;
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(double.nan),
+      );
+      await h.drain();
+      expect(
+        h.diagnostics(DiagnosticCodes.readerInvalidPreference),
+        hasLength(1),
+      );
+      expect(h.currentPage, key);
+      expect(h.source.restylePreferences, hasLength(restyles));
+      expect(h.controller.preferences, ReaderPreferences.none);
+    });
+
+    test('I6: @media pela largura da página e do lado a lado', () async {
+      final book = await _book(
+        css: '$kRigCss @media (min-width: 600px) { p { font-size: 30px } }',
+      );
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      expect(h.sources.single.inner, isA<InProcessChapterSource>());
+      h.controller.engineAttach(800, 624);
+      await h.drain();
+      expect(h.source.restyleEnvironments.last.pageWidth, 800);
+      final snap = h.engine.pages!.snapshotOf(h.currentPage!)!;
+      final para = snap.content.paragraphs.first;
+      expect(para.spec.runs.first.style.fontSize, 30);
+
+      h.controller.layout = const GalleyLayout(mode: ReadingMode.spread);
+      h.controller.engineAttach(1600, 624);
+      await h.drain();
+      expect(h.source.restyleEnvironments.last.pageWidth, 800);
+      expect(readerPaginatorOf(h.controller)!.config.pageWidth, 800);
+    });
+
+    test('três preferências seguidas: só a última', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final restyles = h.source.restylePreferences.length;
+      const last = ReaderPreferences(fontSize: Preference(1.3));
+      h.controller
+        ..preferences = const ReaderPreferences(fontSize: Preference(1.1))
+        ..preferences = const ReaderPreferences(fontSize: Preference(1.2))
+        ..preferences = last;
+      await h.drain();
+      expect(h.source.restylePreferences.skip(restyles), [last]);
+      expect(h.state.status, isA<ReaderReady>());
+    });
+  });
+
+  group('Review Focus', () {
+    test('50 next() antes de pronto → página 50; um PageChanged', () async {
+      final book = await _book(chapters: 5, lines: 400);
+      final h = _harness();
+      h.controller.engineAttach(448, 624);
+      final open = h.controller.open(book);
+      final turns = [for (var i = 0; i < 50; i++) h.controller.next()];
+      await h.untilReady();
+      await open;
+      await Future.wait(turns);
+      await h.drain();
+      expect(h.globalPage, 50);
+      expect(h.state.page, 50);
+      await h.settle();
+      expect(h.pageChanges, hasLength(1));
+    });
+
+    test('dispose durante o open: sem exceção, worker encerrado', () async {
+      final book = await _book();
+      final h = _harness();
+      h.controller.engineAttach(448, 624);
+      final open = h.controller.open(book);
+      await h.settle();
+      await h.driver.pump();
+      h.controller.dispose();
+      await open;
+      await h.settle();
+      expect(h.sources.every((s) => s.disposed), isTrue);
+      expect(readerEngineOf(h.controller).session, isNull);
+    });
+
+    test('open de outro livro descarta o anterior; dispose libera', () async {
+      final a = await _book();
+      final b = await _book(chapters: 2);
+      final h = _harness();
+      await h.openReady(a);
+      await h.drain();
+      final first = h.sources.single;
+      final store = h.engine.pages!;
+      expect(store.debugRetained, greaterThan(0));
+      final open = h.controller.open(b);
+      expect(first.disposed, isTrue);
+      expect(store.debugRetained, 0);
+      await h.untilReady();
+      await open;
+      expect(h.sources, hasLength(2));
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.chapter!.spineIndex, 0);
+      final second = h.engine.pages!;
+      h.controller.dispose();
+      await h.settle();
+      expect(h.sources.last.disposed, isTrue);
+      expect(second.debugRetained, 0);
+      expect(h.engine.pages, isNull);
+    });
+
+    test('rotação durante a abertura: pronto, posição mantida', () async {
+      final book = await _book();
+      final h = _harness();
+      final at = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      h.controller.engineAttach(448, 624);
+      final open = h.controller.open(book, at: at);
+      await h.settle();
+      await h.driver.pump();
+      h.controller.engineAttach(624, 448);
+      await h.untilReady();
+      await open;
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.position, at);
+      expect(h.currentPage!.spine, 1);
+      expect(readerPaginatorOf(h.controller)!.config.pageWidth, 624);
+      expect(h.source.restyleEnvironments.last.pageWidth, 624);
+    });
+
+    test('goTo longe durante a repaginação: vale o goTo', () async {
+      final book = await _book(chapters: 4);
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      h.controller.layout = const GalleyLayout(margins: PageInsets.all(40));
+      await h.settle();
+      await h.driver.pump();
+      final far = DocumentPosition(3, 0, 0, href: readerChapterPath(3));
+      await h.run(() => h.controller.goTo(far));
+      expect(h.state.position, far);
+      expect(h.currentPage!.spine, 3);
+      expect(h.currentPage!.generation, 1);
+      await h.settle();
+      expect(h.pageChanges.last.origin, PageChangeOrigin.program);
+      expect(h.pageChanges.last.position, far);
+    });
+
+    test('tamanho 0×0, NaN e depois 448×624 → pronto', () async {
+      final book = await _book();
+      final h = _harness();
+      h.controller.engineAttach(0, 0);
+      final open = h.controller.open(book);
+      await h.settle();
+      await h.driver.pump(frames: 3);
+      h.controller.engineAttach(double.nan, 600);
+      await h.settle();
+      await h.driver.pump(frames: 3);
+      h.controller.engineAttach(448, 624);
+      await h.untilReady();
+      await open;
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(readerPaginatorOf(h.controller)!.config.pageWidth, 448);
+      expect(h.currentPage!.generation, greaterThan(0));
+      expect(h.state.position, const DocumentPosition(0, 0, 0));
+    });
+
+    test('mudar o tamanho durante um reconfigure mantém a posição', () async {
+      final book = await _book();
+      final h = _harness();
+      final at = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      await h.openReady(book, at: at);
+      await h.drain();
+      h.controller.layout = const GalleyLayout(margins: PageInsets.all(40));
+      await h.settle();
+      await h.driver.pump();
+      h.controller.engineAttach(600, 800);
+      await h.settle();
+      await h.driver.pump();
+      h.controller.engineAttach(500, 700);
+      await h.drain();
+      expect(h.state.position, at);
+      expect(h.currentPage!.spine, 1);
+      expect(readerPaginatorOf(h.controller)!.config.pageWidth, 500);
+      expect(h.state.status, isA<ReaderReady>());
+    });
+
+    test('livro sem página legível → pronto, vazio, nada a virar', () async {
+      final book = await _book();
+      final h = _harness(wrap: _Unreadable.new);
+      await h.openReady(book);
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.estimatedTotalPages, 0);
+      expect(h.state.isFirstPage && h.state.isLastPage, isTrue);
+      expect(h.currentPage, isNull);
+      await h.run(h.controller.next);
+      expect(h.currentPage, isNull);
+      await h.settle();
+      expect(h.pageChanges, isEmpty);
+    });
+
+    test('capítulo de 0 páginas no meio: next atravessa', () async {
+      final book = await _book(
+        chapters: 3,
+        body: (i) => i == 1 ? '<div></div>' : '<p>${wordsForLines(30)}</p>',
+      );
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      expect(readerPaginatorOf(h.controller)!.index.pageCountOf(1), 0);
+      await h.run(h.controller.next);
+      expect(h.currentPage, const PageKey(2, 0, 0));
+      expect(h.state.isLastPage, isTrue);
+      await h.run(h.controller.previous);
+      expect(h.currentPage, const PageKey(0, 0, 0));
+    });
+
+    test(
+      'nó além do capítulo → início do capítulo, 1 positionMismatch',
+      () async {
+        final book = await _book();
+        final h = _harness();
+        await h.openReady(
+          book,
+          at: DocumentPosition(1, 999999, 0, href: readerChapterPath(1)),
+        );
+        expect(h.state.position, const DocumentPosition(1, 0, 0));
+        expect(h.state.position!.href, readerChapterPath(1));
+        expect(h.currentPage, const PageKey(1, 0, 0));
+        expect(
+          h.diagnostics(DiagnosticCodes.readerPositionMismatch),
+          hasLength(1),
+        );
+      },
+    );
+  });
+
+  group('isRepaginating', () {
+    Future<void> slow(
+      WidgetTester tester,
+      Future<void> Function(ControllerHarness h) request, {
+      Future<void> Function(ControllerHarness h)? prepare,
+      bool gated = true,
+    }) async {
+      final book = (await tester.runAsync(
+        () => _book(chapters: 4, lines: 100),
+      ))!;
+      final h = ControllerHarness(
+        wrap: (inner) => _Gated(inner, 3, gate: gated),
+      )..settler = tester.pump;
+      // Pronto no início (os capítulos 0–2 carregam; o 3 fica preso).
+      await h.openReady(book);
+      await prepare?.call(h);
+      expect(h.state.isRepaginating, isFalse);
+      unawaited(request(h));
+      await tester.pump(const Duration(milliseconds: 299));
+      // O worker está preso: a fatia espera por ele (sem `await`, o relógio
+      // falso não andaria).
+      unawaited(h.driver.pump());
+      await tester.pump();
+      expect(h.state.isRepaginating, isFalse);
+      await tester.pump(const Duration(milliseconds: 2));
+      expect(h.state.isRepaginating, isTrue);
+      (h.source as _Gated).gate = false;
+      for (var i = 0; i < 2000 && h.state.isRepaginating; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        unawaited(h.driver.pump());
+      }
+      expect(h.state.isRepaginating, isFalse);
+      expect(h.currentPage!.spine, 3);
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('goTo longe', (tester) async {
+      await slow(
+        tester,
+        (h) => h.controller.goTo(
+          DocumentPosition(3, 0, 0, href: readerChapterPath(3)),
+        ),
+      );
+    });
+
+    testWidgets('goToTocEntry', (tester) async {
+      await slow(
+        tester,
+        (h) => h.controller.goToTocEntry(
+          NavPoint(label: '', path: readerChapterPath(3)),
+        ),
+      );
+    });
+
+    testWidgets('next para um capítulo que ainda não chegou', (tester) async {
+      /// Fatias sem esperar por elas (o worker preso seguraria o `await`).
+      Future<void> until(ControllerHarness h, bool Function() test) async {
+        for (var i = 0; i < 5000 && !test(); i++) {
+          unawaited(h.driver.pump());
+          await tester.pump(const Duration(milliseconds: 1));
+        }
+        expect(test(), isTrue);
+      }
+
+      await slow(
+        tester,
+        gated: false,
+        prepare: (h) async {
+          // O livro inteiro paginado com o capítulo 3 livre; a leitura volta
+          // ao começo (o 3 sai da memória) e o 3 passa a demorar.
+          await h.drain();
+          await h.run(() => h.controller.goToSpine(0));
+          (h.source as _Gated).gate = true;
+          unawaited(h.controller.goToSpine(2));
+          await until(h, () => h.currentPage == const PageKey(2, 0, 0));
+          for (var i = 1; i < 4; i++) {
+            unawaited(h.controller.next());
+            await until(h, () => h.currentPage == PageKey(2, i, 0));
+          }
+        },
+        (h) => h.controller.next(),
+      );
+    });
+  });
+
+  test('controller sem livro: navegar e dispose não lançam', () async {
+    final c = GalleyController();
+    expect(c.value, ReaderState.initial);
+    await c.next();
+    await c.previous();
+    await c.goToSpine(3);
+    c.preferences = const ReaderPreferences(fontSize: Preference(1.5));
+    c.layout = const GalleyLayout(mode: ReadingMode.spread);
+    expect(c.layout.mode, ReadingMode.spread);
+    c.dispose();
+  });
+
+  test('layoutConfigOf leva modo, margens, espaço e reservas', () {
+    const l = GalleyLayout(
+      mode: ReadingMode.spread,
+      margins: PageInsets.all(10),
+      spreadGap: 20,
+      fallbackFamilies: ['A'],
+    );
+    final c = layoutConfigOf(l, 820, 600);
+    expect(c.mode, ReadingMode.spread);
+    expect(c.pageWidth, 400);
+    expect(c.margins, const PageInsets.all(10));
+    expect(c.fonts.fallbackFamilies, ['A']);
+    expect(
+      l,
+      const GalleyLayout(
+        mode: ReadingMode.spread,
+        margins: PageInsets.all(10),
+        spreadGap: 20,
+        fallbackFamilies: ['A'],
+      ),
+    );
+    expect(layoutConfigOf(const GalleyLayout(), 0, double.nan).pageWidth, 1);
+  });
+}

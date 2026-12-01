@@ -1,0 +1,809 @@
+/// A sessão de leitura de um livro aberto (SP6 §8.2, §8.4, §8.14.3–4; Task
+/// 17): o que se lê — estado, navegação e eventos —, tudo em `PageKey`
+/// (capítulo, página local, geração). O número global de página só é
+/// calculado na hora de falar com o paginador (`firstPageOfChapter(spine) +
+/// local`) e no estado exibido.
+library;
+
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
+import 'package:galley/src/features/container/domain/models/spine.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart';
+
+/// Um pedido de navegação ainda não atendido: a partir de [base] (ou da
+/// página na tela, se `null`), andar [delta] vistas. Pedidos seguidos se
+/// fundem: `next`/`previous` somam ao [delta]; `goTo` troca a [base] e zera
+/// o [delta] (vale o último).
+final class _Request {
+  _Request(this.base, this.delta, this.origin);
+
+  DocumentPosition? base;
+  int delta;
+
+  /// Origem do `PageChanged` (`null`: manter a posição numa repaginação,
+  /// sem evento).
+  PageChangeOrigin? origin;
+
+  final List<Completer<bool>> waiters = [];
+
+  void complete(bool changed) {
+    for (final w in waiters) {
+      if (!w.isCompleted) w.complete(changed);
+    }
+    waiters.clear();
+  }
+}
+
+/// Resultado de andar uma vista.
+enum _Move { ok, unknown, edge }
+
+/// Resultado da resolução de um pedido.
+sealed class _Resolution {
+  const _Resolution();
+}
+
+/// Falta layout: mirar em [focus] e esperar.
+final class _Waiting extends _Resolution {
+  const _Waiting(this.focus);
+  final DocumentPosition focus;
+}
+
+/// A vista que começa em [key].
+final class _Target extends _Resolution {
+  const _Target(this.key);
+  final PageKey key;
+}
+
+/// O livro não tem página nenhuma.
+final class _NoPages extends _Resolution {
+  const _NoPages();
+}
+
+/// Estado, navegação e eventos de um livro aberto.
+///
+/// **Vistas:** uma página ([ReadingMode.singlePage], e cada faixa em
+/// [ReadingMode.scroll]) ou um par **por capítulo** no lado a lado (a
+/// página local par abre a vista; capítulo ímpar termina com um lado só).
+/// [currentPage] é a página que abre a vista na tela.
+///
+/// **Navegação:** [turn] anda ±n vistas; `goTo` (pela [request]) mira numa
+/// posição. A página na tela fica até a vista pedida estar pronta — o
+/// conteúdo no paginador **e** os parágrafos de pintura dela na
+/// [PageStore]; enquanto isso, a pedida vira o foco do agendador e, depois
+/// de [repaginatingDelay], o estado diz `isRepaginating`. Pedidos que
+/// chegam antes de a vista ficar pronta se fundem (vale o último). Na borda
+/// do livro, nada acontece.
+///
+/// **Eventos:** um [PageChanged] por troca real de página (a abertura
+/// emite com a origem dada a [start]); numa repaginação a posição é
+/// mantida e não há evento.
+final class ReaderSession {
+  /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
+  /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
+  /// [state] muda.
+  ReaderSession({
+    required this._paginator,
+    required LayoutScheduler scheduler,
+    required PageStore pages,
+    required List<SpineItem> spine,
+    List<NavPoint> toc = const [],
+    this._onStateChanged,
+    DiagnosticSink? sink,
+    this.repaginatingDelay = kRepaginatingDelay,
+  }) : _scheduler = scheduler,
+       _pages = pages,
+       _spine = spine,
+       _hrefs = [for (final s in spine) s.item.path],
+       _toc = _deepestTocEntries(spine, toc),
+       _sink = sink ?? const NullDiagnosticSink() {
+    _subscriptions = [
+      scheduler.changes.listen((_) => _evaluate()),
+      pages.changes.listen((_) => _evaluate()),
+    ];
+  }
+
+  final BookPaginator _paginator;
+  final LayoutScheduler _scheduler;
+  final PageStore _pages;
+  final List<SpineItem> _spine;
+  final List<String> _hrefs;
+  final Map<int, NavPoint> _toc;
+  final void Function()? _onStateChanged;
+  final DiagnosticSink _sink;
+  late final List<StreamSubscription<void>> _subscriptions;
+
+  /// Quanto um pedido espera antes de `isRepaginating`.
+  final Duration repaginatingDelay;
+
+  final StreamController<ReaderEvent> _events =
+      StreamController<ReaderEvent>.broadcast();
+
+  ReaderStatus _status = const ReaderOpening();
+  int _generation = 0;
+
+  /// A vista na tela (a página que a abre), da geração [_generation] ou de
+  /// uma anterior enquanto a repaginação não termina.
+  PageKey? _current;
+
+  /// As páginas da vista na tela e das vizinhas (as últimas calculadas).
+  List<PageKey> _view = const [];
+  List<PageKey> _previousView = const [];
+  List<PageKey> _nextView = const [];
+
+  /// A posição de leitura (com `href`).
+  DocumentPosition _anchor = const DocumentPosition(0, 0, 0);
+
+  _Request? _request;
+  PageChangeOrigin _openOrigin = PageChangeOrigin.program;
+  bool _started = false;
+  bool _empty = false;
+  bool _repaginating = false;
+  Timer? _repaginatingTimer;
+
+  /// Entre [beginReconfigure] e [reconfigured].
+  bool _paused = false;
+
+  bool _evaluating = false;
+  bool _again = false;
+  bool _disposed = false;
+
+  ReaderState _state = const ReaderState(status: ReaderOpening());
+
+  /// Último foco pedido ao agendador (não repete o mesmo).
+  DocumentPosition? _focusTarget;
+  List<int> _focusWant = const [];
+
+  /// Última montagem pedida à loja (não repete a mesma).
+  List<PageKey> _mountCurrent = const [];
+  List<PageKey> _mountNeighbors = const [];
+
+  List<(PageKey, ui.Rect)> _geometry = const [];
+
+  /// O estado atual.
+  ReaderState get state => _state;
+
+  /// Os eventos (assíncronos).
+  Stream<ReaderEvent> get events => _events.stream;
+
+  /// Geração da configuração de layout atual.
+  int get generation => _generation;
+
+  /// A página que abre a vista na tela (`null` antes de pronta, ou num
+  /// livro sem páginas).
+  PageKey? get currentPage => _current;
+
+  /// As páginas da vista na tela por lado: no lado a lado a que abre fica à
+  /// esquerda (à direita em `rtl`); com uma página só, à esquerda.
+  ({PageKey? left, PageKey? right}) get currentView {
+    final view = _view;
+    if (view.isEmpty) return (left: null, right: null);
+    if (_paginator.config.mode != ReadingMode.spread) {
+      return (left: view.first, right: null);
+    }
+    final open = view.first;
+    final close = view.length > 1 ? view[1] : null;
+    return _paginator.direction == PageProgressionDirection.rtl
+        ? (left: close, right: open)
+        : (left: open, right: close);
+  }
+
+  /// As páginas montadas para a tela: vista anterior, atual e seguinte (as
+  /// que já existem), em ordem de leitura.
+  List<PageKey> get mountedPages =>
+      List.unmodifiable([..._previousView, ..._view, ..._nextView]);
+
+  /// A última geometria registrada pelas vistas (página → retângulo na
+  /// área do leitor).
+  List<(PageKey, ui.Rect)> get viewGeometry => _geometry;
+
+  /// Começa a sessão em [anchor] (já resolvida contra o spine, com
+  /// `href`), com [delta] vistas pedidas antes de haver sessão; a abertura
+  /// emite um `PageChanged` com [origin].
+  void start(
+    DocumentPosition anchor, {
+    required PageChangeOrigin origin,
+    int delta = 0,
+  }) {
+    if (_disposed || _started) return;
+    _started = true;
+    _openOrigin = origin;
+    _anchor = _withHref(anchor);
+    _request = _Request(_anchor, delta, origin);
+    _evaluate();
+  }
+
+  /// Anda [deltaViews] vistas (negativo: para trás). Completa com `true`
+  /// se a página na tela mudou por este pedido; `false` na borda do livro,
+  /// se outro pedido o superou, ou se a sessão acabou.
+  Future<bool> turn(int deltaViews, PageChangeOrigin origin) {
+    if (_disposed || _status is ReaderFailed) return Future.value(false);
+    final completer = Completer<bool>();
+    final request = _request;
+    if (request != null) {
+      request
+        ..delta += deltaViews
+        ..origin = origin
+        ..waiters.add(completer);
+    } else {
+      _request = _Request(_current == null ? _anchor : null, deltaViews, origin)
+        ..waiters.add(completer);
+    }
+    _evaluate();
+    return completer.future;
+  }
+
+  /// Vai para [position] (já resolvida contra o spine). Completa como
+  /// [turn].
+  Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
+    if (_disposed || _status is ReaderFailed) return Future.value(false);
+    final completer = Completer<bool>();
+    _request?.complete(false);
+    _request = _Request(_withHref(position), 0, origin)..waiters.add(completer);
+    _evaluate();
+    return completer.future;
+  }
+
+  /// Uma interação do usuário: emite [ReaderInteraction].
+  void reportInteraction(InteractionKind kind) {
+    if (_disposed) return;
+    _events.add(ReaderInteraction(kind: kind));
+  }
+
+  /// Rolagem contínua: o topo visível é [top] e as faixas visíveis são
+  /// [visible] (em ordem). A posição passa a ser [top]; se a primeira
+  /// faixa visível mudou, emite `PageChanged(origin)`.
+  void focusScroll(
+    DocumentPosition top,
+    List<PageKey> visible, {
+    required PageChangeOrigin origin,
+  }) {
+    if (_disposed || _paused || _status is! ReaderReady) return;
+    final keys = [
+      for (final k in visible)
+        if (k.generation == _generation) k,
+    ];
+    if (keys.isEmpty) return;
+    _request?.complete(false);
+    _request = null;
+    _stopRepaginating();
+    final previous = _current;
+    _current = keys.first;
+    _anchor = _withHref(top);
+    _view = keys;
+    _refreshNeighbors();
+    _mount();
+    _focus(_anchor, _wantOf(mountedPages));
+    if (previous == null || !_samePage(previous, keys.first)) {
+      _emitPageChanged(origin);
+    }
+    _publish();
+  }
+
+  /// As vistas registram onde cada página está na área do leitor (para
+  /// os ganchos do SP7).
+  void setViewGeometry(List<(PageKey page, ui.Rect rectInViewport)> pages) {
+    _geometry = List.unmodifiable(pages);
+  }
+
+  /// O paginador vai ser reconfigurado: até [reconfigured], a sessão não
+  /// olha o índice (os números de página vão mudar) e a loja não busca
+  /// páginas novas; a página na tela fica. Um pedido relativo à página na
+  /// tela passa a partir da posição de leitura.
+  void beginReconfigure() {
+    if (_disposed) return;
+    _paused = true;
+    _pages.layoutGeneration = -1;
+    final request = _request;
+    if (request == null) {
+      _request = _Request(_anchor, 0, null);
+    } else {
+      request.base ??= _anchor;
+    }
+    _startRepaginating();
+  }
+
+  /// O paginador foi reconfigurado (geração [generation]): a sessão mira
+  /// na posição mantida; a página na tela fica até a nova estar pronta.
+  void reconfigured(int generation) {
+    if (_disposed) return;
+    _paused = false;
+    _generation = generation;
+    _pages.layoutGeneration = generation;
+    _focusTarget = null;
+    final request = _request;
+    if (request == null) {
+      _request = _Request(_anchor, 0, null);
+    } else {
+      request.base ??= _anchor;
+    }
+    _evaluate();
+  }
+
+  /// O leitor falhou: nenhum pedido é mais atendido.
+  void fail(GalleyException error) {
+    if (_disposed) return;
+    _status = ReaderFailed(error);
+    _request?.complete(false);
+    _request = null;
+    _stopRepaginating();
+    _publish();
+  }
+
+  /// Encerra a sessão (idempotente). Não descarta paginador, agendador nem
+  /// loja (são do dono).
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final s in _subscriptions) {
+      unawaited(s.cancel());
+    }
+    _repaginatingTimer?.cancel();
+    _request?.complete(false);
+    _request = null;
+    unawaited(_events.close());
+  }
+
+  // ------------------------------------------------------------ resolução
+
+  void _evaluate() {
+    if (_disposed || !_started) return;
+    if (_evaluating) {
+      _again = true;
+      return;
+    }
+    _evaluating = true;
+    try {
+      var guard = 0;
+      do {
+        _again = false;
+        _step();
+      } while (_again && !_disposed && ++guard < 64);
+    } finally {
+      _evaluating = false;
+    }
+    if (!_disposed) _publish();
+  }
+
+  void _step() {
+    if (_status is ReaderFailed || _paused) return;
+    final current = _current;
+    if (current != null && current.generation == _generation) {
+      // O índice cresce: as vizinhas podem ter aparecido.
+      _refreshView();
+    }
+    final request = _request;
+    if (request == null) {
+      if (_status is ReaderReady) {
+        _mount();
+        _focus(_anchor, _wantOf(mountedPages));
+      }
+      return;
+    }
+    switch (_resolve(request)) {
+      case _Waiting(:final focus):
+        _focus(focus, const []);
+        _mount();
+        _startRepaginating();
+      case _NoPages():
+        _request = null;
+        request.complete(false);
+        _empty = true;
+        _current = null;
+        _view = _previousView = _nextView = const [];
+        _anchor = _withHref(request.base ?? _anchor);
+        _status = const ReaderReady();
+        _stopRepaginating();
+      case _Target(:final key):
+        _toward(request, key);
+    }
+  }
+
+  /// O pedido resolveu para a vista que começa em [key]: troca se ela está
+  /// pronta; senão pede e espera.
+  void _toward(_Request request, PageKey key) {
+    final current = _current;
+    if (current != null &&
+        _status is ReaderReady &&
+        current.generation == _generation &&
+        _samePage(current, key)) {
+      // Já na tela (borda do livro, ou goTo na mesma página).
+      _request = null;
+      if (request.base != null && request.delta == 0) {
+        _anchor = _withHref(request.base!);
+      }
+      request.complete(false);
+      _stopRepaginating();
+      _mount();
+      _focus(_anchor, _wantOf(mountedPages));
+      return;
+    }
+    final view = _viewKeys(key);
+    final target = request.base != null && request.delta == 0
+        ? request.base!
+        : _positionOf(key);
+    if (view == null) {
+      // A página que fecha o par ainda não saiu do paginador.
+      _focus(target, [?_globalOf(key)]);
+      _mount(target: [key]);
+      _startRepaginating();
+      return;
+    }
+    // Só a vista pedida: as vizinhas dela vêm depois da troca (uma vizinha
+    // cujo capítulo espera o worker não atrasa a página pedida).
+    _focus(target, _wantOf(view));
+    _mount(target: view);
+    final ready = view.every((k) => _pages.snapshotOf(k) != null);
+    if (!ready) {
+      _startRepaginating();
+      return;
+    }
+    _commit(request, key, view, target);
+  }
+
+  void _commit(
+    _Request request,
+    PageKey key,
+    List<PageKey> view,
+    DocumentPosition target,
+  ) {
+    final previous = _current;
+    final wasReady = _status is ReaderReady;
+    _request = null;
+    _current = key;
+    _view = view;
+    _anchor = _withHref(target);
+    _status = const ReaderReady();
+    _empty = false;
+    _stopRepaginating();
+    _refreshNeighbors();
+    _mount();
+    _focus(_anchor, _wantOf(mountedPages));
+    final changed = previous == null || !_samePage(previous, key);
+    if (!wasReady) {
+      _emitPageChanged(_openOrigin);
+    } else if (changed && request.origin != null) {
+      _emitPageChanged(request.origin!);
+    }
+    request.complete(changed);
+  }
+
+  /// A vista de destino de [request]: a da base (ou da página na tela) e
+  /// [_Request.delta] vistas adiante, parando na borda do livro.
+  _Resolution _resolve(_Request request) {
+    PageKey start;
+    final base = request.base;
+    final current = _current;
+    if (base != null || current == null || current.generation != _generation) {
+      var pos = base ?? _anchor;
+      final count = _paginator.chapterCount;
+      if (count <= 0) return const _NoPages();
+      final spine = pos.spineIndex.clamp(0, count - 1);
+      final nodes = _paginator.nodeCountOf(spine);
+      if (nodes != null && pos.node >= nodes && pos.spineIndex == spine) {
+        // Nó além do capítulo (Revisão 4, §8.14.9): início do capítulo.
+        _report(
+          DiagnosticCodes.readerPositionMismatch,
+          'O nó ${pos.node} não existe no capítulo $spine ($nodes nós); '
+          'voltando ao início do capítulo.',
+        );
+        pos = _withHref(DocumentPosition(spine, 0, 0));
+        request.base = pos;
+      }
+      final n = _paginator.pageOf(pos);
+      if (n == null) {
+        if (_paginator.complete && _paginator.index.length == 0) {
+          return const _NoPages();
+        }
+        return _Waiting(pos);
+      }
+      start = _viewStart(_keyOfGlobal(n));
+    } else {
+      start = current;
+    }
+    var key = start;
+    var delta = request.delta;
+    while (delta != 0) {
+      final step = delta > 0 ? 1 : -1;
+      final from = step > 0 ? (_viewKeys(key)?.last ?? key) : key;
+      final (move, next) = _move(from, step);
+      if (move == _Move.edge) break;
+      if (move == _Move.unknown) return _Waiting(_positionOf(from));
+      key = next!;
+      delta -= step;
+    }
+    return _Target(key);
+  }
+
+  // ------------------------------------------------------------ vistas
+
+  int get _stride => _paginator.config.mode == ReadingMode.spread ? 2 : 1;
+
+  /// A vista que contém [key] começa em…
+  PageKey _viewStart(PageKey key) => _stride == 2 && key.local.isOdd
+      ? PageKey(key.spine, key.local - 1, key.generation)
+      : key;
+
+  /// As páginas da vista que começa em [key], ou `null` se a que fecha o
+  /// par ainda pode aparecer (capítulo incompleto).
+  List<PageKey>? _viewKeys(PageKey key) {
+    if (_stride == 1) return [key];
+    final index = _paginator.index;
+    final close = key.local + 1;
+    if (close < index.pageCountOf(key.spine)) {
+      return [key, PageKey(key.spine, close, key.generation)];
+    }
+    if (!index.isComplete(key.spine)) return null;
+    return [key];
+  }
+
+  /// A vista ao lado de [from] (`step` 1: a seguinte, a partir da última
+  /// página da vista; −1: a anterior, a partir da que abre).
+  (_Move, PageKey?) _move(PageKey from, int step) {
+    final index = _paginator.index;
+    final count = _paginator.chapterCount;
+    final g = from.generation;
+    if (step > 0) {
+      final local = from.local + 1;
+      if (local < index.pageCountOf(from.spine)) {
+        return (_Move.ok, _viewStart(PageKey(from.spine, local, g)));
+      }
+      if (!index.isComplete(from.spine)) return (_Move.unknown, null);
+      for (var c = from.spine + 1; c < count; c++) {
+        if (index.pageCountOf(c) > 0) return (_Move.ok, PageKey(c, 0, g));
+        if (!index.isComplete(c)) return (_Move.unknown, null);
+      }
+      return (_Move.edge, null);
+    }
+    if (from.local > 0) {
+      return (_Move.ok, _viewStart(PageKey(from.spine, from.local - 1, g)));
+    }
+    for (var c = from.spine - 1; c >= 0; c--) {
+      if (!index.isComplete(c)) return (_Move.unknown, null);
+      final pages = index.pageCountOf(c);
+      if (pages > 0) return (_Move.ok, _viewStart(PageKey(c, pages - 1, g)));
+    }
+    return (_Move.edge, null);
+  }
+
+  void _refreshView() {
+    final current = _current!;
+    final view = _viewKeys(current);
+    if (view != null && !_sameList(view, _view)) _view = view;
+    _refreshNeighbors();
+  }
+
+  void _refreshNeighbors() {
+    final current = _current;
+    if (current == null || current.generation != _generation) return;
+    final previous = _move(current, -1);
+    final next = _move(_view.isEmpty ? current : _view.last, 1);
+    _previousView = previous.$1 == _Move.ok
+        ? (_viewKeys(previous.$2!) ?? [previous.$2!])
+        : const [];
+    _nextView = next.$1 == _Move.ok
+        ? (_viewKeys(next.$2!) ?? [next.$2!])
+        : const [];
+  }
+
+  // ------------------------------------------------------------ apoio
+
+  int? _globalOf(PageKey key) {
+    if (key.generation != _generation) return null;
+    final index = _paginator.index;
+    if (key.spine < 0 || key.spine >= _paginator.chapterCount) return null;
+    if (key.local >= index.pageCountOf(key.spine)) return null;
+    return index.firstPageOfChapter(key.spine) + key.local;
+  }
+
+  PageKey _keyOfGlobal(int n) {
+    final index = _paginator.index;
+    final spine = index.spineOf(n);
+    return PageKey(spine, n - index.firstPageOfChapter(spine), _generation);
+  }
+
+  DocumentPosition _positionOf(PageKey key) {
+    final n = _globalOf(key);
+    if (n == null) return _anchor;
+    return _withHref(_paginator.positionOf(n));
+  }
+
+  List<int> _wantOf(List<PageKey> keys) => [
+    for (final k in keys) ?_globalOf(k),
+  ];
+
+  static bool _samePage(PageKey a, PageKey b) =>
+      a.spine == b.spine && a.local == b.local;
+
+  static bool _sameList<T>(List<T> a, List<T> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  DocumentPosition _withHref(DocumentPosition p) {
+    final i = p.spineIndex;
+    if (i < 0 || i >= _hrefs.length) return p;
+    return p.withHref(_hrefs[i]);
+  }
+
+  void _focus(DocumentPosition target, List<int> want) {
+    if (_focusTarget == target &&
+        _focusTarget?.href == target.href &&
+        _sameList(_focusWant, want)) {
+      return;
+    }
+    _focusTarget = target;
+    _focusWant = want;
+    _scheduler.focus(target, wantPages: want);
+  }
+
+  /// Monta na loja a vista na tela (e [target], a pedida) como atuais e as
+  /// vizinhas da tela.
+  void _mount({List<PageKey> target = const []}) {
+    final current = [
+      ..._view,
+      for (final k in target)
+        if (!_view.contains(k)) k,
+    ];
+    final neighbors = [
+      for (final k in [..._previousView, ..._nextView])
+        if (!current.contains(k)) k,
+    ];
+    if (_sameList(current, _mountCurrent) &&
+        _sameList(neighbors, _mountNeighbors)) {
+      return;
+    }
+    _mountCurrent = current;
+    _mountNeighbors = neighbors;
+    _pages.mount(current, neighbors);
+  }
+
+  void _startRepaginating() {
+    if (_status is! ReaderReady || _repaginatingTimer != null) return;
+    _repaginatingTimer = Timer(repaginatingDelay, () {
+      _repaginatingTimer = null;
+      if (_disposed || _request == null) return;
+      _repaginating = true;
+      _publish();
+    });
+  }
+
+  void _stopRepaginating() {
+    _repaginatingTimer?.cancel();
+    _repaginatingTimer = null;
+    _repaginating = false;
+  }
+
+  void _emitPageChanged(PageChangeOrigin origin) {
+    final current = _current;
+    final n = current == null ? null : _globalOf(current);
+    if (n == null) return;
+    _events.add(
+      PageChanged(
+        origin: origin,
+        page: _paginator.estimatedPageNumberOf(n),
+        position: _anchor,
+      ),
+    );
+  }
+
+  void _report(String code, String message) {
+    try {
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: code,
+          message: message,
+        ),
+      );
+    } on Object {
+      // Um sink defeituoso não derruba a leitura.
+    }
+  }
+
+  // ------------------------------------------------------------ estado
+
+  void _publish() {
+    if (_disposed) return;
+    final next = _computeState();
+    if (next == _state) return;
+    _state = next;
+    _onStateChanged?.call();
+  }
+
+  ReaderState _computeState() {
+    final anchor = _anchor;
+    final count = _paginator.chapterCount;
+    final spine = count > 0 ? anchor.spineIndex.clamp(0, count - 1) : null;
+    final complete = !_paused && _paginator.complete;
+    var state = _state.copyWith(
+      status: _status,
+      position: _started ? anchor : null,
+      estimatedTotalPages: _paused
+          ? _state.estimatedTotalPages
+          : _paginator.estimatedTotalPages,
+      layoutComplete: complete,
+      pageIsEstimate: !complete,
+      progress: _paused
+          ? _state.progress
+          : (_started ? _paginator.progressOf(anchor) : 0),
+      isRepaginating: _repaginating,
+    );
+    if (spine != null && spine < _spine.length) {
+      final chapter = state.chapter;
+      if (chapter == null || chapter.spineIndex != spine) {
+        state = state.copyWith(
+          chapter: ReaderChapter(
+            spineIndex: spine,
+            item: _spine[spine],
+            tocEntry: _toc[spine],
+          ),
+        );
+      }
+    }
+    final current = _current;
+    if (_empty && _status is ReaderReady) {
+      return state.copyWith(
+        clearPage: true,
+        clearPagesLeftInChapter: true,
+        isFirstPage: true,
+        isLastPage: true,
+      );
+    }
+    if (_paused || current == null || current.generation != _generation) {
+      return state;
+    }
+    final n = _globalOf(current);
+    if (n == null) return state;
+    final last = _view.isEmpty ? current : _view.last;
+    final index = _paginator.index;
+    return state.copyWith(
+      page: _paginator.estimatedPageNumberOf(n),
+      isFirstPage: _move(current, -1).$1 == _Move.edge,
+      isLastPage: _move(last, 1).$1 == _Move.edge,
+      pagesLeftInChapter: index.isComplete(current.spine)
+          ? index.pageCountOf(current.spine) - 1 - last.local
+          : null,
+      clearPagesLeftInChapter: !index.isComplete(current.spine),
+    );
+  }
+
+  /// A entrada mais funda do sumário de cada item do spine (pelo `path`).
+  static Map<int, NavPoint> _deepestTocEntries(
+    List<SpineItem> spine,
+    List<NavPoint> toc,
+  ) {
+    final byPath = <String, int>{
+      for (var i = 0; i < spine.length; i++) spine[i].item.path: i,
+    };
+    final out = <int, NavPoint>{};
+    final depth = <int, int>{};
+    void visit(List<NavPoint> points, int level) {
+      for (final p in points) {
+        final i = p.path == null ? null : byPath[p.path];
+        if (i != null && (depth[i] ?? -1) < level) {
+          out[i] = p;
+          depth[i] = level;
+        }
+        visit(p.children, level + 1);
+      }
+    }
+
+    visit(toc, 0);
+    return out;
+  }
+}
