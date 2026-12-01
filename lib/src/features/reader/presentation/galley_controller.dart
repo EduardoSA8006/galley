@@ -148,7 +148,7 @@ final class _Book {
 ///   `PageChanged` (`restore` com posição salva, senão `program`).
 /// - Navegação ([next], [previous], [goTo], [goToSpine], [goToTocEntry]):
 ///   a página atual fica na tela até a pedida estar pronta; depois de
-///   [kRepaginatingDelay], `isRepaginating`. Pedidos antes de a página
+///   cerca de 300 ms, `isRepaginating`. Pedidos antes de a página
 ///   ficar pronta se fundem (vale o último). Na borda do livro, nada.
 /// - [preferences] e [layout]: inválidas viram `reader.invalidPreference`;
 ///   só cor → o layout fica e as cores trocam por fatias (o `Picture`
@@ -844,8 +844,10 @@ class GalleyController extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Libera tudo: livro aberto, worker, caches e parágrafos. Os pedidos
-  /// pendentes completam; nada lança.
+  /// Libera o estado do leitor: o livro aberto no leitor, worker, caches e
+  /// parágrafos. O [EpubBook] continua do app, que o fecha
+  /// (`await book.close()`) depois deste `dispose`. Os pedidos pendentes
+  /// completam; nada lança.
   @override
   void dispose() {
     if (_disposed) return;

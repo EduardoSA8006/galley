@@ -274,8 +274,8 @@ final class ReaderState {
   /// O livro inteiro está paginado.
   final bool layoutComplete;
 
-  /// A página pedida (ou a repaginação) já demora mais que
-  /// [kRepaginatingDelay]; a página atual continua na tela.
+  /// A página pedida (ou a repaginação) já demora mais que cerca de
+  /// 300 ms; a página atual continua na tela.
   final bool isRepaginating;
 
   /// Cópia com os campos dados trocados; `clearX` zera os anuláveis.

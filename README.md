@@ -42,7 +42,7 @@ final book = await EpubBook.open('/caminho/livro.epub');
 
 final controller = GalleyController(
   layout: const GalleyLayout(
-    mode: ReadingMode.singlePage, // ou spread, ou rolagem contínua
+    mode: ReadingMode.singlePage, // ou .spread, ou .scroll (rolagem contínua)
     margins: PageInsets.all(24),
   ),
   preferences: const ReaderPreferences(fontSize: Preference(1.2)),
@@ -65,6 +65,10 @@ controller.goToSpine(2);
 
 controller.preferences = newPreferences; // repagina mantendo a posição
 controller.layout = newLayout;
+
+// Ao sair: o controller libera o estado do leitor; o livro é do app.
+controller.dispose();
+await book.close();
 ```
 
 O `GalleyController` é um `ValueListenable<ReaderState>`: `page` (base 1) e `estimatedTotalPages` (estimado até `layoutComplete`), `position` (o início da vista visível), `chapter`, `progress` (0 a 1), `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O fluxo `events` traz `PageChanged` (com a origem: gesto, programa, acessibilidade ou restauração) e `ReaderInteraction`. Falhas de abertura chegam como `ReaderFailed` com uma `GalleyException`; o que se recupera vira diagnóstico.
