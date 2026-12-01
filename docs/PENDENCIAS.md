@@ -753,8 +753,22 @@ Organização e testes:
 
 ## Antes da primeira publicação no pub.dev
 
-- **Quando publicar e política de versões:** 0.x antes do SP7 ou só depois;
-  semver e changelog.
+- **Plano de publicação** (decisão do usuário, 2026-12-01):
+  1. SP7.
+  2. Publicar 0.x no pub.dev (ex.: 0.9.0) com a API marcada como pré-1.0,
+     dartdoc e guia de primeiros passos prontos.
+  3. Migrar o readlivra para validar a API em uso real, corrigindo os
+     atritos com liberdade de quebrar compatibilidade.
+  4. Fechamento da 1.0: comparação de render (FPS, abertura, memória)
+     contra os concorrentes, de preferência em aparelho físico; decisão do
+     tamanho do APK; ajustes de API.
+  5. 1.0 com a API congelada e o gate contra concorrentes ligado (spec de
+     arquitetura §6 e §8: 1.0 = SP1–7 com os benchmarks verdes para texto
+     corrido).
+
+  Motivo: a 1.0 congela a API e liga o gate, e o único uso real até agora
+  (o app de exemplo) achou 5 atritos (mais 3 na revisão final, abaixo).
+  Falta definir semver e changelog.
 - **Política de estabilidade da API:** o que congela na 1.0 e o que segue
   `@experimental` (hoje os ganchos do SP7: `positionAt`, `rectsFor`,
   `PageOverlay`, `PageGeometry`).
