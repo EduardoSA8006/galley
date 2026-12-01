@@ -89,6 +89,22 @@ void main() {
     expect(r.exact, isFalse);
   });
 
+  test('Task 25: nó ou deslocamento negativo (com ou sem href): início do '
+      'capítulo, 1 diagnóstico cada', () {
+    final cases = [
+      const DocumentPosition(1, -1, 4),
+      const DocumentPosition(1, 3, -2),
+      const DocumentPosition(0, -5, 0, href: 'b.xhtml'),
+    ];
+    for (final (i, saved) in cases.indexed) {
+      final r = resolveSavedPosition(saved, spine, sink: sink);
+      expect(r.position, const DocumentPosition(1, 0, 0), reason: '$saved');
+      expect(r.position.href, 'b.xhtml');
+      expect(r.exact, isFalse);
+      expectMismatch(i + 1);
+    }
+  });
+
   test('sink é opcional', () {
     expect(
       resolveSavedPosition(const DocumentPosition(5, 1, 1), spine).exact,

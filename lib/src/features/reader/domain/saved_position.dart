@@ -14,6 +14,8 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 ///   início `(i, 0, 0)` do capítulo mais próximo (índice limitado) e reporta
 ///   um `reader.positionMismatch` em [sink]; `exact` é `false`.
 /// - Sem `href` e índice válido: mantém índice, nó e deslocamento.
+/// - Nó ou deslocamento negativo (no item achado): o início `(i, 0, 0)`
+///   dele, com `reader.positionMismatch`; `exact` é `false`.
 /// - Spine vazio: `(0, 0, 0)`, com diagnóstico se [saved] não era isso.
 ///
 /// A posição resultante leva o `href` do item escolhido. Se o nó existe no
@@ -41,22 +43,36 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
   }
 
   final href = saved.href;
+  int? index;
   if (href != null) {
     final found = spineHrefs.indexOf(href);
     if (found >= 0) {
+      index = found;
+    } else {
+      mismatch('item "$href" ausente');
+    }
+  } else if (saved.spineIndex >= 0 && saved.spineIndex < spineHrefs.length) {
+    index = saved.spineIndex;
+  } else {
+    mismatch('índice ${saved.spineIndex} fora do spine');
+  }
+  if (index != null) {
+    if (saved.node >= 0 && saved.offset >= 0) {
       return (
-        position: DocumentPosition(found, saved.node, saved.offset, href: href),
+        position: DocumentPosition(
+          index,
+          saved.node,
+          saved.offset,
+          href: spineHrefs[index],
+        ),
         exact: true,
       );
     }
-    mismatch('item "$href" ausente');
-  } else if (saved.spineIndex >= 0 && saved.spineIndex < spineHrefs.length) {
+    mismatch('nó ${saved.node} ou deslocamento ${saved.offset} negativo');
     return (
-      position: saved.withHref(spineHrefs[saved.spineIndex]),
-      exact: true,
+      position: DocumentPosition(index, 0, 0, href: spineHrefs[index]),
+      exact: false,
     );
-  } else {
-    mismatch('índice ${saved.spineIndex} fora do spine');
   }
 
   final i = saved.spineIndex.clamp(0, spineHrefs.length - 1);
