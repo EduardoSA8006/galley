@@ -251,14 +251,17 @@ void main() {
     s.store.paintContext = dark;
     final done = s.store.recolor(1);
     var mixed = false;
+    var notices = 0;
+    final sub = s.store.changes.listen((_) => notices++);
+    var pumps = 0;
     for (var i = 0; i < 10000; i++) {
       final snaps = [
         for (final k in [..._current, ..._neighbors]) s.store.snapshotOf(k)!,
       ];
       if (snaps.every((x) => x.colorGeneration == 1)) break;
-      final gens = {
-        for (final k in _current) s.store.snapshotOf(k)!.colorGeneration,
-      };
+      // A vista inteira (as duas do par e as vizinhas montadas para o
+      // arraste) numa geração só, a cada fatia.
+      final gens = {for (final x in snaps) x.colorGeneration};
       if (gens.length > 1) mixed = true;
       for (final snap in snaps) {
         // Cada snapshot com o tema da SUA geração; gravado com o contexto
@@ -277,13 +280,13 @@ void main() {
         }
       }
       await rig.driver.pump();
+      pumps++;
     }
     await done;
-    expect(
-      mixed,
-      isTrue,
-      reason: 'as duas páginas da vista em fatias diferentes',
-    );
+    await sub.cancel();
+    expect(pumps, greaterThan(1), reason: 'a montagem levou várias fatias');
+    expect(mixed, isFalse, reason: 'troca de tema atômica por vista');
+    expect(notices, 1, reason: 'um aviso só, na troca da vista inteira');
   });
 
   test('o fundo de um snapshot sem fundo na paleta é o do tema dele', () async {

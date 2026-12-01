@@ -75,6 +75,10 @@ final class _Slot {
   /// próxima troca (a página na tela pode ainda tê-lo até reconstruir).
   PageSnapshot? retired;
 
+  /// Snapshot de uma geração de cor nova pronto, esperando a barreira da
+  /// vista ([PageStore] troca todas as páginas montadas juntas).
+  PageSnapshot? pending;
+
   /// O snapshot novo ainda não foi gravado no cache de `Picture` (só as
   /// vizinhas são gravadas fora da tela).
   bool needsPrerecord = false;
@@ -114,6 +118,11 @@ const int _kRecentEpochs = 8;
 ///   `paint`.
 /// - **Tema ([recolor]):** até a página ter o snapshot da geração nova,
 ///   [snapshotOf] devolve o da antiga (o `Picture` antigo fica na tela).
+///   A troca é **atômica por vista**: um snapshot novo pronto espera
+///   (`pending`) até todas as páginas montadas da configuração atual (a
+///   vista na tela, as faixas visíveis da rolagem e as vizinhas montadas
+///   para o arraste) terem o delas; então todas trocam juntas, com um aviso
+///   só em [changes]. Nenhum quadro mistura temas.
 ///
 /// [changes] emite (síncrono) quando um snapshot fica pronto ou muda.
 final class PageStore {
@@ -272,8 +281,10 @@ final class PageStore {
       // página que sai numa transição ainda pode ser regravada).
       _slots.remove(slot.key);
       slot.builder?.dispose();
+      slot.pending?.paragraphs.dispose();
       slot
         ..builder = null
+        ..pending = null
         ..needsPrerecord = false;
       _leaving[slot.key] = slot;
     }
@@ -287,6 +298,8 @@ final class PageStore {
     for (final slot in [..._slots.values]) {
       _acquire(slot);
     }
+    // Uma página que saiu pode ter sido a última que a barreira esperava.
+    _commitColors();
     _schedule();
     _collectEpochs();
   }
@@ -338,6 +351,10 @@ final class PageStore {
     _recordContext = null;
     final pending = <Future<void>>[];
     for (final slot in [..._slots.values]) {
+      // Um snapshot que esperava a barreira da geração anterior não vale
+      // mais.
+      slot.pending?.paragraphs.dispose();
+      slot.pending = null;
       if (slot.key.generation != layoutGeneration) continue;
       slot.builder?.dispose();
       slot.builder = null;
@@ -438,6 +455,8 @@ final class PageStore {
     if (slot.builder != null && slot.builderGeneration == generation) {
       return null;
     }
+    // Pronto, esperando a barreira da vista.
+    if (slot.pending?.colorGeneration == generation) return null;
     final snapshot = slot.snapshot;
     if (snapshot != null) {
       // Páginas de uma configuração anterior ficam com o que têm até sair.
@@ -535,7 +554,6 @@ final class PageStore {
     final builder = slot.builder!;
     final paragraphs = builder.result;
     slot.builder = null;
-    final old = slot.snapshot;
     final fresh = PageSnapshot(
       key: slot.key,
       colorGeneration: slot.builderGeneration,
@@ -545,11 +563,67 @@ final class PageStore {
       pageSize: slot.pageSize,
       paintContext: slot.builderContext,
     );
+    // Troca de tema com outra página montada ainda na geração antiga: o
+    // novo espera a barreira (a vista troca inteira).
+    if (slot.snapshot != null || _colorsWaiting(except: slot)) {
+      slot.pending?.paragraphs.dispose();
+      slot.pending = fresh;
+      _commitColors();
+      return;
+    }
+    _swap(slot, fresh);
+    _notifyChange();
+  }
+
+  void _swap(_Slot slot, PageSnapshot fresh) {
     slot.retired?.paragraphs.dispose();
     slot
-      ..retired = old
+      ..retired = slot.snapshot
       ..snapshot = fresh
       ..needsPrerecord = !slot.urgent;
+  }
+
+  /// Alguma página montada da configuração atual (além de [except]) ainda
+  /// mostra uma geração de cor antiga sem ter a nova pronta.
+  bool _colorsWaiting({_Slot? except}) {
+    for (final slot in _slots.values) {
+      if (identical(slot, except)) continue;
+      if (slot.key.generation != layoutGeneration) continue;
+      if (slot.content == null) continue;
+      final shown = slot.snapshot;
+      if (shown == null) {
+        // Página nova ainda montando enquanto outras trocam de tema: entra
+        // na barreira (senão apareceria já no tema novo ao lado das
+        // antigas).
+        if (slot.builder != null && _anyPending(except: slot)) return true;
+        continue;
+      }
+      if (shown.colorGeneration == _colorGeneration) continue;
+      if (slot.pending?.colorGeneration == _colorGeneration) continue;
+      return true;
+    }
+    return false;
+  }
+
+  bool _anyPending({_Slot? except}) =>
+      _slots.values.any((s) => !identical(s, except) && s.pending != null);
+
+  /// Troca de uma vez os snapshots que esperavam a barreira, se nenhuma
+  /// página montada falta; um aviso só.
+  void _commitColors() {
+    if (_disposed || !_anyPending()) return;
+    if (_colorsWaiting()) return;
+    for (final slot in [..._slots.values]) {
+      final fresh = slot.pending;
+      if (fresh == null) continue;
+      slot.pending = null;
+      if (fresh.colorGeneration != _colorGeneration) {
+        fresh.paragraphs.dispose();
+        continue;
+      }
+      _swap(slot, fresh);
+    }
+    _schedule();
     _notifyChange();
   }
 
@@ -582,9 +656,11 @@ final class PageStore {
     slot.builder = null;
     slot.snapshot?.paragraphs.dispose();
     slot.retired?.paragraphs.dispose();
+    slot.pending?.paragraphs.dispose();
     slot
       ..snapshot = null
       ..retired = null
+      ..pending = null
       ..content = null;
     try {
       _pictures.invalidate(slot.key);
@@ -702,6 +778,7 @@ final class PageStore {
       if (s.content case final c?) (c.start.spineIndex, c.styleEpoch),
       if (s.snapshot?.content case final c?) (c.start.spineIndex, c.styleEpoch),
       if (s.retired?.content case final c?) (c.start.spineIndex, c.styleEpoch),
+      if (s.pending?.content case final c?) (c.start.spineIndex, c.styleEpoch),
     ],
   };
 
