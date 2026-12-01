@@ -94,10 +94,12 @@ final class ReaderEngine extends ChangeNotifier {
 
   /// O paginador do livro aberto (a rolagem contínua lê dele a extensão
   /// das faixas).
+  @internal
   BookPaginator? get paginator => _parts?.paginator;
 
   /// Emite quando o índice do livro aberto cresce ou a estimativa muda
   /// (vazio sem livro).
+  @internal
   Stream<void> get layoutChanges =>
       _parts?.layoutChanges ?? const Stream.empty();
 

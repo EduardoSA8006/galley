@@ -14,9 +14,10 @@ import 'dart:typed_data';
 /// capítulos). Os capítulos ficam empilhados na ordem do spine: o
 /// capítulo `c` começa em [offsetOf]`(c)`.
 ///
-/// **Âncora:** o capítulo do topo visível ([anchor]). Toda mudança de
-/// altura de um capítulo antes dela desloca o conteúdo visível; a soma
-/// dessas mudanças sai em [takeCorrection], para a vista corrigir o
+/// **Âncora:** o capítulo do topo visível ([anchor], ou o de
+/// [takeCorrectionAt]). Toda mudança de altura de um capítulo antes dela
+/// desloca o conteúdo visível; a soma dessas mudanças sai em
+/// [takeCorrection], para a vista corrigir o
 /// deslocamento de rolagem (`SliverGeometry.scrollOffsetCorrection`) sem
 /// pulo visível. Mudanças na âncora ou depois dela não mexem no que está
 /// na tela.
@@ -40,7 +41,9 @@ final class ScrollExtentModel {
   /// `_starts[c]` = início do capítulo `c`; `_starts[n]` = total.
   final Float64List _starts;
   bool _dirty = true;
-  double _pending = 0;
+
+  /// Mudanças de altura ainda não tomadas, por capítulo.
+  final Map<int, double> _pending = {};
 
   /// Número de capítulos.
   int get chapterCount => _extents.length;
@@ -122,11 +125,45 @@ final class ScrollExtentModel {
 
   /// A soma das mudanças de altura dos capítulos antes da [anchor] desde a
   /// última chamada (positiva: o conteúdo visível desceu e o deslocamento
-  /// de rolagem deve crescer tanto quanto ela).
+  /// de rolagem deve crescer tanto quanto ela). As mudanças da âncora e
+  /// das seguintes são descartadas (não mexem no que está na tela).
   double takeCorrection() {
-    final c = _pending;
-    _pending = 0;
+    var c = 0.0;
+    for (final MapEntry(:key, :value) in _pending.entries) {
+      if (key < anchor) c += value;
+    }
+    _pending.clear();
     return c;
+  }
+
+  /// Como [takeCorrection], com a âncora tirada de [scrollOffset] — o
+  /// deslocamento que ainda se refere às alturas **de antes** das mudanças
+  /// pendentes (o do quadro em curso, que pode ter rolado desde o último
+  /// layout). A [anchor] passa a ser esse capítulo.
+  double takeCorrectionAt(double scrollOffset) {
+    if (_pending.isNotEmpty && scrollOffset.isFinite) {
+      // A geometria antiga: cada altura sem a mudança pendente dela.
+      var start = 0.0;
+      var found = -1;
+      var last = -1;
+      for (var c = 0; c < chapterCount; c++) {
+        final old = _extents[c] - (_pending[c] ?? 0);
+        if (old > 0) {
+          last = c;
+          if (scrollOffset < start + old) {
+            found = c;
+            break;
+          }
+        }
+        start += old;
+      }
+      if (found >= 0) {
+        anchor = found;
+      } else if (last >= 0) {
+        anchor = last;
+      }
+    }
+    return takeCorrection();
   }
 
   bool _set(int spine, double extent) {
@@ -134,7 +171,7 @@ final class ScrollExtentModel {
     if (old == extent) return false;
     _extents[spine] = extent;
     _dirty = true;
-    if (spine < anchor) _pending += extent - old;
+    _pending[spine] = (_pending[spine] ?? 0) + extent - old;
     return true;
   }
 

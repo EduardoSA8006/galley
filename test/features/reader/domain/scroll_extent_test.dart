@@ -10,6 +10,8 @@ void main() {
     for (var c = 0; c < 3; c++) {
       m.setEstimate(c, 3000);
     }
+    // As estimativas iniciais (âncora 0) não corrigem nada.
+    expect(m.takeCorrection(), 0);
     return m;
   }
 
@@ -23,8 +25,6 @@ void main() {
   test('mudança acima da âncora vira correção; offsetOf acompanha', () {
     final m = threeEstimated();
     expect(m.totalExtent, 9000);
-    // As estimativas iniciais (âncora 0) não corrigem nada.
-    expect(m.takeCorrection(), 0);
     m.anchor = 2;
     m.setExact(0, 2500);
     expect(m.takeCorrection(), -500);
@@ -91,6 +91,25 @@ void main() {
     expect(empty.totalExtent, 0);
     expect(empty.locate(100), (spine: 0, y: 0.0));
     expect(empty.takeCorrection(), 0);
+  });
+
+  test('takeCorrectionAt: a âncora sai do deslocamento na geometria de '
+      'antes das mudanças', () {
+    // O topo rolou para o capítulo 2 (deslocamento 6100) desde o último
+    // layout (âncora ainda 0); o 0 e o 1 mudam antes do quadro.
+    final m = threeEstimated()
+      ..setExact(0, 2500)
+      ..setExact(1, 3100)
+      ..setExact(2, 10);
+    expect(m.takeCorrectionAt(6100), -400);
+    expect(m.anchor, 2);
+    // No capítulo 1 da geometria antiga: só o 0 conta.
+    final n = threeEstimated()
+      ..setExact(0, 2500)
+      ..setExact(1, 100);
+    expect(n.takeCorrectionAt(5999), -500);
+    expect(n.anchor, 1);
+    expect(n.takeCorrectionAt(5999), 0);
   });
 
   test('capítulo fora do intervalo é ignorado', () {

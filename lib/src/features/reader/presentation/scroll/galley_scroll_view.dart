@@ -381,7 +381,9 @@ final class RenderGalleyScrollSliver extends RenderSliver {
         return;
       }
     } else {
-      final c = model.takeCorrection();
+      // A âncora vem do deslocamento deste quadro (o usuário pode ter
+      // rolado para outro capítulo desde o último layout).
+      final c = model.takeCorrectionAt(constraints.scrollOffset);
       if (c.isFinite && c != 0) {
         // Nunca antes do início.
         final fixed = math.max(c, -constraints.scrollOffset);
@@ -416,9 +418,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final used = <PageKey>{};
     if (s != null && extent > 0) {
       try {
+        // O fundo do tema da faixa na tela (durante uma troca de tema, as
+        // faixas ainda com o snapshot antigo não se misturam com o novo).
+        PagePaintContext? shown;
+        for (final key in _visible) {
+          shown = _snapshotOf?.call(key)?.paintContext;
+          if (shown != null) break;
+        }
         context.canvas.drawRect(
           offset & Size(constraints.crossAxisExtent, extent),
-          Paint()..color = Color(_ownerContext.fallbackBackground),
+          Paint()..color = Color((shown ?? _ownerContext).fallbackBackground),
         );
       } on Object {
         // Nada escapa do `paint`.
@@ -544,6 +553,19 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   }
 }
 
+/// Testes: o salto de [state] (de uma [GalleyScrollView]) passa a não
+/// achar (ou volta a achar) o conteúdo da faixa.
+@visibleForTesting
+void debugHideStripContent(State<GalleyScrollView> state, bool hide) {
+  (state as _GalleyScrollViewState)._debugHideContent = hide;
+}
+
+/// Testes: a loja avisou que um snapshot ficou pronto.
+@visibleForTesting
+void debugPagesChanged(State<GalleyScrollView> state) {
+  (state as _GalleyScrollViewState)._onPages();
+}
+
 /// O widget do sliver.
 class _GalleyScrollSliver extends LeafRenderObjectWidget {
   const _GalleyScrollSliver({
@@ -640,6 +662,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   DocumentPosition? _reported;
   List<PageKey> _reportedKeys = const [];
   bool _reportScheduled = false;
+
+  /// Testes: o salto não acha o conteúdo da faixa (como um capítulo que
+  /// voltou do cache sem página pronta).
+  bool _debugHideContent = false;
 
   RenderGalleyScrollSliver? get _render =>
       _sliverKey.currentContext?.findRenderObject()
@@ -795,11 +821,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final key = session.currentPage;
     if (key == null || key.generation != strips.generation) return null;
     if (!strips.model.isExact(key.spine)) return null;
+    final content = _debugHideContent
+        ? null
+        : pages.snapshotOf(key)?.content ?? _pageOf(key);
+    // Sem o conteúdo da faixa ainda (capítulo que voltou do cache): o
+    // salto espera — `_onPages` refaz o layout quando o snapshot chega.
+    if (content == null) return null;
     _jump = false;
     _program = true;
     final top = strips.topOf(key);
-    final content = pages.snapshotOf(key)?.content ?? _pageOf(key);
-    if (content == null) return top;
     final line = _lineTop(content, session.anchor);
     return line == null ? top : top + line;
   }
@@ -874,7 +904,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (render.viewportExtent <= 0) return;
     if (session.state.status is! ReaderReady) return;
     final offset = render.layoutScrollOffset;
-    final top = _topAt(strips, offset);
+    // Enquanto a linha da âncora (o último topo informado ou a posição
+    // pedida num salto) é a do topo, a posição fica nela, exata — senão
+    // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
+    final top = _topAt(strips, offset, keep: session.anchor);
     var keys = render.visibleStrips;
     if (keys.isEmpty) {
       // Só capítulos ainda estimados na tela (rolagem mais rápida que o
@@ -895,8 +928,13 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }
 
   /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
-  /// na faixa do topo; num capítulo ainda estimado, o início dele.
-  DocumentPosition _topAt(ScrollStrips strips, double offset) {
+  /// na faixa do topo — ou [keep], se a linha dele é a do topo; num
+  /// capítulo ainda estimado, o início dele.
+  DocumentPosition _topAt(
+    ScrollStrips strips,
+    double offset, {
+    DocumentPosition? keep,
+  }) {
     final model = strips.model;
     final loc = model.locate(offset);
     final count = strips.countOf(loc.spine);
@@ -909,6 +947,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final global = paginator.index.firstPageOfChapter(loc.spine) + local;
     if (content == null) return paginator.positionOf(global);
     final y = loc.y - local * h + 1;
+    if (keep != null && keep.spineIndex == loc.spine) {
+      final rects = rectsForRange(
+        content,
+        keep,
+        DocumentPosition(keep.spineIndex, keep.node, keep.offset + 1),
+      );
+      if (rects.any((r) => r.top <= y && y < r.bottom)) return keep;
+    }
     return positionAtPoint(content, content.clip.left + 1, y) ??
         paginator.positionOf(global);
   }

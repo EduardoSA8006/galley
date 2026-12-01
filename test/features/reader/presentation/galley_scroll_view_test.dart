@@ -265,7 +265,8 @@ void main() {
     final pos = h.state.position!;
     expect(pos.spineIndex, 1);
     expect(pos.node, at.node);
-    expect(pos.offset, lessThanOrEqualTo(at.offset));
+    // Exata: o salto não recua ao começo da linha.
+    expect(pos, at);
     final key = h.currentPage!;
     final page = _content(h, key);
     final lineAt = _lineOf(page, at)!;
@@ -408,6 +409,52 @@ void main() {
     expect(pos.node, rotated.node);
     key = h.currentPage!;
     line = _lineOf(_content(h, key), rotated)!;
+    expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('três rotações seguidas mantêm a posição exata', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    await _jump(tester, h, 1000);
+    final top = h.state.position!;
+    var size = const Size(_w, _h);
+    for (var i = 0; i < 3; i++) {
+      size = Size(size.height, size.width);
+      await tester.pumpWidget(_host(h, size: size));
+      h.controller.engineAttach(size.width, size.height);
+      await _frames(tester, h);
+      expect(tester.takeException(), isNull);
+      expect(h.state.position, top, reason: 'rotação ${i + 1}');
+      final key = h.currentPage!;
+      final line = _lineOf(_content(h, key), top)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    }
+    await _close(tester, h);
+  });
+
+  testWidgets('salto sem o conteúdo da faixa espera por ele (não cai no '
+      'topo da faixa)', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    final p = _paginator(h);
+    final s = p.positionOf(p.index.firstPageOfChapter(1) + 2);
+    final target = DocumentPosition(1, s.node, s.offset + 5);
+    final view = tester.state<State<GalleyScrollView>>(
+      find.byType(GalleyScrollView),
+    );
+    // A loja e o paginador "esquecem" o conteúdo até a liberação.
+    debugHideStripContent(view, true);
+    await h.run(() => h.controller.goTo(target));
+    await _frames(tester, h);
+    expect(h.state.position, target);
+    debugHideStripContent(view, false);
+    // O snapshot "chega": a loja avisa e a vista refaz o layout.
+    debugPagesChanged(view);
+    await _frames(tester, h);
+    expect(h.state.position, target);
+    final key = h.currentPage!;
+    final line = _lineOf(_content(h, key), target)!;
     expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
     await _close(tester, h);
   });
