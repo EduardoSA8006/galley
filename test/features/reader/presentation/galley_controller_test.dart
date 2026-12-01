@@ -721,8 +721,59 @@ void main() {
       await h.drain();
       expect(h.state.status, isA<ReaderReady>());
       expect(readerPaginatorOf(h.controller)!.config.pageWidth, 448);
-      expect(h.currentPage!.generation, greaterThan(0));
+      // 0×0 e NaN não são tamanho útil: a abertura esperou o 448×624.
+      expect(h.currentPage!.generation, 0);
       expect(h.anchor, const DocumentPosition(0, 0, 0));
+    });
+
+    test(
+      'área de conteúdo abaixo do mínimo útil (1×1, margens maiores que '
+      'a tela) não repagina; o tamanho útil volta e o leitor segue',
+      () async {
+        final book = await _book();
+        final h = _harness();
+        await h.openReady(book);
+        await h.drain();
+        final key = h.currentPage!;
+        final paginator = readerPaginatorOf(h.controller)!;
+        h.controller.engineAttach(1, 1);
+        await h.drain();
+        expect(paginator.config.pageWidth, 448, reason: 'sem tamanho útil');
+        expect(h.currentPage, key);
+        expect(h.state.status, isA<ReaderReady>());
+        h.controller.engineAttach(448, 40);
+        await h.drain();
+        expect(paginator.config.pageHeight, 624);
+        h.controller.engineAttach(600, 800);
+        await h.drain();
+        expect(paginator.config.pageWidth, 600);
+        expect(h.currentPage!.generation, key.generation + 1);
+        expect(h.state.status, isA<ReaderReady>());
+        // Margens que comem a página: também sem área útil.
+        h.controller.layout = const GalleyLayout(margins: PageInsets.all(290));
+        await h.drain();
+        expect(paginator.config.pageWidth, 600);
+        expect(paginator.config.margins.top, isNot(290));
+        expect(h.state.status, isA<ReaderReady>());
+      },
+    );
+
+    test('abrir com área 1×1: espera um tamanho útil, sem worker', () async {
+      final book = await _book();
+      final h = _harness();
+      h.controller.engineAttach(1, 1);
+      final open = h.controller.open(book);
+      await open;
+      for (var i = 0; i < 10; i++) {
+        await h.settle();
+        await h.driver.pump();
+      }
+      expect(h.state.status, isA<ReaderOpening>());
+      expect(h.sources, isEmpty);
+      h.controller.engineAttach(448, 624);
+      await h.untilReady();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(readerPaginatorOf(h.controller)!.config.pageWidth, 448);
     });
 
     test('mudar o tamanho durante um reconfigure mantém a posição', () async {

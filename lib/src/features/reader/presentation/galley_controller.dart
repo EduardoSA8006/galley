@@ -224,13 +224,25 @@ class GalleyController extends ChangeNotifier
   /// abertura acabou sem ela).
   Completer<void>? _sessionCreated;
 
-  /// Completa quando chega o primeiro tamanho.
+  /// Completa quando chega um tamanho útil (ver [_usable]).
   Completer<void>? _viewportArrived;
 
   double _width = double.nan;
   double _height = double.nan;
   double _dpr = 1;
   bool _hasViewport = false;
+
+  /// Há tamanho informado e a área de conteúdo dele, com o layout em
+  /// vigor, é útil (`kMinUsableContentExtent`).
+  bool get _usable =>
+      _hasViewport &&
+      hasUsableContentArea(layoutConfigOf(_layout, _width, _height));
+
+  void _completeArrival() {
+    final arrived = _viewportArrived;
+    _viewportArrived = null;
+    if (arrived != null && !arrived.isCompleted) arrived.complete();
+  }
 
   /// Conta os pedidos de navegação (um `goToTocEntry` que espera o worker
   /// é largado se outro pedido chegou).
@@ -275,6 +287,7 @@ class GalleyController extends ChangeNotifier
   set layout(GalleyLayout value) {
     if (_disposed || value == _layout) return;
     _layout = value;
+    if (_usable) _completeArrival();
     _requestChanges();
   }
 
@@ -321,8 +334,8 @@ class GalleyController extends ChangeNotifier
     // Os desta abertura (um `open` seguinte cria outros).
     final created = _sessionCreated;
     try {
-      if (!_hasViewport) {
-        // Sem tamanho: o open devolve e a abertura espera o primeiro.
+      while (!_usable) {
+        // Sem tamanho útil: o open devolve e a abertura espera o primeiro.
         _completeOpening(token);
         final arrived = _viewportArrived ??= Completer<void>();
         await arrived.future;
@@ -678,12 +691,10 @@ class GalleyController extends ChangeNotifier
     if (same) return;
     _width = width;
     _height = height;
-    if (!_hasViewport) {
-      _hasViewport = true;
-      final arrived = _viewportArrived;
-      if (arrived != null && !arrived.isCompleted) arrived.complete();
-      return;
-    }
+    _hasViewport = true;
+    // Só um tamanho útil abre o livro ou repagina (`_applyChanges` confere
+    // de novo): uma área degenerada transitória não pagina nada.
+    if (_usable) _completeArrival();
     _requestChanges();
   }
 
@@ -769,6 +780,9 @@ class GalleyController extends ChangeNotifier
   Future<void> _applyChanges(_Book b) async {
     final preferences = _preferences;
     final config = layoutConfigOf(_layout, _width, _height);
+    // Sem tamanho útil (área degenerada transitória): nada muda; a tela
+    // fica como está e a próxima mudança de tamanho ou layout repete.
+    if (!hasUsableContentArea(config)) return;
     final environment = _environmentOf(config, preferences);
     RestyleKind? kind;
     if (preferences != b.preferences || environment != b.environment) {
@@ -897,8 +911,7 @@ class GalleyController extends ChangeNotifier
     _closeBook();
     _disposed = true;
     _token++;
-    final arrived = _viewportArrived;
-    if (arrived != null && !arrived.isCompleted) arrived.complete();
+    _completeArrival();
     _engine.dispose();
     unawaited(_events.close());
     _sink.flush();

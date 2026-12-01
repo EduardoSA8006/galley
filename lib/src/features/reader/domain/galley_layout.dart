@@ -71,3 +71,24 @@ LayoutConfig layoutConfigOf(GalleyLayout layout, double width, double height) =>
         fallbackFamilies: List.unmodifiable(layout.fallbackFamilies),
       ),
     );
+
+/// Lado mínimo útil, em px, da área de conteúdo de uma página (a página
+/// menos as margens do app). Abaixo dele (uma área 1×1 de uma animação de
+/// layout, uma folha abrindo, margens maiores que a tela) o leitor trata a
+/// área como **sem tamanho útil**: não abre nem repagina — o ocioso
+/// paginaria o livro inteiro em milhões de páginas — e mantém o que está
+/// na tela até um tamanho útil voltar.
+@internal
+const double kMinUsableContentExtent = 48;
+
+/// Se [config] tem área de conteúdo útil (ver [kMinUsableContentExtent]);
+/// tamanho não finito também não é útil.
+@internal
+bool hasUsableContentArea(LayoutConfig config) {
+  if (!config.viewportWidth.isFinite || !config.viewportHeight.isFinite) {
+    return false;
+  }
+  final area = config.contentAreaFor(config.margins);
+  return area.width >= kMinUsableContentExtent &&
+      area.height >= kMinUsableContentExtent;
+}
