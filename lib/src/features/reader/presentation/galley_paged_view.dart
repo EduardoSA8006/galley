@@ -8,6 +8,12 @@
 /// arraste muda os números, não as chaves. Quem decide a página na tela é a
 /// `ReaderSession`; a vista só anima entre a que estava e a nova quando são
 /// vizinhas e troca seco quando não são (salto, repaginação).
+///
+/// Acessibilidade (§8.10, Task 21): a vista é um nó com as ações
+/// `scrollLeft`/`scrollRight` (trocadas em `rtl`), que viram a página com
+/// origem `accessibility` e, depois da virada, anunciam o início do texto
+/// da página nova. O arraste fica fora da semântica: as ações automáticas
+/// dele virariam com origem `gesture`.
 library;
 
 import 'dart:async';
@@ -16,6 +22,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -134,6 +141,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   double _drag = 0;
 
   final Map<PageKey, GlobalKey> _boxes = {};
+
+  /// A página virada por acessibilidade cujo anúncio espera o snapshot.
+  PageKey? _announceKey;
   bool _geometryQueued = false;
   bool _changeQueued = false;
 
@@ -199,6 +209,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _dragOut = const [];
     _rest = const [];
     _boxes.clear();
+    _announceKey = null;
   }
 
   void _onEngine() {
@@ -210,6 +221,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// meio do `build` de outro widget, depois do quadro).
   void _onChange() {
     if (!mounted) return;
+    _announce();
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       if (_changeQueued) return;
@@ -339,6 +351,67 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     final session = _session;
     session?.reportInteraction(kind);
     return session;
+  }
+
+  // ------------------------------------------------------ acessibilidade
+
+  /// As ações de virar: `scrollLeft` avança e `scrollRight` volta; em
+  /// `rtl`, o contrário. Sem vizinha montada naquele sentido (borda do
+  /// livro), a ação não é oferecida.
+  ({VoidCallback? left, VoidCallback? right}) _semanticsActions() {
+    if (_session == null) return (left: null, right: null);
+    final views = _views();
+    final VoidCallback? next = views.next.isEmpty
+        ? null
+        : () => _accessibilityTurn(1);
+    final VoidCallback? previous = views.previous.isEmpty
+        ? null
+        : () => _accessibilityTurn(-1);
+    return _rtl ? (left: previous, right: next) : (left: next, right: previous);
+  }
+
+  /// Vira [delta] vistas por acessibilidade e, se virou, anuncia a página
+  /// nova.
+  void _accessibilityTurn(int delta) {
+    final session = _interact(InteractionKind.accessibility);
+    if (session == null) return;
+    unawaited(
+      session.turn(delta, PageChangeOrigin.accessibility).then((changed) {
+        if (!changed || !mounted || !identical(session, _session)) return;
+        _announceKey = session.currentPage;
+        _announce();
+      }),
+    );
+  }
+
+  /// Anuncia o início do texto da página [_announceKey] quando o snapshot
+  /// dela está pronto (senão espera a próxima mudança da loja); outra
+  /// página na tela antes disso cancela o anúncio.
+  void _announce() {
+    final key = _announceKey;
+    if (key == null || !mounted) return;
+    if (_session?.currentPage != key) {
+      _announceKey = null;
+      return;
+    }
+    final snapshot = _pages?.snapshotOf(key);
+    if (snapshot == null) return;
+    _announceKey = null;
+    try {
+      final data = pageSemanticsDataOf(snapshot.content);
+      final text = data?.head() ?? '';
+      if (data == null || text.isEmpty) return;
+      final direction = switch (_engine.direction) {
+        PageProgressionDirection.rtl => TextDirection.rtl,
+        PageProgressionDirection.ltr => TextDirection.ltr,
+        PageProgressionDirection.unspecified => data.textDirection,
+      };
+      unawaited(
+        SemanticsService.sendAnnouncement(View.of(context), text, direction),
+      );
+    } on Object {
+      // O anúncio é só um aviso: falhar não derruba a vista.
+    }
   }
 
   void _onTapUp(TapUpDetails details) {
@@ -529,11 +602,22 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _boxes.removeWhere((k, _) => !used.contains(k));
     _queueGeometry();
 
+    final actions = _semanticsActions();
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      onScrollLeft: actions.left,
+      onScrollRight: actions.right,
+      child: _gestures(size, shown, content),
+    );
+  }
+
+  Widget _gestures(Size size, List<PageKey> shown, Widget content) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       // Sem `scrollLeft`/`scrollRight` automáticos (viraria um
       // `PageChanged(gesture)`): as ações de acessibilidade, com a origem
-      // certa, são da Task 21.
+      // certa, são as do `Semantics` acima.
       excludeFromSemantics: true,
       dragStartBehavior: DragStartBehavior.down,
       onTapUp: _onTapUp,
@@ -656,6 +740,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
                 images: images,
                 paint: _engine.paintContext,
                 overlays: widget.overlays,
+                language: _engine.bookLanguage,
               ),
             ),
           ),

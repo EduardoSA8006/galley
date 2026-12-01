@@ -18,6 +18,11 @@
 ///   do paginador perto do fim do atual. Uma troca pedida (abertura,
 ///   `goTo`, repaginação) rola até a linha da âncora e informa o topo com
 ///   origem `program`; a rolagem do usuário, com `gesture`.
+/// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
+///   semântica do sliver, com o texto de leitura dela e as imagens com
+///   `alt` como filhos. As ações de rolar são as do `CustomScrollView`; a
+///   rolagem que vem delas (o arraste simulado da semântica, sem tipo de
+///   ponteiro) informa o topo com origem `accessibility`.
 library;
 
 import 'dart:async';
@@ -195,6 +200,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   double _scrollOffset = 0;
   double _viewportExtent = 0;
 
+  String? _language;
+
+  /// A semântica de cada faixa (guardada pelo conteúdo de que veio) e os
+  /// nós das faixas e das imagens delas.
+  final Map<PageKey, (PageContent, PageSemanticsData?)> _semantics = {};
+  final Map<PageKey, SemanticsNode> _stripNodes = {};
+  final Map<PageKey, List<SemanticsNode>> _imageNodes = {};
+
   /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
   VoidCallback? onLayout;
 
@@ -214,6 +227,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     if (value == _snapshotOf) return;
     _snapshotOf = value;
     markNeedsPaint();
+    markNeedsSemanticsUpdate();
   }
 
   /// Cache dos `Picture` das faixas.
@@ -257,6 +271,13 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _dpr = value;
     _effective = null;
     markNeedsPaint();
+  }
+
+  /// Idioma do livro (o do rótulo das faixas).
+  set language(String? value) {
+    if (value == _language) return;
+    _language = value;
+    markNeedsSemanticsUpdate();
   }
 
   /// As faixas visíveis no último layout, em ordem.
@@ -410,7 +431,86 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _viewportExtent = constraints.remainingPaintExtent;
     model.anchor = model.locate(from).spine;
     _visible = s.stripsIn(from, from + paintExtent);
+    // As faixas andaram (ou um snapshot chegou): os nós delas mudam.
+    markNeedsSemanticsUpdate();
     onLayout?.call();
+  }
+
+  // ---------------------------------------------------------- semântica
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config
+      ..isSemanticBoundary = true
+      ..explicitChildNodes = true;
+  }
+
+  /// A semântica da faixa [key], ou `null` (sem snapshot ou falha).
+  PageSemanticsData? _semanticsOf(PageKey key) {
+    final content = _snapshotOf?.call(key)?.content;
+    if (content == null) return null;
+    final cached = _semantics[key];
+    if (cached != null && identical(cached.$1, content)) return cached.$2;
+    final data = pageSemanticsDataOf(content);
+    _semantics[key] = (content, data);
+    return data;
+  }
+
+  @override
+  void assembleSemanticsNode(
+    SemanticsNode node,
+    SemanticsConfiguration config,
+    Iterable<SemanticsNode> children,
+  ) {
+    final strips = <SemanticsNode>[];
+    final s = _strips;
+    final shown = <PageKey>{};
+    if (s != null) {
+      final locale = localeOfLanguageTag(_language);
+      for (final key in _visible) {
+        try {
+          final data = _semanticsOf(key);
+          if (data == null) continue;
+          final top = s.topOf(key) - _scrollOffset;
+          final strip = _stripNodes[key] ??= SemanticsNode();
+          final images = pageImageNodes(
+            data,
+            locale,
+            _imageNodes[key] ?? const [],
+            origin: Offset(0, top),
+          );
+          _imageNodes[key] = images;
+          final stripConfig = SemanticsConfiguration();
+          describePageSemantics(stripConfig, data, locale);
+          strip
+            ..rect = Rect.fromLTWH(0, top, s.stripWidth, s.heightOf(key))
+            ..updateWith(
+              config: stripConfig,
+              childrenInInversePaintOrder: images,
+            );
+          strips.add(strip);
+          shown.add(key);
+        } on Object {
+          // Nada lança na semântica: a faixa fica sem nó.
+        }
+      }
+    }
+    // As faixas que saíram soltam os nós e a semântica guardada.
+    _stripNodes.removeWhere((k, _) => !shown.contains(k));
+    _imageNodes.removeWhere((k, _) => !shown.contains(k));
+    _semantics.removeWhere((k, _) => !shown.contains(k));
+    node.updateWith(
+      config: config,
+      childrenInInversePaintOrder: [...children, ...strips],
+    );
+  }
+
+  @override
+  void clearSemantics() {
+    super.clearSemantics();
+    _stripNodes.clear();
+    _imageNodes.clear();
   }
 
   @override
@@ -555,6 +655,15 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   }
 }
 
+/// O arraste [details] é o simulado pela semântica (as ações `scrollUp`/
+/// `scrollDown` de um `Scrollable` chamam os callbacks do reconhecedor com
+/// detalhes sem tipo de ponteiro nem carimbo de tempo); um arraste de
+/// ponteiro real sempre tem o tipo (`DragGestureRecognizer`). A roda do
+/// mouse e os saltos não têm arraste (`null`).
+@internal
+bool isSemanticsDrag(DragStartDetails? details) =>
+    details != null && details.kind == null && details.sourceTimeStamp == null;
+
 /// Testes: o salto de [state] (de uma [GalleyScrollView]) passa a não
 /// achar (ou volta a achar) o conteúdo da faixa.
 @visibleForTesting
@@ -580,6 +689,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.overlays,
     required this.onLayout,
     required this.takeJump,
+    required this.language,
   });
 
   final ScrollStrips? strips;
@@ -590,6 +700,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final List<PageOverlay> overlays;
   final VoidCallback onLayout;
   final double? Function() takeJump;
+  final String? language;
 
   @override
   RenderGalleyScrollSliver createRenderObject(BuildContext context) =>
@@ -603,7 +714,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
         devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
         onLayout: onLayout,
         takeJump: takeJump,
-      );
+      )..language = language;
 
   @override
   void updateRenderObject(
@@ -619,7 +730,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..overlays = overlays
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..onLayout = onLayout
-      ..takeJump = takeJump;
+      ..takeJump = takeJump
+      ..language = language;
   }
 }
 
@@ -663,6 +775,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   /// O próximo topo informado vem de um salto (origem `program`).
   bool _program = false;
+
+  /// A rolagem em curso (ou a última) veio de uma ação de acessibilidade.
+  bool _accessibility = false;
+
+  /// Uma rolagem está em curso (entre o início e o fim notificados).
+  bool _scrolling = false;
 
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
@@ -717,7 +835,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _pagesSub = _layoutSub = null;
     _session = null;
     _strips = null;
-    _jump = _program = false;
+    _jump = _program = _accessibility = _scrolling = false;
     _reported = null;
     _reportedKeys = const [];
   }
@@ -937,8 +1055,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     }
     final origin = _program
         ? PageChangeOrigin.program
+        : _accessibility
+        ? PageChangeOrigin.accessibility
         : PageChangeOrigin.gesture;
     _program = false;
+    // A rolagem por acessibilidade terminou: o topo dela já foi informado.
+    if (!_scrolling) _accessibility = false;
     if (top == _reported && listEquals(keys, _reportedKeys)) return;
     _reported = top;
     _reportedKeys = keys;
@@ -976,12 +1098,22 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   @override
   Widget build(BuildContext context) {
     final engine = _engine;
-    return NotificationListener<ScrollStartNotification>(
+    return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        // Os saltos e correções desta vista não geram notificação: toda
-        // rolagem que começa é do usuário.
-        if (n.depth == 0) {
-          _session?.reportInteraction(InteractionKind.scroll);
+        if (n.depth != 0) return false;
+        if (n is ScrollStartNotification) {
+          // Os saltos e correções desta vista não geram notificação: toda
+          // rolagem que começa é do usuário — pela acessibilidade, se é o
+          // arraste simulado da semântica.
+          _scrolling = true;
+          _accessibility = isSemanticsDrag(n.dragDetails);
+          _session?.reportInteraction(
+            _accessibility
+                ? InteractionKind.accessibility
+                : InteractionKind.scroll,
+          );
+        } else if (n is ScrollEndNotification) {
+          _scrolling = false;
         }
         return false;
       },
@@ -1003,6 +1135,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
               overlays: widget.overlays,
               onLayout: _onLayout,
               takeJump: _takeJump,
+              language: engine.bookLanguage,
             ),
           ],
         ),

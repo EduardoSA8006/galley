@@ -8,6 +8,11 @@
 /// `Picture` não mede nem monta nada. A troca de tema mantém o `Picture`
 /// antigo na tela até o dono ter o snapshot novo pronto.
 ///
+/// Semântica (§8.10, Task 21): cada página é um nó com o texto de leitura
+/// ([pageSemanticsParts]) como `attributedLabel`, no idioma do livro, e as
+/// imagens com `alt` como filhos; calculada do snapshot retido (nunca de
+/// parágrafos já liberados) e guardada por conteúdo.
+///
 /// Falhas (A19): `reader.paintFailed` tem duas origens e uma só
 /// deduplicação por (página, geração de cor), guardada no cache: o
 /// [PagePictureCache] reporta as falhas de gravação; o [RenderGalleyPage],
@@ -31,8 +36,9 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
+import 'package:galley/src/features/reader/domain/page_semantics.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
-import 'package:meta/meta.dart' show experimental;
+import 'package:meta/meta.dart' show experimental, internal;
 
 /// Identidade interna de uma página: item do spine, página local dentro do
 /// capítulo e geração da configuração de layout.
@@ -419,6 +425,151 @@ abstract class PageOverlay {
   Listenable? get repaint => null;
 }
 
+/// O `Locale` da etiqueta de idioma [tag] (`pt-BR`, `zh_Hant_TW`), ou
+/// `null` se não há etiqueta ou a língua dela não é válida (2 a 8 letras).
+/// Subetiquetas que não são escrita (4 letras) nem região (2 letras ou 3
+/// dígitos) são ignoradas.
+@internal
+Locale? localeOfLanguageTag(String? tag) {
+  if (tag == null) return null;
+  final parts = tag.trim().replaceAll('_', '-').split('-');
+  final language = parts.first.toLowerCase();
+  if (!RegExp(r'^[a-z]{2,8}$').hasMatch(language)) return null;
+  String? script;
+  String? region;
+  for (final p in parts.skip(1)) {
+    if (script == null &&
+        region == null &&
+        RegExp(r'^[A-Za-z]{4}$').hasMatch(p)) {
+      script = p[0].toUpperCase() + p.substring(1).toLowerCase();
+    } else if (region == null && RegExp(r'^([A-Za-z]{2}|\d{3})$').hasMatch(p)) {
+      region = p.toUpperCase();
+    } else {
+      break;
+    }
+  }
+  return Locale.fromSubtags(
+    languageCode: language,
+    scriptCode: script,
+    countryCode: region,
+  );
+}
+
+/// A semântica de uma página: o texto de leitura, a direção dominante e
+/// as imagens com `alt` (caixa em coordenadas da página).
+@internal
+final class PageSemanticsData {
+  /// Cria a semântica.
+  const PageSemanticsData({
+    required this.text,
+    required this.textDirection,
+    required this.images,
+  });
+
+  /// O texto de leitura (um parágrafo por linha).
+  final String text;
+
+  /// A direção da parte dominante.
+  final TextDirection textDirection;
+
+  /// As imagens com `alt`.
+  final List<({String alt, Rect rect})> images;
+
+  /// O início do texto, até [max] unidades (cortado num espaço quando dá):
+  /// o anúncio da página nova.
+  String head({int max = 160}) {
+    final t = text.replaceAll('\n', ' ');
+    if (t.length <= max) return t;
+    final cut = t.lastIndexOf(' ', max);
+    return t.substring(0, cut > max ~/ 2 ? cut : max);
+  }
+}
+
+/// A semântica de [page] ([pageSemanticsParts]); `null` se o cálculo
+/// falhou (nada lança na semântica).
+@internal
+PageSemanticsData? pageSemanticsDataOf(PageContent page) {
+  try {
+    final parts = pageSemanticsParts(page);
+    return PageSemanticsData(
+      text: semanticsText(parts),
+      textDirection: dominantRtl(parts) ? TextDirection.rtl : TextDirection.ltr,
+      images: [
+        for (final p in parts)
+          if (p is ImagePart && p.alt != null && p.rect != null)
+            (
+              alt: p.alt!,
+              rect: Rect.fromLTWH(
+                p.rect!.left,
+                p.rect!.top,
+                p.rect!.width,
+                p.rect!.height,
+              ),
+            ),
+      ],
+    );
+  } on Object {
+    return null;
+  }
+}
+
+/// [text] com o idioma [locale] (sem atributo se `null` ou vazio).
+@internal
+AttributedString attributedInLocale(String text, Locale? locale) =>
+    locale == null || text.isEmpty
+    ? AttributedString(text)
+    : AttributedString(
+        text,
+        attributes: [
+          LocaleStringAttribute(
+            range: TextRange(start: 0, end: text.length),
+            locale: locale,
+          ),
+        ],
+      );
+
+/// Escreve em [config] o nó de uma página com [data]: rótulo no idioma
+/// [locale] e a direção dominante.
+@internal
+void describePageSemantics(
+  SemanticsConfiguration config,
+  PageSemanticsData data,
+  Locale? locale,
+) {
+  config
+    ..isSemanticBoundary = true
+    ..explicitChildNodes = true
+    ..textDirection = data.textDirection;
+  if (data.text.isNotEmpty) {
+    config.attributedLabel = attributedInLocale(data.text, locale);
+  }
+}
+
+/// Os nós das imagens de [data] (reaproveita os de [previous], na ordem),
+/// deslocados por [origin] (o canto da página no nó pai).
+@internal
+List<SemanticsNode> pageImageNodes(
+  PageSemanticsData data,
+  Locale? locale,
+  List<SemanticsNode> previous, {
+  Offset origin = Offset.zero,
+}) {
+  final out = <SemanticsNode>[];
+  for (var i = 0; i < data.images.length; i++) {
+    final image = data.images[i];
+    final node = i < previous.length ? previous[i] : SemanticsNode();
+    final config = SemanticsConfiguration()
+      ..isImage = true
+      ..textDirection = data.textDirection
+      ..attributedLabel = attributedInLocale(image.alt, locale);
+    node
+      ..rect = image.rect.shift(origin)
+      ..updateWith(config: config);
+    out.add(node);
+  }
+  return out;
+}
+
 /// Uma página: [snapshot] gravado no [pictures], imagens do [images] e as
 /// camadas [overlays]. `snapshot == null` pinta só o fundo.
 class GalleyPage extends LeafRenderObjectWidget {
@@ -430,6 +581,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     required this.images,
     required this.paint,
     this.overlays = const [],
+    this.language,
   });
 
   /// A página pronta, ou `null`.
@@ -448,6 +600,9 @@ class GalleyPage extends LeafRenderObjectWidget {
   /// Camadas do SP7.
   final List<PageOverlay> overlays;
 
+  /// Idioma do livro (`dc:language`), o da semântica da página.
+  final String? language;
+
   @override
   RenderGalleyPage createRenderObject(BuildContext context) => RenderGalleyPage(
     snapshot: snapshot,
@@ -456,6 +611,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     paint: paint,
     overlays: overlays,
     devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+    language: language,
   );
 
   @override
@@ -466,7 +622,8 @@ class GalleyPage extends LeafRenderObjectWidget {
       ..images = images
       ..paintContext = paint
       ..overlays = overlays
-      ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+      ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
+      ..language = language;
   }
 }
 
@@ -482,6 +639,7 @@ final class RenderGalleyPage extends RenderBox {
     required PagePaintContext paint,
     this._overlays = const [],
     double devicePixelRatio = 1.0,
+    this._language,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio {
     _requestImages();
@@ -496,6 +654,12 @@ final class RenderGalleyPage extends RenderBox {
   StreamSubscription<String>? _arrivals;
   PagePaintContext? _effective;
   PageGeometry? _geometry;
+  String? _language;
+
+  /// A semântica calculada e o conteúdo de que veio.
+  PageContent? _semanticsOf;
+  PageSemanticsData? _semantics;
+  List<SemanticsNode> _imageNodes = const [];
 
   /// A página pronta, ou `null`. Trocar por outra geração de cor só quando
   /// o dono já tem a nova pronta (N3): até lá, este mantém a antiga.
@@ -508,8 +672,17 @@ final class RenderGalleyPage extends RenderBox {
     if (contentChanged) {
       _geometry = null;
       _requestImages();
+      markNeedsSemanticsUpdate();
     }
     markNeedsPaint();
+  }
+
+  /// Idioma do livro (o do rótulo da semântica).
+  String? get language => _language;
+  set language(String? value) {
+    if (value == _language) return;
+    _language = value;
+    markNeedsSemanticsUpdate();
   }
 
   /// Cache dos `Picture`.
@@ -708,6 +881,62 @@ final class RenderGalleyPage extends RenderBox {
     } on Object {
       // Reportar não derruba a pintura.
     }
+  }
+
+  /// A semântica do snapshot atual (guardada por conteúdo), ou `null`.
+  PageSemanticsData? _semanticsData() {
+    final content = _snapshot?.content;
+    if (content == null) return null;
+    if (!identical(content, _semanticsOf)) {
+      _semanticsOf = content;
+      _semantics = pageSemanticsDataOf(content);
+    }
+    return _semantics;
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    try {
+      final data = _semanticsData();
+      if (data == null) return;
+      describePageSemantics(config, data, localeOfLanguageTag(_language));
+    } on Object {
+      // Nada lança na semântica: a página fica sem rótulo.
+    }
+  }
+
+  @override
+  void assembleSemanticsNode(
+    SemanticsNode node,
+    SemanticsConfiguration config,
+    Iterable<SemanticsNode> children,
+  ) {
+    final data = _semantics;
+    if (data == null || data.images.isEmpty) {
+      _imageNodes = const [];
+      super.assembleSemanticsNode(node, config, children);
+      return;
+    }
+    try {
+      _imageNodes = pageImageNodes(
+        data,
+        localeOfLanguageTag(_language),
+        _imageNodes,
+      );
+    } on Object {
+      _imageNodes = const [];
+    }
+    node.updateWith(
+      config: config,
+      childrenInInversePaintOrder: [...children, ..._imageNodes],
+    );
+  }
+
+  @override
+  void clearSemantics() {
+    super.clearSemantics();
+    _imageNodes = const [];
   }
 
   @override

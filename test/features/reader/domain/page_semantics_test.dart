@@ -1,0 +1,166 @@
+// Texto de leitura de uma página para a semântica (SP6 §8.10, Task 21):
+// na ordem dos itens, sem os caracteres inseridos pelo layout (U+00AD da
+// hifenização, U+FFFC do recuo e das caixas em linha), a palavra partida
+// remontada e as imagens com `alt`.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
+import 'package:galley/src/features/layout/domain/block_layout.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/hyphenation.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/domain/page_semantics.dart';
+
+import '../../../support/layout_fixture.dart';
+
+const double _margin = 24;
+
+/// Páginas de [body] com o medidor falso, área de conteúdo 400 × 576 com a
+/// origem em (24, 24).
+List<PageContent> _layout(
+  String body, {
+  String css = 'body{margin:0} p{margin:0}',
+  bool hyphenate = false,
+}) {
+  final c = chapter(body, css: css);
+  final boxes = c.boxes();
+  final flow = FlowLayouter(
+    boxes,
+    c.document,
+    c.styled,
+    LayoutContext(
+      measurer: FakeTextMeasurer(),
+      fonts: const FontContext(),
+      imageSizes: {
+        for (final p in boxes.imagePaths) p: const ImageSize(120, 80),
+      },
+      viewportWidth: 448,
+      viewportHeight: 624,
+      sink: const NullDiagnosticSink(),
+      bookLanguage: hyphenate ? 'pt' : null,
+      hyphenation: hyphenate
+          ? HyphenationContext(HyphenationCatalog.forLanguage)
+          : null,
+    ),
+    spineIndex: 0,
+    contentWidth: kTestContentWidth,
+    fragmentainerHeight: kTestContentHeight,
+    originLeft: _margin,
+    originTop: _margin,
+  );
+  final pages = <PageContent>[];
+  for (var guard = 0; ; guard++) {
+    expect(guard, lessThan(100000), reason: 'o fluxo não termina');
+    final step = flow.step();
+    if (step is FlowPage) pages.add(step.page);
+    if (step is FlowEnd) break;
+  }
+  return pages;
+}
+
+String _text(List<SemanticsPart> parts) =>
+    parts.whereType<TextPart>().map((p) => p.text).join('\n');
+
+void main() {
+  test('hyphens:auto (pt): sem U+00AD e a palavra partida remontada', () {
+    final words = List.generate(
+      300,
+      (i) => i.isEven ? 'extraordinariamente' : 'de',
+    ).join(' ');
+    final pages = _layout(
+      '<p lang="pt">$words</p>',
+      css: 'body{margin:0} p{margin:0; hyphens:auto}',
+      hyphenate: true,
+    );
+    final page = pages.first;
+    // A linha partida no hífen suave é remontada com um `-` que não está no
+    // texto do nó (senão o teste não prova nada).
+    var broken = 0;
+    for (final m in page.paragraphs) {
+      final t = m.spec.text;
+      if (t.endsWith('-') && t.contains('\u00AD')) broken++;
+    }
+    expect(broken, greaterThan(3), reason: 'sem linha remontada com hífen');
+
+    final parts = pageSemanticsParts(page);
+    expect(parts, hasLength(1), reason: 'um parágrafo só: $parts');
+    final text = _text(parts);
+    expect(text, isNot(contains('\u00AD')));
+    expect(text, isNot(contains('\uFFFC')));
+    expect(text, isNot(contains('-')));
+    // Só palavras inteiras (a última da página pode estar cortada).
+    final tokens = text.split(RegExp(r'\s+'));
+    for (final t in tokens.take(tokens.length - 1)) {
+      expect(t, anyOf('extraordinariamente', 'de'));
+    }
+    expect(text, startsWith('extraordinariamente de extraordinariamente'));
+    expect(parts.whereType<TextPart>().every((p) => !p.rtl), isTrue);
+  });
+
+  test('a página seguinte começa onde a anterior parou (sem repetir as '
+      'linhas fora do recorte)', () {
+    final words = List.generate(1200, (i) => 'p$i').join(' ');
+    final pages = _layout('<p>$words</p>');
+    expect(pages.length, greaterThan(1));
+    final a = _text(pageSemanticsParts(pages[0])).split(RegExp(r'\s+'));
+    final b = _text(pageSemanticsParts(pages[1])).split(RegExp(r'\s+'));
+    expect(a.first, 'p0');
+    final next = int.parse(a.last.substring(1)) + 1;
+    expect(b.first, 'p$next');
+  });
+
+  test('<img alt="Mapa"> vira ImagePart no lugar certo; sem alt, omitida', () {
+    final pages = _layout(
+      '<p>Antes da figura.</p>'
+      '<div><img src="a.png" alt="Mapa"/></div>'
+      '<div><img src="b.png"/></div>'
+      '<div><img src="c.png" alt=""/></div>'
+      '<p>Depois da figura.</p>',
+    );
+    final parts = pageSemanticsParts(pages.first);
+    expect(parts, hasLength(3));
+    expect(parts[0], isA<TextPart>());
+    expect((parts[0] as TextPart).text, 'Antes da figura.');
+    expect(parts[1], isA<ImagePart>());
+    final image = parts[1] as ImagePart;
+    expect(image.alt, 'Mapa');
+    expect(image.rect, isNotNull);
+    expect(image.rect!.width, closeTo(120, 1e-6));
+    expect((parts[2] as TextPart).text, 'Depois da figura.');
+  });
+
+  test('dois parágrafos de várias linhas → duas partes; quebra em hífen '
+      'de verdade fica', () {
+    final pages = _layout(
+      '<p>${List.filled(30, 'um').join(' ')}</p>'
+      '<p>${List.filled(30, 'dois').join(' ')} bem-vindo</p>',
+    );
+    final parts = pageSemanticsParts(pages.first).cast<TextPart>().toList();
+    expect(parts, hasLength(2), reason: '$parts');
+    expect(parts[0].text, List.filled(30, 'um').join(' '));
+    expect(parts[1].text, '${List.filled(30, 'dois').join(' ')} bem-vindo');
+  });
+
+  test('parágrafo rtl: TextPart.rtl', () {
+    final pages = _layout('<p dir="rtl">שלום עולם</p><p>olá</p>');
+    final parts = pageSemanticsParts(pages.first).cast<TextPart>();
+    expect(parts.map((p) => (p.text, p.rtl)), [
+      ('שלום עולם', true),
+      ('olá', false),
+    ]);
+    expect(dominantRtl(parts.toList()), isTrue);
+  });
+
+  test('página vazia → nenhuma parte', () {
+    final page = PageContent(
+      paragraphs: const [],
+      items: const [],
+      positions: const [],
+      clip: _layout('<p>x</p>').first.clip,
+      start: _layout('<p>x</p>').first.start,
+    );
+    expect(pageSemanticsParts(page), isEmpty);
+  });
+}
