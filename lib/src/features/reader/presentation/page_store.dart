@@ -198,6 +198,11 @@ final class PageStore {
   bool _idleQueued = false;
   bool _disposed = false;
 
+  /// Um aviso de [changes] está sendo entregue; [_changeAgain]: outro
+  /// chegou durante a entrega.
+  bool _notifying = false;
+  bool _changeAgain = false;
+
   /// Emite quando um snapshot fica pronto ou é trocado.
   Stream<void> get changes => _changes.stream;
 
@@ -545,7 +550,28 @@ final class PageStore {
       ..retired = old
       ..snapshot = fresh
       ..needsPrerecord = !slot.urgent;
-    if (!_changes.isClosed) _changes.add(null);
+    _notifyChange();
+  }
+
+  /// Emite em [changes] (síncrono). Quem ouve pode montar de dentro do
+  /// aviso, e uma página sem parágrafos fica pronta na hora: o aviso dela
+  /// sai logo depois do atual, não dentro dele (o `StreamController`
+  /// síncrono não entrega um evento durante outro; Task 25).
+  void _notifyChange() {
+    if (_changes.isClosed) return;
+    if (_notifying) {
+      _changeAgain = true;
+      return;
+    }
+    _notifying = true;
+    try {
+      do {
+        _changeAgain = false;
+        _changes.add(null);
+      } while (_changeAgain && !_changes.isClosed);
+    } finally {
+      _notifying = false;
+    }
   }
 
   void _drop(_Slot slot) {

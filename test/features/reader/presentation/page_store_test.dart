@@ -91,12 +91,13 @@ Future<_Setup> _open({
   int chapters = 3,
   CollectingDiagnosticSink? sink,
   PagePaintContext? paintContext,
+  String Function(int spine) body = _shortParagraphs,
 }) async {
   late final PageStore store;
   final rig = await Rig.open(
     chapters: chapters,
     config: config,
-    body: _shortParagraphs,
+    body: body,
     onInput: (spine, input) => store.rememberInput(spine, input),
   );
   final factory = _ClockedFactory(rig.clock);
@@ -444,6 +445,44 @@ void main() {
     s.store.mount([_k(0, 3)], const []);
     s.store.mount([_k(0, 2)], const []);
     expect(identical(s.store.snapshotOf(_k(0, 2)), snap), isTrue);
+  });
+
+  test('Task 25: mount dentro de um aviso de mudança, com uma página sem '
+      'parágrafos (pronta já): sem StateError, o aviso dela vem logo depois '
+      'do atual', () async {
+    // Capítulo 1: só um bloco decorado (itens, nenhum parágrafo).
+    final s = await _open(
+      config: kRigConfig,
+      chapters: 2,
+      body: (i) => i == 1
+          ? '<div style="height:100px;background:#c00"></div>'
+          : _shortParagraphs(i),
+    );
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    final empty = _k(1, 0);
+
+    var events = 0;
+    final errors = <Object>[];
+    s.store.changes.listen((_) {
+      events++;
+      if (events != 1) return;
+      // Como a sessão: reage ao aviso montando a vista seguinte.
+      try {
+        s.store.mount([_k(0, 0), empty], const []);
+      } on Object catch (e) {
+        errors.add(e);
+      }
+    });
+    s.store.mount([_k(0, 0)], const []);
+    _want(rig, [_k(0, 0), empty]);
+    await rig.driver.drain();
+    expect(errors, isEmpty);
+    expect(s.store.snapshotOf(empty)?.content.paragraphs, isEmpty);
+    expect(events, 2);
   });
 }
 
