@@ -111,6 +111,7 @@ import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:meta/meta.dart';
 
 /// O que o layout de um capítulo recebe de fora (F-10: as dimensões das
 /// imagens chegam resolvidas, lidas pela camada de dados).
@@ -228,6 +229,7 @@ final class FlowLayouter {
     this.originLeft = 0,
     this.originTop = 0,
     this.unpagedBreakGap = 0,
+    this.warmIntrinsics = true,
   }) : chunkChars = context.chunkChars,
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
@@ -310,6 +312,12 @@ final class FlowLayouter {
   /// margens pendentes (o paginador passa 2em da fonte da raiz).
   final double unpagedBreakGap;
 
+  /// Mede as larguras intrínsecas em unidades antes de abrir um bloco que
+  /// pode pedi-las ([_startWarm], Task 16b). `false` só em testes: o
+  /// caminho antigo (medidas no lugar), para comparar.
+  @visibleForTesting
+  final bool warmIntrinsics;
+
   /// Tamanho dos pedaços de parágrafo, em unidades UTF-16 (começa no de
   /// [LayoutContext.chunkChars]; o paginador recalibra entre passos pelo
   /// custo observado). Vale a partir do próximo pedaço.
@@ -365,6 +373,11 @@ final class FlowLayouter {
   /// Caixas que já tiveram as larguras intrínsecas medidas em unidades
   /// (uma vez por caixa: o que ficou de fora é medido no lugar).
   final Set<LayoutBox> _warmed = Set.identity();
+
+  /// Numa unidade de [_warmStep]: o espaçamento limitado só é anotado em
+  /// [_warmLimited], não relatado.
+  bool _warmQuiet = false;
+  bool _warmLimited = false;
   final Map<TableBox, TableLayouter> _tableLayouters = Map.identity();
 
   /// Floats do fluxo principal adiados para a próxima página, em ordem.
@@ -5578,16 +5591,27 @@ final class FlowLayouter {
   ///
   /// A condição é uma estimativa (antes de floats e margens negativas):
   /// errar só muda quando se mede — o que não foi medido aqui é medido no
-  /// lugar, como antes, e medir a mais não muda o resultado (as larguras
+  /// lugar, como antes, e medir a mais não muda a geometria (as larguras
   /// intrínsecas não dependem da ordem; a tabela medida deixa o
   /// [TableLayouter] com as mesmas larguras que a fase por célula de
-  /// [_advanceTable] daria; e [_settleWarm] não emite diagnóstico).
+  /// [_advanceTable] daria).
+  ///
+  /// Diagnósticos: montar o parágrafo para medi-lo ([_build]) emite
+  /// `layout.hyphenationUnavailable` (um por idioma, mesma mensagem, sem
+  /// local) — o aquecimento só pode antecipá-lo. Os que dependem de quem
+  /// relata primeiro ficam para a medida no lugar, como antes: a caixa com
+  /// imagem ilegível ([_settleWarm]) e a com espaçamento limitado num nó
+  /// ainda não limitado ([_warmStep]; `layout.contentLimited` guarda a
+  /// primeira mensagem por nó). Sai o mesmo multiconjunto de diagnósticos
+  /// (código, local e mensagem), numa ordem determinística que pode diferir
+  /// da antiga (a ordem não é contrato).
   bool _startWarm(
     LayoutBox box,
     double offset,
     double cw,
     void Function()? open,
   ) {
+    if (!warmIntrinsics) return false;
     if (box is! BlockBox && box is! TableBox) return false;
     if (box is BlockBox && box.kind == BlockKind.clearance) return false;
     if (!cw.isFinite || _intrinsic.containsKey(box)) return false;
@@ -5619,7 +5643,20 @@ final class FlowLayouter {
       return;
     }
     final (box, _) = w.stack.removeLast();
-    _intrinsic[box] = _computeIntrinsic(box);
+    // O espaçamento limitado não é relatado daqui: [_reportLimited] guarda
+    // a primeira mensagem por nó, e relatá-lo antes trocaria a mensagem de
+    // um nó que no caminho antigo saía com outra (a margem do próprio bloco,
+    // em [_keepInside]). Se relataria, a medida é descartada: a caixa (e com
+    // ela os ancestrais) fica para a medida no lugar, que relata como antes.
+    _warmLimited = false;
+    _warmQuiet = true;
+    final (double, double) v;
+    try {
+      v = _computeIntrinsic(box);
+    } finally {
+      _warmQuiet = false;
+    }
+    if (!_warmLimited || _limitedNodes.contains(box.node)) _intrinsic[box] = v;
     _settleWarm(w);
   }
 
@@ -5880,11 +5917,17 @@ final class FlowLayouter {
 
   /// `letter-spacing`/`word-spacing` negativo reduzido no parágrafo de
   /// [node] (Ruling T17b).
-  void _spacingLimited(int node) => _reportLimited(
-    node,
-    'letter-spacing/word-spacing negativo: reduzido para nenhum avanço '
-    'ficar abaixo de 0',
-  );
+  void _spacingLimited(int node) {
+    if (_warmQuiet) {
+      _warmLimited = true;
+      return;
+    }
+    _reportLimited(
+      node,
+      'letter-spacing/word-spacing negativo: reduzido para nenhum avanço '
+      'ficar abaixo de 0',
+    );
+  }
 
   // --------------------------------------------------------------- estilo
 
