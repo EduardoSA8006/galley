@@ -40,6 +40,11 @@ final class ChapterColors {
     this.pageBackground,
   );
 
+  /// Paleta sem estilo nenhum e sem fundo de página: todo `styleRef` cai
+  /// nas cores do tema (página vazia, ou a paleta que não pôde ser lida —
+  /// SP6, Task 17).
+  factory ChapterColors.empty() => _Table(0).build(null);
+
   /// As cores do próprio [s]; [tree] é a árvore do documento de [s] (o
   /// [pageBackground] vê o fundo do `html` e, sem ele, o do `body`,
   /// propagado como no layout).

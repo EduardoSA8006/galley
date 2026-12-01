@@ -1,0 +1,73 @@
+/// O layout que o app escolhe para o leitor (spec §8.2): modo, margens,
+/// espaço entre as páginas do lado a lado e fontes de reserva. A conversão
+/// para a configuração interna do paginador ([layoutConfigOf]) não faz
+/// parte da API pública (preflight A1).
+library;
+
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:meta/meta.dart';
+
+/// Layout do leitor.
+@immutable
+final class GalleyLayout {
+  /// Cria o layout.
+  const GalleyLayout({
+    this.mode = ReadingMode.singlePage,
+    this.margins = const PageInsets.all(24),
+    this.spreadGap = 0,
+    this.fallbackFamilies = const [],
+  });
+
+  /// Modo de leitura.
+  final ReadingMode mode;
+
+  /// Margens de cada página.
+  final PageInsets margins;
+
+  /// Espaço entre as duas páginas do lado a lado.
+  final double spreadGap;
+
+  /// Famílias de fonte de reserva, acrescentadas ao fim de toda lista.
+  final List<String> fallbackFamilies;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! GalleyLayout ||
+        other.mode != mode ||
+        other.margins != margins ||
+        other.spreadGap != spreadGap ||
+        other.fallbackFamilies.length != fallbackFamilies.length) {
+      return false;
+    }
+    for (var i = 0; i < fallbackFamilies.length; i++) {
+      if (other.fallbackFamilies[i] != fallbackFamilies[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(mode, margins, spreadGap, Object.hashAll(fallbackFamilies));
+
+  @override
+  String toString() =>
+      'GalleyLayout(${mode.name}, margens $margins, espaço $spreadGap)';
+}
+
+/// A configuração do paginador para [layout] numa área de [width] ×
+/// [height] px. Tamanhos degenerados (0, NaN, infinito) passam como vêm: o
+/// `LayoutConfig` os limita (Revisão 3).
+@internal
+LayoutConfig layoutConfigOf(GalleyLayout layout, double width, double height) =>
+    LayoutConfig(
+      viewportWidth: width,
+      viewportHeight: height,
+      mode: layout.mode,
+      margins: layout.margins,
+      spreadGap: layout.spreadGap,
+      fonts: FontContext(
+        fallbackFamilies: List.unmodifiable(layout.fallbackFamilies),
+      ),
+    );
