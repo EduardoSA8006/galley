@@ -693,6 +693,12 @@ void main() {
       expect(h.currentPage, isNull);
       await h.settle();
       expect(h.pageChanges, isEmpty);
+      // O fundo vazio acompanha o tema.
+      h.controller.preferences = const ReaderPreferences(
+        theme: Preference(_dark),
+      );
+      await h.drain();
+      expect(h.engine.paintContext.fallbackBackground, _dark.background);
     });
 
     test('capítulo de 0 páginas no meio: next atravessa', () async {

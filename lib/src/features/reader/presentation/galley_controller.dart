@@ -126,8 +126,6 @@ final class _Book {
   int generation = 0;
   int colorGeneration = 0;
 
-  /// Conta as publicações pendentes do contexto de pintura.
-  int contextToken = 0;
   bool failed = false;
 }
 
@@ -718,9 +716,11 @@ class GalleyController extends ChangeNotifier
       );
       if (!identical(_book, b) || b.failed) return;
       if (ok) {
+        // O contexto vai junto com a geração: cada snapshot novo leva o
+        // seu; os antigos, o deles (sem mistura de tema e paleta).
         b.store.paintContext = context;
+        _engine.paintContext = context;
         await b.store.recolor(++b.colorGeneration);
-        _publishWhenSettled(b, context);
         return;
       }
       recolorFailed = true;
@@ -734,6 +734,7 @@ class GalleyController extends ChangeNotifier
     final generation = ++b.generation;
     b.session.beginReconfigure();
     b.store.paintContext = context;
+    _engine.paintContext = context;
     // A âncora (a posição pedida até o usuário virar), não o início da
     // página: a posição não deriva a cada repaginação.
     final keep = b.session.anchor;
@@ -747,7 +748,6 @@ class GalleyController extends ChangeNotifier
     if (provider != null) b.store.trustInputPalettes();
     b.scheduler.invalidatePages();
     b.session.reconfigured(generation);
-    _publishWhenSettled(b, context);
     b.estimate.restart(
       recollectStats: kind == RestyleKind.metrics || recolorFailed,
     );
@@ -782,20 +782,6 @@ class GalleyController extends ChangeNotifier
     final g = channel((argb >> 8) & 0xFF);
     final b = channel(argb & 0xFF);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  }
-
-  /// Publica [context] para os widgets quando a vista atual estiver toda
-  /// na geração nova (sem quadro de tema misturado); um pedido seguinte
-  /// supera este.
-  void _publishWhenSettled(_Book b, PagePaintContext context) {
-    final token = ++b.contextToken;
-    unawaited(
-      b.store.whenSettled().then((_) {
-        if (identical(_book, b) && token == b.contextToken && !_disposed) {
-          _engine.paintContext = context;
-        }
-      }),
-    );
   }
 
   ReaderTheme? _contextTheme;

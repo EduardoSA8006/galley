@@ -148,6 +148,9 @@ final class ReaderSession {
   DocumentPosition _anchor = const DocumentPosition(0, 0, 0);
 
   _Request? _request;
+
+  /// Rolagem: o último topo visível informado desde a última troca pedida.
+  DocumentPosition? _scrollTop;
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
   bool _started = false;
   bool _empty = false;
@@ -286,6 +289,7 @@ final class ReaderSession {
     final previous = _current;
     _current = keys.first;
     _anchor = _withHref(top);
+    _scrollTop = _anchor;
     _view = keys;
     _refreshNeighbors();
     _mount();
@@ -469,6 +473,7 @@ final class ReaderSession {
     _current = key;
     _view = view;
     _anchor = _withHref(target);
+    _scrollTop = null;
     _status = const ReaderReady();
     _empty = false;
     _stopRepaginating();
@@ -731,11 +736,18 @@ final class ReaderSession {
   }
 
   /// A posição publicada: o início da página (ou vista) na tela, com
-  /// `href`; na rolagem, o topo visível. Sem página na tela (abrindo, livro
-  /// vazio) ou durante uma repaginação, a de antes (ou a âncora).
+  /// `href`; na rolagem, o topo visível informado pela vista (logo depois
+  /// de uma troca pedida, até a vista informá-lo, a âncora). Sem página na
+  /// tela (abrindo, livro vazio) ou durante uma repaginação, a de antes (ou
+  /// a âncora).
   DocumentPosition _visiblePosition() {
     final fallback = _state.position ?? _anchor;
-    if (_paginator.config.mode == ReadingMode.scroll) return _anchor;
+    // Rolagem: o topo visível que a vista informou (`focusScroll`); logo
+    // depois de uma troca pedida (abertura, `goTo`), até a vista rolar até
+    // ela e informar o topo, a âncora.
+    if (_paginator.config.mode == ReadingMode.scroll) {
+      return _scrollTop ?? _anchor;
+    }
     final current = _current;
     if (_paused || current == null || current.generation != _generation) {
       return _status is ReaderReady ? fallback : _anchor;

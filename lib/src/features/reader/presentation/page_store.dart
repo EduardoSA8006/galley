@@ -65,6 +65,9 @@ final class _Slot {
   int builderGeneration = -1;
   ChapterColors? builderColors;
 
+  /// O contexto do tema com que o builder começou (vai no snapshot).
+  PagePaintContext? builderContext;
+
   /// O snapshot mais novo pronto (de uma geração de cor talvez antiga).
   PageSnapshot? snapshot;
 
@@ -170,9 +173,6 @@ final class PageStore {
   /// nunca liberada).
   final Map<int, int> _latestEpoch = {};
 
-  /// Quem espera [whenSettled].
-  final List<Completer<void>> _settled = [];
-
   /// As últimas épocas entregues (nunca liberadas).
   final ListQueue<int> _recentEpochs = ListQueue();
 
@@ -208,8 +208,11 @@ final class PageStore {
   /// no paginador (as de antes continuam com o que já têm até saírem).
   int layoutGeneration = 0;
 
-  /// Cores do tema e falhas da pintura; a reserva do texto dos builders
-  /// criados daqui em diante é a dele.
+  /// Cores do tema e falhas da pintura. Os builders criados daqui em
+  /// diante usam a reserva de texto dele, e cada snapshot leva o contexto
+  /// com que foi montado: tema e paleta são sempre da mesma geração (a
+  /// gravação do `Picture` usa o do snapshot). Trocar o tema = trocar este
+  /// contexto **antes** do [recolor].
   PagePaintContext get paintContext => _paintContext;
   set paintContext(PagePaintContext value) {
     if (identical(value, _paintContext)) return;
@@ -276,7 +279,6 @@ final class PageStore {
     }
     _schedule();
     _collectEpochs();
-    _checkSettled();
   }
 
   /// Guarda a paleta de [input] (do capítulo [spine]) pela época dele.
@@ -312,40 +314,6 @@ final class PageStore {
     if (_disposed) return;
     _trustInputs = true;
     _collectEpochs();
-  }
-
-  /// Completa quando a vista atual está toda na configuração e na geração
-  /// de cor atuais: toda página `current` montada é da geração de layout
-  /// atual e tem o snapshot da geração de cor atual (ou no [dispose]). É
-  /// quando o dono pode publicar o contexto de pintura do tema novo sem
-  /// quadro de tema misturado.
-  Future<void> whenSettled() {
-    if (_disposed || _isSettled) return Future.value();
-    final c = Completer<void>();
-    _settled.add(c);
-    return c.future;
-  }
-
-  bool get _isSettled {
-    var any = false;
-    for (final s in _slots.values) {
-      if (!s.urgent) continue;
-      any = true;
-      if (s.key.generation != layoutGeneration) return false;
-      final snap = s.snapshot;
-      if (snap == null || s.builder != null) return false;
-      if (snap.colorGeneration != _colorGeneration) return false;
-    }
-    return any;
-  }
-
-  void _checkSettled() {
-    if (_settled.isEmpty || !_isSettled) return;
-    final waiters = [..._settled];
-    _settled.clear();
-    for (final w in waiters) {
-      if (!w.isCompleted) w.complete();
-    }
   }
 
   /// Troca a geração de cor para [colorGeneration]: pede as paletas novas
@@ -394,10 +362,6 @@ final class PageStore {
     }
     _slots.clear();
     _leaving.clear();
-    for (final w in _settled) {
-      if (!w.isCompleted) w.complete();
-    }
-    _settled.clear();
     _palettes.clear();
     unawaited(_changes.close());
   }
@@ -489,7 +453,8 @@ final class PageStore {
     slot
       ..builder = builder
       ..builderGeneration = generation
-      ..builderColors = colors;
+      ..builderColors = colors
+      ..builderContext = _paintContext;
     // Página sem parágrafos: pronta já.
     if (builder.done) _finish(slot);
   }
@@ -568,6 +533,7 @@ final class PageStore {
       colors: slot.builderColors!,
       paragraphs: paragraphs,
       pageSize: slot.pageSize,
+      paintContext: slot.builderContext,
     );
     slot.retired?.paragraphs.dispose();
     slot
@@ -575,7 +541,6 @@ final class PageStore {
       ..snapshot = fresh
       ..needsPrerecord = !slot.urgent;
     if (!_changes.isClosed) _changes.add(null);
-    _checkSettled();
   }
 
   void _drop(_Slot slot) {

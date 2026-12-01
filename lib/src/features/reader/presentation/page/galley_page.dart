@@ -76,6 +76,7 @@ final class PageSnapshot {
     required this.colors,
     required this.paragraphs,
     required this.pageSize,
+    this.paintContext,
   });
 
   /// Identidade da página.
@@ -95,6 +96,12 @@ final class PageSnapshot {
 
   /// Tamanho da página.
   final ui.Size pageSize;
+
+  /// As cores do tema da geração [colorGeneration] (fundo e texto de
+  /// reserva). Com ele, a gravação usa estas cores, não as do contexto de
+  /// quem pinta: o tema nunca se mistura com a paleta de outra geração
+  /// (Fix round 2 da Task 17). `null` → as do contexto de quem pinta.
+  final PagePaintContext? paintContext;
 }
 
 /// Teto inicial de `Picture` guardados (a medir, Task 25).
@@ -237,9 +244,10 @@ final class PagePictureCache {
 
   ui.Picture _record(PageSnapshot s, PagePaintContext ctx) {
     _records++;
+    final theme = s.paintContext ?? ctx;
     final guarded = PagePaintContext(
-      fallbackBackground: ctx.fallbackBackground,
-      fallbackText: ctx.fallbackText,
+      fallbackBackground: theme.fallbackBackground,
+      fallbackText: theme.fallbackText,
       imageOf: ctx.imageOf,
       onItemError: (e, i) {
         reportPaintFailure(s.key, s.colorGeneration, e, where: 'item $i');
@@ -263,7 +271,7 @@ final class PagePictureCache {
       reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
       return _background(
         s.pageSize,
-        s.colors.pageBackground ?? ctx.fallbackBackground,
+        s.colors.pageBackground ?? theme.fallbackBackground,
       );
     }
   }
@@ -651,7 +659,8 @@ final class RenderGalleyPage extends RenderBox {
       } on Object catch (e) {
         _fill(
           canvas,
-          s.colors.pageBackground ?? _ownerContext.fallbackBackground,
+          s.colors.pageBackground ??
+              (s.paintContext ?? _ownerContext).fallbackBackground,
         );
         _report(s, e, 'gravação');
       }

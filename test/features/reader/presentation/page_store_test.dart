@@ -23,6 +23,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/layout_fixture.dart' show wordsForLines;
+import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/scheduler_rig.dart';
 
 /// Lado a lado 2 × 448 de largura.
@@ -208,6 +209,112 @@ void main() {
       }
     },
   );
+
+  test('Fix round 2: tema amarrado à geração; nenhuma página nova com o '
+      'fundo velho', () async {
+    const light = PagePaintContext(
+      fallbackBackground: 0xFFFFFFFF,
+      fallbackText: 0xFF000000,
+      imageOf: _noImage,
+      onItemError: _ignore,
+    );
+    const dark = PagePaintContext(
+      fallbackBackground: 0xFF000000,
+      fallbackText: 0xFFEEEEEE,
+      imageOf: _noImage,
+      onItemError: _ignore,
+    );
+    final s = await _open(paintContext: light);
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    s.store.mount(_current, _neighbors);
+    _want(rig, [..._current, ..._neighbors]);
+    await rig.driver.drain();
+    for (final k in [..._current, ..._neighbors]) {
+      expect(identical(s.store.snapshotOf(k)!.paintContext, light), isTrue);
+    }
+    await rig.source.restyle(
+      const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      ),
+      const StyleEnvironment(pageWidth: 448, pageHeight: 624),
+    );
+    s.store.paintContext = dark;
+    final done = s.store.recolor(1);
+    var mixed = false;
+    for (var i = 0; i < 10000; i++) {
+      final snaps = [
+        for (final k in [..._current, ..._neighbors]) s.store.snapshotOf(k)!,
+      ];
+      if (snaps.every((x) => x.colorGeneration == 1)) break;
+      final gens = {
+        for (final k in _current) s.store.snapshotOf(k)!.colorGeneration,
+      };
+      if (gens.length > 1) mixed = true;
+      for (final snap in snaps) {
+        // Cada snapshot com o tema da SUA geração; gravado com o contexto
+        // velho de quem pinta, o fundo ainda é o do tema dele.
+        final expected = snap.colorGeneration == 1 ? dark : light;
+        expect(identical(snap.paintContext, expected), isTrue);
+        if (snap.colorGeneration == 1) {
+          final picture = s.pictures.pictureFor(snap, light);
+          final image = await picture.toImage(448, 624);
+          final px = await Pixels.of(image);
+          image.dispose();
+          expect(
+            px.count(const ui.Rect.fromLTWH(0, 0, 448, 624), 0xFFFFFFFF),
+            0,
+          );
+        }
+      }
+      await rig.driver.pump();
+    }
+    await done;
+    expect(
+      mixed,
+      isTrue,
+      reason: 'as duas páginas da vista em fatias diferentes',
+    );
+  });
+
+  test('o fundo de um snapshot sem fundo na paleta é o do tema dele', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.untilTargetReady();
+    s.store.mount([_k(0, 0)], const []);
+    await rig.driver.drain();
+    final base = s.store.snapshotOf(_k(0, 0))!;
+    const theme = PagePaintContext(
+      fallbackBackground: 0xFF123456,
+      fallbackText: 0xFFABCDEF,
+      imageOf: _noImage,
+      onItemError: _ignore,
+    );
+    final snap = PageSnapshot(
+      key: const PageKey(9, 9, 9),
+      colorGeneration: 3,
+      content: base.content,
+      colors: ChapterColors.empty(),
+      paragraphs: base.paragraphs,
+      pageSize: base.pageSize,
+      paintContext: theme,
+    );
+    final picture = s.pictures.pictureFor(snap, _ctx());
+    final image = await picture.toImage(448, 624);
+    final px = await Pixels.of(image);
+    image.dispose();
+    expect(px.at(2, 2), theme.fallbackBackground);
+  });
 
   test('I1: páginas montadas presas; nada lança; dispose solta', () async {
     final s = await _open();
