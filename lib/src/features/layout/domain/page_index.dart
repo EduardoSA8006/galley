@@ -55,6 +55,7 @@ final class PageIndex {
       _runEnds = List.filled(math.max(0, chapterCount), null),
       _runPages = List.filled(math.max(0, chapterCount), null),
       _heads = Int32List(math.max(0, chapterCount) * 2),
+      _extents = Float64List(math.max(0, chapterCount)),
       _first = Int32List(math.max(0, chapterCount) + 1);
 
   final Int32List _counts;
@@ -75,6 +76,9 @@ final class PageIndex {
 
   /// Por capítulo, a menor posição mostrada (nó, deslocamento).
   final Int32List _heads;
+
+  /// Rolagem: extensão (px) da faixa de cada capítulo.
+  final Float64List _extents;
 
   /// Primeira página global de cada capítulo (somas de prefixo; a última
   /// entrada é [length]).
@@ -245,6 +249,13 @@ final class PageIndex {
         0;
   }
 
+  /// Rolagem: extensão (px) da faixa do capítulo [spine]; 0 se ainda não
+  /// se sabe.
+  double scrollExtentOf(int spine) => _extents[spine];
+
+  /// Guarda a extensão (px) da faixa do capítulo [spine] (rolagem).
+  void setScrollExtent(int spine, double extent) => _extents[spine] = extent;
+
   /// Página local de [p] no capítulo [spine] (com páginas).
   int localPageOf(int spine, DocumentPosition p) =>
       _localPageOf(spine, p.node, p.offset);
@@ -254,6 +265,7 @@ final class PageIndex {
   /// O capítulo [spine] começa (de novo) a paginar: as páginas dele somem.
   void beginChapter(int spine) {
     _counts[spine] = 0;
+    _extents[spine] = 0;
     _nodes[spine] = Int32List(8);
     _offsets[spine] = Int32List(8);
     _runCounts[spine] = 0;
@@ -506,6 +518,7 @@ final class PageIndex {
       headNode: _heads[2 * spine],
       headOffset: _heads[2 * spine + 1],
       simple: simple,
+      scrollExtent: _extents[spine],
     );
   }
 
@@ -529,6 +542,7 @@ final class PageIndex {
     }
     _heads[2 * spine] = pages.headNode;
     _heads[2 * spine + 1] = pages.headOffset;
+    _extents[spine] = pages.scrollExtent;
     _states[spine] = _complete;
     _dirty = true;
   }
@@ -536,6 +550,7 @@ final class PageIndex {
   /// Volta o capítulo [spine] a "não paginado", sem páginas.
   void resetChapter(int spine) {
     _counts[spine] = 0;
+    _extents[spine] = 0;
     _nodes[spine] = null;
     _offsets[spine] = null;
     _clearRuns(spine);

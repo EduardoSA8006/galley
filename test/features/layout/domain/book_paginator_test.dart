@@ -8,11 +8,13 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/data/image_header.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
@@ -813,6 +815,117 @@ void main() {
       expect(p.index.pageCountOf(0), 0);
       expect(p.index.pageCountOf(1), 1);
       expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
+    });
+  });
+
+  group('entrada pré-montada, época de estilo e numeração', () {
+    test(
+      'styleEpoch da entrada vai para todas as páginas do capítulo',
+      () async {
+        final c = _lines(100);
+        final book = _Book(
+          [c, _lines(10)],
+          override: {
+            0: ChapterInput(
+              document: c.document,
+              styled: c.styled,
+              styleEpoch: 7,
+            ),
+          },
+        );
+        final p = _paginator(book);
+        await _finish(p);
+        expect(p.index.pageCountOf(0), greaterThan(1));
+        for (var i = 0; i < p.index.length; i++) {
+          final page = await p.page(i);
+          expect(page.styleEpoch, i < p.index.pageCountOf(0) ? 7 : 0);
+        }
+        // Página refeita (fora da janela de memória) também leva a época.
+        final far = await p.page(0);
+        expect(far.styleEpoch, 7);
+      },
+    );
+
+    test('com boxes e summary prontos não monta árvore nem hash; páginas '
+        'iguais', () async {
+      final cs = [_lines(100), _lines(45)];
+      final plain = _paginator(_Book(cs));
+      final built = BookPaginator.debugBoxTreeBuilds;
+      final hashed = BookPaginator.debugSummaryBuilds;
+      await _finish(plain);
+      expect(BookPaginator.debugBoxTreeBuilds - built, 2);
+      expect(BookPaginator.debugSummaryBuilds - hashed, 2);
+
+      final ready = _Book(
+        cs,
+        override: {
+          for (var i = 0; i < cs.length; i++)
+            i: ChapterInput(
+              document: cs[i].document,
+              styled: cs[i].styled,
+              boxes: buildBoxTree(
+                cs[i].document,
+                cs[i].styled,
+                sink: const NullDiagnosticSink(),
+              ),
+              summary: ChapterSummary(
+                styleHash: layoutStyleHash(cs[i].styled),
+                nodeCount: cs[i].document.tree.nodeCount,
+                pageMargins: cs[i].styled.pageMargins,
+                rootFontSize: 16,
+              ),
+            ),
+        },
+      );
+      final pre = _paginator(ready);
+      final built2 = BookPaginator.debugBoxTreeBuilds;
+      final hashed2 = BookPaginator.debugSummaryBuilds;
+      await _finish(pre);
+      expect(BookPaginator.debugBoxTreeBuilds, built2);
+      expect(BookPaginator.debugSummaryBuilds, hashed2);
+      expect(pre.index.length, plain.index.length);
+      for (var i = 0; i < plain.index.length; i++) {
+        expect(pre.index.startOf(i), plain.index.startOf(i));
+        final a = await plain.page(i);
+        final b = await pre.page(i);
+        expect(b.items.length, a.items.length, reason: 'página $i');
+        expect(b.positions.length, a.positions.length, reason: 'página $i');
+      }
+    });
+
+    test('ChapterSummary.of bate com o que o paginador calcula', () {
+      final c = _lines(10);
+      final sum = ChapterSummary.of(_input(c));
+      expect(sum.styleHash, layoutStyleHash(c.styled));
+      expect(sum.nodeCount, c.document.tree.nodeCount);
+      expect(sum.rootFontSize, greaterThan(0));
+    });
+
+    test('estimatedPageNumberOf: páginas antes do capítulo (estimadas) + '
+        'página local', () async {
+      final clock = FakeClock();
+      final p = _paginator(
+        _Book([_lines(360), _lines(301), _lines(300)]),
+        measurer: FakeTextMeasurer(clock: clock, microsPerChar: 1),
+        clock: clock,
+      );
+      p.setEstimates(const [10, 10, 10]);
+      for (var i = 0; i < 100000 && !p.index.isComplete(0); i++) {
+        await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 2000,
+        );
+      }
+      expect(p.index.pageCountOf(0), 12);
+      // Capítulo 1 ainda sem páginas: estimativa 10 e as 12 do capítulo 0.
+      await _finish(p);
+      expect(p.estimatedPageNumberOf(0), 0);
+      expect(p.estimatedPageNumberOf(5), 5);
+      expect(p.estimatedPageNumberOf(p.index.firstPageOfChapter(1)), 12);
+      expect(
+        p.estimatedPageNumberOf(p.index.firstPageOfChapter(2) + 3),
+        p.index.firstPageOfChapter(2) + 3,
+      );
     });
   });
 }

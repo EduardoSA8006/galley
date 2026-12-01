@@ -288,8 +288,9 @@ void main() {
       expect(_spread.pageHeight, 624);
     });
 
-    test('spreadOf: pares globais; rtl põe a página par à direita', () async {
-      final book = [_lines(100), _lines(45)];
+    test('spreadOf: pares por capítulo; rtl espelha', () async {
+      // Páginas de 448×624 (30 linhas): 3, 2 e 5 páginas.
+      final book = [_lines(80), _lines(45), _lines(140)];
       final ltr = _paginator(book, config: _spread);
       final rtl = _paginator(
         book,
@@ -298,16 +299,55 @@ void main() {
       );
       await _finish(ltr);
       await _finish(rtl);
-      // Mesma paginação da página única de 448×624: 4 + 2 páginas.
-      expect(ltr.index.length, 6);
-      expect(rtl.index.length, 6);
-      Spread s(BookPaginator p, int n) => p.spreadOf(n);
-      expect((s(ltr, 0).left, s(ltr, 0).right), (0, 1));
-      expect((s(ltr, 1).left, s(ltr, 1).right), (0, 1));
-      expect((s(rtl, 0).left, s(rtl, 0).right), (1, 0));
-      expect((s(ltr, 3).left, s(ltr, 3).right), (2, 3));
-      expect((s(rtl, 3).left, s(rtl, 3).right), (3, 2));
-      expect(() => ltr.spreadOf(6), throwsRangeError);
+      expect([for (var c = 0; c < 3; c++) ltr.index.pageCountOf(c)], [3, 2, 5]);
+      (int, int?) s(BookPaginator p, int n) {
+        final v = p.spreadOf(n);
+        return (v.left!, v.right);
+      }
+
+      expect(s(ltr, 0), (0, 1));
+      expect(s(ltr, 1), (0, 1));
+      // Capítulo ímpar termina com o outro lado vazio.
+      expect(s(ltr, 2), (2, null));
+      // Cada capítulo abre numa vista nova.
+      expect(s(ltr, 3), (3, 4));
+      expect(s(ltr, 4), (3, 4));
+      expect(s(ltr, 5), (5, 6));
+      expect(s(ltr, 8), (7, 8));
+      expect(s(ltr, 9), (9, null));
+      final r = rtl.spreadOf(3);
+      expect((r.left, r.right), (4, 3));
+      final alone = rtl.spreadOf(2);
+      expect((alone.left, alone.right), (null, 2));
+      expect(() => ltr.spreadOf(10), throwsRangeError);
+    });
+
+    test('o par de uma página não muda com a paginação incremental', () async {
+      final p = _paginator([
+        _lines(80),
+        _lines(45),
+        _lines(140),
+      ], config: _spread);
+      final seen = <int, (int?, int?)>{};
+      for (var i = 0; i < 100000; i++) {
+        final r = await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 1,
+        );
+        for (var n = 0; n < p.index.length; n++) {
+          final v = p.spreadOf(n);
+          final open = v.left!;
+          // O lado que abre é fixo; o que fecha só vai de vazio a página.
+          final prev = seen[n];
+          if (prev != null) {
+            expect(open, prev.$1, reason: 'página $n');
+            if (prev.$2 != null) expect(v.right, prev.$2);
+          }
+          seen[n] = (open, v.right);
+        }
+        if (r == LayoutStep.complete) break;
+      }
+      expect(p.complete, isTrue);
     });
 
     test('última página sozinha no par', () async {
@@ -344,6 +384,62 @@ void main() {
         624,
         closeTo(912 - 624, 0.01),
       ]);
+    });
+
+    test('scrollExtentOf: altura exata do capítulo; última faixa = resto; '
+        'capítulo vazio = 0; nodeCountOf', () async {
+      final book = [_lines(100), _lines(45)];
+      final p = _paginator(book, config: _scroll);
+      expect(p.scrollExtentOf(0), isNull);
+      expect(p.nodeCountOf(0), isNull);
+      await _finish(p);
+      expect(p.scrollExtentOf(0), closeTo(2016, 0.01));
+      expect(p.scrollExtentOf(1), closeTo(912, 0.01));
+      expect(p.nodeCountOf(0), book[0].document.tree.nodeCount);
+      expect(p.nodeCountOf(1), book[1].document.tree.nodeCount);
+      final strips = [
+        for (var i = 0; i < p.index.length; i++) p.scrollStripHeightOf(i),
+      ];
+      expect(strips, [
+        624,
+        624,
+        624,
+        closeTo(2016 - 3 * 624, 0.01),
+        624,
+        closeTo(912 - 624, 0.01),
+      ]);
+      // Reconfigurar até o cache devolve a mesma extensão.
+      await p.reconfigure(
+        config: const LayoutConfig(
+          viewportWidth: 448,
+          viewportHeight: 600,
+          mode: ReadingMode.scroll,
+        ),
+        keep: const DocumentPosition(0, 0, 0),
+      );
+      await p.reconfigure(
+        config: _scroll,
+        keep: const DocumentPosition(0, 0, 0),
+      );
+      await _finish(p);
+      expect(p.scrollExtentOf(0), closeTo(2016, 0.01));
+    });
+
+    test('scrollExtentOf: capítulo sem páginas vale 0', () async {
+      final p = BookPaginator(
+        chapterCount: 2,
+        provider: (s) async {
+          if (s == 0) throw ResourceNotFoundException('capítulo 0');
+          return _input(_lines(10));
+        },
+        measurer: FakeTextMeasurer(),
+        config: _scroll,
+        resources: (_) async => null,
+        imageSizes: _fixedSizes,
+      );
+      await _finish(p);
+      expect(p.index.pageCountOf(0), 0);
+      expect(p.scrollExtentOf(0), 0);
     });
 
     test('break-before: page vira espaço de 2em (fonte da raiz), sem faixa '

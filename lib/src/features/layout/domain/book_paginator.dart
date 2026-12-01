@@ -24,6 +24,7 @@ import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/chapter_cache.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart'
     show kDefaultEmPerChar;
@@ -44,18 +45,95 @@ import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart'
     show PageMargins;
+import 'package:meta/meta.dart';
 
 /// O que o provedor entrega de um item do spine: o documento (SP3) e o
-/// estilo (SP4).
+/// estilo (SP4) e, se já vieram prontos (o worker manda), as caixas, o
+/// resumo e a paleta.
 final class ChapterInput {
-  /// Cria a entrada.
-  const ChapterInput({required this.document, required this.styled});
+  /// Cria a entrada. Com [boxes] e [summary] prontos, o paginador não
+  /// monta a árvore de caixas nem calcula o hash do estilo no isolate
+  /// raiz; sem eles, calcula (como antes).
+  const ChapterInput({
+    required this.document,
+    required this.styled,
+    this.boxes,
+    this.summary,
+    this.colors,
+    this.styleEpoch = 0,
+  });
 
   /// O documento.
   final ParsedDocument document;
 
   /// O estilo calculado.
   final StyledDocument styled;
+
+  /// A árvore de caixas de [styled], se já montada.
+  final BoxTree? boxes;
+
+  /// O resumo de [styled], se já calculado.
+  final ChapterSummary? summary;
+
+  /// A paleta de [styled] (vai junto: sem segunda ida ao worker). O
+  /// paginador só a carrega; não a usa.
+  final ChapterColors? colors;
+
+  /// Identifica este [styled]; é copiada para `PageContent.styleEpoch` de
+  /// toda página posta com ele.
+  final int styleEpoch;
+}
+
+/// O que se sabe de um capítulo sem refazer o layout: o hash do estilo que
+/// afeta o layout, o número de nós, o `@page` e o tamanho da fonte da raiz.
+final class ChapterSummary {
+  /// Cria o resumo.
+  const ChapterSummary({
+    required this.styleHash,
+    required this.nodeCount,
+    required this.pageMargins,
+    required this.rootFontSize,
+  });
+
+  /// Calcula o resumo de [input].
+  factory ChapterSummary.of(ChapterInput input) => ChapterSummary(
+    styleHash: layoutStyleHash(input.styled),
+    nodeCount: input.document.tree.nodeCount,
+    pageMargins: input.styled.pageMargins,
+    rootFontSize: _rootFontSizeOf(input),
+  );
+
+  /// Hash do estilo que afeta o layout.
+  final int styleHash;
+
+  /// Número de nós da árvore do documento.
+  final int nodeCount;
+
+  /// Margens do `@page`, se há.
+  final PageMargins? pageMargins;
+
+  /// Tamanho da fonte do elemento raiz (px).
+  final double rootFontSize;
+}
+
+/// Entrega o resumo do capítulo [spineIndex].
+typedef ChapterSummaryProvider = Future<ChapterSummary> Function(
+  int spineIndex,
+);
+
+/// Tamanho da fonte do elemento raiz de [input] (16 sem ele).
+double _rootFontSizeOf(ChapterInput input) {
+  final tree = input.document.tree;
+  final styles = input.styled.elementStyles;
+  for (var c = tree.firstChildOf(0); c != -1; c = tree.nextSiblingOf(c)) {
+    if (tree.kindOf(c) != NodeKind.element) continue;
+    if (c >= styles.length) return 16;
+    final i = styles[c];
+    if (i < 0 || i >= input.styled.styles.length) return 16;
+    final v = input.styled.styles[i][PropertyId.fontSize];
+    return v is CssLength && v.px.isFinite && v.px > 0 ? v.px : 16;
+  }
+  return 16;
 }
 
 /// Entrega o capítulo [spineIndex]; uma `GalleyException` quer dizer que
@@ -106,15 +184,6 @@ const int _kPrefetchedChapters = 4;
 /// Folga da previsão de uma unidade que não mede texto: granularidade do
 /// relógio, para ruído de 1–2 µs não contar como estouro.
 const double _clockSlackMicros = 2;
-
-/// O que se sabe de um capítulo pelo provedor atual sem refazer o layout:
-/// o hash do estilo que afeta o layout, o número de nós e o `@page`.
-typedef _Known = ({
-  int styleHash,
-  int nodeCount,
-  PageMargins? pageMargins,
-  double rootFontSize,
-});
 
 /// Paginador de um livro.
 ///
@@ -233,6 +302,16 @@ final class BookPaginator {
       ? kSpreadWindowPagesBehind
       : kWindowPagesBehind;
 
+  /// Quantas vezes o paginador montou a árvore de caixas (entrada sem
+  /// `boxes`); só para teste.
+  @visibleForTesting
+  static int debugBoxTreeBuilds = 0;
+
+  /// Quantas vezes o paginador calculou o resumo (entrada sem `summary`);
+  /// só para teste.
+  @visibleForTesting
+  static int debugSummaryBuilds = 0;
+
   LayoutConfig _config;
   ChapterProvider _provider;
   final TextMeasurer _measurer;
@@ -247,7 +326,7 @@ final class BookPaginator {
   /// As páginas do índice do capítulo vieram do layout simples.
   final List<bool> _simple;
   final List<PageInsets?> _margins;
-  final List<_Known?> _known;
+  final List<ChapterSummary?> _known;
   final List<ChapterCache> _caches;
 
   /// Capítulos com estado em memória (carregados, em andamento ou sendo
@@ -297,20 +376,61 @@ final class BookPaginator {
   /// o `@page` dele), depois de carregado; parte da chave de cache.
   PageInsets? marginsOf(int spine) => _margins[spine];
 
-  /// As duas páginas da vista lado a lado que contém [page]: pares globais
-  /// `(0, 1), (2, 3)…`; em `ltr`/sem direção a página par fica à esquerda,
-  /// em `rtl` à direita (a primeira página do livro à direita). A outra
-  /// página do par é `null` se ainda não existe no índice.
+  /// As duas páginas da vista lado a lado que contém [page], pares **por
+  /// capítulo** (cada capítulo abre numa vista nova): a página local par
+  /// abre a vista e a seguinte, do mesmo capítulo, a fecha; capítulo com
+  /// número ímpar de páginas termina com o outro lado `null`. Em `ltr`/sem
+  /// direção a que abre fica à esquerda; em `rtl`, à direita. O par de uma
+  /// página nunca muda (se a que fecha ainda não existe no índice, é `null`
+  /// até existir).
   Spread spreadOf(int page) {
     final total = index.length;
     if (page < 0 || page >= total) {
       throw RangeError.range(page, 0, total - 1, 'page');
     }
-    final even = page - page % 2;
-    final odd = even + 1 < total ? even + 1 : null;
+    final spine = index.spineOf(page);
+    final first = index.firstPageOfChapter(spine);
+    final local = page - first;
+    final open = first + local - local % 2;
+    final close = (open - first) + 1 < index.pageCountOf(spine)
+        ? open + 1
+        : null;
     return direction == PageProgressionDirection.rtl
-        ? Spread(left: odd, right: even)
-        : Spread(left: even, right: odd);
+        ? Spread(left: close, right: open)
+        : Spread(left: open, right: close);
+  }
+
+  /// Número de nós do documento do capítulo [spine], depois de carregado
+  /// (`null` antes).
+  int? nodeCountOf(int spine) => _known[spine]?.nodeCount;
+
+  /// Rolagem: altura exata da faixa do capítulo [spine] (margens e
+  /// [kScrollChapterGap] incluídos); `null` antes de o capítulo completar
+  /// (ou fora da rolagem); 0 sem páginas.
+  double? scrollExtentOf(int spine) {
+    if (!_scroll || !index.isComplete(spine)) return null;
+    if (index.pageCountOf(spine) == 0) return 0;
+    return index.scrollExtentOf(spine);
+  }
+
+  /// Rolagem: altura da faixa [page] (a da tela, exceto a última do
+  /// capítulo, que leva o resto).
+  double scrollStripHeightOf(int page) {
+    final spine = index.spineOf(page);
+    final local = page - index.firstPageOfChapter(spine);
+    final h = _config.pageHeight;
+    return math.max(1.0, math.min(h, index.scrollExtentOf(spine) - local * h));
+  }
+
+  /// Número (base 0) de [page] para exibir: as páginas dos capítulos
+  /// anteriores (a conta de [estimatedTotalPages]) mais a página local.
+  int estimatedPageNumberOf(int page) {
+    final spine = index.spineOf(page);
+    var before = 0;
+    for (var c = 0; c < spine; c++) {
+      before += _pagesFor(c);
+    }
+    return before + (page - index.firstPageOfChapter(spine));
   }
 
   /// Avança a paginação em direção a [target] gastando até [budgetMicros]
@@ -728,7 +848,7 @@ final class BookPaginator {
   }
 
   /// Chave de cache do capítulo [spine] na configuração atual.
-  ChapterLayoutKey _keyFor(int spine, _Known known) {
+  ChapterLayoutKey _keyFor(int spine, ChapterSummary known) {
     final m = _config.effectiveMargins(
       known.pageMargins,
       rootFontSize: known.rootFontSize,
@@ -772,14 +892,11 @@ final class BookPaginator {
       _internalError(spine, e, 'spine[$spine]', simple: false);
       return null;
     }
-    final _Known known;
+    final ChapterSummary known;
     try {
-      known = (
-        styleHash: layoutStyleHash(input.styled),
-        nodeCount: input.document.tree.nodeCount,
-        pageMargins: input.styled.pageMargins,
-        rootFontSize: _rootFontSize(input),
-      );
+      final ready = input.summary;
+      if (ready == null) debugSummaryBuilds++;
+      known = ready ?? ChapterSummary.of(input);
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
@@ -825,11 +942,17 @@ final class BookPaginator {
     }
     final BoxTree boxes;
     try {
-      boxes = buildBoxTree(
-        input.document,
-        input.styled,
-        sink: quiet ? const NullDiagnosticSink() : _ChapterSink(this, spine),
-      );
+      final ready = input.boxes;
+      if (ready == null) debugBoxTreeBuilds++;
+      boxes =
+          ready ??
+          buildBoxTree(
+            input.document,
+            input.styled,
+            sink: quiet
+                ? const NullDiagnosticSink()
+                : _ChapterSink(this, spine),
+          );
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
@@ -934,21 +1057,6 @@ final class BookPaginator {
     return out;
   }
 
-  /// Tamanho da fonte do elemento raiz (base de `em`/`rem` no `@page`).
-  static double _rootFontSize(ChapterInput input) {
-    final tree = input.document.tree;
-    final styles = input.styled.elementStyles;
-    for (var c = tree.firstChildOf(0); c != -1; c = tree.nextSiblingOf(c)) {
-      if (tree.kindOf(c) != NodeKind.element) continue;
-      if (c >= styles.length) return 16;
-      final i = styles[c];
-      if (i < 0 || i >= input.styled.styles.length) return 16;
-      final v = input.styled.styles[i][PropertyId.fontSize];
-      return v is CssLength && v.px.isFinite && v.px > 0 ? v.px : 16;
-    }
-    return 16;
-  }
-
   void _internalError(
     int spine,
     Object e,
@@ -1022,7 +1130,7 @@ final class BookPaginator {
       var ended = false;
       switch (r) {
         case FlowPage(page: final raw):
-          final page = _unwrap(raw);
+          final page = _unwrap(raw, ch.input.styleEpoch);
           memory.pin(flow, page);
           if (_scroll) {
             _addScroll(ch, page);
@@ -1092,6 +1200,7 @@ final class BookPaginator {
   void _addScroll(_Chapter ch, PageContent whole) {
     final first = index.pageCountOf(ch.spine);
     final strips = [for (final s in _strips(ch, whole)) _addPage(ch, s)];
+    index.setScrollExtent(ch.spine, ch.extent);
     _deliverScroll(ch.spine, first, whole, strips, null);
   }
 
@@ -1112,7 +1221,9 @@ final class BookPaginator {
   }
 
   /// [page] com os parágrafos medidos (sem o invólucro do layout).
-  static PageContent _unwrap(PageContent page) {
+  /// [page] com a época de estilo [epoch] (a do `StyledDocument` do
+  /// capítulo).
+  static PageContent _unwrap(PageContent page, int epoch) {
     var wrapped = false;
     for (final p in page.paragraphs) {
       if (p is _Owned) {
@@ -1120,14 +1231,14 @@ final class BookPaginator {
         break;
       }
     }
-    if (!wrapped) return page;
+    if (!wrapped && page.styleEpoch == epoch) return page;
     return PageContent(
       paragraphs: [for (final p in page.paragraphs) p is _Owned ? p.inner : p],
       items: page.items,
       positions: page.positions,
       clip: page.clip,
       start: page.start,
-      styleEpoch: page.styleEpoch,
+      styleEpoch: epoch,
     );
   }
 
@@ -1213,6 +1324,7 @@ final class BookPaginator {
         math.max(0.0, h - ch.area.bottom) +
         (ch.spine < chapterCount - 1 ? kScrollChapterGap : 0.0);
     final extent = bottom + after;
+    ch.extent = extent;
     final count = math.max(1, ((extent - 0.01) / h).ceil());
     final strips = [
       for (var k = 0; k < count; k++)
@@ -1381,7 +1493,8 @@ final class BookPaginator {
     final owner = Object();
     try {
       final pages = _simpleLayout(ch);
-      for (final p in pages) {
+      for (final raw in pages) {
+        final p = _unwrap(raw, ch.input.styleEpoch);
         memory.pin(owner, p);
         if (_scroll) {
           _addScroll(ch, p);
@@ -1511,7 +1624,8 @@ final class BookPaginator {
         // Capítulo no layout simples: refeito inteiro numa vez.
         final owner = Object();
         try {
-          for (final p in _simpleLayout(ch)) {
+          for (final raw in _simpleLayout(ch)) {
+            final p = _unwrap(raw, ch.input.styleEpoch);
             memory.pin(owner, p);
             _deliverReplayed(ch, p, local, behind);
           }
@@ -1530,7 +1644,7 @@ final class BookPaginator {
       for (var guard = 0; ch.replayNext <= local && guard < 1 << 30; guard++) {
         final r = flow.unit();
         if (r is FlowPage) {
-          final page = _unwrap(r.page);
+          final page = _unwrap(r.page, ch.input.styleEpoch);
           memory.pin(flow, page);
           _deliverReplayed(ch, page, local, behind);
           (flow.context.measurer as _FlowMeasurer).prune();
@@ -1650,6 +1764,9 @@ final class _Chapter {
 
   /// Nós fora do fluxo (float), calculados uma vez.
   Uint8List? outOfFlow;
+
+  /// Rolagem: extensão da faixa do capítulo, da última vez que foi cortada.
+  double extent = 0;
 }
 
 /// Destino dos diagnósticos do layout de um capítulo (sem repetições).
