@@ -4,12 +4,14 @@
 /// contínua pela vista de rolagem (Task 19).
 library;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 /// O leitor de EPUB: mostra o livro aberto em [controller].
@@ -57,31 +59,61 @@ class GalleyReader extends StatefulWidget {
 }
 
 class _GalleyReaderState extends State<GalleyReader> {
+  bool _changeQueued = false;
+
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onChange);
+    _listen(widget.controller);
   }
 
   @override
   void didUpdateWidget(GalleyReader old) {
     super.didUpdateWidget(old);
     if (!identical(old.controller, widget.controller)) {
-      old.controller.removeListener(_onChange);
-      widget.controller.addListener(_onChange);
+      _unlisten(old.controller);
+      _listen(widget.controller);
     }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onChange);
+    _unlisten(widget.controller);
     super.dispose();
   }
 
-  /// O modo do layout pode ter mudado.
-  void _onChange() {
-    if (mounted) setState(() {});
+  void _listen(GalleyController c) {
+    c.addListener(_onChange);
+    readerEngineOf(c).addListener(_onChange);
   }
+
+  void _unlisten(GalleyController c) {
+    c.removeListener(_onChange);
+    readerEngineOf(c).removeListener(_onChange);
+  }
+
+  /// O modo da vista na tela pode ter mudado (no meio do `build` de outro
+  /// widget, depois do quadro).
+  void _onChange() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_changeQueued) return;
+      _changeQueued = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _changeQueued = false;
+        _onChange();
+      });
+      return;
+    }
+    setState(() {});
+  }
+
+  /// O modo da vista na tela: o da geração mostrada, que só troca quando a
+  /// página da configuração nova fica pronta (§8.14.4); sem livro, o do
+  /// layout pedido.
+  ReadingMode _shownMode(ReaderEngine engine) =>
+      engine.shownLayoutConfig?.mode ?? widget.controller.layout.mode;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -96,13 +128,23 @@ class _GalleyReaderState extends State<GalleyReader> {
       final biggest = constraints.biggest;
       engine.attachViewport(biggest.width, biggest.height, dpr);
       final size = Size(_finite(biggest.width), _finite(biggest.height));
-      if (widget.controller.layout.mode == ReadingMode.scroll) {
+      if (_shownMode(engine) == ReadingMode.scroll) {
+        // Fundo do tema mostrado por baixo das faixas: nenhum quadro com o
+        // fundo do app enquanto uma faixa ainda não tem snapshot.
+        final key = engine.session?.currentPage;
+        final own = key == null
+            ? null
+            : engine.pages?.snapshotOf(key)?.paintContext;
+        final background = (own ?? engine.paintContext).fallbackBackground;
         return SizedBox.fromSize(
           size: size,
-          child: GalleyScrollView(
-            controller: widget.controller,
-            overlays: widget.overlays,
-            onTap: widget.onTap,
+          child: ColoredBox(
+            color: Color(background),
+            child: GalleyScrollView(
+              controller: widget.controller,
+              overlays: widget.overlays,
+              onTap: widget.onTap,
+            ),
           ),
         );
       }

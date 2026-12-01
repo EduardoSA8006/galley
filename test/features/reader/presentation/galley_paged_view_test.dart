@@ -12,9 +12,11 @@ import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
@@ -820,5 +822,97 @@ void main() {
     );
     expect(side(), const Color(0xFF000000));
     await r.close();
+  });
+
+  group('troca de modo (§8.14.4: a vista atual fica até a alvo)', () {
+    int shownGen(_Rig r) => r.h.engine.session!.currentPage!.generation;
+
+    /// Larguras visíveis (o recorte do slot) de cada página desenhada.
+    List<double> slots(WidgetTester tester) => [
+      for (final e in find.byType(GalleyPage).evaluate())
+        tester
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.byWidget(e.widget),
+                    matching: find.byType(ClipRect),
+                  )
+                  .first,
+            )
+            .width,
+    ];
+
+    testWidgets('paginado → rolagem: a vista paginada fica, com a página, '
+        'até a faixa nova ficar pronta', (tester) async {
+      final r = await _Rig.open(tester);
+      final before = shownGen(r);
+      r.c.layout = const GalleyLayout(mode: ReadingMode.scroll);
+      var frames = 0;
+      for (var i = 0; i < 20000 && shownGen(r) == before; i++) {
+        await tester.pump();
+        if (shownGen(r) != before) break;
+        frames++;
+        expect(find.byType(GalleyScrollView), findsNothing, reason: '$i');
+        expect(r.shown, isNotEmpty, reason: 'quadro $i sem página');
+        expect(r.shown, everyElement(isNotNull), reason: 'quadro $i');
+        await r.h.driver.pump();
+      }
+      expect(frames, greaterThan(0));
+      await tester.pump();
+      expect(find.byType(GalleyScrollView), findsOneWidget);
+      expect(find.byType(GalleyPagedView), findsNothing);
+      // Já no primeiro quadro da rolagem, a faixa da âncora na tela.
+      await tester.pump();
+      expect(r.h.engine.session!.viewGeometry, isNotEmpty);
+      await r.close();
+    });
+
+    testWidgets('rolagem → paginado: a rolagem fica até a página nova ficar '
+        'pronta', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      );
+      expect(find.byType(GalleyScrollView), findsOneWidget);
+      final before = shownGen(r);
+      r.c.layout = const GalleyLayout();
+      var frames = 0;
+      for (var i = 0; i < 20000 && shownGen(r) == before; i++) {
+        await tester.pump();
+        if (shownGen(r) != before) break;
+        frames++;
+        expect(find.byType(GalleyPagedView), findsNothing, reason: '$i');
+        await r.h.driver.pump();
+      }
+      expect(frames, greaterThan(0));
+      await tester.pump();
+      expect(find.byType(GalleyPagedView), findsOneWidget);
+      expect(r.shown, isNotEmpty);
+      await r.close();
+    });
+
+    testWidgets('uma página → lado a lado: a página antiga fica inteira (sem '
+        'corte pela metade) até o par ficar pronto', (tester) async {
+      final r = await _Rig.open(tester);
+      tester.view.physicalSize = const Size(2 * _w, _h);
+      r.area = const Size(2 * _w, _h);
+      await r.mount();
+      await r.drain();
+      final before = shownGen(r);
+      expect(slots(tester), [2 * _w]);
+      r.c.layout = const GalleyLayout(mode: ReadingMode.spread);
+      var frames = 0;
+      for (var i = 0; i < 20000 && shownGen(r) == before; i++) {
+        await tester.pump();
+        if (shownGen(r) != before) break;
+        frames++;
+        expect(slots(tester), everyElement(2 * _w), reason: 'quadro $i');
+        await r.h.driver.pump();
+      }
+      expect(frames, greaterThan(0));
+      await tester.pump();
+      expect(slots(tester), everyElement(_w));
+      await r.close();
+    });
   });
 }

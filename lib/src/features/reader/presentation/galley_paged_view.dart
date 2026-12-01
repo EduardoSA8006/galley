@@ -555,12 +555,13 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   @override
   Widget build(BuildContext context) {
     final size = widget.size;
-    final layout = layoutConfigOf(
-      widget.controller.layout,
-      size.width,
-      size.height,
-    );
-    final spread = widget.controller.layout.mode == ReadingMode.spread;
+    // A configuração da vista na tela (a da geração mostrada): numa troca
+    // de modo ou de margens, a página antiga fica inteira, no slot dela,
+    // até a nova ficar pronta (§8.14.4).
+    final layout =
+        _engine.shownLayoutConfig ??
+        layoutConfigOf(widget.controller.layout, size.width, size.height);
+    final spread = layout.mode == ReadingMode.spread;
     final used = <PageKey>{};
     Widget view(List<PageKey> keys) =>
         _view(keys, size: size, layout: layout, spread: spread, used: used);

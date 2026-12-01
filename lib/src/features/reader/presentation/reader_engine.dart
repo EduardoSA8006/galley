@@ -27,6 +27,7 @@ final class ReaderEngineParts {
     required this.direction,
     required this.bookLanguage,
     required this.paginator,
+    this.configOf,
     this.layoutChanges = const Stream.empty(),
   });
 
@@ -44,6 +45,10 @@ final class ReaderEngineParts {
 
   /// A configuração de layout atual.
   final LayoutConfig Function() config;
+
+  /// A configuração com que a geração de layout dada foi paginada (`null`
+  /// se não é conhecida).
+  final LayoutConfig? Function(int generation)? configOf;
 
   /// Direção de progressão do livro.
   final PageProgressionDirection direction;
@@ -92,6 +97,17 @@ final class ReaderEngine extends ChangeNotifier {
   /// A configuração de layout atual do livro aberto.
   LayoutConfig? get layoutConfig => _parts?.config();
 
+  /// A configuração da vista **na tela**: a da geração da página mostrada.
+  /// Numa troca de modo, tamanho ou margens, é a antiga até a página da
+  /// geração nova ficar pronta (§8.14.4); sem página na tela, a atual.
+  LayoutConfig? get shownLayoutConfig {
+    final parts = _parts;
+    if (parts == null) return null;
+    final shown = parts.session.currentPage?.generation;
+    return (shown == null ? null : parts.configOf?.call(shown)) ??
+        parts.config();
+  }
+
   /// O paginador do livro aberto (a rolagem contínua lê dele a extensão
   /// das faixas).
   @internal
@@ -129,6 +145,13 @@ final class ReaderEngine extends ChangeNotifier {
     if (_disposed || identical(parts, _parts)) return;
     _parts = parts;
     notifyListeners();
+  }
+
+  /// A vista na tela passou a ser de outra geração de layout (ver
+  /// [shownLayoutConfig]).
+  @internal
+  void viewChanged() {
+    if (!_disposed) notifyListeners();
   }
 
   /// Troca o contexto de pintura (tema).

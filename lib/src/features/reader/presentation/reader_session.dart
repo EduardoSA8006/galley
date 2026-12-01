@@ -92,7 +92,8 @@ final class _NoPages extends _Resolution {
 final class ReaderSession {
   /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
   /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
-  /// [state] muda.
+  /// [state] muda e [onViewChanged] quando a geração de layout da página na
+  /// tela muda (a vista troca de configuração: modo, tamanho, margens).
   ReaderSession({
     required this._paginator,
     required LayoutScheduler scheduler,
@@ -100,6 +101,7 @@ final class ReaderSession {
     required List<SpineItem> spine,
     List<NavPoint> toc = const [],
     this._onStateChanged,
+    this._onViewChanged,
     DiagnosticSink? sink,
     this.repaginatingDelay = kRepaginatingDelay,
   }) : _scheduler = scheduler,
@@ -121,6 +123,10 @@ final class ReaderSession {
   final List<String> _hrefs;
   final Map<int, NavPoint> _toc;
   final void Function()? _onStateChanged;
+  final void Function()? _onViewChanged;
+
+  /// A geração da página na tela no último [_publish].
+  int? _shownGeneration;
   final DiagnosticSink _sink;
   late final List<StreamSubscription<void>> _subscriptions;
 
@@ -778,6 +784,11 @@ final class ReaderSession {
 
   void _publish() {
     if (_disposed) return;
+    final shown = _current?.generation;
+    if (shown != _shownGeneration) {
+      _shownGeneration = shown;
+      _onViewChanged?.call();
+    }
     final next = _computeState();
     if (next == _state) return;
     _state = next;

@@ -134,6 +134,10 @@ final class _Book {
   int generation = 0;
   int colorGeneration = 0;
 
+  /// A configuração de cada geração de layout que ainda pode estar na tela
+  /// (a vista segue a geração mostrada até a nova ficar pronta).
+  final Map<int, LayoutConfig> configs = {};
+
   bool failed = false;
 }
 
@@ -465,6 +469,7 @@ class GalleyController extends ChangeNotifier
       spine: book.spine.items,
       toc: book.navigation.toc,
       onStateChanged: () => _onSessionState(token),
+      onViewChanged: _engine.viewChanged,
       sink: _sink,
     );
     final b = _book = _Book(
@@ -482,6 +487,7 @@ class GalleyController extends ChangeNotifier
       preferences: preferences,
       environment: environment,
     );
+    b.configs[0] = config;
     b.subscriptions
       ..add(source.diagnostics.listen((d) => _onWorkerDiagnostic(token, d)))
       ..add(session.events.listen(_forward));
@@ -492,6 +498,7 @@ class GalleyController extends ChangeNotifier
         pictures: pictures,
         images: images,
         config: () => paginator.config,
+        configOf: (g) => b.configs[g],
         direction: book.spine.direction,
         bookLanguage: book.metadata.languages.firstOrNull,
         paginator: paginator,
@@ -835,6 +842,9 @@ class GalleyController extends ChangeNotifier
       keep: keep,
     );
     if (!identical(_book, b) || b.failed) return;
+    b.configs[generation] = b.paginator.config;
+    final shown = b.session.currentPage?.generation ?? generation;
+    b.configs.removeWhere((g, _) => g < shown);
     if (provider != null) b.store.trustInputPalettes();
     b.scheduler.invalidatePages();
     b.session.reconfigured(generation);
