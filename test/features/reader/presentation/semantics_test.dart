@@ -9,7 +9,6 @@
 // asserções explícitas de rótulo, idioma, filhos e ações.
 import 'dart:io';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -86,6 +85,7 @@ final class _Rig {
     String spineAttrs = '',
     String Function(int spine)? body,
     Map<String, Object> extra = const {},
+    GalleyLayout layout = const GalleyLayout(),
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
@@ -100,7 +100,7 @@ final class _Rig {
         extra: extra,
       ),
     ))!;
-    final h = ControllerHarness()..settler = tester.pump;
+    final h = ControllerHarness(layout: layout)..settler = tester.pump;
     final rig = _Rig(tester, h);
     await tester.pumpWidget(
       Directionality(
@@ -345,6 +345,75 @@ void main() {
     handle.dispose();
   });
 
+  group('lado a lado: a página que abre é lida primeiro', () {
+    const spread = GalleyLayout(mode: ReadingMode.spread, spreadGap: 20);
+
+    for (final rtl in [false, true]) {
+      testWidgets(rtl ? 'rtl (abre à direita)' : 'ltr', (tester) async {
+        final handle = tester.ensureSemantics();
+        final r = await _Rig.open(
+          tester,
+          layout: spread,
+          spineAttrs: rtl ? 'page-progression-direction="rtl"' : '',
+        );
+        final opening = find.byWidgetPredicate(
+          (w) => w is GalleyPage && w.snapshot?.key == const PageKey(0, 0, 0),
+        );
+        final closing = find.byWidgetPredicate(
+          (w) => w is GalleyPage && w.snapshot?.key == const PageKey(0, 1, 0),
+        );
+        final open = _firstLine(
+          tester.widget<GalleyPage>(opening).snapshot!.content,
+        );
+        final close = _firstLine(
+          tester.widget<GalleyPage>(closing).snapshot!.content,
+        );
+        // A que abre está mesmo do lado certo.
+        expect(
+          tester.getRect(opening).left > tester.getRect(closing).left,
+          rtl,
+        );
+        final order = [
+          for (final n in tester.semantics.simulatedAccessibilityTraversal())
+            if (n.label.startsWith('w')) n.label,
+        ];
+        expect(order, hasLength(2));
+        expect(order[0], startsWith(open));
+        expect(order[1], startsWith(close));
+        await r.close();
+        handle.dispose();
+      });
+    }
+  });
+
+  testWidgets('ações de virar: só a borda conhecida do livro as tira, não a '
+      'vizinha ainda não montada', (tester) async {
+    final handle = tester.ensureSemantics();
+    final r = await _Rig.open(tester, chapters: 1);
+    var view = tester.getSemantics(find.byType(GalleyPagedView));
+    expect(r.h.state.isFirstPage, isTrue);
+    expect(
+      view,
+      isSemantics(hasScrollLeftAction: true, hasScrollRightAction: false),
+    );
+    // Vai até a última página: lá, só voltar.
+    for (var i = 0; i < 50 && !r.h.state.isLastPage; i++) {
+      view = tester.getSemantics(find.byType(GalleyPagedView));
+      final target = r.h.currentPage!.local + 1;
+      view.owner!.performAction(view.id, SemanticsAction.scrollLeft);
+      await r.until(() => r.h.currentPage?.local == target);
+      await tester.pumpAndSettle();
+    }
+    expect(r.h.state.isLastPage, isTrue);
+    view = tester.getSemantics(find.byType(GalleyPagedView));
+    expect(
+      view,
+      isSemantics(hasScrollLeftAction: false, hasScrollRightAction: true),
+    );
+    await r.close();
+    handle.dispose();
+  });
+
   testWidgets('snapshots retidos: depois de virar e de 50 fatias ociosas, '
       'a semântica das páginas montadas sai sem erro', (tester) async {
     final handle = tester.ensureSemantics();
@@ -383,32 +452,6 @@ void main() {
   });
 
   group('rolagem', () {
-    Future<ControllerHarness> open(WidgetTester tester) async {
-      final book = (await tester.runAsync(
-        () => readerBook(css: kRigCss, body: _words),
-      ))!;
-      final h = ControllerHarness(
-        layout: const GalleyLayout(mode: ReadingMode.scroll),
-      )..settler = tester.pump;
-      await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: _w,
-              height: _h,
-              child: GalleyScrollView(controller: h.controller),
-            ),
-          ),
-        ),
-      );
-      await h.openReady(book);
-      await frames(tester, h);
-      expect(h.state.status, isA<ReaderReady>());
-      return h;
-    }
-
     Future<void> close(WidgetTester tester, ControllerHarness h) async {
       await tester.pumpWidget(const SizedBox());
       h.controller.dispose();
@@ -427,7 +470,7 @@ void main() {
 
     testWidgets('cada faixa visível é um nó com o texto dela', (tester) async {
       final handle = tester.ensureSemantics();
-      final h = await open(tester);
+      final h = await _openScroll(tester);
       final gen = h.engine.session!.generation;
       var nodes = stripNodes(tester);
       expect(nodes, hasLength(1));
@@ -457,10 +500,10 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('a rolagem pelas ações do CustomScrollView troca de faixa '
+    testWidgets('a rolagem pelas ações de rolar da vista troca de faixa '
         'com PageChanged(accessibility)', (tester) async {
       final handle = tester.ensureSemantics();
-      final h = await open(tester);
+      final h = await _openScroll(tester);
       final before = h.pageChanges.length;
       final scrollable = find.semantics.scrollable();
       // Cada ação rola 80% da altura: a segunda passa para a faixa 1.
@@ -481,6 +524,12 @@ void main() {
         InteractionKind.accessibility,
       );
 
+      // Sem ações duplicadas: um só nó rola.
+      expect([
+        for (final n in _descendants(_root(tester)))
+          if (n.getSemanticsData().hasAction(SemanticsAction.scrollUp)) n,
+      ], hasLength(1));
+
       // Um arraste de verdade depois volta a ser `gesture`.
       await tester.drag(find.byType(GalleyScrollView), const Offset(0, -700));
       await frames(tester, h);
@@ -494,13 +543,37 @@ void main() {
     });
   });
 
-  test('isSemanticsDrag: só o arraste sem tipo de ponteiro', () {
-    expect(isSemanticsDrag(null), isFalse);
-    expect(isSemanticsDrag(DragStartDetails()), isTrue);
+  testWidgets('rolagem: arrastar o polegar da barra é `gesture`, não '
+      'acessibilidade (o `RawScrollbar` arrasta sem tipo de ponteiro)', (
+    tester,
+  ) async {
+    final h = await _openScroll(tester, scrollbar: true);
+    final before = h.pageChanges.length;
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    // O polegar, sempre visível (depois do esmaecimento de entrada), na
+    // borda direita, no topo.
+    await tester.pump(const Duration(seconds: 1));
+    final g = await tester.startGesture(const Offset(_w - 3, 8));
+    // O reconhecedor do polegar aceita a pressão depois do prazo dele.
+    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 10; i++) {
+      await g.moveBy(const Offset(0, 15));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await frames(tester, h);
+    expect(position.pixels, greaterThan(_h));
+    expect(h.pageChanges.length, greaterThan(before));
+    expect(h.pageChanges.last.origin, PageChangeOrigin.gesture);
     expect(
-      isSemanticsDrag(DragStartDetails(kind: PointerDeviceKind.touch)),
-      isFalse,
+      h.events.whereType<ReaderInteraction>().last.kind,
+      InteractionKind.scroll,
     );
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
   });
 
   test('localeOfLanguageTag', () {
@@ -518,6 +591,58 @@ void main() {
     expect(localeOfLanguageTag('en-x-private'), const Locale('en'));
     expect(localeOfLanguageTag('123'), isNull);
   });
+}
+
+/// A vista de rolagem aberta e assentada; com [scrollbar], o polegar da
+/// barra sempre visível.
+Future<ControllerHarness> _openScroll(
+  WidgetTester tester, {
+  bool scrollbar = false,
+}) async {
+  final book = (await tester.runAsync(
+    () => readerBook(css: kRigCss, body: _words),
+  ))!;
+  final h = ControllerHarness(
+    layout: const GalleyLayout(mode: ReadingMode.scroll),
+  )..settler = tester.pump;
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: _w,
+          height: _h,
+          child: ScrollConfiguration(
+            behavior: scrollbar
+                ? const _VisibleThumb()
+                : const ScrollBehavior(),
+            child: GalleyScrollView(controller: h.controller),
+          ),
+        ),
+      ),
+    ),
+  );
+  await h.openReady(book);
+  await frames(tester, h);
+  expect(h.state.status, isA<ReaderReady>());
+  return h;
+}
+
+/// Barra de rolagem com o polegar sempre visível (como no desktop).
+class _VisibleThumb extends ScrollBehavior {
+  const _VisibleThumb();
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => RawScrollbar(
+    controller: details.controller,
+    thumbVisibility: true,
+    child: child,
+  );
 }
 
 /// Quadros e fatias até assentar.

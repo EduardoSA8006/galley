@@ -20,6 +20,10 @@
 /// ([spanShownOnPage]): um float cortado repete linhas de páginas
 /// anteriores acima dele.
 ///
+/// Marcadores de lista (o texto visível, `3.`, `•`): lidos na frente da
+/// linha com a mesma linha de base (a primeira do item), abrindo uma parte;
+/// um marcador sem linha na página (item só com imagem) é lido sozinho.
+///
 /// Imagens: com `alt` não vazio, uma [ImagePart] no lugar do item; sem
 /// `alt` (ou com `alt=""`, a marca HTML de imagem decorativa) a imagem é
 /// omitida — sem texto alternativo não há o que ler, e um rótulo genérico
@@ -88,6 +92,27 @@ final class ImagePart extends SemanticsPart {
 List<SemanticsPart> pageSemanticsParts(PageContent page) {
   final out = <SemanticsPart>[];
   final covered = <int, int>{};
+  // Os marcadores de lista visíveis: cada um vai na frente da linha com a
+  // mesma linha de base (a primeira do item); o que não acha linha é lido
+  // sozinho, no lugar dele.
+  final markers = [
+    for (final i in page.items)
+      if (i is ListMarkerItem &&
+          i.text.trim().isNotEmpty &&
+          _markerShown(page, i))
+        i,
+  ];
+  final matched = <ListMarkerItem>{};
+  if (markers.isNotEmpty) {
+    for (final item in page.items) {
+      if (item is! TextLinesItem) continue;
+      _forShownLines(page, item, (m, l, line) {
+        final marker = _markerAt(markers, item.dy + line.baseline);
+        if (marker != null) matched.add(marker);
+      });
+    }
+  }
+  final used = <ListMarkerItem>{};
   _Pending? pending;
 
   void flush() {
@@ -113,7 +138,11 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
           final line = m.lineAt(l);
           if (!_lineShown(page, item, line)) continue;
           final p = pending;
+          final marker = markers.isEmpty
+              ? null
+              : _markerAt(markers, item.dy + line.baseline, skip: used);
           final continues =
+              marker == null &&
               p != null &&
               (p.paragraph == paragraph
                   ? p.nextLine == l
@@ -121,6 +150,12 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
           if (!continues) {
             flush();
             pending = _Pending(rtl: rtl);
+            if (marker != null) {
+              used.add(marker);
+              pending!.buffer
+                ..write(marker.text.trim())
+                ..write(' ');
+            }
           }
           pending!
             ..paragraph = paragraph
@@ -132,12 +167,54 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
         if (!_rectShown(page, rect)) continue;
         flush();
         out.add(ImagePart(alt.trim(), rect: rect));
-      case BoxDecorationItem() || ListMarkerItem():
+      case ListMarkerItem():
+        if (!markers.contains(item) || matched.contains(item)) continue;
+        flush();
+        out.add(TextPart(item.text.trim()));
+      case BoxDecorationItem():
         break;
     }
   }
   flush();
   return out;
+}
+
+/// Chama [visit] para cada linha de [item] dentro do recorte de [page].
+void _forShownLines(
+  PageContent page,
+  TextLinesItem item,
+  void Function(MeasuredParagraph m, int index, LineInfo line) visit,
+) {
+  if (item.paragraph < 0 || item.paragraph >= page.paragraphs.length) return;
+  final m = page.paragraphs[item.paragraph];
+  final last = item.firstLine + item.lineCount;
+  for (var l = item.firstLine; l < last; l++) {
+    if (l < 0 || l >= m.lineCount) continue;
+    final line = m.lineAt(l);
+    if (_lineShown(page, item, line)) visit(m, l, line);
+  }
+}
+
+/// O marcador de [markers] (fora de [skip]) com a linha de base em
+/// [baseline] (até meio px), ou `null`.
+ListMarkerItem? _markerAt(
+  List<ListMarkerItem> markers,
+  double baseline, {
+  Set<ListMarkerItem> skip = const {},
+}) {
+  for (final m in markers) {
+    if (skip.contains(m)) continue;
+    if ((m.baseline - baseline).abs() <= 0.5) return m;
+  }
+  return null;
+}
+
+/// O marcador [m] aparece no recorte de [page] (a caixa da linha dele:
+/// uma altura de fonte acima da linha de base).
+bool _markerShown(PageContent page, ListMarkerItem m) {
+  final size = m.textStyle.fontSize;
+  final h = size.isFinite && size > 0 ? size : 1.0;
+  return _rectShown(page, LayoutRect(m.x, m.baseline - h, 1, h));
 }
 
 /// Onde termina, no texto do parágrafo [paragraph] de [page], o que vem do

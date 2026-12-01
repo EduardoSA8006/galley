@@ -143,6 +143,22 @@ void main() {
     expect(parts[1].text, '${List.filled(30, 'dois').join(' ')} bem-vindo');
   });
 
+  test('lista numerada: o marcador é lido antes das linhas do item', () {
+    final pages = _layout(
+      '<ol><li>primeiro item</li><li>segundo item</li>'
+      '<li>${List.filled(20, 'terceiro').join(' ')}</li></ol>'
+      '<ul><li>sem número</li></ul>',
+      css: 'body{margin:0} p{margin:0} ol,ul{margin:0; padding-left:40px}',
+    );
+    final parts = pageSemanticsParts(pages.first).cast<TextPart>().toList();
+    expect(parts.map((p) => p.text), [
+      '1. primeiro item',
+      '2. segundo item',
+      '3. ${List.filled(20, 'terceiro').join(' ')}',
+      '• sem número',
+    ]);
+  });
+
   test('parágrafo rtl: TextPart.rtl', () {
     final pages = _layout('<p dir="rtl">שלום עולם</p><p>olá</p>');
     final parts = pageSemanticsParts(pages.first).cast<TextPart>();

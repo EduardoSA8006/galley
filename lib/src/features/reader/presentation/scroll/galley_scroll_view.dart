@@ -1,4 +1,4 @@
-/// Rolagem contínua (SP6 §8.5, §8.14.6; Task 19): um `CustomScrollView`
+/// Rolagem contínua (SP6 §8.5, §8.14.6; Task 19): um `Scrollable`
 /// com um sliver próprio ([RenderGalleyScrollSliver]) que empilha as faixas
 /// do modo `scroll` de todos os capítulos.
 ///
@@ -20,9 +20,12 @@
 ///   origem `program`; a rolagem do usuário, com `gesture`.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
 ///   semântica do sliver, com o texto de leitura dela e as imagens com
-///   `alt` como filhos. As ações de rolar são as do `CustomScrollView`; a
-///   rolagem que vem delas (o arraste simulado da semântica, sem tipo de
-///   ponteiro) informa o topo com origem `accessibility`.
+///   `alt` como filhos. As ações de rolar são da vista, não do
+///   `Scrollable` (que fica com `excludeFromSemantics`): o nó de rolagem
+///   ([_ScrollAccessibility]) expõe posição, extensão e `scrollUp`/
+///   `scrollDown`, que rolam 80% da altura marcando a rolagem como de
+///   acessibilidade — o topo dela sai com origem `accessibility`. Um
+///   arraste (dedo, polegar da barra de rolagem, roda) nunca é marcado.
 library;
 
 import 'dart:async';
@@ -655,14 +658,76 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   }
 }
 
-/// O arraste [details] é o simulado pela semântica (as ações `scrollUp`/
-/// `scrollDown` de um `Scrollable` chamam os callbacks do reconhecedor com
-/// detalhes sem tipo de ponteiro nem carimbo de tempo); um arraste de
-/// ponteiro real sempre tem o tipo (`DragGestureRecognizer`). A roda do
-/// mouse e os saltos não têm arraste (`null`).
-@internal
-bool isSemanticsDrag(DragStartDetails? details) =>
-    details != null && details.kind == null && details.sourceTimeStamp == null;
+/// O nó de semântica da rolagem: o `_RenderScrollSemantics` do
+/// `Scrollable` sem o arraste simulado — as ações chamam [onScroll]
+/// (`true` = para a frente), que sabe que a rolagem é de acessibilidade.
+class _ScrollAccessibility extends SingleChildRenderObjectWidget {
+  const _ScrollAccessibility({
+    super.key,
+    required this.position,
+    required this.onScroll,
+    super.child,
+  });
+
+  final ScrollPosition position;
+  final void Function(ScrollPosition position, bool forward) onScroll;
+
+  @override
+  _RenderScrollAccessibility createRenderObject(BuildContext context) =>
+      _RenderScrollAccessibility(position, onScroll);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderScrollAccessibility renderObject,
+  ) {
+    renderObject
+      ..position = position
+      ..onScroll = onScroll;
+  }
+}
+
+final class _RenderScrollAccessibility extends RenderProxyBox {
+  _RenderScrollAccessibility(this._position, this.onScroll) {
+    _position.addListener(markNeedsSemanticsUpdate);
+  }
+
+  ScrollPosition _position;
+  set position(ScrollPosition value) {
+    if (identical(value, _position)) return;
+    _position.removeListener(markNeedsSemanticsUpdate);
+    _position = value;
+    _position.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
+  }
+
+  void Function(ScrollPosition position, bool forward) onScroll;
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config.isSemanticBoundary = true;
+    final p = _position;
+    if (!p.hasPixels || !p.haveDimensions) return;
+    config
+      ..scrollPosition = p.pixels
+      ..scrollExtentMax = p.maxScrollExtent
+      ..scrollExtentMin = p.minScrollExtent;
+    // Eixo para baixo: `scrollUp` avança (o mapeamento do `ScrollPosition`).
+    if (p.pixels < p.maxScrollExtent) {
+      config.onScrollUp = () => onScroll(p, true);
+    }
+    if (p.pixels > p.minScrollExtent) {
+      config.onScrollDown = () => onScroll(p, false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _position.removeListener(markNeedsSemanticsUpdate);
+    super.dispose();
+  }
+}
 
 /// Testes: o salto de [state] (de uma [GalleyScrollView]) passa a não
 /// achar (ou volta a achar) o conteúdo da faixa.
@@ -767,6 +832,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   StreamSubscription<void>? _pagesSub;
   StreamSubscription<void>? _layoutSub;
   final GlobalKey _sliverKey = GlobalKey();
+  final GlobalKey _semanticsKey = GlobalKey();
 
   ScrollStrips? _strips;
 
@@ -781,6 +847,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   /// Uma rolagem está em curso (entre o início e o fim notificados).
   bool _scrolling = false;
+
+  /// Uma ação de rolar da semântica está rolando agora (o início de
+  /// rolagem notificado dentro dela é de acessibilidade).
+  bool _semanticsScroll = false;
 
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
@@ -1098,15 +1168,31 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   @override
   Widget build(BuildContext context) {
     final engine = _engine;
+    return NotificationListener<ScrollMetricsNotification>(
+      // A extensão mudou sem rolar (capítulo paginado, estimativa): as
+      // ações e a extensão do nó de rolagem mudam.
+      onNotification: (n) {
+        if (n.depth == 0) {
+          _semanticsKey.currentContext
+              ?.findRenderObject()
+              ?.markNeedsSemanticsUpdate();
+        }
+        return false;
+      },
+      child: _listener(engine),
+    );
+  }
+
+  Widget _listener(ReaderEngine engine) {
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n.depth != 0) return false;
         if (n is ScrollStartNotification) {
           // Os saltos e correções desta vista não geram notificação: toda
-          // rolagem que começa é do usuário — pela acessibilidade, se é o
-          // arraste simulado da semântica.
+          // rolagem que começa é do usuário — pela acessibilidade, se vem
+          // de uma ação de rolar da semântica ([_semanticScroll]).
           _scrolling = true;
-          _accessibility = isSemanticsDrag(n.dragDetails);
+          _accessibility = _semanticsScroll;
           _session?.reportInteraction(
             _accessibility
                 ? InteractionKind.accessibility
@@ -1123,23 +1209,58 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           _session?.reportInteraction(InteractionKind.tap);
           widget.onTap?.call(d.localPosition);
         },
-        child: CustomScrollView(
-          slivers: [
-            _GalleyScrollSliver(
-              key: _sliverKey,
-              strips: _strips,
-              snapshotOf: _snapshotOf,
-              pictures: engine.pictures,
-              images: engine.images,
-              paint: engine.paintContext,
-              overlays: widget.overlays,
-              onLayout: _onLayout,
-              takeJump: _takeJump,
-              language: engine.bookLanguage,
-            ),
-          ],
+        child: Scrollable(
+          // As ações de rolar são as do `_ScrollAccessibility`: as do
+          // `Scrollable` (arraste simulado) não diriam a origem.
+          excludeFromSemantics: true,
+          viewportBuilder: (context, offset) {
+            final viewport = Viewport(
+              offset: offset,
+              slivers: [_sliver(engine)],
+            );
+            return offset is ScrollPosition
+                ? _ScrollAccessibility(
+                    key: _semanticsKey,
+                    position: offset,
+                    onScroll: _semanticScroll,
+                    child: viewport,
+                  )
+                : viewport;
+          },
         ),
       ),
     );
+  }
+
+  Widget _sliver(ReaderEngine engine) => _GalleyScrollSliver(
+    key: _sliverKey,
+    strips: _strips,
+    snapshotOf: _snapshotOf,
+    pictures: engine.pictures,
+    images: engine.images,
+    paint: engine.paintContext,
+    overlays: widget.overlays,
+    onLayout: _onLayout,
+    takeJump: _takeJump,
+    language: engine.bookLanguage,
+  );
+
+  /// Ação de rolar da semântica: 80% da altura para a frente ou para trás
+  /// (como o arraste simulado do `Scrollable`), num salto marcado como de
+  /// acessibilidade.
+  void _semanticScroll(ScrollPosition p, bool forward) {
+    if (!p.hasPixels || !p.haveDimensions) return;
+    final delta = p.viewportDimension * 0.8;
+    final target = (p.pixels + (forward ? delta : -delta)).clamp(
+      p.minScrollExtent,
+      p.maxScrollExtent,
+    );
+    if (target == p.pixels) return;
+    _semanticsScroll = true;
+    try {
+      p.jumpTo(target);
+    } finally {
+      _semanticsScroll = false;
+    }
   }
 }

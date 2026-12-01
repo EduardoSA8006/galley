@@ -356,15 +356,19 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   // ------------------------------------------------------ acessibilidade
 
   /// As ações de virar: `scrollLeft` avança e `scrollRight` volta; em
-  /// `rtl`, o contrário. Sem vizinha montada naquele sentido (borda do
-  /// livro), a ação não é oferecida.
+  /// `rtl`, o contrário. Só a borda conhecida do livro
+  /// (`ReaderState.isFirstPage`/`isLastPage`) tira a ação; uma vizinha
+  /// ainda não montada não (o `turn` espera por ela).
   ({VoidCallback? left, VoidCallback? right}) _semanticsActions() {
-    if (_session == null) return (left: null, right: null);
-    final views = _views();
-    final VoidCallback? next = views.next.isEmpty
+    final session = _session;
+    if (session == null || session.currentPage == null) {
+      return (left: null, right: null);
+    }
+    final state = session.state;
+    final VoidCallback? next = state.isLastPage
         ? null
         : () => _accessibilityTurn(1);
-    final VoidCallback? previous = views.previous.isEmpty
+    final VoidCallback? previous = state.isFirstPage
         ? null
         : () => _accessibilityTurn(-1);
     return _rtl ? (left: previous, right: next) : (left: next, right: previous);
@@ -673,12 +677,18 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     final open = keys.first;
     final close = keys.length > 1 ? keys[1] : null;
     final (left, right) = _rtl ? (close, open) : (open, close);
+    // A ordem de leitura é a do par (a que abre primeiro), não a da tela:
+    // em `rtl`, a que abre está à direita.
     Widget side(PageKey? k) => k == null
         ? SizedBox.fromSize(
             size: pageSize,
             child: ColoredBox(color: background),
           )
-        : _page(k, pageSize, background, used);
+        : Semantics(
+            container: true,
+            sortKey: OrdinalSortKey(k == open ? 0 : 1),
+            child: _page(k, pageSize, background, used),
+          );
     return Row(
       // Lados físicos (o `rtl` do livro já trocou o par acima).
       textDirection: TextDirection.ltr,

@@ -425,6 +425,10 @@ abstract class PageOverlay {
   Listenable? get repaint => null;
 }
 
+final RegExp _languageSubtag = RegExp(r'^[a-z]{2,8}$');
+final RegExp _scriptSubtag = RegExp(r'^[A-Za-z]{4}$');
+final RegExp _regionSubtag = RegExp(r'^([A-Za-z]{2}|\d{3})$');
+
 /// O `Locale` da etiqueta de idioma [tag] (`pt-BR`, `zh_Hant_TW`), ou
 /// `null` se não há etiqueta ou a língua dela não é válida (2 a 8 letras).
 /// Subetiquetas que não são escrita (4 letras) nem região (2 letras ou 3
@@ -434,15 +438,13 @@ Locale? localeOfLanguageTag(String? tag) {
   if (tag == null) return null;
   final parts = tag.trim().replaceAll('_', '-').split('-');
   final language = parts.first.toLowerCase();
-  if (!RegExp(r'^[a-z]{2,8}$').hasMatch(language)) return null;
+  if (!_languageSubtag.hasMatch(language)) return null;
   String? script;
   String? region;
   for (final p in parts.skip(1)) {
-    if (script == null &&
-        region == null &&
-        RegExp(r'^[A-Za-z]{4}$').hasMatch(p)) {
+    if (script == null && region == null && _scriptSubtag.hasMatch(p)) {
       script = p[0].toUpperCase() + p.substring(1).toLowerCase();
-    } else if (region == null && RegExp(r'^([A-Za-z]{2}|\d{3})$').hasMatch(p)) {
+    } else if (region == null && _regionSubtag.hasMatch(p)) {
       region = p.toUpperCase();
     } else {
       break;
