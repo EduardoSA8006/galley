@@ -53,6 +53,7 @@ final class _Recording implements PaintParagraphFactory {
     double width,
     ChapterColors colors, {
     required bool justify,
+    required int fallbackText,
   }) {
     clock?.advance(spec.text.length * microsPerChar);
     justifyCalls.add(justify);
@@ -61,6 +62,7 @@ final class _Recording implements PaintParagraphFactory {
       justify && narrowJustify ? width * 0.7 : width,
       colors,
       justify: justify,
+      fallbackText: fallbackText,
     );
     built.add(p);
     return p;
@@ -267,6 +269,7 @@ void main() {
     final b = PagePaintParagraphsBuilder(
       page,
       colorsOf(c),
+      fallbackText: kPaintText,
       factory: factory,
       clock: clock,
     );
@@ -338,6 +341,89 @@ void main() {
     // Com a fábrica real, as quebras batem: nenhuma queda.
     buildAll(pages.first, colorsOf(c), onJustifyFallback: spines.add).dispose();
     expect(spines, [3, 3]);
+  });
+
+  test('texto e marcador sem estilo (styleRef −1, layout simples) pintam '
+      'com a cor do tema, não preto, no tema escuro', () async {
+    final dark = chapter('<p>x</p>', css: _base, prefs: _dark);
+    final colors = colorsOf(dark);
+    expect(colors.pageBackground, 0xFF000000);
+    final measured = const FlutterTextMeasurer().layout(
+      realParagraph('Texto sem estilo na paleta.'),
+      400,
+    );
+    addTearDown(measured.dispose);
+    expect(measured.spec.baseStyle.styleRef, -1);
+    final page = PageContent(
+      paragraphs: [measured],
+      items: [
+        const TextLinesItem(0, 0, 1, 24, 24),
+        ListMarkerItem('3.', -1, 24, 100, textStyle: realStyle()),
+      ],
+      positions: const [],
+      clip: const LayoutRect(24, 24, 400, 576),
+      start: const DocumentPosition(0, 0, 0),
+    );
+    const theme = 0xFF00CC00;
+    final paragraphs = buildAll(page, colors, fallbackText: theme);
+    addTearDown(paragraphs.dispose);
+    final image = await paintToImage(page, paragraphs, colors);
+    addTearDown(image.dispose);
+    final px = await Pixels.of(image);
+    const text = ui.Rect.fromLTWH(0, 24, 448, 30);
+    const marker = ui.Rect.fromLTWH(24, 84, 30, 18);
+    for (final (name, band) in [('texto', text), ('marcador', marker)]) {
+      expect(px.count(band, theme), greaterThan(3), reason: name);
+    }
+    // Nenhum pixel preto de glifo: o fundo é preto, então o texto preto
+    // seria invisível; confere-se que toda a tinta é da cor do tema.
+    for (final (x, y) in px.inkIn(text, 0xFF000000)) {
+      final c = px.at(x, y);
+      expect(c >> 16 & 0xFF, 0, reason: '($x, $y) sem vermelho');
+      expect(c & 0xFF, 0, reason: '($x, $y) sem azul');
+    }
+  });
+
+  test('callback de queda que lança não vaza o parágrafo; onItemError que '
+      'lança não sai de paintPage', () async {
+    final c = chapter('<p>x</p>', css: _base);
+    final measured = const FlutterTextMeasurer().layout(
+      realParagraph('$_pt $_pt', align: TextAlignSpec.justify),
+      300,
+    );
+    addTearDown(measured.dispose);
+    final page = PageContent(
+      paragraphs: [measured],
+      items: [TextLinesItem(0, 0, measured.lineCount, 24, 24)],
+      positions: const [],
+      clip: const LayoutRect(24, 24, 400, 576),
+      start: const DocumentPosition(0, 0, 0),
+    );
+    final factory = _Recording(narrowJustify: true);
+    final paragraphs = buildAll(
+      page,
+      colorsOf(c),
+      factory: factory,
+      onJustifyFallback: (_) => throw StateError('callback'),
+    );
+    addTearDown(paragraphs.dispose);
+    expect(factory.built.length, 2);
+    expect(factory.built.every((p) => p.debugDisposed), isTrue);
+    var calls = 0;
+    final image = await paintToImage(
+      page,
+      paragraphs,
+      colorsOf(c),
+      onItemError: (e, i) {
+        calls++;
+        expect(e, isStateError);
+        throw StateError('quem reporta falhou');
+      },
+    );
+    addTearDown(image.dispose);
+    expect(calls, 1);
+    final px = await Pixels.of(image);
+    expect(px.at(2, 2), kPaintBackground);
   });
 
   test('decoração em (0, 0) do conteúdo aparece em (24, 24)', () async {
@@ -417,6 +503,8 @@ void main() {
     final factory = _Recording();
     final paragraphs = buildAll(page, colorsOf(c), factory: factory);
     expect(factory.built.length, 2);
+    // Só detectado em debug (o `assert` de `drawParagraph`; os testes rodam
+    // com asserts): em release não há essa conferência.
     factory.built.first.dispose();
     // Os outros são liberados à mão (o descartado não pode ser de novo).
     addTearDown(() => factory.built.last.dispose());
@@ -447,7 +535,12 @@ void main() {
     final c = chapter('<p>a</p><p>b</p>', css: _base);
     final page = (await realPages(c)).first;
     final factory = _Recording();
-    final b = PagePaintParagraphsBuilder(page, colorsOf(c), factory: factory);
+    final b = PagePaintParagraphsBuilder(
+      page,
+      colorsOf(c),
+      fallbackText: kPaintText,
+      factory: factory,
+    );
     expect(() => b.result, throwsStateError);
     b.step(1 << 30);
     expect(b.done, isTrue);

@@ -30,11 +30,14 @@ import 'package:galley/src/features/style/domain/css_value.dart'
 abstract interface class PaintParagraphFactory {
   /// O parágrafo de [spec] já com `layout` em [width] (a largura em que foi
   /// medido), com as cores de [colors]; [justify] → `TextAlign.justify`.
+  /// Um trecho com `styleRef` fora da paleta (−1: o layout simples, sem
+  /// estilo) usa [fallbackText], a cor do tema.
   ui.Paragraph build(
     ParagraphSpec spec,
     double width,
     ChapterColors colors, {
     required bool justify,
+    required int fallbackText,
   });
 }
 
@@ -47,13 +50,14 @@ final class FlutterPaintParagraphFactory implements PaintParagraphFactory {
   /// linha nem as terminadas em `\n`, como o CSS); sem, o alinhamento
   /// efetivo com que o medidor montou [spec] em [width], para as linhas
   /// baterem com as medidas. A cor do texto e da decoração de cada trecho
-  /// é a do `styleRef` dele em [colors].
+  /// é a do `styleRef` dele em [colors] ou, fora da paleta, [fallbackText].
   @override
   ui.Paragraph build(
     ParagraphSpec spec,
     double width,
     ChapterColors colors, {
     required bool justify,
+    required int fallbackText,
   }) {
     final w = width.isNaN || width < 0 ? 0.0 : width;
     final align = justify && w.isFinite
@@ -62,8 +66,12 @@ final class FlutterPaintParagraphFactory implements PaintParagraphFactory {
     final paragraph = buildParagraph(
       spec,
       align,
-      textColor: colors.textColor,
-      decorationColor: colors.decorationColor,
+      textColor: (ref) => ref >= 0 && ref < colors.length
+          ? colors.textColor(ref)
+          : fallbackText,
+      decorationColor: (ref) => ref >= 0 && ref < colors.length
+          ? colors.decorationColor(ref)
+          : fallbackText,
     );
     try {
       paragraph.layout(ui.ParagraphConstraints(width: w));
@@ -150,11 +158,13 @@ const double _initialMicrosPerChar = 1;
 /// medidos como os outros: montados do `spec` deles, com o alinhamento e o
 /// `wordSpacing` deles e a paleta (N4).
 final class PagePaintParagraphsBuilder {
-  /// Construtor para [page] com as cores [colors]; sem [clock], um
-  /// cronômetro real.
+  /// Construtor para [page] com as cores [colors]; [fallbackText] é a cor
+  /// do tema para o texto sem estilo na paleta (`styleRef` −1 do layout
+  /// simples); sem [clock], um cronômetro real.
   PagePaintParagraphsBuilder(
     this._page,
     this._colors, {
+    required this._fallbackText,
     this._factory = const FlutterPaintParagraphFactory(),
     LayoutClock? clock,
     this._onJustifyFallback,
@@ -180,6 +190,7 @@ final class PagePaintParagraphsBuilder {
 
   final PageContent _page;
   final ChapterColors _colors;
+  final int _fallbackText;
   final PaintParagraphFactory _factory;
   final LayoutClock _clock;
   final void Function(int spine)? _onJustifyFallback;
@@ -286,7 +297,13 @@ final class PagePaintParagraphsBuilder {
     final spec = m.spec;
     final width = m.width;
     final justify = spec.align == TextAlignSpec.justify && width.isFinite;
-    final built = _factory.build(spec, width, _colors, justify: justify);
+    final built = _factory.build(
+      spec,
+      width,
+      _colors,
+      justify: justify,
+      fallbackText: _fallbackText,
+    );
     if (!justify) return built;
     bool same;
     try {
@@ -297,8 +314,20 @@ final class PagePaintParagraphsBuilder {
     }
     if (same) return built;
     built.dispose();
-    final start = _factory.build(spec, width, _colors, justify: false);
-    _onJustifyFallback?.call(_page.start.spineIndex);
+    final start = _factory.build(
+      spec,
+      width,
+      _colors,
+      justify: false,
+      fallbackText: _fallbackText,
+    );
+    try {
+      _onJustifyFallback?.call(_page.start.spineIndex);
+    } catch (_) {
+      // O callback lançou: o parágrafo não é entregue, então não vaza.
+      start.dispose();
+      rethrow;
+    }
     return start;
   }
 
@@ -311,7 +340,13 @@ final class PagePaintParagraphsBuilder {
       align: TextAlignSpec.left,
       baseStyle: style,
     );
-    return _factory.build(spec, double.infinity, _colors, justify: false);
+    return _factory.build(
+      spec,
+      double.infinity,
+      _colors,
+      justify: false,
+      fallbackText: _fallbackText,
+    );
   }
 }
 
@@ -346,7 +381,8 @@ final class PagePaintContext {
   /// Fundo da página quando `ChapterColors.pageBackground` é `null` (ARGB).
   final int fallbackBackground;
 
-  /// Cor de borda sem estilo (`styleRef` fora da paleta), ARGB.
+  /// Cor de borda sem estilo (`styleRef` fora da paleta), ARGB — a mesma
+  /// que o [PagePaintParagraphsBuilder] recebe para o texto sem estilo.
   final int fallbackText;
 
   /// A imagem decodificada de [ImageItem], ou `null` (ainda não pronta ou
@@ -355,6 +391,11 @@ final class PagePaintContext {
 
   /// Um item que falhou ao pintar (o índice dele em `PageContent.items`):
   /// ele não some em silêncio — quem chama reporta (`reader.paintFailed`).
+  /// Se este callback lançar, a exceção é engolida e a página segue.
+  ///
+  /// Um `ui.Paragraph` de [PagePaintParagraphs] descartado por fora só é
+  /// detectado em debug (o `assert` de `drawParagraph`); em release não há
+  /// essa conferência — o dono dos parágrafos é o [PagePaintParagraphs].
   final void Function(Object error, int itemIndex) onItemError;
 }
 
@@ -404,7 +445,12 @@ void paintPage(
     try {
       painter.paint(items[i], i);
     } catch (e) {
-      ctx.onItemError(e, i);
+      try {
+        ctx.onItemError(e, i);
+      } catch (_) {
+        // Quem recebe a falha falhou também: a página segue (o canvas
+        // não pode ficar com `save` pendente).
+      }
     } finally {
       canvas.restoreToCount(depth);
     }

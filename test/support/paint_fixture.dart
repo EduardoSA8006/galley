@@ -72,10 +72,12 @@ PagePaintParagraphs buildAll(
   ChapterColors colors, {
   PaintParagraphFactory factory = const FlutterPaintParagraphFactory(),
   void Function(int spine)? onJustifyFallback,
+  int fallbackText = kPaintText,
 }) {
   final b = PagePaintParagraphsBuilder(
     page,
     colors,
+    fallbackText: fallbackText,
     factory: factory,
     onJustifyFallback: onJustifyFallback,
   );
