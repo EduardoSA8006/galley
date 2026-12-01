@@ -94,6 +94,7 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/box_builder.dart'
     show listMarker;
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
@@ -207,6 +208,10 @@ final class ConservationReport {
 /// parágrafo medido (padrão: o do medidor falso; `null` no real desliga a
 /// conferência do texto gerado). [viewportWidth] × [viewportHeight] são a
 /// base de `vw`/`vh` das larguras de borda.
+///
+/// Os itens não têm cor (N2): o fundo e as bordas de cada um são lidos em
+/// [colors] pelo `styleRef` (padrão: `ChapterColors.of(styled)`) e
+/// comparados com os calculados do nó.
 @internal
 ConservationReport checkConservation({
   required DocumentTree tree,
@@ -218,6 +223,7 @@ ConservationReport checkConservation({
       fakeParagraphText,
   double viewportWidth = 448,
   double viewportHeight = 624,
+  ChapterColors? colors,
 }) => _Checker(
   tree,
   styled,
@@ -227,6 +233,7 @@ ConservationReport checkConservation({
   paragraphText,
   viewportWidth,
   viewportHeight,
+  colors ?? ChapterColors.of(styled),
 ).run();
 
 // ------------------------------------------------------------------ interno
@@ -273,17 +280,25 @@ final class _Image {
   final String? alt;
 }
 
+/// Lado de borda esperado: largura, estilo e cor ARGB (`currentcolor`
+/// resolvida).
+typedef _Side = ({double width, int style, int color});
+
+const _Side _noSide = (width: 0, style: 0, color: 0);
+
 /// Caixa decorada esperada.
 final class _Deco {
   _Deco(this.node, this.background, this.sides, {this.collapsed = false});
 
   final int node;
+
+  /// Cor ARGB do fundo, ou `null`.
   final int? background;
 
   /// Os lados (topo, direita, baixo, esquerda). Tabela com bordas
   /// colapsadas ([collapsed]): os da própria tabela, que cobram as linhas
   /// de fora da grade.
-  final List<BorderSide> sides;
+  final List<_Side> sides;
   final bool collapsed;
 
   /// Cobrada (falso: bloco vazio de altura 0, ou imagem ilegível).
@@ -374,6 +389,7 @@ final class _Checker {
     this.paragraphText,
     this.viewportWidth,
     this.viewportHeight,
+    this.colors,
   ) : styles = styled.styles;
 
   final DocumentTree tree;
@@ -385,6 +401,22 @@ final class _Checker {
   final String? Function(MeasuredParagraph)? paragraphText;
   final double viewportWidth;
   final double viewportHeight;
+
+  /// Cores dos itens, pelo `styleRef` deles.
+  final ChapterColors colors;
+
+  /// Fundo que [d] pinta (ARGB), ou `null`.
+  int? _paintedBackground(BoxDecorationItem d) =>
+      d.hasBackground ? colors.background(d.styleRef) : null;
+
+  /// [side] (o lado [i] de um item) é o esperado [x] (largura, estilo e
+  /// cor); dois lados sem borda são iguais.
+  bool _sameSide(BorderSide side, int i, _Side x) {
+    if (side.width != x.width) return false;
+    if (side.width == 0) return true;
+    return side.style == x.style &&
+        colors.borderColor(side.styleRef, i) == x.color;
+  }
 
   /// Nós de texto a cobrir.
   final List<int> _texts = [];
@@ -551,7 +583,8 @@ final class _Checker {
     bool collapsed = false,
   }) {
     final bg = background ? _background(s) : null;
-    final sides = List<BorderSide>.filled(4, BorderSide.none);
+    final sides = List<_Side>.filled(4, _noSide);
+    final textColor = s[PropertyId.color];
     var any = false;
     if (borders || collapsed) {
       for (var i = 0; i < 4; i++) {
@@ -561,10 +594,12 @@ final class _Checker {
         if (width <= 0) continue;
         final color = s[c];
         final style = _kw(s, st);
-        sides[i] = BorderSide(
-          width,
-          style < 0 ? CssKeywords.none : style,
-          color is CssColor ? color.argb : -1,
+        sides[i] = (
+          width: width,
+          style: style < 0 ? CssKeywords.none : style,
+          color: color is CssColor
+              ? color.argb
+              : (textColor is CssColor ? textColor.argb : 0xFF000000),
         );
         any = true;
       }
@@ -884,7 +919,7 @@ final class _Checker {
             final bottom = _collapsedBottom(n, s);
             if (bottom && d == null) {
               _decos.add(
-                _Deco(n, null, List.filled(4, BorderSide.none), collapsed: true)
+                _Deco(n, null, List.filled(4, _noSide), collapsed: true)
                   ..bottomLine = true,
               );
             } else {
@@ -1682,7 +1717,7 @@ final class _Checker {
         // grade dos lados em que ela tem borda (o traço é centrado na linha
         // e pode passar do recorte: basta aparecer).
         if (d.background != null &&
-            !items.any((e) => e.$2.background == d.background)) {
+            !items.any((e) => _paintedBackground(e.$2) == d.background)) {
           _decoMissing(d, 'sem o fundo');
         }
         if (d.sides[0].width > 0 &&
@@ -1754,16 +1789,16 @@ final class _Checker {
       }
       final signature = items.any(
         (e) =>
-            e.$2.background == d.background &&
-            e.$2.sides[1] == d.sides[1] &&
-            e.$2.sides[3] == d.sides[3],
+            _paintedBackground(e.$2) == d.background &&
+            _sameSide(e.$2.sides[1], 1, d.sides[1]) &&
+            _sameSide(e.$2.sides[3], 3, d.sides[3]),
       );
       if (!signature) {
         _decoMissing(d, 'nenhum item com o fundo e os lados esperados');
         continue;
       }
       if (d.sides[0].width > 0 &&
-          !items.any((e) => e.$2.sides[0] == d.sides[0] && e.$4)) {
+          !items.any((e) => _sameSide(e.$2.sides[0], 0, d.sides[0]) && e.$4)) {
         // A borda de cima cai abaixo do pé da primeira página em que a
         // caixa aparece (ou da anterior) só sob um corte de último recurso.
         final first = items.first.$1;
@@ -1773,7 +1808,7 @@ final class _Checker {
         ]);
       }
       if (d.sides[2].width > 0 &&
-          !items.any((e) => e.$2.sides[2] == d.sides[2] && e.$3)) {
+          !items.any((e) => _sameSide(e.$2.sides[2], 2, d.sides[2]) && e.$3)) {
         _decoMissing(d, 'sem o fim (borda de baixo) na página');
       }
     }

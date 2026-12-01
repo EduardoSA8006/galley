@@ -223,8 +223,8 @@ PageContent _freeze(PageContent page, Map<MeasuredParagraph, _Frozen> f) =>
       items: page.items,
       positions: page.positions,
       clip: page.clip,
-      background: page.background,
       start: page.start,
+      styleEpoch: page.styleEpoch,
     );
 
 String? _frozenText(MeasuredParagraph p) =>
@@ -242,12 +242,25 @@ final class _Frozen implements MeasuredParagraph {
       placeholderBoxes = List.of(m.placeholderBoxes),
       minIntrinsicWidth = m.minIntrinsicWidth,
       maxIntrinsicWidth = m.maxIntrinsicWidth,
+      spec = m.spec,
       text = fakeParagraphText(m);
 
   final List<LineInfo> _lines;
 
   /// Texto do parágrafo (só no medidor falso).
   final String? text;
+
+  @override
+  final ParagraphSpec spec;
+
+  // Só a geometria foi copiada: as consultas da pintura não valem aqui.
+  @override
+  int offsetAt(double x, double y) =>
+      throw UnsupportedError('parágrafo congelado');
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) =>
+      throw UnsupportedError('parágrafo congelado');
 
   @override
   final double width;

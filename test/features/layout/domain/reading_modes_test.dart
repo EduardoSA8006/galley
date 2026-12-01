@@ -169,6 +169,13 @@ final class _Tracked implements MeasuredParagraph {
   }
 
   @override
+  ParagraphSpec get spec => (this..check()).inner.spec;
+  @override
+  int offsetAt(double x, double y) => (this..check()).inner.offsetAt(x, y);
+  @override
+  List<LayoutRect> boxesFor(int start, int end) =>
+      (this..check()).inner.boxesFor(start, end);
+  @override
   double get width => (this..check()).inner.width;
   @override
   double get height => (this..check()).inner.height;
@@ -1196,7 +1203,7 @@ PageContent _freeze(PageContent page, Map<MeasuredParagraph, _Frozen> f) =>
       items: page.items,
       positions: page.positions,
       clip: page.clip,
-      background: page.background,
+      styleEpoch: page.styleEpoch,
       start: page.start,
     );
 
@@ -1214,10 +1221,23 @@ final class _Frozen implements MeasuredParagraph {
       placeholderBoxes = List.of(m.placeholderBoxes),
       minIntrinsicWidth = m.minIntrinsicWidth,
       maxIntrinsicWidth = m.maxIntrinsicWidth,
+      spec = m.spec,
       text = fakeParagraphText(m);
 
   final List<LineInfo> _lines;
   final String? text;
+
+  @override
+  final ParagraphSpec spec;
+
+  // Só a geometria foi copiada: as consultas da pintura não valem aqui.
+  @override
+  int offsetAt(double x, double y) =>
+      throw UnsupportedError('parágrafo congelado');
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) =>
+      throw UnsupportedError('parágrafo congelado');
 
   @override
   final double width;

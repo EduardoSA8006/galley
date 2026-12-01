@@ -4,6 +4,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
@@ -332,9 +333,11 @@ void main() {
       '<div style="background-color:red;border-top:2px solid blue">x</div>',
     );
     final box = r.items<BoxDecorationItem>().single;
-    expect(box.background, 0xFFFF0000);
+    final colors = ChapterColors.of(r.chapter.styled);
+    expect(box.hasBackground, isTrue);
+    expect(colors.background(box.styleRef), 0xFFFF0000);
     expect(box.sides[0].width, 2);
-    expect(box.sides[0].color, 0xFF0000FF);
+    expect(colors.borderColor(box.sides[0].styleRef, 0), 0xFF0000FF);
     expect(box.sides[1].width, 0);
     expect(box.rect, const LayoutRect(0, 0, 400, 21.2));
     expect(_lineTop(r.page, 0), 2);
@@ -597,7 +600,13 @@ void main() {
     expect(second.sides[0].width, 0);
     expect(second.sides[2].width, 2);
     expect(second.rect.top, 0);
-    expect(r.pages[0].background, isNull);
+    expect(
+      ChapterColors.of(
+        r.chapter.styled,
+        tree: r.chapter.document.tree,
+      ).pageBackground,
+      isNull,
+    );
   });
 
   test('vertical-align: super pintado dentro do placeholder', () {
@@ -635,7 +644,13 @@ void main() {
 
   test('página do body: fundo propagado e documento SVG', () {
     final r = _layout('<p>a</p>', css: '$_css body{background-color:#00ff00}');
-    expect(r.page.background, 0xFF00FF00);
+    expect(
+      ChapterColors.of(
+        r.chapter.styled,
+        tree: r.chapter.document.tree,
+      ).pageBackground,
+      0xFF00FF00,
+    );
     expect(r.items<BoxDecorationItem>(), isEmpty);
   });
 

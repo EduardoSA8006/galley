@@ -1126,8 +1126,8 @@ final class BookPaginator {
       items: page.items,
       positions: page.positions,
       clip: page.clip,
-      background: page.background,
       start: page.start,
+      styleEpoch: page.styleEpoch,
     );
   }
 
@@ -1137,8 +1137,8 @@ final class BookPaginator {
         items: page.items,
         positions: page.positions,
         clip: page.clip,
-        background: page.background,
         start: start,
+        styleEpoch: page.styleEpoch,
       );
 
   /// Por nó: 1 se está dentro de um float (fora do fluxo para a posição de
@@ -1307,6 +1307,7 @@ final class BookPaginator {
                 item.path,
                 rect.translate(0, -strips[k].top),
                 item.objectFit,
+                alt: item.alt,
               ),
             );
           }
@@ -1316,10 +1317,11 @@ final class BookPaginator {
             strips[k].items.add(
               BoxDecorationItem(
                 rect.translate(0, -strips[k].top),
-                item.background,
+                item.hasBackground,
                 item.sides,
                 item.radii,
                 node: item.node,
+                styleRef: item.styleRef,
               ),
             );
           }
@@ -1333,6 +1335,7 @@ final class BookPaginator {
                 item.style,
                 item.x,
                 item.baseline - strips[k].top,
+                textStyle: item.textStyle,
               ),
             );
           }
@@ -1340,13 +1343,18 @@ final class BookPaginator {
     }
     for (final s in page.positions) {
       final (a, b) = range(s.rect.top, s.rect.bottom);
+      final para = s.paragraph < 0 ? null : page.paragraphs[s.paragraph];
       for (var k = a; k <= b; k++) {
+        // O parágrafo na faixa, se alguma linha dele caiu nela.
+        final index = para == null ? -1 : strips[k].indexIfPresent(para);
         strips[k].positions.add(
           PositionSpan(
             s.rect.translate(0, -strips[k].top),
             s.node,
             s.start,
             s.end,
+            paragraph: index,
+            textStart: index < 0 ? -1 : s.textStart,
           ),
         );
       }
@@ -1358,8 +1366,8 @@ final class BookPaginator {
           items: s.items,
           positions: s.positions,
           clip: LayoutRect(clip.left, 0, clip.width, s.height),
-          background: page.background,
           start: page.start,
+          styleEpoch: page.styleEpoch,
         ),
     ];
   }
@@ -1588,7 +1596,6 @@ final class BookPaginator {
       clip: _scroll
           ? LayoutRect(area.left, 0, area.width, _config.pageHeight)
           : area,
-      background: null,
       start: start,
     );
   }
@@ -1711,6 +1718,15 @@ final class _Owned implements MeasuredParagraph {
   bool gone = false;
 
   @override
+  ParagraphSpec get spec => inner.spec;
+
+  @override
+  int offsetAt(double x, double y) => inner.offsetAt(x, y);
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
+
+  @override
   double get width => inner.width;
 
   @override
@@ -1773,6 +1789,9 @@ final class _Strip {
     paragraphs.add(p);
     return paragraphs.length - 1;
   }();
+
+  /// Índice de [p] em [paragraphs], ou −1 se ele não está na faixa.
+  int indexIfPresent(MeasuredParagraph p) => _indices[p] ?? -1;
 }
 
 /// Montagem das páginas do layout simples.
@@ -1826,6 +1845,9 @@ final class _SimplePages {
           node,
           line.start,
           line.end,
+          // O parágrafo entra na página no `close` seguinte, neste índice.
+          paragraph: _paragraphs.length,
+          textStart: line.start,
         ),
       );
       _y += line.height;
@@ -1843,7 +1865,6 @@ final class _SimplePages {
         clip: pageHeight.isFinite
             ? area
             : LayoutRect(area.left, area.top, area.width, _y),
-        background: null,
         start: _start ?? DocumentPosition(spine, 0, 0),
       ),
     );

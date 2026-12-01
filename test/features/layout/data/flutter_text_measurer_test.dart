@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -517,6 +518,56 @@ void main() {
       final m = measure(realParagraph('abc'), 100);
       m.dispose();
       m.dispose();
+    });
+  });
+  group('consultas da pintura (SP6)', () {
+    test('spec, offsetAt e boxesFor iguais às do motor', () {
+      final m = measure(plainParagraph(kPt, style: realStyle()), 300);
+      try {
+        expect(m.spec.text, kPt);
+        final engine = m.paragraph;
+        for (final (x, y) in [
+          (9.0, 1.0),
+          (0.0, 0.0),
+          (150.0, 30.0),
+          (299.0, 60.0),
+          (-10.0, -10.0),
+          (1e5, 1e5),
+        ]) {
+          expect(
+            m.offsetAt(x, y),
+            engine.getPositionForOffset(ui.Offset(x, y)).offset,
+            reason: '($x, $y)',
+          );
+        }
+        for (final (a, b) in [(0, 4), (10, 80), (0, kPt.length), (5, 5)]) {
+          final boxes = engine.getBoxesForRange(a, b);
+          expect(m.boxesFor(a, b), [
+            for (final r in boxes)
+              LayoutRect(r.left, r.top, r.right - r.left, r.bottom - r.top),
+          ], reason: '[$a, $b)');
+        }
+      } finally {
+        m.dispose();
+      }
+    });
+
+    test('buildParagraph: cor e alinhamento parametrizados, mesma medida', () {
+      final spec = plainParagraph(kPt, style: realStyle());
+      final m = measure(spec, 300);
+      final painted = buildParagraph(
+        spec,
+        ui.TextAlign.start,
+        textColor: (_) => 0xFFFF0000,
+        decorationColor: (_) => 0xFF00FF00,
+      )..layout(const ui.ParagraphConstraints(width: 300));
+      try {
+        expect(painted.height, m.height);
+        expect(painted.computeLineMetrics().length, m.lineCount);
+      } finally {
+        painted.dispose();
+        m.dispose();
+      }
     });
   });
 }

@@ -638,17 +638,28 @@ final class _Context {
     return declared.isEmpty ? null : declared;
   }
 
+  /// Estilo de medição do estilo [styleIndex] (−1 = o do bloco), com a
+  /// referência a ele (`styleRef`) para a cor (N1).
   TextStyleSpec specOf(int styleIndex, int decoration, String? lang) {
     final key = (styleIndex, decoration, lang);
-    return _specs[key] ??= _buildSpec(styleAt(styleIndex), decoration, lang);
+    return _specs[key] ??= _buildSpec(
+      styleAt(styleIndex),
+      styleIndex >= 0 ? styleIndex : blockStyleIndex,
+      decoration,
+      lang,
+    );
   }
 
-  TextStyleSpec _buildSpec(ComputedStyle s, int decoration, String? lang) {
+  TextStyleSpec _buildSpec(
+    ComputedStyle s,
+    int styleRef,
+    int decoration,
+    String? lang,
+  ) {
     final fontSize = _px(s[PropertyId.fontSize]);
     final weight = s[PropertyId.fontWeight];
     final style = _keyword(s[PropertyId.fontStyle]);
     final lineHeight = s[PropertyId.lineHeight];
-    final color = s[PropertyId.color];
     // Espaçamentos negativos limitados: nenhum avanço de glifo ou de espaço
     // abaixo de 0 (senão a linha teria largura negativa e o texto sairia da
     // caixa dela — Ruling T17b).
@@ -685,7 +696,7 @@ final class _Context {
       },
       decorationLines: decoration,
       decorationStyle: _keyword(s[PropertyId.textDecorationStyle]),
-      color: color is CssColor ? color.argb : 0xFF000000,
+      styleRef: styleRef,
       fontFeatures: _features(s),
       locale: lang,
     );

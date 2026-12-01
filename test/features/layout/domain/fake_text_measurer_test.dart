@@ -304,18 +304,21 @@ void main() {
   });
 
   group('hash de layout', () {
-    test('estilos que só diferem em cor ou decoração têm o mesmo hash', () {
-      const a = TextStyleSpec(fontFamilies: ['serif'], fontSize: 16);
-      const b = TextStyleSpec(
-        fontFamilies: ['serif'],
-        fontSize: 16,
-        color: 0xFFFF0000,
-        decorationLines: 1,
-        decorationStyle: 2,
-      );
-      expect(a.layoutHash, b.layoutHash);
-      expect(a == b, isFalse);
-    });
+    test(
+      'estilos que só diferem em styleRef ou decoração têm o mesmo hash',
+      () {
+        const a = TextStyleSpec(fontFamilies: ['serif'], fontSize: 16);
+        const b = TextStyleSpec(
+          fontFamilies: ['serif'],
+          fontSize: 16,
+          styleRef: 7,
+          decorationLines: 1,
+          decorationStyle: 2,
+        );
+        expect(a.layoutHash, b.layoutHash);
+        expect(a == b, isFalse);
+      },
+    );
 
     test('estilos com métricas diferentes têm hashes diferentes', () {
       const a = TextStyleSpec(fontFamilies: ['serif'], fontSize: 16);
@@ -332,11 +335,11 @@ void main() {
       );
     });
 
-    test('ParagraphSpec: hash ignora cor e depende do texto', () {
+    test('ParagraphSpec: hash ignora o styleRef e depende do texto', () {
       const red = TextStyleSpec(
         fontFamilies: ['serif'],
         fontSize: 16,
-        color: 0xFFFF0000,
+        styleRef: 7,
       );
       expect(
         plainParagraph('abc').layoutHash,

@@ -66,7 +66,7 @@ final class FlutterTextMeasurer implements TextMeasurer {
   MeasuredParagraph layout(ParagraphSpec spec, double width) {
     final w = _sanitizeWidth(width);
     final align = _effectiveAlign(spec, w);
-    final paragraph = _build(spec, align);
+    final paragraph = buildParagraph(spec, align);
     paragraph.layout(ui.ParagraphConstraints(width: w));
     return FlutterMeasuredParagraph._(spec, paragraph, w, align);
   }
@@ -97,7 +97,7 @@ final class FlutterTextMeasurer implements TextMeasurer {
     var paragraph = previous._paragraph;
     if (align != previous._align) {
       paragraph.dispose();
-      paragraph = _build(spec, align);
+      paragraph = buildParagraph(spec, align);
     }
     paragraph.layout(ui.ParagraphConstraints(width: w));
     return FlutterMeasuredParagraph._(spec, paragraph, w, align);
@@ -109,6 +109,7 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   FlutterMeasuredParagraph._(this.spec, this._engine, this._width, this._align);
 
   /// O parágrafo que foi medido.
+  @override
   final ParagraphSpec spec;
 
   final ui.Paragraph _engine;
@@ -214,6 +215,21 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
             const LayoutRect(0, 0, 0, 0),
       ]);
     }();
+  }
+
+  @override
+  int offsetAt(double x, double y) {
+    _checkValid();
+    return _paragraph.getPositionForOffset(ui.Offset(x, y)).offset;
+  }
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) {
+    _checkValid();
+    return [
+      for (final b in _paragraph.getBoxesForRange(start, end))
+        LayoutRect(b.left, b.top, b.right - b.left, b.bottom - b.top),
+    ];
   }
 
   @override
@@ -330,7 +346,24 @@ const ui.TextHeightBehavior _evenLeading = ui.TextHeightBehavior(
 
 const int _objectReplacement = 0xFFFC;
 
-ui.Paragraph _build(ParagraphSpec spec, ui.TextAlign align) {
+/// Cor ARGB do estilo computado [styleRef] (ver `TextStyleSpec.styleRef`).
+typedef StyleColor = int Function(int styleRef);
+
+int _black(int styleRef) => 0xFF000000;
+
+/// Monta (sem medir) o `ui.Paragraph` de [spec] alinhado por [align]: um
+/// `pushStyle` por trecho, placeholders na linha de base e entrelinhamento
+/// por igual — a montagem do [FlutterTextMeasurer], reaproveitada pela
+/// pintura (Task 14) com as cores do capítulo. [textColor] e
+/// [decorationColor] dão a cor de cada trecho pelo `styleRef` dele (padrão:
+/// preto; a cor não muda nenhuma métrica). Quem chama faz o `layout`.
+@internal
+ui.Paragraph buildParagraph(
+  ParagraphSpec spec,
+  ui.TextAlign align, {
+  StyleColor textColor = _black,
+  StyleColor decorationColor = _black,
+}) {
   final base = spec.baseStyle;
   final builder = ui.ParagraphBuilder(
     ui.ParagraphStyle(
@@ -347,16 +380,23 @@ ui.Paragraph _build(ParagraphSpec spec, ui.TextAlign align) {
       locale: _locale(base.locale),
     ),
   );
-  _ParagraphWriter(spec, builder).write();
+  _ParagraphWriter(spec, builder, textColor, decorationColor).write();
   return builder.build();
 }
 
 /// Escreve texto, estilos e placeholders de um [ParagraphSpec] no builder.
 final class _ParagraphWriter {
-  _ParagraphWriter(this.spec, this.builder);
+  _ParagraphWriter(
+    this.spec,
+    this.builder,
+    this.textColor,
+    this.decorationColor,
+  );
 
   final ParagraphSpec spec;
   final ui.ParagraphBuilder builder;
+  final StyleColor textColor;
+  final StyleColor decorationColor;
   final Map<TextStyleSpec, ui.TextStyle> _styles = {};
   final Map<TextStyleSpec, ui.TextStyle> _noWordSpacing = {};
   int _placeholder = 0;
@@ -376,7 +416,7 @@ final class _ParagraphWriter {
 
   void _segment(int start, int end, TextStyleSpec style) {
     final text = spec.text;
-    builder.pushStyle(_styles[style] ??= _uiStyle(style, style.wordSpacing));
+    builder.pushStyle(_styles[style] ??= _ui(style, style.wordSpacing));
     final splitSpaces = style.wordSpacing != 0;
     var from = start;
     var k = start;
@@ -394,7 +434,7 @@ final class _ParagraphWriter {
           j++;
         }
         builder
-          ..pushStyle(_noWordSpacing[style] ??= _uiStyle(style, 0))
+          ..pushStyle(_noWordSpacing[style] ??= _ui(style, 0))
           ..addText(text.substring(k, j))
           ..pop();
         k = j;
@@ -406,6 +446,13 @@ final class _ParagraphWriter {
     if (end > from) builder.addText(text.substring(from, end));
     builder.pop();
   }
+
+  ui.TextStyle _ui(TextStyleSpec s, double wordSpacing) => _uiStyle(
+    s,
+    wordSpacing,
+    ui.Color(textColor(s.styleRef)),
+    ui.Color(decorationColor(s.styleRef)),
+  );
 
   void _addPlaceholder() {
     final i = _placeholder++;
@@ -444,13 +491,17 @@ bool _isOtherSpace(int c) =>
     c == 0x205F ||
     c == 0x3000;
 
-ui.TextStyle _uiStyle(TextStyleSpec s, double wordSpacing) {
+ui.TextStyle _uiStyle(
+  TextStyleSpec s,
+  double wordSpacing,
+  ui.Color color,
+  ui.Color decorationColor,
+) {
   final families = s.fontFamilies;
-  final color = ui.Color(s.color);
   return ui.TextStyle(
     color: color,
     decoration: _decoration(s.decorationLines),
-    decorationColor: color,
+    decorationColor: decorationColor,
     decorationStyle: _decorationStyle(s.decorationStyle),
     fontWeight: _weight(s.fontWeight),
     fontStyle: s.italic ? ui.FontStyle.italic : ui.FontStyle.normal,

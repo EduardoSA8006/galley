@@ -866,7 +866,7 @@ void main() {
           if (p.positions.any((s) => s.end > s.start)) continue;
           expect(
             p.items.whereType<BoxDecorationItem>().any(
-              (d) => d.background != null && d.rect.height > 0,
+              (d) => d.hasBackground && d.rect.height > 0,
             ),
             isTrue,
           );

@@ -19,7 +19,11 @@
 ///   largura das linhas é a natural (contrato de [TextMeasurer]); `rtl` só
 ///   espelha `start`/`end` (não há reordenação bidi);
 /// - as métricas devolvidas são quantizadas a 1e-6 px, para que somas de
-///   decimais (3 × 19,2) deem o valor decimal esperado (57,6).
+///   decimais (3 × 19,2) deem o valor decimal esperado (57,6);
+/// - `offsetAt` acha a linha pelo `y` (acima da primeira vale a primeira,
+///   abaixo da última, a última) e, nela, a fronteira de caractere mais
+///   próxima do `x` (o `\n` final fica de fora); `boxesFor` dá uma caixa
+///   por linha, da altura da linha, com os avanços da grade.
 library;
 
 import 'dart:math' as math;
@@ -81,7 +85,7 @@ final class FakeTextMeasurer implements TextMeasurer {
       );
     }
     previous._checkValid();
-    final spec = previous._spec;
+    final spec = previous.spec;
     assert(() {
       previous._valid = false;
       return true;
@@ -180,6 +184,7 @@ final class _FakeLayout {
       boxes,
       _minIntrinsic(),
       _maxIntrinsic(),
+      advance,
     );
   }
 
@@ -347,20 +352,25 @@ final class _FakeLayout {
 /// de outro medidor. Usado pelo verificador de conservação
 /// (`conservation.dart`) para achar o texto gerado nas linhas pintadas.
 String? fakeParagraphText(MeasuredParagraph p) =>
-    p is _FakeParagraph ? p._spec.text : null;
+    p is _FakeParagraph ? p.spec.text : null;
 
 final class _FakeParagraph implements MeasuredParagraph {
   _FakeParagraph(
-    this._spec,
+    this.spec,
     this._width,
     this._height,
     this._lines,
     this._placeholderBoxes,
     this._minIntrinsicWidth,
     this._maxIntrinsicWidth,
+    this._advance,
   );
 
-  final ParagraphSpec _spec;
+  @override
+  final ParagraphSpec spec;
+
+  /// Avanço de cada unidade UTF-16 (a grade de [offsetAt] e [boxesFor]).
+  final Float64List _advance;
   final double _width;
   final double _height;
   final List<LineInfo> _lines;
@@ -431,6 +441,59 @@ final class _FakeParagraph implements MeasuredParagraph {
       }
     }
     return lo;
+  }
+
+  /// A linha que contém o [y] (acima da primeira, a primeira; abaixo da
+  /// última, a última).
+  int _lineAtY(double y) {
+    var lo = 0;
+    var hi = _lines.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      final l = _lines[mid];
+      if (y < l.top + l.height) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return lo;
+  }
+
+  @override
+  int offsetAt(double x, double y) {
+    _checkValid();
+    final line = _lines[_lineAtY(y)];
+    var end = line.end;
+    if (line.hardBreak && end > line.start) end--;
+    var at = line.left;
+    for (var k = line.start; k < end; k++) {
+      final adv = _advance[k];
+      if (x < at + adv / 2) return k;
+      at += adv;
+    }
+    return end;
+  }
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) {
+    _checkValid();
+    final out = <LayoutRect>[];
+    for (final line in _lines) {
+      final s = math.max(start, line.start);
+      final e = math.min(end, line.end);
+      if (s >= e) continue;
+      var x = line.left;
+      for (var k = line.start; k < s; k++) {
+        x += _advance[k];
+      }
+      var w = 0.0;
+      for (var k = s; k < e; k++) {
+        w += _advance[k];
+      }
+      out.add(LayoutRect(_q(x), line.top, _q(w), line.height));
+    }
+    return out;
   }
 
   @override
