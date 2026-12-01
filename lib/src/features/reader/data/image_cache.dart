@@ -11,6 +11,7 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:meta/meta.dart';
 
 /// Teto do cache de imagens decodificadas (bytes de `w × h × 4`); valor
 /// inicial, a medir.
@@ -73,6 +74,7 @@ final class DecodedImageCache {
     DiagnosticSink? sink,
     this._maxBytes = kImageCacheMaxBytes,
     this._decoderTimeout = kImageDecoderTimeout,
+    @visibleForTesting this.instantiateCodec = ui.instantiateImageCodec,
   }) : _sink = sink ?? const NullDiagnosticSink();
 
   final ResourceBytes _read;
@@ -81,6 +83,15 @@ final class DecodedImageCache {
   final DiagnosticSink _sink;
   final int _maxBytes;
   final Duration _decoderTimeout;
+
+  /// Criação do codec do Flutter; só os testes a trocam.
+  @visibleForTesting
+  final Future<ui.Codec> Function(
+    Uint8List, {
+    int? targetWidth,
+    int? targetHeight,
+  })
+  instantiateCodec;
 
   // A ordem de inserção é a de uso (do menos ao mais recente).
   final LinkedHashMap<_Key, ui.Image> _images = LinkedHashMap();
@@ -262,7 +273,7 @@ final class DecodedImageCache {
   /// Decodifica pelo Flutter. `null` = decodificação falhou de verdade;
   /// [TimeoutException] = prazo estourado (o resultado tardio é liberado).
   Future<ui.Image?> _viaFlutter(Uint8List bytes, _Key key) async {
-    final codecFuture = ui.instantiateImageCodec(
+    final codecFuture = instantiateCodec(
       bytes,
       targetWidth: key.width,
       targetHeight: key.height,

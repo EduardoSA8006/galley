@@ -57,6 +57,31 @@ Future<ui.Image> _fakeImage(int w, int h) async {
   return c.future;
 }
 
+class _FakeFrame implements ui.FrameInfo {
+  _FakeFrame(this.image);
+  @override
+  final ui.Image image;
+  @override
+  Duration get duration => Duration.zero;
+}
+
+/// Codec falso controlado por `Completer`s; `created` entrega o codec a quem
+/// pediu e `frame` o quadro.
+class _FakeCodec implements ui.Codec {
+  final created = Completer<ui.Codec>();
+  final frame = Completer<ui.FrameInfo>();
+  bool disposed = false;
+
+  @override
+  int get frameCount => 1;
+  @override
+  int get repetitionCount => 0;
+  @override
+  Future<ui.FrameInfo> getNextFrame() => frame.future;
+  @override
+  void dispose() => disposed = true;
+}
+
 class _Hook implements GalleyImageDecoder {
   _Hook(this.onDecode);
   final Future<ui.Image?> Function() onDecode;
@@ -218,19 +243,84 @@ void main() {
     });
   });
 
-  testWidgets('prazo estourado no codec do Flutter: null, 1 diagnóstico, não '
-      'vira falha permanente', (t) async {
-    await t.runAsync(() async {
-      final files = {'a.png': _png(64, 64)};
-      final slow = make(files, timeout: Duration.zero);
-      expect(await slow.request('a.png', 64, 64), isNull);
-      expect(await slow.request('a.png', 64, 64), isNull);
-      expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
-      expect(slow.bytes, 0);
-      // O resultado tardio não entra no cache nem lança.
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(slow.bytes, 0);
-      slow.dispose();
+  group('codec do Flutter injetado', () {
+    const deadline = Duration(milliseconds: 20);
+    const pause = Duration(milliseconds: 80);
+
+    var reads = 0;
+    setUp(() => reads = 0);
+
+    DecodedImageCache withCodec(_FakeCodec codec) => DecodedImageCache(
+      read: (_) async {
+        reads++;
+        return Uint8List(8);
+      },
+      sink: sink,
+      decoderTimeout: deadline,
+      instantiateCodec: (b, {targetWidth, targetHeight}) =>
+          codec.created.future,
+    );
+
+    testWidgets('codec que chega depois do prazo: null e dispose tardio', (
+      t,
+    ) async {
+      await t.runAsync(() async {
+        final codec = _FakeCodec();
+        final c = withCodec(codec);
+        expect(await c.request('a.png', 2, 2), isNull);
+        expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
+        expect(codec.disposed, isFalse);
+        codec.created.complete(codec);
+        await Future<void>.delayed(pause);
+        expect(codec.disposed, isTrue);
+        expect(c.bytes, 0);
+        // Prazo estourado é transitório: pode ser tentado de novo.
+        expect(await c.request('a.png', 2, 2), isNull);
+        expect(reads, 2);
+        c.dispose();
+      });
+    });
+
+    testWidgets('frame que chega depois do prazo: imagem e codec liberados', (
+      t,
+    ) async {
+      await t.runAsync(() async {
+        final codec = _FakeCodec();
+        codec.created.complete(codec);
+        final c = withCodec(codec);
+        final f = c.request('a.png', 2, 2);
+        await Future<void>.delayed(pause);
+        expect(await f, isNull);
+        expect(codec.disposed, isTrue);
+        final img = await _fakeImage(2, 2);
+        codec.frame.complete(_FakeFrame(img));
+        await Future<void>.delayed(pause);
+        expect(img.debugDisposed, isTrue);
+        expect(c.bytes, 0);
+        expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
+        c.dispose();
+      });
+    });
+
+    testWidgets('codec que lança: falha determinística, não repete', (t) async {
+      await t.runAsync(() async {
+        var reads = 0;
+        final c = DecodedImageCache(
+          read: (_) async {
+            reads++;
+            return Uint8List(8);
+          },
+          sink: sink,
+          decoderTimeout: deadline,
+          instantiateCodec: (b, {targetWidth, targetHeight}) =>
+              Future<ui.Codec>.error(StateError('codec')),
+        );
+        expect(await c.request('a.png', 2, 2), isNull);
+        expect(await c.request('a.png', 2, 2), isNull);
+        expect(reads, 1);
+        expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
+        c.dispose();
+      });
     });
   });
 
@@ -391,6 +481,7 @@ void main() {
 
   testWidgets('pedido de 10000x10000 fica com lado <= 4096', (t) async {
     await t.runAsync(() async {
+      // Cobre o teto de bytes: o pedido é reduzido para caber em `cap`.
       const cap = 4 * 1024 * 1024;
       final c = make({'a.png': _png(2, 2)}, maxBytes: cap);
       final img = await c.request('a.png', 10000, 10000);
