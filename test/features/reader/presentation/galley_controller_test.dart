@@ -496,6 +496,61 @@ void main() {
       expect(h.state.status, isA<ReaderReady>());
     });
 
+    test('restyle que falha sem ser fatal: tenta de novo com recuo e, '
+        'depois de 3 tentativas, ReaderFailed', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final calls = h.source.restyleEnvironments.length;
+      h.source.restyleError = WorkerFailedException('caiu', fatal: false);
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      );
+      await h.settle();
+      await h.settle();
+      expect(
+        h.source.restyleEnvironments.length,
+        calls + 1,
+        reason: 'sem repetir na hora',
+      );
+      expect(h.state.status, isA<ReaderReady>());
+      for (var i = 0; i < 100 && h.state.status is! ReaderFailed; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await h.settle();
+      }
+      final status = h.state.status;
+      expect(status, isA<ReaderFailed>());
+      expect((status as ReaderFailed).error, isA<WorkerFailedException>());
+      expect(h.source.restyleEnvironments.length, calls + 3);
+      // Parado: nada mais é tentado.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await h.settle();
+      expect(h.source.restyleEnvironments.length, calls + 3);
+    });
+
+    test('restyle que falha uma vez sem ser fatal: a nova tentativa, '
+        'depois do recuo, aplica a mudança', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final generation = h.currentPage!.generation;
+      h.source.restyleError = WorkerFailedException('caiu', fatal: false);
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      );
+      await h.settle();
+      h.source.restyleError = null;
+      for (var i = 0; i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await h.drain();
+        if (h.currentPage!.generation > generation) break;
+      }
+      expect(h.currentPage!.generation, generation + 1);
+      expect(h.state.status, isA<ReaderReady>());
+    });
+
     test('fontSize NaN → 1 invalidPreference e layout igual', () async {
       final book = await _book();
       final h = _harness();

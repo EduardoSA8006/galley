@@ -151,6 +151,9 @@ class ProbeChapterSource implements ChapterSource {
   /// Preferências de cada `restyle`, em ordem.
   final List<ReaderPreferences> restylePreferences = [];
 
+  /// Se dado, todo `restyle` lança isto (depois de registrar o pedido).
+  Object? restyleError;
+
   /// Se dado, todo `chapter` lança isto (sem pedir ao [inner]).
   Object? chapterError;
 
@@ -222,6 +225,8 @@ class ProbeChapterSource implements ChapterSource {
   ) {
     restyleEnvironments.add(environment);
     restylePreferences.add(preferences);
+    final error = restyleError;
+    if (error != null) return Future.error(error);
     return inner.restyle(preferences, environment);
   }
 

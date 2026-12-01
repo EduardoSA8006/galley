@@ -137,6 +137,16 @@ final class _Book {
   bool failed = false;
 }
 
+/// Tentativas seguidas de aplicar preferências/layout que caem sem ser
+/// fatais (`WorkerFailedException(fatal: false)`) antes de o leitor falhar
+/// com `ReaderFailed`.
+@internal
+const int kMaxChangeAttempts = 3;
+
+/// Recuo antes da primeira nova tentativa; dobra a cada falha seguida.
+@internal
+const Duration kChangeRetryDelay = Duration(milliseconds: 100);
+
 /// O controller do leitor: um livro aberto por vez, estado imutável
 /// ([value], [ReaderState]) e eventos ([events]).
 ///
@@ -228,6 +238,12 @@ class GalleyController extends ChangeNotifier
 
   bool _changesRunning = false;
   bool _changesDirty = false;
+
+  /// Falhas não fatais seguidas ao aplicar mudanças (zera num sucesso).
+  int _changeFailures = 0;
+
+  /// Nova tentativa agendada depois de uma falha não fatal.
+  Timer? _changeRetry;
   bool _disposed = false;
 
   /// O estado atual.
@@ -525,6 +541,9 @@ class GalleyController extends ChangeNotifier
     if (opening != null && !opening.isCompleted) opening.complete();
     final created = _sessionCreated;
     if (created != null && !created.isCompleted) created.complete();
+    _changeRetry?.cancel();
+    _changeRetry = null;
+    _changeFailures = 0;
     final b = _book;
     _book = null;
     if (b == null) return;
@@ -687,6 +706,7 @@ class GalleyController extends ChangeNotifier
         if (b == null || b.failed) break;
         try {
           await _applyChanges(b);
+          if (identical(_book, b)) _changeFailures = 0;
         } on GalleyException catch (e) {
           if (identical(_book, b)) _handleChangeError(b, e);
         } on Object catch (e) {
@@ -714,8 +734,30 @@ class GalleyController extends ChangeNotifier
   void _handleChangeError(_Book b, GalleyException e) {
     if (e is BookClosedException) return;
     if (e is WorkerFailedException && !e.fatal) {
-      // Só o pedido em execução caiu: tenta de novo na próxima mudança.
-      _changesDirty = true;
+      // Só o pedido em execução caiu: tenta de novo depois de um recuo
+      // (100 ms, 200 ms…), sem martelar o worker. Uma falha determinística
+      // esgota o teto e vira `ReaderFailed`, em vez de um laço sem fim.
+      _changeFailures++;
+      if (_changeFailures >= kMaxChangeAttempts) {
+        _changeFailures = 0;
+        _fail(
+          b.token,
+          WorkerFailedException(
+            'Preferências ou layout não aplicados depois de '
+            '$kMaxChangeAttempts tentativas: ${e.message}',
+          ),
+        );
+        return;
+      }
+      _changeRetry?.cancel();
+      _changeRetry = Timer(
+        kChangeRetryDelay * (1 << (_changeFailures - 1)),
+        () {
+          _changeRetry = null;
+          if (_disposed || !identical(_book, b) || b.failed) return;
+          _requestChanges();
+        },
+      );
       return;
     }
     _fail(b.token, e);
