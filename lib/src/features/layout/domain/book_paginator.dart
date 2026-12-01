@@ -2090,7 +2090,34 @@ final class BookPaginator {
   Future<T> _serial<T>(Future<T> Function() f) {
     final result = _tail.then((_) => f());
     _tail = result.then<void>((_) {}, onError: (Object _) {});
+    // Descartado: o que a operação mediu sai assim que ela termina.
+    if (_disposed) _tail = _tail.then((_) => _releaseAll());
     return result;
+  }
+
+  /// Solta o que o paginador guarda (idempotente; Task 25): os layouts em
+  /// andamento e as páginas da janela, descartando os parágrafos medidos
+  /// que nenhuma página presa mostra (as presas por [retain] ficam com os
+  /// donos até eles as soltarem). Quem fecha o livro chama depois de
+  /// parar o agendador. A liberação espera a operação em andamento (as
+  /// operações são em série: nada é solto no meio de um layout), e as
+  /// pedidas depois do descarte soltam o que mediram ao terminar.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _tail = _tail.then((_) => _releaseAll());
+  }
+
+  bool _disposed = false;
+
+  void _releaseAll() {
+    for (final ch in [..._chapters.values, ..._prefetched.values]) {
+      _dropFlows(ch);
+    }
+    _chapters.clear();
+    _prefetched.clear();
+    _preparing = null;
+    memory.clear();
   }
 }
 

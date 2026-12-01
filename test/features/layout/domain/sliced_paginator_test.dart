@@ -529,6 +529,53 @@ void main() {
     });
   });
 
+  group('dispose (Task 25)', () {
+    test('com layout em andamento e páginas na janela: descarta os '
+        'parágrafos medidos, menos os da página presa até soltá-la', () async {
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [for (var i = 0; i < 4; i++) _chapter(30, 10)];
+      final p = _paginator(_Book(chapters), m, clock);
+      final mid = DocumentPosition(1, _textOf(chapters[1], 15), 0);
+      final page = await _stepTo(p, clock, mid);
+      final owner = Object();
+      p.retain(owner, page);
+      // Mais um passo pequeno: o capítulo seguinte em andamento.
+      await p.step(target: mid, budgetMicros: 2000);
+      expect(m.live, greaterThan(page.paragraphs.length));
+      p.dispose();
+      await pumpEventQueue();
+      expect(m.live, page.paragraphs.toSet().length);
+      _touch(page);
+      p.retain(owner, null);
+      expect(m.live, 0);
+      p.dispose();
+    });
+
+    test('dispose durante um passo que espera o capítulo: o que o passo '
+        'mede depois também é descartado; passos depois não guardam '
+        'nada', () async {
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [for (var i = 0; i < 3; i++) _chapter(30, 10)];
+      final book = _Book(chapters)..gate = Completer<void>();
+      final p = _paginator(book, m, clock);
+      final pending = p.step(
+        target: const DocumentPosition(0, 0, 0),
+        budgetMicros: 1 << 30,
+      );
+      await pumpEventQueue();
+      p.dispose();
+      book.gate!.complete();
+      await pending;
+      await pumpEventQueue();
+      expect(m.live, 0);
+      await p.step(target: const DocumentPosition(1, 0, 0));
+      await pumpEventQueue();
+      expect(m.live, 0);
+    });
+  });
+
   group('retain', () {
     test('6 páginas retidas sobrevivem a 50 passos e a um reconfigure; '
         'soltas, o próximo passo as descarta', () async {
