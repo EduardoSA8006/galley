@@ -92,6 +92,9 @@ final class _Palette {
 
 typedef _EpochKey = (int spine, int epoch);
 
+/// Épocas entregues mais recentes protegidas da liberação.
+const int _kRecentEpochs = 8;
+
 /// Memória e pintura das páginas montadas.
 ///
 /// - **Retenção (I1):** cada página montada fica presa no paginador
@@ -158,11 +161,20 @@ final class PageStore {
 
   // A ordem de inserção é a de montagem (a vista atual antes).
   final LinkedHashMap<PageKey, _Slot> _slots = LinkedHashMap();
+
+  /// Desmontadas na última [mount]: liberadas na seguinte (se não voltam).
+  final Map<PageKey, _Slot> _leaving = {};
   final Map<_EpochKey, _Palette> _palettes = {};
 
   /// A época mais nova entregue de cada capítulo (a vigente do provedor:
   /// nunca liberada).
   final Map<int, int> _latestEpoch = {};
+
+  /// Quem espera [whenSettled].
+  final List<Completer<void>> _settled = [];
+
+  /// As últimas épocas entregues (nunca liberadas).
+  final ListQueue<int> _recentEpochs = ListQueue();
 
   /// Capítulos com `reader.justifyFallback` já reportado.
   final Set<int> _justifyReported = {};
@@ -215,7 +227,14 @@ final class PageStore {
 
   /// Páginas presas no paginador por esta loja.
   @visibleForTesting
-  int get debugRetained => _slots.values.where((s) => s.content != null).length;
+  int get debugRetained => [
+    ..._slots.values,
+    ..._leaving.values,
+  ].where((s) => s.content != null).length;
+
+  /// Páginas montadas agora (sem as que estão saindo).
+  @visibleForTesting
+  int get debugMounted => _slots.length;
 
   /// O snapshot de [key] (o da geração de cor antiga até o novo ficar
   /// pronto), ou `null` se a página não está montada ou ainda não tem.
@@ -230,11 +249,26 @@ final class PageStore {
       for (final k in neighbors) k: false,
       for (final k in current) k: true,
     };
-    for (final slot in [..._slots.values]) {
+    // As que saíram na montagem anterior e não voltaram: agora sim.
+    for (final slot in [..._leaving.values]) {
       if (!wanted.containsKey(slot.key)) _drop(slot);
     }
+    for (final slot in [..._slots.values]) {
+      if (wanted.containsKey(slot.key)) continue;
+      // Sai: fica presa e com os parágrafos até a próxima montagem (a
+      // página que sai numa transição ainda pode ser regravada).
+      _slots.remove(slot.key);
+      slot.builder?.dispose();
+      slot
+        ..builder = null
+        ..needsPrerecord = false;
+      _leaving[slot.key] = slot;
+    }
     for (final MapEntry(:key, :value) in wanted.entries) {
-      final slot = _slots.putIfAbsent(key, () => _Slot(key));
+      final slot = _slots.putIfAbsent(
+        key,
+        () => _leaving.remove(key) ?? _Slot(key),
+      );
       slot.urgent = value;
     }
     for (final slot in [..._slots.values]) {
@@ -242,13 +276,23 @@ final class PageStore {
     }
     _schedule();
     _collectEpochs();
+    _checkSettled();
   }
 
   /// Guarda a paleta de [input] (do capítulo [spine]) pela época dele.
   void rememberInput(int spine, ChapterInput input) {
     if (_disposed) return;
     final key = (spine, input.styleEpoch);
-    _latestEpoch[spine] = input.styleEpoch;
+    // A mais nova (as épocas crescem a cada pedido; uma pré-busca antiga
+    // pode chegar depois de uma mais nova).
+    final latest = _latestEpoch[spine];
+    if (latest == null || input.styleEpoch > latest) {
+      _latestEpoch[spine] = input.styleEpoch;
+    }
+    // Entregue agora, talvez ainda a caminho do paginador (fora de
+    // `liveEpochs` até ele guardar o capítulo).
+    _recentEpochs.add(input.styleEpoch);
+    if (_recentEpochs.length > _kRecentEpochs) _recentEpochs.removeFirst();
     if (_palettes.containsKey(key)) return;
     final ChapterColors colors;
     try {
@@ -267,8 +311,41 @@ final class PageStore {
   void trustInputPalettes() {
     if (_disposed) return;
     _trustInputs = true;
-    final used = _usedEpochs();
-    _palettes.removeWhere((k, _) => !used.contains(k));
+    _collectEpochs();
+  }
+
+  /// Completa quando a vista atual está toda na configuração e na geração
+  /// de cor atuais: toda página `current` montada é da geração de layout
+  /// atual e tem o snapshot da geração de cor atual (ou no [dispose]). É
+  /// quando o dono pode publicar o contexto de pintura do tema novo sem
+  /// quadro de tema misturado.
+  Future<void> whenSettled() {
+    if (_disposed || _isSettled) return Future.value();
+    final c = Completer<void>();
+    _settled.add(c);
+    return c.future;
+  }
+
+  bool get _isSettled {
+    var any = false;
+    for (final s in _slots.values) {
+      if (!s.urgent) continue;
+      any = true;
+      if (s.key.generation != layoutGeneration) return false;
+      final snap = s.snapshot;
+      if (snap == null || s.builder != null) return false;
+      if (snap.colorGeneration != _colorGeneration) return false;
+    }
+    return any;
+  }
+
+  void _checkSettled() {
+    if (_settled.isEmpty || !_isSettled) return;
+    final waiters = [..._settled];
+    _settled.clear();
+    for (final w in waiters) {
+      if (!w.isCompleted) w.complete();
+    }
   }
 
   /// Troca a geração de cor para [colorGeneration]: pede as paletas novas
@@ -312,10 +389,15 @@ final class PageStore {
     if (_disposed) return;
     _disposed = true;
     unawaited(_subscription.cancel());
-    for (final slot in [..._slots.values]) {
+    for (final slot in [..._slots.values, ..._leaving.values]) {
       _drop(slot);
     }
     _slots.clear();
+    _leaving.clear();
+    for (final w in _settled) {
+      if (!w.isCompleted) w.complete();
+    }
+    _settled.clear();
     _palettes.clear();
     unawaited(_changes.close());
   }
@@ -493,10 +575,12 @@ final class PageStore {
       ..snapshot = fresh
       ..needsPrerecord = !slot.urgent;
     if (!_changes.isClosed) _changes.add(null);
+    _checkSettled();
   }
 
   void _drop(_Slot slot) {
-    _slots.remove(slot.key);
+    if (identical(_slots[slot.key], slot)) _slots.remove(slot.key);
+    if (identical(_leaving[slot.key], slot)) _leaving.remove(slot.key);
     if (slot.content != null) _paginator.retain(slot.owner, null);
     slot.builder?.dispose();
     slot.builder = null;
@@ -607,7 +691,7 @@ final class PageStore {
   // ---------------------------------------------------------- épocas
 
   Set<_EpochKey> _usedEpochs() => {
-    for (final s in _slots.values) ...[
+    for (final s in [..._slots.values, ..._leaving.values]) ...[
       if (s.content case final c?) (c.start.spineIndex, c.styleEpoch),
       if (s.snapshot?.content case final c?) (c.start.spineIndex, c.styleEpoch),
       if (s.retired?.content case final c?) (c.start.spineIndex, c.styleEpoch),
@@ -615,17 +699,19 @@ final class PageStore {
   };
 
   /// Libera no worker as épocas que ninguém mais usa: fora de
-  /// `paginator.liveEpochs`, das páginas desta loja e das presas pelo
-  /// agendador, e que não são a mais nova de cada capítulo (a vigente do
-  /// provedor, que pode ainda não estar no paginador).
+  /// `paginator.liveEpochs`, das páginas desta loja (inclusive as que
+  /// estão saindo) e das presas pelo agendador, e que não são a mais nova
+  /// de cada capítulo (a vigente do provedor) nem uma das últimas
+  /// entregues (que podem ainda não ter chegado ao paginador).
   void _collectEpochs() {
+    if (_disposed) return;
     final release = _release;
-    if (release == null || _disposed) return;
     final live = <int>{
       ..._paginator.liveEpochs,
       for (final (_, e) in _usedEpochs()) e,
       for (final p in _scheduler.heldPages) p.styleEpoch,
       ..._latestEpoch.values,
+      ..._recentEpochs,
     };
     final gone = [
       for (final k in _palettes.keys)
@@ -633,7 +719,7 @@ final class PageStore {
     ];
     for (final k in gone) {
       _palettes.remove(k);
-      release(k.$2);
+      release?.call(k.$2);
     }
   }
 

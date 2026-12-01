@@ -22,6 +22,7 @@ import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/data/isolate_chapter_source.dart';
@@ -124,6 +125,9 @@ final class _Book {
 
   int generation = 0;
   int colorGeneration = 0;
+
+  /// Conta as publicações pendentes do contexto de pintura.
+  int contextToken = 0;
   bool failed = false;
 }
 
@@ -372,6 +376,8 @@ class GalleyController extends ChangeNotifier
       priorityOf: (s) => scheduler.priorityOf(s),
       onFatal: (e) => _fail(token, e),
       onInput: (s, input) => store.rememberInput(s, input),
+      // A época de uma pré-busca descartada não pôs página nenhuma.
+      release: source is SupervisedChapterSource ? source.release : null,
       chapterCount: book.spine.items.length,
     );
     final paginator = buildPaginator(
@@ -530,74 +536,79 @@ class GalleyController extends ChangeNotifier
   /// A vista anterior.
   Future<void> previous() => _turn(-1);
 
-  Future<void> _turn(int delta) async {
+  Future<void> _turn(int delta) {
     _navigation++;
-    final session = await _session();
-    await session?.turn(delta, PageChangeOrigin.program);
+    return _withBook((b) => b.session.turn(delta, PageChangeOrigin.program));
   }
 
   /// Vai para [position] (conferida com o spine como no [open]).
-  Future<void> goTo(DocumentPosition position) async {
-    final token = ++_navigation;
-    final session = await _session();
-    final b = _book;
-    if (session == null || b == null || token != _navigation) return;
-    final hrefs = [for (final s in b.book.spine.items) s.item.path];
-    final resolved = resolveSavedPosition(position, hrefs, sink: _sink);
-    await session.request(resolved.position, PageChangeOrigin.program);
+  Future<void> goTo(DocumentPosition position) {
+    _navigation++;
+    return _withBook((b) async {
+      final hrefs = [for (final s in b.book.spine.items) s.item.path];
+      final resolved = resolveSavedPosition(position, hrefs, sink: _sink);
+      await b.session.request(resolved.position, PageChangeOrigin.program);
+    });
   }
 
   /// Vai para o início do item [index] do spine (limitado ao spine).
-  Future<void> goToSpine(int index) async {
-    final token = ++_navigation;
-    final session = await _session();
-    final b = _book;
-    if (session == null || b == null || token != _navigation) return;
-    final count = b.book.spine.items.length;
-    if (count == 0) return;
-    final i = index.clamp(0, count - 1);
-    await session.request(DocumentPosition(i, 0, 0), PageChangeOrigin.program);
+  Future<void> goToSpine(int index) {
+    _navigation++;
+    return _withBook((b) async {
+      final count = b.book.spine.items.length;
+      if (count == 0) return;
+      final i = index.clamp(0, count - 1);
+      await b.session.request(
+        DocumentPosition(i, 0, 0),
+        PageChangeOrigin.program,
+      );
+    });
   }
 
   /// Vai para a entrada [entry] do sumário: o item do `path` dela e, com
   /// `fragment`, o elemento com aquele `id` (ausente → início do item).
-  /// Um `path` que não está no spine não faz nada.
-  Future<void> goToTocEntry(NavPoint entry) async {
+  /// Um `path` que não está no spine não faz nada. Enquanto o `id` é
+  /// procurado no worker, outro pedido de navegação supera este.
+  Future<void> goToTocEntry(NavPoint entry) {
     final token = ++_navigation;
-    final session = await _session();
-    final b = _book;
-    if (session == null || b == null || token != _navigation) return;
-    final items = b.book.spine.items;
-    final spine = items.indexWhere((s) => s.item.path == entry.path);
-    if (spine < 0) return;
-    var node = 0;
-    final fragment = entry.fragment;
-    if (fragment != null && fragment.isNotEmpty) {
-      try {
-        node = await b.source.nodeOfId(spine, fragment) ?? 0;
-      } on GalleyException {
-        node = 0;
+    return _withBook((b) async {
+      final items = b.book.spine.items;
+      final spine = items.indexWhere((s) => s.item.path == entry.path);
+      if (spine < 0) return;
+      var node = 0;
+      final fragment = entry.fragment;
+      if (fragment != null && fragment.isNotEmpty) {
+        try {
+          node = await b.source.nodeOfId(spine, fragment) ?? 0;
+        } on GalleyException {
+          node = 0;
+        }
+        if (token != _navigation || !identical(_book, b) || b.failed) return;
       }
-      if (token != _navigation || !identical(_book, b)) return;
-    }
-    await session.request(
-      DocumentPosition(spine, node, 0),
-      PageChangeOrigin.program,
-    );
+      await b.session.request(
+        DocumentPosition(spine, node, 0),
+        PageChangeOrigin.program,
+      );
+    });
   }
 
-  /// A sessão do livro aberto, esperando ela existir se a abertura está em
-  /// andamento; `null` sem livro ou se a abertura falhou.
-  Future<ReaderSession?> _session() async {
-    if (_disposed) return null;
-    final b = _book;
-    if (b != null) return b.failed ? null : b.session;
-    final created = _sessionCreated;
-    if (created == null || created.isCompleted) return null;
-    await created.future;
-    final after = _book;
-    if (_disposed || after == null || after.failed) return null;
-    return after.session;
+  /// Roda [action] sobre o livro aberto — **na hora**, se a sessão já
+  /// existe (pedidos síncronos em sequência se fundem na sessão, na ordem
+  /// em que foram feitos); senão, quando a abertura em andamento criar a
+  /// sessão (os que esperam seguem na ordem de chegada). Sem livro, ou com
+  /// a abertura falha, nada.
+  Future<void> _withBook(Future<void> Function(_Book b) action) async {
+    if (_disposed) return;
+    var b = _book;
+    if (b == null) {
+      final created = _sessionCreated;
+      if (created == null || created.isCompleted) return;
+      await created.future;
+      b = _book;
+      if (_disposed || b == null) return;
+    }
+    if (b.failed) return;
+    await action(b);
   }
 
   // ------------------------------------------------- tamanho e preferências
@@ -646,6 +657,20 @@ class GalleyController extends ChangeNotifier
           await _applyChanges(b);
         } on GalleyException catch (e) {
           if (identical(_book, b)) _handleChangeError(b, e);
+        } on Object catch (e) {
+          // Erro de programação no meio de uma repaginação: o paginador
+          // pode ter ficado num estado intermediário e a sessão pausada.
+          // Decisão (Fix round 1): o leitor falha com uma
+          // `WorkerFailedException` fatal (a única `GalleyException` de
+          // "não dá para continuar"); nada fica pausado em silêncio.
+          if (identical(_book, b)) {
+            _fail(
+              b.token,
+              WorkerFailedException(
+                'Falha interna ao aplicar preferências ou layout: $e',
+              ),
+            );
+          }
         }
       }
     } finally {
@@ -693,9 +718,9 @@ class GalleyController extends ChangeNotifier
       );
       if (!identical(_book, b) || b.failed) return;
       if (ok) {
-        _engine.paintContext = context;
         b.store.paintContext = context;
         await b.store.recolor(++b.colorGeneration);
+        _publishWhenSettled(b, context);
         return;
       }
       recolorFailed = true;
@@ -708,9 +733,10 @@ class GalleyController extends ChangeNotifier
     }
     final generation = ++b.generation;
     b.session.beginReconfigure();
-    _engine.paintContext = context;
     b.store.paintContext = context;
-    final keep = b.session.state.position ?? const DocumentPosition(0, 0, 0);
+    // A âncora (a posição pedida até o usuário virar), não o início da
+    // página: a posição não deriva a cada repaginação.
+    final keep = b.session.anchor;
     await b.paginator.reconfigure(
       config: configChanged ? config : null,
       provider: provider,
@@ -721,6 +747,7 @@ class GalleyController extends ChangeNotifier
     if (provider != null) b.store.trustInputPalettes();
     b.scheduler.invalidatePages();
     b.session.reconfigured(generation);
+    _publishWhenSettled(b, context);
     b.estimate.restart(
       recollectStats: kind == RestyleKind.metrics || recolorFailed,
     );
@@ -757,18 +784,39 @@ class GalleyController extends ChangeNotifier
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
 
-  /// O contexto de pintura do tema de [preferences] (sem tema: fundo
-  /// branco, texto preto). O `onItemError` não reporta: o cache de
-  /// `Picture` já reporta `reader.paintFailed`.
-  static PagePaintContext _paintContextFor(ReaderPreferences preferences) {
-    final theme = preferences.theme?.value;
-    if (theme == null) return kDefaultPaintContext;
-    return PagePaintContext(
-      fallbackBackground: theme.background,
-      fallbackText: theme.text,
-      imageOf: kDefaultPaintContext.imageOf,
-      onItemError: kDefaultPaintContext.onItemError,
+  /// Publica [context] para os widgets quando a vista atual estiver toda
+  /// na geração nova (sem quadro de tema misturado); um pedido seguinte
+  /// supera este.
+  void _publishWhenSettled(_Book b, PagePaintContext context) {
+    final token = ++b.contextToken;
+    unawaited(
+      b.store.whenSettled().then((_) {
+        if (identical(_book, b) && token == b.contextToken && !_disposed) {
+          _engine.paintContext = context;
+        }
+      }),
     );
+  }
+
+  ReaderTheme? _contextTheme;
+  PagePaintContext _context = kDefaultPaintContext;
+
+  /// O contexto de pintura do tema de [preferences] (sem tema: fundo
+  /// branco, texto preto) — o mesmo objeto enquanto o tema não muda (os
+  /// widgets comparam por identidade). O `onItemError` não reporta: o
+  /// cache de `Picture` já reporta `reader.paintFailed`.
+  PagePaintContext _paintContextFor(ReaderPreferences preferences) {
+    final theme = preferences.theme?.value;
+    if (theme == _contextTheme) return _context;
+    _contextTheme = theme;
+    return _context = theme == null
+        ? kDefaultPaintContext
+        : PagePaintContext(
+            fallbackBackground: theme.background,
+            fallbackText: theme.text,
+            imageOf: kDefaultPaintContext.imageOf,
+            onItemError: kDefaultPaintContext.onItemError,
+          );
   }
 
   void _setValue(ReaderState next) {

@@ -131,11 +131,11 @@ final class PageChanged extends ReaderEvent {
   /// De onde veio a troca.
   final PageChangeOrigin origin;
 
-  /// Número da página para exibir (base 0; provisório até o layout
+  /// Número da página para exibir (base 1; provisório até o layout
   /// completo — ver [ReaderState.pageIsEstimate]).
   final int page;
 
-  /// A posição de leitura nova (com `href`).
+  /// O início da página (ou vista) nova, com `href`.
   final DocumentPosition position;
 
   @override
@@ -211,11 +211,12 @@ final class ReaderChapter {
 
 /// Estado imutável do leitor.
 ///
-/// - [position]: a posição de leitura, sempre com `href` (o início da
-///   página na tela depois de virar; a posição pedida depois de abrir ou de
-///   um `goTo`, mantida nas repaginações).
-/// - [page]: número da página para exibir (base 0, `estimatedPageNumberOf`
-///   do paginador); [pageIsEstimate] = `!layoutComplete`.
+/// - [position]: o início da página (ou vista) na tela, sempre com `href`
+///   (na rolagem, o topo visível). A posição pedida na abertura ou num
+///   `goTo` continua sendo a âncora das repaginações até o usuário virar a
+///   página, então a página na tela continua a mostrá-la.
+/// - [page]: número da página para exibir, base 1 ("página X de Y";
+///   `estimatedPageNumberOf + 1`); [pageIsEstimate] = `!layoutComplete`.
 /// - [pagesLeftInChapter]: exato com o capítulo completo; senão `null`.
 /// - [progress]: de 0 a 1 no livro (`progressOf`).
 @immutable
@@ -248,7 +249,7 @@ final class ReaderState {
   /// Capítulo da [position].
   final ReaderChapter? chapter;
 
-  /// Número (base 0) da página na tela, para exibir; `null` sem página.
+  /// Número (base 1) da página na tela, para exibir; `null` sem página.
   final int? page;
 
   /// Total de páginas para exibir (estimado até [layoutComplete]).

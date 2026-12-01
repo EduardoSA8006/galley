@@ -108,8 +108,8 @@ void main() {
       h.controller.engineAttach(448, 624);
       await h.untilReady();
       expect(h.state.status, isA<ReaderReady>());
-      expect(h.state.page, 0);
-      expect(h.state.position, const DocumentPosition(0, 0, 0));
+      expect(h.state.page, 1);
+      expect(h.state.position, h.visibleStart);
       expect(h.state.position!.href, readerChapterPath(0));
       expect(h.state.chapter!.spineIndex, 0);
       expect(h.state.isFirstPage, isTrue);
@@ -166,7 +166,9 @@ void main() {
       await h.openReady(book, at: at);
       await h.settle();
       expect(h.pageChanges.single.origin, PageChangeOrigin.restore);
-      expect(h.state.position, at);
+      expect(h.state.position, h.visibleStart);
+      expect(h.anchor, at);
+      expect(h.showing(at), isTrue);
       final page = h.state.page!;
       expect(h.currentPage, const PageKey(1, 0, 0));
 
@@ -289,7 +291,7 @@ void main() {
         expect(readerPaginatorOf(h.controller)!.complete, isTrue);
         expect(h.currentPage, key);
         expect(h.globalPage, 12);
-        expect(h.state.page, 12);
+        expect(h.state.page, 13);
         expect(h.state.pageIsEstimate, isFalse);
       },
     );
@@ -326,6 +328,105 @@ void main() {
     });
   });
 
+  group('Fix round 1', () {
+    test('goTo + next antes de pronto: vale o goTo e mais uma', () async {
+      final book = await _book(chapters: 4);
+      final h = _harness();
+      h.controller.engineAttach(448, 624);
+      final open = h.controller.open(book);
+      final a = h.controller.goTo(
+        DocumentPosition(2, 0, 0, href: readerChapterPath(2)),
+      );
+      final b = h.controller.next();
+      await h.untilReady();
+      await open;
+      await h.drain();
+      await Future.wait([a, b]);
+      expect(h.currentPage, const PageKey(2, 1, 0));
+    });
+
+    test('goTo + next e goToSpine + previous em sequência síncrona', () async {
+      final book = await _book(chapters: 4);
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      await h.run(() {
+        final a = h.controller.goTo(
+          DocumentPosition(3, 0, 0, href: readerChapterPath(3)),
+        );
+        return Future.wait([a, h.controller.next()]);
+      });
+      expect(h.currentPage, const PageKey(3, 1, 0));
+      await h.run(() {
+        final a = h.controller.goToSpine(1);
+        return Future.wait([a, h.controller.previous()]);
+      });
+      expect(h.currentPage, const PageKey(0, 3, 0));
+    });
+
+    test('goTo no meio da página: posição = início da página; a fonte '
+        'muda e a página ainda mostra a pedida', () async {
+      final book = await _book();
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final paginator = readerPaginatorOf(h.controller)!;
+      final start = paginator.positionOf(
+        paginator.index.firstPageOfChapter(1) + 1,
+      );
+      final asked = DocumentPosition(
+        start.spineIndex,
+        start.node,
+        start.offset + 200,
+        href: readerChapterPath(1),
+      );
+      await h.run(() => h.controller.goTo(asked));
+      expect(h.state.position, h.visibleStart);
+      expect(h.state.position, isNot(asked));
+      expect(h.state.position!.href, readerChapterPath(1));
+      expect(h.showing(asked), isTrue);
+      for (final size in [1.2, 0.8, 1.5]) {
+        h.controller.preferences = ReaderPreferences(
+          fontSize: Preference(size),
+        );
+        await h.drain();
+        expect(h.anchor, asked);
+        expect(h.showing(asked), isTrue, reason: 'fonte $size');
+        expect(h.state.position, h.visibleStart);
+      }
+    });
+
+    test(
+      'épocas: liberadas com a fonte supervisionada, a vigente fica',
+      () async {
+        final book = await _book(chapters: 4);
+        final h = ControllerHarness(raw: true);
+        addTearDown(h.close);
+        await h.openReady(book);
+        await h.drain();
+        final inner = h.inners.single;
+        for (var i = 0; i < 8; i++) {
+          h.controller.preferences = i.isEven
+              ? const ReaderPreferences(theme: Preference(_dark))
+              : ReaderPreferences.none;
+          await h.drain();
+          // Ida e volta pelo livro: capítulos pedidos de novo, épocas novas.
+          await h.run(() => h.controller.goToSpine(3 - i % 4));
+          await h.run(h.controller.next);
+          final snap = h.engine.pages!.snapshotOf(h.currentPage!)!;
+          expect(snap.colorGeneration, i + 1, reason: 'troca $i');
+        }
+        expect(h.state.status, isA<ReaderReady>());
+        expect(h.diagnostics(DiagnosticCodes.readerPaintFailed), isEmpty);
+        expect(
+          inner.liveEpochs,
+          lessThanOrEqualTo(12),
+          reason: 'épocas antigas liberadas',
+        );
+      },
+    );
+  });
+
   group('preferências e layout', () {
     test('layout = margens 40 → posição mantida, geração + 1', () async {
       final book = await _book();
@@ -339,7 +440,9 @@ void main() {
       final key = h.currentPage!;
       h.controller.layout = const GalleyLayout(margins: PageInsets.all(40));
       await h.drain();
-      expect(h.state.position, position);
+      expect(h.anchor, position);
+      expect(h.showing(position!), isTrue);
+      expect(h.state.position, h.visibleStart);
       expect(h.state.position!.href, readerChapterPath(1));
       expect(h.currentPage!.generation, key.generation + 1);
       expect(readerPaginatorOf(h.controller)!.config.margins.top, 40);
@@ -453,7 +556,7 @@ void main() {
       await Future.wait(turns);
       await h.drain();
       expect(h.globalPage, 50);
-      expect(h.state.page, 50);
+      expect(h.state.page, 51);
       await h.settle();
       expect(h.pageChanges, hasLength(1));
     });
@@ -510,7 +613,8 @@ void main() {
       await open;
       await h.drain();
       expect(h.state.status, isA<ReaderReady>());
-      expect(h.state.position, at);
+      expect(h.anchor, at);
+      expect(h.state.position, h.visibleStart);
       expect(h.currentPage!.spine, 1);
       expect(readerPaginatorOf(h.controller)!.config.pageWidth, 624);
       expect(h.source.restyleEnvironments.last.pageWidth, 624);
@@ -526,12 +630,13 @@ void main() {
       await h.driver.pump();
       final far = DocumentPosition(3, 0, 0, href: readerChapterPath(3));
       await h.run(() => h.controller.goTo(far));
-      expect(h.state.position, far);
+      expect(h.anchor, far);
+      expect(h.state.position, h.visibleStart);
       expect(h.currentPage!.spine, 3);
       expect(h.currentPage!.generation, 1);
       await h.settle();
       expect(h.pageChanges.last.origin, PageChangeOrigin.program);
-      expect(h.pageChanges.last.position, far);
+      expect(h.pageChanges.last.position, h.visibleStart);
     });
 
     test('tamanho 0×0, NaN e depois 448×624 → pronto', () async {
@@ -551,7 +656,7 @@ void main() {
       expect(h.state.status, isA<ReaderReady>());
       expect(readerPaginatorOf(h.controller)!.config.pageWidth, 448);
       expect(h.currentPage!.generation, greaterThan(0));
-      expect(h.state.position, const DocumentPosition(0, 0, 0));
+      expect(h.anchor, const DocumentPosition(0, 0, 0));
     });
 
     test('mudar o tamanho durante um reconfigure mantém a posição', () async {
@@ -568,7 +673,8 @@ void main() {
       await h.driver.pump();
       h.controller.engineAttach(500, 700);
       await h.drain();
-      expect(h.state.position, at);
+      expect(h.anchor, at);
+      expect(h.showing(at), isTrue);
       expect(h.currentPage!.spine, 1);
       expect(readerPaginatorOf(h.controller)!.config.pageWidth, 500);
       expect(h.state.status, isA<ReaderReady>());
@@ -614,7 +720,8 @@ void main() {
           book,
           at: DocumentPosition(1, 999999, 0, href: readerChapterPath(1)),
         );
-        expect(h.state.position, const DocumentPosition(1, 0, 0));
+        expect(h.anchor, const DocumentPosition(1, 0, 0));
+        expect(h.state.position, h.visibleStart);
         expect(h.state.position!.href, readerChapterPath(1));
         expect(h.currentPage, const PageKey(1, 0, 0));
         expect(

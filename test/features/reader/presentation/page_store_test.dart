@@ -319,10 +319,21 @@ void main() {
     _want(rig, [_k(0, 0), _k(0, 1), _k(0, 2), _k(0, 3)]);
     await rig.driver.drain();
     expect(s.store.debugRetained, 4);
+    // As que saem ficam presas até a montagem seguinte (transição).
     s.store.mount([_k(0, 2), _k(0, 3)], const []);
-    expect(s.store.debugRetained, 2);
+    expect(s.store.debugMounted, 2);
+    expect(s.store.debugRetained, 4);
     expect(s.store.snapshotOf(_k(0, 0)), isNull);
     expect(s.store.snapshotOf(_k(0, 2)), isNotNull);
+    s.store.mount([_k(0, 2)], const []);
+    expect(s.store.debugRetained, 2, reason: '(0,3) ainda saindo');
+    s.store.mount([_k(0, 2)], const []);
+    expect(s.store.debugRetained, 1);
+    // Voltar a montar uma que estava saindo a reaproveita.
+    final snap = s.store.snapshotOf(_k(0, 2));
+    s.store.mount([_k(0, 3)], const []);
+    s.store.mount([_k(0, 2)], const []);
+    expect(identical(s.store.snapshotOf(_k(0, 2)), snap), isTrue);
   });
 }
 

@@ -39,6 +39,7 @@ final class ControllerHarness {
     PaintParagraphFactory? paintFactory,
     this.wrap,
     this.failSource,
+    this.raw = false,
   }) {
     this.measurer =
         measurer ?? FakeTextMeasurer(clock: clock, microsPerChar: 1);
@@ -69,6 +70,10 @@ final class ControllerHarness {
   /// Troca a sonda por outra (ex.: uma que falha).
   final ProbeChapterSource Function(ChapterSource inner)? wrap;
 
+  /// Sem sonda: o controller recebe a `InProcessChapterSource` (uma
+  /// `SupervisedChapterSource`, com a liberação de épocas ligada).
+  final bool raw;
+
   /// Se dado, a criação da fonte lança isto.
   final Object? failSource;
 
@@ -93,6 +98,7 @@ final class ControllerHarness {
       environment: environment,
     );
     inners.add(inner);
+    if (raw) return inner;
     final probe = wrap?.call(inner) ?? ProbeChapterSource(inner);
     sources.add(probe);
     return probe;
@@ -177,6 +183,21 @@ final class ControllerHarness {
     if (key == null || paginator == null) return null;
     return paginator.index.firstPageOfChapter(key.spine) + key.local;
   }
+
+  /// O início da página na tela (a posição que o estado publica).
+  DocumentPosition? get visibleStart {
+    final n = globalPage;
+    final paginator = readerPaginatorOf(controller);
+    if (n == null || paginator == null) return null;
+    return paginator.positionOf(n);
+  }
+
+  /// A âncora interna (a posição mantida nas repaginações).
+  DocumentPosition? get anchor => engine.session?.anchor;
+
+  /// A página na tela mostra [p] (pelo índice do paginador).
+  bool showing(DocumentPosition p) =>
+      readerPaginatorOf(controller)?.pageOf(p) == globalPage;
 
   /// A chave da página na tela.
   PageKey? get currentPage => engine.session?.currentPage;

@@ -142,7 +142,9 @@ final class ReaderSession {
   List<PageKey> _previousView = const [];
   List<PageKey> _nextView = const [];
 
-  /// A posição de leitura (com `href`).
+  /// A âncora de leitura (com `href`): a posição pedida (abertura,
+  /// `goTo`) até o usuário virar a página; depois, o início da página. É a
+  /// posição mantida nas repaginações (não deriva).
   DocumentPosition _anchor = const DocumentPosition(0, 0, 0);
 
   _Request? _request;
@@ -176,6 +178,9 @@ final class ReaderSession {
 
   /// Os eventos (assíncronos).
   Stream<ReaderEvent> get events => _events.stream;
+
+  /// A âncora de leitura: a posição mantida numa repaginação.
+  DocumentPosition get anchor => _anchor;
 
   /// Geração da configuração de layout atual.
   int get generation => _generation;
@@ -695,8 +700,8 @@ final class ReaderSession {
     _events.add(
       PageChanged(
         origin: origin,
-        page: _paginator.estimatedPageNumberOf(n),
-        position: _anchor,
+        page: _paginator.estimatedPageNumberOf(n) + 1,
+        position: _visiblePosition(),
       ),
     );
   }
@@ -725,14 +730,29 @@ final class ReaderSession {
     _onStateChanged?.call();
   }
 
+  /// A posição publicada: o início da página (ou vista) na tela, com
+  /// `href`; na rolagem, o topo visível. Sem página na tela (abrindo, livro
+  /// vazio) ou durante uma repaginação, a de antes (ou a âncora).
+  DocumentPosition _visiblePosition() {
+    final fallback = _state.position ?? _anchor;
+    if (_paginator.config.mode == ReadingMode.scroll) return _anchor;
+    final current = _current;
+    if (_paused || current == null || current.generation != _generation) {
+      return _status is ReaderReady ? fallback : _anchor;
+    }
+    final n = _globalOf(current);
+    if (n == null) return fallback;
+    return _withHref(_paginator.positionOf(n));
+  }
+
   ReaderState _computeState() {
-    final anchor = _anchor;
+    final visible = _visiblePosition();
     final count = _paginator.chapterCount;
-    final spine = count > 0 ? anchor.spineIndex.clamp(0, count - 1) : null;
+    final spine = count > 0 ? visible.spineIndex.clamp(0, count - 1) : null;
     final complete = !_paused && _paginator.complete;
     var state = _state.copyWith(
       status: _status,
-      position: _started ? anchor : null,
+      position: _started ? visible : null,
       estimatedTotalPages: _paused
           ? _state.estimatedTotalPages
           : _paginator.estimatedTotalPages,
@@ -740,7 +760,7 @@ final class ReaderSession {
       pageIsEstimate: !complete,
       progress: _paused
           ? _state.progress
-          : (_started ? _paginator.progressOf(anchor) : 0),
+          : (_started ? _paginator.progressOf(visible) : 0),
       isRepaginating: _repaginating,
     );
     if (spine != null && spine < _spine.length) {
@@ -772,7 +792,8 @@ final class ReaderSession {
     final last = _view.isEmpty ? current : _view.last;
     final index = _paginator.index;
     return state.copyWith(
-      page: _paginator.estimatedPageNumberOf(n),
+      // Número exibido: base 1 ("página X de Y").
+      page: _paginator.estimatedPageNumberOf(n) + 1,
       isFirstPage: _move(current, -1).$1 == _Move.edge,
       isLastPage: _move(last, 1).$1 == _Move.edge,
       pagesLeftInChapter: index.isComplete(current.spine)
