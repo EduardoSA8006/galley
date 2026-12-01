@@ -322,6 +322,10 @@ jobs:
           retention-days: 30
 
   # Bytes que o Galley acrescenta ao APK release arm64 (teto de 2 MiB).
+  # Hoje fica vermelho de propósito (2,44 MiB, decisão registrada em
+  # docs/PENDENCIAS.md, "Tamanho (job `size`)"). O bench-nightly roda no
+  # agendamento e também a cada push na `main`, então cada merge mostra o ✗
+  # deste job no commit até a pendência fechar.
   size:
     runs-on: ubuntu-latest
     timeout-minutes: 60
