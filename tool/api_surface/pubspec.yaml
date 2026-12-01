@@ -1,0 +1,11 @@
+name: galley_api_surface
+description: Teste de superfície da API pública do Galley (lib/galley.dart), com o analyzer.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dev_dependencies:
+  analyzer: ^14.0.0
+  path: ^1.9.0
+  test: ^1.25.0

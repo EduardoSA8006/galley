@@ -5,7 +5,18 @@ export 'src/core/diagnostics/diagnostic.dart'
     show Diagnostic, DiagnosticSeverity;
 export 'src/core/diagnostics/diagnostic_sink.dart'
     show CollectingDiagnosticSink, DiagnosticSink, NullDiagnosticSink;
-export 'src/core/errors/galley_exception.dart';
+export 'src/core/errors/galley_exception.dart'
+    show
+        ArchiveLimitExceededException,
+        BookClosedException,
+        CorruptArchiveException,
+        DrmProtectedException,
+        GalleyException,
+        InvalidPositionException,
+        MissingPackageDocumentException,
+        NotAnEpubException,
+        ResourceNotFoundException,
+        WorkerFailedException;
 export 'src/core/diagnostics/diagnostic_codes.dart' show DiagnosticCodes;
 export 'src/features/container/data/zip/zip_limits.dart' show ZipLimits;
 export 'src/features/container/domain/epub_book.dart' show EpubBook;
@@ -18,3 +29,39 @@ export 'src/features/container/domain/models/rendition.dart'
     show EpubRendition, RenditionLayout, RenditionOrientation, RenditionSpread;
 export 'src/features/container/domain/models/spine.dart'
     show EpubSpine, PageProgressionDirection, SpineItem;
+export 'src/features/layout/domain/document_position.dart'
+    show DocumentPosition;
+export 'src/features/layout/domain/geometry.dart' show PageInsets;
+export 'src/features/layout/domain/layout_config.dart' show ReadingMode;
+export 'src/features/reader/data/image_cache.dart' show GalleyImageDecoder;
+export 'src/features/reader/domain/galley_layout.dart' show GalleyLayout;
+export 'src/features/reader/domain/reader_state.dart'
+    show
+        InteractionKind,
+        PageChangeOrigin,
+        PageChanged,
+        ReaderChapter,
+        ReaderEvent,
+        ReaderFailed,
+        ReaderIdle,
+        ReaderInteraction,
+        ReaderOpening,
+        ReaderReady,
+        ReaderState,
+        ReaderStatus;
+// `ChapterSourceFactory` (typedef interno do mesmo arquivo) fica de fora.
+export 'src/features/reader/presentation/galley_controller.dart'
+    show GalleyController;
+export 'src/features/reader/presentation/galley_reader.dart' show GalleyReader;
+export 'src/features/reader/presentation/page/galley_page.dart'
+    show PageGeometry, PageOverlay;
+export 'src/features/reader/presentation/page_transition.dart'
+    show EdgeTapZones, PageTransition, PageTransitions, PageTurnDirection;
+export 'src/features/style/domain/reader_preferences.dart'
+    show
+        Preference,
+        PreferencePolicy,
+        ReaderPreferenceField,
+        ReaderPreferences,
+        ReaderTextAlign,
+        ReaderTheme;

@@ -7,6 +7,9 @@ analyzer:
     # próprios do CI. Sem o `pub get` deles, a análise da raiz não resolve
     # os imports.
     - benchmark/**
+    # Pacotes de ferramenta (tool/api_surface tem o próprio pubspec, com o
+    # analyzer): sem o `pub get` deles, a análise da raiz não resolve.
+    - tool/**
     - build/**
   language:
     strict-casts: true

@@ -1,0 +1,123 @@
+// O exemplo da §8.2 do spec do SP6, só com `package:galley/galley.dart`:
+// EpubBook real, worker (isolate) e medidor reais, GalleyReader com
+// transição e zonas de toque, navegação, troca de preferências e layout e
+// ida e volta da posição por JSON.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/galley.dart';
+
+import '../support/epub_builder.dart';
+
+String _chapter(int i) =>
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c$i</title></head>'
+    '<body><h1>Capítulo $i</h1>'
+    '<p>${List.filled(400, 'palavra').join(' ')}</p></body></html>';
+
+Future<EpubBook> _book() => EpubBook.fromBytes(
+  buildEpub({
+    for (var i = 0; i < 2; i++) 'OEBPS/ch$i.xhtml': _chapter(i),
+    'OEBPS/content.opf': opf3(
+      manifest: [
+        for (var i = 0; i < 2; i++)
+          '<item id="c$i" href="ch$i.xhtml" '
+              'media-type="application/xhtml+xml"/>',
+      ].join(),
+      spine: [for (var i = 0; i < 2; i++) '<itemref idref="c$i"/>'].join(),
+    ),
+  }),
+);
+
+void main() {
+  testWidgets('abre, navega, reconfigura e salva a posição', (tester) async {
+    final book = (await tester.runAsync(_book))!;
+    final sink = CollectingDiagnosticSink();
+    final controller = GalleyController(
+      layout: const GalleyLayout(
+        mode: ReadingMode.singlePage,
+        margins: PageInsets.all(24),
+      ),
+      preferences: const ReaderPreferences(fontSize: Preference(1.2)),
+      diagnostics: sink,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    final events = <ReaderEvent>[];
+    final sub = controller.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(
+            controller: controller,
+            transition: PageTransitions.slide,
+            edgeTaps: const EdgeTapZones(fraction: 0.28),
+          ),
+        ),
+      ),
+    );
+
+    // Deixa o worker (isolate) e os quadros andarem até a condição valer.
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(done(), isTrue);
+    }
+
+    final opening = controller.open(book);
+    await until(() => controller.value.status is ReaderReady);
+    await tester.runAsync(() => opening);
+
+    final first = controller.value;
+    expect(first.page, 1);
+    expect(first.isFirstPage, isTrue);
+    expect(first.position, isNotNull);
+
+    unawaited(controller.next());
+    await until(() => controller.value.page == 2);
+    expect(controller.value.isFirstPage, isFalse);
+    expect(
+      events.whereType<PageChanged>().map((e) => e.origin),
+      contains(PageChangeOrigin.program),
+    );
+
+    // Posição salva e restaurada por JSON.
+    final saved = controller.value.position!;
+    final restored = DocumentPosition.fromJson(
+      jsonDecode(jsonEncode(saved.toJson())),
+    );
+    expect(restored, saved);
+
+    unawaited(controller.previous());
+    await until(() => controller.value.page == 1);
+    unawaited(controller.goTo(restored));
+    await until(() => controller.value.position == saved);
+
+    // Preferências e layout: reconfiguram sem fechar o livro.
+    controller.preferences = const ReaderPreferences(fontSize: Preference(1.5));
+    controller.layout = const GalleyLayout(
+      margins: PageInsets.all(40),
+      fallbackFamilies: ['serif'],
+    );
+    expect(controller.preferences.fontSize, const Preference<double>(1.5));
+    expect(controller.layout.margins, const PageInsets.all(40));
+    await until(() => !controller.value.isRepaginating);
+    expect(controller.value.status, isA<ReaderReady>());
+    expect(
+      sink.diagnostics.where((d) => d.severity == DiagnosticSeverity.error),
+      isEmpty,
+    );
+  });
+}
