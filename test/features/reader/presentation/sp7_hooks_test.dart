@@ -1,7 +1,7 @@
 // Ganchos do SP7 no controller (SP6 §8.11, Task 20): `positionAt` e
 // `rectsFor` em coordenadas da área do `GalleyReader`, pela última geometria
 // que as vistas registraram na sessão.
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
