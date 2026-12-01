@@ -4595,12 +4595,11 @@ final class FlowLayouter {
     while (last >= s && !source.fromDocument(last)) {
       last--;
     }
-    var node = source.nodeAt(s);
-    var start = source.nodeOffsetAt(s);
     var at = s;
     if (last < s) {
       // Só texto que não vem do documento: posição sem extensão.
-      out.add(span(node, start, start, at));
+      final start = source.nodeOffsetAt(s);
+      out.add(span(source.nodeAt(s), start, start, at));
       return;
     }
     // O `start` é o do primeiro caractere do documento (o que não vem dele
@@ -4608,30 +4607,17 @@ final class FlowLayouter {
     while (!source.fromDocument(at)) {
       at++;
     }
-    node = source.nodeAt(at);
-    start = source.nodeOffsetAt(at);
     // Um trecho novo a cada troca de nó e a cada salto no texto do nó
     // (espaço colapsado ou texto removido entre dois caracteres da linha):
     // dentro de um trecho, cada caractere do documento é o seguinte do nó,
     // e o mapeamento texto do parágrafo ↔ nó (`page_geometry.dart`) é
     // exato. Uma expansão (`text-transform`) repete o deslocamento e não
     // parte o trecho.
-    var end = start;
-    for (var o = at; o <= last; o++) {
-      if (!source.fromDocument(o)) continue;
-      final n = source.nodeAt(o);
-      final off = source.nodeOffsetAt(o);
-      if (n != node || off > end) {
-        out.add(span(node, start, math.max(start, end), at));
-        node = n;
-        start = off;
-        end = off + 1;
-        at = o;
-      } else if (off + 1 > end) {
-        end = off + 1;
-      }
-    }
-    out.add(span(node, start, math.max(start, end), at));
+    source.forEachRun(
+      at,
+      last,
+      (node, start, end, at) => out.add(span(node, start, end, at)),
+    );
   }
 
   /// [box] com as imagens em linha ilegíveis trocadas pelo `alt` (com um

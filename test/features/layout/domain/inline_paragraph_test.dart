@@ -451,5 +451,74 @@ void main() {
       // o texto gerado não vem do documento).
       expect(p.source.offsetOf(first, 3), 6);
     });
+
+    test('forEachRun = percorrer caractere a caractere, em toda faixa', () {
+      // Referência: o laço por caractere com nodeAt/nodeOffsetAt (um trecho
+      // novo a cada troca de nó ou salto no deslocamento).
+      List<(int, int, int, int)> reference(SourceMap m, int from, int to) {
+        final out = <(int, int, int, int)>[];
+        var node = m.nodeAt(from);
+        var start = m.nodeOffsetAt(from);
+        var end = start;
+        var at = from;
+        for (var o = from; o <= to; o++) {
+          if (!m.fromDocument(o)) continue;
+          final n = m.nodeAt(o);
+          final off = m.nodeOffsetAt(o);
+          if (n != node || off > end) {
+            out.add((node, start, end < start ? start : end, at));
+            node = n;
+            start = off;
+            end = off + 1;
+            at = o;
+          } else if (off + 1 > end) {
+            end = off + 1;
+          }
+        }
+        out.add((node, start, end < start ? start : end, at));
+        return out;
+      }
+
+      final hyphenation = HyphenationContext(HyphenationCatalog.forLanguage);
+      final paragraphs = [
+        paragraphOf(
+          '<p lang="pt" style="hyphens:auto">extraordinariamente  '
+          'responsabilidade <b>administrativa</b>  e <i>mais</i></p>',
+          hyphenation: hyphenation,
+        ),
+        paragraphOf(
+          '<p style="text-transform:uppercase">straße a\u{1F600}b '
+          'ﬁm  <span>ßß</span></p>',
+        ),
+        paragraphOf(
+          '<p>ab  <i>cd</i> <sup>12</sup>e<br/>f <a id="x"></a>g'
+          '<span style="display:none">zz</span>  h<ruby>漢<rt>kan</rt></ruby>'
+          'i</p>',
+          css: 'body{margin:0} p{margin:0} i::before{content:"[x]"}',
+        ),
+        paragraphOf(
+          '<p style="text-indent:2em">um   dois <em>três</em>quatro</p>',
+        ),
+      ];
+      expect(paragraphs[0].spec.text, contains('­'));
+      // Trechos de deslocamento fixo (U+FFFC do sup e do ruby).
+      expect(paragraphs[2].spec.text, contains('￼'));
+      var ranges = 0;
+      for (final p in paragraphs) {
+        final m = p.source;
+        final length = p.spec.text.length;
+        for (var from = 0; from < length; from++) {
+          if (!m.fromDocument(from)) continue;
+          for (var to = from; to < length; to++) {
+            if (!m.fromDocument(to)) continue;
+            final runs = <(int, int, int, int)>[];
+            m.forEachRun(from, to, (n, s, e, at) => runs.add((n, s, e, at)));
+            expect(runs, reference(m, from, to), reason: '[$from, $to]');
+            ranges++;
+          }
+        }
+      }
+      expect(ranges, greaterThan(1000));
+    });
   });
 }
