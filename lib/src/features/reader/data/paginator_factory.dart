@@ -1,0 +1,157 @@
+/// Montagem do paginador sobre o worker (spec §8.6, §8.14.1): o
+/// `ChapterProvider` vira uma fila de pedidos à `ChapterSource`, com
+/// prioridade para o capítulo da página-alvo e pré-busca do seguinte.
+library;
+
+import 'dart:async';
+
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/font_registry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
+import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+
+/// Pré-buscas guardadas por provedor (§8.14.1 "pré-busca do seguinte").
+const int kMaxPrefetchedChapters = 2;
+
+/// `ChapterProvider` sobre [source]: pede `source.chapter(i, priority:
+/// priorityOf(i))`, prepara os hifenizadores dos idiomas do capítulo
+/// (`pool.ensure(await source.languages(i))`, fora do quadro) e só então
+/// entrega. Quando chega um capítulo pedido como `target`, já pede o
+/// seguinte (até [chapterCount], se dado) como `prefetch`; guarda até
+/// [kMaxPrefetchedChapters] pré-buscas — a mais antiga sai, e a época de
+/// estilo dela vai a [release] (ninguém pôs página com ela; em produção,
+/// `SupervisedChapterSource.release`).
+///
+/// [onInput] recebe cada capítulo entregue (o controller guarda paleta e
+/// representantes por `(spine, styleEpoch)`; o paginador não sabe de cor).
+///
+/// `WorkerFailedException(fatal: true)` vai ao [onFatal] (uma vez; o
+/// controller vira `ReaderFailed`) e é relançada, como as outras
+/// `GalleyException` (o paginador deixa o capítulo com 0 páginas).
+///
+/// As pré-buscas são do estilo de quando foram pedidas: depois de um
+/// `restyle` de **métricas**, monte um provedor novo (o antigo e as
+/// pré-buscas dele são largados; o worker já descartou as épocas). Depois
+/// de um `restyle` só de cor, o mesmo provedor serve ao `recolor`.
+ChapterProvider chapterProviderOver(
+  ChapterSource source,
+  HyphenatorPool pool, {
+  required ChapterPriority Function(int spine) priorityOf,
+  required void Function(WorkerFailedException error) onFatal,
+  void Function(int spine, ChapterInput input)? onInput,
+  void Function(int styleEpoch)? release,
+  int? chapterCount,
+}) {
+  // Pré-buscas, em ordem de pedido (o mapa mantém a inserção).
+  final prefetched = <int, Future<ChapterInput>>{};
+  var failed = false;
+
+  void forget(Future<ChapterInput> f) {
+    // A época de uma pré-busca descartada não pôs página nenhuma.
+    if (release == null) return;
+    f.then<void>((input) => release(input.styleEpoch), onError: (Object _) {});
+  }
+
+  void prefetch(int spine) {
+    if (spine < 0) return;
+    if (chapterCount != null && spine >= chapterCount) return;
+    if (prefetched.containsKey(spine)) return;
+    final f = source.chapter(spine, priority: ChapterPriority.prefetch);
+    // O erro aparece para quem a consumir; sem consumidor, não é "não
+    // tratado".
+    f.ignore();
+    prefetched[spine] = f;
+    while (prefetched.length > kMaxPrefetchedChapters) {
+      final oldest = prefetched.keys.first;
+      forget(prefetched.remove(oldest)!);
+    }
+  }
+
+  return (spine) async {
+    try {
+      final priority = priorityOf(spine);
+      final input =
+          await (prefetched.remove(spine) ??
+              source.chapter(spine, priority: priority));
+      if (priority == ChapterPriority.target) prefetch(spine + 1);
+      Set<String> languages;
+      try {
+        languages = await source.languages(spine);
+      } on WorkerFailedException {
+        rethrow;
+      } on GalleyException {
+        // Sem os idiomas: a rede de segurança do pool monta na hora.
+        languages = const {};
+      }
+      await pool.ensure(languages);
+      onInput?.call(spine, input);
+      return input;
+    } on WorkerFailedException catch (e) {
+      if (e.fatal && !failed) {
+        failed = true;
+        onFatal(e);
+      }
+      rethrow;
+    }
+  };
+}
+
+/// O paginador de [book] sobre [source]: capítulos pelo
+/// [chapterProviderOver] (com [priorityOf], [onFatal] e [onInput]),
+/// resumos (`source.summary`), recursos e tamanhos das imagens pelo
+/// worker, hifenizadores de [pool] (um por processo —
+/// `HyphenatorPool.process`), idioma (`dc:language`) e direção do livro, e
+/// as fontes do livro registradas uma vez por processo
+/// (`FontLoadCache.process`, pelo digest calculado no worker).
+///
+/// Amarração com o agendador: ver `LayoutScheduler`.
+BookPaginator buildPaginator({
+  required EpubBook book,
+  required ChapterSource source,
+  required HyphenatorPool pool,
+  required LayoutConfig config,
+  required TextMeasurer measurer,
+  required ChapterPriority Function(int spine) priorityOf,
+  void Function(WorkerFailedException error)? onFatal,
+  void Function(int spine, ChapterInput input)? onInput,
+  DiagnosticSink? sink,
+  LayoutClock? clock,
+}) {
+  final count = book.spine.items.length;
+  return BookPaginator(
+    chapterCount: count,
+    provider: chapterProviderOver(
+      source,
+      pool,
+      priorityOf: priorityOf,
+      onFatal: onFatal ?? (_) {},
+      onInput: onInput,
+      release: source is SupervisedChapterSource ? source.release : null,
+      chapterCount: count,
+    ),
+    measurer: measurer,
+    config: config,
+    resources: source.resource,
+    imageSizes: (paths, _) => source.imageSizes(paths.toList()),
+    summaries: source.summary,
+    hyphenators: pool.lookup,
+    bookLanguage: book.metadata.languages.firstOrNull,
+    direction: book.spine.direction,
+    sink: sink,
+    clock: clock,
+    fonts: FontRegistry(
+      const FlutterFontLoader(),
+      source.resource,
+      sink: sink,
+      cache: FontLoadCache.process,
+      digest: source.digest,
+    ),
+  );
+}

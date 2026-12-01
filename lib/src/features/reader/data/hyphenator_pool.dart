@@ -15,6 +15,10 @@ final class HyphenatorPool {
   HyphenatorPool({Future<Hyphenator?> Function(String key)? build})
     : _build = build ?? _buildInIsolate;
 
+  /// O pool do processo (um por processo: quem monta o paginador usa
+  /// este).
+  static final HyphenatorPool process = HyphenatorPool();
+
   final Future<Hyphenator?> Function(String key) _build;
 
   /// Cache do processo = o [HyphenationCatalog] (fonte única).

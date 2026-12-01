@@ -1,4 +1,15 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/estimate.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import 'epub_builder.dart';
 import 'layout_fixture.dart' show wordsForLines;
@@ -87,4 +98,100 @@ String? _mediaTypeOf(String path) {
     'woff2' => 'font/woff2',
     _ => null,
   };
+}
+
+/// Pedido de capítulo visto por [ProbeChapterSource].
+typedef ChapterCall = ({int spine, ChapterPriority priority});
+
+/// [ChapterSource] que repassa a [inner] e registra os pedidos: os de
+/// capítulo ([chapterCalls], com a prioridade), os `focus` ([focusCalls]) e
+/// os `stats` ([statsCalls]). [holdChapter] segura a entrega de um
+/// capítulo até o `Completer` completar (o pedido a [inner] já foi feito);
+/// [holdStats] segura a primeira estatística do `stats()`.
+final class ProbeChapterSource implements ChapterSource {
+  /// Sonda sobre [inner].
+  ProbeChapterSource(this.inner);
+
+  /// A fonte real.
+  final ChapterSource inner;
+
+  /// Pedidos de capítulo, em ordem.
+  final List<ChapterCall> chapterCalls = [];
+
+  /// Argumentos de cada `focus`.
+  final List<Set<int>> focusCalls = [];
+
+  /// Quantos `stats()` foram pedidos.
+  int statsCalls = 0;
+
+  /// Capítulos segurados (spine → liberação).
+  final Map<int, Completer<void>> holdChapter = {};
+
+  /// Segura as estatísticas até completar.
+  Completer<void>? holdStats;
+
+  /// Capítulos entregues por [chapter], em ordem.
+  final List<int> delivered = [];
+
+  @override
+  Future<ChapterInput> chapter(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    chapterCalls.add((spine: spine, priority: priority));
+    final input = await inner.chapter(spine, priority: priority);
+    final hold = holdChapter[spine];
+    if (hold != null) await hold.future;
+    delivered.add(spine);
+    return input;
+  }
+
+  @override
+  void focus(Set<int> spines) {
+    focusCalls.add(Set.of(spines));
+    inner.focus(spines);
+  }
+
+  @override
+  Stream<(int, ChapterStats)> stats() async* {
+    statsCalls++;
+    final hold = holdStats;
+    if (hold != null) await hold.future;
+    yield* inner.stats();
+  }
+
+  @override
+  Future<ChapterSummary> summary(int spine) => inner.summary(spine);
+
+  @override
+  Future<ChapterColors> colors(int spine, int styleEpoch) =>
+      inner.colors(spine, styleEpoch);
+
+  @override
+  Future<Set<String>> languages(int spine) => inner.languages(spine);
+
+  @override
+  Future<int?> nodeOfId(int spine, String id) => inner.nodeOfId(spine, id);
+
+  @override
+  Future<Map<String, ImageSize?>> imageSizes(List<String> paths) =>
+      inner.imageSizes(paths);
+
+  @override
+  Future<Uint8List?> resource(String path) => inner.resource(path);
+
+  @override
+  Future<String?> digest(String path) => inner.digest(path);
+
+  @override
+  Future<RestyleKind> restyle(
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  ) => inner.restyle(preferences, environment);
+
+  @override
+  Stream<Diagnostic> get diagnostics => inner.diagnostics;
+
+  @override
+  Future<void> dispose() => inner.dispose();
 }
