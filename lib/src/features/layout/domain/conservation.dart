@@ -210,7 +210,7 @@ final class ConservationReport {
 /// base de `vw`/`vh` das larguras de borda.
 ///
 /// Os itens não têm cor (N2): o fundo e as bordas de cada um são lidos em
-/// [colors] pelo `styleRef` (padrão: `ChapterColors.of(styled)`) e
+/// [colors] pelo `styleRef` (padrão: `ChapterColors.of(styled, tree:)`) e
 /// comparados com os calculados do nó.
 @internal
 ConservationReport checkConservation({
@@ -233,7 +233,7 @@ ConservationReport checkConservation({
   paragraphText,
   viewportWidth,
   viewportHeight,
-  colors ?? ChapterColors.of(styled),
+  colors ?? ChapterColors.of(styled, tree: tree),
 ).run();
 
 // ------------------------------------------------------------------ interno

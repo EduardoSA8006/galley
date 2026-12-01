@@ -333,7 +333,10 @@ void main() {
       '<div style="background-color:red;border-top:2px solid blue">x</div>',
     );
     final box = r.items<BoxDecorationItem>().single;
-    final colors = ChapterColors.of(r.chapter.styled);
+    final colors = ChapterColors.of(
+      r.chapter.styled,
+      tree: r.chapter.document.tree,
+    );
     expect(box.hasBackground, isTrue);
     expect(colors.background(box.styleRef), 0xFFFF0000);
     expect(box.sides[0].width, 2);

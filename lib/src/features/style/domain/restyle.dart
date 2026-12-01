@@ -168,14 +168,25 @@ StyledDocument _restyle(
     bool isBody = false,
     int family = -1,
     int parentSnapshot = -1,
+    bool body = false,
   }) {
     // kind: 0 = elemento, 1 + PseudoElement.index para pseudo-elementos.
     // As marcas de texto corrido entram na chave: elementos com marcas
     // diferentes nunca compartilham o cálculo (a passada de preferências
     // depende delas).
+    // Marca de intern (SP6): o que o tema trata de forma diferente — link
+    // (cor de link) e raiz/`body` (fundo) — separa os índices mesmo com
+    // valores iguais, com ou sem tema ativo. Pseudo-elementos: só o link
+    // (o tema os trata como não raiz).
+    final tag =
+        (flags & ElementFlags.link != 0 ? 1 : 0) |
+        (kind == 0 && (isRoot || body) ? 2 : 0);
     var key =
-        (((parentStyle + 1) * setCount + set) * 5 + kind) * ElementFlags.limit +
-        flags;
+        ((((parentStyle + 1) * setCount + set) * 5 + kind) *
+                    ElementFlags.limit +
+                flags) *
+            4 +
+        tag;
     if (active) {
       // Escopo do pai (texto corrido, título), `body` e família mantida.
       final scope =
@@ -215,7 +226,7 @@ StyledDocument _restyle(
         parentPublisher: parentSnapshot < 0 ? null : snapshots[parentSnapshot],
       );
     }
-    final style = interner.indexOf(values);
+    final style = interner.indexOf(values, tag: tag);
     if (!tracks) return memo[key] = style;
     var snapshot = -1;
     if (own != null) {
@@ -264,6 +275,9 @@ StyledDocument _restyle(
     final parentStyle = parent >= 0 ? elementStyles[parent] : -1;
     final isRoot = parentStyle < 0;
     final flags = matched.flags[n];
+    final body =
+        tree.namespaceOf(n) == Namespaces.xhtml &&
+        tree.localNameOf(n) == 'body';
     final style = styleFor(
       parentStyle,
       matched.elementSets[n],
@@ -271,10 +285,8 @@ StyledDocument _restyle(
       flags,
       isRoot: isRoot,
       parentFlags: isRoot ? 0 : matched.flags[parent],
-      isBody:
-          pass.dependsOnBody &&
-          tree.namespaceOf(n) == Namespaces.xhtml &&
-          tree.localNameOf(n) == 'body',
+      isBody: pass.dependsOnBody && body,
+      body: body,
       family: pass.keepsPublisherFamily(flags)
           ? matched.publisherFamilies[n]
           : -1,

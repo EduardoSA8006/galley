@@ -76,13 +76,14 @@ void main() {
         '<p style="color:#f00">a<em style="color:#00f">b</em></p>',
       );
       final page = _pages(c).single;
-      final colors = ChapterColors.of(c.styled);
+      final colors = ChapterColors.of(c.styled, tree: c.document.tree);
       expect(colors.textColor(_styleOf(page, 'a').styleRef), 0xFFFF0000);
       expect(colors.textColor(_styleOf(page, 'b').styleRef), 0xFF0000FF);
     });
 
     test('styleRef −1 ou fora da tabela: preto e transparente', () {
-      final colors = ChapterColors.of(styledChapter('<p>a</p>'));
+      final c = chapter('<p>a</p>');
+      final colors = ChapterColors.of(c.styled, tree: c.document.tree);
       for (final ref in [-1, 1 << 20]) {
         expect(colors.textColor(ref), 0xFF000000);
         expect(colors.decorationColor(ref), 0xFF000000);
@@ -94,7 +95,7 @@ void main() {
     test('borda com currentcolor resolvida pela cor do elemento', () {
       final c = chapter('<div style="color:blue;border:1px solid">x</div>');
       final deco = _pages(c).single.items.whereType<BoxDecorationItem>().single;
-      final colors = ChapterColors.of(c.styled);
+      final colors = ChapterColors.of(c.styled, tree: c.document.tree);
       for (var i = 0; i < 4; i++) {
         expect(deco.sides[i].width, 1);
         expect(colors.borderColor(deco.sides[i].styleRef, i), 0xFF0000FF);
@@ -112,7 +113,7 @@ void main() {
         );
         final page = _pages(c).single;
         final deco = page.items.whereType<BoxDecorationItem>().single;
-        final colors = ChapterColors.of(c.styled);
+        final colors = ChapterColors.of(c.styled, tree: c.document.tree);
         expect(deco.hasBackground, isTrue);
         expect(colors.background(deco.styleRef), 0xFF00FF00);
         expect(
@@ -127,7 +128,7 @@ void main() {
         '<table style="border-collapse:collapse"><tr>'
         '<td style="border:3px solid #f00">a</td><td>b</td></tr></table>',
       );
-      final colors = ChapterColors.of(c.styled);
+      final colors = ChapterColors.of(c.styled, tree: c.document.tree);
       final cellStyle = c.styled.elementStyles[_firstNamed(c, 'td')];
       final page = _pages(c).single;
       final sides = [
@@ -164,8 +165,9 @@ void main() {
         ).pageBackground,
         0xFF000000,
       );
+      final none = chapter('<p>a</p>');
       expect(
-        ChapterColors.of(styledChapter('<p>a</p>')).pageBackground,
+        ChapterColors.of(none.styled, tree: none.document.tree).pageBackground,
         isNull,
       );
     });
@@ -177,8 +179,10 @@ void main() {
       final plain = chapter('<p>texto</p>', css: css);
       final plainPage = _pages(plain).single;
       expect(
-        ChapterColors.of(plain.styled)
-            .textColor(_styleOf(plainPage, '«').styleRef),
+        ChapterColors.of(
+          plain.styled,
+          tree: plain.document.tree,
+        ).textColor(_styleOf(plainPage, '«').styleRef),
         0xFFFF0000,
       );
       final light = chapter('<p>texto</p>', css: css, prefs: _light);
@@ -188,7 +192,10 @@ void main() {
       final pseudo = light.styled.pseudoStyleOf(element, PseudoElement.before)!;
       expect(ref, pseudo);
       expect(
-        ChapterColors.of(light.styled).textColor(ref),
+        ChapterColors.of(
+          light.styled,
+          tree: light.document.tree,
+        ).textColor(ref),
         _colorOf(light, pseudo),
       );
       final darkPseudo = dark.styled.pseudoStyleOf(
@@ -196,11 +203,19 @@ void main() {
         PseudoElement.before,
       )!;
       expect(
-        ChapterColors.remap(light.styled, dark.styled).textColor(ref),
+        ChapterColors.remap(
+          light.styled,
+          dark.styled,
+          tree: light.document.tree,
+        ).textColor(ref),
         _colorOf(dark, darkPseudo),
       );
       expect(
-        ChapterColors.remap(light.styled, dark.styled).textColor(ref),
+        ChapterColors.remap(
+          light.styled,
+          dark.styled,
+          tree: light.document.tree,
+        ).textColor(ref),
         _darkTheme.text,
       );
     });
@@ -211,7 +226,7 @@ void main() {
       final body = '<p>${wordsForLines(2)}</p>';
       final plain = chapter(body, css: css);
       final page = _pages(plain).single;
-      final colors = ChapterColors.of(plain.styled);
+      final colors = ChapterColors.of(plain.styled, tree: plain.document.tree);
       for (final s in _lineStyles(page, 0)) {
         expect(colors.textColor(s.styleRef), 0xFF808080);
       }
@@ -221,7 +236,11 @@ void main() {
       final light = chapter(body, css: css, prefs: _light);
       final dark = chapter(body, css: css, prefs: _dark);
       final lightPage = _pages(light).single;
-      final remap = ChapterColors.remap(light.styled, dark.styled);
+      final remap = ChapterColors.remap(
+        light.styled,
+        dark.styled,
+        tree: light.document.tree,
+      );
       final p = _firstNamed(light, 'p');
       final firstLine = light.styled.pseudoStyleOf(p, PseudoElement.firstLine)!;
       for (final s in _lineStyles(lightPage, 0)) {
@@ -249,7 +268,10 @@ void main() {
           .single;
       expect(marker.textStyle.styleRef, marker.style);
       expect(
-        ChapterColors.of(plain.styled).textColor(marker.textStyle.styleRef),
+        ChapterColors.of(
+          plain.styled,
+          tree: plain.document.tree,
+        ).textColor(marker.textStyle.styleRef),
         0xFFFF0000,
       );
       final light = chapter(body, css: css, prefs: _light);
@@ -259,13 +281,17 @@ void main() {
           .single;
       expect(lightMarker.textStyle.styleRef, lightMarker.style);
       expect(
-        ChapterColors.of(light.styled).textColor(lightMarker.style),
+        ChapterColors.of(
+          light.styled,
+          tree: light.document.tree,
+        ).textColor(lightMarker.style),
         _lightTheme.text,
       );
       expect(
         ChapterColors.remap(
           light.styled,
           dark.styled,
+          tree: light.document.tree,
         ).textColor(lightMarker.style),
         _darkTheme.text,
       );
@@ -287,19 +313,27 @@ void main() {
         (_dark, _light),
         (_dark, ReaderPreferences.none),
       ]) {
-        final x = styledChapter(body, css: css, prefs: a);
-        final y = styledChapter(body, css: css, prefs: b);
+        final x = chapter(body, css: css, prefs: a);
+        final y = chapter(body, css: css, prefs: b).styled;
+        final tree = x.document.tree;
         expect(
-          ChapterColors.remap(x, y),
-          ChapterColors.remapFrom(StyleRepresentatives.of(x), y),
+          ChapterColors.remap(x.styled, y, tree: tree),
+          ChapterColors.remapFrom(
+            StyleRepresentatives.of(x.styled, tree: tree),
+            y,
+          ),
         );
       }
     });
 
     test('remap(s, s) == of(s) para estilos com representante', () {
       const body = '<p style="color:#123">a<b style="color:#456">b</b></p>';
-      final s = styledChapter(body, prefs: _light);
-      expect(ChapterColors.remap(s, s), ChapterColors.of(s));
+      final c = chapter(body, prefs: _light);
+      final tree = c.document.tree;
+      expect(
+        ChapterColors.remap(c.styled, c.styled, tree: tree),
+        ChapterColors.of(c.styled, tree: tree),
+      );
     });
 
     test('tema que funde estilos: a cor nova pelo representante', () {
@@ -309,14 +343,43 @@ void main() {
       final plain = chapter(body);
       final dark = styledChapter(body, prefs: _dark);
       final page = _pages(plain).single;
-      final remap = ChapterColors.remap(plain.styled, dark);
+      final remap = ChapterColors.remap(
+        plain.styled,
+        dark,
+        tree: plain.document.tree,
+      );
       expect(remap.textColor(_styleOf(page, 'a').styleRef), _darkTheme.text);
       expect(remap.textColor(_styleOf(page, 'b').styleRef), _darkTheme.text);
     });
 
+    test('link e span de valores iguais: índices diferentes, cor de link '
+        'só no link', () {
+      const css =
+          'body{margin:0} p{margin:0} a{color:inherit;text-decoration:none}';
+      const body = '<p><a href="#x">l</a> <span>s</span></p>';
+      for (final prefs in [ReaderPreferences.none, _light]) {
+        final c = chapter(body, css: css, prefs: prefs);
+        final a = _firstNamed(c, 'a');
+        final span = _firstNamed(c, 'span');
+        final es = c.styled.elementStyles;
+        expect(es[a], isNot(es[span]));
+        final dark = chapter(body, css: css, prefs: _dark).styled;
+        final tree = c.document.tree;
+        final remap = ChapterColors.remap(c.styled, dark, tree: tree);
+        final from = ChapterColors.remapFrom(
+          StyleRepresentatives.of(c.styled, tree: tree),
+          dark,
+        );
+        for (final colors in [remap, from]) {
+          expect(colors.textColor(es[a]), _darkTheme.link);
+          expect(colors.textColor(es[span]), _darkTheme.text);
+        }
+      }
+    });
+
     test('StyleRepresentatives: o primeiro nó em pré-ordem de cada estilo', () {
       final c = chapter('<p>a</p><p>b</p><div>c</div>');
-      final reps = StyleRepresentatives.of(c.styled);
+      final reps = StyleRepresentatives.of(c.styled, tree: c.document.tree);
       expect(reps.length, c.styled.styles.length);
       final es = c.styled.elementStyles;
       for (var i = 0; i < reps.length; i++) {

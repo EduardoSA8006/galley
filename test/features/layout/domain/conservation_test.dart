@@ -497,7 +497,10 @@ void main() {
       expect(decos.first.sides[0].width, 44);
       expect(decos.first.hasBackground, isTrue);
       expect(
-        ChapterColors.of(c.styled).background(decos.first.styleRef),
+        ChapterColors.of(
+          c.styled,
+          tree: c.document.tree,
+        ).background(decos.first.styleRef),
         0xFFEEEEEE,
       );
     });
@@ -2130,7 +2133,7 @@ void main() {
         pages: out.pages,
         diagnostics: out.diagnostics,
         documentPath: c.document.path,
-        colors: ChapterColors.of(c.styled),
+        colors: ChapterColors.of(c.styled, tree: c.document.tree),
       );
       expect(r.violations, isEmpty, reason: r.describe());
     });
@@ -2144,7 +2147,7 @@ void main() {
         pages: out.pages,
         diagnostics: out.diagnostics,
         documentPath: c.document.path,
-        colors: ChapterColors.of(other),
+        colors: ChapterColors.of(other, tree: c.document.tree),
       );
       expect(_kinds(r), [ConservationKind.decorationMissing]);
     });
@@ -2158,7 +2161,7 @@ void main() {
         pages: out.pages,
         diagnostics: out.diagnostics,
         documentPath: c.document.path,
-        colors: ChapterColors.of(other),
+        colors: ChapterColors.of(other, tree: c.document.tree),
       );
       expect(_kinds(r), [ConservationKind.decorationMissing]);
     });

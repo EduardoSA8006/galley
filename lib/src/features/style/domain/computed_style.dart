@@ -60,9 +60,9 @@ final class ComputedStyle {
 }
 
 /// Tabela de estilos distintos de um documento: estilos iguais por valor
-/// viram o mesmo objeto (e o mesmo índice em [styles]).
+/// (e de mesma [indexOf] `tag`) viram o mesmo índice em [styles].
 final class StyleInterner {
-  final Map<ComputedStyle, int> _indices = {};
+  final Map<(ComputedStyle, int), int> _indices = {};
   final List<ComputedStyle> _styles = [];
 
   /// Estilos distintos, na ordem em que apareceram.
@@ -71,13 +71,17 @@ final class StyleInterner {
   /// O estilo internado igual a [values].
   ComputedStyle intern(List<CssValue> values) => _styles[indexOf(values)];
 
-  /// Índice em [styles] do estilo igual a [values] (criado se novo).
-  int indexOf(List<CssValue> values) {
+  /// Índice em [styles] do estilo igual a [values] com a marca [tag]
+  /// (criado se novo). Valores iguais com marcas diferentes têm índices
+  /// diferentes: a marca separa elementos que uma restilização (o tema)
+  /// trata de forma diferente, para que todos os elementos de um índice
+  /// recebam a mesma cor sob qualquer tema (SP6: a cor é lida pelo índice).
+  int indexOf(List<CssValue> values, {int tag = 0}) {
     final style = ComputedStyle(values);
-    final known = _indices[style];
+    final known = _indices[(style, tag)];
     if (known != null) return known;
     _styles.add(style);
-    return _indices[style] = _styles.length - 1;
+    return _indices[(style, tag)] = _styles.length - 1;
   }
 }
 

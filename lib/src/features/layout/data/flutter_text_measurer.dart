@@ -65,7 +65,7 @@ final class FlutterTextMeasurer implements TextMeasurer {
   @override
   MeasuredParagraph layout(ParagraphSpec spec, double width) {
     final w = _sanitizeWidth(width);
-    final align = _effectiveAlign(spec, w);
+    final align = effectiveAlign(spec, w);
     final paragraph = buildParagraph(spec, align);
     paragraph.layout(ui.ParagraphConstraints(width: w));
     return FlutterMeasuredParagraph._(spec, paragraph, w, align);
@@ -93,7 +93,7 @@ final class FlutterTextMeasurer implements TextMeasurer {
     previous._valid = false;
     final spec = previous.spec;
     final w = _sanitizeWidth(width);
-    final align = _effectiveAlign(spec, w);
+    final align = effectiveAlign(spec, w);
     var paragraph = previous._paragraph;
     if (align != previous._align) {
       paragraph.dispose();
@@ -329,7 +329,15 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
 
 double _sanitizeWidth(double width) => width.isNaN || width < 0 ? 0 : width;
 
-ui.TextAlign _effectiveAlign(ParagraphSpec spec, double width) {
+/// Alinhamento com que o [FlutterTextMeasurer] monta [spec] medido em
+/// [width] (o mesmo que a pintura deve passar a [buildParagraph] para as
+/// linhas baterem com as medidas): `justify` vale `start` (a medida usa a
+/// largura natural; o parágrafo justificado de pintura é montado à parte
+/// com `ui.TextAlign.justify`); em largura infinita, alinhado à esquerda,
+/// porque com `start` em `rtl`, `center` ou `right` o motor não devolve
+/// linha nenhuma. O medidor passa [width] já saneada (NaN ou negativa → 0).
+@internal
+ui.TextAlign effectiveAlign(ParagraphSpec spec, double width) {
   if (!width.isFinite) return ui.TextAlign.left;
   return switch (spec.align) {
     TextAlignSpec.left => ui.TextAlign.left,

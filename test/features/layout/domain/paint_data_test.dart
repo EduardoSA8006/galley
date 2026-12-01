@@ -63,10 +63,15 @@ void _expectSamePages(
   List<PageContent> a,
   List<PageContent> b,
   TestChapter ca,
-  TestChapter cb,
-) {
-  final remap = ChapterColors.remap(ca.styled, cb.styled);
-  final colorsB = ChapterColors.of(cb.styled);
+  TestChapter cb, {
+  bool colors = true,
+}) {
+  final remap = ChapterColors.remap(
+    ca.styled,
+    cb.styled,
+    tree: ca.document.tree,
+  );
+  final colorsB = ChapterColors.of(cb.styled, tree: cb.document.tree);
   expect(a.length, b.length);
   for (var i = 0; i < a.length; i++) {
     final pa = a[i];
@@ -95,11 +100,13 @@ void _expectSamePages(
         expect(sa.layoutHash, sb.layoutHash, reason: at);
         expect(sa.decorationLines, sb.decorationLines, reason: at);
         expect(sa.decorationStyle, sb.decorationStyle, reason: at);
-        expect(
-          remap.textColor(sa.styleRef),
-          colorsB.textColor(sb.styleRef),
-          reason: at,
-        );
+        if (colors) {
+          expect(
+            remap.textColor(sa.styleRef),
+            colorsB.textColor(sb.styleRef),
+            reason: at,
+          );
+        }
       }
     }
     expect(pa.items.length, pb.items.length, reason: where);
@@ -124,31 +131,37 @@ void _expectSamePages(
             reason: at,
           );
           expect(x.radii, y.radii, reason: at);
-          expect(
-            remap.background(x.styleRef),
-            colorsB.background(y.styleRef),
-            reason: at,
-          );
+          if (colors) {
+            expect(
+              remap.background(x.styleRef),
+              colorsB.background(y.styleRef),
+              reason: at,
+            );
+          }
           for (var s = 0; s < 4; s++) {
             expect(
               (x.sides[s].width, x.sides[s].style),
               (y.sides[s].width, y.sides[s].style),
               reason: '$at, lado $s',
             );
-            expect(
-              remap.borderColor(x.sides[s].styleRef, s),
-              colorsB.borderColor(y.sides[s].styleRef, s),
-              reason: '$at, lado $s',
-            );
+            if (colors) {
+              expect(
+                remap.borderColor(x.sides[s].styleRef, s),
+                colorsB.borderColor(y.sides[s].styleRef, s),
+                reason: '$at, lado $s',
+              );
+            }
           }
         case (final ListMarkerItem x, final ListMarkerItem y):
           expect((x.text, x.x, x.baseline), (y.text, y.x, y.baseline));
           expect(x.textStyle.layoutHash, y.textStyle.layoutHash, reason: at);
-          expect(
-            remap.textColor(x.textStyle.styleRef),
-            colorsB.textColor(y.textStyle.styleRef),
-            reason: at,
-          );
+          if (colors) {
+            expect(
+              remap.textColor(x.textStyle.styleRef),
+              colorsB.textColor(y.textStyle.styleRef),
+              reason: at,
+            );
+          }
         default:
           fail('$at: tipo inesperado $ia');
       }
@@ -198,6 +211,43 @@ void main() {
     });
 
     test(
+      'tabela colapsada: células #f00/#f00 × #f00/#00f, mesma geometria',
+      () {
+        const table =
+            '<table style="border-collapse:collapse"><tr><td class="x">g</td>'
+            '<td class="y">h</td></tr><tr><td class="x">i</td>'
+            '<td class="y">j</td></tr></table>';
+        final ca = chapter(
+          table,
+          css: 'body{margin:0} .x,.y{border:1px solid #f00}',
+        );
+        final cb = chapter(
+          table,
+          css: 'body{margin:0} .x{border:1px solid #f00} .y{border:1px solid #00f}',
+        );
+        // Em A as duas células têm o mesmo estilo (o interner as junta);
+        // em B, não: a divisão dos trechos de borda é por caixa dona, não
+        // por cor nem por estilo. As cores não se comparam por `remap` (B
+        // não é A restilizado por um tema), e sim cada uma na sua paleta.
+        final a = paginate(ca.document, ca.styled).pages;
+        final b = paginate(cb.document, cb.styled).pages;
+        _expectSamePages(a, b, ca, cb, colors: false);
+        Set<int> sideColors(List<PageContent> pages, TestChapter c) {
+          final colors = ChapterColors.of(c.styled, tree: c.document.tree);
+          return {
+            for (final d in pages.single.items.whereType<BoxDecorationItem>())
+              for (var i = 0; i < 4; i++)
+                if (d.sides[i].width > 0)
+                  colors.borderColor(d.sides[i].styleRef, i),
+          };
+        }
+
+        expect(sideColors(a, ca), {0xFFFF0000});
+        expect(sideColors(b, cb), {0xFFFF0000, 0xFF0000FF});
+      },
+    );
+
+    test(
       'sem tema → tema escuro: mesmos itens (os fundos do tema à parte)',
       () {
         const body =
@@ -205,7 +255,11 @@ void main() {
         final plain = chapter(body);
         final dark = chapter(body, prefs: _dark);
         final a = paginate(plain.document, plain.styled).pages.single;
-        final remap = ChapterColors.remap(plain.styled, dark.styled);
+        final remap = ChapterColors.remap(
+          plain.styled,
+          dark.styled,
+          tree: plain.document.tree,
+        );
         final marker = a.items.whereType<ListMarkerItem>().single;
         expect(remap.textColor(marker.textStyle.styleRef), 0xFFEEEEEE);
         for (final r in a.paragraphs.first.spec.runs) {

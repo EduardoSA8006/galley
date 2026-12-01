@@ -79,7 +79,7 @@ _Run _layout(String body, double width) {
     pages,
     c.document.tree,
     conservationOf(c, pages, sink.diagnostics),
-    ChapterColors.of(c.styled),
+    ChapterColors.of(c.styled, tree: c.document.tree),
   );
 }
 

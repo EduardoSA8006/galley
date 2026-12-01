@@ -40,16 +40,16 @@ final class ChapterColors {
     this.pageBackground,
   );
 
-  /// As cores do próprio [s]. Com [tree] (a árvore do documento de [s]),
-  /// [pageBackground] também vê o fundo do `html` e, sem ele, o do `body`
-  /// (propagado, como no layout).
-  factory ChapterColors.of(StyledDocument s, {DocumentTree? tree}) {
+  /// As cores do próprio [s]; [tree] é a árvore do documento de [s] (o
+  /// [pageBackground] vê o fundo do `html` e, sem ele, o do `body`,
+  /// propagado como no layout).
+  factory ChapterColors.of(StyledDocument s, {required DocumentTree tree}) {
     final n = s.styles.length;
     final table = _Table(n);
     for (var i = 0; i < n; i++) {
       table.set(i, s.styles[i]);
     }
-    final (html, body) = tree == null ? (-1, -1) : _pageElements(tree);
+    final (html, body) = _pageElements(tree);
     return table.build(_pageBackground(s, html, body));
   }
 
@@ -60,7 +60,7 @@ final class ChapterColors {
   factory ChapterColors.remap(
     StyledDocument layoutStyles,
     StyledDocument current, {
-    DocumentTree? tree,
+    required DocumentTree tree,
   }) => ChapterColors.remapFrom(
     StyleRepresentatives.of(layoutStyles, tree: tree),
     current,
@@ -99,8 +99,8 @@ final class ChapterColors {
   final Uint32List _borders;
 
   /// Fundo da página: o imposto pelo tema (`StyledDocument.pageBackground`)
-  /// ou, sem ele, o do `html` e depois o do `body` (só com a árvore — ver
-  /// [ChapterColors.of]); `null` = o pintor usa o do tema.
+  /// ou, sem ele, o do `html` e depois o do `body`; `null` = o pintor usa
+  /// o do tema.
   final int? pageBackground;
 
   /// Quantidade de estilos na tabela.
@@ -171,9 +171,13 @@ final class StyleRepresentatives {
     this.bodyNode,
   );
 
-  /// Os representantes dos estilos de [s]. Com [tree], guarda também o
-  /// `html` e o `body` (o fundo da página de [ChapterColors.remapFrom]).
-  factory StyleRepresentatives.of(StyledDocument s, {DocumentTree? tree}) {
+  /// Os representantes dos estilos de [s]; de [tree] (a árvore do
+  /// documento de [s]) guarda também o `html` e o `body` (o fundo da página
+  /// de [ChapterColors.remapFrom]).
+  factory StyleRepresentatives.of(
+    StyledDocument s, {
+    required DocumentTree tree,
+  }) {
     final n = s.styles.length;
     final nodes = Int32List(n)..fillRange(0, n, -1);
     final pseudo = Int8List(n)..fillRange(0, n, -1);
@@ -198,7 +202,7 @@ final class StyleRepresentatives {
         }
       }
     }
-    final (html, body) = tree == null ? (-1, -1) : _pageElements(tree);
+    final (html, body) = _pageElements(tree);
     return StyleRepresentatives._(nodes, pseudo, html, body);
   }
 
@@ -208,10 +212,10 @@ final class StyleRepresentatives {
   /// `PseudoElement.index` do representante (−1 = o próprio elemento).
   final Int8List _pseudo;
 
-  /// O `html` (−1 sem árvore).
+  /// O `html` (−1 se o documento não tem elemento).
   final int htmlNode;
 
-  /// O `body` (−1 sem árvore ou sem `body`).
+  /// O `body` (−1 sem `body`).
   final int bodyNode;
 
   /// Quantidade de estilos.

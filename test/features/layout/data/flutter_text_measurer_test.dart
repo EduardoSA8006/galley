@@ -552,6 +552,22 @@ void main() {
       }
     });
 
+    test('effectiveAlign: justify mede como start; largura infinita, left', () {
+      final justify = plainParagraph(
+        'abc',
+        style: realStyle(),
+        align: TextAlignSpec.justify,
+      );
+      expect(effectiveAlign(justify, 100), ui.TextAlign.start);
+      expect(effectiveAlign(justify, double.infinity), ui.TextAlign.left);
+      final center = plainParagraph(
+        'abc',
+        style: realStyle(),
+        align: TextAlignSpec.center,
+      );
+      expect(effectiveAlign(center, 100), ui.TextAlign.center);
+    });
+
     test('buildParagraph: cor e alinhamento parametrizados, mesma medida', () {
       final spec = plainParagraph(kPt, style: realStyle());
       final m = measure(spec, 300);

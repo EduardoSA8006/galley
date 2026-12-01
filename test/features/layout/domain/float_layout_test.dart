@@ -78,7 +78,7 @@ _Run _layout(
     if (step is FlowPage) pages.add(step.page);
     if (step is FlowEnd) break;
   }
-  return _Run(pages, sink, ChapterColors.of(c.styled));
+  return _Run(pages, sink, ChapterColors.of(c.styled, tree: c.document.tree));
 }
 
 /// Linhas de texto da página (um trecho por linha: um nó de texto só).
