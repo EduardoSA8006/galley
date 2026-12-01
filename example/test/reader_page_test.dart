@@ -174,4 +174,32 @@ void main() {
     expect(h.state.status, isA<ReaderReady>());
     expect(h.state.chapter?.spineIndex, 1);
   });
+
+  testWidgets(
+    'sair e voltar restaura a página e descarta o controller antigo',
+    (tester) async {
+      final h = _Harness(tester);
+      await h.start();
+      await h.openReader();
+      await h.until(() => h.state.estimatedTotalPages > 2);
+      unawaited(h.controller.next());
+      await h.until(() => h.state.page == 2);
+      // O salvamento vem do evento PageChanged (assíncrono).
+      await h.until(() => h.container.read(savedPositionProvider).isNotEmpty);
+      final old = h.controller;
+
+      await h.showBars();
+      await tester.tap(find.byKey(const Key('reader-back')));
+      await h.until(() => find.byType(GalleyReader).evaluate().isEmpty);
+      await tester.pump(const Duration(milliseconds: 500));
+      // Descartado: usar o controller antigo é erro de uso.
+      expect(() => old.addListener(() {}), throwsFlutterError);
+
+      await h.openReader();
+      expect(identical(h.controller, old), isFalse);
+      await h.until(() => h.state.page == 2);
+      expect(h.state.status, isA<ReaderReady>());
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

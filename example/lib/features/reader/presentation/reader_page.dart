@@ -45,6 +45,19 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
   @override
   void initState() {
     super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(_ReaderBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      unawaited(_events?.cancel());
+      _subscribe();
+    }
+  }
+
+  void _subscribe() {
     // Arrastar ou rolar é leitura: as barras saem do caminho.
     _events = widget.controller.events.listen((event) {
       if (event is ReaderInteraction &&

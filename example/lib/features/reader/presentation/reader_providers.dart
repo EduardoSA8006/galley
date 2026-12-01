@@ -71,6 +71,9 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref,
 ) async {
   final book = await ref.watch(bookProvider.future);
+  // O provedor pode ter sido descartado durante o `await` (o usuário saiu):
+  // sem controller, nada a liberar.
+  if (!ref.mounted) throw StateError('leitor descartado durante a abertura');
   final settings = ref.read(readerSettingsProvider);
   final controller = GalleyController(
     layout: settings.toLayout(),
