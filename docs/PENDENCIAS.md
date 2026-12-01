@@ -514,16 +514,20 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   layout ou com par incompleto do lado a lado (a vista anima de volta); pegar
   a página no meio da animação salta para o fim; uma vizinha que fica pronta
   no meio de um arraste resistido troca a resistência pelo progresso cheio;
-  modo e largura vêm de `controller.layout` e das restrições, não da geração
-  mostrada (transitório numa troca de modo); `_GalleyReaderState` e
-  `GalleyPagedView` reconstroem os dois na notificação; um segundo `mount`
+  `_GalleyReaderState` e `GalleyPagedView` reconstroem os dois na
+  notificação, e a paginada reconstrói a árvore inteira (semântica, gestos,
+  transição) a cada tick da animação (bastaria um `AnimatedBuilder` em volta
+  do `_compose`); na rolagem, cada topo informado reconstrói o
+  `LayoutBuilder` do `GalleyReader` e a vista (ouvir só a troca de modo); um
+  segundo `mount`
   durante o arraste descarta a página que saiu; doc de `_page` deslocado para
   `_backgroundOf`.
 - Rolagem: rolagem rápida com a página atual de outro capítulo (posição vira
   `(capítulo, 0, 0)` até o alvo ficar pronto); custo do `_sync`; hit testing
   com faixa menor que a área; agendamento do próximo capítulo implícito;
-  toque que para um fling dispara `onTap`; trocar paginado → rolagem pinta o
-  fundo do tema do dono por um quadro; o teste do tap não confere
+  toque que para um fling dispara `onTap` (incomoda no app: as barras
+  alternam ao parar a rolagem; atacar no começo do SP7); o teste do tap não
+  confere
   `reportInteraction`. Só rolagem vertical para baixo.
 - Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; mudar a
   densidade de pixels não pede as imagens de novo às páginas montadas; uma
@@ -537,12 +541,37 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` remonta a cada `lookup`; doc
-  comment órfão em `hyphenator_pool.dart` (~linha 21).
+  comment órfão em `hyphenator_pool.dart` (~linha 21). Quando
+  `languages(spine)` falha sem ser fatal, a rede de segurança do `lookup`
+  monta a trie de forma síncrona no raiz (38–98 ms no de-1996), uma vez por
+  chave e processo: fere o orçamento do quadro num caminho raro (hoje só o
+  contador `syncBuilds` registra). Montar em `Isolate.run` também nesse
+  caminho, ou cair sem hifenização até o próximo `ensure`.
+- Lógica duplicada entre `RenderGalleyPage` e `RenderGalleyScrollSliver`
+  (camadas do SP7, `_report`, contexto efetivo, chegada de imagem, fundo do
+  tema mostrado, também no `_backgroundOf` da paginada): extrair um auxiliar
+  comum em `page/`.
+- Ganchos de teste no código de produção da rolagem
+  (`debugHideStripContent`, `debugPagesChanged`, `_debugHideContent` lido em
+  `_takeJump`): trocar por uma costura injetável ou testar pelo `PageStore`
+  falso.
+- `PageOverlay.repaint` é lido em cada `add`/`removeListener`: um getter que
+  devolve um `Listenable` novo a cada chamada vaza o ouvinte. Documentar que
+  precisa ser estável, ou guardar os `Listenable` ligados.
 
 **Agendador, sessão e controller**
-- `_handleChangeError` não fatal repete imediatamente, sem espera nem teto; a
-  falha determinística repete a cada `changes`/`mount` (limitada), e o
-  diagnóstico `reader.layoutFailed` sai sem stack trace.
+- Trabalho do agendador que lança: a falha determinística repete a cada
+  `changes`/`mount` (limitada), e o diagnóstico `reader.layoutFailed` sai sem
+  stack trace. (A falha não fatal ao aplicar preferências/layout já tem teto
+  de 3 tentativas com recuo e depois `ReaderFailed`.)
+- `_samePage` (sessão, `_commit`) ignora a geração: um `next()` fundido
+  durante uma repaginação que cai em (capítulo, local) numericamente igual
+  ao antigo, mas é outra página, não emite `PageChanged`. Raro; comparar
+  também a geração quando o pedido tem origem.
+- Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
+  espera também as vizinhas montadas para o arraste, que montam em fatias
+  ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
+  incomodar, montar as vizinhas de uma troca de tema como urgentes.
 - Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
   a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
   antes do primeiro `focus` fica parado até haver alvo.
@@ -558,12 +587,18 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   `debugRetained` é uma verificação fraca da retenção. Teste da liberação de
   épocas com a fonte supervisionada real e com `liveEpochs` vazio logo depois
   de `recolor`.
-- Tamanhos degenerados (40 px de largura com margens de 60: área de conteúdo
-  1×1) dão ~1,5 milhão de páginas estimadas e o ocioso as pagina. Propor uma
-  área mínima e não paginar o livro todo abaixo dela.
+- Área de conteúdo abaixo do mínimo útil (`kMinUsableContentExtent`, 48 px
+  por lado) conta como "sem tamanho": não abre nem repagina, e a tela fica
+  como está. Um layout com margens maiores que a tela fica pedido (o getter
+  devolve o novo) mas não aplicado até a área voltar a ser útil; documentar
+  na API, se um app tropeçar nisso.
 - `kMaxLiveImageBytes` mede um roteiro em que o cache não despeja; o despejo
   só tem teste unitário (expor `maxBytes` no `debugGalleyController`). O fuzz
-  só confere invariantes no fim, não por operação.
+  só confere invariantes no fim, não por operação; acrescentar o invariante
+  "nenhuma página da vista com `colorGeneration` diferente" a cada passo.
+- Um `next()` que espera `_sessionCreated` pode cair no livro novo
+  (`_withBook` não confere a identidade do livro): guardar o `_token` na
+  chamada e comparar depois da espera.
 - Falta teste de fluxo completo com linha partida na borda da página
   (Task 9); o `reading_modes_test` tem cópia local do predicado de trecho
   mostrado.
@@ -581,6 +616,22 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   `nodeOfId`.
 - O paginador conta o `mismatch` de época (nada some) mas não emite
   diagnóstico; `_reported` não é limpo no `recolor`.
+- Calibração da estimativa (`estimate_job.dart`): cada fatia mede uma chave e
+  chama `_apply()`, que roda `estimatePageCount` sobre as estatísticas do
+  livro inteiro no raiz (O(blocos do livro) por chave; num livro enorme passa
+  dos 4 ms, o `sliceOverruns` só conta); `_pending.contains` é O(n²).
+  Aplicar só no fim da fila (ou a cada N chaves) e usar `Set`.
+- `ChapterSupervisor._seen` (dedup dos diagnósticos do worker) cresce sem teto
+  na vida do livro (limitado pelos diagnósticos distintos).
+- Provedores substituídos (`newProvider()` depois de um recolor que falhou)
+  deixam de 0 a 2 pré-buscas sem `forget`; as épocas delas ficam em
+  `_epochs` até o próximo `restyle` de métricas. Desprezível.
+- `BookPaginator.dispose`: se `_releaseAll` lançar (não deveria), `_tail`
+  fica em erro e as operações seguintes falham com erro não-Galley; envolver
+  em `try`/`on Object`.
+- Snapshot `hm-tables.txt`: as bordas colapsadas saem por célula (commit
+  `bcd4646`), ~3× mais itens de borda; o texto do Ruling da Task 2 fala em
+  "juntam por styleRef". Alinhar o texto do Ruling.
 - `estimatedPageNumberOf` é O(spine); `scrollStripHeightOf` sem guarda de
   modo; testes de replay e de estimativa fracos; `retain(null)` seguido de
   soltar e pedir de novo paga o refazer.
@@ -620,6 +671,14 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   (o benchmark usa `tick()`).
 - No CI o raster dos `render/*` é por software; só o aparelho físico decide
   o jank (ver acima).
+- `bench-flutter-layout` tem `timeout-minutes: 45`: os 7 `render/*` × 3
+  rodadas × 2 lados somam até ~20 min além das compilações e dos
+  `flutter/*`, e um timeout perde o artefato inteiro (o `report.md` sai só no
+  fim). Conferir o tempo no primeiro PR; passando de ~35 min, subir o
+  timeout ou reduzir as rodadas de render.
+- `tool/**` fica fora do `analyze` do CI (`analysis_options.yaml` exclui, e
+  o passo do `api_surface` só roda `dart test`): acrescentar
+  `dart analyze --fatal-infos` nesse passo.
 
 **Tamanho (job `size`)**
 - O APK arm64 com o leitor completo pesa +2,44 MiB (2.556.204 bytes), acima
@@ -637,9 +696,29 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   `ReaderEngine` no app (feature reader, domain) com adaptadores
   `GalleyEngine` (EPUB) e `PdfEngine` (pdfrx/PDFium ou o renderizador nativo
   da plataforma; conferir o estado atual antes de escolher); posição salva
-  como {formato, posição JSON}. O Galley não renderiza PDF. Outros formatos
-  (TXT/MD/HTML, FB2, MOBI/AZW3, CBZ/CBR, EPUB fixo) seguem em discussão, sem
-  decisão.
+  como {formato, posição JSON}. O Galley não renderiza PDF.
+- **Direção para outros formatos** (decisão do usuário, 2026-12-01; registrada
+  no spec geral, `docs/superpowers/specs/2026-11-24-galley-arquitetura-design.md`,
+  §10 "Decisão de produto (2026-12-01)"):
+  - O núcleo do Galley continua EPUB (identidade: renderizador leve de livros
+    em Dart puro). PDF nunca entra no Galley (página fixa; fica com motor
+    nativo no app).
+  - Pós-1.0: publicar uma interface pública de "fonte de livro" para algo
+    além do EPUB alimentar o mesmo modelo de documento que o motor pagina.
+  - Formatos que refluem (TXT/Markdown, HTML solto, FB2, MOBI/AZW3 sem DRM)
+    entram no **próprio pacote `galley`**, cada um como biblioteca de import
+    opcional (ex.: `package:galley/fb2.dart`, `package:galley/mobi.dart`),
+    contanto que sejam Dart puro e sem dependência nova: o AOT remove o que o
+    app não importa, então quem não usa não paga em tamanho, e o app continua
+    com uma dependência só. Pacote separado só para formato que exija
+    dependência pesada de terceiros (ex.: RAR) ou DRM. Só entram formatos com
+    demanda real (o readlivra é o termômetro). Ordem de grandeza estimada
+    (não medida): TXT/MD ~10–40 KB, HTML ~5–20 KB, FB2 ~30–60 KB, MOBI/AZW3
+    ~100–200 KB.
+  - Quadrinhos (CBZ/CBR) e EPUB de layout fixo são outro modo de render
+    (página fixa), decididos à parte (SP8 ou depois).
+  - A descrição pública (README e `description` do `pubspec`) só muda quando
+    o segundo formato existir; até lá continua "EPUB".
 - O Galley não persiste a posição: entrega `DocumentPosition` (JSON v1,
   independente do layout) e o app salva. Recomendação ao readlivra: `bookId`
   + `fileHash`/edição + JSON da posição + `progress` + `updatedAt`/`deviceId`;
@@ -691,7 +770,16 @@ Organização e testes:
     `runAsync` trava): documentar ou rever;
   - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
     corrente no sumário exige comparar `href` à mão);
-  - `fontFamily` genérica (`'serif'`) não verificada visualmente.
+  - `fontFamily` genérica (`'serif'`) não verificada visualmente;
+  - `open` completa logo se o `GalleyReader` ainda não mediu a área: um
+    `await controller.open(...)` antes de montar o widget não quer dizer
+    "pronto", e as falhas chegam só por `ReaderFailed` (está no dartdoc, não
+    no README);
+  - `GalleyLayout` não tem `copyWith` (o README do exemplo contorna), e
+    `ReaderPreferences` tem;
+  - o app de exemplo não trata `ReaderOpening` nem `ReaderFailed`: um EPUB
+    inválido deixa a tela vazia, e a referência do readlivra não mostra o
+    caminho de erro (uma faixa simples em `reader_page.dart` basta).
 - **Documentação:** dartdoc completo da API pública, guia de primeiros passos
   e seção de limitações conhecidas.
 - **Contribuição:** `CONTRIBUTING`, código de conduta e templates de issue e
