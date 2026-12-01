@@ -59,11 +59,14 @@ final class Rig {
     int lines = 300,
     LayoutConfig config = kRigConfig,
     String css = kRigCss,
+    String Function(int spine)? body,
+    void Function(int spine, ChapterInput input)? onInput,
   }) async {
     final book = await readerBook(
       chapters: chapters,
       linesPerChapter: lines,
       css: css,
+      body: body,
     );
     final inner = await InProcessChapterSource.start(
       book,
@@ -81,6 +84,7 @@ final class Rig {
       measurer: rig.measurer,
       priorityOf: (s) => rig.scheduler.priorityOf(s),
       onFatal: rig.fatal.add,
+      onInput: onInput,
       clock: rig.clock,
     );
     rig.scheduler = LayoutScheduler(

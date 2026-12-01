@@ -35,6 +35,9 @@ String readerChapter(String body, {String head = ''}) =>
 /// ([wordsForLines]) cada, todos ligados à folha `OEBPS/style.css` com
 /// [css].
 ///
+/// [body] troca o corpo do capítulo `i` (o padrão é o parágrafo acima);
+/// [spineAttrs] vai no elemento `<spine>` (ex.: `page-progression-direction="rtl"`).
+///
 /// [extra] acrescenta arquivos ao zip (caminho → `String` ou `List<int>`)
 /// ou substitui os gerados (ex.: um capítulo com outro conteúdo). Cada
 /// arquivo novo fora de `META-INF/` entra no manifest com o tipo pela
@@ -45,12 +48,14 @@ Future<EpubBook> readerBook({
   int linesPerChapter = 100,
   String css = '',
   Map<String, Object> extra = const {},
+  String Function(int spine)? body,
+  String spineAttrs = '',
 }) {
   final files = <String, Object>{
     readerStylePath: css,
     for (var i = 0; i < chapters; i++)
       readerChapterPath(i): readerChapter(
-        '<p>${wordsForLines(linesPerChapter)}</p>',
+        body?.call(i) ?? '<p>${wordsForLines(linesPerChapter)}</p>',
       ),
   };
   final generated = files.keys.toSet();
@@ -79,6 +84,7 @@ Future<EpubBook> readerBook({
       manifest: manifest.toString(),
       spine: [for (var i = 0; i < chapters; i++) '<itemref idref="c$i"/>']
           .join(),
+      spineAttrs: spineAttrs,
     );
   return EpubBook.fromBytes(buildEpub(files));
 }
@@ -108,7 +114,7 @@ typedef ChapterCall = ({int spine, ChapterPriority priority});
 /// os `stats` ([statsCalls]). [holdChapter] segura a entrega de um
 /// capítulo até o `Completer` completar (o pedido a [inner] já foi feito);
 /// [holdStats] segura a primeira estatística do `stats()`.
-final class ProbeChapterSource implements ChapterSource {
+class ProbeChapterSource implements ChapterSource {
   /// Sonda sobre [inner].
   ProbeChapterSource(this.inner);
 
@@ -136,12 +142,29 @@ final class ProbeChapterSource implements ChapterSource {
   /// Capítulos entregues por [chapter], em ordem.
   final List<int> delivered = [];
 
+  /// Pedidos de paleta (`colors`), em ordem: (capítulo, época).
+  final List<(int, int)> colorsCalls = [];
+
+  /// Ambientes de cada `restyle`, em ordem.
+  final List<StyleEnvironment> restyleEnvironments = [];
+
+  /// Preferências de cada `restyle`, em ordem.
+  final List<ReaderPreferences> restylePreferences = [];
+
+  /// Se dado, todo `chapter` lança isto (sem pedir ao [inner]).
+  Object? chapterError;
+
+  /// `dispose` foi chamado.
+  bool disposed = false;
+
   @override
   Future<ChapterInput> chapter(
     int spine, {
     ChapterPriority priority = ChapterPriority.target,
   }) async {
     chapterCalls.add((spine: spine, priority: priority));
+    final error = chapterError;
+    if (error != null) throw error;
     final input = await inner.chapter(spine, priority: priority);
     final hold = holdChapter[spine];
     if (hold != null) await hold.future;
@@ -167,8 +190,10 @@ final class ProbeChapterSource implements ChapterSource {
   Future<ChapterSummary> summary(int spine) => inner.summary(spine);
 
   @override
-  Future<ChapterColors> colors(int spine, int styleEpoch) =>
-      inner.colors(spine, styleEpoch);
+  Future<ChapterColors> colors(int spine, int styleEpoch) {
+    colorsCalls.add((spine, styleEpoch));
+    return inner.colors(spine, styleEpoch);
+  }
 
   @override
   Future<Set<String>> languages(int spine) async {
@@ -194,11 +219,18 @@ final class ProbeChapterSource implements ChapterSource {
   Future<RestyleKind> restyle(
     ReaderPreferences preferences,
     StyleEnvironment environment,
-  ) => inner.restyle(preferences, environment);
+  ) {
+    restyleEnvironments.add(environment);
+    restylePreferences.add(preferences);
+    return inner.restyle(preferences, environment);
+  }
 
   @override
   Stream<Diagnostic> get diagnostics => inner.diagnostics;
 
   @override
-  Future<void> dispose() => inner.dispose();
+  Future<void> dispose() {
+    disposed = true;
+    return inner.dispose();
+  }
 }
