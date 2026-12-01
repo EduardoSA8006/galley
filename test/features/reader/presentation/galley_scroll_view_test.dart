@@ -16,6 +16,7 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
@@ -482,5 +483,79 @@ void main() {
     final line = _lineOf(_content(h, key), target)!;
     expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
     await _close(tester, h);
+  });
+
+  group('GalleyReader em modo rolagem', () {
+    Widget reader(ControllerHarness h, List<Offset> taps) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: _w,
+          height: _h,
+          child: GalleyReader(controller: h.controller, onTap: taps.add),
+        ),
+      ),
+    );
+
+    testWidgets('abrir, rolar, goTo e trocar paginado ↔ rolagem mantendo a '
+        'posição', (tester) async {
+      final book = await _book(tester);
+      final h = ControllerHarness(
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      )..settler = tester.pump;
+      final taps = <Offset>[];
+      await tester.pumpWidget(reader(h, taps));
+      // O GalleyReader mede a área e a informa (o open esperava por ela).
+      final open = h.controller.open(book);
+      await h.untilReady();
+      await open;
+      await _frames(tester, h);
+      expect(find.byType(GalleyScrollView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Rolar.
+      await tester.drag(find.byType(GalleyReader), const Offset(0, -700));
+      await _frames(tester, h);
+      expect(h.currentPage, PageKey(0, 1, _gen(h)));
+      expect(h.pageChanges.last.origin, PageChangeOrigin.gesture);
+
+      // Toque vai ao app.
+      await tester.tapAt(const Offset(200, 300));
+      await _frames(tester, h);
+      expect(taps, [const Offset(200, 300)]);
+
+      // goTo: a posição exata, com a linha no topo.
+      final p = _paginator(h);
+      final s = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+      final target = DocumentPosition(2, s.node, s.offset + 7);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(h.state.position, target);
+      var key = h.currentPage!;
+      var line = _lineOf(_content(h, key), target)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+
+      // Rolagem → paginado: a página na tela mostra a posição.
+      h.controller.layout = const GalleyLayout();
+      await _frames(tester, h);
+      await tester.pump();
+      expect(find.byType(GalleyScrollView), findsNothing);
+      expect(h.showing(target), isTrue);
+      expect(tester.takeException(), isNull);
+
+      // Paginado → rolagem: de volta à mesma posição, linha no topo.
+      h.controller.layout = const GalleyLayout(mode: ReadingMode.scroll);
+      await _frames(tester, h);
+      await tester.pump();
+      await _frames(tester, h);
+      expect(find.byType(GalleyScrollView), findsOneWidget);
+      expect(h.state.position, target);
+      key = h.currentPage!;
+      line = _lineOf(_content(h, key), target)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+      expect(tester.takeException(), isNull);
+      await _close(tester, h);
+    });
   });
 }

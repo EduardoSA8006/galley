@@ -1,7 +1,7 @@
 /// O widget público do leitor (SP6 §8.2, §8.4; Task 18): mede a área
 /// disponível, informa o controller e mostra o livro no modo do layout —
-/// paginado (uma página ou lado a lado) pela vista paginada; a rolagem
-/// contínua é ligada pela Task 19.
+/// paginado (uma página ou lado a lado) pela vista paginada e rolagem
+/// contínua pela vista de rolagem (Task 19).
 library;
 
 import 'package:flutter/widgets.dart';
@@ -10,8 +10,7 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
-import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
-import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 /// O leitor de EPUB: mostra o livro aberto em [controller].
 ///
@@ -20,7 +19,7 @@ import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 /// repaginam mantendo a posição). No modo paginado, arrastar com o dedo
 /// vira a página com a [transition]; [edgeTaps] liga o toque nas bordas
 /// (`null`: desligado) e [onTap] recebe os toques fora delas, na posição
-/// local. [overlays] pinta as camadas do SP7 em cada página; [turnDuration]
+/// local (na rolagem contínua, todo toque vai ao [onTap]). [overlays] pinta as camadas do SP7 em cada página; [turnDuration]
 /// é a duração de uma virada por toque ou pelo app. Livros `rtl` invertem
 /// gestos, transições, bordas e o par do lado a lado.
 class GalleyReader extends StatefulWidget {
@@ -98,20 +97,12 @@ class _GalleyReaderState extends State<GalleyReader> {
       engine.attachViewport(biggest.width, biggest.height, dpr);
       final size = Size(_finite(biggest.width), _finite(biggest.height));
       if (widget.controller.layout.mode == ReadingMode.scroll) {
-        assert(
-          false,
-          'GalleyReader: o modo scroll (rolagem contínua) é ligado pela '
-          'Task 19 do SP6.',
-        );
         return SizedBox.fromSize(
           size: size,
-          // O tema da página na tela (o do snapshot dela), como a moldura
-          // da vista paginada.
-          child: ColoredBox(
-            color: Color(
-              (_shownSnapshotContext(engine) ?? engine.paintContext)
-                  .fallbackBackground,
-            ),
+          child: GalleyScrollView(
+            controller: widget.controller,
+            overlays: widget.overlays,
+            onTap: widget.onTap,
           ),
         );
       }
@@ -126,12 +117,6 @@ class _GalleyReaderState extends State<GalleyReader> {
       );
     },
   );
-
-  static PagePaintContext? _shownSnapshotContext(ReaderEngine engine) {
-    final current = engine.session?.currentPage;
-    if (current == null) return null;
-    return engine.pages?.snapshotOf(current)?.paintContext;
-  }
 
   static double _finite(double v) => v.isFinite && v > 0 ? v : 0;
 }

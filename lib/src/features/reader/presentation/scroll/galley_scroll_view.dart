@@ -29,6 +29,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
@@ -631,6 +633,7 @@ class GalleyScrollView extends StatefulWidget {
     super.key,
     required this.controller,
     this.overlays = const [],
+    this.onTap,
   });
 
   /// O controller do livro.
@@ -638,6 +641,9 @@ class GalleyScrollView extends StatefulWidget {
 
   /// Camadas do SP7, pintadas em cada faixa.
   final List<PageOverlay> overlays;
+
+  /// Toque na vista, na posição local (o app decide barras e menus).
+  final ValueChanged<Offset>? onTap;
 
   @override
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
@@ -762,8 +768,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Repaginando: o índice já é o da configuração nova; a tela fica com
     // as faixas antigas até a sessão trocar de geração.
     if (pages.layoutGeneration != session.generation) return;
+    // Trocando de modo (paginado → rolagem): espera a geração da rolagem.
+    if (paginator.config.mode != ReadingMode.scroll) return;
     var strips = _strips;
     var changed = false;
+    var fresh = false;
     if (strips == null || strips.generation != session.generation) {
       final config = paginator.config;
       strips = _strips = ScrollStrips(
@@ -778,6 +787,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _reported = null;
       _reportedKeys = const [];
       changed = true;
+      fresh = true;
       _render?.strips = strips;
     }
     final model = strips.model;
@@ -796,6 +806,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         }
       }
     }
+    // O preenchimento do modelo novo não é mudança da tela: sem correção no
+    // primeiro layout da geração.
+    if (fresh) model.takeCorrection();
     // Uma troca pedida: a âncora não é mais o topo que esta vista informou.
     final current = session.currentPage;
     if (current != null &&
@@ -836,17 +849,22 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   /// O topo da linha de [p] em [page], ou `null` se ela não aparece ali.
   static double? _lineTop(PageContent page, DocumentPosition p) {
+    final rects = _lineRects(page, p);
+    if (rects.isEmpty) return null;
+    return rects.map((r) => r.top).reduce(math.min);
+  }
+
+  /// As caixas de [p] em [page]: as do caractere em [p] ou, no fim do nó,
+  /// as do resto do nó.
+  static List<LayoutRect> _lineRects(PageContent page, DocumentPosition p) {
     final spine = p.spineIndex;
-    var rects = rectsForRange(
+    final rects = rectsForRange(
       page,
       p,
       DocumentPosition(spine, p.node, p.offset + 1),
     );
-    if (rects.isEmpty) {
-      rects = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
-    }
-    if (rects.isEmpty) return null;
-    return rects.map((r) => r.top).reduce(math.min);
+    if (rects.isNotEmpty) return rects;
+    return rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
   }
 
   PageContent? _pageOf(PageKey key) {
@@ -948,11 +966,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (content == null) return paginator.positionOf(global);
     final y = loc.y - local * h + 1;
     if (keep != null && keep.spineIndex == loc.spine) {
-      final rects = rectsForRange(
-        content,
-        keep,
-        DocumentPosition(keep.spineIndex, keep.node, keep.offset + 1),
-      );
+      final rects = _lineRects(content, keep);
       if (rects.any((r) => r.top <= y && y < r.bottom)) return keep;
     }
     return positionAtPoint(content, content.clip.left + 1, y) ??
@@ -971,20 +985,27 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         }
         return false;
       },
-      child: CustomScrollView(
-        slivers: [
-          _GalleyScrollSliver(
-            key: _sliverKey,
-            strips: _strips,
-            snapshotOf: _snapshotOf,
-            pictures: engine.pictures,
-            images: engine.images,
-            paint: engine.paintContext,
-            overlays: widget.overlays,
-            onLayout: _onLayout,
-            takeJump: _takeJump,
-          ),
-        ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTapUp: (d) {
+          _session?.reportInteraction(InteractionKind.tap);
+          widget.onTap?.call(d.localPosition);
+        },
+        child: CustomScrollView(
+          slivers: [
+            _GalleyScrollSliver(
+              key: _sliverKey,
+              strips: _strips,
+              snapshotOf: _snapshotOf,
+              pictures: engine.pictures,
+              images: engine.images,
+              paint: engine.paintContext,
+              overlays: widget.overlays,
+              onLayout: _onLayout,
+              takeJump: _takeJump,
+            ),
+          ],
+        ),
       ),
     );
   }
