@@ -620,15 +620,26 @@ final class PageStore {
     }
   }
 
+  // Se a fatia lança, o agendador a tira da fila (com `reader.layoutFailed`):
+  // a marca de "na fila" cai junto, e o próximo `_schedule` a põe de volta
+  // (senão a montagem pararia de vez; Fix round 1 da Task 25).
   Future<bool> _urgentWork(int budgetMicros) async {
-    final more = _work(budgetMicros, urgent: true);
-    if (!more) _urgentQueued = false;
+    var more = false;
+    try {
+      more = _work(budgetMicros, urgent: true);
+    } finally {
+      if (!more) _urgentQueued = false;
+    }
     return more;
   }
 
   Future<bool> _idleWork(int budgetMicros) async {
-    final more = _work(budgetMicros, urgent: false);
-    if (!more) _idleQueued = false;
+    var more = false;
+    try {
+      more = _work(budgetMicros, urgent: false);
+    } finally {
+      if (!more) _idleQueued = false;
+    }
     return more;
   }
 

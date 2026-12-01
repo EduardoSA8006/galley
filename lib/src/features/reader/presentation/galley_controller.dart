@@ -405,6 +405,7 @@ class GalleyController extends ChangeNotifier
       driver: _deps.driver ?? SchedulerFrameDriver(),
       source: source,
       clock: clock,
+      sink: _sink,
     );
     store = PageStore(
       paginator: paginator,

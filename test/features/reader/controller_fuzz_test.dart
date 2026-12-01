@@ -135,12 +135,18 @@ Future<void> _run(int seed) async {
   final r = Random(seed);
   final book = await _book();
   final chapters = book.spine.items.length;
-  final diagnostics = <Diagnostic>[];
+  // Todas as harness (os diagnósticos de um controller descartado ainda
+  // podem chegar depois do `dispose`: lidos só no fim).
+  final harnesses = <ControllerHarness>[];
   final pending = <Future<void>>[];
   final errors = <Object>[];
   final log = <String>[];
 
-  ControllerHarness fresh() => ControllerHarness(layout: _layout(r));
+  ControllerHarness fresh() {
+    final h = ControllerHarness(layout: _layout(r));
+    harnesses.add(h);
+    return h;
+  }
 
   var h = fresh();
   final unfinished = <String>{};
@@ -205,7 +211,6 @@ Future<void> _run(int seed) async {
           openBook();
         case 11:
           log.add('dispose + controller novo');
-          diagnostics.addAll(h.sink.diagnostics);
           c.dispose();
           h = fresh();
           openBook();
@@ -261,13 +266,13 @@ Future<void> _run(int seed) async {
     } else {
       expect(paginator.positionOf(n) <= position, isTrue, reason: why);
     }
-    diagnostics.addAll(h.sink.diagnostics);
-    final bad = [
-      for (final d in diagnostics)
-        if (d.severity == DiagnosticSeverity.error) d,
+    await h.close();
+    final bad = <Diagnostic>[
+      for (final x in harnesses)
+        for (final d in x.sink.diagnostics)
+          if (d.severity == DiagnosticSeverity.error) d,
     ];
     expect(bad, isEmpty);
-    await h.close();
   } catch (_) {
     // ignore: avoid_print
     print(

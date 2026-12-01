@@ -447,6 +447,52 @@ void main() {
     expect(identical(s.store.snapshotOf(_k(0, 2)), snap), isTrue);
   });
 
+  test(
+    'Fix round 1 (Task 25): uma fatia da loja que lança vira '
+    'reader.layoutFailed e a loja volta a montar no aviso seguinte',
+    () async {
+      final rig = await Rig.open(chapters: 2, body: _shortParagraphs);
+      final clock = _FailingClock(rig.clock);
+      final pictures = PagePictureCache();
+      final images = DecodedImageCache(read: rig.source.resource);
+      final store = PageStore(
+        paginator: rig.paginator,
+        source: rig.source,
+        scheduler: rig.scheduler,
+        pictures: pictures,
+        images: images,
+        factory: _ClockedFactory(rig.clock),
+        clock: clock,
+      );
+      addTearDown(() async {
+        store.dispose();
+        pictures.dispose();
+        images.dispose();
+        await rig.close();
+      });
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      store.mount([_k(0, 0)], const []);
+      _want(rig, [_k(0, 0), _k(0, 1)]);
+      // A montagem começou; a fatia dela lança.
+      clock.fail = true;
+      await rig.driver.drain();
+      expect(store.snapshotOf(_k(0, 0)), isNull);
+      expect(
+        rig.sink.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.readerLayoutFailed,
+        ),
+        hasLength(1),
+      );
+
+      clock.fail = false;
+      store.mount([_k(0, 0), _k(0, 1)], const []);
+      await rig.driver.drain();
+      expect(store.snapshotOf(_k(0, 0)), isNotNull);
+      expect(store.snapshotOf(_k(0, 1)), isNotNull);
+    },
+  );
+
   test('Task 25: mount dentro de um aviso de mudança, com uma página sem '
       'parágrafos (pronta já): sem StateError, o aviso dela vem logo depois '
       'do atual', () async {
@@ -496,3 +542,16 @@ PagePaintContext _ctx() => const PagePaintContext(
   imageOf: _noImage,
   onItemError: _ignore,
 );
+
+/// Relógio que lança enquanto [fail] (uma fatia da loja que falha).
+final class _FailingClock implements LayoutClock {
+  _FailingClock(this.inner);
+  final FakeClock inner;
+  bool fail = false;
+
+  @override
+  int get elapsedMicros {
+    if (fail) throw StateError('relógio quebrado');
+    return inner.elapsedMicros;
+  }
+}

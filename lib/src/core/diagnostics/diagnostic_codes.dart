@@ -241,4 +241,9 @@ abstract final class DiagnosticCodes {
   /// Parágrafo justificado pintado alinhado ao início porque as quebras do
   /// parágrafo de pintura divergiram das do layout (info).
   static const String readerJustifyFallback = 'reader.justifyFallback';
+
+  /// Um trabalho do agendador do leitor (montagem dos parágrafos de
+  /// pintura, estimativa) lançou; ele sai da fila e o dono o agenda de novo
+  /// no próximo pedido (error). Sinal de bug do Galley.
+  static const String readerLayoutFailed = 'reader.layoutFailed';
 }

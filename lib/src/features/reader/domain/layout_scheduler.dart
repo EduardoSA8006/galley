@@ -6,6 +6,9 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -55,14 +58,19 @@ final class LayoutScheduler {
     required this._source,
     int budgetMicros = kFrameBudgetMicros,
     LayoutClock? clock,
+    DiagnosticSink? sink,
   }) : _budget = math.max(1, budgetMicros),
-       _clock = clock ?? StopwatchClock();
+       _clock = clock ?? StopwatchClock(),
+       _sink = sink ?? const NullDiagnosticSink();
 
   final BookPaginator _paginator;
   final FrameDriver _driver;
   final ChapterSource _source;
   final int _budget;
   final LayoutClock _clock;
+
+  /// Recebe `reader.layoutFailed` de um trabalho que lança.
+  final DiagnosticSink _sink;
 
   DocumentPosition? _target;
 
@@ -340,13 +348,29 @@ final class LayoutScheduler {
       final bool more;
       try {
         more = await work(left);
-      } on Object {
-        // Um trabalho que lança (não deveria) não para o agendador.
+      } on Object catch (e) {
+        // Um trabalho que lança (não deveria) não para o agendador: sai da
+        // fila com um diagnóstico (o dono o agenda de novo).
         list.remove(work);
+        _reportFailure(e);
         continue;
       }
       if (_disposed) return;
       if (!more) list.remove(work);
+    }
+  }
+
+  void _reportFailure(Object error) {
+    try {
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.error,
+          code: DiagnosticCodes.readerLayoutFailed,
+          message: 'Um trabalho do agendador do leitor falhou: $error',
+        ),
+      );
+    } on Object {
+      // Um sink defeituoso não para o agendador.
     }
   }
 

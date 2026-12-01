@@ -4,6 +4,7 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -50,6 +51,9 @@ final class Rig {
   );
   late final FakeFrameDriver driver = FakeFrameDriver(clock: clock);
   final List<WorkerFailedException> fatal = [];
+
+  /// Diagnósticos do agendador.
+  final CollectingDiagnosticSink sink = CollectingDiagnosticSink();
   late final BookPaginator paginator;
   late final LayoutScheduler scheduler;
   int changes = 0;
@@ -92,6 +96,7 @@ final class Rig {
       driver: rig.driver,
       source: rig.source,
       clock: rig.clock,
+      sink: rig.sink,
     );
     rig.scheduler.changes.listen((_) => rig.changes++);
     return rig;

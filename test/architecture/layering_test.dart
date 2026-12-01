@@ -116,6 +116,7 @@ void main() {
     expect(DiagnosticCodes.readerWorkerFailed, 'reader.workerFailed');
     expect(DiagnosticCodes.readerPaintFailed, 'reader.paintFailed');
     expect(DiagnosticCodes.readerJustifyFallback, 'reader.justifyFallback');
+    expect(DiagnosticCodes.readerLayoutFailed, 'reader.layoutFailed');
 
     final e = WorkerFailedException('x');
     expect(e, isA<GalleyException>());

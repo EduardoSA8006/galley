@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
@@ -187,6 +189,30 @@ void main() {
     );
     await rig.driver.pump();
     expect(budgets, hasLength(1), reason: 'false → sai da lista');
+  });
+
+  test('Fix round 1 (Task 25): trabalho que lança vira um '
+      'reader.layoutFailed (error) e sai; o agendador segue', () async {
+    rig = await Rig.open(lines: 20);
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    var later = 0;
+    rig.scheduler
+      ..addUrgentWork((_) async => throw StateError('urgente'))
+      ..addIdleWork((_) async => throw StateError('ocioso'));
+    await rig.driver.drain();
+    final failures = rig.sink.diagnostics
+        .where((d) => d.code == DiagnosticCodes.readerLayoutFailed)
+        .toList();
+    expect(failures, hasLength(2));
+    expect(
+      failures.every((d) => d.severity == DiagnosticSeverity.error),
+      isTrue,
+    );
+    expect(failures.first.message, contains('urgente'));
+    rig.scheduler.addUrgentWork((_) async => ++later < 2);
+    await rig.driver.drain();
+    expect(later, 2);
   });
 
   test(
