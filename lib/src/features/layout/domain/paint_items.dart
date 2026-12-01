@@ -8,6 +8,7 @@ library;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:meta/meta.dart';
 
 /// Item de pintura de uma página, em ordem de pintura (o de trás primeiro).
 sealed class PaintItem {
@@ -274,3 +275,13 @@ final class PageContent {
   /// Onde a página começa no documento.
   final DocumentPosition start;
 }
+
+/// O trecho [s] aparece dentro do recorte de [page]: `page.positions` traz
+/// também trechos que a página não mostra (um float cortado repete as
+/// posições das linhas das páginas anteriores, acima do recorte; a linha
+/// cortada na borda aparece nas duas). Critério único do paginador
+/// (`BookPaginator`) e da geometria da página (`page_geometry.dart`).
+@internal
+bool spanShownOnPage(PositionSpan s, PageContent page) =>
+    s.rect.bottom > page.clip.top + 0.01 &&
+    s.rect.top < page.clip.bottom - 0.01;

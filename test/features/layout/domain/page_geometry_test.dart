@@ -292,6 +292,104 @@ void main() {
     });
   });
 
+  group('trechos fora do recorte (Fix round 1)', () {
+    test('spanShownOnPage: linha na borda conta nas duas páginas; acima ou '
+        'abaixo do recorte, não', () {
+      PageContent page(double top) => PageContent(
+        paragraphs: const [],
+        items: const [],
+        positions: const [],
+        clip: LayoutRect(24, top, 400, 576),
+        start: const DocumentPosition(0, 0, 0),
+      );
+      const straddling = PositionSpan(LayoutRect(24, 590, 100, 19.2), 1, 0, 4);
+      expect(spanShownOnPage(straddling, page(24)), isTrue);
+      expect(spanShownOnPage(straddling, page(600)), isTrue);
+      const above = PositionSpan(LayoutRect(24, 0, 100, 19.2), 1, 0, 4);
+      expect(spanShownOnPage(above, page(24)), isFalse);
+      const below = PositionSpan(LayoutRect(24, 600, 100, 19.2), 1, 0, 4);
+      expect(spanShownOnPage(below, page(24)), isFalse);
+    });
+
+    test('float cortado: caixas só dentro do recorte e posições só de '
+        'trechos mostrados', () {
+      final words = List.filled(600, 'aaaa').join(' ');
+      final r = _layout(
+        '<div style="float:left;width:150px">$words</div>'
+        '<p>${wordsForLines(300)}</p>',
+      );
+      final tree = r.chapter.document.tree;
+      var hidden = 0;
+      for (final page in r.pages) {
+        final shown = [
+          for (final s in page.positions)
+            if (spanShownOnPage(s, page)) s,
+        ];
+        hidden += page.positions.length - shown.length;
+        final rects = rectsForRange(
+          page,
+          DocumentPosition(_spine, 0, 0),
+          DocumentPosition(_spine, tree.nodeCount, 0),
+        );
+        for (final rect in rects) {
+          expect(rect.bottom, greaterThan(page.clip.top), reason: '$rect');
+          expect(rect.top, lessThan(page.clip.bottom), reason: '$rect');
+        }
+        for (var y = page.clip.top; y < page.clip.bottom; y += 37) {
+          for (var x = page.clip.left; x < page.clip.right; x += 53) {
+            final p = positionAtPoint(page, x, y)!;
+            expect(
+              shown.any(
+                (s) =>
+                    s.node == p.node &&
+                    s.start <= p.offset &&
+                    p.offset <= s.end,
+              ),
+              isTrue,
+              reason: 'ponto ($x, $y) → $p, que a página não mostra',
+            );
+          }
+        }
+      }
+      expect(hidden, greaterThan(0), reason: 'nenhum trecho escondido');
+    });
+
+    test('parágrafo partido entre páginas: origem pelo TextLinesItem da '
+        'página 2', () {
+      final r = _layout('<p>${wordsForLines(40)}</p>');
+      expect(r.pages, hasLength(2));
+      final page = r.pages[1];
+      final item = page.items.whereType<TextLinesItem>().single;
+      // O parágrafo (ou o pedaço dele) começa antes da página: a origem do
+      // item fica acima do recorte.
+      expect(item.firstLine, greaterThan(0));
+      expect(item.dy, lessThan(page.clip.top));
+      expect(page.positions.first.start, 1500);
+      final node = _textNode(page);
+      // Linha 30 do parágrafo = linha 0 da página 2: começa em 1500.
+      final p = positionAtPoint(page, _margin + 42, _lineY(0))!;
+      expect(p, DocumentPosition(_spine, node, 1505));
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, node, 1505),
+        DocumentPosition(_spine, node, 1509),
+      );
+      expect(rects, hasLength(1));
+      expect(rects.single.left, closeTo(_margin + 40, 1e-6));
+      expect(rects.single.width, closeTo(32, 1e-6));
+      expect(rects.single.top, closeTo(_margin, 1e-6));
+      // Nada da página 1 na página 2.
+      expect(
+        rectsForRange(
+          page,
+          DocumentPosition(_spine, node, 0),
+          DocumentPosition(_spine, node, 1499),
+        ),
+        isEmpty,
+      );
+    });
+  });
+
   test('hyphens:auto (pt): ida e volta ponto ↔ caixas no mesmo '
       'deslocamento do nó', () {
     final words = List.generate(

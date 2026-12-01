@@ -17,9 +17,13 @@
 ///   como inserido, e o deslocamento no nó sai uma unidade a menos depois
 ///   dele;
 /// - o mapeamento supõe que cada caractere do trecho que não é U+00AD nem
-///   U+FFFC corresponde a um caractere do nó: espaços colapsados no meio do
-///   trecho e expansões de `text-transform` (ß → SS) deslocam a conta (o
-///   resultado é limitado a `[start, end]` do trecho).
+///   U+FFFC corresponde a um caractere do nó. Espaço colapsado não desloca
+///   a conta (o layout abre um trecho novo a cada salto no texto do nó), mas
+///   uma expansão de `text-transform` (ß → SS) desloca (o resultado é
+///   limitado a `[start, end]` do trecho).
+///
+/// Só contam os trechos que a página mostra ([spanShownOnPage]): um float
+/// cortado repete posições de páginas anteriores acima do recorte.
 library;
 
 import 'dart:math' as math;
@@ -107,8 +111,12 @@ int textOffsetForNodeOffset(
 /// se a página não tem trechos.
 @experimental
 DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
-  final spans = page.positions;
+  final spans = [
+    for (final s in page.positions)
+      if (spanShownOnPage(s, page)) s,
+  ];
   if (spans.isEmpty) return null;
+  final items = _ItemsByParagraph(page);
   PositionSpan? best;
   var bestInside = false;
   var bestV = 0.0;
@@ -158,7 +166,7 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
         s,
   ]..sort((a, b) => a.textStart.compareTo(b.textStart));
   final line = m.lineAt(lineIndex);
-  final (dx, _) = _origin(page, chosen, lineIndex, line);
+  final (dx, _) = items.origin(chosen, lineIndex, line);
   final offset = m.offsetAt(x - dx, line.top + line.height / 2);
   var pick = group.first;
   for (final s in group) {
@@ -199,7 +207,9 @@ List<LayoutRect> rectsForRange(
   final out = <LayoutRect>[];
   if (start >= end) return out;
   final spine = page.start.spineIndex;
+  final items = _ItemsByParagraph(page);
   for (final s in page.positions) {
+    if (!spanShownOnPage(s, page)) continue;
     final a = DocumentPosition(spine, s.node, s.start);
     if (s.start >= s.end) {
       if (start <= a && a < end) out.add(s.rect);
@@ -227,7 +237,7 @@ List<LayoutRect> rectsForRange(
         : textOffsetForNodeOffset(text, s.textStart, s.start, hi.offset);
     final lineIndex = m.lineNumberAt(s.textStart);
     final line = m.lineAt(lineIndex);
-    final (dx, dy) = _origin(page, s, lineIndex, line);
+    final (dx, dy) = items.origin(s, lineIndex, line);
     for (final box in m.boxesFor(from, to)) {
       // Só a linha do trecho.
       final middle = box.top + box.height / 2;
@@ -262,22 +272,35 @@ MeasuredParagraph? _paragraphOf(PageContent page, PositionSpan s) {
 bool _isElement(MeasuredParagraph m, PositionSpan s) =>
     m.spec.text.codeUnitAt(s.textStart) == _objectReplacement;
 
-/// Origem (canto superior esquerdo) do parágrafo do trecho [s] na página: a do
-/// [TextLinesItem] que desenha a linha [lineIndex]; sem ele, a que põe a
-/// [line] na caixa do trecho [s].
-(double, double) _origin(
-  PageContent page,
-  PositionSpan s,
-  int lineIndex,
-  LineInfo line,
-) {
-  for (final item in page.items) {
-    if (item is TextLinesItem &&
-        item.paragraph == s.paragraph &&
-        item.firstLine <= lineIndex &&
-        lineIndex < item.firstLine + item.lineCount) {
-      return (item.dx, item.dy);
+/// Os [TextLinesItem] de uma página por parágrafo, montados uma vez por
+/// consulta (na primeira origem pedida).
+final class _ItemsByParagraph {
+  _ItemsByParagraph(this.page);
+
+  final PageContent page;
+  Map<int, List<TextLinesItem>>? _byParagraph;
+
+  /// Origem (canto superior esquerdo) do parágrafo do trecho [s] na
+  /// página: a do [TextLinesItem] que desenha a linha [lineIndex]; sem ele,
+  /// a que põe a [line] na caixa do trecho [s].
+  (double, double) origin(PositionSpan s, int lineIndex, LineInfo line) {
+    final map = _byParagraph ??= _build();
+    for (final item in map[s.paragraph] ?? const <TextLinesItem>[]) {
+      if (item.firstLine <= lineIndex &&
+          lineIndex < item.firstLine + item.lineCount) {
+        return (item.dx, item.dy);
+      }
     }
+    return (s.rect.left - line.left, s.rect.top - line.top);
   }
-  return (s.rect.left - line.left, s.rect.top - line.top);
+
+  Map<int, List<TextLinesItem>> _build() {
+    final map = <int, List<TextLinesItem>>{};
+    for (final item in page.items) {
+      if (item is TextLinesItem) {
+        (map[item.paragraph] ??= []).add(item);
+      }
+    }
+    return map;
+  }
 }

@@ -1372,7 +1372,7 @@ final class BookPaginator {
   PageContent _addPage(_Chapter ch, PageContent page) {
     final shown = [
       for (final sp in page.positions)
-        if (_shown(sp, page)) sp,
+        if (spanShownOnPage(sp, page)) sp,
     ];
     final start = index.addPage(
       ch.spine,
@@ -1469,13 +1469,6 @@ final class BookPaginator {
     }
     return flags;
   }
-
-  /// O trecho [s] aparece dentro do recorte de [page] (um float cortado
-  /// repete as posições das linhas das páginas anteriores, acima do
-  /// recorte; a linha cortada na borda aparece nas duas).
-  static bool _shown(PositionSpan s, PageContent page) =>
-      s.rect.bottom > page.clip.top + 0.01 &&
-      s.rect.top < page.clip.bottom - 0.01;
 
   /// O capítulo terminou: guarda as páginas dele no cache e, fora da
   /// janela, descarta o estado dele.
