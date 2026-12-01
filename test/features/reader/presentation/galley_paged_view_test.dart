@@ -661,6 +661,19 @@ void main() {
       ),
     );
     unawaited(h.controller.open(book));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump();
+      await h.driver.pump();
+    }
+    // Sem limites não é tamanho útil: a abertura espera (sem lançar).
+    expect(tester.takeException(), isNull);
+    expect(h.state.status, isA<ReaderOpening>());
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: GalleyReader(controller: h.controller),
+      ),
+    );
     for (var i = 0; i < 2000 && h.state.status is! ReaderReady; i++) {
       await tester.pump();
       await h.driver.pump();
