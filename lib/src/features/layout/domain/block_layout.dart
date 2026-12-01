@@ -5552,11 +5552,7 @@ final class FlowLayouter {
         continue;
       }
       stack.add((box, true));
-      for (final child in _intrinsicChildren(box)) {
-        if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
-          stack.add((child, false));
-        }
-      }
+      _pushUnmeasured(stack, box);
     }
   }
 
@@ -5659,15 +5655,10 @@ final class FlowLayouter {
         stack.removeLast();
         if (box is InlineContentBox && _rewriteReports(box)) continue;
         stack.add((box, true));
-        for (final child in _intrinsicChildren(box)) {
-          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
-            stack.add((child, false));
-          }
-        }
+        _pushUnmeasured(stack, box);
         continue;
       }
-      if (!_intrinsicChildren(box)
-          .every((c) => !_hasEntry(c) || _intrinsic.containsKey(c))) {
+      if (!_childrenMeasured(box)) {
         // Um filho ficou de fora: esta também.
         stack.removeLast();
         continue;
@@ -5732,21 +5723,65 @@ final class FlowLayouter {
     return math.max(1, atomics ? 2 * n : n);
   }
 
-  Iterable<LayoutBox> _intrinsicChildren(LayoutBox box) sync* {
+  /// Os filhos de [box] na pós-ordem das larguras intrínsecas: os do bloco
+  /// (de um float, o conteúdo), os átomos da caixa de texto (já reescrita)
+  /// e as células da tabela, em ordem. Laços explícitos (sem `sync*`: é o
+  /// caminho de cada caixa do aquecimento, [_settleWarm]).
+  ///
+  /// Empilha em [stack] os que têm entrada e ainda não foram medidos.
+  void _pushUnmeasured(List<(LayoutBox, bool)> stack, LayoutBox box) {
     switch (box) {
       case BlockBox(:final children):
         for (final c in children) {
-          yield c is FloatBox ? c.content : c;
+          final child = c is FloatBox ? c.content : c;
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+            stack.add((child, false));
+          }
         }
       case InlineContentBox():
-        yield* _atomicsOf(_rewritten(box));
+        for (final child in _atomicsOf(_rewritten(box))) {
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+            stack.add((child, false));
+          }
+        }
       case TableBox():
         for (final row in box.rows) {
-          yield* row.cells;
+          for (final child in row.cells) {
+            if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+              stack.add((child, false));
+            }
+          }
         }
       default:
         break;
     }
+  }
+
+  /// Todos os filhos de [box] (os de [_pushUnmeasured]) com entrada já
+  /// foram medidos.
+  bool _childrenMeasured(LayoutBox box) {
+    switch (box) {
+      case BlockBox(:final children):
+        for (final c in children) {
+          final child = c is FloatBox ? c.content : c;
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) return false;
+        }
+      case InlineContentBox():
+        for (final child in _atomicsOf(_rewritten(box))) {
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) return false;
+        }
+      case TableBox():
+        for (final row in box.rows) {
+          for (final child in row.cells) {
+            if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+              return false;
+            }
+          }
+        }
+      default:
+        break;
+    }
+    return true;
   }
 
   (double, double) _computeIntrinsic(LayoutBox box) {
