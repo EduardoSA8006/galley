@@ -51,6 +51,15 @@ void main() {
       await book.close();
     });
 
+    test('dispose encerra o isolate (onExit)', () async {
+      final book = await readerBook();
+      final source = await _spawn(book);
+      await source.chapter(0);
+      await source.dispose();
+      await source.debugWorkerExited;
+      await book.close();
+    });
+
     test('caixas de tabela, float e imagem chegam intactas', () async {
       final book = await readerBook(
         css: 'img{float:right;width:10px} td{border:1px solid red}',

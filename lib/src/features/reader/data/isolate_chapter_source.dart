@@ -36,7 +36,7 @@ final class IsolateChapterSource extends SupervisedChapterSource {
     required super.spineLength,
     required super.preferences,
     required super.environment,
-  }) : _chunks = channel.chunksSent;
+  }) : _last = channel;
 
   /// Cria o worker de [book] com [preferences] e [environment] e espera
   /// ele ficar pronto. Lança a `GalleyException` da reabertura, se houver.
@@ -51,7 +51,7 @@ final class IsolateChapterSource extends SupervisedChapterSource {
       StyleEnvironment e,
     ) async {
       final channel = await _IsolateChannel.spawn(book, p, e);
-      source._chunks = channel.chunksSent;
+      source._last = channel;
       return channel;
     }
 
@@ -65,12 +65,17 @@ final class IsolateChapterSource extends SupervisedChapterSource {
     );
   }
 
-  int _chunks;
+  /// O último worker criado.
+  _IsolateChannel _last;
+
+  /// Completa quando o isolate do último worker criado sai (`onExit`).
+  @visibleForTesting
+  Future<void> get debugWorkerExited => _last._exited.future;
 
   /// Pedaços de bytes do livro enviados ao último worker criado (0 quando
   /// foi só o caminho).
   @visibleForTesting
-  int get debugChunksSent => _chunks;
+  int get debugChunksSent => _last.chunksSent;
 }
 
 // ------------------------------------------------------------ mensagens
@@ -211,9 +216,17 @@ final class _IsolateChannel implements WorkerChannel {
       if (ready is _InitFailed) throw ready.error;
       final channel = _IsolateChannel._(isolate, replies, exit, send)
         ..chunksSent = chunks;
-      exitSub.onData((_) => channel._die());
-      // Morreu logo depois do `_Ready`: o primeiro pedido já falha.
-      if (died.isCompleted) channel._dead = true;
+      exitSub.onData((_) {
+        if (!channel._exited.isCompleted) channel._exited.complete();
+        channel._exit.close();
+        channel._die();
+      });
+      // Morreu logo depois do `_Ready`: o primeiro pedido já falha (e a
+      // supervisão trata a queda por ele).
+      if (died.isCompleted) {
+        channel._exited.complete();
+        channel._die();
+      }
       channel._listen(inbox);
       return channel;
     } catch (e) {
@@ -234,6 +247,7 @@ final class _IsolateChannel implements WorkerChannel {
   int chunksSent;
 
   void Function()? _onDeath;
+  final Completer<void> _exited = Completer<void>();
   final Map<int, Completer<WorkerReply>> _pending = {};
   int _nextId = 0;
   bool _dead = false;
@@ -279,7 +293,7 @@ final class _IsolateChannel implements WorkerChannel {
     _isolate.kill(priority: Isolate.immediate);
     _failPending();
     _replies.close();
-    _exit.close();
+    // A porta de saída fecha quando o aviso de saída chega.
   }
 
   void _die() {

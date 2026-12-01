@@ -13,6 +13,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/crypto/sha1.dart';
 import 'package:galley/src/features/container/data/epub_origin.dart';
+import 'package:galley/src/features/container/data/text/decode_text.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
@@ -117,6 +118,7 @@ final class ChapterPipeline {
     this._book,
     this._ownsBook,
     this._context,
+    this._css,
     this._preferences,
     this._environment,
     this._sink,
@@ -148,6 +150,7 @@ final class ChapterPipeline {
       book,
       ownsBook,
       context,
+      css,
       preferences,
       environment,
       sink,
@@ -157,7 +160,14 @@ final class ChapterPipeline {
   final EpubBook _book;
   final bool _ownsBook;
   final BookStyleContext _context;
+
+  /// Bytes das folhas `text/css` do manifest.
+  final Map<String, Uint8List> _css;
   final DiagnosticSink _sink;
+
+  /// Se alguma folha ou documento do livro cita `prefers-color-scheme`
+  /// (`null` = ainda não procurado).
+  bool? _usesColorScheme;
   ReaderPreferences _preferences;
   StyleEnvironment _environment;
 
@@ -245,8 +255,17 @@ final class ChapterPipeline {
   ///
   /// [RestyleKind.colorsOnly] quando as preferências são iguais ou só o
   /// tema difere, o tamanho da página é o mesmo, nenhum casamento guardado
-  /// fica inválido e o `layoutStyleHash` de nenhum guardado muda; senão
+  /// fica inválido, o `layoutStyleHash` de nenhum guardado muda e, se o
+  /// `colorScheme` mudou, nenhuma folha do livro (do manifest ou `<style>`
+  /// de um item do spine) cita `prefers-color-scheme`; senão
   /// [RestyleKind.metrics]. Casamentos invalidados pelo ambiente saem.
+  ///
+  /// A última condição vale para os capítulos fora do LRU (e para o worker
+  /// recriado, de LRU vazio): a única media feature que depende do
+  /// `colorScheme` é `prefers-color-scheme`, então um livro sem ela não
+  /// muda de métrica com o esquema. A procura é textual e conservadora
+  /// (qualquer bloco, mesmo só de cor, dá `metrics`) e lê o livro inteiro
+  /// uma vez por worker, na primeira troca de esquema.
   Future<RestyleKind> restyle(
     ReaderPreferences preferences,
     StyleEnvironment environment,
@@ -257,6 +276,11 @@ final class ChapterPipeline {
             preferences.onlyColorsDiffer(_preferences)) &&
         environment.pageWidth == previous.pageWidth &&
         environment.pageHeight == previous.pageHeight;
+    if (colorsOnly &&
+        environment.colorScheme != previous.colorScheme &&
+        await _bookUsesColorScheme()) {
+      colorsOnly = false;
+    }
     _preferences = preferences;
     _environment = environment;
     final invalid = <int>[];
@@ -277,6 +301,28 @@ final class ChapterPipeline {
     }
     invalid.forEach(_retained.remove);
     return colorsOnly ? RestyleKind.colorsOnly : RestyleKind.metrics;
+  }
+
+  /// Procura `prefers-color-scheme` nas folhas do manifest e nos
+  /// documentos do spine (resultado guardado).
+  Future<bool> _bookUsesColorScheme() async {
+    final known = _usesColorScheme;
+    if (known != null) return known;
+    bool cites(Uint8List bytes) =>
+        decodeText(bytes).toLowerCase().contains('prefers-color-scheme');
+    var found = _css.values.any(cites);
+    if (!found) {
+      final read = resourceBytesOver(_book.resource);
+      for (final item in _book.spine.items) {
+        if (!_documentTypes.contains(item.item.mediaType)) continue;
+        final bytes = await read(item.item.path);
+        if (bytes != null && cites(bytes)) {
+          found = true;
+          break;
+        }
+      }
+    }
+    return _usesColorScheme = found;
   }
 
   /// Fecha o livro, se é deste worker.

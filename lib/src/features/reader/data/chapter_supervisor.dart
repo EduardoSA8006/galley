@@ -135,6 +135,15 @@ abstract class SupervisedChapterSource implements ChapterSource {
   @visibleForTesting
   int get liveEpochs => _epochs.length;
 
+  /// Pedidos na fila (fora o em execução).
+  @visibleForTesting
+  int get queuedRequests => _queues.fold(0, (n, q) => n + q.length);
+
+  /// Esquece os representantes da época [styleEpoch] (as páginas postas
+  /// com ela saíram de uso); um `colors` dela passa a lançar `StateError`.
+  @internal
+  void release(int styleEpoch) => _epochs.remove(styleEpoch);
+
   /// Derruba o worker: com [duringRequest], ao receber o próximo pedido
   /// (que falha com `fatal: false` na primeira queda); senão, agora (queda
   /// ociosa).
@@ -189,6 +198,16 @@ abstract class SupervisedChapterSource implements ChapterSource {
 
   @override
   Future<ChapterColors> colors(int spine, int styleEpoch) async {
+    // Fechada ou falha: a `GalleyException` do estado vem antes da época.
+    switch (_state) {
+      case _State.disposed:
+        throw const BookClosedException();
+      case _State.failed:
+        throw _fatal();
+      case _State.running:
+      case _State.restarting:
+        break;
+    }
     final known = _epochs[styleEpoch];
     if (known == null || known.$1 != spine) {
       throw StateError(
@@ -204,11 +223,24 @@ abstract class SupervisedChapterSource implements ChapterSource {
 
   @override
   Stream<(int, ChapterStats)> stats() {
-    final out = StreamController<(int, ChapterStats)>();
+    final jobs = <_Job>[];
+    var cancelled = false;
+    final out = StreamController<(int, ChapterStats)>(
+      onCancel: () {
+        // O assinante desistiu: os pedidos ainda na fila saem dela.
+        cancelled = true;
+        for (final job in jobs) {
+          if (_queues[job.priority.index].remove(job)) {
+            job.fail(const BookClosedException());
+          }
+        }
+      },
+    );
     var remaining = _spineLength;
     var failed = false;
 
     void finish() {
+      if (cancelled) return;
       _submit(
         const FlushRequest(),
         ChapterPriority.background,
@@ -220,7 +252,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       return out.stream;
     }
     for (var i = 0; i < _spineLength; i++) {
-      _submit(StatsRequest(i), ChapterPriority.background)
+      _submit(StatsRequest(i), ChapterPriority.background, onQueued: jobs.add)
           .then<void>(
             (value) => out.add((i, value! as ChapterStats)),
             onError: (Object e) {
@@ -304,6 +336,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     WorkerRequest request,
     ChapterPriority priority, {
     int? chapterSpine,
+    void Function(_Job job)? onQueued,
   }) {
     switch (_state) {
       case _State.disposed:
@@ -314,6 +347,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       case _State.restarting:
         final job = _Job(request, priority, chapterSpine: chapterSpine);
         _queues[priority.index].add(job);
+        onQueued?.call(job);
         _pump();
         return job.completer.future;
     }

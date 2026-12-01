@@ -23,6 +23,7 @@ import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
+import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
@@ -527,6 +528,13 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerFailed),
       hasLength(1),
     );
+    // Depois da falha, `colors` também dá a `GalleyException` do estado.
+    await expectLater(
+      source.colors(0, first.styleEpoch),
+      throwsA(
+        isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', true),
+      ),
+    );
     expect(
       diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerRestarted),
       hasLength(1),
@@ -543,6 +551,84 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       hasLength(1),
     );
   });
+
+  for (final (name, css, inline, kind) in [
+    (
+      'folha',
+      '@media (prefers-color-scheme: dark) { p { font-size: 40px } }',
+      '',
+      RestyleKind.metrics,
+    ),
+    (
+      '<style> de um capítulo fora do LRU',
+      '',
+      '<style>@media (prefers-color-scheme: dark) { p { margin: 3em } }'
+          '</style>',
+      RestyleKind.metrics,
+    ),
+    (
+      'livro sem prefers-color-scheme',
+      'p{color:red}',
+      '',
+      RestyleKind.colorsOnly,
+    ),
+  ]) {
+    test('queda ociosa e restyle de tema com colorScheme novo ($name) → '
+        '${kind.name}', () async {
+      final b = await readerBook(
+        css: css,
+        extra: {
+          readerChapterPath(2): readerChapter(
+            '<p>${wordsForLines(2)}</p>',
+            head: inline,
+          ),
+        },
+      );
+      try {
+        await start(from: b);
+        await source.chapter(0);
+        // O worker novo nasce sem nenhum casamento guardado.
+        crash(source, false);
+        const dark = ReaderPreferences(
+          theme: Preference(
+            ReaderTheme(
+              background: 0xFF000000,
+              text: 0xFFFFFFFF,
+              link: 0xFF00FF00,
+            ),
+          ),
+        );
+        expect(
+          await source.restyle(
+            dark,
+            const StyleEnvironment(
+              pageWidth: 448,
+              pageHeight: 624,
+              colorScheme: ColorScheme.dark,
+            ),
+          ),
+          kind,
+        );
+      } finally {
+        await b.close();
+      }
+    });
+  }
+
+  test(
+    'stats(): cancelar a assinatura tira da fila os pedidos pendentes',
+    () async {
+      await start();
+      final first = Completer<void>();
+      final sub = source.stats().listen((_) {
+        if (!first.isCompleted) first.complete();
+      });
+      await first.future;
+      await sub.cancel();
+      expect((source as SupervisedChapterSource).queuedRequests, 0);
+      expect((await source.chapter(0)).document.path, readerChapterPath(0));
+    },
+  );
 
   test(
     'dispose com 3 pendentes: os 3 completam com BookClosedException',
@@ -562,6 +648,10 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(r, isA<BookClosedException>());
       }
       await expectLater(source.chapter(0), throwsA(isA<BookClosedException>()));
+      await expectLater(
+        source.colors(0, 1),
+        throwsA(isA<BookClosedException>()),
+      );
       // O livro do chamador continua aberto.
       expect(await book.resource('OEBPS/img.png'), contractPng);
     },
