@@ -87,6 +87,39 @@ enum ReaderTextAlign {
   justify,
 }
 
+/// Campos de [ReaderPreferences] que `copyWith(clear: ...)` pode limpar.
+enum ReaderPreferenceField {
+  /// [ReaderPreferences.fontFamily].
+  fontFamily,
+
+  /// [ReaderPreferences.fontSize].
+  fontSize,
+
+  /// [ReaderPreferences.lineHeight].
+  lineHeight,
+
+  /// [ReaderPreferences.paragraphSpacing].
+  paragraphSpacing,
+
+  /// [ReaderPreferences.textIndent].
+  textIndent,
+
+  /// [ReaderPreferences.textAlign].
+  textAlign,
+
+  /// [ReaderPreferences.hyphenation].
+  hyphenation,
+
+  /// [ReaderPreferences.wordSpacing].
+  wordSpacing,
+
+  /// [ReaderPreferences.letterSpacing].
+  letterSpacing,
+
+  /// [ReaderPreferences.theme].
+  theme,
+}
+
 /// Preferências do leitor (spec §8.7). Cada uma é opcional: `null` = vale a
 /// editora. Sem preferência alguma ([none]), o resultado é idêntico ao do
 /// livro.
@@ -151,4 +184,107 @@ final class ReaderPreferences {
   /// Mapeamento das famílias genéricas (`serif`, `monospace`...) para
   /// famílias registradas no app.
   final Map<String, String> genericFamilies;
+
+  /// Cópia com os campos dados trocados; os de [clear] voltam a `null`
+  /// (vale a editora). [clear] vence um valor novo do mesmo campo.
+  ReaderPreferences copyWith({
+    Preference<String>? fontFamily,
+    bool? preserveHeadingFonts,
+    Preference<double>? fontSize,
+    Preference<double>? lineHeight,
+    Preference<double>? paragraphSpacing,
+    Preference<double>? textIndent,
+    Preference<ReaderTextAlign>? textAlign,
+    Preference<bool>? hyphenation,
+    Preference<double>? wordSpacing,
+    Preference<double>? letterSpacing,
+    Preference<ReaderTheme>? theme,
+    Map<String, String>? genericFamilies,
+    Set<ReaderPreferenceField> clear = const {},
+  }) {
+    bool c(ReaderPreferenceField f) => clear.contains(f);
+    return ReaderPreferences(
+      fontFamily: c(ReaderPreferenceField.fontFamily)
+          ? null
+          : fontFamily ?? this.fontFamily,
+      preserveHeadingFonts: preserveHeadingFonts ?? this.preserveHeadingFonts,
+      fontSize: c(ReaderPreferenceField.fontSize)
+          ? null
+          : fontSize ?? this.fontSize,
+      lineHeight: c(ReaderPreferenceField.lineHeight)
+          ? null
+          : lineHeight ?? this.lineHeight,
+      paragraphSpacing: c(ReaderPreferenceField.paragraphSpacing)
+          ? null
+          : paragraphSpacing ?? this.paragraphSpacing,
+      textIndent: c(ReaderPreferenceField.textIndent)
+          ? null
+          : textIndent ?? this.textIndent,
+      textAlign: c(ReaderPreferenceField.textAlign)
+          ? null
+          : textAlign ?? this.textAlign,
+      hyphenation: c(ReaderPreferenceField.hyphenation)
+          ? null
+          : hyphenation ?? this.hyphenation,
+      wordSpacing: c(ReaderPreferenceField.wordSpacing)
+          ? null
+          : wordSpacing ?? this.wordSpacing,
+      letterSpacing: c(ReaderPreferenceField.letterSpacing)
+          ? null
+          : letterSpacing ?? this.letterSpacing,
+      theme: c(ReaderPreferenceField.theme) ? null : theme ?? this.theme,
+      genericFamilies: genericFamilies ?? this.genericFamilies,
+    );
+  }
+
+  /// `true` se a única diferença para [other] é o [theme] (só as cores
+  /// mudam; a geometria não precisa ser refeita).
+  bool onlyColorsDiffer(ReaderPreferences other) =>
+      theme != other.theme &&
+      copyWith(clear: {ReaderPreferenceField.theme}) ==
+          other.copyWith(clear: {ReaderPreferenceField.theme});
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderPreferences &&
+      other.fontFamily == fontFamily &&
+      other.preserveHeadingFonts == preserveHeadingFonts &&
+      other.fontSize == fontSize &&
+      other.lineHeight == lineHeight &&
+      other.paragraphSpacing == paragraphSpacing &&
+      other.textIndent == textIndent &&
+      other.textAlign == textAlign &&
+      other.hyphenation == hyphenation &&
+      other.wordSpacing == wordSpacing &&
+      other.letterSpacing == letterSpacing &&
+      other.theme == theme &&
+      _mapEquals(other.genericFamilies, genericFamilies);
+
+  @override
+  int get hashCode => Object.hash(
+    fontFamily,
+    preserveHeadingFonts,
+    fontSize,
+    lineHeight,
+    paragraphSpacing,
+    textIndent,
+    textAlign,
+    hyphenation,
+    wordSpacing,
+    letterSpacing,
+    theme,
+    // Independe da ordem de inserção: soma dos hashes das entradas.
+    genericFamilies.entries.fold<int>(
+      0,
+      (h, e) => h + Object.hash(e.key, e.value),
+    ),
+  );
+}
+
+bool _mapEquals(Map<String, String> a, Map<String, String> b) {
+  if (a.length != b.length) return false;
+  for (final e in a.entries) {
+    if (!b.containsKey(e.key) || b[e.key] != e.value) return false;
+  }
+  return true;
 }
