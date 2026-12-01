@@ -2260,22 +2260,33 @@ final class FlowLayouter {
   ) {
     final index = Map<MeasuredParagraph, int>.identity();
     for (var i = 0; i < paragraphs.length; i++) {
-      index.putIfAbsent(paragraphs[i], () => i);
+      index[paragraphs[i]] ??= i;
     }
-    return [
-      for (final p in positions)
-        if (p is! _LayoutSpan)
-          p
-        else
-          PositionSpan(
-            p.rect,
-            p.node,
-            p.start,
-            p.end,
-            paragraph: index[p.measured] ?? -1,
-            textStart: index.containsKey(p.measured) ? p.textStart : -1,
-          ),
-    ];
+    // As linhas seguidas de um parágrafo apontam o mesmo: confere o último.
+    MeasuredParagraph? last;
+    var lastIndex = -1;
+    final out = <PositionSpan>[];
+    for (final p in positions) {
+      if (p is! _LayoutSpan) {
+        out.add(p);
+        continue;
+      }
+      if (!identical(p.measured, last)) {
+        last = p.measured;
+        lastIndex = index[last] ?? -1;
+      }
+      out.add(
+        PositionSpan(
+          p.rect,
+          p.node,
+          p.start,
+          p.end,
+          paragraph: lastIndex,
+          textStart: lastIndex < 0 ? -1 : p.textStart,
+        ),
+      );
+    }
+    return out;
   }
 
   /// Deslocamento horizontal que põe o conteúdo de um contexto local
