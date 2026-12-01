@@ -312,6 +312,31 @@ void main() {
       expect(p.pageOf(keep), 40);
     });
 
+    test('com resumos e cache vazio: reconfigure pede só o resumo do '
+        'capítulo de keep (nada a restaurar antes dele)', () async {
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [for (var i = 0; i < 5; i++) _chapter(1, 300)];
+      final book = _Book(chapters);
+      final p = _paginator(book, m, clock, summaries: true);
+      final fresh = _Book(chapters);
+      const keep = DocumentPosition(4, 0, 0);
+      await p.reconfigure(
+        provider: fresh.provide,
+        summaries: fresh.summarize,
+        keep: keep,
+      );
+      expect(fresh.calls, isEmpty);
+      // Os capítulos 0..3 nunca foram paginados: o cache deles está vazio,
+      // e um resumo (parse + cascata no worker) não restauraria nada.
+      expect(fresh.summaryCalls, [4]);
+      const wide = LayoutConfig(viewportWidth: 600, viewportHeight: 800);
+      await p.reconfigure(config: wide, keep: keep);
+      expect(fresh.summaryCalls, [4]);
+      final page = await _stepTo(p, clock, keep);
+      expect(page.start.spineIndex, 4);
+    });
+
     test('provedor novo sem resumos novos: os antigos são descartados e o '
         'layout do estilo antigo não volta do cache', () async {
       final clock = FakeClock();

@@ -972,6 +972,11 @@ final class BookPaginator {
         if (index.isStarted(c)) continue;
         if (summarize != null) {
           // Só o resumo: o capítulo sai do cache ou é pedido pelo passo.
+          // Antes do de keep, cache vazio não tem o que restaurar: o resumo
+          // (parse + cascata no worker) seria só custo, e no capítulo 150
+          // seriam ~150 em série antes do alvo. O de keep fica: o
+          // `nodeCount` dele confere a posição.
+          if (c < k && _caches[c].length == 0) continue;
           if (_known[c] == null) {
             try {
               _known[c] = await summarize(c);
