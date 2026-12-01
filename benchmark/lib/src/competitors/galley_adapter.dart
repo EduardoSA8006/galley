@@ -1,4 +1,6 @@
-import 'package:galley/galley.dart';
+// ignore_for_file: implementation_imports
+
+import 'package:galley/src/engine.dart';
 
 import 'adapter.dart';
 

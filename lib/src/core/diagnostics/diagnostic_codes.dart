@@ -218,4 +218,27 @@ abstract final class DiagnosticCodes {
   /// Capítulo que o provedor não conseguiu entregar (ou item do spine sem
   /// documento paginável); fica com 0 páginas (warning).
   static const String layoutChapterUnavailable = 'layout.chapterUnavailable';
+
+  /// Preferência de leitura inválida ou fora da faixa; vale o valor padrão
+  /// ou o limite mais próximo (warning).
+  static const String readerInvalidPreference = 'reader.invalidPreference';
+
+  /// A posição salva não corresponde ao conteúdo do capítulo (livro
+  /// alterado); o leitor reposiciona o mais perto possível (warning).
+  static const String readerPositionMismatch = 'reader.positionMismatch';
+
+  /// O worker de layout caiu e foi reiniciado; o trabalho em andamento é
+  /// refeito (warning).
+  static const String readerWorkerRestarted = 'reader.workerRestarted';
+
+  /// O worker de layout caiu e não pôde ser recuperado (error).
+  static const String readerWorkerFailed = 'reader.workerFailed';
+
+  /// Falha ao pintar uma página; a página fica em branco (error). Sinal de
+  /// bug do Galley.
+  static const String readerPaintFailed = 'reader.paintFailed';
+
+  /// Parágrafo justificado pintado alinhado ao início porque as quebras do
+  /// parágrafo de pintura divergiram das do layout (info).
+  static const String readerJustifyFallback = 'reader.justifyFallback';
 }

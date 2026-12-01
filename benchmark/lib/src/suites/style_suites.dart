@@ -3,7 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';

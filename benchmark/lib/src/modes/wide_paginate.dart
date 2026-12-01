@@ -9,7 +9,7 @@
 
 import 'dart:typed_data';
 
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/data/image_header.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';

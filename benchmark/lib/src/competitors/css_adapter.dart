@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:csslib/parser.dart' as csslib;
 import 'package:csslib/visitor.dart' as csslib_tree;
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley/src/features/style/data/css_decode.dart';
 import 'package:galley/src/features/style/data/stylesheet_builder.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart';

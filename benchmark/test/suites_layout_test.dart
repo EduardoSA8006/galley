@@ -75,4 +75,27 @@ void main() {
     }
     expect(offenders, isEmpty);
   });
+
+  test('o benchmark não importa galley.dart, Flutter, dart:ui nem reader/', () {
+    // O `galley.dart` exporta widgets (Flutter); o benchmark, Dart puro,
+    // usa o `lib/src/engine.dart`. Ficam de fora `flutter_layout/` e `size/`.
+    final forbidden = RegExp(
+      r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui|[^'"]*features/reader/[^'"]*)['"]''',
+      multiLine: true,
+    );
+    final offenders = <String>[];
+    for (final f in Directory(
+      '.',
+    ).listSync(recursive: true).whereType<File>()) {
+      final p = f.path;
+      if (!p.endsWith('.dart')) continue;
+      if (p.contains('/.dart_tool/') ||
+          p.startsWith('./flutter_layout/') ||
+          p.startsWith('./size/')) {
+        continue;
+      }
+      if (forbidden.hasMatch(f.readAsStringSync())) offenders.add(p);
+    }
+    expect(offenders, isEmpty);
+  });
 }

@@ -1,7 +1,9 @@
+// ignore_for_file: implementation_imports
+
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 
 import '../bench.dart';
 import '../corpus/handmade.dart';

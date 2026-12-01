@@ -83,3 +83,28 @@ final class BookClosedException extends GalleyException {
   @override
   String get message => 'O livro já foi fechado.';
 }
+
+/// O worker de layout falhou e o leitor não pôde continuar.
+final class WorkerFailedException extends GalleyException {
+  /// Cria a exceção com a [message] informada.
+  ///
+  /// [fatal] é `false` quando só o capítulo em execução caiu com o worker e
+  /// o leitor segue utilizável.
+  WorkerFailedException(this.message, {this.fatal = true});
+
+  @override
+  final String message;
+
+  /// Se o leitor inteiro ficou inutilizável (`false`: só o capítulo em
+  /// execução foi perdido).
+  final bool fatal;
+}
+
+/// A posição informada não existe no livro (spine ou offset inválido).
+final class InvalidPositionException extends GalleyException {
+  /// Cria a exceção com a [message] informada.
+  const InvalidPositionException(this.message);
+
+  @override
+  final String message;
+}
