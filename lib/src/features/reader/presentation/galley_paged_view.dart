@@ -1,0 +1,677 @@
+/// A vista paginada do leitor (SP6 §8.4; Task 18): uma página, ou o par do
+/// lado a lado, com arraste, transições plugáveis ([PageTransition]),
+/// toque nas bordas ([EdgeTapZones]) e `rtl`.
+///
+/// Tudo em `PageKey`: a vista na tela, a que sai e a que entra numa virada
+/// são guardadas pela chave (capítulo, página local, geração), nunca pelo
+/// número global — o ocioso terminando capítulos anteriores durante um
+/// arraste muda os números, não as chaves. Quem decide a página na tela é a
+/// `ReaderSession`; a vista só anima entre a que estava e a nova quando são
+/// vizinhas e troca seco quando não são (salto, repaginação).
+library;
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/container/domain/models/spine.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart';
+import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:meta/meta.dart' show internal;
+
+/// A mola da virada por arraste (a do `ScrollPhysics`).
+final SpringDescription kPageTurnSpring = SpringDescription.withDampingRatio(
+  mass: 0.5,
+  stiffness: 100,
+  ratio: 1.1,
+);
+
+/// Quanto o arraste anda, no máximo, na borda do livro (fração da largura).
+const double kEdgeResistance = 0.15;
+
+/// Uma virada na tela: a vista que sai, a que entra (vazia: borda do livro
+/// ou vizinha sem snapshot — o arraste resiste e volta) e o sentido de
+/// leitura.
+final class _Turn {
+  _Turn({
+    required this.outgoing,
+    required this.incoming,
+    required this.forward,
+    required this.completing,
+  });
+
+  final List<PageKey> outgoing;
+  final List<PageKey> incoming;
+
+  /// Para a vista seguinte (em ordem de leitura).
+  final bool forward;
+
+  /// Termina na [incoming] (`false`: volta à [outgoing]).
+  final bool completing;
+}
+
+/// As vistas montadas pela sessão: anterior, atual e seguinte.
+typedef _Views = ({
+  List<PageKey> previous,
+  List<PageKey> view,
+  List<PageKey> next,
+});
+
+const _Views _noViews = (previous: [], view: [], next: []);
+
+/// A vista paginada (interna: o app usa o `GalleyReader`).
+@internal
+class GalleyPagedView extends StatefulWidget {
+  /// Vista de [controller] em [size] (a área do leitor).
+  const GalleyPagedView({
+    super.key,
+    required this.controller,
+    required this.size,
+    this.transition = PageTransitions.slide,
+    this.edgeTaps,
+    this.onTap,
+    this.overlays = const [],
+    this.turnDuration = const Duration(milliseconds: 280),
+  });
+
+  /// O controller do leitor.
+  final GalleyController controller;
+
+  /// A área do leitor (já saneada: finita e ≥ 0).
+  final Size size;
+
+  /// A transição das viradas.
+  final PageTransition transition;
+
+  /// As zonas de toque nas bordas (`null`: desligadas).
+  final EdgeTapZones? edgeTaps;
+
+  /// Toque fora das zonas, na posição local.
+  final ValueChanged<Offset>? onTap;
+
+  /// Camadas do SP7.
+  final List<PageOverlay> overlays;
+
+  /// Duração da virada por toque ou pelo app.
+  final Duration turnDuration;
+
+  @override
+  State<GalleyPagedView> createState() => _GalleyPagedViewState();
+}
+
+class _GalleyPagedViewState extends State<GalleyPagedView>
+    with SingleTickerProviderStateMixin {
+  late ReaderEngine _engine;
+  PageStore? _pages;
+  StreamSubscription<void>? _pagesSub;
+  late final AnimationController _anim = AnimationController.unbounded(
+    vsync: this,
+  )..addListener(_onTick);
+
+  /// A vista parada na tela (fora de uma virada, a que se vê).
+  List<PageKey> _rest = const [];
+
+  /// A virada em animação.
+  _Turn? _turn;
+
+  /// Conta as animações: a que terminou depois de superada é ignorada.
+  int _animation = 0;
+
+  /// Arraste em andamento: a vista arrastada e quanto andou (px, positivo
+  /// = para a seguinte).
+  bool _dragging = false;
+  List<PageKey> _dragOut = const [];
+  double _drag = 0;
+
+  final Map<PageKey, GlobalKey> _boxes = {};
+  bool _geometryQueued = false;
+  bool _changeQueued = false;
+
+  ReaderSession? get _session => _engine.session;
+
+  bool get _rtl => _engine.direction == PageProgressionDirection.rtl;
+
+  bool get _instant =>
+      identical(widget.transition, PageTransitions.none) ||
+      widget.turnDuration <= Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen(widget.controller);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(GalleyPagedView old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) {
+      _unlisten(old.controller);
+      _listen(widget.controller);
+      _sync();
+    }
+  }
+
+  @override
+  void dispose() {
+    _unlisten(widget.controller);
+    _anim.dispose();
+    super.dispose();
+  }
+
+  void _listen(GalleyController c) {
+    _engine = readerEngineOf(c);
+    c.addListener(_onChange);
+    _engine.addListener(_onEngine);
+    _subscribePages();
+  }
+
+  void _unlisten(GalleyController c) {
+    c.removeListener(_onChange);
+    _engine.removeListener(_onEngine);
+    unawaited(_pagesSub?.cancel());
+    _pagesSub = null;
+    _pages = null;
+  }
+
+  void _subscribePages() {
+    final pages = _engine.pages;
+    if (identical(pages, _pages)) return;
+    unawaited(_pagesSub?.cancel());
+    _pages = pages;
+    _pagesSub = pages?.changes.listen((_) => _onChange());
+    // Outro livro (ou nenhum): as chaves da vista eram do anterior.
+    _finish();
+    _dragging = false;
+    _dragOut = const [];
+    _rest = const [];
+    _boxes.clear();
+  }
+
+  void _onEngine() {
+    _subscribePages();
+    _onChange();
+  }
+
+  /// Estado, partes ou snapshots mudaram: confere a vista e reconstrói (no
+  /// meio do `build` de outro widget, depois do quadro).
+  void _onChange() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_changeQueued) return;
+      _changeQueued = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _changeQueued = false;
+        _onChange();
+      });
+      return;
+    }
+    setState(_sync);
+  }
+
+  void _onTick() {
+    if (mounted) setState(() {});
+  }
+
+  // ------------------------------------------------------------ vistas
+
+  _Views _views() {
+    final session = _session;
+    final current = session?.currentPage;
+    if (session == null || current == null) return _noViews;
+    final mounted = session.mountedPages;
+    final i = mounted.indexOf(current);
+    if (i < 0) return (previous: const [], view: [current], next: const []);
+    final cv = session.currentView;
+    final count = math.max(
+      1,
+      (cv.left == null ? 0 : 1) + (cv.right == null ? 0 : 1),
+    );
+    final end = math.min(mounted.length, i + count);
+    return (
+      previous: mounted.sublist(0, i),
+      view: mounted.sublist(i, end),
+      next: mounted.sublist(end),
+    );
+  }
+
+  /// Confere a vista parada com a página na tela da sessão: igual, nada;
+  /// vizinha, anima a virada; outra (salto, repaginação), troca seco.
+  /// Durante o arraste, nada troca (a página arrastada fica).
+  void _sync() {
+    if (_dragging) return;
+    final session = _session;
+    if (session == null) {
+      _finish();
+      _rest = const [];
+      return;
+    }
+    final views = _views();
+    final view = views.view;
+    final turn = _turn;
+    if (turn != null) {
+      // A virada em curso já mira nesta vista.
+      if (turn.completing &&
+          view.isNotEmpty &&
+          turn.incoming.isNotEmpty &&
+          view.first == turn.incoming.first) {
+        return;
+      }
+      if (!turn.completing &&
+          view.isNotEmpty &&
+          view.first == turn.outgoing.first) {
+        return;
+      }
+      _finish();
+    }
+    if (view.isEmpty) {
+      // Abrindo ou livro sem páginas: o que estava fica (ou o fundo).
+      if (session.currentPage == null && session.state.status is ReaderReady) {
+        _rest = const [];
+      }
+      return;
+    }
+    if (_rest.isEmpty || _rest.first == view.first) {
+      _rest = view;
+      return;
+    }
+    final from = _rest;
+    final forward =
+        views.previous.isNotEmpty && views.previous.first == from.first;
+    final backward = views.next.isNotEmpty && views.next.first == from.first;
+    if ((!forward && !backward) || _instant) {
+      _rest = view;
+      return;
+    }
+    _turn = _Turn(
+      outgoing: from,
+      incoming: view,
+      forward: forward,
+      completing: true,
+    );
+    _rest = view;
+    _anim.value = 0;
+    final token = ++_animation;
+    unawaited(
+      _anim
+          .animateTo(1, duration: widget.turnDuration, curve: Curves.easeOut)
+          .then((_) => _settled(token)),
+    );
+  }
+
+  /// Termina a virada em curso na hora (outra troca ou outro arraste).
+  void _finish() {
+    final turn = _turn;
+    if (turn == null) return;
+    _animation++;
+    _anim.stop();
+    _turn = null;
+    _rest = turn.completing ? turn.incoming : turn.outgoing;
+  }
+
+  void _settled(int token) {
+    if (!mounted || token != _animation) return;
+    setState(() {
+      _finish();
+      _sync();
+    });
+  }
+
+  // ------------------------------------------------------------ gestos
+
+  ReaderSession? _interact(InteractionKind kind) {
+    final session = _session;
+    session?.reportInteraction(kind);
+    return session;
+  }
+
+  void _onTapUp(TapUpDetails details) {
+    final session = _interact(InteractionKind.tap);
+    final p = details.localPosition;
+    final zones = widget.edgeTaps;
+    final width = widget.size.width;
+    if (zones != null && session != null && width > 0) {
+      final f = zones.fraction.isFinite ? zones.fraction.clamp(0.0, 0.5) : 0.0;
+      final band = f * width;
+      final left = p.dx < band;
+      final right = p.dx > width - band;
+      if (left || right) {
+        // Esquerda volta e direita avança; em `rtl`, o contrário.
+        final forward = right != _rtl;
+        unawaited(session.turn(forward ? 1 : -1, PageChangeOrigin.gesture));
+        return;
+      }
+    }
+    widget.onTap?.call(p);
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    _interact(InteractionKind.drag);
+    setState(() {
+      _finish();
+      _sync();
+      _finish();
+      _dragging = _rest.isNotEmpty && _session != null;
+      _dragOut = _rest;
+      _drag = 0;
+    });
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    if (!_dragging) return;
+    final dx = details.delta.dx;
+    if (!dx.isFinite) return;
+    setState(() => _drag += _rtl ? dx : -dx);
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final vx = details.velocity.pixelsPerSecond.dx;
+    _release(_rtl ? vx : -vx);
+  }
+
+  void _onDragCancel() => _release(0);
+
+  /// Solta o arraste com velocidade [velocity] (px/s, positiva = para a
+  /// seguinte): completa com um arremesso no sentido do arraste ou com
+  /// metade andada; senão volta. Na borda do livro (ou vizinha sem
+  /// snapshot), sempre volta.
+  void _release(double velocity) {
+    if (!_dragging) return;
+    final width = widget.size.width;
+    final drag = _drag;
+    final out = _dragOut;
+    _dragging = false;
+    _dragOut = const [];
+    _drag = 0;
+    if (drag == 0 || width <= 0 || out.isEmpty) {
+      setState(_sync);
+      return;
+    }
+    final forward = drag > 0;
+    final incoming = _incomingFor(out, forward: forward);
+    final v = velocity.isFinite ? velocity : 0.0;
+    final distance = drag.abs() / width;
+    final bool complete;
+    final double start;
+    if (incoming == null) {
+      complete = false;
+      start = _resisted(distance);
+    } else {
+      start = math.min(1, distance);
+      complete = v.abs() >= kMinFlingVelocity
+          ? (v > 0) == forward
+          : distance >= 0.5;
+    }
+    final turn = _Turn(
+      outgoing: out,
+      incoming: incoming ?? const [],
+      forward: forward,
+      completing: complete,
+    );
+    setState(() {
+      _turn = turn;
+      _rest = complete ? turn.incoming : out;
+    });
+    if (complete) {
+      unawaited(_session?.turn(forward ? 1 : -1, PageChangeOrigin.gesture));
+    }
+    if (!mounted || !identical(_turn, turn)) return;
+    if (_instant) {
+      setState(() {
+        _finish();
+        _sync();
+      });
+      return;
+    }
+    final token = ++_animation;
+    final simulation = SpringSimulation(
+      kPageTurnSpring,
+      start,
+      complete ? 1 : 0,
+      (forward ? v : -v) / width,
+    );
+    _anim.value = start;
+    unawaited(_anim.animateWith(simulation).then((_) => _settled(token)));
+  }
+
+  /// A vista vizinha de [out] no sentido dado, se a sessão ainda está nela
+  /// e todas as páginas da vizinha já têm snapshot; senão `null` (resiste).
+  List<PageKey>? _incomingFor(List<PageKey> out, {required bool forward}) {
+    final pages = _pages;
+    if (pages == null) return null;
+    final views = _views();
+    if (views.view.isEmpty || views.view.first != out.first) return null;
+    final incoming = forward ? views.next : views.previous;
+    if (incoming.isEmpty) return null;
+    for (final k in incoming) {
+      if (pages.snapshotOf(k) == null) return null;
+    }
+    return incoming;
+  }
+
+  static double _resisted(double distance) => kEdgeResistance * _tanh(distance);
+
+  static double _tanh(double x) {
+    final e = math.exp(-2 * x.abs());
+    final t = (1 - e) / (1 + e);
+    return x < 0 ? -t : t;
+  }
+
+  // ------------------------------------------------------------ montagem
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.size;
+    final context0 = _engine.paintContext;
+    final background = Color(context0.fallbackBackground);
+    final layout = layoutConfigOf(
+      widget.controller.layout,
+      size.width,
+      size.height,
+    );
+    final spread = widget.controller.layout.mode == ReadingMode.spread;
+    final used = <PageKey>{};
+    Widget view(List<PageKey> keys) => _view(
+      keys,
+      size: size,
+      layout: layout,
+      spread: spread,
+      background: background,
+      used: used,
+    );
+
+    Widget content;
+    if (_dragging && _dragOut.isNotEmpty) {
+      final forward = _drag >= 0;
+      final width = size.width;
+      final distance = width > 0 ? _drag.abs() / width : 0.0;
+      final incoming = _drag == 0
+          ? null
+          : _incomingFor(_dragOut, forward: forward);
+      content = _compose(
+        outgoing: view(_dragOut),
+        incoming: incoming == null
+            ? ColoredBox(color: background)
+            : view(incoming),
+        forward: forward,
+        progress: incoming == null
+            ? _resisted(distance)
+            : math.min(1.0, distance),
+      );
+    } else if (_turn case final turn?) {
+      content = _compose(
+        outgoing: view(turn.outgoing),
+        incoming: turn.incoming.isEmpty
+            ? ColoredBox(color: background)
+            : view(turn.incoming),
+        forward: turn.forward,
+        progress: _anim.value,
+      );
+    } else {
+      content = view(_rest);
+    }
+    _boxes.removeWhere((k, _) => !used.contains(k));
+    _queueGeometry();
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
+      onTapUp: _onTapUp,
+      onHorizontalDragStart: _onDragStart,
+      onHorizontalDragUpdate: _onDragUpdate,
+      onHorizontalDragEnd: _onDragEnd,
+      onHorizontalDragCancel: _onDragCancel,
+      child: ClipRect(
+        child: ColoredBox(
+          color: background,
+          child: SizedBox.fromSize(size: size, child: content),
+        ),
+      ),
+    );
+  }
+
+  Widget _compose({
+    required Widget outgoing,
+    required Widget incoming,
+    required bool forward,
+    required double progress,
+  }) {
+    // Direção na tela: em `rtl`, a seguinte é para trás.
+    final direction = forward != _rtl
+        ? PageTurnDirection.forward
+        : PageTurnDirection.backward;
+    final p = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
+    return widget.transition.build(
+      context,
+      outgoing: outgoing,
+      incoming: incoming,
+      direction: direction,
+      progress: p,
+    );
+  }
+
+  /// Uma vista: a página na área toda, ou o par lado a lado (a que abre à
+  /// esquerda; à direita em `rtl`) com o fundo no lado vazio.
+  Widget _view(
+    List<PageKey> keys, {
+    required Size size,
+    required LayoutConfig layout,
+    required bool spread,
+    required Color background,
+    required Set<PageKey> used,
+  }) {
+    if (keys.isEmpty) return ColoredBox(color: background);
+    if (!spread) {
+      return _page(keys.first, size, background, used);
+    }
+    final pageSize = Size(math.min(layout.pageWidth, size.width), size.height);
+    final gap = math.max(0.0, size.width - 2 * pageSize.width);
+    final open = keys.first;
+    final close = keys.length > 1 ? keys[1] : null;
+    final (left, right) = _rtl ? (close, open) : (open, close);
+    Widget side(PageKey? k) => k == null
+        ? SizedBox.fromSize(
+            size: pageSize,
+            child: ColoredBox(color: background),
+          )
+        : _page(k, pageSize, background, used);
+    return Row(
+      // Lados físicos (o `rtl` do livro já trocou o par acima).
+      textDirection: TextDirection.ltr,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        side(left),
+        SizedBox(width: gap),
+        side(right),
+      ],
+    );
+  }
+
+  /// Uma página na caixa [slot]: o `Picture` é desenhado sem escala, na
+  /// caixa do tamanho da página (o do snapshot; numa repaginação, a antiga
+  /// fica até a nova, recortada ou com o fundo em volta).
+  Widget _page(PageKey key, Size slot, Color background, Set<PageKey> used) {
+    final pages = _pages;
+    final pictures = _engine.pictures;
+    final images = _engine.images;
+    if (pages == null || pictures == null || images == null) {
+      return SizedBox.fromSize(
+        size: slot,
+        child: ColoredBox(color: background),
+      );
+    }
+    final snapshot = pages.snapshotOf(key);
+    final pageSize = snapshot?.pageSize ?? slot;
+    // Uma chave global por página (a página que entra vira a parada sem
+    // recriar o RenderObject); nunca duas vezes no mesmo quadro.
+    final box = used.add(key) ? _boxes.putIfAbsent(key, GlobalKey.new) : null;
+    return SizedBox.fromSize(
+      size: slot,
+      child: ClipRect(
+        child: ColoredBox(
+          color: background,
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: pageSize.width,
+            maxWidth: pageSize.width,
+            minHeight: pageSize.height,
+            maxHeight: pageSize.height,
+            child: RepaintBoundary(
+              key: box,
+              child: GalleyPage(
+                snapshot: snapshot,
+                pictures: pictures,
+                images: images,
+                paint: _engine.paintContext,
+                overlays: widget.overlays,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------ geometria
+
+  /// Depois do quadro, registra na sessão onde cada página está na área do
+  /// leitor (a cada layout e a cada quadro de animação).
+  void _queueGeometry() {
+    if (_geometryQueued) return;
+    _geometryQueued = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _geometryQueued = false;
+      if (!mounted) return;
+      final session = _session;
+      final root = context.findRenderObject();
+      if (session == null || root is! RenderBox || !root.attached) return;
+      final out = <(PageKey, Rect)>[];
+      for (final MapEntry(:key, :value) in _boxes.entries) {
+        final box = value.currentContext?.findRenderObject();
+        if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+        try {
+          final rect = MatrixUtils.transformRect(
+            box.getTransformTo(root),
+            Offset.zero & box.size,
+          );
+          out.add((key, rect));
+        } on Object {
+          // Fora da árvore no meio de uma troca: fica de fora.
+        }
+      }
+      session.setViewGeometry(out);
+    });
+  }
+}
