@@ -418,6 +418,17 @@ void main() {
         }
         expect(h.state.status, isA<ReaderReady>());
         expect(h.diagnostics(DiagnosticCodes.readerPaintFailed), isEmpty);
+        // A primeira época (o capítulo 0 da abertura) saiu de uso e foi
+        // liberada de fato: a paleta dela não existe mais no worker.
+        final paginator = readerPaginatorOf(h.controller)!;
+        expect(paginator.liveEpochs, isNot(contains(1)));
+        await expectLater(inner.colors(0, 1), throwsA(isA<StateError>()));
+        // A vigente da página na tela ainda responde.
+        final current = h.engine.pages!.snapshotOf(h.currentPage!)!.content;
+        await expectLater(
+          inner.colors(current.start.spineIndex, current.styleEpoch),
+          completes,
+        );
         expect(
           inner.liveEpochs,
           lessThanOrEqualTo(12),
