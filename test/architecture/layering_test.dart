@@ -43,8 +43,6 @@ String? _resolve(String fromPath, String uri) {
 /// `domain/` pode repetir isso (pendência: virar injeção de dependência).
 const _domainComDataPermitido = {
   'lib/src/features/container/domain/epub_book.dart',
-  // Carrega o `ZipLimits` (data/) da abertura original.
-  'lib/src/features/container/domain/epub_origin.dart',
 };
 
 void main() {

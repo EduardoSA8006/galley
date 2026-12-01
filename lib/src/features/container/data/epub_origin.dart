@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import '../data/zip/zip_limits.dart';
+import 'zip/zip_limits.dart';
 
 /// De onde o livro foi aberto, para o worker em isolate reabri-lo.
 ///

@@ -18,7 +18,7 @@ import '../data/zip/byte_source.dart';
 import '../data/zip/zip_archive.dart';
 import '../data/zip/zip_entry.dart';
 import '../data/zip/zip_limits.dart';
-import 'epub_origin.dart';
+import '../data/epub_origin.dart';
 import 'models/epub_metadata.dart';
 import 'models/manifest.dart';
 import 'models/navigation.dart';

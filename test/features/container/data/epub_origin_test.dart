@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
-import 'package:galley/src/features/container/domain/epub_origin.dart';
+import 'package:galley/src/features/container/data/epub_origin.dart';
 
-import '../../support/epub_builder.dart';
+import '../../../support/epub_builder.dart';
 
 Uint8List _epub() => buildEpub({
   'OEBPS/content.opf':
