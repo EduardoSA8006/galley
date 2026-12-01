@@ -2181,8 +2181,25 @@ final class FlowLayouter {
     var solid = false;
     // Algo começa nesta página (texto, imagem, caixa decorada nova).
     var fresh = false;
-    paragraphs.addAll(out.paragraphs);
-    _addPositions(positions, out, originLeft, originTop - _pageTop);
+    // Primeiro índice de cada parágrafo em [paragraphs] (o que os trechos
+    // recebem); trechos cujo parágrafo ainda não entrou ficam para o fim.
+    final index = Map<MeasuredParagraph, int>.identity();
+    var pending = 0;
+    void addParagraphs(List<MeasuredParagraph> list) {
+      for (final m in list) {
+        index[m] ??= paragraphs.length;
+        paragraphs.add(m);
+      }
+    }
+
+    addParagraphs(out.paragraphs);
+    pending += _addPositions(
+      positions,
+      out,
+      originLeft,
+      originTop - _pageTop,
+      index,
+    );
     while (stack.isNotEmpty) {
       final top = stack.last;
       if (top.index >= top.out.entries.length) {
@@ -2211,8 +2228,14 @@ final class FlowLayouter {
               entry.dy +
               (here ? _pageShiftV(entry, top.dy + entry.dy, height) : 0.0);
           final base = paragraphs.length;
-          paragraphs.addAll(fragment.paragraphs);
-          _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
+          addParagraphs(fragment.paragraphs);
+          pending += _addPositions(
+            positions,
+            fragment,
+            top.dx + dx,
+            top.dy + dy,
+            index,
+          );
           stack.add(
             _Flatten(fragment, top.dx + dx, top.dy + dy, base)..here = here,
           );
@@ -2241,7 +2264,7 @@ final class FlowLayouter {
       PageContent(
         paragraphs: paragraphs,
         items: items,
-        positions: _pagePositions(positions, paragraphs),
+        positions: pending == 0 ? positions : _pagePositions(positions, index),
         clip: LayoutRect(originLeft, originTop, contentWidth, height),
         start:
             _pageStart ??
@@ -2251,17 +2274,14 @@ final class FlowLayouter {
     );
   }
 
-  /// [positions] com o parágrafo medido de cada trecho ([_LayoutSpan])
-  /// trocado pelo índice dele em [paragraphs] (−1, e sem `textStart`, se ele
-  /// não está na página).
+  /// [positions] com o parágrafo medido de cada trecho que ainda o leva
+  /// ([_LayoutSpan]) trocado pelo índice dele na página ([index]: primeiro
+  /// índice de cada parágrafo; −1, e sem `textStart`, se ele não está na
+  /// página).
   static List<PositionSpan> _pagePositions(
     List<PositionSpan> positions,
-    List<MeasuredParagraph> paragraphs,
+    Map<MeasuredParagraph, int> index,
   ) {
-    final index = Map<MeasuredParagraph, int>.identity();
-    for (var i = 0; i < paragraphs.length; i++) {
-      index[paragraphs[i]] ??= i;
-    }
     // As linhas seguidas de um parágrafo apontam o mesmo: confere o último.
     MeasuredParagraph? last;
     var lastIndex = -1;
@@ -2526,33 +2546,66 @@ final class FlowLayouter {
     return items;
   }
 
-  static void _addPositions(
+  /// Acrescenta a [into] as posições de [out] deslocadas de ([dx], [dy]).
+  /// O trecho com parágrafo ([_LayoutSpan]) já na página ([index]: primeiro
+  /// índice de cada parágrafo) sai com o índice dele — o índice final, pois
+  /// a página só acrescenta parágrafos; os outros seguem com o parágrafo,
+  /// para [_pagePositions]. Devolve quantos seguiram.
+  static int _addPositions(
     List<PositionSpan> into,
     _Out out,
     double dx,
     double dy,
+    Map<MeasuredParagraph, int> index,
   ) {
+    var pending = 0;
+    // As linhas seguidas de um parágrafo apontam o mesmo: confere o último.
+    MeasuredParagraph? last;
+    int? lastIndex;
     for (final p in out.positions) {
-      into.add(
-        p is _LayoutSpan
-            ? _LayoutSpan(
-                p.rect.translate(dx, dy),
-                p.node,
-                p.start,
-                p.end,
-                p.measured,
-                p.textStart,
-              )
-            : PositionSpan(
-                p.rect.translate(dx, dy),
-                p.node,
-                p.start,
-                p.end,
-                paragraph: p.paragraph,
-                textStart: p.textStart,
-              ),
-      );
+      if (p is _LayoutSpan) {
+        if (!identical(p.measured, last)) {
+          last = p.measured;
+          lastIndex = index[last];
+        }
+        if (lastIndex != null) {
+          into.add(
+            PositionSpan(
+              p.rect.translate(dx, dy),
+              p.node,
+              p.start,
+              p.end,
+              paragraph: lastIndex,
+              textStart: p.textStart,
+            ),
+          );
+        } else {
+          pending++;
+          into.add(
+            _LayoutSpan(
+              p.rect.translate(dx, dy),
+              p.node,
+              p.start,
+              p.end,
+              p.measured,
+              p.textStart,
+            ),
+          );
+        }
+      } else {
+        into.add(
+          PositionSpan(
+            p.rect.translate(dx, dy),
+            p.node,
+            p.start,
+            p.end,
+            paragraph: p.paragraph,
+            textStart: p.textStart,
+          ),
+        );
+      }
     }
+    return pending;
   }
 
   static PaintItem _moved(PaintItem item, double dx, double dy, int base) =>
