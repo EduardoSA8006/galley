@@ -2,6 +2,7 @@
 /// depois de repaginar (spec §8.6).
 library;
 
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:meta/meta.dart';
 
@@ -14,8 +15,62 @@ import 'package:meta/meta.dart';
 /// leitura porque o nó está em pré-ordem.
 @immutable
 final class DocumentPosition implements Comparable<DocumentPosition> {
-  /// Posição [offset] no nó [node] do item [spineIndex] do spine.
-  const DocumentPosition(this.spineIndex, this.node, this.offset);
+  /// Posição [offset] no nó [node] do item [spineIndex] do spine. [href] é o
+  /// href do item no manifesto, para conferir que o livro é o mesmo; fica fora
+  /// de `==`, `hashCode` e `compareTo`.
+  const DocumentPosition(this.spineIndex, this.node, this.offset, {this.href});
+
+  /// Versão do formato JSON de [toJson] e [fromJson].
+  static const int jsonVersion = 1;
+
+  /// Lê a posição de [json] (o resultado de `jsonDecode` de [toJson]).
+  ///
+  /// Exige um mapa com `v == 1`, inteiros >= 0 em `spine`, `node` e `offset`
+  /// e `href` `String` ou ausente/nulo; senão lança [InvalidPositionException].
+  static DocumentPosition fromJson(Object? json) {
+    if (json is! Map) {
+      throw const InvalidPositionException('posição salva não é um objeto');
+    }
+    if (json['v'] != jsonVersion) {
+      throw InvalidPositionException(
+        'versão de posição não suportada: ${json['v']}',
+      );
+    }
+    int field(String key) {
+      final v = json[key];
+      if (v is! int || v < 0) {
+        throw InvalidPositionException('campo "$key" inválido: $v');
+      }
+      return v;
+    }
+
+    final href = json['href'];
+    if (href != null && href is! String) {
+      throw InvalidPositionException('campo "href" inválido: $href');
+    }
+    return DocumentPosition(
+      field('spine'),
+      field('node'),
+      field('offset'),
+      href: href as String?,
+    );
+  }
+
+  /// Item do spine no manifesto (`null` se desconhecido).
+  final String? href;
+
+  /// Cópia desta posição com [href] trocado.
+  DocumentPosition withHref(String? href) =>
+      DocumentPosition(spineIndex, node, offset, href: href);
+
+  /// Forma JSON estável e versionada (`v: 1`).
+  Map<String, Object?> toJson() => {
+    'v': jsonVersion,
+    'spine': spineIndex,
+    'href': href,
+    'node': node,
+    'offset': offset,
+  };
 
   /// Item do spine.
   final int spineIndex;
