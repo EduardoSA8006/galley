@@ -17,9 +17,7 @@ final class HyphenatorPool {
 
   final Future<Hyphenator?> Function(String key) _build;
 
-  /// Chave → hifenizador montado. O pool é pensado como único por processo;
-  /// o catálogo também recebe cada um (`adopt`).
-  final Map<String, Hyphenator> _cache = {};
+  /// Cache do processo = o [HyphenationCatalog] (fonte única).
 
   /// Montagens em andamento, para não duplicar pedidos concorrentes.
   final Map<String, Future<void>> _pending = {};
@@ -40,17 +38,14 @@ final class HyphenatorPool {
     };
     await Future.wait([
       for (final key in keys)
-        if (!_cache.containsKey(key)) _pending[key] ??= _make(key),
+        if (HyphenationCatalog.peek(key) == null) _pending[key] ??= _make(key),
     ]);
   }
 
   Future<void> _make(String key) async {
     try {
       final h = await _build(key);
-      if (h != null) {
-        HyphenationCatalog.adopt(key, h);
-        _cache[key] = h;
-      }
+      if (h != null) HyphenationCatalog.adopt(key, h);
     } finally {
       _pending.remove(key);
     }
@@ -62,11 +57,10 @@ final class HyphenatorPool {
   Hyphenator? lookup(String tag) {
     final key = HyphenationCatalog.patternKeyOf(tag);
     if (key == null) return null;
-    final cached = _cache[key];
+    final cached = HyphenationCatalog.peek(key);
     if (cached != null) return cached;
     _syncBuilds++;
-    final h = HyphenationCatalog.buildForKey(key);
-    HyphenationCatalog.adopt(key, h);
-    return _cache[key] = h;
+    HyphenationCatalog.adopt(key, HyphenationCatalog.buildForKey(key));
+    return HyphenationCatalog.peek(key);
   }
 }

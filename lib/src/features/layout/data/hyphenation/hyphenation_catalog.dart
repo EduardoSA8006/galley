@@ -4,6 +4,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
+
 import 'package:galley/src/features/layout/data/hyphenation/hyph_de_1996.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_en_us.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_es.dart';
@@ -42,6 +44,13 @@ abstract final class HyphenationCatalog {
       _ => null,
     };
   }
+
+  /// Hifenizador já montado para [key], ou `null` (não monta).
+  static Hyphenator? peek(String key) => _built[key];
+
+  /// Esvazia o cache do processo; só para testes.
+  @visibleForTesting
+  static void resetForTest() => _built.clear();
 
   /// Registra [h], já montado (ex.: num isolate), como o hifenizador de
   /// [key], se ainda não houver um; o existente prevalece.
