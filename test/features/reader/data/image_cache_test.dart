@@ -61,9 +61,13 @@ class _Hook implements GalleyImageDecoder {
   _Hook(this.onDecode);
   final Future<ui.Image?> Function() onDecode;
   int calls = 0;
+  bool handlesThrows = false;
 
   @override
-  bool handles(String? mediaType) => mediaType == 'image/avif';
+  bool handles(String? mediaType) {
+    if (handlesThrows) throw StateError('handles');
+    return mediaType == 'image/avif';
+  }
 
   @override
   Future<ui.Image?> decode(
@@ -191,10 +195,99 @@ void main() {
       );
       expect(await c.request('a.avif', 4, 4), isNull);
       expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
-      late.complete(await _fakeImage(2, 2));
+      final lateImage = await _fakeImage(2, 2);
+      late.complete(lateImage);
       await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(lateImage.debugDisposed, isTrue);
       expect(c.bytes, 0);
       c.dispose();
+    });
+  });
+
+  testWidgets('handles que lança conta como false: o Flutter tenta', (t) async {
+    await t.runAsync(() async {
+      final hook = _Hook(() async => null)..handlesThrows = true;
+      final c = make(
+        {'a.avif': _png(2, 2)},
+        decoder: hook,
+        types: {'a.avif': 'image/avif'},
+      );
+      expect(await c.request('a.avif', 2, 2), isNotNull);
+      expect(hook.calls, 0);
+      c.dispose();
+    });
+  });
+
+  testWidgets('prazo estourado no codec do Flutter: null, 1 diagnóstico, não '
+      'vira falha permanente', (t) async {
+    await t.runAsync(() async {
+      final files = {'a.png': _png(64, 64)};
+      final slow = make(files, timeout: Duration.zero);
+      expect(await slow.request('a.png', 64, 64), isNull);
+      expect(await slow.request('a.png', 64, 64), isNull);
+      expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
+      expect(slow.bytes, 0);
+      // O resultado tardio não entra no cache nem lança.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(slow.bytes, 0);
+      slow.dispose();
+    });
+  });
+
+  testWidgets('read que lança uma vez: a próxima tentativa funciona', (
+    t,
+  ) async {
+    await t.runAsync(() async {
+      var n = 0;
+      final c = DecodedImageCache(
+        read: (_) async {
+          if (n++ == 0) throw StateError('io');
+          return _png(2, 2);
+        },
+        sink: sink,
+      );
+      expect(await c.request('a.png', 2, 2), isNull);
+      expect(await c.request('a.png', 2, 2), isNotNull);
+      expect(codes(), [DiagnosticCodes.layoutImageUnreadable]);
+      c.dispose();
+    });
+  });
+
+  testWidgets('clear limpa as falhas: o caminho volta a ser tentado', (
+    t,
+  ) async {
+    await t.runAsync(() async {
+      final files = <String, Uint8List?>{'a.png': null};
+      final c = make(files);
+      expect(await c.request('a.png', 2, 2), isNull);
+      files['a.png'] = _png(2, 2);
+      expect(await c.request('a.png', 2, 2), isNull);
+      c.clear();
+      expect(await c.request('a.png', 2, 2), isNotNull);
+      expect(codes(), hasLength(1));
+      c.dispose();
+    });
+  });
+
+  testWidgets('dispose durante a decodificação do gancho: imagem tardia '
+      'liberada, sem diagnóstico', (t) async {
+    await t.runAsync(() async {
+      final gate = Completer<ui.Image?>();
+      final hook = _Hook(() => gate.future);
+      final c = make(
+        {'a.avif': Uint8List(8)},
+        decoder: hook,
+        types: {'a.avif': 'image/avif'},
+      );
+      final f = c.request('a.avif', 3, 3);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(hook.calls, 1);
+      c.dispose();
+      final img = await _fakeImage(3, 3);
+      gate.complete(img);
+      expect(await f, isNull);
+      expect(img.debugDisposed, isTrue);
+      expect(codes(), isEmpty);
     });
   });
 
@@ -298,12 +391,13 @@ void main() {
 
   testWidgets('pedido de 10000x10000 fica com lado <= 4096', (t) async {
     await t.runAsync(() async {
-      final c = make({'a.png': _png(2, 2)});
+      const cap = 4 * 1024 * 1024;
+      final c = make({'a.png': _png(2, 2)}, maxBytes: cap);
       final img = await c.request('a.png', 10000, 10000);
       expect(img, isNotNull);
       expect(img!.width, lessThanOrEqualTo(kMaxDecodeSide));
       expect(img.height, lessThanOrEqualTo(kMaxDecodeSide));
-      expect(c.bytes, lessThanOrEqualTo(kImageCacheMaxBytes));
+      expect(c.bytes, lessThanOrEqualTo(cap));
       expect(identical(c.lookup('a.png', 10000, 10000), img), isTrue);
       c.dispose();
     });

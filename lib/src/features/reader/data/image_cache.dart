@@ -29,7 +29,9 @@ abstract interface class GalleyImageDecoder {
   bool handles(String? mediaType);
 
   /// Decodifica [bytes] em [targetWidth] × [targetHeight] px, ou devolve
-  /// `null` (o Flutter tenta). Quem recebe a imagem passa a ser o dono dela.
+  /// `null` (o Flutter tenta). A imagem devolvida passa a ser do cache: ele a
+  /// guarda e dá `dispose` ao despejá-la; o gancho não a usa nem a libera
+  /// depois de devolvê-la.
   Future<ui.Image?> decode(
     Uint8List bytes, {
     required String path,
@@ -116,6 +118,10 @@ final class DecodedImageCache {
   }
 
   /// Imagem já decodificada, ou `null` (e marca como recente).
+  ///
+  /// A imagem é emprestada do cache: vale para uso síncrono (gravar o
+  /// `Picture`); não chame `dispose` nela, o cache é o dono e a libera ao
+  /// despejá-la, em [clear] ou em [dispose].
   ui.Image? lookup(String path, int width, int height) {
     if (_disposed) return null;
     return _touch(_key(path, width, height));
@@ -129,6 +135,8 @@ final class DecodedImageCache {
 
   /// Decodifica (ou devolve do cache) a imagem de [path] em [width] × [height]
   /// px físicos; `null` se não puder. Nunca lança.
+  ///
+  /// A imagem é emprestada do cache (ver [lookup]): não chame `dispose` nela.
   Future<ui.Image?> request(String path, int width, int height) {
     if (_disposed || _failed.contains(path)) return Future.value();
     final key = _key(path, width, height);
@@ -159,12 +167,26 @@ final class DecodedImageCache {
         );
         return null;
       }
-      final bytes = await _read(path);
+      final Uint8List? bytes;
+      try {
+        bytes = await _read(path);
+      } on Object catch (e) {
+        // E/S passageira: não marca o caminho como falho para sempre.
+        return _fail(path, 'leitura falhou: $e', permanent: false);
+      }
       if (_disposed) return null;
       if (bytes == null || bytes.isEmpty) return _fail(path, 'recurso ausente');
       ui.Image? image;
       final hook = _decoder;
-      if (hook != null && hook.handles(type)) {
+      var hookHandles = false;
+      if (hook != null) {
+        try {
+          hookHandles = hook.handles(type);
+        } on Object {
+          hookHandles = false;
+        }
+      }
+      if (hook != null && hookHandles) {
         image = await _viaHook(hook, bytes, key, type);
         if (_disposed) {
           image?.dispose();
@@ -184,6 +206,9 @@ final class DecodedImageCache {
       }
       _insert(key, image);
       return image;
+    } on TimeoutException {
+      // Codec lento: pode dar certo depois, não é falha determinística.
+      return _fail(path, 'prazo de decodificação estourou', permanent: false);
     } on Object catch (e) {
       return _fail(path, '$e');
     }
@@ -234,28 +259,48 @@ final class DecodedImageCache {
     }
   }
 
+  /// Decodifica pelo Flutter. `null` = decodificação falhou de verdade;
+  /// [TimeoutException] = prazo estourado (o resultado tardio é liberado).
   Future<ui.Image?> _viaFlutter(Uint8List bytes, _Key key) async {
-    ui.Codec? codec;
+    final codecFuture = ui.instantiateImageCodec(
+      bytes,
+      targetWidth: key.width,
+      targetHeight: key.height,
+    );
+    final ui.Codec codec;
     try {
-      // Imagem hostil que trava o codec não prende o pedido para sempre.
-      codec = await ui
-          .instantiateImageCodec(
-            bytes,
-            targetWidth: key.width,
-            targetHeight: key.height,
-          )
-          .timeout(_decoderTimeout);
-      final frame = await codec.getNextFrame().timeout(_decoderTimeout);
+      codec = await codecFuture.timeout(_decoderTimeout);
+    } on TimeoutException {
+      // Codec tardio: nunca fica órfão (memória nativa).
+      unawaited(
+        codecFuture.then<void>((c) => c.dispose(), onError: (Object _) {}),
+      );
+      rethrow;
+    } on Object {
+      return null;
+    }
+    final frameFuture = codec.getNextFrame();
+    try {
+      final frame = await frameFuture.timeout(_decoderTimeout);
       return frame.image;
+    } on TimeoutException {
+      unawaited(
+        frameFuture.then<void>(
+          (f) => f.image.dispose(),
+          onError: (Object _) {},
+        ),
+      );
+      rethrow;
     } on Object {
       return null;
     } finally {
-      codec?.dispose();
+      codec.dispose();
     }
   }
 
-  ui.Image? _fail(String path, String detail) {
-    _failed.add(path);
+  ui.Image? _fail(String path, String detail, {bool permanent = true}) {
+    if (_disposed) return null;
+    if (permanent) _failed.add(path);
     _report(
       _reportedUnreadable,
       path,
@@ -307,13 +352,15 @@ final class DecodedImageCache {
     if (!_arrivals.isClosed) _arrivals.add(key.path);
   }
 
-  /// Descarta todas as imagens guardadas.
+  /// Descarta todas as imagens guardadas e esquece as falhas (os caminhos
+  /// voltam a ser tentados; o diagnóstico continua sendo um por caminho).
   void clear() {
     for (final i in _images.values) {
       i.dispose();
     }
     _images.clear();
     _bytes = 0;
+    _failed.clear();
   }
 
   /// Libera o cache; pedidos em andamento têm o resultado descartado.
