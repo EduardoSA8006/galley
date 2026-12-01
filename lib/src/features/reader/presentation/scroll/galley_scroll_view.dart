@@ -848,6 +848,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// Uma rolagem está em curso (entre o início e o fim notificados).
   bool _scrolling = false;
 
+  /// O usuário rolou (início ou passo de rolagem notificado) desde o
+  /// último topo informado.
+  bool _userMoved = false;
+
+  /// A origem do último topo informado: um relayout sem interação (um
+  /// capítulo ficando exato, a área mudando) que refina a posição herda a
+  /// origem do movimento que a causou, em vez de inventar um gesto.
+  PageChangeOrigin _lastOrigin = PageChangeOrigin.program;
+
   /// Uma ação de rolar da semântica está rolando agora (o início de
   /// rolagem notificado dentro dela é de acessibilidade).
   bool _semanticsScroll = false;
@@ -905,7 +914,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _pagesSub = _layoutSub = null;
     _session = null;
     _strips = null;
-    _jump = _program = _accessibility = _scrolling = false;
+    _jump = _program = _accessibility = _scrolling = _userMoved = false;
     _reported = null;
     _reportedKeys = const [];
   }
@@ -1123,17 +1132,28 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       if (near == null) return;
       keys = [near];
     }
+    final interaction = _program || _userMoved || _scrolling;
+    // Relayout sem interação (um capítulo vizinho ficando exato, a área
+    // mudando antes do reconfigure) com um pedido do app esperando: o
+    // topo não é um pedido real, e informá-lo cancelaria o `goTo`.
+    if (!interaction && session.hasPendingRequest) return;
     final origin = _program
         ? PageChangeOrigin.program
         : _accessibility
         ? PageChangeOrigin.accessibility
-        : PageChangeOrigin.gesture;
+        : interaction
+        ? PageChangeOrigin.gesture
+        : _lastOrigin;
     _program = false;
-    // A rolagem por acessibilidade terminou: o topo dela já foi informado.
-    if (!_scrolling) _accessibility = false;
+    if (!_scrolling) {
+      // A rolagem terminou: o topo dela já foi informado.
+      _accessibility = false;
+      _userMoved = false;
+    }
     if (top == _reported && listEquals(keys, _reportedKeys)) return;
     _reported = top;
     _reportedKeys = keys;
+    _lastOrigin = origin;
     session.focusScroll(top, keys, origin: origin);
   }
 
@@ -1192,12 +1212,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           // rolagem que começa é do usuário — pela acessibilidade, se vem
           // de uma ação de rolar da semântica ([_semanticScroll]).
           _scrolling = true;
+          _userMoved = true;
           _accessibility = _semanticsScroll;
           _session?.reportInteraction(
             _accessibility
                 ? InteractionKind.accessibility
                 : InteractionKind.scroll,
           );
+        } else if (n is ScrollUpdateNotification) {
+          _userMoved = true;
         } else if (n is ScrollEndNotification) {
           _scrolling = false;
         }

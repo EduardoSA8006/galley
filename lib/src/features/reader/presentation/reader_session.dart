@@ -269,6 +269,11 @@ final class ReaderSession {
     _events.add(ReaderInteraction(kind: kind));
   }
 
+  /// Há um pedido de navegação (virar, `goTo`, repaginação) esperando a
+  /// página ficar pronta. A rolagem não informa um topo que não veio do
+  /// usuário enquanto isso: [focusScroll] cancelaria o pedido.
+  bool get hasPendingRequest => _request != null;
+
   /// Rolagem contínua: o topo visível é [top] e as faixas visíveis são
   /// [visible] (em ordem). A posição passa a ser [top]; se a primeira
   /// faixa visível mudou, emite `PageChanged(origin)`.

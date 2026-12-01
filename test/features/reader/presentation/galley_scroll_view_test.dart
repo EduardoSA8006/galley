@@ -485,6 +485,42 @@ void main() {
     await _close(tester, h);
   });
 
+  testWidgets('relayout sem interação (a área cresce antes do '
+      'reconfigure) não cancela um goTo pendente nem vira '
+      'PageChanged(gesture)', (tester) async {
+    final book = await _book(tester, chapters: 4);
+    final h = await _open(tester, book);
+    // A borda entre as faixas 0 e 1 a 50 px do pé da área (a superfície
+    // de teste tem 600 px de altura).
+    await _jump(tester, h, _h - 550);
+    final gestures = h.pageChanges
+        .where((e) => e.origin == PageChangeOrigin.gesture)
+        .length;
+    final keys = h.engine.session!.viewGeometry.length;
+    // O app pede o capítulo 2 (pendente até as fatias montarem a página).
+    final target = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+    var done = false;
+    final f = h.controller.goTo(target).whenComplete(() => done = true);
+    // A área encolhe: o sliver refaz o layout e a faixa 1 sai da tela, sem
+    // gesto nenhum (o tamanho novo ainda não chegou ao controller).
+    await tester.pumpWidget(_host(h, size: const Size(_w, 500)));
+    await tester.pump();
+    expect(h.engine.session!.viewGeometry.length, lessThan(keys));
+    expect(
+      h.pageChanges.where((e) => e.origin == PageChangeOrigin.gesture),
+      hasLength(gestures),
+      reason: 'nenhum gesto',
+    );
+    for (var i = 0; i < 2000 && !done; i++) {
+      await tester.pump();
+      await h.driver.pump();
+    }
+    await f;
+    await _frames(tester, h);
+    expect(h.state.position!.spineIndex, 2, reason: 'o goTo valeu');
+    await _close(tester, h);
+  });
+
   group('GalleyReader em modo rolagem', () {
     Widget reader(ControllerHarness h, List<Offset> taps) => Directionality(
       textDirection: TextDirection.ltr,
