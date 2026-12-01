@@ -125,7 +125,9 @@ O benchmark já usa isso (`benchmark/flutter_layout/linux/runner/my_application.
 ## Benchmarks
 
 Gates de desempenho no CI (instruções e tempo, contra a `main`), comparação com
-outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor completo o delta é de 2,44 MiB, decisão em aberto em [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
+outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor
+completo o delta é de 2,44 MiB, mantido por ora, com investigação a fundo
+depois; ver [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
 local: veja [`benchmark/README.md`](benchmark/README.md).
 
 ## Licença

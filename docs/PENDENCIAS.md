@@ -148,6 +148,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - Folha padrão: regras universais com atributo ausente; `border-color` cinza
   em tabelas; `audio` sem controles; `span` com `float`/`position: absolute`
   propaga a marca de texto corrido.
+
 Leitura de CSS (diagnóstico e desempenho, sem efeito no estilo):
 - Desempenho e duplicação no tokenizador além do `_name()` (5 minors da T1).
 - At-rule sem `;` no fim do arquivo não gera erro; falso positivo de
@@ -533,6 +534,8 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
   ficam registradas até o fim do processo (reabrir o mesmo livro não duplica
   mais, graças ao `FontLoadCache`).
+- Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
+  não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` remonta a cada `lookup`; doc
   comment órfão em `hyphenator_pool.dart` (~linha 21).
 
@@ -561,6 +564,9 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 - `kMaxLiveImageBytes` mede um roteiro em que o cache não despeja; o despejo
   só tem teste unitário (expor `maxBytes` no `debugGalleyController`). O fuzz
   só confere invariantes no fim, não por operação.
+- Falta teste de fluxo completo com linha partida na borda da página
+  (Task 9); o `reading_modes_test` tem cópia local do predicado de trecho
+  mostrado.
 - Aquecimento da largura intrínseca (Task 16b): o multiconjunto de
   diagnósticos é o mesmo, a ordem pode mudar (Task 16b). Parágrafo gigante é
   uma unidade intrínseca única (previsto por `nextUnitChars`); átomos e floats
@@ -626,6 +632,14 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
   leitura primeiro (`epub_pro`/`flutter_html` onde ainda precisar) ou tudo de
   uma vez. Decidir antes de começar.
+- **Formatos do readlivra** (decisão de 2026-12-01): o lançamento traz só
+  EPUB (Galley) e PDF (motor nativo no app). Recomendação: interface
+  `ReaderEngine` no app (feature reader, domain) com adaptadores
+  `GalleyEngine` (EPUB) e `PdfEngine` (pdfrx/PDFium ou o renderizador nativo
+  da plataforma; conferir o estado atual antes de escolher); posição salva
+  como {formato, posição JSON}. O Galley não renderiza PDF. Outros formatos
+  (TXT/MD/HTML, FB2, MOBI/AZW3, CBZ/CBR, EPUB fixo) seguem em discussão, sem
+  decisão.
 - O Galley não persiste a posição: entrega `DocumentPosition` (JSON v1,
   independente do layout) e o app salva. Recomendação ao readlivra: `bookId`
   + `fileHash`/edição + JSON da posição + `progress` + `updatedAt`/`deviceId`;
@@ -683,7 +697,8 @@ Organização e testes:
 - **Contribuição:** `CONTRIBUTING`, código de conduta e templates de issue e
   de PR.
 - `goToSpine` e `goToTocEntry` sem teste no `public_usage_test`.
-
+- App de exemplo (Task 23): `bookProvider` sem `autoDispose`; dois setters em
+  sequência no listener de settings.
 - Forma da API pública: sealed, códigos de diagnóstico,
   `DrmProtectedException.algorithms`, nome `diagnostics`.
 - Idioma do README (adiado).
