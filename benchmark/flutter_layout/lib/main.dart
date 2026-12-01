@@ -12,8 +12,13 @@
 ///   `overruns=` (o pior das iterações medidas) e `max-step-ns=` (o maior
 ///   passo).
 ///
-/// Sai com 0 em sucesso, 64 em argumentos inválidos e 70 em falha. Não
-/// desenha nada: nenhum `runApp`, a janela nunca aparece.
+/// Sai com 0 em sucesso, 64 em argumentos inválidos e 70 em falha. Os
+/// benchmarks `flutter/*` não desenham nada (nenhum `runApp`); os `render/*`
+/// (`render_benches.dart`) montam o leitor de verdade, então precisam de
+/// display (`xvfb-run` no CI). Os `render/*` rodam **uma vez** (`--iterations`
+/// é aceito pela mesma interface e ignorado) e imprimem `ns=` (a duração
+/// da execução), `checksum=0` e uma linha `metric=ID/MEDIDA value=N
+/// unit=UNIDADE` (us, count ou bytes) por medida.
 library;
 
 import 'dart:io';
@@ -24,6 +29,7 @@ import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
 
 import 'benches.dart';
 import 'paging.dart' show kBenchSerif;
+import 'render_benches.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,6 +48,9 @@ Future<void> main(List<String> args) async {
 Future<int> _run(List<String> args) async {
   if (args.length == 1 && args.single == '--list') {
     for (final b in flutterBenches) {
+      stdout.writeln(b.id);
+    }
+    for (final b in renderBenches) {
       stdout.writeln(b.id);
     }
     return 0;
@@ -63,10 +72,14 @@ Future<int> _run(List<String> args) async {
     }
   }
   final matches = flutterBenches.where((b) => b.id == id);
-  if (matches.isEmpty || iterations == null || iterations < 2 || !timing) {
+  final renders = renderBenches.where((b) => b.id == id);
+  if ((matches.isEmpty && renders.isEmpty) ||
+      iterations == null ||
+      iterations < 2 ||
+      !timing) {
     stderr.writeln(
       'uso: --list | --bench <id> --iterations <k ≥ 2> --timing '
-      '(ids: ${flutterBenches.map((b) => b.id).join(', ')})',
+      '(ids: ${[...flutterBenches.map((b) => b.id), ...renderBenches.map((b) => b.id)].join(', ')})',
     );
     return 64;
   }
@@ -81,6 +94,8 @@ Future<int> _run(List<String> args) async {
     stderr.writeln('a Noto Serif embutida foi recusada');
     return 70;
   }
+
+  if (renders.isNotEmpty) return _runRender(renders.first);
 
   final iteration = matches.first.prepare();
   final clock = Stopwatch();
@@ -114,5 +129,19 @@ Future<int> _run(List<String> args) async {
     ..writeln('checksum=$checksum');
   if (overruns != null) stdout.writeln('overruns=$overruns');
   if (maxStep != null) stdout.writeln('max-step-ns=${maxStep * 1000}');
+  return 0;
+}
+
+/// Roda um benchmark de render uma vez, com quadros de verdade.
+Future<int> _runRender(RenderBench bench) async {
+  final clock = Stopwatch()..start();
+  final metrics = await bench.run(AppRenderHost(), const RenderParams());
+  clock.stop();
+  stdout
+    ..writeln('ns=${clock.elapsedMicroseconds * 1000}')
+    ..writeln('checksum=0');
+  for (final m in metrics) {
+    stdout.writeln('metric=${m.name} value=${m.value} unit=${m.unit}');
+  }
   return 0;
 }

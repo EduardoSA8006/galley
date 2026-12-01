@@ -920,3 +920,11 @@ ReaderEngine readerEngineOf(GalleyController c) => c._engine;
 /// O paginador do livro aberto em [c] (testes e benchmark).
 @visibleForTesting
 BookPaginator? readerPaginatorOf(GalleyController c) => c._book?.paginator;
+
+/// O agendador do livro aberto em [c] (benchmark: estouros de fatia).
+@internal
+LayoutScheduler? readerSchedulerOf(GalleyController c) => c._book?.scheduler;
+
+/// A fonte de capítulos do livro aberto em [c] (benchmark: `timings`).
+@internal
+ChapterSource? readerSourceOf(GalleyController c) => c._book?.source;

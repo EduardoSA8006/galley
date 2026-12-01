@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../bmf.dart' as bmf;
 import 'ab.dart';
@@ -32,14 +33,35 @@ const Duration _buildTimeout = Duration(minutes: 30);
 /// Iterações da execução de calibração (1 de aquecimento + 2 medidas).
 const int _calibrationIterations = 3;
 
+/// Prefixo dos ids dos benchmarks de render (FPS, jank, abertura, recepção,
+/// RSS; `render_benches.dart` do app): rodam uma vez por execução e
+/// imprimem linhas `metric=`; não têm calibração nem tempo por iteração.
+const String renderIdPrefix = 'render/';
+
+/// Rodadas intercaladas dos benchmarks de render (cada execução leva de
+/// segundos a meio minuto).
+const int defaultRenderRounds = 3;
+
+/// Uma medida de um benchmark de render: o valor e a unidade (`us`,
+/// `count` ou `bytes`).
+typedef RenderValue = ({double value, String unit});
+
 /// Resultado de uma execução do app (`--timing`): o de [parseTimedRun] e,
 /// nos benchmarks com orçamento por passo, os passos que estouraram
 /// (`overruns=`, o pior das iterações medidas) e o maior passo
-/// (`max-step-ns=`).
-typedef FlutterRun = ({int ns, int checksum, int? overruns, int? maxStepNs});
+/// (`max-step-ns=`); nos de render, as medidas (`metric=ID/MEDIDA
+/// value=N unit=UNIDADE`) por nome.
+typedef FlutterRun = ({
+  int ns,
+  int checksum,
+  int? overruns,
+  int? maxStepNs,
+  Map<String, RenderValue> metrics,
+});
 
 /// Lê a saída do app: `ns=` e `checksum=` (obrigatórios, como em
-/// [parseTimedRun]) e `overruns=`/`max-step-ns=` (opcionais).
+/// [parseTimedRun]), `overruns=`/`max-step-ns=` e as linhas `metric=`
+/// (opcionais).
 ///
 /// Lança [FormatException] se `ns=` ou `checksum=` faltar.
 FlutterRun parseFlutterRun(String out) {
@@ -54,8 +76,17 @@ FlutterRun parseFlutterRun(String out) {
     checksum: t.checksum,
     overruns: field('overruns'),
     maxStepNs: field('max-step-ns'),
+    metrics: {
+      for (final m in _metricLine.allMatches(out))
+        m[1]!: (value: double.parse(m[2]!), unit: m[3]!),
+    },
   );
 }
+
+final RegExp _metricLine = RegExp(
+  r'^metric=(\S+) value=(-?\d+(?:\.\d+)?) unit=(us|count|bytes)\s*$',
+  multiLine: true,
+);
 
 /// Um lado (base ou head) do modo: o app compilado de um checkout.
 abstract interface class FlutterLayoutApp {
@@ -113,7 +144,7 @@ final class ProcessFlutterLayoutApp implements FlutterLayoutApp {
   Future<List<String>> list() async => const LineSplitter()
       .convert(await _exec(['--list'], '--list do app'))
       .map((l) => l.trim())
-      .where((l) => l.startsWith('flutter/'))
+      .where((l) => l.startsWith('flutter/') || l.startsWith(renderIdPrefix))
       .toList();
 
   @override
@@ -235,8 +266,12 @@ Future<int> runFlutterLayoutOn({
         'A base ($baseRef) não tem `$flutterLayoutAppPath/`: todos os '
             'benchmarks do head entram como `added`.',
     ];
-    final headIds = (await head.list())..sort();
-    final baseIds = base == null ? const <String>[] : await base.list();
+    final allHeadIds = (await head.list())..sort();
+    final allBaseIds = base == null ? const <String>[] : await base.list();
+    bool isRender(String id) => id.startsWith(renderIdPrefix);
+    final headIds = allHeadIds.where((id) => !isRender(id)).toList();
+    final baseIds = allBaseIds.where((id) => !isRender(id)).toList();
+    final renderIds = allHeadIds.where(isRender).toList();
     final baseSamples = <String, AbSamples>{};
     final headSamples = <String, AbSamples>{};
     final baseSides = <String, _Side>{};
@@ -288,6 +323,40 @@ Future<int> runFlutterLayoutOn({
       }
     }
 
+    // Render: uma execução por lado e rodada (sem calibração), as medidas
+    // de cada uma guardadas por nome.
+    final renderBase = <String, Map<String, List<double>>>{};
+    final renderHead = <String, Map<String, List<double>>>{};
+    final renderRounds = math.min(rounds, defaultRenderRounds);
+    for (final id in renderIds) {
+      logSink.writeln('flutter-layout  $id');
+      final onBase = base != null && allBaseIds.contains(id);
+      final b = renderBase[id] = {};
+      final h = renderHead[id] = {};
+      Future<void> once(
+        FlutterLayoutApp app,
+        Map<String, List<double>> into,
+      ) async {
+        final r = await _timed(app, id, 2);
+        if (r.metrics.isEmpty) {
+          throw MeasurementFailure('$id: a saída não tem linhas metric=');
+        }
+        for (final e in r.metrics.entries) {
+          (into[e.key] ??= []).add(e.value.value);
+        }
+      }
+
+      for (var i = 0; i < renderRounds; i++) {
+        if (i.isEven) {
+          if (onBase) await once(base, b);
+          await once(head, h);
+        } else {
+          await once(head, h);
+          if (onBase) await once(base, b);
+        }
+      }
+    }
+
     final result = evaluateAb(
       base: baseSamples,
       head: headSamples,
@@ -336,6 +405,11 @@ Future<int> runFlutterLayoutOn({
         );
       }
     }
+    if (renderIds.isNotEmpty) {
+      report.write(
+        renderReport(renderIds, renderBase, renderHead, rounds: renderRounds),
+      );
+    }
     if (result.checksumMismatches.isNotEmpty) {
       logSink.writeln(
         'Checksums divergentes entre base e head (informativo): '
@@ -370,6 +444,13 @@ Future<int> runFlutterLayoutOn({
           }),
         );
       }
+    }
+    for (final id in renderIds) {
+      out.addAll(
+        renderBmf({
+          for (final e in renderHead[id]!.entries) e.key: median(e.value),
+        }),
+      );
     }
     if (outPath != null) {
       await File(outPath)
@@ -427,4 +508,146 @@ Future<int> runFlutterLayout({
       log: logSink,
     );
   });
+}
+
+/// Unidade da medida [name] (`<id>/<medida>`), só para formatar.
+String _renderUnit(String name) {
+  final m = name.split('/').last;
+  if (m.startsWith('jank-') ||
+      m.endsWith('frames') ||
+      m == 'turns' ||
+      m == 'screens' ||
+      m == 'slice-overruns' ||
+      m == 'mounted-pages') {
+    return 'count';
+  }
+  if (name.startsWith('render/rss/')) return 'bytes';
+  return 'us';
+}
+
+String _renderValue(double? v, String unit) {
+  if (v == null) return '—';
+  switch (unit) {
+    case 'us':
+      return '${(v / 1000).toStringAsFixed(2).replaceAll('.', ',')} ms';
+    case 'bytes':
+      final mib = (v / (1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',');
+      return '$mib MiB';
+    default:
+      return v.toStringAsFixed(0);
+  }
+}
+
+/// Medidas de render em que **mais** é pior e que sinalizam `regressed`:
+/// quadros com jank e estouros de fatia.
+bool _isRenderRegressionMetric(String name) {
+  final m = name.split('/').last;
+  return m == 'jank-frames' || m == 'slice-overruns';
+}
+
+/// `true` se o head passa da base além do ruído: acima dela em pelo menos
+/// 2 e 10%.
+bool renderRegressed(double base, double head) =>
+    head > base && head - base >= 2 && head >= base * 1.1;
+
+/// Seção "Render" do relatório: por benchmark, a mediana de cada medida em
+/// base e head. Informativo: `regressed` marca jank ou estouros de fatia
+/// do head acima da base ([renderRegressed]) e nada reprova.
+String renderReport(
+  List<String> ids,
+  Map<String, Map<String, List<double>>> base,
+  Map<String, Map<String, List<double>>> head, {
+  required int rounds,
+}) {
+  final out = StringBuffer()
+    ..writeln()
+    ..writeln('## Render (FPS, jank, abertura, recepção, RSS)')
+    ..writeln()
+    ..writeln(
+      'Medianas de $rounds execuções por lado (cada execução abre o livro '
+      'grande sintético num app de perfil sob `xvfb-run`; o raster é por '
+      'software, então o jank absoluto vale só para comparar base e head). '
+      '`regressed` (informativo): jank ou estouros de fatia do head acima '
+      'da base em pelo menos 2 e 10%. Estouros de fatia incluem o tempo '
+      'dos ouvintes de `changes`; `max-slice` é o maior desde a abertura.',
+    );
+  for (final id in ids) {
+    final h = head[id]!;
+    final b = base[id] ?? const <String, List<double>>{};
+    out
+      ..writeln()
+      ..writeln('### `$id`')
+      ..writeln()
+      ..writeln('| medida | base | head | |')
+      ..writeln('|---|---:|---:|---|');
+    for (final name in h.keys) {
+      final unit = _renderUnit(name);
+      final hv = median(h[name]!);
+      final bv = b[name] == null ? null : median(b[name]!);
+      final String flag;
+      if (bv == null) {
+        flag = 'added';
+      } else if (_isRenderRegressionMetric(name) && renderRegressed(bv, hv)) {
+        flag = 'regressed';
+      } else {
+        flag = '';
+      }
+      out.writeln(
+        '| `${name.startsWith('$id/') ? name.substring(id.length + 1) : name}` | '
+        '${_renderValue(bv, unit)} | '
+        '${_renderValue(hv, unit)} | $flag |',
+      );
+    }
+  }
+  return out.toString();
+}
+
+/// BMF de uma medida de render: `metric` → (benchmark, slug), ou `null`
+/// se a medida só vai no relatório.
+({String bench, String slug})? bmfTargetOf(String metric) {
+  final parts = metric.split('/');
+  if (parts.length != 3 || parts[0] != 'render') return null;
+  final id = 'render/${parts[1]}';
+  final m = parts[2];
+  switch ((parts[1], m)) {
+    case ('first-page', 'first-page'):
+      return (bench: id, slug: bmf.MeasureSlug.firstPageUs);
+    case ('open-jank', 'jank-frames'):
+      return (bench: id, slug: bmf.MeasureSlug.openJankFrames);
+    case ('theme-switch', 'max-frame'):
+      return (bench: id, slug: bmf.MeasureSlug.themeSwitchMaxFrameUs);
+    case ('page-turn' || 'scroll' || 'theme-switch', 'jank-frames'):
+      return (bench: id, slug: bmf.MeasureSlug.jankFrames);
+    case ('page-turn' || 'scroll', 'build-p90'):
+      return (bench: id, slug: bmf.MeasureSlug.frameBuildP90Us);
+    case ('page-turn' || 'scroll', 'raster-p90'):
+      return (bench: id, slug: bmf.MeasureSlug.frameRasterP90Us);
+    case (
+      'open-jank' || 'page-turn' || 'scroll' || 'theme-switch',
+      'slice-overruns',
+    ):
+      return (bench: '$id/slice-overruns', slug: bmf.MeasureSlug.count);
+    case ('rss', 'after-turns'):
+      return (bench: id, slug: bmf.MeasureSlug.rssBytes);
+    case ('rss', 'after-open'):
+      return (bench: '$id-after-open', slug: bmf.MeasureSlug.rssBytes);
+  }
+  if (parts[1] == 'chapter-receive' && m.startsWith('receive-')) {
+    return (
+      bench: '$id-${m.substring('receive-'.length)}',
+      slug: bmf.MeasureSlug.chapterReceiveUs,
+    );
+  }
+  return null;
+}
+
+/// BMF das medidas de render de [medians] (nome → mediana do head).
+Map<String, Object> renderBmf(Map<String, double> medians) {
+  final byBench = <String, List<bmf.Measure>>{};
+  for (final e in medians.entries) {
+    final t = bmfTargetOf(e.key);
+    if (t == null) continue;
+    (byBench[t.bench] ??= []).add(bmf.Measure(slug: t.slug, value: e.value));
+  }
+  return bmf.toBmf(byBench);
 }

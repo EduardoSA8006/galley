@@ -127,6 +127,12 @@ abstract class SupervisedChapterSource implements ChapterSource {
   @override
   Stream<Diagnostic> get diagnostics => _diagnostics.stream;
 
+  /// Estatísticas de capítulo entregues pelo worker desde a criação
+  /// (depuração; o benchmark da Task 24 espera por `spine.length`).
+  @internal
+  int get statsDelivered => _statsDelivered;
+  int _statsDelivered = 0;
+
   /// Tempos de cada capítulo entregue (depuração; benchmark da Task 24).
   @internal
   Stream<ChapterTiming> get timings => _timings.stream;
@@ -418,6 +424,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
             replyMicros: replyMicros,
           ),
         );
+      case StatsRequest():
+        _statsDelivered++;
       case RestyleRequest(:final preferences, :final environment):
         _preferences = preferences;
         _environment = environment;
