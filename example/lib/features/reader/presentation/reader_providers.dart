@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
 
@@ -97,12 +98,17 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   });
   // Sem `await`: o `open` espera o `GalleyReader` informar o tamanho.
   unawaited(
-    controller.open(
-      book,
-      at: ref
-          .read(savedPositionProvider.notifier)
-          .load(BookRepository.sampleId),
-    ),
+    controller
+        .open(
+          book,
+          at: ref
+              .read(savedPositionProvider.notifier)
+              .load(BookRepository.sampleId),
+        )
+        .catchError(
+          (Object e, StackTrace s) =>
+              debugPrint('Falha inesperada ao abrir o livro: $e\n$s'),
+        ),
   );
   return controller;
 });
