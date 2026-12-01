@@ -262,7 +262,8 @@ const double _clockSlackMicros = 2;
 /// configuração e/ou o provedor (estilos novos) e mira na posição mantida
 /// sem medir — a página sai pelos [step] seguintes. Um capítulo cuja chave
 /// já está no cache não é medido de novo; trocar só o tema (mesmo
-/// `layoutStyleHash`) dá as mesmas páginas e só as da janela são refeitas.
+/// `layoutStyleHash`) dá as mesmas páginas e só as da janela são refeitas;
+/// [recolor] (caminho "só cor", SP6 §8.14.5) nem essas refaz.
 final class BookPaginator {
   /// Paginador de [chapterCount] capítulos vindos de [provider].
   ///
@@ -370,6 +371,12 @@ final class BookPaginator {
   double _microsPerChar = kInitialMicrosPerChar;
   double _microsPerUnit = 0;
   int _budgetOverruns = 0;
+  int _recolorMismatches = 0;
+
+  /// Capítulos com resumo (e talvez páginas no índice ou no cache) do
+  /// provedor anterior a um [recolor], ainda não conferidos com o atual:
+  /// o primeiro pedido de cada um ao provedor confere a chave de layout.
+  final Set<int> _unverified = {};
   Future<void> _tail = Future.value();
   List<int>? _estimates;
 
@@ -533,16 +540,22 @@ final class BookPaginator {
       if (_preparing == spine) _preparing = null;
       return kept;
     }
+    final start = index.startOf(n);
     var ch = _chapters[spine];
     if (ch == null) {
       ch = await _prepare(spine);
-      if (ch == null) return _blankPage(spine, index.startOf(n));
+      if (ch == null) return _blankPage(spine, start);
       _chapters[spine] = ch;
+      // O layout do capítulo mudou (ver [recolorMismatches]): a página [n]
+      // não vale mais; os passos o repaginam.
+      if (!index.isStarted(spine)) {
+        return _blankPage(spine, start, ch.input.styleEpoch);
+      }
     }
     final page = await _replay(ch, local);
     // A página que um preparePage esperava ficou pronta por aqui.
     if (page != null && _preparing == spine) _preparing = null;
-    return page ?? _blankPage(spine, index.startOf(n));
+    return page ?? _blankPage(spine, start, ch.input.styleEpoch);
   });
 
   /// A página [n], se já está pronta na [memory] (sem trabalho); `null`
@@ -577,6 +590,7 @@ final class BookPaginator {
         return kept;
       }
       _preparing = spine;
+      final start = index.startOf(n);
       var ch = _chapters[spine];
       if (ch == null) {
         ch = await _prepare(spine);
@@ -584,9 +598,15 @@ final class BookPaginator {
         if (generation != _generation) return _stale();
         if (ch == null) {
           _preparing = null;
-          return _blankPage(spine, index.startOf(n));
+          return _blankPage(spine, start);
         }
         _chapters[spine] = ch;
+        // O layout do capítulo mudou (ver [recolorMismatches]): a página
+        // [n] não vale mais; os passos o repaginam.
+        if (!index.isStarted(spine)) {
+          _preparing = null;
+          return _blankPage(spine, start, ch.input.styleEpoch);
+        }
       }
       final run = _Run(math.max(1, budgetMicros));
       final page = await _replay(ch, local, run: run);
@@ -599,7 +619,7 @@ final class BookPaginator {
       // Parou pelo orçamento: o refazer continua no próximo pedido.
       if (ch.replay != null && ch.replayNext <= local) return null;
       _preparing = null;
-      return _blankPage(spine, index.startOf(n));
+      return _blankPage(spine, start, ch.input.styleEpoch);
     });
   }
 
@@ -790,6 +810,97 @@ final class BookPaginator {
     });
   }
 
+  /// Caminho "só cor" (§8.14.5): troca o provedor por [provider] (o mesmo
+  /// livro restilizado, por exemplo com outro tema) **sem repaginar nem
+  /// medir**, se o layout dos capítulos com estado em memória não muda.
+  ///
+  /// Confere, para cada capítulo com estado em memória (carregado, em
+  /// andamento ou com página guardada na [memory]), a chave de layout
+  /// (o `styleHash` e o que dele sai: margens efetivas do `@page`, fonte da
+  /// raiz) pelo resumo novo — de [summaries], se dado; senão pedindo o
+  /// capítulo a [provider] (fora do orçamento). Algum diferente, ou o
+  /// provedor falhou → `false` sem mudar nada (o chamador cai no
+  /// [reconfigure]). Senão troca o provedor (e os resumos, com a mesma
+  /// regra do [reconfigure]: [provider] sem [summaries] descarta os
+  /// antigos) e mantém índice, caches, páginas guardadas e presas e os
+  /// layouts em andamento — o layout não tem cor, nada é medido de novo.
+  ///
+  /// Época: uma página carrega a `styleEpoch` do estilo com que foi posta
+  /// (os `styleRef` dela são índices desse estilo); a cor nova chega ao
+  /// pintor pela paleta remapeada para essa época. Por isso os capítulos
+  /// que ficam em memória continuam pondo páginas com a época antiga (as
+  /// caixas deles são as antigas); os carregados depois vêm do [provider]
+  /// novo, com a época nova.
+  ///
+  /// Um capítulo fora da memória cujo estilo novo muda o layout (o
+  /// provedor novo não é só cor para ele) é descoberto quando é pedido de
+  /// novo ao provedor ([page] ou [preparePage] dele, que então devolvem
+  /// uma página vazia): conta em [recolorMismatches], é zerado no índice e
+  /// repaginado pelos [step] seguintes.
+  Future<bool> recolor({
+    required ChapterProvider provider,
+    ChapterSummaryProvider? summaries,
+  }) => _serial(() async {
+    final fresh = <int, ChapterSummary>{};
+    for (final spine in _spinesInMemory()) {
+      final ChapterSummary next;
+      try {
+        if (summaries != null) {
+          next = await summaries(spine);
+        } else {
+          final input = await provider(spine);
+          final ready = input.summary;
+          if (ready == null) debugSummaryBuilds++;
+          next = ready ?? ChapterSummary.of(input);
+        }
+      } on Object {
+        // Sem como conferir: o reconfigure reporta a falha.
+        return false;
+      }
+      final known = _known[spine];
+      final key =
+          _chapters[spine]?.key ??
+          (known == null ? null : _keyFor(spine, known));
+      if (key == null || _keyFor(spine, next) != key) return false;
+      fresh[spine] = next;
+    }
+    // Os pedidos esperados não mexeram em _chapters (operação serial).
+    _provider = provider;
+    _summaries = summaries;
+    // Prontos por reconfigure, mas do estilo antigo: o provedor novo os dá.
+    _prefetched.clear();
+    for (var c = 0; c < chapterCount; c++) {
+      if (fresh.containsKey(c)) {
+        _known[c] = fresh[c];
+        _unverified.remove(c);
+      } else if (_known[c] != null) {
+        _unverified.add(c);
+      }
+    }
+    return true;
+  });
+
+  /// Capítulos com estado em memória: carregados, em andamento ou com
+  /// página guardada na [memory].
+  List<int> _spinesInMemory() {
+    final out = <int>{..._chapters.keys};
+    for (var c = 0; c < chapterCount; c++) {
+      if (out.contains(c)) continue;
+      final count = index.pageCountOf(c);
+      for (var l = 0; l < count; l++) {
+        if (memory.lookup(c, l) != null) {
+          out.add(c);
+          break;
+        }
+      }
+    }
+    return out.toList()..sort();
+  }
+
+  /// Capítulos carregados depois de um [recolor] cuja chave de layout não
+  /// batia com a das páginas do índice (zerados e repaginados).
+  int get recolorMismatches => _recolorMismatches;
+
   /// Zera, restaura do cache e mira; devolve o alvo (Revisão 4 aplicada).
   Future<DocumentPosition> _reconfigure(
     LayoutConfig? config,
@@ -817,6 +928,7 @@ final class BookPaginator {
     if (provider != null) {
       _provider = provider;
       _known.fillRange(0, _known.length, null);
+      _unverified.clear();
       _reported.clear();
     }
     for (var c = 0; c < chapterCount; c++) {
@@ -1088,6 +1200,21 @@ final class BookPaginator {
     } on Object catch (e) {
       _internalError(spine, e, input.document.path, simple: false);
       return null;
+    }
+    final old = _known[spine];
+    if (_unverified.remove(spine) &&
+        old != null &&
+        index.isStarted(spine) &&
+        _keyFor(spine, old) != _keyFor(spine, known)) {
+      // As páginas do índice são do layout do provedor anterior ao
+      // recolor, que não era só cor para este capítulo: conta e repagina,
+      // nunca as usa.
+      _recolorMismatches++;
+      _prefetched.remove(spine);
+      memory.dropChapter(spine);
+      index.resetChapter(spine);
+      _internalErrors[spine] = false;
+      _simple[spine] = false;
     }
     _known[spine] = known;
     final margins = _config.effectiveMargins(
@@ -1906,7 +2033,10 @@ final class BookPaginator {
     return page.start == start ? page : _withStart(page, start);
   }
 
-  PageContent _blankPage(int spine, DocumentPosition start) {
+  /// Página vazia do capítulo [spine] em [start], com a época [epoch] (a
+  /// do capítulo, quando ele está carregado: não parece "velha" perto das
+  /// outras páginas dele).
+  PageContent _blankPage(int spine, DocumentPosition start, [int epoch = 0]) {
     final m = _margins[spine] ?? _config.margins;
     final area = _config.contentAreaFor(m);
     return PageContent(
@@ -1917,6 +2047,7 @@ final class BookPaginator {
           ? LayoutRect(area.left, 0, area.width, _config.pageHeight)
           : area,
       start: start,
+      styleEpoch: epoch,
     );
   }
 
