@@ -430,9 +430,12 @@ void main() {
     s.store.mount([_k(0, 2), _k(0, 3)], const []);
     expect(s.store.debugMounted, 2);
     expect(s.store.debugRetained, 4);
-    expect(s.store.snapshotOf(_k(0, 0)), isNull);
+    // A que sai ainda serve o snapshot (a vista pode tê-la na tela) até a
+    // montagem seguinte.
+    expect(s.store.snapshotOf(_k(0, 0)), isNotNull);
     expect(s.store.snapshotOf(_k(0, 2)), isNotNull);
     s.store.mount([_k(0, 2)], const []);
+    expect(s.store.snapshotOf(_k(0, 0)), isNull);
     expect(s.store.debugRetained, 2, reason: '(0,3) ainda saindo');
     s.store.mount([_k(0, 2)], const []);
     expect(s.store.debugRetained, 1);

@@ -15,6 +15,7 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
@@ -552,6 +553,10 @@ void main() {
     final first3 = paginator.index.firstPageOfChapter(3);
     expect(r.changes.last.origin, PageChangeOrigin.gesture);
     expect(r.changes.last.page, first3 + 2);
+    expect(
+      r.changes.where((c) => c.origin == PageChangeOrigin.gesture),
+      hasLength(1),
+    );
     await r.close();
   });
 
@@ -715,6 +720,8 @@ void main() {
     expect(r.shown, [
       const PageKey(0, 0, 0),
     ], reason: 'a sessão andou: o arraste resiste e a de entrada é o fundo');
+    // E nada anima por baixo do dedo (a virada do app só ao soltar).
+    expect(tester.binding.transientCallbackCount, 0);
     await tester.pump(const Duration(milliseconds: 500));
     await g.up();
     await tester.pumpAndSettle();
@@ -724,6 +731,81 @@ void main() {
       r.changes.where((c) => c.origin == PageChangeOrigin.gesture),
       isEmpty,
     );
+    await r.close();
+  });
+
+  testWidgets('salto do app durante o arraste: a página arrastada '
+      'continua desenhada (não vira fundo)', (tester) async {
+    final r = await _Rig.open(tester);
+    final g = await tester.startGesture(const Offset(_w / 2, 300));
+    await g.moveBy(const Offset(-0.3 * _w, 0));
+    await tester.pump();
+    await r.h.run(() => r.c.goToSpine(2));
+    await tester.pump();
+    expect(r.h.currentPage, const PageKey(2, 0, 0));
+    // (0,0) saiu da montagem (não é vizinha de (2,0)), mas está na tela.
+    expect(r.shown, [const PageKey(0, 0, 0)]);
+    await tester.pump(const Duration(milliseconds: 500));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(r.shown, [const PageKey(2, 0, 0)]);
+    await r.close();
+  });
+
+  testWidgets('troca de tema no lado a lado: a moldura (lado vazio) fica '
+      'com o tema da página mostrada até o recolor terminar', (tester) async {
+    const pw = (_w - 20) / 2;
+    const dark = ReaderTheme(
+      background: 0xFF000000,
+      text: 0xFFEEEEEE,
+      link: 0xFF88AAFF,
+    );
+    final r = await _Rig.open(
+      tester,
+      layout: const GalleyLayout(mode: ReadingMode.spread, spreadGap: 20),
+      chapters: 2,
+      lines: 30,
+    );
+    await r.dragSlow(-0.6 * _w);
+    await r.drain();
+    expect(r.shown, [const PageKey(0, 2, 0)]);
+
+    /// A cor do lado vazio (a caixa colorida exatamente no lado direito).
+    Color side() {
+      final boxes = find
+          .byType(ColoredBox)
+          .evaluate()
+          .where(
+            (e) =>
+                tester.getRect(
+                  find.byElementPredicate((x) => identical(x, e)),
+                ) ==
+                const Rect.fromLTWH(pw + 20, 0, pw, _h),
+          );
+      return (boxes.last.widget as ColoredBox).color;
+    }
+
+    expect(side(), const Color(0xFFFFFFFF));
+    r.c.preferences = const ReaderPreferences(theme: Preference(dark));
+    // Sem fatias: o worker troca as cores e o engine passa ao tema novo,
+    // mas os snapshots ainda são da geração antiga.
+    for (
+      var i = 0;
+      i < 200 && r.h.engine.paintContext.fallbackBackground != dark.background;
+      i++
+    ) {
+      await tester.pump();
+    }
+    expect(r.h.engine.paintContext.fallbackBackground, dark.background);
+    await tester.pump();
+    expect(side(), const Color(0xFFFFFFFF));
+    await r.drain();
+    await tester.pump();
+    expect(
+      r.h.engine.pages!.snapshotOf(const PageKey(0, 2, 0))!.colorGeneration,
+      1,
+    );
+    expect(side(), const Color(0xFF000000));
     await r.close();
   });
 }

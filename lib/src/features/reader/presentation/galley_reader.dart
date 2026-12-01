@@ -10,6 +10,8 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 
 /// O leitor de EPUB: mostra o livro aberto em [controller].
 ///
@@ -103,8 +105,13 @@ class _GalleyReaderState extends State<GalleyReader> {
         );
         return SizedBox.fromSize(
           size: size,
+          // O tema da página na tela (o do snapshot dela), como a moldura
+          // da vista paginada.
           child: ColoredBox(
-            color: Color(engine.paintContext.fallbackBackground),
+            color: Color(
+              (_shownSnapshotContext(engine) ?? engine.paintContext)
+                  .fallbackBackground,
+            ),
           ),
         );
       }
@@ -119,6 +126,12 @@ class _GalleyReaderState extends State<GalleyReader> {
       );
     },
   );
+
+  static PagePaintContext? _shownSnapshotContext(ReaderEngine engine) {
+    final current = engine.session?.currentPage;
+    if (current == null) return null;
+    return engine.pages?.snapshotOf(current)?.paintContext;
+  }
 
   static double _finite(double v) => v.isFinite && v > 0 ? v : 0;
 }

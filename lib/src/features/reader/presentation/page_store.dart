@@ -240,9 +240,14 @@ final class PageStore {
   int get debugMounted => _slots.length;
 
   /// O snapshot de [key] (o da geração de cor antiga até o novo ficar
-  /// pronto), ou `null` se a página não está montada ou ainda não tem.
-  PageSnapshot? snapshotOf(PageKey key) =>
-      _disposed ? null : _slots[key]?.snapshot;
+  /// pronto), ou `null` se a página não está montada ou ainda não tem. Uma
+  /// página desmontada na última [mount] ainda serve o dela até a próxima
+  /// (a vista pode tê-la na tela: a que sai numa transição ou a arrastada
+  /// quando o app salta).
+  PageSnapshot? snapshotOf(PageKey key) {
+    if (_disposed) return null;
+    return (_slots[key] ?? _leaving[key])?.snapshot;
+  }
 
   /// Monta [current] (a vista na tela e a pedida, em fatias urgentes) e
   /// [neighbors] (vizinhas, em fatias ociosas); desmonta o resto.

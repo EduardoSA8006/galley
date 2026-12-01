@@ -141,6 +141,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
   bool get _rtl => _engine.direction == PageProgressionDirection.rtl;
 
+  /// Viradas sem animação: só a instância de fábrica
+  /// `identical(PageTransitions.none)` (uma transição do app que imite a
+  /// troca seca anima a duração inteira) ou duração ≤ 0.
   bool get _instant =>
       identical(widget.transition, PageTransitions.none) ||
       widget.turnDuration <= Duration.zero;
@@ -250,6 +253,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// vizinha, anima a virada; outra (salto, repaginação), troca seco.
   /// Durante o arraste, nada troca (a página arrastada fica).
   void _sync() {
+    // Durante o arraste, nada troca nem anima por baixo do dedo (a página
+    // arrastada é a `_dragOut`; uma virada do app é vista ao soltar).
     if (_dragging) return;
     final session = _session;
     if (session == null) {
@@ -473,8 +478,6 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   @override
   Widget build(BuildContext context) {
     final size = widget.size;
-    final context0 = _engine.paintContext;
-    final background = Color(context0.fallbackBackground);
     final layout = layoutConfigOf(
       widget.controller.layout,
       size.width,
@@ -482,15 +485,14 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     );
     final spread = widget.controller.layout.mode == ReadingMode.spread;
     final used = <PageKey>{};
-    Widget view(List<PageKey> keys) => _view(
-      keys,
-      size: size,
-      layout: layout,
-      spread: spread,
-      background: background,
-      used: used,
-    );
+    Widget view(List<PageKey> keys) =>
+        _view(keys, size: size, layout: layout, spread: spread, used: used);
 
+    // A moldura (fundo, vão, lado vazio, entrada na resistência) tem o tema
+    // da vista mostrada — o do snapshot dela, não o do engine: numa troca
+    // de tema, a página fica com a geração antiga até a nova ficar pronta
+    // e a moldura acompanha.
+    final List<PageKey> shown;
     Widget content;
     if (_dragging && _dragOut.isNotEmpty) {
       final forward = _drag >= 0;
@@ -499,10 +501,11 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       final incoming = _drag == 0
           ? null
           : _incomingFor(_dragOut, forward: forward);
+      shown = _dragOut;
       content = _compose(
         outgoing: view(_dragOut),
         incoming: incoming == null
-            ? ColoredBox(color: background)
+            ? ColoredBox(color: _backgroundOf(_dragOut))
             : view(incoming),
         forward: forward,
         progress: incoming == null
@@ -510,15 +513,17 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
             : math.min(1.0, distance),
       );
     } else if (_turn case final turn?) {
+      shown = turn.outgoing;
       content = _compose(
         outgoing: view(turn.outgoing),
         incoming: turn.incoming.isEmpty
-            ? ColoredBox(color: background)
+            ? ColoredBox(color: _backgroundOf(turn.outgoing))
             : view(turn.incoming),
         forward: turn.forward,
         progress: _anim.value,
       );
     } else {
+      shown = _rest;
       content = view(_rest);
     }
     _boxes.removeWhere((k, _) => !used.contains(k));
@@ -526,6 +531,10 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      // Sem `scrollLeft`/`scrollRight` automáticos (viraria um
+      // `PageChanged(gesture)`): as ações de acessibilidade, com a origem
+      // certa, são da Task 21.
+      excludeFromSemantics: true,
       dragStartBehavior: DragStartBehavior.down,
       onTapUp: _onTapUp,
       onHorizontalDragStart: _onDragStart,
@@ -534,7 +543,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       onHorizontalDragCancel: _onDragCancel,
       child: ClipRect(
         child: ColoredBox(
-          color: background,
+          color: _backgroundOf(shown),
           child: SizedBox.fromSize(size: size, child: content),
         ),
       ),
@@ -568,9 +577,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     required Size size,
     required LayoutConfig layout,
     required bool spread,
-    required Color background,
     required Set<PageKey> used,
   }) {
+    final background = _backgroundOf(keys);
     if (keys.isEmpty) return ColoredBox(color: background);
     if (!spread) {
       return _page(keys.first, size, background, used);
@@ -602,6 +611,15 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// Uma página na caixa [slot]: o `Picture` é desenhado sem escala, na
   /// caixa do tamanho da página (o do snapshot; numa repaginação, a antiga
   /// fica até a nova, recortada ou com o fundo em volta).
+  /// O fundo do tema da vista [keys]: o do contexto do snapshot da que
+  /// abre (a geração de cor mostrada); sem ele, o do engine.
+  Color _backgroundOf(List<PageKey> keys) {
+    final snapshot = keys.isEmpty ? null : _pages?.snapshotOf(keys.first);
+    return Color(
+      (snapshot?.paintContext ?? _engine.paintContext).fallbackBackground,
+    );
+  }
+
   Widget _page(PageKey key, Size slot, Color background, Set<PageKey> used) {
     final pages = _pages;
     final pictures = _engine.pictures;
@@ -614,6 +632,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     }
     final snapshot = pages.snapshotOf(key);
     final pageSize = snapshot?.pageSize ?? slot;
+    final own = snapshot?.paintContext;
+    final fill = own == null ? background : Color(own.fallbackBackground);
     // Uma chave global por página (a página que entra vira a parada sem
     // recriar o RenderObject); nunca duas vezes no mesmo quadro.
     final box = used.add(key) ? _boxes.putIfAbsent(key, GlobalKey.new) : null;
@@ -621,7 +641,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       size: slot,
       child: ClipRect(
         child: ColoredBox(
-          color: background,
+          color: fill,
           child: OverflowBox(
             alignment: Alignment.topLeft,
             minWidth: pageSize.width,
