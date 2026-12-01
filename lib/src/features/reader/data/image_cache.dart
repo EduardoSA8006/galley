@@ -1,0 +1,326 @@
+/// Imagens decodificadas no tamanho de destino, com gancho do app e cache.
+library;
+
+import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+
+/// Teto do cache de imagens decodificadas (bytes de `w × h × 4`); valor
+/// inicial, a medir.
+const int kImageCacheMaxBytes = 64 * 1024 * 1024;
+
+/// Maior lado (px físicos) decodificado.
+const int kMaxDecodeSide = 4096;
+
+/// Tempo máximo que o gancho do app tem para decodificar; depois disso o
+/// Flutter tenta e o resultado tardio do gancho é descartado.
+const Duration kImageDecoderTimeout = Duration(seconds: 10);
+
+/// Gancho do app para formatos que o Flutter não decodifica (ex.: AVIF).
+abstract interface class GalleyImageDecoder {
+  /// Se este gancho trata [mediaType]; só esses tipos chegam a [decode].
+  bool handles(String? mediaType);
+
+  /// Decodifica [bytes] em [targetWidth] × [targetHeight] px, ou devolve
+  /// `null` (o Flutter tenta). Quem recebe a imagem passa a ser o dono dela.
+  Future<ui.Image?> decode(
+    Uint8List bytes, {
+    required String path,
+    String? mediaType,
+    required int targetWidth,
+    required int targetHeight,
+  });
+}
+
+class _Key {
+  const _Key(this.path, this.width, this.height);
+  final String path;
+  final int width;
+  final int height;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Key &&
+      other.path == path &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(path, width, height);
+}
+
+/// Cache LRU (por bytes) de `ui.Image` decodificadas no tamanho pedido.
+///
+/// Dono das imagens que guarda: a despejada recebe `dispose` (continua viva
+/// dentro dos `Picture` que já a desenharam). Falha de leitura ou
+/// decodificação vira `null` com um `layout.imageUnreadable` por caminho; SVG
+/// vira `null` com um `layout.unsupported` por caminho, sem decodificar.
+final class DecodedImageCache {
+  /// Cria o cache sobre [read].
+  DecodedImageCache({
+    required this._read,
+    this._decoder,
+    this._mediaTypeOf,
+    DiagnosticSink? sink,
+    this._maxBytes = kImageCacheMaxBytes,
+    this._decoderTimeout = kImageDecoderTimeout,
+  }) : _sink = sink ?? const NullDiagnosticSink();
+
+  final ResourceBytes _read;
+  final GalleyImageDecoder? _decoder;
+  final String? Function(String path)? _mediaTypeOf;
+  final DiagnosticSink _sink;
+  final int _maxBytes;
+  final Duration _decoderTimeout;
+
+  // A ordem de inserção é a de uso (do menos ao mais recente).
+  final LinkedHashMap<_Key, ui.Image> _images = LinkedHashMap();
+  final Map<_Key, Future<ui.Image?>> _pending = {};
+  final Set<String> _failed = {};
+  final Set<String> _reportedUnreadable = {};
+  final Set<String> _reportedUnsupported = {};
+  final StreamController<String> _arrivals =
+      StreamController<String>.broadcast();
+  int _bytes = 0;
+  bool _disposed = false;
+
+  /// Caminho de cada imagem que entrou no cache.
+  Stream<String> get arrivals => _arrivals.stream;
+
+  /// Bytes ocupados (`w × h × 4` de cada imagem guardada).
+  int get bytes => _bytes;
+
+  _Key _key(String path, int width, int height) {
+    final w = math.max(1, width);
+    final h = math.max(1, height);
+    // Lado ≤ kMaxDecodeSide e área dentro do teto, mantendo a proporção.
+    var scale = math.max(w, h) > kMaxDecodeSide
+        ? kMaxDecodeSide / math.max(w, h)
+        : 1.0;
+    final maxPixels = math.max(1, _maxBytes ~/ 4);
+    final area = w * h * scale * scale;
+    if (area > maxPixels) scale *= math.sqrt(maxPixels / area);
+    if (scale >= 1.0) return _Key(path, w, h);
+    return _Key(
+      path,
+      math.max(1, (w * scale).floor()),
+      math.max(1, (h * scale).floor()),
+    );
+  }
+
+  /// Imagem já decodificada, ou `null` (e marca como recente).
+  ui.Image? lookup(String path, int width, int height) {
+    if (_disposed) return null;
+    return _touch(_key(path, width, height));
+  }
+
+  ui.Image? _touch(_Key key) {
+    final image = _images.remove(key);
+    if (image != null) _images[key] = image;
+    return image;
+  }
+
+  /// Decodifica (ou devolve do cache) a imagem de [path] em [width] × [height]
+  /// px físicos; `null` se não puder. Nunca lança.
+  Future<ui.Image?> request(String path, int width, int height) {
+    if (_disposed || _failed.contains(path)) return Future.value();
+    final key = _key(path, width, height);
+    final cached = _touch(key);
+    if (cached != null) return Future.value(cached);
+    final inFlight = _pending[key];
+    if (inFlight != null) return inFlight;
+    final future = _load(key).whenComplete(() {
+      // Bloco, não seta: devolver o Future removido faria a espera por si.
+      _pending.remove(key);
+    });
+    _pending[key] = future;
+    return future;
+  }
+
+  Future<ui.Image?> _load(_Key key) async {
+    final path = key.path;
+    try {
+      final type = _mediaTypeOf?.call(path);
+      if (_isSvg(path, type)) {
+        _failed.add(path);
+        _report(
+          _reportedUnsupported,
+          path,
+          DiagnosticCodes.layoutUnsupported,
+          DiagnosticSeverity.info,
+          'imagem SVG não é decodificada: $path',
+        );
+        return null;
+      }
+      final bytes = await _read(path);
+      if (_disposed) return null;
+      if (bytes == null || bytes.isEmpty) return _fail(path, 'recurso ausente');
+      ui.Image? image;
+      final hook = _decoder;
+      if (hook != null && hook.handles(type)) {
+        image = await _viaHook(hook, bytes, key, type);
+        if (_disposed) {
+          image?.dispose();
+          return null;
+        }
+      }
+      image ??= await _viaFlutter(bytes, key);
+      if (image == null) return _fail(path, 'decodificação falhou');
+      if (_sizeOf(image) > _maxBytes) {
+        // Gancho que ignorou o tamanho pedido: não cabe no teto.
+        image.dispose();
+        return _fail(path, 'imagem maior que o teto do cache');
+      }
+      if (_disposed) {
+        image.dispose();
+        return null;
+      }
+      _insert(key, image);
+      return image;
+    } on Object catch (e) {
+      return _fail(path, '$e');
+    }
+  }
+
+  static bool _isSvg(String path, String? type) =>
+      (type != null && type.contains('svg')) ||
+      (type == null && path.toLowerCase().endsWith('.svg'));
+
+  Future<ui.Image?> _viaHook(
+    GalleyImageDecoder hook,
+    Uint8List bytes,
+    _Key key,
+    String? type,
+  ) async {
+    final Future<ui.Image?> call;
+    try {
+      call = hook.decode(
+        bytes,
+        path: key.path,
+        mediaType: type,
+        targetWidth: key.width,
+        targetHeight: key.height,
+      );
+    } on Object {
+      return null;
+    }
+    var timedOut = false;
+    try {
+      // `Future<ui.Image?>.value` reabre o tipo: o gancho pode devolver um
+      // `Future<ui.Image>` em tempo de execução.
+      return await Future<ui.Image?>.value(call).timeout(
+        _decoderTimeout,
+        onTimeout: () {
+          timedOut = true;
+          return null;
+        },
+      );
+    } on Object {
+      return null;
+    } finally {
+      if (timedOut) {
+        // Resultado tardio do gancho: nunca fica órfão.
+        unawaited(
+          call.then<void>((late) => late?.dispose(), onError: (Object _) {}),
+        );
+      }
+    }
+  }
+
+  Future<ui.Image?> _viaFlutter(Uint8List bytes, _Key key) async {
+    ui.Codec? codec;
+    try {
+      // Imagem hostil que trava o codec não prende o pedido para sempre.
+      codec = await ui
+          .instantiateImageCodec(
+            bytes,
+            targetWidth: key.width,
+            targetHeight: key.height,
+          )
+          .timeout(_decoderTimeout);
+      final frame = await codec.getNextFrame().timeout(_decoderTimeout);
+      return frame.image;
+    } on Object {
+      return null;
+    } finally {
+      codec?.dispose();
+    }
+  }
+
+  ui.Image? _fail(String path, String detail) {
+    _failed.add(path);
+    _report(
+      _reportedUnreadable,
+      path,
+      DiagnosticCodes.layoutImageUnreadable,
+      DiagnosticSeverity.warning,
+      'imagem ilegível ($detail): $path',
+    );
+    return null;
+  }
+
+  void _report(
+    Set<String> reported,
+    String path,
+    String code,
+    DiagnosticSeverity severity,
+    String message,
+  ) {
+    if (!reported.add(path)) return;
+    try {
+      _sink.report(
+        Diagnostic(
+          severity: severity,
+          code: code,
+          message: message,
+          location: path,
+        ),
+      );
+    } on Object {
+      // Um sink defeituoso não derruba a decodificação.
+    }
+  }
+
+  static int _sizeOf(ui.Image i) => i.width * i.height * 4;
+
+  void _insert(_Key key, ui.Image image) {
+    final old = _images.remove(key);
+    if (old != null) {
+      _bytes -= _sizeOf(old);
+      old.dispose();
+    }
+    _images[key] = image;
+    _bytes += _sizeOf(image);
+    // A recém-chegada (a última) nunca é despejada: a chave já cabe no teto.
+    while (_bytes > _maxBytes && _images.length > 1) {
+      final oldest = _images.remove(_images.keys.first)!;
+      _bytes -= _sizeOf(oldest);
+      oldest.dispose();
+    }
+    if (!_arrivals.isClosed) _arrivals.add(key.path);
+  }
+
+  /// Descarta todas as imagens guardadas.
+  void clear() {
+    for (final i in _images.values) {
+      i.dispose();
+    }
+    _images.clear();
+    _bytes = 0;
+  }
+
+  /// Libera o cache; pedidos em andamento têm o resultado descartado.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    clear();
+    unawaited(_arrivals.close());
+  }
+}
