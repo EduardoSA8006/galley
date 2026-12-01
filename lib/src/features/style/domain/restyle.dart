@@ -157,6 +157,21 @@ StyledDocument _restyle(
   // memo passa a ser (chave, instantâneo do pai) → (estilo, instantâneo).
   final trackedMemo = <(int, int), (int, int)>{};
   var lastSnapshot = -1;
+  // Com tema, as cores da editora (antes do tema: `color`,
+  // `background-color`, bordas, decoração, ênfase) entram na marca de
+  // intern: o tema as sobrescreve, e dois elementos com cores de editora
+  // diferentes não podem dividir um índice — senão o `remap` para outro
+  // tema (ou sem tema) daria a ambos a cor do representante (SP6). Por
+  // elemento, o índice das cores da editora em [publisherColors]; o
+  // resultado depende das do pai (`color` herda), então o memo também.
+  final themed = pass.theme != null;
+  final publisherColors = <_PublisherColors>[];
+  final publisherIndex = <_PublisherColors, int>{};
+  final elementPublisher = themed
+      ? (Int32List(nodeCount)..fillRange(0, nodeCount, -1))
+      : null;
+  final themedMemo = <(int, int, int), (int, int, int)>{};
+  var lastPublisher = -1;
 
   int styleFor(
     int parentStyle,
@@ -169,6 +184,7 @@ StyledDocument _restyle(
     int family = -1,
     int parentSnapshot = -1,
     bool body = false,
+    int parentPublisher = -1,
   }) {
     // kind: 0 = elemento, 1 + PseudoElement.index para pseudo-elementos.
     // As marcas de texto corrido entram na chave: elementos com marcas
@@ -194,7 +210,14 @@ StyledDocument _restyle(
       key =
           ((key * 8 + scope) * 2 + (isBody ? 1 : 0)) * familyCount + family + 1;
     }
-    if (tracks) {
+    if (themed) {
+      final known = themedMemo[(key, parentSnapshot, parentPublisher)];
+      if (known != null) {
+        lastSnapshot = known.$2;
+        lastPublisher = known.$3;
+        return known.$1;
+      }
+    } else if (tracks) {
       final known = trackedMemo[(key, parentSnapshot)];
       if (known != null) {
         lastSnapshot = known.$2;
@@ -212,6 +235,16 @@ StyledDocument _restyle(
       pseudo: kind == 0 ? null : PseudoElement.values[kind - 1],
       fontScale: pass.fontScale,
     );
+    var publisher = -1;
+    if (themed) {
+      final colors = _publisherColors(
+        cascaded,
+        values,
+        parentPublisher < 0 ? null : publisherColors[parentPublisher].values,
+      );
+      publisher = publisherIndex[colors] ??= publisherColors.length;
+      if (publisher == publisherColors.length) publisherColors.add(colors);
+    }
     PublisherSnapshot? own;
     if (active) {
       own = pass.apply(
@@ -226,15 +259,24 @@ StyledDocument _restyle(
         parentPublisher: parentSnapshot < 0 ? null : snapshots[parentSnapshot],
       );
     }
-    final style = interner.indexOf(values, tag: tag);
-    if (!tracks) return memo[key] = style;
+    final style = interner.indexOf(values, tag: tag + 4 * (publisher + 1));
+    if (!tracks && !themed) return memo[key] = style;
     var snapshot = -1;
-    if (own != null) {
+    if (tracks && own != null) {
       snapshot = snapshotIndex[own] ??= snapshots.length;
       if (snapshot == snapshots.length) snapshots.add(own);
     }
-    trackedMemo[(key, parentSnapshot)] = (style, snapshot);
+    if (themed) {
+      themedMemo[(key, parentSnapshot, parentPublisher)] = (
+        style,
+        snapshot,
+        publisher,
+      );
+    } else {
+      trackedMemo[(key, parentSnapshot)] = (style, snapshot);
+    }
     lastSnapshot = snapshot;
+    lastPublisher = publisher;
     return style;
   }
 
@@ -293,8 +335,12 @@ StyledDocument _restyle(
       parentSnapshot: elementSnapshots == null || isRoot
           ? -1
           : elementSnapshots[parent],
+      parentPublisher: elementPublisher == null || isRoot
+          ? -1
+          : elementPublisher[parent],
     );
     if (elementSnapshots != null) elementSnapshots[n] = lastSnapshot;
+    if (elementPublisher != null) elementPublisher[n] = lastPublisher;
     elementStyles[n] = style;
     if (isRoot && !rootSeen) {
       rootSeen = true;
@@ -315,6 +361,7 @@ StyledDocument _restyle(
         flags,
         isRoot: false,
         parentFlags: flags,
+        parentPublisher: elementPublisher == null ? -1 : elementPublisher[n],
       );
       final isBeforeOrAfter =
           kind == PseudoElement.before || kind == PseudoElement.after;
@@ -406,3 +453,65 @@ String _generatedText(
 }
 
 int _level(int depth, int count) => depth < count ? depth : count - 1;
+
+/// Propriedades de cor que o tema sobrescreve (`PreferencePass`): `color`,
+/// `background-color` e as que ele fixa em `currentcolor`.
+const List<int> _themedColorProperties = [
+  PropertyId.color,
+  PropertyId.backgroundColor,
+  PropertyId.borderTopColor,
+  PropertyId.borderRightColor,
+  PropertyId.borderBottomColor,
+  PropertyId.borderLeftColor,
+  PropertyId.textDecorationColor,
+  PropertyId.textEmphasisColor,
+];
+
+/// As cores da editora de um elemento (as de [_themedColorProperties], na
+/// ordem), calculadas como o `ValueComputer` faria sem tema: [computed] são
+/// os valores calculados **antes** da passada (com o pai já tematizado) e
+/// [parent], as cores da editora do pai (`null` na raiz). Só `color` herda;
+/// o que vem do pai (herança, `inherit`, `unset`, `color: currentcolor`)
+/// sai de [parent], o resto de [computed].
+_PublisherColors _publisherColors(
+  CascadedValues cascaded,
+  List<CssValue> computed,
+  List<CssValue>? parent,
+) {
+  final initial = ValueComputer.initialValues;
+  final out = List<CssValue>.filled(_themedColorProperties.length, initial[0]);
+  for (var i = 0; i < _themedColorProperties.length; i++) {
+    final p = _themedColorProperties[i];
+    final inherited = parent == null ? initial[p] : parent[i];
+    final inherits = p == PropertyId.color;
+    final specified = cascaded.valueOf(p);
+    out[i] = switch (specified) {
+      null => inherits ? inherited : initial[p],
+      CssKeyword(id: CssKeywords.inherit) => inherited,
+      CssKeyword(id: CssKeywords.initial) => initial[p],
+      CssKeyword(id: CssKeywords.unset) => inherits ? inherited : initial[p],
+      CssKeyword(id: CssKeywords.currentcolor) when inherits => inherited,
+      _ => computed[p],
+    };
+  }
+  return _PublisherColors(out);
+}
+
+/// As cores da editora de um elemento (igualdade por valor).
+final class _PublisherColors {
+  _PublisherColors(this.values) : hashCode = Object.hashAll(values);
+
+  final List<CssValue> values;
+
+  @override
+  final int hashCode;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! _PublisherColors || other.hashCode != hashCode) return false;
+    for (var i = 0; i < values.length; i++) {
+      if (other.values[i] != values[i]) return false;
+    }
+    return true;
+  }
+}

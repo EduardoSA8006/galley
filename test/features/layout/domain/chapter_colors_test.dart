@@ -377,6 +377,63 @@ void main() {
       }
     });
 
+    test('cores da editora diferentes não dividem índice com tema: '
+        'tema → sem tema e sem tema → tema', () {
+      const body =
+          '<p><span style="color:red">r</span> <span style="color:blue">b'
+          '<em>e</em></span> <span style="color:red">r2</span></p>';
+      final light = chapter(body, prefs: _light);
+      final plain = chapter(body);
+      final spans = [
+        for (var n = 0; n < light.document.tree.nodeCount; n++)
+          if (light.styled.elementStyles[n] >= 0 &&
+              light.document.tree.localNameOf(n) == 'span')
+            n,
+      ];
+      final em = _firstNamed(light, 'em');
+      final es = light.styled.elementStyles;
+      expect(es[spans[0]], isNot(es[spans[1]]));
+      expect(es[spans[0]], es[spans[2]]);
+      expect(es[em], isNot(es[spans[1]]));
+      final tree = light.document.tree;
+      // Página posta com o tema claro, repintada sem tema.
+      final toPlain = ChapterColors.remap(
+        light.styled,
+        plain.styled,
+        tree: tree,
+      );
+      final fromReps = ChapterColors.remapFrom(
+        StyleRepresentatives.of(light.styled, tree: tree),
+        plain.styled,
+      );
+      for (final colors in [toPlain, fromReps]) {
+        expect(colors.textColor(es[spans[0]]), 0xFFFF0000);
+        expect(colors.textColor(es[spans[1]]), 0xFF0000FF);
+        expect(colors.textColor(es[spans[2]]), 0xFFFF0000);
+        expect(colors.textColor(es[em]), 0xFF0000FF);
+      }
+      // O inverso: posta sem tema, repintada com o tema.
+      final pes = plain.styled.elementStyles;
+      final toLight = ChapterColors.remap(
+        plain.styled,
+        light.styled,
+        tree: tree,
+      );
+      for (final n in [...spans, em]) {
+        expect(toLight.textColor(pes[n]), _lightTheme.text);
+      }
+      // E a página posta com tema tem a mesma geometria da sem tema.
+      final a = paginate(light.document, light.styled).pages;
+      final b = paginate(plain.document, plain.styled).pages;
+      expect(a.length, b.length);
+      for (var i = 0; i < a.length; i++) {
+        expect(
+          [for (final s in a[i].positions) s.rect],
+          [for (final s in b[i].positions) s.rect],
+        );
+      }
+    });
+
     test('StyleRepresentatives: o primeiro nó em pré-ordem de cada estilo', () {
       final c = chapter('<p>a</p><p>b</p><div>c</div>');
       final reps = StyleRepresentatives.of(c.styled, tree: c.document.tree);

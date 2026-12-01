@@ -5434,6 +5434,10 @@ final class FlowLayouter {
       : [border, BorderSide.none, BorderSide.none, BorderSide.none];
 
   /// Segmentos das bordas colapsadas, centrados nas linhas da grade.
+  ///
+  /// Nota para a pintura (Task 14): os trechos param em cada caixa dona
+  /// (`TableBorder.owner`), então uma borda `dashed`/`dotted` desenhada
+  /// trecho a trecho reinicia o padrão em cada célula.
   static void _collapsedBorders(
     _Out out,
     TableGeometry g,

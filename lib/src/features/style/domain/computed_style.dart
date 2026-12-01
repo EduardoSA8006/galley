@@ -59,8 +59,10 @@ final class ComputedStyle {
   }
 }
 
-/// Tabela de estilos distintos de um documento: estilos iguais por valor
-/// (e de mesma [indexOf] `tag`) viram o mesmo índice em [styles].
+/// Tabela de estilos de um documento: estilos iguais por valor **e** de
+/// mesma marca ([indexOf] `tag`) viram o mesmo índice em [styles]. Valores
+/// iguais com marcas diferentes geram entradas distintas — [styles] pode
+/// ter o mesmo valor em mais de um índice.
 final class StyleInterner {
   final Map<(ComputedStyle, int), int> _indices = {};
   final List<ComputedStyle> _styles = [];
