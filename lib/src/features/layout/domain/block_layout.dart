@@ -4517,7 +4517,8 @@ final class FlowLayouter {
     return context.measurer.relayout(m, m.maxIntrinsicWidth);
   }
 
-  /// Um [PositionSpan] por nó que a linha `[s, e)` atravessa, só com os
+  /// Um [PositionSpan] por trecho contíguo de nó que a linha `[s, e)`
+  /// atravessa (nó novo ou salto no texto do nó abrem outro), só com os
   /// caracteres que vêm do documento: um U+00AD inserido pela hifenização
   /// (ou texto gerado) vale, no [SourceMap], como o caractere seguinte — que
   /// é da linha seguinte — e não pode estender o fim da linha.
@@ -4560,17 +4561,20 @@ final class FlowLayouter {
     while (!source.fromDocument(at)) {
       at++;
     }
-    if (source.nodeAt(last) == node) {
-      final end = source.nodeOffsetAt(last) + 1;
-      out.add(span(node, start, math.max(start, end), at));
-      return;
-    }
+    node = source.nodeAt(at);
+    start = source.nodeOffsetAt(at);
+    // Um trecho novo a cada troca de nó e a cada salto no texto do nó
+    // (espaço colapsado ou texto removido entre dois caracteres da linha):
+    // dentro de um trecho, cada caractere do documento é o seguinte do nó,
+    // e o mapeamento texto do parágrafo ↔ nó (`page_geometry.dart`) é
+    // exato. Uma expansão (`text-transform`) repete o deslocamento e não
+    // parte o trecho.
     var end = start;
-    for (var o = s; o <= last; o++) {
+    for (var o = at; o <= last; o++) {
       if (!source.fromDocument(o)) continue;
       final n = source.nodeAt(o);
       final off = source.nodeOffsetAt(o);
-      if (n != node) {
+      if (n != node || off > end) {
         out.add(span(node, start, math.max(start, end), at));
         node = n;
         start = off;

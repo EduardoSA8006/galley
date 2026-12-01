@@ -189,7 +189,14 @@ void main() {
         DocumentPosition(_spine, node, 0),
         DocumentPosition(_spine, node, 150),
       );
-      expect(rects, [for (final s in page.positions) s.rect]);
+      expect(rects, hasLength(page.positions.length));
+      for (var i = 0; i < rects.length; i++) {
+        final want = page.positions[i].rect;
+        expect(rects[i].left, closeTo(want.left, 1e-6));
+        expect(rects[i].right, closeTo(want.right, 1e-6));
+        expect(rects[i].top, closeTo(want.top, 1e-6));
+        expect(rects[i].height, closeTo(want.height, 1e-6));
+      }
       expect(
         rectsForRange(
           page,
@@ -212,6 +219,76 @@ void main() {
         ),
         [span.rect],
       );
+    });
+  });
+
+  group('espaço colapsado (Fix 1)', () {
+    test('tocar no "c" de <p>aaaa\\n      bbbb cccc</p> → (nó, 16)', () {
+      final r = _layout('<p>aaaa\n      bbbb cccc</p>');
+      final page = r.pages.single;
+      final node = _textNode(page);
+      // Texto medido "aaaa bbbb cccc": o "c" é o caractere 10 (x 80–88).
+      final p = positionAtPoint(page, _margin + 82, _lineY(0))!;
+      expect(p, DocumentPosition(_spine, node, 16));
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, node, 16),
+        DocumentPosition(_spine, node, 17),
+      );
+      expect(rects, hasLength(1));
+      expect(rects.single.left, closeTo(_margin + 80, 1e-6));
+      expect(rects.single.width, closeTo(8, 1e-6));
+    });
+
+    test('nó partido na linha: intervalo de um <em> não pinta a linha '
+        'inteira', () {
+      final r = _layout('<p>aa <em>bb</em> cc</p>');
+      final page = r.pages.single;
+      final em = page.positions[1];
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, em.node, em.start),
+        DocumentPosition(_spine, em.node, em.end),
+      );
+      expect(rects, hasLength(1));
+      expect(rects.single.left, closeTo(_margin + 24, 1e-6));
+      expect(rects.single.width, closeTo(16, 1e-6));
+    });
+
+    test('parágrafo indentado: ida e volta posição → ponto → posição em '
+        'todo deslocamento visível', () {
+      final source = StringBuffer('\n    ');
+      for (var i = 0; i < 40; i++) {
+        source.write(i.isEven ? 'palavra$i \n\t   ' : 'curta  \n  ');
+      }
+      final r = _layout('<p>$source</p><p>\n  fim\n</p>');
+      final page = r.pages.single;
+      final tree = r.chapter.document.tree;
+      var checked = 0;
+      final nodes = {for (final s in page.positions) s.node};
+      for (final node in nodes) {
+        final text = tree.textOf(node);
+        for (var o = 0; o < text.length; o++) {
+          final c = text.codeUnitAt(o);
+          if (c == 0x20 || c == 0x0A || c == 0x09) continue;
+          final rects = rectsForRange(
+            page,
+            DocumentPosition(_spine, node, o),
+            DocumentPosition(_spine, node, o + 1),
+          );
+          expect(rects, hasLength(1), reason: 'nó $node, offset $o');
+          final box = rects.single;
+          expect(box.width, closeTo(8, 1e-6), reason: 'offset $o');
+          final back = positionAtPoint(
+            page,
+            box.left + box.width / 4,
+            box.top + box.height / 2,
+          );
+          expect(back, DocumentPosition(_spine, node, o), reason: 'offset $o');
+          checked++;
+        }
+      }
+      expect(checked, greaterThan(200));
     });
   });
 

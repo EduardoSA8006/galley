@@ -183,10 +183,12 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
 /// Caixas, em coordenadas da página, do intervalo `[start, end)` do
 /// documento na página [page], na ordem dos trechos da página.
 ///
-/// Trecho coberto por inteiro → a caixa dele; parcialmente → as caixas do
-/// medidor (`boxesFor`) do intervalo convertido para o texto do parágrafo,
-/// limitadas na horizontal à caixa do trecho; uma imagem (trecho `[0, 0)`)
-/// entra se `(nó, 0)` está no intervalo. Vazio se nada do intervalo está na
+/// Trecho de texto → as caixas do medidor (`boxesFor`) da parte coberta,
+/// convertida para o texto do parágrafo e limitada na horizontal à caixa
+/// do trecho (que é a da linha: os trechos de uma linha que atravessa nós
+/// ou saltos do nó repetem a mesma caixa); elemento posto num U+FFFC do
+/// parágrafo → a caixa do U+FFFC; trecho sem parágrafo (imagem em bloco,
+/// trecho `[0, 0)`) → a caixa dele, se `(nó, 0)` está no intervalo. Vazio se nada do intervalo está na
 /// página.
 @experimental
 List<LayoutRect> rectsForRange(
@@ -208,14 +210,21 @@ List<LayoutRect> rectsForRange(
     final hi = b > end ? end : b;
     if (lo >= hi) continue;
     final m = _paragraphOf(page, s);
-    if ((lo == a && hi == b) || m == null || _isElement(m, s)) {
+    if (m == null) {
       out.add(s.rect);
       continue;
     }
-    // Parcial: `lo` e `hi` ficam entre `a` e `b`, no mesmo nó.
+    // A caixa do trecho é a da linha inteira (todos os trechos da linha a
+    // repetem): mesmo coberto por inteiro, o trecho vale as caixas do
+    // medidor. `lo` e `hi` ficam entre `a` e `b`, no mesmo nó.
     final text = m.spec.text;
-    final from = textOffsetForNodeOffset(text, s.textStart, s.start, lo.offset);
-    final to = textOffsetForNodeOffset(text, s.textStart, s.start, hi.offset);
+    final element = _isElement(m, s);
+    final from = element
+        ? s.textStart
+        : textOffsetForNodeOffset(text, s.textStart, s.start, lo.offset);
+    final to = element
+        ? s.textStart + 1
+        : textOffsetForNodeOffset(text, s.textStart, s.start, hi.offset);
     final lineIndex = m.lineNumberAt(s.textStart);
     final line = m.lineAt(lineIndex);
     final (dx, dy) = _origin(page, s, lineIndex, line);
