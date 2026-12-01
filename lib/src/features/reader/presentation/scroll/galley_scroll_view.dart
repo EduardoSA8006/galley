@@ -1,0 +1,945 @@
+/// Rolagem contínua (SP6 §8.5, §8.14.6; Task 19): um `CustomScrollView`
+/// com um sliver próprio ([RenderGalleyScrollSliver]) que empilha as faixas
+/// do modo `scroll` de todos os capítulos.
+///
+/// - **Extensão:** cada capítulo vale a estimativa até ser paginado e a
+///   altura exata depois ([ScrollExtentModel]); uma mudança acima do topo
+///   visível volta como `scrollOffsetCorrection`, então o conteúdo na tela
+///   não pula.
+/// - **Camadas:** cada faixa visível é uma `PictureLayer` própria (sob uma
+///   `OffsetLayer` guardada por `PageKey`): rolar só muda o deslocamento e
+///   o raster dela é reaproveitado. As camadas do SP7 ([PageOverlay]) são
+///   pintadas na gravação da faixa, por baixo e por cima do `Picture` da
+///   página, com a [PageGeometry] dela.
+/// - **Posição:** o topo visível é `positionAtPoint` na faixa do topo
+///   (margem esquerda + 1 px, topo + 1 px) e vai para a sessão
+///   (`focusScroll`) com as faixas visíveis — a sessão as monta, com as
+///   vizinhas, e as pede ao agendador; o capítulo seguinte entra na janela
+///   do paginador perto do fim do atual. Uma troca pedida (abertura,
+///   `goTo`, repaginação) rola até a linha da âncora e informa o topo com
+///   origem `program`; a rolagem do usuário, com `gesture`.
+library;
+
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/page_geometry.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/data/image_cache.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/scroll_extent.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
+
+/// As faixas da rolagem de uma geração de layout: a extensão dos capítulos
+/// e quantas faixas cada capítulo paginado tem.
+///
+/// Os números ficam com a geração: durante uma repaginação o índice do
+/// paginador já é o da configuração nova, mas a tela continua desenhando
+/// as faixas antigas por estes números.
+@internal
+final class ScrollStrips {
+  /// Faixas da geração [generation], de altura [stripHeight] (a da tela) e
+  /// largura [stripWidth], sobre [model].
+  ScrollStrips({
+    required this.model,
+    required this.generation,
+    required double stripHeight,
+    required this.stripWidth,
+  }) : stripHeight = stripHeight.isFinite && stripHeight >= 1
+           ? stripHeight
+           : 1.0,
+       _counts = Int32List(model.chapterCount);
+
+  /// A extensão dos capítulos.
+  final ScrollExtentModel model;
+
+  /// A geração da configuração de layout.
+  final int generation;
+
+  /// Altura de uma faixa (a última de cada capítulo é mais baixa).
+  final double stripHeight;
+
+  /// Largura das faixas.
+  final double stripWidth;
+
+  final Int32List _counts;
+
+  /// Faixas do capítulo [spine] (0 enquanto não é exato).
+  int countOf(int spine) =>
+      spine >= 0 && spine < _counts.length && model.isExact(spine)
+      ? _counts[spine]
+      : 0;
+
+  /// Guarda que o capítulo [spine] tem [count] faixas.
+  void setCount(int spine, int count) {
+    if (spine < 0 || spine >= _counts.length) return;
+    _counts[spine] = math.max(0, count);
+  }
+
+  /// Onde a faixa [key] começa.
+  double topOf(PageKey key) =>
+      model.offsetOf(key.spine) + key.local * stripHeight;
+
+  /// Altura da faixa [key] (a do paginador: a da tela, exceto a última do
+  /// capítulo, que leva o resto).
+  double heightOf(PageKey key) => math.max(
+    1.0,
+    math.min(stripHeight, model.extentOf(key.spine) - key.local * stripHeight),
+  );
+
+  /// As faixas que cruzam `[from, to)`, em ordem.
+  List<PageKey> stripsIn(double from, double to) {
+    final out = <PageKey>[];
+    if (!from.isFinite || !to.isFinite || !(to > from)) return out;
+    final n = model.chapterCount;
+    for (var c = model.locate(from).spine; c < n; c++) {
+      final start = model.offsetOf(c);
+      if (start >= to) break;
+      final count = countOf(c);
+      if (count == 0) continue;
+      final end = start + model.extentOf(c);
+      if (end <= from) continue;
+      final a = ((from - start) / stripHeight).floor().clamp(0, count - 1);
+      final b = ((math.min(to, end) - start - 1e-6) / stripHeight)
+          .floor()
+          .clamp(a, count - 1);
+      for (var k = a; k <= b; k++) {
+        out.add(PageKey(c, k, generation));
+      }
+    }
+    return out;
+  }
+
+  /// A faixa paginada mais perto do capítulo [spine]: a última de um
+  /// capítulo antes dele ou, sem nenhuma, a primeira de um depois.
+  PageKey? nearest(int spine) {
+    for (var c = math.min(spine, model.chapterCount - 1); c >= 0; c--) {
+      final n = countOf(c);
+      if (n > 0) return PageKey(c, n - 1, generation);
+    }
+    for (var c = math.max(0, spine + 1); c < model.chapterCount; c++) {
+      if (countOf(c) > 0) return PageKey(c, 0, generation);
+    }
+    return null;
+  }
+}
+
+/// Uma faixa desenhada: a camada guardada e o que ela gravou.
+final class _StripLayer {
+  final LayerHandle<OffsetLayer> handle = LayerHandle(OffsetLayer());
+  PageSnapshot? snapshot;
+  ui.Picture? source;
+  int overlayEpoch = -1;
+  PageGeometry? geometry;
+
+  void dispose() {
+    handle.layer = null;
+    snapshot = null;
+    source = null;
+    geometry = null;
+  }
+}
+
+/// O sliver da rolagem contínua: sem filhos; a extensão é a de
+/// [ScrollExtentModel.totalExtent] e cada faixa visível é uma camada
+/// própria.
+///
+/// Na `performLayout`: primeiro um salto pedido ([takeJump]); senão, a
+/// correção das mudanças acima do topo ([ScrollExtentModel.takeCorrection]);
+/// as duas saem como `scrollOffsetCorrection` (o viewport refaz o layout
+/// com o deslocamento corrigido, antes de pintar). Depois, a âncora do
+/// modelo passa a ser o capítulo do topo e [onLayout] avisa o dono.
+///
+/// Nada lança no `paint` nem monta parágrafos: só repete os `Picture` do
+/// [PagePictureCache] (gravados dos snapshots prontos) e as camadas.
+final class RenderGalleyScrollSliver extends RenderSliver {
+  /// Cria o sliver.
+  RenderGalleyScrollSliver({
+    this._strips,
+    this._snapshotOf,
+    this._pictures,
+    this._images,
+    required PagePaintContext paint,
+    this._overlays = const [],
+    double devicePixelRatio = 1.0,
+    this.onLayout,
+    this.takeJump,
+  }) : _ownerContext = paint,
+       _dpr = devicePixelRatio;
+
+  ScrollStrips? _strips;
+  PageSnapshot? Function(PageKey key)? _snapshotOf;
+  PagePictureCache? _pictures;
+  DecodedImageCache? _images;
+  PagePaintContext _ownerContext;
+  List<PageOverlay> _overlays;
+  double _dpr;
+  PagePaintContext? _effective;
+  StreamSubscription<String>? _arrivals;
+  int _overlayEpoch = 0;
+
+  final Map<PageKey, _StripLayer> _layers = {};
+  List<PageKey> _visible = const [];
+  double _scrollOffset = 0;
+  double _viewportExtent = 0;
+
+  /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
+  VoidCallback? onLayout;
+
+  /// O deslocamento de um salto pedido (consumido), ou `null` sem salto.
+  double? Function()? takeJump;
+
+  /// As faixas da geração na tela.
+  ScrollStrips? get strips => _strips;
+  set strips(ScrollStrips? value) {
+    if (identical(value, _strips)) return;
+    _strips = value;
+    markNeedsLayout();
+  }
+
+  /// O snapshot de cada faixa (o da loja).
+  set snapshotOf(PageSnapshot? Function(PageKey key)? value) {
+    if (value == _snapshotOf) return;
+    _snapshotOf = value;
+    markNeedsPaint();
+  }
+
+  /// Cache dos `Picture` das faixas.
+  set pictures(PagePictureCache? value) {
+    if (identical(value, _pictures)) return;
+    _pictures = value;
+    _clearLayers();
+    markNeedsPaint();
+  }
+
+  /// Cache das imagens.
+  set images(DecodedImageCache? value) {
+    if (identical(value, _images)) return;
+    if (attached) _unlistenImages();
+    _images = value;
+    _effective = null;
+    if (attached) _listenImages();
+    markNeedsPaint();
+  }
+
+  /// Contexto de pintura do dono (tema).
+  set paintContext(PagePaintContext value) {
+    if (identical(value, _ownerContext)) return;
+    _ownerContext = value;
+    _effective = null;
+    markNeedsPaint();
+  }
+
+  /// Camadas do SP7.
+  set overlays(List<PageOverlay> value) {
+    if (listEquals(value, _overlays)) return;
+    if (attached) _unlistenOverlays();
+    _overlays = value;
+    if (attached) _listenOverlays();
+    _overlaysChanged();
+  }
+
+  /// Densidade de pixels (tamanho em que as imagens são procuradas).
+  set devicePixelRatio(double value) {
+    if (value == _dpr) return;
+    _dpr = value;
+    _effective = null;
+    markNeedsPaint();
+  }
+
+  /// As faixas visíveis no último layout, em ordem.
+  List<PageKey> get visibleStrips => _visible;
+
+  /// O deslocamento de rolagem do último layout.
+  double get layoutScrollOffset => _scrollOffset;
+
+  /// A altura visível do último layout.
+  double get viewportExtent => _viewportExtent;
+
+  /// Os retângulos das faixas visíveis na área da vista.
+  List<(PageKey, Rect)> get visibleRects {
+    final s = _strips;
+    if (s == null) return const [];
+    return [
+      for (final k in _visible)
+        (
+          k,
+          Rect.fromLTWH(
+            0,
+            s.topOf(k) - _scrollOffset,
+            s.stripWidth,
+            s.heightOf(k),
+          ),
+        ),
+    ];
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _listenImages();
+    _listenOverlays();
+  }
+
+  @override
+  void detach() {
+    _unlistenImages();
+    _unlistenOverlays();
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _clearLayers();
+    super.dispose();
+  }
+
+  void _listenImages() {
+    _arrivals = _images?.arrivals.listen(_onArrival);
+  }
+
+  void _unlistenImages() {
+    unawaited(_arrivals?.cancel());
+    _arrivals = null;
+  }
+
+  void _listenOverlays() {
+    for (final o in _overlays) {
+      o.repaint?.addListener(_overlaysChanged);
+    }
+  }
+
+  void _unlistenOverlays() {
+    for (final o in _overlays) {
+      o.repaint?.removeListener(_overlaysChanged);
+    }
+  }
+
+  void _overlaysChanged() {
+    _overlayEpoch++;
+    markNeedsPaint();
+  }
+
+  /// Uma imagem chegou: os `Picture` com ela saem do cache; a próxima
+  /// pintura regrava só as faixas que a usam.
+  void _onArrival(String path) {
+    try {
+      _pictures?.invalidateImage(path);
+    } on Object {
+      // Cache já descartado.
+    }
+    markNeedsPaint();
+  }
+
+  PagePaintContext get _context {
+    final images = _images;
+    final owner = _ownerContext;
+    if (images == null) return owner;
+    return _effective ??= PagePaintContext(
+      fallbackBackground: owner.fallbackBackground,
+      fallbackText: owner.fallbackText,
+      imageOf: pageImageLookup(images, _dpr, owner.imageOf),
+      onItemError: owner.onItemError,
+    );
+  }
+
+  @override
+  void performLayout() {
+    final s = _strips;
+    final constraints = this.constraints;
+    if (s == null) {
+      _visible = const [];
+      _scrollOffset = constraints.scrollOffset;
+      _viewportExtent = constraints.remainingPaintExtent;
+      geometry = SliverGeometry.zero;
+      onLayout?.call();
+      return;
+    }
+    final model = s.model;
+    final jump = takeJump?.call();
+    if (jump != null) {
+      // O salto já conta com a extensão atual: correções antigas não valem.
+      model.takeCorrection();
+      final max = math.max(
+        0.0,
+        model.totalExtent - constraints.viewportMainAxisExtent,
+      );
+      final target = jump.isFinite ? jump.clamp(0.0, max) : 0.0;
+      final c = target - constraints.scrollOffset;
+      if (c.abs() > 1e-6) {
+        geometry = SliverGeometry(scrollOffsetCorrection: c);
+        return;
+      }
+    } else {
+      final c = model.takeCorrection();
+      if (c.isFinite && c != 0) {
+        // Nunca antes do início.
+        final fixed = math.max(c, -constraints.scrollOffset);
+        if (fixed.abs() > 1e-9) {
+          geometry = SliverGeometry(scrollOffsetCorrection: fixed);
+          return;
+        }
+      }
+    }
+    final total = model.totalExtent;
+    final paintExtent = calculatePaintOffset(constraints, from: 0, to: total);
+    final cacheExtent = calculateCacheOffset(constraints, from: 0, to: total);
+    geometry = SliverGeometry(
+      scrollExtent: total,
+      paintExtent: paintExtent,
+      maxPaintExtent: total,
+      cacheExtent: cacheExtent,
+      hasVisualOverflow: true,
+    );
+    final from = constraints.scrollOffset;
+    _scrollOffset = from;
+    _viewportExtent = constraints.remainingPaintExtent;
+    model.anchor = model.locate(from).spine;
+    _visible = s.stripsIn(from, from + paintExtent);
+    onLayout?.call();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final s = _strips;
+    final extent = geometry?.paintExtent ?? 0;
+    final used = <PageKey>{};
+    if (s != null && extent > 0) {
+      try {
+        context.canvas.drawRect(
+          offset & Size(constraints.crossAxisExtent, extent),
+          Paint()..color = Color(_ownerContext.fallbackBackground),
+        );
+      } on Object {
+        // Nada escapa do `paint`.
+      }
+      for (final key in _visible) {
+        try {
+          final snapshot = _snapshotOf?.call(key);
+          if (snapshot == null) continue;
+          final layer = _layerFor(key, snapshot);
+          if (layer == null) continue;
+          used.add(key);
+          layer.offset = offset + Offset(0, s.topOf(key) - _scrollOffset);
+          context.addLayer(layer);
+        } on Object {
+          // Uma faixa que falha fica com o fundo.
+        }
+      }
+    }
+    // As faixas que saíram da tela soltam a camada.
+    for (final key in [..._layers.keys]) {
+      if (!used.contains(key)) _layers.remove(key)!.dispose();
+    }
+  }
+
+  /// A camada da faixa [key] com [snapshot]: a guardada, se nada mudou
+  /// (mesmo snapshot, mesmo `Picture` no cache, camadas do SP7 iguais);
+  /// senão, regravada.
+  OffsetLayer? _layerFor(PageKey key, PageSnapshot snapshot) {
+    final pictures = _pictures;
+    if (pictures == null) return null;
+    final entry = _layers[key] ??= _StripLayer();
+    ui.Picture? source;
+    try {
+      source = pictures.pictureFor(snapshot, _context);
+    } on Object catch (e) {
+      _report(snapshot, e, 'gravação');
+    }
+    final layer = entry.handle.layer!;
+    if (source != null &&
+        identical(entry.snapshot, snapshot) &&
+        identical(entry.source, source) &&
+        entry.overlayEpoch == _overlayEpoch) {
+      return layer;
+    }
+    final geometry = identical(entry.snapshot?.content, snapshot.content)
+        ? entry.geometry ??= pageGeometryOf(snapshot.content)
+        : pageGeometryOf(snapshot.content);
+    final size = snapshot.pageSize;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    try {
+      canvas.clipRect(Offset.zero & size);
+      _paintOverlays(canvas, snapshot, geometry, above: false);
+      if (source != null) {
+        canvas.drawPicture(source);
+      } else {
+        canvas.drawRect(
+          Offset.zero & size,
+          Paint()
+            ..color = Color(
+              snapshot.colors.pageBackground ??
+                  (snapshot.paintContext ?? _ownerContext).fallbackBackground,
+            ),
+        );
+      }
+      _paintOverlays(canvas, snapshot, geometry, above: true);
+    } on Object catch (e) {
+      _report(snapshot, e, 'faixa');
+    }
+    final picture = recorder.endRecording();
+    final pictureLayer = PictureLayer(Offset.zero & size)
+      ..picture = picture
+      ..isComplexHint = true;
+    layer
+      ..removeAllChildren()
+      ..append(pictureLayer);
+    entry
+      ..snapshot = snapshot
+      ..source = source
+      ..overlayEpoch = _overlayEpoch
+      ..geometry = geometry;
+    return layer;
+  }
+
+  void _paintOverlays(
+    Canvas canvas,
+    PageSnapshot s,
+    PageGeometry geometry, {
+    required bool above,
+  }) {
+    for (final o in _overlays) {
+      if (o.aboveText != above) continue;
+      final depth = canvas.getSaveCount();
+      canvas.save();
+      try {
+        o.paint(canvas, s.pageSize, geometry);
+      } on Object catch (e) {
+        _report(s, e, 'camada ${o.runtimeType}');
+      } finally {
+        canvas.restoreToCount(depth);
+      }
+    }
+  }
+
+  void _report(PageSnapshot s, Object error, String where) {
+    try {
+      _pictures?.reportPaintFailure(
+        s.key,
+        s.colorGeneration,
+        error,
+        where: where,
+      );
+    } on Object {
+      // Reportar não derruba a pintura.
+    }
+  }
+
+  void _clearLayers() {
+    for (final l in _layers.values) {
+      l.dispose();
+    }
+    _layers.clear();
+  }
+}
+
+/// O widget do sliver.
+class _GalleyScrollSliver extends LeafRenderObjectWidget {
+  const _GalleyScrollSliver({
+    super.key,
+    required this.strips,
+    required this.snapshotOf,
+    required this.pictures,
+    required this.images,
+    required this.paint,
+    required this.overlays,
+    required this.onLayout,
+    required this.takeJump,
+  });
+
+  final ScrollStrips? strips;
+  final PageSnapshot? Function(PageKey key) snapshotOf;
+  final PagePictureCache? pictures;
+  final DecodedImageCache? images;
+  final PagePaintContext paint;
+  final List<PageOverlay> overlays;
+  final VoidCallback onLayout;
+  final double? Function() takeJump;
+
+  @override
+  RenderGalleyScrollSliver createRenderObject(BuildContext context) =>
+      RenderGalleyScrollSliver(
+        strips: strips,
+        snapshotOf: snapshotOf,
+        pictures: pictures,
+        images: images,
+        paint: paint,
+        overlays: overlays,
+        devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+        onLayout: onLayout,
+        takeJump: takeJump,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderGalleyScrollSliver renderObject,
+  ) {
+    renderObject
+      ..strips = strips
+      ..snapshotOf = snapshotOf
+      ..pictures = pictures
+      ..images = images
+      ..paintContext = paint
+      ..overlays = overlays
+      ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
+      ..onLayout = onLayout
+      ..takeJump = takeJump;
+  }
+}
+
+/// A vista de rolagem contínua do [controller] (interna: o `GalleyReader`
+/// a usa no modo `scroll`). Não mede a área (quem a usa chama
+/// `attachViewport`).
+@internal
+class GalleyScrollView extends StatefulWidget {
+  /// Cria a vista.
+  const GalleyScrollView({
+    super.key,
+    required this.controller,
+    this.overlays = const [],
+  });
+
+  /// O controller do livro.
+  final GalleyController controller;
+
+  /// Camadas do SP7, pintadas em cada faixa.
+  final List<PageOverlay> overlays;
+
+  @override
+  State<GalleyScrollView> createState() => _GalleyScrollViewState();
+}
+
+class _GalleyScrollViewState extends State<GalleyScrollView> {
+  late ReaderEngine _engine;
+  ReaderSession? _session;
+  StreamSubscription<void>? _pagesSub;
+  StreamSubscription<void>? _layoutSub;
+  final GlobalKey _sliverKey = GlobalKey();
+
+  ScrollStrips? _strips;
+
+  /// Um salto até a âncora da sessão está pedido.
+  bool _jump = false;
+
+  /// O próximo topo informado vem de um salto (origem `program`).
+  bool _program = false;
+
+  /// O último topo e as faixas informados à sessão.
+  DocumentPosition? _reported;
+  List<PageKey> _reportedKeys = const [];
+  bool _reportScheduled = false;
+
+  RenderGalleyScrollSliver? get _render =>
+      _sliverKey.currentContext?.findRenderObject()
+          as RenderGalleyScrollSliver?;
+
+  @override
+  void initState() {
+    super.initState();
+    _attach();
+  }
+
+  @override
+  void didUpdateWidget(GalleyScrollView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _detach();
+      _attach();
+    }
+  }
+
+  @override
+  void dispose() {
+    _detach();
+    super.dispose();
+  }
+
+  void _attach() {
+    _engine = readerEngineOf(widget.controller);
+    _engine.addListener(_onEngine);
+    widget.controller.addListener(_sync);
+    _bind();
+  }
+
+  void _detach() {
+    _engine.removeListener(_onEngine);
+    widget.controller.removeListener(_sync);
+    _unbind();
+  }
+
+  void _unbind() {
+    unawaited(_pagesSub?.cancel());
+    unawaited(_layoutSub?.cancel());
+    _pagesSub = _layoutSub = null;
+    _session = null;
+    _strips = null;
+    _jump = _program = false;
+    _reported = null;
+    _reportedKeys = const [];
+  }
+
+  /// Liga a vista à sessão do livro aberto (ou a nenhuma).
+  void _bind() {
+    final session = _engine.session;
+    if (identical(session, _session)) return;
+    _unbind();
+    _session = session;
+    final pages = _engine.pages;
+    if (session != null && pages != null) {
+      _pagesSub = pages.changes.listen((_) => _onPages());
+      _layoutSub = _engine.layoutChanges.listen((_) => _sync());
+    }
+    _sync();
+  }
+
+  void _onEngine() {
+    if (!mounted) return;
+    _bind();
+    // Caches e contexto de pintura vão no widget do sliver.
+    setState(() {});
+  }
+
+  void _onPages() {
+    _sync();
+    // Um snapshot ficou pronto: repinta e refaz o topo (o conteúdo da
+    // faixa do topo pode ter chegado agora).
+    _render?.markNeedsLayout();
+  }
+
+  /// Lê a extensão do paginador para o modelo da geração atual e percebe
+  /// as trocas pedidas (abertura, `goTo`, repaginação).
+  void _sync() {
+    if (!mounted) return;
+    _bind();
+    final session = _session;
+    final paginator = _engine.paginator;
+    final pages = _engine.pages;
+    if (session == null || paginator == null || pages == null) {
+      if (_strips != null) {
+        _strips = null;
+        _render?.strips = null;
+      }
+      return;
+    }
+    // Repaginando: o índice já é o da configuração nova; a tela fica com
+    // as faixas antigas até a sessão trocar de geração.
+    if (pages.layoutGeneration != session.generation) return;
+    var strips = _strips;
+    var changed = false;
+    if (strips == null || strips.generation != session.generation) {
+      final config = paginator.config;
+      strips = _strips = ScrollStrips(
+        model: ScrollExtentModel(
+          chapterCount: paginator.chapterCount,
+          viewportHeight: config.pageHeight,
+        ),
+        generation: session.generation,
+        stripHeight: config.pageHeight,
+        stripWidth: config.pageWidth,
+      );
+      _reported = null;
+      _reportedKeys = const [];
+      changed = true;
+      _render?.strips = strips;
+    }
+    final model = strips.model;
+    final index = paginator.index;
+    final count = math.min(model.chapterCount, paginator.chapterCount);
+    for (var c = 0; c < count; c++) {
+      final exact = paginator.scrollExtentOf(c);
+      if (exact != null) {
+        strips.setCount(c, index.pageCountOf(c));
+        changed = model.setExact(c, exact) || changed;
+      } else {
+        final estimate = paginator.estimatedPagesOf(c);
+        if (estimate > 0) {
+          changed =
+              model.setEstimate(c, estimate * strips.stripHeight) || changed;
+        }
+      }
+    }
+    // Uma troca pedida: a âncora não é mais o topo que esta vista informou.
+    final current = session.currentPage;
+    if (current != null &&
+        current.generation == strips.generation &&
+        session.anchor != _reported &&
+        !_jump) {
+      _jump = true;
+      _reported = session.anchor;
+      _reportedKeys = const [];
+      changed = true;
+    }
+    if (changed) _render?.markNeedsLayout();
+  }
+
+  /// O deslocamento do salto pedido (a linha da âncora no topo), ou
+  /// `null` sem salto (ou sem a página da âncora ainda).
+  double? _takeJump() {
+    if (!_jump) return null;
+    final session = _session;
+    final strips = _strips;
+    final pages = _engine.pages;
+    if (session == null || strips == null || pages == null) return null;
+    final key = session.currentPage;
+    if (key == null || key.generation != strips.generation) return null;
+    if (!strips.model.isExact(key.spine)) return null;
+    _jump = false;
+    _program = true;
+    final top = strips.topOf(key);
+    final content = pages.snapshotOf(key)?.content ?? _pageOf(key);
+    if (content == null) return top;
+    final line = _lineTop(content, session.anchor);
+    return line == null ? top : top + line;
+  }
+
+  /// O topo da linha de [p] em [page], ou `null` se ela não aparece ali.
+  static double? _lineTop(PageContent page, DocumentPosition p) {
+    final spine = p.spineIndex;
+    var rects = rectsForRange(
+      page,
+      p,
+      DocumentPosition(spine, p.node, p.offset + 1),
+    );
+    if (rects.isEmpty) {
+      rects = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    }
+    if (rects.isEmpty) return null;
+    return rects.map((r) => r.top).reduce(math.min);
+  }
+
+  PageContent? _pageOf(PageKey key) {
+    final paginator = _engine.paginator;
+    if (paginator == null) return null;
+    final index = paginator.index;
+    if (key.spine < 0 || key.spine >= paginator.chapterCount) return null;
+    if (key.local < 0 || key.local >= index.pageCountOf(key.spine)) {
+      return null;
+    }
+    try {
+      return paginator.pageIfReady(
+        index.firstPageOfChapter(key.spine) + key.local,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  PageSnapshot? _snapshotOf(PageKey key) => _engine.pages?.snapshotOf(key);
+
+  void _onLayout() {
+    if (_reportScheduled) return;
+    _reportScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _reportScheduled = false;
+      if (mounted) _report();
+    });
+  }
+
+  /// Informa à sessão o topo visível e as faixas visíveis (fora do
+  /// layout: a sessão notifica o controller).
+  void _report() {
+    final session = _session;
+    final strips = _strips;
+    final render = _render;
+    final pages = _engine.pages;
+    final paginator = _engine.paginator;
+    if (session == null ||
+        strips == null ||
+        render == null ||
+        pages == null ||
+        paginator == null) {
+      return;
+    }
+    // Só depois de a sessão trocar para a geração destas faixas (antes,
+    // um topo informado cancelaria a troca pedida pela repaginação).
+    if (_jump ||
+        pages.layoutGeneration != strips.generation ||
+        session.generation != strips.generation ||
+        session.currentPage?.generation != strips.generation) {
+      return;
+    }
+    session.setViewGeometry(render.visibleRects);
+    if (render.viewportExtent <= 0) return;
+    if (session.state.status is! ReaderReady) return;
+    final offset = render.layoutScrollOffset;
+    final top = _topAt(strips, offset);
+    var keys = render.visibleStrips;
+    if (keys.isEmpty) {
+      // Só capítulos ainda estimados na tela (rolagem mais rápida que o
+      // layout): a sessão mira no topo e fica com a faixa pronta mais
+      // perto.
+      final near = strips.nearest(strips.model.locate(offset).spine);
+      if (near == null) return;
+      keys = [near];
+    }
+    final origin = _program
+        ? PageChangeOrigin.program
+        : PageChangeOrigin.gesture;
+    _program = false;
+    if (top == _reported && listEquals(keys, _reportedKeys)) return;
+    _reported = top;
+    _reportedKeys = keys;
+    session.focusScroll(top, keys, origin: origin);
+  }
+
+  /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
+  /// na faixa do topo; num capítulo ainda estimado, o início dele.
+  DocumentPosition _topAt(ScrollStrips strips, double offset) {
+    final model = strips.model;
+    final loc = model.locate(offset);
+    final count = strips.countOf(loc.spine);
+    if (count == 0) return DocumentPosition(loc.spine, 0, 0);
+    final h = strips.stripHeight;
+    final local = (loc.y / h).floor().clamp(0, count - 1);
+    final key = PageKey(loc.spine, local, strips.generation);
+    final content = _snapshotOf(key)?.content ?? _pageOf(key);
+    final paginator = _engine.paginator!;
+    final global = paginator.index.firstPageOfChapter(loc.spine) + local;
+    if (content == null) return paginator.positionOf(global);
+    final y = loc.y - local * h + 1;
+    return positionAtPoint(content, content.clip.left + 1, y) ??
+        paginator.positionOf(global);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final engine = _engine;
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (n) {
+        // Os saltos e correções desta vista não geram notificação: toda
+        // rolagem que começa é do usuário.
+        if (n.depth == 0) {
+          _session?.reportInteraction(InteractionKind.scroll);
+        }
+        return false;
+      },
+      child: CustomScrollView(
+        slivers: [
+          _GalleyScrollSliver(
+            key: _sliverKey,
+            strips: _strips,
+            snapshotOf: _snapshotOf,
+            pictures: engine.pictures,
+            images: engine.images,
+            paint: engine.paintContext,
+            overlays: widget.overlays,
+            onLayout: _onLayout,
+            takeJump: _takeJump,
+          ),
+        ],
+      ),
+    );
+  }
+}

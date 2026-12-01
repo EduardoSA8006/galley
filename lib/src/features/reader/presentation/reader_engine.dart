@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter/foundation.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -25,6 +26,8 @@ final class ReaderEngineParts {
     required this.config,
     required this.direction,
     required this.bookLanguage,
+    required this.paginator,
+    this.layoutChanges = const Stream.empty(),
   });
 
   /// A sessão.
@@ -47,6 +50,13 @@ final class ReaderEngineParts {
 
   /// Idioma do livro (`dc:language`).
   final String? bookLanguage;
+
+  /// O paginador (a rolagem lê a extensão das faixas e o índice).
+  final BookPaginator paginator;
+
+  /// Emite quando o índice cresce ou a estimativa muda (as mudanças do
+  /// agendador).
+  final Stream<void> layoutChanges;
 }
 
 /// Fachada do motor do leitor para os widgets.
@@ -81,6 +91,15 @@ final class ReaderEngine extends ChangeNotifier {
 
   /// A configuração de layout atual do livro aberto.
   LayoutConfig? get layoutConfig => _parts?.config();
+
+  /// O paginador do livro aberto (a rolagem contínua lê dele a extensão
+  /// das faixas).
+  BookPaginator? get paginator => _parts?.paginator;
+
+  /// Emite quando o índice do livro aberto cresce ou a estimativa muda
+  /// (vazio sem livro).
+  Stream<void> get layoutChanges =>
+      _parts?.layoutChanges ?? const Stream.empty();
 
   /// Cores do tema e falhas da pintura (estável entre builds: só muda com
   /// o tema).

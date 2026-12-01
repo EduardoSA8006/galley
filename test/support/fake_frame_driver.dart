@@ -84,6 +84,17 @@ final class FakeFrameDriver implements FrameDriver {
     }
   });
 
+  /// Só fatias urgentes, até não haver mais (as ociosas ficam esperando);
+  /// falha depois de [maxSlices].
+  Future<void> urgentOnly({int maxSlices = 100000}) => _serial(() async {
+    for (var i = 0; _urgent != null; i++) {
+      if (i >= maxSlices) {
+        throw StateError('urgentOnly: mais de $maxSlices fatias');
+      }
+      await _run(urgent: true);
+    }
+  });
+
   /// Roda fatias (urgentes antes) até não haver trabalho; falha depois de
   /// [maxSlices].
   Future<void> drain({int maxSlices = 100000}) => _serial(() async {

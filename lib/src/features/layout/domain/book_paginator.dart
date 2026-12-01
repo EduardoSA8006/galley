@@ -719,6 +719,11 @@ final class BookPaginator {
     return (before / total).clamp(0.0, 1.0);
   }
 
+  /// Páginas do capítulo [spine] para exibir: as exatas, se já paginado;
+  /// senão o maior entre a estimativa (reescalada, ver [setEstimates]) e as
+  /// já feitas. É a parcela dele em [estimatedTotalPages].
+  int estimatedPagesOf(int spine) => _pagesFor(spine);
+
   int _pagesFor(int c) {
     final done = index.pageCountOf(c);
     if (index.isComplete(c)) return done;

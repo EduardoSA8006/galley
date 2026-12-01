@@ -453,6 +453,8 @@ class GalleyController extends ChangeNotifier
         config: () => paginator.config,
         direction: book.spine.direction,
         bookLanguage: book.metadata.languages.firstOrNull,
+        paginator: paginator,
+        layoutChanges: scheduler.changes,
       ),
     );
   }
