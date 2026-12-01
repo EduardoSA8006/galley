@@ -621,4 +621,28 @@ void main() {
     expect(pictures.length, 0);
     expect(a.debugDisposed, isTrue);
   });
+
+  test('Task 25: debugDrawnImages registra as imagens que os Picture '
+      'guardados desenharam (uma vez cada), e as esquece com eles', () {
+    final p1 = buildAll(_withImage('OEBPS/f.png'), _colors);
+    addTearDown(p1.dispose);
+    final p2 = buildAll(_withImage('OEBPS/f.png'), _colors);
+    addTearDown(p2.dispose);
+    final pictures = PagePictureCache();
+    addTearDown(pictures.dispose);
+    expect(pictures.debugDrawnImages, isEmpty);
+    final ctx = _ctx(imageOf: (_) => _red);
+    pictures
+      ..pictureFor(_snapshot(_withImage('OEBPS/f.png'), p1), ctx)
+      ..pictureFor(
+        _snapshot(_withImage('OEBPS/f.png'), p2, key: const PageKey(0, 1, 0)),
+        ctx,
+      );
+    expect(pictures.debugDrawnImages, hasLength(1));
+    expect(pictures.debugDrawnImages[_red], 10 * 10 * 4);
+    pictures.invalidate(const PageKey(0, 0, 0));
+    expect(pictures.debugDrawnImages, hasLength(1));
+    pictures.invalidateImage('OEBPS/f.png');
+    expect(pictures.debugDrawnImages, isEmpty);
+  });
 }

@@ -111,7 +111,9 @@ ChapterProvider chapterProviderOver(
 /// worker, hifenizadores de [pool] (um por processo —
 /// `HyphenatorPool.process`), idioma (`dc:language`) e direção do livro, e
 /// as fontes do livro registradas uma vez por processo
-/// (`FontLoadCache.process`, pelo digest calculado no worker).
+/// (`FontLoadCache.process`, pelo digest calculado no worker) com
+/// [fontLoader] (o `FlutterFontLoader`; só os testes trocam, com o
+/// [fontCache] deles).
 ///
 /// Amarração com o agendador: ver `LayoutScheduler`.
 BookPaginator buildPaginator({
@@ -125,6 +127,8 @@ BookPaginator buildPaginator({
   void Function(int spine, ChapterInput input)? onInput,
   DiagnosticSink? sink,
   LayoutClock? clock,
+  FontLoader fontLoader = const FlutterFontLoader(),
+  FontLoadCache? fontCache,
 }) {
   final count = book.spine.items.length;
   return BookPaginator(
@@ -149,10 +153,10 @@ BookPaginator buildPaginator({
     sink: sink,
     clock: clock,
     fonts: FontRegistry(
-      const FlutterFontLoader(),
+      fontLoader,
       source.resource,
       sink: sink,
-      cache: FontLoadCache.process,
+      cache: fontCache ?? FontLoadCache.process,
       digest: source.digest,
     ),
   );

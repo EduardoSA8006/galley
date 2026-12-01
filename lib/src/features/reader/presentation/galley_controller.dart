@@ -18,9 +18,11 @@ import 'package:galley/src/core/diagnostics/limited_diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
+import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
@@ -72,6 +74,8 @@ final class _Deps {
     this.sourceFactory,
     this.clock,
     this.hyphenators,
+    this.fontLoader,
+    this.fontCache,
   });
 
   final TextMeasurer? measurer;
@@ -80,6 +84,8 @@ final class _Deps {
   final ChapterSourceFactory? sourceFactory;
   final LayoutClock? clock;
   final HyphenatorPool? hyphenators;
+  final FontLoader? fontLoader;
+  final FontLoadCache? fontCache;
 }
 
 /// O livro aberto e o motor montado sobre ele.
@@ -391,6 +397,8 @@ class GalleyController extends ChangeNotifier
       onInput: (s, input) => store.rememberInput(s, input),
       sink: _sink,
       clock: clock,
+      fontLoader: _deps.fontLoader ?? const FlutterFontLoader(),
+      fontCache: _deps.fontCache,
     );
     scheduler = LayoutScheduler(
       paginator: paginator,
@@ -508,7 +516,8 @@ class GalleyController extends ChangeNotifier
 
   bool _stale(int token) => _disposed || token != _token;
 
-  /// Descarta o livro aberto (sessão, agendador, loja, caches e worker).
+  /// Descarta o livro aberto (sessão, agendador, loja, paginador, caches e
+  /// worker).
   void _closeBook() {
     final opening = _opening;
     if (opening != null && !opening.isCompleted) opening.complete();
@@ -524,6 +533,8 @@ class GalleyController extends ChangeNotifier
     b.session.dispose();
     b.scheduler.dispose();
     b.store.dispose();
+    // Depois da loja (que solta as retenções): os parágrafos medidos saem.
+    b.paginator.dispose();
     b.pictures.dispose();
     b.images.dispose();
     unawaited(_quietly(b.source.dispose()));
@@ -867,7 +878,8 @@ final class _SafeSink implements DiagnosticSink {
 }
 
 /// Controller com as dependências dos testes: medidor, agendador,
-/// fábrica de pintura, fonte de capítulos, relógio e hifenização.
+/// fábrica de pintura, fonte de capítulos, relógio, hifenização e o
+/// registro das fontes do livro (carregador e cache).
 @visibleForTesting
 GalleyController debugGalleyController({
   GalleyLayout layout = const GalleyLayout(),
@@ -881,6 +893,8 @@ GalleyController debugGalleyController({
   sourceFactory,
   LayoutClock? clock,
   HyphenatorPool? hyphenators,
+  FontLoader? fontLoader,
+  FontLoadCache? fontCache,
 }) => GalleyController._(
   layout: layout,
   preferences: preferences,
@@ -893,6 +907,8 @@ GalleyController debugGalleyController({
     sourceFactory: sourceFactory,
     clock: clock,
     hyphenators: hyphenators,
+    fontLoader: fontLoader,
+    fontCache: fontCache,
   ),
 );
 

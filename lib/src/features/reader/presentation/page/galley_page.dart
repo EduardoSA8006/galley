@@ -134,9 +134,14 @@ final class _EntryKey {
 }
 
 final class _Entry {
-  _Entry(this.picture, this.imagePaths);
+  _Entry(this.picture, this.imagePaths, this.images);
   final ui.Picture picture;
   final Set<String> imagePaths;
+
+  /// As imagens que o [picture] desenhou, com os bytes (`w × h × 4`) de
+  /// quando foram desenhadas: o `Picture` as retém mesmo depois de o cache
+  /// de imagens despejá-las (Task 25).
+  final Map<ui.Image, int> images;
 }
 
 /// Cache LRU dos `Picture` das páginas, por (página, geração de cor).
@@ -171,6 +176,15 @@ final class PagePictureCache {
   @visibleForTesting
   int get recordCount => _records;
 
+  /// As imagens retidas pelos `Picture` guardados (cada uma uma vez, por
+  /// identidade), com os bytes (`w × h × 4`) de quando foram desenhadas. A
+  /// memória de imagem viva é a do cache de imagens mais a destas que ele
+  /// já despejou (Task 25).
+  @visibleForTesting
+  Map<ui.Image, int> get debugDrawnImages => {
+    for (final e in _entries.values) ...e.images,
+  };
+
   /// O `Picture` de [s] (grava se não há); marca como recente. O `Picture`
   /// é emprestado: o cache o libera ao despejá-lo. Uma falha na gravação
   /// vira um `Picture` com o que deu para pintar (ou só o fundo) e um
@@ -183,7 +197,12 @@ final class PagePictureCache {
       _entries[key] = hit;
       return hit.picture;
     }
-    final entry = _Entry(_record(s, ctx), _imagePathsOf(s.content));
+    final images = Map<ui.Image, int>.identity();
+    final entry = _Entry(
+      _record(s, ctx, images),
+      _imagePathsOf(s.content),
+      images,
+    );
     _insert(key, entry);
     return entry.picture;
   }
@@ -248,13 +267,24 @@ final class PagePictureCache {
     }
   }
 
-  ui.Picture _record(PageSnapshot s, PagePaintContext ctx) {
+  /// Grava [s]; as imagens desenhadas vão para [drawn].
+  ui.Picture _record(
+    PageSnapshot s,
+    PagePaintContext ctx,
+    Map<ui.Image, int> drawn,
+  ) {
     _records++;
     final theme = s.paintContext ?? ctx;
     final guarded = PagePaintContext(
       fallbackBackground: theme.fallbackBackground,
       fallbackText: theme.fallbackText,
-      imageOf: ctx.imageOf,
+      imageOf: (item) {
+        final image = ctx.imageOf(item);
+        if (image != null && !drawn.containsKey(image)) {
+          drawn[image] = image.width * image.height * 4;
+        }
+        return image;
+      },
       onItemError: (e, i) {
         reportPaintFailure(s.key, s.colorGeneration, e, where: 'item $i');
         ctx.onItemError(e, i);
@@ -274,6 +304,7 @@ final class PagePictureCache {
     } on Object catch (e) {
       // A página inteira falhou: só o fundo.
       if (recorder.isRecording) recorder.endRecording().dispose();
+      drawn.clear();
       reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
       return _background(
         s.pageSize,

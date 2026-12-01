@@ -8,8 +8,10 @@ import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
+import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
@@ -37,6 +39,9 @@ final class ControllerHarness {
     ReaderPreferences preferences = ReaderPreferences.none,
     TextMeasurer? measurer,
     PaintParagraphFactory? paintFactory,
+    GalleyImageDecoder? imageDecoder,
+    FontLoader? fontLoader,
+    FontLoadCache? fontCache,
     this.wrap,
     this.failSource,
     this.raw = false,
@@ -51,6 +56,9 @@ final class ControllerHarness {
       measurer: this.measurer,
       driver: driver,
       paintFactory: paintFactory,
+      imageDecoder: imageDecoder,
+      fontLoader: fontLoader,
+      fontCache: fontCache,
       clock: clock,
       hyphenators: kSyncHyphenators,
       sourceFactory: _source,
