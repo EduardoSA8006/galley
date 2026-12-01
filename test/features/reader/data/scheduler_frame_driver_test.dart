@@ -117,4 +117,31 @@ void main() {
     expect(SchedulerFrameDriver.budgetFor(double.infinity), kFrameBudgetMicros);
     expect(SchedulerFrameDriver.budgetFor(1000), 400);
   });
+
+  testWidgets('throw síncrono numa fatia não trava o driver', (tester) async {
+    final driver = SchedulerFrameDriver();
+    addTearDown(driver.cancel);
+    driver.urgent((_) => throw StateError('síncrono'));
+    await tester.pump();
+    expect(tester.takeException(), isA<StateError>());
+    var runs = 0;
+    driver.urgent((_) async => ++runs < 1);
+    await tester.pump();
+    expect(runs, 1);
+  });
+
+  testWidgets('ociosa cede a um quadro já pedido e volta depois dele', (
+    tester,
+  ) async {
+    final driver = SchedulerFrameDriver();
+    addTearDown(driver.cancel);
+    var runs = 0;
+    SchedulerBinding.instance.scheduleFrame();
+    driver.idle((_) async => ++runs < 2);
+    await tester.idle();
+    expect(runs, 0, reason: 'quadro a caminho: cede');
+    await tester.pump();
+    await tester.idle();
+    expect(runs, 2);
+  });
 }

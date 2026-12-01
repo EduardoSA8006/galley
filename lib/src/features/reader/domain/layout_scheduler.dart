@@ -194,6 +194,12 @@ final class LayoutScheduler {
     return ChapterPriority.background;
   }
 
+  /// A estimativa do total mudou (o `EstimateJob` avisa por aqui): emite
+  /// em [changes].
+  void estimatesChanged() {
+    if (!_disposed) _emit();
+  }
+
   /// Para de agendar e solta as páginas presas. Idempotente.
   void dispose() {
     if (_disposed) return;
@@ -209,11 +215,56 @@ final class LayoutScheduler {
 
   // ------------------------------------------------------------- fatias
 
-  Future<bool> _urgentSlice(int budgetMicros) async {
-    if (_disposed) return false;
+  /// Fatias que passaram do orçamento em trabalho síncrono (depuração;
+  /// o benchmark da Task 24 lê).
+  int get sliceOverruns => _sliceOverruns;
+  int _sliceOverruns = 0;
+
+  /// Maior trabalho síncrono de uma fatia, em µs (depuração).
+  int get maxSliceMicros => _maxSliceMicros;
+  int _maxSliceMicros = 0;
+
+  /// Roda [body] medindo só o trabalho síncrono da fatia: o tempo dentro
+  /// dos callbacks de uma zona própria (o corpo e cada continuação depois
+  /// de um `await`), sem o tempo de espera do worker entre eles. Conta o
+  /// estouro de [budget].
+  Future<bool> _metered(
+    int budget,
+    Future<bool> Function(int Function() remaining) body,
+  ) async {
+    final meter = _SliceMeter(_clock);
+    final zone = Zone.current.fork(
+      specification: ZoneSpecification(
+        run: <R>(self, parent, zone, f) =>
+            meter.measure(() => parent.run(zone, f)),
+        runUnary: <R, T>(self, parent, zone, f, T a) =>
+            meter.measure(() => parent.runUnary(zone, f, a)),
+        runBinary: <R, T1, T2>(self, parent, zone, f, T1 a, T2 b) =>
+            meter.measure(() => parent.runBinary(zone, f, a, b)),
+      ),
+    );
+    try {
+      return await zone.run(() => body(() => budget - meter.elapsed));
+    } finally {
+      meter.open = false;
+      final spent = meter.spent;
+      if (spent > _maxSliceMicros) _maxSliceMicros = spent;
+      if (spent > budget) _sliceOverruns++;
+    }
+  }
+
+  Future<bool> _urgentSlice(int budgetMicros) {
     final budget = math.min(budgetMicros, _budget);
-    final start = _clock.elapsedMicros;
-    int remaining() => budget - (_clock.elapsedMicros - start);
+    return _metered(budget, (remaining) => _urgent(budget, remaining));
+  }
+
+  Future<bool> _idleSlice(int budgetMicros) {
+    final budget = math.min(budgetMicros, _budget);
+    return _metered(budget, (remaining) => _idle(budget, remaining));
+  }
+
+  Future<bool> _urgent(int budget, int Function() remaining) async {
+    if (_disposed) return false;
     final generation = _generation;
 
     // 1. Páginas pedidas.
@@ -252,11 +303,8 @@ final class LayoutScheduler {
     return false;
   }
 
-  Future<bool> _idleSlice(int budgetMicros) async {
+  Future<bool> _idle(int budget, int Function() remaining) async {
     if (_disposed) return false;
-    final budget = math.min(budgetMicros, _budget);
-    final start = _clock.elapsedMicros;
-    int remaining() => budget - (_clock.elapsedMicros - start);
 
     await _runWork(_idleWork, remaining, budget);
     if (_disposed) return false;
@@ -338,9 +386,24 @@ final class LayoutScheduler {
     for (final k in _want) {
       if (!out.contains(k)) out.add(k);
     }
-    for (final n in _wantAhead) {
-      final k = _keyOf(n);
-      if (k != null && !out.contains(k)) out.add(k);
+    // Uma pedida além do índice ganha a chave na primeira vez que o índice
+    // chega nela, e a chave fica (o número global muda depois).
+    if (_wantAhead.isNotEmpty) {
+      final still = <int>[];
+      final fixed = <_PageKey>[..._want];
+      for (final n in _wantAhead) {
+        final k = _keyOf(n);
+        if (k == null) {
+          still.add(n);
+        } else if (!fixed.contains(k)) {
+          fixed.add(k);
+        }
+      }
+      _want = List.unmodifiable(fixed);
+      _wantAhead = List.unmodifiable(still);
+      for (final k in _want) {
+        if (!out.contains(k)) out.add(k);
+      }
     }
     return out;
   }
@@ -375,3 +438,42 @@ final class LayoutScheduler {
 
 /// Identidade de uma página: (item do spine, página local no capítulo).
 typedef _PageKey = (int, int);
+
+/// Mede o trabalho síncrono de uma fatia (ver `LayoutScheduler._metered`).
+final class _SliceMeter {
+  _SliceMeter(this._clock);
+
+  final LayoutClock _clock;
+
+  /// µs dos trechos síncronos já terminados.
+  int spent = 0;
+
+  /// A fatia ainda está aberta (callbacks depois dela não contam).
+  bool open = true;
+
+  int _depth = 0;
+  int _segmentStart = 0;
+
+  /// µs síncronos até agora, com o trecho em andamento.
+  int get elapsed =>
+      spent + (_depth > 0 ? _clock.elapsedMicros - _segmentStart : 0);
+
+  R measure<R>(R Function() f) {
+    if (!open || _depth > 0) {
+      _depth++;
+      try {
+        return f();
+      } finally {
+        _depth--;
+      }
+    }
+    _depth++;
+    _segmentStart = _clock.elapsedMicros;
+    try {
+      return f();
+    } finally {
+      _depth--;
+      spent += _clock.elapsedMicros - _segmentStart;
+    }
+  }
+}

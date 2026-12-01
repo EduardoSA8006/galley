@@ -193,4 +193,39 @@ void main() {
       expect(calibrationStyleOf('a|400|talvez', const FontContext()), isNull);
     });
   });
+
+  test('calibrate que lança: a fatia não lança, pula a chave e termina '
+      '(nada fica preso)', () async {
+    rig = await Rig.open();
+    var scheduled = 0;
+    final j = EstimateJob(
+      source: rig.source,
+      paginator: rig.paginator,
+      measurer: _ThrowingMeasurer(),
+      config: () => rig.paginator.config,
+      fonts: () => const FontContext(),
+      schedule: (_) => scheduled++,
+    );
+    await j.start();
+    expect(scheduled, 1);
+    final keys = j.pendingKeys.length;
+    var slices = 0;
+    while (await j.calibrationSlice(4000)) {
+      slices++;
+    }
+    expect(slices + 1, keys);
+    expect(j.pendingKeys, isEmpty);
+    expect(j.calibration.emPerChar, isEmpty);
+    expect(rig.paginator.estimatedTotalPages, greaterThan(0));
+  });
+}
+
+final class _ThrowingMeasurer implements TextMeasurer {
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
+      throw StateError('medidor quebrado');
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      throw StateError('medidor quebrado');
 }

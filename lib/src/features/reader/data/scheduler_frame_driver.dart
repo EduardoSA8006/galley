@@ -104,6 +104,17 @@ final class SchedulerFrameDriver implements FrameDriver {
       _kick();
       return;
     }
+    // Quadro a caminho: cede (nada de duas fatias no mesmo quadro) e volta
+    // depois dele.
+    if (_binding.hasScheduledFrame) {
+      _taskRequested = true;
+      _binding.addPostFrameCallback((_) {
+        if (generation != _generation) return;
+        _taskRequested = false;
+        _kick();
+      });
+      return;
+    }
     _start(urgent: false);
   }
 
@@ -121,7 +132,9 @@ final class SchedulerFrameDriver implements FrameDriver {
     }
     _running = true;
     final generation = _generation;
-    work(_budget).then(
+    // `Future.sync`: um `throw` síncrono da fatia vira erro do Future (sem
+    // deixar `_running` preso).
+    Future<bool>.sync(() => work(_budget)).then(
       (more) => _finish(work, urgent: urgent, more: more, gen: generation),
       onError: (Object e, StackTrace s) {
         FlutterError.reportError(

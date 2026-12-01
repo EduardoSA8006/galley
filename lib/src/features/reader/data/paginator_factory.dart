@@ -84,8 +84,10 @@ ChapterProvider chapterProviderOver(
       Set<String> languages;
       try {
         languages = await source.languages(spine);
-      } on WorkerFailedException {
-        rethrow;
+      } on WorkerFailedException catch (e) {
+        // Só o fatal sobe; a queda não fatal perdeu só este pedido.
+        if (e.fatal) rethrow;
+        languages = const {};
       } on GalleyException {
         // Sem os idiomas: a rede de segurança do pool monta na hora.
         languages = const {};

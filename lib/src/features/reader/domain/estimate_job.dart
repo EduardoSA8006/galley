@@ -69,7 +69,9 @@ final class EstimateJob {
   /// Estimativa de [paginator] pelas estatísticas de [source]; calibra com
   /// [measurer] (o real, no isolate raiz) e as famílias de reserva de
   /// [fonts]. Com [schedule] (em geral `LayoutScheduler.addIdleWork`), o
-  /// [calibrationSlice] é registrado sempre que há chave a medir.
+  /// [calibrationSlice] é registrado sempre que há chave a medir. Cada
+  /// `setEstimates` avisa [onEstimate] (em geral
+  /// `LayoutScheduler.estimatesChanged`, que emite em `changes`).
   EstimateJob({
     required this._source,
     required this._paginator,
@@ -77,6 +79,7 @@ final class EstimateJob {
     required this._config,
     required this._fonts,
     this._schedule,
+    this._onEstimate,
   });
 
   final ChapterSource _source;
@@ -85,6 +88,7 @@ final class EstimateJob {
   final LayoutConfig Function() _config;
   final FontContext Function() _fonts;
   final void Function(FrameWork work)? _schedule;
+  final void Function()? _onEstimate;
 
   /// Estatísticas por capítulo (`null` até chegarem).
   List<ChapterStats>? _stats;
@@ -128,11 +132,11 @@ final class EstimateJob {
       return false;
     }
     final key = _pending.removeAt(0);
-    final style = calibrationStyleOf(key, _fonts());
-    if (style == null) {
-      _skipped.add(key);
-    } else {
-      final em = calibrate(_measurer, [style]).emPerChar.values.firstOrNull;
+    try {
+      final style = calibrationStyleOf(key, _fonts());
+      final em = style == null
+          ? null
+          : calibrate(_measurer, [style]).emPerChar.values.firstOrNull;
       if (em == null) {
         _skipped.add(key);
       } else {
@@ -142,10 +146,16 @@ final class EstimateJob {
         _calibration = CharWidthCalibration(_measured);
         _apply();
       }
+    } on Object {
+      // Medidor ou fontes que lançam: a chave fica sem medida (vale a
+      // média) e a fila segue.
+      _skipped.add(key);
+    } finally {
+      // Nunca preso: sem chave pendente, um `start`/`restart` agenda de
+      // novo.
+      if (_pending.isEmpty) _sliceScheduled = false;
     }
-    if (_pending.isNotEmpty) return true;
-    _sliceScheduled = false;
-    return false;
+    return _pending.isNotEmpty;
   }
 
   /// Refaz a estimativa: com [recollectStats], recolhe as estatísticas de
@@ -218,5 +228,6 @@ final class EstimateJob {
           contentHeight: area.height,
         ),
     ]);
+    _onEstimate?.call();
   }
 }

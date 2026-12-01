@@ -169,6 +169,29 @@ void main() {
       expect(fatal.single.fatal, isTrue);
     });
 
+    test(
+      'languages com queda não fatal: entrega o capítulo; fatal sobe',
+      () async {
+        await open();
+        final fatal = <WorkerFailedException>[];
+        final provider = chapterProviderOver(
+          source,
+          _pool(),
+          chapterCount: 5,
+          priorityOf: (_) => ChapterPriority.background,
+          onFatal: fatal.add,
+        );
+        source.languagesError = WorkerFailedException('x', fatal: false);
+        final input = await provider(0);
+        expect(input.styleEpoch, greaterThan(0));
+        expect(fatal, isEmpty);
+        source.languagesError = WorkerFailedException('y');
+        await expectLater(provider(1), throwsA(isA<WorkerFailedException>()));
+        expect(fatal, hasLength(1));
+        source.languagesError = null;
+      },
+    );
+
     test('prepara a hifenização antes de entregar: livro lang="de" com '
         'hyphens:auto não monta trie no quadro (syncBuilds == 0)', () async {
       HyphenationCatalog.resetForTest();

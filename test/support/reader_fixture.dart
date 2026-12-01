@@ -130,6 +130,9 @@ final class ProbeChapterSource implements ChapterSource {
   /// Segura as estatísticas até completar.
   Completer<void>? holdStats;
 
+  /// Se dado, `languages` lança isto.
+  Object? languagesError;
+
   /// Capítulos entregues por [chapter], em ordem.
   final List<int> delivered = [];
 
@@ -168,7 +171,11 @@ final class ProbeChapterSource implements ChapterSource {
       inner.colors(spine, styleEpoch);
 
   @override
-  Future<Set<String>> languages(int spine) => inner.languages(spine);
+  Future<Set<String>> languages(int spine) async {
+    final error = languagesError;
+    if (error != null) throw error;
+    return inner.languages(spine);
+  }
 
   @override
   Future<int?> nodeOfId(int spine, String id) => inner.nodeOfId(spine, id);

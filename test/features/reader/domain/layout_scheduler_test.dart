@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/estimate_job.dart';
 import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
 import '../../../support/scheduler_rig.dart';
@@ -254,5 +256,76 @@ void main() {
     expect(rig.paginator.memory.livePages, isNot(contains(same(px))));
     rig.scheduler.focus(const DocumentPosition(1, 0, 0));
     expect(rig.driver.hasUrgent, isFalse);
+  });
+
+  test('wantPages além do índice: a chave (capítulo, local) fica fixa na '
+      'primeira conversão', () async {
+    rig = await Rig.open();
+    rig.scheduler.focus(const DocumentPosition(2, 0, 0), wantPages: [3]);
+    await rig.untilTargetReady();
+    final before = rig.scheduler.heldPages.toList();
+    expect(before, hasLength(2), reason: 'a do alvo e a pedida');
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    // Os capítulos 0 e 1 terminaram e os números globais andaram; as
+    // páginas presas são as mesmas.
+    final after = rig.scheduler.heldPages.toList();
+    expect(after, hasLength(2));
+    for (final p in before) {
+      expect(after, contains(same(p)));
+    }
+  });
+
+  group('fatias fora do orçamento', () {
+    test('trabalho síncrono além do orçamento conta em sliceOverruns e '
+        'maxSliceMicros', () async {
+      rig = await Rig.open(lines: 20);
+      rig.scheduler.addUrgentWork((_) async {
+        rig.clock.advance(6000);
+        return false;
+      });
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.pump();
+      expect(rig.scheduler.sliceOverruns, 1);
+      expect(rig.scheduler.maxSliceMicros, greaterThanOrEqualTo(6000));
+    });
+
+    test('a espera pelo worker não conta', () async {
+      rig = await Rig.open();
+      final hold = Completer<void>();
+      rig.source.holdChapter[0] = hold;
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      final slice = rig.driver.pump();
+      await pumpEventQueue();
+      // O tempo passa fora da fatia (o worker trabalhando).
+      rig.clock.advance(10000);
+      hold.complete();
+      await slice;
+      expect(rig.driver.urgentMicros.single, greaterThan(10000));
+      expect(rig.scheduler.sliceOverruns, 0);
+      expect(rig.scheduler.maxSliceMicros, lessThanOrEqualTo(4000));
+      await rig.driver.drain();
+      expect(rig.scheduler.sliceOverruns, 0);
+    });
+  });
+
+  test('changes emite com estimativa nova (start e calibração)', () async {
+    rig = await Rig.open();
+    final job = EstimateJob(
+      source: rig.source,
+      paginator: rig.paginator,
+      measurer: rig.measurer,
+      config: () => rig.paginator.config,
+      fonts: () => const FontContext(),
+      schedule: rig.scheduler.addIdleWork,
+      onEstimate: rig.scheduler.estimatesChanged,
+    );
+    expect(rig.changes, 0);
+    await job.start();
+    expect(rig.changes, 1, reason: 'a primeira estimativa');
+    await job.calibrationSlice(4000);
+    expect(rig.changes, 2, reason: 'a calibração refez a estimativa');
+    job.restart(recollectStats: false);
+    expect(rig.changes, 3);
   });
 }
