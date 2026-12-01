@@ -306,6 +306,50 @@ final class ReaderSession {
     _geometry = List.unmodifiable(pages);
   }
 
+  /// A posição do documento sob [viewportPoint] (coordenadas da área do
+  /// leitor), pela última geometria registrada; `null` se o ponto não cai
+  /// em página alguma (entre páginas, fora da área) ou a página não tem
+  /// texto. Só translada: durante uma transição que gira ou escala a página,
+  /// o resultado vale para a página parada. Nunca lança.
+  DocumentPosition? positionAt(ui.Offset viewportPoint) {
+    if (_disposed) return null;
+    try {
+      // A última da lista fica por cima (a de entrada, numa transição).
+      for (final (key, rect) in _geometry.reversed) {
+        if (!_inRect(rect, viewportPoint)) continue;
+        final content = _pages.snapshotOf(key)?.content;
+        if (content == null) continue;
+        return pageGeometryOf(content).positionAt(viewportPoint - rect.topLeft);
+      }
+    } on Object {
+      return null;
+    }
+    return null;
+  }
+
+  /// As caixas de `[start, end)` nas páginas na tela, em coordenadas da área
+  /// do leitor (lista vazia se nada do intervalo está nas páginas
+  /// visíveis). Nunca lança.
+  List<ui.Rect> rectsFor(DocumentPosition start, DocumentPosition end) {
+    if (_disposed) return const [];
+    final out = <ui.Rect>[];
+    try {
+      for (final (key, rect) in _geometry) {
+        final content = _pages.snapshotOf(key)?.content;
+        if (content == null) continue;
+        for (final r in pageGeometryOf(content).rectsFor(start, end)) {
+          out.add(r.shift(rect.topLeft));
+        }
+      }
+    } on Object {
+      return const [];
+    }
+    return out;
+  }
+
+  static bool _inRect(ui.Rect r, ui.Offset p) =>
+      p.dx >= r.left && p.dx < r.right && p.dy >= r.top && p.dy < r.bottom;
+
   /// O paginador vai ser reconfigurado: até [reconfigured], a sessão não
   /// olha o índice (os números de página vão mudar) e a loja não busca
   /// páginas novas; a página na tela fica. Um pedido relativo à página na

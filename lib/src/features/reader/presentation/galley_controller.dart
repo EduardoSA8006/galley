@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -43,6 +44,7 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:meta/meta.dart' show experimental;
 
 /// Cria a fonte de capítulos de um livro (o worker).
 typedef ChapterSourceFactory = Future<ChapterSource> Function(
@@ -540,6 +542,23 @@ class GalleyController extends ChangeNotifier
     _navigation++;
     return _withBook((b) => b.session.turn(delta, PageChangeOrigin.program));
   }
+
+  /// A posição do documento sob [viewportPoint], em coordenadas da área do
+  /// `GalleyReader`, pela última geometria que as vistas registraram. `null`
+  /// se o ponto não cai em página alguma (entre as páginas do lado a lado,
+  /// fora da área) ou a página não tem texto. Com o livro fechado ou o
+  /// controller descartado, devolve `null` (não lança).
+  @experimental
+  DocumentPosition? positionAt(Offset viewportPoint) =>
+      _book?.session.positionAt(viewportPoint);
+
+  /// As caixas do intervalo `[start, end)` nas páginas visíveis, em
+  /// coordenadas da área do `GalleyReader` (no lado a lado, as da página da
+  /// direita vêm deslocadas por `pageWidth + spreadGap`). Intervalo fora das
+  /// páginas visíveis, livro fechado ou controller descartado: lista vazia.
+  @experimental
+  List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
+      _book?.session.rectsFor(start, end) ?? const [];
 
   /// Vai para [position] (conferida com o spine como no [open]).
   Future<void> goTo(DocumentPosition position) {
