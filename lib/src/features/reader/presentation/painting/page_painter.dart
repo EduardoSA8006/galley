@@ -1,0 +1,705 @@
+/// Pintura de uma página (SP6 §8.3): os parágrafos de pintura — montados
+/// a partir dos medidos, justificados e com as cores da [ChapterColors] —
+/// e o pintor [paintPage], que só grava no `Canvas`.
+///
+/// Divisão do trabalho (N3): montar um `ui.Paragraph` custa shaping, então
+/// os parágrafos de pintura saem do [PagePaintParagraphsBuilder], **um por
+/// vez e dentro de um orçamento**, chamado pelo agendador em fatias; o
+/// [paintPage] nunca monta parágrafo, só desenha os prontos.
+///
+/// C1: o `ui.Paragraph` de medição (`FlutterMeasuredParagraph.paragraph`)
+/// não tem cor e mede `justify` como `start`; ele **não** é pintado. O de
+/// pintura é montado do mesmo `ParagraphSpec` pela mesma montagem do
+/// medidor ([buildParagraph], regra A12(a)), na largura medida, com o
+/// alinhamento efetivo do medido ([effectiveAlign]) ou `justify`, e a cor de
+/// cada trecho pelo `styleRef` dele na paleta.
+library;
+
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:galley/src/features/layout/data/flutter_text_measurer.dart'
+    show buildParagraph, effectiveAlign;
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/style/domain/css_value.dart'
+    show CssKeywords;
+
+/// Monta o `ui.Paragraph` de pintura de um parágrafo medido.
+abstract interface class PaintParagraphFactory {
+  /// O parágrafo de [spec] já com `layout` em [width] (a largura em que foi
+  /// medido), com as cores de [colors]; [justify] → `TextAlign.justify`.
+  ui.Paragraph build(
+    ParagraphSpec spec,
+    double width,
+    ChapterColors colors, {
+    required bool justify,
+  });
+}
+
+/// [PaintParagraphFactory] sobre a montagem do medidor real.
+final class FlutterPaintParagraphFactory implements PaintParagraphFactory {
+  /// Fábrica sem estado.
+  const FlutterPaintParagraphFactory();
+
+  /// Com [justify], `TextAlign.justify` (o motor não justifica a última
+  /// linha nem as terminadas em `\n`, como o CSS); sem, o alinhamento
+  /// efetivo com que o medidor montou [spec] em [width], para as linhas
+  /// baterem com as medidas. A cor do texto e da decoração de cada trecho
+  /// é a do `styleRef` dele em [colors].
+  @override
+  ui.Paragraph build(
+    ParagraphSpec spec,
+    double width,
+    ChapterColors colors, {
+    required bool justify,
+  }) {
+    final w = width.isNaN || width < 0 ? 0.0 : width;
+    final align = justify && w.isFinite
+        ? ui.TextAlign.justify
+        : effectiveAlign(spec, w);
+    final paragraph = buildParagraph(
+      spec,
+      align,
+      textColor: colors.textColor,
+      decorationColor: colors.decorationColor,
+    );
+    try {
+      paragraph.layout(ui.ParagraphConstraints(width: w));
+    } catch (_) {
+      paragraph.dispose();
+      rethrow;
+    }
+    return paragraph;
+  }
+}
+
+/// Parágrafos de pintura de uma página, prontos para o [paintPage]. Dono
+/// dos `ui.Paragraph`: [dispose] libera todos.
+final class PagePaintParagraphs {
+  PagePaintParagraphs._(this._paragraphs, this._markers, this._errors);
+
+  /// Por índice de `PageContent.paragraphs` (`null` = não referido por
+  /// nenhum item, ou a montagem falhou).
+  final List<ui.Paragraph?> _paragraphs;
+
+  /// Por índice de item (`ListMarkerItem`).
+  final Map<int, ui.Paragraph> _markers;
+
+  /// Erro da montagem, pela chave do parágrafo (índice de parágrafo ≥ 0)
+  /// ou do marcador (`-1 − índice do item`).
+  final Map<int, Object> _errors;
+
+  bool _disposed = false;
+
+  ui.Paragraph _paragraph(int index) {
+    _checkLive();
+    final p = index >= 0 && index < _paragraphs.length
+        ? _paragraphs[index]
+        : null;
+    if (p != null) return p;
+    throw _errors[index] ??
+        StateError('parágrafo de pintura $index ausente na página');
+  }
+
+  ui.Paragraph _marker(int item) {
+    _checkLive();
+    final p = _markers[item];
+    if (p != null) return p;
+    throw _errors[-1 - item] ??
+        StateError('marcador de pintura do item $item ausente na página');
+  }
+
+  void _checkLive() {
+    if (_disposed) {
+      throw StateError('PagePaintParagraphs usado depois de dispose');
+    }
+  }
+
+  /// Libera os `ui.Paragraph` (idempotente).
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final p in _paragraphs) {
+      p?.dispose();
+    }
+    for (final p in _markers.values) {
+      p.dispose();
+    }
+  }
+}
+
+/// Custo inicial previsto da montagem por unidade UTF-16, em µs (antes da
+/// primeira montagem observada).
+const double _initialMicrosPerChar = 1;
+
+/// Monta os parágrafos de pintura de uma página **um por vez**, parando
+/// quando o orçamento de cada [step] acaba (N3: quem chama é o agendador,
+/// nunca o `paint`).
+///
+/// Unidades, na ordem dos itens: cada parágrafo medido referido por um
+/// `TextLinesItem` (uma vez só) e cada `ListMarkerItem` (parágrafo de uma
+/// linha do `textStyle` dele). Um parágrafo `justify` medido em largura
+/// finita é montado `justify`; as quebras são conferidas com as `LineInfo`
+/// do medido e, se divergirem, ele é remontado com o alinhamento do medido
+/// e [onJustifyFallback] é chamado (com o capítulo da página, uma vez por
+/// parágrafo: a deduplicação por capítulo e o diagnóstico
+/// `reader.justifyFallback` são de quem guarda as páginas). Os pedaços
+/// remontados do layout (hífen, `wordSpacing` próprio) são parágrafos
+/// medidos como os outros: montados do `spec` deles, com o alinhamento e o
+/// `wordSpacing` deles e a paleta (N4).
+final class PagePaintParagraphsBuilder {
+  /// Construtor para [page] com as cores [colors]; sem [clock], um
+  /// cronômetro real.
+  PagePaintParagraphsBuilder(
+    this._page,
+    this._colors, {
+    this._factory = const FlutterPaintParagraphFactory(),
+    LayoutClock? clock,
+    this._onJustifyFallback,
+  }) : _clock = clock ?? StopwatchClock(),
+       _paragraphs = List<ui.Paragraph?>.filled(_page.paragraphs.length, null) {
+    final seen = <int>{};
+    final items = _page.items;
+    for (var i = 0; i < items.length; i++) {
+      switch (items[i]) {
+        case TextLinesItem(:final paragraph):
+          if (paragraph >= 0 &&
+              paragraph < _page.paragraphs.length &&
+              seen.add(paragraph)) {
+            _units.add(paragraph);
+          }
+        case ListMarkerItem():
+          _units.add(-1 - i);
+        case BoxDecorationItem() || ImageItem():
+          break;
+      }
+    }
+  }
+
+  final PageContent _page;
+  final ChapterColors _colors;
+  final PaintParagraphFactory _factory;
+  final LayoutClock _clock;
+  final void Function(int spine)? _onJustifyFallback;
+
+  /// Unidades: índice de parágrafo (≥ 0) ou `-1 − índice do marcador`.
+  final List<int> _units = [];
+  final List<ui.Paragraph?> _paragraphs;
+  final Map<int, ui.Paragraph> _markers = {};
+  final Map<int, Object> _errors = {};
+  int _next = 0;
+  double _microsPerChar = _initialMicrosPerChar;
+  bool _taken = false;
+  bool _disposed = false;
+
+  /// Todos os parágrafos montados.
+  bool get done => _next >= _units.length;
+
+  /// Monta parágrafos até o fim ou até [budgetMicros] µs; devolve [done].
+  ///
+  /// Ao menos um parágrafo por chamada; outro só começa se a previsão do
+  /// custo dele (µs por unidade UTF-16 observados) ainda cabe no orçamento.
+  /// Um parágrafo que sozinho passa do orçamento roda numa chamada só dele.
+  bool step(int budgetMicros) {
+    _checkLive();
+    final start = _clock.elapsedMicros;
+    var ran = 0;
+    while (_next < _units.length) {
+      final unit = _units[_next];
+      final chars = math.max(1, _charsOf(unit));
+      if (ran > 0 &&
+          _clock.elapsedMicros - start + _microsPerChar * chars >
+              budgetMicros) {
+        break;
+      }
+      final t0 = _clock.elapsedMicros;
+      _run(unit);
+      _next++;
+      ran++;
+      _learn((_clock.elapsedMicros - t0) / chars);
+      if (_clock.elapsedMicros - start >= budgetMicros) break;
+    }
+    return done;
+  }
+
+  /// Os parágrafos montados (só com [done]); passam a ser de quem os pegou
+  /// (o [dispose] do construtor não os libera mais).
+  PagePaintParagraphs get result {
+    _checkLive();
+    if (!done) throw StateError('parágrafos de pintura ainda em montagem');
+    if (_taken) throw StateError('resultado já entregue');
+    _taken = true;
+    return PagePaintParagraphs._(_paragraphs, _markers, _errors);
+  }
+
+  /// Libera o que foi montado, se o [result] não foi entregue (idempotente).
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (_taken) return;
+    for (final p in _paragraphs) {
+      p?.dispose();
+    }
+    for (final p in _markers.values) {
+      p.dispose();
+    }
+  }
+
+  void _checkLive() {
+    if (_disposed) {
+      throw StateError('PagePaintParagraphsBuilder usado depois de dispose');
+    }
+  }
+
+  int _charsOf(int unit) {
+    if (unit >= 0) return _page.paragraphs[unit].spec.text.length;
+    final item = _page.items[-1 - unit] as ListMarkerItem;
+    return item.text.length;
+  }
+
+  /// Sobe na hora (prever a menos estoura o orçamento); desce devagar.
+  void _learn(double observed) {
+    if (!observed.isFinite || observed < 0) return;
+    _microsPerChar = observed > _microsPerChar
+        ? observed
+        : _microsPerChar * 0.75 + observed * 0.25;
+  }
+
+  /// Monta a unidade; um erro fica guardado e é o do item na pintura.
+  void _run(int unit) {
+    try {
+      if (unit >= 0) {
+        _paragraphs[unit] = _paragraphOf(_page.paragraphs[unit]);
+      } else {
+        _markers[-1 - unit] = _markerOf(
+          _page.items[-1 - unit] as ListMarkerItem,
+        );
+      }
+    } catch (e) {
+      _errors[unit] = e;
+    }
+  }
+
+  ui.Paragraph _paragraphOf(MeasuredParagraph m) {
+    final spec = m.spec;
+    final width = m.width;
+    final justify = spec.align == TextAlignSpec.justify && width.isFinite;
+    final built = _factory.build(spec, width, _colors, justify: justify);
+    if (!justify) return built;
+    bool same;
+    try {
+      same = _sameBreaks(built, m);
+    } catch (_) {
+      built.dispose();
+      rethrow;
+    }
+    if (same) return built;
+    built.dispose();
+    final start = _factory.build(spec, width, _colors, justify: false);
+    _onJustifyFallback?.call(_page.start.spineIndex);
+    return start;
+  }
+
+  ui.Paragraph _markerOf(ListMarkerItem item) {
+    final style = item.textStyle;
+    final spec = ParagraphSpec(
+      text: item.text,
+      runs: [TextRunSpec(0, item.text.length, style)],
+      direction: TextDirectionSpec.ltr,
+      align: TextAlignSpec.left,
+      baseStyle: style,
+    );
+    return _factory.build(spec, double.infinity, _colors, justify: false);
+  }
+}
+
+/// As linhas de [p] começam nos mesmos offsets que as de [m] (o critério
+/// do medidor: o início da linha `i` é o menor offset `o` com
+/// `getLineNumberAt(o) ≥ i`).
+bool _sameBreaks(ui.Paragraph p, MeasuredParagraph m) {
+  final count = p.computeLineMetrics().length;
+  final n = m.lineCount;
+  if (count != n) return count == 0 && n == 1;
+  for (var i = 1; i < n; i++) {
+    final start = m.lineAt(i).start;
+    if ((p.getLineNumberAt(start) ?? count) < i) return false;
+    if (start > 0 && (p.getLineNumberAt(start - 1) ?? count) >= i) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// O que o [paintPage] precisa de fora: as cores do tema (quando o
+/// capítulo não dá), as imagens decodificadas e para onde vão as falhas.
+final class PagePaintContext {
+  /// Cria o contexto.
+  const PagePaintContext({
+    required this.fallbackBackground,
+    required this.fallbackText,
+    required this.imageOf,
+    required this.onItemError,
+  });
+
+  /// Fundo da página quando `ChapterColors.pageBackground` é `null` (ARGB).
+  final int fallbackBackground;
+
+  /// Cor de borda sem estilo (`styleRef` fora da paleta), ARGB.
+  final int fallbackText;
+
+  /// A imagem decodificada de [ImageItem], ou `null` (ainda não pronta ou
+  /// com falha: fica o espaço reservado).
+  final ui.Image? Function(ImageItem item) imageOf;
+
+  /// Um item que falhou ao pintar (o índice dele em `PageContent.items`):
+  /// ele não some em silêncio — quem chama reporta (`reader.paintFailed`).
+  final void Function(Object error, int itemIndex) onItemError;
+}
+
+/// Pinta [page] em [canvas] na página de [pageSize]: o fundo da página
+/// inteira, depois, recortados pela área de conteúdo (`page.clip`), os
+/// itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
+/// prontos). Cada item num `try`: uma exceção vai a
+/// [PagePaintContext.onItemError] e a pintura segue.
+///
+/// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
+/// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
+/// desloca itens, posições e `clip`), então itens e `clip` estão em
+/// coordenadas da página e não há deslocamento aqui — o conteúdo em
+/// (0, 0) da área de conteúdo já vem em (margem esquerda, margem de cima).
+void paintPage(
+  ui.Canvas canvas,
+  PageContent page,
+  ui.Size pageSize,
+  PagePaintParagraphs paragraphs,
+  ChapterColors colors,
+  PagePaintContext ctx,
+) {
+  canvas.drawRect(
+    ui.Offset.zero & pageSize,
+    ui.Paint()
+      ..color = ui.Color(colors.pageBackground ?? ctx.fallbackBackground),
+  );
+  final clip = page.clip;
+  final left = _finite(clip.left);
+  final top = _finite(clip.top);
+  final width = clip.width.isFinite
+      ? math.max(0.0, clip.width)
+      : math.max(0.0, pageSize.width - left);
+  final height = clip.height.isFinite
+      ? math.max(0.0, clip.height)
+      : math.max(0.0, pageSize.height - top);
+  final base = canvas.getSaveCount();
+  canvas
+    ..save()
+    ..clipRect(ui.Rect.fromLTWH(left, top, width, height));
+  final content = ui.Rect.fromLTWH(left, top, width, height);
+  final painter = _ItemPainter(canvas, page, paragraphs, colors, ctx, content);
+  final items = page.items;
+  for (var i = 0; i < items.length; i++) {
+    final depth = canvas.getSaveCount();
+    canvas.save();
+    try {
+      painter.paint(items[i], i);
+    } catch (e) {
+      ctx.onItemError(e, i);
+    } finally {
+      canvas.restoreToCount(depth);
+    }
+  }
+  canvas.restoreToCount(base);
+}
+
+double _finite(double v) => v.isFinite ? v : 0;
+
+/// Pinta um item (coordenadas da página; [content] é o `clip`).
+final class _ItemPainter {
+  _ItemPainter(
+    this.canvas,
+    this.page,
+    this.paragraphs,
+    this.colors,
+    this.ctx,
+    this.content,
+  );
+
+  final ui.Canvas canvas;
+  final PageContent page;
+  final PagePaintParagraphs paragraphs;
+  final ChapterColors colors;
+  final PagePaintContext ctx;
+  final ui.Rect content;
+
+  void paint(PaintItem item, int index) {
+    switch (item) {
+      case TextLinesItem():
+        _text(item);
+      case BoxDecorationItem():
+        _box(item);
+      case ListMarkerItem():
+        final p = paragraphs._marker(index);
+        canvas.drawParagraph(
+          p,
+          ui.Offset(item.x, item.baseline - p.alphabeticBaseline),
+        );
+      case ImageItem():
+        _image(item);
+    }
+  }
+
+  // ---------------------------------------------------------------- texto
+
+  /// O parágrafo inteiro recortado pela faixa vertical das linhas do item:
+  /// em cima, a borda da caixa da primeira linha se a linha anterior existe
+  /// e cai dentro do clip (pintada por outro item — a remontada do hífen,
+  /// ou o pedaço seguinte); senão, o clip (acentos vazam até ele). O mesmo
+  /// embaixo. Na horizontal, o clip.
+  void _text(TextLinesItem item) {
+    final m = page.paragraphs[item.paragraph];
+    final p = paragraphs._paragraph(item.paragraph);
+    final first = item.firstLine;
+    final last = first + item.lineCount - 1;
+    final count = m.lineCount;
+    var top = content.top;
+    var bottom = content.bottom;
+    if (first > 0 && first < count && _shown(m.lineAt(first - 1), item.dy)) {
+      top = item.dy + m.lineAt(first).top;
+    }
+    if (last >= 0 && last + 1 < count && _shown(m.lineAt(last + 1), item.dy)) {
+      final l = m.lineAt(last);
+      bottom = item.dy + l.top + l.height;
+    }
+    if (bottom <= top) return;
+    canvas
+      ..clipRect(ui.Rect.fromLTRB(content.left, top, content.right, bottom))
+      ..drawParagraph(p, ui.Offset(item.dx, item.dy));
+  }
+
+  /// A caixa da linha [l] (do parágrafo com origem vertical em [dy]) cai
+  /// dentro do clip.
+  bool _shown(LineInfo l, double dy) {
+    final t = dy + l.top;
+    return t + l.height > content.top + 0.01 && t < content.bottom - 0.01;
+  }
+
+  // ------------------------------------------------------------ decoração
+
+  void _box(BoxDecorationItem item) {
+    final r = item.rect;
+    final outer = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
+    if (!outer.isFinite || outer.isEmpty) return;
+    final radii = item.radii;
+    double radius(int k) =>
+        k < radii.length && radii[k].isFinite && radii[k] > 0 ? radii[k] : 0;
+    final rTl = radius(0), rTr = radius(1), rBr = radius(2), rBl = radius(3);
+    final rounded = rTl > 0 || rTr > 0 || rBr > 0 || rBl > 0;
+    final outerR = ui.RRect.fromRectAndCorners(
+      outer,
+      topLeft: ui.Radius.circular(rTl),
+      topRight: ui.Radius.circular(rTr),
+      bottomRight: ui.Radius.circular(rBr),
+      bottomLeft: ui.Radius.circular(rBl),
+    );
+    if (item.hasBackground) {
+      final bg = colors.background(item.styleRef);
+      if (bg != null) {
+        final paint = ui.Paint()..color = ui.Color(bg);
+        if (rounded) {
+          canvas.drawRRect(outerR, paint);
+        } else {
+          canvas.drawRect(outer, paint);
+        }
+      }
+    }
+    final sides = item.sides;
+    double w(int k) {
+      if (k >= sides.length) return 0;
+      final s = sides[k];
+      if (s.style == CssKeywords.none || s.style == CssKeywords.hidden) {
+        return 0;
+      }
+      return s.width.isFinite && s.width > 0 ? s.width : 0;
+    }
+
+    final widths = [w(0), w(1), w(2), w(3)];
+    if (widths.every((v) => v == 0)) return;
+    if (rounded) {
+      // O anel entre a caixa de borda e a de preenchimento (raios internos
+      // reduzidos pelas larguras): os lados são recortados por ele.
+      final inner = ui.Rect.fromLTRB(
+        outer.left + widths[3],
+        outer.top + widths[0],
+        outer.right - widths[1],
+        outer.bottom - widths[2],
+      );
+      canvas.clipRRect(outerR);
+      if (inner.width > 0 && inner.height > 0) {
+        ui.Radius shrink(double r, double wx, double wy) =>
+            ui.Radius.elliptical(math.max(0, r - wx), math.max(0, r - wy));
+        final innerR = ui.RRect.fromRectAndCorners(
+          inner,
+          topLeft: shrink(rTl, widths[3], widths[0]),
+          topRight: shrink(rTr, widths[1], widths[0]),
+          bottomRight: shrink(rBr, widths[1], widths[2]),
+          bottomLeft: shrink(rBl, widths[3], widths[2]),
+        );
+        canvas.clipPath(
+          ui.Path()
+            ..fillType = ui.PathFillType.evenOdd
+            ..addRRect(outerR)
+            ..addRRect(innerR),
+        );
+      }
+    }
+    for (var k = 0; k < 4; k++) {
+      if (widths[k] == 0) continue;
+      final side = sides[k];
+      final ref = side.styleRef;
+      final color = ref >= 0 && ref < colors.length
+          ? colors.borderColor(ref, k)
+          : ctx.fallbackText;
+      final paint = ui.Paint()..color = ui.Color(color);
+      switch (side.style) {
+        case CssKeywords.dashed || CssKeywords.dotted:
+          _dashes(
+            outer,
+            widths,
+            k,
+            paint,
+            dotted: side.style == CssKeywords.dotted,
+          );
+        case CssKeywords.doubleKeyword when widths[k] >= 3:
+          canvas
+            ..drawPath(_band(outer, widths, k, 0, 1 / 3), paint)
+            ..drawPath(_band(outer, widths, k, 2 / 3, 1), paint);
+        default:
+          // `solid`; `groove`/`ridge`/`inset`/`outset` aproximados por
+          // `solid`; `double` com menos de 3 px também.
+          canvas.drawPath(_band(outer, widths, k, 0, 1), paint);
+      }
+    }
+  }
+
+  /// Trapézio do lado [k] entre as frações [a] e [b] da largura de cada
+  /// lado, medidas de fora para dentro (cantos em meia-esquadria).
+  static ui.Path _band(ui.Rect o, List<double> w, int k, double a, double b) {
+    final (t, r, bo, l) = (w[0], w[1], w[2], w[3]);
+    final path = ui.Path();
+    switch (k) {
+      case 0:
+        path
+          ..moveTo(o.left + a * l, o.top + a * t)
+          ..lineTo(o.right - a * r, o.top + a * t)
+          ..lineTo(o.right - b * r, o.top + b * t)
+          ..lineTo(o.left + b * l, o.top + b * t);
+      case 1:
+        path
+          ..moveTo(o.right - a * r, o.top + a * t)
+          ..lineTo(o.right - a * r, o.bottom - a * bo)
+          ..lineTo(o.right - b * r, o.bottom - b * bo)
+          ..lineTo(o.right - b * r, o.top + b * t);
+      case 2:
+        path
+          ..moveTo(o.right - a * r, o.bottom - a * bo)
+          ..lineTo(o.left + a * l, o.bottom - a * bo)
+          ..lineTo(o.left + b * l, o.bottom - b * bo)
+          ..lineTo(o.right - b * r, o.bottom - b * bo);
+      default:
+        path
+          ..moveTo(o.left + a * l, o.bottom - a * bo)
+          ..lineTo(o.left + a * l, o.top + a * t)
+          ..lineTo(o.left + b * l, o.top + b * t)
+          ..lineTo(o.left + b * l, o.bottom - b * bo);
+    }
+    return path..close();
+  }
+
+  /// Traços (`dashed`: 2 × largura, intervalo de 1 ×) ou pontos (`dotted`:
+  /// diâmetro = largura, a cada 2 ×) ao longo da linha média do lado [k],
+  /// de canto a canto; o padrão recomeça em cada lado.
+  void _dashes(
+    ui.Rect o,
+    List<double> w,
+    int k,
+    ui.Paint paint, {
+    required bool dotted,
+  }) {
+    final width = w[k];
+    final half = width / 2;
+    final (ui.Offset from, ui.Offset to) = switch (k) {
+      0 => (ui.Offset(o.left, o.top + half), ui.Offset(o.right, o.top + half)),
+      1 => (
+        ui.Offset(o.right - half, o.top),
+        ui.Offset(o.right - half, o.bottom),
+      ),
+      2 => (
+        ui.Offset(o.right, o.bottom - half),
+        ui.Offset(o.left, o.bottom - half),
+      ),
+      _ => (
+        ui.Offset(o.left + half, o.bottom),
+        ui.Offset(o.left + half, o.top),
+      ),
+    };
+    final length = (to - from).distance;
+    if (length <= 0) return;
+    final dir = (to - from) / length;
+    if (dotted) {
+      final step = 2 * width;
+      for (var s = half; s <= length - half + 0.01; s += step) {
+        canvas.drawCircle(from + dir * s, half, paint);
+      }
+      return;
+    }
+    final dash = 2 * width;
+    final stroke = ui.Paint()
+      ..color = paint.color
+      ..strokeWidth = width
+      ..style = ui.PaintingStyle.stroke;
+    for (var s = 0.0; s < length; s += dash + width) {
+      final e = math.min(length, s + dash);
+      canvas.drawLine(from + dir * s, from + dir * e, stroke);
+    }
+  }
+
+  // --------------------------------------------------------------- imagem
+
+  /// A imagem na caixa de conteúdo, ajustada pelo `object-fit` e recortada
+  /// pela caixa; sem imagem, o espaço reservado fica vazio (o fundo).
+  void _image(ImageItem item) {
+    final image = ctx.imageOf(item);
+    if (image == null) return;
+    final r = item.rect;
+    final box = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
+    final iw = image.width.toDouble();
+    final ih = image.height.toDouble();
+    if (!box.isFinite || box.isEmpty || iw <= 0 || ih <= 0) return;
+    final ui.Rect dst;
+    if (item.objectFit == CssKeywords.fill) {
+      dst = box;
+    } else {
+      final contain = math.min(box.width / iw, box.height / ih);
+      final scale = switch (item.objectFit) {
+        CssKeywords.cover => math.max(box.width / iw, box.height / ih),
+        CssKeywords.none => 1.0,
+        CssKeywords.scaleDown => math.min(1.0, contain),
+        _ => contain,
+      };
+      dst = ui.Rect.fromCenter(
+        center: box.center,
+        width: iw * scale,
+        height: ih * scale,
+      );
+    }
+    canvas
+      ..clipRect(box)
+      ..drawImageRect(
+        image,
+        ui.Rect.fromLTWH(0, 0, iw, ih),
+        dst,
+        ui.Paint()..filterQuality = ui.FilterQuality.medium,
+      );
+  }
+}

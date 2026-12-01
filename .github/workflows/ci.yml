@@ -34,7 +34,12 @@ jobs:
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
-      - run: flutter test --exclude-tags heavy
+      - run: flutter test --exclude-tags heavy,golden
+      # Goldens do pintor (tag `golden`): a rasterização de texto muda entre
+      # versões do Flutter, então só na versão em que foram gerados.
+      - name: Goldens (só no 3.47.5)
+        if: matrix.name == '3.47.5'
+        run: flutter test --tags golden
       - name: Analisar o app de exemplo
         working-directory: example
         run: |
