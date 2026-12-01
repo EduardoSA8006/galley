@@ -5,6 +5,8 @@ library;
 
 import 'dart:async';
 
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
@@ -48,6 +50,7 @@ ChapterProvider chapterProviderOver(
   void Function(int spine, ChapterInput input)? onInput,
   void Function(int styleEpoch)? release,
   int? chapterCount,
+  DiagnosticSink? sink,
 }) {
   // Pré-buscas, em ordem de pedido (o mapa mantém a inserção).
   final prefetched = <int, Future<ChapterInput>>{};
@@ -92,7 +95,21 @@ ChapterProvider chapterProviderOver(
         // Sem os idiomas: a rede de segurança do pool monta na hora.
         languages = const {};
       }
-      await pool.ensure(languages);
+      try {
+        await pool.ensure(languages);
+      } on Object catch (e) {
+        // Falha de hifenização não apaga o capítulo: ele sai sem hifenizar
+        // nos idiomas que falharam (o pool não monta no quadro).
+        sink?.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.warning,
+            code: DiagnosticCodes.readerHyphenationUnavailable,
+            message:
+                'Hifenização indisponível no capítulo $spine '
+                '(${languages.join(', ')}): $e',
+          ),
+        );
+      }
       onInput?.call(spine, input);
       return input;
     } on WorkerFailedException catch (e) {
@@ -141,6 +158,7 @@ BookPaginator buildPaginator({
       onInput: onInput,
       release: source is SupervisedChapterSource ? source.release : null,
       chapterCount: count,
+      sink: sink,
     ),
     measurer: measurer,
     config: config,

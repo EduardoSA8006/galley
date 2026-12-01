@@ -117,6 +117,10 @@ void main() {
     expect(DiagnosticCodes.readerPaintFailed, 'reader.paintFailed');
     expect(DiagnosticCodes.readerJustifyFallback, 'reader.justifyFallback');
     expect(DiagnosticCodes.readerLayoutFailed, 'reader.layoutFailed');
+    expect(
+      DiagnosticCodes.readerHyphenationUnavailable,
+      'reader.hyphenationUnavailable',
+    );
 
     final e = WorkerFailedException('x');
     expect(e, isA<GalleyException>());

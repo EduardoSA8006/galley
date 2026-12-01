@@ -385,6 +385,7 @@ class GalleyController extends ChangeNotifier
       // A época de uma pré-busca descartada não pôs página nenhuma.
       release: source is SupervisedChapterSource ? source.release : null,
       chapterCount: book.spine.items.length,
+      sink: _sink,
     );
     final paginator = buildPaginator(
       book: book,

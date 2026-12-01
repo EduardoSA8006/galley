@@ -45,6 +45,24 @@ void main() {
     expect(pool.syncBuilds, 1);
   });
 
+  test('chave que falhou: lookup devolve null (sem montar no quadro) até '
+      'um ensure dar certo', () async {
+    var fail = true;
+    final pool = HyphenatorPool(
+      build: (key) async {
+        if (fail) throw StateError('falhou');
+        return HyphenationCatalog.buildForKey(key);
+      },
+    );
+    await expectLater(pool.ensure(['fr']), throwsStateError);
+    expect(pool.lookup('fr'), isNull);
+    expect(pool.syncBuilds, 0);
+    fail = false;
+    await pool.ensure(['fr']);
+    expect(pool.lookup('fr'), isNotNull);
+    expect(pool.syncBuilds, 0);
+  });
+
   test(
     'falha do build propaga, limpa o pendente e permite nova tentativa',
     () async {

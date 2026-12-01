@@ -242,6 +242,12 @@ abstract final class DiagnosticCodes {
   /// parágrafo de pintura divergiram das do layout (info).
   static const String readerJustifyFallback = 'reader.justifyFallback';
 
+  /// Os hifenizadores de um idioma não puderam ser montados (por exemplo,
+  /// falta de memória no isolate); o capítulo sai sem hifenização
+  /// automática nesse idioma (warning).
+  static const String readerHyphenationUnavailable =
+      'reader.hyphenationUnavailable';
+
   /// Um trabalho do agendador do leitor (montagem dos parágrafos de
   /// pintura, estimativa) lançou; ele sai da fila e o dono o agenda de novo
   /// no próximo pedido (error). Sinal de bug do Galley.

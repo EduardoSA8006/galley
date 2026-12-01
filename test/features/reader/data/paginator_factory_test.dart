@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
@@ -223,6 +225,43 @@ void main() {
       }
       expect(pool.syncBuilds, 0);
       expect(HyphenationCatalog.peek('de-1996'), isNotNull);
+    });
+
+    test('falha ao montar a trie: o capítulo sai sem hifenização, com '
+        'diagnóstico, e o quadro não monta a trie', () async {
+      HyphenationCatalog.resetForTest();
+      addTearDown(HyphenationCatalog.resetForTest);
+      book = await readerBook(
+        chapters: 1,
+        css: 'p { hyphens: auto }',
+        extra: {
+          readerChapterPath(0): readerChapter(
+            '<p lang="de">Donaudampfschifffahrtsgesellschaftskapitän '
+            '${wordsForLines(20)}</p>',
+          ),
+        },
+      );
+      inner = await _open(book);
+      source = ProbeChapterSource(inner);
+      final pool = HyphenatorPool(
+        build: (key) async => throw StateError('sem memória'),
+      );
+      final sink = CollectingDiagnosticSink();
+      final provider = chapterProviderOver(
+        source,
+        pool,
+        chapterCount: 1,
+        priorityOf: (_) => ChapterPriority.target,
+        onFatal: (_) => fail('sem falha fatal'),
+        sink: sink,
+      );
+      final input = await provider(0);
+      expect(input.styleEpoch, greaterThan(0));
+      expect(sink.diagnostics.map((d) => d.code), [
+        DiagnosticCodes.readerHyphenationUnavailable,
+      ]);
+      expect(pool.lookup('de'), isNull);
+      expect(pool.syncBuilds, 0);
     });
 
     test('controle: sem o ensure do provedor, o mesmo livro monta a trie '

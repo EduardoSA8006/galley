@@ -8,7 +8,9 @@ import '../../layout/domain/hyphenation.dart';
 ///
 /// [ensure] prepara os idiomas antes do layout; [lookup] serve de
 /// `HyphenatorLookup`. Uma chave conhecida que não foi preparada é montada
-/// na hora (rede de segurança) e contada em [syncBuilds].
+/// na hora (rede de segurança) e contada em [syncBuilds]. Uma chave cuja
+/// montagem falhou no [ensure] fica sem hifenizador ([lookup] devolve
+/// `null`, sem montar no quadro) até um [ensure] seguinte dar certo.
 final class HyphenatorPool {
   /// Cria o pool; [build] monta o hifenizador de uma chave de padrões e,
   /// por padrão, roda num isolate (`Isolate.run`).
@@ -25,6 +27,9 @@ final class HyphenatorPool {
 
   /// Montagens em andamento, para não duplicar pedidos concorrentes.
   final Map<String, Future<void>> _pending = {};
+
+  /// Chaves cuja última montagem falhou.
+  final Set<String> _failed = {};
 
   int _syncBuilds = 0;
 
@@ -50,6 +55,10 @@ final class HyphenatorPool {
     try {
       final h = await _build(key);
       if (h != null) HyphenationCatalog.adopt(key, h);
+      _failed.remove(key);
+    } on Object {
+      _failed.add(key);
+      rethrow;
     } finally {
       _pending.remove(key);
     }
@@ -63,6 +72,7 @@ final class HyphenatorPool {
     if (key == null) return null;
     final cached = HyphenationCatalog.peek(key);
     if (cached != null) return cached;
+    if (_failed.contains(key)) return null;
     _syncBuilds++;
     HyphenationCatalog.adopt(key, HyphenationCatalog.buildForKey(key));
     return HyphenationCatalog.peek(key);
