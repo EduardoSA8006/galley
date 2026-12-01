@@ -1,0 +1,292 @@
+/// Protocolo do worker de capítulos (spec §8.14.1): os pedidos que o raiz
+/// manda, a resposta que volta e o núcleo que os atende sobre um
+/// [ChapterPipeline]. Tudo aqui é copiável pelo `SendPort` (sem closures).
+library;
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+
+/// Um pedido ao worker.
+sealed class WorkerRequest {
+  const WorkerRequest();
+}
+
+/// `chapter`: o capítulo [spine] com a época [epoch] (dada pelo raiz, que
+/// numera as épocas de todas as encarnações do worker).
+final class ChapterRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const ChapterRequest(this.spine, this.epoch);
+
+  /// Item do spine.
+  final int spine;
+
+  /// Época do estilo entregue.
+  final int epoch;
+}
+
+/// `summary` de [spine].
+final class SummaryRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const SummaryRequest(this.spine);
+
+  /// Item do spine.
+  final int spine;
+}
+
+/// `colors`: a paleta atual de [spine] no espaço de [representatives].
+final class ColorsRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const ColorsRequest(this.spine, this.representatives);
+
+  /// Item do spine.
+  final int spine;
+
+  /// Os representantes da época pedida (guardados no raiz).
+  final StyleRepresentatives representatives;
+}
+
+/// A estatística de [spine].
+final class StatsRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const StatsRequest(this.spine);
+
+  /// Item do spine.
+  final int spine;
+}
+
+/// `BookStyleContext.flush` (fim das estatísticas).
+final class FlushRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const FlushRequest();
+}
+
+/// `languages` de [spine].
+final class LanguagesRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const LanguagesRequest(this.spine);
+
+  /// Item do spine.
+  final int spine;
+}
+
+/// `nodeOfId`.
+final class NodeOfIdRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const NodeOfIdRequest(this.spine, this.id);
+
+  /// Item do spine.
+  final int spine;
+
+  /// O `id` procurado.
+  final String id;
+}
+
+/// `imageSizes`.
+final class ImageSizesRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const ImageSizesRequest(this.paths);
+
+  /// Caminhos das imagens.
+  final List<String> paths;
+}
+
+/// `resource`.
+final class ResourceRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const ResourceRequest(this.path);
+
+  /// Caminho do recurso.
+  final String path;
+}
+
+/// `digest`.
+final class DigestRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const DigestRequest(this.path);
+
+  /// Caminho do recurso.
+  final String path;
+}
+
+/// `restyle`.
+final class RestyleRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const RestyleRequest(this.preferences, this.environment);
+
+  /// Preferências novas.
+  final ReaderPreferences preferences;
+
+  /// Ambiente novo.
+  final StyleEnvironment environment;
+}
+
+/// A resposta a um pedido: o valor ou a `GalleyException` (o próprio
+/// objeto, com `path`, `algorithms` etc.), os diagnósticos emitidos ao
+/// atendê-lo e o tempo de cálculo no worker.
+final class WorkerReply {
+  /// Cria a resposta.
+  const WorkerReply({
+    required this.value,
+    required this.error,
+    required this.diagnostics,
+    required this.micros,
+  });
+
+  /// O resultado (`null` com [error]).
+  final Object? value;
+
+  /// A falha do pedido, se houve.
+  final GalleyException? error;
+
+  /// Diagnósticos emitidos ao atender o pedido (sem deduplicar).
+  final List<Diagnostic> diagnostics;
+
+  /// Tempo de cálculo no worker (µs).
+  final int micros;
+
+  /// A mesma resposta com outro [value].
+  WorkerReply withValue(Object? value) => WorkerReply(
+    value: value,
+    error: error,
+    diagnostics: diagnostics,
+    micros: micros,
+  );
+}
+
+/// O lado do worker: um [ChapterPipeline] e o coletor dos diagnósticos de
+/// cada pedido. Atende um pedido de cada vez.
+final class ChapterWorkerCore {
+  ChapterWorkerCore._(this._pipeline, this._sink);
+
+  /// Abre o núcleo sobre [book]: reabre-o pela origem (com os limites da
+  /// abertura) quando há origem, como o worker em isolate faz; sem origem,
+  /// usa [book] direto (sem fechá-lo no fim).
+  static Future<ChapterWorkerCore> forBook(
+    EpubBook book, {
+    required ReaderPreferences preferences,
+    required StyleEnvironment environment,
+  }) async {
+    final origin = book.origin;
+    final sink = _ReplySink();
+    final own = origin == null ? null : await reopenBook(origin, sink);
+    return _start(
+      own ?? book,
+      owns: own != null,
+      sink: sink,
+      preferences: preferences,
+      environment: environment,
+    );
+  }
+
+  /// Abre o núcleo sobre o livro já reaberto pelo worker ([book], do
+  /// worker, fechado em [close]); [sink] é o que a reabertura recebeu.
+  static Future<ChapterWorkerCore> forOwnBook(
+    EpubBook book,
+    ReplySink sink, {
+    required ReaderPreferences preferences,
+    required StyleEnvironment environment,
+  }) => _start(
+    book,
+    owns: true,
+    sink: sink as _ReplySink,
+    preferences: preferences,
+    environment: environment,
+  );
+
+  static Future<ChapterWorkerCore> _start(
+    EpubBook book, {
+    required bool owns,
+    required _ReplySink sink,
+    required ReaderPreferences preferences,
+    required StyleEnvironment environment,
+  }) async {
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: preferences,
+      environment: environment,
+      sink: sink,
+      ownsBook: owns,
+    );
+    return ChapterWorkerCore._(pipeline, sink);
+  }
+
+  /// Coletor para a reabertura do livro em [forOwnBook].
+  static ReplySink newSink() => _ReplySink();
+
+  final ChapterPipeline _pipeline;
+  final _ReplySink _sink;
+
+  /// Atende [request]. Nunca lança: a `GalleyException` vai em
+  /// [WorkerReply.error]; um defeito interno vira
+  /// `WorkerFailedException(fatal: false)` (só aquele pedido falha).
+  Future<WorkerReply> execute(WorkerRequest request) async {
+    final watch = Stopwatch()..start();
+    Object? value;
+    GalleyException? error;
+    try {
+      value = await _run(request);
+    } on GalleyException catch (e) {
+      error = e;
+    } on Object catch (e) {
+      error = WorkerFailedException(
+        'erro interno no worker (${e.runtimeType}) ao atender '
+        '${request.runtimeType}',
+        fatal: false,
+      );
+    }
+    return WorkerReply(
+      value: value,
+      error: error,
+      diagnostics: _sink.take(),
+      micros: watch.elapsedMicroseconds,
+    );
+  }
+
+  Future<Object?> _run(WorkerRequest request) => switch (request) {
+    ChapterRequest(:final spine, :final epoch) => _pipeline.chapter(
+      spine,
+      epoch: epoch,
+    ),
+    SummaryRequest(:final spine) => _pipeline.summary(spine),
+    ColorsRequest(:final spine, :final representatives) => _pipeline.colors(
+      spine,
+      representatives,
+    ),
+    StatsRequest(:final spine) => _pipeline.stats(spine),
+    FlushRequest() => Future.sync(_pipeline.flushStyleDiagnostics),
+    LanguagesRequest(:final spine) => _pipeline.languages(spine),
+    NodeOfIdRequest(:final spine, :final id) => _pipeline.nodeOfId(spine, id),
+    ImageSizesRequest(:final paths) => _pipeline.imageSizes(paths),
+    ResourceRequest(:final path) => _pipeline.resource(path),
+    DigestRequest(:final path) => _pipeline.digest(path),
+    RestyleRequest(:final preferences, :final environment) => _pipeline.restyle(
+      preferences,
+      environment,
+    ),
+  };
+
+  /// Fecha o livro, se é do worker.
+  Future<void> close() => _pipeline.close();
+}
+
+/// O coletor dos diagnósticos de um pedido (opaco fora deste arquivo).
+sealed class ReplySink implements DiagnosticSink {}
+
+final class _ReplySink implements ReplySink {
+  final List<Diagnostic> _pending = [];
+
+  @override
+  void report(Diagnostic diagnostic) => _pending.add(diagnostic);
+
+  List<Diagnostic> take() {
+    final out = List<Diagnostic>.of(_pending);
+    _pending.clear();
+    return out;
+  }
+}

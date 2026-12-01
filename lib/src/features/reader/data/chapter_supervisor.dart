@@ -1,0 +1,471 @@
+/// A supervisão comum das implementações de `ChapterSource` (spec §8.14.1,
+/// preflight A10): fila por prioridade, rebaixamento por `focus`, épocas e
+/// representantes de estilo, deduplicação de diagnósticos, recuperação de
+/// queda do worker e `dispose`. As implementações só dizem como criar um
+/// worker ([WorkerChannel]): num isolate (`IsolateChapterSource`) ou no
+/// mesmo isolate (`InProcessChapterSource`, dos testes).
+library;
+
+import 'dart:async';
+import 'dart:collection';
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/estimate.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:meta/meta.dart';
+
+/// O worker morreu (sinal interno entre o canal e a supervisão; nunca sai
+/// da `ChapterSource`).
+final class WorkerDied implements Exception {
+  /// Cria o sinal.
+  const WorkerDied();
+}
+
+/// Uma encarnação do worker. Atende um pedido de cada vez.
+abstract interface class WorkerChannel {
+  /// Atende [request]. Se o worker morrer antes de responder, o `Future`
+  /// falha com [WorkerDied] (e [onDeath] é chamado). Com [crash], o worker
+  /// morre ao receber o pedido (queda de teste durante um pedido).
+  Future<WorkerReply> execute(WorkerRequest request, {bool crash = false});
+
+  /// Chamado uma vez quando o worker morre sem [close] (com ou sem pedido
+  /// em execução).
+  set onDeath(void Function() callback);
+
+  /// Derruba o worker agora (queda ociosa de teste).
+  void crash();
+
+  /// Encerra o worker (sem [onDeath]).
+  Future<void> close();
+}
+
+/// Cria um worker com [preferences] e [environment].
+typedef WorkerSpawner = Future<WorkerChannel> Function(
+  ReaderPreferences preferences,
+  StyleEnvironment environment,
+);
+
+enum _State { running, restarting, failed, disposed }
+
+/// Um pedido na fila.
+final class _Job {
+  _Job(this.request, this.priority, {this.chapterSpine});
+
+  final WorkerRequest request;
+  ChapterPriority priority;
+
+  /// O capítulo de um pedido `chapter` (os que `focus` rebaixa).
+  final int? chapterSpine;
+
+  final Completer<Object?> completer = Completer<Object?>();
+
+  void fail(Object error) {
+    if (!completer.isCompleted) completer.completeError(error);
+  }
+}
+
+/// A `ChapterSource` supervisionada: tudo menos o transporte.
+///
+/// Recuperação: o worker que morre é recriado **uma** vez
+/// (`reader.workerRestarted`); o pedido que estava em execução falha com
+/// `WorkerFailedException(fatal: false)` (capítulo venenoso não é
+/// repetido) e os pendentes seguem no worker novo. Na segunda morte (ou se
+/// recriar falha), sai `reader.workerFailed` e todos os pendentes e
+/// futuros falham com `WorkerFailedException(fatal: true)`.
+abstract class SupervisedChapterSource implements ChapterSource {
+  /// Supervisiona [channel] (o primeiro worker, já pronto); [spawn] cria
+  /// o substituto. [spineLength] é o tamanho do spine do livro.
+  SupervisedChapterSource(
+    WorkerChannel channel, {
+    required this._spawn,
+    required this._spineLength,
+    required this._preferences,
+    required this._environment,
+  }) : _channel = channel {
+    _attach(channel);
+  }
+
+  final WorkerSpawner _spawn;
+  final int _spineLength;
+  WorkerChannel _channel;
+  _State _state = _State.running;
+  int _deaths = 0;
+
+  /// Preferências e ambiente do último `restyle` atendido (o worker
+  /// recriado nasce com eles).
+  ReaderPreferences _preferences;
+  StyleEnvironment _environment;
+
+  final List<ListQueue<_Job>> _queues = [
+    for (final _ in ChapterPriority.values) ListQueue<_Job>(),
+  ];
+  _Job? _current;
+  final Stopwatch _sent = Stopwatch();
+  bool _crashNext = false;
+
+  int _nextEpoch = 1;
+
+  /// Representantes de cada época viva: época → (capítulo, representantes).
+  final Map<int, (int, StyleRepresentatives)> _epochs = {};
+
+  final Set<Diagnostic> _seen = {};
+  final StreamController<Diagnostic> _diagnostics =
+      StreamController<Diagnostic>.broadcast(sync: true);
+  final StreamController<ChapterTiming> _timings =
+      StreamController<ChapterTiming>.broadcast(sync: true);
+
+  @override
+  Stream<Diagnostic> get diagnostics => _diagnostics.stream;
+
+  /// Tempos de cada capítulo entregue (depuração; benchmark da Task 24).
+  @internal
+  Stream<ChapterTiming> get timings => _timings.stream;
+
+  /// Épocas cujos representantes estão guardados.
+  @visibleForTesting
+  int get liveEpochs => _epochs.length;
+
+  /// Derruba o worker: com [duringRequest], ao receber o próximo pedido
+  /// (que falha com `fatal: false` na primeira queda); senão, agora (queda
+  /// ociosa).
+  @visibleForTesting
+  void crashForTest({bool duringRequest = false}) {
+    if (_state != _State.running) return;
+    if (duringRequest) {
+      _crashNext = true;
+    } else {
+      // A supervisão já trata a queda (o aviso do canal chega depois e é
+      // ignorado): um pedido feito logo em seguida vai ao worker novo.
+      final channel = _channel..crash();
+      _onDeath(channel);
+    }
+  }
+
+  @override
+  Future<ChapterInput> chapter(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    final epoch = _nextEpoch++;
+    final value = await _submit(
+      ChapterRequest(spine, epoch),
+      priority,
+      chapterSpine: spine,
+    );
+    return (value! as PipelineChapter).input;
+  }
+
+  @override
+  void focus(Set<int> spines) {
+    final target = _queues[ChapterPriority.target.index];
+    final demoted = <_Job>[];
+    target.removeWhere((job) {
+      final s = job.chapterSpine;
+      if (s == null || spines.contains(s)) return false;
+      demoted.add(job);
+      return true;
+    });
+    final background = _queues[ChapterPriority.background.index];
+    for (final job in demoted.reversed) {
+      job.priority = ChapterPriority.background;
+      background.addFirst(job);
+    }
+  }
+
+  @override
+  Future<ChapterSummary> summary(int spine) async =>
+      (await _submit(SummaryRequest(spine), ChapterPriority.target))!
+          as ChapterSummary;
+
+  @override
+  Future<ChapterColors> colors(int spine, int styleEpoch) async {
+    final known = _epochs[styleEpoch];
+    if (known == null || known.$1 != spine) {
+      throw StateError(
+        'época $styleEpoch do capítulo $spine desconhecida ou descartada',
+      );
+    }
+    return (await _submit(
+          ColorsRequest(spine, known.$2),
+          ChapterPriority.target,
+        ))!
+        as ChapterColors;
+  }
+
+  @override
+  Stream<(int, ChapterStats)> stats() {
+    final out = StreamController<(int, ChapterStats)>();
+    var remaining = _spineLength;
+    var failed = false;
+
+    void finish() {
+      _submit(
+        const FlushRequest(),
+        ChapterPriority.background,
+      ).then<void>((_) {}, onError: (Object _) {}).whenComplete(out.close);
+    }
+
+    if (remaining == 0) {
+      finish();
+      return out.stream;
+    }
+    for (var i = 0; i < _spineLength; i++) {
+      _submit(StatsRequest(i), ChapterPriority.background)
+          .then<void>(
+            (value) => out.add((i, value! as ChapterStats)),
+            onError: (Object e) {
+              if (_endsBook(e)) {
+                if (!failed) out.addError(e);
+                failed = true;
+              } else {
+                // Capítulo ilegível: estatística vazia.
+                out.add((i, const ChapterStats([])));
+              }
+            },
+          )
+          .whenComplete(() {
+            if (--remaining == 0) finish();
+          });
+    }
+    return out.stream;
+  }
+
+  @override
+  Future<Set<String>> languages(int spine) async =>
+      (await _submit(LanguagesRequest(spine), ChapterPriority.target))!
+          as Set<String>;
+
+  @override
+  Future<int?> nodeOfId(int spine, String id) async =>
+      await _submit(NodeOfIdRequest(spine, id), ChapterPriority.target) as int?;
+
+  @override
+  Future<Map<String, ImageSize?>> imageSizes(List<String> paths) async =>
+      (await _submit(
+            ImageSizesRequest(List.of(paths)),
+            ChapterPriority.target,
+          ))!
+          as Map<String, ImageSize?>;
+
+  @override
+  Future<Uint8List?> resource(String path) async =>
+      await _submit(ResourceRequest(path), ChapterPriority.target)
+          as Uint8List?;
+
+  @override
+  Future<String?> digest(String path) async =>
+      await _submit(DigestRequest(path), ChapterPriority.target) as String?;
+
+  @override
+  Future<RestyleKind> restyle(
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  ) async =>
+      (await _submit(
+            RestyleRequest(preferences, environment),
+            ChapterPriority.target,
+          ))!
+          as RestyleKind;
+
+  @override
+  Future<void> dispose() async {
+    if (_state == _State.disposed) return;
+    _state = _State.disposed;
+    final jobs = [?_current, for (final q in _queues) ...q];
+    _current = null;
+    for (final q in _queues) {
+      q.clear();
+    }
+    for (final job in jobs) {
+      job.fail(const BookClosedException());
+    }
+    _epochs.clear();
+    try {
+      await _channel.close();
+    } finally {
+      await _diagnostics.close();
+      await _timings.close();
+    }
+  }
+
+  // ------------------------------------------------------------- fila
+
+  Future<Object?> _submit(
+    WorkerRequest request,
+    ChapterPriority priority, {
+    int? chapterSpine,
+  }) {
+    switch (_state) {
+      case _State.disposed:
+        return Future.error(const BookClosedException());
+      case _State.failed:
+        return Future.error(_fatal());
+      case _State.running:
+      case _State.restarting:
+        final job = _Job(request, priority, chapterSpine: chapterSpine);
+        _queues[priority.index].add(job);
+        _pump();
+        return job.completer.future;
+    }
+  }
+
+  void _pump() {
+    if (_state != _State.running || _current != null) return;
+    final queue = _queues.where((q) => q.isNotEmpty).firstOrNull;
+    if (queue == null) return;
+    final job = queue.removeFirst();
+    _current = job;
+    final crash = _crashNext;
+    _crashNext = false;
+    final channel = _channel;
+    _sent
+      ..reset()
+      ..start();
+    channel
+        .execute(job.request, crash: crash)
+        .then(
+          (reply) {
+            if (!identical(_current, job) || !identical(_channel, channel)) {
+              return;
+            }
+            final micros = _sent.elapsedMicroseconds;
+            _current = null;
+            _deliver(job, reply, micros);
+            _pump();
+          },
+          onError: (Object e) {
+            if (e is WorkerDied) {
+              // Em geral a morte já chegou por `onDeath` (idempotente).
+              _onDeath(channel);
+              return;
+            }
+            if (!identical(_current, job)) return;
+            _current = null;
+            job.fail(
+              WorkerFailedException(
+                'falha ao falar com o worker (${e.runtimeType})',
+                fatal: false,
+              ),
+            );
+            _pump();
+          },
+        );
+  }
+
+  void _deliver(_Job job, WorkerReply reply, int replyMicros) {
+    for (final d in reply.diagnostics) {
+      if (_seen.add(d)) _diagnostics.add(d);
+    }
+    final error = reply.error;
+    if (error != null) {
+      job.fail(error);
+      return;
+    }
+    final value = reply.value;
+    switch (job.request) {
+      case ChapterRequest(:final spine, :final epoch):
+        final chapter = value! as PipelineChapter;
+        _epochs[epoch] = (spine, chapter.representatives);
+        _timings.add(
+          ChapterTiming(
+            spine: spine,
+            styleEpoch: epoch,
+            workerMicros: reply.micros,
+            replyMicros: replyMicros,
+          ),
+        );
+      case RestyleRequest(:final preferences, :final environment):
+        _preferences = preferences;
+        _environment = environment;
+        if (value == RestyleKind.metrics) _epochs.clear();
+      default:
+        break;
+    }
+    job.completer.complete(value);
+  }
+
+  // ---------------------------------------------------------- quedas
+
+  void _attach(WorkerChannel channel) {
+    channel.onDeath = () => _onDeath(channel);
+  }
+
+  void _onDeath(WorkerChannel channel) {
+    if (!identical(channel, _channel) || _state != _State.running) return;
+    final inFlight = _current;
+    _current = null;
+    _deaths++;
+    if (_deaths >= 2) {
+      inFlight?.fail(_fatal());
+      _fail();
+      return;
+    }
+    _report(
+      DiagnosticCodes.readerWorkerRestarted,
+      DiagnosticSeverity.warning,
+      'O worker de capítulos caiu e foi recriado.',
+    );
+    inFlight?.fail(
+      WorkerFailedException(
+        'O worker caiu ao atender ${inFlight.request.runtimeType}.',
+        fatal: false,
+      ),
+    );
+    _state = _State.restarting;
+    _spawn(_preferences, _environment).then(
+      (fresh) {
+        if (_state != _State.restarting) {
+          unawaited(fresh.close());
+          return;
+        }
+        _channel = fresh;
+        _attach(fresh);
+        _state = _State.running;
+        _pump();
+      },
+      onError: (Object _) {
+        if (_state == _State.restarting) _fail();
+      },
+    );
+  }
+
+  void _fail() {
+    _state = _State.failed;
+    _report(
+      DiagnosticCodes.readerWorkerFailed,
+      DiagnosticSeverity.error,
+      'O worker de capítulos caiu de novo; o leitor não pode continuar.',
+    );
+    final jobs = [for (final q in _queues) ...q];
+    for (final q in _queues) {
+      q.clear();
+    }
+    for (final job in jobs) {
+      job.fail(_fatal());
+    }
+    unawaited(_channel.close().catchError((Object _) {}));
+  }
+
+  WorkerFailedException _fatal() =>
+      WorkerFailedException('O worker de capítulos falhou.');
+
+  void _report(String code, DiagnosticSeverity severity, String message) {
+    if (_diagnostics.isClosed) return;
+    _diagnostics.add(
+      Diagnostic(severity: severity, code: code, message: message),
+    );
+  }
+
+  bool _endsBook(Object e) =>
+      e is BookClosedException || (e is WorkerFailedException && e.fatal);
+}
