@@ -39,10 +39,11 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'paging.dart' show kBenchSerif;
 import 'render_book.dart';
 
-/// Quadro com build ou raster acima deste tempo é jank (a definição do
-/// DevTools): o intervalo de quadro a 60 Hz, em µs. O tempo total do quadro
-/// (do vsync ao fim do raster) não entra: no `xvfb-run` o vsync é irregular
-/// e ele mede a espera, não o trabalho.
+/// Quadro com `vsyncOverhead + build` ou raster acima deste tempo é jank: o
+/// intervalo de quadro a 60 Hz, em µs. O `vsyncOverhead` (o atraso da thread
+/// de UI entre o vsync e o começo do build: desserializar a resposta do
+/// worker, GC, tarefas de mensagem) entra; o tempo total do quadro (vsync ao
+/// fim do raster) não, porque inclui a espera do raster.
 const int kJankMicros = 16667;
 
 /// Orçamento do agendador por quadro (SP6: 4 ms), em µs; só para o relatório.
@@ -97,18 +98,19 @@ final class RenderParams {
   final Duration timeout;
 }
 
-/// O custo de um quadro, em µs: build, raster e o total (vsync até o fim do
-/// raster, só informativo).
-typedef FrameCost = ({int build, int raster, int total});
+/// O custo de um quadro, em µs: build, raster, o atraso da thread de UI
+/// depois do vsync e o total (só informativo).
+typedef FrameCost = ({int build, int raster, int vsync, int total});
 
-/// O tempo de um quadro para jank e maior quadro: o maior entre o build e o
-/// raster (as duas threads rodam em paralelo).
-int frameTime(FrameCost f) => math.max(f.build, f.raster);
+/// O tempo de um quadro para jank e maior quadro: o maior entre o lado da
+/// UI (atraso do vsync + build) e o raster (as threads rodam em paralelo).
+int frameTime(FrameCost f) => math.max(f.vsync + f.build, f.raster);
 
 /// FrameCost de um [FrameTiming].
 FrameCost frameCostOf(FrameTiming t) => (
   build: t.buildDuration.inMicroseconds,
   raster: t.rasterDuration.inMicroseconds,
+  vsync: t.vsyncOverhead.inMicroseconds,
   total: t.totalSpan.inMicroseconds,
 );
 
@@ -201,12 +203,22 @@ int jankFrames(List<FrameCost> frames) =>
 int maxFrame(List<FrameCost> frames) =>
     frames.fold(0, (m, f) => math.max(m, frameTime(f)));
 
-/// Medidas de quadros de [id]: quadros, jank, maior quadro e p50/p90/p99 de
-/// build e raster.
+/// O maior atraso da thread de UI depois do vsync (0 se vazia).
+int maxVsync(List<FrameCost> frames) =>
+    frames.fold(0, (m, f) => math.max(m, f.vsync));
+
+/// Medidas de quadros de [id]: quadros, jank, maior quadro, o atraso do
+/// vsync (máximo e p99) e p50/p90/p99 de build e raster.
 List<RenderMetric> frameMetrics(String id, List<FrameCost> frames) => [
   (name: '$id/frames', value: frames.length, unit: 'count'),
   (name: '$id/jank-frames', value: jankFrames(frames), unit: 'count'),
   (name: '$id/max-frame', value: maxFrame(frames), unit: 'us'),
+  (name: '$id/vsync-overhead-max', value: maxVsync(frames), unit: 'us'),
+  (
+    name: '$id/vsync-overhead-p99',
+    value: percentile([for (final f in frames) f.vsync], 0.99),
+    unit: 'us',
+  ),
   for (final (label, p) in [('p50', 0.5), ('p90', 0.9), ('p99', 0.99)]) ...[
     (
       name: '$id/build-$label',
@@ -222,12 +234,17 @@ List<RenderMetric> frameMetrics(String id, List<FrameCost> frames) => [
 ];
 
 /// Estouros de fatia desde [overrunsBefore] e o maior trabalho síncrono de
-/// uma fatia desde a abertura.
+/// uma fatia desde a abertura (`max-slice`); com [maxBefore] (o valor no
+/// início da medição), `max-slice-before` o acompanha: se os dois são
+/// iguais, nenhuma fatia da medição passou do maior da abertura.
 List<RenderMetric> sliceMetrics(
   String id,
   LayoutScheduler scheduler,
-  int overrunsBefore,
-) => [
+  int overrunsBefore, {
+  int? maxBefore,
+}) => [
+  if (maxBefore != null)
+    (name: '$id/max-slice-before', value: maxBefore, unit: 'us'),
   (
     name: '$id/slice-overruns',
     value: scheduler.sliceOverruns - overrunsBefore,
@@ -479,6 +496,7 @@ Future<List<RenderMetric>> _chapterReceive(
       final receive = <int>[];
       final worker = <int>[];
       var biggestFrame = 0;
+      var biggestVsync = 0;
       for (var n = 0; n < p.receiveRepeats; n++) {
         ChapterTiming? timing;
         final sub = r.source.timings.listen((t) {
@@ -493,6 +511,7 @@ Future<List<RenderMetric>> _chapterReceive(
         receive.add(math.max(0, t.replyMicros - t.workerMicros));
         worker.add(t.workerMicros);
         biggestFrame = math.max(biggestFrame, maxFrame(frames));
+        biggestVsync = math.max(biggestVsync, maxVsync(frames));
       }
       final label = sizes[i].key;
       out.addAll([
@@ -504,6 +523,11 @@ Future<List<RenderMetric>> _chapterReceive(
         (name: '$id/first-receive-$label', value: receive.first, unit: 'us'),
         (name: '$id/worker-$label', value: percentile(worker, 0.5), unit: 'us'),
         (name: '$id/max-frame-$label', value: biggestFrame, unit: 'us'),
+        (
+          name: '$id/vsync-overhead-max-$label',
+          value: biggestVsync,
+          unit: 'us',
+        ),
       ]);
     }
     return out;
@@ -521,13 +545,14 @@ Future<List<RenderMetric>> _pageTurn(RenderHost host, RenderParams p) async {
     await r.open(book);
     await r.frames(r.turnFrames);
     final before = r.scheduler.sliceOverruns;
+    final maxBefore = r.scheduler.maxSliceMicros;
     host.startFrames();
     await r.turn(p.turns);
     final frames = await host.stopFrames();
     return [
       ...frameMetrics(id, frames),
       (name: '$id/turns', value: p.turns, unit: 'count'),
-      ...sliceMetrics(id, r.scheduler, before),
+      ...sliceMetrics(id, r.scheduler, before, maxBefore: maxBefore),
     ];
   } finally {
     r.dispose();
@@ -560,6 +585,7 @@ Future<List<RenderMetric>> _scroll(RenderHost host, RenderParams p) async {
     final position = _scrollPosition();
     if (position == null) throw StateError('o leitor não tem Scrollable');
     final before = r.scheduler.sliceOverruns;
+    final maxBefore = r.scheduler.maxSliceMicros;
     host.startFrames();
     for (var i = 0; i < p.screens; i++) {
       await r.drive(
@@ -574,7 +600,7 @@ Future<List<RenderMetric>> _scroll(RenderHost host, RenderParams p) async {
     return [
       ...frameMetrics(id, frames),
       (name: '$id/screens', value: p.screens, unit: 'count'),
-      ...sliceMetrics(id, r.scheduler, before),
+      ...sliceMetrics(id, r.scheduler, before, maxBefore: maxBefore),
     ];
   } finally {
     r.dispose();
@@ -596,11 +622,14 @@ Future<List<RenderMetric>> _themeSwitch(RenderHost host, RenderParams p) async {
   try {
     await r.open(book);
     await r.drive(r.controller.goToSpine(math.min(2, p.chapters - 1)));
+    // Para o meio do capítulo: sem página sozinha no começo do par, as 6
+    // páginas (vista anterior, atual e seguinte) ficam montadas.
+    for (var i = 0; i < 3; i++) {
+      await r.drive(r.controller.next());
+    }
     bool allReady() {
       final pages = r.session.mountedPages;
-      // 6 no meio de um capítulo; um par incompleto (página sozinha no
-      // começo ou no fim) dá 5.
-      return pages.length >= 5 &&
+      return pages.length == 6 &&
           pages.every(
             (k) =>
                 r.store.snapshotOf(k)?.colorGeneration ==
@@ -617,6 +646,7 @@ Future<List<RenderMetric>> _themeSwitch(RenderHost host, RenderParams p) async {
     await r.frames(4);
     final mounted = r.session.mountedPages.length;
     final before = r.scheduler.sliceOverruns;
+    final maxBefore = r.scheduler.maxSliceMicros;
     final until = <int>[];
     host.startFrames();
     for (var i = 0; i < p.switches; i++) {
@@ -638,7 +668,7 @@ Future<List<RenderMetric>> _themeSwitch(RenderHost host, RenderParams p) async {
       (name: '$id/mounted-pages', value: mounted, unit: 'count'),
       (name: '$id/until-p50', value: percentile(until, 0.5), unit: 'us'),
       (name: '$id/until-max', value: percentile(until, 1), unit: 'us'),
-      ...sliceMetrics(id, r.scheduler, before),
+      ...sliceMetrics(id, r.scheduler, before, maxBefore: maxBefore),
     ];
   } finally {
     r.dispose();

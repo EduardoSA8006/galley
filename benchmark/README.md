@@ -485,17 +485,19 @@ em aparelho vem do checklist manual abaixo.
 | benchmark | o que mede |
 |---|---|
 | `render/first-page` | do `open` ao primeiro quadro com a página pintada (µs) |
-| `render/open-jank` | quadros, jank (build ou raster acima de 16,67 ms), maior quadro e p50/p90/p99 de build e raster do `open` até o worker entregar as estatísticas de todos os capítulos (inclui a coleta de lixo do grupo de isolates), e `until-stats` |
-| `render/chapter-receive` | capítulos de 100 KiB e de 1 MiB de XHTML: pedido → resposta no raiz menos o cálculo que o worker informa (cópia + desserialização; `ChapterTiming`), o cálculo do worker e o maior quadro durante a recepção (quadros forçados); mediana de 5 pedidos, mais `first-receive-*` (o primeiro, a frio) |
+| `render/open-jank` | quadros, jank (`vsyncOverhead` + build ou raster acima de 16,67 ms), maior quadro, `vsync-overhead-max`/`-p99` e p50/p90/p99 de build e raster do `open` até o worker entregar as estatísticas de todos os capítulos (inclui a coleta de lixo do grupo de isolates), e `until-stats` |
+| `render/chapter-receive` | capítulos de 100 KiB e de 1 MiB de XHTML: pedido → resposta no raiz menos o cálculo que o worker informa (cópia + desserialização; `ChapterTiming`), o cálculo do worker, o maior quadro e `vsync-overhead-max` durante a recepção (quadros forçados); mediana de 5 pedidos, mais `first-receive-*` (o primeiro, a frio) |
 | `render/page-turn` | 60 viradas `slide`: quadros, jank, p50/p90/p99 de build e raster |
 | `render/scroll` | rolagem animada de 20 telas, as mesmas medidas |
-| `render/theme-switch` | 20 trocas claro ↔ escuro no lado a lado (5 a 6 páginas montadas): jank, maior quadro e `until-p50`/`until-max` (a troca até toda página montada ter a geração de cor nova na tela, N3) |
+| `render/theme-switch` | 20 trocas claro ↔ escuro no lado a lado (6 páginas montadas, a partir do meio de um capítulo): jank, maior quadro e `until-p50`/`until-max` (a troca até toda página montada ter a geração de cor nova na tela, N3) |
 | `render/rss` | `ProcessInfo.currentRss` depois de abrir e depois de 100 viradas, e `maxRss` |
 
 Os benchmarks que passam pela abertura (`open-jank`, `page-turn`, `scroll`,
 `theme-switch`) trazem também `slice-overruns` (fatias do agendador acima do
 orçamento de 4 ms, só durante a medição) e `max-slice` (o maior trabalho
-síncrono de uma fatia **desde a abertura do livro**: o contador não zera).
+síncrono de uma fatia **desde a abertura do livro**: o contador não zera; nos
+que vêm depois da abertura, `max-slice-before` traz o valor no início da
+medição).
 Ao interpretar um estouro: o agendador mede o trabalho síncrono da fatia
 inteira, e o tempo de um ouvinte de `changes` (a `PageStore`, a rolagem, o
 app) roda dentro dela; um estouro pode ser do ouvinte, não do layout.
@@ -516,22 +518,33 @@ BMF (testbed `github-ubuntu-flutter`; só o head): `render/first-page`
 (`count`).
 
 Números de referência (2026-12-01, máquina do mantenedor, `xvfb-run`,
-Impeller por software, uma execução):
+Impeller por software, uma execução; variam de uma execução para outra):
 
 | benchmark | resultado |
 |---|---|
-| `render/first-page` | 0,83 s |
-| `render/open-jank` | 50 quadros, 0 com jank, maior 11,4 ms (raster do primeiro quadro), 0 estouros de fatia, `until-stats` 0,68 s |
-| `render/chapter-receive` | 100 KiB: 1,5 ms; 1 MiB: 2 a 22 ms (cópia + desserialização; o cálculo do worker é de 0,1 a 2 ms) |
-| `render/page-turn` | 60 viradas, 0 jank, p90 build 0,36 ms e raster 1,3 ms, 4 estouros de fatia, maior fatia 3,6 ms |
-| `render/scroll` | 20 telas, 0 jank, p90 build 0,48 ms e raster 1,2 ms, 7 estouros de fatia, maior fatia 5,5 ms |
-| `render/theme-switch` | 20 trocas, 6 páginas, 0 jank, maior quadro 2,0 ms, até a cor nova na tela p50 62 ms e máximo 186 ms |
-| `render/rss` | 264 MiB depois de abrir, 277 MiB depois de 100 viradas, pico 288 MiB |
+| `render/first-page` | 0,6 a 0,8 s |
+| `render/open-jank` | 38 a 50 quadros, 0 a 2 com jank; o maior quadro (63 ms) é atraso da thread de UI depois do vsync (`vsync-overhead-max`), não build nem raster; 0 a 1 estouro de fatia; `until-stats` 0,6 s |
+| `render/chapter-receive` | 100 KiB: 1,3 ms (a frio, 8,8 ms); 1 MiB: 1,9 ms (a frio, 2,0 ms); cálculo do worker de 0,1 a 2 ms; atraso do vsync durante a recepção de até 80 ms numa execução (e 2 ms em outra) |
+| `render/page-turn` | 60 viradas, 0 a 7 quadros com jank (atraso do vsync máximo 49 ms, p99 12 ms), 0 a 4 estouros de fatia, maior fatia 2,7 a 3,6 ms |
+| `render/scroll` | 20 telas, 0 jank, atraso do vsync máximo 12 ms, 6 a 7 estouros de fatia, maior fatia 4,6 a 5,5 ms |
+| `render/theme-switch` | 20 trocas, 6 páginas, 0 jank, maior quadro 3 ms, cor nova na tela p50 55 a 62 ms e máximo 105 a 186 ms |
+| `render/rss` | ~280 MiB depois de abrir e depois de 100 viradas, pico ~285 MiB |
+
+O jank conta o quadro em que `vsyncOverhead + build` ou o raster passa de
+16,67 ms: o `vsyncOverhead` é o atraso da thread de UI entre o vsync e o
+começo do build (desserializar a resposta do worker, coleta de lixo, tarefas
+de mensagem), que o build sozinho não vê. Por isso uma recepção de capítulo
+que trava a UI aparece como jank e em `vsync-overhead-max`, mesmo com build
+e raster pequenos. As esperas do benchmark (`tick()`) têm granularidade de
+~16 ms: os tempos medidos por espera (`until-p50`, `until-max`,
+`until-stats`) ficam arredondados para cima nessa ordem. Nos benchmarks
+depois da abertura, `max-slice-before` é o maior da abertura: se
+`max-slice` é igual a ele, nenhuma fatia da medição o superou.
 
 Os estouros de fatia (maior fatia de 5,5 ms na rolagem contra o orçamento de
-4 ms) não viram jank no raster por software; vão para a decisão da Task 26.
-O job `size` com o leitor inteiro em `with_galley`: delta do APK arm64 de
-2.556.204 bytes (2,44 MiB), **acima** do teto de 2 MiB.
+4 ms) vão para a decisão da Task 26. O job `size` com o leitor inteiro em
+`with_galley`: delta do APK arm64 de 2.556.204 bytes (2,44 MiB), **acima** do
+teto de 2 MiB.
 
 #### Aparelho físico (checklist manual, não é gate)
 

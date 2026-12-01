@@ -28,6 +28,7 @@ final class _TestHost implements RenderHost {
       _frames.add((
         build: watch.elapsedMicroseconds,
         raster: 0,
+        vsync: 0,
         total: watch.elapsedMicroseconds,
       ));
     }
@@ -99,12 +100,14 @@ void main() {
     expect(percentile(const [5, 1, 3, 2, 4], 0.5), 3);
     expect(percentile(const [5, 1, 3, 2, 4], 0.9), 5);
     final frames = [
-      (build: kJankMicros, raster: 1, total: 1 << 20),
-      (build: 1, raster: kJankMicros + 1, total: 1),
+      (build: kJankMicros, raster: 1, vsync: 0, total: 1 << 20),
+      (build: 1, raster: kJankMicros + 1, vsync: 0, total: 1),
+      (build: 5000, raster: 1, vsync: kJankMicros - 4999, total: 1),
     ];
-    // O total (espera do vsync) não conta; vale o maior entre build e raster.
-    expect(jankFrames(frames), 1);
+    // O total não conta; vale o maior entre vsync + build e raster.
+    expect(jankFrames(frames), 2);
     expect(maxFrame(frames), kJankMicros + 1);
+    expect(maxVsync(frames), kJankMicros - 4999);
   });
 
   testWidgets('render/page-turn: viradas, percentis e estouros de fatia', (
@@ -137,6 +140,7 @@ void main() {
         'render/chapter-receive/receive-8k',
         'render/chapter-receive/worker-8k',
         'render/chapter-receive/max-frame-8k',
+        'render/chapter-receive/vsync-overhead-max-8k',
       ]),
     );
     expect(m['render/chapter-receive/worker-8k'], greaterThan(0));
@@ -146,7 +150,7 @@ void main() {
     tester,
   ) async {
     final m = await run(tester, 'render/theme-switch', _small);
-    expect(m['render/theme-switch/mounted-pages'], greaterThanOrEqualTo(5));
+    expect(m['render/theme-switch/mounted-pages'], equals(6));
     expect(m.keys, contains('render/theme-switch/max-frame'));
     expect(m.keys, contains('render/theme-switch/jank-frames'));
     expect(m['render/theme-switch/until-p50'], greaterThan(0));
