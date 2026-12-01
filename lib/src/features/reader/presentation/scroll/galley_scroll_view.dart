@@ -915,6 +915,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _session = null;
     _strips = null;
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
+    _lastOrigin = PageChangeOrigin.program;
     _reported = null;
     _reportedKeys = const [];
   }

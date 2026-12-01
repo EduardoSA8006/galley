@@ -24,7 +24,9 @@ Future<void> main() async {
   runApp(
     Directionality(
       textDirection: TextDirection.ltr,
-      child: controller == null // GALLEY
+      child:
+          controller ==
+              null // GALLEY
           ? Text(result)
           : GalleyReader(controller: controller), // GALLEY
     ),

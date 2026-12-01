@@ -181,6 +181,7 @@ Cada um passa por brainstorming → design → plano → implementação por sub
 - Só entram formatos com **demanda real** (o readlivra é o termômetro).
 - O motor já pagina um **modelo de documento**, não "um EPUB": um formato novo é uma fonte que alimenta esse modelo.
 - O primeiro formato novo será um **subprojeto próprio** (brainstorming + spec), depois do SP7.
+- A descrição pública (README e `description` do `pubspec`) só muda quando existir o segundo formato; até lá continua "EPUB".
 
 ## 11. Chamadas minhas (para revisão)
 

@@ -571,7 +571,11 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 - Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
   espera também as vizinhas montadas para o arraste, que montam em fatias
   ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
-  incomodar, montar as vizinhas de uma troca de tema como urgentes.
+  incomodar, montar as vizinhas de uma troca de tema como urgentes. A
+  barreira também não tem prazo de recuo: se um builder falhar sempre ou uma
+  paleta nunca completar, o tema da vista inteira fica congelado enquanto a
+  página estiver montada. Próximo passo: soltar a barreira depois de N
+  fatias ou na falha reportada pelo agendador.
 - Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
   a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
   antes do primeiro `focus` fica parado até haver alvo.
@@ -700,9 +704,9 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 - **Direção para outros formatos** (decisão do usuário, 2026-12-01; registrada
   no spec geral, `docs/superpowers/specs/2026-11-24-galley-arquitetura-design.md`,
   §10 "Decisão de produto (2026-12-01)"):
-  - O núcleo do Galley continua EPUB (identidade: renderizador leve de livros
-    em Dart puro). PDF nunca entra no Galley (página fixa; fica com motor
-    nativo no app).
+  - O Galley é um renderizador de livros em Dart puro para formatos que
+    refluem, com o EPUB como formato principal. PDF nunca entra no Galley
+    (página fixa; fica com motor nativo no app).
   - Pós-1.0: publicar uma interface pública de "fonte de livro" para algo
     além do EPUB alimentar o mesmo modelo de documento que o motor pagina.
   - Formatos que refluem (TXT/Markdown, HTML solto, FB2, MOBI/AZW3 sem DRM)
