@@ -542,9 +542,11 @@ depois da abertura, `max-slice-before` é o maior da abertura: se
 `max-slice` é igual a ele, nenhuma fatia da medição o superou.
 
 Os estouros de fatia (maior fatia de 5,5 ms na rolagem contra o orçamento de
-4 ms) vão para a decisão da Task 26. O job `size` com o leitor inteiro em
-`with_galley`: delta do APK arm64 de 2.556.204 bytes (2,44 MiB), **acima** do
-teto de 2 MiB.
+4 ms) estão registrados em `docs/PENDENCIAS.md` (SP6, desempenho). O job
+`size` com o leitor inteiro em `with_galley`: delta do APK arm64 de
+2.556.204 bytes (2,44 MiB), **acima** do teto de 2 MiB; o usuário decidiu
+manter por enquanto e investigar depois (se não valer, o teto sobe para
+3 MiB). Até lá o job `size` noturno fica vermelho.
 
 #### Aparelho físico (checklist manual, não é gate)
 
@@ -838,9 +840,13 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       spine e confere a conservação de elementos (reprova em erro interno
       do layout ou em falha de conservação). Validação do gate `ab` com
       deslocamentos de código: tabelas acima.
-- [ ] **SP6, render e API:** FPS/jank, memória real em dispositivo,
-      compatibilidade visual contra Chromium e comparação com os leitores que
-      renderizam.
+- [x] **SP6, render e API:** catálogo `render/*` (`first-page`, `open-jank`,
+      `chapter-receive`, `page-turn`, `scroll`, `theme-switch`, `rss`, no
+      modo `flutter-layout`, informativo), checklist manual de aparelho
+      físico (tabela ainda vazia) e o app `with_galley` exercitando o
+      leitor completo no job `size`. **Fora do SP6:** compatibilidade visual
+      contra o Chromium, comparação com os leitores que renderizam e os
+      números de aparelho físico (ver `docs/PENDENCIAS.md`).
 - [ ] **SP7, recursos de leitura:** busca, CFI.
 
 ## Futuro: máquina dedicada
@@ -850,4 +856,4 @@ futura. Pode ser uma VM no Proxmox (núcleos fixos, `cpu: host`, memória fixa,
 isolada da produção) ou um servidor físico de entrada. Entraria como testbed
 novo no Bencher e assumiria o modo `local` de forma agendada, com o corpus
 privado. Até lá, o modo `local` roda na máquina do mantenedor. O serviço de
-dispositivos físicos é do SP6.
+dispositivos físicos ficou pendente depois do SP6 (`docs/PENDENCIAS.md`).

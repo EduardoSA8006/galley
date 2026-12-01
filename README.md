@@ -25,7 +25,7 @@ O Galley abre e renderiza livros EPUB 2 e 3 com um motor próprio de estilo e la
 | 3. Documento (XHTML → árvore própria) | ✅ concluído |
 | 4. Estilo (motor CSS + preferências do leitor) | ✅ concluído |
 | 5. Layout e paginação | ✅ concluído |
-| 6. Render e API pública (widget, controller) | planejado |
+| 6. Render e API pública (widget, controller) | ✅ concluído |
 | 7. Recursos de leitura (seleção, CFI, busca, TTS) | planejado |
 | 8. Casos difíceis (layout fixo, texto vertical) | planejado |
 
@@ -101,10 +101,31 @@ await book.close();
 
 Livros malformados abrem sempre que possível; problemas recuperáveis aparecem em `diagnostics`. Só falhas que impedem a abertura lançam uma `GalleyException` (por exemplo `NotAnEpubException`, `DrmProtectedException`).
 
+## Desempenho
+
+A meta é que o motor gaste no máximo 4 ms de trabalho por quadro: o layout
+roda em fatias que cabem nesse orçamento e o capítulo é processado num isolate
+(worker). Os números (abertura, jank de viradas e rolagem, troca de tema,
+recepção de capítulos e RSS) estão em
+[`benchmark/README.md`](benchmark/README.md), junto com o checklist de
+aparelho físico, que ainda não foi preenchido.
+
+**Apps Linux:** o embedder GTK do Flutter roda a UI na thread de plataforma por
+padrão, e o desenho da janela custa de 8 a 95 ms por quadro. Isso aparece como
+jank em qualquer app, não é do Galley. No `linux/runner/my_application.cc` do
+app, peça uma thread de UI própria:
+
+```c
+fl_dart_project_set_ui_thread_policy(
+    project, FL_UI_THREAD_POLICY_RUN_ON_SEPARATE_THREAD);
+```
+
+O benchmark já usa isso (`benchmark/flutter_layout/linux/runner/my_application.cc`).
+
 ## Benchmarks
 
 Gates de desempenho no CI (instruções e tempo, contra a `main`), comparação com
-outros parsers de EPUB, teto de 2 MiB de tamanho no APK Android e registro
+outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor completo o delta é de 2,44 MiB, decisão em aberto em [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
 local: veja [`benchmark/README.md`](benchmark/README.md).
 
 ## Licença

@@ -6,19 +6,18 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Migrar `xml` 6.6.1 → 7.x:** a 7.1.0 saiu (o `pub` a anuncia em
-  2026-11-28) e deve trazer os PRs mergeados em 2026-11-25:
-  renggli/dart-xml#222 (decodificação linear de entidades, issue #221), #224
-  (parser de nomes, +10–30 % nos eventos) e #225 (normalização de espaço em
-  atributos, §3.3.3). Conferir no changelog que os três estão nela; a
-  migração fica fora do SP5 (subprojeto próprio ou o próximo passe do SP3).
-  Ao migrar:
-  remover `LinearHtml5EntityMapping`
+- **Migrar `xml` 6.6.1 → 7.x:** a 7.1.0 (2026-09-27) **não** traz os PRs
+  mergeados em 2026-11-25: renggli/dart-xml#222 (decodificação linear de
+  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e #225
+  (normalização de espaço em atributos, §3.3.3). O mantenedor disse em
+  2026-11-30 que lança uma versão nova antes do fim do ano. Até lá dá para
+  depender de um commit git; quando a release sair, conferir no changelog que
+  os três estão nela. Ao migrar: remover `LinearHtml5EntityMapping`
   (`lib/src/features/document/data/event_adapter.dart`, manter os testes de
   equivalência e de tempo), a normalização de CRLF do mesmo arquivo
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
   viram espaço hoje; ajustar o `docdiff` na mesma migração), e ganhar o parser
-  de nomes.
+  de nomes. Fica fora do SP6 (subprojeto próprio ou o próximo passe do SP3).
 - **Velocidade do `package:xml`:** o perfil (2026-11-25) mostra ~25 % do tempo
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
@@ -42,14 +41,18 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   `lib/src/features/layout/domain/line_layout.dart` (passo 3 do algoritmo, linha que termina em U+00AD);
   os testes a manter estão em `test/features/layout/data/flutter_text_measurer_test.dart` ("hífen dentro
   da margem, justificadas à borda, sem tinta fora"). Acompanhar também flutter/flutter#197467
-  (`LineMetrics.width` sem o hífen; correção de 1 linha pronta no Skia, branch local
-  `linemetrics-soft-hyphen-width`, a enviar se o mantenedor concordar).
+  (`LineMetrics.width` sem o hífen): a correção foi enviada como Skia CL 1444996
+  (https://skia-review.googlesource.com/c/skia/+/1444996). Em 2026-12-01 ela
+  tem Code-Review+1 da revisora (patchset 2, com os testes de borda dela
+  incorporados); falta o Commit-Queue. O contorno continua até o mínimo do
+  Flutter incluir a correção.
 
 ## Benchmark
 
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
-  comparações (leitores com renderização a partir do SP6).
+  comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
+  renderizam (e a compatibilidade visual com o Chromium) ainda não existe.
 - **Abertura de livros pequenos:** concorrentes ~0,8 ms, Galley ~1,3 ms.
   Otimizar antes da 1.0.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
@@ -58,21 +61,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   de cache; as chaves já não colidem).
 - **Linhas `compare` dos livros `hm/*`** são ruído (documentos minúsculos);
   informativas, sem gate.
-- **Teto de memória do documento** só mede `retainedBytes`; a memória real
-  (RSS) entra no SP6.
 - **Linhas > 80 colunas** em `benchmark/bin/bench_runner.dart:30` e
   `benchmark/tool/bench.dart:307` (string que o formatador não quebra), no
   README do benchmark e nos testes de estilo; o README não explica a razão
   do `restyle`; o teste de `internalError` do `wide` monta o
   `StyledDocument` campo a campo.
 - **Suítes de estilo de ~80 ms** ficam fora da janela de medida ideal.
-- **Job `size` e o layout:** conferido localmente em 2026-11-27 (fim do
-  SP5): delta do APK arm64 de 393.516 bytes (0,375 MiB; teto 2 MiB). O app
-  `with_galley` só chama `EpubBook.fromBytes`, e o layout (paginador,
-  padrões de hifenização, ~0,38 MiB a mais medidos na Task 4) não é
-  exportado por `lib/galley.dart`: o tree-shaking o tira do APK. Quando o
-  SP6 exportar a API de layout, o app de tamanho deve exercitá-la para o
-  job medir o SP5 de verdade.
 - **Gate `ab` com deslocamentos (SP5, Task 1):** o teste lento de
   `test/modes/layout_variants_test.dart` é a única guarda de que os
   deslocamentos ainda movem o código e não roda no CI (e só confere as
@@ -129,8 +123,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   a partir dela. Junto: unificar os dois índices de linha (`ParsedCss._lines`
   e `_Parser._lines` sobre o mesmo texto).
 - **`@font-face` dentro de `@media`** é aplicado sem avaliar a condição.
-- **Fundo e `list-style-image`** ficam intactos no tema; rever no SP6 com
-  livros reais.
+- **Fundo e `list-style-image`** ficam intactos no tema. O SP6 revisou com o
+  golden `tema-escuro`: o fundo da página segue o tema, o texto, o `::before`
+  e os links seguem a paleta, mas o fundo de caixa da editora (e imagens de
+  marcador) não são trocados. Manter até um livro real mostrar problema.
 - **`@import` externo ou fora da raiz** sem diagnóstico.
 - **Função CSS sem `)` no fim** é rejeitada (os navegadores aceitam).
 - **`font-variant`** é tratado como longhand.
@@ -147,14 +143,11 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   ficam iguais com o fator de fonte): decisão de produto; o spec fala só em
   tamanhos de fonte.
 - **Folha padrão reindexada por capítulo** (318 regras): guardar o
-  `RuleIndex` dela pronto. Ganho real e simples; SP6 ou próximo passe de
-  desempenho.
+  `RuleIndex` dela pronto. Ganho real e simples; o SP6 não tocou nisso.
+  Próximo passe de desempenho do estilo.
 - Folha padrão: regras universais com atributo ausente; `border-color` cinza
   em tabelas; `audio` sem controles; `span` com `float`/`position: absolute`
   propaga a marca de texto corrido.
-- Sem diagnóstico para preferências não finitas (o `PreferencePass` as ignora
-  em silêncio); rever quando a API de preferências for exportada (SP6).
-
 Leitura de CSS (diagnóstico e desempenho, sem efeito no estilo):
 - Desempenho e duplicação no tokenizador além do `_name()` (5 minors da T1).
 - At-rule sem `;` no fim do arquivo não gera erro; falso positivo de
@@ -255,8 +248,7 @@ Paginação, janela e rolagem:
   nós durante a paginação do capítulo; `pageOf` de uma posição não mostrada
   é provisório enquanto o capítulo não termina, e os números globais são
   provisórios enquanto capítulos anteriores não terminam (documentar nos
-  públicos `pageOf`/`positionOf`). `page(n)` pode devolver parágrafos que um
-  `step` posterior descarta (documentar o tempo de vida para o SP6).
+  públicos `pageOf`/`positionOf`).
   `page(n)`/`spineOf`/`hadInternalError` fora do intervalo lançam
   `RangeError` (erro de programação; anotar no doc). `LayoutConfig ==` com
   `viewportWidth` NaN não é igual a si mesmo.
@@ -271,16 +263,9 @@ Paginação, janela e rolagem:
   (`TableLayouter(...)` ~21 ms e `finish` + `_tableFragment` ~24 ms com
   20 mil linhas), `buildInlineParagraph` hifenizando um parágrafo inteiro e
   o layout simples (erro interno) do capítulo inteiro numa unidade. A
-  previsão do passo não tem folga (no estresse com o relógio falso, 40
-  estouros de 4.004–7.260 µs): prever com folga (ex.: × 1,25) ou parar em
-  90% do orçamento. A primeira unidade que mede texto sempre roda, mesmo
+  previsão do passo ganhou folga no SP6 (Task 11); o contrato vigente é
+  "0,9 × orçamento + uma unidade". A primeira unidade que mede texto sempre roda, mesmo
   depois de unidades sem texto já terem gastado o orçamento.
-- **Montagem do hifenizador dentro de um passo** (revisão final):
-  `HyphenationCatalog.forLanguage` monta a trie na primeira palavra do
-  idioma, no isolate raiz; o de-1996 (57.875 nós) leva 38–98 ms no JIT e
-  estoura o orçamento de 4 ms. SP6: pré-montar fora do quadro ou num
-  isolate (é Dart puro). O teste comum conta as iterações da montagem; o
-  tempo só é guardado por um teste `heavy` folgado (< 2 s).
 - **`resolveImageSizes` descomprime a imagem inteira** para ler o
   cabeçalho (o JPEG precisa de no máximo 1 MiB, o resto de 64 KiB). Leitura
   parcial quando o SP2 oferecer stream de entrada.
@@ -293,8 +278,8 @@ Texto e medidor:
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
   A chave do cache por capítulo (`ChapterLayoutKey.styleHash`/`configHash`,
   FNV-1a de 32 bits) não confere igualdade: na memória (4 entradas por
-  capítulo) o risco é ~1e-9 por consulta; no cache em disco do SP6, usar
-  64 bits ou guardar a chave inteira.
+  capítulo) o risco é ~1e-9 por consulta; num
+  cache em disco (fora do SP6), usar 64 bits ou guardar a chave inteira.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
   pontuação acima de U+00C0; `text-transform` sem expansão do `ß`.
 - Testes faltando do parágrafo em linha (Task 5): `lang` do elemento
@@ -313,8 +298,8 @@ Texto e medidor:
 - Faixas de unidades ao lado de float incluem marcas combinantes (base e
   marca viram unidades separadas); doc de `_tryPlaceFloat` desatualizado.
 - Riscos aceitos do medidor real: os bytes de fonte do livro vão direto ao
-  FreeType/CoreText; fontes só-bitmap não geram diagnóstico. O cache de
-  layout em disco (SP6) deve incluir a versão do motor.
+  FreeType/CoreText; fontes só-bitmap não geram diagnóstico. Um cache de
+  layout em disco (fora do SP6) deve incluir a versão do motor.
 
 Hifenização (Task 4):
 - Acento decomposto (NFD) parte a palavra; letra desconhecida não fecha a
@@ -457,23 +442,194 @@ Margem negativa interna (onda A2 da área A):
 
 ## SP6 — Render e API
 
-- **Hifenizadores ao paginador:** o `BookPaginator` só hifeniza com
-  `hyphenators` (sem ele, `hyphens: auto` vale como `manual`, com
-  `layout.hyphenationUnavailable`). O SP6 passa
-  `HyphenationCatalog.forLanguage` (e o `bookLanguage` do `dc:language`) ao
-  montar o paginador.
-- **Fontes registradas no motor nunca saem:** `ui.loadFontFromList`
-  registra para sempre; reabrir o mesmo livro (um `FontRegistry` novo)
-  carrega de novo as mesmas famílias e a memória do processo cresce a cada
-  abertura. Registro global por `fontPrefix` (ou hash dos bytes).
-- **Pintor e o hífen do U+00AD:** a partir do Flutter 3.50 o motor desenha
-  o hífen do U+00AD por padrão. Pintar as linhas que terminam em U+00AD só
-  pelo pedaço remontado e recortar o pedaço base por faixa de linha.
+Cada grupo diz o que ficou e o que fazer. Os itens vêm das revisões das
+tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 
-- Chamar `BookStyleContext.flush` no fim do livro (totais de diagnósticos
-  omitidos).
-- Decidir a retenção do `MatchedDocument` (guardar para trocar só as
-  preferências × recalcular).
+**Decisões e escopo**
+- **Compatibilidade visual com o Chromium** (spec pai §6 e §8) não entrou no
+  SP6: fica para o subprojeto de benchmark seguinte.
+- **Transição `curl`** (dobra de página) fica fora do pacote, por decisão; o
+  app pode fornecer a sua pelo ponto de extensão de `transition`.
+- **Cache de layout em disco** fora do SP6 (chamada 6 do spec). Se vier:
+  chave de 64 bits e versão do motor (ver SP5, "Texto e medidor").
+- **Itens `linear="no"` do spine** são lidos na ordem do spine, sem
+  tratamento especial. Decidir com livro real (capítulos fora da ordem de
+  leitura).
+- **`container/domain/epub_book.dart` importa `data/`** (SP1, exceção
+  `_domainComDataPermitido` no teste de camadas). Inverter por injeção ou
+  mover a fachada para fora de `domain/`.
+
+**Pintura e tema**
+- `BoxDecorationItem` só existe para caixa com fundo ou borda **no layout**:
+  o tema não cria fundo de caixa.
+- Bordas `groove`/`ridge`/`inset`/`outset` pintam como `solid`; o padrão de
+  traço e ponto recomeça em cada lado e, nas bordas colapsadas, em cada
+  célula.
+- `::first-line`: um elemento em linha sem cor própria na linha 0 não herda a
+  cor do pseudo-elemento. A cor da decoração propagada vem do trecho, não do
+  elemento que declarou a decoração. Com `html` ganhando fundo só no
+  documento novo, o `remapFrom` usa o do documento novo (o layout pode ter
+  propagado o do `body`).
+- A fronteira de trecho no `<a>` pode cortar kerning e ligadura.
+- O `onItemError` do contexto de pintura do dono é vazio (o cache já reporta
+  `reader.paintFailed`); uma exceção ali some sem rastro. Teste de `restore`
+  do pintor é fraco.
+- `_Frozen` (teste/benchmark) lança `UnsupportedError` em `offsetAt` e
+  `boxesFor`.
+- A paleta que falha usa `reader.paintFailed` (warning); talvez mereça código
+  próprio, assim como o `StateError` de época descartada.
+
+**Geometria e ganchos do SP7** (`positionAt`, `rectsFor`, `PageOverlay`,
+`PageGeometry`, todos `@experimental`)
+- U+00AD original (`hyphens: manual`) conta como inserido no
+  `positionAt`/`rectsFor`. Resolver no SP7, quando o domínio souber distinguir.
+- `text-transform` que muda o tamanho (`ß` → `SS`) desalinha o mapeamento
+  posição ↔ texto (2 caracteres no parágrafo, 1 no nó).
+- `<br>`: o ponto depois dele pode dar `(br, 1)` em vez de `(br, 0)`; falta
+  o tipo do nó no domínio.
+- Bidi: `offsetAt` e o agrupamento por `textStart` supõem ordem visual igual à
+  lógica; sem teste bidi/RTL. `inline-block` aninhado: trecho do texto interno
+  e da linha externa só se desempatam por área.
+- Faixas extras no `PageIndex` com HTML indentado: medir.
+- `positionAt`/`rectsFor`: sem teste RTL nem intervalo em duas páginas;
+  geometria velha depois de o `GalleyReader` sair da árvore; `pageGeometryOf`
+  sem cache dentro do `positionAt`; a faixa da rolagem pode ser mais estreita
+  que a viewport; só translada (sem escala nem rotação de transição).
+- Na rolagem sem a vista, a posição publicada é a âncora pedida (ex.:
+  `(6,0,0)` de um `goToSpine`), que pode vir antes do primeiro trecho da faixa.
+- Navegação: `ReaderChapter.tocEntry` é a entrada mais funda com o `path`
+  do item, sem olhar o fragmento da posição; `goToTocEntry` com `path` fora
+  do spine não faz nada nem diagnostica; `isRepaginating` do `goToTocEntry`
+  só conta depois do `nodeOfId`; `_withBook` não confere se o livro mudou
+  durante a espera.
+- `DocumentPosition.fromJson` aceita `v: 1.0`; faltam testes de inteiro
+  enorme, `NaN` e spine vazio com `href`.
+- Conversor `DocumentPosition` ↔ EPUB CFI: **não agora**. Só se surgir leitor
+  fora do Flutter ou interoperabilidade (Kobo, Readium, Apple Books,
+  KOReader). Possível sem perda, porque a posição é exata.
+
+**Vistas (paginada e rolagem)**
+- Paginada: solavanco quando o gesto completa com um pedido do app esperando
+  layout ou com par incompleto do lado a lado (a vista anima de volta); pegar
+  a página no meio da animação salta para o fim; uma vizinha que fica pronta
+  no meio de um arraste resistido troca a resistência pelo progresso cheio;
+  modo e largura vêm de `controller.layout` e das restrições, não da geração
+  mostrada (transitório numa troca de modo); `_GalleyReaderState` e
+  `GalleyPagedView` reconstroem os dois na notificação; um segundo `mount`
+  durante o arraste descarta a página que saiu; doc de `_page` deslocado para
+  `_backgroundOf`.
+- Rolagem: rolagem rápida com a página atual de outro capítulo (posição vira
+  `(capítulo, 0, 0)` até o alvo ficar pronto); custo do `_sync`; hit testing
+  com faixa menor que a área; agendamento do próximo capítulo implícito;
+  toque que para um fling dispara `onTap`; trocar paginado → rolagem pinta o
+  fundo do tema do dono por um quadro; o teste do tap não confere
+  `reportInteraction`. Só rolagem vertical para baixo.
+- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; mudar a
+  densidade de pixels não pede as imagens de novo às páginas montadas; uma
+  imagem 4096² ocupa sozinha o teto de 64 MB do cache; um timeout transitório
+  do decodificador não tem limite de tentativas nem recuo.
+- Fontes: registros concorrentes do mesmo (família, digest) podem carregar
+  duas vezes (faltam testes de digest nulo, duas famílias e digest que
+  lança). O motor do Flutter não descarrega fontes: as de livros diferentes
+  ficam registradas até o fim do processo (reabrir o mesmo livro não duplica
+  mais, graças ao `FontLoadCache`).
+- Hifenizadores: um `build` que devolve `null` remonta a cada `lookup`; doc
+  comment órfão em `hyphenator_pool.dart` (~linha 21).
+
+**Agendador, sessão e controller**
+- `_handleChangeError` não fatal repete imediatamente, sem espera nem teto; a
+  falha determinística repete a cada `changes`/`mount` (limitada), e o
+  diagnóstico `reader.layoutFailed` sai sem stack trace.
+- Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
+  a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
+  antes do primeiro `focus` fica parado até haver alvo.
+- A continuação depois do worker não confere `hasScheduledFrame`;
+  `on Object` engole erros do medidor na calibração; `_wanted()` tem efeito
+  colateral.
+- Uma vizinha cujo capítulo espera o worker segura a fatia e atrasa a próxima
+  virada. A página que sai, repintada depois da montagem seguinte, grava só o
+  fundo. Uma troca de tema junto com mudança de métricas pode montar a página
+  de saída com paleta antiga e contexto novo (raro).
+- `MeasuredParagraph` do paginador não recebe `dispose` do lado do controller
+  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6) e
+  `debugRetained` é uma verificação fraca da retenção. Teste da liberação de
+  épocas com a fonte supervisionada real e com `liveEpochs` vazio logo depois
+  de `recolor`.
+- Tamanhos degenerados (40 px de largura com margens de 60: área de conteúdo
+  1×1) dão ~1,5 milhão de páginas estimadas e o ocioso as pagina. Propor uma
+  área mínima e não paginar o livro todo abaixo dela.
+- `kMaxLiveImageBytes` mede um roteiro em que o cache não despeja; o despejo
+  só tem teste unitário (expor `maxBytes` no `debugGalleyController`). O fuzz
+  só confere invariantes no fim, não por operação.
+- Aquecimento da largura intrínseca (Task 16b): o multiconjunto de
+  diagnósticos é o mesmo, a ordem pode mudar (Task 16b). Parágrafo gigante é
+  uma unidade intrínseca única (previsto por `nextUnitChars`); átomos e floats
+  com margem não são aquecidos; `break-before` num filho da raiz atrasa a
+  página anterior; `_warmQuiet`/`_warmLimited` guardam estado compartilhado
+  (seguro hoje).
+
+**Worker (`ChapterSource`)**
+- A primeira troca de `colorScheme` lê o livro inteiro no worker e bloqueia o
+  alvo uma vez; `@import` fora do manifest não está documentado no `restyle`;
+  capítulo fora do LRU é reprocessado em `colors`/`summary`/`languages`/
+  `nodeOfId`.
+- O paginador conta o `mismatch` de época (nada some) mas não emite
+  diagnóstico; `_reported` não é limpo no `recolor`.
+- `estimatedPageNumberOf` é O(spine); `scrollStripHeightOf` sem guarda de
+  modo; testes de replay e de estimativa fracos; `retain(null)` seguido de
+  soltar e pedir de novo paga o refazer.
+- Custo de receber capítulos do worker: medido na Task 24b em 1,3–1,9 ms no
+  raiz (cópia da resposta ~0,01 ms), dentro do orçamento. Só se um aparelho
+  físico mostrar o contrário: arranjos tipados por `TransferableTypedData`.
+
+**Acessibilidade**
+- O `alt` das imagens é lido depois do texto da página; imagens sem `alt` são
+  omitidas (não há rótulo neutro).
+- Listas aninhadas leem `1.` e `1. a` separados; um float na mesma linha de
+  base pega o marcador; `_forShownLines` está duplicado; o nó de rolagem não
+  tem `scrollIndex`/`childCount`.
+- Na rolagem o `PrimaryScrollController` não é usado (o toque na barra de
+  status rolaria o livro todo com extensões estimadas): documentar na vista.
+- Na paginada, as ações de virar só aparecem com a vizinha montada; enquanto
+  a montagem atrasa, a ação some por um instante.
+
+**Desempenho e benchmark**
+- **Aparelho físico:** os números de Android e iOS (abertura, jank de viradas
+  e rolagem, RSS, troca de tema) seguem pendentes; a tabela do checklist em
+  `benchmark/README.md` está vazia. Preencher antes de declarar a meta de
+  quadros atingida.
+- **Estouros de fatia do agendador** (Task 24b): máximo de 4,3–7,0 ms contra
+  o orçamento de 4 ms, dominados por `FlutterTextMeasurer.layout` de
+  parágrafos longos. Dentro do contrato "0,9 × orçamento + uma unidade", sem
+  jank a 60 Hz, mas apertado a 120 Hz. Próximo passo: marcar no timeline qual
+  unidade estoura e adiar ou dividir parágrafos longos quando a fatia não
+  comporta (1–2 dias, risco médio; mexe na paginação). O tempo dos ouvintes
+  de `changes` conta dentro da fatia: conferir se não é o ouvinte.
+- **Livro sintético do benchmark sem fontes nem imagens:** incluí-los para
+  medir `FontLoader.load` e a decodificação.
+- Sem aquecimento no `render/page-turn`; `--iterations` é ignorado nos
+  `render/*`; no lado a lado o par incompleto dá 5 páginas montadas, não 6
+  (o teste aceita ≥ 5); o agendador cede o ocioso enquanto há quadro
+  agendado, então um laço que force quadros deixa as vizinhas sem snapshot
+  (o benchmark usa `tick()`).
+- No CI o raster dos `render/*` é por software; só o aparelho físico decide
+  o jank (ver acima).
+
+**Tamanho (job `size`)**
+- O APK arm64 com o leitor completo pesa +2,44 MiB (2.556.204 bytes), acima
+  do teto inicial de 2 MiB. Decisão do usuário (2026-12-01): manter por
+  enquanto. Investigar a fundo (o que pesa, se dá para baixar, se compensa;
+  suspeita: catálogo de hifenização); se não valer, subir o teto para 3 MiB.
+  **Até lá o job `size` noturno fica vermelho.**
+
+**Produto e readlivra**
+- Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
+  leitura primeiro (`epub_pro`/`flutter_html` onde ainda precisar) ou tudo de
+  uma vez. Decidir antes de começar.
+- O Galley não persiste a posição: entrega `DocumentPosition` (JSON v1,
+  independente do layout) e o app salva. Recomendação ao readlivra: `bookId`
+  + `fileHash`/edição + JSON da posição + `progress` + `updatedAt`/`deviceId`;
+  marcações do SP7 = par de posições + `fileHash` + trecho de texto.
 
 ## SP3 — Documento
 
@@ -503,6 +659,30 @@ Organização e testes:
 - `dumpTree` (helper de teste) ordena atributos e imprime namespace como número.
 
 ## Antes da primeira publicação no pub.dev
+
+- **Quando publicar e política de versões:** 0.x antes do SP7 ou só depois;
+  semver e changelog.
+- **Política de estabilidade da API:** o que congela na 1.0 e o que segue
+  `@experimental` (hoje os ganchos do SP7: `positionAt`, `rectsFor`,
+  `PageOverlay`, `PageGeometry`).
+- **Atritos achados pelo app de exemplo (Task 23)**, resolver documentando ou
+  mudando a API:
+  - unidades das preferências confusas: `paragraphSpacing` e `letterSpacing`
+    em em; `fontSize` é fator em "ajustar" e px em "forçar";
+  - testar com o worker real sob o relógio falso do `testWidgets` trava o
+    `pump` (o `SchedulerFrameDriver` reagenda timers de duração zero e espera
+    o worker): expor relógio/driver injetável ou documentar o uso do
+    `LiveTestWidgetsFlutterBinding`;
+  - `next()`/`goToSpine()` só completam com quadros (aguardar dentro de
+    `runAsync` trava): documentar ou rever;
+  - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
+    corrente no sumário exige comparar `href` à mão);
+  - `fontFamily` genérica (`'serif'`) não verificada visualmente.
+- **Documentação:** dartdoc completo da API pública, guia de primeiros passos
+  e seção de limitações conhecidas.
+- **Contribuição:** `CONTRIBUTING`, código de conduta e templates de issue e
+  de PR.
+- `goToSpine` e `goToTocEntry` sem teste no `public_usage_test`.
 
 - Forma da API pública: sealed, códigos de diagnóstico,
   `DrmProtectedException.algorithms`, nome `diagnostics`.
