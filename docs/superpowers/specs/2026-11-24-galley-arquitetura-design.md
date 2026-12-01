@@ -173,6 +173,15 @@ Cada um passa por brainstorming → design → plano → implementação por sub
 - Corpus público (livre + EPUBs escritos à mão) no repositório; corpus privado só na máquina do mantenedor (modo `local`).
 - Escritas na 1.0: latino/cirílico/grego, CJK horizontal, RTL/bidi; vertical depois; hifenização pt/en/es/fr/de.
 
+### Decisão de produto (2026-12-01)
+
+- O Galley passa a ser um **renderizador de livros em Dart puro para formatos que refluem** (EPUB, FB2, MOBI/AZW3, TXT/Markdown…), com o **EPUB como formato principal**.
+- **PDF continua fora** (página fixa): fica com um motor nativo no app — por exemplo, o readlivra atrás da interface `ReaderEngine` dele.
+- Formatos novos entram como **bibliotecas de import opcional dentro do próprio pacote** (ex.: `package:galley/fb2.dart`), contanto que sejam Dart puro e sem dependência nova; o AOT remove o que o app não importa. Pacote separado só para formato que exija dependência pesada de terceiros ou DRM.
+- Só entram formatos com **demanda real** (o readlivra é o termômetro).
+- O motor já pagina um **modelo de documento**, não "um EPUB": um formato novo é uma fonte que alimenta esse modelo.
+- O primeiro formato novo será um **subprojeto próprio** (brainstorming + spec), depois do SP7.
+
 ## 11. Chamadas minhas (para revisão)
 
 - Nome do pacote `galley` (disponibilidade no pub.dev a confirmar).
