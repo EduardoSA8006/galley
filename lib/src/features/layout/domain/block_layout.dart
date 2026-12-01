@@ -5646,7 +5646,13 @@ final class FlowLayouter {
     if (box is BlockBox && box.kind == BlockKind.clearance) return false;
     if (!cw.isFinite || _intrinsic.containsKey(box)) return false;
     if (_warmed.contains(box)) return false;
-    final e = _edges(_own(box), cw);
+    final own = _own(box);
+    final e = _edges(own, cw);
+    if (own != null) {
+      _keptForOpen = e;
+      _keptStyle = own;
+      _keptWidth = cw;
+    }
     if (!(offset + e.ml + e.bl + e.pl > _epsilon ||
         e.ml > 0 ||
         e.bl > 0 ||
@@ -6030,6 +6036,14 @@ final class FlowLayouter {
   );
 
   _Edges _edges(ComputedStyle? s, double cw) {
+    // As de [_startWarm] (o resultado só depende de [s] e [cw]): abrir o
+    // bloco as pede logo depois. Entregues uma vez (quem recebe ajusta as
+    // margens `auto` no lugar).
+    final kept = _keptForOpen;
+    if (kept != null && identical(s, _keptStyle) && cw == _keptWidth) {
+      _keptForOpen = null;
+      return kept;
+    }
     final e = _Edges();
     if (s == null) return e;
     double margin(int p) {
@@ -6061,6 +6075,11 @@ final class FlowLayouter {
     if (e.mb.isNaN) e.mb = 0;
     return e;
   }
+
+  // As bordas que [_startWarm] calculou (ver [_edges]).
+  _Edges? _keptForOpen;
+  ComputedStyle? _keptStyle;
+  double _keptWidth = double.nan;
 
   /// Largura da caixa de borda num contêiner de [cw] px; ajusta as margens
   /// `auto` de [e]. Com [shrinkMin]/[shrinkMax] (caixa de borda), a largura
