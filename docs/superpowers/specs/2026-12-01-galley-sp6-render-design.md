@@ -1,7 +1,7 @@
 # Galley — Subprojeto 6: Render e API pública
 
 - **Data:** 2026-12-01
-- **Status:** em revisão
+- **Status:** aprovado (2026-12-01)
 - **Documento pai:** `2026-11-24-galley-arquitetura-design.md` (§7 etapa 5, §8 item 6)
 - **Depende de:** SP1 a SP5, mergeados (SP5: PR #8, 2026-11-28).
 - **Dados:** inventário do leitor do app readlivra (`readlivra-monorepo/mobile`, main 4133392, 2026-12-01); padrão de motores de leitura (Readium, foliate-js, epub.js, epub_view, FolioReader) na §2.
