@@ -250,4 +250,71 @@ void main() {
     expect(blank.styleEpoch, 7);
     expect(p.recolorMismatches, 1);
   });
+
+  group('épocas vivas', () {
+    /// Paginador com o capítulo 0 começado e incompleto, recolorido
+    /// (pelos resumos) para a época 1 e então paginado até o fim.
+    Future<BookPaginator> recoloredMidway() async {
+      final p = _paginator(_Book.all(_prefsClaro, 0), FakeTextMeasurer());
+      for (var i = 0; i < 100000; i++) {
+        if (p.index.isStarted(0)) break;
+        await p.step(target: const DocumentPosition(0, 0, 0), budgetMicros: 1);
+      }
+      expect(p.index.isStarted(0), isTrue);
+      expect(p.index.isComplete(0), isFalse);
+      expect(p.liveEpochs, {0});
+      final dark = _Book.all(_prefsEscuro, 1);
+      expect(
+        await p.recolor(provider: dark.provide, summaries: dark.summarize),
+        isTrue,
+      );
+      await _finish(p);
+      return p;
+    }
+
+    test('recolor no meio da paginação: o capítulo carregado continua na '
+        'época 0, o seguinte vem na 1', () async {
+      final p = await recoloredMidway();
+      for (var l = 0; l < p.index.pageCountOf(0); l++) {
+        final page = await p.page(p.index.firstPageOfChapter(0) + l);
+        expect(page.styleEpoch, 0, reason: 'página local $l');
+      }
+      final next = await p.page(p.index.firstPageOfChapter(1));
+      expect(next.styleEpoch, 1);
+      expect(p.liveEpochs, {0, 1});
+    });
+
+    test('capítulo antigo fora da memória e sem página retida: só a época '
+        'nova fica viva', () async {
+      final p = await recoloredMidway();
+      await p.step(
+        target: const DocumentPosition(3, 0, 0),
+        budgetMicros: 1 << 30,
+      );
+      // Como o agendador: a página do alvo (capítulo terminado fora da
+      // memória) sai por page/preparePage, do provedor novo.
+      final there = await p.page(p.index.firstPageOfChapter(3));
+      expect(there.styleEpoch, 1);
+      expect(p.liveEpochs, {1});
+    });
+
+    test('página retida da época 0 a mantém viva até ser solta', () async {
+      final p = await recoloredMidway();
+      final old = await p.page(p.index.firstPageOfChapter(0));
+      expect(old.styleEpoch, 0);
+      final owner = Object();
+      p.retain(owner, old);
+      await p.step(
+        target: const DocumentPosition(3, 0, 0),
+        budgetMicros: 1 << 30,
+      );
+      // Como o agendador: a página do alvo (capítulo terminado fora da
+      // memória) sai por page/preparePage, do provedor novo.
+      final there = await p.page(p.index.firstPageOfChapter(3));
+      expect(there.styleEpoch, 1);
+      expect(p.liveEpochs, {0, 1});
+      p.retain(owner, null);
+      expect(p.liveEpochs, {1});
+    });
+  });
 }

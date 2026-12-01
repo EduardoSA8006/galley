@@ -178,6 +178,19 @@ final class MemoryWindow {
   /// Capítulos inteiros presos (rolagem).
   Iterable<int> get heldChapters => _held.keys;
 
+  /// Todas as páginas que a janela segura: guardadas, de capítulos presos
+  /// e presas por dono (inclusive as de antes de um `clear`).
+  Iterable<PageContent> get livePages sync* {
+    for (final chapter in _pages.values) {
+      yield* chapter.values;
+    }
+    for (final h in _held.values) {
+      yield h.$1;
+      yield* h.$2;
+    }
+    yield* _pinned.values;
+  }
+
   /// Páginas guardadas.
   int get pageCount {
     var n = 0;

@@ -813,6 +813,9 @@ final class BookPaginator {
   /// Caminho "só cor" (§8.14.5): troca o provedor por [provider] (o mesmo
   /// livro restilizado, por exemplo com outro tema) **sem repaginar nem
   /// medir**, se o layout dos capítulos com estado em memória não muda.
+  /// Na troca de tema, o chamador deve passar [summaries]: sem eles, os
+  /// capítulos em memória são pedidos ao [provider] só para conferir (o
+  /// custo dobra).
   ///
   /// Confere, para cada capítulo com estado em memória (carregado, em
   /// andamento ou com página guardada na [memory]), a chave de layout
@@ -896,6 +899,23 @@ final class BookPaginator {
     }
     return out.toList()..sort();
   }
+
+  /// Épocas de estilo (`ChapterInput.styleEpoch`) ainda vivas no
+  /// paginador: as dos capítulos com estado em memória (carregados, em
+  /// andamento ou pedidos por [reconfigure]) — que ainda vão pôr páginas
+  /// com ela — e as das páginas guardadas na [memory] e presas por
+  /// [retain] (inclusive as de antes de um [reconfigure]).
+  ///
+  /// Contrato com quem guarda a paleta por época (o worker):
+  /// depois de [recolor], os capítulos em memória continuam pondo páginas
+  /// da época antiga sem prazo; quem chama `release(época)` confere antes
+  /// que ela não está aqui (nem nas páginas que ele mesmo segura fora do
+  /// paginador). A cada tema, a paleta de todas as épocas vivas é refeita.
+  Set<int> get liveEpochs => {
+    for (final ch in _chapters.values) ch.input.styleEpoch,
+    for (final ch in _prefetched.values) ch.input.styleEpoch,
+    for (final page in memory.livePages) page.styleEpoch,
+  };
 
   /// Capítulos carregados depois de um [recolor] cuja chave de layout não
   /// batia com a das páginas do índice (zerados e repaginados).
