@@ -73,7 +73,9 @@ const int kReplayReserveMaxPages = 64;
 /// capítulos presos fora de `atual ± 1` (capítulo) são descartados.
 ///
 /// Quem pegou um `PageContent` não deve usá-lo depois que a janela sai de
-/// perto dele (os parágrafos podem ter sido descartados).
+/// perto dele (os parágrafos podem ter sido descartados), salvo se o
+/// prendeu com [pin] (o `BookPaginator.retain` do SP6): presa, a página
+/// não é descartada por foco, [dropChapter] nem [clear].
 final class MemoryWindow {
   /// Janela sobre [index]; [pageOf] resolve a âncora por posição (`null`
   /// enquanto não se sabe).
@@ -105,7 +107,8 @@ final class MemoryWindow {
   /// Páginas guardadas: capítulo → página local → conteúdo.
   final Map<int, Map<int, PageContent>> _pages = {};
 
-  /// Páginas presas por quem ainda faz layout (dono → página).
+  /// Páginas presas (dono → página): a última de cada layout em andamento
+  /// e as retidas por quem as pinta.
   final Map<Object, PageContent> _pinned = Map.identity();
 
   /// A página pedida fora da janela (guardada até o próximo foco).
@@ -369,8 +372,9 @@ final class MemoryWindow {
     }
   }
 
-  /// Prende [page] para o dono [owner] (um layout em andamento), soltando a
-  /// presa antes por ele; `null` só solta.
+  /// Prende [page] para o dono [owner] (um layout em andamento, ou quem a
+  /// pinta), soltando a presa antes por ele; `null` só solta. Os parágrafos
+  /// de uma página presa não são descartados enquanto ela está presa.
   void pin(Object owner, PageContent? page) {
     final old = page == null ? _pinned.remove(owner) : _pinned[owner];
     if (page != null) _pinned[owner] = page;

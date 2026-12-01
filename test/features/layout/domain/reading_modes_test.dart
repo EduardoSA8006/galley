@@ -409,7 +409,7 @@ void main() {
         closeTo(912 - 624, 0.01),
       ]);
       // Reconfigurar até o cache devolve a mesma extensão.
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: const LayoutConfig(
           viewportWidth: 448,
           viewportHeight: 600,
@@ -417,7 +417,7 @@ void main() {
         ),
         keep: const DocumentPosition(0, 0, 0),
       );
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: _scroll,
         keep: const DocumentPosition(0, 0, 0),
       );
@@ -683,9 +683,9 @@ void main() {
       // Repagina no meio do capítulo 1 (o layout dele fica largado).
       final pos = p.positionOf(p.index.firstPageOfChapter(1) + 2);
       await p.step(target: pos, budgetMicros: 1);
-      await p.reconfigure(config: _scroll, keep: pos);
+      await p.reconfigureNow(config: _scroll, keep: pos);
       await _finish(p, target: pos);
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: const LayoutConfig(viewportWidth: 300, viewportHeight: 400),
         keep: pos,
       );
@@ -867,7 +867,7 @@ void main() {
       await _finish(p);
       expect(p.index.length, 18);
       final pos = p.positionOf(10);
-      final n = await p.reconfigure(provider: _provider(b24), keep: pos);
+      final n = await p.reconfigureNow(provider: _provider(b24), keep: pos);
       bool contains(int page) =>
           p.positionOf(page) <= pos &&
           (page + 1 >= p.index.length || pos < p.positionOf(page + 1));
@@ -880,7 +880,7 @@ void main() {
       expect(contains(m), isTrue);
       // De volta a 16: os capítulos já vistos vêm do cache.
       final calls = measurer.layoutCalls;
-      final back = await p.reconfigure(provider: _provider(b16), keep: pos);
+      final back = await p.reconfigureNow(provider: _provider(b16), keep: pos);
       expect(back, 10);
       await _finish(p, target: pos);
       expect(measurer.layoutCalls, calls, reason: 'nada remedido');
@@ -905,7 +905,7 @@ void main() {
       await _finish(p);
       final before = [for (var i = 0; i < p.index.length; i++) p.positionOf(i)];
       final calls = measurer.layoutCalls;
-      final n = await p.reconfigure(
+      final n = await p.reconfigureNow(
         provider: _provider(colored),
         keep: p.positionOf(6),
       );
@@ -934,7 +934,7 @@ void main() {
       ];
       final p = _paginator(big);
       await _finish(p);
-      final n = await p.reconfigure(
+      final n = await p.reconfigureNow(
         provider: _provider(small),
         keep: const DocumentPosition(1, 1 << 20, 3),
       );
@@ -967,7 +967,7 @@ void main() {
       const keep = DocumentPosition(3, 0, 0);
       for (final size in ['20px', '24px']) {
         calls.clear();
-        await p.reconfigure(
+        await p.reconfigureNow(
           provider: provider('body{margin:0} p{margin:0;font-size:$size}'),
           keep: keep,
         );
@@ -1002,7 +1002,7 @@ void main() {
           .length;
       expect(oversized(), 0);
       const keep = DocumentPosition(0, 0, 0);
-      await p.reconfigure(config: _single, keep: keep);
+      await p.reconfigureNow(config: _single, keep: keep);
       await _finish(p, target: keep);
       expect(oversized(), 1);
       // Revisão final (T13 R2-1): ida e volta por configurações fora do
@@ -1010,7 +1010,7 @@ void main() {
       // 448×624 também refeita (saiu do cache): o mesmo diagnóstico
       // (mesma mensagem e local) não se repete.
       for (final h in <double>[625, 626, 627, 628, 624, 625]) {
-        await p.reconfigure(
+        await p.reconfigureNow(
           config: LayoutConfig(viewportWidth: 448, viewportHeight: h),
           keep: keep,
         );
@@ -1018,7 +1018,7 @@ void main() {
         expect(oversized(), 1, reason: 'altura $h');
       }
       // E do cache (448×625 e 448×624 estão lá): nada novo.
-      await p.reconfigure(config: _single, keep: keep);
+      await p.reconfigureNow(config: _single, keep: keep);
       await _finish(p, target: keep);
       expect(oversized(), 1);
     });
@@ -1052,7 +1052,7 @@ void main() {
       await _finish(p);
       expect(p.hadInternalError(1), isTrue);
       const keep = DocumentPosition(1, 0, 0);
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: const LayoutConfig(viewportWidth: 300, viewportHeight: 500),
         keep: keep,
       );
@@ -1121,11 +1121,11 @@ void main() {
       );
       await _finish(p);
       final pos = p.positionOf(6);
-      await p.reconfigure(config: _scroll, keep: pos);
+      await p.reconfigureNow(config: _scroll, keep: pos);
       await _finish(p, target: pos);
       calls.clear();
       final layouts = measurer.layoutCalls;
-      final n = await p.reconfigure(config: _single, keep: pos);
+      final n = await p.reconfigureNow(config: _single, keep: pos);
       expect(n, 6);
       expect(p.complete, isTrue);
       expect(calls, isEmpty);
@@ -1154,7 +1154,7 @@ void main() {
               p.positionOf(i),
         ];
         for (final pos in positions) {
-          final n = await p.reconfigure(config: configs[k], keep: pos);
+          final n = await p.reconfigureNow(config: configs[k], keep: pos);
           await _finish(p, target: pos);
           final m = p.pageOf(pos)!;
           final page = await p.page(m);
@@ -1165,9 +1165,9 @@ void main() {
           );
           expect(n, lessThanOrEqualTo(m));
           // Volta para a configuração de partida para a próxima posição.
-          await p.reconfigure(config: configs[k - 1], keep: pos);
+          await p.reconfigureNow(config: configs[k - 1], keep: pos);
         }
-        await p.reconfigure(config: configs[k], keep: positions.first);
+        await p.reconfigureNow(config: configs[k], keep: positions.first);
         await _finish(p);
       }
     });

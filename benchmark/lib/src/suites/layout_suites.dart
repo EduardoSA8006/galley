@@ -1,4 +1,4 @@
-// ignore_for_file: implementation_imports
+// ignore_for_file: implementation_imports, invalid_use_of_internal_member
 
 import 'dart:convert';
 import 'dart:typed_data';
@@ -255,7 +255,10 @@ Future<int> _repaginate(
   pages?.add(paginator.index.length);
   for (final (i, chapter) in [big, normal].indexed) {
     final before = measurer.layoutCalls + measurer.relayoutCalls;
-    await paginator.reconfigure(provider: _provider([chapter]), keep: _origin);
+    await paginator.reconfigureNow(
+      provider: _provider([chapter]),
+      keep: _origin,
+    );
     await _runToEnd(paginator, _unboundedBudgetMicros);
     if (i == 1) {
       measuredOnReturn?.call(
