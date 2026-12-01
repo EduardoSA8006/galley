@@ -1,5 +1,7 @@
 // Spec SP6 §8.14.4: `reconfigure` e `page(n)` fatiados pelo orçamento do
 // quadro e páginas retidas por dono (Task 11).
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/image_header.dart';
@@ -36,8 +38,12 @@ final class _Book {
   final List<int> calls = [];
   final List<int> summaryCalls = [];
 
+  /// Se dado, o provedor espera por ele (depois de registrar o pedido).
+  Completer<void>? gate;
+
   Future<ChapterInput> provide(int spine) async {
     calls.add(spine);
+    await gate?.future;
     final c = chapters[spine];
     return ChapterInput(document: c.document, styled: c.styled);
   }
@@ -130,13 +136,17 @@ BookPaginator _paginator(
   TextMeasurer measurer,
   FakeClock clock, {
   bool summaries = false,
+  Completer<void> Function()? imageGate,
 }) => BookPaginator(
   chapterCount: book.chapters.length,
   provider: book.provide,
   measurer: measurer,
   config: _config,
   resources: (_) async => null,
-  imageSizes: resolveImageSizes,
+  imageSizes: (paths, resources) async {
+    await imageGate?.call().future;
+    return resolveImageSizes(paths, resources);
+  },
   clock: clock,
   summaries: summaries ? book.summarize : null,
 );
@@ -289,12 +299,38 @@ void main() {
       await _finish(p);
       final fresh = _Book(chapters);
       const keep = DocumentPosition(4, 0, 0);
-      await p.reconfigure(provider: fresh.provide, keep: keep);
+      await p.reconfigure(
+        provider: fresh.provide,
+        summaries: fresh.summarize,
+        keep: keep,
+      );
       expect(fresh.calls, isEmpty);
-      expect(book.summaryCalls, containsAll([0, 1, 2, 3]));
-      expect(book.summaryCalls.every((s) => s <= 4), isTrue);
+      expect(book.summaryCalls, isEmpty);
+      // Exatamente os capítulos até o de keep, cada um uma vez.
+      expect(fresh.summaryCalls, [0, 1, 2, 3, 4]);
       // Do cache: a página de keep já se sabe.
       expect(p.pageOf(keep), 40);
+    });
+
+    test('provedor novo sem resumos novos: os antigos são descartados e o '
+        'layout do estilo antigo não volta do cache', () async {
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [for (var i = 0; i < 5; i++) _chapter(1, 300)];
+      final big = _Book([
+        for (var i = 0; i < 5; i++) _chapter(1, 300, css: _css24),
+      ]);
+      final book = _Book(chapters);
+      final p = _paginator(book, m, clock, summaries: true);
+      await _finish(p);
+      const keep = DocumentPosition(4, 0, 0);
+      await p.reconfigure(provider: big.provide, keep: keep);
+      expect(book.summaryCalls, isEmpty);
+      expect(big.calls, [0, 1, 2, 3, 4]);
+      for (var c = 0; c < 5; c++) {
+        expect(p.index.isStarted(c), isFalse, reason: 'capítulo $c');
+      }
+      expect(p.pageOf(keep), isNull);
     });
 
     test('três reconfigure seguidos sem esperar: vale o último; sem '
@@ -324,6 +360,61 @@ void main() {
   });
 
   group('preparePage', () {
+    test('reconfigure pedido enquanto o job espera o provedor: null', () async {
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [for (var i = 0; i < 3; i++) _chapter(30, 10)];
+      final book = _Book(chapters);
+      final p = _paginator(book, m, clock);
+      await _finish(p);
+      final n = p.index.firstPageOfChapter(2) + 1;
+      book.gate = Completer<void>();
+      final calls = book.calls.length;
+      final got = p.preparePage(n, budgetMicros: 1 << 30);
+      while (book.calls.length == calls) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // O job está dentro do `_prepare`.
+      final re = p.reconfigure(keep: const DocumentPosition(0, 0, 0));
+      book.gate!.complete();
+      expect(await got, isNull);
+      await re;
+    });
+
+    test('reconfigure pedido enquanto o job espera os recursos do refazer: '
+        'null', () async {
+      final clock = FakeClock();
+      final m = _Tracking(clock);
+      final chapters = [for (var i = 0; i < 3; i++) _chapter(30, 10)];
+      Completer<void>? gate;
+      var waiting = false;
+      final p = _paginator(
+        _Book(chapters),
+        m,
+        clock,
+        imageGate: () {
+          waiting = true;
+          return gate ?? (Completer<void>()..complete());
+        },
+      );
+      await _finish(p);
+      gate = Completer<void>();
+      waiting = false;
+      final got = p.preparePage(
+        p.index.firstPageOfChapter(2) + 1,
+        budgetMicros: 1 << 30,
+      );
+      while (!waiting) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // O job está dentro do `_replay` (`_ensureResources`).
+      final re = p.reconfigure(keep: const DocumentPosition(0, 0, 0));
+      gate.complete();
+      expect(await got, isNull);
+      await re;
+      expect(m.live, 0);
+    });
+
     test('página 200 fora da janela em fatias ≤ 4.000 µs: as mesmas linhas '
         'que page(200) num paginador gêmeo', () async {
       final clock = FakeClock();

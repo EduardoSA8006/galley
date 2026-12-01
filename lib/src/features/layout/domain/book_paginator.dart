@@ -167,6 +167,15 @@ const double kInitialMicrosPerChar = 1;
 /// Fração do orçamento que [BookPaginator.step] e
 /// [BookPaginator.preparePage] usam: param quando a previsão da próxima
 /// unidade passa dela (folga para o erro da previsão e o ruído do relógio).
+///
+/// Pior caso por fatia: até 0,9 × orçamento mais uma unidade — a primeira
+/// unidade que mede texto sempre roda, e a previsão erra. Uma unidade mede
+/// até `chunkChars` caracteres (`clamp(orçamento / 2 ÷ µs por caractere,
+/// 200, 6000)`), mas `widows`/`orphans` podem fazê-la medir de novo o
+/// trecho (até ~o dobro); uma unidade mais cara que o orçamento conta em
+/// `budgetOverruns`. Fora da conta (e do relógio do passo): pedir o
+/// capítulo ao provedor, fontes, árvore de caixas e tamanhos das imagens
+/// (`_prepare`/`_ensureResources`) e montar o layout (`_makeFlow`).
 const double kBudgetSafetyFraction = 0.9;
 
 /// Menor pedaço de parágrafo do paginador (unidades UTF-16).
@@ -465,6 +474,14 @@ final class BookPaginator {
   /// Para quando o orçamento acaba ou quando as páginas em volta do alvo
   /// ficam prontas neste passo; com elas já prontas no início, adianta o
   /// resto do livro. Nunca lança exceção que não seja `GalleyException`.
+  ///
+  /// Contrato do agendador (SP6 §8.14.4): chamar [step] até `targetReady`
+  /// (ou `complete`); aí, se [pageIfReady] da página do alvo é `null` — o
+  /// capítulo dela voltou do cache ou terminou fora da janela, e o passo
+  /// não cria `PageContent` de capítulo já paginado —, chamar
+  /// [preparePage] até não ser `null`; e [retain] assim que a página
+  /// chegar (a página pedida fica solta, e o próximo foco de um [step] a
+  /// descarta).
   Future<LayoutStep> step({
     required DocumentPosition target,
     int budgetMicros = 4000,
@@ -512,14 +529,20 @@ final class BookPaginator {
     final spine = index.spineOf(n);
     final local = n - index.firstPageOfChapter(spine);
     final kept = memory.lookup(spine, local);
-    if (kept != null) return kept;
+    if (kept != null) {
+      if (_preparing == spine) _preparing = null;
+      return kept;
+    }
     var ch = _chapters[spine];
     if (ch == null) {
       ch = await _prepare(spine);
       if (ch == null) return _blankPage(spine, index.startOf(n));
       _chapters[spine] = ch;
     }
-    return await _replay(ch, local) ?? _blankPage(spine, index.startOf(n));
+    final page = await _replay(ch, local);
+    // A página que um preparePage esperava ficou pronta por aqui.
+    if (page != null && _preparing == spine) _preparing = null;
+    return page ?? _blankPage(spine, index.startOf(n));
   });
 
   /// A página [n], se já está pronta na [memory] (sem trabalho); `null`
@@ -537,8 +560,10 @@ final class BookPaginator {
   /// continua de onde parou. Também `null` se [n] não está no índice
   /// quando a operação roda, ou se um [reconfigure] foi pedido depois
   /// desta chamada (vale o último pedido). Capítulo que não pode mais ser
-  /// lido: uma página vazia. A página fica na [memory] até o próximo foco
-  /// (ou na janela); para segurá-la mais, [retain].
+  /// lido: uma página vazia. A página fica na [memory] só até o próximo
+  /// foco (ou enquanto na janela): quem a pinta deve chamar [retain] assim
+  /// que ela chegar (contrato do agendador em [step]). Pior caso por
+  /// fatia: ver [kBudgetSafetyFraction].
   Future<PageContent?> preparePage(int n, {int budgetMicros = 4000}) {
     final generation = _generation;
     return _serial(() async {
@@ -555,6 +580,8 @@ final class BookPaginator {
       var ch = _chapters[spine];
       if (ch == null) {
         ch = await _prepare(spine);
+        // Um reconfigure pedido durante a espera: esta página já é velha.
+        if (generation != _generation) return _stale();
         if (ch == null) {
           _preparing = null;
           return _blankPage(spine, index.startOf(n));
@@ -564,6 +591,7 @@ final class BookPaginator {
       final run = _Run(math.max(1, budgetMicros));
       final page = await _replay(ch, local, run: run);
       if (run.spent > run.budget) _budgetOverruns++;
+      if (generation != _generation) return _stale();
       if (page != null) {
         _preparing = null;
         return page;
@@ -573,6 +601,13 @@ final class BookPaginator {
       _preparing = null;
       return _blankPage(spine, index.startOf(n));
     });
+  }
+
+  /// Resultado de um [preparePage] superado por um [reconfigure] pedido
+  /// durante as esperas dele.
+  PageContent? _stale() {
+    _preparing = null;
+    return null;
   }
 
   /// Prende [page] para [owner] (quem a pinta: o widget, a página que sai
@@ -701,14 +736,19 @@ final class BookPaginator {
   /// Troca a configuração ([config]) e/ou o provedor ([provider] — estilos
   /// novos: fonte, tamanho, espaçamentos, tema) e mira na posição de
   /// leitura [keep], **sem medir** (§8.14.4): a página que a mostra sai
-  /// pelos [step] seguintes (com `target: keep`), cada um no orçamento.
+  /// pelos [step] seguintes (com `target: keep`), cada um no orçamento —
+  /// ou, se o capítulo de [keep] voltou do cache, o [step] devolve
+  /// `targetReady` sem criar a página e ela sai por [preparePage]
+  /// (contrato do agendador em [step]).
   ///
   /// O índice recomeça; cada capítulo cuja chave ([ChapterLayoutKey]) está
   /// no cache volta de lá sem ser medido. Sem provedor novo, a chave sai do
   /// que já se sabe do capítulo; com provedor novo, os capítulos até o de
   /// [keep] são consultados (fora do orçamento) para saber o hash do
   /// estilo: pelos resumos ([summaries], aqui ou os do construtor), se há;
-  /// senão, pedindo o capítulo ao provedor. As páginas guardadas são
+  /// senão, pedindo o capítulo ao provedor. Um provedor de resumos tem de
+  /// refletir o estilo do provedor de capítulos atual: [provider] novo sem
+  /// [summaries] descarta os resumos que havia (volta a pedir capítulos). As páginas guardadas são
   /// descartadas — exceto as presas por [retain], que continuam usáveis
   /// (a tela mostra a atual até a nova estar pronta); a janela passa a se
   /// centrar em [keep]. Um [preparePage] pedido antes devolve `null`.
@@ -765,7 +805,14 @@ final class BookPaginator {
     _preparing = null;
     memory.clear();
     if (config != null) _config = config;
-    if (summaries != null) _summaries = summaries;
+    if (summaries != null) {
+      _summaries = summaries;
+    } else if (provider != null) {
+      // Os resumos antigos refletem o estilo antigo: o hash velho
+      // restauraria do cache layouts do estilo antigo para o novo. Sem
+      // resumos novos, a chave sai do capítulo pedido ao provedor novo.
+      _summaries = null;
+    }
     memory.pagesBehind = _pagesBehind(_config);
     if (provider != null) {
       _provider = provider;
