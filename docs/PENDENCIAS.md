@@ -655,6 +655,29 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   a montagem atrasa, a ação some por um instante.
 
 **Desempenho e benchmark**
+- **Regressões aceitas no PR do SP6** (rótulo `perf-regression-accepted`,
+  decisão do usuário em 2026-12-01). São custo de funcionalidade nova; a
+  rodada de otimização pós-SP7 investiga a fundo. Contra a `main`, no CI:
+  - `layout/table-large`: +6,4% em instruções e +17% em tempo. Vem das
+    bordas colapsadas juntadas só pela mesma caixa dona, cerca de 4.300
+    itens de pintura a mais por paginação. A junção antiga custaria −0,55%,
+    mas muda a saída (`hm-tables.txt`). Prioridade: tentar a junção por dono
+    com custo menor e a mesma saída. `spine-hm-tables` +2,8% tem a mesma
+    causa, somada ao aquecimento.
+  - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
+    tema saem 1.173 estilos em vez de 163, porque as cores da editora
+    separam os índices. O número de cálculos de estilo já voltou ao da
+    `main`; o que sobra é resolver essas cores.
+  - `spine-hm-*` (+0,8 a 1,0%), `fragment-many-breaks` (+0,77%) e
+    `style/full-large-1mib` (+0,57%), só em instruções. Vêm do aquecimento
+    da largura mínima (Task 16b), da checagem de orçamento por unidade
+    (Task 11) e dos trechos de posição (Tasks 10 a 12).
+  - Minors da revisão da correção: vários estilos de saída com tema
+    compartilham o mesmo objeto; as bordas do aquecimento podem sobrar sem
+    uso, e essa invariante não está escrita no código; falta teste RTL e com
+    isolamento bidi para `_lineSpans`; um comentário em `chapter_colors.dart`
+    ainda cita o `StyleInterner`; as chaves numéricas do restyle supõem
+    inteiros de 64 bits (só importa na web).
 - **Aparelho físico:** os números de Android e iOS (abertura, jank de viradas
   e rolagem, RSS, troca de tema) seguem pendentes; a tabela do checklist em
   `benchmark/README.md` está vazia. Preencher antes de declarar a meta de
