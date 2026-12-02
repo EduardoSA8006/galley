@@ -14,6 +14,7 @@ import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/matched_document.dart';
@@ -118,9 +119,18 @@ StyledChapterFixture _styleBytes(
   Map<String, Uint8List> resources = const {},
   String path = 'OEBPS/grande.xhtml',
   String key = 'layout',
+  bool hideNotes = false,
 }) {
   final document = parseDocumentBytes(xhtml, path: path);
-  final matched = matchDocument(_context(resources, key), document, _env);
+  final matched = matchDocument(
+    _context(resources, key),
+    document,
+    _env,
+    // O caminho da produção: as notas de rodapé referidas saem do fluxo.
+    hiddenNodes: hideNotes
+        ? linkPass(document.tree, path: path).hiddenNotes
+        : null,
+  );
   if (matched.internalError != null) {
     throw StateError('erro interno no casamento: ${matched.internalError}');
   }
@@ -390,6 +400,7 @@ _spineInput(String name) async {
           resources: resources,
           path: item.item.path,
           key: 'hm/$name',
+          hideNotes: true,
         ),
       );
     }
@@ -398,6 +409,10 @@ _spineInput(String name) async {
     await book.close();
   }
 }
+
+/// Id do `layout/spine-hm-*` do livro [name].
+String _spineId(String name) =>
+    name == 'notes' ? 'layout/spine-hm-notes-v2' : 'layout/spine-hm-$name';
 
 /// Benchmarks de layout com o medidor falso: paginação de capítulo grande,
 /// repaginação com outra fonte, fragmentação, tabela, hifenização, o spine
@@ -438,7 +453,9 @@ List<Bench> layoutBenches() => <Bench>[
     };
   }),
   for (final name in kHandmadeSpineBooks)
-    PreparedBench('layout/spine-hm-$name', () async {
+    // `-v2` em notes: as notas de rodapé referidas saem do fluxo (SP7,
+    // Task 7), carga diferente da medida antes.
+    PreparedBench(_spineId(name), () async {
       final input = await _spineInput(name);
       final repeats = _spineRepeats[name] ?? _defaultSpineRepeats;
       return () async {

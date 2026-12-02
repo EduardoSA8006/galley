@@ -833,7 +833,10 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       `layout/chapter-large-256kib`, `layout/repaginate-font-size`,
       `layout/fragment-many-breaks`, `layout/table-large`,
       `layout/hyphenate-long-text`, `layout/spine-hm-<livro>` e
-      `layout/steps-4ms` (com `budgetOverruns` no checksum). Modo
+      `layout/steps-4ms` (com `budgetOverruns` no checksum). No SP7 o
+      `layout/spine-hm-notes` virou `layout/spine-hm-notes-v2`: as notas
+      de rodapé semânticas referidas no mesmo arquivo saem do fluxo, e a
+      carga mudou. Modo
       `flutter-layout` (medidor real, app Linux em profile, informativo
       até decisão registrada). Tetos de memória do layout:
       `test/features/layout/memory_counter_test.dart`. O `wide` pagina o

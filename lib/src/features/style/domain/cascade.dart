@@ -28,6 +28,7 @@ typedef InlineStyleOf = List<Declaration>? Function(int element);
 ///
 /// [media] já traz as condições avaliadas por quem montou o [index]; os
 /// conjuntos são internados pela identidade das declarações vencedoras.
+/// [hiddenNodes] (crescentes) vão para [MatchedDocument.hiddenNodes].
 MatchedDocument cascadeDocument({
   required String path,
   required String? documentLang,
@@ -41,6 +42,7 @@ MatchedDocument cascadeDocument({
   required PageMargins? pageMargins,
   required MediaChecks media,
   String? internalError,
+  Int32List? hiddenNodes,
 }) {
   final cascade = _Cascade(rules);
   final nodeCount = tree.nodeCount;
@@ -128,6 +130,7 @@ MatchedDocument cascadeDocument({
     familyTable: marks.familyTable,
     mediaQueries: List.unmodifiable(media.queries),
     mediaResults: List.unmodifiable(media.results),
+    hiddenNodes: hiddenNodes,
   );
 }
 
@@ -146,6 +149,7 @@ MatchedDocument userAgentMatch({
   required DocumentTree tree,
   required StyleEnvironment environment,
   required String internalError,
+  Int32List? hiddenNodes,
 }) {
   try {
     final media = MediaChecks(environment);
@@ -167,6 +171,7 @@ MatchedDocument userAgentMatch({
       pageMargins: null,
       media: media,
       internalError: internalError,
+      hiddenNodes: hiddenNodes,
     );
   } on GalleyException {
     rethrow;
@@ -178,6 +183,7 @@ MatchedDocument userAgentMatch({
       tree: tree,
       environment: environment,
       internalError: internalError,
+      hiddenNodes: hiddenNodes,
     );
   }
 }
@@ -191,6 +197,7 @@ MatchedDocument _emptyMatch({
   required DocumentTree tree,
   required StyleEnvironment environment,
   required String internalError,
+  required Int32List? hiddenNodes,
 }) {
   final nodeCount = tree.nodeCount;
   final elementSets = Int32List(nodeCount);
@@ -220,6 +227,7 @@ MatchedDocument _emptyMatch({
     familyTable: const [],
     mediaQueries: const [],
     mediaResults: const [],
+    hiddenNodes: hiddenNodes,
   );
 }
 

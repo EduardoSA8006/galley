@@ -83,7 +83,10 @@ final class MatchedDocument {
     required this._mediaQueries,
     required this._mediaResults,
     this.internalError,
-  });
+    Int32List? hiddenNodes,
+  }) : hiddenNodes = hiddenNodes ?? _noNodes;
+
+  static final Int32List _noNodes = Int32List(0);
 
   /// Caminho do documento no zip (local dos diagnósticos do `restyle`).
   final String path;
@@ -108,6 +111,13 @@ final class MatchedDocument {
 
   /// A árvore do documento.
   final DocumentTree tree;
+
+  /// Elementos que saem do fluxo, em ordem crescente: o `restyle` lhes dá
+  /// `display: none` depois da cascata (vence até `!important`). São as
+  /// notas de rodapé semânticas referidas no mesmo documento
+  /// (`ChapterLinks.hiddenNotes`, spec §8.5), que só aparecem no popup.
+  /// Vazio por padrão.
+  final Int32List hiddenNodes;
 
   /// Conjuntos distintos de valores em cascata.
   final List<CascadedValues> sets;
@@ -190,6 +200,7 @@ final class MatchedDocument {
         pseudoSets.lengthInBytes +
         flags.lengthInBytes +
         publisherFamilies.lengthInBytes +
+        hiddenNodes.lengthInBytes +
         familyTable.length * 8 +
         sets.length * 8 +
         fontFaces.length * 8 +

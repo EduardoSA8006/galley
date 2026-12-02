@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:meta/meta.dart';
 
 import '../../../core/diagnostics/diagnostic.dart';
@@ -47,15 +49,20 @@ int lastFullMatchAttempts = 0;
 /// (inclusive `<style>`) já saem limitados por livro pelo [context]. A
 /// folha padrão é [defaultStyleSheet], ou [userAgentSheet] nos testes.
 ///
+/// [hiddenNodes] (elementos crescentes; em produção,
+/// `linkPass(...).hiddenNotes`) saem do fluxo: vão para
+/// [MatchedDocument.hiddenNodes], e o `restyle` lhes dá `display: none`.
+///
 /// Só [GalleyException] escapa: um defeito interno (exceção inesperada)
 /// vira o casamento só com a folha padrão, com
 /// [MatchedDocument.internalError] e `css.internalError` (ver
-/// [guardMatch]).
+/// [guardMatch]); os [hiddenNodes] continuam valendo nele.
 MatchedDocument matchDocument(
   BookStyleContext context,
   ParsedDocument document,
   StyleEnvironment environment, {
   DiagnosticSink? sink,
+  Int32List? hiddenNodes,
   @visibleForTesting StyleSheet? userAgentSheet,
 }) => guardMatch(
   document,
@@ -64,10 +71,12 @@ MatchedDocument matchDocument(
     document,
     environment,
     sink: sink,
+    hiddenNodes: hiddenNodes,
     userAgentSheet: userAgentSheet,
   ),
   environment: environment,
   sink: sink,
+  hiddenNodes: hiddenNodes,
   userAgentSheet: userAgentSheet,
 );
 
@@ -90,15 +99,17 @@ StyledDocument styleDocument(
 /// O catch-all de [matchDocument]: roda [body] e transforma qualquer
 /// exceção que não seja [GalleyException] no casamento de [document] só
 /// com a folha padrão ([userAgentSheet] ou [defaultStyleSheet]) em
-/// [environment], com [MatchedDocument.internalError] = tipo da exceção e
-/// `css.internalError` (error) em [sink]. Separado só para os testes
-/// exercitarem esse caminho, que o casamento real não alcança sem um bug.
+/// [environment], com [MatchedDocument.internalError] = tipo da exceção,
+/// os [hiddenNodes] e `css.internalError` (error) em [sink]. Separado só
+/// para os testes exercitarem esse caminho, que o casamento real não
+/// alcança sem um bug.
 @visibleForTesting
 MatchedDocument guardMatch(
   ParsedDocument document,
   MatchedDocument Function() body, {
   required StyleEnvironment environment,
   DiagnosticSink? sink,
+  Int32List? hiddenNodes,
   StyleSheet? userAgentSheet,
 }) {
   try {
@@ -124,6 +135,7 @@ MatchedDocument guardMatch(
       tree: document.tree,
       environment: environment,
       internalError: type,
+      hiddenNodes: hiddenNodes,
     );
   }
 }
@@ -133,6 +145,7 @@ MatchedDocument _matchDocument(
   ParsedDocument document,
   StyleEnvironment environment, {
   required DiagnosticSink? sink,
+  required Int32List? hiddenNodes,
   required StyleSheet? userAgentSheet,
 }) {
   final target = sink ?? const NullDiagnosticSink();
@@ -205,6 +218,7 @@ MatchedDocument _matchDocument(
         ? PageMargins(top: top, right: right, bottom: bottom, left: left)
         : null,
     media: media,
+    hiddenNodes: hiddenNodes,
   );
   // Só alimenta o contador de teste acima; não é usado no resultado.
   // ignore: invalid_use_of_visible_for_testing_member
