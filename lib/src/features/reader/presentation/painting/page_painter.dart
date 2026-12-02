@@ -545,6 +545,10 @@ final class _ItemPainter {
 
   // ------------------------------------------------------------ decoração
 
+  /// [argb] é opaco e igual ao fundo da página da paleta.
+  bool _isPageColor(int argb) =>
+      argb >>> 24 == 0xFF && argb == colors.pageBackground;
+
   void _box(BoxDecorationItem item) {
     final r = item.rect;
     final outer = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
@@ -563,7 +567,11 @@ final class _ItemPainter {
     );
     if (item.hasBackground) {
       final bg = colors.background(item.styleRef);
-      if (bg != null) {
+      // Fundo opaco da cor da página: já pintado fora do `Picture`
+      // ([paintPageBackground], com a paleta desta geração). Gravá-lo de
+      // novo não muda nada à vista e cobriria as camadas de baixo (os
+      // fundos das marcações), como o `body` com o fundo do tema.
+      if (bg != null && !_isPageColor(bg)) {
         final paint = ui.Paint()..color = ui.Color(bg);
         if (rounded) {
           canvas.drawRRect(outerR, paint);

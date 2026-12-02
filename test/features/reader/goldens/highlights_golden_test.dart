@@ -191,25 +191,16 @@ void main() {
   });
 
   testWidgets('highlights-escuro.png', (tester) async {
-    final light = chapter(_body, css: _base);
+    // Livro aberto já no tema escuro (não a troca só de cor): o `body`
+    // tem o fundo do tema, que fica fora do `Picture` e não cobre o fundo
+    // da marcação.
     final dark = chapter(_body, css: _base, prefs: _dark);
-    final colors = ChapterColors.remap(
-      light.styled,
-      dark.styled,
-      tree: light.document.tree,
-    );
-    // Como o `tema-escuro.png`: as páginas do layout claro com a paleta do
-    // tema escuro (a troca só de cor). Com o livro aberto já num tema, o
-    // `body` ganha um `BoxDecorationItem` com o fundo do tema dentro do
-    // `Picture`, que cobre os fundos das marcações (limitação do fundo de
-    // bloco, ver o relatório da Task 12).
-    final marks = _marks(light, _textHighlights(light.document.tree));
+    final marks = _marks(dark, _textHighlights(dark.document.tree));
     await expectLater(
       await _render(
         tester,
-        light,
+        dark,
         marks,
-        colors: colors,
         background: 0xFF1E1E1E,
         text: 0xFFE0E0E0,
       ),
