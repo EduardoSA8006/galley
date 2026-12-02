@@ -58,6 +58,8 @@ const RenderParams _small = RenderParams(
   screens: 2,
   switches: 2,
   rssTurns: 5,
+  dragFrames: 5,
+  noteOpens: 1,
   receiveSizes: {'8k': 8 * 1024},
   receiveRepeats: 2,
   timeout: Duration(seconds: 60),
@@ -154,5 +156,38 @@ void main() {
     expect(m.keys, contains('render/theme-switch/max-frame'));
     expect(m.keys, contains('render/theme-switch/jank-frames'));
     expect(m['render/theme-switch/until-p50'], greaterThan(0));
+  });
+
+  testWidgets('render/selection-drag: consulta e quadro por arraste', (
+    tester,
+  ) async {
+    final m = await run(tester, 'render/selection-drag', _small);
+    expect(m['render/selection-drag/drag-frames'], 5);
+    expect(
+      m.keys,
+      containsAll([
+        'render/selection-drag/query-p50',
+        'render/selection-drag/query-p90',
+        'render/selection-drag/select-p50',
+        'render/selection-drag/select-max',
+        'render/selection-drag/jank-frames',
+      ]),
+    );
+  });
+
+  testWidgets('render/note-open: da chamada ao fragmento pintado', (
+    tester,
+  ) async {
+    final m = await run(tester, 'render/note-open', _small);
+    expect(
+      m.keys,
+      containsAll([
+        'render/note-open/first',
+        'render/note-open/p50',
+        'render/note-open/max',
+      ]),
+    );
+    expect(m['render/note-open/first'], greaterThan(0));
+    expect(m['render/note-open/opens'], 2);
   });
 }

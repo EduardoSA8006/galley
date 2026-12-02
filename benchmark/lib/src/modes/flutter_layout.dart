@@ -516,6 +516,7 @@ String _renderUnit(String name) {
   if (m.startsWith('jank-') ||
       m.endsWith('frames') ||
       m == 'turns' ||
+      m == 'opens' ||
       m == 'screens' ||
       m == 'slice-overruns' ||
       m == 'mounted-pages') {

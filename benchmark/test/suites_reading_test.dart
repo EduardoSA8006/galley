@@ -12,6 +12,7 @@ void main() {
     'reading/worker-restyle-hm-base',
     'reading/worker-restyle-hm-reuse',
     'reading/text-build-large',
+    'reading/notes-detect',
   ];
 
   test('os ids da leitura existem no catálogo, são únicos e bem formados', () {

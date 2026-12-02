@@ -1,10 +1,12 @@
 // ignore_for_file: implementation_imports
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:galley/src/engine.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -31,6 +33,51 @@ const int _openRepeats = 6;
 
 /// Repetições do `restyle` dos 10 livros `hm/*`.
 const int _restyleRepeats = 10;
+
+/// Notas do `reading/notes-detect`: metade `aside` semântico, metade
+/// `<sup><a>` com link de volta.
+const int kNotesDetectCount = 500;
+
+/// Capítulo sintético com [kNotesDetectCount] notas: 250 `aside` com
+/// `epub:type` e chamada `noteref`, 250 `<sup><a>` cujo alvo é um parágrafo
+/// com link de volta.
+Uint8List _notesChapter() {
+  final b = StringBuffer(
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>n</title></head>'
+    '<body>',
+  );
+  const half = kNotesDetectCount ~/ 2;
+  for (var i = 0; i < half; i++) {
+    b.write(
+      '<p>Texto da chamada semântica $i, com palavras para encher.'
+      '<a epub:type="noteref" id="sr$i" href="#sn$i">${i + 1}</a> Mais texto.'
+      '</p>',
+    );
+  }
+  for (var i = 0; i < half; i++) {
+    b.write(
+      '<p>Texto da chamada heurística $i, com palavras para encher.'
+      '<sup><a id="hr$i" href="#hn$i">${i + 1}</a></sup> Mais texto.</p>',
+    );
+  }
+  for (var i = 0; i < half; i++) {
+    b.write(
+      '<aside epub:type="footnote" id="sn$i"><p>Nota semântica $i com um '
+      'texto de tamanho razoável para a extração.</p><p>Segundo parágrafo '
+      'da nota $i.</p></aside>',
+    );
+  }
+  for (var i = 0; i < half; i++) {
+    b.write(
+      '<div><p id="hn$i"><a href="#hr$i">\u21a9</a> Nota heurística $i, '
+      'também com texto de tamanho razoável.</p></div>',
+    );
+  }
+  b.write('</body></html>');
+  return Uint8List.fromList(utf8.encode(b.toString()));
+}
 
 /// Um item do spine: bytes, caminho e tipo.
 typedef _SpineItem = ({Uint8List bytes, String path, String mediaType});
@@ -253,6 +300,59 @@ List<Bench> readingBenches() => <Bench>[
         buildReadingText(0, tree, chapter.styled, links),
         links,
       );
+    };
+  }),
+  // O custo da detecção preguiçosa: por chamada, `classifyNote` e
+  // `extractNote` (o que o toque faz), mais o `linkPass` do capítulo.
+  PreparedBench('reading/notes-detect', () async {
+    final document = parseDocumentBytes(
+      _notesChapter(),
+      path: 'n.xhtml',
+      mediaType: 'application/xhtml+xml',
+    );
+    final tree = document.tree;
+    final context = BookStyleContext(resolve: (_) => null, bookKey: 'notes');
+    final styled = _checkedStyled(
+      restyle(
+        _checkedMatch(matchDocument(context, document, _env)),
+        ReaderPreferences.none,
+      ),
+    );
+    return () {
+      final links = linkPass(tree, path: 'n.xhtml');
+      var notes = 0;
+      var size = 0;
+      for (final entry in links.entries) {
+        final id = entry.targetId;
+        if (entry.kind != LinkKind.internal || id == null) continue;
+        final target = tree.elementById(id);
+        if (target == null) continue;
+        final detection = classifyNote(
+          callTree: tree,
+          callElement: entry.element,
+          callSuperscript: callIsSuperscript(tree, styled, entry.element),
+          targetTree: tree,
+          targetElement: target,
+          targetIsNavTarget: false,
+          sameDocument: true,
+        );
+        if (detection == null) continue;
+        final extraction = extractNote(
+          tree,
+          target,
+          callId: callIdOf(tree, entry.element),
+          callLabel: textContentOf(tree, entry.element),
+        );
+        if (extraction == null) continue;
+        notes++;
+        for (final block in extraction.blocks) {
+          size += subtreeEnd(tree, block) - block;
+        }
+      }
+      if (notes != kNotesDetectCount) {
+        throw StateError('esperadas $kNotesDetectCount notas, vieram $notes');
+      }
+      return notes + size;
     };
   }),
 ];
