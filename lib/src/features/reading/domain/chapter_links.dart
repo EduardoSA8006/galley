@@ -214,7 +214,12 @@ ChapterLinks linkPass(
     final note = semanticNoteAncestor(tree, target, footnoteOnly: true);
     if (!semanticRef && note < 0) continue;
     if (note >= 0 && a >= note && a < subtreeEnd(tree, note)) continue;
-    final extraction = extractNote(tree, target, callId: callIdOf(tree, a));
+    final extraction = extractNote(
+      tree,
+      target,
+      callId: callIdOf(tree, a),
+      callLabel: textContentOf(tree, a),
+    );
     if (extraction == null) {
       report(
         DiagnosticCodes.readingNoteUnresolved,

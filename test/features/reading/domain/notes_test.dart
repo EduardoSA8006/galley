@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 
 import '../../../support/notes_fixture.dart';
@@ -283,7 +284,7 @@ void main() {
       final book = await notesSemanticAside();
       final tree = book.tree('cap1.xhtml');
       final n1 = book.byId('cap1.xhtml', 'n1');
-      final e = extractNote(tree, n1, callId: 'r1')!;
+      final e = extractNote(tree, n1, callId: 'r1', callLabel: '1')!;
       expect(e.block, n1);
       expect(e.blocks, hasLength(1));
       expect(extractedText(tree, e), 'O rio foi desviado no século XIX.');
@@ -317,6 +318,7 @@ void main() {
         tree,
         book.byId('notas.xhtml', 'n1'),
         callId: 'r1',
+        callLabel: '1',
       )!;
       expect(extractedText(tree, e), 'Texto da nota.');
     });
@@ -334,7 +336,7 @@ void main() {
       );
     });
 
-    test('marcadores em texto: [1], (a), a., *, †', () async {
+    test('marcadores em texto iguais ao rótulo: [1], (a), a., *, †', () async {
       final book = await notesBook({
         'cap1.xhtml':
             '<p id="m1">[1] Um.</p><p id="m2">(a) Dois.</p>'
@@ -344,17 +346,63 @@ void main() {
             '<p id="m7"><sup><a href="#x">[7]</a></sup>. Sete.</p>',
       });
       final tree = book.tree('cap1.xhtml');
-      String text(String id) =>
-          extractedText(tree, extractNote(tree, book.byId('cap1.xhtml', id))!);
-      expect(text('m1'), 'Um.');
-      expect(text('m2'), 'Dois.');
-      expect(text('m3'), 'Três.');
-      expect(text('m4'), 'Quatro.');
-      expect(text('m5'), 'Cinco.');
-      expect(text('m6'), 'Seis.');
-      expect(text('w1'), 'A casa.');
-      expect(text('w2'), 'I was here.');
+      String text(String id, [String? label]) => extractedText(
+        tree,
+        extractNote(tree, book.byId('cap1.xhtml', id), callLabel: label)!,
+      );
+      expect(text('m1', '[1]'), 'Um.');
+      expect(text('m2', 'a'), 'Dois.');
+      expect(text('m3', 'a'), 'Três.');
+      expect(text('m4', '*'), 'Quatro.');
+      expect(text('m5', '†'), 'Cinco.');
+      expect(text('m6', '1'), 'Seis.');
+      expect(text('w1', 'A'), 'A casa.');
+      expect(text('w2', 'I'), 'I was here.');
+      // Marcador com link de volta sai mesmo sem rótulo.
       expect(text('m7'), 'Sete.');
+      // Sem rótulo, ou com outro rótulo, o número em texto fica.
+      expect(text('m1'), '[1] Um.');
+      expect(text('m6', '2'), '1) Seis.');
+    });
+
+    test(
+      'a nota não perde conteúdo: número só sai se é o da chamada',
+      () async {
+        final book = await notesBook({
+          'cap1.xhtml':
+              '<p id="y1">1850 foi o ano da cheia.</p>'
+              '<p id="t3">3. Texto</p>'
+              '<p id="s3"><span>3</span> Texto</p>',
+        });
+        final tree = book.tree('cap1.xhtml');
+        String text(String id, String? label) => extractedText(
+          tree,
+          extractNote(tree, book.byId('cap1.xhtml', id), callLabel: label)!,
+        );
+        expect(text('y1', '3'), '1850 foi o ano da cheia.');
+        expect(text('y1', null), '1850 foi o ano da cheia.');
+        expect(text('t3', '3'), 'Texto');
+        expect(text('t3', ' [3] '), 'Texto');
+        expect(text('t3', null), '3. Texto');
+        // Marcador-elemento sem link: só sai igual ao rótulo.
+        expect(text('s3', '3'), 'Texto');
+        expect(text('s3', '4'), '3 Texto');
+        expect(text('s3', null), '3 Texto');
+      },
+    );
+
+    test('linkPass usa o texto da chamada como rótulo', () async {
+      final book = await notesBook({
+        'cap1.xhtml':
+            '<p>Texto<a epub:type="noteref" href="#n1">3</a>.</p>'
+            '<aside epub:type="footnote" id="n1"><p>1850 foi o ano.</p>'
+            '</aside>',
+      });
+      final links = linkPass(
+        book.tree('cap1.xhtml'),
+        path: notesPath('cap1.xhtml'),
+      );
+      expect(links.hiddenNotes, [book.byId('cap1.xhtml', 'n1')]);
     });
 
     test('id num span dentro do p → o p', () async {
@@ -362,7 +410,11 @@ void main() {
         'cap1.xhtml': '<p id="p1"><span id="n1">1</span> A nota.</p>',
       });
       final tree = book.tree('cap1.xhtml');
-      final e = extractNote(tree, book.byId('cap1.xhtml', 'n1'))!;
+      final e = extractNote(
+        tree,
+        book.byId('cap1.xhtml', 'n1'),
+        callLabel: '1',
+      )!;
       expect(e.block, book.byId('cap1.xhtml', 'p1'));
       expect(extractedText(tree, e), 'A nota.');
     });

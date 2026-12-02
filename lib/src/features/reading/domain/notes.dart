@@ -258,8 +258,23 @@ final RegExp _digits = RegExp(r'^\d+$');
 final RegExp _symbols = RegExp(r'^(\*+|†|‡)$');
 final RegExp _leadingDelimiter = RegExp(r'^\s*[.):\]]');
 
-/// Comprimento do marcador no início de [text], ou 0.
-int _textMarkerLength(String text) {
+final RegExp _labelNoise = RegExp(r'[\s\[\]()]');
+
+/// O rótulo de chamada normalizado: sem espaços, colchetes, parênteses
+/// nem ponto final (`[3]` → `3`, `3.` → `3`).
+String normalizeNoteLabel(String text) {
+  var t = text.replaceAll(_labelNoise, '');
+  while (t.endsWith('.')) {
+    t = t.substring(0, t.length - 1);
+  }
+  return t;
+}
+
+/// Comprimento do marcador no início de [text], ou 0. Só é marcador se o
+/// número é o rótulo da chamada ([label], já normalizado): sem rótulo,
+/// texto nunca sai ("1850 foi o ano…" fica inteiro).
+int _textMarkerLength(String text, String? label) {
+  if (label == null) return 0;
   final m = _textMarker.firstMatch(text);
   if (m == null) return 0;
   final open = m.group(1)!;
@@ -281,6 +296,7 @@ int _textMarkerLength(String text) {
   final bare = bracketed || _digits.hasMatch(core) || _symbols.hasMatch(core);
   // Letra ou romano sem delimitador é palavra ("A casa…"), não marcador.
   if (!bare && delimiter.isEmpty) return 0;
+  if (normalizeNoteLabel(core) != label) return 0;
   return m.end;
 }
 
@@ -315,13 +331,22 @@ String? _fragmentOf(String href) {
 }
 
 /// Extrai a nota cujo alvo é [target]: o bloco que o contém
-/// ([noteBlockOf]) sem o marcador inicial (link de volta com número ou
-/// texto que é só o número), sem os links de volta (marcados, para
-/// [callId] ou com seta) e sem os espaços das bordas.
+/// ([noteBlockOf]) sem o marcador inicial, sem os links de volta
+/// (marcados, para [callId] ou com seta) e sem os espaços das bordas.
+///
+/// A nota não perde conteúdo: o número inicial só sai se é link de volta
+/// (`<a href>1</a>`) ou se é igual ao [callLabel] (o texto da chamada,
+/// comparado por [normalizeNoteLabel]). Sem [callLabel], só o marcador
+/// com link de volta sai.
 ///
 /// O número de um `li` de `ol` é gerado (não é texto) e fica de fora pelo
 /// render do fragmento. Devolve `null` se não sobra texto nem imagem.
-NoteExtraction? extractNote(DocumentTree tree, int target, {String? callId}) {
+NoteExtraction? extractNote(
+  DocumentTree tree,
+  int target, {
+  String? callId,
+  String? callLabel,
+}) {
   final block = noteBlockOf(tree, target);
   final end = subtreeEnd(tree, block);
   final callIds = {?callId};
@@ -349,7 +374,8 @@ NoteExtraction? extractNote(DocumentTree tree, int target, {String? callId}) {
   final keepStart = {for (final t in texts) t: 0};
   final keepEnd = {for (final t in texts) t: tree.textOf(t).length};
 
-  _skipMarker(tree, block, texts, skipped, keepStart);
+  final label = callLabel == null ? null : normalizeNoteLabel(callLabel);
+  _skipMarker(tree, block, texts, skipped, keepStart, label);
 
   // Espaços das bordas (o conjunto, não cada bloco).
   final kept = [
@@ -409,14 +435,16 @@ Iterable<({int node, int start, int end})> _cuts(
 }
 
 /// Tira o marcador inicial: um elemento (`<a>1</a>`, `<sup>[1]</sup>`)
-/// cujo texto é só o número, mais o `.`/`)` que o segue; ou o número no
-/// começo do primeiro texto. Remove de [keepStart] os textos que saem.
+/// cujo texto é só o número e que é link de volta ou igual a [label], mais
+/// o `.`/`)` que o segue; ou o número igual a [label] no começo do
+/// primeiro texto. Remove de [keepStart] os textos que saem.
 void _skipMarker(
   DocumentTree tree,
   int block,
   List<int> texts,
   List<int> skipped,
   Map<int, int> keepStart,
+  String? label,
 ) {
   final first = texts.indexWhere(
     (t) => _nonWhitespace.hasMatch(tree.textOf(t)),
@@ -439,8 +467,19 @@ void _skipMarker(
     el = tree.parentOf(el);
   }
 
+  if (marker >= 0 && !_isLinkMarker(tree, marker)) {
+    final text = StringBuffer();
+    final markerEnd = subtreeEnd(tree, marker);
+    for (final x in texts) {
+      if (x > marker && x < markerEnd) text.write(tree.textOf(x));
+    }
+    if (label == null || normalizeNoteLabel(text.toString()) != label) {
+      marker = -1;
+    }
+  }
+
   if (marker < 0) {
-    final length = _textMarkerLength(tree.textOf(t));
+    final length = _textMarkerLength(tree.textOf(t), label);
     if (length > 0) keepStart[t] = length;
     return;
   }
@@ -461,6 +500,20 @@ void _skipMarker(
     final m = _leadingDelimiter.firstMatch(tree.textOf(next));
     if (m != null) keepStart[next] = m.end;
   }
+}
+
+/// `true` se o marcador [el] é (ou contém) um `<a href>`: o número como
+/// link de volta.
+bool _isLinkMarker(DocumentTree tree, int el) {
+  final end = subtreeEnd(tree, el);
+  for (var n = el; n < end; n++) {
+    if (tree.kindOf(n) == NodeKind.element &&
+        _isHtml(tree, n, const {'a'}) &&
+        tree.attribute(n, Namespaces.none, 'href') != null) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Os blocos da nota: os filhos de bloco de [block] quando todo o resto
