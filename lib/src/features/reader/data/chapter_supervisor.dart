@@ -205,16 +205,20 @@ abstract class SupervisedChapterSource implements ChapterSource {
     int spine, {
     ChapterPriority priority = ChapterPriority.background,
   }) async {
-    if (_state == _State.running || _state == _State.restarting) {
-      final cached = _readingCache[spine];
-      if (cached != null && cached.verified) {
-        _readingCache
-          ..remove(spine)
-          ..[spine] = cached;
-        return cached.reading;
-      }
-    }
+    final cached = peekReading(spine);
+    if (cached != null) return cached;
     return (await _submit(ReadingRequest(spine), priority))! as ChapterReading;
+  }
+
+  @override
+  ChapterReading? peekReading(int spine) {
+    if (_state != _State.running && _state != _State.restarting) return null;
+    final cached = _readingCache[spine];
+    if (cached == null || !cached.verified) return null;
+    _readingCache
+      ..remove(spine)
+      ..[spine] = cached;
+    return cached.reading;
   }
 
   @override

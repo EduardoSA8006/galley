@@ -246,6 +246,9 @@ class ProbeChapterSource implements ChapterSource {
     return inner.reading(spine, priority: priority);
   }
 
+  @override
+  ChapterReading? peekReading(int spine) => inner.peekReading(spine);
+
   /// Pedidos de fragmento de nota, em ordem: (capítulo, chamada).
   final List<(int, int)> noteCalls = [];
 

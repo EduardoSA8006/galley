@@ -130,6 +130,11 @@ abstract interface class ChapterSource {
     ChapterPriority priority = ChapterPriority.background,
   });
 
+  /// O texto de leitura de [spine] que [reading] devolveria agora sem ir ao
+  /// worker, ou `null`: fora do cache do raiz, ou ainda não conferido
+  /// depois de um `restyle` (o texto pode ter mudado). Síncrono.
+  ChapterReading? peekReading(int spine);
+
   /// O fragmento da nota chamada pelo `<a>` [callElement] do capítulo
   /// [spine], ou `null` se a chamada não leva a uma nota (link comum,
   /// alvo inexistente, extração vazia). [callSuperscript] é o sinal

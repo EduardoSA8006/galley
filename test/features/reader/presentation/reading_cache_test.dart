@@ -1,17 +1,21 @@
-// `ReadingCache` (Task 10): o texto de leitura por spine no raiz, LRU, que
-// ouve `ChapterSource.readings` e avisa em `arrived`.
+// `ReadingCache` (Task 10): o texto de leitura por spine, sobre o cache da
+// própria fonte (`peekReading`), que ouve `ChapterSource.readings` e avisa
+// em `arrived`.
 import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
-import 'package:galley/src/features/reader/data/chapter_pipeline.dart'
-    show kRetainedMatchedChapters;
+import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+
+import '../../../support/reader_fixture.dart';
 
 ChapterReading _reading(int spine, [String text = 'abc']) => ChapterReading(
   ReadingText(
@@ -27,15 +31,25 @@ ChapterReading _reading(int spine, [String text = 'abc']) => ChapterReading(
   ChapterLinks(const [], Int32List(0)),
 );
 
-/// Fonte só com `readings` e `reading`.
+/// Fonte só com `readings`, `reading` e `peekReading` (o cache dela é
+/// [cached]).
 final class _Source implements ChapterSource {
   final StreamController<ChapterReading> controller =
       StreamController<ChapterReading>.broadcast(sync: true);
   final List<int> calls = [];
   final Map<int, Completer<ChapterReading>> pending = {};
+  final Map<int, ChapterReading> cached = {};
+
+  void emit(ChapterReading r) {
+    cached[r.spine] = r;
+    controller.add(r);
+  }
 
   @override
   Stream<ChapterReading> get readings => controller.stream;
+
+  @override
+  ChapterReading? peekReading(int spine) => cached[spine];
 
   @override
   Future<ChapterReading> reading(
@@ -51,32 +65,31 @@ final class _Source implements ChapterSource {
 }
 
 void main() {
-  test('o teto é o dos capítulos que o worker retém', () {
-    expect(kReadingCacheChapters, kRetainedMatchedChapters);
-  });
-
-  test('readings preenche o cache e avisa em arrived', () async {
+  test('readings avisa em arrived; peek é o da fonte', () async {
     final source = _Source();
     final cache = ReadingCache(source);
     final arrived = <int>[];
     cache.arrived.listen(arrived.add);
     expect(cache.peek(2), isNull);
     final r = _reading(2);
-    source.controller.add(r);
+    source.emit(r);
     expect(cache.peek(2), same(r));
     // O mesmo objeto de novo não avisa; um novo avisa.
-    source.controller.add(r);
+    source.emit(r);
     final r2 = _reading(2, 'xyz');
-    source.controller.add(r2);
+    source.emit(r2);
     await pumpEventQueue();
     expect(arrived, [2, 2]);
     expect(cache.peek(2), same(r2));
     expect(await cache.get(2), same(r2));
-    expect(source.calls, isEmpty, reason: 'no cache: sem pedido');
+    expect(source.calls, isEmpty, reason: 'no cache da fonte: sem pedido');
+    // A fonte deixou de servir (restyle): o cache também.
+    source.cached.clear();
+    expect(cache.peek(2), isNull);
     cache.dispose();
   });
 
-  test('get pede uma vez (pedidos juntos se fundem) e guarda', () async {
+  test('get pede uma vez (pedidos juntos se fundem) e avisa', () async {
     final source = _Source();
     final cache = ReadingCache(source);
     final arrived = <int>[];
@@ -85,28 +98,17 @@ void main() {
     final b = cache.get(1);
     expect(source.calls, [1]);
     final r = _reading(1);
-    source.pending[1]!.complete(r);
+    source.pending.remove(1)!.complete(r);
     expect(await a, same(r));
     expect(await b, same(r));
-    expect(cache.peek(1), same(r));
-    expect(await cache.get(1), same(r));
-    expect(source.calls, [1]);
     await pumpEventQueue();
     expect(arrived, [1]);
-    cache.dispose();
-  });
-
-  test('LRU por spine: o menos usado sai', () {
-    final source = _Source();
-    final cache = ReadingCache(source, capacity: 2);
-    source.controller
-      ..add(_reading(0))
-      ..add(_reading(1));
-    expect(cache.peek(0), isNotNull); // 0 passa a ser o mais recente
-    source.controller.add(_reading(2));
-    expect(cache.peek(1), isNull);
-    expect(cache.peek(0), isNotNull);
-    expect(cache.peek(2), isNotNull);
+    // Outra ida ao worker que devolve o mesmo objeto não avisa.
+    final again = cache.get(1);
+    source.pending[1]!.complete(r);
+    expect(await again, same(r));
+    await pumpEventQueue();
+    expect(arrived, [1]);
     cache.dispose();
   });
 
@@ -114,22 +116,23 @@ void main() {
     final source = _Source();
     final cache = ReadingCache(source);
     var done = false;
-    cache.arrived.listen(null, onDone: () => done = true);
-    source.controller.add(_reading(0));
+    final arrived = <int>[];
+    cache.arrived.listen(arrived.add, onDone: () => done = true);
+    source.emit(_reading(0));
     final inFlight = cache.get(1);
     cache.dispose();
     expect(cache.peek(0), isNull);
-    source.controller.add(_reading(3));
-    expect(cache.peek(3), isNull);
+    source.emit(_reading(3));
     await expectLater(cache.get(0), throwsA(isA<BookClosedException>()));
     source.pending[1]!.complete(_reading(1));
     await expectLater(inFlight, throwsA(isA<BookClosedException>()));
     await pumpEventQueue();
     expect(done, isTrue);
+    expect(arrived, [0]);
     cache.dispose(); // idempotente
   });
 
-  test('erro da fonte passa ao get e não fica no cache', () async {
+  test('erro da fonte passa ao get e o pedido seguinte vai de novo', () async {
     final source = _Source();
     final cache = ReadingCache(source);
     final f = cache.get(4);
@@ -140,5 +143,47 @@ void main() {
     source.pending[4]!.complete(_reading(4));
     expect((await again).spine, 4);
     cache.dispose();
+  });
+
+  test('fonte real: depois de um restyle que muda a estrutura, peek/get '
+      'não devolvem o texto velho de um capítulo fora da janela', () async {
+    final book = await readerBook(
+      chapters: 2,
+      css: '@media (min-width: 600px) { .w { display: none } }',
+      body: (i) => '<p>c$i a <span class="w">largo</span> b</p>',
+    );
+    final source = await InProcessChapterSource.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: const StyleEnvironment(pageWidth: 400, pageHeight: 624),
+    );
+    final cache = ReadingCache(source);
+    final arrived = <int>[];
+    cache.arrived.listen(arrived.add);
+    try {
+      await source.chapter(0);
+      await source.chapter(1); // o 0 sai do foco
+      final old = cache.peek(0);
+      expect(old, isNotNull);
+      expect(old!.text.text, contains('largo'));
+      expect(
+        await source.restyle(
+          ReaderPreferences.none,
+          const StyleEnvironment(pageWidth: 800, pageHeight: 624),
+        ),
+        RestyleKind.metrics,
+      );
+      expect(cache.peek(0), isNull, reason: 'não conferido depois do restyle');
+      final fresh = await cache.get(0);
+      expect(identical(fresh, old), isFalse);
+      expect(fresh.text.text, isNot(contains('largo')));
+      expect(cache.peek(0), same(fresh));
+      await pumpEventQueue();
+      expect(arrived, [0, 1, 0]);
+    } finally {
+      cache.dispose();
+      await source.dispose();
+      await book.close();
+    }
   });
 }

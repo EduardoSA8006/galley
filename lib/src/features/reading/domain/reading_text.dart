@@ -54,7 +54,9 @@ final class ReadingText {
     required this.pieceOffset,
     required Map<int, String> imageAlts,
     required List<({int start, int end, TextRole role})> roles,
-  }) : assert(
+    Int32List? hiddenNodes,
+  }) : hiddenNodes = hiddenNodes ?? Int32List(0),
+       assert(
          pieceStart.length == pieceNode.length &&
              pieceStart.length == pieceOffset.length,
          'trechos não paralelos',
@@ -88,6 +90,31 @@ final class ReadingText {
 
   /// Faixas `[start, end)` do [text] com papel, por `start` crescente.
   final List<({int start, int end, TextRole role})> roles;
+
+  /// Os nós ocultos, em pares `[início, fim)` de nós, crescentes e sem
+  /// sobreposição: subárvores com `display: none`, notas ocultas, imagens
+  /// e textos com `visibility: hidden`, conteúdo estrangeiro sem texto e
+  /// os textos fora do `body`. Uma posição num deles não cai no texto.
+  final Int32List hiddenNodes;
+
+  /// `true` se o nó [node] está oculto (ver [hiddenNodes]).
+  bool isHiddenNode(int node) {
+    final h = hiddenNodes;
+    // Último par com início <= node.
+    var lo = 0;
+    var hi = (h.length >> 1) - 1;
+    var k = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (h[2 * mid] <= node) {
+        k = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return k >= 0 && node < h[2 * k + 1];
+  }
 
   /// O fim do capítulo: depois do último nó.
   DocumentPosition get end => DocumentPosition(spine, nodeCount, 0);
@@ -368,6 +395,7 @@ ReadingText buildReadingText(
     pieceOffset: Int32List.fromList(builder.offsets),
     imageAlts: builder.alts,
     roles: const [],
+    hiddenNodes: Int32List.fromList(builder.hidden),
   );
   final roles = _roles(text, tree, styled, links, builder.rubyTexts);
   if (roles.isEmpty) return text;
@@ -380,6 +408,7 @@ ReadingText buildReadingText(
     pieceOffset: text.pieceOffset,
     imageAlts: text.imageAlts,
     roles: roles,
+    hiddenNodes: text.hiddenNodes,
   );
 }
 
@@ -452,6 +481,29 @@ final class _TextBuilder {
   /// `rt` visíveis, para o papel [TextRole.rubyAnnotation].
   final List<int> rubyTexts = [];
 
+  /// Nós ocultos, em pares `[início, fim)` crescentes (ver
+  /// [ReadingText.hiddenNodes]).
+  final List<int> hidden = [];
+
+  /// Marca `[start, end)` como oculto (em ordem; junta com o anterior).
+  void _hide(int start, int end) {
+    if (end <= start) return;
+    if (hidden.isNotEmpty && hidden.last >= start) {
+      if (end > hidden.last) hidden.last = end;
+      return;
+    }
+    hidden
+      ..add(start)
+      ..add(end);
+  }
+
+  /// Marca os nós de texto de `[start, end)` como ocultos.
+  void _hideTexts(int start, int end) {
+    for (var n = start; n < end; n++) {
+      if (tree.kindOf(n) == NodeKind.text) _hide(n, n + 1);
+    }
+  }
+
   int _length = 0;
   int _hiddenAt = 0;
 
@@ -507,17 +559,34 @@ final class _TextBuilder {
   void walk() {
     final styles = styled.elementStyles;
     final root = _root();
+    final rootEnd = subtreeEnd(tree, root);
+    // Fora do `body` (o `head`): texto que não se lê.
+    _hideTexts(0, root);
     if (root != tree.documentNode) {
       final s = styles[root];
-      if (s >= 0 && _displayOf(styled, s) == CssKeywords.none) return;
+      if (s >= 0 && _displayOf(styled, s) == CssKeywords.none) {
+        _hide(root, rootEnd);
+        _hideTexts(rootEnd, tree.nodeCount);
+        return;
+      }
     }
+    _walkFrom(root);
+    _hideTexts(rootEnd, tree.nodeCount);
+  }
+
+  void _walkFrom(int root) {
+    final styles = styled.elementStyles;
     var n = tree.firstChildOf(root);
     while (n != -1 && n != root) {
       var descend = false;
       switch (tree.kindOf(n)) {
         case NodeKind.text:
           final style = styles[tree.parentOf(n)];
-          if (style >= 0 && !_isInvisible(style)) _text(n, _spaceOf(style));
+          if (style >= 0 && !_isInvisible(style)) {
+            _text(n, _spaceOf(style));
+          } else {
+            _hide(n, n + 1);
+          }
         case NodeKind.element:
           descend = _enter(n, styles[n]);
         case NodeKind.document:
@@ -539,13 +608,18 @@ final class _TextBuilder {
 
   /// Entra no elemento [n]; `true` se os filhos entram no texto.
   bool _enter(int n, int style) {
-    if (_isHiddenNote(n)) return false;
-    if (style >= 0 && _displayOf(styled, style) == CssKeywords.none) {
+    if (_isHiddenNote(n) ||
+        (style >= 0 && _displayOf(styled, style) == CssKeywords.none)) {
+      _hide(n, subtreeEnd(tree, n));
       return false;
     }
     final name = tree.localNameOf(n);
     if (tree.namespaceOf(n) != Namespaces.xhtml) {
-      if (name == 'svg' || name == 'image') _image(n, style);
+      if (name == 'svg' || name == 'image') {
+        _image(n, style);
+      } else {
+        _hide(n, subtreeEnd(tree, n));
+      }
       return false;
     }
     if (style < 0) return true;
@@ -577,7 +651,10 @@ final class _TextBuilder {
   }
 
   void _image(int n, int style) {
-    if (style >= 0 && _isInvisible(style)) return;
+    if (style >= 0 && _isInvisible(style)) {
+      _hide(n, subtreeEnd(tree, n));
+      return;
+    }
     _beforeContent(n, -1);
     final alt = _altOf(n);
     if (alt != null) alts[_length] = alt;

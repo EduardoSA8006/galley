@@ -24,8 +24,13 @@ final class ChapterReading {
 /// - As pontas são ordenadas (trocar não é ajuste).
 /// - Ponta antes do capítulo → o primeiro ponto visível; ponta depois dele
 ///   (outro capítulo ou nó além do documento) → `text.end`.
-/// - Ponta fora do texto (conteúdo oculto, deslocamento além do nó) → o
-///   próximo ponto visível ([ReadingText.offsetOf]).
+/// - Ponta que não aponta para um caractere → o próximo ponto visível
+///   ([ReadingText.offsetOf]). Só conta como ajuste se o nó dela está
+///   oculto ([ReadingText.isHiddenNode]: `display: none`, nota oculta,
+///   `visibility: hidden`, fora do `body`); a posição de um elemento
+///   visível (`(p, 0)` de um bloco, `(spine, 0, 0)`, a âncora de um
+///   sumário) e um deslocamento além do texto de um nó visível são só
+///   canonicalizados.
 /// - Num elemento que ocupa um caractere (`br`, imagem), o deslocamento é
 ///   normalizado para `(elemento, 0)` (regra [A] do spec, a mesma do
 ///   `normalizeElementOffset`), sem contar como ajuste.
@@ -65,7 +70,7 @@ final class ChapterReading {
   final n = _normalized(p, text);
   if (_onText(n, text)) return (position: n, adjusted: false);
   final o = isEnd ? text.endOffsetOf(n) : text.offsetOf(n);
-  return (position: text.positionAt(o), adjusted: true);
+  return (position: text.positionAt(o), adjusted: text.isHiddenNode(n.node));
 }
 
 /// `true` se [p] é um ponto do texto: o de um caractere (ou do `\n` entre

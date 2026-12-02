@@ -43,9 +43,11 @@ DocumentPosition _p(int node, int offset) =>
 
 void main() {
   final built = _build(
+    '<h2 id="cap">Título</h2>'
     '<p>Primeiro bloco</p>'
     '<aside style="display: none">oculto aqui</aside>'
-    '<p>um<br/>dois</p>',
+    '<p>um<br/>dois</p>'
+    '<p><span style="visibility: hidden">invisível</span> fim</p>',
   );
   final tree = built.tree;
   final text = built.text;
@@ -53,6 +55,14 @@ void main() {
   final hidden = _textNode(tree, 'oculto');
   final um = _textNode(tree, 'um');
   final dois = _textNode(tree, 'dois');
+  final invisible = _textNode(tree, 'invisível');
+  final titleText = _textNode(tree, 'n');
+  final h2 = _node(
+    tree,
+    (n) => tree.kindOf(n) == NodeKind.element && tree.localNameOf(n) == 'h2',
+  );
+  final aside = tree.parentOf(hidden);
+  final pFirst = tree.parentOf(first);
   final br = _node(
     tree,
     (n) => tree.kindOf(n) == NodeKind.element && tree.localNameOf(n) == 'br',
@@ -71,7 +81,7 @@ void main() {
 
   test('início em capítulo anterior → primeiro ponto visível, ajustado', () {
     final r = clampToChapter(const DocumentPosition(0, 9, 3), _p(um, 1), text);
-    expect(r.start, _p(first, 0));
+    expect(r.start, text.positionAt(0));
     expect(r.end, _p(um, 1));
     expect(r.adjusted, isTrue);
   });
@@ -121,10 +131,46 @@ void main() {
     expect(cut.adjusted, isTrue);
   });
 
-  test('deslocamento além do fim do texto do nó → ajustado', () {
+  test('deslocamento além do texto de um nó visível: canonicalizado, sem '
+      'ajuste', () {
     final r = clampToChapter(_p(first, 0), _p(first, 99), text);
     expect(r.end, isNot(_p(first, 99)));
-    expect(r.adjusted, isTrue);
+    expect(r.adjusted, isFalse);
+  });
+
+  test('posição de elemento visível não é ajuste: (p, 0) de bloco, '
+      '(spine, 0, 0), âncora do sumário', () {
+    final block = clampToChapter(_p(pFirst, 0), _p(um, 1), text);
+    expect(block.start, _p(first, 0));
+    expect(block.adjusted, isFalse);
+    final origin = clampToChapter(_p(0, 0), _p(um, 1), text);
+    expect(origin.start, text.positionAt(0));
+    expect(origin.adjusted, isFalse);
+    final toc = clampToChapter(_p(h2, 0), _p(um, 1), text);
+    expect(toc.start, text.positionAt(0));
+    expect(toc.adjusted, isFalse);
+    // Fim no começo de um bloco visível.
+    final end = clampToChapter(_p(first, 0), _p(tree.parentOf(um), 0), text);
+    expect(end.adjusted, isFalse);
+  });
+
+  test('posição em conteúdo oculto é ajuste: display none (texto e '
+      'elemento), visibility hidden, head', () {
+    for (final p in [
+      _p(hidden, 0),
+      _p(aside, 0),
+      _p(invisible, 2),
+      _p(titleText, 0),
+    ]) {
+      final r = clampToChapter(p, text.end, text);
+      expect(r.adjusted, isTrue, reason: '$p');
+    }
+    expect(text.isHiddenNode(hidden), isTrue);
+    expect(text.isHiddenNode(aside), isTrue);
+    expect(text.isHiddenNode(invisible), isTrue);
+    expect(text.isHiddenNode(first), isFalse);
+    expect(text.isHiddenNode(pFirst), isFalse);
+    expect(text.isHiddenNode(h2), isFalse);
   });
 
   test('texto vazio: tudo vai a text.end', () {

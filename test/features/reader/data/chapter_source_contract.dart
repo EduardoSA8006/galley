@@ -790,6 +790,7 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         await start(from: b);
         final first = await source.reading(0);
         expect(first.text.text, contains('largo'));
+        expect(identical(source.peekReading(0), first), isTrue);
         expect(
           await source.restyle(
             ReaderPreferences.none,
@@ -797,9 +798,12 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
           ),
           RestyleKind.metrics,
         );
+        // Não conferido depois do restyle: peek não serve o velho.
+        expect(source.peekReading(0), isNull);
         final wide = await source.reading(0);
         expect(identical(wide, first), isFalse);
         expect(wide.text.text, isNot(contains('largo')));
+        expect(identical(source.peekReading(0), wide), isTrue);
       } finally {
         await b.close();
       }
