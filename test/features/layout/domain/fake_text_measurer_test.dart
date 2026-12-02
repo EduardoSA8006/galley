@@ -367,4 +367,78 @@ void main() {
       'layout.chapterUnavailable',
     );
   });
+
+  group('bidi (falso)', () {
+    // a b c ␠ ש ל ו ם ␠ d e f: 8 px cada; o trecho hebraico [4, 8) ocupa
+    // x 32–64, da direita para a esquerda (ש em 56–64, ם em 32–40).
+    const text = 'abc \u05E9\u05DC\u05D5\u05DD def';
+    final bidi = FakeTextMeasurer(bidi: true);
+
+    test('sem bidi nada muda: o hebraico segue a ordem lógica', () {
+      final p = measurer.layout(plainParagraph(text), 400);
+      expect(p.boxesFor(4, 5).single.left, 32);
+      expect(p.offsetAt(33, 9), 4);
+    });
+
+    test('caixas na ordem visual', () {
+      final p = bidi.layout(plainParagraph(text), 400);
+      expect(p.boxesFor(4, 5).single.left, 56);
+      expect(p.boxesFor(7, 8).single.left, 32);
+      final a = p.boxesFor(4, 6).single;
+      final b = p.boxesFor(6, 8).single;
+      expect((a.left, a.width), (48.0, 16.0));
+      expect((b.left, b.width), (32.0, 16.0));
+      // Intervalo que atravessa as direções: uma caixa por faixa, da
+      // esquerda para a direita.
+      expect(
+        [for (final r in p.boxesFor(2, 10)) (r.left, r.width)],
+        [(16.0, 16.0), (32.0, 32.0), (64.0, 16.0)],
+      );
+      // A linha não muda.
+      expect(p.lineAt(0).width, 96);
+    });
+
+    test('offsetAt segue a ordem visual', () {
+      final p = bidi.layout(plainParagraph(text), 400);
+      // Centro de ם (a caixa mais à esquerda do trecho): o fim lógico dele.
+      expect(p.offsetAt(36, 9), 8);
+      expect(p.offsetAt(38, 9), 7);
+      expect(p.offsetAt(33, 9), 8);
+      expect(p.offsetAt(62, 9), 4);
+      expect(p.offsetAt(57, 9), 5);
+      // Metade direita do espaço antes do trecho: depois do espaço.
+      expect(p.offsetAt(30, 9), 4);
+      expect(p.offsetAt(26, 9), 3);
+      expect(p.offsetAt(66, 9), 8);
+      expect(p.offsetAt(-5, 9), 0);
+      expect(p.offsetAt(500, 9), text.length);
+    });
+  });
+
+  group('wordBoundaryAt (falso)', () {
+    const text = "p\u00E3o-de-l\u00F3, d'\u00E1gua 42x";
+    late final MeasuredParagraph p = measurer.layout(plainParagraph(text), 400);
+
+    test('letras e dígitos; apóstrofo entre letras', () {
+      expect(p.wordBoundaryAt(8), (start: 7, end: 9));
+      expect(p.wordBoundaryAt(7), (start: 7, end: 9));
+      expect(p.wordBoundaryAt(0), (start: 0, end: 3));
+      expect(p.wordBoundaryAt(13), (start: 11, end: 17));
+      expect(p.wordBoundaryAt(12), (start: 11, end: 17));
+      expect(p.wordBoundaryAt(19), (start: 18, end: 21));
+    });
+
+    test('fora de palavra: o caractere', () {
+      expect(p.wordBoundaryAt(3), (start: 3, end: 4));
+      expect(p.wordBoundaryAt(9), (start: 9, end: 10));
+      expect(p.wordBoundaryAt(10), (start: 10, end: 11));
+    });
+
+    test("apóstrofo fora de letras não junta", () {
+      final q = measurer.layout(plainParagraph("a' b 'c"), 400);
+      expect(q.wordBoundaryAt(0), (start: 0, end: 1));
+      expect(q.wordBoundaryAt(1), (start: 1, end: 2));
+      expect(q.wordBoundaryAt(6), (start: 6, end: 7));
+    });
+  });
 }

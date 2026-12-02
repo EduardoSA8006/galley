@@ -176,6 +176,9 @@ final class _Tracked implements MeasuredParagraph {
   List<LayoutRect> boxesFor(int start, int end) =>
       (this..check()).inner.boxesFor(start, end);
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      (this..check()).inner.wordBoundaryAt(offset);
+  @override
   double get width => (this..check()).inner.width;
   @override
   double get height => (this..check()).inner.height;
@@ -1333,6 +1336,10 @@ final class _Frozen implements MeasuredParagraph {
 
   @override
   List<LayoutRect> boxesFor(int start, int end) =>
+      throw UnsupportedError('parágrafo congelado');
+
+  @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
       throw UnsupportedError('parágrafo congelado');
 
   @override

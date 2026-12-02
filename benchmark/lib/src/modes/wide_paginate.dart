@@ -264,6 +264,10 @@ final class _Frozen implements MeasuredParagraph {
       throw UnsupportedError('parágrafo congelado');
 
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      throw UnsupportedError('parágrafo congelado');
+
+  @override
   final double width;
   @override
   final double height;

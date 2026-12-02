@@ -2248,6 +2248,10 @@ final class _Owned implements MeasuredParagraph {
   List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
 
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      inner.wordBoundaryAt(offset);
+
+  @override
   double get width => inner.width;
 
   @override

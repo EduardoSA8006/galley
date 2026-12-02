@@ -19,6 +19,12 @@
 /// - um elemento (U+FFFC de imagem, ruby, `vertical-align`, caixa em linha;
 ///   o `br`) é sempre `(elemento, 0)`.
 ///
+/// Bidi (spec SP7 §8.2b): a ordem visual de uma linha não é a lógica. O
+/// caractere sob um ponto sai do deslocamento **lógico** que o medidor dá
+/// (`offsetAt`, `boxesFor`, bidi-cientes) e vira posição pelo mapa; nunca
+/// da posição horizontal de um trecho (todos os trechos de uma linha
+/// repetem a caixa dela).
+///
 /// Só contam os trechos que a página mostra ([spanShownOnPage]): um float
 /// cortado repete posições de páginas anteriores acima do recorte.
 library;
@@ -44,6 +50,161 @@ import 'package:meta/meta.dart';
 /// tem trechos.
 @experimental
 DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
+  final best = _spanAt(page, x, y);
+  if (best == null) return null;
+  final spine = page.start.spineIndex;
+  final m = _paragraphOf(page, best);
+  if (m == null) return DocumentPosition(spine, best.node, best.start);
+  final t = _charUnder(page, best, m, x);
+  final source = page.sourceOf(best.paragraph);
+  if (source == null) {
+    // Sem mapa: o texto de cada trecho é o do nó, caractere a caractere; o
+    // trecho é o da linha que contém o deslocamento lógico.
+    final s = _spanOfOffset(page, best, m, t);
+    final offset = s.start + t - s.textStart;
+    return DocumentPosition(
+      spine,
+      s.node,
+      math.min(math.max(offset, s.start), s.end),
+    );
+  }
+  final map = source.map;
+  final o = t - source.delta;
+  if (o >= map.length) {
+    // Depois do fim do parágrafo: o fim do último caractere do documento.
+    for (var k = map.length - 1; k >= 0; k--) {
+      if (!map.fromDocument(k)) continue;
+      final end = map.sourceEndAt(k);
+      return DocumentPosition(spine, end.node, end.offset);
+    }
+  }
+  return DocumentPosition(spine, map.nodeAt(o), map.nodeOffsetAt(o));
+}
+
+/// A palavra sob o ponto ([x], [y]) da página [page], como intervalo
+/// `[start, end)` do documento (seleção por toque longo, spec SP7 §8.3).
+///
+/// Só vale um ponto **dentro** de um trecho (a caixa de uma linha vai do
+/// início ao fim visível dela): na margem, entre parágrafos ou depois do
+/// fim de uma linha curta, `null`. O trecho e o caractere são os de
+/// [positionAtPoint]; a palavra é a do medidor
+/// (`MeasuredParagraph.wordBoundaryAt`: no real, a segmentação do motor —
+/// CJK, tailandês, apóstrofo), convertida pelo mapa do parágrafo: o início
+/// é a posição do primeiro caractere dela que vem do documento, o fim é o
+/// `sourceEndAt` do último (uma expansão de `text-transform` entra
+/// inteira). Numa imagem (em bloco ou num U+FFFC), o elemento inteiro:
+/// `(img, 0)` até o fim dele (o primeiro nó depois da subárvore; numa
+/// imagem em bloco, sem mapa, o nó seguinte). Na anotação de um ruby (sem
+/// trechos), o U+FFFC do ruby: o ruby inteiro. `null` se o ponto não está
+/// num trecho ou se a "palavra" é só de espaço (ou só de caracteres
+/// inseridos pelo layout).
+@experimental
+({DocumentPosition start, DocumentPosition end})? wordRangeAtPoint(
+  PageContent page,
+  double x,
+  double y,
+) {
+  final best = _spanAt(page, x, y, inside: true);
+  if (best == null) return null;
+  final spine = page.start.spineIndex;
+  final m = _paragraphOf(page, best);
+  if (m == null) {
+    // Imagem em bloco (ou outro trecho sem parágrafo): o elemento.
+    if (best.start < best.end) {
+      return (
+        start: DocumentPosition(spine, best.node, best.start),
+        end: DocumentPosition(spine, best.node, best.end),
+      );
+    }
+    return (
+      start: DocumentPosition(spine, best.node, 0),
+      end: DocumentPosition(spine, best.node + 1, 0),
+    );
+  }
+  final text = m.spec.text;
+  final line = m.lineAt(m.lineNumberAt(best.textStart));
+  var t = _charUnder(page, best, m, x);
+  // Na borda direita da linha: o último caractere dela.
+  if (t >= line.end) t = line.end - 1;
+  if (t < line.start) t = line.start;
+  if (t < 0 || t >= text.length) return null;
+  final w = m.wordBoundaryAt(t);
+  var ws = math.max(0, math.min(w.start, t));
+  var we = math.min(text.length, math.max(w.end, t + 1));
+  final source = page.sourceOf(best.paragraph);
+  if (source == null) {
+    // Sem mapa: identidade com o texto do trecho do deslocamento.
+    final s = _spanOfOffset(page, best, m, t);
+    ws = math.max(ws, s.textStart);
+    we = math.min(we, s.textStart + s.end - s.start);
+    if (!_hasWordCharacter(text, ws, we, (_) => true)) return null;
+    return (
+      start: DocumentPosition(spine, s.node, s.start + ws - s.textStart),
+      end: DocumentPosition(spine, s.node, s.start + we - s.textStart),
+    );
+  }
+  final map = source.map;
+  final d = source.delta;
+  bool fromDocument(int k) => k - d < map.length && map.fromDocument(k - d);
+  if (!_hasWordCharacter(text, ws, we, fromDocument)) return null;
+  var first = ws;
+  while (!fromDocument(first)) {
+    first++;
+  }
+  var last = we - 1;
+  while (!fromDocument(last)) {
+    last--;
+  }
+  final end = map.sourceEndAt(last - d);
+  return (
+    start: DocumentPosition(
+      spine,
+      map.nodeAt(first - d),
+      map.nodeOffsetAt(first - d),
+    ),
+    end: DocumentPosition(spine, end.node, end.offset),
+  );
+}
+
+/// Há em `[start, end)` de [text] um caractere que vem do documento
+/// ([fromDocument]) e não é espaço?
+bool _hasWordCharacter(
+  String text,
+  int start,
+  int end,
+  bool Function(int) fromDocument,
+) {
+  for (var k = start; k < end; k++) {
+    if (!_isSpace(text.codeUnitAt(k)) && fromDocument(k)) return true;
+  }
+  return false;
+}
+
+/// Branco (ou hífen opcional), que não forma palavra.
+bool _isSpace(int u) =>
+    u == 0x20 ||
+    (u >= 0x09 && u <= 0x0D) ||
+    u == 0xA0 ||
+    u == 0xAD ||
+    u == 0x1680 ||
+    (u >= 0x2000 && u <= 0x200B) ||
+    u == 0x2028 ||
+    u == 0x2029 ||
+    u == 0x202F ||
+    u == 0x205F ||
+    u == 0x3000 ||
+    u == 0xFEFF;
+
+/// O trecho sob o ponto ([x], [y]): o que o contém (o de menor área, se
+/// mais de um); senão o da linha mais próxima na vertical e, nela, o mais
+/// próximo na horizontal. `null` se a página não mostra trechos ou, com
+/// [inside], se nenhum contém o ponto.
+PositionSpan? _spanAt(
+  PageContent page,
+  double x,
+  double y, {
+  bool inside = false,
+}) {
   PositionSpan? best;
   var bestInside = false;
   var bestV = 0.0;
@@ -76,35 +237,44 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
       bestArea = area;
     }
   }
-  if (best == null) return null;
-  final spine = page.start.spineIndex;
-  final m = _paragraphOf(page, best);
-  if (m == null) return DocumentPosition(spine, best.node, best.start);
-  final lineIndex = m.lineNumberAt(best.textStart);
+  if (inside && !bestInside) return null;
+  return best;
+}
+
+/// O caractere (deslocamento no texto de [m]) sob a abscissa [x] da página
+/// na linha do trecho [s].
+int _charUnder(
+  PageContent page,
+  PositionSpan s,
+  MeasuredParagraph m,
+  double x,
+) {
+  final lineIndex = m.lineNumberAt(s.textStart);
   final line = m.lineAt(lineIndex);
-  final (dx, dy) = _ItemsByParagraph(page).origin(best, lineIndex, line);
-  final t = _charAt(m, line, x - dx);
-  final source = page.sourceOf(best.paragraph);
-  if (source == null) {
-    // Sem mapa: o texto do trecho é o do nó, caractere a caractere.
-    final offset = best.start + t - best.textStart;
-    return DocumentPosition(
-      spine,
-      best.node,
-      math.min(math.max(offset, best.start), best.end),
-    );
+  final (dx, _) = _ItemsByParagraph(page).origin(s, lineIndex, line);
+  return _charAt(m, line, x - dx);
+}
+
+/// O trecho, entre os da linha de [best] no mesmo parágrafo, que contém o
+/// deslocamento lógico [t] do texto de [m] (o de maior início `≤ t`); sem
+/// nenhum, [best]. É o agrupamento pela ordem lógica: a posição horizontal
+/// dos trechos não conta (numa linha bidi, ela não segue a lógica).
+PositionSpan _spanOfOffset(
+  PageContent page,
+  PositionSpan best,
+  MeasuredParagraph m,
+  int t,
+) {
+  final lineIndex = m.lineNumberAt(best.textStart);
+  PositionSpan? found;
+  for (final s in page.positions) {
+    if (s.paragraph != best.paragraph || s.textStart < 0) continue;
+    if (s.textStart > t) continue;
+    if (!spanShownOnPage(s, page)) continue;
+    if (m.lineNumberAt(s.textStart) != lineIndex) continue;
+    if (found == null || s.textStart > found.textStart) found = s;
   }
-  final map = source.map;
-  final o = t - source.delta;
-  if (o >= map.length) {
-    // Depois do fim do parágrafo: o fim do último caractere do documento.
-    for (var k = map.length - 1; k >= 0; k--) {
-      if (!map.fromDocument(k)) continue;
-      final end = map.sourceEndAt(k);
-      return DocumentPosition(spine, end.node, end.offset);
-    }
-  }
-  return DocumentPosition(spine, map.nodeAt(o), map.nodeOffsetAt(o));
+  return found ?? best;
 }
 
 /// O caractere de [m] sob a abscissa [x] (coordenadas do parágrafo) na
