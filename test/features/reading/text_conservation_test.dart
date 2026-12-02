@@ -211,4 +211,37 @@ void main() {
     expect(r.expected, contains('TRÊS'));
     expect(r.actual, contains('QUATRO'));
   });
+
+  group('texto fora do lugar ou repetido', () {
+    // Três parágrafos, um por página.
+    final c = _inline(
+      '<p>primeiro parágrafo aqui</p><p>segundo parágrafo aqui</p>'
+      '<p>terceiro parágrafo aqui</p>',
+    );
+    final pages = paginate(c.document, c.styled, width: 400, height: 24).pages;
+
+    test('o fluxo íntegro passa em páginas de uma linha', () {
+      expect(pages.length, greaterThanOrEqualTo(3));
+      expect(textConserved(pages, c.text, c.document.tree).ok, isTrue);
+    });
+
+    test('parágrafo deslocado para outra página falha', () {
+      final moved = [pages[1], pages[0], ...pages.skip(2)];
+      final r = textConserved(moved, c.text, c.document.tree);
+      expect(r.ok, isFalse);
+      expect(r.actual, contains('página 1 volta'));
+    });
+
+    test('páginas fora de ordem falham', () {
+      final r = textConserved(pages.reversed.toList(), c.text, c.document.tree);
+      expect(r.ok, isFalse);
+    });
+
+    test('trecho duplicado falha', () {
+      final dup = [pages[0], pages[0], ...pages.skip(1)];
+      expect(textConserved(dup, c.text, c.document.tree).ok, isFalse);
+      final tail = [...pages, pages.last];
+      expect(textConserved(tail, c.text, c.document.tree).ok, isFalse);
+    });
+  });
 }

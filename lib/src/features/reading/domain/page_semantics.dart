@@ -184,7 +184,7 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
                   : p.open && p.rtl == rtl);
           if (!continues) {
             flush();
-            pending = _Pending(rtl: rtl);
+            pending = _Pending(rtl: rtl, collect: runs != null);
             if (marker != null) {
               used.add(marker);
               pending!.write('${marker.text.trim()} ', fromDocument: false);
@@ -300,7 +300,11 @@ bool _rectShown(PageContent page, LayoutRect rect) =>
 /// Uma leitura em montagem: trechos seguidos de mesma origem, que viram
 /// [TextPart]s.
 final class _Pending {
-  _Pending({required this.rtl});
+  _Pending({required this.rtl, this.collect = false});
+
+  /// Coleta os [docRuns] (só a conservação do texto: a semântica de
+  /// produção não paga por isso).
+  final bool collect;
 
   final bool rtl;
   final List<(bool, StringBuffer)> _runs = [];
@@ -367,7 +371,7 @@ final class _Pending {
       }
       if (u == _objectReplacement) {
         // Uma caixa (ruby, `sup`): o texto dela vem em outro parágrafo.
-        _docBreak();
+        if (collect) _docBreak();
         hyphen = false;
         continue;
       }
@@ -379,11 +383,13 @@ final class _Pending {
       final fromDocument =
           source != null && source.map.fromDocument(k - source.delta);
       _unit(u, fromDocument);
-      if (fromDocument) {
-        final o = k - source.delta;
-        _docUnit(u, source.map.nodeAt(o), source.map.nodeOffsetAt(o));
-      } else {
-        _docBreak();
+      if (collect) {
+        if (fromDocument) {
+          final o = k - source.delta;
+          _docUnit(u, source.map.nodeAt(o), source.map.nodeOffsetAt(o));
+        } else {
+          _docBreak();
+        }
       }
       hyphen = false;
       space = _isSpace(u);
@@ -394,7 +400,7 @@ final class _Pending {
   /// As partes da leitura em [out]: sem os brancos das bordas da leitura
   /// inteira e sem trechos vazios.
   void emit(List<SemanticsPart> out) {
-    _docBreak();
+    if (collect) _docBreak();
     final runs = [for (final (doc, b) in _runs) (doc, b.toString())];
     var lo = 0;
     var hi = runs.length;
@@ -448,10 +454,11 @@ final RegExp _blankRun = RegExp('[\\s\u0001]+');
 /// brancos num espaço, aparas nas bordas e `toUpperCase()` (assim
 /// `text-transform` e `ß` ≡ `SS` batem).
 ///
-/// Os trechos do lado das páginas entram em ordem do documento (pela
-/// posição do primeiro caractere, via `SourceMap`): o texto de um ruby, de
-/// um `sup` ou de um float vem em parágrafo próprio, fora da ordem em que a
-/// página os lê. A fronteira entre trechos casa com um espaço ou com
+/// Em cada página os trechos entram em ordem do documento (pela posição do
+/// primeiro caractere, via `SourceMap`): o texto de um ruby, de um `sup` ou
+/// de um float vem em parágrafo próprio, fora da ordem em que a página os
+/// lê. Entre páginas a ordem é a das páginas e tem de ser crescente: texto
+/// fora do lugar (página trocada ou deslocada) falha. A fronteira entre trechos casa com um espaço ou com
 /// nenhum: o hífen suave de uma linha termina a página sem deixar o
 /// espaço para a palavra que continua na seguinte.
 ///
@@ -466,9 +473,19 @@ final RegExp _blankRun = RegExp('[\\s\u0001]+');
   DocumentTree tree,
 ) {
   final expected = _normalize(_readingSide(text), ' ');
-  final actual = _normalize(_pagesSide(pages), _boundary);
+  final side = _pagesSide(pages);
+  final actual = _normalize(side.text, _boundary);
   var i = 0;
   var j = 0;
+  final order = side.order;
+  if (order != null) {
+    return (
+      ok: false,
+      at: 0,
+      expected: 'páginas em ordem crescente do documento',
+      actual: order,
+    );
+  }
   while (i < expected.length || j < actual.length) {
     if (j < actual.length && actual[j] == _boundary) {
       if (i < expected.length && expected[i] == ' ') i++;
@@ -508,30 +525,52 @@ String _readingSide(ReadingText text) {
   return out.toString();
 }
 
-/// O texto do documento das [pages], em ordem do documento: os trechos
-/// contíguos (um por leitura, partidos por caixa em linha) ordenados pela
-/// posição do primeiro caractere — a base de um ruby, um `sup` ou um float
-/// vêm em outro parágrafo, depois ou antes do que os cerca. [_boundary]
-/// entre os trechos.
-String _pagesSide(List<PageContent> pages) {
-  final runs = <_DocRun>[];
-  for (final page in pages) {
-    _semanticsParts(page, runs);
-  }
-  final order = [for (var i = 0; i < runs.length; i++) i]
-    ..sort((a, b) {
-      final x = runs[a];
-      final y = runs[b];
-      if (x.node != y.node) return x.node - y.node;
-      return x.offset != y.offset ? x.offset - y.offset : a - b;
-    });
+/// O texto do documento das [pages]: os trechos contíguos (um por leitura,
+/// partidos por caixa em linha) de cada página, ordenados **dentro** da
+/// página pela posição do primeiro caractere — a base de um ruby, um `sup`
+/// ou um float vêm em outro parágrafo, depois ou antes do que os cerca.
+/// [_boundary] entre os trechos.
+///
+/// Entre páginas a ordem não se reordena: o primeiro trecho de cada página
+/// não pode voltar atrás do maior da anterior; se voltar, `order` diz qual
+/// página (índice) e onde.
+({String text, String? order}) _pagesSide(List<PageContent> pages) {
   final out = StringBuffer();
-  for (final i in order) {
-    out
-      ..write(_boundary)
-      ..write(runs[i].text);
+  String? order;
+  var lastNode = -1;
+  var lastOffset = 0;
+  for (var p = 0; p < pages.length; p++) {
+    final runs = <_DocRun>[];
+    _semanticsParts(pages[p], runs);
+    final sorted = [for (var i = 0; i < runs.length; i++) i]
+      ..sort((a, b) {
+        final x = runs[a];
+        final y = runs[b];
+        if (x.node != y.node) return x.node - y.node;
+        return x.offset != y.offset ? x.offset - y.offset : a - b;
+      });
+    if (sorted.isEmpty) continue;
+    final first = runs[sorted.first];
+    if (order == null &&
+        (first.node < lastNode ||
+            (first.node == lastNode && first.offset < lastOffset))) {
+      order =
+          'página $p volta a (${first.node}, ${first.offset}) depois de '
+          '($lastNode, $lastOffset)';
+    }
+    final last = runs[sorted.last];
+    if (last.node > lastNode ||
+        (last.node == lastNode && last.offset > lastOffset)) {
+      lastNode = last.node;
+      lastOffset = last.offset;
+    }
+    for (final i in sorted) {
+      out
+        ..write(_boundary)
+        ..write(runs[i].text);
+    }
   }
-  return out.toString();
+  return (text: out.toString(), order: order);
 }
 
 /// Sem U+FFFC, brancos (e [_boundary]) colapsados em [gap] (o espaço, ou o
