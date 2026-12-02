@@ -1033,19 +1033,23 @@ final class _TextSink {
     if (!track) return;
     final n = _pieceNode.length;
     final bool extends_;
-    if (subtreeEnd >= 0 || n == 0 || _pieceNode[n - 1] != node) {
-      extends_ = false;
-    } else if (fixed) {
+    if (!fixed) {
+      extends_ =
+          subtreeEnd < 0 &&
+          n > 0 &&
+          _pieceFixed[n - 1] == 0 &&
+          _pieceNode[n - 1] == node &&
+          offset == _pieceStart[n - 1] + _logical - _pieceLogical[n - 1];
+    } else {
       // Os caracteres de uma expansão (`ß` → `SS`) num trecho só: o
       // `offsetOf` dela cai no primeiro, e um intervalo não a corta.
       extends_ =
+          subtreeEnd < 0 &&
+          n > 0 &&
           _pieceFixed[n - 1] != 0 &&
           _pieceEnd[n - 1] < 0 &&
+          _pieceNode[n - 1] == node &&
           _pieceStart[n - 1] == offset;
-    } else {
-      extends_ =
-          _pieceFixed[n - 1] == 0 &&
-          offset == _pieceStart[n - 1] + _logical - _pieceLogical[n - 1];
     }
     if (!extends_) {
       _pieceLogical.add(_logical);
