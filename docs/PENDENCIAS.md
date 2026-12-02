@@ -780,6 +780,31 @@ Organização e testes:
 
 ## Antes da primeira publicação no pub.dev
 
+- **Requisitos do pub.dev** (levantados em 2026-12-02; o nome `galley` estava
+  livre nessa data):
+  - **Dependências hospedadas:** `flutter pub publish` recusa dependência
+    normal por `git` ou `path`. Se a migração do `xml` 7.x for feita
+    dependendo de um commit git do dart-xml (porque a release ainda não saiu),
+    a publicação fica bloqueada até a versão com os PRs #222/#224/#225 sair no
+    pub.dev.
+  - **`description`:** entre 60 e 180 caracteres conta pontos. A atual tem 52
+    e está em português. Reescrever, de preferência em inglês, que é a língua
+    da busca do pub.dev. A identidade pública continua "EPUB" até o segundo
+    formato existir.
+  - **`topics`** no `pubspec.yaml` (ex.: `epub`, `ebook`, `reader`), para
+    aparecer nas buscas por tema.
+  - **Conferir antes:** `flutter pub publish --dry-run`, para ver o tamanho do
+    pacote (o `.pubignore` deve tirar corpus, caches do benchmark e fixtures
+    grandes; limite de 100 MB compactado) e os avisos.
+  - **Pub points (até 160):** API pública com dartdoc (mínimo de 20%, o ideal
+    é toda), `example/`, zero avisos de análise e formatação, dependências
+    atualizadas.
+  - **Editor:** decidir entre publicar pela conta pessoal ou por um *verified
+    publisher*, que exige um domínio verificado no Google Search Console.
+  - **Publicar é quase permanente:** não dá para apagar uma versão, só
+    retirá-la em até 7 dias ou marcar o pacote como descontinuado.
+  - **Opcional:** publicação automática pelo GitHub Actions com OIDC,
+    disparada por tag, sem token guardado.
 - **Plano de publicação** (decisão do usuário, 2026-12-01):
   1. SP7.
   2. Publicar 0.x no pub.dev (ex.: 0.9.0) com a API marcada como pré-1.0,
