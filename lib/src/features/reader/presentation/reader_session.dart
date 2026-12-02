@@ -136,11 +136,20 @@ final class _NoPages extends _Resolution {
 
 /// Um pedido de nota de um toque: a chamada [entry] do capítulo [spine].
 final class _NoteAsk {
-  _NoteAsk(this.token, this.spine, this.entry, this.generation);
+  _NoteAsk(
+    this.token,
+    this.spine,
+    this.entry,
+    this.generation, {
+    this.fromNote = false,
+  });
   final int token;
   final int spine;
   final LinkEntry entry;
   final int generation;
+
+  /// O toque veio de dentro de uma nota aberta (`GalleyNoteView`).
+  final bool fromNote;
 }
 
 /// [PageLinkSemantics] sobre a sessão.
@@ -268,6 +277,13 @@ final class ReaderSession {
   _NoteAsk? _nextNote;
 
   late final _LinkSemantics _links = _LinkSemantics(_linkNodesOf);
+
+  final _Ping _notesChanged = _Ping();
+
+  /// Avisa quando um fragmento sai do cache de notas (LRU, troca de
+  /// estilo, [releaseNote], `dispose`): quem mostra a nota confere
+  /// [noteFragmentOf] de novo.
+  Listenable get notesChanged => _notesChanged;
 
   /// Os links visíveis de cada página, para a semântica das vistas.
   PageLinkSemantics get linkSemantics => _links;
@@ -974,6 +990,51 @@ final class ReaderSession {
     final key = _noteKey(note);
     if (!_notes.containsKey(key)) return;
     _releaseFragment(_notes.remove(key));
+    _notesChanged.ping();
+  }
+
+  /// O fragmento da nota [note]: o do cache, ou pedido de novo ao worker
+  /// (saiu do cache numa troca de estilo ou pelo LRU) e guardado. `null`
+  /// se a chamada não leva mais a uma nota, se a sessão fechou ou se o
+  /// worker falhou. Para o `GalleyNoteView`.
+  Future<NoteFragment?> loadNote(ReaderNote note) async {
+    final chapters = _chapters;
+    if (_disposed || chapters == null) return null;
+    final key = _noteKey(note);
+    if (_notes.containsKey(key)) return _notes[key];
+    final generation = _noteGeneration;
+    NoteFragment? fragment;
+    try {
+      fragment = await chapters.noteFragment(
+        key.$1,
+        key.$2,
+        callSuperscript: _callSuperscript(key.$1, key.$2),
+      );
+    } on Object {
+      return null;
+    }
+    if (_disposed || generation != _noteGeneration) {
+      _releaseFragment(fragment);
+      return null;
+    }
+    // Outro pedido guardou um antes: fica o guardado.
+    if (_notes.containsKey(key)) {
+      _releaseFragment(fragment);
+      return _notes[key];
+    }
+    _rememberNote(key, fragment);
+    return fragment;
+  }
+
+  /// Toque (ou ação de acessibilidade) no link [entry] do capítulo
+  /// [spine] **dentro de uma nota aberta**: o mesmo caminho de [tapLink],
+  /// com `fromNote: true` nos eventos. `true` se o link é tocável.
+  bool tapNoteLink(int spine, LinkEntry entry) {
+    try {
+      return _activateLink(spine, entry, fromNote: true);
+    } on Object {
+      return false;
+    }
   }
 
   static (int, int) _noteKey(ReaderNote note) =>
@@ -1007,7 +1068,7 @@ final class ReaderSession {
 
   /// Ativa o link [entry] de [spine] (toque ou semântica); `true` se ficou
   /// com o toque. Um toque novo invalida a resposta pendente do anterior.
-  bool _activateLink(int spine, LinkEntry entry) {
+  bool _activateLink(int spine, LinkEntry entry, {bool fromNote = false}) {
     if (_disposed) return false;
     switch (entry.kind) {
       case LinkKind.external:
@@ -1015,7 +1076,7 @@ final class ReaderSession {
         if (uri == null) return false;
         _linkToken++;
         _nextNote = null;
-        _events.add(ExternalLinkTapped(uri: uri));
+        _events.add(ExternalLinkTapped(uri: uri, fromNote: fromNote));
         return true;
       case LinkKind.internal:
         final path = entry.targetPath;
@@ -1032,7 +1093,9 @@ final class ReaderSession {
           return false;
         }
         final token = ++_linkToken;
-        _askNote(_NoteAsk(token, spine, entry, _noteGeneration));
+        _askNote(
+          _NoteAsk(token, spine, entry, _noteGeneration, fromNote: fromNote),
+        );
         return true;
     }
   }
@@ -1109,6 +1172,7 @@ final class ReaderSession {
             anchorRect: unionRect(start, end),
             detection: fragment.detection,
           ),
+          fromNote: ask.fromNote,
         ),
       );
       return;
@@ -1131,7 +1195,10 @@ final class ReaderSession {
     }
     if (_disposed || ask.token != _linkToken) return;
     _events.add(
-      InternalLinkTapped(target: _withHref(DocumentPosition(spine, node, 0))),
+      InternalLinkTapped(
+        target: _withHref(DocumentPosition(spine, node, 0)),
+        fromNote: ask.fromNote,
+      ),
     );
   }
 
@@ -1154,8 +1221,13 @@ final class ReaderSession {
     final old = _notes.remove(key);
     if (!identical(old, fragment)) _releaseFragment(old);
     _notes[key] = fragment;
+    var evicted = false;
     while (_notes.length > kNoteFragmentCache) {
       _releaseFragment(_notes.remove(_notes.keys.first));
+      evicted = true;
+    }
+    if (evicted || (old != null && !identical(old, fragment))) {
+      _notesChanged.ping();
     }
   }
 
@@ -1164,6 +1236,7 @@ final class ReaderSession {
     final fragments = _notes.values.toList();
     _notes.clear();
     fragments.forEach(_releaseFragment);
+    if (fragments.isNotEmpty) _notesChanged.ping();
   }
 
   void _releaseFragment(NoteFragment? fragment) {

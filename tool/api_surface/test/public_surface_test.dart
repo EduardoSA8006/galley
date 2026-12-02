@@ -44,7 +44,7 @@ const _required = <String>{
   // Seleção, marcações, notas e links (7a)
   'ReaderSelection', 'Highlight', 'HighlightStyle', 'ReaderNote',
   'NoteDetection', 'HighlightTapped', 'NoteTapped', 'InternalLinkTapped',
-  'ExternalLinkTapped',
+  'ExternalLinkTapped', 'GalleyNoteView',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo

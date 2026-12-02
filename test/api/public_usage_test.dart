@@ -154,6 +154,39 @@ void main() {
     expect(InteractionKind.select.name, 'select');
   });
 
+  testWidgets('GalleyNoteView só pela API pública: sem livro aberto, o '
+      'placeholder', (tester) async {
+    final controller = GalleyController();
+    addTearDown(controller.dispose);
+    const a = DocumentPosition(0, 0, 0, href: 'a.xhtml');
+    const note = ReaderNote(
+      id: '0:1',
+      referenceStart: a,
+      referenceEnd: a,
+      target: a,
+      anchorRect: Rect.zero,
+      detection: NoteDetection.semantic,
+    );
+    const placeholder = Key('placeholder');
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 280,
+            child: GalleyNoteView(
+              controller: controller,
+              note: note,
+              placeholder: const SizedBox(key: placeholder, height: 20),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(placeholder), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('marcações e seleção: highlights =, textBetween, selection, '
       'select e clearSelection só pela API pública', (tester) async {
     final book = (await tester.runAsync(_book))!;

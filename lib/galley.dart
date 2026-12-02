@@ -59,6 +59,8 @@ export 'src/features/reader/presentation/reader_events.dart'
 export 'src/features/reader/presentation/galley_controller.dart'
     show GalleyController;
 export 'src/features/reader/presentation/galley_reader.dart' show GalleyReader;
+export 'src/features/reader/presentation/note/galley_note_view.dart'
+    show GalleyNoteView;
 export 'src/features/reader/presentation/page/galley_page.dart'
     show PageGeometry, PageOverlay;
 export 'src/features/reader/presentation/page_transition.dart'

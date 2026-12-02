@@ -145,6 +145,94 @@ final class _Book {
   final Map<int, LayoutConfig> configs = {};
 
   bool failed = false;
+
+  /// O que o `GalleyNoteView` usa deste livro.
+  late final NoteLayoutKit noteKit;
+}
+
+/// O que o `GalleyNoteView` usa do livro aberto (interno): a sessão (o
+/// cache de fragmentos, os links), o texto de leitura, o agendador do
+/// livro (as fatias da nota), a fonte (paletas), as imagens, a pintura, o
+/// relógio e os diagnósticos, e um paginador de um capítulo só montado
+/// com as mesmas dependências do livro ([paginatorFor]).
+@internal
+final class NoteLayoutKit {
+  NoteLayoutKit._({
+    required this.session,
+    required this.readings,
+    required this.scheduler,
+    required this.source,
+    required this.images,
+    required this.paintFactory,
+    required this.clock,
+    required this.sink,
+    required this.bookLanguage,
+    required this._colorGeneration,
+    required this._config,
+    required this._paginatorFor,
+  });
+
+  /// A sessão do livro.
+  final ReaderSession session;
+
+  /// O texto de leitura (a tabela de links do capítulo da nota).
+  final ReadingCache readings;
+
+  /// O agendador do livro: a nota é paginada e montada nas fatias dele.
+  final LayoutScheduler scheduler;
+
+  /// A fonte de capítulos (a paleta da nota depois de uma troca de tema).
+  final ChapterSource source;
+
+  /// O cache de imagens do livro.
+  final DecodedImageCache images;
+
+  /// A fábrica dos parágrafos de pintura.
+  final PaintParagraphFactory paintFactory;
+
+  /// O relógio das fatias.
+  final LayoutClock clock;
+
+  /// Os diagnósticos do controller.
+  final DiagnosticSink sink;
+
+  /// Idioma do livro (`dc:language`).
+  final String? bookLanguage;
+
+  final int Function() _colorGeneration;
+  final LayoutConfig Function() _config;
+  final BookPaginator Function(NoteFragment, LayoutConfig) _paginatorFor;
+
+  /// A geração de cor da loja (0 até a primeira troca só de tema).
+  int get colorGeneration => _colorGeneration();
+
+  /// A configuração de layout do livro (a da vista na tela).
+  LayoutConfig get config => _config();
+
+  /// Um paginador de um capítulo só (o fragmento de [fragment]) com
+  /// [config], sobre as dependências do livro (medidor, hifenização,
+  /// fontes, recursos e tamanhos das imagens pelo worker). As margens do
+  /// `@page` da editora não valem na nota (só as de [config]).
+  BookPaginator paginatorFor(NoteFragment fragment, LayoutConfig config) =>
+      _paginatorFor(fragment, config);
+}
+
+/// [input] sem as margens do `@page` (a nota não é uma página do livro).
+ChapterInput _withoutPageMargins(ChapterInput input) {
+  final known = input.summary ?? ChapterSummary.of(input);
+  return ChapterInput(
+    document: input.document,
+    styled: input.styled,
+    boxes: input.boxes,
+    colors: input.colors,
+    styleEpoch: input.styleEpoch,
+    summary: ChapterSummary(
+      styleHash: known.styleHash,
+      nodeCount: known.nodeCount,
+      pageMargins: null,
+      rootFontSize: known.rootFontSize,
+    ),
+  );
 }
 
 /// Tentativas seguidas de aplicar preferências/layout que caem sem ser
@@ -501,6 +589,47 @@ class GalleyController extends ChangeNotifier
       environment: environment,
     );
     b.configs[0] = config;
+    b.noteKit = NoteLayoutKit._(
+      session: session,
+      readings: readings,
+      scheduler: scheduler,
+      source: source,
+      images: images,
+      paintFactory: _deps.paintFactory ?? const FlutterPaintParagraphFactory(),
+      clock: clock,
+      sink: _sink,
+      bookLanguage: book.metadata.languages.firstOrNull,
+      colorGeneration: () => store.colorGeneration,
+      config: () => _engine.shownLayoutConfig ?? paginator.config,
+      paginatorFor: (fragment, noteConfig) => BookPaginator(
+        chapterCount: 1,
+        provider: (_) async {
+          final spine = fragment.target.spineIndex;
+          try {
+            await pool.ensure(await source.languages(spine));
+          } on Object {
+            // Sem os idiomas: a nota sai sem hifenizar neles.
+          }
+          return _withoutPageMargins(fragment.input);
+        },
+        measurer: measurer,
+        config: noteConfig,
+        resources: source.resource,
+        imageSizes: (paths, _) => source.imageSizes(paths.toList()),
+        hyphenators: pool.lookup,
+        bookLanguage: book.metadata.languages.firstOrNull,
+        direction: book.spine.direction,
+        sink: _sink,
+        clock: clock,
+        fonts: FontRegistry(
+          _deps.fontLoader ?? const FlutterFontLoader(),
+          source.resource,
+          sink: _sink,
+          cache: _deps.fontCache ?? FontLoadCache.process,
+          digest: source.digest,
+        ),
+      ),
+    );
     b.subscriptions
       ..add(source.diagnostics.listen((d) => _onWorkerDiagnostic(token, d)))
       ..add(session.events.listen(_forward));
@@ -1108,6 +1237,12 @@ GalleyController debugGalleyController({
 /// O motor de [c] para os widgets do leitor.
 @internal
 ReaderEngine readerEngineOf(GalleyController c) => c._engine;
+
+/// O que o `GalleyNoteView` usa do livro aberto em [c] (`null` sem livro
+/// ou com o controller descartado).
+@internal
+NoteLayoutKit? readerNoteKitOf(GalleyController c) =>
+    c._disposed ? null : c._book?.noteKit;
 
 /// O paginador do livro aberto em [c] (testes e benchmark).
 @visibleForTesting
