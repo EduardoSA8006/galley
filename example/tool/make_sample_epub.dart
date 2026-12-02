@@ -104,16 +104,31 @@ String _nav() {
   );
 }
 
+/// Só o primeiro capítulo leva uma nota de rodapé e um link externo, para o
+/// exemplo mostrar o popup de nota e o aviso de link.
+String _intro(int i) => i == 0
+    ? '<p>${_chapters[i].$2}'
+          '<sup><a epub:type="noteref" id="r1" href="#n1">1</a></sup> '
+          'Veja também o <a href="https://example.com/galley">site do '
+          'projeto</a>.</p>'
+    : '<p>${_chapters[i].$2}</p>';
+
+String _notes(int i) => i == 0
+    ? '<aside epub:type="footnote" id="n1"><p>Uma nota de rodapé: o texto '
+          'que aparece no popup, com o mesmo tema do livro.</p></aside>'
+    : '';
+
 String _chapter(int i) => _xhtml(
   _chapters[i].$1,
-  '<h1>${_chapters[i].$1}</h1><p>${_chapters[i].$2}</p>'
+  '<h1>${_chapters[i].$1}</h1>${_intro(i)}'
   '<h2 id="s1">Seção ${i + 1}.1</h2>${_paragraphs(i, 0)}'
-  '<h2 id="s2">Seção ${i + 1}.2</h2>${_paragraphs(i, 1)}',
+  '<h2 id="s2">Seção ${i + 1}.2</h2>${_paragraphs(i, 1)}${_notes(i)}',
 );
 
 String _xhtml(String title, String body) =>
     '<?xml version="1.0" encoding="UTF-8"?>'
-    '<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR">'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops" lang="pt-BR">'
     '<head><title>$title</title></head><body>$body</body></html>';
 
 /// Zip mínimo, sem compressão (método 0), suficiente para o exemplo.

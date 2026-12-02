@@ -14,6 +14,15 @@ quem integra o pacote.
 - **Preferências**: modo (página, duas páginas, rolagem), tema (claro, sépia,
   escuro, personalizado), fonte, alinhamento, tamanho, entrelinha, letras,
   parágrafo e margem.
+- **Seleção e destaques**: long-press seleciona; o menu flutuante (acima do
+  `anchorRect`, escondido com `isAdjusting`) oferece Copiar, quatro cores de
+  fundo e sublinhado. Os destaques vivem em `highlightsProvider` (em memória)
+  e vão para `controller.highlights`; tocar num destaque (`HighlightTapped`)
+  abre uma folha com "Remover".
+- **Notas e links**: `NoteTapped` abre uma folha com o `GalleyNoteView` e
+  "Ir para a nota" (`goTo(note.target)`); o toque fora de link não chega ao
+  app, então quem fecha o balão é a barreira da folha. `InternalLinkTapped`
+  salta com `goTo`; `ExternalLinkTapped` mostra a URL num `SnackBar`.
 - **Posição salva** por livro (`DocumentPosition.toJson`/`fromJson`), em
   memória, atualizada a cada `PageChanged`.
 
@@ -44,4 +53,4 @@ flutter test                    # testes de widget
 flutter test integration_test/app_test.dart -d linux
 ```
 
-O livro de exemplo é gerado por `dart run tool/make_sample_epub.dart`.
+O livro de exemplo (com uma nota de rodapé e um link externo no capítulo 1) é gerado por `dart run tool/make_sample_epub.dart`.

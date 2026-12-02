@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'note_sheet.dart';
 import 'preferences_sheet.dart';
 import 'reader_bars.dart';
 import 'reader_providers.dart';
+import 'selection_menu.dart';
 import 'toc_sheet.dart';
 
 /// Tela de leitura: o `GalleyReader` com barras que somem, sumário e painel
@@ -58,14 +60,65 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
   }
 
   void _subscribe() {
-    // Arrastar ou rolar é leitura: as barras saem do caminho.
-    _events = widget.controller.events.listen((event) {
-      if (event is ReaderInteraction &&
-          (event.kind == InteractionKind.drag ||
-              event.kind == InteractionKind.scroll)) {
+    _events = widget.controller.events.listen(_onEvent);
+  }
+
+  void _onEvent(ReaderEvent event) {
+    switch (event) {
+      // Arrastar ou rolar é leitura: as barras saem do caminho.
+      case ReaderInteraction(:final kind)
+          when kind == InteractionKind.drag || kind == InteractionKind.scroll:
         ref.read(barsVisibleProvider.notifier).hide();
-      }
-    });
+      case HighlightTapped(:final ids):
+        unawaited(_openSheet(() => _showHighlightSheet(ids)));
+      case NoteTapped(:final note):
+        _showNote(note);
+      case InternalLinkTapped(:final target, :final fromNote):
+        if (fromNote) _closeNote();
+        unawaited(widget.controller.goTo(target));
+      case ExternalLinkTapped(:final uri):
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text('Link externo: $uri')));
+      default:
+        break;
+    }
+  }
+
+  /// A nota aberta; `null` com a folha fechada.
+  ValueNotifier<ReaderNote>? _note;
+
+  void _showNote(ReaderNote note) {
+    final open = _note;
+    if (open != null) {
+      // Uma nota dentro da nota troca o conteúdo da mesma folha.
+      open.value = note;
+      return;
+    }
+    final current = _note = ValueNotifier(note);
+    unawaited(
+      _openSheet(
+        () => showNoteSheet(
+          context,
+          controller: widget.controller,
+          current: current,
+        ),
+      ).whenComplete(() {
+        _note = null;
+        current.dispose();
+      }),
+    );
+  }
+
+  void _closeNote() {
+    if (_note != null) Navigator.of(context).maybePop();
+  }
+
+  Future<void> _showHighlightSheet(List<String> ids) {
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => HighlightSheet(ids: ids),
+    );
   }
 
   @override
@@ -87,10 +140,18 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
       children: [
         Positioned.fill(
           child: SafeArea(
-            child: GalleyReader(
-              controller: controller,
-              edgeTaps: const EdgeTapZones(),
-              onTap: (_) => ref.read(barsVisibleProvider.notifier).toggle(),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: GalleyReader(
+                    controller: controller,
+                    edgeTaps: const EdgeTapZones(),
+                    onTap: (_) =>
+                        ref.read(barsVisibleProvider.notifier).toggle(),
+                  ),
+                ),
+                SelectionMenu(controller: controller),
+              ],
             ),
           ),
         ),
@@ -119,6 +180,42 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
           child: RepaginatingIndicator(controller: controller),
         ),
       ],
+    );
+  }
+}
+
+/// Folha de um destaque tocado: o trecho e "Remover".
+class HighlightSheet extends ConsumerWidget {
+  /// Cria a folha para os destaques [ids] sob o toque.
+  const HighlightSheet({super.key, required this.ids});
+
+  /// Destaques sob o toque (podem se sobrepor).
+  final List<String> ids;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final all = ref.watch(highlightsProvider);
+    final shown = [
+      for (final h in all)
+        if (ids.contains(h.id)) h,
+    ];
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final h in shown)
+            ListTile(
+              title: Text(h.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: TextButton(
+                onPressed: () {
+                  ref.read(highlightsProvider.notifier).remove(h.id);
+                  if (shown.length == 1) Navigator.of(context).pop();
+                },
+                child: const Text('Remover'),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

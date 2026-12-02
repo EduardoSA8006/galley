@@ -71,6 +71,36 @@ class _Harness {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
+  Rect get readerRect =>
+      tester.getTopLeft(find.byType(GalleyReader)) &
+      tester.getSize(find.byType(GalleyReader));
+
+  /// Muda o modo de leitura e espera o leitor ficar pronto de novo.
+  Future<void> setMode(ReadingMode mode) async {
+    container
+        .read(readerSettingsProvider.notifier)
+        .update((s) => s.copyWith(mode: mode));
+    await until(() => controller.layout.mode == mode);
+    await until(() => state.status is ReaderReady && !state.isRepaginating);
+  }
+
+  /// Long-press no centro do texto e espera o menu de seleção.
+  Future<void> selectWord() async {
+    await tester.longPressAt(readerRect.center);
+    await until(
+      () =>
+          controller.selection.value != null &&
+          !controller.selection.value!.isAdjusting &&
+          find.byKey(const Key('selection-menu')).evaluate().isNotEmpty,
+    );
+  }
+
+  /// Toca em [at] (coordenada global) e deixa o evento chegar.
+  Future<void> tapAndWait(Offset at, bool Function() done) async {
+    await tester.tapAt(at);
+    await until(done);
+  }
+
   bool get barsVisible => container.read(barsVisibleProvider);
 
   Future<void> showBars() async {
@@ -202,4 +232,96 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final mode in ReadingMode.values) {
+    testWidgets('seleção, destaque e remoção no modo ${mode.name}', (
+      tester,
+    ) async {
+      final h = _Harness(tester);
+      await h.start();
+      await h.openReader();
+      if (mode != ReadingMode.singlePage) await h.setMode(mode);
+
+      await h.selectWord();
+      expect(find.byKey(const Key('selection-menu')), findsOneWidget);
+      expect(find.text('Copiar'), findsOneWidget);
+      final selection = h.controller.selection.value!;
+
+      await tester.tap(find.byKey(const Key('selection-color-66ffeb3b')));
+      await h.until(() => h.controller.highlights.length == 1);
+      await h.until(() => h.controller.selection.value == null);
+      await h.until(
+        () => find.byKey(const Key('selection-menu')).evaluate().isEmpty,
+      );
+      expect(h.controller.highlights.single.start, selection.start);
+      expect(
+        h.controller.highlights.single.style,
+        const HighlightStyle.background(0x66FFEB3B),
+      );
+
+      // Toca dentro do destaque: a folha com "Remover".
+      final rect = h.controller
+          .rectsFor(selection.start, selection.end)
+          .first
+          .center;
+      await h.tapAndWait(
+        h.readerRect.topLeft + rect,
+        () => find.text('Remover').evaluate().isNotEmpty,
+      );
+      await h.settleSheet();
+      await tester.tap(find.text('Remover'));
+      await h.until(() => h.controller.highlights.isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('sublinhar cria um destaque de sublinhado', (tester) async {
+    final h = _Harness(tester);
+    await h.start();
+    await h.openReader();
+    await h.selectWord();
+    await tester.tap(find.byKey(const Key('selection-underline')));
+    await h.until(() => h.controller.highlights.length == 1);
+    expect(
+      h.controller.highlights.single.style,
+      const HighlightStyle.underline(0xFFE53935),
+    );
+  });
+
+  testWidgets('tocar a chamada de nota abre a folha com o GalleyNoteView', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    await h.start();
+    await h.openReader();
+    // A chamada é o único nó de um caractere do 1o parágrafo: acha o nó
+    // varrendo `positionAt` (barato, sem toques) e toca no retângulo dele.
+    final r = h.readerRect;
+    await h.until(
+      () => h.controller.positionAt(r.size.center(Offset.zero)) != null,
+    );
+    Rect? call;
+    final seen = <int>{};
+    for (var y = 20.0; y < r.height / 2; y += 6) {
+      for (var x = 40.0; x < r.width - 40; x += 3) {
+        final p = h.controller.positionAt(Offset(x, y));
+        if (p == null || !seen.add(p.node)) continue;
+        final rects = h.controller.rectsFor(
+          DocumentPosition(p.spineIndex, p.node, 0),
+          DocumentPosition(p.spineIndex, p.node, 1),
+        );
+        // O sobrescrito é a menor caixa (fonte reduzida) do parágrafo.
+        if (rects.isNotEmpty &&
+            (call == null || rects.first.height < call.height)) {
+          call = rects.first;
+        }
+      }
+    }
+    expect(call, isNotNull);
+    await tester.tapAt(r.topLeft + call!.center);
+    await h.until(() => find.byType(GalleyNoteView).evaluate().isNotEmpty);
+    await h.settleSheet();
+    expect(find.text('Ir para a nota'), findsOneWidget);
+    expect(find.byType(GalleyNoteView), findsOneWidget);
+  });
 }
