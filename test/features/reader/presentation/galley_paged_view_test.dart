@@ -622,7 +622,13 @@ void main() {
           );
         }
         await g.up(timeStamp: const Duration(milliseconds: 20));
-        await tester.pump(const Duration(milliseconds: 30));
+        // O primeiro quadro só dá a partida na mola; os 100 ms seguintes a
+        // andam. Pela regra da página mais próxima, o arremesso que pega
+        // a virada anterior antes da metade a desfaz (a referência é a de
+        // origem): com 100 ms entre arremessos (10 por segundo), cada
+        // virada já passou da metade e cada arremesso anda uma página.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
         await r.h.driver.pump(frames: 3);
         await tester.pump();
       }
@@ -634,15 +640,17 @@ void main() {
         greaterThan(1),
       );
       expect(r.shown, [r.h.currentPage]);
-      // Um arremesso que pega a virada anterior no meio parte de onde a
-      // página está: a sessão volta à que saía (um `PageChanged(gesture)`
-      // legítimo) e o arremesso a completa de novo. Os `PageChanged`
-      // formam uma cadeia de vizinhas que termina na página atual.
       final gestures = [
         for (final c in r.changes)
           if (c.origin == PageChangeOrigin.gesture) c.page,
       ];
-      expect(gestures, isNotEmpty);
+      // Cada arremesso anda uma página (a partir da mais próxima, quando
+      // pega a virada anterior no meio).
+      expect(
+        gestures.length,
+        r.h.currentPage!.local + 4 * r.h.currentPage!.spine,
+      );
+      // E os PageChanged(gesture) andam de uma em uma página até a atual.
       var page = 1;
       for (final g in gestures) {
         expect((g - page).abs(), 1, reason: 'salto em $gestures');

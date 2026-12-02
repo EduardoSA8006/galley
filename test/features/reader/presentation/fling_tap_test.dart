@@ -118,6 +118,21 @@ final class _Rig {
     await g.up(timeStamp: t);
   }
 
+  /// Arremesso de [dx] px a [speed] px/s em 4 passos.
+  Future<void> fling(double dx, double speed) async {
+    const steps = 4;
+    final dt = (dx.abs() / steps / speed * 1e6).round();
+    final g = await tester.createGesture();
+    await g.down(const Offset(_w / 2, 300), timeStamp: Duration.zero);
+    for (var i = 1; i <= steps; i++) {
+      await g.moveBy(
+        Offset(dx / steps, 0),
+        timeStamp: Duration(microseconds: dt * i),
+      );
+    }
+    await g.up(timeStamp: Duration(microseconds: dt * steps));
+  }
+
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox());
     h.controller.dispose();
@@ -271,6 +286,80 @@ void main() {
       await tester.pumpAndSettle();
       expect(r.h.state.page, 3);
       expect(r.gestureChanges, hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('arremesso numa virada com p ≥ 0,5 anda uma página a partir '
+        'da de destino: duas à frente da origem', (tester) async {
+      final r = await _Rig.open(tester);
+      expect(r.h.state.page, 1);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await r.fling(-120, 6000);
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 3);
+      // Sem voltar à origem: um só PageChanged(gesture), o do arremesso.
+      expect(r.gestureChanges.map((c) => c.page), [3]);
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('arremesso curto numa virada com p ≥ 0,5 (a de destino ainda '
+        'atrás do dedo): duas à frente, sem salto', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 120));
+      final x0 = r.leftOf(const PageKey(0, 1, 0))!;
+      // Passou da metade, mas falta mais do que o arremesso anda.
+      expect(x0, greaterThan(130));
+      expect(x0, lessThan(_w / 2));
+      await r.fling(-120, 6000);
+      await tester.pump();
+      // A virada nova parte de onde a página estava (menos o dedo), com
+      // a anterior à mostra: nada de salto.
+      expect(r.leftOf(const PageKey(0, 1, 0)), closeTo(x0 - 120, 2));
+      await tester.pump(const Duration(milliseconds: 16));
+      final x1 = r.leftOf(const PageKey(0, 1, 0))!;
+      expect(x1, lessThan(x0 - 120));
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 3);
+      expect(r.gestureChanges.map((c) => c.page), [3]);
+      await r.close();
+    });
+
+    testWidgets('arremesso numa virada com p < 0,5 anda uma página a partir '
+        'da de origem', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 30));
+      await r.fling(-120, 6000);
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 2);
+      expect(r.gestureChanges.map((c) => c.page), [1, 2]);
+      await r.close();
+    });
+
+    testWidgets('arraste numa virada com p ≥ 0,5 parte da posição da '
+        'animação, com a de destino como base', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      final x0 = r.leftOf(const PageKey(0, 1, 0));
+      expect(x0, isNotNull);
+      expect(x0, greaterThan(2));
+      expect(x0, lessThan(_w / 2));
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      await g.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      expect(r.leftOf(const PageKey(0, 1, 0)), closeTo(x0! - 30, 2));
+      // A sessão ficou na de destino (a mais próxima): nada de voltar.
+      expect(r.h.state.page, 2);
+      expect(r.gestureChanges, isEmpty);
+      await g.up();
+      await tester.pumpAndSettle();
       await r.close();
     });
 
