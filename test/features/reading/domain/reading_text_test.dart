@@ -182,6 +182,24 @@ void main() {
       );
     });
 
+    test('callIsSuperscript: todo o texto do link em sobrescrito', () {
+      final c = _build(
+        '<p>a<a href="#n1"><sup>1</sup></a> b'
+        '<a href="#n1"> <span style="vertical-align:super">2</span> </a> c'
+        '<a href="#n1">3 <sup>a</sup></a> d'
+        '<a href="#n1"><sup>4</sup><span style="display:none">x</span></a>'
+        '</p><p id="n1">Nota.</p>',
+      );
+      final as = c.tree.elementsNamed(Namespaces.xhtml, 'a');
+      expect(
+        [for (final a in as) callIsSuperscript(c.tree, c.styled, a)],
+        [true, true, false, true],
+      );
+      // A faixa do papel é a do link inteiro (com os espaços dele).
+      expect(_rolesText(c.text, TextRole.noteRef).take(2), ['1', ' 2 ']);
+      expect(_rolesText(c.text, TextRole.link), contains('3 a'));
+    });
+
     test('ruby: rubyAnnotation na anotação', () {
       final c = _build('<p><ruby>漢<rt>かん</rt></ruby></p>');
       expect(_rolesText(c.text, TextRole.rubyAnnotation), ['かん']);

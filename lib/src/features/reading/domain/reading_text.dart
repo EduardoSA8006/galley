@@ -221,7 +221,8 @@ int _displayOf(StyledDocument styled, int style) {
 }
 
 /// `true` se a chamada [element] está em sobrescrito: ela ou um ancestral
-/// até o bloco é `<sup>` ou tem `vertical-align: super`.
+/// até o bloco é `<sup>` ou tem `vertical-align: super`, ou todo o texto
+/// visível dela está dentro de descendentes assim (`<a><sup>1</sup></a>`).
 bool callIsSuperscript(DocumentTree tree, StyledDocument styled, int element) {
   final styles = styled.elementStyles;
   for (
@@ -229,22 +230,70 @@ bool callIsSuperscript(DocumentTree tree, StyledDocument styled, int element) {
     el >= 0 && tree.kindOf(el) == NodeKind.element;
     el = tree.parentOf(el)
   ) {
-    final style = el < styles.length ? styles[el] : -1;
+    final style = styles[el];
     if (el != element &&
         style >= 0 &&
         isBlockLevelDisplay(_displayOf(styled, style))) {
+      break;
+    }
+    if (_isSuperscriptElement(tree, styled, el)) return true;
+  }
+  return _textAllSuperscript(tree, styled, element);
+}
+
+/// `true` se [el] é `<sup>` ou tem `vertical-align: super`.
+bool _isSuperscriptElement(DocumentTree tree, StyledDocument styled, int el) {
+  if (tree.namespaceOf(el) == Namespaces.xhtml &&
+      tree.localNameOf(el) == 'sup') {
+    return true;
+  }
+  final style = styled.elementStyles[el];
+  if (style < 0) return false;
+  final v = styled.styles[style][PropertyId.verticalAlign];
+  return v is CssKeyword && v.id == CssKeywords.superKeyword;
+}
+
+final RegExp _nonBlank = RegExp(r'\S');
+
+/// `true` se todo o texto visível (não branco, fora de `display: none`) de
+/// [element] está dentro de descendentes em sobrescrito
+/// (`<a><sup>1</sup></a>`), e há algum.
+bool _textAllSuperscript(
+  DocumentTree tree,
+  StyledDocument styled,
+  int element,
+) {
+  final styles = styled.elementStyles;
+  final end = subtreeEnd(tree, element);
+  var any = false;
+  var n = element + 1;
+  while (n < end) {
+    if (tree.kindOf(n) == NodeKind.element) {
+      final style = styles[n];
+      if (style >= 0 && _displayOf(styled, style) == CssKeywords.none) {
+        n = subtreeEnd(tree, n);
+        continue;
+      }
+      if (_isSuperscriptElement(tree, styled, n)) {
+        // Texto desta subárvore está em sobrescrito.
+        final subEnd = subtreeEnd(tree, n);
+        for (var t = n + 1; t < subEnd; t++) {
+          if (tree.kindOf(t) == NodeKind.text &&
+              _nonBlank.hasMatch(tree.textOf(t))) {
+            any = true;
+            break;
+          }
+        }
+        n = subEnd;
+        continue;
+      }
+    } else if (tree.kindOf(n) == NodeKind.text &&
+        _nonBlank.hasMatch(tree.textOf(n))) {
       return false;
     }
-    if (tree.namespaceOf(el) == Namespaces.xhtml &&
-        tree.localNameOf(el) == 'sup') {
-      return true;
-    }
-    if (style >= 0) {
-      final v = styled.styles[style][PropertyId.verticalAlign];
-      if (v is CssKeyword && v.id == CssKeywords.superKeyword) return true;
-    }
+    n++;
   }
-  return false;
+  return any;
 }
 
 /// Monta o [ReadingText] do capítulo [spine] a partir da árvore, do estilo
