@@ -28,12 +28,14 @@ import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:meta/meta.dart' show internal;
 
 /// A mola da virada por arraste (a do `ScrollPhysics`).
@@ -99,6 +101,7 @@ class GalleyPagedView extends StatefulWidget {
     this.onTap,
     this.overlays = const [],
     this.turnDuration = const Duration(milliseconds: 280),
+    this.selection,
   });
 
   /// O controller do leitor.
@@ -106,6 +109,10 @@ class GalleyPagedView extends StatefulWidget {
 
   /// A área do leitor (já saneada: finita e ≥ 0).
   final Size size;
+
+  /// Os gestos de seleção do leitor: a vista informa quando está numa
+  /// virada (alças escondidas, long-press ignorado).
+  final SelectionGestures? selection;
 
   /// A transição das viradas.
   final PageTransition transition;
@@ -211,6 +218,14 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   void dispose() {
     // Fora da árvore: nada desta vista segue na tela para os ganchos.
     _session?.clearViewGeometry();
+    final selection = widget.selection;
+    if (selection != null && (_dragging || _turn != null)) {
+      // Saiu no meio de uma virada: as alças não ficam escondidas por ela
+      // (depois do quadro, fora da finalização da árvore).
+      SchedulerBinding.instance.addPostFrameCallback(
+        (_) => selection.viewMoving = false,
+      );
+    }
     _unlisten(widget.controller);
     _anim.dispose();
     super.dispose();
@@ -538,15 +553,18 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
   void _onTapUp(TapUpDetails details) {
     if (_swallowTap) {
-      // O toque assentou uma virada: não vira outra nem vai ao app.
+      // O toque assentou uma virada: não vira outra nem vai ao app; com
+      // seleção ativa, também a limpa (ruling F22, spec §8.4).
       _swallowTap = false;
-      _interact(InteractionKind.tap);
+      final session = _interact(InteractionKind.tap);
+      if (session != null) clearActiveSelection(session);
       return;
     }
     final session = _interact(InteractionKind.tap);
     final p = details.localPosition;
-    // Uma marcação tocada fica com o toque, antes das bordas (spec §8.4).
-    if (session != null && session.tapHighlight(p)) return;
+    // Seleção ativa, link/nota e marcação ficam com o toque antes das
+    // bordas e do app (spec §8.4).
+    if (session != null && readerContentTaps(session).handle(p)) return;
     final zones = widget.edgeTaps;
     final width = widget.size.width;
     if (zones != null && session != null && width > 0) {
@@ -1057,6 +1075,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _geometryQueued = false;
       if (!mounted) return;
+      // Antes da geometria: quem a ouve (a alça segura) sabe se a vista
+      // ainda está virando.
+      widget.selection?.viewMoving = _dragging || _turn != null;
       final session = _session;
       final root = context.findRenderObject();
       if (session == null || root is! RenderBox || !root.attached) return;

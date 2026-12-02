@@ -47,11 +47,13 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
+import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 
 /// As faixas da rolagem de uma geração de layout: a extensão dos capítulos
@@ -845,10 +847,15 @@ class GalleyScrollView extends StatefulWidget {
     required this.controller,
     this.overlays = const [],
     this.onTap,
+    this.selection,
   });
 
   /// O controller do livro.
   final GalleyController controller;
+
+  /// Os gestos de seleção do leitor: a vista lhes dá a posição de rolagem
+  /// (a autorrolagem da alça).
+  final SelectionGestures? selection;
 
   /// Camadas do SP7, pintadas em cada faixa.
   final List<PageOverlay> overlays;
@@ -914,6 +921,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// voltou do cache sem página pronta).
   bool _debugHideContent = false;
 
+  /// A posição de rolagem do `Scrollable` (a que os gestos de seleção
+  /// receberam).
+  ScrollPosition? _position;
+
   RenderGalleyScrollSliver? get _render =>
       _sliverKey.currentContext?.findRenderObject()
           as RenderGalleyScrollSliver?;
@@ -937,6 +948,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   void dispose() {
     // Fora da árvore: nada desta vista segue na tela para os ganchos.
     _session?.clearViewGeometry();
+    final selection = widget.selection;
+    if (selection != null && identical(selection.scrollPosition, _position)) {
+      selection.scrollPosition = null;
+    }
     _detach();
     super.dispose();
   }
@@ -1279,13 +1294,19 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         behavior: HitTestBehavior.translucent,
         onTapUp: (d) {
           if (_stoppedFling) {
-            _session?.reportInteraction(InteractionKind.scroll);
+            // O toque só parou a rolagem; com seleção ativa, também a limpa
+            // (como o que assenta uma virada, ruling F22).
+            final session = _session;
+            session?.reportInteraction(InteractionKind.scroll);
+            if (session != null) clearActiveSelection(session);
             return;
           }
           final session = _session;
           session?.reportInteraction(InteractionKind.tap);
-          // Uma marcação tocada fica com o toque (spec §8.4).
-          if (session != null && session.tapHighlight(d.localPosition)) {
+          // Seleção ativa, link/nota e marcação ficam com o toque antes do
+          // app (spec §8.4).
+          if (session != null &&
+              readerContentTaps(session).handle(d.localPosition)) {
             return;
           }
           widget.onTap?.call(d.localPosition);
@@ -1310,6 +1331,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
                 offset: offset,
                 slivers: [_sliver(engine)],
               );
+              if (offset is ScrollPosition) {
+                _position = offset;
+                widget.selection?.scrollPosition = offset;
+              }
               return offset is ScrollPosition
                   ? _ScrollAccessibility(
                       key: _semanticsKey,

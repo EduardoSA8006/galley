@@ -8,6 +8,8 @@ library;
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
+
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -28,6 +30,7 @@ import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/reading/presentation/selection_model.dart';
@@ -66,6 +69,11 @@ final class _CachedGeometry {
   _CachedGeometry(this.content, this.geometry);
   final PageContent content;
   final PageGeometry geometry;
+}
+
+/// Avisa quem ouve (a geometria das vistas mudou).
+final class _Ping extends ChangeNotifier {
+  void ping() => notifyListeners();
 }
 
 /// Um pedido de navegação ainda não atendido: a partir de [base] (ou da
@@ -147,7 +155,9 @@ final class _NoPages extends _Resolution {
 /// (`clampToChapter`, com o texto do [ReadingCache]) e o guarda em
 /// [selection]; [marks] a desenha e [onSelectionChanged] recebe a
 /// [ReaderSelection] publicada (texto do `ReadingText`, âncora por
-/// [unionRect]), recalculada quando as páginas na tela mudam.
+/// [unionRect]), recalculada quando as páginas na tela mudam. O long-press
+/// usa [selectWordAt] (a palavra partida pela hifenização sai inteira) e
+/// as alças acompanham [geometryChanges]; [layoutPending] as esconde.
 final class ReaderSession {
   /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
   /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
@@ -274,6 +284,7 @@ final class ReaderSession {
   List<PageKey> _mountNeighbors = const [];
 
   List<(PageKey, ui.Rect)> _geometry = const [];
+  final _Ping _geometryChanges = _Ping();
 
   /// A geometria de cada página consultada, enquanto o snapshot dela é o
   /// mesmo (ver [geometryOf]).
@@ -415,17 +426,42 @@ final class ReaderSession {
   /// As vistas registram onde cada página está na área do leitor (para
   /// os ganchos do SP7).
   void setViewGeometry(List<(PageKey page, ui.Rect rectInViewport)> pages) {
+    if (_disposed) return;
+    final changed = !_sameList(pages, _geometry);
     _geometry = List.unmodifiable(pages);
     _queueSelectionAnchor();
+    if (changed) _geometryChanges.ping();
+  }
+
+  /// Avisa quando a geometria registrada pelas vistas muda (as alças da
+  /// seleção acompanham as páginas na tela).
+  Listenable get geometryChanges => _geometryChanges;
+
+  /// A tela ainda mostra uma configuração de layout que já não é a pedida
+  /// (repaginando, reconfigurando ou com a página da geração nova por
+  /// vir): as alças da seleção ficam escondidas.
+  bool get layoutPending {
+    if (_disposed) return true;
+    final current = _current;
+    return _paused ||
+        _state.isRepaginating ||
+        (current != null && current.generation != _generation);
   }
 
   /// A vista saiu da árvore (`dispose`): nada mais está na tela até outra
   /// registrar. As vistas registram depois do quadro, então a que entra
   /// numa troca de modo registra depois de a que sai limpar.
   void clearViewGeometry() {
+    final had = _geometry.isNotEmpty;
     _geometry = const [];
     _geometryCache.clear();
     _queueSelectionAnchor();
+    // A vista sai no `dispose` (árvore travada): o aviso vai depois.
+    if (had && !_disposed) {
+      scheduleMicrotask(() {
+        if (!_disposed) _geometryChanges.ping();
+      });
+    }
   }
 
   /// A geometria da página [key], guardada enquanto o snapshot dela na loja
@@ -515,6 +551,125 @@ final class ReaderSession {
     }
     return null;
   }
+
+  /// Long-press (SP7 7a, §8.3): seleciona a palavra sob [viewportPoint]
+  /// (a de [wordAt]) com [adjusting] e devolve o par selecionado; `null`
+  /// (nada muda) fora das páginas, sem texto ou em espaço. Uma palavra
+  /// partida pela hifenização no fim de uma linha — também com a outra
+  /// metade na página vizinha — sai inteira: as metades se juntam pelo
+  /// texto de leitura do capítulo. Nunca lança.
+  ({DocumentPosition start, DocumentPosition end})? selectWordAt(
+    ui.Offset viewportPoint, {
+    bool adjusting = true,
+  }) {
+    if (_disposed) return null;
+    try {
+      for (final (key, rect) in _geometry.reversed) {
+        if (!_inRect(rect, viewportPoint)) continue;
+        final content = _pages.snapshotOf(key)?.content;
+        if (content == null) continue;
+        final local = viewportPoint - rect.topLeft;
+        final word = wordRangeAtPoint(content, local.dx, local.dy);
+        if (word == null) return null;
+        final breaks = _hyphenBreaks(content);
+        final after = breaks.contains(word.end);
+        final before =
+            breaks.contains(word.start) ||
+            (word.start == content.start &&
+                _hyphenBreaks(_previousPage(key)).contains(word.start));
+        return _select(
+          word.start,
+          word.end,
+          adjusting: adjusting,
+          extend: after || before ? _wholeWord : null,
+        );
+      }
+    } on Object {
+      return null;
+    }
+    return null;
+  }
+
+  /// O ponto logo depois de cada quebra de linha com hífen inserido de
+  /// [page]: a posição do caractere do documento que continua a palavra na
+  /// linha seguinte (o fim da primeira metade).
+  static List<DocumentPosition> _hyphenBreaks(PageContent? page) {
+    if (page == null) return const [];
+    final out = <DocumentPosition>[];
+    final spine = page.start.spineIndex;
+    for (var i = 0; i < page.paragraphs.length; i++) {
+      final source = page.sourceOf(i);
+      if (source == null || !source.hyphen) continue;
+      final map = source.map;
+      // O `-` é o último caractere medido; o último antes dele que vem do
+      // documento fecha a primeira metade.
+      for (var k = page.paragraphs[i].spec.text.length - 2; k >= 0; k--) {
+        final o = k - source.delta;
+        if (o < 0 || o >= map.length) break;
+        if (!map.fromDocument(o)) continue;
+        final end = map.sourceEndAt(o);
+        out.add(DocumentPosition(spine, end.node, end.offset));
+        break;
+      }
+    }
+    return out;
+  }
+
+  /// O conteúdo da página antes de [key] no mesmo capítulo (o snapshot
+  /// montado ou a página pronta no paginador), ou `null`.
+  PageContent? _previousPage(PageKey key) {
+    if (key.local <= 0) return null;
+    final previous = PageKey(key.spine, key.local - 1, key.generation);
+    final own = _pages.snapshotOf(previous)?.content;
+    if (own != null) return own;
+    final n = _globalOf(previous);
+    return n == null ? null : _paginator.pageIfReady(n);
+  }
+
+  /// Caractere de palavra: letra, marca ou dígito (sem espaço, pontuação
+  /// nem hífen).
+  static final RegExp _wordChar = RegExp(r'[\p{L}\p{M}\p{N}]', unicode: true);
+
+  /// A palavra inteira em volta de [a]..[b] no texto de leitura (que não
+  /// tem os hífens da hifenização nem o U+00AD): estendida pelos caracteres
+  /// de palavra contíguos dos dois lados. Os dois, e não só o da quebra:
+  /// um medidor que separa palavras nos U+00AD de candidatos da linha (o
+  /// falso; o ICU os ignora, UAX #29 WB4) daria só o pedaço até a quebra.
+  static (DocumentPosition, DocumentPosition) _wholeWord(
+    ReadingText text,
+    DocumentPosition a,
+    DocumentPosition b,
+  ) {
+    if (a.spineIndex != text.spine || b.spineIndex != text.spine) {
+      return (a, b);
+    }
+    final chars = text.text;
+    bool word(int i) => _wordChar.hasMatch(chars[i]);
+    final from = text.offsetOf(b);
+    var o = from;
+    while (o < chars.length && word(o)) {
+      o++;
+    }
+    if (o > from) {
+      final last = text.positionAt(o - 1);
+      b = DocumentPosition(text.spine, last.node, last.offset + 1);
+    }
+    o = text.offsetOf(a);
+    while (o > 0 && word(o - 1)) {
+      o--;
+    }
+    return (text.positionAt(o), b);
+  }
+
+  /// O fim do capítulo [spine]: depois do último nó (o `text.end` do texto
+  /// de leitura).
+  DocumentPosition chapterEndOf(int spine) => _withHref(
+    DocumentPosition(
+      spine,
+      _paginator.nodeCountOf(spine) ?? _unknownChapterEnd,
+      0,
+    ),
+  );
 
   /// A posição do documento sob [viewportPoint] (coordenadas da área do
   /// leitor), pela última geometria registrada; `null` se o ponto não cai
@@ -680,25 +835,47 @@ final class ReaderSession {
     DocumentPosition b, {
     bool adjusting = false,
   }) {
+    _select(a, b, adjusting: adjusting);
+  }
+
+  /// [select] com as pontas passadas antes por [extend] (com o texto do
+  /// capítulo). Devolve o par selecionado (o texto estava no cache) ou o
+  /// pedido (à espera do texto); `null` sem [ReadingCache].
+  ({DocumentPosition start, DocumentPosition end})? _select(
+    DocumentPosition a,
+    DocumentPosition b, {
+    required bool adjusting,
+    (DocumentPosition, DocumentPosition) Function(
+      ReadingText text,
+      DocumentPosition a,
+      DocumentPosition b,
+    )?
+    extend,
+  }) {
     final readings = _readings;
-    if (_disposed || readings == null) return;
+    if (_disposed || readings == null) return null;
     final token = ++_selectionToken;
     if (a > b) (a, b) = (b, a);
     final reading = readings.peek(a.spineIndex);
     if (reading != null) {
+      if (extend != null) (a, b) = extend(reading.text, a, b);
       _applySelection(reading, a, b, adjusting: adjusting);
-      return;
+      final start = selection.start;
+      final end = selection.end;
+      return start == null || end == null ? null : (start: start, end: end);
     }
     unawaited(
       readings.get(a.spineIndex).then(
         (reading) {
           if (_disposed || token != _selectionToken) return;
+          if (extend != null) (a, b) = extend(reading.text, a, b);
           _applySelection(reading, a, b, adjusting: adjusting);
         },
         // Sem texto (livro fechado, falha do worker): não seleciona.
         onError: (Object _) {},
       ),
     );
+    return (start: a, end: b);
   }
 
   /// Sem seleção (e um `select` à espera do texto é largado).
@@ -832,8 +1009,9 @@ final class ReaderSession {
     _repaginatingTimer?.cancel();
     _geometry = const [];
     _geometryCache.clear();
-    // As vistas podem ainda ouvir o pintor até reconstruírem: ele fica
-    // vivo (sem `dispose`), mas não pede mais texto.
+    // As vistas podem ainda ouvir o pintor (e as alças, a geometria) até
+    // reconstruírem: ficam vivos (sem `dispose`), mas o pintor não pede
+    // mais texto.
     marks.onPending = null;
     selection.removeListener(_syncSelectionMarks);
     _request?.complete(false);

@@ -1,0 +1,735 @@
+// Gestos de seleção (Task 14): long-press na palavra (também a partida
+// pela hifenização), estender segurando, alças com troca de papéis,
+// travessia de páginas (paginada, lado a lado) e autorrolagem, sempre
+// dentro do capítulo; alças escondidas na virada e na repaginação; o toque
+// com seleção ativa só limpa; `enableSelection: false` desliga tudo.
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+
+import '../../../support/controller_harness.dart';
+import '../../../support/reader_fixture.dart';
+import '../../../support/real_fonts.dart';
+import '../../../support/scheduler_rig.dart' show kRigCss;
+
+const double _w = 448;
+const double _h = 624;
+const Offset _center = Offset(_w / 2, _h / 2);
+const GalleyLayout _spread = GalleyLayout(
+  mode: ReadingMode.spread,
+  spreadGap: 20,
+);
+const GalleyLayout _scroll = GalleyLayout(mode: ReadingMode.scroll);
+
+/// PNG 1 × 1 (a imagem dos testes de `<img>`).
+const List<int> _png = [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+  0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+  0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+final class _Rig {
+  _Rig(this.tester, this.h, this.taps);
+
+  final WidgetTester tester;
+  final ControllerHarness h;
+  final List<Offset> taps;
+
+  GalleyController get c => h.controller;
+  ReaderSession get session => h.engine.session!;
+
+  static Future<_Rig> open(
+    WidgetTester tester, {
+    EpubBook? book,
+    int chapters = 2,
+    int lines = 100,
+    GalleyLayout layout = const GalleyLayout(),
+    bool enableSelection = true,
+    TextMeasurer? measurer,
+  }) async {
+    tester.view
+      ..physicalSize = const Size(_w, _h)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final b =
+        book ??
+        (await tester.runAsync(
+          () => readerBook(
+            chapters: chapters,
+            linesPerChapter: lines,
+            css: kRigCss,
+          ),
+        ))!;
+    final taps = <Offset>[];
+    final h = ControllerHarness(layout: layout, measurer: measurer)
+      ..settler = tester.pump;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: GalleyReader(
+          controller: h.controller,
+          edgeTaps: const EdgeTapZones(),
+          onTap: taps.add,
+          enableSelection: enableSelection,
+        ),
+      ),
+    );
+    await h.openReady(b);
+    final r = _Rig(tester, h, taps);
+    await r.settle();
+    expect(h.state.status, isA<ReaderReady>());
+    return r;
+  }
+
+  Future<void> settle() async {
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+      await h.drain();
+    }
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  /// O primeiro nó de texto do capítulo [spine] que começa com [prefix].
+  int textNode(int spine, [String prefix = 'aaaa']) {
+    final tree = readerPaginatorOf(c)!.treeOf(spine)!;
+    for (var n = 0; n < tree.nodeCount; n++) {
+      if (tree.kindOf(n) == NodeKind.text &&
+          tree.textOf(n).startsWith(prefix)) {
+        return n;
+      }
+    }
+    throw StateError('sem nó "$prefix"');
+  }
+
+  /// O centro da caixa de `[a, b)` na tela.
+  Offset centerOf(DocumentPosition a, DocumentPosition b) =>
+      c.rectsFor(a, b).first.center;
+
+  /// O centro da palavra que começa em [k] do nó [n] (palavras de 4).
+  Offset word(int n, int k, {int spine = 0}) => centerOf(
+    DocumentPosition(spine, n, k),
+    DocumentPosition(spine, n, k + 4),
+  );
+
+  /// Long-press em [p] e solta.
+  Future<void> longPress(Offset p) async {
+    await tester.longPressAt(p);
+    await tester.pumpAndSettle();
+  }
+
+  ReadingText text(int spine) => h.engine.readings!.peek(spine)!.text;
+
+  Finder get handles => find.byType(SelectionHandle);
+
+  /// A alça de início ([isStart]) ou de fim na tela.
+  Offset handle({required bool isStart}) => tester.getCenter(
+    find.byWidgetPredicate((w) => w is SelectionHandle && w.isStart == isStart),
+  );
+
+  List<ReaderInteraction> get selects => [
+    for (final e in h.events.whereType<ReaderInteraction>())
+      if (e.kind == InteractionKind.select) e,
+  ];
+
+  /// Segura a alça ([isStart]) pela metade de cima do alvo (a de baixo de
+  /// uma alça na última linha sai da tela) e leva o dedo a [to] em passos;
+  /// devolve o gesto (ainda segurando).
+  Future<TestGesture> grab({required bool isStart, required Offset to}) async {
+    final from = handle(isStart: isStart) - const Offset(0, 16);
+    final g = await tester.startGesture(from);
+    const steps = 8;
+    for (var i = 1; i <= steps; i++) {
+      await g.moveTo(Offset.lerp(from, to, i / steps)!);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    return g;
+  }
+
+  /// Bombeia [d] em quadros de 16 ms (a autorrolagem anda por quadro).
+  Future<void> frames(Duration d) async {
+    var t = Duration.zero;
+    while (t < d) {
+      await tester.pump(const Duration(milliseconds: 16));
+      t += const Duration(milliseconds: 16);
+    }
+  }
+}
+
+/// Livro de um capítulo com `extraordinariamente de …` hifenizável (`pt`).
+Future<EpubBook> _hyphenBook(
+  WidgetTester tester,
+) async => (await tester.runAsync(
+  () => readerBook(
+    chapters: 1,
+    css: 'body{margin:0} p{margin:0; hyphens:auto}',
+    body: (_) =>
+        '<p lang="pt">${List.generate(700, (i) => i.isEven ? 'extraordinariamente' : 'de').join(' ')}</p>',
+  ),
+))!;
+
+/// As quebras com hífen inserido de [page]: a posição que continua a
+/// palavra na linha seguinte.
+List<DocumentPosition> _breaks(PageContent page) {
+  final out = <DocumentPosition>[];
+  for (var i = 0; i < page.paragraphs.length; i++) {
+    final s = page.sourceOf(i);
+    if (s == null || !s.hyphen) continue;
+    final dash = page.paragraphs[i].spec.text.length - 1;
+    final end = s.map.sourceEndAt(dash - 1 - s.delta);
+    out.add(DocumentPosition(page.start.spineIndex, end.node, end.offset));
+  }
+  return out;
+}
+
+void main() {
+  test('constantes da travessia', () {
+    expect(kHandleEdgeBand, 24);
+    expect(kHandleEdgeDwell, const Duration(milliseconds: 500));
+    expect(kAutoScrollZone, 48);
+    expect(kHandleTarget, 48);
+  });
+
+  group('long-press', () {
+    testWidgets('latino: a palavra, evento select, alças ao soltar', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      final s = r.c.selection.value!;
+      expect(s.text, 'aaaa');
+      expect(
+        (s.start, s.end),
+        (DocumentPosition(0, n, 5), DocumentPosition(0, n, 9)),
+      );
+      expect(s.isAdjusting, isFalse);
+      expect(r.selects, hasLength(1));
+      expect(r.taps, isEmpty);
+      expect(r.handles, findsNWidgets(2));
+      await r.close();
+    });
+
+    testWidgets('segurar e arrastar estende; isAdjusting até soltar; alças '
+        'só depois', (tester) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      final g = await tester.startGesture(r.word(n, 0));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(r.c.selection.value!.text, 'aaaa');
+      expect(r.c.selection.value!.isAdjusting, isTrue);
+      expect(r.handles, findsNothing);
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(const Offset(50, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final s = r.c.selection.value!;
+      expect(s.start, DocumentPosition(0, n, 0));
+      expect(s.end.offset, greaterThan(20));
+      expect(s.isAdjusting, isTrue);
+      expect(r.handles, findsNothing);
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value!.isAdjusting, isFalse);
+      expect(r.c.selection.value!.end, s.end);
+      expect(r.handles, findsNWidgets(2));
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 1, reason: 'o long-press vence o arraste');
+      await r.close();
+    });
+
+    testWidgets('arraste horizontal antes do long-press vira, sem seleção', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      final g = await tester.startGesture(r.word(n, 100));
+      for (var i = 0; i < 10; i++) {
+        await g.moveBy(const Offset(-30, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 600));
+      await g.up();
+      await r.settle();
+      expect(r.h.state.page, 2);
+      expect(r.c.selection.value, isNull);
+      expect(r.selects, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('sem texto: margem, entre as páginas do lado a lado e '
+        'durante a virada → nada, sem onTap', (tester) async {
+      var r = await _Rig.open(tester);
+      await r.longPress(const Offset(6, _h / 2));
+      expect(r.c.selection.value, isNull);
+      // Durante a virada (next do app animando).
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.longPressAt(_center);
+      await r.settle();
+      expect(r.c.selection.value, isNull);
+      expect(r.taps, isEmpty);
+      expect(r.selects, isEmpty);
+      expect(tester.takeException(), isNull);
+      await r.close();
+
+      r = await _Rig.open(tester, layout: _spread, lines: 30);
+      final geometry = r.session.viewGeometry;
+      expect(geometry, hasLength(2));
+      final gap = (geometry[0].$2.right + geometry[1].$2.left) / 2;
+      await r.longPress(Offset(gap, _h / 2));
+      expect(r.c.selection.value, isNull);
+      expect(r.taps, isEmpty);
+      expect(tester.takeException(), isNull);
+      await r.close();
+    });
+
+    testWidgets('numa <img>: (img, 0) até o fim do elemento, texto vazio', (
+      tester,
+    ) async {
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: '$kRigCss img{display:block; width:200px; height:100px}',
+          body: (_) => '<p>aaaa bbbb</p><img src="i.png" alt=""/><p>cccc</p>',
+          extra: {'OEBPS/i.png': _png},
+        ),
+      ))!;
+      final r = await _Rig.open(tester, book: book);
+      final tree = readerPaginatorOf(r.c)!.treeOf(0)!;
+      final img = [
+        for (var n = 0; n < tree.nodeCount; n++)
+          if (tree.kindOf(n) == NodeKind.element &&
+              tree.localNameOf(n) == 'img')
+            n,
+      ].single;
+      final box = r.c.rectsFor(
+        DocumentPosition(0, img, 0),
+        DocumentPosition(0, img + 1, 0),
+      );
+      expect(box, isNotEmpty);
+      await r.longPress(box.first.center);
+      final s = r.c.selection.value!;
+      expect(s.start, DocumentPosition(0, img, 0));
+      // O fim do elemento (o `sourceEndAt`: o nó depois da subárvore), que o
+      // `select` canoniza no próximo ponto visível — o mesmo ponto do texto.
+      final text = r.text(0);
+      expect(
+        s.end,
+        text.positionAt(text.offsetOf(DocumentPosition(0, img + 1, 0))),
+      );
+      expect(s.end > s.start, isTrue);
+      expect(s.text, '');
+      await r.close();
+      // O prazo da decodificação da imagem (que nunca chega no relógio
+      // falso).
+      await tester.pump(const Duration(seconds: 11));
+    });
+
+    testWidgets('enableSelection: false — segurar não seleciona e nenhuma '
+        'alça aparece (nem com select do app)', (tester) async {
+      final r = await _Rig.open(tester, enableSelection: false);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      expect(r.c.selection.value, isNull);
+      expect(r.selects, isEmpty);
+      r.c.select(DocumentPosition(0, n, 0), DocumentPosition(0, n, 4));
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value!.text, 'aaaa');
+      expect(r.handles, findsNothing);
+      await r.close();
+    });
+  });
+
+  group('palavra hifenizada', () {
+    testWidgets('as duas metades na mesma página: segurar em qualquer uma '
+        'seleciona a palavra inteira', (tester) async {
+      final r = await _Rig.open(tester, book: await _hyphenBook(tester));
+      final key = r.session.currentPage!;
+      final page = r.h.engine.pages!.snapshotOf(key)!.content;
+      final breaks = _breaks(page);
+      expect(breaks.length, greaterThan(3), reason: 'sem hífen inserido');
+      final b = breaks[1];
+      final before = DocumentPosition(0, b.node, b.offset - 1);
+      // Primeira metade: o caractere antes do hífen.
+      await r.longPress(r.centerOf(before, b));
+      expect(r.c.selection.value!.text, 'extraordinariamente');
+      r.c.clearSelection();
+      // Segunda metade: o primeiro caractere da linha seguinte (a caixa de
+      // baixo; o "-" inserido vale o mesmo ponto).
+      final after = DocumentPosition(0, b.node, b.offset + 1);
+      final rects = r.c.rectsFor(b, after)
+        ..sort((x, y) => x.top.compareTo(y.top));
+      await r.longPress(rects.last.center);
+      expect(r.c.selection.value!.text, 'extraordinariamente');
+      await r.close();
+    });
+
+    testWidgets('a outra metade na página seguinte: também a palavra inteira', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, book: await _hyphenBook(tester));
+      // A primeira página cuja última linha parte com hífen.
+      DocumentPosition? cut;
+      for (var i = 0; i < 12 && cut == null; i++) {
+        final key = r.session.currentPage!;
+        final page = r.h.engine.pages!.snapshotOf(key)!.content;
+        final next = r.session.visiblePages.single.end;
+        for (final b in _breaks(page)) {
+          if (b == next) cut = b;
+        }
+        if (cut == null) {
+          await r.h.run(r.c.next);
+          await r.settle();
+        }
+      }
+      expect(cut, isNotNull, reason: 'nenhuma página parte palavra no fim');
+      final b = cut!;
+      await r.longPress(
+        r.centerOf(DocumentPosition(0, b.node, b.offset - 1), b),
+      );
+      var s = r.c.selection.value!;
+      expect(s.text, 'extraordinariamente');
+      expect(s.end > b, isTrue, reason: 'a seleção entra na página seguinte');
+      r.c.clearSelection();
+
+      await r.h.run(r.c.next);
+      await r.settle();
+      expect(r.session.visiblePages.single.start, b);
+      await r.longPress(
+        r.centerOf(b, DocumentPosition(0, b.node, b.offset + 1)),
+      );
+      s = r.c.selection.value!;
+      expect(s.text, 'extraordinariamente');
+      expect(s.start < b, isTrue, reason: 'a seleção volta à página anterior');
+      await r.close();
+    });
+  });
+
+  group('medidor real (ICU)', () {
+    for (final (name, text) in [
+      ('CJK', '我们今天在图书馆里读了一本很有意思的书。'),
+      ('hebraico', 'שלום עולם זהו ספר טוב מאוד לקריאה'),
+    ]) {
+      testWidgets('$name: a palavra contém o ponto', (tester) async {
+        await loadRealFonts();
+        final book = (await tester.runAsync(
+          () => readerBook(
+            chapters: 1,
+            css: kRigCss,
+            body: (_) => '<p>$text</p>',
+          ),
+        ))!;
+        final r = await _Rig.open(
+          tester,
+          book: book,
+          measurer: const FlutterTextMeasurer(),
+        );
+        final n = r.textNode(0, text.substring(0, 2));
+        for (final k in [2, 7]) {
+          final at = DocumentPosition(0, n, k);
+          final p = r.centerOf(at, DocumentPosition(0, n, k + 1));
+          final under = r.c.positionAt(p)!;
+          await r.longPress(p);
+          final s = r.c.selection.value!;
+          expect(
+            s.start <= under && under < s.end,
+            isTrue,
+            reason: '$s ∌ $under',
+          );
+          expect(s.text, isNotEmpty);
+          r.c.clearSelection();
+        }
+        await r.close();
+      });
+    }
+  });
+
+  group('alças', () {
+    testWidgets('a alça de início além da de fim troca as pontas', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 55));
+      final first = r.c.selection.value!;
+      expect(
+        (first.start, first.end),
+        (DocumentPosition(0, n, 55), DocumentPosition(0, n, 59)),
+      );
+      final selects = r.selects.length;
+      // Três linhas abaixo da palavra.
+      final g = await r.grab(
+        isStart: true,
+        to: r.handle(isStart: true) + const Offset(0, 3 * 19.2),
+      );
+      expect(r.c.selection.value!.isAdjusting, isTrue);
+      await g.up();
+      await tester.pumpAndSettle();
+      final s = r.c.selection.value!;
+      expect(s.start, first.end);
+      expect(s.end.offset, greaterThan(first.end.offset + 100));
+      expect(s.isAdjusting, isFalse);
+      expect(r.selects.length, selects + 1);
+      expect(r.h.state.page, 1, reason: 'a alça não vira página');
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('escondidas durante a virada de next() e durante '
+        'isRepaginating; voltam depois', (tester) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      expect(r.handles, findsNWidgets(2));
+      unawaited(r.c.next());
+      await r.h.drain();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(r.handles, findsNothing);
+      await r.settle();
+      unawaited(r.c.previous());
+      await r.h.drain();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(r.handles, findsNothing);
+      await r.settle();
+      expect(r.handles, findsNWidgets(2));
+
+      r.c.preferences = const ReaderPreferences(
+        fontSize: Preference(24, policy: PreferencePolicy.force),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(r.h.state.isRepaginating, isTrue);
+      expect(r.handles, findsNothing);
+      await r.settle();
+      expect(r.h.state.isRepaginating, isFalse);
+      expect(r.handles, findsNWidgets(2));
+      expect(r.c.selection.value!.text, 'aaaa');
+      await r.close();
+    });
+  });
+
+  group('travessia', () {
+    testWidgets('paginada: alça a 10 px da borda direita por 600 ms vira; a '
+        'seleção começa na página anterior', (tester) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      // Última linha da primeira página (30 linhas de 50 caracteres).
+      await r.longPress(r.word(n, 29 * 50 + 10));
+      final start = r.c.selection.value!.start;
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(_w - 10, r.handle(isStart: false).dy),
+      );
+      await r.frames(const Duration(milliseconds: 600));
+      expect(r.h.currentPage!.local, 1);
+      expect(r.h.pageChanges.last.origin, PageChangeOrigin.gesture);
+      // A virada assenta; a alça segue na página nova (sem segunda virada).
+      await r.frames(const Duration(milliseconds: 300));
+      await g.up();
+      await tester.pumpAndSettle();
+      final s = r.c.selection.value!;
+      final page = r.session.visiblePages.single;
+      expect(page.key.local, 1);
+      expect(s.start, start);
+      expect(s.start < page.start, isTrue);
+      expect(s.end > page.start, isTrue);
+      expect(s.end.spineIndex, 0);
+      expect(s.isAdjusting, isFalse);
+      await r.close();
+    });
+
+    testWidgets('última página do capítulo: não vira e o fim vai a '
+        'text.end', (tester) async {
+      // 40 linhas: duas páginas por capítulo.
+      final r = await _Rig.open(tester, lines: 40);
+      await r.h.run(r.c.next);
+      await r.settle();
+      expect(r.h.currentPage!.local, 1);
+      expect(r.h.state.pagesLeftInChapter, 0);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 31 * 50 + 10));
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(_w - 10, r.handle(isStart: false).dy),
+      );
+      await r.frames(const Duration(milliseconds: 700));
+      expect(r.h.currentPage!.local, 1);
+      expect(r.h.currentPage!.spine, 0);
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value!.end, r.text(0).end);
+      // E para trás, na primeira página: o início do capítulo.
+      await r.h.run(r.c.previous);
+      await r.settle();
+      r.c.select(DocumentPosition(0, n, 50), DocumentPosition(0, n, 54));
+      await tester.pumpAndSettle();
+      final back = await r.grab(
+        isStart: true,
+        to: Offset(10, r.handle(isStart: true).dy),
+      );
+      await r.frames(const Duration(milliseconds: 700));
+      expect(r.h.currentPage!.local, 0);
+      await back.up();
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value!.start, r.text(0).positionAt(0));
+      expect(r.c.selection.value!.end, DocumentPosition(0, n, 54));
+      await r.close();
+    });
+
+    testWidgets('lado a lado: alça da página da esquerda para a da direita '
+        'sem virar', (tester) async {
+      final r = await _Rig.open(tester, layout: _spread);
+      final pages = r.session.visiblePages;
+      expect(pages, hasLength(2));
+      final right = pages.firstWhere((p) => p.rect.left > 0);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 0));
+      final g = await r.grab(isStart: false, to: right.rect.center);
+      await r.frames(const Duration(milliseconds: 700));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.h.currentPage!.local, 0);
+      final s = r.c.selection.value!;
+      expect(s.start, DocumentPosition(0, n, 0));
+      expect(s.end > right.start, isTrue);
+      expect(
+        r.h.pageChanges.where((e) => e.origin == PageChangeOrigin.gesture),
+        isEmpty,
+      );
+      await r.close();
+    });
+
+    testWidgets('rolagem: alça a 10 px do fim por 500 ms rola; o fim não '
+        'sai do capítulo', (tester) async {
+      final r = await _Rig.open(tester, layout: _scroll, lines: 60);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 50));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final before = position.pixels;
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(r.handle(isStart: false).dx, _h - 10),
+      );
+      await r.frames(const Duration(milliseconds: 500));
+      expect(position.pixels, greaterThan(before + 100));
+      expect(r.c.selection.value!.end.spineIndex, 0);
+      // Até a fronteira: para nela, com o fim no fim do capítulo 0.
+      await r.frames(const Duration(seconds: 3));
+      final stopped = position.pixels;
+      await r.frames(const Duration(milliseconds: 200));
+      expect(position.pixels, stopped);
+      expect(r.c.selection.value!.end.spineIndex, 0);
+      await g.up();
+      await tester.pumpAndSettle();
+      final s = r.c.selection.value!;
+      expect(s.start, DocumentPosition(0, n, 50));
+      expect(s.end.spineIndex, 0);
+      expect(s.end, r.text(0).end);
+      expect(s.text.length, greaterThan(1000));
+      await r.close();
+    });
+  });
+
+  group('toque', () {
+    testWidgets('com seleção ativa: limpa, sem onTap nem borda; o seguinte '
+        'vai ao onTap', (tester) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      expect(r.c.selection.value, isNotNull);
+      // Na borda direita: não vira.
+      await tester.tapAt(const Offset(_w - 10, _h / 2));
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value, isNull);
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 1);
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, [_center]);
+      await r.close();
+    });
+
+    testWidgets('F22: o toque que pega a virada assenta e limpa a seleção, '
+        'sem onTap', (tester) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value, isNull);
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 2);
+      await r.close();
+    });
+
+    testWidgets('rolagem: com seleção ativa o toque só limpa', (tester) async {
+      final r = await _Rig.open(tester, layout: _scroll);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      expect(r.c.selection.value!.text, 'aaaa');
+      expect(r.handles, findsNWidgets(2));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value, isNull);
+      expect(r.taps, isEmpty);
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, [_center]);
+      await r.close();
+    });
+  });
+
+  testWidgets('a página da seleção: alças na tela só com as pontas '
+      'visíveis', (tester) async {
+    final r = await _Rig.open(tester);
+    final n = r.textNode(0);
+    r.c.select(DocumentPosition(0, n, 5), DocumentPosition(0, n, 9));
+    await tester.pumpAndSettle();
+    expect(r.handles, findsNWidgets(2));
+    final rect = r.c
+        .rectsFor(DocumentPosition(0, n, 5), DocumentPosition(0, n, 9))
+        .single;
+    expect(r.handle(isStart: true).dx, closeTo(rect.left, 0.01));
+    expect(r.handle(isStart: false).dx, closeTo(rect.right, 0.01));
+    await r.h.run(r.c.next);
+    await r.settle();
+    expect(r.handles, findsNothing);
+    expect(find.byType(GalleyPage), findsOneWidget);
+    await r.close();
+  });
+}
