@@ -8,9 +8,11 @@ import 'package:galley/src/engine.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/restyle.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 
@@ -144,17 +146,23 @@ typedef DocumentStyler = StyledDocument Function(
   ParsedDocument document,
 );
 
-/// Estilizador padrão: `styleDocument` na página do paginador
-/// ([kWidePageWidth] × [kWidePageHeight]) e sem preferências do leitor.
+/// Estilizador padrão: o casamento e o `restyle` na página do paginador
+/// ([kWidePageWidth] × [kWidePageHeight]), sem preferências do leitor e com
+/// as notas de rodapé referidas fora do fluxo (`linkPass(...).hiddenNotes`,
+/// como a produção): a conservação do texto de leitura as exclui dos dois
+/// lados.
 StyledDocument defaultDocumentStyler(
   BookStyleContext context,
   ParsedDocument document,
-) => styleDocument(
-  context,
-  document,
-  const StyleEnvironment(
-    pageWidth: kWidePageWidth,
-    pageHeight: kWidePageHeight,
+) => restyle(
+  matchDocument(
+    context,
+    document,
+    const StyleEnvironment(
+      pageWidth: kWidePageWidth,
+      pageHeight: kWidePageHeight,
+    ),
+    hiddenNodes: linkPass(document.tree, path: document.path).hiddenNotes,
   ),
   ReaderPreferences.none,
 );
@@ -293,6 +301,10 @@ final class WideReport {
   int get conservationExceptions =>
       results.fold(0, (s, r) => s + r.pagination.exceptions);
 
+  /// Capítulos em que o texto de leitura não se conserva nas páginas.
+  int get textFailures =>
+      results.fold(0, (s, r) => s + r.pagination.textFailures);
+
   /// Diagnósticos `layout.oversizedContent`, somando todos os livros.
   int get oversized => results.fold(0, (s, r) => s + r.pagination.oversized);
 
@@ -330,6 +342,7 @@ final class WideReport {
       ('conservation-violations', conservationViolations),
       ('conservation-books', booksWithViolations),
       ('conservation-exceptions', conservationExceptions),
+      ('text-failures', textFailures),
       ('oversized-content', oversized),
     ])
       'wide/$id': [
@@ -353,6 +366,7 @@ final class WideReport {
       'páginas: $pages; conservação: $conservationChecked capítulos, '
       '$conservationViolations falha(s) em $booksWithViolations livro(s), '
       '$conservationExceptions exceção(ões); '
+      'texto de leitura fora das páginas: $textFailures capítulo(s); '
       'layout.oversizedContent: $oversized',
     );
     // Só o número do livro e as contagens: o motivo de cada falha traz

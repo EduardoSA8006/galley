@@ -20,6 +20,9 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
 
 /// Largura da página do `wide` (a dos testes e dos benchmarks de layout).
 const double kWidePageWidth = 448;
@@ -44,6 +47,7 @@ final class BookPagination {
     this.violatingChapters = 0,
     this.exceptions = 0,
     this.oversized = 0,
+    this.textFailures = 0,
   });
 
   /// Total de páginas do livro.
@@ -64,6 +68,10 @@ final class BookPagination {
 
   /// Diagnósticos `layout.oversizedContent` do livro.
   final int oversized;
+
+  /// Capítulos em que o texto do documento nas páginas difere do
+  /// `ReadingText` (`textConserved`).
+  final int textFailures;
 }
 
 /// Pagina [chapters] (os documentos do spine já estilizados) de [book];
@@ -74,8 +82,13 @@ typedef BookPaginate = Future<BookPagination> Function(
   Map<String, Uint8List> resources,
 );
 
-/// Resultado da conferência de um capítulo: falhas e faltas aceitas.
-typedef ChapterCheckResult = ({int violations, int exceptions});
+/// Resultado da conferência de um capítulo: falhas, faltas aceitas e
+/// falha de conservação do texto (0 ou 1: `textConserved`).
+typedef ChapterCheckResult = ({
+  int violations,
+  int exceptions,
+  int textFailures,
+});
 
 /// Confere o capítulo [chapter] paginado em [pages] (congeladas), com os
 /// diagnósticos do layout dele ([diagnostics]).
@@ -85,7 +98,10 @@ typedef ChapterCheck = ChapterCheckResult Function(
   List<Diagnostic> diagnostics,
 );
 
-/// Conferência padrão: o verificador de conservação na página do `wide`.
+/// Conferência padrão: o verificador de conservação na página do `wide` e a
+/// conservação do texto de leitura (`textConserved`) com o `ReadingText` do
+/// capítulo (as notas ocultas saem dos dois lados: o estilizador do `wide`
+/// as esconde pelo mesmo `linkPass`).
 ChapterCheckResult conservationCheck(
   ChapterInput chapter,
   List<PageContent> pages,
@@ -101,9 +117,18 @@ ChapterCheckResult conservationCheck(
     viewportWidth: kWidePageWidth,
     viewportHeight: kWidePageHeight,
   );
+  final links = linkPass(chapter.document.tree, path: chapter.document.path);
+  final reading = buildReadingText(
+    0,
+    chapter.document.tree,
+    chapter.styled,
+    links,
+  );
+  final text = textConserved(pages, reading, chapter.document.tree);
   return (
     violations: report.violations.length,
     exceptions: report.exceptions.length,
+    textFailures: text.ok ? 0 : 1,
   );
 }
 
@@ -167,6 +192,7 @@ Future<BookPagination> paginateBook(
   var violatingChapters = 0;
   var exceptions = 0;
   var checked = 0;
+  var textFailures = 0;
   final total = paginator.index.length;
   var n = 0;
   for (var c = 0; c < chapters.length; c++) {
@@ -187,6 +213,7 @@ Future<BookPagination> paginateBook(
     violations += r.violations;
     if (r.violations > 0) violatingChapters++;
     exceptions += r.exceptions;
+    textFailures += r.textFailures;
   }
   return BookPagination(
     pages: total,
@@ -194,6 +221,7 @@ Future<BookPagination> paginateBook(
     violations: violations,
     violatingChapters: violatingChapters,
     exceptions: exceptions,
+    textFailures: textFailures,
     oversized: sink.diagnostics
         .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
         .length,

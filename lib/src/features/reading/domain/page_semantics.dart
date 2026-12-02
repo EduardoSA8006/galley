@@ -37,9 +37,12 @@
 /// ("imagem") em cada ilustração só atrapalha a leitura corrida.
 library;
 
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:meta/meta.dart';
 
 /// Uma parte do texto de leitura de uma página.
 sealed class SemanticsPart {
@@ -115,7 +118,14 @@ final class ImagePart extends SemanticsPart {
 ///
 /// Partes só com espaço saem. Um parágrafo ou item com índice fora da
 /// página é ignorado (nada lança).
-List<SemanticsPart> pageSemanticsParts(PageContent page) {
+List<SemanticsPart> pageSemanticsParts(PageContent page) =>
+    _semanticsParts(page, null);
+
+/// Um trecho contíguo do texto do documento numa página: o primeiro
+/// caractere dele em ([node], [offset]) do documento.
+typedef _DocRun = ({int node, int offset, String text});
+
+List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
   final out = <SemanticsPart>[];
   // Os marcadores de lista visíveis: cada um vai na frente da linha com a
   // mesma linha de base (a primeira do item); o que não acha linha é lido
@@ -143,7 +153,9 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
   void flush() {
     final p = pending;
     pending = null;
-    if (p != null) p.emit(out);
+    if (p == null) return;
+    p.emit(out);
+    if (runs != null) runs.addAll(p.docRuns);
   }
 
   for (final item in page.items) {
@@ -301,6 +313,29 @@ final class _Pending {
   /// medido novo continua esta leitura.
   bool open = false;
 
+  /// Os trechos contíguos do texto do documento (para a conservação).
+  final List<_DocRun> docRuns = [];
+  int _runNode = -1;
+  int _runOffset = 0;
+  StringBuffer? _run;
+
+  void _docUnit(int u, int node, int offset) {
+    var r = _run;
+    if (r == null) {
+      r = _run = StringBuffer();
+      _runNode = node;
+      _runOffset = offset;
+    }
+    r.writeCharCode(u);
+  }
+
+  void _docBreak() {
+    final r = _run;
+    if (r == null) return;
+    _run = null;
+    docRuns.add((node: _runNode, offset: _runOffset, text: r.toString()));
+  }
+
   /// Acrescenta [text] com a origem [fromDocument].
   void write(String text, {required bool fromDocument}) {
     for (var k = 0; k < text.length; k++) {
@@ -331,6 +366,8 @@ final class _Pending {
         continue;
       }
       if (u == _objectReplacement) {
+        // Uma caixa (ruby, `sup`): o texto dela vem em outro parágrafo.
+        _docBreak();
         hyphen = false;
         continue;
       }
@@ -339,7 +376,15 @@ final class _Pending {
         hyphen = true;
         continue;
       }
-      _unit(u, source != null && source.map.fromDocument(k - source.delta));
+      final fromDocument =
+          source != null && source.map.fromDocument(k - source.delta);
+      _unit(u, fromDocument);
+      if (fromDocument) {
+        final o = k - source.delta;
+        _docUnit(u, source.map.nodeAt(o), source.map.nodeOffsetAt(o));
+      } else {
+        _docBreak();
+      }
       hyphen = false;
       space = _isSpace(u);
     }
@@ -349,6 +394,7 @@ final class _Pending {
   /// As partes da leitura em [out]: sem os brancos das bordas da leitura
   /// inteira e sem trechos vazios.
   void emit(List<SemanticsPart> out) {
+    _docBreak();
     final runs = [for (final (doc, b) in _runs) (doc, b.toString())];
     var lo = 0;
     var hi = runs.length;
@@ -383,3 +429,128 @@ const int _objectReplacement = 0xFFFC;
 
 bool _isSpace(int u) =>
     u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D || u == 0xA0;
+
+/// Separador provisório entre trechos no texto das páginas: casa com um
+/// espaço do [ReadingText] ou com nenhum (a linha que termina num hífen
+/// suave junta a palavra; o branco da borda de uma leitura sai do trecho).
+const String _boundary = '\u0001';
+
+final RegExp _blankRun = RegExp('[\\s\u0001]+');
+
+/// Conservação do texto (spec SP7 §10): o texto do documento que as
+/// [pages] mostram, em ordem, é o do [text] do capítulo.
+///
+/// Lado das páginas: só o texto com origem no documento (o de
+/// [TextPart.fromDocument] em [pageSemanticsParts]: sem marcador de lista,
+/// conteúdo gerado nem a anotação de ruby, que não tem mapa). Lado do [text]: sem U+FFFC e sem
+/// as faixas [TextRole.rubyAnnotation]. As notas ocultas ficam fora dos
+/// dois lados por construção. Nos dois: U+FFFC fora, toda sequência de
+/// brancos num espaço, aparas nas bordas e `toUpperCase()` (assim
+/// `text-transform` e `ß` ≡ `SS` batem).
+///
+/// Os trechos do lado das páginas entram em ordem do documento (pela
+/// posição do primeiro caractere, via `SourceMap`): o texto de um ruby, de
+/// um `sup` ou de um float vem em parágrafo próprio, fora da ordem em que a
+/// página os lê. A fronteira entre trechos casa com um espaço ou com
+/// nenhum: o hífen suave de uma linha termina a página sem deixar o
+/// espaço para a palavra que continua na seguinte.
+///
+/// `ok` se os dois lados são iguais; senão `at` é o primeiro índice
+/// divergente do texto esperado normalizado e `expected`/`actual` mostram
+/// 40 caracteres de cada lado dele (`¦` marca uma fronteira de leitura no
+/// lado das páginas). [tree] é o do capítulo (reservado).
+@internal
+({bool ok, int at, String expected, String actual}) textConserved(
+  List<PageContent> pages,
+  ReadingText text,
+  DocumentTree tree,
+) {
+  final expected = _normalize(_readingSide(text), ' ');
+  final actual = _normalize(_pagesSide(pages), _boundary);
+  var i = 0;
+  var j = 0;
+  while (i < expected.length || j < actual.length) {
+    if (j < actual.length && actual[j] == _boundary) {
+      if (i < expected.length && expected[i] == ' ') i++;
+      j++;
+      continue;
+    }
+    if (i < expected.length &&
+        j < actual.length &&
+        expected.codeUnitAt(i) == actual.codeUnitAt(j)) {
+      i++;
+      j++;
+      continue;
+    }
+    return (
+      ok: false,
+      at: i,
+      expected: _window(expected, i),
+      actual: _window(actual, j).replaceAll(_boundary, '¦'),
+    );
+  }
+  return (ok: true, at: -1, expected: '', actual: '');
+}
+
+String _window(String s, int at) =>
+    s.substring((at - 40).clamp(0, s.length), (at + 40).clamp(0, s.length));
+
+/// O [text] sem as anotações de ruby.
+String _readingSide(ReadingText text) {
+  final out = StringBuffer();
+  var from = 0;
+  for (final r in text.roles) {
+    if (r.role != TextRole.rubyAnnotation) continue;
+    if (r.start > from) out.write(text.text.substring(from, r.start));
+    if (r.end > from) from = r.end;
+  }
+  if (from < text.text.length) out.write(text.text.substring(from));
+  return out.toString();
+}
+
+/// O texto do documento das [pages], em ordem do documento: os trechos
+/// contíguos (um por leitura, partidos por caixa em linha) ordenados pela
+/// posição do primeiro caractere — a base de um ruby, um `sup` ou um float
+/// vêm em outro parágrafo, depois ou antes do que os cerca. [_boundary]
+/// entre os trechos.
+String _pagesSide(List<PageContent> pages) {
+  final runs = <_DocRun>[];
+  for (final page in pages) {
+    _semanticsParts(page, runs);
+  }
+  final order = [for (var i = 0; i < runs.length; i++) i]
+    ..sort((a, b) {
+      final x = runs[a];
+      final y = runs[b];
+      if (x.node != y.node) return x.node - y.node;
+      return x.offset != y.offset ? x.offset - y.offset : a - b;
+    });
+  final out = StringBuffer();
+  for (final i in order) {
+    out
+      ..write(_boundary)
+      ..write(runs[i].text);
+  }
+  return out.toString();
+}
+
+/// Sem U+FFFC, brancos (e [_boundary]) colapsados em [gap] (o espaço, ou o
+/// separador se a corrida só tem separador), sem as bordas, em maiúsculas.
+String _normalize(String s, String gap) {
+  final clean = s.replaceAll('\uFFFC', '');
+  final collapsed = clean.replaceAllMapped(_blankRun, (m) {
+    final run = m[0]!;
+    return run.replaceAll(_boundary, '').isNotEmpty ? ' ' : gap;
+  });
+  var a = 0;
+  var b = collapsed.length;
+  bool edge(int k) => collapsed[k] == ' ' || collapsed[k] == _boundary;
+  while (a < b && edge(a)) {
+    a++;
+  }
+  while (b > a && edge(b - 1)) {
+    b--;
+  }
+  // O `toUpperCase` do Dart não expande `ß`; o layout expande (`SS`).
+  return collapsed.substring(a, b).toUpperCase().replaceAll('ß', 'SS');
+}
