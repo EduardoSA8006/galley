@@ -176,6 +176,22 @@ void main() {
     }
   });
 
+  test('seleção (7a): selection, select e clearSelection no controller e '
+      'selectionColor/enableSelection no GalleyReader, estáveis', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final reader = exported['GalleyReader']! as InterfaceElement;
+    final members = <Element>[
+      controller.getters.firstWhere((g) => g.name == 'selection'),
+      controller.methods.firstWhere((m) => m.name == 'select'),
+      controller.methods.firstWhere((m) => m.name == 'clearSelection'),
+      reader.fields.firstWhere((f) => f.name == 'selectionColor'),
+      reader.fields.firstWhere((f) => f.name == 'enableSelection'),
+    ];
+    for (final e in members) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
   test('nenhum tipo interno aparece numa assinatura pública', () {
     final exportedElements = exported.values.toSet();
     final problems = <String>[];

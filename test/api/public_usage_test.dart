@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
@@ -153,9 +154,8 @@ void main() {
     expect(InteractionKind.select.name, 'select');
   });
 
-  testWidgets('marcações: highlights = e textBetween só pela API pública', (
-    tester,
-  ) async {
+  testWidgets('marcações e seleção: highlights =, textBetween, selection, '
+      'select e clearSelection só pela API pública', (tester) async {
     final book = (await tester.runAsync(_book))!;
     final controller = GalleyController(
       layout: const GalleyLayout(margins: PageInsets.all(24)),
@@ -169,7 +169,11 @@ void main() {
         textDirection: TextDirection.ltr,
         child: MediaQuery(
           data: const MediaQueryData(size: Size(400, 600)),
-          child: GalleyReader(controller: controller),
+          child: GalleyReader(
+            controller: controller,
+            selectionColor: const Color(0x663390FF),
+            enableSelection: false,
+          ),
         ),
       ),
     );
@@ -213,6 +217,19 @@ void main() {
     );
     expect(excerpt, hasLength(3));
     expect('palavra', contains(excerpt!.trim()));
+
+    // Seleção pelo app (com os gestos desligados): texto e âncora.
+    final selection = controller.selection;
+    expect(selection, isA<ValueListenable<ReaderSelection?>>());
+    expect(selection.value, isNull);
+    controller.select(end, start);
+    await until(() => selection.value != null);
+    expect(selection.value!.start, start);
+    expect(selection.value!.text, excerpt);
+    expect(selection.value!.anchorRect, isNot(Rect.zero));
+    expect(selection.value!.isAdjusting, isFalse);
+    controller.clearSelection();
+    expect(selection.value, isNull);
 
     // Fecha dentro do teste: nenhuma fatia do agendador fica pendente.
     controller.dispose();

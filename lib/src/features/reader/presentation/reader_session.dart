@@ -29,6 +29,8 @@ import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
+import 'package:galley/src/features/reading/presentation/reader_selection.dart';
+import 'package:galley/src/features/reading/presentation/selection_model.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 /// Uma página na tela (SP7 7a): onde ela está na área do leitor e o
@@ -140,6 +142,12 @@ final class _NoPages extends _Resolution {
 /// da troca ou chega depois (`arrived`); até lá não são desenhadas nem
 /// tocáveis, e a pintura pede o texto (`get`). Cada marcação que muda de
 /// lugar dá um `reading.positionOutOfText`, uma vez por lista.
+///
+/// **Seleção** (SP7 7a, §8.3): [select] corta o par ao capítulo do início
+/// (`clampToChapter`, com o texto do [ReadingCache]) e o guarda em
+/// [selection]; [marks] a desenha e [onSelectionChanged] recebe a
+/// [ReaderSelection] publicada (texto do `ReadingText`, âncora por
+/// [unionRect]), recalculada quando as páginas na tela mudam.
 final class ReaderSession {
   /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
   /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
@@ -155,6 +163,7 @@ final class ReaderSession {
     this._onViewChanged,
     DiagnosticSink? sink,
     ReadingCache? readings,
+    this._onSelectionChanged,
     this.repaginatingDelay = kRepaginatingDelay,
   }) : _readings = readings,
        _scheduler = scheduler,
@@ -168,16 +177,34 @@ final class ReaderSession {
       pages.changes.listen((_) {
         _pruneGeometry();
         _evaluate();
+        _queueSelectionAnchor();
       }),
       if (readings != null) readings.arrived.listen(_onReadingArrived),
     ];
     marks.onPending = _requestReading;
+    selection.addListener(_syncSelectionMarks);
   }
 
   final ReadingCache? _readings;
 
   /// As marcações e a seleção que as vistas pintam.
   final MarksPainter marks = MarksPainter();
+
+  /// A seleção corrente (posições já cortadas ao capítulo).
+  final SelectionModel selection = SelectionModel();
+
+  final void Function(ReaderSelection? selection)? _onSelectionChanged;
+
+  /// O texto da seleção corrente (do `ReadingText`).
+  String _selectionText = '';
+
+  /// Conta os pedidos de seleção: um `select` que espera o texto do
+  /// capítulo é largado se outro `select` ou `clearSelection` chegou.
+  int _selectionToken = 0;
+
+  /// A última seleção publicada.
+  ReaderSelection? _publishedSelection;
+  bool _anchorQueued = false;
 
   /// Capítulos cujo texto foi pedido para ajustar marcações.
   final Set<int> _readingRequested = {};
@@ -389,6 +416,7 @@ final class ReaderSession {
   /// os ganchos do SP7).
   void setViewGeometry(List<(PageKey page, ui.Rect rectInViewport)> pages) {
     _geometry = List.unmodifiable(pages);
+    _queueSelectionAnchor();
   }
 
   /// A vista saiu da árvore (`dispose`): nada mais está na tela até outra
@@ -397,6 +425,7 @@ final class ReaderSession {
   void clearViewGeometry() {
     _geometry = const [];
     _geometryCache.clear();
+    _queueSelectionAnchor();
   }
 
   /// A geometria da página [key], guardada enquanto o snapshot dela na loja
@@ -638,6 +667,113 @@ final class ReaderSession {
     return false;
   }
 
+  // ------------------------------------------------------------ seleção
+
+  /// Seleciona de [a] a [b] (em qualquer ordem), no capítulo do início:
+  /// uma ponta além dele para no fim do capítulo, e uma fora do texto vai
+  /// ao ponto visível mais próximo (`clampToChapter`), com um
+  /// `reading.positionOutOfText` por chamada. Com o texto do capítulo fora
+  /// do [ReadingCache], pede-o e publica quando chega (largado se outro
+  /// pedido de seleção chegou antes). Sem [ReadingCache], nada acontece.
+  void select(
+    DocumentPosition a,
+    DocumentPosition b, {
+    bool adjusting = false,
+  }) {
+    final readings = _readings;
+    if (_disposed || readings == null) return;
+    final token = ++_selectionToken;
+    if (a > b) (a, b) = (b, a);
+    final reading = readings.peek(a.spineIndex);
+    if (reading != null) {
+      _applySelection(reading, a, b, adjusting: adjusting);
+      return;
+    }
+    unawaited(
+      readings.get(a.spineIndex).then(
+        (reading) {
+          if (_disposed || token != _selectionToken) return;
+          _applySelection(reading, a, b, adjusting: adjusting);
+        },
+        // Sem texto (livro fechado, falha do worker): não seleciona.
+        onError: (Object _) {},
+      ),
+    );
+  }
+
+  /// Sem seleção (e um `select` à espera do texto é largado).
+  void clearSelection() {
+    if (_disposed) return;
+    _selectionToken++;
+    _selectionText = '';
+    selection.clear();
+    _publishSelection();
+  }
+
+  void _applySelection(
+    ChapterReading reading,
+    DocumentPosition a,
+    DocumentPosition b, {
+    required bool adjusting,
+  }) {
+    final text = reading.text;
+    final clamped = clampToChapter(a, b, text);
+    if (clamped.adjusted) {
+      _report(
+        DiagnosticCodes.readingPositionOutOfText,
+        'A seleção ($a..$b) não cabe no texto do capítulo ${reading.spine}; '
+        'cortada em ${clamped.start}..${clamped.end}.',
+      );
+    }
+    _selectionText = text.textBetween(clamped.start, clamped.end);
+    selection.set(
+      _withHref(clamped.start),
+      _withHref(clamped.end),
+      adjusting: adjusting,
+    );
+    _publishSelection();
+  }
+
+  /// O [marks] desenha o que está em [selection].
+  void _syncSelectionMarks() {
+    final start = selection.start;
+    final end = selection.end;
+    marks.selection = start == null || end == null
+        ? null
+        : (start: start, end: end);
+  }
+
+  /// As páginas na tela mudaram: a âncora da seleção é recalculada fora da
+  /// pintura e da construção (numa microtarefa; as vistas registram a
+  /// geometria depois do quadro, e o app pode reconstruir ao ouvir).
+  void _queueSelectionAnchor() {
+    if (_anchorQueued || _disposed || !selection.isActive) return;
+    _anchorQueued = true;
+    scheduleMicrotask(() {
+      _anchorQueued = false;
+      _publishSelection();
+    });
+  }
+
+  /// Publica a seleção corrente (só se mudou).
+  void _publishSelection() {
+    if (_disposed) return;
+    final start = selection.start;
+    final end = selection.end;
+    final next = start == null || end == null
+        ? null
+        : ReaderSelection(
+            start: start,
+            end: end,
+            text: _selectionText,
+            anchorRect: unionRect(start, end),
+            isAdjusting: selection.isAdjusting,
+          );
+    if (next == _publishedSelection) return;
+    _publishedSelection = next;
+    _onSelectionChanged?.call(next);
+  }
+
   static bool _inRect(ui.Rect r, ui.Offset p) =>
       p.dx >= r.left && p.dx < r.right && p.dy >= r.top && p.dy < r.bottom;
 
@@ -699,6 +835,7 @@ final class ReaderSession {
     // As vistas podem ainda ouvir o pintor até reconstruírem: ele fica
     // vivo (sem `dispose`), mas não pede mais texto.
     marks.onPending = null;
+    selection.removeListener(_syncSelectionMarks);
     _request?.complete(false);
     _request = null;
     unawaited(_events.close());

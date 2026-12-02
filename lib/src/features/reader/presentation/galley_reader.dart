@@ -21,9 +21,15 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 /// repaginam mantendo a posição). No modo paginado, arrastar com o dedo
 /// vira a página com a [transition]; [edgeTaps] liga o toque nas bordas
 /// (`null`: desligado) e [onTap] recebe os toques fora delas, na posição
-/// local (na rolagem contínua, todo toque vai ao [onTap]). [overlays] pinta as camadas do SP7 em cada página; [turnDuration]
-/// é a duração de uma virada por toque ou pelo app. Livros `rtl` invertem
-/// gestos, transições, bordas e o par do lado a lado.
+/// local (na rolagem contínua, todo toque vai ao [onTap]). [overlays]
+/// pinta as camadas do SP7 em cada página; [turnDuration] é a duração de
+/// uma virada por toque ou pelo app. Livros `rtl` invertem gestos,
+/// transições, bordas e o par do lado a lado.
+///
+/// A seleção (`GalleyController.selection`) é desenhada por cima do texto
+/// na [selectionColor] (padrão: a do `DefaultSelectionStyle`, ou um azul
+/// translúcido); [enableSelection] liga os gestos de seleção (desligados,
+/// `GalleyController.select` continua valendo).
 class GalleyReader extends StatefulWidget {
   /// Leitor de [controller].
   const GalleyReader({
@@ -34,6 +40,8 @@ class GalleyReader extends StatefulWidget {
     this.onTap,
     this.overlays = const [],
     this.turnDuration = const Duration(milliseconds: 280),
+    this.selectionColor,
+    this.enableSelection = true,
   });
 
   /// O controller do leitor.
@@ -53,6 +61,13 @@ class GalleyReader extends StatefulWidget {
 
   /// Duração de uma virada por toque ou pelo app.
   final Duration turnDuration;
+
+  /// Cor da seleção (`null`: a do `DefaultSelectionStyle`, ou
+  /// `Color(0x662196F3)`).
+  final Color? selectionColor;
+
+  /// Liga os gestos de seleção (long-press e alças).
+  final bool enableSelection;
 
   @override
   State<GalleyReader> createState() => _GalleyReaderState();
@@ -115,10 +130,24 @@ class _GalleyReaderState extends State<GalleyReader> {
   ReadingMode _shownMode(ReaderEngine engine) =>
       engine.shownLayoutConfig?.mode ?? widget.controller.layout.mode;
 
+  /// Cor da seleção quando nem o widget nem o `DefaultSelectionStyle` dão
+  /// uma.
+  static const Color _fallbackSelectionColor = Color(0x662196F3);
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    final engine = readerEngineOf(widget.controller)
+      ..selectionColor =
+          (widget.selectionColor ??
+                  DefaultSelectionStyle.of(context).selectionColor ??
+                  _fallbackSelectionColor)
+              .toARGB32()
+      ..enableSelection = widget.enableSelection;
+    return _layout(engine);
+  }
+
+  Widget _layout(ReaderEngine engine) => LayoutBuilder(
     builder: (context, constraints) {
-      final engine = readerEngineOf(widget.controller);
       final dpr =
           MediaQuery.maybeDevicePixelRatioOf(context) ??
           View.maybeOf(context)?.devicePixelRatio ??

@@ -47,6 +47,7 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
@@ -478,6 +479,7 @@ class GalleyController extends ChangeNotifier
       onViewChanged: _engine.viewChanged,
       sink: _sink,
       readings: readings,
+      onSelectionChanged: (s) => _onSelection(token, s),
     );
     session.highlights = _highlights;
     final b = _book = _Book(
@@ -515,6 +517,11 @@ class GalleyController extends ChangeNotifier
         layoutChanges: scheduler.changes,
       ),
     );
+  }
+
+  void _onSelection(int token, ReaderSelection? selection) {
+    if (_stale(token)) return;
+    _selection.value = selection;
   }
 
   void _forward(ReaderEvent e) {
@@ -577,6 +584,7 @@ class GalleyController extends ChangeNotifier
     final b = _book;
     _book = null;
     if (b == null) return;
+    _selection.value = null;
     _engine.install(null);
     for (final s in b.subscriptions) {
       unawaited(s.cancel());
@@ -639,6 +647,39 @@ class GalleyController extends ChangeNotifier
     _highlights = List.unmodifiable(value);
     _book?.session.highlights = _highlights;
   }
+
+  // ------------------------------------------------------------ seleção
+
+  /// Não é descartado no [dispose]: um ouvinte do app pode sair depois do
+  /// controller.
+  final ValueNotifier<ReaderSelection?> _selection = ValueNotifier(null);
+
+  /// A seleção de texto corrente (spec §8.3), ou `null`: as pontas, o texto
+  /// de leitura entre elas, o retângulo âncora (a união das caixas
+  /// visíveis da seleção, em coordenadas do `GalleyReader`; [Rect.zero] se
+  /// nada dela está na tela, recalculado quando as páginas na tela mudam)
+  /// e se o usuário ainda a ajusta. A seleção nunca atravessa capítulos e
+  /// sobrevive a repaginação, tema e rotação; fechar o livro a limpa.
+  ValueListenable<ReaderSelection?> get selection => _selection;
+
+  /// Seleciona de [start] a [end] (em qualquer ordem), no capítulo do
+  /// início: um fim em outro capítulo para no fim do capítulo, e uma
+  /// posição fora do texto vai ao ponto visível mais próximo — os dois com
+  /// `reading.positionOutOfText`. Se o texto do capítulo não está no raiz,
+  /// [selection] muda quando ele chega do worker. Sem livro aberto, nada
+  /// acontece; [start] num capítulo fora do spine → [ArgumentError].
+  void select(DocumentPosition start, DocumentPosition end) {
+    final b = _book;
+    if (_disposed || b == null) return;
+    final first = start <= end ? start : end;
+    if (first.spineIndex < 0 || first.spineIndex >= b.book.spine.items.length) {
+      throw ArgumentError.value(first, 'start', 'capítulo fora do spine');
+    }
+    b.session.select(start, end);
+  }
+
+  /// Limpa a seleção.
+  void clearSelection() => _book?.session.clearSelection();
 
   /// O texto de leitura entre [start] e [end] (em qualquer ordem), para o
   /// app conferir o trecho de uma marcação salva. Pede o texto do capítulo
