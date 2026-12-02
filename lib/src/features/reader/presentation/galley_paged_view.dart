@@ -158,9 +158,19 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// (o `onPointerUp` vem antes do `onTapUp`).
   bool _swallowTap = false;
 
-  /// O arraste em curso começou no meio de uma virada (parte de um
-  /// deslocamento que não é do dedo).
-  bool _caught = false;
+  /// Onde está a vista arrastada em relação à da sessão (−1, 0 ou 1, em
+  /// ordem de leitura): fora de 0, só no arraste que pegou uma virada no
+  /// meio e tem a vista mais próxima da tela como base.
+  int _dragPos = 0;
+
+  /// O arraste em curso pegou uma virada no meio: o sentido em que ela
+  /// andava (1 = para a seguinte, −1 = para a anterior); 0 se não pegou.
+  int _caughtDir = 0;
+
+  /// A vista de trás da virada pega (`behind`) e onde ela fica em relação
+  /// à da sessão: as vistas da sessão são só a anterior, a atual e a
+  /// seguinte.
+  ({int pos, List<PageKey> view})? _caughtBehind;
 
   final Map<PageKey, GlobalKey> _boxes = {};
 
@@ -440,21 +450,29 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     }
   }
 
-  /// Um dedo no meio de uma virada a assenta na hora (sem esperar o
-  /// `kPressTimeout` do toque); o toque dele fica marcado.
+  /// Um dedo no meio de uma virada a para na hora (sem esperar o
+  /// `kPressTimeout` do toque) e o toque dele fica marcado. O que ela vira
+  /// depende do que o dedo faz: solto sem arrastar, assenta na vista mais
+  /// próxima ([_settleNearest]); arrastado, o arraste a pega
+  /// ([_onDragStart]).
   void _onPointerDown(PointerDownEvent event) {
     if (_turn == null || _dragging) return;
     _settlePointers.add(event.pointer);
-    _settleNearest();
-    if (mounted) setState(() {});
+    _animation++;
+    _anim.stop();
   }
 
   void _onPointerUp(PointerUpEvent event) {
     _swallowTap = _settlePointers.remove(event.pointer);
+    // Antes do `onTapUp` e do fim do arraste: um arraste solta pelo
+    // `_release`.
+    if (_swallowTap && !_dragging) setState(_settleNearest);
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
-    _settlePointers.remove(event.pointer);
+    if (_settlePointers.remove(event.pointer) && !_dragging) {
+      setState(_settleNearest);
+    }
   }
 
   /// O progresso da virada em curso, finito, em `[-1, 1]` (negativo: do
@@ -545,43 +563,50 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   void _onDragStart(DragStartDetails details) {
     final session = _interact(InteractionKind.drag);
     final width = widget.size.width;
-    _caught = false;
-    if (_turn != null && session != null && width > 0) {
+    _dragPos = 0;
+    _caughtDir = 0;
+    _caughtBehind = null;
+    final turn = _turn;
+    if (turn != null &&
+        session != null &&
+        width > 0 &&
+        turn.outgoing.isNotEmpty) {
       // No meio de uma virada: o arraste pega a página de onde ela está,
-      // com a vista mais próxima como base (a sessão já fica nela).
-      final p = _progress;
-      final turn = _retarget();
-      if (turn != null) {
-        final dir = turn.forward ? 1 : -1;
-        final List<PageKey> base;
-        final double distance;
-        if (turn.completing) {
-          // Mais perto da que entra: ela, ainda (1 − p) atrás.
-          base = turn.incoming;
-          distance = p - 1;
-        } else if (turn.incoming.isEmpty) {
-          // Na resistência (sem a que entra), o progresso é o resistido:
-          // o arraste parte da distância que o produz.
-          base = turn.outgoing;
-          distance = _atanh(math.min(p / kEdgeResistance, 0.999));
-        } else {
-          base = turn.outgoing;
-          distance = p;
-        }
-        if (base.isNotEmpty) {
-          setState(() {
-            _animation++;
-            _anim.stop();
-            _turn = null;
-            _rest = base;
-            _dragging = true;
-            _caught = true;
-            _dragOut = base;
-            _drag = distance * width * dir;
-          });
-          return;
-        }
+      // com a vista mais próxima na tela como a arrastada. A sessão fica
+      // onde está (no destino da virada) até a soltura decidir.
+      final q = _progress;
+      final dir = turn.forward ? 1 : -1;
+      final near = q >= 0.5 && turn.incoming.isNotEmpty;
+      // A sessão está na que entra se a virada completava; senão, na que
+      // sai.
+      final outPos = turn.completing ? -dir : 0;
+      final double advance;
+      if (near) {
+        advance = (q - 1) * dir;
+      } else if (turn.incoming.isEmpty) {
+        // Na resistência, o progresso é o resistido: o arraste parte da
+        // distância que o produz.
+        advance =
+            _atanh(math.min(math.max(q, 0) / kEdgeResistance, 0.999)) * dir;
+      } else {
+        advance = q * dir;
       }
+      final base = near ? turn.incoming : turn.outgoing;
+      setState(() {
+        _animation++;
+        _anim.stop();
+        _turn = null;
+        _rest = base;
+        _dragging = true;
+        _dragOut = base;
+        _dragPos = near ? outPos + dir : outPos;
+        _caughtDir = turn.completing ? dir : -dir;
+        _caughtBehind = turn.behind.isEmpty
+            ? null
+            : (pos: outPos - dir, view: turn.behind);
+        _drag = advance * width;
+      });
+      return;
     }
     setState(() {
       _finish();
@@ -612,78 +637,124 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// metade andada; senão volta. Na borda do livro (ou vizinha sem
   /// snapshot), sempre volta.
   ///
-  /// Um arraste que pegou uma virada no meio ([_caught]) e é arremessado
-  /// contra o próprio deslocamento (a base ainda um pouco atrás) anda uma
-  /// vista a partir da base no sentido do arremesso: a virada parte de
-  /// progresso negativo (a vista de trás à mostra) e passa pela base sem
-  /// salto.
+  /// O arraste que pegou uma virada no meio:
+  /// - arremessado no sentido da virada, anda uma vista a partir do
+  ///   destino dela (a virada já foi comandada), qualquer que seja o
+  ///   progresso;
+  /// - arremessado no sentido contrário, anda uma vista a partir da mais
+  ///   próxima (a arrastada) — também quando ela ainda está um pouco atrás
+  ///   (contra o deslocamento);
+  /// - solto sem velocidade, fica na mais próxima, como qualquer arraste.
+  ///
+  /// A virada pode partir de progresso negativo (a vista de trás à
+  /// mostra): passa pela de partida sem salto.
   void _release(double velocity) {
     if (!_dragging) return;
     final width = widget.size.width;
     final drag = _drag;
     final out = _dragOut;
-    final caught = _caught;
-    _caught = false;
+    final dragPos = _dragPos;
+    final caughtDir = _caughtDir;
     _dragging = false;
     _dragOut = const [];
     _drag = 0;
-    if (drag == 0 || width <= 0 || out.isEmpty) {
+    _dragPos = 0;
+    _caughtDir = 0;
+    if (width <= 0 || out.isEmpty || (drag == 0 && dragPos == 0)) {
+      _caughtBehind = null;
       setState(_sync);
       return;
     }
-    var forward = drag > 0;
-    final incoming = _incomingFor(out, forward: forward);
     final v = velocity.isFinite ? velocity : 0.0;
-    final distance = drag.abs() / width;
     final fling = v.abs() >= kMinFlingVelocity;
-    var complete = false;
+    final f = v > 0 ? 1 : -1;
+    final advance = drag / width;
+    var pos = dragPos;
+    if (pos != 0 && !(fling && f == caughtDir)) {
+      // A base é a mais próxima, não o destino da virada pega: a sessão
+      // vai para ela antes (a página atual muda), e as vizinhas passam a
+      // ser as dela.
+      unawaited(_session?.turn(pos, PageChangeOrigin.gesture));
+      if (_viewAt(0)?.first == out.first) pos = 0;
+    }
+
+    _Turn? turn;
     var start = 0.0;
-    var turn = _Turn(
-      outgoing: out,
-      incoming: incoming ?? const [],
-      forward: forward,
-      completing: false,
-    );
-    final ahead = caught && fling && (v > 0) != forward
-        ? _incomingFor(out, forward: v > 0)
-        : null;
-    if (ahead != null) {
-      // Arremesso de um arraste pego no meio, contra o deslocamento: a
-      // vista seguinte à base, no sentido do arremesso.
-      complete = true;
-      start = -(incoming == null
-          ? _resisted(distance)
-          : math.min(1.0, distance));
-      turn = _Turn(
-        outgoing: out,
-        incoming: ahead,
-        behind: incoming ?? const [],
-        forward: !forward,
-        completing: true,
-      );
-      forward = !forward;
-    } else if (incoming == null) {
-      start = _resisted(distance);
-    } else {
-      start = math.min(1.0, distance);
-      complete = fling ? (v > 0) == forward : distance >= 0.5;
-      if (complete) {
+    var delta = 0;
+
+    if (caughtDir != 0 && fling && f == caughtDir) {
+      // No sentido da virada pega: a partir do destino (o da sessão).
+      final dest = _viewAt(0);
+      final ahead = dest == null ? null : _neighborOf(dest, 0, forward: f > 0);
+      if (dest != null && ahead != null) {
+        turn = _Turn(
+          outgoing: dest,
+          incoming: ahead,
+          behind: _viewAt(-f) ?? const [],
+          forward: f > 0,
+          completing: true,
+        );
+        // O quanto o destino já andou: o da arrastada menos a distância
+        // entre as duas.
+        start = math.min(1.0, (advance + pos) * f);
+        delta = f;
+      }
+    }
+    if (turn == null) {
+      final forward = drag > 0;
+      final distance = drag.abs() / width;
+      final incoming = drag == 0
+          ? null
+          : _neighborOf(out, pos, forward: forward);
+      final ahead = caughtDir != 0 && fling && (f > 0) != forward
+          ? _neighborOf(out, pos, forward: f > 0)
+          : null;
+      if (ahead != null) {
+        // Contra o deslocamento: a vista seguinte à arrastada, no sentido
+        // do arremesso, partindo de um pouco antes dela.
+        turn = _Turn(
+          outgoing: out,
+          incoming: ahead,
+          behind: incoming ?? const [],
+          forward: f > 0,
+          completing: true,
+        );
+        start = -(incoming == null
+            ? _resisted(distance)
+            : math.min(1.0, distance));
+        delta = pos + f;
+      } else if (incoming == null) {
+        turn = _Turn(
+          outgoing: out,
+          incoming: const [],
+          forward: forward,
+          completing: false,
+        );
+        start = _resisted(distance);
+        delta = pos;
+      } else {
+        final complete = fling ? (v > 0) == forward : distance >= 0.5;
         turn = _Turn(
           outgoing: out,
           incoming: incoming,
           forward: forward,
-          completing: true,
+          completing: complete,
         );
+        start = math.min(1.0, distance);
+        delta = complete ? pos + (forward ? 1 : -1) : pos;
       }
     }
+    _caughtBehind = null;
+    final settled = turn;
     setState(() {
-      _turn = turn;
-      _rest = complete ? turn.incoming : out;
+      _turn = settled;
+      _rest = settled.completing ? settled.incoming : settled.outgoing;
     });
-    if (complete) {
-      unawaited(_session?.turn(forward ? 1 : -1, PageChangeOrigin.gesture));
+    // A sessão vai para onde a virada termina (um só `PageChanged`).
+    if (delta != 0) {
+      unawaited(_session?.turn(delta, PageChangeOrigin.gesture));
     }
-    if (!mounted || !identical(_turn, turn)) return;
+    if (!mounted || !identical(_turn, settled)) return;
     if (_instant) {
       setState(() {
         _finish();
@@ -695,26 +766,46 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     final simulation = SpringSimulation(
       kPageTurnSpring,
       start,
-      complete ? 1 : 0,
-      (forward ? v : -v) / width,
+      settled.completing ? 1 : 0,
+      (settled.forward ? v : -v) / width,
     );
     _anim.value = start;
     unawaited(_anim.animateWith(simulation).then((_) => _settled(token)));
   }
 
-  /// A vista vizinha de [out] no sentido dado, se a sessão ainda está nela
-  /// e todas as páginas da vizinha já têm snapshot; senão `null` (resiste).
-  List<PageKey>? _incomingFor(List<PageKey> out, {required bool forward}) {
-    final pages = _pages;
-    if (pages == null) return null;
+  /// A vista em [pos] em relação à da sessão (−1 a anterior, 0 a atual, 1
+  /// a seguinte; ou a de trás da virada pega); `null` se não há.
+  List<PageKey>? _viewAt(int pos) {
     final views = _views();
-    if (views.view.isEmpty || views.view.first != out.first) return null;
-    final incoming = forward ? views.next : views.previous;
-    if (incoming.isEmpty) return null;
-    for (final k in incoming) {
+    final view = switch (pos) {
+      -1 => views.previous,
+      0 => views.view,
+      1 => views.next,
+      _ => const <PageKey>[],
+    };
+    if (view.isNotEmpty) return view;
+    final behind = _caughtBehind;
+    return behind != null && behind.pos == pos ? behind.view : null;
+  }
+
+  /// A vista vizinha de [out] (em [pos] em relação à da sessão) no sentido
+  /// dado, se [out] ainda está lá e todas as páginas da vizinha já têm
+  /// snapshot; senão `null` (resiste).
+  List<PageKey>? _neighborOf(
+    List<PageKey> out,
+    int pos, {
+    required bool forward,
+  }) {
+    final pages = _pages;
+    if (pages == null || out.isEmpty) return null;
+    final at = _viewAt(pos);
+    if (at == null || at.first != out.first) return null;
+    final neighbor = _viewAt(pos + (forward ? 1 : -1));
+    if (neighbor == null) return null;
+    for (final k in neighbor) {
       if (pages.snapshotOf(k) == null) return null;
     }
-    return incoming;
+    return neighbor;
   }
 
   static double _resisted(double distance) => kEdgeResistance * _tanh(distance);
@@ -755,7 +846,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       final distance = width > 0 ? _drag.abs() / width : 0.0;
       final incoming = _drag == 0
           ? null
-          : _incomingFor(_dragOut, forward: forward);
+          : _neighborOf(_dragOut, _dragPos, forward: forward);
       shown = _dragOut;
       content = _compose(
         outgoing: view(_dragOut),

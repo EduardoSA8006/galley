@@ -622,13 +622,7 @@ void main() {
           );
         }
         await g.up(timeStamp: const Duration(milliseconds: 20));
-        // O primeiro quadro só dá a partida na mola; os 100 ms seguintes a
-        // andam. Pela regra da página mais próxima, o arremesso que pega
-        // a virada anterior antes da metade a desfaz (a referência é a de
-        // origem): com 100 ms entre arremessos (10 por segundo), cada
-        // virada já passou da metade e cada arremesso anda uma página.
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 30));
         await r.h.driver.pump(frames: 3);
         await tester.pump();
       }
