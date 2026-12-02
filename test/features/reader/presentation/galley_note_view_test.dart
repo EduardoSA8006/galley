@@ -20,7 +20,7 @@ import 'package:galley/src/features/reader/presentation/note/galley_note_view.da
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reading/domain/notes.dart'
-    show subtreeEnd, textContentOf;
+    show NoteDetection, subtreeEnd, textContentOf;
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -35,10 +35,16 @@ const Key _placeholder = Key('placeholder');
 
 /// O leitor aberto e, por cima, a nota mostrada (ou nenhuma).
 final class _Rig {
-  _Rig(this.tester, this.h, this.shown);
+  _Rig(this.tester, this.h, this.shown, this.viewController, this.book);
   final WidgetTester tester;
   final ControllerHarness h;
   final ValueNotifier<ReaderNote?> shown;
+
+  /// O controller da vista da nota (o do leitor, salvo troca no teste).
+  final ValueNotifier<GalleyController> viewController;
+
+  /// O livro aberto.
+  final EpubBook book;
 
   GalleyController get c => h.controller;
 
@@ -129,6 +135,7 @@ Future<_Rig> _open(
   final h = ControllerHarness(raw: raw, preferences: preferences)
     ..settler = tester.pump;
   final shown = ValueNotifier<ReaderNote?>(null);
+  final viewController = ValueNotifier<GalleyController>(h.controller);
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
@@ -145,13 +152,13 @@ Future<_Rig> _open(
             left: 0,
             top: 300,
             width: _noteWidth,
-            child: ValueListenableBuilder<ReaderNote?>(
-              valueListenable: shown,
-              builder: (context, note, _) => note == null
+            child: ListenableBuilder(
+              listenable: Listenable.merge([shown, viewController]),
+              builder: (context, _) => shown.value == null
                   ? const SizedBox.shrink()
                   : GalleyNoteView(
-                      controller: h.controller,
-                      note: note,
+                      controller: viewController.value,
+                      note: shown.value!,
                       placeholder: const SizedBox(key: _placeholder, height: 7),
                     ),
             ),
@@ -161,7 +168,7 @@ Future<_Rig> _open(
     ),
   );
   await h.openReady(book);
-  final r = _Rig(tester, h, shown);
+  final r = _Rig(tester, h, shown, viewController, book);
   await r.settle();
   expect(h.state.status, isA<ReaderReady>());
   return r;
@@ -387,6 +394,92 @@ void main() {
     expect(r.h.source.noteCalls, hasLength(2));
     expect(tester.takeException(), isNull);
     await r.close();
+  });
+
+  testWidgets('troca de controller: a nota antiga é liberada no '
+      'controller antigo, não no novo (mesmo livro nos dois)', (tester) async {
+    final r = await _open(tester, _book(notesSemanticAside));
+    final note = await r.tapNote('r1');
+    await r.show(note);
+    expect(r.strips, isNotEmpty);
+
+    // Um segundo controller com o mesmo livro e o fragmento da mesma nota.
+    final b = ControllerHarness()..settler = tester.pump;
+    await b.openReady(r.book);
+    await b.drain();
+    final other = readerNoteKitOf(b.controller)!.session;
+    var loaded = false;
+    unawaited(other.loadNote(note).then((_) => loaded = true));
+    await b.until(() => loaded);
+    expect(other.noteFragmentOf(note), isNotNull);
+
+    r.viewController.value = b.controller;
+    await r.settle();
+    await b.drain();
+    await tester.pump();
+    expect(
+      r.h.engine.session!.noteFragmentOf(note),
+      isNull,
+      reason: 'liberada no controller antigo',
+    );
+    expect(
+      other.noteFragmentOf(note),
+      isNotNull,
+      reason: 'a do controller novo é a que a vista mostra agora',
+    );
+    expect(find.byKey(_placeholder), findsNothing);
+    expect(tester.takeException(), isNull);
+    r.viewController.value = r.h.controller;
+    await r.close();
+    b.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('loadNote em andamento quando a nota troca: o fragmento que '
+      'chega é liberado', (tester) async {
+    final r = await _open(tester, _book(notesSemanticAside));
+    final first = await r.tapNote('r1');
+    final second = await r.tapNote('r2');
+    final session = r.h.engine.session!..releaseNote(first);
+    final hold = r.h.source.holdNote = Completer<void>();
+    await r.show(first);
+    expect(find.byKey(_placeholder), findsOneWidget);
+    await r.show(second);
+    hold.complete();
+    r.h.source.holdNote = null;
+    await r.settle();
+    expect(session.noteFragmentOf(first), isNull, reason: 'liberado');
+    expect(session.noteFragmentOf(second), isNotNull);
+    expect(r.node.label, 'O mar era longe.');
+    await r.close();
+  });
+
+  testWidgets('controller já descartado: placeholder, sem erro', (
+    tester,
+  ) async {
+    final c = GalleyController()..dispose();
+    const a = DocumentPosition(0, 0, 0);
+    const note = ReaderNote(
+      id: '0:1',
+      referenceStart: a,
+      referenceEnd: a,
+      target: a,
+      anchorRect: Rect.zero,
+      detection: NoteDetection.semantic,
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: GalleyNoteView(
+          controller: c,
+          note: note,
+          placeholder: const SizedBox(key: _placeholder),
+        ),
+      ),
+    );
+    expect(find.byKey(_placeholder), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('dispose do controller com a nota na tela → placeholder', (

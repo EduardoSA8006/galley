@@ -54,11 +54,18 @@ import 'package:galley/src/features/reading/presentation/reader_note.dart';
 ///   ficar pronto, e todas as faixas trocam juntas.
 /// - **Links** dentro da nota (uma nota que cita outra, um link externo)
 ///   geram os mesmos eventos do leitor, com `fromNote: true` (o Galley não
-///   salta: o app decide). O resto do toque não faz nada aqui.
+///   salta: o app decide). Um toque fora de link é **consumido** pela
+///   vista e não chega ao app: um `GestureDetector(onTap: …)` em volta do
+///   balão não dispara. Para fechar o balão, o contêiner do app usa uma
+///   barreira fora dele (o padrão de popup) ou um `Listener` de ponteiro
+///   cru.
 /// - **Semântica:** um nó com o texto da nota como rótulo, no idioma do
 ///   livro, e um filho por link (ação de toque = o mesmo evento).
-/// - Sair da árvore ou trocar de [note] libera o fragmento da nota
-///   anterior no worker (`releaseNote`).
+/// - Sair da árvore ou trocar de [note] (ou de [controller]) libera o
+///   fragmento da nota anterior no worker (`releaseNote`), no controller
+///   dela.
+/// - Um [controller] já descartado é aceito sem erro: a vista não o ouve e
+///   mostra só o [placeholder].
 class GalleyNoteView extends StatefulWidget {
   /// Mostra a nota [note] (de um `NoteTapped`) do livro de [controller].
   const GalleyNoteView({
@@ -377,7 +384,8 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
       widget.controller,
     );
     if (controllerChanged || oldWidget.note != widget.note) {
-      _release(oldWidget.note);
+      // A nota antiga é do controller antigo: é no cache dele que ela está.
+      _release(oldWidget.controller, oldWidget.note);
       _reset();
       if (controllerChanged) {
         _unlisten();
@@ -390,7 +398,7 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
   void dispose() {
     // Primeiro sai dos avisos: liberar a nota avisa o cache de notas.
     _unlisten();
-    _release(widget.note);
+    _release(widget.controller, widget.note);
     _reset();
     _disposeRetired();
     _pictures?.dispose();
@@ -398,7 +406,10 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     super.dispose();
   }
 
+  /// Ouve o motor do controller; um controller já descartado não avisa
+  /// mais nada (a vista fica no `placeholder`).
   void _listen() {
+    if (readerControllerDisposed(widget.controller)) return;
     final engine = _engine = readerEngineOf(widget.controller);
     engine.addListener(_onChange);
   }
@@ -410,10 +421,11 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     _session = null;
   }
 
-  /// Libera o fragmento de [note] na sessão do livro aberto.
-  void _release(ReaderNote note) {
+  /// Libera o fragmento de [note] na sessão do livro aberto em
+  /// [controller].
+  static void _release(GalleyController controller, ReaderNote note) {
     try {
-      readerNoteKitOf(widget.controller)?.session.releaseNote(note);
+      readerNoteKitOf(controller)?.session.releaseNote(note);
     } on Object {
       // Liberar não derruba a vista.
     }
@@ -602,9 +614,20 @@ class _GalleyNoteViewState extends State<GalleyNoteView> {
     if (_loading || _gaveUp) return;
     _loading = true;
     final token = ++_loadToken;
+    final note = widget.note;
+    final session = kit.session;
     unawaited(
-      kit.session.loadNote(widget.note).then<void>((fragment) {
-        if (token != _loadToken) return;
+      session.loadNote(note).then<void>((fragment) {
+        if (token != _loadToken) {
+          // Pedido superado (outra nota, outro livro, vista fora da árvore):
+          // o fragmento que ele guardou não é de ninguém.
+          final current =
+              mounted &&
+              widget.note == note &&
+              identical(_kit?.session, session);
+          if (fragment != null && !current) session.releaseNote(note);
+          return;
+        }
         _loading = false;
         if (fragment == null) _gaveUp = true;
         _onChange();

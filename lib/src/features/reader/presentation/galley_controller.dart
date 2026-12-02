@@ -1238,6 +1238,10 @@ GalleyController debugGalleyController({
 @internal
 ReaderEngine readerEngineOf(GalleyController c) => c._engine;
 
+/// [c] já foi descartado (o motor dele não aceita mais ouvintes).
+@internal
+bool readerControllerDisposed(GalleyController c) => c._disposed;
+
 /// O que o `GalleyNoteView` usa do livro aberto em [c] (`null` sem livro
 /// ou com o controller descartado).
 @internal
