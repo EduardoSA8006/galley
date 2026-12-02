@@ -1,7 +1,7 @@
 // Texto de leitura de uma página para a semântica (SP6 §8.10, Task 21):
-// na ordem dos itens, sem os caracteres inseridos pelo layout (U+00AD da
-// hifenização, U+FFFC do recuo e das caixas em linha), a palavra partida
-// remontada e as imagens com `alt`.
+// na ordem dos itens, sem o que não se vê (U+00AD da hifenização e do livro,
+// U+FFFC do recuo e das caixas em linha), a palavra partida remontada e as
+// imagens com `alt`; a origem de cada parte pelo `SourceMap` (SP7 §8.2a).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
@@ -11,7 +11,7 @@ import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
-import 'package:galley/src/features/reader/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/page_semantics.dart';
 
 import '../../../support/layout_fixture.dart';
 
@@ -143,7 +143,8 @@ void main() {
     expect(parts[1].text, '${List.filled(30, 'dois').join(' ')} bem-vindo');
   });
 
-  test('lista numerada: o marcador é lido antes das linhas do item', () {
+  test('lista numerada: o marcador é lido antes das linhas do item, numa '
+      'parte fora do documento', () {
     final pages = _layout(
       '<ol><li>primeiro item</li><li>segundo item</li>'
       '<li>${List.filled(20, 'terceiro').join(' ')}</li></ol>'
@@ -151,12 +152,64 @@ void main() {
       css: 'body{margin:0} p{margin:0} ol,ul{margin:0; padding-left:40px}',
     );
     final parts = pageSemanticsParts(pages.first).cast<TextPart>().toList();
-    expect(parts.map((p) => p.text), [
+    expect(parts.take(2), [
+      const TextPart('1. ', fromDocument: false),
+      const TextPart('primeiro item', continued: true),
+    ]);
+    expect(parts.where((p) => !p.fromDocument).map((p) => p.text), [
+      '1. ',
+      '2. ',
+      '3. ',
+      '• ',
+    ]);
+    expect(semanticsText(parts).split('\n'), [
       '1. primeiro item',
       '2. segundo item',
       '3. ${List.filled(20, 'terceiro').join(' ')}',
       '• sem número',
     ]);
+  });
+
+  test('hyphens:manual: o U+00AD do livro não entra no rótulo — inteiro ou '
+      'partido na linha', () {
+    for (final width in ['auto', '64px']) {
+      final pages = _layout(
+        '<p>extra\u00ADordinário</p>',
+        css: 'body{margin:0} p{margin:0; width:$width; hyphens:manual}',
+      );
+      final parts = pageSemanticsParts(pages.single);
+      expect(parts, [const TextPart('extraordinário')], reason: width);
+      expect(semanticsText(parts), 'extraordinário', reason: width);
+    }
+  });
+
+  test('text-transform:uppercase: "straße" → rótulo "STRASSE" (o texto '
+      'pintado), do documento', () {
+    final pages = _layout(
+      '<p>straße</p>',
+      css: 'body{margin:0} p{margin:0; text-transform:uppercase}',
+    );
+    expect(pageSemanticsParts(pages.single), [const TextPart('STRASSE')]);
+  });
+
+  test('texto gerado (::before) e anotação de ruby: partes fora do '
+      'documento, coladas à leitura', () {
+    final pages = _layout(
+      '<p class="c">um</p><p><ruby>漢<rt>かん</rt></ruby>字</p>',
+      css: 'body{margin:0} p{margin:0} .c::before{content:"Cap. "}',
+    );
+    final parts = pageSemanticsParts(pages.single).cast<TextPart>().toList();
+    expect(parts.take(2), [
+      const TextPart('Cap. ', fromDocument: false),
+      const TextPart('um', continued: true),
+    ]);
+    expect(semanticsText(parts).split('\n').first, 'Cap. um');
+    final annotation = parts.where((p) => p.text == 'かん').single;
+    expect(annotation.fromDocument, isFalse);
+    expect(
+      parts.where((p) => p.fromDocument).map((p) => p.text).join(),
+      allOf(contains('漢'), contains('字'), isNot(contains('か'))),
+    );
   });
 
   test('parágrafo rtl: TextPart.rtl', () {

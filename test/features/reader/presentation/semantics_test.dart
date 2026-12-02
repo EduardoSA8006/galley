@@ -16,7 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
-import 'package:galley/src/features/reader/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/page_semantics.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';

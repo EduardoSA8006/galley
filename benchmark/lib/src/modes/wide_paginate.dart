@@ -220,6 +220,7 @@ final class WideLayoutInternalError implements Exception {
 PageContent _freeze(PageContent page, Map<MeasuredParagraph, _Frozen> f) =>
     PageContent(
       paragraphs: [for (final m in page.paragraphs) f[m] ??= _Frozen(m)],
+      sources: page.sources,
       items: page.items,
       positions: page.positions,
       clip: page.clip,

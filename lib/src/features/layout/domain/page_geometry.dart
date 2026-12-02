@@ -7,20 +7,17 @@
 /// (`clip.left`, `clip.top` — as margens; F-08), então nada é transladado
 /// aqui.
 ///
-/// O texto de um parágrafo medido não é o texto do nó: a hifenização insere
-/// U+00AD, o recuo e as caixas em linha são U+FFFC. A conversão entre os
-/// dois ([nodeOffsetForTextOffset], [textOffsetForNodeOffset]) parte do
-/// [PositionSpan.textStart] do trecho e pula esses caracteres.
-///
-/// Limitações conhecidas (spec §8.11, por isso `@experimental`):
-/// - um U+00AD que já estava no texto do nó (`hyphens: manual`) é contado
-///   como inserido, e o deslocamento no nó sai uma unidade a menos depois
-///   dele;
-/// - o mapeamento supõe que cada caractere do trecho que não é U+00AD nem
-///   U+FFFC corresponde a um caractere do nó. Espaço colapsado não desloca
-///   a conta (o layout abre um trecho novo a cada salto no texto do nó), mas
-///   uma expansão de `text-transform` (ß → SS) desloca (o resultado é
-///   limitado a `[start, end]` do trecho).
+/// O texto de um parágrafo medido não é o texto do nó (hifenização, recuo,
+/// caixas em linha, texto gerado, `text-transform`): a conversão é a do
+/// `SourceMap` do parágrafo ([PageContent.sources], spec SP7 §8.2a), que
+/// sabe exatamente o que vem do documento:
+/// - um caractere inserido (U+00AD da hifenização, U+FFFC do recuo, texto
+///   gerado) vale o caractere seguinte do documento; um U+00AD do livro
+///   (`hyphens: manual`) é dele;
+/// - os caracteres de uma expansão (`ß` → `SS`) valem todos a posição
+///   dela: um ponto no meio cai no início, e um intervalo nunca a corta;
+/// - um elemento (U+FFFC de imagem, ruby, `vertical-align`, caixa em linha;
+///   o `br`) é sempre `(elemento, 0)`.
 ///
 /// Só contam os trechos que a página mostra ([spanShownOnPage]): um float
 /// cortado repete posições de páginas anteriores acima do recorte.
@@ -34,95 +31,26 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:meta/meta.dart';
 
-const int _softHyphen = 0xAD;
-const int _objectReplacement = 0xFFFC;
-
-/// O caractere [codeUnit] do texto de um parágrafo medido é tratado como
-/// inserido pelo layout (não vem do texto do nó): U+00AD (hífen suave da
-/// hifenização) ou U+FFFC (placeholder do recuo ou de caixa em linha).
-///
-/// Exportado para a semântica de acessibilidade (A12(b)), que reusa este
-/// mapeamento em vez de reescrevê-lo.
-@internal
-bool isInsertedText(int codeUnit) =>
-    codeUnit == _softHyphen || codeUnit == _objectReplacement;
-
-/// Deslocamento no texto do nó correspondente ao deslocamento [textOffset]
-/// do [text] de um parágrafo, num trecho em que o caractere [textStart] do
-/// parágrafo é o caractere [nodeStart] do nó: [nodeStart] mais os
-/// caracteres de `[textStart, textOffset)` que não são inseridos
-/// ([isInsertedText]). Antes de [textStart], vale [nodeStart].
-///
-/// Exportado para a semântica de acessibilidade (A12(b)).
-@internal
-int nodeOffsetForTextOffset(
-  String text,
-  int textStart,
-  int nodeStart,
-  int textOffset,
-) {
-  var offset = nodeStart;
-  final end = math.min(textOffset, text.length);
-  for (var k = math.max(textStart, 0); k < end; k++) {
-    if (!isInsertedText(text.codeUnitAt(k))) offset++;
-  }
-  return offset;
-}
-
-/// Deslocamento no [text] de um parágrafo do caractere [nodeOffset] do nó,
-/// no mesmo trecho de [nodeOffsetForTextOffset] (inversa dela): avança
-/// `nodeOffset − nodeStart` caracteres do nó a partir de [textStart],
-/// pulando os inseridos, e pula também os inseridos logo antes do caractere
-/// alcançado — o resultado é o caractere do nó (ou, no fim do trecho, logo
-/// depois do último). Limitado a `[textStart, text.length]`.
-///
-/// Exportado para a semântica de acessibilidade (A12(b)).
-@internal
-int textOffsetForNodeOffset(
-  String text,
-  int textStart,
-  int nodeStart,
-  int nodeOffset,
-) {
-  final n = text.length;
-  var k = math.min(math.max(textStart, 0), n);
-  var remaining = nodeOffset - nodeStart;
-  while (k < n && isInsertedText(text.codeUnitAt(k))) {
-    k++;
-  }
-  while (remaining > 0 && k < n) {
-    k++;
-    remaining--;
-    while (k < n && isInsertedText(text.codeUnitAt(k))) {
-      k++;
-    }
-  }
-  return k;
-}
-
 /// Posição do documento sob o ponto ([x], [y]) da página [page].
 ///
 /// O trecho é o que contém o ponto (o de menor área, se mais de um — uma
-/// imagem dentro da linha, o texto de um `inline-block`); senão o da linha
-/// mais próxima na vertical e, nela, o mais próximo na horizontal. Num
-/// trecho de texto, o deslocamento é o `offsetAt` do parágrafo na linha do
-/// trecho, convertido para o nó a partir do `textStart`; numa imagem (ou
-/// outro elemento), `(nó, 0)`. O item do spine é o de `page.start`. `null`
-/// se a página não tem trechos.
+/// imagem dentro da linha, o texto de um `inline-block` ou da base de um
+/// ruby); senão o da linha mais próxima na vertical e, nela, o mais próximo
+/// na horizontal. Num trecho de texto, o caractere do parágrafo sob o ponto
+/// na linha do trecho (à direita do fim da linha, o fim dela; no fim do
+/// parágrafo, o `sourceEndAt` do último caractere) vira posição pelo mapa
+/// do parágrafo ([PageContent.sources]); numa imagem em bloco,
+/// `(nó, 0)`. O item do spine é o de `page.start`. `null` se a página não
+/// tem trechos.
 @experimental
 DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
-  final spans = [
-    for (final s in page.positions)
-      if (spanShownOnPage(s, page)) s,
-  ];
-  if (spans.isEmpty) return null;
-  final items = _ItemsByParagraph(page);
   PositionSpan? best;
   var bestInside = false;
   var bestV = 0.0;
   var bestH = 0.0;
   var bestArea = 0.0;
-  for (final s in spans) {
+  for (final s in page.positions) {
+    if (!spanShownOnPage(s, page)) continue;
     final r = s.rect;
     final v = _distance(y, r.top, r.bottom);
     final h = _distance(x, r.left, r.right);
@@ -148,56 +76,64 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
       bestArea = area;
     }
   }
+  if (best == null) return null;
   final spine = page.start.spineIndex;
-  final chosen = best!;
-  final m = _paragraphOf(page, chosen);
-  if (m == null || _isElement(m, chosen)) {
-    return DocumentPosition(spine, chosen.node, chosen.start);
-  }
-  // Os trechos da mesma linha do mesmo parágrafo (a linha pode atravessar
-  // nós), em ordem de texto.
-  final lineIndex = m.lineNumberAt(chosen.textStart);
-  final group = [
-    for (final s in spans)
-      if (s.paragraph == chosen.paragraph &&
-          s.textStart >= 0 &&
-          s.textStart < m.spec.text.length &&
-          m.lineNumberAt(s.textStart) == lineIndex)
-        s,
-  ]..sort((a, b) => a.textStart.compareTo(b.textStart));
+  final m = _paragraphOf(page, best);
+  if (m == null) return DocumentPosition(spine, best.node, best.start);
+  final lineIndex = m.lineNumberAt(best.textStart);
   final line = m.lineAt(lineIndex);
-  final (dx, _) = items.origin(chosen, lineIndex, line);
-  final offset = m.offsetAt(x - dx, line.top + line.height / 2);
-  var pick = group.first;
-  for (final s in group) {
-    if (offset >= s.textStart) pick = s;
+  final (dx, dy) = _ItemsByParagraph(page).origin(best, lineIndex, line);
+  final t = _charAt(m, line, x - dx);
+  final source = page.sourceOf(best.paragraph);
+  if (source == null) {
+    // Sem mapa: o texto do trecho é o do nó, caractere a caractere.
+    final offset = best.start + t - best.textStart;
+    return DocumentPosition(
+      spine,
+      best.node,
+      math.min(math.max(offset, best.start), best.end),
+    );
   }
-  if (_isElement(m, pick)) {
-    return DocumentPosition(spine, pick.node, pick.start);
+  final map = source.map;
+  final o = t - source.delta;
+  if (o >= map.length) {
+    // Depois do fim do parágrafo: o fim do último caractere do documento.
+    for (var k = map.length - 1; k >= 0; k--) {
+      if (!map.fromDocument(k)) continue;
+      final end = map.sourceEndAt(k);
+      return DocumentPosition(spine, end.node, end.offset);
+    }
   }
-  final nodeOffset = nodeOffsetForTextOffset(
-    m.spec.text,
-    pick.textStart,
-    pick.start,
-    offset,
-  );
-  return DocumentPosition(
-    spine,
-    pick.node,
-    math.min(math.max(nodeOffset, pick.start), pick.end),
-  );
+  return DocumentPosition(spine, map.nodeAt(o), map.nodeOffsetAt(o));
+}
+
+/// O caractere de [m] sob a abscissa [x] (coordenadas do parágrafo) na
+/// linha [line]: o deslocamento do medidor (`offsetAt`, que é o da borda
+/// mais próxima) recuado um caractere quando o ponto está dentro da caixa
+/// do anterior — o centro de um caractere é dele, não da borda seguinte.
+int _charAt(MeasuredParagraph m, LineInfo line, double x) {
+  final t = m.offsetAt(x, line.top + line.height / 2);
+  if (t <= line.start) return t;
+  for (final box in m.boxesFor(t - 1, t)) {
+    final middle = box.top + box.height / 2;
+    if (middle < line.top || middle > line.top + line.height) continue;
+    if (x >= box.left && x < box.right) return t - 1;
+  }
+  return t;
 }
 
 /// Caixas, em coordenadas da página, do intervalo `[start, end)` do
 /// documento na página [page], na ordem dos trechos da página.
 ///
 /// Trecho de texto → as caixas do medidor (`boxesFor`) da parte coberta,
-/// convertida para o texto do parágrafo e limitada na horizontal à caixa
-/// do trecho (que é a da linha: os trechos de uma linha que atravessa nós
-/// ou saltos do nó repetem a mesma caixa); elemento posto num U+FFFC do
-/// parágrafo → a caixa do U+FFFC; trecho sem parágrafo (imagem em bloco,
-/// trecho `[0, 0)`) → a caixa dele, se `(nó, 0)` está no intervalo. Vazio se nada do intervalo está na
-/// página.
+/// levada ao texto do parágrafo pelo mapa (`offsetOf`: o próximo ponto
+/// visível de cada ponta; o fim não leva os inseridos que vêm antes do
+/// caractere seguinte, que são dele) e limitada na horizontal à caixa do
+/// trecho (a da linha); elemento posto num U+FFFC (ou `br`) do parágrafo →
+/// a caixa do caractere dele, se `(elemento, 0)` está no intervalo (o texto
+/// dentro dele tem trechos próprios: a base de um ruby, um `sup`); trecho
+/// sem parágrafo (imagem em bloco, trecho `[0, 0)`) → a caixa dele, se
+/// `(nó, 0)` está no intervalo. Vazio se nada do intervalo está na página.
 @experimental
 List<LayoutRect> rectsForRange(
   PageContent page,
@@ -224,17 +160,37 @@ List<LayoutRect> rectsForRange(
       out.add(s.rect);
       continue;
     }
+    final text = m.spec.text;
+    final source = page.sourceOf(s.paragraph);
+    int from;
+    int to;
+    if (source == null) {
+      // Sem mapa: o texto do trecho é o do nó, caractere a caractere.
+      from = s.textStart + lo.offset - s.start;
+      to = s.textStart + hi.offset - s.start;
+    } else {
+      final map = source.map;
+      final d = source.delta;
+      final first = s.textStart - d;
+      if (map.sourceEndAt(first).node != s.node) {
+        // Elemento (o fim dele é outro nó): `(elemento, 0)`.
+        if (!(start <= a && a < end)) continue;
+        from = s.textStart;
+        to = s.textStart + 1;
+      } else {
+        from = map.offsetOf(lo.node, lo.offset) + d;
+        to = map.offsetOf(hi.node, hi.offset) + d;
+        while (to > from && !map.fromDocument(to - 1 - d)) {
+          to--;
+        }
+      }
+    }
+    from = from.clamp(0, text.length);
+    to = to.clamp(from, text.length);
+    if (from >= to) continue;
     // A caixa do trecho é a da linha inteira (todos os trechos da linha a
     // repetem): mesmo coberto por inteiro, o trecho vale as caixas do
-    // medidor. `lo` e `hi` ficam entre `a` e `b`, no mesmo nó.
-    final text = m.spec.text;
-    final element = _isElement(m, s);
-    final from = element
-        ? s.textStart
-        : textOffsetForNodeOffset(text, s.textStart, s.start, lo.offset);
-    final to = element
-        ? s.textStart + 1
-        : textOffsetForNodeOffset(text, s.textStart, s.start, hi.offset);
+    // medidor.
     final lineIndex = m.lineNumberAt(s.textStart);
     final line = m.lineAt(lineIndex);
     final (dx, dy) = items.origin(s, lineIndex, line);
@@ -266,11 +222,6 @@ MeasuredParagraph? _paragraphOf(PageContent page, PositionSpan s) {
   if (s.textStart < 0 || s.textStart >= m.spec.text.length) return null;
   return m;
 }
-
-/// O trecho [s] é um elemento posto num U+FFFC do parágrafo [m] (imagem ou
-/// caixa em linha): vale `(nó, 0)` por inteiro.
-bool _isElement(MeasuredParagraph m, PositionSpan s) =>
-    m.spec.text.codeUnitAt(s.textStart) == _objectReplacement;
 
 /// Os [TextLinesItem] de uma página por parágrafo, montados uma vez por
 /// consulta (na primeira origem pedida).

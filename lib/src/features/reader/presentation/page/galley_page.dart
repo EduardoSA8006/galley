@@ -36,7 +36,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
-import 'package:galley/src/features/reader/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/page_semantics.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:meta/meta.dart' show experimental, internal;
 

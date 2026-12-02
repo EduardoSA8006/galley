@@ -1,6 +1,6 @@
 // Geometria da página (SP6, Task 9): posição sob um ponto e caixas de um
-// intervalo, em coordenadas da página (margens 24), e o mapeamento texto do
-// parágrafo ↔ texto do nó (reusado pela acessibilidade, A12(b)).
+// intervalo, em coordenadas da página (margens 24), pelo `SourceMap` de cada
+// parágrafo (SP7 §8.2a: U+00AD do livro, `ß` → `SS`, `br`, ruby).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -70,44 +70,6 @@ int _textNode(PageContent page) => page.positions.first.node;
 double _lineY(int l) => _margin + 19.2 * l + 9.6;
 
 void main() {
-  group('mapeamento texto do parágrafo ↔ texto do nó', () {
-    // "a" + U+00AD inserido + "bc" + U+FFFC + "d": nó "abcd" a partir de 7.
-    const text = 'xx a\u00ADbc\uFFFCd';
-    const textStart = 3; // o "a"
-
-    test('nodeOffsetForTextOffset pula U+00AD e U+FFFC', () {
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 3), 7);
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 4), 8);
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 5), 8);
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 6), 9);
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 7), 10);
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 8), 10);
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 9), 11);
-      // Antes do início do trecho: o início.
-      expect(nodeOffsetForTextOffset(text, textStart, 7, 0), 7);
-    });
-
-    test('textOffsetForNodeOffset é a inversa nos caracteres do nó', () {
-      expect(textOffsetForNodeOffset(text, textStart, 7, 7), 3);
-      expect(textOffsetForNodeOffset(text, textStart, 7, 8), 5);
-      expect(textOffsetForNodeOffset(text, textStart, 7, 9), 6);
-      expect(textOffsetForNodeOffset(text, textStart, 7, 10), 8);
-      // O fim (logo depois do último caractere do nó).
-      expect(textOffsetForNodeOffset(text, textStart, 7, 11), 9);
-      for (var o = 7; o <= 11; o++) {
-        final t = textOffsetForNodeOffset(text, textStart, 7, o);
-        expect(nodeOffsetForTextOffset(text, textStart, 7, t), o);
-      }
-    });
-
-    test('isInsertedText: só U+00AD e U+FFFC', () {
-      expect(isInsertedText(0xAD), isTrue);
-      expect(isInsertedText(0xFFFC), isTrue);
-      expect(isInsertedText(0x61), isFalse);
-      expect(isInsertedText(0x20), isFalse);
-    });
-  });
-
   group('positionAtPoint', () {
     test('ponto na 2ª palavra da linha 1 → deslocamento 55 no nó', () {
       final r = _layout('<p>${wordsForLines(3)}</p>');
@@ -405,13 +367,11 @@ void main() {
     final node = _textNode(r.pages.first);
     final tree = r.chapter.document.tree;
     final nodeText = tree.textOf(node);
-    // Há trechos com hífen suave inserido no meio (a conversão para o nó
-    // precisa pulá-lo).
-    final hyphenated = page.positions.where((s) {
-      final t = page.paragraphs[s.paragraph].spec.text;
-      final end = textOffsetForNodeOffset(t, s.textStart, s.start, s.end);
-      return t.substring(s.textStart, end).contains('\u00AD');
-    });
+    // Há parágrafos medidos com hífen suave inserido (a conversão para o
+    // nó precisa pulá-lo).
+    final hyphenated = page.paragraphs.where(
+      (m) => m.spec.text.contains('\u00AD'),
+    );
     expect(hyphenated.length, greaterThan(3), reason: 'sem hífen inserido');
     var checked = 0;
     for (final s in page.positions) {
@@ -436,4 +396,340 @@ void main() {
     }
     expect(checked, greaterThan(500));
   });
+
+  group('pelo SourceMap (SP7 §8.2a)', () {
+    test('hyphens:manual: o U+00AD do livro é do nó — centro do "o" → '
+        '(nó, 6); (nó, 0)–(nó, 6) cobre "extra" e o U+00AD', () {
+      final r = _layout(
+        '<p>extra­ordinário</p>',
+        css: 'body{margin:0} p{margin:0; hyphens:manual}',
+      );
+      final page = r.pages.single;
+      final node = _textNode(page);
+      expect(r.chapter.document.tree.textOf(node), 'extra­ordinário');
+      final o = _charCenter(page, _paragraphWith(page, node), 6);
+      expect(
+        positionAtPoint(page, o.x, o.y),
+        DocumentPosition(_spine, node, 6),
+      );
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, node, 0),
+        DocumentPosition(_spine, node, 6),
+      );
+      expect(rects, hasLength(1));
+      expect(rects.single.left, closeTo(_margin, 1e-6));
+      // Até o "o" (o U+00AD não tem largura no medidor falso).
+      expect(rects.single.right, closeTo(o.box.left, 1e-6));
+      expect(rects.single.width, closeTo(40, 1e-6));
+    });
+
+    test('hyphens:manual partido no U+00AD do livro: o "-" vale o U+00AD '
+        '(nó, 5) e (nó, 0)–(nó, 6) cobre "extra-"', () {
+      final r = _layout(
+        '<p>extra­ordinário</p>',
+        css: 'body{margin:0} p{margin:0; width:64px; hyphens:manual}',
+      );
+      final page = r.pages.single;
+      final node = _textNode(page);
+      // A linha remontada "extra-".
+      final i = [
+        for (var k = 0; k < page.paragraphs.length; k++)
+          if (page.paragraphs[k].spec.text == 'extra-') k,
+      ].single;
+      expect(page.sourceOf(i)!.hyphen, isTrue);
+      final dash = _charCenter(page, i, 5);
+      expect(
+        positionAtPoint(page, dash.x, dash.y),
+        DocumentPosition(_spine, node, 5),
+      );
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, node, 0),
+        DocumentPosition(_spine, node, 6),
+      );
+      expect(rects, hasLength(1));
+      expect(rects.single.left, closeTo(_margin, 1e-6));
+      expect(rects.single.width, closeTo(48, 1e-6));
+    });
+
+    test('text-transform:uppercase com "straße": o segundo S → (nó, 4); '
+        '(nó, 4)–(nó, 5) cobre os dois S; (nó, 0)–(nó, 4) nenhum', () {
+      final r = _layout(
+        '<p>straße</p>',
+        css: 'body{margin:0} p{margin:0; text-transform:uppercase}',
+      );
+      final page = r.pages.single;
+      final node = _textNode(page);
+      final i = _paragraphWith(page, node);
+      expect(page.paragraphs[i].spec.text, 'STRASSE');
+      final second = _charCenter(page, i, 5);
+      expect(
+        positionAtPoint(page, second.x, second.y),
+        DocumentPosition(_spine, node, 4),
+      );
+      final first = _charCenter(page, i, 4);
+      expect(
+        positionAtPoint(page, first.x, first.y),
+        DocumentPosition(_spine, node, 4),
+      );
+      final ss = rectsForRange(
+        page,
+        DocumentPosition(_spine, node, 4),
+        DocumentPosition(_spine, node, 5),
+      );
+      expect(ss, hasLength(1));
+      expect(ss.single.left, closeTo(_margin + 32, 1e-6));
+      expect(ss.single.width, closeTo(16, 1e-6));
+      final before = rectsForRange(
+        page,
+        DocumentPosition(_spine, node, 0),
+        DocumentPosition(_spine, node, 4),
+      );
+      expect(before, hasLength(1));
+      expect(before.single.left, closeTo(_margin, 1e-6));
+      expect(before.single.right, closeTo(_margin + 32, 1e-6));
+    });
+
+    test('<p>um<br/>dois</p>: nenhum ponto dá (br, k ≠ 0); o início de '
+        '"dois" → (nóDeDois, 0); sourceEndAt do br = (nóDeDois, 0)', () {
+      final r = _layout('<p>um<br/>dois</p>');
+      final page = r.pages.single;
+      final tree = r.chapter.document.tree;
+      final br = _element(tree, 'br');
+      final dois = _textOf(tree, 'dois');
+      for (var y = page.clip.top; y < page.clip.top + 60; y += 3) {
+        for (var x = 0.0; x < 448; x += 4) {
+          final p = positionAtPoint(page, x, y)!;
+          if (p.node == br) {
+            expect(p.offset, 0, reason: 'ponto ($x, $y) → $p');
+          }
+        }
+      }
+      final d = _charCenter(page, _paragraphWith(page, dois), -1, node: dois);
+      expect(
+        positionAtPoint(page, d.x, d.y),
+        DocumentPosition(_spine, dois, 0),
+      );
+      final source = page.sourceOf(_paragraphWith(page, dois))!;
+      final at = source.map.offsetOf(br, 0);
+      expect(source.map.nodeAt(at), br);
+      expect(source.map.sourceEndAt(at), (node: dois, offset: 0));
+      // (br, k ≠ 0) vale (br, 0).
+      expect(source.map.offsetOf(br, 1), at);
+      // O intervalo do br inteiro: a caixa dele (vazia no medidor falso) e
+      // nada de "dois".
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, br, 0),
+        DocumentPosition(_spine, dois, 0),
+      );
+      for (final rect in rects) {
+        expect(rect.top, lessThan(_margin + 19.2), reason: '$rect');
+      }
+    });
+
+    test('normalizeElementOffset: elemento com deslocamento ≠ 0 → '
+        '(elemento, 0); texto além do fim é limitado; o href segue', () {
+      final r = _layout('<p>um<br/>dois</p>');
+      final tree = r.chapter.document.tree;
+      final br = _element(tree, 'br');
+      final dois = _textOf(tree, 'dois');
+      expect(
+        normalizeElementOffset(
+          DocumentPosition(0, br, 1, href: 'a.xhtml'),
+          tree,
+        ),
+        DocumentPosition(0, br, 0),
+      );
+      expect(
+        normalizeElementOffset(
+          DocumentPosition(0, br, 1, href: 'a.xhtml'),
+          tree,
+        ).href,
+        'a.xhtml',
+      );
+      final same = DocumentPosition(0, dois, 2);
+      expect(identical(normalizeElementOffset(same, tree), same), isTrue);
+      expect(
+        normalizeElementOffset(DocumentPosition(0, dois, 9), tree),
+        DocumentPosition(0, dois, 4),
+      );
+      final far = DocumentPosition(0, tree.nodeCount + 3, 7);
+      expect(identical(normalizeElementOffset(far, tree), far), isTrue);
+    });
+
+    test('ruby: o centro de 字 → o nó de 字; as caixas de 漢 não cobrem o '
+        'rt', () {
+      final r = _layout('<p><ruby>漢<rt>かん</rt></ruby>字</p>');
+      final page = r.pages.single;
+      final tree = r.chapter.document.tree;
+      final kan = _textOf(tree, '漢');
+      final ji = _textOf(tree, '字');
+      final c = _charCenter(page, _paragraphWith(page, ji), -1, node: ji);
+      expect(positionAtPoint(page, c.x, c.y), DocumentPosition(_spine, ji, 0));
+      // A anotação: o parágrafo sem mapa.
+      final annotation = [
+        for (var k = 0; k < page.paragraphs.length; k++)
+          if (page.sourceOf(k) == null) k,
+      ].single;
+      expect(page.paragraphs[annotation].spec.text, 'かん');
+      final item = page.items.whereType<TextLinesItem>().firstWhere(
+        (i) => i.paragraph == annotation,
+      );
+      final rt = page.paragraphs[annotation];
+      final rtBottom = item.dy + rt.height;
+      final rects = rectsForRange(
+        page,
+        DocumentPosition(_spine, kan, 0),
+        DocumentPosition(_spine, kan, 1),
+      );
+      expect(rects, isNotEmpty);
+      for (final rect in rects) {
+        expect(
+          rect.top,
+          greaterThanOrEqualTo(rtBottom - 1e-6),
+          reason: '$rect',
+        );
+      }
+    });
+
+    test('propriedade: todo caractere visível do documento — centro → a '
+        'posição dele, e as caixas dele contêm o centro', () {
+      final r = _layout(
+        '<p lang="pt">${wordsForLines(3)}</p>'
+        '<p lang="pt">${wordsForLines(3)}</p>'
+        '<p lang="pt">${wordsForLines(3)}</p>',
+        css: 'body{margin:0} p{margin:0; hyphens:auto}',
+        hyphenate: true,
+      );
+      final page = r.pages.single;
+      var checked = 0;
+      for (final item in page.items.whereType<TextLinesItem>()) {
+        final m = page.paragraphs[item.paragraph];
+        final source = page.sourceOf(item.paragraph)!;
+        for (var l = item.firstLine; l < item.firstLine + item.lineCount; l++) {
+          final line = m.lineAt(l);
+          for (var t = line.start; t < line.end; t++) {
+            final u = m.spec.text.codeUnitAt(t);
+            if (u == 0x20 || u == 0xFFFC || u == 0xAD) continue;
+            if (!source.map.fromDocument(t - source.delta)) continue;
+            final want = DocumentPosition(
+              _spine,
+              source.map.nodeAt(t - source.delta),
+              source.map.nodeOffsetAt(t - source.delta),
+            );
+            final c = _charCenter(page, item.paragraph, t);
+            expect(positionAtPoint(page, c.x, c.y), want, reason: 't $t');
+            final rects = rectsForRange(
+              page,
+              want,
+              DocumentPosition(_spine, want.node, want.offset + 1),
+            );
+            expect(
+              rects.any(
+                (b) =>
+                    b.left <= c.x &&
+                    c.x <= b.right &&
+                    b.top <= c.y &&
+                    c.y <= b.bottom,
+              ),
+              isTrue,
+              reason: 't $t: $rects',
+            );
+            checked++;
+          }
+        }
+      }
+      expect(checked, greaterThan(300));
+    });
+
+    test('hyphens:auto: o "-" inserido vale o caractere seguinte do '
+        'documento', () {
+      final words = List.generate(
+        300,
+        (i) => i.isEven ? 'extraordinariamente' : 'de',
+      ).join(' ');
+      final r = _layout(
+        '<p lang="pt">$words</p>',
+        css: 'body{margin:0} p{margin:0; hyphens:auto}',
+        hyphenate: true,
+      );
+      final page = r.pages.first;
+      final node = _textNode(page);
+      var checked = 0;
+      for (var i = 0; i < page.paragraphs.length; i++) {
+        final source = page.sourceOf(i);
+        if (source == null || !source.hyphen) continue;
+        final text = page.paragraphs[i].spec.text;
+        final dash = text.length - 1;
+        expect(text[dash], '-');
+        // Inserido: não vem do documento.
+        expect(source.map.fromDocument(dash - source.delta), isFalse);
+        final before = source.map.nodeOffsetAt(dash - 1 - source.delta);
+        final c = _charCenter(page, i, dash);
+        expect(
+          positionAtPoint(page, c.x, c.y),
+          DocumentPosition(_spine, node, before + 1),
+          reason: 'linha "$text"',
+        );
+        checked++;
+      }
+      expect(checked, greaterThan(3));
+    });
+  });
+}
+
+/// O primeiro elemento [name] da árvore.
+int _element(DocumentTree tree, String name) => [
+  for (var n = 0; n < tree.nodeCount; n++)
+    if (tree.kindOf(n) == NodeKind.element && tree.localNameOf(n) == name) n,
+].first;
+
+/// O nó de texto [text].
+int _textOf(DocumentTree tree, String text) => [
+  for (var n = 0; n < tree.nodeCount; n++)
+    if (tree.kindOf(n) == NodeKind.text && tree.textOf(n) == text) n,
+].single;
+
+/// O primeiro parágrafo da página cujo mapa tem o nó [node].
+int _paragraphWith(PageContent page, int node) {
+  for (var i = 0; i < page.paragraphs.length; i++) {
+    final source = page.sourceOf(i);
+    if (source == null) continue;
+    final text = page.paragraphs[i].spec.text;
+    final t = source.map.offsetOf(node, 0) + source.delta;
+    if (t >= 0 &&
+        t < text.length &&
+        source.map.nodeAt(t - source.delta) == node) {
+      return i;
+    }
+  }
+  fail('nenhum parágrafo com o nó $node');
+}
+
+/// O centro, em coordenadas da página, do caractere [t] do parágrafo
+/// [paragraph] (com [node], o do primeiro caractere dele no parágrafo), e
+/// a caixa dele.
+({double x, double y, LayoutRect box}) _charCenter(
+  PageContent page,
+  int paragraph,
+  int t, {
+  int? node,
+}) {
+  final m = page.paragraphs[paragraph];
+  if (node != null) {
+    final source = page.sourceOf(paragraph)!;
+    t = source.map.offsetOf(node, 0) + source.delta;
+  }
+  final line = m.lineNumberAt(t);
+  final item = page.items.whereType<TextLinesItem>().firstWhere(
+    (i) =>
+        i.paragraph == paragraph &&
+        i.firstLine <= line &&
+        line < i.firstLine + i.lineCount,
+  );
+  final b = m.boxesFor(t, t + 1).first;
+  final box = LayoutRect(b.left + item.dx, b.top + item.dy, b.width, b.height);
+  return (x: box.left + box.width / 2, y: box.top + box.height / 2, box: box);
 }

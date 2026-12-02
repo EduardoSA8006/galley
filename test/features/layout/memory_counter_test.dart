@@ -2,7 +2,8 @@
 // determinísticos"): bytes do índice de páginas por página (modelo de
 // faixas de posições, Ruling T12), parágrafos vivos na janela de memória
 // navegando 200 páginas (paginado e lado a lado, para a frente e para trás;
-// rolagem com o capítulo atual preso, Ruling T13) e caixas por KiB de XHTML
+// rolagem com o capítulo atual preso, Ruling T13), os bytes dos `SourceMap`
+// que as páginas da janela retêm (SP7 §8.2a) e caixas por KiB de XHTML
 // no XHTML sintético de 1 MiB. Os tetos são o medido × 1,25 (arredondado para cima), com o valor
 // medido no comentário; um aumento de mais de 25% reprova.
 import 'dart:typed_data';
@@ -15,6 +16,7 @@ import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -90,6 +92,18 @@ const double kMaxChapterBoxesPerKiB = 48.8;
 ///
 /// Medido (2026-11-27): 238; teto = 238 × 1,25 = 297,5 → 298.
 const int kMaxScrollParagraphs = 298;
+
+/// Teto dos bytes dos `SourceMap` que as páginas da janela de memória
+/// retêm (`PageContent.sources`, spec SP7 §8.2a), navegando 200 páginas no
+/// modo paginado.
+///
+/// Medido (2026-12-02): 8.823; teto = 8.823 × 1,25 = 11.028,75 → 11.029.
+const int kMaxWindowSourceMapBytes = 11029;
+
+/// O mesmo teto no lado a lado, navegando por vista.
+///
+/// Medido (2026-12-02): 9.231; teto = 9.231 × 1,25 = 11.538,75 → 11.539.
+const int kMaxSpreadWindowSourceMapBytes = 11539;
 
 const LayoutConfig _page = LayoutConfig(
   viewportWidth: 448,
@@ -185,6 +199,20 @@ Future<int> _navigate(
   return most;
 }
 
+/// Bytes dos `SourceMap` distintos que as páginas da janela de [p] retêm.
+int _sourceMapBytes(BookPaginator p) {
+  final seen = Set<SourceMap>.identity();
+  var bytes = 0;
+  for (final page in p.memory.livePages) {
+    for (final source in page.sources) {
+      if (source != null && seen.add(source.map)) {
+        bytes += source.map.retainedBytes;
+      }
+    }
+  }
+  return bytes;
+}
+
 /// Capítulo de 4.000 parágrafos de 3 linhas (400 páginas de 448×624).
 List<ChapterInput> _longChapter() {
   final t = chapter(
@@ -239,6 +267,50 @@ void main() {
       expect(p.hadInternalError(0), isFalse);
     }
   });
+
+  test(
+    'janela de memória: os SourceMap retidos pelas páginas, navegando '
+    '200 páginas, <= kMaxWindowSourceMapBytes (paginado e lado a lado)',
+    () async {
+      for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+        final p = _paginator(
+          _book(24),
+          config: LayoutConfig(
+            viewportWidth: mode == ReadingMode.spread ? 896 : 448,
+            viewportHeight: 624,
+            mode: mode,
+          ),
+        );
+        await _finish(p);
+        final step = mode == ReadingMode.spread ? 2 : 1;
+        var most = 0;
+        var maps = 0;
+        for (var n = 0; n < 200; n += step) {
+          p.memory.focus(n);
+          for (var j = n; j < n + step; j++) {
+            await p.page(j);
+          }
+          final bytes = _sourceMapBytes(p);
+          if (bytes > most) most = bytes;
+          for (final page in p.memory.livePages) {
+            maps += page.sources.where((s) => s != null).length;
+          }
+        }
+        // ignore: avoid_print
+        print('$mode: bytes de SourceMap retidos, máximo = $most');
+        expect(maps, greaterThan(0), reason: 'páginas sem mapa ($mode)');
+        expect(
+          most,
+          lessThanOrEqualTo(
+            mode == ReadingMode.spread
+                ? kMaxSpreadWindowSourceMapBytes
+                : kMaxWindowSourceMapBytes,
+          ),
+          reason: '$mode',
+        );
+      }
+    },
+  );
 
   test('janela de memória: navegando 200 páginas para trás, paragraphCount '
       '<= kMaxBackwardParagraphs (paginado e lado a lado)', () async {

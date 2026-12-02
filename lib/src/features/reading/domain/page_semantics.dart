@@ -1,15 +1,21 @@
 /// O texto de leitura de uma página para a semântica de acessibilidade
 /// (SP6 §8.10): as partes na ordem dos itens de pintura, sem Flutter.
 ///
-/// O texto vem das linhas que a página mostra: o de um parágrafo medido não
-/// é o do nó (a hifenização insere U+00AD; o recuo e as caixas em linha são
-/// U+FFFC), então esses caracteres saem pelo mesmo critério da geometria da
-/// página ([isInsertedText], A12(b)). A linha partida num hífen suave é
-/// remontada pelo layout como um parágrafo à parte com um `-` a mais no
-/// fim, fora do texto do nó: o fim coberto pelos trechos do parágrafo
-/// ([textOffsetForNodeOffset] sobre as [PositionSpan], A12(b)) corta esse
-/// `-`, e a linha seguinte continua a mesma parte sem espaço — a palavra
-/// fica inteira. Um hífen de verdade (`bem-vindo`) está no nó e fica.
+/// O rótulo é o texto pintado das linhas que a página mostra, sem o que não
+/// se vê: U+00AD (o da hifenização e o do livro, `hyphens: manual`) e
+/// U+FFFC (recuo, caixas em linha). A linha partida num hífen suave é
+/// remontada pelo layout como um parágrafo à parte com um `-` no lugar do
+/// U+00AD ([ParagraphSource.hyphen]): o `-` sai, e a linha seguinte
+/// continua a mesma parte sem espaço — a palavra fica inteira. Um hífen de
+/// verdade (`bem-vindo`) está no nó e fica.
+///
+/// Origem (spec SP7 §8.2a): cada [TextPart] diz se o texto vem do documento
+/// ([TextPart.fromDocument], pelo `SourceMap` do parágrafo,
+/// [PageContent.sources]). O marcador de lista, o texto gerado
+/// (`::before`/`::after`, o `alt` de uma imagem ilegível) e a anotação de
+/// um ruby (parágrafo sem mapa) saem em partes à parte com `false`, coladas
+/// à leitura em que aparecem ([TextPart.continued]): o rótulo
+/// ([semanticsText]) não muda.
 ///
 /// Partes: as linhas seguidas do mesmo parágrafo medido vão juntas pela
 /// faixa do texto (`LineInfo.start`/`end`, que já inclui os espaços
@@ -21,8 +27,9 @@
 /// anteriores acima dele.
 ///
 /// Marcadores de lista (o texto visível, `3.`, `•`): lidos na frente da
-/// linha com a mesma linha de base (a primeira do item), abrindo uma parte;
-/// um marcador sem linha na página (item só com imagem) é lido sozinho.
+/// linha com a mesma linha de base (a primeira do item), abrindo uma
+/// leitura; um marcador sem linha na página (item só com imagem) é lido
+/// sozinho.
 ///
 /// Imagens: com `alt` não vazio, uma [ImagePart] no lugar do item; sem
 /// `alt` (ou com `alt=""`, a marca HTML de imagem decorativa) a imagem é
@@ -31,7 +38,6 @@
 library;
 
 import 'package:galley/src/features/layout/domain/geometry.dart';
-import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
@@ -44,23 +50,43 @@ sealed class SemanticsPart {
 /// parágrafo.
 final class TextPart extends SemanticsPart {
   /// Cria a parte.
-  const TextPart(this.text, {this.rtl = false});
+  const TextPart(
+    this.text, {
+    this.rtl = false,
+    this.fromDocument = true,
+    this.continued = false,
+  });
 
-  /// O texto, sem os caracteres inseridos pelo layout.
+  /// O texto pintado, sem os caracteres que não se veem (U+00AD, U+FFFC).
   final String text;
 
   /// O parágrafo é da direita para a esquerda.
   final bool rtl;
 
+  /// O texto vem do documento: `false` no marcador de lista, no texto
+  /// gerado (`::before`/`::after`, `alt` de imagem ilegível) e na anotação
+  /// de um ruby.
+  final bool fromDocument;
+
+  /// A parte continua a anterior na mesma leitura (só a origem muda): o
+  /// rótulo as junta sem quebra; os brancos entre elas estão no [text].
+  final bool continued;
+
   @override
   bool operator ==(Object other) =>
-      other is TextPart && other.text == text && other.rtl == rtl;
+      other is TextPart &&
+      other.text == text &&
+      other.rtl == rtl &&
+      other.fromDocument == fromDocument &&
+      other.continued == continued;
 
   @override
-  int get hashCode => Object.hash(text, rtl);
+  int get hashCode => Object.hash(text, rtl, fromDocument, continued);
 
   @override
-  String toString() => 'TextPart("$text"${rtl ? ', rtl' : ''})';
+  String toString() =>
+      'TextPart("$text"${rtl ? ', rtl' : ''}'
+      '${fromDocument ? '' : ', gerado'}${continued ? ', continua' : ''})';
 }
 
 /// Uma imagem com texto alternativo.
@@ -91,7 +117,6 @@ final class ImagePart extends SemanticsPart {
 /// página é ignorado (nada lança).
 List<SemanticsPart> pageSemanticsParts(PageContent page) {
   final out = <SemanticsPart>[];
-  final covered = <int, int>{};
   // Os marcadores de lista visíveis: cada um vai na frente da linha com a
   // mesma linha de base (a primeira do item); o que não acha linha é lido
   // sozinho, no lugar dele.
@@ -118,9 +143,7 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
   void flush() {
     final p = pending;
     pending = null;
-    if (p == null) return;
-    final text = p.buffer.toString().trim();
-    if (text.isNotEmpty) out.add(TextPart(text, rtl: p.rtl));
+    if (p != null) p.emit(out);
   }
 
   for (final item in page.items) {
@@ -131,7 +154,7 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
         final m = page.paragraphs[paragraph];
         final text = m.spec.text;
         final rtl = m.spec.direction == TextDirectionSpec.rtl;
-        final limit = covered[paragraph] ??= _coveredEnd(page, paragraph);
+        final source = page.sourceOf(paragraph);
         final last = item.firstLine + item.lineCount;
         for (var l = item.firstLine; l < last; l++) {
           if (l < 0 || l >= m.lineCount) continue;
@@ -152,15 +175,13 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
             pending = _Pending(rtl: rtl);
             if (marker != null) {
               used.add(marker);
-              pending!.buffer
-                ..write(marker.text.trim())
-                ..write(' ');
+              pending!.write('${marker.text.trim()} ', fromDocument: false);
             }
           }
           pending!
             ..paragraph = paragraph
             ..nextLine = l + 1
-            ..append(text, line.start, line.end, limit);
+            ..append(text, line.start, line.end, source);
         }
       case ImageItem(:final alt, :final rect):
         if (alt == null || alt.trim().isEmpty) continue;
@@ -170,7 +191,7 @@ List<SemanticsPart> pageSemanticsParts(PageContent page) {
       case ListMarkerItem():
         if (!markers.contains(item) || matched.contains(item)) continue;
         flush();
-        out.add(TextPart(item.text.trim()));
+        out.add(TextPart(item.text.trim(), fromDocument: false));
       case BoxDecorationItem():
         break;
     }
@@ -217,23 +238,6 @@ bool _markerShown(PageContent page, ListMarkerItem m) {
   return _rectShown(page, LayoutRect(m.x, m.baseline - h, 1, h));
 }
 
-/// Onde termina, no texto do parágrafo [paragraph] de [page], o que vem do
-/// nó: o maior fim dos trechos dele, quando o que passa disso é só o `-`
-/// acrescentado à linha remontada; senão (sem trechos, ou um resto que não
-/// é o `-`, como um texto gerado por `::after`), o texto todo.
-int _coveredEnd(PageContent page, int paragraph) {
-  final text = page.paragraphs[paragraph].spec.text;
-  var end = -1;
-  for (final s in page.positions) {
-    if (s.paragraph != paragraph) continue;
-    if (s.textStart < 0 || s.textStart > text.length) continue;
-    final e = textOffsetForNodeOffset(text, s.textStart, s.start, s.end);
-    if (e > end) end = e;
-  }
-  if (end < 0 || end >= text.length) return text.length;
-  return text.substring(end) == '-' ? end : text.length;
-}
-
 /// A direção dominante das partes de texto: `true` se o texto da direita
 /// para a esquerda é maior que o outro (em unidades UTF-16).
 bool dominantRtl(List<SemanticsPart> parts) {
@@ -250,11 +254,20 @@ bool dominantRtl(List<SemanticsPart> parts) {
   return rtl > ltr;
 }
 
-/// O texto de leitura das partes de texto, um parágrafo por linha.
-String semanticsText(List<SemanticsPart> parts) => [
-  for (final p in parts)
-    if (p is TextPart) p.text,
-].join('\n');
+/// O texto de leitura das partes de texto, uma leitura (parágrafo) por
+/// linha: as partes que continuam a anterior ([TextPart.continued]) vão
+/// coladas a ela.
+String semanticsText(List<SemanticsPart> parts) {
+  final out = StringBuffer();
+  var first = true;
+  for (final p in parts) {
+    if (p is! TextPart) continue;
+    if (!first && !p.continued) out.write('\n');
+    out.write(p.text);
+    first = false;
+  }
+  return out.toString();
+}
 
 /// A [line] do item [item] aparece no recorte de [page] (o critério de
 /// [spanShownOnPage]).
@@ -272,46 +285,101 @@ bool _lineShown(PageContent page, TextLinesItem item, LineInfo line) =>
 bool _rectShown(PageContent page, LayoutRect rect) =>
     spanShownOnPage(PositionSpan(rect, -1, 0, 0), page);
 
-/// Uma [TextPart] em montagem.
+/// Uma leitura em montagem: trechos seguidos de mesma origem, que viram
+/// [TextPart]s.
 final class _Pending {
   _Pending({required this.rtl});
 
   final bool rtl;
-  final StringBuffer buffer = StringBuffer();
+  final List<(bool, StringBuffer)> _runs = [];
 
   /// O parágrafo medido da última linha e a linha seguinte a ela.
   int paragraph = -1;
   int nextLine = 0;
 
   /// A última linha parou num espaço ou num hífen inserido: um parágrafo
-  /// medido novo continua esta parte.
+  /// medido novo continua esta leitura.
   bool open = false;
 
-  /// Acrescenta `text[start, end)` sem os caracteres inseridos e sem o que
-  /// passa de [limit] (o fim do que vem do nó).
-  void append(String text, int start, int end, int limit) {
+  /// Acrescenta [text] com a origem [fromDocument].
+  void write(String text, {required bool fromDocument}) {
+    for (var k = 0; k < text.length; k++) {
+      _unit(text.codeUnitAt(k), fromDocument);
+    }
+  }
+
+  void _unit(int u, bool fromDocument) {
+    if (_runs.isEmpty || _runs.last.$1 != fromDocument) {
+      _runs.add((fromDocument, StringBuffer()));
+    }
+    _runs.last.$2.writeCharCode(u);
+  }
+
+  /// Acrescenta `text[start, end)` sem o que não se vê (U+00AD, U+FFFC) e
+  /// sem o `-` de uma linha hifenizada ([ParagraphSource.hyphen]), cada
+  /// caractere com a origem dada por [source] (sem mapa: fora do
+  /// documento).
+  void append(String text, int start, int end, ParagraphSource? source) {
     final a = start.clamp(0, text.length);
     final b = end.clamp(a, text.length);
-    final c = b.clamp(a, limit.clamp(a, text.length));
-    var hyphen = c < b;
+    var hyphen = false;
     var space = false;
-    for (var k = a; k < c; k++) {
+    for (var k = a; k < b; k++) {
       final u = text.codeUnitAt(k);
-      if (isInsertedText(u)) {
-        hyphen = u == _softHyphen;
+      if (u == _softHyphen) {
+        hyphen = true;
         continue;
       }
-      buffer.writeCharCode(u);
+      if (u == _objectReplacement) {
+        hyphen = false;
+        continue;
+      }
+      if (source != null && source.hyphen && k == text.length - 1) {
+        // O `-` no lugar do U+00AD: a palavra continua.
+        hyphen = true;
+        continue;
+      }
+      _unit(u, source != null && source.map.fromDocument(k - source.delta));
       hyphen = false;
       space = _isSpace(u);
     }
-    // O que passou de [limit] é o `-` acrescentado: a palavra continua.
-    if (c < b) hyphen = true;
     open = hyphen || space;
+  }
+
+  /// As partes da leitura em [out]: sem os brancos das bordas da leitura
+  /// inteira e sem trechos vazios.
+  void emit(List<SemanticsPart> out) {
+    final runs = [for (final (doc, b) in _runs) (doc, b.toString())];
+    var lo = 0;
+    var hi = runs.length;
+    while (lo < hi) {
+      final t = runs[lo].$2.trimLeft();
+      if (t.isNotEmpty) {
+        runs[lo] = (runs[lo].$1, t);
+        break;
+      }
+      lo++;
+    }
+    while (hi > lo) {
+      final t = runs[hi - 1].$2.trimRight();
+      if (t.isNotEmpty) {
+        runs[hi - 1] = (runs[hi - 1].$1, t);
+        break;
+      }
+      hi--;
+    }
+    var first = true;
+    for (var i = lo; i < hi; i++) {
+      final (doc, t) = runs[i];
+      if (t.isEmpty) continue;
+      out.add(TextPart(t, rtl: rtl, fromDocument: doc, continued: !first));
+      first = false;
+    }
   }
 }
 
 const int _softHyphen = 0xAD;
+const int _objectReplacement = 0xFFFC;
 
 bool _isSpace(int u) =>
     u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D || u == 0xA0;

@@ -4,12 +4,14 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 
@@ -193,5 +195,46 @@ void main() {
       isEmpty,
     );
     closed.controller.dispose();
+  });
+
+  Future<(ControllerHarness, int)> openBr(
+    WidgetTester tester,
+    GalleyLayout layout,
+  ) async {
+    final book = (await tester.runAsync(
+      () => readerBook(
+        chapters: 2,
+        css: kRigCss,
+        body: (i) => i == 0
+            ? '<p>${wordsForLines(40)}</p><p>um<br/>dois</p>'
+                  '<p>${wordsForLines(40)}</p>'
+            : '<p>${wordsForLines(10)}</p>',
+      ),
+    ))!;
+    final h = await _open(tester, book, layout);
+    final tree = readerPaginatorOf(h.controller)!.treeOf(0)!;
+    final br = [
+      for (var n = 0; n < tree.nodeCount; n++)
+        if (tree.kindOf(n) == NodeKind.element && tree.localNameOf(n) == 'br')
+          n,
+    ].single;
+    return (h, br);
+  }
+
+  testWidgets('(br, 1) salvo antes da 7a: goTo normaliza para (br, 0) — a '
+      'âncora publicada e a mesma página de goTo((br, 0))', (tester) async {
+    final (h, br) = await openBr(tester, const GalleyLayout());
+    await h.run(() => h.controller.goTo(DocumentPosition(0, br, 0)));
+    final page = h.currentPage!;
+    final position = h.state.position;
+    expect(h.engine.session!.anchor, DocumentPosition(0, br, 0));
+    await h.run(() => h.controller.goTo(const DocumentPosition(0, 0, 0)));
+    expect(h.currentPage, isNot(page));
+
+    await h.run(() => h.controller.goTo(DocumentPosition(0, br, 1)));
+    expect(h.engine.session!.anchor, DocumentPosition(0, br, 0));
+    expect(h.currentPage, page);
+    expect(h.state.position, position);
+    await _close(tester, h);
   });
 }

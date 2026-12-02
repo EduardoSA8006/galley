@@ -566,6 +566,20 @@ final class ReaderSession {
         pos = _withHref(DocumentPosition(spine, 0, 0));
         request.base = pos;
       }
+      // Assim que o capítulo está carregado, a posição pedida é
+      // normalizada (spec SP7 §8.2a): dentro de um elemento, `(elemento,
+      // 0)` — `(br, 1)` salvo antes da 7a vira `(br, 0)`. A posição
+      // publicada é a normalizada.
+      final tree = base != null && pos.spineIndex == spine
+          ? _paginator.treeOf(spine)
+          : null;
+      if (tree != null) {
+        final normalized = normalizeElementOffset(pos, tree);
+        if (!identical(normalized, pos)) {
+          pos = _withHref(normalized);
+          request.base = pos;
+        }
+      }
       final n = _paginator.pageOf(pos);
       if (n == null) {
         if (_paginator.complete && _paginator.index.length == 0) {
