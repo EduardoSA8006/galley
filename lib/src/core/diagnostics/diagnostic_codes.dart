@@ -252,4 +252,19 @@ abstract final class DiagnosticCodes {
   /// pintura, estimativa) lançou; ele sai da fila e o dono o agenda de novo
   /// no próximo pedido (error). Sinal de bug do Galley.
   static const String readerLayoutFailed = 'reader.layoutFailed';
+
+  /// Link interno para um arquivo ou `id` inexistente; uma vez por alvo
+  /// (warning).
+  static const String readingLinkTargetMissing = 'reading.linkTargetMissing';
+
+  /// Chamada semântica de nota sem alvo ou com extração vazia (warning).
+  static const String readingNoteUnresolved = 'reading.noteUnresolved';
+
+  /// Notas detectadas só pela heurística; uma vez por livro (info).
+  static const String readingNoteHeuristic = 'reading.noteHeuristic';
+
+  /// Posição de marcação ou de seleção que não cai em texto do capítulo,
+  /// ajustada ao próximo ponto visível; uma vez por marcação ou por
+  /// seleção (warning).
+  static const String readingPositionOutOfText = 'reading.positionOutOfText';
 }
