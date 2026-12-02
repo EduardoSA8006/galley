@@ -1821,6 +1821,7 @@ final class BookPaginator {
             s.end,
             paragraph: index,
             textStart: index < 0 ? -1 : s.textStart,
+            subtreeEnd: s.subtreeEnd,
           ),
         );
       }

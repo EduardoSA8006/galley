@@ -213,6 +213,7 @@ base class PositionSpan {
     this.end, {
     this.paragraph = -1,
     this.textStart = -1,
+    this.subtreeEnd = -1,
   });
 
   /// Caixa na página.
@@ -232,6 +233,12 @@ base class PositionSpan {
 
   /// Deslocamento de [start] no texto do parágrafo, ou −1.
   final int textStart;
+
+  /// Num trecho de elemento sem parágrafo (imagem, em bloco ou em linha):
+  /// o primeiro nó (pré-ordem) depois da subárvore dele — o fim do
+  /// elemento como intervalo, igual ao `SourceMap.sourceEndAt` de um
+  /// U+FFFC. −1 nos demais trechos.
+  final int subtreeEnd;
 
   @override
   String toString() => 'PositionSpan(nó $node, $start..$end, $rect)';

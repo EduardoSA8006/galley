@@ -2612,6 +2612,7 @@ final class FlowLayouter {
             p.end,
             paragraph: p.paragraph,
             textStart: p.textStart,
+            subtreeEnd: p.subtreeEnd,
           ),
         );
       }
@@ -2893,7 +2894,15 @@ final class FlowLayouter {
         ),
       );
     }
-    out.positions.add(PositionSpan(LayoutRect(0, 0, bbw, bbh), box.node, 0, 0));
+    out.positions.add(
+      PositionSpan(
+        LayoutRect(0, 0, bbw, bbh),
+        box.node,
+        0,
+        0,
+        subtreeEnd: _subtreeEnd(box.node),
+      ),
+    );
     return _Fragment(out, bbw, bbh, double.nan, e);
   }
 

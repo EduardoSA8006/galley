@@ -298,6 +298,39 @@ void main() {
       expect(onChar('かんじ'), (start: _at(ruby, 0), end: _at(after, 0)));
     });
 
+    test('svg em bloco com filho → (svg, 0) até o nó depois da subárvore '
+        '(não o <image> filho)', () {
+      const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" '
+          'xmlns:xlink="http://www.w3.org/1999/xlink" '
+          'style="display:block" width="120" height="80" '
+          'viewBox="0 0 120 80">'
+          '<image width="120" height="80" xlink:href="capa.jpg"/></svg>';
+      final r = _layout('$svg<p>depois</p>');
+      final page = r.pages.single;
+      final tree = r.chapter.document.tree;
+      final svgNode = _element(tree, 'svg');
+      final image = _element(tree, 'image');
+      final p = _element(tree, 'p');
+      expect(image, svgNode + 1);
+      final range = wordRangeAtPoint(page, _margin + 10, _margin + 10);
+      expect(range, (start: _at(svgNode, 0), end: _at(p, 0)));
+      // O mesmo fim que um svg em linha (sourceEndAt do U+FFFC).
+      final inline = _layout('<p>ab $svg cd</p>');
+      final ipage = inline.pages.single;
+      final itree = inline.chapter.document.tree;
+      final isvg = _element(itree, 'svg');
+      final box = ipage.positions.firstWhere((s) => s.node == isvg).rect;
+      expect(
+        wordRangeAtPoint(
+          ipage,
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        ),
+        (start: _at(isvg, 0), end: _at(_textOf(itree, ' cd'), 0)),
+      );
+    });
+
     test('sem trechos → null', () {
       final r = _layout('<p></p>');
       for (final page in r.pages) {

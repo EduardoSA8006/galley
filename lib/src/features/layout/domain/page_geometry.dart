@@ -93,8 +93,8 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
 /// é a posição do primeiro caractere dela que vem do documento, o fim é o
 /// `sourceEndAt` do último (uma expansão de `text-transform` entra
 /// inteira). Numa imagem (em bloco ou num U+FFFC), o elemento inteiro:
-/// `(img, 0)` até o fim dele (o primeiro nó depois da subárvore; numa
-/// imagem em bloco, sem mapa, o nó seguinte). Na anotação de um ruby (sem
+/// `(img, 0)` até o fim dele (o primeiro nó depois da subárvore, o
+/// `sourceEndAt` do U+FFFC ou o [PositionSpan.subtreeEnd] do trecho). Na anotação de um ruby (sem
 /// trechos), o U+FFFC do ruby: o ruby inteiro. `null` se o ponto não está
 /// num trecho ou se a "palavra" é só de espaço (ou só de caracteres
 /// inseridos pelo layout).
@@ -116,9 +116,12 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
         end: DocumentPosition(spine, best.node, best.end),
       );
     }
+    // O fim do elemento: o nó depois da subárvore (gravado pelo layout);
+    // sem ele (trecho montado à mão), o nó seguinte.
+    final end = best.subtreeEnd >= 0 ? best.subtreeEnd : best.node + 1;
     return (
       start: DocumentPosition(spine, best.node, 0),
-      end: DocumentPosition(spine, best.node + 1, 0),
+      end: DocumentPosition(spine, end, 0),
     );
   }
   final text = m.spec.text;
