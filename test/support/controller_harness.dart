@@ -16,6 +16,7 @@ import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';

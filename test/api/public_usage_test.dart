@@ -120,4 +120,36 @@ void main() {
       isEmpty,
     );
   });
+
+  test('tipos e eventos da 7a se constroem só pela API pública', () {
+    const a = DocumentPosition(0, 0, 1, href: 'a.xhtml');
+    const b = DocumentPosition(0, 0, 4, href: 'a.xhtml');
+    const rect = Rect.fromLTWH(0, 0, 10, 10);
+    const style = HighlightStyle.background(0xFFFFFF00);
+    final note = ReaderNote(
+      id: '0:n1',
+      referenceStart: a,
+      referenceEnd: b,
+      target: b,
+      anchorRect: rect,
+      detection: NoteDetection.heuristic,
+    );
+    final selection = ReaderSelection(
+      start: a,
+      end: b,
+      text: 'abc',
+      anchorRect: rect,
+      isAdjusting: false,
+    );
+    final events = <ReaderEvent>[
+      HighlightTapped(ids: const ['h'], anchorRect: rect),
+      NoteTapped(note: note),
+      InternalLinkTapped(target: b),
+      ExternalLinkTapped(uri: Uri.parse('https://example.org')),
+    ];
+    expect(events, hasLength(4));
+    expect(selection.text, 'abc');
+    expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
+    expect(InteractionKind.select.name, 'select');
+  });
 }

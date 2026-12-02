@@ -41,6 +41,10 @@ const _required = <String>{
   'PageChangeOrigin', 'InteractionKind', 'ReaderChapter', 'PageTransition',
   'PageTransitions', 'PageTurnDirection', 'EdgeTapZones',
   'GalleyImageDecoder', 'PageOverlay', 'PageGeometry',
+  // Seleção, marcações, notas e links (7a)
+  'ReaderSelection', 'Highlight', 'HighlightStyle', 'ReaderNote',
+  'NoteDetection', 'HighlightTapped', 'NoteTapped', 'InternalLinkTapped',
+  'ExternalLinkTapped',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo
