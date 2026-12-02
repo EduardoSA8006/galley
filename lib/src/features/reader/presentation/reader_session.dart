@@ -17,11 +17,50 @@ import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/page_geometry.dart'
+    show wordRangeAtPoint;
+import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
+
+/// Uma página na tela (SP7 7a): onde ela está na área do leitor e o
+/// intervalo do documento que ela cobre.
+final class VisiblePage {
+  /// Cria a página visível.
+  const VisiblePage({
+    required this.key,
+    required this.rect,
+    required this.start,
+    required this.end,
+  });
+
+  /// A página.
+  final PageKey key;
+
+  /// Onde ela está, em coordenadas da área do leitor.
+  final ui.Rect rect;
+
+  /// Onde ela começa no documento.
+  final DocumentPosition start;
+
+  /// O início da página seguinte no índice; na última página do capítulo,
+  /// `(spine, nodeCount do documento, 0)` (o fim do capítulo).
+  final DocumentPosition end;
+
+  @override
+  String toString() => 'VisiblePage($key, $rect, $start..$end)';
+}
+
+/// A geometria de uma página guardada com o conteúdo de onde saiu.
+final class _CachedGeometry {
+  _CachedGeometry(this.content, this.geometry);
+  final PageContent content;
+  final PageGeometry geometry;
+}
 
 /// Um pedido de navegação ainda não atendido: a partir de [base] (ou da
 /// página na tela, se `null`), andar [delta] vistas. Pedidos seguidos se
@@ -113,7 +152,10 @@ final class ReaderSession {
        _sink = sink ?? const NullDiagnosticSink() {
     _subscriptions = [
       scheduler.changes.listen((_) => _evaluate()),
-      pages.changes.listen((_) => _evaluate()),
+      pages.changes.listen((_) {
+        _pruneGeometry();
+        _evaluate();
+      }),
     ];
   }
 
@@ -182,6 +224,14 @@ final class ReaderSession {
   List<PageKey> _mountNeighbors = const [];
 
   List<(PageKey, ui.Rect)> _geometry = const [];
+
+  /// A geometria de cada página consultada, enquanto o snapshot dela é o
+  /// mesmo (ver [geometryOf]).
+  final Map<PageKey, _CachedGeometry> _geometryCache = {};
+
+  /// Quantas geometrias de página foram construídas (testes do cache).
+  @visibleForTesting
+  int debugGeometryBuilds = 0;
 
   /// O estado atual.
   ReaderState get state => _state;
@@ -318,6 +368,102 @@ final class ReaderSession {
     _geometry = List.unmodifiable(pages);
   }
 
+  /// A vista saiu da árvore (`dispose`): nada mais está na tela até outra
+  /// registrar. As vistas registram depois do quadro, então a que entra
+  /// numa troca de modo registra depois de a que sai limpar.
+  void clearViewGeometry() {
+    _geometry = const [];
+    _geometryCache.clear();
+  }
+
+  /// A geometria da página [key], guardada enquanto o snapshot dela na loja
+  /// tem o mesmo conteúdo (uma troca de geração dá outra chave; uma página
+  /// reposta ou fora da loja, outra construção ou `null`). `null` se a
+  /// página não tem snapshot.
+  PageGeometry? geometryOf(PageKey key) {
+    if (_disposed) return null;
+    final content = _pages.snapshotOf(key)?.content;
+    if (content == null) {
+      _geometryCache.remove(key);
+      return null;
+    }
+    final cached = _geometryCache[key];
+    if (cached != null && identical(cached.content, content)) {
+      return cached.geometry;
+    }
+    debugGeometryBuilds++;
+    final geometry = pageGeometryOf(content);
+    _geometryCache[key] = _CachedGeometry(content, geometry);
+    return geometry;
+  }
+
+  /// Tira do cache as geometrias de páginas que saíram da loja.
+  void _pruneGeometry() {
+    if (_geometryCache.isEmpty) return;
+    _geometryCache.removeWhere(
+      (key, entry) =>
+          !identical(_pages.snapshotOf(key)?.content, entry.content),
+    );
+  }
+
+  /// As páginas na tela, na ordem da última geometria registrada (a de
+  /// cima por último), com o intervalo de cada uma. Páginas sem snapshot
+  /// ficam de fora. Vazia sem vista na árvore.
+  List<VisiblePage> get visiblePages {
+    if (_disposed || _geometry.isEmpty) return const [];
+    final out = <VisiblePage>[];
+    for (final (key, rect) in _geometry) {
+      final content = _pages.snapshotOf(key)?.content;
+      if (content == null) continue;
+      out.add(
+        VisiblePage(
+          key: key,
+          rect: rect,
+          start: content.start,
+          end: _pageEnd(key),
+        ),
+      );
+    }
+    return List.unmodifiable(out);
+  }
+
+  /// O fim do intervalo de [key]: o início da página seguinte do mesmo
+  /// capítulo no índice; senão (última página, ou página de uma geração
+  /// anterior durante a repaginação, que o índice já não descreve), o fim
+  /// do capítulo.
+  DocumentPosition _pageEnd(PageKey key) {
+    final n = _globalOf(key);
+    if (n != null && key.local + 1 < _paginator.index.pageCountOf(key.spine)) {
+      return _paginator.positionOf(n + 1);
+    }
+    final nodes = _paginator.nodeCountOf(key.spine) ?? _unknownChapterEnd;
+    return DocumentPosition(key.spine, nodes, 0);
+  }
+
+  /// Fim de capítulo de documento não carregado (maior que qualquer nó).
+  static const int _unknownChapterEnd = 1 << 30;
+
+  /// A palavra sob [viewportPoint] (coordenadas da área do leitor), como
+  /// `wordRangeAtPoint` na página de cima que contém o ponto; `null` fora
+  /// das páginas, sem texto ou em espaço. Nunca lança.
+  ({DocumentPosition start, DocumentPosition end})? wordAt(
+    ui.Offset viewportPoint,
+  ) {
+    if (_disposed) return null;
+    try {
+      for (final (key, rect) in _geometry.reversed) {
+        if (!_inRect(rect, viewportPoint)) continue;
+        final content = _pages.snapshotOf(key)?.content;
+        if (content == null) continue;
+        final local = viewportPoint - rect.topLeft;
+        return wordRangeAtPoint(content, local.dx, local.dy);
+      }
+    } on Object {
+      return null;
+    }
+    return null;
+  }
+
   /// A posição do documento sob [viewportPoint] (coordenadas da área do
   /// leitor), pela última geometria registrada; `null` se o ponto não cai
   /// em página alguma (entre páginas, fora da área) ou a página não tem
@@ -329,9 +475,9 @@ final class ReaderSession {
       // A última da lista fica por cima (a de entrada, numa transição).
       for (final (key, rect) in _geometry.reversed) {
         if (!_inRect(rect, viewportPoint)) continue;
-        final content = _pages.snapshotOf(key)?.content;
-        if (content == null) continue;
-        return pageGeometryOf(content).positionAt(viewportPoint - rect.topLeft);
+        final geometry = geometryOf(key);
+        if (geometry == null) continue;
+        return geometry.positionAt(viewportPoint - rect.topLeft);
       }
     } on Object {
       return null;
@@ -347,9 +493,9 @@ final class ReaderSession {
     final out = <ui.Rect>[];
     try {
       for (final (key, rect) in _geometry) {
-        final content = _pages.snapshotOf(key)?.content;
-        if (content == null) continue;
-        for (final r in pageGeometryOf(content).rectsFor(start, end)) {
+        final geometry = geometryOf(key);
+        if (geometry == null) continue;
+        for (final r in geometry.rectsFor(start, end)) {
           out.add(r.shift(rect.topLeft));
         }
       }
@@ -415,6 +561,8 @@ final class ReaderSession {
       unawaited(s.cancel());
     }
     _repaginatingTimer?.cancel();
+    _geometry = const [];
+    _geometryCache.clear();
     _request?.complete(false);
     _request = null;
     unawaited(_events.close());

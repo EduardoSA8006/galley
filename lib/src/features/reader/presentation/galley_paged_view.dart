@@ -209,6 +209,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
   @override
   void dispose() {
+    // Fora da árvore: nada desta vista segue na tela para os ganchos.
+    _session?.clearViewGeometry();
     _unlisten(widget.controller);
     _anim.dispose();
     super.dispose();

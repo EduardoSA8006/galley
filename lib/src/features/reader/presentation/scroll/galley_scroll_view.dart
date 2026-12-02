@@ -896,6 +896,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   @override
   void dispose() {
+    // Fora da árvore: nada desta vista segue na tela para os ganchos.
+    _session?.clearViewGeometry();
     _detach();
     super.dispose();
   }

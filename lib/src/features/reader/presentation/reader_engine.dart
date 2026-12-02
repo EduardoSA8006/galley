@@ -13,6 +13,7 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 
 /// As partes do livro aberto que os widgets usam.
 @internal
@@ -20,6 +21,7 @@ final class ReaderEngineParts {
   /// Cria o conjunto.
   const ReaderEngineParts({
     required this.session,
+    required this.readings,
     required this.pages,
     required this.pictures,
     required this.images,
@@ -33,6 +35,9 @@ final class ReaderEngineParts {
 
   /// A sessão.
   final ReaderSession session;
+
+  /// O texto de leitura dos capítulos (marcações, seleção, notas).
+  final ReadingCache readings;
 
   /// A loja de páginas.
   final PageStore pages;
@@ -84,6 +89,9 @@ final class ReaderEngine extends ChangeNotifier {
 
   /// A sessão do livro aberto.
   ReaderSession? get session => _parts?.session;
+
+  /// O texto de leitura dos capítulos do livro aberto.
+  ReadingCache? get readings => _parts?.readings;
 
   /// A loja de páginas do livro aberto.
   PageStore? get pages => _parts?.pages;

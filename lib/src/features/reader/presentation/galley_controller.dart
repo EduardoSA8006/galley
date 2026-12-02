@@ -44,10 +44,10 @@ import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
-import 'package:meta/meta.dart' show experimental;
 
 /// Cria a fonte de capítulos de um livro (o worker).
 typedef ChapterSourceFactory = Future<ChapterSource> Function(
@@ -99,6 +99,7 @@ final class _Book {
     required this.scheduler,
     required this.store,
     required this.session,
+    required this.readings,
     required this.estimate,
     required this.pictures,
     required this.images,
@@ -114,6 +115,7 @@ final class _Book {
   final LayoutScheduler scheduler;
   final PageStore store;
   final ReaderSession session;
+  final ReadingCache readings;
   final EstimateJob estimate;
   final PagePictureCache pictures;
   final DecodedImageCache images;
@@ -481,6 +483,7 @@ class GalleyController extends ChangeNotifier
       scheduler: scheduler,
       store: store,
       session: session,
+      readings: ReadingCache(source),
       estimate: estimate,
       pictures: pictures,
       images: images,
@@ -495,6 +498,7 @@ class GalleyController extends ChangeNotifier
     _engine.install(
       ReaderEngineParts(
         session: session,
+        readings: b.readings,
         pages: store,
         pictures: pictures,
         images: images,
@@ -573,6 +577,7 @@ class GalleyController extends ChangeNotifier
       unawaited(s.cancel());
     }
     b.session.dispose();
+    b.readings.dispose();
     b.scheduler.dispose();
     b.store.dispose();
     // Depois da loja (que solta as retenções): os parágrafos medidos saem.
@@ -601,7 +606,6 @@ class GalleyController extends ChangeNotifier
   /// se o ponto não cai em página alguma (entre as páginas do lado a lado,
   /// fora da área) ou a página não tem texto. Com o livro fechado ou o
   /// controller descartado, devolve `null` (não lança).
-  @experimental
   DocumentPosition? positionAt(Offset viewportPoint) =>
       _book?.session.positionAt(viewportPoint);
 
@@ -609,7 +613,6 @@ class GalleyController extends ChangeNotifier
   /// coordenadas da área do `GalleyReader` (no lado a lado, as da página da
   /// direita vêm deslocadas por `pageWidth + spreadGap`). Intervalo fora das
   /// páginas visíveis, livro fechado ou controller descartado: lista vazia.
-  @experimental
   List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
       _book?.session.rectsFor(start, end) ?? const [];
 

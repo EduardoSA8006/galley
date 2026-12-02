@@ -151,6 +151,18 @@ void main() {
     expect(bad, isEmpty);
   });
 
+  test('positionAt/rectsFor estáveis; PageOverlay/PageGeometry '
+      'experimentais', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    for (final name in ['positionAt', 'rectsFor']) {
+      final m = controller.methods.firstWhere((m) => m.name == name);
+      expect(m.metadata.hasExperimental, isFalse, reason: name);
+    }
+    for (final name in ['PageOverlay', 'PageGeometry']) {
+      expect(exported[name]!.metadata.hasExperimental, isTrue, reason: name);
+    }
+  });
+
   test('nenhum tipo interno aparece numa assinatura pública', () {
     final exportedElements = exported.values.toSet();
     final problems = <String>[];

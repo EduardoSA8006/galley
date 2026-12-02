@@ -2,6 +2,7 @@
 // `rectsFor` em coordenadas da área do `GalleyReader`, pela última geometria
 // que as vistas registraram na sessão.
 import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -14,6 +15,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
@@ -30,10 +32,11 @@ Future<EpubBook> _book(WidgetTester tester, {int lines = 100}) async =>
 Future<ControllerHarness> _open(
   WidgetTester tester,
   EpubBook book,
-  GalleyLayout layout,
-) async {
+  GalleyLayout layout, {
+  double width = _w,
+}) async {
   tester.view
-    ..physicalSize = const Size(_w, _h)
+    ..physicalSize = Size(width, _h)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final h = ControllerHarness(layout: layout)..settler = tester.pump;
@@ -43,7 +46,7 @@ Future<ControllerHarness> _open(
       child: Align(
         alignment: Alignment.topLeft,
         child: SizedBox(
-          width: _w,
+          width: width,
           height: _h,
           child: GalleyReader(controller: h.controller),
         ),
@@ -236,5 +239,179 @@ void main() {
     expect(h.currentPage, page);
     expect(h.state.position, position);
     await _close(tester, h);
+  });
+
+  // ------------------------------------------------------------ Task 10
+
+  Future<void> settle(WidgetTester tester, ControllerHarness h) async {
+    await tester.pump(const Duration(seconds: 1));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+      await h.drain();
+    }
+    await tester.pump();
+  }
+
+  ReaderSession sessionOf(ControllerHarness h) => h.engine.session!;
+
+  testWidgets('lado a lado 896×624: intervalo da metade da esquerda à '
+      'metade da direita → caixas nas duas páginas', (tester) async {
+    const gap = 20.0;
+    const width = 896.0;
+    final h = await _open(
+      tester,
+      await _book(tester),
+      const GalleyLayout(mode: ReadingMode.spread, spreadGap: gap),
+      width: width,
+    );
+    final pages = sessionOf(h).visiblePages;
+    expect(pages, hasLength(2));
+    final left = pages.firstWhere((p) => p.rect.left < width / 2);
+    final right = pages.firstWhere((p) => p.rect.left >= width / 2);
+    final a = h.controller.positionAt(left.rect.center);
+    final b = h.controller.positionAt(right.rect.center);
+    expect(a, isNotNull);
+    expect(b, isNotNull);
+    final rects = h.controller.rectsFor(a!, b!);
+    final onLeft = rects.where((r) => r.right <= width / 2).toList();
+    final onRight = rects.where((r) => r.left >= width / 2).toList();
+    expect(onLeft, isNotEmpty);
+    expect(onRight, isNotEmpty);
+    expect(onLeft.length + onRight.length, rects.length);
+    for (final r in onRight) {
+      expect(r.left, greaterThanOrEqualTo(width / 2 + gap));
+    }
+    await _close(tester, h);
+  });
+
+  testWidgets('rolagem: intervalo que cruza duas faixas do mesmo capítulo → '
+      'caixas nas duas, top crescente', (tester) async {
+    final h = await _open(
+      tester,
+      await _book(tester),
+      const GalleyLayout(mode: ReadingMode.scroll),
+    );
+    // Um ponto em que duas faixas do mesmo capítulo estão na tela.
+    late List<VisiblePage> pages;
+    for (var y = 0.0; y < 20000; y += 97) {
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(y);
+      await settle(tester, h);
+      pages = sessionOf(h).visiblePages;
+      if (pages.length >= 2 &&
+          pages[0].key.spine == pages[1].key.spine &&
+          pages[0].rect.height > 120 &&
+          pages[1].rect.top < _h - 120) {
+        break;
+      }
+    }
+    expect(pages.length, greaterThanOrEqualTo(2));
+    final top = pages[0];
+    final bottom = pages[1];
+    expect(top.key.spine, bottom.key.spine);
+    final a = h.controller.positionAt(
+      Offset(60, (top.rect.top.clamp(0, _h) + top.rect.bottom) / 2),
+    );
+    final b = h.controller.positionAt(
+      Offset(60, (bottom.rect.top + bottom.rect.bottom.clamp(0, _h)) / 2),
+    );
+    expect(a, isNotNull);
+    expect(b, isNotNull);
+    final rects = h.controller.rectsFor(a!, b!);
+    expect(rects.where((r) => r.center.dy < top.rect.bottom), isNotEmpty);
+    expect(rects.where((r) => r.center.dy > bottom.rect.top), isNotEmpty);
+    for (var i = 1; i < rects.length; i++) {
+      expect(rects[i].top, greaterThanOrEqualTo(rects[i - 1].top));
+    }
+    await _close(tester, h);
+  });
+
+  testWidgets('visiblePages: end é o início da página seguinte; na última '
+      'do capítulo, (spine, nodeCount, 0)', (tester) async {
+    final h = await _open(tester, await _book(tester), const GalleyLayout());
+    final session = sessionOf(h);
+    final first = session.visiblePages.single;
+    expect(first.key, h.currentPage);
+    expect(first.rect, session.viewGeometry.single.$2);
+    expect(first.start, _content(h, first.key).start);
+    await h.run(h.controller.next);
+    await settle(tester, h);
+    final second = session.visiblePages.single;
+    expect(second.key.local, first.key.local + 1);
+    expect(first.end, second.start);
+
+    // A última página do capítulo 0.
+    await h.run(() => h.controller.goTo(const DocumentPosition(1, 0, 0)));
+    await h.run(h.controller.previous);
+    await settle(tester, h);
+    final last = session.visiblePages.single;
+    final paginator = readerPaginatorOf(h.controller)!;
+    expect(last.key.spine, 0);
+    expect(last.key.local, paginator.index.pageCountOf(0) - 1);
+    expect(last.end, DocumentPosition(0, paginator.nodeCountOf(0)!, 0));
+    await _close(tester, h);
+  });
+
+  testWidgets('wordAt: a palavra sob o ponto (wordRangeAtPoint da página)', (
+    tester,
+  ) async {
+    final h = await _open(tester, await _book(tester), const GalleyLayout());
+    final session = sessionOf(h);
+    final page = session.visiblePages.single;
+    final content = _content(h, page.key);
+    // O primeiro ponto, numa grade, que cai numa palavra.
+    ({DocumentPosition start, DocumentPosition end})? expected;
+    var point = Offset.zero;
+    for (var y = 5.0; expected == null && y < _h; y += 7) {
+      for (var x = 5.0; expected == null && x < _w; x += 7) {
+        point = Offset(x, y);
+        final local = point - page.rect.topLeft;
+        expected = wordRangeAtPoint(content, local.dx, local.dy);
+      }
+    }
+    expect(expected, isNotNull);
+    expect(session.wordAt(point), expected);
+    expect(session.wordAt(const Offset(-5, 40)), isNull);
+    await _close(tester, h);
+  });
+
+  testWidgets('geometria em cache: 50 positionAt → 1 construção; fonte '
+      'maior → reconstrói', (tester) async {
+    final h = await _open(tester, await _book(tester), const GalleyLayout());
+    final session = sessionOf(h);
+    final before = session.debugGeometryBuilds;
+    for (var i = 0; i < 50; i++) {
+      expect(h.controller.positionAt(Offset(40 + i.toDouble(), 60)), isNotNull);
+    }
+    expect(session.debugGeometryBuilds - before, 1);
+
+    h.controller.preferences = const ReaderPreferences(
+      fontSize: Preference(1.4),
+    );
+    await settle(tester, h);
+    await h.drain();
+    await settle(tester, h);
+    final mid = session.debugGeometryBuilds;
+    expect(h.controller.positionAt(const Offset(40, 60)), isNotNull);
+    expect(h.controller.positionAt(const Offset(41, 60)), isNotNull);
+    expect(session.debugGeometryBuilds - mid, 1);
+    await _close(tester, h);
+  });
+
+  testWidgets('desmontar o GalleyReader limpa a geometria: positionAt null, '
+      'visiblePages vazio', (tester) async {
+    for (final layout in const [
+      GalleyLayout(),
+      GalleyLayout(mode: ReadingMode.scroll),
+    ]) {
+      final h = await _open(tester, await _book(tester), layout);
+      expect(h.controller.positionAt(const Offset(40, 60)), isNotNull);
+      await tester.pumpWidget(const SizedBox());
+      expect(h.engine.session, isNotNull, reason: 'o livro segue aberto');
+      expect(h.controller.positionAt(const Offset(40, 60)), isNull);
+      expect(sessionOf(h).visiblePages, isEmpty);
+      expect(sessionOf(h).wordAt(const Offset(40, 60)), isNull);
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    }
   });
 }
