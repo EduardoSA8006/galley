@@ -1,0 +1,300 @@
+// Toque que para um arremesso e toque no meio da virada (SP7 7a, Task 1).
+//
+// Rolagem: o toque que para a rolagem em andamento só para — não chega ao
+// `onTap`. Paginada: o toque no meio de uma virada assenta na página mais
+// próxima (`kSettleDuration`) e não vai às bordas nem ao `onTap`; o
+// arraste que começa no meio de uma virada parte de onde a página está.
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_transition.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+
+import '../../../support/controller_harness.dart';
+import '../../../support/reader_fixture.dart';
+import '../../../support/scheduler_rig.dart' show kRigCss;
+
+const double _w = 448;
+const double _h = 624;
+const Offset _center = Offset(224, 312);
+
+final class _Rig {
+  _Rig(this.tester, this.h);
+
+  final WidgetTester tester;
+  final ControllerHarness h;
+  final List<Offset> taps = [];
+
+  GalleyController get c => h.controller;
+
+  static Future<_Rig> open(
+    WidgetTester tester, {
+    GalleyLayout layout = const GalleyLayout(),
+  }) async {
+    tester.view
+      ..physicalSize = const Size(_w, _h)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final book = (await tester.runAsync(
+      () => readerBook(chapters: 2, linesPerChapter: 100, css: kRigCss),
+    ))!;
+    final h = ControllerHarness(layout: layout)..settler = tester.pump;
+    final r = _Rig(tester, h);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: _w,
+            height: _h,
+            child: GalleyReader(
+              controller: h.controller,
+              edgeTaps: const EdgeTapZones(),
+              onTap: r.taps.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    unawaited(h.controller.open(book));
+    for (var i = 0; i < 20000; i++) {
+      final s = h.state.status;
+      if (s is ReaderReady || s is ReaderFailed) break;
+      await tester.pump();
+      await h.driver.pump();
+    }
+    expect(h.state.status, isA<ReaderReady>());
+    await h.drain();
+    await tester.pump();
+    return r;
+  }
+
+  List<PageChanged> get gestureChanges => [
+    for (final e in h.pageChanges)
+      if (e.origin == PageChangeOrigin.gesture) e,
+  ];
+
+  /// A borda esquerda da página [key] na tela (`null`: não desenhada).
+  double? leftOf(PageKey key) {
+    for (final p in tester.widgetList<GalleyPage>(find.byType(GalleyPage))) {
+      if (p.snapshot?.key == key) return tester.getTopLeft(find.byWidget(p)).dx;
+    }
+    return null;
+  }
+
+  /// Arrasta [dx] px (devagar) e solta; depois, se [back] > 0, volta [back]
+  /// px a ~200 px/s antes de soltar (arremesso contra o arraste).
+  Future<void> dragAndRelease(double dx, {double back = 0}) async {
+    final g = await tester.createGesture();
+    var t = Duration.zero;
+    await g.down(const Offset(_w / 2, 300), timeStamp: t);
+    const steps = 10;
+    for (var i = 0; i < steps; i++) {
+      t += const Duration(milliseconds: 16);
+      await g.moveBy(Offset(dx / steps, 0), timeStamp: t);
+    }
+    // Parado: o arraste até aqui não conta como arremesso.
+    t += const Duration(milliseconds: 300);
+    await g.moveBy(Offset.zero, timeStamp: t);
+    if (back > 0) {
+      const backSteps = 5;
+      for (var i = 0; i < backSteps; i++) {
+        t += const Duration(milliseconds: 10);
+        await g.moveBy(
+          Offset((dx > 0 ? -back : back) / backSteps, 0),
+          timeStamp: t,
+        );
+      }
+    }
+    await g.up(timeStamp: t);
+  }
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  }
+}
+
+void main() {
+  group('rolagem', () {
+    const scroll = GalleyLayout(mode: ReadingMode.scroll);
+
+    testWidgets('toque que para o arremesso não chega ao onTap', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, layout: scroll);
+      await tester.fling(
+        find.byType(GalleyScrollView),
+        const Offset(0, -800),
+        3000,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      expect(position.activity, isA<BallisticScrollActivity>());
+      await tester.tapAt(_center);
+      await tester.pump();
+      expect(r.taps, isEmpty);
+      expect(
+        r.h.events,
+        contains(const ReaderInteraction(kind: InteractionKind.scroll)),
+      );
+      expect(position.activity, isA<IdleScrollActivity>());
+      await tester.pumpAndSettle();
+      await r.close();
+    });
+
+    testWidgets('toque com a rolagem parada → onTap', (tester) async {
+      final r = await _Rig.open(tester, layout: scroll);
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, [_center]);
+      // O toque seguinte a um arremesso parado volta a valer.
+      await tester.fling(
+        find.byType(GalleyScrollView),
+        const Offset(0, -800),
+        3000,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, hasLength(1));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, hasLength(2));
+      await r.close();
+    });
+  });
+
+  group('paginada: toque na virada', () {
+    testWidgets('kSettleDuration é 150 ms', (tester) async {
+      expect(kSettleDuration, const Duration(milliseconds: 150));
+    });
+
+    testWidgets('next() a 60 ms, toque → volta à página 1, um '
+        'PageChanged(gesture)', (tester) async {
+      final r = await _Rig.open(tester);
+      expect(r.h.state.page, 1);
+      await r.h.run(r.c.next);
+      expect(r.h.state.page, 2);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(_center);
+      expect(r.taps, isEmpty);
+      await tester.pumpAndSettle();
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 1);
+      expect(r.gestureChanges, hasLength(1));
+      expect(r.gestureChanges.single.page, 1);
+      await r.close();
+    });
+
+    testWidgets('next() a 200 ms, toque → assenta na página 2, sem '
+        'PageChanged(gesture)', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 2);
+      expect(r.gestureChanges, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('a virada assenta em kSettleDuration', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(_center);
+      await tester.pump();
+      await tester.pump(kSettleDuration + const Duration(milliseconds: 1));
+      expect(r.leftOf(const PageKey(0, 0, 0)), isNull);
+      expect(r.leftOf(const PageKey(0, 1, 0)), 0);
+      await r.close();
+    });
+
+    testWidgets('completing: false voltando com p < 0,5, toque → fica na 1', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      // 200 px (< metade), solto parado: volta animando.
+      await r.dragAndRelease(-200);
+      await tester.pump(const Duration(milliseconds: 30));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 1);
+      expect(r.gestureChanges, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('completing: false voltando com p ≥ 0,5, toque → página 2', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      // 300 px e um arremesso contra o arraste: volta animando de ~0,65.
+      await r.dragAndRelease(-300, back: 10);
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 2);
+      expect(r.gestureChanges, hasLength(1));
+      expect(r.gestureChanges.single.page, 2);
+      await r.close();
+    });
+
+    testWidgets('toque na borda direita no meio da virada só assenta', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(const Offset(440, 312));
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 2);
+      expect(r.gestureChanges, isEmpty);
+      expect(r.taps, isEmpty);
+      // Parada, a borda volta a virar.
+      await tester.tapAt(const Offset(440, 312));
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 3);
+      expect(r.gestureChanges, hasLength(1));
+      await r.close();
+    });
+
+    testWidgets('arraste que começa no meio da virada parte da posição da '
+        'animação', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 60));
+      final x0 = r.leftOf(const PageKey(0, 0, 0));
+      expect(x0, isNotNull);
+      expect(x0, lessThan(-2));
+      expect(x0, greaterThan(-_w + 2));
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      await g.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      // A página sai de onde a animação a deixou e anda com o dedo.
+      expect(r.leftOf(const PageKey(0, 0, 0)), closeTo(x0! - 30, 2));
+      await g.moveBy(const Offset(-10, 0));
+      await tester.pump();
+      expect(r.leftOf(const PageKey(0, 0, 0)), closeTo(x0 - 40, 2));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+  });
+}

@@ -634,13 +634,21 @@ void main() {
         greaterThan(1),
       );
       expect(r.shown, [r.h.currentPage]);
-      final gestures = r.changes.where(
-        (c) => c.origin == PageChangeOrigin.gesture,
-      );
-      expect(
-        gestures.length,
-        r.h.currentPage!.local + 4 * r.h.currentPage!.spine,
-      );
+      // Um arremesso que pega a virada anterior no meio parte de onde a
+      // página está: a sessão volta à que saía (um `PageChanged(gesture)`
+      // legítimo) e o arremesso a completa de novo. Os `PageChanged`
+      // formam uma cadeia de vizinhas que termina na página atual.
+      final gestures = [
+        for (final c in r.changes)
+          if (c.origin == PageChangeOrigin.gesture) c.page,
+      ];
+      expect(gestures, isNotEmpty);
+      var page = 1;
+      for (final g in gestures) {
+        expect((g - page).abs(), 1, reason: 'salto em $gestures');
+        page = g;
+      }
+      expect(page, r.h.state.page);
       await r.close();
     });
   });

@@ -848,6 +848,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// Uma rolagem está em curso (entre o início e o fim notificados).
   bool _scrolling = false;
 
+  /// O último toque parou uma rolagem em andamento (arremesso ou
+  /// animação): o toque dele só para, não chega ao `onTap`.
+  bool _stoppedFling = false;
+
+  /// Uma rolagem em andamento acabou na entrega do evento de ponteiro em
+  /// curso (o `hold` do toque que a parou). Vale só até o fim dessa
+  /// entrega (microtarefa): o fim natural de um arremesso, num quadro, não
+  /// chega ao toque seguinte.
+  bool _endedNow = false;
+
   /// O usuário rolou (início ou passo de rolagem notificado) desde o
   /// último topo informado.
   bool _userMoved = false;
@@ -1224,33 +1234,51 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           _userMoved = true;
         } else if (n is ScrollEndNotification) {
           _scrolling = false;
+          _endedNow = true;
+          scheduleMicrotask(() => _endedNow = false);
         }
         return false;
       },
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: (d) {
+          if (_stoppedFling) {
+            _session?.reportInteraction(InteractionKind.scroll);
+            return;
+          }
           _session?.reportInteraction(InteractionKind.tap);
           widget.onTap?.call(d.localPosition);
         },
-        child: Scrollable(
-          // As ações de rolar são as do `_ScrollAccessibility`: as do
-          // `Scrollable` (arraste simulado) não diriam a origem.
-          excludeFromSemantics: true,
-          viewportBuilder: (context, offset) {
-            final viewport = Viewport(
-              offset: offset,
-              slivers: [_sliver(engine)],
-            );
-            return offset is ScrollPosition
-                ? _ScrollAccessibility(
-                    key: _semanticsKey,
-                    position: offset,
-                    onScroll: _semanticScroll,
-                    child: viewport,
-                  )
-                : viewport;
+        // O `RawGestureDetector` do `Scrollable` (mais fundo) recebe o
+        // toque antes deste `Listener`: o `hold` dele já parou a rolagem
+        // em andamento, e o fim dela foi notificado nesta mesma entrega
+        // ([_endedNow]). Um `Listener` dentro do `viewportBuilder` não
+        // serve: durante o arremesso, o `IgnorePointer` do `Scrollable`
+        // tira a vista do teste de acerto.
+        child: Listener(
+          onPointerDown: (_) {
+            _stoppedFling = _endedNow;
+            _endedNow = false;
           },
+          child: Scrollable(
+            // As ações de rolar são as do `_ScrollAccessibility`: as do
+            // `Scrollable` (arraste simulado) não diriam a origem.
+            excludeFromSemantics: true,
+            viewportBuilder: (context, offset) {
+              final viewport = Viewport(
+                offset: offset,
+                slivers: [_sliver(engine)],
+              );
+              return offset is ScrollPosition
+                  ? _ScrollAccessibility(
+                      key: _semanticsKey,
+                      position: offset,
+                      onScroll: _semanticScroll,
+                      child: viewport,
+                    )
+                  : viewport;
+            },
+          ),
         ),
       ),
     );

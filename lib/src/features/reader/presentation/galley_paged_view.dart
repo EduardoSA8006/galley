@@ -46,6 +46,10 @@ final SpringDescription kPageTurnSpring = SpringDescription.withDampingRatio(
 /// Quanto o arraste anda, no máximo, na borda do livro (fração da largura).
 const double kEdgeResistance = 0.15;
 
+/// Quanto dura o assentamento na página mais próxima quando um toque pega
+/// a virada no meio.
+const Duration kSettleDuration = Duration(milliseconds: 150);
+
 /// Uma virada na tela: a vista que sai, a que entra (vazia: borda do livro
 /// ou vizinha sem snapshot — o arraste resiste e volta) e o sentido de
 /// leitura.
@@ -139,6 +143,14 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   bool _dragging = false;
   List<PageKey> _dragOut = const [];
   double _drag = 0;
+
+  /// Ponteiros que tocaram no meio de uma virada: o toque deles só assenta
+  /// a virada ([_settleNearest]) — não vai às bordas nem ao `onTap`.
+  final Set<int> _settlePointers = {};
+
+  /// O toque que vai terminar agora é de um ponteiro de [_settlePointers]
+  /// (o `onPointerUp` vem antes do `onTapUp`).
+  bool _swallowTap = false;
 
   final Map<PageKey, GlobalKey> _boxes = {};
 
@@ -418,7 +430,75 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     }
   }
 
+  /// Um dedo no meio de uma virada a assenta na hora (sem esperar o
+  /// `kPressTimeout` do toque); o toque dele fica marcado.
+  void _onPointerDown(PointerDownEvent event) {
+    if (_turn == null || _dragging) return;
+    _settlePointers.add(event.pointer);
+    _settleNearest();
+    if (mounted) setState(() {});
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    _swallowTap = _settlePointers.remove(event.pointer);
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    _settlePointers.remove(event.pointer);
+  }
+
+  /// Para a virada em curso e anima até a vista mais próxima em
+  /// [kSettleDuration]: a que entra com metade ou mais andada, senão a que
+  /// sai. A sessão acompanha (`PageChanged(gesture)`) só quando a página
+  /// atual muda: a virada que completava e volta, ou a que voltava e
+  /// completa.
+  void _settleNearest() {
+    final turn = _turn;
+    if (turn == null) return;
+    final v = _anim.value;
+    final p = v.isFinite ? v.clamp(0.0, 1.0) : 0.0;
+    final toIncoming = p >= 0.5 && turn.incoming.isNotEmpty;
+    final dir = turn.forward ? 1 : -1;
+    _animation++;
+    _anim.stop();
+    final settle = toIncoming == turn.completing
+        ? turn
+        : _Turn(
+            outgoing: turn.outgoing,
+            incoming: turn.incoming,
+            forward: turn.forward,
+            completing: toIncoming,
+          );
+    // A virada nova antes da sessão: o `_sync` da mudança já a encontra.
+    _turn = settle;
+    _rest = toIncoming ? turn.incoming : turn.outgoing;
+    final session = _session;
+    if (session != null && toIncoming != turn.completing) {
+      unawaited(
+        session.turn(toIncoming ? dir : -dir, PageChangeOrigin.gesture),
+      );
+    }
+    if (!identical(_turn, settle)) return;
+    final token = ++_animation;
+    _anim.value = p;
+    unawaited(
+      _anim
+          .animateTo(
+            toIncoming ? 1 : 0,
+            duration: kSettleDuration,
+            curve: Curves.easeOut,
+          )
+          .then((_) => _settled(token)),
+    );
+  }
+
   void _onTapUp(TapUpDetails details) {
+    if (_swallowTap) {
+      // O toque assentou uma virada: não vira outra nem vai ao app.
+      _swallowTap = false;
+      _interact(InteractionKind.tap);
+      return;
+    }
     final session = _interact(InteractionKind.tap);
     final p = details.localPosition;
     final zones = widget.edgeTaps;
@@ -439,7 +519,38 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   }
 
   void _onDragStart(DragStartDetails details) {
-    _interact(InteractionKind.drag);
+    final session = _interact(InteractionKind.drag);
+    final turn = _turn;
+    final width = widget.size.width;
+    if (turn != null &&
+        session != null &&
+        turn.outgoing.isNotEmpty &&
+        width > 0) {
+      // No meio de uma virada: o arraste pega a página de onde ela está.
+      final v = _anim.value;
+      final p = v.isFinite ? v.clamp(0.0, 1.0) : 0.0;
+      final dir = turn.forward ? 1 : -1;
+      // Na resistência (sem a que entra), o progresso é o resistido: o
+      // arraste parte da distância que o produz.
+      final distance = turn.incoming.isEmpty
+          ? _atanh(math.min(p / kEdgeResistance, 0.999))
+          : p;
+      setState(() {
+        _animation++;
+        _anim.stop();
+        _turn = null;
+        _rest = turn.outgoing;
+        _dragging = true;
+        _dragOut = turn.outgoing;
+        _drag = distance * width * dir;
+      });
+      // A sessão volta à que sai (a página atual muda); o `_release`
+      // decide como sempre.
+      if (turn.completing) {
+        unawaited(session.turn(-dir, PageChangeOrigin.gesture));
+      }
+      return;
+    }
     setState(() {
       _finish();
       _sync();
@@ -544,6 +655,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
   static double _resisted(double distance) => kEdgeResistance * _tanh(distance);
 
+  static double _atanh(double x) => 0.5 * math.log((1 + x) / (1 - x));
+
   static double _tanh(double x) {
     final e = math.exp(-2 * x.abs());
     final t = (1 - e) / (1 + e);
@@ -618,6 +731,15 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   }
 
   Widget _gestures(Size size, List<PageKey> shown, Widget content) {
+    return Listener(
+      onPointerDown: _onPointerDown,
+      onPointerUp: _onPointerUp,
+      onPointerCancel: _onPointerCancel,
+      child: _detector(size, shown, content),
+    );
+  }
+
+  Widget _detector(Size size, List<PageKey> shown, Widget content) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       // Sem `scrollLeft`/`scrollRight` automáticos (viraria um
