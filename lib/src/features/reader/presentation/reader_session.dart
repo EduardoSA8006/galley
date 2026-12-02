@@ -22,6 +22,8 @@ import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
     show wordRangeAtPoint;
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart'
+    show ChapterPriority;
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
@@ -581,6 +583,7 @@ final class ReaderSession {
           word.start,
           word.end,
           adjusting: adjusting,
+          fromGesture: true,
           extend: after || before ? _wholeWord : null,
         );
       }
@@ -830,13 +833,36 @@ final class ReaderSession {
   /// `reading.positionOutOfText` por chamada. Com o texto do capítulo fora
   /// do [ReadingCache], pede-o e publica quando chega (largado se outro
   /// pedido de seleção chegou antes). Sem [ReadingCache], nada acontece.
+  /// [fromGesture]: o pedido vem de um gesto do usuário — o texto é pedido
+  /// ao worker em primeiro plano (`ChapterPriority.target`).
   void select(
     DocumentPosition a,
     DocumentPosition b, {
     bool adjusting = false,
+    bool fromGesture = false,
   }) {
-    _select(a, b, adjusting: adjusting);
+    _select(a, b, adjusting: adjusting, fromGesture: fromGesture);
   }
+
+  /// O gesto que ajustava a seleção acabou: ela passa a `isAdjusting:
+  /// false` — já, ou, se o último `select` ainda espera o texto do
+  /// capítulo, quando ele chegar.
+  void settleSelection() {
+    if (_disposed) return;
+    if (_waitingToken == _selectionToken) {
+      _settleOnArrival = true;
+      return;
+    }
+    final a = selection.start;
+    final b = selection.end;
+    if (a == null || b == null || !selection.isAdjusting) return;
+    _select(a, b, adjusting: false);
+  }
+
+  /// O `select` que espera o texto do capítulo (o token dele), e se o gesto
+  /// acabou antes de o texto chegar.
+  int _waitingToken = -1;
+  bool _settleOnArrival = false;
 
   /// [select] com as pontas passadas antes por [extend] (com o texto do
   /// capítulo). Devolve o par selecionado (o texto estava no cache) ou o
@@ -845,6 +871,7 @@ final class ReaderSession {
     DocumentPosition a,
     DocumentPosition b, {
     required bool adjusting,
+    bool fromGesture = false,
     (DocumentPosition, DocumentPosition) Function(
       ReadingText text,
       DocumentPosition a,
@@ -855,6 +882,7 @@ final class ReaderSession {
     final readings = _readings;
     if (_disposed || readings == null) return null;
     final token = ++_selectionToken;
+    _settleOnArrival = false;
     if (a > b) (a, b) = (b, a);
     final reading = readings.peek(a.spineIndex);
     if (reading != null) {
@@ -864,16 +892,30 @@ final class ReaderSession {
       final end = selection.end;
       return start == null || end == null ? null : (start: start, end: end);
     }
+    _waitingToken = token;
     unawaited(
-      readings.get(a.spineIndex).then(
-        (reading) {
-          if (_disposed || token != _selectionToken) return;
-          if (extend != null) (a, b) = extend(reading.text, a, b);
-          _applySelection(reading, a, b, adjusting: adjusting);
-        },
-        // Sem texto (livro fechado, falha do worker): não seleciona.
-        onError: (Object _) {},
-      ),
+      readings
+          .get(
+            a.spineIndex,
+            priority: fromGesture
+                ? ChapterPriority.target
+                : ChapterPriority.background,
+          )
+          .then(
+            (reading) {
+              if (_disposed || token != _selectionToken) return;
+              _waitingToken = -1;
+              // O dedo soltou antes de o texto chegar: sai assentada.
+              final adjust = adjusting && !_settleOnArrival;
+              _settleOnArrival = false;
+              if (extend != null) (a, b) = extend(reading.text, a, b);
+              _applySelection(reading, a, b, adjusting: adjust);
+            },
+            // Sem texto (livro fechado, falha do worker): não seleciona.
+            onError: (Object _) {
+              if (token == _waitingToken) _waitingToken = -1;
+            },
+          ),
     );
     return (start: a, end: b);
   }

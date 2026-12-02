@@ -15,6 +15,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
@@ -25,6 +26,7 @@ import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -70,6 +72,7 @@ final class _Rig {
     GalleyLayout layout = const GalleyLayout(),
     bool enableSelection = true,
     TextMeasurer? measurer,
+    ProbeChapterSource Function(ChapterSource inner)? wrap,
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
@@ -85,7 +88,7 @@ final class _Rig {
           ),
         ))!;
     final taps = <Offset>[];
-    final h = ControllerHarness(layout: layout, measurer: measurer)
+    final h = ControllerHarness(layout: layout, measurer: measurer, wrap: wrap)
       ..settler = tester.pump;
     await tester.pumpWidget(
       Directionality(
@@ -186,6 +189,29 @@ final class _Rig {
 }
 
 /// Livro de um capítulo com `extraordinariamente de …` hifenizável (`pt`).
+/// Fonte cujo texto de leitura sai do cache ([outOfCache]: `peekReading`
+/// nulo) e cujo pedido de texto espera [release].
+final class _HeldReadings extends ProbeChapterSource {
+  _HeldReadings(super.inner);
+
+  bool outOfCache = false;
+  Completer<void>? release;
+
+  @override
+  ChapterReading? peekReading(int spine) =>
+      outOfCache ? null : super.peekReading(spine);
+
+  @override
+  Future<ChapterReading> reading(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.background,
+  }) async {
+    final r = await super.reading(spine, priority: priority);
+    await release?.future;
+    return r;
+  }
+}
+
 Future<EpubBook> _hyphenBook(
   WidgetTester tester,
 ) async => (await tester.runAsync(
@@ -630,6 +656,32 @@ void main() {
       await r.close();
     });
 
+    testWidgets('rolagem: a alça na borda por 1 s rola com no máximo um '
+        'ReaderInteraction(scroll)', (tester) async {
+      final r = await _Rig.open(tester, layout: _scroll);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 50));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final before = position.pixels;
+      int scrolls() => r.h.events
+          .whereType<ReaderInteraction>()
+          .where((e) => e.kind == InteractionKind.scroll)
+          .length;
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(r.handle(isStart: false).dx, _h - 10),
+      );
+      final from = scrolls();
+      await r.frames(const Duration(seconds: 1));
+      expect(position.pixels, greaterThan(before + 100));
+      expect(scrolls() - from, lessThanOrEqualTo(1));
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.close();
+    });
+
     testWidgets('rolagem: alça a 10 px do fim por 500 ms rola; o fim não '
         'sai do capítulo', (tester) async {
       final r = await _Rig.open(tester, layout: _scroll, lines: 60);
@@ -661,6 +713,30 @@ void main() {
       expect(s.text.length, greaterThan(1000));
       await r.close();
     });
+  });
+
+  testWidgets('capítulo fora do cache: o dedo solta antes do texto chegar → '
+      'a seleção sai assentada (isAdjusting falso); o texto é pedido em '
+      'primeiro plano', (tester) async {
+    late _HeldReadings source;
+    final r = await _Rig.open(
+      tester,
+      wrap: (inner) => source = _HeldReadings(inner),
+    );
+    final n = r.textNode(0);
+    final p = r.word(n, 5);
+    source
+      ..outOfCache = true
+      ..release = Completer<void>();
+    await r.longPress(p);
+    expect(r.c.selection.value, isNull, reason: 'o texto ainda não chegou');
+    expect(source.readingCalls.last.priority, ChapterPriority.target);
+    source.release!.complete();
+    await r.settle();
+    final s = r.c.selection.value!;
+    expect(s.text, 'aaaa');
+    expect(s.isAdjusting, isFalse);
+    await r.close();
   });
 
   group('toque', () {

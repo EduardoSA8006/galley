@@ -134,6 +134,24 @@ final class SelectionGestures extends ChangeNotifier {
   int _pinned = 0;
 
   double _scrollVelocity = 0;
+
+  /// Um passo da autorrolagem está rolando agora (o `jumpTo` notifica a
+  /// vista dentro dele).
+  bool _autoScrollStep = false;
+
+  /// A autorrolagem em curso já foi relatada à sessão.
+  bool _autoScrollReported = false;
+
+  /// A vista de rolagem vai relatar o início de uma rolagem
+  /// (`ReaderInteraction(scroll)`): `false` num passo da autorrolagem que
+  /// não é o primeiro — uma autorrolagem é um relato só, não um por quadro.
+  bool shouldReportScroll() {
+    if (!_autoScrollStep) return true;
+    if (_autoScrollReported) return false;
+    _autoScrollReported = true;
+    return true;
+  }
+
   Duration? _lastTick;
 
   /// Um long-press está em curso (as alças só aparecem ao soltar).
@@ -173,6 +191,7 @@ final class SelectionGestures extends ChangeNotifier {
       c < word.start ? c : word.start,
       c > word.end ? c : word.end,
       adjusting: true,
+      fromGesture: true,
     );
   }
 
@@ -210,7 +229,7 @@ final class SelectionGestures extends ChangeNotifier {
     _listen(s);
     s
       ..reportInteraction(InteractionKind.select)
-      ..select(a, b, adjusting: true);
+      ..select(a, b, adjusting: true, fromGesture: true);
     notifyListeners();
   }
 
@@ -252,17 +271,12 @@ final class SelectionGestures extends ChangeNotifier {
     }
     if (q == null) return;
     drag.moving = q;
-    s.select(drag.fixed, q, adjusting: true);
+    s.select(drag.fixed, q, adjusting: true, fromGesture: true);
   }
 
-  /// Termina o ajuste: a seleção corrente, sem `isAdjusting`.
-  void _settle() {
-    final s = _session;
-    final a = s?.selection.start;
-    final b = s?.selection.end;
-    if (s == null || a == null || b == null) return;
-    s.select(a, b);
-  }
+  /// Termina o ajuste: a seleção corrente sem `isAdjusting` (ou, se ela
+  /// ainda espera o texto do capítulo, quando ele chegar).
+  void _settle() => _session?.settleSelection();
 
   /// [p] dentro do capítulo [spine]: depois dele, o fim; antes, o início.
   static DocumentPosition _inChapter(
@@ -382,6 +396,7 @@ final class SelectionGestures extends ChangeNotifier {
     _scrollVelocity = 0;
     _lastTick = null;
     if (_ticker.isActive) _ticker.stop();
+    _autoScrollReported = false;
   }
 
   void _stopTraversal() {
@@ -432,7 +447,12 @@ final class SelectionGestures extends ChangeNotifier {
       }
       return;
     }
-    position.jumpTo(target);
+    _autoScrollStep = true;
+    try {
+      position.jumpTo(target);
+    } finally {
+      _autoScrollStep = false;
+    }
   }
 
   // ------------------------------------------------------------ alças

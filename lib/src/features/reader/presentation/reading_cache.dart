@@ -34,7 +34,8 @@ final class ReadingCache {
 
   /// O último texto anunciado por spine (sem segurar o texto).
   final Map<int, WeakReference<ChapterReading>> _announced = {};
-  final Map<int, Future<ChapterReading>> _pending = {};
+  final Map<int, ({Future<ChapterReading> future, ChapterPriority priority})>
+  _pending = {};
   final StreamController<int> _arrived = StreamController<int>.broadcast();
   bool _disposed = false;
 
@@ -50,23 +51,34 @@ final class ReadingCache {
 
   /// O texto de [spine]: do cache da fonte ou pedido ao worker (pedidos
   /// juntos do mesmo spine se fundem). Depois do [dispose],
-  /// [BookClosedException].
-  Future<ChapterReading> get(int spine) {
+  /// [BookClosedException]. [priority] é a do pedido ao worker (um gesto do
+  /// usuário pede em primeiro plano); um pedido mais urgente que o que já
+  /// espera vai ao worker com a prioridade dele.
+  Future<ChapterReading> get(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.background,
+  }) {
     if (_disposed) return Future.error(const BookClosedException());
     final cached = peek(spine);
     if (cached != null) return Future.value(cached);
-    return _pending[spine] ??= _fetch(spine);
+    final pending = _pending[spine];
+    if (pending != null && pending.priority.index <= priority.index) {
+      return pending.future;
+    }
+    final future = _fetch(spine, priority);
+    _pending[spine] = (future: future, priority: priority);
+    return future;
   }
 
-  Future<ChapterReading> _fetch(int spine) async {
+  Future<ChapterReading> _fetch(int spine, ChapterPriority priority) async {
     try {
-      final r = await _source.reading(spine);
+      final r = await _source.reading(spine, priority: priority);
       if (_disposed) throw const BookClosedException();
       // O peek estava nulo: avisa mesmo com o mesmo objeto.
       _announce(r, force: true);
       return r;
     } finally {
-      _pending.remove(spine);
+      if (_pending[spine]?.priority == priority) _pending.remove(spine);
     }
   }
 

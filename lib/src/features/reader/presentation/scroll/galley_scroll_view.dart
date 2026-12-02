@@ -1276,11 +1276,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           _scrolling = true;
           _userMoved = true;
           _accessibility = _semanticsScroll;
-          _session?.reportInteraction(
-            _accessibility
-                ? InteractionKind.accessibility
-                : InteractionKind.scroll,
-          );
+          // A autorrolagem da alça rola um passo por quadro: um relato só.
+          if (widget.selection?.shouldReportScroll() ?? true) {
+            _session?.reportInteraction(
+              _accessibility
+                  ? InteractionKind.accessibility
+                  : InteractionKind.scroll,
+            );
+          }
         } else if (n is ScrollUpdateNotification) {
           _userMoved = true;
         } else if (n is ScrollEndNotification) {
