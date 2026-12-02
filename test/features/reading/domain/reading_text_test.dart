@@ -8,6 +8,7 @@ import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/domain/matched_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 
@@ -254,5 +255,57 @@ void main() {
       final r = ChapterReading(c.text, c.links);
       expect(r.spine, _spine);
     });
+  });
+
+  group('sameReadingStyle', () {
+    MatchedDocument matched(String css) => matchSource(
+      '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>n</title>'
+      '<style>$css</style></head>'
+      '<body><p>a <span class="w">b</span> <sup>1</sup></p></body></html>',
+      defaultSheet: true,
+    );
+
+    test('fonte, tamanho, espaçamento e cor: mesmo texto', () {
+      final m = matched('');
+      final base = restyleChecked(m, ReaderPreferences.none);
+      for (final prefs in const [
+        ReaderPreferences(fontSize: Preference(1.5)),
+        ReaderPreferences(lineHeight: Preference(2)),
+        ReaderPreferences(fontFamily: Preference('serif')),
+        ReaderPreferences(
+          theme: Preference(
+            ReaderTheme(
+              background: 0xFF000000,
+              text: 0xFFFFFFFF,
+              link: 0xFF00FF00,
+            ),
+          ),
+        ),
+      ]) {
+        expect(sameReadingStyle(base, restyleChecked(m, prefs)), isTrue);
+      }
+    });
+
+    test(
+      'display, visibility, white-space ou vertical-align mudam o texto',
+      () {
+        final base = restyleChecked(matched(''), ReaderPreferences.none);
+        for (final css in [
+          '.w{display:none}',
+          '.w{visibility:hidden}',
+          'p{white-space:pre}',
+          '.w{vertical-align:super}',
+        ]) {
+          expect(
+            sameReadingStyle(
+              base,
+              restyleChecked(matched(css), ReaderPreferences.none),
+            ),
+            isFalse,
+            reason: css,
+          );
+        }
+      },
+    );
   });
 }

@@ -215,6 +215,45 @@ final class ReadingText {
   }
 }
 
+/// `true` se [a] e [b], estilos do mesmo documento, dão o mesmo
+/// [buildReadingText]: o texto e os papéis só leem `display`,
+/// `visibility`, `white-space` e `vertical-align` de cada elemento (a
+/// fonte, o tamanho, o espaçamento e as cores não mudam o texto).
+///
+/// O worker usa isto para não refazer o texto num `restyle` que não muda
+/// a estrutura do capítulo. Custo linear no número de nós.
+bool sameReadingStyle(StyledDocument a, StyledDocument b) {
+  if (identical(a, b)) return true;
+  final ea = a.elementStyles;
+  final eb = b.elementStyles;
+  if (ea.length != eb.length) return false;
+  final ka = _readingKeys(a);
+  final kb = _readingKeys(b);
+  for (var n = 0; n < ea.length; n++) {
+    final sa = ea[n];
+    final sb = eb[n];
+    if (sa < 0 || sb < 0) {
+      if (sa != sb) return false;
+      continue;
+    }
+    if (ka[sa] != kb[sb]) return false;
+  }
+  return true;
+}
+
+/// Por estilo: os valores que [buildReadingText] lê.
+List<(CssValue, CssValue, CssValue, CssValue)> _readingKeys(
+  StyledDocument styled,
+) => [
+  for (final s in styled.styles)
+    (
+      s[PropertyId.display],
+      s[PropertyId.visibility],
+      s[PropertyId.whiteSpace],
+      s[PropertyId.verticalAlign],
+    ),
+];
+
 int _displayOf(StyledDocument styled, int style) {
   final v = styled.styles[style][PropertyId.display];
   return v is CssKeyword ? v.id : CssKeywords.inline;

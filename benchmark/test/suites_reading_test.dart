@@ -10,6 +10,7 @@ void main() {
     'reading/worker-open-hm-base',
     'reading/worker-restyle-hm',
     'reading/worker-restyle-hm-base',
+    'reading/worker-restyle-hm-reuse',
     'reading/text-build-large',
   ];
 
@@ -36,4 +37,25 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
   }
+
+  test(
+    'reading/worker-restyle-hm-reuse dá o mesmo texto que refazer',
+    () async {
+      Future<Object?> run(String id) async {
+        final bench = Catalog.byId(id);
+        await bench.setUp();
+        try {
+          return await bench.run();
+        } finally {
+          await bench.tearDown();
+        }
+      }
+
+      expect(
+        await run('reading/worker-restyle-hm-reuse'),
+        await run('reading/worker-restyle-hm'),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }

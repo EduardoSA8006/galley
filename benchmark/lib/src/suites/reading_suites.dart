@@ -196,6 +196,39 @@ List<Bench> readingBenches() => <Bench>[
       return sum;
     };
   }),
+  // O que o worker faz (Task 9): o texto só é refeito se o estilo novo o
+  // muda (`sameReadingStyle`); num `restyle` de fonte, tamanho ou
+  // espaçamento, só a conferência linear.
+  PreparedBench('reading/worker-restyle-hm-reuse', () async {
+    final input = await _restyleInput();
+    final kept = [
+      for (final (i, (:matched, :links)) in input.indexed)
+        () {
+          final styled = _checkedStyled(
+            restyle(matched, ReaderPreferences.none),
+          );
+          return (styled, buildReadingText(i, matched.tree, styled, links));
+        }(),
+    ];
+    return () {
+      var sum = 0;
+      for (var r = 0; r < _restyleRepeats; r++) {
+        for (var i = 0; i < input.length; i++) {
+          final (:matched, :links) = input[i];
+          final styled = _checkedStyled(
+            restyle(matched, ReaderPreferences.none),
+          );
+          var (from, text) = kept[i];
+          if (!sameReadingStyle(from, styled)) {
+            text = buildReadingText(i, matched.tree, styled, links);
+          }
+          kept[i] = (styled, text);
+          sum += _textChecksum(text, links);
+        }
+      }
+      return sum;
+    };
+  }),
   PreparedBench('reading/worker-restyle-hm-base', () async {
     final input = await _restyleInput();
     return () {

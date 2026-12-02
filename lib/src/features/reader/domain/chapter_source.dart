@@ -10,8 +10,11 @@ import 'dart:typed_data';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
@@ -69,6 +72,27 @@ final class ChapterTiming {
       '$workerMicros µs, resposta $replyMicros µs)';
 }
 
+/// O fragmento de uma nota: a árvore de caixas só da subárvore da nota
+/// (sem o marcador e os links de volta), no estilo do capítulo dela.
+final class NoteFragment {
+  /// Cria o fragmento.
+  const NoteFragment({
+    required this.input,
+    required this.target,
+    required this.detection,
+  });
+
+  /// Documento e estilo do capítulo do alvo, com `boxes` do fragmento, a
+  /// paleta e uma `styleEpoch` própria (aceita por `colors`).
+  final ChapterInput input;
+
+  /// O alvo da chamada: `(spine do alvo, elemento do alvo, 0)`.
+  final DocumentPosition target;
+
+  /// Como a nota foi reconhecida.
+  final NoteDetection detection;
+}
+
 /// Entrega os capítulos de um livro aberto.
 ///
 /// Os pedidos vão para uma fila por [ChapterPriority] (FIFO dentro dela) e
@@ -87,6 +111,33 @@ abstract interface class ChapterSource {
   /// [diagnostics] antes do `Future` completar.
   Future<ChapterInput> chapter(
     int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  });
+
+  /// O texto em ordem de leitura e a tabela de links de cada capítulo
+  /// entregue por [chapter], emitido antes de o `Future` dele completar
+  /// (vai na mesma resposta do worker). O mesmo objeto volta enquanto o
+  /// texto não muda (um `restyle` que não mexe em `display`,
+  /// `visibility`, `white-space` nem `vertical-align` não o refaz).
+  Stream<ChapterReading> get readings;
+
+  /// O texto de leitura do capítulo [spine] (sem montar caixas). Sai do
+  /// cache do raiz quando o capítulo acabou de vir por [chapter] e não
+  /// houve `restyle` desde então; senão pede ao worker, que só copia o
+  /// texto se ele mudou.
+  Future<ChapterReading> reading(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.background,
+  });
+
+  /// O fragmento da nota chamada pelo `<a>` [callElement] do capítulo
+  /// [spine], ou `null` se a chamada não leva a uma nota (link comum,
+  /// alvo inexistente, extração vazia). [callSuperscript] é o sinal
+  /// "sobrescrito" da chamada, calculado no raiz sobre o estilo dela.
+  Future<NoteFragment?> noteFragment(
+    int spine,
+    int callElement, {
+    required bool callSuperscript,
     ChapterPriority priority = ChapterPriority.target,
   });
 

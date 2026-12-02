@@ -21,12 +21,59 @@ sealed class WorkerRequest {
 /// numera as épocas de todas as encarnações do worker).
 final class ChapterRequest extends WorkerRequest {
   /// Cria o pedido.
-  const ChapterRequest(this.spine, this.epoch);
+  const ChapterRequest(this.spine, this.epoch, {this.knownReading = 0});
 
   /// Item do spine.
   final int spine;
 
   /// Época do estilo entregue.
+  final int epoch;
+
+  /// Versão do texto de leitura de [spine] que o raiz já tem (0 =
+  /// nenhuma): se é a atual, o texto não vem na resposta.
+  final int knownReading;
+
+  /// O mesmo pedido com [knownReading].
+  ChapterRequest withKnownReading(int knownReading) =>
+      ChapterRequest(spine, epoch, knownReading: knownReading);
+}
+
+/// `reading`: o texto de leitura de [spine] (sem caixas).
+final class ReadingRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const ReadingRequest(this.spine, {this.knownReading = 0});
+
+  /// Item do spine.
+  final int spine;
+
+  /// Versão que o raiz já tem (0 = nenhuma); ver [ChapterRequest].
+  final int knownReading;
+
+  /// O mesmo pedido com [knownReading].
+  ReadingRequest withKnownReading(int knownReading) =>
+      ReadingRequest(spine, knownReading: knownReading);
+}
+
+/// `noteFragment`: a nota chamada pelo `<a>` [callElement] de [spine].
+final class NoteFragmentRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const NoteFragmentRequest(
+    this.spine,
+    this.callElement, {
+    required this.callSuperscript,
+    required this.epoch,
+  });
+
+  /// Item do spine da chamada.
+  final int spine;
+
+  /// O elemento `<a>` da chamada.
+  final int callElement;
+
+  /// A chamada está em sobrescrito (calculado no raiz).
+  final bool callSuperscript;
+
+  /// Época do estilo do fragmento.
   final int epoch;
 }
 
@@ -249,10 +296,24 @@ final class ChapterWorkerCore {
   }
 
   Future<Object?> _run(WorkerRequest request) => switch (request) {
-    ChapterRequest(:final spine, :final epoch) => _pipeline.chapter(
+    ChapterRequest(:final spine, :final epoch, :final knownReading) =>
+      _pipeline.chapter(spine, epoch: epoch, knownReading: knownReading),
+    ReadingRequest(:final spine, :final knownReading) => _pipeline.reading(
       spine,
-      epoch: epoch,
+      knownReading: knownReading,
     ),
+    NoteFragmentRequest(
+      :final spine,
+      :final callElement,
+      :final callSuperscript,
+      :final epoch,
+    ) =>
+      _pipeline.noteFragment(
+        spine,
+        callElement,
+        callSuperscript: callSuperscript,
+        epoch: epoch,
+      ),
     SummaryRequest(:final spine) => _pipeline.summary(spine),
     ColorsRequest(:final spine, :final representatives) => _pipeline.colors(
       spine,
