@@ -76,3 +76,55 @@ bool rangeContains(NodeRange range, int node, int offset) {
       node < range.toNode || (node == range.toNode && offset < range.toOffset);
   return afterStart && beforeEnd;
 }
+
+/// Índice das faixas cortadas para consultar por posição sem varrer a lista
+/// inteira (um documento pode ter dezenas de milhares de faixas e a
+/// conferência pergunta por caractere). [firstContaining] devolve o mesmo
+/// que o laço linear sobre a lista na ordem de inserção: a primeira faixa
+/// que contém ([node], [offset]).
+///
+/// Faixas dentro de um só nó vão num mapa por nó; as que atravessam nós
+/// (raras) ficam numa lista própria, varrida em cada consulta.
+class NodeRangeIndex {
+  /// Indexa [ranges], na ordem dada.
+  NodeRangeIndex(Iterable<NodeRange> ranges) {
+    var i = 0;
+    for (final r in ranges) {
+      if (r.fromNode == r.toNode) {
+        (_byNode[r.fromNode] ??= []).add((i, r));
+      } else {
+        _wide.add((i, r));
+      }
+      i++;
+    }
+  }
+
+  final Map<int, List<(int, NodeRange)>> _byNode = {};
+  final List<(int, NodeRange)> _wide = [];
+
+  /// Índice (na ordem de inserção) da primeira faixa que contém
+  /// ([node], [offset]), ou `-1`.
+  int firstContaining(int node, int offset) {
+    var best = -1;
+    final own = _byNode[node];
+    if (own != null) {
+      for (final (i, r) in own) {
+        if (rangeContains(r, node, offset)) {
+          best = i;
+          break;
+        }
+      }
+    }
+    for (final (i, r) in _wide) {
+      if (best >= 0 && i > best) break;
+      if (rangeContains(r, node, offset)) {
+        best = i;
+        break;
+      }
+    }
+    return best;
+  }
+
+  /// Alguma faixa contém ([node], [offset]).
+  bool contains(int node, int offset) => firstContaining(node, offset) >= 0;
+}

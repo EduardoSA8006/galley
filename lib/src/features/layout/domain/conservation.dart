@@ -438,6 +438,9 @@ final class _Checker {
   /// teto) → o motivo: só o que está dentro delas é isento.
   final List<(NodeRange, String, bool)> _cutRanges = [];
 
+  /// Índice de [_cutRanges] por posição (montado em [run]).
+  late NodeRangeIndex _cutIndex;
+
   /// Nós com `layout.oversizedContent` sem faixa marcados como corte só
   /// horizontal (`&axis=x`).
   final Set<int> _horizontalNodes = {};
@@ -477,6 +480,7 @@ final class _Checker {
         if (horizontal) _horizontalNodes.add(node);
       }
     }
+    _cutIndex = NodeRangeIndex([for (final (r, _, _) in _cutRanges) r]);
     _collect();
     _checkTexts();
     _checkPainted();
@@ -517,10 +521,8 @@ final class _Checker {
   /// texto gerado dele numa linha recortada continua pintado.)
   String? _cutRangeOf(int node, int offset) {
     if (_cutRanges.isEmpty) return null;
-    for (final (range, message, _) in _cutRanges) {
-      if (rangeContains(range, node, offset)) return message;
-    }
-    return null;
+    final i = _cutIndex.firstContaining(node, offset);
+    return i < 0 ? null : _cutRanges[i].$2;
   }
 
   /// O motivo do `layout.oversizedContent` sem faixa de [node] (só o
