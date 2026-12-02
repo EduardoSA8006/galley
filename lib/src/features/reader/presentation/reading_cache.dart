@@ -13,9 +13,16 @@ import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 /// deixa de servir um texto depois de um `restyle` até o worker conferi-lo):
 /// não guarda texto próprio, então nunca serve um texto velho.
 ///
+/// [peek] pode ser `null` para um capítulo que já veio: depois de um
+/// `restyle` de métricas (fonte, tamanho, área), até o worker reconferir o
+/// texto (um [get], ou o capítulo paginado de novo). Um `restyle` só de
+/// cor não o invalida.
+///
 /// [arrived] emite o spine quando um texto dele entra ou muda (cada
-/// capítulo paginado, por [ChapterSource.readings], e cada [get] que foi
-/// ao worker); o mesmo objeto de novo não emite.
+/// capítulo paginado, por [ChapterSource.readings]) e a cada [get] que foi
+/// ao worker, mesmo com o mesmo objeto (o [peek] dele estava nulo: quem
+/// pinta por [peek] precisa repintar); o mesmo objeto de novo por
+/// [ChapterSource.readings] não emite.
 final class ReadingCache {
   /// Acesso sobre [source].
   ReadingCache(this._source) {
@@ -55,17 +62,18 @@ final class ReadingCache {
     try {
       final r = await _source.reading(spine);
       if (_disposed) throw const BookClosedException();
-      _announce(r);
+      // O peek estava nulo: avisa mesmo com o mesmo objeto.
+      _announce(r, force: true);
       return r;
     } finally {
       _pending.remove(spine);
     }
   }
 
-  void _announce(ChapterReading r) {
+  void _announce(ChapterReading r, {bool force = false}) {
     if (_disposed) return;
     final spine = r.spine;
-    if (identical(_announced[spine]?.target, r)) return;
+    if (!force && identical(_announced[spine]?.target, r)) return;
     _announced[spine] = WeakReference(r);
     _arrived.add(spine);
   }

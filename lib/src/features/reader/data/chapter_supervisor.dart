@@ -551,10 +551,13 @@ abstract class SupervisedChapterSource implements ChapterSource {
         _preferences = preferences;
         _environment = environment;
         if (value == RestyleKind.metrics) _epochs.clear();
-        // O texto guardado volta a ser conferido pelo worker (sem cópia
-        // se não mudou).
-        for (final cached in _readingCache.values) {
-          cached.verified = false;
+        // Depois de um restyle de métricas, o texto guardado volta a ser
+        // conferido pelo worker (sem cópia se não mudou). Só de cor, o
+        // texto não muda (não depende de cor): segue valendo.
+        if (value != RestyleKind.colorsOnly) {
+          for (final cached in _readingCache.values) {
+            cached.verified = false;
+          }
         }
       default:
         break;

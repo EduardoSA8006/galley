@@ -103,12 +103,17 @@ void main() {
     expect(await b, same(r));
     await pumpEventQueue();
     expect(arrived, [1]);
-    // Outra ida ao worker que devolve o mesmo objeto não avisa.
+    // Outra ida ao worker (peek nulo) que devolve o mesmo objeto avisa:
+    // quem pinta por peek precisa repintar.
     final again = cache.get(1);
     source.pending[1]!.complete(r);
     expect(await again, same(r));
     await pumpEventQueue();
-    expect(arrived, [1]);
+    expect(arrived, [1, 1]);
+    // Pelo readings, o mesmo objeto não avisa.
+    source.emit(r);
+    await pumpEventQueue();
+    expect(arrived, [1, 1]);
     cache.dispose();
   });
 
@@ -143,6 +148,61 @@ void main() {
     source.pending[4]!.complete(_reading(4));
     expect((await again).spine, 4);
     cache.dispose();
+  });
+
+  test('fonte real: restyle só de cor mantém o peek; de métricas o anula '
+      'até o get reconfirmar, e arrived emite uma vez', () async {
+    final book = await readerBook(chapters: 2);
+    final source = await InProcessChapterSource.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: const StyleEnvironment(pageWidth: 400, pageHeight: 624),
+    );
+    final cache = ReadingCache(source);
+    final arrived = <int>[];
+    cache.arrived.listen(arrived.add);
+    try {
+      await source.chapter(0);
+      final r = cache.peek(0);
+      expect(r, isNotNull);
+      await pumpEventQueue();
+      expect(arrived, [0]);
+
+      expect(
+        await source.restyle(
+          const ReaderPreferences(
+            theme: Preference(
+              ReaderTheme(
+                background: 0xFF101010,
+                text: 0xFFEEEEEE,
+                link: 0xFF88AAFF,
+              ),
+            ),
+          ),
+          const StyleEnvironment(pageWidth: 400, pageHeight: 624),
+        ),
+        RestyleKind.colorsOnly,
+      );
+      expect(cache.peek(0), same(r), reason: 'cor não invalida o texto');
+
+      expect(
+        await source.restyle(
+          const ReaderPreferences(fontSize: Preference(1.5)),
+          const StyleEnvironment(pageWidth: 400, pageHeight: 624),
+        ),
+        RestyleKind.metrics,
+      );
+      expect(cache.peek(0), isNull);
+      final again = await cache.get(0);
+      expect(again, same(r), reason: 'estrutura igual: o mesmo objeto');
+      expect(cache.peek(0), same(r));
+      await pumpEventQueue();
+      expect(arrived, [0, 0]);
+    } finally {
+      cache.dispose();
+      await source.dispose();
+      await book.close();
+    }
   });
 
   test('fonte real: depois de um restyle que muda a estrutura, peek/get '
