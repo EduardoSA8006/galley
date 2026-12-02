@@ -480,6 +480,8 @@ class GalleyController extends ChangeNotifier
       sink: _sink,
       readings: readings,
       onSelectionChanged: (s) => _onSelection(token, s),
+      chapters: source,
+      releaseEpoch: source is SupervisedChapterSource ? source.release : null,
     );
     session.highlights = _highlights;
     final b = _book = _Book(

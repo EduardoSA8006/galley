@@ -64,6 +64,31 @@ final class _Source implements ChapterSource {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Fonte com um `Completer` por chamada de `reading` (sem cache:
+/// `peekReading` sempre nulo).
+final class _CallSource implements ChapterSource {
+  final List<Completer<ChapterReading>> calls = [];
+
+  @override
+  Stream<ChapterReading> get readings => const Stream.empty();
+
+  @override
+  ChapterReading? peekReading(int spine) => null;
+
+  @override
+  Future<ChapterReading> reading(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.background,
+  }) {
+    final c = Completer<ChapterReading>();
+    calls.add(c);
+    return c.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   test('readings avisa em arrived; peek é o da fonte', () async {
     final source = _Source();
@@ -147,6 +172,30 @@ void main() {
     expect(source.calls, [4, 4]);
     source.pending[4]!.complete(_reading(4));
     expect((await again).spine, 4);
+    cache.dispose();
+  });
+
+  test('o pedido mais antigo que termina depois não tira o mais novo da '
+      'espera (mesma prioridade)', () async {
+    final source = _CallSource();
+    final cache = ReadingCache(source);
+    // A (background), B (target) o substitui e termina antes; C
+    // (background) entra na espera; A termina por último.
+    final a = cache.get(1);
+    final b = cache.get(1, priority: ChapterPriority.target);
+    expect(source.calls, hasLength(2));
+    source.calls[1].complete(_reading(1));
+    await b;
+    final c = cache.get(1);
+    expect(source.calls, hasLength(3));
+    source.calls[0].complete(_reading(1));
+    await a;
+    // C continua na espera: um get igual se funde a ele.
+    final d = cache.get(1);
+    expect(identical(d, c), isTrue);
+    expect(source.calls, hasLength(3));
+    source.calls[2].complete(_reading(1));
+    expect((await d).spine, 1);
     cache.dispose();
   });
 

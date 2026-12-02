@@ -452,6 +452,11 @@ final class BookPaginator {
   DocumentTree? treeOf(int spine) =>
       (_chapters[spine] ?? _prefetched[spine])?.input.document.tree;
 
+  /// O estilo calculado do capítulo [spine], enquanto ele está carregado
+  /// (`null` antes, ou depois de sair da memória).
+  StyledDocument? styledOf(int spine) =>
+      (_chapters[spine] ?? _prefetched[spine])?.input.styled;
+
   /// Rolagem: altura exata da faixa do capítulo [spine] (margens e
   /// [kScrollChapterGap] incluídos); `null` antes de o capítulo completar
   /// (ou fora da rolagem); 0 sem páginas.

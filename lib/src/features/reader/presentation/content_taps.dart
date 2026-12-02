@@ -43,15 +43,15 @@ final class ContentTaps {
 
 /// Os estágios de toque do leitor sobre [session], na ordem do spec:
 /// 1. com seleção ativa, o toque só a limpa;
-/// 2. link/nota ([links]; a Task 15 encaixa o seu aqui);
+/// 2. link/nota ([links]; padrão: [ReaderSession.tapLink]);
 /// 3. marcação desenhada ([ReaderSession.tapHighlight]).
 @internal
 ContentTaps readerContentTaps(
   ReaderSession session, {
-  List<ContentTapStage> links = const [],
+  List<ContentTapStage>? links,
 }) => ContentTaps([
   (_) => clearActiveSelection(session),
-  ...links,
+  ...(links ?? [session.tapLink]),
   session.tapHighlight,
 ]);
 

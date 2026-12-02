@@ -65,21 +65,22 @@ final class ReadingCache {
     if (pending != null && pending.priority.index <= priority.index) {
       return pending.future;
     }
-    final future = _fetch(spine, priority);
+    // Sai da espera ao terminar, só se ainda é a entrada dela (um pedido
+    // mais urgente pode tê-la trocado, e outro entrado depois).
+    late final Future<ChapterReading> future;
+    future = _fetch(spine, priority).whenComplete(() {
+      if (identical(_pending[spine]?.future, future)) _pending.remove(spine);
+    });
     _pending[spine] = (future: future, priority: priority);
     return future;
   }
 
   Future<ChapterReading> _fetch(int spine, ChapterPriority priority) async {
-    try {
-      final r = await _source.reading(spine, priority: priority);
-      if (_disposed) throw const BookClosedException();
-      // O peek estava nulo: avisa mesmo com o mesmo objeto.
-      _announce(r, force: true);
-      return r;
-    } finally {
-      if (_pending[spine]?.priority == priority) _pending.remove(spine);
-    }
+    final r = await _source.reading(spine, priority: priority);
+    if (_disposed) throw const BookClosedException();
+    // O peek estava nulo: avisa mesmo com o mesmo objeto.
+    _announce(r, force: true);
+    return r;
   }
 
   void _announce(ChapterReading r, {bool force = false}) {

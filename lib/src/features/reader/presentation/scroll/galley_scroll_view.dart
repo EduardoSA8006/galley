@@ -218,6 +218,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   final Map<PageKey, (PageContent, PageSemanticsData?)> _semantics = {};
   final Map<PageKey, SemanticsNode> _stripNodes = {};
   final Map<PageKey, List<SemanticsNode>> _imageNodes = {};
+  final Map<PageKey, List<SemanticsNode>> _linkNodes = {};
+  PageLinkSemantics? _links;
 
   /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
   VoidCallback? onLayout;
@@ -293,6 +295,15 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     markNeedsPaint();
   }
 
+  /// Os links das faixas na semântica.
+  set links(PageLinkSemantics? value) {
+    if (identical(value, _links)) return;
+    if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
+    _links = value;
+    if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
+  }
+
   /// Idioma do livro (o do rótulo das faixas).
   set language(String? value) {
     if (value == _language) return;
@@ -332,12 +343,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     super.attach(owner);
     _listenImages();
     _listenOverlays();
+    _links?.addListener(markNeedsSemanticsUpdate);
   }
 
   @override
   void detach() {
     _unlistenImages();
     _unlistenOverlays();
+    _links?.removeListener(markNeedsSemanticsUpdate);
     super.detach();
   }
 
@@ -503,13 +516,21 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             origin: Offset(0, top),
           );
           _imageNodes[key] = images;
+          final links = pageLinkNodes(
+            _links?.linksOf(key) ?? const [],
+            locale,
+            data.textDirection,
+            _linkNodes[key] ?? const [],
+            origin: Offset(0, top),
+          );
+          _linkNodes[key] = links;
           final stripConfig = SemanticsConfiguration();
           describePageSemantics(stripConfig, data, locale);
           strip
             ..rect = Rect.fromLTWH(0, top, s.stripWidth, s.heightOf(key))
             ..updateWith(
               config: stripConfig,
-              childrenInInversePaintOrder: images,
+              childrenInInversePaintOrder: [...images, ...links],
             );
           strips.add(strip);
           shown.add(key);
@@ -521,6 +542,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     // As faixas que saíram soltam os nós e a semântica guardada.
     _stripNodes.removeWhere((k, _) => !shown.contains(k));
     _imageNodes.removeWhere((k, _) => !shown.contains(k));
+    _linkNodes.removeWhere((k, _) => !shown.contains(k));
     _semantics.removeWhere((k, _) => !shown.contains(k));
     node.updateWith(
       config: config,
@@ -533,6 +555,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     super.clearSemantics();
     _stripNodes.clear();
     _imageNodes.clear();
+    _linkNodes.clear();
   }
 
   @override
@@ -788,6 +811,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.onLayout,
     required this.takeJump,
     required this.language,
+    required this.links,
   });
 
   final ScrollStrips? strips;
@@ -800,21 +824,24 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final VoidCallback onLayout;
   final double? Function() takeJump;
   final String? language;
+  final PageLinkSemantics? links;
 
   @override
   RenderGalleyScrollSliver createRenderObject(BuildContext context) =>
       RenderGalleyScrollSliver(
-        strips: strips,
-        snapshotOf: snapshotOf,
-        pictures: pictures,
-        images: images,
-        paint: paint,
-        overlays: overlays,
-        marks: marks,
-        devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
-        onLayout: onLayout,
-        takeJump: takeJump,
-      )..language = language;
+          strips: strips,
+          snapshotOf: snapshotOf,
+          pictures: pictures,
+          images: images,
+          paint: paint,
+          overlays: overlays,
+          marks: marks,
+          devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+          onLayout: onLayout,
+          takeJump: takeJump,
+        )
+        ..language = language
+        ..links = links;
 
   @override
   void updateRenderObject(
@@ -832,7 +859,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..onLayout = onLayout
       ..takeJump = takeJump
-      ..language = language;
+      ..language = language
+      ..links = links;
   }
 }
 
@@ -1295,6 +1323,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       },
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
+        // Como na vista paginada: o toque na área inteira não é um alvo
+        // de acessibilidade (sem rótulo); os links são nós próprios.
+        excludeFromSemantics: true,
         onTapUp: (d) {
           if (_stoppedFling) {
             // O toque só parou a rolagem; com seleção ativa, também a limpa
@@ -1365,6 +1396,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     onLayout: _onLayout,
     takeJump: _takeJump,
     language: engine.bookLanguage,
+    links: engine.session?.linkSemantics,
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás

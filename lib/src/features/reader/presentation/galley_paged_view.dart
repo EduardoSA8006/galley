@@ -1057,6 +1057,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
                 overlays: widget.overlays,
                 marks: _engine.session?.marks,
                 language: _engine.bookLanguage,
+                links: _engine.session?.linkSemantics,
               ),
             ),
           ),

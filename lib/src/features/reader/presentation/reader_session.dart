@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
@@ -23,20 +24,26 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart'
     show wordRangeAtPoint;
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
-    show ChapterPriority;
+    show ChapterPriority, ChapterSource, NoteFragment;
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
-import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart'
+    show ReadingText, callIsSuperscript;
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
+import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/reading/presentation/selection_model.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
+
+/// Quantos fragmentos de nota a sessão guarda (spec §8.5).
+const int kNoteFragmentCache = 8;
 
 /// Uma página na tela (SP7 7a): onde ela está na área do leitor e o
 /// intervalo do documento que ela cobre.
@@ -127,6 +134,26 @@ final class _NoPages extends _Resolution {
   const _NoPages();
 }
 
+/// Um pedido de nota de um toque: a chamada [entry] do capítulo [spine].
+final class _NoteAsk {
+  _NoteAsk(this.token, this.spine, this.entry, this.generation);
+  final int token;
+  final int spine;
+  final LinkEntry entry;
+  final int generation;
+}
+
+/// [PageLinkSemantics] sobre a sessão.
+final class _LinkSemantics extends ChangeNotifier implements PageLinkSemantics {
+  _LinkSemantics(this._of);
+  final List<PageLinkNode> Function(PageKey key) _of;
+
+  @override
+  List<PageLinkNode> linksOf(PageKey key) => _of(key);
+
+  void ping() => notifyListeners();
+}
+
 /// Estado, navegação e eventos de um livro aberto.
 ///
 /// **Vistas:** uma página ([ReadingMode.singlePage], e cada faixa em
@@ -160,11 +187,21 @@ final class _NoPages extends _Resolution {
 /// [unionRect]), recalculada quando as páginas na tela mudam. O long-press
 /// usa [selectWordAt] (a palavra partida pela hifenização sai inteira) e
 /// as alças acompanham [geometryChanges]; [layoutPending] as esconde.
+///
+/// **Links e notas** (SP7 7a, §8.4, §8.5, §8.8): [tapLink] fica com o toque
+/// num link desenhado; o interno é decidido em segundo plano
+/// (`noteFragment`, um pedido de cada vez, só o último toque emite) e o
+/// fragmento fica num cache de [kNoteFragmentCache] ([noteFragmentOf],
+/// [releaseNote]); a época de cada um é liberada quando ele sai. Cada link
+/// visível vira um nó de semântica ([linkSemantics]).
 final class ReaderSession {
   /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
   /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
   /// [state] muda e [onViewChanged] quando a geração de layout da página na
   /// tela muda (a vista troca de configuração: modo, tamanho, margens).
+  /// [chapters] responde aos toques em link interno (nota ou link comum) e
+  /// [releaseEpoch] libera a época de um fragmento de nota que sai do
+  /// cache.
   ReaderSession({
     required this._paginator,
     required LayoutScheduler scheduler,
@@ -177,6 +214,8 @@ final class ReaderSession {
     ReadingCache? readings,
     this._onSelectionChanged,
     this.repaginatingDelay = kRepaginatingDelay,
+    this._chapters,
+    this._releaseEpoch,
   }) : _readings = readings,
        _scheduler = scheduler,
        _pages = pages,
@@ -192,12 +231,46 @@ final class ReaderSession {
         _queueSelectionAnchor();
       }),
       if (readings != null) readings.arrived.listen(_onReadingArrived),
+      // O texto de um capítulo chegou: os links dele entram na semântica
+      // (só se ele ficou conferido: senão a semântica pediria de novo).
+      if (readings != null)
+        readings.arrived.listen((spine) {
+          if (!_disposed && readings.peek(spine) != null) _links.ping();
+        }),
     ];
     marks.onPending = _requestReading;
     selection.addListener(_syncSelectionMarks);
   }
 
   final ReadingCache? _readings;
+
+  /// Quem decide se um link interno leva a uma nota (`noteFragment`) e
+  /// acha o nó do alvo (`nodeOfId`); sem ela, link interno não é tocável.
+  final ChapterSource? _chapters;
+
+  /// Libera a época de um fragmento de nota que saiu de uso.
+  final void Function(int styleEpoch)? _releaseEpoch;
+
+  /// Os fragmentos de nota já pedidos, por (capítulo, chamada), do menos
+  /// ao mais recente (`null`: a chamada não leva a uma nota).
+  final LinkedHashMap<(int, int), NoteFragment?> _notes = LinkedHashMap();
+
+  /// Conta os toques em link: só a resposta do último emite.
+  int _linkToken = 0;
+
+  /// Conta as trocas de estilo: um fragmento pedido antes de uma não entra
+  /// no cache.
+  int _noteGeneration = 0;
+
+  /// Há um `noteFragment` no worker; o pedido de um toque feito enquanto
+  /// isso espera em [_nextNote] (só o último).
+  bool _noteInFlight = false;
+  _NoteAsk? _nextNote;
+
+  late final _LinkSemantics _links = _LinkSemantics(_linkNodesOf);
+
+  /// Os links visíveis de cada página, para a semântica das vistas.
+  PageLinkSemantics get linkSemantics => _links;
 
   /// As marcações e a seleção que as vistas pintam.
   final MarksPainter marks = MarksPainter();
@@ -825,6 +898,313 @@ final class ReaderSession {
     return false;
   }
 
+  // ------------------------------------------------------- links e notas
+
+  /// Toque em [viewportPoint] (coordenadas da área do leitor) num link
+  /// desenhado na página de cima que contém o ponto (spec §8.4, §8.5):
+  /// - externo → [ExternalLinkTapped] já;
+  /// - interno → consome o toque já e pergunta ao worker, em segundo plano,
+  ///   se a chamada leva a uma nota: sim → [NoteTapped]; não →
+  ///   [InternalLinkTapped] (o Galley nunca salta sozinho). Só o último
+  ///   toque emite; nada sai depois do [dispose].
+  ///
+  /// Com o texto do capítulo fora do [ReadingCache], não consome (o toque
+  /// segue para a marcação, as bordas e o `onTap`) e o pede para o próximo
+  /// toque. `true` se consumiu. Nunca lança.
+  bool tapLink(ui.Offset viewportPoint) {
+    final readings = _readings;
+    if (_disposed || readings == null) return false;
+    try {
+      for (final (key, rect) in _geometry.reversed) {
+        if (!_inRect(rect, viewportPoint)) continue;
+        final geometry = geometryOf(key);
+        if (geometry == null) return false;
+        final local = viewportPoint - rect.topLeft;
+        final p = geometry.positionAt(local);
+        if (p == null) return false;
+        final reading = readings.peek(key.spine);
+        if (reading == null) {
+          _requestLinks(key.spine);
+          return false;
+        }
+        final entry = reading.links.linkAt(p.node);
+        if (entry == null) return false;
+        // A posição é a do trecho mais próximo: o ponto precisa cair numa
+        // caixa do link.
+        final (start, end) = _linkRange(key.spine, entry);
+        if (!geometry.rectsFor(start, end).any((r) => r.contains(local))) {
+          return false;
+        }
+        return _activateLink(key.spine, entry);
+      }
+    } on Object {
+      return false;
+    }
+    return false;
+  }
+
+  /// O fragmento da nota [note] guardado na sessão, ou `null` (não pedido,
+  /// a chamada não leva a uma nota, ou já liberado). Para o
+  /// `GalleyNoteView`.
+  NoteFragment? noteFragmentOf(ReaderNote note) {
+    if (_disposed) return null;
+    return _notes[_noteKey(note)];
+  }
+
+  /// A nota [note] deixou de ser necessária (o popup fechou): tira o
+  /// fragmento dela do cache e libera a época dele no worker.
+  void releaseNote(ReaderNote note) {
+    final key = _noteKey(note);
+    if (!_notes.containsKey(key)) return;
+    _releaseFragment(_notes.remove(key));
+  }
+
+  static (int, int) _noteKey(ReaderNote note) =>
+      (note.referenceStart.spineIndex, note.referenceStart.node);
+
+  /// `[(element, 0), (subtreeEnd, 0))` do link [entry] de [spine].
+  (DocumentPosition, DocumentPosition) _linkRange(int spine, LinkEntry entry) =>
+      (
+        _withHref(DocumentPosition(spine, entry.element, 0)),
+        _withHref(DocumentPosition(spine, entry.subtreeEnd, 0)),
+      );
+
+  /// Pede o texto de [spine] (para o próximo toque e a semântica), um
+  /// pedido por vez.
+  void _requestLinks(int spine) {
+    final readings = _readings;
+    if (_disposed || readings == null || !_linksRequested.add(spine)) return;
+    unawaited(
+      readings
+          .get(spine, priority: ChapterPriority.prefetch)
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(() => _linksRequested.remove(spine)),
+    );
+  }
+
+  /// Capítulos cujo texto foi pedido para os links.
+  final Set<int> _linksRequested = {};
+
+  /// Ativa o link [entry] de [spine] (toque ou semântica); `true` se ficou
+  /// com o toque. Um toque novo invalida a resposta pendente do anterior.
+  bool _activateLink(int spine, LinkEntry entry) {
+    if (_disposed) return false;
+    switch (entry.kind) {
+      case LinkKind.external:
+        final uri = entry.external;
+        if (uri == null) return false;
+        _linkToken++;
+        _nextNote = null;
+        _events.add(ExternalLinkTapped(uri: uri));
+        return true;
+      case LinkKind.internal:
+        if (_chapters == null || entry.targetPath == null) return false;
+        final token = ++_linkToken;
+        _askNote(_NoteAsk(token, spine, entry, _noteGeneration));
+        return true;
+    }
+  }
+
+  /// Resolve [ask]: pelo cache, já; senão pelo worker, um pedido de cada
+  /// vez (o de um toque feito enquanto outro espera fica em [_nextNote]).
+  void _askNote(_NoteAsk ask) {
+    final key = (ask.spine, ask.entry.element);
+    if (_notes.containsKey(key)) {
+      final fragment = _notes.remove(key);
+      _notes[key] = fragment;
+      _emitNote(ask, fragment);
+      return;
+    }
+    if (_noteInFlight) {
+      _nextNote = ask;
+      return;
+    }
+    _noteInFlight = true;
+    unawaited(_fetchNote(ask));
+  }
+
+  Future<void> _fetchNote(_NoteAsk ask) async {
+    NoteFragment? fragment;
+    var ok = true;
+    try {
+      fragment = await _chapters!.noteFragment(
+        ask.spine,
+        ask.entry.element,
+        callSuperscript: _callSuperscript(ask.spine, ask.entry.element),
+      );
+    } on Object {
+      // Livro fechado ou falha do worker: o toque fica sem evento.
+      ok = false;
+    }
+    _noteInFlight = false;
+    if (_disposed) {
+      _releaseFragment(fragment);
+      return;
+    }
+    if (ok) {
+      if (ask.generation == _noteGeneration) {
+        _rememberNote((ask.spine, ask.entry.element), fragment);
+      } else {
+        // Pedido antes de uma troca de estilo: não guarda o velho.
+        _releaseFragment(fragment);
+      }
+    }
+    final next = _nextNote;
+    _nextNote = null;
+    if (next != null && next.token == _linkToken) _askNote(next);
+    if (ok && ask.token == _linkToken) _emitNote(ask, fragment);
+  }
+
+  /// Emite o resultado de [ask] (o último toque): [NoteTapped] com
+  /// [fragment], ou [InternalLinkTapped] para o alvo (o nó do `id` pelo
+  /// worker; sem ele, o início do capítulo).
+  void _emitNote(_NoteAsk ask, NoteFragment? fragment) {
+    if (fragment != null) {
+      final (start, end) = _linkRange(ask.spine, ask.entry);
+      _events.add(
+        NoteTapped(
+          note: ReaderNote(
+            id: '${ask.spine}:${ask.entry.element}',
+            referenceStart: start,
+            referenceEnd: end,
+            target: _withHref(fragment.target),
+            anchorRect: unionRect(start, end),
+            detection: fragment.detection,
+          ),
+        ),
+      );
+      return;
+    }
+    unawaited(_emitInternalLink(ask));
+  }
+
+  Future<void> _emitInternalLink(_NoteAsk ask) async {
+    final spine = _hrefs.indexOf(ask.entry.targetPath!);
+    // Alvo fora do spine (o worker já avisou): nada a oferecer ao app.
+    if (spine < 0) return;
+    var node = 0;
+    final id = ask.entry.targetId;
+    if (id != null) {
+      try {
+        node = await _chapters!.nodeOfId(spine, id) ?? 0;
+      } on Object {
+        node = 0;
+      }
+    }
+    if (_disposed || ask.token != _linkToken) return;
+    _events.add(
+      InternalLinkTapped(target: _withHref(DocumentPosition(spine, node, 0))),
+    );
+  }
+
+  /// O sinal "sobrescrito" da chamada [element] de [spine], pelo estilo do
+  /// capítulo no raiz ([callIsSuperscript]); `false` sem ele.
+  bool _callSuperscript(int spine, int element) {
+    final tree = _paginator.treeOf(spine);
+    final styled = _paginator.styledOf(spine);
+    if (tree == null || styled == null) return false;
+    try {
+      return callIsSuperscript(tree, styled, element);
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Guarda [fragment] (LRU de [kNoteFragmentCache]); o que sai libera a
+  /// época.
+  void _rememberNote((int, int) key, NoteFragment? fragment) {
+    final old = _notes.remove(key);
+    if (!identical(old, fragment)) _releaseFragment(old);
+    _notes[key] = fragment;
+    while (_notes.length > kNoteFragmentCache) {
+      _releaseFragment(_notes.remove(_notes.keys.first));
+    }
+  }
+
+  /// Esquece todos os fragmentos (troca de estilo, `dispose`).
+  void _forgetNotes() {
+    final fragments = _notes.values.toList();
+    _notes.clear();
+    fragments.forEach(_releaseFragment);
+  }
+
+  void _releaseFragment(NoteFragment? fragment) {
+    if (fragment == null) return;
+    try {
+      _releaseEpoch?.call(fragment.input.styleEpoch);
+    } on Object {
+      // Liberar não derruba o leitor.
+    }
+  }
+
+  /// Os links desenhados na página [key], para a semântica: rótulo = o
+  /// texto do link, caixa = a união das caixas dele na página, toque = o
+  /// mesmo caminho do toque na tela. Vazia sem o texto do capítulo (pedido
+  /// aqui; [linkSemantics] avisa quando chega).
+  List<PageLinkNode> _linkNodesOf(PageKey key) {
+    final readings = _readings;
+    if (_disposed || readings == null) return const [];
+    final content = _pages.snapshotOf(key)?.content;
+    if (content == null) return const [];
+    final range = drawnRangeOf(content);
+    if (range == null) return const [];
+    final reading = readings.peek(key.spine);
+    if (reading == null) {
+      _requestLinks(key.spine);
+      return const [];
+    }
+    final candidates = _linksBetween(
+      reading.links,
+      range.start.node,
+      range.end.node,
+    );
+    // Página sem link: nem constrói a geometria.
+    if (candidates.isEmpty) return const [];
+    final geometry = geometryOf(key);
+    if (geometry == null) return const [];
+    final out = <PageLinkNode>[];
+    for (final entry in candidates) {
+      final (start, end) = _linkRange(key.spine, entry);
+      final rects = geometry.rectsFor(start, end);
+      if (rects.isEmpty) continue;
+      final label = reading.text.textBetween(start, end).trim();
+      if (label.isEmpty) continue;
+      out.add((
+        label: label,
+        rect: rects.reduce((a, b) => a.expandToInclude(b)),
+        url: entry.kind == LinkKind.external ? entry.external : null,
+        onTap: () {
+          if (_disposed) return;
+          reportInteraction(InteractionKind.accessibility);
+          _activateLink(key.spine, entry);
+        },
+      ));
+    }
+    return out;
+  }
+
+  /// Os links de [links] que cruzam os nós `[from, to]`: o que contém
+  /// [from] e os que começam até [to], em ordem.
+  static List<LinkEntry> _linksBetween(ChapterLinks links, int from, int to) {
+    final entries = links.entries;
+    var lo = 0;
+    var hi = entries.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (entries[mid].element < from) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    final around = links.linkAt(from);
+    return [
+      if (around != null && around.element < from) around,
+      for (var i = lo; i < entries.length && entries[i].element <= to; i++)
+        entries[i],
+    ];
+  }
+
   // ------------------------------------------------------------ seleção
 
   /// Seleciona de [a] a [b] (em qualquer ordem), no capítulo do início:
@@ -1003,6 +1383,9 @@ final class ReaderSession {
   void beginReconfigure() {
     if (_disposed) return;
     _paused = true;
+    // Os fragmentos são do estilo antigo (e as épocas, descartadas).
+    _noteGeneration++;
+    _forgetNotes();
     _pages.layoutGeneration = -1;
     final request = _request;
     if (request == null) {
@@ -1058,6 +1441,10 @@ final class ReaderSession {
     selection.removeListener(_syncSelectionMarks);
     _request?.complete(false);
     _request = null;
+    // Nenhuma resposta de link pendente emite depois daqui.
+    _linkToken++;
+    _nextNote = null;
+    _forgetNotes();
     unawaited(_events.close());
   }
 

@@ -600,6 +600,57 @@ List<SemanticsNode> pageImageNodes(
   return out;
 }
 
+/// Um link visível de uma página, para a semântica (spec §8.8): o texto
+/// dele, a união das caixas (coordenadas da página), o endereço (só de um
+/// link externo) e o toque, que segue o mesmo caminho do toque na tela.
+@internal
+typedef PageLinkNode = ({
+  String label,
+  Rect rect,
+  Uri? url,
+  VoidCallback onTap,
+});
+
+/// Os links visíveis de cada página, para a semântica (a sessão de
+/// leitura); avisa quando eles podem ter mudado (o texto de um capítulo
+/// chegou).
+@internal
+abstract interface class PageLinkSemantics implements Listenable {
+  /// Os links desenhados na página [key] (vazia se o texto dela ainda não
+  /// está no raiz).
+  List<PageLinkNode> linksOf(PageKey key);
+}
+
+/// Os nós dos [links] (reaproveita os de [previous], na ordem), deslocados
+/// por [origin]: rótulo no idioma [locale], marcados como link (os alvos
+/// pequenos do texto corrido não seguem o tamanho mínimo de toque) e com a
+/// ação de toque.
+@internal
+List<SemanticsNode> pageLinkNodes(
+  List<PageLinkNode> links,
+  Locale? locale,
+  TextDirection textDirection,
+  List<SemanticsNode> previous, {
+  Offset origin = Offset.zero,
+}) {
+  final out = <SemanticsNode>[];
+  for (var i = 0; i < links.length; i++) {
+    final link = links[i];
+    final node = i < previous.length ? previous[i] : SemanticsNode();
+    final config = SemanticsConfiguration()
+      ..isLink = true
+      ..linkUrl = link.url
+      ..textDirection = textDirection
+      ..attributedLabel = attributedInLocale(link.label, locale)
+      ..onTap = link.onTap;
+    node
+      ..rect = link.rect.shift(origin)
+      ..updateWith(config: config);
+    out.add(node);
+  }
+  return out;
+}
+
 /// Uma página: [snapshot] gravado no [pictures], imagens do [images] e as
 /// camadas [overlays]. `snapshot == null` pinta só o fundo.
 class GalleyPage extends LeafRenderObjectWidget {
@@ -613,6 +664,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     this.overlays = const [],
     this.marks,
     this.language,
+    this.links,
   });
 
   /// A página pronta, ou `null`.
@@ -637,6 +689,9 @@ class GalleyPage extends LeafRenderObjectWidget {
   /// Idioma do livro (`dc:language`), o da semântica da página.
   final String? language;
 
+  /// Os links da página na semântica (`null`: nenhum).
+  final PageLinkSemantics? links;
+
   @override
   RenderGalleyPage createRenderObject(BuildContext context) => RenderGalleyPage(
     snapshot: snapshot,
@@ -647,6 +702,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     marks: marks,
     devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
     language: language,
+    links: links,
   );
 
   @override
@@ -659,7 +715,8 @@ class GalleyPage extends LeafRenderObjectWidget {
       ..overlays = overlays
       ..marks = marks
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
-      ..language = language;
+      ..language = language
+      ..links = links;
   }
 }
 
@@ -680,6 +737,7 @@ final class RenderGalleyPage extends RenderBox {
     this._marks,
     double devicePixelRatio = 1.0,
     this._language,
+    this._links,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio {
     _requestImages();
@@ -701,6 +759,8 @@ final class RenderGalleyPage extends RenderBox {
   PageContent? _semanticsOf;
   PageSemanticsData? _semantics;
   List<SemanticsNode> _imageNodes = const [];
+  PageLinkSemantics? _links;
+  List<SemanticsNode> _linkNodes = const [];
 
   /// A página pronta, ou `null`. Trocar por outra geração de cor só quando
   /// o dono já tem a nova pronta (N3): até lá, este mantém a antiga.
@@ -716,6 +776,16 @@ final class RenderGalleyPage extends RenderBox {
       markNeedsSemanticsUpdate();
     }
     markNeedsPaint();
+  }
+
+  /// Os links da página na semântica.
+  PageLinkSemantics? get links => _links;
+  set links(PageLinkSemantics? value) {
+    if (identical(value, _links)) return;
+    if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
+    _links = value;
+    if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
   }
 
   /// Idioma do livro (o do rótulo da semântica).
@@ -804,12 +874,14 @@ final class RenderGalleyPage extends RenderBox {
     super.attach(owner);
     _listenImages();
     _listenOverlays();
+    _links?.addListener(markNeedsSemanticsUpdate);
   }
 
   @override
   void detach() {
     _unlistenImages();
     _unlistenOverlays();
+    _links?.removeListener(markNeedsSemanticsUpdate);
     super.detach();
   }
 
@@ -984,30 +1056,48 @@ final class RenderGalleyPage extends RenderBox {
     Iterable<SemanticsNode> children,
   ) {
     final data = _semantics;
-    if (data == null || data.images.isEmpty) {
+    final key = _snapshot?.key;
+    final links = data == null || key == null
+        ? const <PageLinkNode>[]
+        : _linksOf(key);
+    if (data == null || (data.images.isEmpty && links.isEmpty)) {
       _imageNodes = const [];
+      _linkNodes = const [];
       super.assembleSemanticsNode(node, config, children);
       return;
     }
+    final locale = localeOfLanguageTag(_language);
     try {
-      _imageNodes = pageImageNodes(
-        data,
-        localeOfLanguageTag(_language),
-        _imageNodes,
-      );
+      _imageNodes = pageImageNodes(data, locale, _imageNodes);
     } on Object {
       _imageNodes = const [];
     }
+    try {
+      _linkNodes = pageLinkNodes(links, locale, data.textDirection, _linkNodes);
+    } on Object {
+      _linkNodes = const [];
+    }
     node.updateWith(
       config: config,
-      childrenInInversePaintOrder: [...children, ..._imageNodes],
+      childrenInInversePaintOrder: [...children, ..._imageNodes, ..._linkNodes],
     );
+  }
+
+  /// Os links de [key] (vazia se a consulta falha: nada lança na
+  /// semântica).
+  List<PageLinkNode> _linksOf(PageKey key) {
+    try {
+      return _links?.linksOf(key) ?? const [];
+    } on Object {
+      return const [];
+    }
   }
 
   @override
   void clearSemantics() {
     super.clearSemantics();
     _imageNodes = const [];
+    _linkNodes = const [];
   }
 
   @override

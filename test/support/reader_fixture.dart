@@ -260,13 +260,23 @@ class ProbeChapterSource implements ChapterSource {
     ChapterPriority priority = ChapterPriority.target,
   }) {
     noteCalls.add((spine, callElement));
-    return inner.noteFragment(
+    noteSuperscripts.add(callSuperscript);
+    final hold = holdNote;
+    final f = inner.noteFragment(
       spine,
       callElement,
       callSuperscript: callSuperscript,
       priority: priority,
     );
+    if (hold == null) return f;
+    return hold.future.then((_) => f);
   }
+
+  /// O sinal "sobrescrito" de cada pedido de [noteCalls].
+  final List<bool> noteSuperscripts = [];
+
+  /// Se dado, a resposta de cada `noteFragment` espera por ele.
+  Completer<void>? holdNote;
 
   @override
   Stream<Diagnostic> get diagnostics => inner.diagnostics;
