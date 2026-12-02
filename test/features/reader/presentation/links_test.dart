@@ -11,7 +11,10 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 
@@ -73,6 +76,7 @@ Future<_Rig> _open(
   WidgetTester tester,
   Future<NotesBook> Function() make, {
   bool raw = false,
+  bool edges = false,
 }) async {
   tester.view
     ..physicalSize = const Size(_w, _h)
@@ -89,7 +93,11 @@ Future<_Rig> _open(
         child: SizedBox(
           width: _w,
           height: _h,
-          child: GalleyReader(controller: h.controller, onTap: taps.add),
+          child: GalleyReader(
+            controller: h.controller,
+            onTap: taps.add,
+            edgeTaps: edges ? const EdgeTapZones() : null,
+          ),
         ),
       ),
     ),
@@ -112,6 +120,23 @@ Future<NotesBook> _plainLinks() => notesBook({
       '<p>Quebrado: <a href="notas.xhtml#nada" id="nada">nada</a>.</p>'
       '<h2 id="s3">Seção três</h2><p>Texto da seção.</p>',
   'notas.xhtml': '<h1>Notas</h1><p id="n1">1. Uma nota qualquer.</p>',
+});
+
+/// Uma chamada de nota no capítulo 1 (uma página) e um capítulo 2
+/// comprido: tocar a borda direita vira a página.
+Future<NotesBook> _noteThenChapter() => notesBook({
+  'cap1.xhtml':
+      '<h1>Capítulo 1</h1>'
+      '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a> corria.</p>'
+      '<aside epub:type="footnote" id="n1"><p>1. Uma nota.</p></aside>',
+  'cap2.xhtml': '<p>${List.generate(400, (i) => 'palavra$i').join(' ')}</p>',
+});
+
+/// Link para um arquivo que não está no spine.
+Future<NotesBook> _outsideSpine() => notesBook({
+  'cap1.xhtml':
+      '<h1>Capítulo 1</h1>'
+      '<p>Veja <a href="fora.xhtml#x" id="fora">lá fora</a> agora.</p>',
 });
 
 void main() {
@@ -304,6 +329,73 @@ void main() {
     session.releaseNote(note);
     expect(source.liveEpochs, before);
     expect(session.noteFragmentOf(note), isNull);
+    await r.close();
+  });
+
+  testWidgets('I1: toque na chamada e depois na borda antes da resposta: a '
+      'página vira e nenhum NoteTapped sai', (tester) async {
+    final r = await _open(tester, _noteThenChapter, edges: true);
+    final hold = r.h.source.holdNote = Completer<void>();
+    final page = r.h.state.page;
+    await tester.tapAt(r.linkCenter(0, 'r1'));
+    await tester.pump();
+    await tester.tapAt(const Offset(_w - 10, _h / 2));
+    await r.settle();
+    hold.complete();
+    await r.settle();
+    await tester.pumpAndSettle();
+    await r.settle();
+    expect(r.h.state.page, page! + 1);
+    expect(r.events<NoteTapped>(), isEmpty);
+    expect(r.events<InternalLinkTapped>(), isEmpty);
+    await r.close();
+  });
+
+  testWidgets('I1: toque na chamada e depois no meio (onTap) antes da '
+      'resposta: nenhum NoteTapped', (tester) async {
+    final r = await _open(tester, notesSemanticAside);
+    final hold = r.h.source.holdNote = Completer<void>();
+    await tester.tapAt(r.linkCenter(0, 'r1'));
+    await tester.pump();
+    await tester.tapAt(const Offset(_w / 2, _h - 20));
+    await r.settle();
+    hold.complete();
+    await r.settle();
+    expect(r.taps, hasLength(1));
+    expect(r.events<NoteTapped>(), isEmpty);
+    await r.close();
+  });
+
+  testWidgets('I2: alvo fora do spine não consome o toque (vai ao onTap) e '
+      'avisa reading.linkTargetMissing uma vez por href', (tester) async {
+    final r = await _open(tester, _outsideSpine);
+    List<String> missing() => [
+      for (final d in r.h.diagnostics(DiagnosticCodes.readingLinkTargetMissing))
+        if (d.message.contains('fora.xhtml')) d.message,
+    ];
+    await tester.tapAt(r.linkCenter(0, 'fora'));
+    await r.settle();
+    await tester.tapAt(r.linkCenter(0, 'fora'));
+    await r.settle();
+    expect(r.taps, hasLength(2));
+    expect(missing(), hasLength(1));
+    expect(r.h.source.noteCalls, isEmpty);
+    expect(r.events<InternalLinkTapped>(), isEmpty);
+    await r.close();
+  });
+
+  testWidgets('I2: falha do worker no noteFragment cai para '
+      'InternalLinkTapped com o alvo resolvido', (tester) async {
+    final r = await _open(tester, notesSemanticAside);
+    r.h.source.noteError = WorkerFailedException('caiu', fatal: false);
+    await tester.tapAt(r.linkCenter(0, 'r1'));
+    await r.settle();
+    expect(r.events<NoteTapped>(), isEmpty);
+    expect(
+      r.events<InternalLinkTapped>().single.target,
+      DocumentPosition(0, r.byId(0, 'n1'), 0),
+    );
+    expect(r.taps, isEmpty);
     await r.close();
   });
 }

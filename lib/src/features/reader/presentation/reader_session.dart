@@ -430,6 +430,12 @@ final class ReaderSession {
   /// se outro pedido o superou, ou se a sessão acabou.
   Future<bool> turn(int deltaViews, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
+    // Virada pelo usuário (gesto, teclado, acessibilidade): a resposta de
+    // link pendente não sai sobre a página nova.
+    if (origin == PageChangeOrigin.gesture ||
+        origin == PageChangeOrigin.accessibility) {
+      cancelPendingLink();
+    }
     final completer = Completer<bool>();
     final request = _request;
     if (request != null) {
@@ -459,6 +465,9 @@ final class ReaderSession {
   /// Uma interação do usuário: emite [ReaderInteraction].
   void reportInteraction(InteractionKind kind) {
     if (_disposed) return;
+    // Qualquer interação nova invalida a resposta de link pendente (o
+    // toque num link volta a pedir depois daqui).
+    cancelPendingLink();
     _events.add(ReaderInteraction(kind: kind));
   }
 
@@ -900,6 +909,14 @@ final class ReaderSession {
 
   // ------------------------------------------------------- links e notas
 
+  /// Descarta a resposta de link pendente: o `NoteTapped` ou o
+  /// `InternalLinkTapped` de um toque anterior não sai mais (o pedido que
+  /// já está no worker termina, e o fragmento vai ao cache).
+  void cancelPendingLink() {
+    _linkToken++;
+    _nextNote = null;
+  }
+
   /// Toque em [viewportPoint] (coordenadas da área do leitor) num link
   /// desenhado na página de cima que contém o ponto (spec §8.4, §8.5):
   /// - externo → [ExternalLinkTapped] já;
@@ -982,6 +999,9 @@ final class ReaderSession {
     );
   }
 
+  /// Alvos fora do spine já avisados (`path#id`).
+  final Set<String> _missingTargets = {};
+
   /// Capítulos cujo texto foi pedido para os links.
   final Set<int> _linksRequested = {};
 
@@ -998,7 +1018,19 @@ final class ReaderSession {
         _events.add(ExternalLinkTapped(uri: uri));
         return true;
       case LinkKind.internal:
-        if (_chapters == null || entry.targetPath == null) return false;
+        final path = entry.targetPath;
+        if (_chapters == null || path == null) return false;
+        if (!_hrefs.contains(path)) {
+          // Alvo fora do spine: o toque segue (marcação, bordas, `onTap`).
+          final href = '$path#${entry.targetId ?? ''}';
+          if (_missingTargets.add(href)) {
+            _report(
+              DiagnosticCodes.readingLinkTargetMissing,
+              'link para item fora do spine ($href)',
+            );
+          }
+          return false;
+        }
         final token = ++_linkToken;
         _askNote(_NoteAsk(token, spine, entry, _noteGeneration));
         return true;
@@ -1052,7 +1084,13 @@ final class ReaderSession {
     final next = _nextNote;
     _nextNote = null;
     if (next != null && next.token == _linkToken) _askNote(next);
-    if (ok && ask.token == _linkToken) _emitNote(ask, fragment);
+    if (ask.token != _linkToken) return;
+    // Falha do worker: o alvo do link é conhecido; vira link comum (F21).
+    if (ok) {
+      _emitNote(ask, fragment);
+    } else {
+      unawaited(_emitInternalLink(ask));
+    }
   }
 
   /// Emite o resultado de [ask] (o último toque): [NoteTapped] com
@@ -1167,7 +1205,7 @@ final class ReaderSession {
       final (start, end) = _linkRange(key.spine, entry);
       final rects = geometry.rectsFor(start, end);
       if (rects.isEmpty) continue;
-      final label = reading.text.textBetween(start, end).trim();
+      final label = _linkLabel(reading.text, start, end);
       if (label.isEmpty) continue;
       out.add((
         label: label,
@@ -1181,6 +1219,24 @@ final class ReaderSession {
       ));
     }
     return out;
+  }
+
+  /// O rótulo de um link: o texto dele; sem texto (só imagem), os `alt`
+  /// das imagens dele; vazio se nem isso.
+  static String _linkLabel(
+    ReadingText text,
+    DocumentPosition start,
+    DocumentPosition end,
+  ) {
+    final label = text.textBetween(start, end).trim();
+    if (label.isNotEmpty) return label;
+    final from = text.offsetOf(start);
+    final to = text.endOffsetOf(end);
+    final alts = [
+      for (final MapEntry(key: at, value: alt) in text.imageAlts.entries)
+        if (at >= from && at < to && alt.trim().isNotEmpty) (at, alt.trim()),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    return alts.map((a) => a.$2).join(' ');
   }
 
   /// Os links de [links] que cruzam os nós `[from, to]`: o que contém
@@ -1442,8 +1498,7 @@ final class ReaderSession {
     _request?.complete(false);
     _request = null;
     // Nenhuma resposta de link pendente emite depois daqui.
-    _linkToken++;
-    _nextNote = null;
+    cancelPendingLink();
     _forgetNotes();
     unawaited(_events.close());
   }

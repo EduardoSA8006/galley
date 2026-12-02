@@ -544,6 +544,38 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('link só com imagem: o alt é o rótulo; sem alt, sem nó', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final r = await _Rig.open(
+        tester,
+        chapters: 1,
+        body: (_) =>
+            '<p>Veja <a href="http://x"><img src="m.png" alt="Figura"/></a> '
+            'e <a href="http://y"><img src="n.png"/></a>.</p>',
+        extra: {'OEBPS/m.png': _png(40, 30), 'OEBPS/n.png': _png(40, 30)},
+      );
+      await frames(tester, r.h);
+      final node = tester.getSemantics(find.byType(GalleyPage));
+      final nodes = links(node);
+      expect(nodes.map((n) => n.label), ['Figura']);
+      expect(
+        nodes.single.getSemanticsData().hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      nodes.single.owner!.performAction(nodes.single.id, SemanticsAction.tap);
+      await frames(tester, r.h);
+      expect(
+        r.h.events.whereType<ExternalLinkTapped>().single.uri,
+        Uri.parse('http://x'),
+      );
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await r.close();
+      await tester.pump(const Duration(seconds: 11));
+      handle.dispose();
+    });
+
     testWidgets('rolagem: os links da faixa são filhos dela, deslocados com '
         'ela', (tester) async {
       final handle = tester.ensureSemantics();

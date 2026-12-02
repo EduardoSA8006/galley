@@ -261,6 +261,8 @@ class ProbeChapterSource implements ChapterSource {
   }) {
     noteCalls.add((spine, callElement));
     noteSuperscripts.add(callSuperscript);
+    final error = noteError;
+    if (error != null) return Future.error(error);
     final hold = holdNote;
     final f = inner.noteFragment(
       spine,
@@ -274,6 +276,9 @@ class ProbeChapterSource implements ChapterSource {
 
   /// O sinal "sobrescrito" de cada pedido de [noteCalls].
   final List<bool> noteSuperscripts = [];
+
+  /// Se dado, cada `noteFragment` falha com isto.
+  Object? noteError;
 
   /// Se dado, a resposta de cada `noteFragment` espera por ele.
   Completer<void>? holdNote;
