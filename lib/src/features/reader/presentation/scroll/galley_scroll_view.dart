@@ -585,19 +585,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final canvas = Canvas(recorder);
     try {
       canvas.clipRect(Offset.zero & size);
+      paintPageBackground(
+        canvas,
+        size,
+        snapshot.colors,
+        snapshot.paintContext ?? _ownerContext,
+      );
       _paintOverlays(canvas, snapshot, geometry, above: false);
-      if (source != null) {
-        canvas.drawPicture(source);
-      } else {
-        canvas.drawRect(
-          Offset.zero & size,
-          Paint()
-            ..color = Color(
-              snapshot.colors.pageBackground ??
-                  (snapshot.paintContext ?? _ownerContext).fallbackBackground,
-            ),
-        );
-      }
+      if (source != null) canvas.drawPicture(source);
       _paintOverlays(canvas, snapshot, geometry, above: true);
     } on Object catch (e) {
       _report(snapshot, e, 'faixa');

@@ -4,6 +4,7 @@
 // restauração na mesma linha, correção acima da viewport sem pulo, camadas
 // do SP7 por faixa, capítulo vazio, rolagem mais rápida que o layout e
 // tamanho mudando ou degenerado.
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
@@ -21,6 +22,7 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -33,15 +35,33 @@ Widget _host(
   Size size = const Size(_w, _h),
 }) => Directionality(
   textDirection: TextDirection.ltr,
-  child: Align(
-    alignment: Alignment.topLeft,
-    child: SizedBox(
-      width: size.width,
-      height: size.height,
-      child: GalleyScrollView(controller: h.controller, overlays: overlays),
+  child: RepaintBoundary(
+    key: _boundaryKey,
+    child: Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox(
+        width: size.width,
+        height: size.height,
+        child: GalleyScrollView(controller: h.controller, overlays: overlays),
+      ),
     ),
   ),
 );
+
+final GlobalKey _boundaryKey = GlobalKey();
+
+/// Camada opaca que cobre a página inteira.
+final class _RedLayer extends PageOverlay {
+  const _RedLayer() : super(aboveText: false);
+
+  @override
+  void paint(Canvas canvas, Size pageSize, PageGeometry geometry) {
+    canvas.drawRect(
+      Offset.zero & pageSize,
+      Paint()..color = const Color(0xFFFF0000),
+    );
+  }
+}
 
 Future<EpubBook> _book(
   WidgetTester tester, {
@@ -332,6 +352,26 @@ void main() {
     _position(tester).jumpTo(310);
     await tester.pump();
     expect(overlay.calls, isEmpty);
+    await _close(tester, h);
+  });
+
+  testWidgets('camada por baixo do texto aparece sobre o fundo: o fundo é '
+      'pintado antes dela, fora do Picture', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book, overlays: const [_RedLayer()]);
+    final boundary =
+        _boundaryKey.currentContext!.findRenderObject()!
+            as RenderRepaintBoundary;
+    final px = await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        return await Pixels.of(image);
+      } finally {
+        image.dispose();
+      }
+    });
+    expect(px!.at(2, 2), 0xFFFF0000);
+    expect(px.at(2, 300), 0xFFFF0000);
     await _close(tester, h);
   });
 

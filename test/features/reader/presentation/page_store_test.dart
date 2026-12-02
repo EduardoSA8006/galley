@@ -135,6 +135,24 @@ void _want(Rig rig, List<PageKey> keys) {
 final List<PageKey> _current = [_k(0, 2), _k(0, 3)];
 final List<PageKey> _neighbors = [_k(0, 0), _k(0, 1), _k(1, 0), _k(1, 1)];
 
+/// A página composta como o render: fundo, depois o `Picture`.
+Future<ui.Image> _composed(
+  ui.Picture picture,
+  PageSnapshot snap,
+  PagePaintContext fallback,
+) {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  paintPageBackground(
+    canvas,
+    snap.pageSize,
+    snap.colors,
+    snap.paintContext ?? fallback,
+  );
+  canvas.drawPicture(picture);
+  return recorder.endRecording().toImage(448, 624);
+}
+
 void main() {
   test(
     'N3: recolor em fatias ≤ 4.000 µs, snapshot antigo até o novo',
@@ -270,7 +288,7 @@ void main() {
         expect(identical(snap.paintContext, expected), isTrue);
         if (snap.colorGeneration == 1) {
           final picture = s.pictures.pictureFor(snap, light);
-          final image = await picture.toImage(448, 624);
+          final image = await _composed(picture, snap, light);
           final px = await Pixels.of(image);
           image.dispose();
           expect(
@@ -314,7 +332,7 @@ void main() {
       paintContext: theme,
     );
     final picture = s.pictures.pictureFor(snap, _ctx());
-    final image = await picture.toImage(448, 624);
+    final image = await _composed(picture, snap, _ctx());
     final px = await Pixels.of(image);
     image.dispose();
     expect(px.at(2, 2), theme.fallbackBackground);

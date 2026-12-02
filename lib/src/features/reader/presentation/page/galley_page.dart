@@ -302,14 +302,11 @@ final class PagePictureCache {
       );
       return recorder.endRecording();
     } on Object catch (e) {
-      // A página inteira falhou: só o fundo.
+      // A página inteira falhou: `Picture` vazio (o fundo vem do render).
       if (recorder.isRecording) recorder.endRecording().dispose();
       drawn.clear();
       reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
-      return _background(
-        s.pageSize,
-        s.colors.pageBackground ?? theme.fallbackBackground,
-      );
+      return _emptyPicture();
     }
   }
 
@@ -335,11 +332,10 @@ final class PagePictureCache {
   }
 }
 
-/// Um `Picture` só com o fundo [argb] em [size].
-ui.Picture _background(ui.Size size, int argb) {
+/// Um `Picture` vazio: reserva de falha da gravação (o fundo é do render).
+ui.Picture _emptyPicture() {
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder)
-      .drawRect(ui.Offset.zero & size, ui.Paint()..color = ui.Color(argb));
+  ui.Canvas(recorder);
   return recorder.endRecording();
 }
 
@@ -859,15 +855,15 @@ final class RenderGalleyPage extends RenderBox {
         return;
       }
       final geometry = _geometry ??= pageGeometryOf(s.content);
+      _fill(
+        canvas,
+        s.colors.pageBackground ??
+            (s.paintContext ?? _ownerContext).fallbackBackground,
+      );
       _layers(canvas, s, geometry, above: false);
       try {
         canvas.drawPicture(_pictures.pictureFor(s, _context));
       } on Object catch (e) {
-        _fill(
-          canvas,
-          s.colors.pageBackground ??
-              (s.paintContext ?? _ownerContext).fallbackBackground,
-        );
         _report(s, e, 'gravação');
       }
       _layers(canvas, s, geometry, above: true);

@@ -399,22 +399,11 @@ final class PagePaintContext {
   final void Function(Object error, int itemIndex) onItemError;
 }
 
-/// Pinta [page] em [canvas] na página de [pageSize]: o fundo da página
-/// inteira, depois, recortados pela área de conteúdo (`page.clip`), os
-/// itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
-/// prontos). Cada item num `try`: uma exceção vai a
-/// [PagePaintContext.onItemError] e a pintura segue.
-///
-/// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
-/// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
-/// desloca itens, posições e `clip`), então itens e `clip` estão em
-/// coordenadas da página e não há deslocamento aqui — o conteúdo em
-/// (0, 0) da área de conteúdo já vem em (margem esquerda, margem de cima).
-void paintPage(
+/// Pinta o fundo da página (`ChapterColors.pageBackground` ou o fallback do
+/// tema) em [pageSize]. Fica fora do `Picture` de [paintPage].
+void paintPageBackground(
   ui.Canvas canvas,
-  PageContent page,
   ui.Size pageSize,
-  PagePaintParagraphs paragraphs,
   ChapterColors colors,
   PagePaintContext ctx,
 ) {
@@ -423,6 +412,30 @@ void paintPage(
     ui.Paint()
       ..color = ui.Color(colors.pageBackground ?? ctx.fallbackBackground),
   );
+}
+
+/// Pinta [page] em [canvas] na página de [pageSize]: recortados pela área
+/// de conteúdo (`page.clip`), os itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
+/// prontos). Cada item num `try`: uma exceção vai a
+/// [PagePaintContext.onItemError] e a pintura segue.
+///
+/// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
+/// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
+/// desloca itens, posições e `clip`), então itens e `clip` estão em
+/// coordenadas da página e não há deslocamento aqui — o conteúdo em
+/// (0, 0) da área de conteúdo já vem em (margem esquerda, margem de cima).
+///
+/// O fundo da página NÃO é pintado aqui: quem compõe a página chama antes
+/// [paintPageBackground], para que camadas por baixo do texto fiquem entre
+/// o fundo e este `Picture`.
+void paintPage(
+  ui.Canvas canvas,
+  PageContent page,
+  ui.Size pageSize,
+  PagePaintParagraphs paragraphs,
+  ChapterColors colors,
+  PagePaintContext ctx,
+) {
   final clip = page.clip;
   final left = _finite(clip.left);
   final top = _finite(clip.top);
