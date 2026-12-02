@@ -21,12 +21,17 @@ enum NoteDetection {
   heuristic,
 }
 
+// Calibração (benchmark/tool/calibrate_notes.dart, 2026-12-02): 14 livros do
+// corpus privado, 0 chamadas positivas (nenhuma nota semântica nem `sup`) e
+// 17 negativos sem falso positivo. Sem positivos não há F1 a maximizar: os
+// valores abaixo são os iniciais, mantidos, não calibrados.
+
 /// Tamanho máximo do texto de uma chamada heurística, depois de tirar
-/// `[]()` (limiar inicial; a calibração no corpus ajusta).
+/// `[]()` (limiar inicial, não calibrado: o corpus privado não tem notas).
 const int kNoteMaxRefChars = 4;
 
 /// Tamanho máximo, em caracteres (espaços colapsados), do bloco do alvo
-/// de uma nota heurística (limiar inicial; a calibração no corpus ajusta).
+/// de uma nota heurística (limiar inicial, não calibrado: ver acima).
 const int kNoteMaxTargetChars = 1500;
 
 final RegExp _refBrackets = RegExp(r'[\[\]()]');
