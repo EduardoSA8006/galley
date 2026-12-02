@@ -621,6 +621,47 @@ void main() {
     expect(corner(same), 0xFF00FF00);
     expect(corner(translucent), isNot(0xFF00FF00));
   });
+
+  test('caixa da cor da página dentro de caixa colorida continua pintada; '
+      'a de fora, sobre a página, não', () async {
+    final c = chapter(
+      '<p>Texto.</p>'
+      '<div class="callout"><div class="card">cartão</div></div>'
+      '<div class="solta">solta</div>',
+      css:
+          '$_base body{background:#fff} div{margin:0}'
+          '.callout{background:#eee; padding:20px}'
+          '.card{background:#fff; height:60px}'
+          '.solta{background:#fff; height:60px}',
+    );
+    final colors = colorsOf(c);
+    expect(colors.pageBackground, 0xFFFFFFFF);
+    final page = (await realPages(c)).first;
+    final boxes = page.items.whereType<BoxDecorationItem>().toList();
+    final callout = boxes
+        .firstWhere((b) => colors.background(b.styleRef) == 0xFFEEEEEE)
+        .rect;
+    final whites = [
+      for (final b in boxes)
+        if (colors.background(b.styleRef) == 0xFFFFFFFF) b.rect,
+    ];
+    final card = whites.firstWhere(
+      (r) => r.top >= callout.top && r.bottom <= callout.bottom,
+    );
+    final loose = whites.lastWhere((r) => r.top >= callout.bottom);
+    final px = await overGreen(c, kPaintBackground, kPaintText);
+    int corner(LayoutRect r) =>
+        px.at((r.right - 3).floor(), (r.bottom - 3).floor());
+    // O cartão branco cobre o quadro cinza (e a camada de baixo).
+    expect(corner(card), 0xFFFFFFFF);
+    // O quadro cinza, fora do cartão.
+    expect(
+      px.at((callout.left + 5).floor(), (callout.bottom - 5).floor()),
+      0xFFEEEEEE,
+    );
+    // A caixa branca solta, sobre a página: não cobre a camada.
+    expect(corner(loose), 0xFF00FF00);
+  });
 }
 
 ui.Image? _noImage(ImageItem _) => null;

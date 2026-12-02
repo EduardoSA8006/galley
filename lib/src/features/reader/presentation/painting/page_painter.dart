@@ -491,6 +491,9 @@ final class _ItemPainter {
   final PagePaintContext ctx;
   final ui.Rect content;
 
+  /// As caixas cujos fundos já foram gravados nesta página.
+  final List<ui.Rect> _backgrounds = [];
+
   void paint(PaintItem item, int index) {
     switch (item) {
       case TextLinesItem():
@@ -545,9 +548,14 @@ final class _ItemPainter {
 
   // ------------------------------------------------------------ decoração
 
-  /// [argb] é opaco e igual ao fundo da página da paleta.
-  bool _isPageColor(int argb) =>
-      argb >>> 24 == 0xFF && argb == colors.pageBackground;
+  /// O fundo [argb] da caixa [box] é só o fundo da página: opaco, igual a
+  /// `colors.pageBackground` e sem fundo de caixa já gravado por baixo
+  /// dele (um cartão da cor da página dentro de um quadro colorido
+  /// continua pintado).
+  bool _onlyPageBackground(int argb, ui.Rect box) =>
+      argb >>> 24 == 0xFF &&
+      argb == colors.pageBackground &&
+      !_backgrounds.any((b) => b.overlaps(box));
 
   void _box(BoxDecorationItem item) {
     final r = item.rect;
@@ -567,11 +575,13 @@ final class _ItemPainter {
     );
     if (item.hasBackground) {
       final bg = colors.background(item.styleRef);
-      // Fundo opaco da cor da página: já pintado fora do `Picture`
-      // ([paintPageBackground], com a paleta desta geração). Gravá-lo de
-      // novo não muda nada à vista e cobriria as camadas de baixo (os
-      // fundos das marcações), como o `body` com o fundo do tema.
-      if (bg != null && !_isPageColor(bg)) {
+      // Fundo opaco da cor da página sobre a própria página: já pintado
+      // fora do `Picture` ([paintPageBackground], com a paleta desta
+      // geração). Gravá-lo de novo não muda nada à vista e cobriria as
+      // camadas de baixo (os fundos das marcações), como o `body` com o
+      // fundo do tema.
+      if (bg != null && !_onlyPageBackground(bg, outer)) {
+        _backgrounds.add(outer);
         final paint = ui.Paint()..color = ui.Color(bg);
         if (rounded) {
           canvas.drawRRect(outerR, paint);
