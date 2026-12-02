@@ -41,12 +41,19 @@ const Set<String> _headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
 /// (a mesma regra em que `class` com `note` também conta como sinal),
 /// `best` e `bestWithClass` (maior F1; empate, os menores limiares; só
 /// existem se há positivos).
-Future<Map<String, Object>> calibrate(List<EpubBook> books) async {
+///
+/// Com [proxyGold], entram também como positivos os links sem marca com
+/// texto curto, sobrescrito e link de volta (gabarito de apoio para
+/// corpus com poucas notas semânticas); `proxyPositives` conta quantos.
+Future<Map<String, Object>> calibrate(
+  List<EpubBook> books, {
+  bool proxyGold = false,
+}) async {
   final acc = _Accumulator();
   var counted = 0;
   for (final book in books) {
     try {
-      await _scanBook(book, acc);
+      await _scanBook(book, acc, proxyGold);
       counted++;
     } catch (_) {
       // Livro que não lê por inteiro fica de fora (só a contagem importa).
@@ -64,6 +71,7 @@ final class _Cell {
 
 final class _Accumulator {
   int positives = 0;
+  int proxyPositives = 0;
   int negatives = 0;
   final Map<(int, int), _Cell> cells = {
     for (final r in calibrationRefChars)
@@ -97,6 +105,7 @@ final class _Accumulator {
       'books': books,
       'positives': positives,
       'negatives': negatives,
+      'proxyPositives': proxyPositives,
       'grid': plain,
       'gridWithClass': cls,
       // Sem positivos não há o que calibrar: o empate escolheria os
@@ -133,7 +142,7 @@ final class _Accumulator {
   }
 }
 
-Future<void> _scanBook(EpubBook book, _Accumulator acc) async {
+Future<void> _scanBook(EpubBook book, _Accumulator acc, bool proxyGold) async {
   final resources = <String, Uint8List>{
     for (final item in book.manifest.values)
       if (item.mediaType == 'text/css')
@@ -192,7 +201,9 @@ Future<void> _scanBook(EpubBook book, _Accumulator acc) async {
       if (targetTree == null || target < 0) continue;
       final positive =
           entry.semanticRef || semanticNoteAncestor(targetTree, target) >= 0;
-      if (!positive && !_isTitleOrNav(targetTree, target)) continue;
+      if (!positive && !proxyGold && !_isTitleOrNav(targetTree, target)) {
+        continue;
+      }
       candidates.add((entry, targetTree, target));
     }
     if (candidates.isEmpty) continue;
@@ -202,26 +213,36 @@ Future<void> _scanBook(EpubBook book, _Accumulator acc) async {
     final styled = restyle(matched, ReaderPreferences.none);
 
     for (final (entry, targetTree, target) in candidates) {
-      final positive =
+      final semantic =
           entry.semanticRef || semanticNoteAncestor(targetTree, target) >= 0;
       final superscript = callIsSuperscript(tree, styled, entry.element);
       final isNav = navTargets.contains(
         '${entry.targetPath}#${entry.targetId}',
       );
-      acc.add(
-        (r, t) => noteSignals(
-          callTree: tree,
-          callElement: entry.element,
-          callSuperscript: superscript,
-          targetTree: targetTree,
-          targetElement: target,
-          targetIsNavTarget: isNav,
-          sameDocument: entry.targetPath == path,
-          maxRefChars: r,
-          maxTargetChars: t,
-        ),
-        positive,
+      NoteSignals signals(int r, int t) => noteSignals(
+        callTree: tree,
+        callElement: entry.element,
+        callSuperscript: superscript,
+        targetTree: targetTree,
+        targetElement: target,
+        targetIsNavTarget: isNav,
+        sameDocument: entry.targetPath == path,
+        maxRefChars: r,
+        maxTargetChars: t,
       );
+      var positive = semantic;
+      if (!semantic) {
+        if (_isTitleOrNav(targetTree, target)) {
+          acc.add(signals, false);
+          continue;
+        }
+        if (!proxyGold) continue;
+        final s = signals(calibrationRefChars.last, 1 << 30);
+        if (!(s.shortText && s.superscript && s.backlink)) continue;
+        positive = true;
+        acc.proxyPositives++;
+      }
+      acc.add(signals, positive);
     }
   }
 }
@@ -251,7 +272,10 @@ String formatReport(Map<String, Object> report) {
   final out = StringBuffer()
     ..writeln('livros: ${report['books']}')
     ..writeln('chamadas positivas: ${report['positives']}')
-    ..writeln('negativos: ${report['negatives']}');
+    ..writeln('negativos: ${report['negatives']}')
+    ..writeln(
+      'positivos de apoio (sobrescrito + volta): ${report['proxyPositives']}',
+    );
   void table(String title, Object rows) {
     out.writeln('\n$title (maxRef maxAlvo precisao revocacao f1)');
     for (final row in rows as List) {
@@ -281,30 +305,55 @@ String formatReport(Map<String, Object> report) {
 String _pct(Object v) =>
     '${((v as double) * 100).toStringAsFixed(1)}%'.padLeft(6);
 
-Future<void> main() async {
-  final files = await listPrivateCorpus();
-  if (files.isEmpty) {
-    stderr.writeln(
-      '$privateCorpusVariable ausente ou sem EPUBs: nada a calibrar.',
-    );
-    exit(2);
+/// Uso: `dart run tool/calibrate_notes.dart [--public <dir>] [--proxy]`.
+///
+/// Sem `--public`, calibra o corpus privado (`GALLEY_PRIVATE_CORPUS`); com
+/// ele (ou `GALLEY_PUBLIC_CORPUS`), os `.epub` do diretório (por exemplo o
+/// cache do `wide`, `.corpus-cache/pg-wide`), sem baixar nada. `--proxy`
+/// liga o gabarito de apoio. Sem corpus: stderr e exit 2.
+Future<void> main(List<String> args) async {
+  final proxy = args.contains('--proxy');
+  final at = args.indexOf('--public');
+  final publicDir = at >= 0 && at + 1 < args.length
+      ? args[at + 1]
+      : Platform.environment['GALLEY_PUBLIC_CORPUS'];
+  final List<File> files;
+  if (publicDir != null && publicDir.isNotEmpty) {
+    final dir = Directory(publicDir);
+    files = !dir.existsSync()
+        ? const []
+        : ([
+            for (final e in dir.listSync(recursive: true))
+              if (e is File && e.path.toLowerCase().endsWith('.epub')) e,
+          ]..sort((a, b) => a.path.compareTo(b.path)));
+    if (files.isEmpty) {
+      stderr.writeln('corpus público ausente ou sem EPUBs: nada a calibrar.');
+      exit(2);
+    }
+  } else {
+    files = await listPrivateCorpus();
+    if (files.isEmpty) {
+      stderr.writeln(
+        '$privateCorpusVariable ausente ou sem EPUBs: nada a calibrar.',
+      );
+      exit(2);
+    }
   }
-  final books = <EpubBook>[];
+  var counted = 0;
   var failed = 0;
+  final acc = _Accumulator();
   for (final f in files) {
+    EpubBook? book;
     try {
-      books.add(await EpubBook.open(f.path));
+      book = await EpubBook.open(f.path);
+      await _scanBook(book, acc, proxy);
+      counted++;
     } catch (_) {
       failed++;
+    } finally {
+      await book?.close();
     }
   }
-  try {
-    final report = await calibrate(books);
-    stdout.write(formatReport(report));
-    if (failed > 0) stdout.writeln('\nlivros que não abriram: $failed');
-  } finally {
-    for (final b in books) {
-      await b.close();
-    }
-  }
+  stdout.write(formatReport(acc.report(counted)));
+  if (failed > 0) stdout.writeln('\nlivros que não abriram: $failed');
 }

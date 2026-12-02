@@ -214,7 +214,7 @@ void main() {
     });
 
     test('alvo maior que kNoteMaxTargetChars → null', () async {
-      final long = 'palavra ' * 200;
+      final long = 'palavra ' * (kNoteMaxTargetChars ~/ 7 + 10);
       final book = await notesBook({
         'cap1.xhtml':
             '<h1>Um</h1><p>Texto<sup><a href="#n1" id="r1">1</a></sup>.</p>'
