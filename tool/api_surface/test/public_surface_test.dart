@@ -163,6 +163,19 @@ void main() {
     }
   });
 
+  test('marcações no controller (7a): highlights (get/set) e textBetween '
+      'estáveis', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final getter = controller.getters.firstWhere((g) => g.name == 'highlights');
+    final setter = controller.setters.firstWhere(
+      (s) => s.name == 'highlights' || s.name == 'highlights=',
+    );
+    final text = controller.methods.firstWhere((m) => m.name == 'textBetween');
+    for (final e in [getter, setter, text]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
   test('nenhum tipo interno aparece numa assinatura pública', () {
     final exportedElements = exported.values.toSet();
     final problems = <String>[];

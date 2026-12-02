@@ -545,6 +545,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     }
     final session = _interact(InteractionKind.tap);
     final p = details.localPosition;
+    // Uma marcação tocada fica com o toque, antes das bordas (spec §8.4).
+    if (session != null && session.tapHighlight(p)) return;
     final zones = widget.edgeTaps;
     final width = widget.size.width;
     if (zones != null && session != null && width > 0) {
@@ -1035,6 +1037,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
                 images: images,
                 paint: _engine.paintContext,
                 overlays: widget.overlays,
+                marks: _engine.session?.marks,
                 language: _engine.bookLanguage,
               ),
             ),

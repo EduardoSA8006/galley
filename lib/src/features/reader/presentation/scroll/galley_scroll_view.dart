@@ -10,7 +10,10 @@
 ///   `OffsetLayer` guardada por `PageKey`): rolar só muda o deslocamento e
 ///   o raster dela é reaproveitado. As camadas do SP7 ([PageOverlay]) são
 ///   pintadas na gravação da faixa, por baixo e por cima do `Picture` da
-///   página, com a [PageGeometry] dela.
+///   página, com a [PageGeometry] dela; as marcações ([MarksPainter]), por
+///   baixo das camadas de baixo (fundos) e por cima das de cima
+///   (sublinhados, seleção). Uma notificação das camadas ou das marcações
+///   regrava só a gravação da faixa, não o `Picture` da página.
 /// - **Posição:** o topo visível é `positionAtPoint` na faixa do topo
 ///   (margem esquerda + 1 px, topo + 1 px) e vai para a sessão
 ///   (`focusScroll`) com as faixas visíveis — a sessão as monta, com as
@@ -49,6 +52,7 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 
 /// As faixas da rolagem de uma geração de layout: a extensão dos capítulos
 /// e quantas faixas cada capítulo paginado tem.
@@ -181,6 +185,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     this._images,
     required PagePaintContext paint,
     this._overlays = const [],
+    this._marks,
     double devicePixelRatio = 1.0,
     this.onLayout,
     this.takeJump,
@@ -193,6 +198,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   DecodedImageCache? _images;
   PagePaintContext _ownerContext;
   List<PageOverlay> _overlays;
+  MarksPainter? _marks;
   double _dpr;
   PagePaintContext? _effective;
   StreamSubscription<String>? _arrivals;
@@ -265,6 +271,15 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     if (attached) _unlistenOverlays();
     _overlays = value;
     if (attached) _listenOverlays();
+    _overlaysChanged();
+  }
+
+  /// Marcações e seleção.
+  set marks(MarksPainter? value) {
+    if (identical(value, _marks)) return;
+    if (attached) _marks?.removeListener(_overlaysChanged);
+    _marks = value;
+    if (attached) _marks?.addListener(_overlaysChanged);
     _overlaysChanged();
   }
 
@@ -343,12 +358,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     for (final o in _overlays) {
       o.repaint?.addListener(_overlaysChanged);
     }
+    _marks?.addListener(_overlaysChanged);
   }
 
   void _unlistenOverlays() {
     for (final o in _overlays) {
       o.repaint?.removeListener(_overlaysChanged);
     }
+    _marks?.removeListener(_overlaysChanged);
   }
 
   void _overlaysChanged() {
@@ -591,9 +608,11 @@ final class RenderGalleyScrollSliver extends RenderSliver {
         snapshot.colors,
         snapshot.paintContext ?? _ownerContext,
       );
+      _paintMarks(canvas, snapshot, below: true);
       _paintOverlays(canvas, snapshot, geometry, above: false);
       if (source != null) canvas.drawPicture(source);
       _paintOverlays(canvas, snapshot, geometry, above: true);
+      _paintMarks(canvas, snapshot, below: false);
     } on Object catch (e) {
       _report(snapshot, e, 'faixa');
     }
@@ -629,6 +648,22 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       } finally {
         canvas.restoreToCount(depth);
       }
+    }
+  }
+
+  void _paintMarks(Canvas canvas, PageSnapshot s, {required bool below}) {
+    final marks = _marks;
+    if (marks == null) return;
+    final depth = canvas.getSaveCount();
+    canvas.save();
+    try {
+      final range = drawnRangeOf(s.content);
+      if (range == null) return;
+      marks.paint(canvas, s.content, range.start, range.end, below: below);
+    } on Object catch (e) {
+      _report(s, e, 'marcações');
+    } finally {
+      canvas.restoreToCount(depth);
     }
   }
 
@@ -747,6 +782,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.images,
     required this.paint,
     required this.overlays,
+    required this.marks,
     required this.onLayout,
     required this.takeJump,
     required this.language,
@@ -758,6 +794,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final DecodedImageCache? images;
   final PagePaintContext paint;
   final List<PageOverlay> overlays;
+  final MarksPainter? marks;
   final VoidCallback onLayout;
   final double? Function() takeJump;
   final String? language;
@@ -771,6 +808,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
         images: images,
         paint: paint,
         overlays: overlays,
+        marks: marks,
         devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
         onLayout: onLayout,
         takeJump: takeJump,
@@ -788,6 +826,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..images = images
       ..paintContext = paint
       ..overlays = overlays
+      ..marks = marks
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..onLayout = onLayout
       ..takeJump = takeJump
@@ -1243,7 +1282,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
             _session?.reportInteraction(InteractionKind.scroll);
             return;
           }
-          _session?.reportInteraction(InteractionKind.tap);
+          final session = _session;
+          session?.reportInteraction(InteractionKind.tap);
+          // Uma marcação tocada fica com o toque (spec §8.4).
+          if (session != null && session.tapHighlight(d.localPosition)) {
+            return;
+          }
           widget.onTap?.call(d.localPosition);
         },
         // O `RawGestureDetector` do `Scrollable` (mais fundo) recebe o
@@ -1289,6 +1333,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     images: engine.images,
     paint: engine.paintContext,
     overlays: widget.overlays,
+    marks: engine.session?.marks,
     onLayout: _onLayout,
     takeJump: _takeJump,
     language: engine.bookLanguage,

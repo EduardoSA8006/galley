@@ -45,6 +45,8 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/highlight.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
@@ -465,6 +467,7 @@ class GalleyController extends ChangeNotifier
       schedule: scheduler.addIdleWork,
       onEstimate: scheduler.estimatesChanged,
     );
+    final readings = ReadingCache(source);
     final session = ReaderSession(
       paginator: paginator,
       scheduler: scheduler,
@@ -474,7 +477,9 @@ class GalleyController extends ChangeNotifier
       onStateChanged: () => _onSessionState(token),
       onViewChanged: _engine.viewChanged,
       sink: _sink,
+      readings: readings,
     );
+    session.highlights = _highlights;
     final b = _book = _Book(
       token: token,
       book: book,
@@ -483,7 +488,7 @@ class GalleyController extends ChangeNotifier
       scheduler: scheduler,
       store: store,
       session: session,
-      readings: ReadingCache(source),
+      readings: readings,
       estimate: estimate,
       pictures: pictures,
       images: images,
@@ -615,6 +620,78 @@ class GalleyController extends ChangeNotifier
   /// páginas visíveis, livro fechado ou controller descartado: lista vazia.
   List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
       _book?.session.rectsFor(start, end) ?? const [];
+
+  // ------------------------------------------------------------ marcações
+
+  List<Highlight> _highlights = const [];
+
+  /// As marcações desenhadas pelo Galley (spec §8.4), na ordem dada (a
+  /// última fica por cima e é a primeira de um `HighlightTapped`).
+  List<Highlight> get highlights => _highlights;
+
+  /// Troca a lista inteira de marcações (o único jeito de mudá-las). Cada
+  /// uma fica no capítulo do início: um fim em outro capítulo é cortado
+  /// no fim do capítulo, e uma posição fora do texto vai ao ponto visível
+  /// mais próximo — os dois com `reading.positionOutOfText`, uma vez por
+  /// marcação, quando o capítulo é carregado. Só as camadas repintam.
+  set highlights(List<Highlight> value) {
+    if (_disposed) return;
+    _highlights = List.unmodifiable(value);
+    _book?.session.highlights = _highlights;
+  }
+
+  /// O texto de leitura entre [start] e [end] (em qualquer ordem), para o
+  /// app conferir o trecho de uma marcação salva. Pede o texto do capítulo
+  /// ao worker se ele não está no raiz.
+  ///
+  /// - [start] e [end] em capítulos diferentes → [ArgumentError], já na
+  ///   chamada (um intervalo nunca atravessa capítulos).
+  /// - Controller descartado ou livro fechado, antes ou durante →
+  ///   [BookClosedException].
+  Future<String> textBetween(DocumentPosition start, DocumentPosition end) {
+    if (start.spineIndex != end.spineIndex) {
+      throw ArgumentError(
+        'textBetween: início e fim em capítulos diferentes ($start, $end)',
+      );
+    }
+    final b = _book;
+    if (_disposed || b == null) {
+      return Future.error(const BookClosedException());
+    }
+    final spine = start.spineIndex;
+    if (spine < 0 || spine >= b.book.spine.items.length) {
+      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+    }
+    return _textBetween(b, start, end);
+  }
+
+  Future<String> _textBetween(
+    _Book b,
+    DocumentPosition start,
+    DocumentPosition end,
+  ) async {
+    final spine = start.spineIndex;
+    final ChapterReading reading;
+    try {
+      reading = await b.readings.get(spine);
+    } on BookClosedException {
+      rethrow;
+    } on Object {
+      if (_disposed || !identical(_book, b)) throw const BookClosedException();
+      rethrow;
+    }
+    if (_disposed || !identical(_book, b)) throw const BookClosedException();
+    // Posições salvas antes da 7a (`(br, 1)`): `(elemento, 0)` (regra [A]).
+    final tree = b.paginator.treeOf(spine);
+    var a = start;
+    var z = end;
+    if (tree != null) {
+      a = normalizeElementOffset(a, tree);
+      z = normalizeElementOffset(z, tree);
+    }
+    final clamped = clampToChapter(a, z, reading.text);
+    return reading.text.textBetween(clamped.start, clamped.end);
+  }
 
   /// Vai para [position] (conferida com o spine como no [open]).
   Future<void> goTo(DocumentPosition position) {

@@ -25,6 +25,10 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
+import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 /// Uma página na tela (SP7 7a): onde ela está na área do leitor e o
@@ -129,6 +133,13 @@ final class _NoPages extends _Resolution {
 /// **Eventos:** um [PageChanged] por troca real de página (a abertura
 /// emite com a origem dada a [start]); numa repaginação a posição é
 /// mantida e não há evento.
+///
+/// **Marcações** (SP7 7a, §8.4): [highlights] vira um [HighlightIndex]
+/// pintado pelas vistas por [marks]. As de um capítulo são ajustadas ao
+/// texto dele (`clampToChapter`) quando ele está no [ReadingCache] na hora
+/// da troca ou chega depois (`arrived`); até lá não são desenhadas nem
+/// tocáveis, e a pintura pede o texto (`get`). Cada marcação que muda de
+/// lugar dá um `reading.positionOutOfText`, uma vez por lista.
 final class ReaderSession {
   /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
   /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
@@ -143,8 +154,10 @@ final class ReaderSession {
     this._onStateChanged,
     this._onViewChanged,
     DiagnosticSink? sink,
+    ReadingCache? readings,
     this.repaginatingDelay = kRepaginatingDelay,
-  }) : _scheduler = scheduler,
+  }) : _readings = readings,
+       _scheduler = scheduler,
        _pages = pages,
        _spine = spine,
        _hrefs = [for (final s in spine) s.item.path],
@@ -156,8 +169,18 @@ final class ReaderSession {
         _pruneGeometry();
         _evaluate();
       }),
+      if (readings != null) readings.arrived.listen(_onReadingArrived),
     ];
+    marks.onPending = _requestReading;
   }
+
+  final ReadingCache? _readings;
+
+  /// As marcações e a seleção que as vistas pintam.
+  final MarksPainter marks = MarksPainter();
+
+  /// Capítulos cujo texto foi pedido para ajustar marcações.
+  final Set<int> _readingRequested = {};
 
   final BookPaginator _paginator;
   final LayoutScheduler _scheduler;
@@ -505,6 +528,116 @@ final class ReaderSession {
     return out;
   }
 
+  /// A união das caixas de `[start, end)` nas páginas na tela, em
+  /// coordenadas da área do `GalleyReader` ([rectsFor]); [ui.Rect.zero] se
+  /// nada do intervalo está na tela. Nunca lança.
+  ui.Rect unionRect(DocumentPosition start, DocumentPosition end) {
+    final rects = rectsFor(start, end);
+    if (rects.isEmpty) return ui.Rect.zero;
+    return rects.reduce((a, b) => a.expandToInclude(b));
+  }
+
+  // ------------------------------------------------------------ marcações
+
+  /// As marcações da lista em vigor.
+  List<Highlight> get highlights => marks.highlights.all;
+
+  /// Troca as marcações: um índice novo (as de capítulos com texto no
+  /// cache são ajustadas já) e uma repintura das camadas.
+  set highlights(List<Highlight> value) {
+    if (_disposed) return;
+    final index = HighlightIndex(value);
+    for (final spine in index.spines) {
+      final reading = _readings?.peek(spine);
+      if (reading != null) _adjust(index, reading);
+    }
+    marks.highlights = index;
+  }
+
+  void _adjust(HighlightIndex index, ChapterReading reading) {
+    index.adjust(
+      reading.spine,
+      reading.text,
+      (h) => _report(
+        DiagnosticCodes.readingPositionOutOfText,
+        'A marcação ${h.id} (${h.start}..${h.end}) não cabe no texto do '
+        'capítulo ${reading.spine}; desenhada no trecho mais próximo.',
+      ),
+    );
+  }
+
+  /// O texto de [spine] chegou (ou mudou): ajusta as marcações dele.
+  void _onReadingArrived(int spine) {
+    if (_disposed) return;
+    final index = marks.highlights;
+    if (!index.hasSpine(spine)) return;
+    final reading = _readings?.peek(spine);
+    if (reading == null) return;
+    _adjust(index, reading);
+    marks.changed();
+  }
+
+  /// A pintura achou marcações de [spine] por ajustar: pede o texto (fora
+  /// da pintura, uma vez por vez).
+  void _requestReading(int spine) {
+    final readings = _readings;
+    if (_disposed || readings == null || !_readingRequested.add(spine)) {
+      return;
+    }
+    scheduleMicrotask(() async {
+      try {
+        if (_disposed) return;
+        final reading = await readings.get(spine);
+        if (_disposed) return;
+        final index = marks.highlights;
+        if (!index.hasSpine(spine) || index.isAdjusted(spine)) return;
+        _adjust(index, reading);
+        marks.changed();
+      } on Object {
+        // Sem texto (livro fechado, falha do worker): fica sem desenhar.
+      } finally {
+        _readingRequested.remove(spine);
+      }
+    });
+  }
+
+  /// Toque em [viewportPoint] (coordenadas da área do leitor): se cai em
+  /// marcações desenhadas na página de cima que contém o ponto, emite
+  /// [HighlightTapped] (as que contêm o ponto, a mais recente na lista
+  /// primeiro; âncora: a união das caixas visíveis da primeira) e devolve
+  /// `true` (o toque foi consumido). Nunca lança.
+  bool tapHighlight(ui.Offset viewportPoint) {
+    if (_disposed || marks.highlights.isEmpty) return false;
+    try {
+      for (final (key, rect) in _geometry.reversed) {
+        if (!_inRect(rect, viewportPoint)) continue;
+        final content = _pages.snapshotOf(key)?.content;
+        if (content == null) continue;
+        final range = drawnRangeOf(content);
+        if (range == null) return false;
+        final local = viewportPoint - rect.topLeft;
+        final geometry = geometryOf(key)!;
+        final hits = [
+          for (final h in marks.drawable(key.spine, range.start, range.end))
+            if (geometry.rectsFor(h.start, h.end).any((r) => r.contains(local)))
+              h,
+        ];
+        if (hits.isEmpty) return false;
+        final first = hits.last;
+        _events.add(
+          HighlightTapped(
+            ids: [for (final h in hits.reversed) h.id],
+            anchorRect: unionRect(first.start, first.end),
+          ),
+        );
+        return true;
+      }
+    } on Object {
+      return false;
+    }
+    return false;
+  }
+
   static bool _inRect(ui.Rect r, ui.Offset p) =>
       p.dx >= r.left && p.dx < r.right && p.dy >= r.top && p.dy < r.bottom;
 
@@ -563,6 +696,9 @@ final class ReaderSession {
     _repaginatingTimer?.cancel();
     _geometry = const [];
     _geometryCache.clear();
+    // As vistas podem ainda ouvir o pintor até reconstruírem: ele fica
+    // vivo (sem `dispose`), mas não pede mais texto.
+    marks.onPending = null;
     _request?.complete(false);
     _request = null;
     unawaited(_events.close());

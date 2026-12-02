@@ -152,4 +152,71 @@ void main() {
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');
   });
+
+  testWidgets('marcações: highlights = e textBetween só pela API pública', (
+    tester,
+  ) async {
+    final book = (await tester.runAsync(_book))!;
+    final controller = GalleyController(
+      layout: const GalleyLayout(margins: PageInsets.all(24)),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(controller: controller),
+        ),
+      ),
+    );
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(done(), isTrue);
+    }
+
+    final opening = controller.open(book);
+    await until(() => controller.value.status is ReaderReady);
+    await tester.runAsync(() => opening);
+
+    // O app passa a lista inteira e confere o texto de uma marcação salva.
+    const point = Offset(40, 120);
+    await until(() => controller.positionAt(point) != null);
+    final start = controller.positionAt(point)!;
+    final end = DocumentPosition(
+      start.spineIndex,
+      start.node,
+      start.offset + 3,
+      href: start.href,
+    );
+    controller.highlights = [
+      Highlight(
+        id: 'h1',
+        start: start,
+        end: end,
+        style: const HighlightStyle.background(0x66FFEB3B),
+      ),
+    ];
+    expect(controller.highlights.single.id, 'h1');
+    await tester.pump();
+    final excerpt = await tester.runAsync(
+      () => controller.textBetween(start, end),
+    );
+    expect(excerpt, hasLength(3));
+    expect('palavra', contains(excerpt!.trim()));
+
+    // Fecha dentro do teste: nenhuma fatia do agendador fica pendente.
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
 }

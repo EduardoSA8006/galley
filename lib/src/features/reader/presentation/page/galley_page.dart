@@ -37,6 +37,7 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:meta/meta.dart' show experimental, internal;
 
@@ -610,6 +611,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     required this.images,
     required this.paint,
     this.overlays = const [],
+    this.marks,
     this.language,
   });
 
@@ -629,6 +631,9 @@ class GalleyPage extends LeafRenderObjectWidget {
   /// Camadas do SP7.
   final List<PageOverlay> overlays;
 
+  /// Marcações e seleção do livro aberto (`null`: nenhuma).
+  final MarksPainter? marks;
+
   /// Idioma do livro (`dc:language`), o da semântica da página.
   final String? language;
 
@@ -639,6 +644,7 @@ class GalleyPage extends LeafRenderObjectWidget {
     images: images,
     paint: paint,
     overlays: overlays,
+    marks: marks,
     devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
     language: language,
   );
@@ -651,14 +657,18 @@ class GalleyPage extends LeafRenderObjectWidget {
       ..images = images
       ..paintContext = paint
       ..overlays = overlays
+      ..marks = marks
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..language = language;
   }
 }
 
 /// O `RenderBox` de uma página: ocupa `constraints.biggest`, é limite de
-/// repintura e pinta as camadas de baixo, o `Picture` da página e as de
-/// cima.
+/// repintura e pinta, nesta ordem: o fundo, os fundos das marcações
+/// ([marks], `below: true`), as camadas de baixo, o `Picture` da página, as
+/// camadas de cima e os sublinhados e a seleção (`below: false`). Uma
+/// notificação das camadas ou do [marks] repinta só elas (o `Picture`
+/// guardado fica).
 final class RenderGalleyPage extends RenderBox {
   /// Cria a página.
   RenderGalleyPage({
@@ -667,6 +677,7 @@ final class RenderGalleyPage extends RenderBox {
     required this._images,
     required PagePaintContext paint,
     this._overlays = const [],
+    this._marks,
     double devicePixelRatio = 1.0,
     this._language,
   }) : _ownerContext = paint,
@@ -679,6 +690,7 @@ final class RenderGalleyPage extends RenderBox {
   DecodedImageCache _images;
   PagePaintContext _ownerContext;
   List<PageOverlay> _overlays;
+  MarksPainter? _marks;
   double _dpr;
   StreamSubscription<String>? _arrivals;
   PagePaintContext? _effective;
@@ -755,6 +767,16 @@ final class RenderGalleyPage extends RenderBox {
     markNeedsPaint();
   }
 
+  /// Marcações e seleção.
+  MarksPainter? get marks => _marks;
+  set marks(MarksPainter? value) {
+    if (identical(value, _marks)) return;
+    if (attached) _marks?.removeListener(markNeedsPaint);
+    _marks = value;
+    if (attached) _marks?.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
   /// Densidade de pixels: o tamanho físico em que as imagens são pedidas.
   double get devicePixelRatio => _dpr;
   set devicePixelRatio(double value) {
@@ -804,12 +826,14 @@ final class RenderGalleyPage extends RenderBox {
     for (final o in _overlays) {
       o.repaint?.addListener(markNeedsPaint);
     }
+    _marks?.addListener(markNeedsPaint);
   }
 
   void _unlistenOverlays() {
     for (final o in _overlays) {
       o.repaint?.removeListener(markNeedsPaint);
     }
+    _marks?.removeListener(markNeedsPaint);
   }
 
   /// Uma imagem chegou: os `Picture` guardados com ela saem (também os das
@@ -860,6 +884,7 @@ final class RenderGalleyPage extends RenderBox {
         s.colors.pageBackground ??
             (s.paintContext ?? _ownerContext).fallbackBackground,
       );
+      _paintMarks(canvas, s, below: true);
       _layers(canvas, s, geometry, above: false);
       try {
         canvas.drawPicture(_pictures.pictureFor(s, _context));
@@ -867,6 +892,7 @@ final class RenderGalleyPage extends RenderBox {
         _report(s, e, 'gravação');
       }
       _layers(canvas, s, geometry, above: true);
+      _paintMarks(canvas, s, below: false);
     } on Object catch (e) {
       // Nada escapa do `paint`.
       if (s != null) _report(s, e, 'página');
@@ -892,6 +918,22 @@ final class RenderGalleyPage extends RenderBox {
       } finally {
         canvas.restoreToCount(depth);
       }
+    }
+  }
+
+  void _paintMarks(Canvas canvas, PageSnapshot s, {required bool below}) {
+    final marks = _marks;
+    if (marks == null) return;
+    final depth = canvas.getSaveCount();
+    canvas.save();
+    try {
+      final range = drawnRangeOf(s.content);
+      if (range == null) return;
+      marks.paint(canvas, s.content, range.start, range.end, below: below);
+    } on Object catch (e) {
+      _report(s, e, 'marcações');
+    } finally {
+      canvas.restoreToCount(depth);
     }
   }
 
