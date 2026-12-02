@@ -37,7 +37,7 @@ void main() {
   });
 
   test('kHandmadeSpineBooks são os livros hm/* bem formados', () {
-    expect(kHandmadeSpineBooks, hasLength(10));
+    expect(kHandmadeSpineBooks, hasLength(11));
     expect(kHandmadeSpineBooks, contains('publisher-css'));
     expect(kHandmadeSpineBooks.any((b) => b.startsWith('malformed')), isFalse);
   });

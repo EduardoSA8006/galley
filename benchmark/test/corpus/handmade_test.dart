@@ -10,6 +10,7 @@ const _ids = <String>[
   'hm/publisher-css',
   'hm/tables',
   'hm/notes',
+  'hm/notes-epub2',
   'hm/images',
   'hm/cjk',
   'hm/rtl-bidi',
@@ -36,7 +37,7 @@ void main() {
     corpus = await buildHandmadeCorpus();
   });
 
-  test('contém exatamente os 12 ids esperados', () {
+  test('contém exatamente os 13 ids esperados', () {
     expect(corpus.keys.toSet(), _ids.toSet());
   });
 

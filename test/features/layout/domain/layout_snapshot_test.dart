@@ -163,6 +163,7 @@ const List<String> _books = [
   'fonts-idpf',
   'fonts-adobe',
   'epub2-ncx',
+  'notes-epub2',
 ];
 
 String _n(double v) => v.toStringAsFixed(2);

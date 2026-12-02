@@ -177,6 +177,7 @@ const List<String> kHandmadeSpineBooks = <String>[
   'fonts-idpf',
   'fonts-adobe',
   'epub2-ncx',
+  'notes-epub2',
 ];
 
 /// Repetições do parse do spine por livro, para o ciclo cair em 10–50 ms.
@@ -191,6 +192,7 @@ const Map<String, int> _spineRepeats = {
   'fonts-idpf': 1100,
   'fonts-adobe': 1000,
   'epub2-ncx': 550,
+  'notes-epub2': 320,
 };
 
 /// Repetições de consultas por `run` do `query-id-class`.

@@ -38,6 +38,7 @@ const List<String> _books = [
   'fonts-idpf',
   'fonts-adobe',
   'epub2-ncx',
+  'notes-epub2',
 ];
 
 /// Larguras × alturas de página do teste.
@@ -157,6 +158,20 @@ void main() {
       expect(failures, isEmpty, reason: failures.join('\n'));
     });
   }
+
+  test('notes-epub2: EPUB 2 sem semântica, nenhuma nota é ocultada', () {
+    for (final name in ['cap1.xhtml', 'notas.xhtml']) {
+      final path = 'notes-epub2/$name';
+      final doc = parseDocumentBytes(
+        File('${root.path}/$path').readAsBytesSync(),
+        path: path,
+      );
+      expect(linkPass(doc.tree, path: path).hiddenNotes, isEmpty, reason: name);
+    }
+    final c = _file(root, 'notes-epub2', 'notas.xhtml');
+    expect(c.text.text, contains('A guarda do porto foi extinta'));
+    expect(_failure(c, 400, 576), isNull);
+  });
 
   test('typography (listas): os marcadores não entram na comparação', () {
     final c = _file(root, 'typography', 'cap1.xhtml');

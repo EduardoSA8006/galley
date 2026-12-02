@@ -236,6 +236,7 @@ const Map<String, int> _spineRepeats = {
   'fonts-idpf': 310,
   'fonts-adobe': 360,
   'epub2-ncx': 175,
+  'notes-epub2': 117,
 };
 
 Future<Map<String, Uint8List>>? _corpus;
