@@ -136,8 +136,11 @@ StyledDocument _restyle(
     pageWidth: matched.pageWidth,
     pageHeight: matched.pageHeight,
   );
-  final interner = StyleInterner();
-  final styles = interner.styles;
+  // Estilos de saída: valores iguais com marcas diferentes (link,
+  // raiz/`body` e, com tema, as cores da editora — SP6) têm índices
+  // diferentes, na ordem de primeira aparição (ver [_TaggedStyles]).
+  final out = _TaggedStyles();
+  final styles = out.styles;
   final elementStyles = Int32List(nodeCount)..fillRange(0, nodeCount, -1);
   final setCount = matched.sets.length;
   final memo = <int, int>{};
@@ -157,6 +160,63 @@ StyledDocument _restyle(
   // memo passa a ser (chave, instantâneo do pai) → (estilo, instantâneo).
   final trackedMemo = <(int, int), (int, int)>{};
   var lastSnapshot = -1;
+  // Com tema, as cores da editora (antes do tema: `color`,
+  // `background-color`, bordas, decoração, ênfase) entram na marca de
+  // intern: o tema as sobrescreve, e dois elementos com cores de editora
+  // diferentes não podem dividir um índice — senão o `remap` para outro
+  // tema (ou sem tema) daria a ambos a cor do representante (SP6). As cores
+  // da editora internadas em [publisherColors]; o índice de saída as
+  // determina (estão na marca), então cada estilo de saída guarda o índice
+  // delas ([stylePublisher]).
+  final themed = pass.theme != null;
+  final publisherColors = <_PublisherColors>[];
+  final publisherIndex = <_PublisherColors, int>{};
+  // Com tema, o cálculo é memorizado pelos **valores** do pai, não pelo
+  // índice de saída: os valores do filho só dependem deles, e as cores da
+  // editora (que separam os índices de saída) dependem só das do pai e são
+  // resolvidas à parte. Sem isso, cada índice que as cores separam refaria
+  // o cálculo de todos os filhos. [values] interna os valores sem marca;
+  // por índice de saída, o dos valores ([styleValues]). O memo (ou o de
+  // instantâneos) leva a uma entrada do cálculo: valores, marca,
+  // instantâneo, conjunto e as cores calculadas antes da passada (de onde
+  // saem as da editora); (entrada, cores da editora do pai) leva ao estilo
+  // de saída.
+  final values = StyleInterner();
+  final styleValues = <int>[];
+  final stylePublisher = <int>[];
+  final trackedEntries = <(int, int), int>{};
+  final entryValues = <int>[];
+  final entryTag = <int>[];
+  final entrySnapshot = <int>[];
+  final entrySet = <int>[];
+  final entryColors = <List<CssValue>>[];
+  final themedMemo = <int, int>{};
+  final themedStyles = <int, int>{};
+  // Por entrada, as cores da editora do pai da última consulta (−2 =
+  // nenhuma) e o estilo de saída dela.
+  final entryLastParent = <int>[];
+  final entryLastResult = <int>[];
+  // Por índice de cores da editora, se as que não herdam estão no valor
+  // inicial; por conjunto, se ele declara alguma das cores (0 = ainda não
+  // visto, 1 = não, 2 = sim).
+  final publisherRestInitial = <bool>[];
+  final setColors = themed ? Uint8List(setCount) : null;
+
+  bool declaresColors(int set) {
+    var state = setColors![set];
+    if (state == 0) {
+      final cascaded = matched.sets[set];
+      state = 1;
+      for (final p in _themedColorProperties) {
+        if (cascaded.valueOf(p) != null) {
+          state = 2;
+          break;
+        }
+      }
+      setColors[set] = state;
+    }
+    return state == 2;
+  }
 
   int styleFor(
     int parentStyle,
@@ -168,14 +228,22 @@ StyledDocument _restyle(
     bool isBody = false,
     int family = -1,
     int parentSnapshot = -1,
+    int tag = 0,
   }) {
     // kind: 0 = elemento, 1 + PseudoElement.index para pseudo-elementos.
     // As marcas de texto corrido entram na chave: elementos com marcas
     // diferentes nunca compartilham o cálculo (a passada de preferências
-    // depende delas).
+    // depende delas). [tag]: a marca de intern do elemento (link,
+    // raiz/`body`).
+    final parent = themed
+        ? (parentStyle < 0 ? -1 : styleValues[parentStyle])
+        : parentStyle;
     var key =
-        (((parentStyle + 1) * setCount + set) * 5 + kind) * ElementFlags.limit +
-        flags;
+        ((((parentStyle < 0 ? 0 : parent + 1) * setCount + set) * 5 + kind) *
+                    ElementFlags.limit +
+                flags) *
+            4 +
+        tag;
     if (active) {
       // Escopo do pai (texto corrido, título), `body` e família mantida.
       final scope =
@@ -183,7 +251,10 @@ StyledDocument _restyle(
       key =
           ((key * 8 + scope) * 2 + (isBody ? 1 : 0)) * familyCount + family + 1;
     }
-    if (tracks) {
+    int? entry;
+    if (themed) {
+      entry = tracks ? trackedEntries[(key, parentSnapshot)] : memo[key];
+    } else if (tracks) {
       final known = trackedMemo[(key, parentSnapshot)];
       if (known != null) {
         lastSnapshot = known.$2;
@@ -193,37 +264,107 @@ StyledDocument _restyle(
       final known = memo[key];
       if (known != null) return known;
     }
-    final cascaded = matched.sets[set];
-    final values = computer.compute(
-      cascaded,
-      parent: parentStyle < 0 ? null : styles[parentStyle],
-      isRoot: isRoot,
-      pseudo: kind == 0 ? null : PseudoElement.values[kind - 1],
-      fontScale: pass.fontScale,
-    );
-    PublisherSnapshot? own;
-    if (active) {
-      own = pass.apply(
-        values,
+    if (entry == null) {
+      final cascaded = matched.sets[set];
+      final computed = computer.compute(
         cascaded,
-        flags: flags,
-        parentFlags: parentFlags,
+        parent: parentStyle < 0 ? null : styles[parentStyle],
         isRoot: isRoot,
-        isBody: isBody,
-        isPseudo: kind != 0,
-        publisherFamily: family < 0 ? null : familyTable[family],
-        parentPublisher: parentSnapshot < 0 ? null : snapshots[parentSnapshot],
+        pseudo: kind == 0 ? null : PseudoElement.values[kind - 1],
+        fontScale: pass.fontScale,
       );
+      // As cores antes da passada (que as sobrescreve no lugar).
+      final colors = themed ? _computedColors(computed) : null;
+      PublisherSnapshot? own;
+      if (active) {
+        own = pass.apply(
+          computed,
+          cascaded,
+          flags: flags,
+          parentFlags: parentFlags,
+          isRoot: isRoot,
+          isBody: isBody,
+          isPseudo: kind != 0,
+          publisherFamily: family < 0 ? null : familyTable[family],
+          parentPublisher: parentSnapshot < 0
+              ? null
+              : snapshots[parentSnapshot],
+        );
+      }
+      var snapshot = -1;
+      if (tracks && own != null) {
+        snapshot = snapshotIndex[own] ??= snapshots.length;
+        if (snapshot == snapshots.length) snapshots.add(own);
+      }
+      if (!themed) {
+        final style = out.indexOf(ComputedStyle(computed), tag);
+        if (!tracks) return memo[key] = style;
+        trackedMemo[(key, parentSnapshot)] = (style, snapshot);
+        lastSnapshot = snapshot;
+        return style;
+      }
+      entry = entryValues.length;
+      entryValues.add(values.indexOf(computed));
+      entryTag.add(tag);
+      entrySnapshot.add(snapshot);
+      entrySet.add(set);
+      entryColors.add(colors!);
+      entryLastParent.add(-2);
+      entryLastResult.add(-1);
+      if (tracks) {
+        trackedEntries[(key, parentSnapshot)] = entry;
+      } else {
+        memo[key] = entry;
+      }
     }
-    final style = interner.indexOf(values);
-    if (!tracks) return memo[key] = style;
-    var snapshot = -1;
-    if (own != null) {
-      snapshot = snapshotIndex[own] ??= snapshots.length;
-      if (snapshot == snapshots.length) snapshots.add(own);
+    lastSnapshot = entrySnapshot[entry];
+    final parentPublisher = parentStyle < 0 ? -1 : stylePublisher[parentStyle];
+    // Quase sempre a entrada volta com as mesmas cores da editora do pai da
+    // última vez: confere isso antes do mapa.
+    if (entryLastParent[entry] == parentPublisher) {
+      return entryLastResult[entry];
     }
-    trackedMemo[(key, parentSnapshot)] = (style, snapshot);
-    lastSnapshot = snapshot;
+    final themedKey = entry * _indexLimit + parentPublisher + 1;
+    var style = themedMemo[themedKey];
+    if (style == null) {
+      final set = entrySet[entry];
+      final int publisher;
+      if (parentPublisher >= 0 &&
+          publisherRestInitial[parentPublisher] &&
+          !declaresColors(set)) {
+        // Sem cor declarada, as cores da editora são as do pai com as que
+        // não herdam no valor inicial: se as do pai já estão assim, são
+        // as mesmas (o mesmo índice).
+        publisher = parentPublisher;
+      } else {
+        final colors = _publisherColors(
+          matched.sets[set],
+          entryColors[entry],
+          parentPublisher < 0 ? null : publisherColors[parentPublisher].values,
+        );
+        publisher = publisherIndex[colors] ??= publisherColors.length;
+        if (publisher == publisherColors.length) {
+          publisherColors.add(colors);
+          publisherRestInitial.add(_restInitial(colors.values));
+        }
+      }
+      // (marca, valores) → índice de saída: com tema, todo estilo de saída
+      // nasce aqui, e os valores já estão internados em [values].
+      final valuesIndex = entryValues[entry];
+      final outKey =
+          (entryTag[entry] + 4 * (publisher + 1)) * _indexLimit + valuesIndex;
+      style = themedStyles[outKey];
+      if (style == null) {
+        style = styles.length;
+        styles.add(values.styles[valuesIndex]);
+        styleValues.add(valuesIndex);
+        stylePublisher.add(publisher);
+        themedStyles[outKey] = style;
+      }
+      themedMemo[themedKey] = style;
+    }
+    entryLastParent[entry] = parentPublisher;
+    entryLastResult[entry] = style;
     return style;
   }
 
@@ -254,6 +395,8 @@ StyledDocument _restyle(
     }
   }
 
+  // Id do nome `body` do XHTML (−1 se o documento não o tem).
+  final bodyName = tree.names.lookup(Namespaces.xhtml, 'body') ?? -1;
   var rootSeen = false;
   for (var n = 0; n < nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.element) continue;
@@ -264,6 +407,12 @@ StyledDocument _restyle(
     final parentStyle = parent >= 0 ? elementStyles[parent] : -1;
     final isRoot = parentStyle < 0;
     final flags = matched.flags[n];
+    final body = tree.nameOf(n) == bodyName;
+    // Marca de intern (SP6): o que o tema trata de forma diferente — link
+    // (cor de link) e raiz/`body` (fundo) — separa os índices mesmo com
+    // valores iguais, com ou sem tema ativo. Pseudo-elementos: só o link
+    // (o tema os trata como não raiz).
+    final link = flags & ElementFlags.link != 0 ? 1 : 0;
     final style = styleFor(
       parentStyle,
       matched.elementSets[n],
@@ -271,16 +420,14 @@ StyledDocument _restyle(
       flags,
       isRoot: isRoot,
       parentFlags: isRoot ? 0 : matched.flags[parent],
-      isBody:
-          pass.dependsOnBody &&
-          tree.namespaceOf(n) == Namespaces.xhtml &&
-          tree.localNameOf(n) == 'body',
+      isBody: pass.dependsOnBody && body,
       family: pass.keepsPublisherFamily(flags)
           ? matched.publisherFamilies[n]
           : -1,
       parentSnapshot: elementSnapshots == null || isRoot
           ? -1
           : elementSnapshots[parent],
+      tag: link | (isRoot || body ? 2 : 0),
     );
     if (elementSnapshots != null) elementSnapshots[n] = lastSnapshot;
     elementStyles[n] = style;
@@ -303,6 +450,7 @@ StyledDocument _restyle(
         flags,
         isRoot: false,
         parentFlags: flags,
+        tag: link,
       );
       final isBeforeOrAfter =
           kind == PseudoElement.before || kind == PseudoElement.after;
@@ -394,3 +542,111 @@ String _generatedText(
 }
 
 int _level(int depth, int count) => depth < count ? depth : count - 1;
+
+/// Propriedades de cor que o tema sobrescreve (`PreferencePass`): `color`,
+/// `background-color` e as que ele fixa em `currentcolor`.
+const List<int> _themedColorProperties = [
+  PropertyId.color,
+  PropertyId.backgroundColor,
+  PropertyId.borderTopColor,
+  PropertyId.borderRightColor,
+  PropertyId.borderBottomColor,
+  PropertyId.borderLeftColor,
+  PropertyId.textDecorationColor,
+  PropertyId.textEmphasisColor,
+];
+
+/// As cores da editora de um elemento (as de [_themedColorProperties], na
+/// ordem), calculadas como o `ValueComputer` faria sem tema: [computed] são
+/// as mesmas propriedades calculadas **antes** da passada (com o pai já
+/// tematizado; ver [_computedColors]) e
+/// [parent], as cores da editora do pai (`null` na raiz). Só `color` herda;
+/// o que vem do pai (herança, `inherit`, `unset`, `color: currentcolor`)
+/// sai de [parent], o resto de [computed].
+_PublisherColors _publisherColors(
+  CascadedValues cascaded,
+  List<CssValue> computed,
+  List<CssValue>? parent,
+) {
+  final initial = ValueComputer.initialValues;
+  final out = List<CssValue>.filled(_themedColorProperties.length, initial[0]);
+  for (var i = 0; i < _themedColorProperties.length; i++) {
+    final p = _themedColorProperties[i];
+    final inherited = parent == null ? initial[p] : parent[i];
+    final inherits = p == PropertyId.color;
+    final specified = cascaded.valueOf(p);
+    out[i] = switch (specified) {
+      null => inherits ? inherited : initial[p],
+      CssKeyword(id: CssKeywords.inherit) => inherited,
+      CssKeyword(id: CssKeywords.initial) => initial[p],
+      CssKeyword(id: CssKeywords.unset) => inherits ? inherited : initial[p],
+      CssKeyword(id: CssKeywords.currentcolor) when inherits => inherited,
+      _ => computed[i],
+    };
+  }
+  return _PublisherColors(out);
+}
+
+/// Se as cores da editora [colors] (na ordem de [_themedColorProperties])
+/// estão no valor inicial em todas as propriedades que não herdam (todas
+/// menos `color`).
+bool _restInitial(List<CssValue> colors) {
+  final initial = ValueComputer.initialValues;
+  for (var i = 0; i < _themedColorProperties.length; i++) {
+    final p = _themedColorProperties[i];
+    if (p != PropertyId.color && colors[i] != initial[p]) return false;
+  }
+  return true;
+}
+
+/// As propriedades de [_themedColorProperties] de [computed], na ordem.
+List<CssValue> _computedColors(List<CssValue> computed) => [
+  for (final p in _themedColorProperties) computed[p],
+];
+
+/// Fator das chaves inteiras que juntam dois índices (cada um < 2³²).
+const int _indexLimit = 0x100000000;
+
+/// Estilos de saída de um documento: estilos iguais por valor **e** de
+/// mesma marca viram o mesmo índice em [styles]. Valores iguais com marcas
+/// diferentes geram entradas distintas — [styles] pode ter o mesmo valor em
+/// mais de um índice. A marca separa elementos que uma restilização (o
+/// tema) trata de forma diferente, para que todos os elementos de um índice
+/// recebam a mesma cor sob qualquer tema (SP6: a cor é lida pelo índice).
+final class _TaggedStyles {
+  /// Estilos, na ordem em que apareceram.
+  final List<ComputedStyle> styles = [];
+
+  // Marca 0 (a comum sem tema) num mapa direto; as demais, um mapa por
+  // marca.
+  final Map<ComputedStyle, int> _untagged = {};
+  final Map<int, Map<ComputedStyle, int>> _tagged = {};
+
+  /// Índice em [styles] de [style] com a marca [tag] (criado se novo).
+  int indexOf(ComputedStyle style, int tag) {
+    final map = tag == 0 ? _untagged : (_tagged[tag] ??= {});
+    final known = map[style];
+    if (known != null) return known;
+    styles.add(style);
+    return map[style] = styles.length - 1;
+  }
+}
+
+/// As cores da editora de um elemento (igualdade por valor).
+final class _PublisherColors {
+  _PublisherColors(this.values) : hashCode = Object.hashAll(values);
+
+  final List<CssValue> values;
+
+  @override
+  final int hashCode;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! _PublisherColors || other.hashCode != hashCode) return false;
+    for (var i = 0; i < values.length; i++) {
+      if (other.values[i] != values[i]) return false;
+    }
+    return true;
+  }
+}

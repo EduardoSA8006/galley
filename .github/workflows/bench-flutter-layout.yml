@@ -1,5 +1,9 @@
 # Layout com o medidor real (dart:ui) num app Linux em perfil, sob
-# xvfb-run: base × head do PR com a estatística do `ab`, sem secrets.
+# xvfb-run: base × head do PR com a estatística do `ab`, sem secrets. Os
+# benchmarks `render/*` do mesmo app (FPS/jank, abertura, recepção de
+# capítulos, troca de tema, RSS; livro sintético, nada do corpus privado)
+# entram no mesmo modo: 3 execuções por lado e benchmark, raster por
+# software, então o jank absoluto só vale para comparar base e head.
 #
 # Informativo: o modo `flutter-layout` nunca reprova por desempenho (sai 0
 # com `regressed`; 70 só em falha de medição) e o job não é check

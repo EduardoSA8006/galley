@@ -376,7 +376,7 @@ TextStyleSpec _copy(
   bool setLineHeight = false,
   int? decorationLines,
   int? decorationStyle,
-  int? color,
+  int? styleRef,
   List<String>? fontFeatures,
   String? locale,
   bool setLocale = false,
@@ -390,7 +390,7 @@ TextStyleSpec _copy(
   lineHeight: setLineHeight ? lineHeight : s.lineHeight,
   decorationLines: decorationLines ?? s.decorationLines,
   decorationStyle: decorationStyle ?? s.decorationStyle,
-  color: color ?? s.color,
+  styleRef: styleRef ?? s.styleRef,
   fontFeatures: fontFeatures ?? s.fontFeatures,
   locale: setLocale ? locale : s.locale,
 );
@@ -408,7 +408,9 @@ bool _sameList(List<String> a, List<String> b) {
 /// o pseudo difere do estilo do bloco vale em todos os trechos (aproxima a
 /// herança do CSS; um elemento em linha que declare o mesmo valor do bloco
 /// perde para o pseudo). `text-transform` do pseudo não é aplicado (o texto
-/// já está montado).
+/// já está montado). A cor não é comparada (o layout não tem cor): os
+/// trechos no estilo do bloco passam a apontar o estilo do pseudo
+/// (`styleRef`), e os de elementos em linha mantêm o deles.
 TextStyleSpec Function(TextStyleSpec) _firstLineMapper(
   TextStyleSpec block,
   TextStyleSpec first,
@@ -440,7 +442,10 @@ TextStyleSpec Function(TextStyleSpec) _firstLineMapper(
     decorationStyle: first.decorationStyle != block.decorationStyle
         ? first.decorationStyle
         : null,
-    color: first.color != block.color ? first.color : null,
+    // Cor (N1, sem cor no layout): os trechos com o estilo do próprio
+    // bloco passam ao do pseudo; os de elementos em linha ficam com o deles
+    // (independe do tema: a decisão não olha a cor).
+    styleRef: s.styleRef == block.styleRef ? first.styleRef : null,
     fontFeatures: features,
     setLocale: first.locale != block.locale,
     locale: first.locale,

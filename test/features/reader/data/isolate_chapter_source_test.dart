@@ -1,0 +1,141 @@
+// O teste confere os contadores do casamento no isolate raiz.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
+
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/reader/data/isolate_chapter_source.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+
+import '../../../support/epub_builder.dart';
+import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
+import '../../../support/reader_fixture.dart';
+import 'chapter_source_contract.dart';
+
+Future<IsolateChapterSource> _spawn(EpubBook book) =>
+    IsolateChapterSource.spawn(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: kLayoutTestEnvironment,
+    );
+
+void main() {
+  chapterSourceContract(
+    (book, {required preferences, required environment}) =>
+        IsolateChapterSource.spawn(
+          book,
+          preferences: preferences,
+          environment: environment,
+        ),
+    (source, duringRequest) => (source as IsolateChapterSource).crashForTest(
+      duringRequest: duringRequest,
+    ),
+  );
+
+  group('só isolate', () {
+    test('XML e cascata não rodam no isolate raiz', () async {
+      final book = await contractBook();
+      final source = await _spawn(book);
+      lastFullMatchAttempts = -1;
+      styleAttributeParses = -1;
+      final input = await source.chapter(1);
+      expect(input.boxes, isNotNull);
+      expect(lastFullMatchAttempts, -1);
+      expect(styleAttributeParses, -1);
+      await source.dispose();
+      await book.close();
+    });
+
+    test('dispose encerra o isolate (onExit)', () async {
+      final book = await readerBook();
+      final source = await _spawn(book);
+      await source.chapter(0);
+      await source.dispose();
+      await source.debugWorkerExited;
+      await book.close();
+    });
+
+    test('caixas de tabela, float e imagem chegam intactas', () async {
+      final book = await readerBook(
+        css: 'img{float:right;width:10px} td{border:1px solid red}',
+        extra: {
+          'OEBPS/img.png': contractPng,
+          readerChapterPath(0): readerChapter(
+            '<table><caption>c</caption><tr><td>a</td><td>b</td></tr>'
+            '<tr><td colspan="2">c</td></tr></table>'
+            '<p><img src="img.png" alt="x"/>texto <b>forte</b><br/>fim</p>'
+            '<ruby>漢<rt>kan</rt></ruby>',
+          ),
+        },
+      );
+      final source = await _spawn(book);
+      final input = await source.chapter(0);
+      final direct = await directChapter(book, 0);
+      expect(dumpBoxes(input.boxes!), dumpBoxes(direct.boxes));
+      await source.dispose();
+      await book.close();
+    });
+
+    test('bytes do livro em pedaços de 4 MiB, um por evento', () async {
+      final random = Random(7);
+      final big = Uint8List.fromList([
+        for (var i = 0; i < 9 * 1024 * 1024; i++) random.nextInt(256),
+      ]);
+      final book = await readerBook(extra: {'OEBPS/big.png': big});
+      final source = await _spawn(book);
+      expect(source.debugChunksSent, 3);
+      expect(await source.resource('OEBPS/big.png'), big);
+      await source.dispose();
+      await book.close();
+    });
+
+    test('livro aberto de arquivo: só o caminho vai ao worker', () async {
+      final dir = await Directory.systemTemp.createTemp('galley_worker');
+      try {
+        final file = File('${dir.path}/livro.epub');
+        await file.writeAsBytes(
+          buildEpub({
+            'OEBPS/content.opf': opf3(
+              manifest:
+                  '<item id="a" href="a.xhtml" '
+                  'media-type="application/xhtml+xml"/>',
+              spine: '<itemref idref="a"/>',
+            ),
+            'OEBPS/a.xhtml': readerChapter('<p>a</p>'),
+          }),
+        );
+        final book = await EpubBook.open(file.path);
+        final source = await _spawn(book);
+        expect(source.debugChunksSent, 0);
+        expect((await source.chapter(0)).document.path, 'OEBPS/a.xhtml');
+        await source.dispose();
+        await book.close();
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('timings: o tempo de cálculo do worker vem com o capítulo', () async {
+      final book = await readerBook();
+      final source = await _spawn(book);
+      final timings = <ChapterTiming>[];
+      final sub = source.timings.listen(timings.add);
+      final input = await source.chapter(0);
+      expect(timings, hasLength(1));
+      expect(timings.single.styleEpoch, input.styleEpoch);
+      expect(timings.single.workerMicros, greaterThan(0));
+      expect(
+        timings.single.replyMicros,
+        greaterThanOrEqualTo(timings.single.workerMicros),
+      );
+      await sub.cancel();
+      await source.dispose();
+      await book.close();
+    });
+  });
+}

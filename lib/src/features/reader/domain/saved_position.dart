@@ -1,0 +1,83 @@
+/// Resolução da posição de leitura salva contra o spine do livro aberto
+/// (spec §8.9 e §8.14.9).
+library;
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+
+/// Resolve [saved] contra [spineHrefs] (os hrefs do spine, em ordem).
+///
+/// - `href` achado: usa aquele índice, com o nó e o deslocamento salvos.
+/// - `href` que não existe no livro, ou índice fora do intervalo: cai no
+///   início `(i, 0, 0)` do capítulo mais próximo (índice limitado) e reporta
+///   um `reader.positionMismatch` em [sink]; `exact` é `false`.
+/// - Sem `href` e índice válido: mantém índice, nó e deslocamento.
+/// - Nó ou deslocamento negativo (no item achado): o início `(i, 0, 0)`
+///   dele, com `reader.positionMismatch`; `exact` é `false`.
+/// - Spine vazio: `(0, 0, 0)`, com diagnóstico se [saved] não era isso.
+///
+/// A posição resultante leva o `href` do item escolhido. Se o nó existe no
+/// capítulo não é verificado aqui (depende da árvore do documento).
+({DocumentPosition position, bool exact}) resolveSavedPosition(
+  DocumentPosition saved,
+  List<String> spineHrefs, {
+  DiagnosticSink? sink,
+}) {
+  void mismatch(String detalhe) => sink?.report(
+    Diagnostic(
+      severity: DiagnosticSeverity.warning,
+      code: DiagnosticCodes.readerPositionMismatch,
+      message:
+          'A posição salva não casa com o livro ($detalhe); '
+          'voltando ao início do capítulo mais próximo.',
+    ),
+  );
+
+  if (spineHrefs.isEmpty) {
+    const origem = DocumentPosition(0, 0, 0);
+    final exact = saved == origem;
+    if (!exact) mismatch('o livro não tem capítulos');
+    return (position: origem, exact: exact);
+  }
+
+  final href = saved.href;
+  int? index;
+  if (href != null) {
+    final found = spineHrefs.indexOf(href);
+    if (found >= 0) {
+      index = found;
+    } else {
+      mismatch('item "$href" ausente');
+    }
+  } else if (saved.spineIndex >= 0 && saved.spineIndex < spineHrefs.length) {
+    index = saved.spineIndex;
+  } else {
+    mismatch('índice ${saved.spineIndex} fora do spine');
+  }
+  if (index != null) {
+    if (saved.node >= 0 && saved.offset >= 0) {
+      return (
+        position: DocumentPosition(
+          index,
+          saved.node,
+          saved.offset,
+          href: spineHrefs[index],
+        ),
+        exact: true,
+      );
+    }
+    mismatch('nó ${saved.node} ou deslocamento ${saved.offset} negativo');
+    return (
+      position: DocumentPosition(index, 0, 0, href: spineHrefs[index]),
+      exact: false,
+    );
+  }
+
+  final i = saved.spineIndex.clamp(0, spineHrefs.length - 1);
+  return (
+    position: DocumentPosition(i, 0, 0, href: spineHrefs[i]),
+    exact: false,
+  );
+}

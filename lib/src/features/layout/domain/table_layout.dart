@@ -127,9 +127,17 @@ final class TableStyles {
 
 /// Um lado de borda resolvido.
 final class TableBorder {
-  /// Borda de [width] px, estilo [style] (id de `CssKeywords`) e cor
-  /// [color] (`0xAARRGGBB`; −1 = `currentcolor` não resolvida).
-  const TableBorder(this.width, this.style, this.color);
+  /// Borda de [width] px e estilo [style] (id de `CssKeywords`), com a cor
+  /// do lado no estilo [styleRef] (índice em `StyledDocument.styles` da
+  /// caixa vencedora — célula, linha ou tabela; −1 = nenhuma). Sem cor
+  /// (N2): a cor sai da `ChapterColors`.
+  ///
+  /// [owner] identifica a caixa vencedora (célula, linha ou tabela). Trechos
+  /// vizinhos só se juntam com a mesma borda inteira (`==`, inclusive o
+  /// dono): a mesma caixa tem um só estilo — a mesma cor sob qualquer tema
+  /// —, e a divisão em trechos não depende de cor (nem de dois estilos
+  /// serem internados juntos por terem as mesmas cores).
+  const TableBorder(this.width, this.style, this.styleRef, {this.owner = -1});
 
   /// Sem borda.
   static const TableBorder none = TableBorder(0, CssKeywords.none, -1);
@@ -140,22 +148,26 @@ final class TableBorder {
   /// Estilo (`CssKeywords.solid`, `CssKeywords.hidden`...).
   final int style;
 
-  /// Cor `0xAARRGGBB`, ou −1.
-  final int color;
+  /// Estilo dono da cor, ou −1.
+  final int styleRef;
+
+  /// Caixa vencedora (opaco: tipo e índice), ou −1.
+  final int owner;
 
   @override
   bool operator ==(Object other) =>
       other is TableBorder &&
       other.width == width &&
       other.style == style &&
-      other.color == color;
+      other.styleRef == styleRef &&
+      other.owner == owner;
 
   @override
-  int get hashCode => Object.hash(width, style, color);
+  int get hashCode => Object.hash(width, style, styleRef, owner);
 
   @override
   String toString() =>
-      'TableBorder($width, ${CssKeywords.nameOf(style)}, $color)';
+      'TableBorder($width, ${CssKeywords.nameOf(style)}, estilo $styleRef)';
 }
 
 /// Trecho contínuo de uma linha da grade com a mesma borda vencedora.
@@ -418,39 +430,43 @@ const List<int> _paddingProps = [
 
 /// Bordas e paddings de um conjunto de caixas, 4 lados por caixa.
 final class _Sides {
-  _Sides(int count)
+  /// Lados de [count] caixas do tipo [kind] (0 células, 1 linhas, 2 a
+  /// tabela), para a identidade do dono ([TableBorder.owner]).
+  _Sides(int count, this.kind)
     : width = Float64List(count * 4),
       style = Int32List(count * 4),
-      color = Int32List(count * 4),
+      styleRef = Int32List(count * 4),
       padding = Float64List(count * 4);
 
+  final int kind;
   final Float64List width;
   final Int32List style;
-  final Int32List color;
+
+  /// Dono do lado [index] (`index ~/ 4` é a caixa).
+  int ownerOf(int index) => (index ~/ 4) * 3 + kind;
+
+  /// Estilo da caixa (dono da cor do lado), ou −1.
+  final Int32List styleRef;
+
   final Float64List padding;
 
-  void read(int box, ComputedStyle? s, TableStyles styles) {
+  /// Lê os lados da caixa [box], de estilo [styleIndex] (−1 = nenhum).
+  void read(int box, int styleIndex, TableStyles styles) {
+    final s = styleIndex < 0 ? null : styles.styled.styles[styleIndex];
     for (var side = 0; side < 4; side++) {
       final i = box * 4 + side;
       if (s == null) {
         style[i] = CssKeywords.none;
-        color[i] = -1;
+        styleRef[i] = -1;
         continue;
       }
-      final (w, st, c) = _borderProps[side];
+      final (w, st, _) = _borderProps[side];
       final kw = _keyword(s, st, CssKeywords.none);
       style[i] = kw;
       width[i] = kw == CssKeywords.none || kw == CssKeywords.hidden
           ? 0
           : _nonNegative(styles.length(s[w], double.nan));
-      final cv = s[c];
-      color[i] = switch (cv) {
-        CssColor(:final argb) => argb,
-        _ => switch (s[PropertyId.color]) {
-          CssColor(:final argb) => argb,
-          _ => -1,
-        },
-      };
+      styleRef[i] = styleIndex;
       padding[i] = _nonNegative(
         styles.length(s[_paddingProps[side]], double.nan),
       );
@@ -492,7 +508,7 @@ final class TableLayouter {
             ) ==
             CssKeywords.bottom;
     _tableStyle = ts;
-    _tableSides = _Sides(1)..read(0, ts, styles);
+    _tableSides = _Sides(1, 2)..read(0, table.style, styles);
     _fixed =
         _keyword(ts, PropertyId.tableLayout, CssKeywords.auto) ==
             CssKeywords.fixed &&
@@ -1042,9 +1058,9 @@ final class TableLayouter {
     _cellCol = Int32List.fromList(colList);
     _colspan = Int32List.fromList(spanList);
     _rowspan = Int32List.fromList(rspanList);
-    _cellSides = _Sides(n);
+    _cellSides = _Sides(n, 0);
     for (var i = 0; i < n; i++) {
-      _cellSides.read(i, styles.own(_cells[i]), styles);
+      _cellSides.read(i, _cells[i].style, styles);
     }
     _inset = Float64List(n * 4);
     _minW = Float64List(n);
@@ -1069,9 +1085,9 @@ final class TableLayouter {
     final rows = _rows;
     final cols = _columns;
     final n = _cells.length;
-    final rowSides = _Sides(rows);
+    final rowSides = _Sides(rows, 1);
     for (var r = 0; r < rows; r++) {
-      rowSides.read(r, styles.own(table.rows[r]), styles);
+      rowSides.read(r, table.rows[r].style, styles);
     }
     final cs = _cellSides;
     final ts = _tableSides;
@@ -1084,11 +1100,13 @@ final class TableLayouter {
     var bw = 0.0;
     var bs = CssKeywords.none;
     var bc = -1;
+    var bo = -1;
     var hidden = false;
     void reset() {
       bw = 0;
       bs = CssKeywords.none;
       bc = -1;
+      bo = -1;
       hidden = false;
     }
 
@@ -1100,6 +1118,7 @@ final class TableLayouter {
         bw = 0;
         bs = st;
         bc = -1;
+        bo = -1;
         return;
       }
       if (st == CssKeywords.none) return;
@@ -1108,12 +1127,13 @@ final class TableLayouter {
       if (w > bw || (w == bw && _styleRank(st) > _styleRank(bs))) {
         bw = w;
         bs = st;
-        bc = s.color[index];
+        bc = s.styleRef[index];
+        bo = s.ownerOf(index);
       }
     }
 
     // Acrescenta [start, end) da linha [line] da grade, juntando ao último
-    // trecho se contíguo e de mesma borda.
+    // trecho se contíguo e de mesma borda (inclusive a caixa dona).
     void emit(List<TableBorderSegment> list, int line, int start, int end) {
       if (!hidden && bw <= 0) return;
       if (list.isNotEmpty) {
@@ -1122,7 +1142,8 @@ final class TableLayouter {
             last.end == start &&
             last.border.width == bw &&
             last.border.style == bs &&
-            last.border.color == bc) {
+            last.border.styleRef == bc &&
+            last.border.owner == bo) {
           list[list.length - 1] = TableBorderSegment(
             line,
             last.start,
@@ -1132,7 +1153,14 @@ final class TableLayouter {
           return;
         }
       }
-      list.add(TableBorderSegment(line, start, end, TableBorder(bw, bs, bc)));
+      list.add(
+        TableBorderSegment(
+          line,
+          start,
+          end,
+          TableBorder(bw, bs, bc, owner: bo),
+        ),
+      );
     }
 
     void verticalWinner(int left, int right, int line, int row) {

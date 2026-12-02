@@ -57,6 +57,12 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
+  // Isolate de UI numa thread própria: no padrão (thread de plataforma) o
+  // desenho GTK da janela (gdk_cairo_draw_from_gl, cairo/pixman, 8 a 60 ms
+  // por desenho) roda na mesma thread que a UI e aparece no
+  // vsyncOverhead dos benchmarks render/* como se fosse trabalho do leitor.
+  fl_dart_project_set_ui_thread_policy(
+      project, FL_UI_THREAD_POLICY_RUN_ON_SEPARATE_THREAD);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;

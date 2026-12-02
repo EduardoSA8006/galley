@@ -18,6 +18,7 @@ import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 
 import '../../../support/conservation.dart';
@@ -33,10 +34,13 @@ const Map<String, ImageSize?> _sizes = {
 };
 
 final class _Run {
-  _Run(this.pages, this.tree, this.conservation);
+  _Run(this.pages, this.tree, this.conservation, this.colors);
 
   final List<PageContent> pages;
   final DocumentTree tree;
+
+  /// Paleta do capítulo (os itens não têm cor).
+  final ChapterColors colors;
 
   /// Conservação de elementos (Task 21).
   final ConservationReport conservation;
@@ -75,6 +79,7 @@ _Run _layout(String body, double width) {
     pages,
     c.document.tree,
     conservationOf(c, pages, sink.diagnostics),
+    ChapterColors.of(c.styled, tree: c.document.tree),
   );
 }
 
@@ -188,7 +193,7 @@ List<String> _check(String src, double width) {
   for (var i = 0; i < r.pages.length; i++) {
     final floats = <LayoutRect>[];
     for (final b in r.items<BoxDecorationItem>(i)) {
-      final bg = b.background;
+      final bg = b.hasBackground ? r.colors.background(b.styleRef) : null;
       if (bg == null || !heights.containsKey(bg)) continue;
       final v = _visible(b.rect);
       visible[bg] = (visible[bg] ?? 0) + v.height;

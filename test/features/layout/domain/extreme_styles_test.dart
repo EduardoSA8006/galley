@@ -527,7 +527,7 @@ void main() {
               if (s.node != first) s,
           ],
           clip: p0.clip,
-          background: p0.background,
+          styleEpoch: p0.styleEpoch,
           start: p0.start,
         ),
         ...r.pages.skip(1),
@@ -850,7 +850,7 @@ void main() {
         // O quadro cobre os floats (duas linhas: 38,4 px).
         final box = r.pages.first.items
             .whereType<BoxDecorationItem>()
-            .where((d) => d.background != null)
+            .where((d) => d.hasBackground)
             .single;
         expect(box.rect.height, closeTo(38.4, 0.01));
         // Perda simulada: sem o quadro, o verificador acusa.
@@ -864,7 +864,7 @@ void main() {
               ],
               positions: p.positions,
               clip: p.clip,
-              background: p.background,
+              styleEpoch: p.styleEpoch,
               start: p.start,
             ),
         ];

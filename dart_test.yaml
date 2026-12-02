@@ -7,3 +7,8 @@ tags:
   # não declaram tempo limite próprio: vale este, por teste.
   heavy:
     timeout: 20m
+  # Goldens do pintor (SP6): a rasterização de texto muda entre versões do
+  # Flutter e sistemas, então são gerados e conferidos só no Linux com o
+  # Flutter 3.47.5 (a entrada `3.47.5` do CI, `--tags golden`); fora dela,
+  # `--exclude-tags heavy,golden`.
+  golden:

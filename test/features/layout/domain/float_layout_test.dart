@@ -11,6 +11,7 @@ import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 
@@ -27,10 +28,17 @@ const Map<String, ImageSize?> _sizes = {
 };
 
 final class _Run {
-  _Run(this.pages, this.sink);
+  _Run(this.pages, this.sink, this.colors);
 
   final List<PageContent> pages;
   final CollectingDiagnosticSink sink;
+
+  /// Paleta do capítulo (os itens não têm cor).
+  final ChapterColors colors;
+
+  /// Fundo que [b] pinta (ARGB), ou `null`.
+  int? background(BoxDecorationItem b) =>
+      b.hasBackground ? colors.background(b.styleRef) : null;
 
   List<T> items<T extends PaintItem>([int page = 0]) =>
       pages[page].items.whereType<T>().toList();
@@ -70,7 +78,7 @@ _Run _layout(
     if (step is FlowPage) pages.add(step.page);
     if (step is FlowEnd) break;
   }
-  return _Run(pages, sink);
+  return _Run(pages, sink, ChapterColors.of(c.styled, tree: c.document.tree));
 }
 
 /// Linhas de texto da página (um trecho por linha: um nó de texto só).
@@ -547,7 +555,7 @@ double _visible(_Run r, int argb, double height) {
   var visible = 0.0;
   for (var i = 0; i < r.pages.length; i++) {
     for (final b in r.items<BoxDecorationItem>(i)) {
-      if (b.background != argb) continue;
+      if (r.background(b) != argb) continue;
       final top = math.max(0.0, b.rect.top);
       final bottom = math.min(height, b.rect.top + b.rect.height);
       if (bottom > top) visible += bottom - top;
@@ -576,7 +584,7 @@ void _expectNoOverlap(
     final page = r.pages[i];
     final floats = <LayoutRect>[
       for (final b in r.items<BoxDecorationItem>(i))
-        if (floatColors.contains(b.background)) b.rect,
+        if (floatColors.contains(r.background(b))) b.rect,
       ...?floatImages?.call(page),
     ];
     final content = <LayoutRect>[
@@ -787,7 +795,7 @@ void _expectFloatsApart(_Run r, Set<int> colors) {
   for (var i = 0; i < r.pages.length; i++) {
     final floats = [
       for (final b in r.items<BoxDecorationItem>(i))
-        if (colors.contains(b.background))
+        if (colors.contains(r.background(b)))
           LayoutRect(
             b.rect.left,
             math.max(0.0, b.rect.top),

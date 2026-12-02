@@ -25,13 +25,68 @@ O Galley abre e renderiza livros EPUB 2 e 3 com um motor próprio de estilo e la
 | 3. Documento (XHTML → árvore própria) | ✅ concluído |
 | 4. Estilo (motor CSS + preferências do leitor) | ✅ concluído |
 | 5. Layout e paginação | ✅ concluído |
-| 6. Render e API pública (widget, controller) | planejado |
+| 6. Render e API pública (widget, controller) | ✅ concluído |
 | 7. Recursos de leitura (seleção, CFI, busca, TTS) | planejado |
 | 8. Casos difíceis (layout fixo, texto vertical) | planejado |
 
 A arquitetura e as decisões estão em [`docs/superpowers/specs/`](docs/superpowers/specs/); o que ficou de fora de propósito está em [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md).
 
-## Uso (API atual)
+## Uso
+
+### O leitor
+
+```dart
+import 'package:galley/galley.dart';
+
+final book = await EpubBook.open('/caminho/livro.epub');
+
+final controller = GalleyController(
+  layout: const GalleyLayout(
+    mode: ReadingMode.singlePage, // ou .spread, ou .scroll (rolagem contínua)
+    margins: PageInsets.all(24),
+  ),
+  preferences: const ReaderPreferences(fontSize: Preference(1.2)),
+  diagnostics: CollectingDiagnosticSink(), // opcional
+);
+
+// No widget: o leitor mede o espaço que recebe e informa ao controller.
+GalleyReader(
+  controller: controller,
+  transition: PageTransitions.slide, // .fade, .none ou do app
+  edgeTaps: const EdgeTapZones(fraction: 0.28), // null = desligado
+);
+
+await controller.open(book, at: savedPosition); // posição salva, ou o início
+controller.next();
+controller.previous();
+controller.goTo(position);
+controller.goToTocEntry(entry);
+controller.goToSpine(2);
+
+controller.preferences = newPreferences; // repagina mantendo a posição
+controller.layout = newLayout;
+
+// Ao sair: o controller libera o estado do leitor; o livro é do app.
+controller.dispose();
+await book.close();
+```
+
+O `GalleyController` é um `ValueListenable<ReaderState>`: `page` (base 1) e `estimatedTotalPages` (estimado até `layoutComplete`), `position` (o início da vista visível), `chapter`, `progress` (0 a 1), `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O fluxo `events` traz `PageChanged` (com a origem: gesto, programa, acessibilidade ou restauração) e `ReaderInteraction`. Falhas de abertura chegam como `ReaderFailed` com uma `GalleyException`; o que se recupera vira diagnóstico.
+
+Salvar e restaurar a posição de leitura:
+
+```dart
+final json = jsonEncode(controller.value.position!.toJson());
+// ... depois:
+final position = DocumentPosition.fromJson(jsonDecode(json));
+await controller.open(book, at: position);
+```
+
+**Fontes do app:** o Galley mede e pinta com o motor de texto do Flutter. Uma família registrada pelo app (Google Fonts, `FontLoader`, assets do `pubspec`) funciona pelo nome, sem API nova: use o nome da família nas preferências (`fontFamily`) ou em `GalleyLayout.fallbackFamilies`.
+
+Os ganchos `PageOverlay` e `PageGeometry` (camadas por página, base do SP7) são `@experimental` e podem mudar.
+
+### Só o container
 
 ```dart
 import 'package:galley/galley.dart';
@@ -50,10 +105,33 @@ await book.close();
 
 Livros malformados abrem sempre que possível; problemas recuperáveis aparecem em `diagnostics`. Só falhas que impedem a abertura lançam uma `GalleyException` (por exemplo `NotAnEpubException`, `DrmProtectedException`).
 
+## Desempenho
+
+A meta é que o motor gaste no máximo 4 ms de trabalho por quadro: o layout
+roda em fatias que cabem nesse orçamento e o capítulo é processado num isolate
+(worker). Os números (abertura, jank de viradas e rolagem, troca de tema,
+recepção de capítulos e RSS) estão em
+[`benchmark/README.md`](benchmark/README.md), junto com o checklist de
+aparelho físico, que ainda não foi preenchido.
+
+**Apps Linux:** o embedder GTK do Flutter roda a UI na thread de plataforma por
+padrão, e o desenho da janela custa de 8 a 95 ms por quadro. Isso aparece como
+jank em qualquer app, não é do Galley. No `linux/runner/my_application.cc` do
+app, peça uma thread de UI própria:
+
+```c
+fl_dart_project_set_ui_thread_policy(
+    project, FL_UI_THREAD_POLICY_RUN_ON_SEPARATE_THREAD);
+```
+
+O benchmark já usa isso (`benchmark/flutter_layout/linux/runner/my_application.cc`).
+
 ## Benchmarks
 
 Gates de desempenho no CI (instruções e tempo, contra a `main`), comparação com
-outros parsers de EPUB, teto de 2 MiB de tamanho no APK Android e registro
+outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor
+completo o delta é de 2,44 MiB, mantido por ora, com investigação a fundo
+depois; ver [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
 local: veja [`benchmark/README.md`](benchmark/README.md).
 
 ## Licença

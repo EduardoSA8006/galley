@@ -17,6 +17,30 @@ abstract final class MeasureSlug {
 
   /// Contagem de itens (ex.: livros por classe no modo `wide`).
   static const count = 'count';
+
+  /// Tempo até a primeira página pintada, em µs (`render/first-page`).
+  static const firstPageUs = 'first-page-us';
+
+  /// Quadros acima do intervalo de quadro na abertura (`render/open-jank`).
+  static const openJankFrames = 'open-jank-frames';
+
+  /// Recepção de um capítulo no raiz, em µs (`render/chapter-receive-*`).
+  static const chapterReceiveUs = 'chapter-receive-us';
+
+  /// Maior quadro da troca de tema, em µs (`render/theme-switch`).
+  static const themeSwitchMaxFrameUs = 'theme-switch-max-frame-us';
+
+  /// p90 do tempo de build dos quadros, em µs.
+  static const frameBuildP90Us = 'frame-build-p90-us';
+
+  /// p90 do tempo de raster dos quadros, em µs.
+  static const frameRasterP90Us = 'frame-raster-p90-us';
+
+  /// Quadros com jank.
+  static const jankFrames = 'jank-frames';
+
+  /// RSS do processo, em bytes (`render/rss`).
+  static const rssBytes = 'rss-bytes';
 }
 
 /// Uma medida de um benchmark, com intervalo opcional.

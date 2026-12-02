@@ -76,6 +76,29 @@ bool _isLoadableKind(FontBytesKind kind) =>
     kind == FontBytesKind.openType ||
     kind == FontBytesKind.collection;
 
+/// Fontes já carregadas no motor, por (família interna, digest dos bytes).
+///
+/// O motor de texto nunca descarta uma fonte registrada; este cache evita
+/// registrar de novo os mesmos bytes quando o livro é reaberto no processo.
+final class FontLoadCache {
+  /// Cria um cache vazio.
+  FontLoadCache();
+
+  /// Cache compartilhado por todo o processo.
+  static final FontLoadCache process = FontLoadCache();
+
+  final Set<String> _keys = {};
+
+  static String _key(String family, String digest) => '$family\u0000$digest';
+
+  /// Se (família, digest) já foi carregado.
+  bool contains(String family, String digest) =>
+      _keys.contains(_key(family, digest));
+
+  /// Marca (família, digest) como carregado.
+  void add(String family, String digest) => _keys.add(_key(family, digest));
+}
+
 /// Registra, por livro, as faces `@font-face` que os capítulos usam.
 ///
 /// Cada face é resolvida uma vez (sucesso ou falha), cada par
@@ -84,12 +107,31 @@ bool _isLoadableKind(FontBytesKind kind) =>
 /// truncados e erros do leitor/carregador apenas descartam a fonte.
 final class FontRegistry {
   /// Cria o registro de um livro; [_read] lê recursos do EPUB.
-  FontRegistry(this._loader, this._read, {DiagnosticSink? sink})
-    : _sink = sink ?? const NullDiagnosticSink();
+  ///
+  /// Com [cache], o [digest] (hash dos bytes por caminho, calculado fora do
+  /// isolate raiz) é obrigatório: é pedido antes de ler, e um par (família,
+  /// digest) já carregado não é lido nem carregado de novo. Um [digest] que
+  /// devolve `null` desliga o cache só para aquele caminho; se lançar, vale
+  /// o tratamento de erro transitório da leitura.
+  FontRegistry(
+    this._loader,
+    this._read, {
+    DiagnosticSink? sink,
+    FontLoadCache? cache,
+    Future<String?> Function(String path)? digest,
+  }) : assert(
+         cache == null || digest != null,
+         'cache exige digest (o hash não é calculado aqui)',
+       ),
+       _sink = sink ?? const NullDiagnosticSink(),
+       _cache = cache,
+       _digest = digest;
 
   final FontLoader _loader;
   final ResourceBytes _read;
   final DiagnosticSink _sink;
+  final FontLoadCache? _cache;
+  final Future<String?> Function(String path)? _digest;
 
   /// Teto do tamanho de um arquivo de fonte (32 MiB).
   static const int maxFontBytes = 32 * 1024 * 1024;
@@ -170,6 +212,15 @@ final class FontRegistry {
       final pathKey = '${face.internalFamily}\u0000${source.path}';
       if (_loadedPaths.contains(pathKey)) return true;
       try {
+        String? digest;
+        final cache = _cache;
+        if (cache != null) {
+          digest = await _digest!(source.path);
+          if (digest != null && cache.contains(face.internalFamily, digest)) {
+            _loadedPaths.add(pathKey);
+            return true;
+          }
+        }
         final bytes = await _read(source.path);
         if (bytes == null) continue;
         if (bytes.length > maxFontBytes) {
@@ -179,6 +230,7 @@ final class FontRegistry {
         if (!_isLoadableKind(sniffFont(bytes))) continue;
         if (await _loader.load(face.internalFamily, bytes)) {
           _loadedPaths.add(pathKey);
+          if (digest != null) cache?.add(face.internalFamily, digest);
           return true;
         }
       } on GalleyException {

@@ -78,6 +78,7 @@ final class ChapterPages {
     required this.headNode,
     required this.headOffset,
     this.simple = false,
+    this.scrollExtent = 0,
   });
 
   /// Páginas do capítulo.
@@ -107,6 +108,9 @@ final class ChapterPages {
   /// As páginas vieram do layout simples (erro interno): o refazer também
   /// vem dele.
   final bool simple;
+
+  /// Rolagem: extensão (px) da faixa do capítulo.
+  final double scrollExtent;
 
   /// Posição de leitura da página local [local].
   ({int node, int offset}) startOf(int local) =>

@@ -34,12 +34,30 @@ jobs:
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
-      - run: flutter test --exclude-tags heavy
-      - name: Analisar o app de exemplo
+      - run: flutter test --exclude-tags heavy,golden
+      # Goldens do pintor (tag `golden`): a rasterização de texto muda entre
+      # versões do Flutter, então só na versão em que foram gerados.
+      - name: Goldens (só no 3.47.5)
+        if: matrix.name == '3.47.5'
+        run: flutter test --tags golden
+      # O exemplo é o único consumidor real da API pública: os testes de
+      # widget dele (example/test) não são alcançados pelo `flutter test` da
+      # raiz.
+      - name: Analisar e testar o app de exemplo
         working-directory: example
         run: |
           flutter pub get
           flutter analyze --fatal-infos
+          flutter test
+      # Superfície da API pública (analyzer): pacote próprio, para o
+      # analyzer não entrar na resolução do pacote raiz; usa o
+      # package_config da raiz (`flutter pub get` acima).
+      - name: Teste de superfície da API pública (só no 3.47.5)
+        if: matrix.name == '3.47.5'
+        working-directory: tool/api_surface
+        run: |
+          dart pub get
+          dart test
       - name: Analisar e testar o pacote de benchmark
         working-directory: benchmark
         run: |

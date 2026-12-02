@@ -322,6 +322,84 @@ void main() {
     });
   });
 
+  group('cache por processo (família, digest)', () {
+    late FontLoadCache cache;
+    Future<String?> digest(String path) async => 'h-$path';
+
+    FontRegistry make(FontLoader l, {bool withDigest = true}) => FontRegistry(
+      l,
+      (path) async {
+        reads.add(path);
+        return files[path];
+      },
+      sink: sink,
+      cache: cache,
+      digest: withDigest ? digest : null,
+    );
+
+    setUp(() => cache = FontLoadCache());
+
+    test('mesmo livro em dois registros: load 1 vez e 0 reads no 2º', () async {
+      files['a.otf'] = head('OTTO');
+      final f = face('Body', const [FontUrlSource('a.otf', null)]);
+      await make(loader).ensure([f], {'b0:Body'});
+      expect(loader.calls.length, 1);
+      expect(reads, ['a.otf']);
+      reads.clear();
+      await make(loader).ensure([f], {'b0:Body'});
+      expect(loader.calls.length, 1);
+      expect(reads, isEmpty);
+      expect(cache.contains('b0:Body', 'h-a.otf'), isTrue);
+    });
+
+    test('mesma família, digests diferentes: 2 cargas', () async {
+      files['r.otf'] = head('OTTO');
+      files['b.otf'] = head('OTTO');
+      final r = make(loader);
+      await r.ensure(
+        [
+          face('Body', const [FontUrlSource('r.otf', null)]),
+          face('Body', const [FontUrlSource('b.otf', null)]),
+        ],
+        {'b0:Body'},
+      );
+      expect(loader.calls.length, 2);
+    });
+
+    test('carga recusada não entra no cache', () async {
+      files['a.otf'] = head('OTTO');
+      final f = face('Body', const [FontUrlSource('a.otf', null)]);
+      await make(_FakeLoader(accept: false)).ensure([f], {'b0:Body'});
+      expect(cache.contains('b0:Body', 'h-a.otf'), isFalse);
+      await make(loader).ensure([f], {'b0:Body'});
+      expect(loader.calls.length, 1);
+    });
+
+    test('digest nulo: lê e carrega, sem cachear', () async {
+      files['a.otf'] = head('OTTO');
+      final f = face('Body', const [FontUrlSource('a.otf', null)]);
+      final r = FontRegistry(
+        loader,
+        (p) async => files[p],
+        cache: cache,
+        digest: (p) async => null,
+      );
+      await r.ensure([f], {'b0:Body'});
+      expect(loader.calls.length, 1);
+    });
+
+    test('cache sem digest é erro de programação', () {
+      expect(
+        () => FontRegistry(loader, (p) async => null, cache: cache),
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('FontLoadCache.process é um singleton', () {
+      expect(identical(FontLoadCache.process, FontLoadCache.process), isTrue);
+    });
+  });
+
   group('sniffFont', () {
     test('cabeçalhos conhecidos', () {
       expect(

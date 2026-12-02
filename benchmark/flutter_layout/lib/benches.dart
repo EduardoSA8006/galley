@@ -1,4 +1,4 @@
-// ignore_for_file: implementation_imports
+// ignore_for_file: implementation_imports, invalid_use_of_internal_member
 
 /// Benchmarks do modo `flutter-layout`: o paginador do Galley com o medidor
 /// real ([FlutterTextMeasurer], `dart:ui`) e a Noto Serif embutida.
@@ -68,7 +68,7 @@ final List<FlutterBench> flutterBenches = [
         // O índice em 360 px some no reconfigure: o checksum dele (só
         // aritmética sobre ~500 inícios de página, µs) fica no tempo.
         final narrow = indexChecksum(p);
-        await p.reconfigure(
+        await p.reconfigureNow(
           config: layoutConfig(kWide),
           keep: const DocumentPosition(0, 0, 0),
         );

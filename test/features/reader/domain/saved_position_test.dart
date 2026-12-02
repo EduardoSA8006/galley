@@ -1,0 +1,114 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/reader/domain/saved_position.dart';
+
+void main() {
+  const spine = ['a.xhtml', 'b.xhtml', 'c.xhtml'];
+
+  late CollectingDiagnosticSink sink;
+  setUp(() => sink = CollectingDiagnosticSink());
+
+  void expectMismatch(int count) {
+    expect(sink.diagnostics, hasLength(count));
+    for (final d in sink.diagnostics) {
+      expect(d.code, DiagnosticCodes.readerPositionMismatch);
+    }
+  }
+
+  test('href achado: usa aquele índice, com nó e deslocamento', () {
+    final r = resolveSavedPosition(
+      const DocumentPosition(0, 9, 4, href: 'b.xhtml'),
+      spine,
+      sink: sink,
+    );
+    expect(r.position, const DocumentPosition(1, 9, 4));
+    expect(r.position.href, 'b.xhtml');
+    expect(r.exact, isTrue);
+    expectMismatch(0);
+  });
+
+  test('href ausente no livro: índice limitado, início, 1 diagnóstico', () {
+    final r = resolveSavedPosition(
+      const DocumentPosition(7, 9, 4, href: 'x.xhtml'),
+      spine,
+      sink: sink,
+    );
+    expect(r.position, const DocumentPosition(2, 0, 0));
+    expect(r.position.href, 'c.xhtml');
+    expect(r.exact, isFalse);
+    expectMismatch(1);
+  });
+
+  test('href ausente no livro com índice válido: início do capítulo', () {
+    final r = resolveSavedPosition(
+      const DocumentPosition(1, 9, 4, href: 'x.xhtml'),
+      spine,
+      sink: sink,
+    );
+    expect(r.position, const DocumentPosition(1, 0, 0));
+    expectMismatch(1);
+  });
+
+  test('sem href, índice válido: mantém nó e deslocamento', () {
+    final r = resolveSavedPosition(
+      const DocumentPosition(1, 9, 4),
+      spine,
+      sink: sink,
+    );
+    expect(r.position, const DocumentPosition(1, 9, 4));
+    expect(r.position.href, 'b.xhtml');
+    expect(r.exact, isTrue);
+    expectMismatch(0);
+  });
+
+  test('sem href, índice fora do intervalo: início do mais próximo', () {
+    final low = resolveSavedPosition(
+      const DocumentPosition(-3, 9, 4),
+      spine,
+      sink: sink,
+    );
+    expect(low.position, const DocumentPosition(0, 0, 0));
+    expect(low.exact, isFalse);
+    expectMismatch(1);
+
+    final high = resolveSavedPosition(
+      const DocumentPosition(9, 9, 4),
+      spine,
+      sink: sink,
+    );
+    expect(high.position, const DocumentPosition(2, 0, 0));
+    expectMismatch(2);
+  });
+
+  test('spine vazio: (0, 0, 0)', () {
+    final r = resolveSavedPosition(const DocumentPosition(2, 3, 1), const []);
+    expect(r.position, const DocumentPosition(0, 0, 0));
+    expect(r.position.href, isNull);
+    expect(r.exact, isFalse);
+  });
+
+  test('Task 25: nó ou deslocamento negativo (com ou sem href): início do '
+      'capítulo, 1 diagnóstico cada', () {
+    final cases = [
+      const DocumentPosition(1, -1, 4),
+      const DocumentPosition(1, 3, -2),
+      const DocumentPosition(0, -5, 0, href: 'b.xhtml'),
+    ];
+    for (final (i, saved) in cases.indexed) {
+      final r = resolveSavedPosition(saved, spine, sink: sink);
+      expect(r.position, const DocumentPosition(1, 0, 0), reason: '$saved');
+      expect(r.position.href, 'b.xhtml');
+      expect(r.exact, isFalse);
+      expectMismatch(i + 1);
+    }
+  });
+
+  test('sink é opcional', () {
+    expect(
+      resolveSavedPosition(const DocumentPosition(5, 1, 1), spine).exact,
+      isFalse,
+    );
+  });
+}

@@ -189,6 +189,14 @@ final class ZipArchive {
     return bytes;
   }
 
+  /// Lê a fonte inteira (o arquivo zip completo), sem inflar nada.
+  ///
+  /// Lança [BookClosedException] se o arquivo já foi fechado.
+  Future<Uint8List> readAllSourceBytes() {
+    if (_closed) throw const BookClosedException();
+    return _source.read(0, _source.length);
+  }
+
   /// Fecha a fonte de bytes subjacente. Chamadas repetidas são inofensivas.
   Future<void> close() async {
     if (_closed) return;

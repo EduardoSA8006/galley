@@ -489,6 +489,12 @@ final class _Tracked implements MeasuredParagraph {
   final MeasuredParagraph inner;
 
   @override
+  ParagraphSpec get spec => inner.spec;
+  @override
+  int offsetAt(double x, double y) => inner.offsetAt(x, y);
+  @override
+  List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
+  @override
   double get width => inner.width;
   @override
   double get height => inner.height;

@@ -1,5 +1,5 @@
 name: galley_example
-description: "Exemplo mínimo do Galley: abre um EPUB embutido e mostra título e capítulos."
+description: "Leitor de EPUB de exemplo do Galley (Riverpod 3 e go_router), só com a API pública."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,6 +13,8 @@ dependencies:
   material_ui: ^1.11.1
   galley:
     path: ../
+  flutter_riverpod: ^3.5.0
+  go_router: ^18.1.5
 
 
 dev_dependencies:

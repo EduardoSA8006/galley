@@ -1,17 +1,47 @@
 # galley_example
 
-A new Flutter project.
+Leitor de EPUB de referência feito **só com a API pública** do Galley
+(`package:galley/galley.dart`), com Riverpod 3 e go_router. Serve de guia para
+quem integra o pacote.
 
-## Getting Started
+## O que mostra
 
-This project is a starting point for a Flutter application.
+- **Biblioteca** (`/`): lista o EPUB embutido em `assets/sample.epub`.
+- **Leitor** (`/reader`): `GalleyReader` com viradas por toque nas bordas
+  (`EdgeTapZones`), barras que somem após 3 s e voltam com toque no centro,
+  sumário com recuo (`goToTocEntry`), indicador "página ~N de ~T"
+  (`pageIsEstimate`) e faixa de `isRepaginating`.
+- **Preferências**: modo (página, duas páginas, rolagem), tema (claro, sépia,
+  escuro, personalizado), fonte, alinhamento, tamanho, entrelinha, letras,
+  parágrafo e margem.
+- **Posição salva** por livro (`DocumentPosition.toJson`/`fromJson`), em
+  memória, atualizada a cada `PageChanged`.
 
-A few resources to get you started if this is your first Flutter project:
+## Estrutura (feature-first + MVVM)
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```
+lib/
+  app/                       app.dart, router.dart (go_router)
+  features/
+    library/presentation/    biblioteca
+    reader/
+      data/                  BookRepository (o EPUB dos assets)
+      domain/                ReaderSettings -> ReaderPreferences + GalleyLayout
+      presentation/          providers (view models), página, barras, painéis
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+O `GalleyController` é criado por um provedor `autoDispose` e descartado com
+ele (`ref.onDispose`); o `EpubBook` pertence ao app e é fechado pelo
+`bookProvider`. O `GalleyLayout` não tem `copyWith`: o app guarda os valores
+brutos em `ReaderSettings` e constrói preferências e layout novos a cada
+mudança.
+
+## Rodando
+
+```
+flutter run -d linux            # ou outro dispositivo
+flutter test                    # testes de widget
+flutter test integration_test/app_test.dart -d linux
+```
+
+O livro de exemplo é gerado por `dart run tool/make_sample_epub.dart`.

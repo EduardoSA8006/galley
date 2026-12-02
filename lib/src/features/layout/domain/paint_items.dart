@@ -8,6 +8,7 @@ library;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:meta/meta.dart';
 
 /// Item de pintura de uma página, em ordem de pintura (o de trás primeiro).
 sealed class PaintItem {
@@ -53,10 +54,11 @@ final class TextLinesItem extends PaintItem {
 
 /// Imagem do recurso [path] (caminho no EPUB) na caixa de conteúdo [rect],
 /// ajustada por [objectFit] (id de `CssKeywords`: `fill`, `contain`,
-/// `cover`, `none`, `scaleDown`).
+/// `cover`, `none`, `scaleDown`); [alt] é o texto alternativo do elemento
+/// (para a semântica), ou `null`.
 final class ImageItem extends PaintItem {
   /// Cria o item.
-  const ImageItem(this.path, this.rect, this.objectFit);
+  const ImageItem(this.path, this.rect, this.objectFit, {this.alt});
 
   /// Caminho do recurso.
   final String path;
@@ -67,19 +69,25 @@ final class ImageItem extends PaintItem {
   /// `object-fit` (id de `CssKeywords`).
   final int objectFit;
 
+  /// Texto alternativo (`alt`), ou `null`.
+  final String? alt;
+
   @override
   String toString() => 'ImageItem($path, $rect)';
 }
 
-/// Um lado de borda: [width] px, estilo [style] (id de `CssKeywords`) e
-/// cor [color] (`0xAARRGGBB`; −1 = `currentcolor`, resolvida pelo SP6 com
-/// a cor do texto do tema).
+/// Um lado de borda: [width] px e estilo [style] (id de `CssKeywords`).
+///
+/// Sem cor (N2): a cor é a do lado no estilo [styleRef] (índice em
+/// `StyledDocument.styles` — o do bloco; nas bordas colapsadas, o da
+/// célula, linha ou tabela vencedora), lida na `ChapterColors` do capítulo
+/// com `currentcolor` já resolvida; −1 = sem estilo (cor do tema).
 final class BorderSide {
   /// Cria o lado.
-  const BorderSide(this.width, this.style, this.color);
+  const BorderSide(this.width, this.style, {this.styleRef = -1});
 
   /// Sem borda.
-  static const BorderSide none = BorderSide(0, 0, -1);
+  static const BorderSide none = BorderSide(0, 0);
 
   /// Largura em px (0 = sem borda).
   final double width;
@@ -87,21 +95,21 @@ final class BorderSide {
   /// Estilo (`CssKeywords.solid`, `CssKeywords.dashed`...).
   final int style;
 
-  /// Cor ARGB, ou −1 (`currentcolor`).
-  final int color;
+  /// Estilo computado dono da cor do lado, ou −1.
+  final int styleRef;
 
   @override
   bool operator ==(Object other) =>
       other is BorderSide &&
       other.width == width &&
       other.style == style &&
-      other.color == color;
+      other.styleRef == styleRef;
 
   @override
-  int get hashCode => Object.hash(width, style, color);
+  int get hashCode => Object.hash(width, style, styleRef);
 
   @override
-  String toString() => 'BorderSide($width, $style, $color)';
+  String toString() => 'BorderSide($width, $style, estilo $styleRef)';
 }
 
 /// Fundo e bordas da caixa de borda [rect].
@@ -118,10 +126,11 @@ final class BoxDecorationItem extends PaintItem {
   /// Cria o item.
   const BoxDecorationItem(
     this.rect,
-    this.background,
+    this.hasBackground,
     this.sides,
     this.radii, {
     required this.node,
+    required this.styleRef,
   });
 
   /// Elemento de origem (−1 se a caixa não vem de um elemento).
@@ -130,8 +139,13 @@ final class BoxDecorationItem extends PaintItem {
   /// Caixa de borda.
   final LayoutRect rect;
 
-  /// Cor de fundo ARGB, ou `null` sem fundo.
-  final int? background;
+  /// A caixa pinta fundo (o `background-color` do estilo tinha alfa > 0 no
+  /// layout); a cor é a de [styleRef] na `ChapterColors`.
+  final bool hasBackground;
+
+  /// Estilo computado dono do fundo (índice em `StyledDocument.styles`),
+  /// ou −1.
+  final int styleRef;
 
   /// Os quatro lados (topo, direita, baixo, esquerda).
   final List<BorderSide> sides;
@@ -142,15 +156,22 @@ final class BoxDecorationItem extends PaintItem {
   @override
   String toString() =>
       'BoxDecorationItem(nó $node, $rect, '
-      'fundo ${background?.toRadixString(16)}, $sides)';
+      '${hasBackground ? 'fundo do estilo $styleRef' : 'sem fundo'}, $sides)';
 }
 
 /// Marcador de lista ([text], no estilo [style] — índice em
 /// `StyledDocument.styles`) com a borda esquerda em [x] e a linha de base
-/// em [baseline].
+/// em [baseline]; [textStyle] é o estilo com que foi medido
+/// (`textStyle.styleRef == style`).
 final class ListMarkerItem extends PaintItem {
   /// Cria o item.
-  const ListMarkerItem(this.text, this.style, this.x, this.baseline);
+  const ListMarkerItem(
+    this.text,
+    this.style,
+    this.x,
+    this.baseline, {
+    required this.textStyle,
+  });
 
   /// Texto do marcador (`•`, `3.`...).
   final String text;
@@ -164,6 +185,9 @@ final class ListMarkerItem extends PaintItem {
   /// Linha de base.
   final double baseline;
 
+  /// Estilo de medição do texto do marcador.
+  final TextStyleSpec textStyle;
+
   @override
   String toString() => 'ListMarkerItem("$text", $x, $baseline)';
 }
@@ -171,9 +195,24 @@ final class ListMarkerItem extends PaintItem {
 /// Caixa [rect] na página que mostra o trecho `[start, end)` (UTF-16) do nó
 /// [node] da `DocumentTree` — uma por linha de texto (por nó, se a linha
 /// atravessa nós) e uma por imagem (elemento: `[0, 0)`).
-final class PositionSpan {
+///
+/// [paragraph] indexa `PageContent.paragraphs` (o parágrafo medido em que
+/// o trecho foi posto; −1 em imagem ou se ele não está na página) e
+/// [textStart] é o deslocamento, no texto desse parágrafo, que corresponde
+/// a [start] (−1 sem parágrafo).
+///
+/// `base`: o layout estende a classe num trecho ainda fora de página, que
+/// leva o próprio parágrafo medido no lugar do índice.
+base class PositionSpan {
   /// Cria o trecho.
-  const PositionSpan(this.rect, this.node, this.start, this.end);
+  const PositionSpan(
+    this.rect,
+    this.node,
+    this.start,
+    this.end, {
+    this.paragraph = -1,
+    this.textStart = -1,
+  });
 
   /// Caixa na página.
   final LayoutRect rect;
@@ -187,11 +226,18 @@ final class PositionSpan {
   /// Fim (exclusivo) no texto do nó.
   final int end;
 
+  /// Índice em `PageContent.paragraphs`, ou −1.
+  final int paragraph;
+
+  /// Deslocamento de [start] no texto do parágrafo, ou −1.
+  final int textStart;
+
   @override
   String toString() => 'PositionSpan(nó $node, $start..$end, $rect)';
 }
 
-/// Conteúdo de uma página.
+/// Conteúdo de uma página. Nenhum item carrega cor (N2): cada um aponta o
+/// estilo computado que a dá, lido na `ChapterColors` do capítulo.
 ///
 /// Os [paragraphs] são do medidor e precisam de `dispose` quando a página
 /// sai da janela de memória; um mesmo parágrafo partido entre páginas
@@ -203,8 +249,8 @@ final class PageContent {
     required List<PaintItem> items,
     required List<PositionSpan> positions,
     required this.clip,
-    required this.background,
     required this.start,
+    this.styleEpoch = 0,
   }) : paragraphs = List.unmodifiable(paragraphs),
        items = List.unmodifiable(items),
        positions = List.unmodifiable(positions);
@@ -223,9 +269,22 @@ final class PageContent {
   /// Área de conteúdo da página (o recorte da pintura).
   final LayoutRect clip;
 
-  /// Fundo da página (o do `html`, ou o do `body` propagado), ou `null`.
-  final int? background;
+  /// Identidade do `StyledDocument` com que a página foi posta: os
+  /// `styleRef` dos itens indexam os estilos dele (páginas de um capítulo
+  /// postas com estilos diferentes têm épocas diferentes). Sem cor (N2): o
+  /// fundo da página vem de `ChapterColors.pageBackground`.
+  final int styleEpoch;
 
   /// Onde a página começa no documento.
   final DocumentPosition start;
 }
+
+/// O trecho [s] aparece dentro do recorte de [page]: `page.positions` traz
+/// também trechos que a página não mostra (um float cortado repete as
+/// posições das linhas das páginas anteriores, acima do recorte; a linha
+/// cortada na borda aparece nas duas). Critério único do paginador
+/// (`BookPaginator`) e da geometria da página (`page_geometry.dart`).
+@internal
+bool spanShownOnPage(PositionSpan s, PageContent page) =>
+    s.rect.bottom > page.clip.top + 0.01 &&
+    s.rect.top < page.clip.bottom - 0.01;

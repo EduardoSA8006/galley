@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley_benchmark/src/corpus/handmade.dart';
 import 'package:test/test.dart';
 

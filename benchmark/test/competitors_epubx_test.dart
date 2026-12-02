@@ -3,7 +3,7 @@ library;
 
 import 'dart:io';
 
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley_benchmark/src/competitors/adapter.dart';
 import 'package:galley_benchmark/src/competitors/epub_plus_adapter.dart';
 import 'package:galley_benchmark/src/competitors/epub_pro_adapter.dart';

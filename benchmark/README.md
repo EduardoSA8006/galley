@@ -27,7 +27,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 |---|---|---|---|
 | `instructions` | CI (Valgrind) e local (`--counter perf`) | instruções por benchmark curto, base × head no mesmo job | **gate do PR**: reprova com regressão > 0,5% (`--threshold`); o noturno usa 0.10 contra a tag `bench-baseline` |
 | `ab` | CI | tempo de parede base × head, rodadas intercaladas em 4 deslocamentos de código, IC 95% bootstrap da razão das medianas das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
-| `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
+| `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo; e os benchmarks de **render** (`render/*`: FPS/jank, abertura, recepção de capítulos, troca de tema, RSS) | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
 | `size` | CI noturno e local | bytes que o Galley acrescenta ao APK release arm64 | teto de **2 MiB** (2.097.152 bytes); acima disso sai com 1 |
@@ -365,8 +365,10 @@ erro interno e com 70 se nenhum documento foi comparado.
 Compila (`flutter build apk --release --split-per-abi --target-platform
 android-arm64`) os dois apps de `benchmark/size/`: `with_galley` e
 `without_galley`. São apps Android mínimos e idênticos, exceto pela dependência
-`galley` e por uma linha: `EpubBook.fromBytes` sobre um asset vazio (que
-mantém o código do Galley fora do tree-shaking). O resultado é a diferença de
+`galley` e pelas linhas marcadas com `GALLEY`: `EpubBook.fromBytes` sobre um
+asset vazio e um `GalleyController` + `GalleyReader` montados sobre ele (o
+leitor inteiro fica fora do tree-shaking: layout, pintura, agendador e
+worker). O resultado é a diferença de
 bytes entre os dois APKs, gravada como `size-bytes` em
 `size/galley-delta-arm64`. Exige o Android SDK. Cada app tem a sua análise
 (`cd benchmark/size/with_galley && flutter analyze`), e os dois ficam fora do
@@ -403,8 +405,8 @@ sem deslocamentos de código). O app tem a interface do `bench_runner`
 (`--list`; `--bench <id> --iterations <k> --timing` imprime `ns=` e
 `checksum=`; no `steps-4ms`, também `overruns=` e `max-step-ns=`; o tempo
 cobre só a paginação, e o checksum de cada iteração, conferido igual em
-todas, é calculado fora do cronômetro) e sai sem
-desenhar nada (nenhum `runApp`). Sem `DISPLAY`/`WAYLAND_DISPLAY` (o CI), o
+todas, é calculado fora do cronômetro) e, nos `flutter/*`, sai sem
+desenhar nada (nenhum `runApp`; os `render/*` montam o leitor, abaixo). Sem `DISPLAY`/`WAYLAND_DISPLAY` (o CI), o
 app roda sob `xvfb-run -a`. A base sem `benchmark/flutter_layout/` entra
 como `added`.
 
@@ -462,6 +464,111 @@ inteiro (duas compilações em perfil e as duas medições) levou ~4 min. Na
 máquina do mantenedor com outras cargas, o A/A abriu ICs de até
 −12,5% … +10,6%. Os estouros ficam no limite (a unidade mínima passa um
 pouco dos 4 ms), sem passos longos.
+
+### Benchmarks de render (`render/*`, informativos)
+
+O mesmo app (`flutter_layout/`) tem também os benchmarks de **render**: o
+leitor inteiro (`GalleyController` + `GalleyReader`, worker em isolate,
+medidor real, pintura) abre um livro grande sintético (40 capítulos de 15 mil
+palavras, ~4,4 MiB de XHTML, gerado em memória por `render_book.dart`; nada
+do corpus privado) numa área de 412 × 720 px (900 × 720 no lado a lado) e
+mede os quadros por `addTimingsCallback`. Rodam **uma vez** por execução
+(sem calibração; o `--iterations` da interface é ignorado), 3 execuções por
+lado e benchmark, e imprimem uma linha `metric=<id>/<medida> value=<n>
+unit=<us|count|bytes>` por medida (`parseFlutterRun` as lê; `ns=` é a
+duração da execução e `checksum=0`). O relatório traz a mediana de cada
+medida em base e head; `regressed` (informativo) marca jank ou estouros de
+fatia do head acima da base em pelo menos 2 e 10%. O raster é por software
+(`xvfb-run`): o jank absoluto só vale para comparar base e head, e o que vale
+em aparelho vem do checklist manual abaixo.
+
+| benchmark | o que mede |
+|---|---|
+| `render/first-page` | do `open` ao primeiro quadro com a página pintada (µs) |
+| `render/open-jank` | quadros, jank (`vsyncOverhead` + build ou raster acima de 16,67 ms), maior quadro, `vsync-overhead-max`/`-p99` e p50/p90/p99 de build e raster do `open` até o worker entregar as estatísticas de todos os capítulos (inclui a coleta de lixo do grupo de isolates), e `until-stats` |
+| `render/chapter-receive` | capítulos de 100 KiB e de 1 MiB de XHTML: pedido → resposta no raiz menos o cálculo que o worker informa (cópia + desserialização; `ChapterTiming`), o cálculo do worker, o maior quadro e `vsync-overhead-max` durante a recepção (quadros forçados); mediana de 5 pedidos, mais `first-receive-*` (o primeiro, a frio) |
+| `render/page-turn` | 60 viradas `slide`: quadros, jank, p50/p90/p99 de build e raster |
+| `render/scroll` | rolagem animada de 20 telas, as mesmas medidas |
+| `render/theme-switch` | 20 trocas claro ↔ escuro no lado a lado (6 páginas montadas, a partir do meio de um capítulo): jank, maior quadro e `until-p50`/`until-max` (a troca até toda página montada ter a geração de cor nova na tela, N3) |
+| `render/rss` | `ProcessInfo.currentRss` depois de abrir e depois de 100 viradas, e `maxRss` |
+
+Os benchmarks que passam pela abertura (`open-jank`, `page-turn`, `scroll`,
+`theme-switch`) trazem também `slice-overruns` (fatias do agendador acima do
+orçamento de 4 ms, só durante a medição) e `max-slice` (o maior trabalho
+síncrono de uma fatia **desde a abertura do livro**: o contador não zera; nos
+que vêm depois da abertura, `max-slice-before` traz o valor no início da
+medição).
+Ao interpretar um estouro: o agendador mede o trabalho síncrono da fatia
+inteira, e o tempo de um ouvinte de `changes` (a `PageStore`, a rolagem, o
+app) roda dentro dela; um estouro pode ser do ouvinte, não do layout.
+
+O app lê, além da API pública, partes internas do motor (regra A13; só ali,
+o `benchmark/` Dart continua sem importar Flutter nem `galley.dart`): o
+`timings` do supervisor (`ChapterTiming`), a geração de cor da `PageStore`,
+`statsDelivered` e os contadores `sliceOverruns`/`maxSliceMicros` do
+agendador.
+
+BMF (testbed `github-ubuntu-flutter`; só o head): `render/first-page`
+(`first-page-us`), `render/open-jank` (`open-jank-frames`),
+`render/chapter-receive-100k` e `-1m` (`chapter-receive-us`),
+`render/page-turn` e `render/scroll` (`frame-build-p90-us`,
+`frame-raster-p90-us`, `jank-frames`), `render/theme-switch`
+(`theme-switch-max-frame-us`, `jank-frames`), `render/rss` e
+`render/rss-after-open` (`rss-bytes`) e `render/<id>/slice-overruns`
+(`count`).
+
+Números de referência (2026-12-01, máquina do mantenedor, `xvfb-run`,
+Impeller por software, uma execução; variam de uma execução para outra):
+
+| benchmark | resultado |
+|---|---|
+| `render/first-page` | 0,6 a 0,8 s |
+| `render/open-jank` | 38 a 50 quadros, 0 a 2 com jank; o maior quadro (63 ms) é atraso da thread de UI depois do vsync (`vsync-overhead-max`), não build nem raster; 0 a 1 estouro de fatia; `until-stats` 0,6 s |
+| `render/chapter-receive` | 100 KiB: 1,3 ms (a frio, 8,8 ms); 1 MiB: 1,9 ms (a frio, 2,0 ms); cálculo do worker de 0,1 a 2 ms; atraso do vsync durante a recepção de até 80 ms numa execução (e 2 ms em outra) |
+| `render/page-turn` | 60 viradas, 0 a 7 quadros com jank (atraso do vsync máximo 49 ms, p99 12 ms), 0 a 4 estouros de fatia, maior fatia 2,7 a 3,6 ms |
+| `render/scroll` | 20 telas, 0 jank, atraso do vsync máximo 12 ms, 6 a 7 estouros de fatia, maior fatia 4,6 a 5,5 ms |
+| `render/theme-switch` | 20 trocas, 6 páginas, 0 jank, maior quadro 3 ms, cor nova na tela p50 55 a 62 ms e máximo 105 a 186 ms |
+| `render/rss` | ~280 MiB depois de abrir e depois de 100 viradas, pico ~285 MiB |
+
+O jank conta o quadro em que `vsyncOverhead + build` ou o raster passa de
+16,67 ms: o `vsyncOverhead` é o atraso da thread de UI entre o vsync e o
+começo do build (desserializar a resposta do worker, coleta de lixo, tarefas
+de mensagem), que o build sozinho não vê. Por isso uma recepção de capítulo
+que trava a UI aparece como jank e em `vsync-overhead-max`, mesmo com build
+e raster pequenos. As esperas do benchmark (`tick()`) têm granularidade de
+~16 ms: os tempos medidos por espera (`until-p50`, `until-max`,
+`until-stats`) ficam arredondados para cima nessa ordem. Nos benchmarks
+depois da abertura, `max-slice-before` é o maior da abertura: se
+`max-slice` é igual a ele, nenhuma fatia da medição o superou.
+
+Os estouros de fatia (maior fatia de 5,5 ms na rolagem contra o orçamento de
+4 ms) estão registrados em `docs/PENDENCIAS.md` (SP6, desempenho). O job
+`size` com o leitor inteiro em `with_galley`: delta do APK arm64 de
+2.556.204 bytes (2,44 MiB), **acima** do teto de 2 MiB; o usuário decidiu
+manter por enquanto e investigar depois (se não valer, o teto sobe para
+3 MiB). Até lá o job `size` noturno fica vermelho.
+
+#### Aparelho físico (checklist manual, não é gate)
+
+O raster do CI é por software; a decisão sobre jank se apoia em aparelho
+real. Em Android e iOS (`flutter run --profile` num app que use o
+`example/` ou o app de `flutter_layout/`):
+
+1. Livro grande do corpus público (o EPUB do Gutenberg mais longo, ou o
+   sintético: `buildLargeRenderBook`), aberto direto do arquivo.
+2. Tempo até a primeira página (cronômetro de tela ou o `Timeline`),
+   abertura sem quadros perdidos (overlay de desempenho / DevTools).
+3. 100 viradas `slide` e 20 telas de rolagem: jank (quadros acima do
+   intervalo de quadro; a meta do SP6 é 4 ms de trabalho do motor por
+   quadro).
+4. RSS depois da abertura e depois das 100 viradas (`adb shell dumpsys
+   meminfo <pacote>` no Android, Instruments no iOS).
+5. Troca de tema no lado a lado (tablet ou paisagem), 20 vezes.
+6. O mesmo livro no leitor atual do readlivra, como referência.
+
+| data | aparelho | commit | abertura | jank (viradas / rolagem) | RSS | observações |
+|---|---|---|---|---|---|---|
+| _a preencher_ | | | | | | |
 
 O app tem a sua análise e o seu teste (`cd benchmark/flutter_layout &&
 flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `flutter analyze` da raiz e do
@@ -733,9 +840,13 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       spine e confere a conservação de elementos (reprova em erro interno
       do layout ou em falha de conservação). Validação do gate `ab` com
       deslocamentos de código: tabelas acima.
-- [ ] **SP6, render e API:** FPS/jank, memória real em dispositivo,
-      compatibilidade visual contra Chromium e comparação com os leitores que
-      renderizam.
+- [x] **SP6, render e API:** catálogo `render/*` (`first-page`, `open-jank`,
+      `chapter-receive`, `page-turn`, `scroll`, `theme-switch`, `rss`, no
+      modo `flutter-layout`, informativo), checklist manual de aparelho
+      físico (tabela ainda vazia) e o app `with_galley` exercitando o
+      leitor completo no job `size`. **Fora do SP6:** compatibilidade visual
+      contra o Chromium, comparação com os leitores que renderizam e os
+      números de aparelho físico (ver `docs/PENDENCIAS.md`).
 - [ ] **SP7, recursos de leitura:** busca, CFI.
 
 ## Futuro: máquina dedicada
@@ -745,4 +856,4 @@ futura. Pode ser uma VM no Proxmox (núcleos fixos, `cpu: host`, memória fixa,
 isolada da produção) ou um servidor físico de entrada. Entraria como testbed
 novo no Bencher e assumiria o modo `local` de forma agendada, com o corpus
 privado. Até lá, o modo `local` roda na máquina do mantenedor. O serviço de
-dispositivos físicos é do SP6.
+dispositivos físicos ficou pendente depois do SP6 (`docs/PENDENCIAS.md`).

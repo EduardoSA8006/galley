@@ -402,9 +402,7 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
         final a = math.max(r.top, clip.top);
         final b = math.min(r.bottom, clip.bottom);
         if (b - a > eps &&
-            (d.background != null ||
-                d.sides[1].width > 0 ||
-                d.sides[3].width > 0)) {
+            (d.hasBackground || d.sides[1].width > 0 || d.sides[3].width > 0)) {
           return true;
         }
         // A faixa da borda de cima (de baixo) cruza a página.
@@ -586,7 +584,7 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
           // para a linha de baixo da tabela, que é fim (continuação), não
           // começo.
           final box =
-              d.background != null ||
+              d.hasBackground ||
               d.sides[1].width > 0 ||
               d.sides[2].width > 0 ||
               d.sides[3].width > 0;

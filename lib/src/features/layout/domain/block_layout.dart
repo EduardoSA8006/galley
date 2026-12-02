@@ -111,6 +111,7 @@ import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:meta/meta.dart';
 
 /// O que o layout de um capítulo recebe de fora (F-10: as dimensões das
 /// imagens chegam resolvidas, lidas pela camada de dados).
@@ -228,6 +229,7 @@ final class FlowLayouter {
     this.originLeft = 0,
     this.originTop = 0,
     this.unpagedBreakGap = 0,
+    this.warmIntrinsics = true,
   }) : chunkChars = context.chunkChars,
        contentWidth = _area(contentWidth),
        fragmentainerHeight = fragmentainerHeight == double.infinity
@@ -257,20 +259,22 @@ final class FlowLayouter {
             styled.elementStyles[html] >= 0
         ? styled.styles[styled.elementStyles[html]]
         : null;
-    _pageBackground = _backgroundOf(htmlStyle);
-    var propagated = false;
-    if (_pageBackground == null) {
-      _pageBackground = _backgroundOf(body);
-      propagated = _pageBackground != null;
-    }
-    final frame = _openBlock(
-      _rootCtx,
-      wrapper,
-      0,
-      this.contentWidth,
-      suppressBackground: propagated,
+    // Sem cor nas páginas (N2): a cor é `ChapterColors.pageBackground`;
+    // aqui só se decide se o fundo do `body` vai para a página.
+    final propagated =
+        _backgroundOf(htmlStyle) == null && _backgroundOf(body) != null;
+    void open() => _stack.add(
+      _openBlock(
+        _rootCtx,
+        wrapper,
+        0,
+        this.contentWidth,
+        suppressBackground: propagated,
+      ),
     );
-    _stack.add(frame);
+    // A raiz com margem/padding pede a largura mínima do capítulo inteiro
+    // ([_keepInside]): medida em unidades antes de abri-la (Task 16b).
+    if (!_startWarm(wrapper, 0, this.contentWidth, open)) open();
   }
 
   /// A árvore de caixas do capítulo.
@@ -308,6 +312,12 @@ final class FlowLayouter {
   /// margens pendentes (o paginador passa 2em da fonte da raiz).
   final double unpagedBreakGap;
 
+  /// Mede as larguras intrínsecas em unidades antes de abrir um bloco que
+  /// pode pedi-las ([_startWarm], Task 16b). `false` só em testes: o
+  /// caminho antigo (medidas no lugar), para comparar.
+  @visibleForTesting
+  final bool warmIntrinsics;
+
   /// Tamanho dos pedaços de parágrafo, em unidades UTF-16 (começa no de
   /// [LayoutContext.chunkChars]; o paginador recalibra entre passos pelo
   /// custo observado). Vale a partir do próximo pedaço.
@@ -315,7 +325,6 @@ final class FlowLayouter {
 
   final TableStyles _tableStyles;
   late final _Ctx _rootCtx;
-  int? _pageBackground;
 
   final List<_Frame> _stack = [];
   final Queue<PageContent> _ready = Queue();
@@ -347,6 +356,19 @@ final class FlowLayouter {
   final Set<ImageBox> _unreadable = Set.identity();
   bool _svgReported = false;
   final Map<LayoutBox, (double, double)> _intrinsic = Map.identity();
+
+  /// Larguras intrínsecas medidas em unidades antes de abrir uma caixa
+  /// ([_startWarm]); `null` fora disso.
+  _Warmup? _warm;
+
+  /// Caixas que já tiveram as larguras intrínsecas medidas em unidades
+  /// (uma vez por caixa: o que ficou de fora é medido no lugar).
+  final Set<LayoutBox> _warmed = Set.identity();
+
+  /// Numa unidade de [_warmStep]: o espaçamento limitado só é anotado em
+  /// [_warmLimited], não relatado.
+  bool _warmQuiet = false;
+  bool _warmLimited = false;
   final Map<TableBox, TableLayouter> _tableLayouters = Map.identity();
 
   /// Floats do fluxo principal adiados para a próxima página, em ordem.
@@ -410,7 +432,7 @@ final class FlowLayouter {
         ? null
         : (_clock ??= context.clock ?? StopwatchClock());
     final start = clock?.elapsedMicros ?? 0;
-    while (_stack.isNotEmpty) {
+    while (_stack.isNotEmpty || _warm != null) {
       _advance();
       if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
       if (clock != null && clock.elapsedMicros - start >= budgetMicros!) {
@@ -431,7 +453,7 @@ final class FlowLayouter {
   FlowStep unit() {
     if (_ready.isNotEmpty) return FlowPage(_ready.removeFirst());
     if (_finished) return const FlowEnd();
-    if (_stack.isNotEmpty) {
+    if (_stack.isNotEmpty || _warm != null) {
       _advance();
     } else {
       _finish();
@@ -443,9 +465,14 @@ final class FlowLayouter {
   /// Unidades UTF-16 que a próxima unidade de trabalho vai medir (um pedaço
   /// de parágrafo: o restante do texto, até [chunkChars]); 0 para as
   /// unidades que não medem texto (abrir/fechar bloco, montar o parágrafo,
-  /// fases de tabela). Base da previsão de custo do paginador.
+  /// fases de tabela; das larguras intrínsecas medidas em unidades, o
+  /// texto da próxima caixa medida). Base da previsão de custo do
+  /// paginador.
   int get nextUnitChars {
-    if (_ready.isNotEmpty || _stack.isEmpty) return 0;
+    if (_ready.isNotEmpty) return 0;
+    final w = _warm;
+    if (w != null) return w.nextChars;
+    if (_stack.isEmpty) return 0;
     final f = _stack.last;
     if (f is! _ParagraphFrame || f.state < 2) return 0;
     final p = f.p;
@@ -503,6 +530,11 @@ final class FlowLayouter {
 
   void _advance() {
     workUnits++;
+    final w = _warm;
+    if (w != null) {
+      _warmStep(w);
+      return;
+    }
     final f = _stack.last;
     switch (f) {
       case _BlockFrame():
@@ -511,7 +543,19 @@ final class FlowLayouter {
           f.child = f.children.length;
         }
         if (f.child < f.children.length) {
-          _openChild(f, f.children[f.child++]);
+          final child = f.children[f.child];
+          // As larguras intrínsecas do filho primeiro, em unidades; ele abre
+          // depois delas.
+          if (_startWarm(
+            child,
+            f.ctx.absMax + f.contentLeft,
+            f.contentWidth,
+            null,
+          )) {
+            return;
+          }
+          f.child++;
+          _openChild(f, child);
         } else {
           _breakRulesOnClose(f);
           _closeBlock(f);
@@ -1253,7 +1297,7 @@ final class FlowLayouter {
       final pageTop = ctx.paged ? _pageTop : double.negativeInfinity;
       final top = math.max(f.top, pageTop);
       final item = _decoration(
-        f.style,
+        f.box.style,
         LayoutRect(f.left, top, f.width, math.max(0, bottom - top)),
         node: f.box.node,
         top: f.top >= pageTop - _epsilon,
@@ -1987,7 +2031,7 @@ final class FlowLayouter {
       if (!f.top.isNaN && f.top < at) {
         final top = math.max(f.top, _pageTop);
         final item = _decoration(
-          f.style,
+          f.box.style,
           LayoutRect(f.left, top, f.width, at - top),
           node: f.box.node,
           top: f.top >= _pageTop - _epsilon,
@@ -2137,8 +2181,25 @@ final class FlowLayouter {
     var solid = false;
     // Algo começa nesta página (texto, imagem, caixa decorada nova).
     var fresh = false;
-    paragraphs.addAll(out.paragraphs);
-    _addPositions(positions, out, originLeft, originTop - _pageTop);
+    // Primeiro índice de cada parágrafo em [paragraphs] (o que os trechos
+    // recebem); trechos cujo parágrafo ainda não entrou ficam para o fim.
+    final index = Map<MeasuredParagraph, int>.identity();
+    var pending = 0;
+    void addParagraphs(List<MeasuredParagraph> list) {
+      for (final m in list) {
+        index[m] ??= paragraphs.length;
+        paragraphs.add(m);
+      }
+    }
+
+    addParagraphs(out.paragraphs);
+    pending += _addPositions(
+      positions,
+      out,
+      originLeft,
+      originTop - _pageTop,
+      index,
+    );
     while (stack.isNotEmpty) {
       final top = stack.last;
       if (top.index >= top.out.entries.length) {
@@ -2167,8 +2228,14 @@ final class FlowLayouter {
               entry.dy +
               (here ? _pageShiftV(entry, top.dy + entry.dy, height) : 0.0);
           final base = paragraphs.length;
-          paragraphs.addAll(fragment.paragraphs);
-          _addPositions(positions, fragment, top.dx + dx, top.dy + dy);
+          addParagraphs(fragment.paragraphs);
+          pending += _addPositions(
+            positions,
+            fragment,
+            top.dx + dx,
+            top.dy + dy,
+            index,
+          );
           stack.add(
             _Flatten(fragment, top.dx + dx, top.dy + dy, base)..here = here,
           );
@@ -2197,15 +2264,49 @@ final class FlowLayouter {
       PageContent(
         paragraphs: paragraphs,
         items: items,
-        positions: positions,
+        positions: pending == 0 ? positions : _pagePositions(positions, index),
         clip: LayoutRect(originLeft, originTop, contentWidth, height),
-        background: _pageBackground,
         start:
             _pageStart ??
             _carryStart ??
             DocumentPosition(spineIndex, tree.root.node, 0),
       ),
     );
+  }
+
+  /// [positions] com o parágrafo medido de cada trecho que ainda o leva
+  /// ([_LayoutSpan]) trocado pelo índice dele na página ([index]: primeiro
+  /// índice de cada parágrafo; −1, e sem `textStart`, se ele não está na
+  /// página).
+  static List<PositionSpan> _pagePositions(
+    List<PositionSpan> positions,
+    Map<MeasuredParagraph, int> index,
+  ) {
+    // As linhas seguidas de um parágrafo apontam o mesmo: confere o último.
+    MeasuredParagraph? last;
+    var lastIndex = -1;
+    final out = <PositionSpan>[];
+    for (final p in positions) {
+      if (p is! _LayoutSpan) {
+        out.add(p);
+        continue;
+      }
+      if (!identical(p.measured, last)) {
+        last = p.measured;
+        lastIndex = index[last] ?? -1;
+      }
+      out.add(
+        PositionSpan(
+          p.rect,
+          p.node,
+          p.start,
+          p.end,
+          paragraph: lastIndex,
+          textStart: lastIndex < 0 ? -1 : p.textStart,
+        ),
+      );
+    }
+    return out;
   }
 
   /// Deslocamento horizontal que põe o conteúdo de um contexto local
@@ -2278,18 +2379,14 @@ final class FlowLayouter {
     if (b < a - _epsilon) return false;
     final tall = b - a > _epsilon;
     if (tall &&
-        (d.background != null ||
-            d.sides[1].width > 0 ||
-            d.sides[3].width > 0)) {
+        (d.hasBackground || d.sides[1].width > 0 || d.sides[3].width > 0)) {
       return true;
     }
     // Caixa de altura ~0 com borda lateral (tabela vazia, bloco vazio): um
     // ponto de pintura — conta como conteúdo onde está (P1, Ruling T17c).
     if (!tall &&
         r.height <= _epsilon &&
-        (d.background != null ||
-            d.sides[1].width > 0 ||
-            d.sides[3].width > 0)) {
+        (d.hasBackground || d.sides[1].width > 0 || d.sides[3].width > 0)) {
       return true;
     }
     // Lados de cima e de baixo: a faixa da borda cruza a página.
@@ -2383,7 +2480,7 @@ final class FlowLayouter {
         }
         final part = BoxDecorationItem(
           LayoutRect(r.left, top, r.width, bottom - top),
-          e.background,
+          e.hasBackground,
           List.unmodifiable([
             cutTop ? BorderSide.none : e.sides[0],
             e.sides[1],
@@ -2392,6 +2489,7 @@ final class FlowLayouter {
           ]),
           e.radii,
           node: e.node,
+          styleRef: e.styleRef,
         );
         // A parte de baixo de uma caixa cortada (ou a continuação de uma
         // continuação) não é um começo de caixa.
@@ -2448,15 +2546,66 @@ final class FlowLayouter {
     return items;
   }
 
-  static void _addPositions(
+  /// Acrescenta a [into] as posições de [out] deslocadas de ([dx], [dy]).
+  /// O trecho com parágrafo ([_LayoutSpan]) já na página ([index]: primeiro
+  /// índice de cada parágrafo) sai com o índice dele — o índice final, pois
+  /// a página só acrescenta parágrafos; os outros seguem com o parágrafo,
+  /// para [_pagePositions]. Devolve quantos seguiram.
+  static int _addPositions(
     List<PositionSpan> into,
     _Out out,
     double dx,
     double dy,
+    Map<MeasuredParagraph, int> index,
   ) {
+    var pending = 0;
+    // As linhas seguidas de um parágrafo apontam o mesmo: confere o último.
+    MeasuredParagraph? last;
+    int? lastIndex;
     for (final p in out.positions) {
-      into.add(PositionSpan(p.rect.translate(dx, dy), p.node, p.start, p.end));
+      if (p is _LayoutSpan) {
+        if (!identical(p.measured, last)) {
+          last = p.measured;
+          lastIndex = index[last];
+        }
+        if (lastIndex != null) {
+          into.add(
+            PositionSpan(
+              p.rect.translate(dx, dy),
+              p.node,
+              p.start,
+              p.end,
+              paragraph: lastIndex,
+              textStart: p.textStart,
+            ),
+          );
+        } else {
+          pending++;
+          into.add(
+            _LayoutSpan(
+              p.rect.translate(dx, dy),
+              p.node,
+              p.start,
+              p.end,
+              p.measured,
+              p.textStart,
+            ),
+          );
+        }
+      } else {
+        into.add(
+          PositionSpan(
+            p.rect.translate(dx, dy),
+            p.node,
+            p.start,
+            p.end,
+            paragraph: p.paragraph,
+            textStart: p.textStart,
+          ),
+        );
+      }
     }
+    return pending;
   }
 
   static PaintItem _moved(PaintItem item, double dx, double dy, int base) =>
@@ -2472,19 +2621,22 @@ final class FlowLayouter {
           item.path,
           item.rect.translate(dx, dy),
           item.objectFit,
+          alt: item.alt,
         ),
         BoxDecorationItem() => BoxDecorationItem(
           item.rect.translate(dx, dy),
-          item.background,
+          item.hasBackground,
           item.sides,
           item.radii,
           node: item.node,
+          styleRef: item.styleRef,
         ),
         ListMarkerItem() => ListMarkerItem(
           item.text,
           item.style,
           item.x + dx,
           item.baseline + dy,
+          textStyle: item.textStyle,
         ),
       };
 
@@ -2523,16 +2675,16 @@ final class FlowLayouter {
         f.box.style,
         x,
         baseline.isNaN ? top + m.ascent : baseline,
+        textStyle: m.style,
       ),
     );
   }
 
   /// Largura do marcador com o espaço que o separa do texto, largura só do
-  /// texto e ascent, medidos com o estilo do item.
-  ({double width, double textWidth, double ascent}) _markerMetrics(
-    _BlockFrame f,
-    String text,
-  ) {
+  /// texto e ascent, medidos com o estilo do item ([style], o do texto).
+  ({double width, double textWidth, double ascent, TextStyleSpec style})
+  _markerMetrics(_BlockFrame f, String text) {
+    TextStyleSpec? style;
     (double, double) measure(String s) {
       final p = _build(
         InlineContentBox(
@@ -2543,6 +2695,8 @@ final class FlowLayouter {
         0,
         null,
       );
+      final runs = p.spec.runs;
+      style ??= runs.isEmpty ? p.spec.baseStyle : runs.first.style;
       final m = context.measurer.layout(p.spec, double.infinity);
       try {
         return (m.maxIntrinsicWidth, m.lineAt(0).baseline);
@@ -2553,7 +2707,7 @@ final class FlowLayouter {
 
     final (textWidth, ascent) = measure(text);
     final (width, _) = measure('$text ');
-    return (width: width, textWidth: textWidth, ascent: ascent);
+    return (width: width, textWidth: textWidth, ascent: ascent, style: style!);
   }
 
   // -------------------------------------------------------------- imagens
@@ -2695,7 +2849,7 @@ final class FlowLayouter {
     final bbh = h + e.v;
     final out = _Out();
     final decoration = _decoration(
-      s,
+      box.style,
       LayoutRect(0, 0, bbw, bbh),
       node: box.node,
     );
@@ -2710,7 +2864,12 @@ final class FlowLayouter {
             : (par.trim() == 'none' ? CssKeywords.fill : CssKeywords.contain);
       }
       out.entries.add(
-        ImageItem(box.path, LayoutRect(e.bl + e.pl, e.bt + e.pt, w, h), fit),
+        ImageItem(
+          box.path,
+          LayoutRect(e.bl + e.pl, e.bt + e.pt, w, h),
+          fit,
+          alt: box.alt,
+        ),
       );
     } else if (!_svgReported) {
       _svgReported = true;
@@ -4205,6 +4364,8 @@ final class FlowLayouter {
         line.sourceStart,
         line.sourceEnd,
         LayoutRect(cl + line.left, top, line.width, line.height),
+        paragraph: m,
+        textOffset: info.start - line.sourceStart,
       );
       // As do texto em placeholders depois das da linha (ordem de
       // documento dentro da linha não é garantida, como nos embutidos).
@@ -4430,6 +4591,7 @@ final class FlowLayouter {
         l.start,
         l.end,
         LayoutRect(dx + l.left, dy + l.top, math.max(0, l.width), l.height),
+        paragraph: m,
       );
     }
   }
@@ -4455,49 +4617,55 @@ final class FlowLayouter {
     return context.measurer.relayout(m, m.maxIntrinsicWidth);
   }
 
-  /// Um [PositionSpan] por nó que a linha `[s, e)` atravessa, só com os
+  /// Um [PositionSpan] por trecho contíguo de nó que a linha `[s, e)`
+  /// atravessa (nó novo ou salto no texto do nó abrem outro), só com os
   /// caracteres que vêm do documento: um U+00AD inserido pela hifenização
   /// (ou texto gerado) vale, no [SourceMap], como o caractere seguinte — que
   /// é da linha seguinte — e não pode estender o fim da linha.
+  ///
+  /// [paragraph] é o parágrafo medido em que a linha foi posta (vira o
+  /// índice na página em [_emitPage]; ver [_LayoutSpan]) e o deslocamento
+  /// `o` de [source] é `o + textOffset` no texto dele.
   static void _lineSpans(
     List<PositionSpan> out,
     SourceMap source,
     int s,
     int e,
-    LayoutRect rect,
-  ) {
+    LayoutRect rect, {
+    MeasuredParagraph? paragraph,
+    int textOffset = 0,
+  }) {
     if (s >= e) return;
+    PositionSpan span(int node, int start, int end, int at) => paragraph == null
+        ? PositionSpan(rect, node, start, end)
+        : _LayoutSpan(rect, node, start, end, paragraph, at + textOffset);
     var last = e - 1;
     while (last >= s && !source.fromDocument(last)) {
       last--;
     }
-    var node = source.nodeAt(s);
-    var start = source.nodeOffsetAt(s);
+    var at = s;
     if (last < s) {
       // Só texto que não vem do documento: posição sem extensão.
-      out.add(PositionSpan(rect, node, start, start));
+      final start = source.nodeOffsetAt(s);
+      out.add(span(source.nodeAt(s), start, start, at));
       return;
     }
-    if (source.nodeAt(last) == node) {
-      final end = source.nodeOffsetAt(last) + 1;
-      out.add(PositionSpan(rect, node, start, math.max(start, end)));
-      return;
+    // O `start` é o do primeiro caractere do documento (o que não vem dele
+    // vale pelo seguinte): o `textStart` também.
+    while (!source.fromDocument(at)) {
+      at++;
     }
-    var end = start;
-    for (var o = s; o <= last; o++) {
-      if (!source.fromDocument(o)) continue;
-      final n = source.nodeAt(o);
-      final off = source.nodeOffsetAt(o);
-      if (n != node) {
-        out.add(PositionSpan(rect, node, start, math.max(start, end)));
-        node = n;
-        start = off;
-        end = off + 1;
-      } else if (off + 1 > end) {
-        end = off + 1;
-      }
-    }
-    out.add(PositionSpan(rect, node, start, math.max(start, end)));
+    // Um trecho novo a cada troca de nó e a cada salto no texto do nó
+    // (espaço colapsado ou texto removido entre dois caracteres da linha):
+    // dentro de um trecho, cada caractere do documento é o seguinte do nó,
+    // e o mapeamento texto do parágrafo ↔ nó (`page_geometry.dart`) é
+    // exato. Uma expansão (`text-transform`) repete o deslocamento e não
+    // parte o trecho.
+    source.forEachRun(
+      at,
+      last,
+      (node, start, end, at) => out.add(span(node, start, end, at)),
+    );
   }
 
   /// [box] com as imagens em linha ilegíveis trocadas pelo `alt` (com um
@@ -4843,14 +5011,13 @@ final class FlowLayouter {
     final out = _Out();
     final table = f.table;
     final collapsed = g.collapsedBorders;
-    final own = _own(table);
     void add(PaintItem? item) {
       if (item != null) out.entries.add(item);
     }
 
     add(
       _decoration(
-        own,
+        table.style,
         g.gridRect,
         node: table.node,
         borders: collapsed == null,
@@ -4859,9 +5026,7 @@ final class FlowLayouter {
     // Fundo das linhas.
     final rows = table.rows;
     for (var r = 0; r < rows.length && r < g.rowTops.length; r++) {
-      final s = _own(rows[r]);
-      final bg = _backgroundOf(s);
-      if (bg == null) continue;
+      if (_backgroundOf(_own(rows[r])) == null) continue;
       out.entries.add(
         BoxDecorationItem(
           LayoutRect(
@@ -4870,17 +5035,18 @@ final class FlowLayouter {
             g.gridRect.width,
             g.rowHeights[r],
           ),
-          bg,
+          true,
           _noSides,
           _noRadii,
           node: rows[r].node,
+          styleRef: rows[r].style,
         ),
       );
     }
     for (var i = 0; i < g.cells.length; i++) {
       add(
         _decoration(
-          _own(g.cells[i]),
+          g.cells[i].style,
           g.cellRects[i],
           node: g.cells[i].node,
           borders: collapsed == null,
@@ -5144,7 +5310,7 @@ final class FlowLayouter {
       final b = frag.tableBottom ?? frag.height;
       add(
         _decoration(
-          _own(table),
+          table.style,
           LayoutRect(
             g.gridRect.left,
             t,
@@ -5163,8 +5329,7 @@ final class FlowLayouter {
     final rows = table.rows;
     for (final rp in frag.rows) {
       if (rp.row >= rows.length) continue;
-      final bg = _backgroundOf(_own(rows[rp.row]));
-      if (bg == null) continue;
+      if (_backgroundOf(_own(rows[rp.row])) == null) continue;
       add(
         BoxDecorationItem(
           LayoutRect(
@@ -5173,10 +5338,11 @@ final class FlowLayouter {
             g.gridRect.width,
             math.max(0.0, rp.bottom - rp.top),
           ),
-          bg,
+          true,
           _noSides,
           _noRadii,
           node: rows[rp.row].node,
+          styleRef: rows[rp.row].style,
         ),
         continued: !rp.starts,
       );
@@ -5185,7 +5351,7 @@ final class FlowLayouter {
       final r = g.cellRects[part.cell];
       add(
         _decoration(
-          _own(g.cells[part.cell]),
+          g.cells[part.cell].style,
           LayoutRect(
             r.left,
             part.boxTop,
@@ -5257,7 +5423,8 @@ final class FlowLayouter {
     for (var c = 0; c < columns && c < g.columnWidths.length; c++) {
       xs[c + 1] = xs[c] + g.columnWidths[c];
     }
-    BorderSide side(TableBorder t) => BorderSide(t.width, t.style, t.color);
+    BorderSide side(TableBorder t) =>
+        BorderSide(t.width, t.style, styleRef: t.styleRef);
     final byRow = <int, TableRowPart>{for (final r in rows) r.row: r};
     var r0 = rows.first.row;
     var r1 = rows.first.row;
@@ -5274,10 +5441,11 @@ final class FlowLayouter {
         if (!(w > 0) || s.end > columns) continue;
         final item = BoxDecorationItem(
           LayoutRect(xs[s.start], y - w / 2, xs[s.end] - xs[s.start], w),
-          null,
+          false,
           _horizontalSides(side(s.border), bottom: line == b.rows),
           _noRadii,
           node: node,
+          styleRef: -1,
         );
         out.entries.add(item);
       }
@@ -5311,10 +5479,11 @@ final class FlowLayouter {
         final (x, w) = _verticalBorder(g, xs[s.line], s.border.width);
         final item = BoxDecorationItem(
           LayoutRect(x, first.top, w, math.max(0.0, last.bottom - first.top)),
-          null,
+          false,
           [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
           _noRadii,
           node: node,
+          styleRef: -1,
         );
         if (!first.starts) _continuation(item);
         out.entries.add(item);
@@ -5350,6 +5519,10 @@ final class FlowLayouter {
       : [border, BorderSide.none, BorderSide.none, BorderSide.none];
 
   /// Segmentos das bordas colapsadas, centrados nas linhas da grade.
+  ///
+  /// Nota para a pintura (Task 14): os trechos param em cada caixa dona
+  /// (`TableBorder.owner`), então uma borda `dashed`/`dotted` desenhada
+  /// trecho a trecho reinicia o padrão em cada célula.
   static void _collapsedBorders(
     _Out out,
     TableGeometry g,
@@ -5369,17 +5542,19 @@ final class FlowLayouter {
       ys[r] = g.rowTops[r];
     }
     ys[rows] = g.rowTops[rows - 1] + g.rowHeights[rows - 1];
-    BorderSide side(TableBorder t) => BorderSide(t.width, t.style, t.color);
+    BorderSide side(TableBorder t) =>
+        BorderSide(t.width, t.style, styleRef: t.styleRef);
     for (final s in b.verticalSegments) {
       if (!(s.border.width > 0) || s.line > columns || s.end > rows) continue;
       final (x, w) = _verticalBorder(g, xs[s.line], s.border.width);
       out.entries.add(
         BoxDecorationItem(
           LayoutRect(x, ys[s.start], w, ys[s.end] - ys[s.start]),
-          null,
+          false,
           [BorderSide.none, BorderSide.none, BorderSide.none, side(s.border)],
           _noRadii,
           node: node,
+          styleRef: -1,
         ),
       );
     }
@@ -5394,10 +5569,11 @@ final class FlowLayouter {
             xs[s.end] - xs[s.start],
             w,
           ),
-          null,
+          false,
           _horizontalSides(side(s.border), bottom: s.line == rows),
           _noRadii,
           node: node,
+          styleRef: -1,
         ),
       );
     }
@@ -5429,29 +5605,242 @@ final class FlowLayouter {
         continue;
       }
       stack.add((box, true));
-      for (final child in _intrinsicChildren(box)) {
-        if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
-          stack.add((child, false));
-        }
-      }
+      _pushUnmeasured(stack, box);
     }
   }
 
-  Iterable<LayoutBox> _intrinsicChildren(LayoutBox box) sync* {
+  /// Começa a medir em unidades as larguras intrínsecas da subárvore de
+  /// [box] (um bloco ou tabela num contêiner de [cw] px cuja área de
+  /// conteúdo começa [offset] px depois da borda esquerda da página), se
+  /// abri-lo pode pedi-las: [_keepInside] pede a área mínima do conteúdo
+  /// ([_minArea]) quando margens, bordas ou padding positivos estreitam a
+  /// área. Sem isso, a abertura mede de uma vez o conteúdo inteiro (o
+  /// capítulo, se é o `body` com margem) numa só unidade, fora da previsão
+  /// do paginador (Task 16b). Depois, [open] (ou, sem ele, o bloco pai
+  /// abre o filho na próxima unidade). `true` se começou.
+  ///
+  /// A condição é uma estimativa (antes de floats e margens negativas):
+  /// errar só muda quando se mede — o que não foi medido aqui é medido no
+  /// lugar, como antes, e medir a mais não muda a geometria (as larguras
+  /// intrínsecas não dependem da ordem; a tabela medida deixa o
+  /// [TableLayouter] com as mesmas larguras que a fase por célula de
+  /// [_advanceTable] daria).
+  ///
+  /// Diagnósticos: montar o parágrafo para medi-lo ([_build]) emite
+  /// `layout.hyphenationUnavailable` (um por idioma, mesma mensagem, sem
+  /// local) — o aquecimento só pode antecipá-lo. Os que dependem de quem
+  /// relata primeiro ficam para a medida no lugar, como antes: a caixa com
+  /// imagem ilegível ([_settleWarm]) e a com espaçamento limitado num nó
+  /// ainda não limitado ([_warmStep]; `layout.contentLimited` guarda a
+  /// primeira mensagem por nó). Sai o mesmo multiconjunto de diagnósticos
+  /// (código, local e mensagem), numa ordem determinística que pode diferir
+  /// da antiga (a ordem não é contrato).
+  bool _startWarm(
+    LayoutBox box,
+    double offset,
+    double cw,
+    void Function()? open,
+  ) {
+    if (!warmIntrinsics) return false;
+    if (box is! BlockBox && box is! TableBox) return false;
+    if (box is BlockBox && box.kind == BlockKind.clearance) return false;
+    if (!cw.isFinite || _intrinsic.containsKey(box)) return false;
+    if (_warmed.contains(box)) return false;
+    final own = _own(box);
+    final e = _edges(own, cw);
+    if (own != null) {
+      _keptForOpen = e;
+      _keptStyle = own;
+      _keptWidth = cw;
+    }
+    if (!(offset + e.ml + e.bl + e.pl > _epsilon ||
+        e.ml > 0 ||
+        e.bl > 0 ||
+        e.pl > 0 ||
+        e.mr > 0 ||
+        e.br > 0 ||
+        e.pr > 0)) {
+      return false;
+    }
+    _warmed.add(box);
+    final w = _Warmup(box, open);
+    _settleWarm(w);
+    if (w.done) return false;
+    _warm = w;
+    return true;
+  }
+
+  /// Uma unidade de [w]: mede a caixa de texto do topo e avança até a
+  /// próxima; no fim, abre o que esperava ([_Warmup.open]).
+  void _warmStep(_Warmup w) {
+    if (w.done) {
+      _warm = null;
+      w.open?.call();
+      return;
+    }
+    final (box, _) = w.stack.removeLast();
+    // O espaçamento limitado não é relatado daqui: [_reportLimited] guarda
+    // a primeira mensagem por nó, e relatá-lo antes trocaria a mensagem de
+    // um nó que no caminho antigo saía com outra (a margem do próprio bloco,
+    // em [_keepInside]). Se relataria, a medida é descartada: a caixa (e com
+    // ela os ancestrais) fica para a medida no lugar, que relata como antes.
+    _warmLimited = false;
+    _warmQuiet = true;
+    final (double, double) v;
+    try {
+      v = _computeIntrinsic(box);
+    } finally {
+      _warmQuiet = false;
+    }
+    if (!_warmLimited || _limitedNodes.contains(box.node)) _intrinsic[box] = v;
+    _settleWarm(w);
+  }
+
+  /// A pós-ordem de [_ensureIntrinsic], parada antes de cada caixa de
+  /// texto (o custo: uma unidade cada, [_Warmup.nextChars]); blocos e
+  /// tabelas (máximos e somas dos filhos já medidos) vão junto. Uma caixa
+  /// de texto com imagem ilegível ainda não relatada fica de fora — e com
+  /// ela os ancestrais —, para o `layout.imageUnreadable` sair na mesma
+  /// ordem de antes (medida no lugar, [_rewritten]).
+  void _settleWarm(_Warmup w) {
+    final stack = w.stack;
+    while (stack.isNotEmpty) {
+      final (box, ready) = stack.last;
+      if (_intrinsic.containsKey(box)) {
+        stack.removeLast();
+        continue;
+      }
+      if (!ready) {
+        stack.removeLast();
+        if (box is InlineContentBox && _rewriteReports(box)) continue;
+        stack.add((box, true));
+        _pushUnmeasured(stack, box);
+        continue;
+      }
+      if (!_childrenMeasured(box)) {
+        // Um filho ficou de fora: esta também.
+        stack.removeLast();
+        continue;
+      }
+      if (box is InlineContentBox) {
+        w.nextChars = _intrinsicChars(_rewritten(box));
+        return;
+      }
+      stack.removeLast();
+      _intrinsic[box] = _computeIntrinsic(box);
+    }
+    w.nextChars = 0;
+  }
+
+  /// [_rewritten] de [box] relataria uma imagem em linha ilegível.
+  bool _rewriteReports(InlineContentBox box) {
+    if (_rewrites.containsKey(box)) return false;
+    bool scan(List<InlineSegment> segments) {
+      for (final s in segments) {
+        if (s is AtomicSegment) {
+          final image = s.box;
+          if (image is ImageBox &&
+              _sizeOf(image) == null &&
+              !_unreadable.contains(image)) {
+            return true;
+          }
+        } else if (s is RubySegment && scan(s.base)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    return scan(box.segments);
+  }
+
+  /// Unidades UTF-16 que [_computeIntrinsic] mede em [box] (já reescrita):
+  /// o texto, duas vezes com átomos (mínima e máxima).
+  static int _intrinsicChars(InlineContentBox box) {
+    var n = 0;
+    var atomics = false;
+    void count(List<InlineSegment> segments) {
+      for (final s in segments) {
+        switch (s) {
+          case TextSegment(:final start, :final end):
+            n += end - start;
+          case GeneratedTextSegment(:final text):
+            n += text.length;
+          case RubySegment(:final base, :final annotation):
+            n += annotation.length;
+            count(base);
+          case AtomicSegment():
+            atomics = true;
+            n++;
+          default:
+            n++;
+        }
+      }
+    }
+
+    count(box.segments);
+    return math.max(1, atomics ? 2 * n : n);
+  }
+
+  /// Os filhos de [box] na pós-ordem das larguras intrínsecas: os do bloco
+  /// (de um float, o conteúdo), os átomos da caixa de texto (já reescrita)
+  /// e as células da tabela, em ordem. Laços explícitos (sem `sync*`: é o
+  /// caminho de cada caixa do aquecimento, [_settleWarm]).
+  ///
+  /// Empilha em [stack] os que têm entrada e ainda não foram medidos.
+  void _pushUnmeasured(List<(LayoutBox, bool)> stack, LayoutBox box) {
     switch (box) {
       case BlockBox(:final children):
         for (final c in children) {
-          yield c is FloatBox ? c.content : c;
+          final child = c is FloatBox ? c.content : c;
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+            stack.add((child, false));
+          }
         }
       case InlineContentBox():
-        yield* _atomicsOf(_rewritten(box));
+        for (final child in _atomicsOf(_rewritten(box))) {
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+            stack.add((child, false));
+          }
+        }
       case TableBox():
         for (final row in box.rows) {
-          yield* row.cells;
+          for (final child in row.cells) {
+            if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+              stack.add((child, false));
+            }
+          }
         }
       default:
         break;
     }
+  }
+
+  /// Todos os filhos de [box] (os de [_pushUnmeasured]) com entrada já
+  /// foram medidos.
+  bool _childrenMeasured(LayoutBox box) {
+    switch (box) {
+      case BlockBox(:final children):
+        for (final c in children) {
+          final child = c is FloatBox ? c.content : c;
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) return false;
+        }
+      case InlineContentBox():
+        for (final child in _atomicsOf(_rewritten(box))) {
+          if (_hasEntry(child) && !_intrinsic.containsKey(child)) return false;
+        }
+      case TableBox():
+        for (final row in box.rows) {
+          for (final child in row.cells) {
+            if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+              return false;
+            }
+          }
+        }
+      default:
+        break;
+    }
+    return true;
   }
 
   (double, double) _computeIntrinsic(LayoutBox box) {
@@ -5603,11 +5992,17 @@ final class FlowLayouter {
 
   /// `letter-spacing`/`word-spacing` negativo reduzido no parágrafo de
   /// [node] (Ruling T17b).
-  void _spacingLimited(int node) => _reportLimited(
-    node,
-    'letter-spacing/word-spacing negativo: reduzido para nenhum avanço '
-    'ficar abaixo de 0',
-  );
+  void _spacingLimited(int node) {
+    if (_warmQuiet) {
+      _warmLimited = true;
+      return;
+    }
+    _reportLimited(
+      node,
+      'letter-spacing/word-spacing negativo: reduzido para nenhum avanço '
+      'ficar abaixo de 0',
+    );
+  }
 
   // --------------------------------------------------------------- estilo
 
@@ -5641,6 +6036,14 @@ final class FlowLayouter {
   );
 
   _Edges _edges(ComputedStyle? s, double cw) {
+    // As de [_startWarm] (o resultado só depende de [s] e [cw]): abrir o
+    // bloco as pede logo depois. Entregues uma vez (quem recebe ajusta as
+    // margens `auto` no lugar).
+    final kept = _keptForOpen;
+    if (kept != null && identical(s, _keptStyle) && cw == _keptWidth) {
+      _keptForOpen = null;
+      return kept;
+    }
     final e = _Edges();
     if (s == null) return e;
     double margin(int p) {
@@ -5672,6 +6075,11 @@ final class FlowLayouter {
     if (e.mb.isNaN) e.mb = 0;
     return e;
   }
+
+  // As bordas que [_startWarm] calculou (ver [_edges]).
+  _Edges? _keptForOpen;
+  ComputedStyle? _keptStyle;
+  double _keptWidth = double.nan;
 
   /// Largura da caixa de borda num contêiner de [cw] px; ajusta as margens
   /// `auto` de [e]. Com [shrinkMin]/[shrinkMax] (caixa de borda), a largura
@@ -5775,9 +6183,11 @@ final class FlowLayouter {
     return false;
   }
 
-  /// Fundo e bordas de [s] na caixa [rect]; `null` sem nada a pintar.
+  /// Fundo e bordas do estilo [style] (índice em `StyledDocument.styles`,
+  /// −1 = nenhum) na caixa [rect]; `null` sem nada a pintar. Sem cor (N2):
+  /// o item aponta [style], dono do fundo e das bordas.
   BoxDecorationItem? _decoration(
-    ComputedStyle? s,
+    int style,
     LayoutRect rect, {
     required int node,
     bool top = true,
@@ -5785,26 +6195,26 @@ final class FlowLayouter {
     bool background = true,
     bool borders = true,
   }) {
-    if (s == null) return null;
-    final bg = background ? _backgroundOf(s) : null;
+    if (style < 0 || style >= styled.styles.length) return null;
+    final s = styled.styles[style];
+    final bg = background && _backgroundOf(s) != null;
     final sides = List<BorderSide>.filled(4, BorderSide.none);
     var any = false;
     if (borders) {
       for (var i = 0; i < 4; i++) {
         if ((i == 0 && !top) || (i == 2 && !bottom)) continue;
-        final (w, st, c) = _borderProps[i];
+        final (w, st, _) = _borderProps[i];
         final width = _nonNegative(_length(s[w], double.nan));
         if (width <= 0) continue;
-        final color = s[c];
         sides[i] = BorderSide(
           width,
           _keyword(s, st, CssKeywords.none),
-          color is CssColor ? color.argb : -1,
+          styleRef: style,
         );
         any = true;
       }
     }
-    if (bg == null && !any) return null;
+    if (!bg && !any) return null;
     final radii = [
       for (final p in _radiusProps) _nonNegative(_length(s[p], rect.width)),
     ];
@@ -5814,6 +6224,7 @@ final class FlowLayouter {
       List.unmodifiable(sides),
       List.unmodifiable(radii),
       node: node,
+      styleRef: style,
     );
   }
 }
@@ -6190,6 +6601,23 @@ final class _Edges {
   double get v => bt + pt + pb + bb;
 }
 
+/// [PositionSpan] ainda fora de uma página, com o parágrafo medido em que o
+/// trecho foi posto: [FlowLayouter._pagePositions] troca o parágrafo pelo
+/// índice dele na página (`paragraph` aqui só diz que há parágrafo).
+final class _LayoutSpan extends PositionSpan {
+  _LayoutSpan(
+    super.rect,
+    super.node,
+    super.start,
+    super.end,
+    this.measured,
+    int textStart,
+  ) : super(paragraph: 0, textStart: textStart);
+
+  /// O parágrafo medido do trecho.
+  final MeasuredParagraph measured;
+}
+
 /// Saída em construção de um contexto: entradas em ordem de pintura
 /// ([PaintItem], [_Embed] ou `null` — lugar reservado de um fundo ainda
 /// sem tamanho), parágrafos e posições, nas coordenadas do contexto.
@@ -6362,6 +6790,25 @@ final class _Ctx {
   /// O conteúdo aparece como um item só, recortado numa página (átomo em
   /// linha, ou tabela dentro de célula ou de outro átomo).
   bool atomic = false;
+}
+
+/// Larguras intrínsecas de uma subárvore medidas em unidades
+/// ([FlowLayouter._startWarm]): a pós-ordem pendente, com uma caixa de
+/// texto pronta para medir no topo.
+final class _Warmup {
+  _Warmup(LayoutBox root, this.open) : stack = [(root, false)];
+
+  /// (caixa, filhos já empilhados).
+  final List<(LayoutBox, bool)> stack;
+
+  /// Abre o que esperava as larguras (a raiz do fluxo); `null`: o bloco
+  /// pai abre o filho na próxima unidade.
+  final void Function()? open;
+
+  /// Unidades UTF-16 que a próxima unidade mede.
+  int nextChars = 0;
+
+  bool get done => stack.isEmpty;
 }
 
 sealed class _Frame {

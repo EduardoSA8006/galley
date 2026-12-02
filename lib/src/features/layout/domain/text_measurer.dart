@@ -13,7 +13,8 @@ final class TextStyleSpec {
   ///
   /// [lineHeight] é um fator sobre [fontSize] (`null` = `normal`);
   /// [decorationLines] e [decorationStyle] são máscaras/códigos opacos da
-  /// pintura; [color] é ARGB.
+  /// pintura; [styleRef] é o estilo computado que dá a cor (sem cor no
+  /// trecho — N2).
   const TextStyleSpec({
     required this.fontFamilies,
     required this.fontSize,
@@ -24,7 +25,7 @@ final class TextStyleSpec {
     this.lineHeight,
     this.decorationLines = 0,
     this.decorationStyle = 0,
-    this.color = 0xFF000000,
+    this.styleRef = -1,
     this.fontFeatures = const [],
     this.locale,
   });
@@ -60,8 +61,12 @@ final class TextStyleSpec {
   /// Estilo da decoração (código opaco; só pintura).
   final int decorationStyle;
 
-  /// Cor ARGB (só pintura).
-  final int color;
+  /// Índice em `StyledDocument.styles` do estilo **computado** que dá a cor
+  /// do texto e da decoração (o do elemento, o do pseudo-elemento ou o do
+  /// marcador); −1 = sem estilo (cor padrão do tema). Só pintura: fora de
+  /// [layoutHash], mas em `==` (trechos de estilos diferentes não se
+  /// fundem).
+  final int styleRef;
 
   /// Recursos OpenType (`liga`, `smcp`...), na ordem declarada.
   final List<String> fontFeatures;
@@ -70,7 +75,7 @@ final class TextStyleSpec {
   final String? locale;
 
   /// Hash estável (FNV-1a, via [StableHasher]) só do que muda a medição:
-  /// exclui [color], [decorationLines] e [decorationStyle], de modo que
+  /// exclui [styleRef], [decorationLines] e [decorationStyle], de modo que
   /// trocar o tema não invalida linhas já medidas.
   int get layoutHash => (StableHasher().._addLayout(this)).value;
 
@@ -85,7 +90,7 @@ final class TextStyleSpec {
       other.lineHeight == lineHeight &&
       other.decorationLines == decorationLines &&
       other.decorationStyle == decorationStyle &&
-      other.color == color &&
+      other.styleRef == styleRef &&
       other.locale == locale &&
       _sameStrings(other.fontFamilies, fontFamilies) &&
       _sameStrings(other.fontFeatures, fontFeatures);
@@ -101,7 +106,7 @@ final class TextStyleSpec {
     lineHeight,
     decorationLines,
     decorationStyle,
-    color,
+    styleRef,
     Object.hashAll(fontFeatures),
     locale,
   );
@@ -255,7 +260,7 @@ final class ParagraphSpec {
 
   /// Hash estável (FNV-1a) de tudo o que muda a medição: texto, trechos
   /// (pelo [TextStyleSpec.layoutHash]), tamanhos dos placeholders, direção,
-  /// alinhamento e estilo base. Ignora cores, decorações e o `kind`/`ref`
+  /// alinhamento e estilo base. Ignora `styleRef`, decorações e o `kind`/`ref`
   /// dos placeholders.
   late final int layoutHash = _computeLayoutHash();
 
@@ -375,6 +380,9 @@ final class LineInfo {
 
 /// Parágrafo já medido numa largura.
 abstract interface class MeasuredParagraph {
+  /// O parágrafo que foi medido.
+  ParagraphSpec get spec;
+
   /// Largura em que foi medido.
   double get width;
 
@@ -392,6 +400,15 @@ abstract interface class MeasuredParagraph {
 
   /// Caixas dos placeholders, na ordem da lista do [ParagraphSpec].
   List<LayoutRect> get placeholderBoxes;
+
+  /// Deslocamento UTF-16 mais próximo do ponto ([x], [y]) (coordenadas do
+  /// parágrafo; como `getPositionForOffset`): o ponto acima da primeira
+  /// linha vale a primeira, abaixo da última, a última.
+  int offsetAt(double x, double y);
+
+  /// Caixas do intervalo `[start, end)` (coordenadas do parágrafo; como
+  /// `getBoxesForRange`); vazio sem caracteres.
+  List<LayoutRect> boxesFor(int start, int end);
 
   /// Largura do maior trecho sem oportunidade de quebra.
   double get minIntrinsicWidth;

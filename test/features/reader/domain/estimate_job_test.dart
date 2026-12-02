@@ -1,0 +1,231 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/domain/estimate_job.dart';
+
+import '../../../support/scheduler_rig.dart';
+
+/// Medidor que dobra a largura intrínseca (calibração de 1 em/caractere
+/// no lugar dos 0,5 do medidor falso) e registra os estilos pedidos.
+final class _WideMeasurer implements TextMeasurer {
+  _WideMeasurer(this.inner);
+
+  final TextMeasurer inner;
+  final List<TextStyleSpec> styles = [];
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    styles.add(spec.baseStyle);
+    return _Wide(inner.layout(spec, width));
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      _Wide(inner.relayout((previous as _Wide).inner, width));
+}
+
+final class _Wide implements MeasuredParagraph {
+  _Wide(this.inner);
+
+  final MeasuredParagraph inner;
+
+  @override
+  double get maxIntrinsicWidth => inner.maxIntrinsicWidth * 2;
+
+  @override
+  ParagraphSpec get spec => inner.spec;
+
+  @override
+  int offsetAt(double x, double y) => inner.offsetAt(x, y);
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
+
+  @override
+  double get width => inner.width;
+
+  @override
+  double get height => inner.height;
+
+  @override
+  int get lineCount => inner.lineCount;
+
+  @override
+  LineInfo lineAt(int index) => inner.lineAt(index);
+
+  @override
+  int lineNumberAt(int offset) => inner.lineNumberAt(offset);
+
+  @override
+  List<LayoutRect> get placeholderBoxes => inner.placeholderBoxes;
+
+  @override
+  double get minIntrinsicWidth => inner.minIntrinsicWidth;
+
+  @override
+  void dispose() => inner.dispose();
+}
+
+void main() {
+  late Rig rig;
+
+  tearDown(() async => rig.close());
+
+  EstimateJob job({TextMeasurer? measurer, FontContext? fonts}) => EstimateJob(
+    source: rig.source,
+    paginator: rig.paginator,
+    measurer: measurer ?? rig.measurer,
+    config: () => rig.paginator.config,
+    fonts: () => fonts ?? const FontContext(),
+    schedule: rig.scheduler.addIdleWork,
+  );
+
+  test('estimativa antes da primeira página: total > 0 com o capítulo-alvo '
+      'atrasado', () async {
+    rig = await Rig.open();
+    final hold = Completer<void>();
+    rig.source.holdChapter[0] = hold;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    final slice = rig.driver.pump();
+    await job().start();
+    expect(rig.scheduler.targetReady, isFalse);
+    expect(rig.paginator.index.length, 0);
+    expect(rig.paginator.estimatedTotalPages, greaterThan(0));
+    hold.complete();
+    await slice;
+  });
+
+  test('calibração: uma chave por fatia ociosa, refaz setEstimates; '
+      'completo → exato', () async {
+    rig = await Rig.open();
+    final wide = _WideMeasurer(rig.measurer);
+    final j = job(
+      measurer: wide,
+      fonts: const FontContext(fallbackFamilies: ['Reserva']),
+    );
+    await j.start();
+    final before = rig.paginator.estimatedTotalPages;
+    expect(before, greaterThan(0));
+    expect(j.pendingKeys, isNotEmpty);
+    final keys = j.pendingKeys.length;
+    // Só a fatia de calibração, sem layout: o total sobe (1 em/caractere).
+    var more = true;
+    var slices = 0;
+    while (more) {
+      more = await j.calibrationSlice(4000);
+      slices++;
+    }
+    expect(slices, keys);
+    expect(wide.styles, hasLength(keys));
+    expect(wide.styles.first.fontSize, 16);
+    expect(wide.styles.first.fontFamilies.last, 'Reserva');
+    expect(j.calibration.emPerChar.values.first, closeTo(1, 1e-9));
+    expect(rig.paginator.estimatedTotalPages, greaterThan(before));
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    expect(rig.paginator.estimatedTotalPages, rig.paginator.index.length);
+  });
+
+  test('start agenda a calibração no idle pelo schedule', () async {
+    rig = await Rig.open();
+    final j = job();
+    await j.start();
+    expect(rig.driver.hasIdle, isTrue);
+    await rig.driver.idleOnly(slices: 50);
+    expect(j.pendingKeys, isEmpty);
+    expect(j.calibration.emPerChar, isNotEmpty);
+  });
+
+  test('restart(recollectStats: true) pede stats() de novo; false só '
+      'refaz a conta', () async {
+    rig = await Rig.open();
+    final j = job();
+    await j.start();
+    expect(rig.source.statsCalls, 1);
+    j.restart(recollectStats: false);
+    expect(rig.source.statsCalls, 1);
+    j.restart(recollectStats: true);
+    await pumpEventQueue();
+    await j.idle;
+    expect(rig.source.statsCalls, 2);
+    expect(rig.paginator.estimatedTotalPages, greaterThan(0));
+  });
+
+  test('restart(recollectStats: false) depois de mudar o tamanho refaz a '
+      'estimativa na hora', () async {
+    rig = await Rig.open();
+    final j = job();
+    await j.start();
+    final before = rig.paginator.estimatedTotalPages;
+    await rig.paginator.reconfigure(
+      config: const LayoutConfig(viewportWidth: 248, viewportHeight: 324),
+      keep: const DocumentPosition(0, 0, 0),
+    );
+    j.restart(recollectStats: false);
+    expect(rig.paginator.estimatedTotalPages, greaterThan(before * 2));
+  });
+
+  group('calibrationStyleOf', () {
+    test("'A|B|400|false' → família 'A|B', peso 400, sem itálico", () {
+      final s = calibrationStyleOf(
+        'A|B|400|false',
+        const FontContext(fallbackFamilies: ['X']),
+      )!;
+      expect(s.fontFamilies, ['A|B', 'X']);
+      expect(s.fontWeight, 400);
+      expect(s.italic, isFalse);
+      expect(s.fontSize, 16);
+    });
+
+    test('itálico e chave inválida', () {
+      expect(
+        calibrationStyleOf('serif|700|true', const FontContext())!.italic,
+        isTrue,
+      );
+      expect(calibrationStyleOf('semPeso', const FontContext()), isNull);
+      expect(calibrationStyleOf('a|x|true', const FontContext()), isNull);
+      expect(calibrationStyleOf('a|400|talvez', const FontContext()), isNull);
+    });
+  });
+
+  test('calibrate que lança: a fatia não lança, pula a chave e termina '
+      '(nada fica preso)', () async {
+    rig = await Rig.open();
+    var scheduled = 0;
+    final j = EstimateJob(
+      source: rig.source,
+      paginator: rig.paginator,
+      measurer: _ThrowingMeasurer(),
+      config: () => rig.paginator.config,
+      fonts: () => const FontContext(),
+      schedule: (_) => scheduled++,
+    );
+    await j.start();
+    expect(scheduled, 1);
+    final keys = j.pendingKeys.length;
+    var slices = 0;
+    while (await j.calibrationSlice(4000)) {
+      slices++;
+    }
+    expect(slices + 1, keys);
+    expect(j.pendingKeys, isEmpty);
+    expect(j.calibration.emPerChar, isEmpty);
+    expect(rig.paginator.estimatedTotalPages, greaterThan(0));
+  });
+}
+
+final class _ThrowingMeasurer implements TextMeasurer {
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
+      throw StateError('medidor quebrado');
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      throw StateError('medidor quebrado');
+}

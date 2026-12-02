@@ -1,0 +1,980 @@
+/// A página na tela (SP6 §8.3, §8.11): [RenderGalleyPage] grava a página
+/// num `ui.Picture` uma vez ([PagePictureCache], por página e geração de
+/// cor) e depois só o repete; as camadas do SP7 ([PageOverlay]) pintam por
+/// baixo e por cima dele, nas coordenadas da página.
+///
+/// Divisão do trabalho (N3): o [PageSnapshot] só existe com os parágrafos
+/// de pintura **prontos** (montados pelo agendador, Task 17); gravar o
+/// `Picture` não mede nem monta nada. A troca de tema mantém o `Picture`
+/// antigo na tela até o dono ter o snapshot novo pronto.
+///
+/// Semântica (§8.10, Task 21): cada página é um nó com o texto de leitura
+/// ([pageSemanticsParts]) como `attributedLabel`, no idioma do livro, e as
+/// imagens com `alt` como filhos; calculada do snapshot retido (nunca de
+/// parágrafos já liberados) e guardada por conteúdo.
+///
+/// Falhas (A19): `reader.paintFailed` tem duas origens e uma só
+/// deduplicação por (página, geração de cor), guardada no cache: o
+/// [PagePictureCache] reporta as falhas de gravação; o [RenderGalleyPage],
+/// as das camadas. Nenhuma exceção escapa do `paint` (sem tela vermelha):
+/// o que falha vira fundo.
+library;
+
+import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/page_geometry.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/data/image_cache.dart';
+import 'package:galley/src/features/reader/domain/page_semantics.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:meta/meta.dart' show experimental, internal;
+
+/// Identidade interna de uma página: item do spine, página local dentro do
+/// capítulo e geração da configuração de layout.
+@immutable
+final class PageKey {
+  /// Cria a chave.
+  const PageKey(this.spine, this.local, this.generation);
+
+  /// Índice do capítulo no spine.
+  final int spine;
+
+  /// Página dentro do capítulo.
+  final int local;
+
+  /// Geração da configuração (muda quando a página é reposta).
+  final int generation;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PageKey &&
+      other.spine == spine &&
+      other.local == local &&
+      other.generation == generation;
+
+  @override
+  int get hashCode => Object.hash(spine, local, generation);
+
+  @override
+  String toString() => 'PageKey($spine, $local, $generation)';
+}
+
+/// Uma página pronta para gravar: o conteúdo, a paleta da geração de cor e
+/// os parágrafos de pintura **já montados** (o dono deles é quem criou o
+/// snapshot, Task 17; nem o cache nem a página os liberam).
+final class PageSnapshot {
+  /// Cria o snapshot.
+  const PageSnapshot({
+    required this.key,
+    required this.colorGeneration,
+    required this.content,
+    required this.colors,
+    required this.paragraphs,
+    required this.pageSize,
+    this.paintContext,
+  });
+
+  /// Identidade da página.
+  final PageKey key;
+
+  /// Geração das cores (tema): muda quando só a cor muda.
+  final int colorGeneration;
+
+  /// A página posta.
+  final PageContent content;
+
+  /// Paleta do capítulo na época de [content].
+  final ChapterColors colors;
+
+  /// Parágrafos de pintura prontos de [content] com [colors].
+  final PagePaintParagraphs paragraphs;
+
+  /// Tamanho da página.
+  final ui.Size pageSize;
+
+  /// As cores do tema da geração [colorGeneration] (fundo e texto de
+  /// reserva). Com ele, a gravação usa estas cores, não as do contexto de
+  /// quem pinta: o tema nunca se mistura com a paleta de outra geração
+  /// (Fix round 2 da Task 17). `null` → as do contexto de quem pinta.
+  final PagePaintContext? paintContext;
+}
+
+/// Teto inicial de `Picture` guardados (a medir, Task 25).
+const int kMaxCachedPictures = 8;
+
+/// Maior quantidade de (página, geração) já reportadas guardada.
+const int _maxReported = 4096;
+
+/// Entrada do cache: a página por (chave, geração de cor).
+@immutable
+final class _EntryKey {
+  const _EntryKey(this.page, this.colorGeneration);
+  final PageKey page;
+  final int colorGeneration;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _EntryKey &&
+      other.page == page &&
+      other.colorGeneration == colorGeneration;
+
+  @override
+  int get hashCode => Object.hash(page, colorGeneration);
+}
+
+final class _Entry {
+  _Entry(this.picture, this.imagePaths, this.images);
+  final ui.Picture picture;
+  final Set<String> imagePaths;
+
+  /// As imagens que o [picture] desenhou, com os bytes (`w × h × 4`) de
+  /// quando foram desenhadas: o `Picture` as retém mesmo depois de o cache
+  /// de imagens despejá-las (Task 25).
+  final Map<ui.Image, int> images;
+}
+
+/// Cache LRU dos `Picture` das páginas, por (página, geração de cor).
+///
+/// Dono dos `Picture`: o despejado, o invalidado e todos no [clear] e no
+/// [dispose] recebem `dispose` (um `Picture` já desenhado numa camada
+/// continua válido nela). Gravar uma geração de cor nova de uma página
+/// descarta as anteriores dela.
+final class PagePictureCache {
+  /// Cria o cache com teto [maxPictures]; diagnósticos em [sink].
+  PagePictureCache({int maxPictures = kMaxCachedPictures, DiagnosticSink? sink})
+    : _max = math.max(1, maxPictures),
+      _sink = sink ?? const NullDiagnosticSink();
+
+  final int _max;
+  final DiagnosticSink _sink;
+
+  // A ordem de inserção é a de uso (do menos ao mais recente).
+  final LinkedHashMap<_EntryKey, _Entry> _entries = LinkedHashMap();
+
+  /// (página, geração de cor) com `reader.paintFailed` já reportado — o
+  /// conjunto comum às duas origens (A19).
+  final LinkedHashSet<_EntryKey> _reported = LinkedHashSet();
+
+  int _records = 0;
+  bool _disposed = false;
+
+  /// `Picture` guardados.
+  int get length => _entries.length;
+
+  /// Gravações feitas (inclusive as de falha, só com o fundo).
+  @visibleForTesting
+  int get recordCount => _records;
+
+  /// As imagens retidas pelos `Picture` guardados (cada uma uma vez, por
+  /// identidade), com os bytes (`w × h × 4`) de quando foram desenhadas. A
+  /// memória de imagem viva é a do cache de imagens mais a destas que ele
+  /// já despejou (Task 25).
+  @visibleForTesting
+  Map<ui.Image, int> get debugDrawnImages => {
+    for (final e in _entries.values) ...e.images,
+  };
+
+  /// O `Picture` de [s] (grava se não há); marca como recente. O `Picture`
+  /// é emprestado: o cache o libera ao despejá-lo. Uma falha na gravação
+  /// vira um `Picture` com o que deu para pintar (ou só o fundo) e um
+  /// `reader.paintFailed` por (página, geração).
+  ui.Picture pictureFor(PageSnapshot s, PagePaintContext ctx) {
+    if (_disposed) throw StateError('PagePictureCache usado depois de dispose');
+    final key = _EntryKey(s.key, s.colorGeneration);
+    final hit = _entries.remove(key);
+    if (hit != null) {
+      _entries[key] = hit;
+      return hit.picture;
+    }
+    final images = Map<ui.Image, int>.identity();
+    final entry = _Entry(
+      _record(s, ctx, images),
+      _imagePathsOf(s.content),
+      images,
+    );
+    _insert(key, entry);
+    return entry.picture;
+  }
+
+  /// Grava [s] já, fora da tela (as vizinhas), se ainda não está guardada.
+  void prerecord(PageSnapshot s, PagePaintContext ctx) {
+    if (_disposed) return;
+    if (_entries.containsKey(_EntryKey(s.key, s.colorGeneration))) return;
+    pictureFor(s, ctx);
+  }
+
+  /// Descarta os `Picture` de [key] (todas as gerações de cor).
+  void invalidate(PageKey key) {
+    _removeWhere((k, _) => k.page == key);
+  }
+
+  /// Descarta os `Picture` das páginas com imagem em [path] (a imagem
+  /// chegou: a próxima pintura regrava com ela).
+  void invalidateImage(String path) {
+    _removeWhere((_, e) => e.imagePaths.contains(path));
+  }
+
+  /// Descarta todos os `Picture`.
+  void clear() {
+    for (final e in _entries.values) {
+      e.picture.dispose();
+    }
+    _entries.clear();
+  }
+
+  /// Libera o cache (idempotente).
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    clear();
+    _reported.clear();
+  }
+
+  /// Reporta `reader.paintFailed` de [page] na geração [colorGeneration],
+  /// uma vez por par (a deduplicação comum às gravações e às camadas).
+  void reportPaintFailure(
+    PageKey page,
+    int colorGeneration,
+    Object error, {
+    required String where,
+  }) {
+    final key = _EntryKey(page, colorGeneration);
+    if (!_reported.add(key)) return;
+    if (_reported.length > _maxReported) _reported.remove(_reported.first);
+    try {
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.error,
+          code: DiagnosticCodes.readerPaintFailed,
+          message:
+              'falha ao pintar a página ${page.local} do capítulo '
+              '${page.spine} ($where): $error',
+        ),
+      );
+    } on Object {
+      // Um sink defeituoso não derruba a pintura.
+    }
+  }
+
+  /// Grava [s]; as imagens desenhadas vão para [drawn].
+  ui.Picture _record(
+    PageSnapshot s,
+    PagePaintContext ctx,
+    Map<ui.Image, int> drawn,
+  ) {
+    _records++;
+    final theme = s.paintContext ?? ctx;
+    final guarded = PagePaintContext(
+      fallbackBackground: theme.fallbackBackground,
+      fallbackText: theme.fallbackText,
+      imageOf: (item) {
+        final image = ctx.imageOf(item);
+        if (image != null && !drawn.containsKey(image)) {
+          drawn[image] = image.width * image.height * 4;
+        }
+        return image;
+      },
+      onItemError: (e, i) {
+        reportPaintFailure(s.key, s.colorGeneration, e, where: 'item $i');
+        ctx.onItemError(e, i);
+      },
+    );
+    final recorder = ui.PictureRecorder();
+    try {
+      paintPage(
+        ui.Canvas(recorder),
+        s.content,
+        s.pageSize,
+        s.paragraphs,
+        s.colors,
+        guarded,
+      );
+      return recorder.endRecording();
+    } on Object catch (e) {
+      // A página inteira falhou: só o fundo.
+      if (recorder.isRecording) recorder.endRecording().dispose();
+      drawn.clear();
+      reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
+      return _background(
+        s.pageSize,
+        s.colors.pageBackground ?? theme.fallbackBackground,
+      );
+    }
+  }
+
+  void _insert(_EntryKey key, _Entry entry) {
+    // As gerações de cor anteriores da mesma página ficaram velhas.
+    _removeWhere(
+      (k, _) => k.page == key.page && k.colorGeneration < key.colorGeneration,
+    );
+    _entries[key] = entry;
+    while (_entries.length > _max) {
+      _entries.remove(_entries.keys.first)!.picture.dispose();
+    }
+  }
+
+  void _removeWhere(bool Function(_EntryKey k, _Entry e) test) {
+    final gone = [
+      for (final MapEntry(:key, :value) in _entries.entries)
+        if (test(key, value)) key,
+    ];
+    for (final k in gone) {
+      _entries.remove(k)!.picture.dispose();
+    }
+  }
+}
+
+/// Um `Picture` só com o fundo [argb] em [size].
+ui.Picture _background(ui.Size size, int argb) {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+      .drawRect(ui.Offset.zero & size, ui.Paint()..color = ui.Color(argb));
+  return recorder.endRecording();
+}
+
+Set<String> _imagePathsOf(PageContent page) => {
+  for (final i in page.items)
+    if (i is ImageItem) i.path,
+};
+
+/// Tamanho físico (px) em que a imagem de [item] é pedida e procurada:
+/// a caixa × [devicePixelRatio], arredondada para cima; `null` se a caixa
+/// não é finita ou é vazia.
+(int, int)? pageImageSize(ImageItem item, double devicePixelRatio) {
+  final r = item.rect;
+  final dpr = devicePixelRatio.isFinite && devicePixelRatio > 0
+      ? devicePixelRatio
+      : 1.0;
+  final w = r.width * dpr;
+  final h = r.height * dpr;
+  if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) return null;
+  return (math.max(1, w.ceil()), math.max(1, h.ceil()));
+}
+
+/// A busca de imagem de uma página: a de [fallback] (a do contexto do
+/// dono) e, sem ela, a do [images] no tamanho físico ([pageImageSize]). O
+/// dono usa a mesma busca no `prerecord` das vizinhas.
+ui.Image? Function(ImageItem item) pageImageLookup(
+  DecodedImageCache images,
+  double devicePixelRatio,
+  ui.Image? Function(ImageItem item) fallback,
+) => (item) {
+  final own = fallback(item);
+  if (own != null) return own;
+  final size = pageImageSize(item, devicePixelRatio);
+  if (size == null) return null;
+  return images.lookup(item.path, size.$1, size.$2);
+};
+
+/// Pede ao [images] as imagens de [page] no tamanho físico (não espera:
+/// a chegada sai em `DecodedImageCache.arrivals`).
+void requestPageImages(
+  PageContent page,
+  DecodedImageCache images,
+  double devicePixelRatio,
+) {
+  final asked = <(String, int, int)>{};
+  for (final item in page.items) {
+    if (item is! ImageItem) continue;
+    final size = pageImageSize(item, devicePixelRatio);
+    if (size == null || !asked.add((item.path, size.$1, size.$2))) continue;
+    unawaited(images.request(item.path, size.$1, size.$2));
+  }
+}
+
+/// Geometria de uma página para as camadas do SP7 (coordenadas da página).
+@experimental
+abstract interface class PageGeometry {
+  /// Área de conteúdo (o recorte da pintura).
+  Rect get contentRect;
+
+  /// Onde a página começa no documento.
+  DocumentPosition get start;
+
+  /// A posição do documento sob [pagePoint], ou `null` (página sem texto).
+  DocumentPosition? positionAt(Offset pagePoint);
+
+  /// As caixas do intervalo `[start, end)` do documento nesta página.
+  List<Rect> rectsFor(DocumentPosition start, DocumentPosition end);
+}
+
+/// A [PageGeometry] de [page] (sobre `positionAtPoint` e `rectsForRange`).
+@experimental
+PageGeometry pageGeometryOf(PageContent page) => _PageGeometry(page);
+
+final class _PageGeometry implements PageGeometry {
+  _PageGeometry(this._page);
+  final PageContent _page;
+
+  @override
+  Rect get contentRect {
+    final c = _page.clip;
+    return Rect.fromLTWH(c.left, c.top, c.width, c.height);
+  }
+
+  @override
+  DocumentPosition get start => _page.start;
+
+  @override
+  DocumentPosition? positionAt(Offset pagePoint) =>
+      positionAtPoint(_page, pagePoint.dx, pagePoint.dy);
+
+  @override
+  List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) => [
+    for (final r in rectsForRange(_page, start, end))
+      Rect.fromLTWH(r.left, r.top, r.width, r.height),
+  ];
+}
+
+/// Camada pintada por baixo ou por cima do texto da página (destaques,
+/// seleção — SP7), nas coordenadas da página, sem refazer o layout nem
+/// regravar o `Picture`.
+@experimental
+abstract class PageOverlay {
+  /// Cria a camada; [aboveText] põe por cima do `Picture` da página.
+  const PageOverlay({this.aboveText = true});
+
+  /// Por cima (`true`) ou por baixo do texto.
+  final bool aboveText;
+
+  /// Pinta em [canvas] (origem no canto da página).
+  void paint(Canvas canvas, Size pageSize, PageGeometry geometry);
+
+  /// Quando notifica, a página repinta (só as camadas e o `Picture`
+  /// guardado).
+  Listenable? get repaint => null;
+}
+
+final RegExp _languageSubtag = RegExp(r'^[a-z]{2,8}$');
+final RegExp _scriptSubtag = RegExp(r'^[A-Za-z]{4}$');
+final RegExp _regionSubtag = RegExp(r'^([A-Za-z]{2}|\d{3})$');
+
+/// O `Locale` da etiqueta de idioma [tag] (`pt-BR`, `zh_Hant_TW`), ou
+/// `null` se não há etiqueta ou a língua dela não é válida (2 a 8 letras).
+/// Subetiquetas que não são escrita (4 letras) nem região (2 letras ou 3
+/// dígitos) são ignoradas.
+@internal
+Locale? localeOfLanguageTag(String? tag) {
+  if (tag == null) return null;
+  final parts = tag.trim().replaceAll('_', '-').split('-');
+  final language = parts.first.toLowerCase();
+  if (!_languageSubtag.hasMatch(language)) return null;
+  String? script;
+  String? region;
+  for (final p in parts.skip(1)) {
+    if (script == null && region == null && _scriptSubtag.hasMatch(p)) {
+      script = p[0].toUpperCase() + p.substring(1).toLowerCase();
+    } else if (region == null && _regionSubtag.hasMatch(p)) {
+      region = p.toUpperCase();
+    } else {
+      break;
+    }
+  }
+  return Locale.fromSubtags(
+    languageCode: language,
+    scriptCode: script,
+    countryCode: region,
+  );
+}
+
+/// A semântica de uma página: o texto de leitura, a direção dominante e
+/// as imagens com `alt` (caixa em coordenadas da página).
+@internal
+final class PageSemanticsData {
+  /// Cria a semântica.
+  const PageSemanticsData({
+    required this.text,
+    required this.textDirection,
+    required this.images,
+  });
+
+  /// O texto de leitura (um parágrafo por linha).
+  final String text;
+
+  /// A direção da parte dominante.
+  final TextDirection textDirection;
+
+  /// As imagens com `alt`.
+  final List<({String alt, Rect rect})> images;
+
+  /// O início do texto, até [max] unidades (cortado num espaço quando dá):
+  /// o anúncio da página nova.
+  String head({int max = 160}) {
+    final t = text.replaceAll('\n', ' ');
+    if (t.length <= max) return t;
+    final cut = t.lastIndexOf(' ', max);
+    return t.substring(0, cut > max ~/ 2 ? cut : max);
+  }
+}
+
+/// A semântica de [page] ([pageSemanticsParts]); `null` se o cálculo
+/// falhou (nada lança na semântica).
+@internal
+PageSemanticsData? pageSemanticsDataOf(PageContent page) {
+  try {
+    final parts = pageSemanticsParts(page);
+    return PageSemanticsData(
+      text: semanticsText(parts),
+      textDirection: dominantRtl(parts) ? TextDirection.rtl : TextDirection.ltr,
+      images: [
+        for (final p in parts)
+          if (p is ImagePart && p.alt != null && p.rect != null)
+            (
+              alt: p.alt!,
+              rect: Rect.fromLTWH(
+                p.rect!.left,
+                p.rect!.top,
+                p.rect!.width,
+                p.rect!.height,
+              ),
+            ),
+      ],
+    );
+  } on Object {
+    return null;
+  }
+}
+
+/// [text] com o idioma [locale] (sem atributo se `null` ou vazio).
+@internal
+AttributedString attributedInLocale(String text, Locale? locale) =>
+    locale == null || text.isEmpty
+    ? AttributedString(text)
+    : AttributedString(
+        text,
+        attributes: [
+          LocaleStringAttribute(
+            range: TextRange(start: 0, end: text.length),
+            locale: locale,
+          ),
+        ],
+      );
+
+/// Escreve em [config] o nó de uma página com [data]: rótulo no idioma
+/// [locale] e a direção dominante.
+@internal
+void describePageSemantics(
+  SemanticsConfiguration config,
+  PageSemanticsData data,
+  Locale? locale,
+) {
+  config
+    ..isSemanticBoundary = true
+    ..explicitChildNodes = true
+    ..textDirection = data.textDirection;
+  if (data.text.isNotEmpty) {
+    config.attributedLabel = attributedInLocale(data.text, locale);
+  }
+}
+
+/// Os nós das imagens de [data] (reaproveita os de [previous], na ordem),
+/// deslocados por [origin] (o canto da página no nó pai).
+@internal
+List<SemanticsNode> pageImageNodes(
+  PageSemanticsData data,
+  Locale? locale,
+  List<SemanticsNode> previous, {
+  Offset origin = Offset.zero,
+}) {
+  final out = <SemanticsNode>[];
+  for (var i = 0; i < data.images.length; i++) {
+    final image = data.images[i];
+    final node = i < previous.length ? previous[i] : SemanticsNode();
+    final config = SemanticsConfiguration()
+      ..isImage = true
+      ..textDirection = data.textDirection
+      ..attributedLabel = attributedInLocale(image.alt, locale);
+    node
+      ..rect = image.rect.shift(origin)
+      ..updateWith(config: config);
+    out.add(node);
+  }
+  return out;
+}
+
+/// Uma página: [snapshot] gravado no [pictures], imagens do [images] e as
+/// camadas [overlays]. `snapshot == null` pinta só o fundo.
+class GalleyPage extends LeafRenderObjectWidget {
+  /// Cria a página.
+  const GalleyPage({
+    super.key,
+    required this.snapshot,
+    required this.pictures,
+    required this.images,
+    required this.paint,
+    this.overlays = const [],
+    this.language,
+  });
+
+  /// A página pronta, ou `null`.
+  final PageSnapshot? snapshot;
+
+  /// Cache dos `Picture`.
+  final PagePictureCache pictures;
+
+  /// Cache das imagens decodificadas.
+  final DecodedImageCache images;
+
+  /// Cores do tema e falhas; a busca de imagem dele vem antes da do
+  /// [images] (ver [pageImageLookup]).
+  final PagePaintContext paint;
+
+  /// Camadas do SP7.
+  final List<PageOverlay> overlays;
+
+  /// Idioma do livro (`dc:language`), o da semântica da página.
+  final String? language;
+
+  @override
+  RenderGalleyPage createRenderObject(BuildContext context) => RenderGalleyPage(
+    snapshot: snapshot,
+    pictures: pictures,
+    images: images,
+    paint: paint,
+    overlays: overlays,
+    devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+    language: language,
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, RenderGalleyPage renderObject) {
+    renderObject
+      ..snapshot = snapshot
+      ..pictures = pictures
+      ..images = images
+      ..paintContext = paint
+      ..overlays = overlays
+      ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
+      ..language = language;
+  }
+}
+
+/// O `RenderBox` de uma página: ocupa `constraints.biggest`, é limite de
+/// repintura e pinta as camadas de baixo, o `Picture` da página e as de
+/// cima.
+final class RenderGalleyPage extends RenderBox {
+  /// Cria a página.
+  RenderGalleyPage({
+    required this._snapshot,
+    required this._pictures,
+    required this._images,
+    required PagePaintContext paint,
+    this._overlays = const [],
+    double devicePixelRatio = 1.0,
+    this._language,
+  }) : _ownerContext = paint,
+       _dpr = devicePixelRatio {
+    _requestImages();
+  }
+
+  PageSnapshot? _snapshot;
+  PagePictureCache _pictures;
+  DecodedImageCache _images;
+  PagePaintContext _ownerContext;
+  List<PageOverlay> _overlays;
+  double _dpr;
+  StreamSubscription<String>? _arrivals;
+  PagePaintContext? _effective;
+  PageGeometry? _geometry;
+  String? _language;
+
+  /// A semântica calculada e o conteúdo de que veio.
+  PageContent? _semanticsOf;
+  PageSemanticsData? _semantics;
+  List<SemanticsNode> _imageNodes = const [];
+
+  /// A página pronta, ou `null`. Trocar por outra geração de cor só quando
+  /// o dono já tem a nova pronta (N3): até lá, este mantém a antiga.
+  PageSnapshot? get snapshot => _snapshot;
+  set snapshot(PageSnapshot? value) {
+    if (identical(value, _snapshot)) return;
+    final contentChanged = !identical(value?.content, _snapshot?.content);
+    _snapshot = value;
+    _effective = null;
+    if (contentChanged) {
+      _geometry = null;
+      _requestImages();
+      markNeedsSemanticsUpdate();
+    }
+    markNeedsPaint();
+  }
+
+  /// Idioma do livro (o do rótulo da semântica).
+  String? get language => _language;
+  set language(String? value) {
+    if (value == _language) return;
+    _language = value;
+    markNeedsSemanticsUpdate();
+  }
+
+  /// Cache dos `Picture`.
+  PagePictureCache get pictures => _pictures;
+  set pictures(PagePictureCache value) {
+    if (identical(value, _pictures)) return;
+    _pictures = value;
+    markNeedsPaint();
+  }
+
+  /// Cache das imagens.
+  DecodedImageCache get images => _images;
+  set images(DecodedImageCache value) {
+    if (identical(value, _images)) return;
+    _images = value;
+    _effective = null;
+    if (attached) {
+      _unlistenImages();
+      _listenImages();
+    }
+    _requestImages();
+    markNeedsPaint();
+  }
+
+  /// Contexto de pintura do dono.
+  PagePaintContext get paintContext => _ownerContext;
+  set paintContext(PagePaintContext value) {
+    if (identical(value, _ownerContext)) return;
+    _ownerContext = value;
+    _effective = null;
+    markNeedsPaint();
+  }
+
+  /// Camadas do SP7.
+  List<PageOverlay> get overlays => _overlays;
+  set overlays(List<PageOverlay> value) {
+    if (listEquals(value, _overlays)) return;
+    if (attached) _unlistenOverlays();
+    _overlays = value;
+    if (attached) _listenOverlays();
+    markNeedsPaint();
+  }
+
+  /// Densidade de pixels: o tamanho físico em que as imagens são pedidas.
+  double get devicePixelRatio => _dpr;
+  set devicePixelRatio(double value) {
+    if (value == _dpr) return;
+    _dpr = value;
+    _effective = null;
+    _requestImages();
+    markNeedsPaint();
+  }
+
+  @override
+  bool get isRepaintBoundary => true;
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      constraints.biggest.isFinite
+      ? constraints.biggest
+      : constraints.constrain(_snapshot?.pageSize ?? Size.zero);
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _listenImages();
+    _listenOverlays();
+  }
+
+  @override
+  void detach() {
+    _unlistenImages();
+    _unlistenOverlays();
+    super.detach();
+  }
+
+  void _listenImages() {
+    _arrivals = _images.arrivals.listen(_onArrival);
+  }
+
+  void _unlistenImages() {
+    unawaited(_arrivals?.cancel());
+    _arrivals = null;
+  }
+
+  void _listenOverlays() {
+    for (final o in _overlays) {
+      o.repaint?.addListener(markNeedsPaint);
+    }
+  }
+
+  void _unlistenOverlays() {
+    for (final o in _overlays) {
+      o.repaint?.removeListener(markNeedsPaint);
+    }
+  }
+
+  /// Uma imagem chegou: os `Picture` guardados com ela saem (também os das
+  /// vizinhas gravadas fora da tela) e, se esta página a tem, repinta —
+  /// regravar só reusa os parágrafos prontos.
+  void _onArrival(String path) {
+    _pictures.invalidateImage(path);
+    final page = _snapshot?.content;
+    if (page == null) return;
+    for (final i in page.items) {
+      if (i is ImageItem && i.path == path) {
+        markNeedsPaint();
+        return;
+      }
+    }
+  }
+
+  void _requestImages() {
+    final page = _snapshot?.content;
+    if (page == null) return;
+    requestPageImages(page, _images, _dpr);
+  }
+
+  PagePaintContext get _context => _effective ??= PagePaintContext(
+    fallbackBackground: _ownerContext.fallbackBackground,
+    fallbackText: _ownerContext.fallbackText,
+    imageOf: pageImageLookup(_images, _dpr, _ownerContext.imageOf),
+    onItemError: _ownerContext.onItemError,
+  );
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final canvas = context.canvas;
+    final s = _snapshot;
+    final base = canvas.getSaveCount();
+    canvas
+      ..save()
+      ..translate(offset.dx, offset.dy)
+      ..clipRect(Offset.zero & size);
+    try {
+      if (s == null) {
+        _fill(canvas, _ownerContext.fallbackBackground);
+        return;
+      }
+      final geometry = _geometry ??= pageGeometryOf(s.content);
+      _layers(canvas, s, geometry, above: false);
+      try {
+        canvas.drawPicture(_pictures.pictureFor(s, _context));
+      } on Object catch (e) {
+        _fill(
+          canvas,
+          s.colors.pageBackground ??
+              (s.paintContext ?? _ownerContext).fallbackBackground,
+        );
+        _report(s, e, 'gravação');
+      }
+      _layers(canvas, s, geometry, above: true);
+    } on Object catch (e) {
+      // Nada escapa do `paint`.
+      if (s != null) _report(s, e, 'página');
+    } finally {
+      canvas.restoreToCount(base);
+    }
+  }
+
+  void _layers(
+    Canvas canvas,
+    PageSnapshot s,
+    PageGeometry geometry, {
+    required bool above,
+  }) {
+    for (final o in _overlays) {
+      if (o.aboveText != above) continue;
+      final depth = canvas.getSaveCount();
+      canvas.save();
+      try {
+        o.paint(canvas, s.pageSize, geometry);
+      } on Object catch (e) {
+        _report(s, e, 'camada ${o.runtimeType}');
+      } finally {
+        canvas.restoreToCount(depth);
+      }
+    }
+  }
+
+  void _fill(Canvas canvas, int argb) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = Color(argb));
+  }
+
+  void _report(PageSnapshot s, Object error, String where) {
+    try {
+      _pictures.reportPaintFailure(
+        s.key,
+        s.colorGeneration,
+        error,
+        where: where,
+      );
+    } on Object {
+      // Reportar não derruba a pintura.
+    }
+  }
+
+  /// A semântica do snapshot atual (guardada por conteúdo), ou `null`.
+  PageSemanticsData? _semanticsData() {
+    final content = _snapshot?.content;
+    if (content == null) return null;
+    if (!identical(content, _semanticsOf)) {
+      _semanticsOf = content;
+      _semantics = pageSemanticsDataOf(content);
+    }
+    return _semantics;
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    try {
+      final data = _semanticsData();
+      if (data == null) return;
+      describePageSemantics(config, data, localeOfLanguageTag(_language));
+    } on Object {
+      // Nada lança na semântica: a página fica sem rótulo.
+    }
+  }
+
+  @override
+  void assembleSemanticsNode(
+    SemanticsNode node,
+    SemanticsConfiguration config,
+    Iterable<SemanticsNode> children,
+  ) {
+    final data = _semantics;
+    if (data == null || data.images.isEmpty) {
+      _imageNodes = const [];
+      super.assembleSemanticsNode(node, config, children);
+      return;
+    }
+    try {
+      _imageNodes = pageImageNodes(
+        data,
+        localeOfLanguageTag(_language),
+        _imageNodes,
+      );
+    } on Object {
+      _imageNodes = const [];
+    }
+    node.updateWith(
+      config: config,
+      childrenInInversePaintOrder: [...children, ..._imageNodes],
+    );
+  }
+
+  @override
+  void clearSemantics() {
+    super.clearSemantics();
+    _imageNodes = const [];
+  }
+
+  @override
+  void dispose() {
+    _unlistenImages();
+    super.dispose();
+  }
+}

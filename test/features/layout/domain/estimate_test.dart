@@ -322,7 +322,7 @@ void main() {
       await _finish(p);
       expect(p.estimatedTotalPages, 40);
       // Conteúdo 400 × 288: metade das linhas por página.
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: const LayoutConfig(viewportWidth: 448, viewportHeight: 336),
         keep: const DocumentPosition(0, 0, 0),
       );
@@ -354,7 +354,7 @@ void main() {
         // Estimativa exata em 448×624: 300 linhas → 10 páginas.
         final book = [_lines(300), _lines(300)];
         final exact = _paginator(book);
-        await exact.reconfigure(
+        await exact.reconfigureNow(
           config: small,
           keep: const DocumentPosition(0, 0, 0),
         );
@@ -362,7 +362,7 @@ void main() {
         final real = exact.index.length;
         final p = _paginator(book)..setEstimates(const [10, 10]);
         expect(p.estimatedTotalPages, 20);
-        await p.reconfigure(
+        await p.reconfigureNow(
           config: small,
           keep: const DocumentPosition(0, 0, 0),
         );

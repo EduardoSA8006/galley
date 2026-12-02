@@ -196,6 +196,64 @@ final class SourceMap {
     return _paragraphOffsetOf(_pieceLogical[piece + 1]);
   }
 
+  /// Os trechos contíguos de nó dos caracteres que vêm do documento em
+  /// `[from, to]` ([from] e [to] vêm do documento, `from ≤ to`): chama
+  /// [emit] com o nó, o deslocamento inicial e o final (excluído) no nó e a
+  /// posição no texto do primeiro caractere de cada trecho.
+  ///
+  /// Um trecho novo a cada troca de nó e a cada salto no texto do nó; uma
+  /// expansão (trecho de deslocamento fixo) repete o deslocamento e não
+  /// parte o trecho. É o mesmo que percorrer caractere a caractere com
+  /// [nodeAt] e [nodeOffsetAt], mas por trecho do mapa: cada caractere de
+  /// um trecho não fixo é o seguinte do nó, então só o primeiro de cada
+  /// trecho pode abrir outro.
+  void forEachRun(
+    int from,
+    int to,
+    void Function(int node, int start, int end, int at) emit,
+  ) {
+    final first = _logicalAt(from);
+    final last = _logicalAt(to);
+    final pieces = _pieceLogical.length;
+    var piece = _pieceOfLogical(first);
+    var node = _pieceNode[piece];
+    var start = _pieceFixed[piece] != 0
+        ? _pieceStart[piece]
+        : _pieceStart[piece] + first - _pieceLogical[piece];
+    var end = start;
+    var at = from;
+    var logical = first;
+    while (logical <= last) {
+      final next = piece + 1 < pieces
+          ? _pieceLogical[piece + 1]
+          : _logicalCount;
+      if (next <= logical) {
+        piece++;
+        continue;
+      }
+      final b = math.min(last, next - 1);
+      final n = _pieceNode[piece];
+      final fixed = _pieceFixed[piece] != 0;
+      final off = fixed
+          ? _pieceStart[piece]
+          : _pieceStart[piece] + logical - _pieceLogical[piece];
+      if (n != node || off > end) {
+        emit(node, start, math.max(start, end), at);
+        node = n;
+        start = off;
+        end = off + 1;
+        at = _paragraphOffsetOf(logical);
+      } else if (off + 1 > end) {
+        end = off + 1;
+      }
+      final lastOff = fixed ? off : off + b - logical;
+      if (lastOff + 1 > end) end = lastOff + 1;
+      logical = b + 1;
+      piece++;
+    }
+    emit(node, start, math.max(start, end), at);
+  }
+
   int _logicalAt(int offset) {
     if (_logicalCount == 0) return -1;
     final logical = offset - _lowerBound(_ignored, offset);
@@ -638,17 +696,28 @@ final class _Context {
     return declared.isEmpty ? null : declared;
   }
 
+  /// Estilo de medição do estilo [styleIndex] (−1 = o do bloco), com a
+  /// referência a ele (`styleRef`) para a cor (N1).
   TextStyleSpec specOf(int styleIndex, int decoration, String? lang) {
     final key = (styleIndex, decoration, lang);
-    return _specs[key] ??= _buildSpec(styleAt(styleIndex), decoration, lang);
+    return _specs[key] ??= _buildSpec(
+      styleAt(styleIndex),
+      styleIndex >= 0 ? styleIndex : blockStyleIndex,
+      decoration,
+      lang,
+    );
   }
 
-  TextStyleSpec _buildSpec(ComputedStyle s, int decoration, String? lang) {
+  TextStyleSpec _buildSpec(
+    ComputedStyle s,
+    int styleRef,
+    int decoration,
+    String? lang,
+  ) {
     final fontSize = _px(s[PropertyId.fontSize]);
     final weight = s[PropertyId.fontWeight];
     final style = _keyword(s[PropertyId.fontStyle]);
     final lineHeight = s[PropertyId.lineHeight];
-    final color = s[PropertyId.color];
     // Espaçamentos negativos limitados: nenhum avanço de glifo ou de espaço
     // abaixo de 0 (senão a linha teria largura negativa e o texto sairia da
     // caixa dela — Ruling T17b).
@@ -685,7 +754,7 @@ final class _Context {
       },
       decorationLines: decoration,
       decorationStyle: _keyword(s[PropertyId.textDecorationStyle]),
-      color: color is CssColor ? color.argb : 0xFF000000,
+      styleRef: styleRef,
       fontFeatures: _features(s),
       locale: lang,
     );

@@ -1,0 +1,241 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/estimate.dart';
+import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+
+import 'epub_builder.dart';
+import 'layout_fixture.dart' show wordsForLines;
+
+export 'layout_fixture.dart' show wordsForLines;
+
+/// Caminho do capítulo [spine] (0-based) nos livros de [readerBook].
+String readerChapterPath(int spine) => 'OEBPS/ch$spine.xhtml';
+
+/// Caminho da folha do livro de [readerBook].
+const String readerStylePath = 'OEBPS/style.css';
+
+/// Documento XHTML de capítulo com a folha do livro ligada e [body].
+String readerChapter(String body, {String head = ''}) =>
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>c</title>'
+    '<link rel="stylesheet" type="text/css" href="style.css"/>$head</head>'
+    '<body>$body</body></html>';
+
+/// Livro de teste do leitor, sobre o `buildEpub`: [chapters] capítulos
+/// (`OEBPS/ch0.xhtml`, …) de um parágrafo com [linesPerChapter] linhas
+/// ([wordsForLines]) cada, todos ligados à folha `OEBPS/style.css` com
+/// [css].
+///
+/// [body] troca o corpo do capítulo `i` (o padrão é o parágrafo acima);
+/// [spineAttrs] vai no elemento `<spine>` (ex.: `page-progression-direction="rtl"`).
+///
+/// [extra] acrescenta arquivos ao zip (caminho → `String` ou `List<int>`)
+/// ou substitui os gerados (ex.: um capítulo com outro conteúdo). Cada
+/// arquivo novo fora de `META-INF/` entra no manifest com o tipo pela
+/// extensão (`.xhtml`, `.css`, `.png`, `.jpg`, `.svg`, `.otf`, `.ttf`,
+/// `.woff`, `.woff2`); os que não são capítulos não entram no spine.
+Future<EpubBook> readerBook({
+  int chapters = 3,
+  int linesPerChapter = 100,
+  String css = '',
+  Map<String, Object> extra = const {},
+  String Function(int spine)? body,
+  String spineAttrs = '',
+}) {
+  final files = <String, Object>{
+    readerStylePath: css,
+    for (var i = 0; i < chapters; i++)
+      readerChapterPath(i): readerChapter(
+        body?.call(i) ?? '<p>${wordsForLines(linesPerChapter)}</p>',
+      ),
+  };
+  final generated = files.keys.toSet();
+  final manifest = StringBuffer()
+    ..write('<item id="css" href="style.css" media-type="text/css"/>');
+  for (var i = 0; i < chapters; i++) {
+    manifest.write(
+      '<item id="c$i" href="ch$i.xhtml" '
+      'media-type="application/xhtml+xml"/>',
+    );
+  }
+  var n = 0;
+  for (final path in extra.keys) {
+    if (generated.contains(path) || path.startsWith('META-INF/')) continue;
+    if (!path.startsWith('OEBPS/')) continue;
+    final type = _mediaTypeOf(path);
+    if (type == null) continue;
+    manifest.write(
+      '<item id="x${n++}" href="${path.substring('OEBPS/'.length)}" '
+      'media-type="$type"/>',
+    );
+  }
+  files
+    ..addAll(extra)
+    ..['OEBPS/content.opf'] = opf3(
+      manifest: manifest.toString(),
+      spine: [for (var i = 0; i < chapters; i++) '<itemref idref="c$i"/>']
+          .join(),
+      spineAttrs: spineAttrs,
+    );
+  return EpubBook.fromBytes(buildEpub(files));
+}
+
+String? _mediaTypeOf(String path) {
+  final dot = path.lastIndexOf('.');
+  if (dot < 0) return null;
+  return switch (path.substring(dot + 1).toLowerCase()) {
+    'xhtml' => 'application/xhtml+xml',
+    'css' => 'text/css',
+    'png' => 'image/png',
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'svg' => 'image/svg+xml',
+    'otf' => 'font/otf',
+    'ttf' => 'font/ttf',
+    'woff' => 'font/woff',
+    'woff2' => 'font/woff2',
+    _ => null,
+  };
+}
+
+/// Pedido de capítulo visto por [ProbeChapterSource].
+typedef ChapterCall = ({int spine, ChapterPriority priority});
+
+/// [ChapterSource] que repassa a [inner] e registra os pedidos: os de
+/// capítulo ([chapterCalls], com a prioridade), os `focus` ([focusCalls]) e
+/// os `stats` ([statsCalls]). [holdChapter] segura a entrega de um
+/// capítulo até o `Completer` completar (o pedido a [inner] já foi feito);
+/// [holdStats] segura a primeira estatística do `stats()`.
+class ProbeChapterSource implements ChapterSource {
+  /// Sonda sobre [inner].
+  ProbeChapterSource(this.inner);
+
+  /// A fonte real.
+  final ChapterSource inner;
+
+  /// Pedidos de capítulo, em ordem.
+  final List<ChapterCall> chapterCalls = [];
+
+  /// Argumentos de cada `focus`.
+  final List<Set<int>> focusCalls = [];
+
+  /// Quantos `stats()` foram pedidos.
+  int statsCalls = 0;
+
+  /// Capítulos segurados (spine → liberação).
+  final Map<int, Completer<void>> holdChapter = {};
+
+  /// Segura as estatísticas até completar.
+  Completer<void>? holdStats;
+
+  /// Se dado, `languages` lança isto.
+  Object? languagesError;
+
+  /// Capítulos entregues por [chapter], em ordem.
+  final List<int> delivered = [];
+
+  /// Pedidos de paleta (`colors`), em ordem: (capítulo, época).
+  final List<(int, int)> colorsCalls = [];
+
+  /// Ambientes de cada `restyle`, em ordem.
+  final List<StyleEnvironment> restyleEnvironments = [];
+
+  /// Preferências de cada `restyle`, em ordem.
+  final List<ReaderPreferences> restylePreferences = [];
+
+  /// Se dado, todo `restyle` lança isto (depois de registrar o pedido).
+  Object? restyleError;
+
+  /// Se dado, todo `chapter` lança isto (sem pedir ao [inner]).
+  Object? chapterError;
+
+  /// `dispose` foi chamado.
+  bool disposed = false;
+
+  @override
+  Future<ChapterInput> chapter(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    chapterCalls.add((spine: spine, priority: priority));
+    final error = chapterError;
+    if (error != null) throw error;
+    final input = await inner.chapter(spine, priority: priority);
+    final hold = holdChapter[spine];
+    if (hold != null) await hold.future;
+    delivered.add(spine);
+    return input;
+  }
+
+  @override
+  void focus(Set<int> spines) {
+    focusCalls.add(Set.of(spines));
+    inner.focus(spines);
+  }
+
+  @override
+  Stream<(int, ChapterStats)> stats() async* {
+    statsCalls++;
+    final hold = holdStats;
+    if (hold != null) await hold.future;
+    yield* inner.stats();
+  }
+
+  @override
+  Future<ChapterSummary> summary(int spine) => inner.summary(spine);
+
+  @override
+  Future<ChapterColors> colors(int spine, int styleEpoch) {
+    colorsCalls.add((spine, styleEpoch));
+    return inner.colors(spine, styleEpoch);
+  }
+
+  @override
+  Future<Set<String>> languages(int spine) async {
+    final error = languagesError;
+    if (error != null) throw error;
+    return inner.languages(spine);
+  }
+
+  @override
+  Future<int?> nodeOfId(int spine, String id) => inner.nodeOfId(spine, id);
+
+  @override
+  Future<Map<String, ImageSize?>> imageSizes(List<String> paths) =>
+      inner.imageSizes(paths);
+
+  @override
+  Future<Uint8List?> resource(String path) => inner.resource(path);
+
+  @override
+  Future<String?> digest(String path) => inner.digest(path);
+
+  @override
+  Future<RestyleKind> restyle(
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  ) {
+    restyleEnvironments.add(environment);
+    restylePreferences.add(preferences);
+    final error = restyleError;
+    if (error != null) return Future.error(error);
+    return inner.restyle(preferences, environment);
+  }
+
+  @override
+  Stream<Diagnostic> get diagnostics => inner.diagnostics;
+
+  @override
+  Future<void> dispose() {
+    disposed = true;
+    return inner.dispose();
+  }
+}

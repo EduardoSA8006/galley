@@ -1,0 +1,597 @@
+// Rolagem contínua (SP6 §8.5, §8.14.6; Task 19): a vista de rolagem sobre o
+// controller dos fakes, testada direto (sem o `GalleyReader`). Posição do
+// topo visível, troca de faixa, capítulo seguinte agendado antes do fim,
+// restauração na mesma linha, correção acima da viewport sem pulo, camadas
+// do SP7 por faixa, capítulo vazio, rolagem mais rápida que o layout e
+// tamanho mudando ou degenerado.
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/page_geometry.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reader/presentation/galley_reader.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+
+import '../../../support/controller_harness.dart';
+import '../../../support/reader_fixture.dart';
+import '../../../support/scheduler_rig.dart' show kRigCss;
+
+const double _w = 448;
+const double _h = 624;
+
+Widget _host(
+  ControllerHarness h, {
+  List<PageOverlay> overlays = const [],
+  Size size = const Size(_w, _h),
+}) => Directionality(
+  textDirection: TextDirection.ltr,
+  child: Align(
+    alignment: Alignment.topLeft,
+    child: SizedBox(
+      width: size.width,
+      height: size.height,
+      child: GalleyScrollView(controller: h.controller, overlays: overlays),
+    ),
+  ),
+);
+
+Future<EpubBook> _book(
+  WidgetTester tester, {
+  int chapters = 3,
+  int lines = 100,
+  String Function(int spine)? body,
+}) async => (await tester.runAsync(
+  () => readerBook(
+    chapters: chapters,
+    linesPerChapter: lines,
+    css: kRigCss,
+    body: body,
+  ),
+))!;
+
+/// Abre [book] na vista de rolagem. Com [urgentOnly], só fatias urgentes
+/// (o ocioso não pagina o resto do livro); senão, até não haver trabalho.
+Future<ControllerHarness> _open(
+  WidgetTester tester,
+  EpubBook book, {
+  DocumentPosition? at,
+  List<PageOverlay> overlays = const [],
+  bool urgentOnly = false,
+}) async {
+  final h = ControllerHarness(
+    layout: const GalleyLayout(mode: ReadingMode.scroll),
+  )..settler = tester.pump;
+  await tester.pumpWidget(_host(h, overlays: overlays));
+  if (urgentOnly) {
+    h.controller.engineAttach(_w, _h);
+    final f = h.controller.open(book, at: at);
+    for (var i = 0; i < 2000 && h.state.status is! ReaderReady; i++) {
+      await tester.pump();
+      await h.driver.urgentOnly();
+    }
+    await f;
+    await _frames(tester, h, urgentOnly: true);
+  } else {
+    await h.openReady(book, at: at);
+    await _frames(tester, h);
+  }
+  expect(h.state.status, isA<ReaderReady>());
+  return h;
+}
+
+/// Quadros e fatias até assentar.
+Future<void> _frames(
+  WidgetTester tester,
+  ControllerHarness h, {
+  bool urgentOnly = false,
+}) async {
+  for (var i = 0; i < 4; i++) {
+    await tester.pump();
+    if (urgentOnly) {
+      await h.driver.urgentOnly();
+    } else {
+      await h.drain();
+    }
+  }
+  await tester.pump();
+}
+
+Future<void> _close(WidgetTester tester, ControllerHarness h) async {
+  await tester.pumpWidget(const SizedBox());
+  h.controller.dispose();
+  await tester.pump(const Duration(seconds: 1));
+}
+
+ScrollPosition _position(WidgetTester tester) =>
+    tester.state<ScrollableState>(find.byType(Scrollable)).position;
+
+BookPaginator _paginator(ControllerHarness h) =>
+    readerPaginatorOf(h.controller)!;
+
+int _gen(ControllerHarness h) => h.engine.session!.generation;
+
+PageContent _content(ControllerHarness h, PageKey key) {
+  final p = _paginator(h);
+  final n = p.index.firstPageOfChapter(key.spine) + key.local;
+  final content = h.engine.pages!.snapshotOf(key)?.content ?? p.pageIfReady(n);
+  expect(content, isNotNull, reason: 'faixa $key sem conteúdo');
+  return content!;
+}
+
+/// A caixa da linha de [p] em [page].
+LayoutRect? _lineOf(PageContent page, DocumentPosition p) {
+  final rects = rectsForRange(
+    page,
+    p,
+    DocumentPosition(p.spineIndex, p.node, p.offset + 1),
+  );
+  return rects.isEmpty ? null : rects.first;
+}
+
+Map<PageKey, Rect> _geometry(ControllerHarness h) => {
+  for (final (k, r) in h.engine.session!.viewGeometry) k: r,
+};
+
+Future<void> _jump(
+  WidgetTester tester,
+  ControllerHarness h,
+  double pixels, {
+  bool urgentOnly = false,
+}) async {
+  _position(tester).jumpTo(pixels);
+  await _frames(tester, h, urgentOnly: urgentOnly);
+}
+
+/// Camada que registra cada pintura e pinta as caixas de [target].
+final class _RecordingOverlay extends PageOverlay {
+  final ChangeNotifier _repaint = ChangeNotifier();
+  DocumentPosition? target;
+  final List<({DocumentPosition start, Size size, int rects})> calls = [];
+
+  void notify() {
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    _repaint.notifyListeners();
+  }
+
+  @override
+  Listenable get repaint => _repaint;
+
+  @override
+  void paint(Canvas canvas, Size pageSize, PageGeometry geometry) {
+    final t = target;
+    final rects = t == null
+        ? const <Rect>[]
+        : geometry.rectsFor(
+            t,
+            DocumentPosition(t.spineIndex, t.node, t.offset + 1),
+          );
+    calls.add((start: geometry.start, size: pageSize, rects: rects.length));
+    for (final r in rects) {
+      canvas.drawRect(r, Paint()..color = const Color(0x80FF0000));
+    }
+  }
+}
+
+void main() {
+  testWidgets('rolar 300 px: posição = linha no topo; PageChanged(gesture) '
+      'só ao trocar de faixa', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    expect(_position(tester).pixels, 0);
+    final before = h.pageChanges.length;
+
+    await tester.drag(find.byType(GalleyScrollView), const Offset(0, -300));
+    await _frames(tester, h);
+    final px = _position(tester).pixels;
+    expect(px, closeTo(300, 30));
+    final top = h.state.position!;
+    expect(top.spineIndex, 0);
+    expect(top.href, readerChapterPath(0));
+    final page = _content(h, PageKey(0, 0, _gen(h)));
+    final line = _lineOf(page, top)!;
+    // A linha da posição está no topo visível e a posição é o começo dela.
+    expect(line.top, lessThanOrEqualTo(px + 1));
+    expect(line.bottom, greaterThan(px + 1));
+    expect(line.left, closeTo(page.clip.left, 0.5));
+    expect(
+      h.events.whereType<ReaderInteraction>().map((e) => e.kind),
+      contains(InteractionKind.scroll),
+    );
+    // A faixa do topo não mudou: sem evento.
+    expect(h.pageChanges, hasLength(before));
+
+    await tester.drag(find.byType(GalleyScrollView), const Offset(0, -400));
+    await _frames(tester, h);
+    expect(_position(tester).pixels, greaterThan(_h));
+    expect(h.pageChanges, hasLength(before + 1));
+    expect(h.pageChanges.last.origin, PageChangeOrigin.gesture);
+    expect(h.currentPage, PageKey(0, 1, _gen(h)));
+    await _close(tester, h);
+  });
+
+  testWidgets('pixel monotônico ao atravessar o fim do capítulo 0; o 1 é '
+      'paginado antes de a rolagem chegar ao fim do 0', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book, urgentOnly: true);
+    final p = _paginator(h);
+    final extent0 = p.scrollExtentOf(0)!;
+    bool? readyWhenEndVisible;
+    var ready1 = p.index.isComplete(1);
+    var last = h.state.position!;
+    for (var px = 50.0; px <= extent0 + 400; px += 50) {
+      await _jump(tester, h, px, urgentOnly: true);
+      expect(_position(tester).pixels, px, reason: 'pulo em $px');
+      final pos = h.state.position!;
+      expect(pos >= last, isTrue, reason: '$pos < $last em $px');
+      last = pos;
+      // O fim do 0 entrou na tela: o 1 já estava paginado no passo
+      // anterior (só com as fatias urgentes da leitura).
+      if (readyWhenEndVisible == null && px + _h > extent0) {
+        readyWhenEndVisible = ready1;
+      }
+      ready1 = p.index.isComplete(1);
+    }
+    expect(readyWhenEndVisible, isTrue);
+    expect(last.spineIndex, 1);
+    // Faixas contínuas: a primeira do 1 começa onde o 0 acaba.
+    final px = _position(tester).pixels;
+    final rect = _geometry(h)[PageKey(1, 0, _gen(h))]!;
+    expect(rect.top, closeTo(extent0 - px, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('restaurar open(at: meio do capítulo 1): mesmo nó, a linha '
+      'dele no topo', (tester) async {
+    final book = await _book(tester);
+    final a = await _open(tester, book);
+    final pa = _paginator(a);
+    final s = pa.positionOf(pa.index.firstPageOfChapter(1) + 2);
+    final at = DocumentPosition(
+      1,
+      s.node,
+      s.offset + 5,
+      href: readerChapterPath(1),
+    );
+    await _close(tester, a);
+
+    final h = await _open(tester, book, at: at);
+    final pos = h.state.position!;
+    expect(pos.spineIndex, 1);
+    expect(pos.node, at.node);
+    // Exata: o salto não recua ao começo da linha.
+    expect(pos, at);
+    final key = h.currentPage!;
+    final page = _content(h, key);
+    final lineAt = _lineOf(page, at)!;
+    expect(_lineOf(page, pos)!.top, closeTo(lineAt.top, 0.01));
+    final rect = _geometry(h)[key]!;
+    expect(rect.top + lineAt.top, closeTo(0, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('correção acima da viewport durante a leitura: a linha do '
+      'topo fica no mesmo pixel', (tester) async {
+    // O capítulo 0 é longo: as fatias urgentes da abertura não o terminam.
+    final book = await _book(
+      tester,
+      body: (i) => '<p>${wordsForLines(i == 0 ? 4000 : 100)}</p>',
+    );
+    final h = await _open(
+      tester,
+      book,
+      at: DocumentPosition(2, 0, 0, href: readerChapterPath(2)),
+      urgentOnly: true,
+    );
+    final p = _paginator(h);
+    expect(p.index.isComplete(0), isFalse);
+    await tester.drag(find.byType(GalleyScrollView), const Offset(0, -100));
+    await _frames(tester, h, urgentOnly: true);
+    final px0 = _position(tester).pixels;
+    final top0 = h.state.position!;
+    final key = h.currentPage!;
+    expect(key.spine, 2);
+    final rect0 = _geometry(h)[key]!;
+
+    await _frames(tester, h);
+    expect(p.index.isComplete(0), isTrue);
+    expect(p.index.isComplete(1), isTrue);
+    expect((_position(tester).pixels - px0).abs(), greaterThan(1));
+    expect(h.state.position, top0);
+    expect(_geometry(h)[key]!.top, closeTo(rect0.top, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('camada do SP7: pinta as caixas na faixa certa', (tester) async {
+    final book = await _book(tester);
+    final overlay = _RecordingOverlay();
+    final h = await _open(tester, book, overlays: [overlay]);
+    await _jump(tester, h, 300);
+    final p = _paginator(h);
+    final strip1 = _content(h, PageKey(0, 1, _gen(h)));
+    overlay
+      ..target = positionAtPoint(strip1, strip1.clip.left + 1, 300)
+      ..calls.clear()
+      ..notify();
+    await tester.pump();
+    final starts = {for (final c in overlay.calls) c.start};
+    expect(starts, containsAll([p.positionOf(0), p.positionOf(1)]));
+    for (final c in overlay.calls) {
+      expect(c.size, const Size(_w, _h));
+      expect(c.rects > 0, c.start == p.positionOf(1), reason: '$c');
+    }
+    // Sem mudança, rolar não regrava as faixas (as camadas são reusadas).
+    overlay.calls.clear();
+    _position(tester).jumpTo(310);
+    await tester.pump();
+    expect(overlay.calls, isEmpty);
+    await _close(tester, h);
+  });
+
+  testWidgets('capítulo de 0 páginas no meio: a rolagem passa sem faixa '
+      'vazia nem exceção', (tester) async {
+    final book = await _book(
+      tester,
+      body: (i) => i == 1 ? '' : '<p>${wordsForLines(100)}</p>',
+    );
+    final h = await _open(tester, book);
+    final p = _paginator(h);
+    expect(p.index.pageCountOf(1), 0);
+    final extent0 = p.scrollExtentOf(0)!;
+    final last0 = p.index.pageCountOf(0) - 1;
+    for (var px = 0.0; px <= extent0 + 600; px += 150) {
+      await _jump(tester, h, px);
+      expect(tester.takeException(), isNull);
+      final geometry = _geometry(h);
+      expect(geometry.keys.where((k) => k.spine == 1), isEmpty);
+      final a = geometry[PageKey(0, last0, _gen(h))];
+      final b = geometry[PageKey(2, 0, _gen(h))];
+      if (a != null && b != null) expect(b.top, closeTo(a.bottom, 0.5));
+    }
+    expect(h.state.position!.spineIndex, 2);
+    await _close(tester, h);
+  });
+
+  testWidgets('rolagem mais rápida que o layout: fundo sem exceção, o '
+      'capítulo alcançado é paginado e mostrado', (tester) async {
+    final book = await _book(tester, chapters: 4);
+    final h = await _open(tester, book, urgentOnly: true);
+    final p = _paginator(h);
+    expect(p.index.isStarted(3), isFalse);
+    final max = _position(tester).maxScrollExtent;
+    await _jump(tester, h, max, urgentOnly: true);
+    expect(tester.takeException(), isNull);
+    await _frames(tester, h, urgentOnly: true);
+    expect(p.index.isComplete(3), isTrue);
+    expect(_geometry(h).keys.where((k) => k.spine == 3), isNotEmpty);
+    expect(h.state.position!.spineIndex, 3);
+    await _close(tester, h);
+  });
+
+  testWidgets('tamanho mudando (rotação) e degenerado: a linha do topo '
+      'fica no topo', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    await _jump(tester, h, 1000);
+    final top = h.state.position!;
+
+    // Rotação.
+    await tester.pumpWidget(_host(h, size: const Size(_h, _w)));
+    h.controller.engineAttach(_h, _w);
+    await _frames(tester, h);
+    expect(tester.takeException(), isNull);
+    var pos = h.state.position!;
+    expect(pos.spineIndex, top.spineIndex);
+    expect(pos.node, top.node);
+    var key = h.currentPage!;
+    expect(key.generation, greaterThan(0));
+    var line = _lineOf(_content(h, key), top)!;
+    expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    // As linhas mudaram: a posição agora é o começo da linha no topo.
+    final rotated = pos;
+
+    // Degenerado: altura 0 (nada quebra) e de volta.
+    await tester.pumpWidget(_host(h, size: const Size(_w, 0)));
+    h.controller.engineAttach(_w, 0);
+    await _frames(tester, h);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(_host(h));
+    h.controller.engineAttach(_w, _h);
+    await _frames(tester, h);
+    expect(tester.takeException(), isNull);
+    pos = h.state.position!;
+    expect(pos.node, rotated.node);
+    key = h.currentPage!;
+    line = _lineOf(_content(h, key), rotated)!;
+    expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('três rotações seguidas mantêm a posição exata', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    await _jump(tester, h, 1000);
+    final top = h.state.position!;
+    var size = const Size(_w, _h);
+    for (var i = 0; i < 3; i++) {
+      size = Size(size.height, size.width);
+      await tester.pumpWidget(_host(h, size: size));
+      h.controller.engineAttach(size.width, size.height);
+      await _frames(tester, h);
+      expect(tester.takeException(), isNull);
+      expect(h.state.position, top, reason: 'rotação ${i + 1}');
+      final key = h.currentPage!;
+      final line = _lineOf(_content(h, key), top)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    }
+    await _close(tester, h);
+  });
+
+  testWidgets('salto sem o conteúdo da faixa espera por ele (não cai no '
+      'topo da faixa)', (tester) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    final p = _paginator(h);
+    final s = p.positionOf(p.index.firstPageOfChapter(1) + 2);
+    final target = DocumentPosition(1, s.node, s.offset + 5);
+    final view = tester.state<State<GalleyScrollView>>(
+      find.byType(GalleyScrollView),
+    );
+    // A loja e o paginador "esquecem" o conteúdo até a liberação.
+    debugHideStripContent(view, true);
+    await h.run(() => h.controller.goTo(target));
+    await _frames(tester, h);
+    expect(h.state.position, target);
+    debugHideStripContent(view, false);
+    // O snapshot "chega": a loja avisa e a vista refaz o layout.
+    debugPagesChanged(view);
+    await _frames(tester, h);
+    expect(h.state.position, target);
+    final key = h.currentPage!;
+    final line = _lineOf(_content(h, key), target)!;
+    expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('goTo: rola até a posição e o topo vem com origem program', (
+    tester,
+  ) async {
+    final book = await _book(tester);
+    final h = await _open(tester, book);
+    final p = _paginator(h);
+    final s = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+    final target = DocumentPosition(2, s.node, s.offset + 3);
+    final before = h.pageChanges.length;
+    await h.run(() => h.controller.goTo(target));
+    await _frames(tester, h);
+    final pos = h.state.position!;
+    expect(pos.spineIndex, 2);
+    expect(pos.node, target.node);
+    expect(h.pageChanges.length, greaterThan(before));
+    expect(
+      h.pageChanges.skip(before).map((e) => e.origin),
+      everyElement(PageChangeOrigin.program),
+    );
+    final key = h.currentPage!;
+    final line = _lineOf(_content(h, key), target)!;
+    expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+    await _close(tester, h);
+  });
+
+  testWidgets('relayout sem interação (a área cresce antes do '
+      'reconfigure) não cancela um goTo pendente nem vira '
+      'PageChanged(gesture)', (tester) async {
+    final book = await _book(tester, chapters: 4);
+    final h = await _open(tester, book);
+    // A borda entre as faixas 0 e 1 a 50 px do pé da área (a superfície
+    // de teste tem 600 px de altura).
+    await _jump(tester, h, _h - 550);
+    final gestures = h.pageChanges
+        .where((e) => e.origin == PageChangeOrigin.gesture)
+        .length;
+    final keys = h.engine.session!.viewGeometry.length;
+    // O app pede o capítulo 2 (pendente até as fatias montarem a página).
+    final target = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+    var done = false;
+    final f = h.controller.goTo(target).whenComplete(() => done = true);
+    // A área encolhe: o sliver refaz o layout e a faixa 1 sai da tela, sem
+    // gesto nenhum (o tamanho novo ainda não chegou ao controller).
+    await tester.pumpWidget(_host(h, size: const Size(_w, 500)));
+    await tester.pump();
+    expect(h.engine.session!.viewGeometry.length, lessThan(keys));
+    expect(
+      h.pageChanges.where((e) => e.origin == PageChangeOrigin.gesture),
+      hasLength(gestures),
+      reason: 'nenhum gesto',
+    );
+    for (var i = 0; i < 2000 && !done; i++) {
+      await tester.pump();
+      await h.driver.pump();
+    }
+    await f;
+    await _frames(tester, h);
+    expect(h.state.position!.spineIndex, 2, reason: 'o goTo valeu');
+    await _close(tester, h);
+  });
+
+  group('GalleyReader em modo rolagem', () {
+    Widget reader(ControllerHarness h, List<Offset> taps) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: _w,
+          height: _h,
+          child: GalleyReader(controller: h.controller, onTap: taps.add),
+        ),
+      ),
+    );
+
+    testWidgets('abrir, rolar, goTo e trocar paginado ↔ rolagem mantendo a '
+        'posição', (tester) async {
+      final book = await _book(tester);
+      final h = ControllerHarness(
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      )..settler = tester.pump;
+      final taps = <Offset>[];
+      await tester.pumpWidget(reader(h, taps));
+      // O GalleyReader mede a área e a informa (o open esperava por ela).
+      final open = h.controller.open(book);
+      await h.untilReady();
+      await open;
+      await _frames(tester, h);
+      expect(find.byType(GalleyScrollView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Rolar.
+      await tester.drag(find.byType(GalleyReader), const Offset(0, -700));
+      await _frames(tester, h);
+      expect(h.currentPage, PageKey(0, 1, _gen(h)));
+      expect(h.pageChanges.last.origin, PageChangeOrigin.gesture);
+
+      // Toque vai ao app.
+      await tester.tapAt(const Offset(200, 300));
+      await _frames(tester, h);
+      expect(taps, [const Offset(200, 300)]);
+
+      // goTo: a posição exata, com a linha no topo.
+      final p = _paginator(h);
+      final s = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+      final target = DocumentPosition(2, s.node, s.offset + 7);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(h.state.position, target);
+      var key = h.currentPage!;
+      var line = _lineOf(_content(h, key), target)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+
+      // Rolagem → paginado: a página na tela mostra a posição.
+      h.controller.layout = const GalleyLayout();
+      await _frames(tester, h);
+      await tester.pump();
+      expect(find.byType(GalleyScrollView), findsNothing);
+      expect(h.showing(target), isTrue);
+      expect(tester.takeException(), isNull);
+
+      // Paginado → rolagem: de volta à mesma posição, linha no topo.
+      h.controller.layout = const GalleyLayout(mode: ReadingMode.scroll);
+      await _frames(tester, h);
+      await tester.pump();
+      await _frames(tester, h);
+      expect(find.byType(GalleyScrollView), findsOneWidget);
+      expect(h.state.position, target);
+      key = h.currentPage!;
+      line = _lineOf(_content(h, key), target)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+      expect(tester.takeException(), isNull);
+      await _close(tester, h);
+    });
+  });
+}

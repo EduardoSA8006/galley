@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -37,7 +38,7 @@ PageContent _copy(
     ...extraPositions,
   ],
   clip: p.clip,
-  background: p.background,
+  styleEpoch: p.styleEpoch,
   start: p.start,
 );
 
@@ -390,7 +391,7 @@ void main() {
             ],
             positions: p.positions,
             clip: p.clip,
-            background: p.background,
+            styleEpoch: p.styleEpoch,
             start: p.start,
           ),
       ];
@@ -422,7 +423,7 @@ void main() {
           ],
           positions: p.positions,
           clip: p.clip,
-          background: p.background,
+          styleEpoch: p.styleEpoch,
           start: p.start,
         ),
       ];
@@ -494,7 +495,14 @@ void main() {
           ),
       ];
       expect(decos.first.sides[0].width, 44);
-      expect(decos.first.background, 0xFFEEEEEE);
+      expect(decos.first.hasBackground, isTrue);
+      expect(
+        ChapterColors.of(
+          c.styled,
+          tree: c.document.tree,
+        ).background(decos.first.styleRef),
+        0xFFEEEEEE,
+      );
     });
 
     test('F3: linha de baixo de tabela colapsada no fim do capítulo', () {
@@ -546,10 +554,11 @@ void main() {
           start.rect.width,
           start.rect.height + end.rect.height,
         ),
-        start.background,
+        start.hasBackground,
         [start.sides[0], start.sides[1], end.sides[2], start.sides[3]],
         start.radii,
         node: div,
+        styleRef: start.styleRef,
       );
       final pages = [
         PageContent(
@@ -559,7 +568,7 @@ void main() {
           ],
           positions: first.positions,
           clip: first.clip,
-          background: first.background,
+          styleEpoch: first.styleEpoch,
           start: first.start,
         ),
       ];
@@ -963,17 +972,18 @@ void main() {
               if (i is BoxDecorationItem && i.node == div)
                 BoxDecorationItem(
                   i.rect.translate(p.clip.right + 10, 0),
-                  i.background,
+                  i.hasBackground,
                   i.sides,
                   i.radii,
                   node: i.node,
+                  styleRef: i.styleRef,
                 )
               else
                 i,
           ],
           positions: p.positions,
           clip: p.clip,
-          background: p.background,
+          styleEpoch: p.styleEpoch,
           start: p.start,
         ),
       ];
@@ -1680,10 +1690,11 @@ void main() {
               for (final i in p.items.whereType<BoxDecorationItem>())
                 BoxDecorationItem(
                   i.rect.translate(p.clip.width - 5, 0),
-                  i.background,
+                  i.hasBackground,
                   i.sides,
                   i.radii,
                   node: i.node,
+                  styleRef: i.styleRef,
                 ),
             ],
           ),
@@ -1744,10 +1755,11 @@ void main() {
     BoxDecorationItem moved(BoxDecorationItem d, double top, double height) =>
         BoxDecorationItem(
           LayoutRect(d.rect.left, top, d.rect.width, height),
-          d.background,
+          d.hasBackground,
           d.sides,
           d.radii,
           node: d.node,
+          styleRef: d.styleRef,
         );
 
     test('caixa com fundo partida no pé: sem falha no layout real', () {
@@ -1867,10 +1879,11 @@ void main() {
                 if (it is BoxDecorationItem && it.node == div)
                   BoxDecorationItem(
                     it.rect,
-                    it.background,
-                    [const BorderSide(0, 0, -1), ...it.sides.skip(1)],
+                    it.hasBackground,
+                    [BorderSide.none, ...it.sides.skip(1)],
                     it.radii,
                     node: it.node,
+                    styleRef: it.styleRef,
                   ),
             ],
           ),
@@ -1908,10 +1921,11 @@ void main() {
 
     BoxDecorationItem withoutTop(BoxDecorationItem d) => BoxDecorationItem(
       d.rect,
-      d.background,
+      d.hasBackground,
       [BorderSide.none, ...d.sides.skip(1)],
       d.radii,
       node: d.node,
+      styleRef: d.styleRef,
     );
 
     test('Fix round 3: corte HORIZONTAL dentro da caixa não isenta a perda '
@@ -2103,6 +2117,53 @@ void main() {
       // aparece.
       final a = shifted(p, p.clip.bottom - h / 2 - 0.1);
       expect(_kinds(_check(c, [a, a])), contains(ConservationKind.textHole));
+    });
+  });
+
+  group('SP6: cores pela paleta do capítulo', () {
+    const body =
+        '<p>a</p><div style="background-color:#ff0;border:2px solid #00f">'
+        '<p>b</p></div>';
+
+    test('paleta do próprio capítulo: sem falha', () {
+      final (:c, :out) = _layout(body);
+      final r = checkConservation(
+        tree: c.document.tree,
+        styled: c.styled,
+        pages: out.pages,
+        diagnostics: out.diagnostics,
+        documentPath: c.document.path,
+        colors: ChapterColors.of(c.styled, tree: c.document.tree),
+      );
+      expect(r.violations, isEmpty, reason: r.describe());
+    });
+
+    test('paleta adulterada (fundo de outra cor): acusa', () {
+      final (:c, :out) = _layout(body);
+      final other = chapter(body.replaceAll('#ff0', '#f0f'), css: _css).styled;
+      final r = checkConservation(
+        tree: c.document.tree,
+        styled: c.styled,
+        pages: out.pages,
+        diagnostics: out.diagnostics,
+        documentPath: c.document.path,
+        colors: ChapterColors.of(other, tree: c.document.tree),
+      );
+      expect(_kinds(r), [ConservationKind.decorationMissing]);
+    });
+
+    test('paleta adulterada (borda de outra cor): acusa', () {
+      final (:c, :out) = _layout(body);
+      final other = chapter(body.replaceAll('#00f', '#0f0'), css: _css).styled;
+      final r = checkConservation(
+        tree: c.document.tree,
+        styled: c.styled,
+        pages: out.pages,
+        diagnostics: out.diagnostics,
+        documentPath: c.document.path,
+        colors: ChapterColors.of(other, tree: c.document.tree),
+      );
+      expect(_kinds(r), [ConservationKind.decorationMissing]);
     });
   });
 }

@@ -22,8 +22,8 @@ enum ReadingMode {
   /// contínua (sem regras de fragmentação: quebra forçada vira espaço de
   /// 2em da fonte da raiz — F-24 —, floats não são adiados) e cortado, só
   /// para virtualização, em faixas da altura da tela com bordas
-  /// invisíveis; capítulos seguidos ficam separados por
-  /// [kScrollChapterGap].
+  /// invisíveis; capítulos seguidos ficam separados por um espaço de
+  /// 48 px.
   scroll,
 }
 

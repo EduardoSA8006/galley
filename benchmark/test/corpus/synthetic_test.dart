@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:galley/galley.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley_benchmark/src/corpus/synthetic.dart';
 import 'package:test/test.dart';
 

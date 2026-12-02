@@ -1,0 +1,998 @@
+/// O view model público do leitor (SP6 §8.2, §8.6, §8.7, §8.14; Task 17):
+/// abre o livro, publica o estado e os eventos, navega e troca
+/// preferências e layout. O motor fica atrás dele, em tipos internos:
+/// paginador, agendador e estimativa ligados ao worker, a [ReaderSession]
+/// (o que se lê) e a [PageStore] (o que se guarda e se monta), reunidos
+/// para os widgets no [ReaderEngine] (`readerEngineOf`).
+library;
+
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect;
+
+import 'package:flutter/foundation.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/core/diagnostics/limited_diagnostic_sink.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
+import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
+import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/font_registry.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
+import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
+import 'package:galley/src/features/reader/data/image_cache.dart';
+import 'package:galley/src/features/reader/data/isolate_chapter_source.dart';
+import 'package:galley/src/features/reader/data/paginator_factory.dart';
+import 'package:galley/src/features/reader/data/scheduler_frame_driver.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/estimate_job.dart';
+import 'package:galley/src/features/reader/domain/frame_driver.dart';
+import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/saved_position.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/style/domain/preference_validation.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:meta/meta.dart' show experimental;
+
+/// Cria a fonte de capítulos de um livro (o worker).
+typedef ChapterSourceFactory = Future<ChapterSource> Function(
+  EpubBook book,
+  ReaderPreferences preferences,
+  StyleEnvironment environment,
+);
+
+Future<ChapterSource> _spawnWorker(
+  EpubBook book,
+  ReaderPreferences preferences,
+  StyleEnvironment environment,
+) => IsolateChapterSource.spawn(
+  book,
+  preferences: preferences,
+  environment: environment,
+);
+
+/// As dependências trocáveis (só os testes trocam).
+final class _Deps {
+  const _Deps({
+    this.measurer,
+    this.driver,
+    this.paintFactory,
+    this.sourceFactory,
+    this.clock,
+    this.hyphenators,
+    this.fontLoader,
+    this.fontCache,
+  });
+
+  final TextMeasurer? measurer;
+  final FrameDriver? driver;
+  final PaintParagraphFactory? paintFactory;
+  final ChapterSourceFactory? sourceFactory;
+  final LayoutClock? clock;
+  final HyphenatorPool? hyphenators;
+  final FontLoader? fontLoader;
+  final FontLoadCache? fontCache;
+}
+
+/// O livro aberto e o motor montado sobre ele.
+final class _Book {
+  _Book({
+    required this.token,
+    required this.book,
+    required this.source,
+    required this.paginator,
+    required this.scheduler,
+    required this.store,
+    required this.session,
+    required this.estimate,
+    required this.pictures,
+    required this.images,
+    required this.newProvider,
+    required this.preferences,
+    required this.environment,
+  });
+
+  final int token;
+  final EpubBook book;
+  final ChapterSource source;
+  final BookPaginator paginator;
+  final LayoutScheduler scheduler;
+  final PageStore store;
+  final ReaderSession session;
+  final EstimateJob estimate;
+  final PagePictureCache pictures;
+  final DecodedImageCache images;
+  final List<StreamSubscription<Object?>> subscriptions = [];
+
+  /// Um provedor de capítulos novo sobre a fonte, com as amarrações do
+  /// paginador (prioridade, falha fatal, paletas).
+  final ChapterProvider Function() newProvider;
+
+  /// O provedor do estilo atual dado ao paginador (`null`: o com que ele
+  /// nasceu). Depois de um `restyle` de métricas, um novo (as pré-buscas
+  /// do antigo são do estilo velho); depois de um só de cor, o mesmo serve.
+  ChapterProvider? provider;
+
+  /// Preferências e ambiente do último `restyle` aplicado ao worker.
+  ReaderPreferences preferences;
+  StyleEnvironment environment;
+
+  int generation = 0;
+  int colorGeneration = 0;
+
+  /// A configuração de cada geração de layout que ainda pode estar na tela
+  /// (a vista segue a geração mostrada até a nova ficar pronta).
+  final Map<int, LayoutConfig> configs = {};
+
+  bool failed = false;
+}
+
+/// Tentativas seguidas de aplicar preferências/layout que caem sem ser
+/// fatais (`WorkerFailedException(fatal: false)`) antes de o leitor falhar
+/// com `ReaderFailed`.
+@internal
+const int kMaxChangeAttempts = 3;
+
+/// Recuo antes da primeira nova tentativa; dobra a cada falha seguida.
+@internal
+const Duration kChangeRetryDelay = Duration(milliseconds: 100);
+
+/// O controller do leitor: um livro aberto por vez, estado imutável
+/// ([value], [ReaderState]) e eventos ([events]).
+///
+/// - [open]: o estado vai a `opening`; a posição salva é conferida com o
+///   spine (`href`; item ausente → início do capítulo mais próximo com
+///   `reader.positionMismatch`). Sem o tamanho da área do leitor (o
+///   `GalleyReader` o informa), a abertura espera por ele. Com a página
+///   pedida e os parágrafos de pintura dela prontos → `ready` e um
+///   `PageChanged` (`restore` com posição salva, senão `program`).
+/// - Navegação ([next], [previous], [goTo], [goToSpine], [goToTocEntry]):
+///   a página atual fica na tela até a pedida estar pronta; depois de
+///   cerca de 300 ms, `isRepaginating`. Pedidos antes de a página
+///   ficar pronta se fundem (vale o último). Na borda do livro, nada.
+/// - [preferences] e [layout]: inválidas viram `reader.invalidPreference`;
+///   só cor → o layout fica e as cores trocam por fatias (o `Picture`
+///   antigo fica na tela até o novo); o resto repagina mantendo a posição.
+/// - Falhas: só `GalleyException` chega ao estado (`ReaderFailed`); o
+///   recuperável vira diagnóstico (no máximo 20 por código, mais um
+///   resumo no [dispose] ou no próximo [open]).
+class GalleyController extends ChangeNotifier
+    implements ValueListenable<ReaderState> {
+  /// Controller com [layout], [preferences], os diagnósticos em
+  /// [diagnostics] e o gancho de decodificação de imagens [imageDecoder].
+  GalleyController({
+    GalleyLayout layout = const GalleyLayout(),
+    ReaderPreferences preferences = ReaderPreferences.none,
+    DiagnosticSink? diagnostics,
+    GalleyImageDecoder? imageDecoder,
+  }) : this._(
+         layout: layout,
+         preferences: preferences,
+         diagnostics: diagnostics,
+         imageDecoder: imageDecoder,
+         deps: const _Deps(),
+       );
+
+  GalleyController._({
+    required this._layout,
+    required ReaderPreferences preferences,
+    required DiagnosticSink? diagnostics,
+    required this._imageDecoder,
+    required this._deps,
+  }) : _sink = LimitedDiagnosticSink(
+         _SafeSink(diagnostics ?? const NullDiagnosticSink()),
+       ) {
+    _preferences = sanitizePreferences(preferences, _sink);
+    _engine = ReaderEngine(
+      onViewport: _attachViewport,
+      paintContext: _paintContextFor(_preferences),
+    );
+  }
+
+  GalleyLayout _layout;
+  late ReaderPreferences _preferences;
+  final LimitedDiagnosticSink _sink;
+  final GalleyImageDecoder? _imageDecoder;
+  final _Deps _deps;
+  late final ReaderEngine _engine;
+
+  ReaderState _value = ReaderState.initial;
+  final StreamController<ReaderEvent> _events =
+      StreamController<ReaderEvent>.broadcast();
+
+  _Book? _book;
+
+  /// Conta as aberturas: o trabalho de uma abertura superada (outro
+  /// `open` ou `dispose`) é largado.
+  int _token = 0;
+
+  /// Completa quando a abertura em andamento sai de `opening` (ou foi
+  /// superada, ou espera o tamanho).
+  Completer<void>? _opening;
+
+  /// Completa quando a sessão da abertura em andamento existe (ou a
+  /// abertura acabou sem ela).
+  Completer<void>? _sessionCreated;
+
+  /// Completa quando chega um tamanho útil (ver [_usable]).
+  Completer<void>? _viewportArrived;
+
+  double _width = double.nan;
+  double _height = double.nan;
+  double _dpr = 1;
+  bool _hasViewport = false;
+
+  /// Há tamanho informado e a área de conteúdo dele, com o layout em
+  /// vigor, é útil (`kMinUsableContentExtent`).
+  bool get _usable =>
+      _hasViewport &&
+      hasUsableContentArea(layoutConfigOf(_layout, _width, _height));
+
+  void _completeArrival() {
+    final arrived = _viewportArrived;
+    _viewportArrived = null;
+    if (arrived != null && !arrived.isCompleted) arrived.complete();
+  }
+
+  /// Conta os pedidos de navegação (um `goToTocEntry` que espera o worker
+  /// é largado se outro pedido chegou).
+  int _navigation = 0;
+
+  bool _changesRunning = false;
+  bool _changesDirty = false;
+
+  /// Falhas não fatais seguidas ao aplicar mudanças (zera num sucesso).
+  int _changeFailures = 0;
+
+  /// Nova tentativa agendada depois de uma falha não fatal.
+  Timer? _changeRetry;
+  bool _disposed = false;
+
+  /// O estado atual.
+  @override
+  ReaderState get value => _value;
+
+  /// Trocas de página e interações (assíncronos).
+  Stream<ReaderEvent> get events => _events.stream;
+
+  /// As preferências em vigor (já validadas).
+  ReaderPreferences get preferences => _preferences;
+
+  /// Troca as preferências: valores inválidos (não finitos, tamanho ≤ 0)
+  /// são descartados com `reader.invalidPreference`; trocas seguidas se
+  /// fundem (vale a última).
+  set preferences(ReaderPreferences value) {
+    if (_disposed) return;
+    final sanitized = sanitizePreferences(value, _sink);
+    if (sanitized == _preferences) return;
+    _preferences = sanitized;
+    if (_book == null) _engine.paintContext = _paintContextFor(sanitized);
+    _requestChanges();
+  }
+
+  /// O layout em vigor.
+  GalleyLayout get layout => _layout;
+
+  /// Troca o layout (modo, margens, …): repagina mantendo a posição.
+  set layout(GalleyLayout value) {
+    if (_disposed || value == _layout) return;
+    _layout = value;
+    if (_usable) _completeArrival();
+    _requestChanges();
+  }
+
+  // --------------------------------------------------------------- abrir
+
+  /// Abre [book] na posição [at] (salva por `DocumentPosition.toJson`), ou
+  /// no início. Descarta o livro anterior (o [book] continua do app: não é
+  /// fechado aqui). Completa quando o leitor fica pronto ou falha — ou
+  /// logo, se a área do leitor ainda não tem tamanho (a abertura continua
+  /// quando o `GalleyReader` o informar).
+  Future<void> open(EpubBook book, {DocumentPosition? at}) {
+    if (_disposed) return Future.value();
+    _closeBook();
+    final token = ++_token;
+    _navigation++;
+    final hrefs = [for (final s in book.spine.items) s.item.path];
+    final DocumentPosition anchor;
+    if (at != null) {
+      anchor = resolveSavedPosition(at, hrefs, sink: _sink).position;
+    } else {
+      anchor = DocumentPosition(0, 0, 0, href: hrefs.firstOrNull);
+    }
+    final origin = at != null
+        ? PageChangeOrigin.restore
+        : PageChangeOrigin.program;
+    final opening = _opening = Completer<void>();
+    _sessionCreated = Completer<void>();
+    _setValue(
+      ReaderState(
+        status: const ReaderOpening(),
+        position: hrefs.isEmpty ? null : anchor,
+      ),
+    );
+    unawaited(_start(token, book, anchor, origin));
+    return opening.future;
+  }
+
+  Future<void> _start(
+    int token,
+    EpubBook book,
+    DocumentPosition anchor,
+    PageChangeOrigin origin,
+  ) async {
+    // Os desta abertura (um `open` seguinte cria outros).
+    final created = _sessionCreated;
+    try {
+      while (!_usable) {
+        // Sem tamanho útil: o open devolve e a abertura espera o primeiro.
+        _completeOpening(token);
+        final arrived = _viewportArrived ??= Completer<void>();
+        await arrived.future;
+        if (_stale(token)) return;
+      }
+      final preferences = _preferences;
+      final config = layoutConfigOf(_layout, _width, _height);
+      final environment = _environmentOf(config, preferences);
+      final ChapterSource source;
+      try {
+        source = await (_deps.sourceFactory ?? _spawnWorker)(
+          book,
+          preferences,
+          environment,
+        );
+      } on GalleyException catch (e) {
+        if (!_stale(token)) _fail(token, e);
+        return;
+      } on Object catch (e) {
+        if (!_stale(token)) {
+          _fail(
+            token,
+            WorkerFailedException('O worker não pôde ser criado: $e'),
+          );
+        }
+        return;
+      }
+      if (_stale(token)) {
+        unawaited(_quietly(source.dispose()));
+        return;
+      }
+      _mount(token, book, source, config, preferences, environment);
+      final b = _book!;
+      // Os ouvintes do estado podem fechar o livro já na primeira
+      // publicação.
+      b.session.start(anchor, origin: origin);
+      if (created != null && !created.isCompleted) created.complete();
+      if (_stale(token)) return;
+      unawaited(b.estimate.start().catchError((Object _) {}));
+      // O tamanho, as preferências ou o layout mudaram durante a criação.
+      _requestChanges();
+    } finally {
+      // Sem sessão (falhou ou foi superada): quem esperava por ela segue.
+      if (created != null && !created.isCompleted) created.complete();
+    }
+  }
+
+  /// Monta paginador, agendador, estimativa, loja e sessão sobre [source]
+  /// (a amarração da Task 16: o paginador lê a prioridade do agendador).
+  void _mount(
+    int token,
+    EpubBook book,
+    ChapterSource source,
+    LayoutConfig config,
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  ) {
+    final clock = _deps.clock ?? StopwatchClock();
+    final measurer = _deps.measurer ?? const FlutterTextMeasurer();
+    final pool = _deps.hyphenators ?? HyphenatorPool.process;
+    late final LayoutScheduler scheduler;
+    late final PageStore store;
+    final pictures = PagePictureCache(sink: _sink);
+    final images = DecodedImageCache(
+      read: source.resource,
+      decoder: _imageDecoder,
+      mediaTypeOf: (path) => book.manifestItemByPath(path)?.mediaType,
+      sink: _sink,
+    );
+    ChapterProvider provider() => chapterProviderOver(
+      source,
+      pool,
+      priorityOf: (s) => scheduler.priorityOf(s),
+      onFatal: (e) => _fail(token, e),
+      onInput: (s, input) => store.rememberInput(s, input),
+      // A época de uma pré-busca descartada não pôs página nenhuma.
+      release: source is SupervisedChapterSource ? source.release : null,
+      chapterCount: book.spine.items.length,
+      sink: _sink,
+    );
+    final paginator = buildPaginator(
+      book: book,
+      source: source,
+      pool: pool,
+      config: config,
+      measurer: measurer,
+      priorityOf: (s) => scheduler.priorityOf(s),
+      onFatal: (e) => _fail(token, e),
+      onInput: (s, input) => store.rememberInput(s, input),
+      sink: _sink,
+      clock: clock,
+      fontLoader: _deps.fontLoader ?? const FlutterFontLoader(),
+      fontCache: _deps.fontCache,
+    );
+    scheduler = LayoutScheduler(
+      paginator: paginator,
+      driver: _deps.driver ?? SchedulerFrameDriver(),
+      source: source,
+      clock: clock,
+      sink: _sink,
+    );
+    store = PageStore(
+      paginator: paginator,
+      source: source,
+      scheduler: scheduler,
+      pictures: pictures,
+      images: images,
+      factory: _deps.paintFactory ?? const FlutterPaintParagraphFactory(),
+      clock: clock,
+      sink: _sink,
+      paintContext: _engine.paintContext,
+      devicePixelRatio: _dpr,
+    );
+    final estimate = EstimateJob(
+      source: source,
+      paginator: paginator,
+      measurer: measurer,
+      config: () => paginator.config,
+      fonts: () => paginator.config.fonts,
+      schedule: scheduler.addIdleWork,
+      onEstimate: scheduler.estimatesChanged,
+    );
+    final session = ReaderSession(
+      paginator: paginator,
+      scheduler: scheduler,
+      pages: store,
+      spine: book.spine.items,
+      toc: book.navigation.toc,
+      onStateChanged: () => _onSessionState(token),
+      onViewChanged: _engine.viewChanged,
+      sink: _sink,
+    );
+    final b = _book = _Book(
+      token: token,
+      book: book,
+      source: source,
+      paginator: paginator,
+      scheduler: scheduler,
+      store: store,
+      session: session,
+      estimate: estimate,
+      pictures: pictures,
+      images: images,
+      newProvider: provider,
+      preferences: preferences,
+      environment: environment,
+    );
+    b.configs[0] = config;
+    b.subscriptions
+      ..add(source.diagnostics.listen((d) => _onWorkerDiagnostic(token, d)))
+      ..add(session.events.listen(_forward));
+    _engine.install(
+      ReaderEngineParts(
+        session: session,
+        pages: store,
+        pictures: pictures,
+        images: images,
+        config: () => paginator.config,
+        configOf: (g) => b.configs[g],
+        direction: book.spine.direction,
+        bookLanguage: book.metadata.languages.firstOrNull,
+        paginator: paginator,
+        layoutChanges: scheduler.changes,
+      ),
+    );
+  }
+
+  void _forward(ReaderEvent e) {
+    if (!_events.isClosed) _events.add(e);
+  }
+
+  void _onSessionState(int token) {
+    final b = _book;
+    if (b == null || b.token != token || _disposed) return;
+    _setValue(b.session.state);
+    final status = b.session.state.status;
+    if (status is ReaderReady || status is ReaderFailed) {
+      _completeOpening(token);
+    }
+  }
+
+  void _onWorkerDiagnostic(int token, Diagnostic d) {
+    if (_stale(token)) return;
+    _sink.report(d);
+    if (d.code == DiagnosticCodes.readerWorkerFailed) {
+      _fail(token, WorkerFailedException(d.message));
+    }
+  }
+
+  /// O leitor não pode continuar: `ReaderFailed`, agendador parado (as
+  /// páginas na tela ficam).
+  void _fail(int token, GalleyException error) {
+    if (_stale(token)) return;
+    final b = _book;
+    if (b != null) {
+      if (b.failed) return;
+      b.failed = true;
+      b.scheduler.dispose();
+      b.session.fail(error);
+    } else {
+      if (_value.status is ReaderFailed) return;
+      _setValue(_value.copyWith(status: ReaderFailed(error)));
+    }
+    _completeOpening(token);
+  }
+
+  void _completeOpening(int token) {
+    if (token != _token) return;
+    final opening = _opening;
+    if (opening != null && !opening.isCompleted) opening.complete();
+  }
+
+  bool _stale(int token) => _disposed || token != _token;
+
+  /// Descarta o livro aberto (sessão, agendador, loja, paginador, caches e
+  /// worker).
+  void _closeBook() {
+    final opening = _opening;
+    if (opening != null && !opening.isCompleted) opening.complete();
+    final created = _sessionCreated;
+    if (created != null && !created.isCompleted) created.complete();
+    _changeRetry?.cancel();
+    _changeRetry = null;
+    _changeFailures = 0;
+    final b = _book;
+    _book = null;
+    if (b == null) return;
+    _engine.install(null);
+    for (final s in b.subscriptions) {
+      unawaited(s.cancel());
+    }
+    b.session.dispose();
+    b.scheduler.dispose();
+    b.store.dispose();
+    // Depois da loja (que solta as retenções): os parágrafos medidos saem.
+    b.paginator.dispose();
+    b.pictures.dispose();
+    b.images.dispose();
+    unawaited(_quietly(b.source.dispose()));
+    _sink.flush();
+  }
+
+  // ------------------------------------------------------------ navegação
+
+  /// A vista seguinte.
+  Future<void> next() => _turn(1);
+
+  /// A vista anterior.
+  Future<void> previous() => _turn(-1);
+
+  Future<void> _turn(int delta) {
+    _navigation++;
+    return _withBook((b) => b.session.turn(delta, PageChangeOrigin.program));
+  }
+
+  /// A posição do documento sob [viewportPoint], em coordenadas da área do
+  /// `GalleyReader`, pela última geometria que as vistas registraram. `null`
+  /// se o ponto não cai em página alguma (entre as páginas do lado a lado,
+  /// fora da área) ou a página não tem texto. Com o livro fechado ou o
+  /// controller descartado, devolve `null` (não lança).
+  @experimental
+  DocumentPosition? positionAt(Offset viewportPoint) =>
+      _book?.session.positionAt(viewportPoint);
+
+  /// As caixas do intervalo `[start, end)` nas páginas visíveis, em
+  /// coordenadas da área do `GalleyReader` (no lado a lado, as da página da
+  /// direita vêm deslocadas por `pageWidth + spreadGap`). Intervalo fora das
+  /// páginas visíveis, livro fechado ou controller descartado: lista vazia.
+  @experimental
+  List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
+      _book?.session.rectsFor(start, end) ?? const [];
+
+  /// Vai para [position] (conferida com o spine como no [open]).
+  Future<void> goTo(DocumentPosition position) {
+    _navigation++;
+    return _withBook((b) async {
+      final hrefs = [for (final s in b.book.spine.items) s.item.path];
+      final resolved = resolveSavedPosition(position, hrefs, sink: _sink);
+      await b.session.request(resolved.position, PageChangeOrigin.program);
+    });
+  }
+
+  /// Vai para o início do item [index] do spine (limitado ao spine).
+  Future<void> goToSpine(int index) {
+    _navigation++;
+    return _withBook((b) async {
+      final count = b.book.spine.items.length;
+      if (count == 0) return;
+      final i = index.clamp(0, count - 1);
+      await b.session.request(
+        DocumentPosition(i, 0, 0),
+        PageChangeOrigin.program,
+      );
+    });
+  }
+
+  /// Vai para a entrada [entry] do sumário: o item do `path` dela e, com
+  /// `fragment`, o elemento com aquele `id` (ausente → início do item).
+  /// Um `path` que não está no spine não faz nada. Enquanto o `id` é
+  /// procurado no worker, outro pedido de navegação supera este.
+  Future<void> goToTocEntry(NavPoint entry) {
+    final token = ++_navigation;
+    return _withBook((b) async {
+      final items = b.book.spine.items;
+      final spine = items.indexWhere((s) => s.item.path == entry.path);
+      if (spine < 0) return;
+      var node = 0;
+      final fragment = entry.fragment;
+      if (fragment != null && fragment.isNotEmpty) {
+        try {
+          node = await b.source.nodeOfId(spine, fragment) ?? 0;
+        } on GalleyException {
+          node = 0;
+        }
+        if (token != _navigation || !identical(_book, b) || b.failed) return;
+      }
+      await b.session.request(
+        DocumentPosition(spine, node, 0),
+        PageChangeOrigin.program,
+      );
+    });
+  }
+
+  /// Roda [action] sobre o livro aberto — **na hora**, se a sessão já
+  /// existe (pedidos síncronos em sequência se fundem na sessão, na ordem
+  /// em que foram feitos); senão, quando a abertura em andamento criar a
+  /// sessão (os que esperam seguem na ordem de chegada). Sem livro, ou com
+  /// a abertura falha, nada.
+  Future<void> _withBook(Future<void> Function(_Book b) action) async {
+    if (_disposed) return;
+    var b = _book;
+    if (b == null) {
+      final created = _sessionCreated;
+      if (created == null || created.isCompleted) return;
+      await created.future;
+      b = _book;
+      if (_disposed || b == null) return;
+    }
+    if (b.failed) return;
+    await action(b);
+  }
+
+  // ------------------------------------------------- tamanho e preferências
+
+  void _attachViewport(double width, double height, double dpr) {
+    if (_disposed) return;
+    final ratio = dpr.isFinite && dpr > 0 ? dpr : 1.0;
+    if (ratio != _dpr) {
+      _dpr = ratio;
+      _book?.store.devicePixelRatio = ratio;
+    }
+    final same =
+        _hasViewport &&
+        _sameDouble(width, _width) &&
+        _sameDouble(height, _height);
+    if (same) return;
+    _width = width;
+    _height = height;
+    _hasViewport = true;
+    // Só um tamanho útil abre o livro ou repagina (`_applyChanges` confere
+    // de novo): uma área degenerada transitória não pagina nada.
+    if (_usable) _completeArrival();
+    _requestChanges();
+  }
+
+  static bool _sameDouble(double a, double b) => a == b || (a.isNaN && b.isNaN);
+
+  /// Agenda a aplicação das mudanças (preferências, layout, tamanho):
+  /// as feitas em sequência se fundem.
+  void _requestChanges() {
+    _changesDirty = true;
+    if (_changesRunning || _book == null) return;
+    _changesRunning = true;
+    scheduleMicrotask(_runChanges);
+  }
+
+  Future<void> _runChanges() async {
+    try {
+      while (_changesDirty && !_disposed) {
+        _changesDirty = false;
+        final b = _book;
+        if (b == null || b.failed) break;
+        try {
+          await _applyChanges(b);
+          if (identical(_book, b)) _changeFailures = 0;
+        } on GalleyException catch (e) {
+          if (identical(_book, b)) _handleChangeError(b, e);
+        } on Object catch (e) {
+          // Erro de programação no meio de uma repaginação: o paginador
+          // pode ter ficado num estado intermediário e a sessão pausada.
+          // Decisão (Fix round 1): o leitor falha com uma
+          // `WorkerFailedException` fatal (a única `GalleyException` de
+          // "não dá para continuar"); nada fica pausado em silêncio.
+          if (identical(_book, b)) {
+            _fail(
+              b.token,
+              WorkerFailedException(
+                'Falha interna ao aplicar preferências ou layout: $e',
+              ),
+            );
+          }
+        }
+      }
+    } finally {
+      _changesRunning = false;
+      if (_changesDirty && !_disposed && _book != null) _requestChanges();
+    }
+  }
+
+  void _handleChangeError(_Book b, GalleyException e) {
+    if (e is BookClosedException) return;
+    if (e is WorkerFailedException && !e.fatal) {
+      // Só o pedido em execução caiu: tenta de novo depois de um recuo
+      // (100 ms, 200 ms…), sem martelar o worker. Uma falha determinística
+      // esgota o teto e vira `ReaderFailed`, em vez de um laço sem fim.
+      _changeFailures++;
+      if (_changeFailures >= kMaxChangeAttempts) {
+        _changeFailures = 0;
+        _fail(
+          b.token,
+          WorkerFailedException(
+            'Preferências ou layout não aplicados depois de '
+            '$kMaxChangeAttempts tentativas: ${e.message}',
+          ),
+        );
+        return;
+      }
+      _changeRetry?.cancel();
+      _changeRetry = Timer(
+        kChangeRetryDelay * (1 << (_changeFailures - 1)),
+        () {
+          _changeRetry = null;
+          if (_disposed || !identical(_book, b) || b.failed) return;
+          _requestChanges();
+        },
+      );
+      return;
+    }
+    _fail(b.token, e);
+  }
+
+  /// Aplica uma vez o que mudou: `restyle` do worker (preferências ou
+  /// ambiente novos); só cor → `recolor`; o resto → `reconfigure`
+  /// mantendo a posição.
+  Future<void> _applyChanges(_Book b) async {
+    final preferences = _preferences;
+    final config = layoutConfigOf(_layout, _width, _height);
+    // Sem tamanho útil (área degenerada transitória): nada muda; a tela
+    // fica como está e a próxima mudança de tamanho ou layout repete.
+    if (!hasUsableContentArea(config)) return;
+    final environment = _environmentOf(config, preferences);
+    RestyleKind? kind;
+    if (preferences != b.preferences || environment != b.environment) {
+      kind = await b.source.restyle(preferences, environment);
+      if (!identical(_book, b) || b.failed) return;
+      b
+        ..preferences = preferences
+        ..environment = environment;
+    }
+    final configChanged = config != b.paginator.config;
+    if (kind == null && !configChanged) return;
+    final context = _paintContextFor(preferences);
+
+    // Só cor, mas o layout de algum capítulo mudou: repagina com as
+    // estatísticas recolhidas de novo, como numa mudança de métrica.
+    var recolorFailed = false;
+    if (kind == RestyleKind.colorsOnly && !configChanged) {
+      final ok = await b.paginator.recolor(
+        provider: b.provider ??= b.newProvider(),
+        summaries: b.source.summary,
+      );
+      if (!identical(_book, b) || b.failed) return;
+      if (ok) {
+        // O contexto vai junto com a geração: cada snapshot novo leva o
+        // seu; os antigos, o deles (sem mistura de tema e paleta).
+        b.store.paintContext = context;
+        _engine.paintContext = context;
+        await b.store.recolor(++b.colorGeneration);
+        return;
+      }
+      recolorFailed = true;
+    }
+
+    // Repaginação: estilo novo (provedor novo) e/ou configuração nova.
+    ChapterProvider? provider;
+    if (kind != null) {
+      provider = b.provider = b.newProvider();
+    }
+    final generation = ++b.generation;
+    b.session.beginReconfigure();
+    b.store.paintContext = context;
+    _engine.paintContext = context;
+    // A âncora (a posição pedida até o usuário virar), não o início da
+    // página: a posição não deriva a cada repaginação.
+    final keep = b.session.anchor;
+    await b.paginator.reconfigure(
+      config: configChanged ? config : null,
+      provider: provider,
+      summaries: provider == null ? null : b.source.summary,
+      keep: keep,
+    );
+    if (!identical(_book, b) || b.failed) return;
+    b.configs[generation] = b.paginator.config;
+    final shown = b.session.currentPage?.generation ?? generation;
+    b.configs.removeWhere((g, _) => g < shown);
+    if (provider != null) b.store.trustInputPalettes();
+    b.scheduler.invalidatePages();
+    b.session.reconfigured(generation);
+    b.estimate.restart(
+      recollectStats: kind == RestyleKind.metrics || recolorFailed,
+    );
+  }
+
+  /// O ambiente de estilo para [config]: a largura de **uma** página (no
+  /// lado a lado, a metade), a altura dela e o esquema de cor do fundo do
+  /// tema (escuro se a luminância < 0,5).
+  static StyleEnvironment _environmentOf(
+    LayoutConfig config,
+    ReaderPreferences preferences,
+  ) {
+    final background = preferences.theme?.value.background;
+    final dark = background != null && _luminance(background) < 0.5;
+    return StyleEnvironment(
+      pageWidth: config.pageWidth,
+      pageHeight: config.pageHeight,
+      colorScheme: dark ? ColorScheme.dark : ColorScheme.light,
+    );
+  }
+
+  /// Luminância relativa (sRGB) de [argb].
+  static double _luminance(int argb) {
+    double channel(int v) {
+      final c = v / 255;
+      return c <= 0.03928
+          ? c / 12.92
+          : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+    }
+
+    final r = channel((argb >> 16) & 0xFF);
+    final g = channel((argb >> 8) & 0xFF);
+    final b = channel(argb & 0xFF);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  ReaderTheme? _contextTheme;
+  PagePaintContext _context = kDefaultPaintContext;
+
+  /// O contexto de pintura do tema de [preferences] (sem tema: fundo
+  /// branco, texto preto) — o mesmo objeto enquanto o tema não muda (os
+  /// widgets comparam por identidade). O `onItemError` não reporta: o
+  /// cache de `Picture` já reporta `reader.paintFailed`.
+  PagePaintContext _paintContextFor(ReaderPreferences preferences) {
+    final theme = preferences.theme?.value;
+    if (theme == _contextTheme) return _context;
+    _contextTheme = theme;
+    return _context = theme == null
+        ? kDefaultPaintContext
+        : PagePaintContext(
+            fallbackBackground: theme.background,
+            fallbackText: theme.text,
+            imageOf: kDefaultPaintContext.imageOf,
+            onItemError: kDefaultPaintContext.onItemError,
+          );
+  }
+
+  void _setValue(ReaderState next) {
+    if (_disposed || next == _value) return;
+    _value = next;
+    notifyListeners();
+  }
+
+  /// Libera o estado do leitor: o livro aberto no leitor, worker, caches e
+  /// parágrafos. O [EpubBook] continua do app, que o fecha
+  /// (`await book.close()`) depois deste `dispose`. Os pedidos pendentes
+  /// completam; nada lança.
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _closeBook();
+    _disposed = true;
+    _token++;
+    _completeArrival();
+    _engine.dispose();
+    unawaited(_events.close());
+    _sink.flush();
+    super.dispose();
+  }
+}
+
+Future<void> _quietly(Future<void> f) => f.catchError((Object _) {});
+
+/// Um sink do app que lança não derruba o leitor.
+final class _SafeSink implements DiagnosticSink {
+  const _SafeSink(this._inner);
+  final DiagnosticSink _inner;
+
+  @override
+  void report(Diagnostic diagnostic) {
+    try {
+      _inner.report(diagnostic);
+    } on Object {
+      // O diagnóstico se perde, a leitura não.
+    }
+  }
+}
+
+/// Controller com as dependências dos testes: medidor, agendador,
+/// fábrica de pintura, fonte de capítulos, relógio, hifenização e o
+/// registro das fontes do livro (carregador e cache).
+@visibleForTesting
+GalleyController debugGalleyController({
+  GalleyLayout layout = const GalleyLayout(),
+  ReaderPreferences preferences = ReaderPreferences.none,
+  DiagnosticSink? diagnostics,
+  GalleyImageDecoder? imageDecoder,
+  TextMeasurer? measurer,
+  FrameDriver? driver,
+  PaintParagraphFactory? paintFactory,
+  Future<ChapterSource> Function(EpubBook, ReaderPreferences, StyleEnvironment)?
+  sourceFactory,
+  LayoutClock? clock,
+  HyphenatorPool? hyphenators,
+  FontLoader? fontLoader,
+  FontLoadCache? fontCache,
+}) => GalleyController._(
+  layout: layout,
+  preferences: preferences,
+  diagnostics: diagnostics,
+  imageDecoder: imageDecoder,
+  deps: _Deps(
+    measurer: measurer,
+    driver: driver,
+    paintFactory: paintFactory,
+    sourceFactory: sourceFactory,
+    clock: clock,
+    hyphenators: hyphenators,
+    fontLoader: fontLoader,
+    fontCache: fontCache,
+  ),
+);
+
+/// O motor de [c] para os widgets do leitor.
+@internal
+ReaderEngine readerEngineOf(GalleyController c) => c._engine;
+
+/// O paginador do livro aberto em [c] (testes e benchmark).
+@visibleForTesting
+BookPaginator? readerPaginatorOf(GalleyController c) => c._book?.paginator;
+
+/// O agendador do livro aberto em [c] (benchmark: estouros de fatia).
+@internal
+LayoutScheduler? readerSchedulerOf(GalleyController c) => c._book?.scheduler;
+
+/// A fonte de capítulos do livro aberto em [c] (benchmark: `timings`).
+@internal
+ChapterSource? readerSourceOf(GalleyController c) => c._book?.source;

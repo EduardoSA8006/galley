@@ -18,6 +18,7 @@ import '../data/zip/byte_source.dart';
 import '../data/zip/zip_archive.dart';
 import '../data/zip/zip_entry.dart';
 import '../data/zip/zip_limits.dart';
+import '../data/epub_origin.dart';
 import 'models/epub_metadata.dart';
 import 'models/manifest.dart';
 import 'models/navigation.dart';
@@ -49,6 +50,7 @@ final class EpubBook {
     this.navigation,
     this._obfuscated,
     this._sink,
+    this._origin,
   );
 
   /// Abre o EPUB do arquivo em [path], lendo-o sob demanda.
@@ -68,7 +70,12 @@ final class EpubBook {
     } catch (e) {
       throw NotAnEpubException('Não foi possível abrir o arquivo "$path": $e');
     }
-    return _openSource(source, diagnostics, limits);
+    return _openSource(
+      source,
+      diagnostics,
+      limits,
+      EpubFileOrigin(path, limits: limits),
+    );
   }
 
   /// Abre o EPUB contido em [bytes] (sem copiá-los: não os altere enquanto o
@@ -83,7 +90,12 @@ final class EpubBook {
     Uint8List bytes, {
     DiagnosticSink? diagnostics,
     ZipLimits limits = const ZipLimits(),
-  }) => _openSource(MemoryByteSource(bytes), diagnostics, limits);
+  }) => _openSource(
+    MemoryByteSource(bytes),
+    diagnostics,
+    limits,
+    EpubBytesOrigin(bytes, limits: limits),
+  );
 
   /// Abre o EPUB sobre uma [ByteSource] arbitrária (injeção em testes).
   @visibleForTesting
@@ -91,18 +103,19 @@ final class EpubBook {
     ByteSource source, {
     DiagnosticSink? diagnostics,
     ZipLimits limits = const ZipLimits(),
-  }) => _openSource(source, diagnostics, limits);
+  }) => _openSource(source, diagnostics, limits, null);
 
   static Future<EpubBook> _openSource(
     ByteSource source,
     DiagnosticSink? diagnostics,
     ZipLimits limits,
+    EpubOrigin? origin,
   ) async {
     final sink = _BookSink(diagnostics);
     ZipArchive? archive;
     try {
       archive = await ZipArchive.open(source, limits: limits, sink: sink);
-      return await _load(archive, sink);
+      return await _load(archive, sink, origin);
     } catch (e) {
       try {
         await (archive?.close() ?? source.close());
@@ -114,7 +127,11 @@ final class EpubBook {
     }
   }
 
-  static Future<EpubBook> _load(ZipArchive archive, _BookSink sink) async {
+  static Future<EpubBook> _load(
+    ZipArchive archive,
+    _BookSink sink,
+    EpubOrigin? origin,
+  ) async {
     await _checkMimetype(archive, sink);
     final obfuscated = await _checkEncryption(archive, sink);
     final opfEntry = await _locatePackage(archive, sink);
@@ -131,12 +148,14 @@ final class EpubBook {
       navigation,
       obfuscated,
       sink,
+      origin,
     );
   }
 
   final ZipArchive _archive;
   final OpfDocument _opf;
   final _BookSink _sink;
+  final EpubOrigin? _origin;
 
   /// Algoritmo de ofuscação por caminho do recurso (normalizado como os
   /// caminhos do manifest).
@@ -149,6 +168,11 @@ final class EpubBook {
 
   /// Navegação (sumário, lista de páginas e marcos).
   final EpubNavigation navigation;
+
+  /// De onde o livro foi aberto (caminho ou bytes, com os limites da
+  /// abertura), para o worker reabri-lo; `null` se aberto por `fromSource`.
+  @internal
+  EpubOrigin? get origin => _origin;
 
   /// Versão do EPUB.
   EpubVersion get version => _opf.version;
@@ -208,6 +232,23 @@ final class EpubBook {
     } catch (e) {
       if (_closed) throw const BookClosedException();
       throw CorruptArchiveException('Falha ao ler "$path": $e');
+    }
+  }
+
+  /// Lê a fonte inteira (o `.epub` completo) sem passar pelo zip.
+  ///
+  /// Lança [BookClosedException] após [close].
+  @internal
+  Future<Uint8List> readAllBytes() async {
+    if (_closed) throw const BookClosedException();
+    try {
+      return await _archive.readAllSourceBytes();
+    } on GalleyException {
+      if (_closed) throw const BookClosedException();
+      rethrow;
+    } catch (e) {
+      if (_closed) throw const BookClosedException();
+      throw CorruptArchiveException('Falha ao ler o arquivo: $e');
     }
   }
 

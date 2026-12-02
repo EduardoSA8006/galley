@@ -127,7 +127,8 @@ jobs:
             echo "upload=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Ids como os do catálogo, medidas conhecidas, só value/lower/upper
+          # Ids como os do catálogo, medidas conhecidas (as do render do app
+          # flutter_layout incluídas), só value/lower/upper
           # e números finitos; no máximo 2000 benchmarks.
           validate='type == "object" and length >= 1 and length <= 2000
             and all(to_entries[];
@@ -135,7 +136,10 @@ jobs:
               and (.value | type == "object" and length >= 1 and length <= 6
                 and all(to_entries[];
                   (.key | IN("instructions", "wall-time-ns", "peak-rss-bytes",
-                    "bytes-read", "size-bytes", "count"))
+                    "bytes-read", "size-bytes", "count", "first-page-us",
+                    "open-jank-frames", "chapter-receive-us",
+                    "theme-switch-max-frame-us", "frame-build-p90-us",
+                    "frame-raster-p90-us", "jank-frames", "rss-bytes"))
                   and (.value | type == "object" and has("value")
                     and all(to_entries[];
                       (.key | IN("value", "lower_value", "upper_value"))

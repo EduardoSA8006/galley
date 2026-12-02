@@ -6,7 +6,9 @@
 /// configuração ([ChapterCache]) e repagina mantendo a posição de leitura.
 /// Total e progresso para exibir somam a estimativa dos capítulos ainda
 /// não paginados (§8.7, `estimate.dart`).
-/// O worker em isolate e o agendamento por quadro são do SP6.
+/// O worker em isolate e o agendamento por quadro são do SP6; aqui, as
+/// operações fatiadas pelo orçamento (`step`, `reconfigure` sem medir,
+/// `preparePage`) e as páginas retidas (`retain`).
 library;
 
 import 'dart:async';
@@ -24,6 +26,7 @@ import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/chapter_cache.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart'
     show kDefaultEmPerChar;
@@ -44,18 +47,95 @@ import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart'
     show PageMargins;
+import 'package:meta/meta.dart';
 
 /// O que o provedor entrega de um item do spine: o documento (SP3) e o
-/// estilo (SP4).
+/// estilo (SP4) e, se já vieram prontos (o worker manda), as caixas, o
+/// resumo e a paleta.
 final class ChapterInput {
-  /// Cria a entrada.
-  const ChapterInput({required this.document, required this.styled});
+  /// Cria a entrada. Com [boxes] e [summary] prontos, o paginador não
+  /// monta a árvore de caixas nem calcula o hash do estilo no isolate
+  /// raiz; sem eles, calcula (como antes).
+  const ChapterInput({
+    required this.document,
+    required this.styled,
+    this.boxes,
+    this.summary,
+    this.colors,
+    this.styleEpoch = 0,
+  });
 
   /// O documento.
   final ParsedDocument document;
 
   /// O estilo calculado.
   final StyledDocument styled;
+
+  /// A árvore de caixas de [styled], se já montada.
+  final BoxTree? boxes;
+
+  /// O resumo de [styled], se já calculado.
+  final ChapterSummary? summary;
+
+  /// A paleta de [styled] (vai junto: sem segunda ida ao worker). O
+  /// paginador só a carrega; não a usa.
+  final ChapterColors? colors;
+
+  /// Identifica este [styled]; é copiada para `PageContent.styleEpoch` de
+  /// toda página posta com ele.
+  final int styleEpoch;
+}
+
+/// O que se sabe de um capítulo sem refazer o layout: o hash do estilo que
+/// afeta o layout, o número de nós, o `@page` e o tamanho da fonte da raiz.
+final class ChapterSummary {
+  /// Cria o resumo.
+  const ChapterSummary({
+    required this.styleHash,
+    required this.nodeCount,
+    required this.pageMargins,
+    required this.rootFontSize,
+  });
+
+  /// Calcula o resumo de [input].
+  factory ChapterSummary.of(ChapterInput input) => ChapterSummary(
+    styleHash: layoutStyleHash(input.styled),
+    nodeCount: input.document.tree.nodeCount,
+    pageMargins: input.styled.pageMargins,
+    rootFontSize: _rootFontSizeOf(input),
+  );
+
+  /// Hash do estilo que afeta o layout.
+  final int styleHash;
+
+  /// Número de nós da árvore do documento.
+  final int nodeCount;
+
+  /// Margens do `@page`, se há.
+  final PageMargins? pageMargins;
+
+  /// Tamanho da fonte do elemento raiz (px).
+  final double rootFontSize;
+}
+
+/// Entrega o resumo do capítulo [spineIndex].
+typedef ChapterSummaryProvider = Future<ChapterSummary> Function(
+  int spineIndex,
+);
+
+/// Tamanho da fonte do elemento raiz de [input] (16 sem ele).
+double _rootFontSizeOf(ChapterInput input) {
+  final tree = input.document.tree;
+  final styles = input.styled.elementStyles;
+  for (var c = tree.firstChildOf(0); c != -1; c = tree.nextSiblingOf(c)) {
+    if (tree.kindOf(c) != NodeKind.element) continue;
+    if (c >= styles.length) return 16;
+    final i = styles[c];
+    if (i < 0 || i >= input.styled.styles.length) return 16;
+    final v = input.styled.styles[i][PropertyId.fontSize];
+    return v is CssLength && v.px.isFinite && v.px > 0 ? v.px : 16;
+  }
+  return 16;
 }
 
 /// Entrega o capítulo [spineIndex]; uma `GalleyException` quer dizer que
@@ -84,6 +164,20 @@ const int kPriorityPagesBehind = 1;
 /// primeira medição observada).
 const double kInitialMicrosPerChar = 1;
 
+/// Fração do orçamento que [BookPaginator.step] e
+/// [BookPaginator.preparePage] usam: param quando a previsão da próxima
+/// unidade passa dela (folga para o erro da previsão e o ruído do relógio).
+///
+/// Pior caso por fatia: até 0,9 × orçamento mais uma unidade — a primeira
+/// unidade que mede texto sempre roda, e a previsão erra. Uma unidade mede
+/// até `chunkChars` caracteres (`clamp(orçamento / 2 ÷ µs por caractere,
+/// 200, 6000)`), mas `widows`/`orphans` podem fazê-la medir de novo o
+/// trecho (até ~o dobro); uma unidade mais cara que o orçamento conta em
+/// `budgetOverruns`. Fora da conta (e do relógio do passo): pedir o
+/// capítulo ao provedor, fontes, árvore de caixas e tamanhos das imagens
+/// (`_prepare`/`_ensureResources`) e montar o layout (`_makeFlow`).
+const double kBudgetSafetyFraction = 0.9;
+
 /// Menor pedaço de parágrafo do paginador (unidades UTF-16).
 const int kMinChunkChars = 200;
 
@@ -106,15 +200,6 @@ const int _kPrefetchedChapters = 4;
 /// Folga da previsão de uma unidade que não mede texto: granularidade do
 /// relógio, para ruído de 1–2 µs não contar como estouro.
 const double _clockSlackMicros = 2;
-
-/// O que se sabe de um capítulo pelo provedor atual sem refazer o layout:
-/// o hash do estilo que afeta o layout, o número de nós e o `@page`.
-typedef _Known = ({
-  int styleHash,
-  int nodeCount,
-  PageMargins? pageMargins,
-  double rootFontSize,
-});
 
 /// Paginador de um livro.
 ///
@@ -166,15 +251,19 @@ typedef _Known = ({
 /// de uma página fora dela refaz o layout do capítulo do início até ela
 /// (pedindo o capítulo de novo ao provedor, se descarregado) e devolve as
 /// mesmas páginas do índice; as páginas antes dela ficam na reserva da
-/// [memory] (ler para trás não refaz a cada virada).
+/// [memory] (ler para trás não refaz a cada virada). [preparePage] faz o
+/// mesmo em fatias do orçamento (SP6 §8.14.4). [retain] prende uma página
+/// para quem a pinta: os parágrafos dela não são descartados enquanto
+/// presa.
 ///
 /// Cache e repaginação (§8.6): ao terminar, cada capítulo guarda as páginas
 /// dele no [ChapterCache] sob a [ChapterLayoutKey] (estilo que afeta o
 /// layout, tamanho, modo, margens efetivas — F-09); [reconfigure] troca a
-/// configuração e/ou o provedor (estilos novos) e devolve a página que
-/// mostra a posição mantida. Um capítulo cuja chave já está no cache não é
-/// medido de novo; trocar só o tema (mesmo `layoutStyleHash`) dá as mesmas
-/// páginas e só as da janela são refeitas.
+/// configuração e/ou o provedor (estilos novos) e mira na posição mantida
+/// sem medir — a página sai pelos [step] seguintes. Um capítulo cuja chave
+/// já está no cache não é medido de novo; trocar só o tema (mesmo
+/// `layoutStyleHash`) dá as mesmas páginas e só as da janela são refeitas;
+/// [recolor] (caminho "só cor", SP6 §8.14.5) nem essas refaz.
 final class BookPaginator {
   /// Paginador de [chapterCount] capítulos vindos de [provider].
   ///
@@ -184,7 +273,10 @@ final class BookPaginator {
   /// usado por [fonts]. [hyphenators] dá os padrões por idioma (sem ele,
   /// `hyphens: auto` vale como `manual`, com `layout.hyphenationUnavailable`
   /// uma vez por idioma). [bookLanguage] (`dc:language`) é o idioma de
-  /// reserva da hifenização. Sem [clock], um cronômetro real.
+  /// reserva da hifenização. Sem [clock], um cronômetro real. Com
+  /// [summaries] (resumos dos capítulos pelo mesmo estilo do [provider]),
+  /// [reconfigure] com provedor novo pede resumos, não capítulos, para
+  /// achar no cache os capítulos antes do da posição mantida.
   BookPaginator({
     required this.chapterCount,
     required this._provider,
@@ -198,6 +290,7 @@ final class BookPaginator {
     LayoutClock? clock,
     this._fonts,
     HyphenatorLookup? hyphenators,
+    this._summaries,
   }) : _sink = sink ?? const NullDiagnosticSink(),
        _clock = clock ?? StopwatchClock(),
        _hyphenation = HyphenationContext(hyphenators ?? _noHyphenator),
@@ -233,8 +326,19 @@ final class BookPaginator {
       ? kSpreadWindowPagesBehind
       : kWindowPagesBehind;
 
+  /// Quantas vezes o paginador montou a árvore de caixas (entrada sem
+  /// `boxes`); só para teste.
+  @visibleForTesting
+  static int debugBoxTreeBuilds = 0;
+
+  /// Quantas vezes o paginador calculou o resumo (entrada sem `summary`);
+  /// só para teste.
+  @visibleForTesting
+  static int debugSummaryBuilds = 0;
+
   LayoutConfig _config;
   ChapterProvider _provider;
+  ChapterSummaryProvider? _summaries;
   final TextMeasurer _measurer;
   final ResourceBytes _resources;
   final ImageSizeResolver _imageSizes;
@@ -247,7 +351,7 @@ final class BookPaginator {
   /// As páginas do índice do capítulo vieram do layout simples.
   final List<bool> _simple;
   final List<PageInsets?> _margins;
-  final List<_Known?> _known;
+  final List<ChapterSummary?> _known;
   final List<ChapterCache> _caches;
 
   /// Capítulos com estado em memória (carregados, em andamento ou sendo
@@ -267,11 +371,27 @@ final class BookPaginator {
   double _microsPerChar = kInitialMicrosPerChar;
   double _microsPerUnit = 0;
   int _budgetOverruns = 0;
+  int _recolorMismatches = 0;
+
+  /// Capítulos com resumo (e talvez páginas no índice ou no cache) do
+  /// provedor anterior a um [recolor], ainda não conferidos com o atual:
+  /// o primeiro pedido de cada um ao provedor confere a chave de layout.
+  final Set<int> _unverified = {};
   Future<void> _tail = Future.value();
   List<int>? _estimates;
 
   /// Área de conteúdo (px²) da configuração em que [_estimates] foi feita.
   double _estimateArea = 0;
+
+  /// Conta os [reconfigure]: um [preparePage] pedido antes de um deles
+  /// devolve `null` (vale o último pedido).
+  int _generation = 0;
+
+  /// Capítulo da página do último [preparePage] ainda não pronta: o
+  /// refazer dele não é largado por [step] (senão, passos entre as fatias
+  /// o recomeçariam sempre). Só um; sai quando a página fica pronta, com
+  /// outro pedido ou no [reconfigure].
+  int? _preparing;
 
   static Hyphenator? _noHyphenator(String _) => null;
 
@@ -297,20 +417,61 @@ final class BookPaginator {
   /// o `@page` dele), depois de carregado; parte da chave de cache.
   PageInsets? marginsOf(int spine) => _margins[spine];
 
-  /// As duas páginas da vista lado a lado que contém [page]: pares globais
-  /// `(0, 1), (2, 3)…`; em `ltr`/sem direção a página par fica à esquerda,
-  /// em `rtl` à direita (a primeira página do livro à direita). A outra
-  /// página do par é `null` se ainda não existe no índice.
+  /// As duas páginas da vista lado a lado que contém [page], pares **por
+  /// capítulo** (cada capítulo abre numa vista nova): a página local par
+  /// abre a vista e a seguinte, do mesmo capítulo, a fecha; capítulo com
+  /// número ímpar de páginas termina com o outro lado `null`. Em `ltr`/sem
+  /// direção a que abre fica à esquerda; em `rtl`, à direita. O par de uma
+  /// página nunca muda (se a que fecha ainda não existe no índice, é `null`
+  /// até existir).
   Spread spreadOf(int page) {
     final total = index.length;
     if (page < 0 || page >= total) {
       throw RangeError.range(page, 0, total - 1, 'page');
     }
-    final even = page - page % 2;
-    final odd = even + 1 < total ? even + 1 : null;
+    final spine = index.spineOf(page);
+    final first = index.firstPageOfChapter(spine);
+    final local = page - first;
+    final open = first + local - local % 2;
+    final close = (open - first) + 1 < index.pageCountOf(spine)
+        ? open + 1
+        : null;
     return direction == PageProgressionDirection.rtl
-        ? Spread(left: odd, right: even)
-        : Spread(left: even, right: odd);
+        ? Spread(left: close, right: open)
+        : Spread(left: open, right: close);
+  }
+
+  /// Número de nós do documento do capítulo [spine], depois de carregado
+  /// (`null` antes).
+  int? nodeCountOf(int spine) => _known[spine]?.nodeCount;
+
+  /// Rolagem: altura exata da faixa do capítulo [spine] (margens e
+  /// [kScrollChapterGap] incluídos); `null` antes de o capítulo completar
+  /// (ou fora da rolagem); 0 sem páginas.
+  double? scrollExtentOf(int spine) {
+    if (!_scroll || !index.isComplete(spine)) return null;
+    if (index.pageCountOf(spine) == 0) return 0;
+    return index.scrollExtentOf(spine);
+  }
+
+  /// Rolagem: altura da faixa [page] (a da tela, exceto a última do
+  /// capítulo, que leva o resto).
+  double scrollStripHeightOf(int page) {
+    final spine = index.spineOf(page);
+    final local = page - index.firstPageOfChapter(spine);
+    final h = _config.pageHeight;
+    return math.max(1.0, math.min(h, index.scrollExtentOf(spine) - local * h));
+  }
+
+  /// Número (base 0) de [page] para exibir: as páginas dos capítulos
+  /// anteriores (a conta de [estimatedTotalPages]) mais a página local.
+  int estimatedPageNumberOf(int page) {
+    final spine = index.spineOf(page);
+    var before = 0;
+    for (var c = 0; c < spine; c++) {
+      before += _pagesFor(c);
+    }
+    return before + (page - index.firstPageOfChapter(spine));
   }
 
   /// Avança a paginação em direção a [target] gastando até [budgetMicros]
@@ -320,6 +481,14 @@ final class BookPaginator {
   /// Para quando o orçamento acaba ou quando as páginas em volta do alvo
   /// ficam prontas neste passo; com elas já prontas no início, adianta o
   /// resto do livro. Nunca lança exceção que não seja `GalleyException`.
+  ///
+  /// Contrato do agendador (SP6 §8.14.4): chamar [step] até `targetReady`
+  /// (ou `complete`); aí, se [pageIfReady] da página do alvo é `null` — o
+  /// capítulo dela voltou do cache ou terminou fora da janela, e o passo
+  /// não cria `PageContent` de capítulo já paginado —, chamar
+  /// [preparePage] até não ser `null`; e [retain] assim que a página
+  /// chegar (a página pedida fica solta, e o próximo foco de um [step] a
+  /// descarta).
   Future<LayoutStep> step({
     required DocumentPosition target,
     int budgetMicros = 4000,
@@ -334,7 +503,7 @@ final class BookPaginator {
     final budget = math.max(1, budgetMicros);
     var window = _window();
     final wasReady = window.job == null;
-    _release(window.chapters, {?window.job, ?_firstIncomplete()});
+    _release(window.chapters, {?window.job, ?_firstIncomplete(), ?_preparing});
     final run = _Run(budget);
     while (true) {
       window = _window();
@@ -367,15 +536,107 @@ final class BookPaginator {
     final spine = index.spineOf(n);
     final local = n - index.firstPageOfChapter(spine);
     final kept = memory.lookup(spine, local);
-    if (kept != null) return kept;
+    if (kept != null) {
+      if (_preparing == spine) _preparing = null;
+      return kept;
+    }
+    final start = index.startOf(n);
     var ch = _chapters[spine];
     if (ch == null) {
       ch = await _prepare(spine);
-      if (ch == null) return _blankPage(spine, index.startOf(n));
+      if (ch == null) return _blankPage(spine, start);
       _chapters[spine] = ch;
+      // O layout do capítulo mudou (ver [recolorMismatches]): a página [n]
+      // não vale mais; os passos o repaginam.
+      if (!index.isStarted(spine)) {
+        return _blankPage(spine, start, ch.input.styleEpoch);
+      }
     }
-    return await _replay(ch, local) ?? _blankPage(spine, index.startOf(n));
+    final page = await _replay(ch, local);
+    // A página que um preparePage esperava ficou pronta por aqui.
+    if (page != null && _preparing == spine) _preparing = null;
+    return page ?? _blankPage(spine, start, ch.input.styleEpoch);
   });
+
+  /// A página [n], se já está pronta na [memory] (sem trabalho); `null`
+  /// fora do índice ou enquanto não está.
+  PageContent? pageIfReady(int n) {
+    if (n < 0 || n >= index.length) return null;
+    final spine = index.spineOf(n);
+    return memory.lookup(spine, n - index.firstPageOfChapter(spine));
+  }
+
+  /// Como [page], fatiado (§8.14.4): refaz a página [n] gastando até
+  /// [budgetMicros] µs de trabalho síncrono (pedir o capítulo de novo ao
+  /// provedor e montar as caixas ficam fora, como em [step]) e devolve a
+  /// página quando ela fica pronta; `null` enquanto não — chamar de novo
+  /// continua de onde parou. Também `null` se [n] não está no índice
+  /// quando a operação roda, ou se um [reconfigure] foi pedido depois
+  /// desta chamada (vale o último pedido). Capítulo que não pode mais ser
+  /// lido: uma página vazia. A página fica na [memory] só até o próximo
+  /// foco (ou enquanto na janela): quem a pinta deve chamar [retain] assim
+  /// que ela chegar (contrato do agendador em [step]). Pior caso por
+  /// fatia: ver [kBudgetSafetyFraction].
+  Future<PageContent?> preparePage(int n, {int budgetMicros = 4000}) {
+    final generation = _generation;
+    return _serial(() async {
+      if (generation != _generation) return null;
+      if (n < 0 || n >= index.length) return null;
+      final spine = index.spineOf(n);
+      final local = n - index.firstPageOfChapter(spine);
+      final kept = memory.lookup(spine, local);
+      if (kept != null) {
+        if (_preparing == spine) _preparing = null;
+        return kept;
+      }
+      _preparing = spine;
+      final start = index.startOf(n);
+      var ch = _chapters[spine];
+      if (ch == null) {
+        ch = await _prepare(spine);
+        // Um reconfigure pedido durante a espera: esta página já é velha.
+        if (generation != _generation) return _stale();
+        if (ch == null) {
+          _preparing = null;
+          return _blankPage(spine, start);
+        }
+        _chapters[spine] = ch;
+        // O layout do capítulo mudou (ver [recolorMismatches]): a página
+        // [n] não vale mais; os passos o repaginam.
+        if (!index.isStarted(spine)) {
+          _preparing = null;
+          return _blankPage(spine, start, ch.input.styleEpoch);
+        }
+      }
+      final run = _Run(math.max(1, budgetMicros));
+      final page = await _replay(ch, local, run: run);
+      if (run.spent > run.budget) _budgetOverruns++;
+      if (generation != _generation) return _stale();
+      if (page != null) {
+        _preparing = null;
+        return page;
+      }
+      // Parou pelo orçamento: o refazer continua no próximo pedido.
+      if (ch.replay != null && ch.replayNext <= local) return null;
+      _preparing = null;
+      return _blankPage(spine, start, ch.input.styleEpoch);
+    });
+  }
+
+  /// Resultado de um [preparePage] superado por um [reconfigure] pedido
+  /// durante as esperas dele.
+  PageContent? _stale() {
+    _preparing = null;
+    return null;
+  }
+
+  /// Prende [page] para [owner] (quem a pinta: o widget, a página que sai
+  /// numa transição): os parágrafos dela não são descartados por [step],
+  /// [page], [preparePage], [reconfigure] nem pela janela da [memory]
+  /// enquanto presa, mesmo fora da janela. Uma página por dono: prender
+  /// outra solta a anterior; `null` só solta (os parágrafos que nenhuma
+  /// página guardada ou presa mostra são descartados na hora).
+  void retain(Object owner, PageContent? page) => memory.pin(owner, page);
 
   /// Página que mostra [p] (Ruling T12 modelo de posição: a primeira que
   /// mostra; posição não mostrada → a da próxima mostrada; num capítulo
@@ -458,6 +719,11 @@ final class BookPaginator {
     return (before / total).clamp(0.0, 1.0);
   }
 
+  /// Páginas do capítulo [spine] para exibir: as exatas, se já paginado;
+  /// senão o maior entre a estimativa (reescalada, ver [setEstimates]) e as
+  /// já feitas. É a parcela dele em [estimatedTotalPages].
+  int estimatedPagesOf(int spine) => _pagesFor(spine);
+
   int _pagesFor(int c) {
     final done = index.pageCountOf(c);
     if (index.isComplete(c)) return done;
@@ -493,35 +759,201 @@ final class BookPaginator {
   DocumentPosition positionOf(int page) => index.startOf(page);
 
   /// Troca a configuração ([config]) e/ou o provedor ([provider] — estilos
-  /// novos: fonte, tamanho, espaçamentos, tema) e repagina mantendo a
-  /// posição de leitura [keep]: devolve a página que a mostra no índice
-  /// novo (a numeração global conta só os capítulos já paginados).
+  /// novos: fonte, tamanho, espaçamentos, tema) e mira na posição de
+  /// leitura [keep], **sem medir** (§8.14.4): a página que a mostra sai
+  /// pelos [step] seguintes (com `target: keep`), cada um no orçamento —
+  /// ou, se o capítulo de [keep] voltou do cache, o [step] devolve
+  /// `targetReady` sem criar a página e ela sai por [preparePage]
+  /// (contrato do agendador em [step]).
   ///
   /// O índice recomeça; cada capítulo cuja chave ([ChapterLayoutKey]) está
-  /// no cache volta de lá sem ser medido — sem provedor novo, sem pedir o
-  /// capítulo; com provedor novo, os capítulos até o de [keep] são pedidos
-  /// (fora do orçamento) para saber o hash do estilo. Depois, pagina até a
-  /// página de [keep] (sem orçamento por passo). As páginas guardadas são
-  /// descartadas; a janela passa a se centrar em [keep].
+  /// no cache volta de lá sem ser medido. Sem provedor novo, a chave sai do
+  /// que já se sabe do capítulo; com provedor novo, os capítulos até o de
+  /// [keep] são consultados (fora do orçamento) para saber o hash do
+  /// estilo: pelos resumos ([summaries], aqui ou os do construtor), se há;
+  /// senão, pedindo o capítulo ao provedor. Um provedor de resumos tem de
+  /// refletir o estilo do provedor de capítulos atual: [provider] novo sem
+  /// [summaries] descarta os resumos que havia (volta a pedir capítulos). As páginas guardadas são
+  /// descartadas — exceto as presas por [retain], que continuam usáveis
+  /// (a tela mostra a atual até a nova estar pronta); a janela passa a se
+  /// centrar em [keep]. Um [preparePage] pedido antes devolve `null`.
   ///
   /// Revisão 4: [keep] num nó que não existe no capítulo (índice ≥ número
   /// de nós do documento novo) vale o início do capítulo.
-  Future<int> reconfigure({
+  Future<void> reconfigure({
     LayoutConfig? config,
     ChapterProvider? provider,
+    ChapterSummaryProvider? summaries,
     required DocumentPosition keep,
+  }) {
+    _generation++;
+    return _serial(() async {
+      await _reconfigure(config, provider, summaries, keep);
+    });
+  }
+
+  /// Como [reconfigure] e depois pagina até a página de [keep] sem
+  /// orçamento por passo (o comportamento do SP5); devolve a página que a
+  /// mostra no índice novo (a numeração global conta só os capítulos já
+  /// paginados). Para testes e benchmark: no app, um quadro não pode
+  /// esperar por ele.
+  @internal
+  Future<int> reconfigureNow({
+    LayoutConfig? config,
+    ChapterProvider? provider,
+    ChapterSummaryProvider? summaries,
+    required DocumentPosition keep,
+  }) {
+    _generation++;
+    return _serial(() async {
+      final target = await _reconfigure(config, provider, summaries, keep);
+      for (var guard = 0; guard < 1 << 30; guard++) {
+        if (pageOf(target) != null || index.allComplete) break;
+        await _step(target, 1 << 20);
+      }
+      return pageOf(target) ?? 0;
+    });
+  }
+
+  /// Caminho "só cor" (§8.14.5): troca o provedor por [provider] (o mesmo
+  /// livro restilizado, por exemplo com outro tema) **sem repaginar nem
+  /// medir**, se o layout dos capítulos com estado em memória não muda.
+  /// Na troca de tema, o chamador deve passar [summaries]: sem eles, os
+  /// capítulos em memória são pedidos ao [provider] só para conferir (o
+  /// custo dobra).
+  ///
+  /// Confere, para cada capítulo com estado em memória (carregado, em
+  /// andamento ou com página guardada na [memory]), a chave de layout
+  /// (o `styleHash` e o que dele sai: margens efetivas do `@page`, fonte da
+  /// raiz) pelo resumo novo — de [summaries], se dado; senão pedindo o
+  /// capítulo a [provider] (fora do orçamento). Algum diferente, ou o
+  /// provedor falhou → `false` sem mudar nada (o chamador cai no
+  /// [reconfigure]). Senão troca o provedor (e os resumos, com a mesma
+  /// regra do [reconfigure]: [provider] sem [summaries] descarta os
+  /// antigos) e mantém índice, caches, páginas guardadas e presas e os
+  /// layouts em andamento — o layout não tem cor, nada é medido de novo.
+  ///
+  /// Época: uma página carrega a `styleEpoch` do estilo com que foi posta
+  /// (os `styleRef` dela são índices desse estilo); a cor nova chega ao
+  /// pintor pela paleta remapeada para essa época. Por isso os capítulos
+  /// que ficam em memória continuam pondo páginas com a época antiga (as
+  /// caixas deles são as antigas); os carregados depois vêm do [provider]
+  /// novo, com a época nova.
+  ///
+  /// Um capítulo fora da memória cujo estilo novo muda o layout (o
+  /// provedor novo não é só cor para ele) é descoberto quando é pedido de
+  /// novo ao provedor ([page] ou [preparePage] dele, que então devolvem
+  /// uma página vazia): conta em [recolorMismatches], é zerado no índice e
+  /// repaginado pelos [step] seguintes.
+  Future<bool> recolor({
+    required ChapterProvider provider,
+    ChapterSummaryProvider? summaries,
   }) => _serial(() async {
+    final fresh = <int, ChapterSummary>{};
+    for (final spine in _spinesInMemory()) {
+      final ChapterSummary next;
+      try {
+        if (summaries != null) {
+          next = await summaries(spine);
+        } else {
+          final input = await provider(spine);
+          final ready = input.summary;
+          if (ready == null) debugSummaryBuilds++;
+          next = ready ?? ChapterSummary.of(input);
+        }
+      } on Object {
+        // Sem como conferir: o reconfigure reporta a falha.
+        return false;
+      }
+      final known = _known[spine];
+      final key =
+          _chapters[spine]?.key ??
+          (known == null ? null : _keyFor(spine, known));
+      if (key == null || _keyFor(spine, next) != key) return false;
+      fresh[spine] = next;
+    }
+    // Os pedidos esperados não mexeram em _chapters (operação serial).
+    _provider = provider;
+    _summaries = summaries;
+    // Prontos por reconfigure, mas do estilo antigo: o provedor novo os dá.
+    _prefetched.clear();
+    for (var c = 0; c < chapterCount; c++) {
+      if (fresh.containsKey(c)) {
+        _known[c] = fresh[c];
+        _unverified.remove(c);
+      } else if (_known[c] != null) {
+        _unverified.add(c);
+      }
+    }
+    return true;
+  });
+
+  /// Capítulos com estado em memória: carregados, em andamento ou com
+  /// página guardada na [memory].
+  List<int> _spinesInMemory() {
+    final out = <int>{..._chapters.keys};
+    for (var c = 0; c < chapterCount; c++) {
+      if (out.contains(c)) continue;
+      final count = index.pageCountOf(c);
+      for (var l = 0; l < count; l++) {
+        if (memory.lookup(c, l) != null) {
+          out.add(c);
+          break;
+        }
+      }
+    }
+    return out.toList()..sort();
+  }
+
+  /// Épocas de estilo (`ChapterInput.styleEpoch`) ainda vivas no
+  /// paginador: as dos capítulos com estado em memória (carregados, em
+  /// andamento ou pedidos por [reconfigure]) — que ainda vão pôr páginas
+  /// com ela — e as das páginas guardadas na [memory] e presas por
+  /// [retain] (inclusive as de antes de um [reconfigure]).
+  ///
+  /// Contrato com quem guarda a paleta por época (o worker):
+  /// depois de [recolor], os capítulos em memória continuam pondo páginas
+  /// da época antiga sem prazo; quem chama `release(época)` confere antes
+  /// que ela não está aqui (nem nas páginas que ele mesmo segura fora do
+  /// paginador). A cada tema, a paleta de todas as épocas vivas é refeita.
+  Set<int> get liveEpochs => {
+    for (final ch in _chapters.values) ch.input.styleEpoch,
+    for (final ch in _prefetched.values) ch.input.styleEpoch,
+    for (final page in memory.livePages) page.styleEpoch,
+  };
+
+  /// Capítulos carregados depois de um [recolor] cuja chave de layout não
+  /// batia com a das páginas do índice (zerados e repaginados).
+  int get recolorMismatches => _recolorMismatches;
+
+  /// Zera, restaura do cache e mira; devolve o alvo (Revisão 4 aplicada).
+  Future<DocumentPosition> _reconfigure(
+    LayoutConfig? config,
+    ChapterProvider? provider,
+    ChapterSummaryProvider? summaries,
+    DocumentPosition keep,
+  ) async {
     for (final ch in _chapters.values) {
       _dropFlows(ch);
     }
     _chapters.clear();
     _prefetched.clear();
+    _preparing = null;
     memory.clear();
     if (config != null) _config = config;
+    if (summaries != null) {
+      _summaries = summaries;
+    } else if (provider != null) {
+      // Os resumos antigos refletem o estilo antigo: o hash velho
+      // restauraria do cache layouts do estilo antigo para o novo. Sem
+      // resumos novos, a chave sai do capítulo pedido ao provedor novo.
+      _summaries = null;
+    }
     memory.pagesBehind = _pagesBehind(_config);
     if (provider != null) {
       _provider = provider;
       _known.fillRange(0, _known.length, null);
+      _unverified.clear();
       _reported.clear();
     }
     for (var c = 0; c < chapterCount; c++) {
@@ -535,8 +967,27 @@ final class BookPaginator {
     var target = keep;
     final k = keep.spineIndex;
     if (k >= 0 && k < chapterCount) {
+      final summarize = _summaries;
       for (var c = 0; c <= k; c++) {
         if (index.isStarted(c)) continue;
+        if (summarize != null) {
+          // Só o resumo: o capítulo sai do cache ou é pedido pelo passo.
+          // Antes do de keep, cache vazio não tem o que restaurar: o resumo
+          // (parse + cascata no worker) seria só custo, e no capítulo 150
+          // seriam ~150 em série antes do alvo. O de keep fica: o
+          // `nodeCount` dele confere a posição.
+          if (c < k && _caches[c].length == 0) continue;
+          if (_known[c] == null) {
+            try {
+              _known[c] = await summarize(c);
+            } on Object {
+              // Sem resumo: o passo pede o capítulo (e reporta, se falhar).
+              continue;
+            }
+          }
+          _tryRestore(c, _keyFor(c, _known[c]!));
+          continue;
+        }
         final ch = await _prepare(c);
         if (ch == null) {
           _emptyChapter(c);
@@ -554,13 +1005,10 @@ final class BookPaginator {
         target = DocumentPosition(k, 0, 0);
       }
     }
+    _target = target;
     memory.focusPosition(target);
-    for (var guard = 0; guard < 1 << 30; guard++) {
-      if (pageOf(target) != null || index.allComplete) break;
-      await _step(target, 1 << 20);
-    }
-    return pageOf(target) ?? 0;
-  });
+    return target;
+  }
 
   // ------------------------------------------------------------- janela
 
@@ -728,7 +1176,7 @@ final class BookPaginator {
   }
 
   /// Chave de cache do capítulo [spine] na configuração atual.
-  ChapterLayoutKey _keyFor(int spine, _Known known) {
+  ChapterLayoutKey _keyFor(int spine, ChapterSummary known) {
     final m = _config.effectiveMargins(
       known.pageMargins,
       rootFontSize: known.rootFontSize,
@@ -772,19 +1220,31 @@ final class BookPaginator {
       _internalError(spine, e, 'spine[$spine]', simple: false);
       return null;
     }
-    final _Known known;
+    final ChapterSummary known;
     try {
-      known = (
-        styleHash: layoutStyleHash(input.styled),
-        nodeCount: input.document.tree.nodeCount,
-        pageMargins: input.styled.pageMargins,
-        rootFontSize: _rootFontSize(input),
-      );
+      final ready = input.summary;
+      if (ready == null) debugSummaryBuilds++;
+      known = ready ?? ChapterSummary.of(input);
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
       _internalError(spine, e, input.document.path, simple: false);
       return null;
+    }
+    final old = _known[spine];
+    if (_unverified.remove(spine) &&
+        old != null &&
+        index.isStarted(spine) &&
+        _keyFor(spine, old) != _keyFor(spine, known)) {
+      // As páginas do índice são do layout do provedor anterior ao
+      // recolor, que não era só cor para este capítulo: conta e repagina,
+      // nunca as usa.
+      _recolorMismatches++;
+      _prefetched.remove(spine);
+      memory.dropChapter(spine);
+      index.resetChapter(spine);
+      _internalErrors[spine] = false;
+      _simple[spine] = false;
     }
     _known[spine] = known;
     final margins = _config.effectiveMargins(
@@ -825,11 +1285,17 @@ final class BookPaginator {
     }
     final BoxTree boxes;
     try {
-      boxes = buildBoxTree(
-        input.document,
-        input.styled,
-        sink: quiet ? const NullDiagnosticSink() : _ChapterSink(this, spine),
-      );
+      final ready = input.boxes;
+      if (ready == null) debugBoxTreeBuilds++;
+      boxes =
+          ready ??
+          buildBoxTree(
+            input.document,
+            input.styled,
+            sink: quiet
+                ? const NullDiagnosticSink()
+                : _ChapterSink(this, spine),
+          );
     } on GalleyException {
       rethrow;
     } on Object catch (e) {
@@ -934,21 +1400,6 @@ final class BookPaginator {
     return out;
   }
 
-  /// Tamanho da fonte do elemento raiz (base de `em`/`rem` no `@page`).
-  static double _rootFontSize(ChapterInput input) {
-    final tree = input.document.tree;
-    final styles = input.styled.elementStyles;
-    for (var c = tree.firstChildOf(0); c != -1; c = tree.nextSiblingOf(c)) {
-      if (tree.kindOf(c) != NodeKind.element) continue;
-      if (c >= styles.length) return 16;
-      final i = styles[c];
-      if (i < 0 || i >= input.styled.styles.length) return 16;
-      final v = input.styled.styles[i][PropertyId.fontSize];
-      return v is CssLength && v.px.isFinite && v.px > 0 ? v.px : 16;
-    }
-    return 16;
-  }
-
   void _internalError(
     int spine,
     Object e,
@@ -990,18 +1441,7 @@ final class BookPaginator {
       }
       flow.chunkChars = _chunkFor(run.budget);
       final chars = flow.nextUnitChars;
-      // Previsão: caracteres × µs/caractere; unidade que não mede texto,
-      // o custo médio observado dessas mais a granularidade do relógio
-      // (2 µs). A primeira unidade que mede texto sempre roda (o passo
-      // progride).
-      final predicted = chars > 0
-          ? chars * _microsPerChar
-          : _microsPerUnit + _clockSlackMicros;
-      if (run.didAny &&
-          (chars == 0 || run.didCostly) &&
-          run.spent + predicted > run.budget) {
-        return true;
-      }
+      if (_wouldOverrun(run, chars)) return true;
       final t0 = _clock.elapsedMicros;
       FlowStep r;
       try {
@@ -1022,7 +1462,7 @@ final class BookPaginator {
       var ended = false;
       switch (r) {
         case FlowPage(page: final raw):
-          final page = _unwrap(raw);
+          final page = _unwrap(raw, ch.input.styleEpoch);
           memory.pin(flow, page);
           if (_scroll) {
             _addScroll(ch, page);
@@ -1037,20 +1477,40 @@ final class BookPaginator {
         case FlowPaused():
           break;
       }
-      final dt = _clock.elapsedMicros - t0;
-      run
-        ..spent += dt
-        ..didAny = true;
-      if (chars > 0) {
-        run.didCostly = true;
-        final sample = dt / chars;
-        _microsPerChar = _microsPerChar * 0.75 + sample * 0.25;
-        if (!(_microsPerChar > 0.001)) _microsPerChar = 0.001;
-      } else {
-        _microsPerUnit = _microsPerUnit * 0.75 + dt * 0.25;
-      }
+      _account(run, chars, _clock.elapsedMicros - t0);
       if (stop) return true;
       if (ended) return false;
+    }
+  }
+
+  /// A próxima unidade (de [chars] caracteres medidos; 0 se não mede
+  /// texto) não cabe no que sobra de [kBudgetSafetyFraction] do orçamento
+  /// de [run]. Previsão: caracteres × µs/caractere; unidade que não mede
+  /// texto, o custo médio observado dessas mais a granularidade do relógio
+  /// (2 µs). A primeira unidade que mede texto sempre roda (o passo
+  /// progride).
+  bool _wouldOverrun(_Run run, int chars) {
+    final predicted = chars > 0
+        ? chars * _microsPerChar
+        : _microsPerUnit + _clockSlackMicros;
+    return run.didAny &&
+        (chars == 0 || run.didCostly) &&
+        run.spent + predicted > run.budget * kBudgetSafetyFraction;
+  }
+
+  /// Conta em [run] uma unidade de [chars] caracteres medidos que levou
+  /// [dt] µs e atualiza as médias móveis da previsão.
+  void _account(_Run run, int chars, int dt) {
+    run
+      ..spent += dt
+      ..didAny = true;
+    if (chars > 0) {
+      run.didCostly = true;
+      final sample = dt / chars;
+      _microsPerChar = _microsPerChar * 0.75 + sample * 0.25;
+      if (!(_microsPerChar > 0.001)) _microsPerChar = 0.001;
+    } else {
+      _microsPerUnit = _microsPerUnit * 0.75 + dt * 0.25;
     }
   }
 
@@ -1069,7 +1529,7 @@ final class BookPaginator {
   PageContent _addPage(_Chapter ch, PageContent page) {
     final shown = [
       for (final sp in page.positions)
-        if (_shown(sp, page)) sp,
+        if (spanShownOnPage(sp, page)) sp,
     ];
     final start = index.addPage(
       ch.spine,
@@ -1092,6 +1552,7 @@ final class BookPaginator {
   void _addScroll(_Chapter ch, PageContent whole) {
     final first = index.pageCountOf(ch.spine);
     final strips = [for (final s in _strips(ch, whole)) _addPage(ch, s)];
+    index.setScrollExtent(ch.spine, ch.extent);
     _deliverScroll(ch.spine, first, whole, strips, null);
   }
 
@@ -1112,7 +1573,9 @@ final class BookPaginator {
   }
 
   /// [page] com os parágrafos medidos (sem o invólucro do layout).
-  static PageContent _unwrap(PageContent page) {
+  /// [page] com a época de estilo [epoch] (a do `StyledDocument` do
+  /// capítulo).
+  static PageContent _unwrap(PageContent page, int epoch) {
     var wrapped = false;
     for (final p in page.paragraphs) {
       if (p is _Owned) {
@@ -1120,14 +1583,14 @@ final class BookPaginator {
         break;
       }
     }
-    if (!wrapped) return page;
+    if (!wrapped && page.styleEpoch == epoch) return page;
     return PageContent(
       paragraphs: [for (final p in page.paragraphs) p is _Owned ? p.inner : p],
       items: page.items,
       positions: page.positions,
       clip: page.clip,
-      background: page.background,
       start: page.start,
+      styleEpoch: epoch,
     );
   }
 
@@ -1137,8 +1600,8 @@ final class BookPaginator {
         items: page.items,
         positions: page.positions,
         clip: page.clip,
-        background: page.background,
         start: start,
+        styleEpoch: page.styleEpoch,
       );
 
   /// Por nó: 1 se está dentro de um float (fora do fluxo para a posição de
@@ -1164,13 +1627,6 @@ final class BookPaginator {
     return flags;
   }
 
-  /// O trecho [s] aparece dentro do recorte de [page] (um float cortado
-  /// repete as posições das linhas das páginas anteriores, acima do
-  /// recorte; a linha cortada na borda aparece nas duas).
-  static bool _shown(PositionSpan s, PageContent page) =>
-      s.rect.bottom > page.clip.top + 0.01 &&
-      s.rect.top < page.clip.bottom - 0.01;
-
   /// O capítulo terminou: guarda as páginas dele no cache e, fora da
   /// janela, descarta o estado dele.
   void _finishChapter(_Chapter ch) {
@@ -1181,7 +1637,7 @@ final class BookPaginator {
       ch.key,
       index.snapshotChapter(ch.spine, simple: _simple[ch.spine])!,
     );
-    if (!_window().chapters.contains(ch.spine)) {
+    if (!_window().chapters.contains(ch.spine) && ch.spine != _preparing) {
       _dropFlows(ch);
       _chapters.remove(ch.spine);
     }
@@ -1213,6 +1669,7 @@ final class BookPaginator {
         math.max(0.0, h - ch.area.bottom) +
         (ch.spine < chapterCount - 1 ? kScrollChapterGap : 0.0);
     final extent = bottom + after;
+    ch.extent = extent;
     final count = math.max(1, ((extent - 0.01) / h).ceil());
     final strips = [
       for (var k = 0; k < count; k++)
@@ -1307,6 +1764,7 @@ final class BookPaginator {
                 item.path,
                 rect.translate(0, -strips[k].top),
                 item.objectFit,
+                alt: item.alt,
               ),
             );
           }
@@ -1316,10 +1774,11 @@ final class BookPaginator {
             strips[k].items.add(
               BoxDecorationItem(
                 rect.translate(0, -strips[k].top),
-                item.background,
+                item.hasBackground,
                 item.sides,
                 item.radii,
                 node: item.node,
+                styleRef: item.styleRef,
               ),
             );
           }
@@ -1333,6 +1792,7 @@ final class BookPaginator {
                 item.style,
                 item.x,
                 item.baseline - strips[k].top,
+                textStyle: item.textStyle,
               ),
             );
           }
@@ -1340,13 +1800,18 @@ final class BookPaginator {
     }
     for (final s in page.positions) {
       final (a, b) = range(s.rect.top, s.rect.bottom);
+      final para = s.paragraph < 0 ? null : page.paragraphs[s.paragraph];
       for (var k = a; k <= b; k++) {
+        // O parágrafo na faixa, se alguma linha dele caiu nela.
+        final index = para == null ? -1 : strips[k].indexIfPresent(para);
         strips[k].positions.add(
           PositionSpan(
             s.rect.translate(0, -strips[k].top),
             s.node,
             s.start,
             s.end,
+            paragraph: index,
+            textStart: index < 0 ? -1 : s.textStart,
           ),
         );
       }
@@ -1358,8 +1823,8 @@ final class BookPaginator {
           items: s.items,
           positions: s.positions,
           clip: LayoutRect(clip.left, 0, clip.width, s.height),
-          background: page.background,
           start: page.start,
+          styleEpoch: page.styleEpoch,
         ),
     ];
   }
@@ -1373,7 +1838,8 @@ final class BookPaginator {
     final owner = Object();
     try {
       final pages = _simpleLayout(ch);
-      for (final p in pages) {
+      for (final raw in pages) {
+        final p = _unwrap(raw, ch.input.styleEpoch);
         memory.pin(owner, p);
         if (_scroll) {
           _addScroll(ch, p);
@@ -1480,11 +1946,13 @@ final class BookPaginator {
   // ------------------------------------------------------------- refazer
 
   /// Refaz o layout de [ch] do início até a página local [local] (sem
-  /// orçamento e sem mexer no índice), continuando um refazer anterior se
-  /// ele ainda não passou dali; as páginas feitas vão para a [memory] (a
-  /// pedida fica até o próximo foco) com as posições de leitura do índice.
-  /// `null` se a página não sai (capítulo ilegível ou layout diferente).
-  Future<PageContent?> _replay(_Chapter ch, int local) async {
+  /// mexer no índice), continuando um refazer anterior se ele ainda não
+  /// passou dali; as páginas feitas vão para a [memory] (a pedida fica até
+  /// o próximo foco) com as posições de leitura do índice. Sem [run], sem
+  /// orçamento; com ele, para quando a próxima unidade não cabe (o refazer
+  /// fica em `ch.replay` para continuar). `null` se a página não sai
+  /// (capítulo ilegível, layout diferente ou orçamento esgotado).
+  Future<PageContent?> _replay(_Chapter ch, int local, {_Run? run}) async {
     final spine = ch.spine;
     // Reserva (Revisão final B-I1): metade do caminho até a página pedida.
     final behind = math.max(kReplayPagesBehindMin, local ~/ 2);
@@ -1500,10 +1968,13 @@ final class BookPaginator {
       if (_simple[spine]) ch.simple = true;
       flow = _makeFlow(ch, quiet: true);
       if (flow == null) {
-        // Capítulo no layout simples: refeito inteiro numa vez.
+        // Capítulo no layout simples: refeito inteiro numa vez (uma
+        // unidade).
         final owner = Object();
+        final t0 = _clock.elapsedMicros;
         try {
-          for (final p in _simpleLayout(ch)) {
+          for (final raw in _simpleLayout(ch)) {
+            final p = _unwrap(raw, ch.input.styleEpoch);
             memory.pin(owner, p);
             _deliverReplayed(ch, p, local, behind);
           }
@@ -1514,15 +1985,29 @@ final class BookPaginator {
         }
         memory.pin(owner, null);
         ch.replayNext = 0;
+        run
+          ?..spent += _clock.elapsedMicros - t0
+          ..didAny = true
+          ..didCostly = true;
         return memory.lookup(spine, local);
       }
       ch.replay = flow;
     }
     try {
       for (var guard = 0; ch.replayNext <= local && guard < 1 << 30; guard++) {
-        final r = flow.unit();
+        final FlowStep r;
+        if (run == null) {
+          r = flow.unit();
+        } else {
+          flow.chunkChars = _chunkFor(run.budget);
+          final chars = flow.nextUnitChars;
+          if (_wouldOverrun(run, chars)) return null;
+          final t0 = _clock.elapsedMicros;
+          r = flow.unit();
+          _account(run, chars, _clock.elapsedMicros - t0);
+        }
         if (r is FlowPage) {
-          final page = _unwrap(r.page);
+          final page = _unwrap(r.page, ch.input.styleEpoch);
           memory.pin(flow, page);
           _deliverReplayed(ch, page, local, behind);
           (flow.context.measurer as _FlowMeasurer).prune();
@@ -1578,7 +2063,10 @@ final class BookPaginator {
     return page.start == start ? page : _withStart(page, start);
   }
 
-  PageContent _blankPage(int spine, DocumentPosition start) {
+  /// Página vazia do capítulo [spine] em [start], com a época [epoch] (a
+  /// do capítulo, quando ele está carregado: não parece "velha" perto das
+  /// outras páginas dele).
+  PageContent _blankPage(int spine, DocumentPosition start, [int epoch = 0]) {
     final m = _margins[spine] ?? _config.margins;
     final area = _config.contentAreaFor(m);
     return PageContent(
@@ -1588,8 +2076,8 @@ final class BookPaginator {
       clip: _scroll
           ? LayoutRect(area.left, 0, area.width, _config.pageHeight)
           : area,
-      background: null,
       start: start,
+      styleEpoch: epoch,
     );
   }
 
@@ -1607,7 +2095,34 @@ final class BookPaginator {
   Future<T> _serial<T>(Future<T> Function() f) {
     final result = _tail.then((_) => f());
     _tail = result.then<void>((_) {}, onError: (Object _) {});
+    // Descartado: o que a operação mediu sai assim que ela termina.
+    if (_disposed) _tail = _tail.then((_) => _releaseAll());
     return result;
+  }
+
+  /// Solta o que o paginador guarda (idempotente; Task 25): os layouts em
+  /// andamento e as páginas da janela, descartando os parágrafos medidos
+  /// que nenhuma página presa mostra (as presas por [retain] ficam com os
+  /// donos até eles as soltarem). Quem fecha o livro chama depois de
+  /// parar o agendador. A liberação espera a operação em andamento (as
+  /// operações são em série: nada é solto no meio de um layout), e as
+  /// pedidas depois do descarte soltam o que mediram ao terminar.
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _tail = _tail.then((_) => _releaseAll());
+  }
+
+  bool _disposed = false;
+
+  void _releaseAll() {
+    for (final ch in [..._chapters.values, ..._prefetched.values]) {
+      _dropFlows(ch);
+    }
+    _chapters.clear();
+    _prefetched.clear();
+    _preparing = null;
+    memory.clear();
   }
 }
 
@@ -1643,6 +2158,9 @@ final class _Chapter {
 
   /// Nós fora do fluxo (float), calculados uma vez.
   Uint8List? outOfFlow;
+
+  /// Rolagem: extensão da faixa do capítulo, da última vez que foi cortada.
+  double extent = 0;
 }
 
 /// Destino dos diagnósticos do layout de um capítulo (sem repetições).
@@ -1711,6 +2229,15 @@ final class _Owned implements MeasuredParagraph {
   bool gone = false;
 
   @override
+  ParagraphSpec get spec => inner.spec;
+
+  @override
+  int offsetAt(double x, double y) => inner.offsetAt(x, y);
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
+
+  @override
   double get width => inner.width;
 
   @override
@@ -1773,6 +2300,9 @@ final class _Strip {
     paragraphs.add(p);
     return paragraphs.length - 1;
   }();
+
+  /// Índice de [p] em [paragraphs], ou −1 se ele não está na faixa.
+  int indexIfPresent(MeasuredParagraph p) => _indices[p] ?? -1;
 }
 
 /// Montagem das páginas do layout simples.
@@ -1826,6 +2356,9 @@ final class _SimplePages {
           node,
           line.start,
           line.end,
+          // O parágrafo entra na página no `close` seguinte, neste índice.
+          paragraph: _paragraphs.length,
+          textStart: line.start,
         ),
       );
       _y += line.height;
@@ -1843,7 +2376,6 @@ final class _SimplePages {
         clip: pageHeight.isFinite
             ? area
             : LayoutRect(area.left, area.top, area.width, _y),
-        background: null,
         start: _start ?? DocumentPosition(spine, 0, 0),
       ),
     );

@@ -169,6 +169,13 @@ final class _Tracked implements MeasuredParagraph {
   }
 
   @override
+  ParagraphSpec get spec => (this..check()).inner.spec;
+  @override
+  int offsetAt(double x, double y) => (this..check()).inner.offsetAt(x, y);
+  @override
+  List<LayoutRect> boxesFor(int start, int end) =>
+      (this..check()).inner.boxesFor(start, end);
+  @override
   double get width => (this..check()).inner.width;
   @override
   double get height => (this..check()).inner.height;
@@ -281,8 +288,9 @@ void main() {
       expect(_spread.pageHeight, 624);
     });
 
-    test('spreadOf: pares globais; rtl põe a página par à direita', () async {
-      final book = [_lines(100), _lines(45)];
+    test('spreadOf: pares por capítulo; rtl espelha', () async {
+      // Páginas de 448×624 (30 linhas): 3, 2 e 5 páginas.
+      final book = [_lines(80), _lines(45), _lines(140)];
       final ltr = _paginator(book, config: _spread);
       final rtl = _paginator(
         book,
@@ -291,16 +299,55 @@ void main() {
       );
       await _finish(ltr);
       await _finish(rtl);
-      // Mesma paginação da página única de 448×624: 4 + 2 páginas.
-      expect(ltr.index.length, 6);
-      expect(rtl.index.length, 6);
-      Spread s(BookPaginator p, int n) => p.spreadOf(n);
-      expect((s(ltr, 0).left, s(ltr, 0).right), (0, 1));
-      expect((s(ltr, 1).left, s(ltr, 1).right), (0, 1));
-      expect((s(rtl, 0).left, s(rtl, 0).right), (1, 0));
-      expect((s(ltr, 3).left, s(ltr, 3).right), (2, 3));
-      expect((s(rtl, 3).left, s(rtl, 3).right), (3, 2));
-      expect(() => ltr.spreadOf(6), throwsRangeError);
+      expect([for (var c = 0; c < 3; c++) ltr.index.pageCountOf(c)], [3, 2, 5]);
+      (int, int?) s(BookPaginator p, int n) {
+        final v = p.spreadOf(n);
+        return (v.left!, v.right);
+      }
+
+      expect(s(ltr, 0), (0, 1));
+      expect(s(ltr, 1), (0, 1));
+      // Capítulo ímpar termina com o outro lado vazio.
+      expect(s(ltr, 2), (2, null));
+      // Cada capítulo abre numa vista nova.
+      expect(s(ltr, 3), (3, 4));
+      expect(s(ltr, 4), (3, 4));
+      expect(s(ltr, 5), (5, 6));
+      expect(s(ltr, 8), (7, 8));
+      expect(s(ltr, 9), (9, null));
+      final r = rtl.spreadOf(3);
+      expect((r.left, r.right), (4, 3));
+      final alone = rtl.spreadOf(2);
+      expect((alone.left, alone.right), (null, 2));
+      expect(() => ltr.spreadOf(10), throwsRangeError);
+    });
+
+    test('o par de uma página não muda com a paginação incremental', () async {
+      final p = _paginator([
+        _lines(80),
+        _lines(45),
+        _lines(140),
+      ], config: _spread);
+      final seen = <int, (int?, int?)>{};
+      for (var i = 0; i < 100000; i++) {
+        final r = await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 1,
+        );
+        for (var n = 0; n < p.index.length; n++) {
+          final v = p.spreadOf(n);
+          final open = v.left!;
+          // O lado que abre é fixo; o que fecha só vai de vazio a página.
+          final prev = seen[n];
+          if (prev != null) {
+            expect(open, prev.$1, reason: 'página $n');
+            if (prev.$2 != null) expect(v.right, prev.$2);
+          }
+          seen[n] = (open, v.right);
+        }
+        if (r == LayoutStep.complete) break;
+      }
+      expect(p.complete, isTrue);
     });
 
     test('última página sozinha no par', () async {
@@ -337,6 +384,62 @@ void main() {
         624,
         closeTo(912 - 624, 0.01),
       ]);
+    });
+
+    test('scrollExtentOf: altura exata do capítulo; última faixa = resto; '
+        'capítulo vazio = 0; nodeCountOf', () async {
+      final book = [_lines(100), _lines(45)];
+      final p = _paginator(book, config: _scroll);
+      expect(p.scrollExtentOf(0), isNull);
+      expect(p.nodeCountOf(0), isNull);
+      await _finish(p);
+      expect(p.scrollExtentOf(0), closeTo(2016, 0.01));
+      expect(p.scrollExtentOf(1), closeTo(912, 0.01));
+      expect(p.nodeCountOf(0), book[0].document.tree.nodeCount);
+      expect(p.nodeCountOf(1), book[1].document.tree.nodeCount);
+      final strips = [
+        for (var i = 0; i < p.index.length; i++) p.scrollStripHeightOf(i),
+      ];
+      expect(strips, [
+        624,
+        624,
+        624,
+        closeTo(2016 - 3 * 624, 0.01),
+        624,
+        closeTo(912 - 624, 0.01),
+      ]);
+      // Reconfigurar até o cache devolve a mesma extensão.
+      await p.reconfigureNow(
+        config: const LayoutConfig(
+          viewportWidth: 448,
+          viewportHeight: 600,
+          mode: ReadingMode.scroll,
+        ),
+        keep: const DocumentPosition(0, 0, 0),
+      );
+      await p.reconfigureNow(
+        config: _scroll,
+        keep: const DocumentPosition(0, 0, 0),
+      );
+      await _finish(p);
+      expect(p.scrollExtentOf(0), closeTo(2016, 0.01));
+    });
+
+    test('scrollExtentOf: capítulo sem páginas vale 0', () async {
+      final p = BookPaginator(
+        chapterCount: 2,
+        provider: (s) async {
+          if (s == 0) throw ResourceNotFoundException('capítulo 0');
+          return _input(_lines(10));
+        },
+        measurer: FakeTextMeasurer(),
+        config: _scroll,
+        resources: (_) async => null,
+        imageSizes: _fixedSizes,
+      );
+      await _finish(p);
+      expect(p.index.pageCountOf(0), 0);
+      expect(p.scrollExtentOf(0), 0);
     });
 
     test('break-before: page vira espaço de 2em (fonte da raiz), sem faixa '
@@ -580,9 +683,9 @@ void main() {
       // Repagina no meio do capítulo 1 (o layout dele fica largado).
       final pos = p.positionOf(p.index.firstPageOfChapter(1) + 2);
       await p.step(target: pos, budgetMicros: 1);
-      await p.reconfigure(config: _scroll, keep: pos);
+      await p.reconfigureNow(config: _scroll, keep: pos);
       await _finish(p, target: pos);
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: const LayoutConfig(viewportWidth: 300, viewportHeight: 400),
         keep: pos,
       );
@@ -764,7 +867,7 @@ void main() {
       await _finish(p);
       expect(p.index.length, 18);
       final pos = p.positionOf(10);
-      final n = await p.reconfigure(provider: _provider(b24), keep: pos);
+      final n = await p.reconfigureNow(provider: _provider(b24), keep: pos);
       bool contains(int page) =>
           p.positionOf(page) <= pos &&
           (page + 1 >= p.index.length || pos < p.positionOf(page + 1));
@@ -777,7 +880,7 @@ void main() {
       expect(contains(m), isTrue);
       // De volta a 16: os capítulos já vistos vêm do cache.
       final calls = measurer.layoutCalls;
-      final back = await p.reconfigure(provider: _provider(b16), keep: pos);
+      final back = await p.reconfigureNow(provider: _provider(b16), keep: pos);
       expect(back, 10);
       await _finish(p, target: pos);
       expect(measurer.layoutCalls, calls, reason: 'nada remedido');
@@ -802,7 +905,7 @@ void main() {
       await _finish(p);
       final before = [for (var i = 0; i < p.index.length; i++) p.positionOf(i)];
       final calls = measurer.layoutCalls;
-      final n = await p.reconfigure(
+      final n = await p.reconfigureNow(
         provider: _provider(colored),
         keep: p.positionOf(6),
       );
@@ -831,7 +934,7 @@ void main() {
       ];
       final p = _paginator(big);
       await _finish(p);
-      final n = await p.reconfigure(
+      final n = await p.reconfigureNow(
         provider: _provider(small),
         keep: const DocumentPosition(1, 1 << 20, 3),
       );
@@ -864,7 +967,7 @@ void main() {
       const keep = DocumentPosition(3, 0, 0);
       for (final size in ['20px', '24px']) {
         calls.clear();
-        await p.reconfigure(
+        await p.reconfigureNow(
           provider: provider('body{margin:0} p{margin:0;font-size:$size}'),
           keep: keep,
         );
@@ -899,7 +1002,7 @@ void main() {
           .length;
       expect(oversized(), 0);
       const keep = DocumentPosition(0, 0, 0);
-      await p.reconfigure(config: _single, keep: keep);
+      await p.reconfigureNow(config: _single, keep: keep);
       await _finish(p, target: keep);
       expect(oversized(), 1);
       // Revisão final (T13 R2-1): ida e volta por configurações fora do
@@ -907,7 +1010,7 @@ void main() {
       // 448×624 também refeita (saiu do cache): o mesmo diagnóstico
       // (mesma mensagem e local) não se repete.
       for (final h in <double>[625, 626, 627, 628, 624, 625]) {
-        await p.reconfigure(
+        await p.reconfigureNow(
           config: LayoutConfig(viewportWidth: 448, viewportHeight: h),
           keep: keep,
         );
@@ -915,7 +1018,7 @@ void main() {
         expect(oversized(), 1, reason: 'altura $h');
       }
       // E do cache (448×625 e 448×624 estão lá): nada novo.
-      await p.reconfigure(config: _single, keep: keep);
+      await p.reconfigureNow(config: _single, keep: keep);
       await _finish(p, target: keep);
       expect(oversized(), 1);
     });
@@ -949,7 +1052,7 @@ void main() {
       await _finish(p);
       expect(p.hadInternalError(1), isTrue);
       const keep = DocumentPosition(1, 0, 0);
-      await p.reconfigure(
+      await p.reconfigureNow(
         config: const LayoutConfig(viewportWidth: 300, viewportHeight: 500),
         keep: keep,
       );
@@ -1018,11 +1121,11 @@ void main() {
       );
       await _finish(p);
       final pos = p.positionOf(6);
-      await p.reconfigure(config: _scroll, keep: pos);
+      await p.reconfigureNow(config: _scroll, keep: pos);
       await _finish(p, target: pos);
       calls.clear();
       final layouts = measurer.layoutCalls;
-      final n = await p.reconfigure(config: _single, keep: pos);
+      final n = await p.reconfigureNow(config: _single, keep: pos);
       expect(n, 6);
       expect(p.complete, isTrue);
       expect(calls, isEmpty);
@@ -1051,7 +1154,7 @@ void main() {
               p.positionOf(i),
         ];
         for (final pos in positions) {
-          final n = await p.reconfigure(config: configs[k], keep: pos);
+          final n = await p.reconfigureNow(config: configs[k], keep: pos);
           await _finish(p, target: pos);
           final m = p.pageOf(pos)!;
           final page = await p.page(m);
@@ -1062,9 +1165,9 @@ void main() {
           );
           expect(n, lessThanOrEqualTo(m));
           // Volta para a configuração de partida para a próxima posição.
-          await p.reconfigure(config: configs[k - 1], keep: pos);
+          await p.reconfigureNow(config: configs[k - 1], keep: pos);
         }
-        await p.reconfigure(config: configs[k], keep: positions.first);
+        await p.reconfigureNow(config: configs[k], keep: positions.first);
         await _finish(p);
       }
     });
@@ -1196,7 +1299,7 @@ PageContent _freeze(PageContent page, Map<MeasuredParagraph, _Frozen> f) =>
       items: page.items,
       positions: page.positions,
       clip: page.clip,
-      background: page.background,
+      styleEpoch: page.styleEpoch,
       start: page.start,
     );
 
@@ -1214,10 +1317,23 @@ final class _Frozen implements MeasuredParagraph {
       placeholderBoxes = List.of(m.placeholderBoxes),
       minIntrinsicWidth = m.minIntrinsicWidth,
       maxIntrinsicWidth = m.maxIntrinsicWidth,
+      spec = m.spec,
       text = fakeParagraphText(m);
 
   final List<LineInfo> _lines;
   final String? text;
+
+  @override
+  final ParagraphSpec spec;
+
+  // Só a geometria foi copiada: as consultas da pintura não valem aqui.
+  @override
+  int offsetAt(double x, double y) =>
+      throw UnsupportedError('parágrafo congelado');
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) =>
+      throw UnsupportedError('parágrafo congelado');
 
   @override
   final double width;

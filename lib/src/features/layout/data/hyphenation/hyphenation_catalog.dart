@@ -4,6 +4,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
+
 import 'package:galley/src/features/layout/data/hyphenation/hyph_de_1996.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_en_us.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_es.dart';
@@ -23,7 +25,7 @@ abstract final class HyphenationCatalog {
   static Hyphenator? forLanguage(String tag) {
     final key = patternKeyOf(tag);
     if (key == null) return null;
-    return _built[key] ??= _build(key);
+    return _built[key] ??= buildForKey(key);
   }
 
   /// Chave dos padrões para [tag], pela subetiqueta primária, sem distinção
@@ -43,7 +45,22 @@ abstract final class HyphenationCatalog {
     };
   }
 
-  static Hyphenator _build(String key) => switch (key) {
+  /// Hifenizador já montado para [key], ou `null` (não monta).
+  static Hyphenator? peek(String key) => _built[key];
+
+  /// Esvazia o cache do processo; só para testes.
+  @visibleForTesting
+  static void resetForTest() => _built.clear();
+
+  /// Registra [h], já montado (ex.: num isolate), como o hifenizador de
+  /// [key], se ainda não houver um; o existente prevalece.
+  static void adopt(String key, Hyphenator h) {
+    _built.putIfAbsent(key, () => h);
+  }
+
+  /// Monta o hifenizador de [key] (uma chave de [patternKeyOf]) sem usar o
+  /// cache; pode rodar em qualquer isolate.
+  static Hyphenator buildForKey(String key) => switch (key) {
     'pt' => LiangHyphenator.fromTex(
       utf8.decode(kHyphPtUtf8.codeUnits),
       leftMin: kHyphPtLeftMin,
