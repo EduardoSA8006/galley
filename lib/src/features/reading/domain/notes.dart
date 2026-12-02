@@ -23,17 +23,18 @@ enum NoteDetection {
 
 // Calibração (benchmark/tool/calibrate_notes.dart, 2026-12-02): corpus
 // privado, 14 livros, 0 positivos (sem notas). Corpus público (300 livros do
-// Gutenberg), gabarito de apoio (sobrescrito + link de volta, sem marca):
-// 1938 positivos e 2530 negativos (alvo título/nav); maior F1 com
-// maxRef 3 (empate 3/4/5, os menores) e maxAlvo 3000: precisão 100%,
-// revocação 99,6% (1500: 98,9%; 800: 94,9%).
+// Gutenberg), gabarito de apoio (sobrescrito + link de volta, sem marca, em
+// parte circular): 1938 positivos, 2530 negativos (alvo título/nav). Alvo
+// 3000: precisão 100%, revocação 99,6% (1500: 98,9%; 800: 94,9%). Ref 3/4/5
+// empatam: não calibrado, mantido o inicial.
 
 /// Tamanho máximo do texto de uma chamada heurística, depois de tirar
-/// `[]()` (calibrado: a grade 3/4/5 empata, vale o menor).
-const int kNoteMaxRefChars = 3;
+/// `[]()` (inicial, não calibrado: a grade não distingue 3, 4 e 5).
+const int kNoteMaxRefChars = 4;
 
 /// Tamanho máximo, em caracteres (espaços colapsados), do bloco do alvo
-/// de uma nota heurística (calibrado: maior F1 da grade 800/1500/3000).
+/// de uma nota heurística (calibrado no Gutenberg: maior F1 da grade
+/// 800/1500/3000).
 const int kNoteMaxTargetChars = 3000;
 
 final RegExp _refBrackets = RegExp(r'[\[\]()]');
