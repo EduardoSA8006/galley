@@ -74,9 +74,11 @@ final class ReaderInteraction extends ReaderEvent {
 /// Toque numa ou mais marcações (as que se sobrepõem no ponto tocado).
 final class HighlightTapped extends ReaderEvent {
   /// Cria o evento.
-  const HighlightTapped({required this.ids, required this.anchorRect});
+  HighlightTapped({required List<String> ids, required this.anchorRect})
+    : ids = List.unmodifiable(ids);
 
-  /// Ids das marcações tocadas.
+  /// Ids das marcações tocadas, não modificável, na ordem inversa de
+  /// `controller.highlights` (a marcação mais recente primeiro).
   final List<String> ids;
 
   /// Retângulo (coordenadas do leitor) onde ancorar um menu.

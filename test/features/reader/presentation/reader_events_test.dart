@@ -101,6 +101,16 @@ void main() {
     expect(NoteTapped(note: _note()).fromNote, isFalse);
   });
 
+  test('HighlightTapped.ids é uma cópia não modificável', () {
+    final original = ['a', 'b'];
+    final event = HighlightTapped(ids: original, anchorRect: Rect.zero);
+    final hash = event.hashCode;
+    original.add('c');
+    expect(event.ids, ['a', 'b']);
+    expect(event.hashCode, hash);
+    expect(() => event.ids.add('x'), throwsUnsupportedError);
+  });
+
   test('switch exaustivo sobre ReaderEvent com os 6 casos', () {
     final events = <ReaderEvent>[
       PageChanged(origin: PageChangeOrigin.program, page: 1, position: _pos(0)),

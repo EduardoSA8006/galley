@@ -10,7 +10,7 @@ import 'package:meta/meta.dart';
 /// Uma nota: a chamada no texto e o lugar onde está o conteúdo.
 @immutable
 final class ReaderNote {
-  /// Cria a nota. O [id] é `'$spine:$elementoDaChamada'`.
+  /// Cria a nota.
   const ReaderNote({
     required this.id,
     required this.referenceStart,
@@ -20,7 +20,8 @@ final class ReaderNote {
     required this.detection,
   });
 
-  /// Identificador estável: `'$spine:$elementoDaChamada'`.
+  /// Identificador estável e opaco: serve para comparar e guardar, não para
+  /// ser interpretado.
   final String id;
 
   /// Início da chamada no texto.
