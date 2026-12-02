@@ -1,0 +1,240 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/style/data/book_style_context.dart';
+import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+import 'package:galley/src/features/style/domain/styled_document.dart';
+
+import '../../../support/notes_fixture.dart';
+import '../../../support/style_fixture.dart';
+
+const int _spine = 3;
+
+/// Capítulo montado do corpo [body] (com a folha padrão e [css]).
+({
+  DocumentTree tree,
+  StyledDocument styled,
+  ChapterLinks links,
+  ReadingText text,
+})
+_build(String body, {String css = ''}) {
+  final matched = matchSource(
+    '<html xmlns="http://www.w3.org/1999/xhtml"'
+    ' xmlns:epub="http://www.idpf.org/2007/ops">'
+    '<head><title>n</title><style>$css</style></head>'
+    '<body>$body</body></html>',
+    defaultSheet: true,
+  );
+  final styled = restyleChecked(matched, ReaderPreferences.none);
+  final links = linkPass(matched.tree, path: matched.path);
+  return (
+    tree: matched.tree,
+    styled: styled,
+    links: links,
+    text: buildReadingText(_spine, matched.tree, styled, links),
+  );
+}
+
+/// [file] do livro de notas [book], estilizado com a folha padrão.
+Future<({DocumentTree tree, ReadingText text})> _buildFromBook(
+  NotesBook book,
+  String file,
+) async {
+  final document = await parseDocument(book.book, notesPath(file));
+  final matched = checkedMatch(
+    matchDocument(
+      BookStyleContext(resolve: (_) => null, bookKey: 'notas'),
+      document,
+      testEnvironment,
+    ),
+  );
+  final styled = restyleChecked(matched, ReaderPreferences.none);
+  final links = linkPass(document.tree, path: notesPath(file));
+  return (
+    tree: document.tree,
+    text: buildReadingText(_spine, document.tree, styled, links),
+  );
+}
+
+/// O primeiro nó de texto que começa com [prefix].
+int _textNode(DocumentTree tree, String prefix) {
+  for (var n = 0; n < tree.nodeCount; n++) {
+    if (tree.kindOf(n) == NodeKind.text && tree.textOf(n).startsWith(prefix)) {
+      return n;
+    }
+  }
+  throw StateError('sem texto "$prefix"');
+}
+
+DocumentPosition _p(int node, int offset) =>
+    DocumentPosition(_spine, node, offset);
+
+List<String> _rolesText(ReadingText t, TextRole role) => [
+  for (final r in t.roles)
+    if (r.role == role) t.text.substring(r.start, r.end),
+];
+
+void _expectRoundTrip(ReadingText t) {
+  for (var i = 0; i < t.text.length; i++) {
+    if (t.text.codeUnitAt(i) == 0x0A) continue;
+    expect(t.offsetOf(t.positionAt(i)), i, reason: 'offset $i');
+  }
+}
+
+void main() {
+  group('buildReadingText', () {
+    test('blocos, espaço colapsado e posições', () {
+      final c = _build('<h1>Título</h1><p>Um  <b>dois</b>\n três</p>');
+      final t = c.text;
+      expect(t.text, 'Título\nUm dois três');
+      expect(t.spine, _spine);
+      expect(t.positionAt(7), _p(_textNode(c.tree, 'Um'), 0));
+      expect(t.offsetOf(_p(_textNode(c.tree, 'dois'), 1)), 11);
+      // O `\n` entre blocos não é ponto visível: o elemento do bloco e o
+      // fim do texto anterior caem no começo do bloco seguinte.
+      final p = c.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+      expect(t.offsetOf(_p(p, 0)), 7);
+      expect(t.offsetOf(_p(_textNode(c.tree, 'Título'), 6)), 7);
+      expect(
+        t.textBetween(_p(_textNode(c.tree, 'Título'), 0), _p(p, 0)),
+        'Título',
+      );
+      _expectRoundTrip(t);
+    });
+
+    test('U+00AD do livro sai e o trecho pula o caractere', () {
+      final c = _build('<p>extra­ordinário</p>');
+      expect(c.text.text, 'extraordinário');
+      expect(c.text.positionAt(5), _p(_textNode(c.tree, 'extra'), 6));
+      _expectRoundTrip(c.text);
+    });
+
+    test('sem text-transform', () {
+      final c = _build('<p style="text-transform:uppercase">straße</p>');
+      expect(c.text.text, 'straße');
+    });
+
+    test('br vira \\n na posição do br', () {
+      final c = _build('<p>um<br/>dois</p>');
+      expect(c.text.text, 'um\ndois');
+      final br = c.tree.elementsNamed(Namespaces.xhtml, 'br').single;
+      expect(c.text.positionAt(2), _p(br, 0));
+      _expectRoundTrip(c.text);
+    });
+
+    test('imagem vira U+FFFC com o alt à parte', () {
+      final c = _build('<p>a<img src="m.png" alt="Mapa"/>b</p>');
+      final t = c.text;
+      expect(t.text, 'a￼b');
+      expect(t.imageAlts[1], 'Mapa');
+      final a = _textNode(c.tree, 'a');
+      expect(t.textBetween(_p(a, 0), t.end), 'ab');
+      expect(t.textBetween(t.end, _p(a, 0)), 'ab');
+      _expectRoundTrip(t);
+    });
+
+    test('pre preserva os espaços', () {
+      expect(_build('<pre>a  b</pre>').text.text, 'a  b');
+    });
+
+    test('display:none, visibility:hidden e a nota oculta ficam fora', () {
+      final c = _build(
+        '<p>Texto<a epub:type="noteref" href="#n1">1</a> fim.</p>'
+        '<p style="display:none">sumido</p>'
+        '<p>a<span style="visibility:hidden">oculto</span>b</p>'
+        '<aside epub:type="footnote" id="n1"><p>A nota.</p></aside>'
+        '<p>depois</p>',
+      );
+      expect(c.links.hiddenNotes, hasLength(1));
+      expect(c.text.text, 'Texto1 fim.\nab\ndepois');
+      _expectRoundTrip(c.text);
+    });
+
+    test('um só \\n entre blocos seguidos e nenhum no início', () {
+      final c = _build('<div>\n<p> a </p>\n<p></p><div><p>b</p></div></div>');
+      expect(c.text.text, 'a\nb');
+      _expectRoundTrip(c.text);
+    });
+
+    test('pre-line colapsa espaços e mantém as quebras', () {
+      final c = _build('<p style="white-space:pre-line">a  b\n  c</p>');
+      expect(c.text.text, 'a b\nc');
+      _expectRoundTrip(c.text);
+    });
+
+    test('callIsSuperscript: sup ou vertical-align até o bloco', () {
+      final c = _build(
+        '<p><sup><a href="#x">1</a></sup>'
+        '<span style="vertical-align:super"><a href="#x">2</a></span>'
+        '<a href="#x">3</a></p>'
+        '<p style="vertical-align:super"><a href="#x">4</a></p>',
+      );
+      final as = c.tree.elementsNamed(Namespaces.xhtml, 'a');
+      expect(
+        [for (final a in as) callIsSuperscript(c.tree, c.styled, a)],
+        [true, true, false, false],
+      );
+    });
+
+    test('ruby: rubyAnnotation na anotação', () {
+      final c = _build('<p><ruby>漢<rt>かん</rt></ruby></p>');
+      expect(_rolesText(c.text, TextRole.rubyAnnotation), ['かん']);
+    });
+
+    test('nota semântica no fluxo é noteBody', () {
+      final c = _build(
+        '<p>Texto.</p>'
+        '<section epub:type="endnotes"><ol>'
+        '<li epub:type="endnote" id="e1"><p>Nota de fim.</p></li>'
+        '</ol></section>',
+      );
+      expect(_rolesText(c.text, TextRole.noteBody), ['Nota de fim.']);
+    });
+
+    test('(d) chamada sobrescrita é noteRef; sem sobrescrito é link', () async {
+      final book = await notesEpub2SeparateFile();
+      final c = await _buildFromBook(book, 'cap1.xhtml');
+      expect(_rolesText(c.text, TextRole.noteRef), ['1', '3']);
+      expect(_rolesText(c.text, TextRole.link), ['2']);
+      _expectRoundTrip(c.text);
+    });
+
+    test('(g) sumário interno é link', () async {
+      final book = await notesFalsePositives();
+      final c = await _buildFromBook(book, 'cap1.xhtml');
+      expect(_rolesText(c.text, TextRole.noteRef), isEmpty);
+      expect(_rolesText(c.text, TextRole.link), contains('Capítulo 3'));
+    });
+
+    test('textBetween entre capítulos → ArgumentError', () {
+      final t = _build('<p>a</p>').text;
+      expect(
+        () => t.textBetween(
+          DocumentPosition(_spine, 0, 0),
+          DocumentPosition(_spine + 1, 0, 0),
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('end é o fim do capítulo', () {
+      final c = _build('<p>abc</p>');
+      expect(c.text.end, _p(c.tree.nodeCount, 0));
+      expect(c.text.offsetOf(c.text.end), 3);
+      expect(c.text.positionAt(3), c.text.end);
+      expect(c.text.retainedBytes, greaterThan(0));
+    });
+
+    test('ChapterReading junta texto e links', () {
+      final c = _build('<p>a</p>');
+      final r = ChapterReading(c.text, c.links);
+      expect(r.spine, _spine);
+    });
+  });
+}

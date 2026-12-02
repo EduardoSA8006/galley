@@ -1,0 +1,596 @@
+/// Texto de um capítulo em ordem de leitura, ligado às posições do
+/// documento (spec §8.2e): serve à seleção, às notas, à busca e à fala.
+library;
+
+import 'dart:typed_data';
+
+import '../../document/domain/document_tree.dart';
+import '../../document/domain/names.dart';
+import '../../layout/domain/document_position.dart';
+import '../../layout/domain/estimate.dart' show isBlockLevelDisplay;
+import '../../style/domain/css_value.dart';
+import '../../style/domain/properties.dart';
+import '../../style/domain/styled_document.dart';
+import 'chapter_links.dart';
+import 'notes.dart';
+
+/// Papel de uma faixa do [ReadingText] (marcação de leitura, para a fala
+/// pular e a busca destacar; quem decide o evento do toque é a
+/// classificação da nota).
+enum TextRole {
+  /// Chamada de nota (`1` de `<sup><a>1</a></sup>`).
+  noteRef,
+
+  /// Corpo de nota que fica no fluxo (nota de fim, nota não oculta).
+  noteBody,
+
+  /// Anotação de ruby (`rt`).
+  rubyAnnotation,
+
+  /// Os demais links.
+  link,
+}
+
+/// Caractere que ocupa o lugar de uma imagem no texto.
+const String _objectReplacementChar = '￼';
+const int _softHyphen = 0x00AD;
+
+/// O texto visível de um capítulo, em ordem de leitura, e o mapa de cada
+/// trecho dele para o documento.
+///
+/// O texto é dividido em trechos contíguos: o trecho `i` começa em
+/// `pieceStart[i]` e cobre o nó `pieceNode[i]` a partir do deslocamento
+/// `pieceOffset[i]`, um caractere do texto por unidade UTF-16 do nó; −1 em
+/// `pieceOffset` é um elemento (`br`, imagem), que ocupa um caractere. O
+/// `\n` entre blocos aponta para o que vem depois dele.
+final class ReadingText {
+  /// Cria o texto; use [buildReadingText].
+  ReadingText({
+    required this.spine,
+    required this.nodeCount,
+    required this.text,
+    required this.pieceStart,
+    required this.pieceNode,
+    required this.pieceOffset,
+    required Map<int, String> imageAlts,
+    required List<({int start, int end, TextRole role})> roles,
+  }) : assert(
+         pieceStart.length == pieceNode.length &&
+             pieceStart.length == pieceOffset.length,
+         'trechos não paralelos',
+       ),
+       imageAlts = Map.unmodifiable(imageAlts),
+       roles = List.unmodifiable(roles);
+
+  /// O item do spine.
+  final int spine;
+
+  /// Nós do documento (o [end] do capítulo).
+  final int nodeCount;
+
+  /// O texto: sem `display: none`, `visibility: hidden` nem notas
+  /// ocultas; espaços colapsados como o CSS manda; `\n` entre blocos e em
+  /// `br`; sem U+00AD do livro; U+FFFC por imagem; sem `text-transform`.
+  final String text;
+
+  /// Início de cada trecho no [text] (crescente).
+  final Int32List pieceStart;
+
+  /// Nó de cada trecho.
+  final Int32List pieceNode;
+
+  /// Deslocamento no nó do início de cada trecho; −1 = elemento.
+  final Int32List pieceOffset;
+
+  /// `alt` de cada imagem, pelo índice do U+FFFC dela no [text] (só as
+  /// que têm texto alternativo).
+  final Map<int, String> imageAlts;
+
+  /// Faixas `[start, end)` do [text] com papel, por `start` crescente.
+  final List<({int start, int end, TextRole role})> roles;
+
+  /// O fim do capítulo: depois do último nó.
+  DocumentPosition get end => DocumentPosition(spine, nodeCount, 0);
+
+  /// A posição do caractere [offset] do [text] (`text.length` → [end]).
+  DocumentPosition positionAt(int offset) {
+    RangeError.checkValueInInterval(offset, 0, text.length, 'offset');
+    if (offset == text.length) return end;
+    final k = _pieceAt(offset);
+    final o = pieceOffset[k];
+    return DocumentPosition(
+      spine,
+      pieceNode[k],
+      o < 0 ? 0 : o + offset - pieceStart[k],
+    );
+  }
+
+  /// O índice no [text] do próximo ponto visível a partir de [p] (o
+  /// próprio caractere, se [p] aponta para um). O `\n` entre blocos não é
+  /// ponto visível: o que cai nele vai para o começo do bloco seguinte.
+  ///
+  /// [p] de outro item do spine → [ArgumentError].
+  int offsetOf(DocumentPosition p) {
+    if (p.spineIndex != spine) {
+      throw ArgumentError.value(p, 'p', 'posição de outro capítulo ($spine)');
+    }
+    final count = pieceStart.length;
+    final pn = p.node;
+    final po = p.offset;
+    // Último trecho com (nó, deslocamento) <= p; no empate, o último (o
+    // caractere ganha do `\n` que aponta para ele).
+    var lo = 0;
+    var hi = count - 1;
+    var k = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final n = pieceNode[mid];
+      final o = pieceOffset[mid] < 0 ? 0 : pieceOffset[mid];
+      if (n < pn || (n == pn && o <= po)) {
+        k = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (k < 0) return 0;
+    final start = pieceStart[k];
+    final o = pieceOffset[k];
+    if (pieceNode[k] == pn) {
+      if (o < 0 && po == 0) return start;
+      final delta = po - o;
+      if (o >= 0 && delta < _pieceEnd(k) - start) return start + delta;
+    }
+    // Depois do trecho k: o início do seguinte, pulando o `\n` entre
+    // blocos (ele aponta para o conteúdo que vem depois e não é visível).
+    if (k + 1 >= count) return text.length;
+    return _isSeparator(k + 1) ? pieceStart[k + 2] : pieceStart[k + 1];
+  }
+
+  int _pieceEnd(int k) =>
+      k + 1 < pieceStart.length ? pieceStart[k + 1] : text.length;
+
+  /// `true` se o trecho [k] é o `\n` entre blocos: um caractere com a
+  /// mesma posição do trecho seguinte.
+  bool _isSeparator(int k) =>
+      k + 1 < pieceStart.length &&
+      pieceNode[k] == pieceNode[k + 1] &&
+      pieceOffset[k] == pieceOffset[k + 1] &&
+      pieceStart[k + 1] == pieceStart[k] + 1;
+
+  /// O trecho que contém o caractere [offset] (`0 <= offset < length`).
+  int _pieceAt(int offset) {
+    var lo = 0;
+    var hi = pieceStart.length - 1;
+    var k = 0;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (pieceStart[mid] <= offset) {
+        k = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return k;
+  }
+
+  /// O fim de um intervalo que acaba em [p]: [offsetOf], sem o `\n` entre
+  /// blocos logo antes (o intervalo acaba no bloco anterior).
+  int endOffsetOf(DocumentPosition p) {
+    final r = offsetOf(p);
+    if (r == 0) return r;
+    final k = _pieceAt(r - 1);
+    return pieceStart[k] == r - 1 && _isSeparator(k) ? r - 1 : r;
+  }
+
+  /// O texto entre [a] e [b] (em qualquer ordem), de [offsetOf] do
+  /// primeiro a [endOffsetOf] do segundo, sem os U+FFFC das imagens.
+  /// Posições de outro item do spine → [ArgumentError].
+  String textBetween(DocumentPosition a, DocumentPosition b) {
+    if (a.spineIndex != spine || b.spineIndex != spine) {
+      throw ArgumentError('intervalo fora do capítulo $spine: $a, $b');
+    }
+    if (a > b) (a, b) = (b, a);
+    final start = offsetOf(a);
+    final end = endOffsetOf(b);
+    if (end <= start) return '';
+    return text.substring(start, end).replaceAll(_objectReplacementChar, '');
+  }
+
+  /// Bytes retidos (estimativa).
+  int get retainedBytes {
+    var bytes =
+        64 +
+        16 +
+        text.length * 2 +
+        pieceStart.lengthInBytes +
+        pieceNode.lengthInBytes +
+        pieceOffset.lengthInBytes +
+        roles.length * 40;
+    for (final alt in imageAlts.values) {
+      bytes += 32 + alt.length * 2;
+    }
+    return bytes;
+  }
+}
+
+int _displayOf(StyledDocument styled, int style) {
+  final v = styled.styles[style][PropertyId.display];
+  return v is CssKeyword ? v.id : CssKeywords.inline;
+}
+
+/// `true` se a chamada [element] está em sobrescrito: ela ou um ancestral
+/// até o bloco é `<sup>` ou tem `vertical-align: super`.
+bool callIsSuperscript(DocumentTree tree, StyledDocument styled, int element) {
+  final styles = styled.elementStyles;
+  for (
+    var el = element;
+    el >= 0 && tree.kindOf(el) == NodeKind.element;
+    el = tree.parentOf(el)
+  ) {
+    final style = el < styles.length ? styles[el] : -1;
+    if (el != element &&
+        style >= 0 &&
+        isBlockLevelDisplay(_displayOf(styled, style))) {
+      return false;
+    }
+    if (tree.namespaceOf(el) == Namespaces.xhtml &&
+        tree.localNameOf(el) == 'sup') {
+      return true;
+    }
+    if (style >= 0) {
+      final v = styled.styles[style][PropertyId.verticalAlign];
+      if (v is CssKeyword && v.id == CssKeywords.superKeyword) return true;
+    }
+  }
+  return false;
+}
+
+/// Monta o [ReadingText] do capítulo [spine] a partir da árvore, do estilo
+/// calculado e da tabela de links ([linkPass]).
+///
+/// Percorre o `body` em pré-ordem e pula `display: none`,
+/// `visibility: hidden` e as notas de [ChapterLinks.hiddenNotes]. Os papéis
+/// ([ReadingText.roles]) não mudam [links]: `noteRef` para a chamada
+/// semântica ou com texto curto ([isNoteRefText]) em sobrescrito
+/// ([callIsSuperscript]); `noteBody` para elemento com marca de nota
+/// ([hasNoteMark]) que fica no fluxo; `rubyAnnotation` para `rt`; `link`
+/// para os demais links.
+///
+/// [styled] de outro documento (número de nós diferente) →
+/// [ArgumentError].
+ReadingText buildReadingText(
+  int spine,
+  DocumentTree tree,
+  StyledDocument styled,
+  ChapterLinks links,
+) {
+  if (styled.elementStyles.length != tree.nodeCount) {
+    throw ArgumentError('estilo de outro documento');
+  }
+  final builder = _TextBuilder(tree, styled, links)..walk();
+  final pieceStart = Int32List.fromList(builder.starts);
+  final text = ReadingText(
+    spine: spine,
+    nodeCount: tree.nodeCount,
+    text: builder.out.toString(),
+    pieceStart: pieceStart,
+    pieceNode: Int32List.fromList(builder.nodes),
+    pieceOffset: Int32List.fromList(builder.offsets),
+    imageAlts: builder.alts,
+    roles: const [],
+  );
+  final roles = _roles(text, tree, styled, links, builder.rubyTexts);
+  if (roles.isEmpty) return text;
+  return ReadingText(
+    spine: spine,
+    nodeCount: tree.nodeCount,
+    text: text.text,
+    pieceStart: text.pieceStart,
+    pieceNode: text.pieceNode,
+    pieceOffset: text.pieceOffset,
+    imageAlts: text.imageAlts,
+    roles: roles,
+  );
+}
+
+List<({int start, int end, TextRole role})> _roles(
+  ReadingText text,
+  DocumentTree tree,
+  StyledDocument styled,
+  ChapterLinks links,
+  List<int> rubyTexts,
+) {
+  final spine = text.spine;
+  final out = <({int start, int end, TextRole role})>[];
+  void add(int element, int end, TextRole role) {
+    final s = text.offsetOf(DocumentPosition(spine, element, 0));
+    final e = text.endOffsetOf(DocumentPosition(spine, end, 0));
+    if (s < e) out.add((start: s, end: e, role: role));
+  }
+
+  for (final entry in links.entries) {
+    final a = entry.element;
+    final noteRef =
+        entry.semanticRef ||
+        (entry.kind == LinkKind.internal &&
+            isNoteRefText(textContentOf(tree, a)) &&
+            callIsSuperscript(tree, styled, a));
+    add(a, entry.subtreeEnd, noteRef ? TextRole.noteRef : TextRole.link);
+  }
+  for (final rt in rubyTexts) {
+    add(rt, subtreeEnd(tree, rt), TextRole.rubyAnnotation);
+  }
+  // Notas no fluxo (as ocultas não têm texto: faixa vazia).
+  var n = 0;
+  while (n < tree.nodeCount) {
+    if (tree.kindOf(n) == NodeKind.element && hasNoteMark(tree, n)) {
+      final end = subtreeEnd(tree, n);
+      add(n, end, TextRole.noteBody);
+      n = end;
+      continue;
+    }
+    n++;
+  }
+  out.sort((x, y) => x.start != y.start ? x.start - y.start : y.end - x.end);
+  return out;
+}
+
+bool _isCollapsible(int c) =>
+    c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C;
+
+/// Tratamento de espaço de um estilo.
+enum _Space { collapse, preLine, preserve }
+
+final class _TextBuilder {
+  _TextBuilder(this.tree, this.styled, ChapterLinks links)
+    : _hidden = links.hiddenNotes,
+      _spaces = List<_Space?>.filled(styled.styles.length, null),
+      _invisible = List<bool?>.filled(styled.styles.length, null);
+
+  final DocumentTree tree;
+  final StyledDocument styled;
+  final Int32List _hidden;
+  final List<_Space?> _spaces;
+  final List<bool?> _invisible;
+
+  final StringBuffer out = StringBuffer();
+  final List<int> starts = [];
+  final List<int> nodes = [];
+  final List<int> offsets = [];
+  final Map<int, String> alts = {};
+
+  /// `rt` visíveis, para o papel [TextRole.rubyAnnotation].
+  final List<int> rubyTexts = [];
+
+  int _length = 0;
+  int _hiddenAt = 0;
+
+  // Trecho corrente (para estender): nó e próximo deslocamento; −1 = não
+  // estende.
+  int _curNode = -1;
+  int _curNext = -1;
+
+  /// O último caractere escrito foi `\n`.
+  bool _endsWithNewline = false;
+
+  /// Início de linha ou depois de espaço: espaços colapsáveis somem.
+  bool _afterSpace = true;
+
+  /// Espaço colapsado à espera de conteúdo depois dele (−1 = nenhum).
+  int _spaceNode = -1;
+  int _spaceOffset = 0;
+
+  /// Fronteira de bloco à espera de conteúdo depois dela.
+  bool _pendingBreak = false;
+
+  _Space _spaceOf(int style) => _spaces[style] ??= () {
+    final v = styled.styles[style][PropertyId.whiteSpace];
+    final id = v is CssKeyword ? v.id : CssKeywords.normal;
+    if (id == CssKeywords.pre ||
+        id == CssKeywords.preWrap ||
+        id == CssKeywords.breakSpaces) {
+      return _Space.preserve;
+    }
+    return id == CssKeywords.preLine ? _Space.preLine : _Space.collapse;
+  }();
+
+  bool _isInvisible(int style) => _invisible[style] ??= () {
+    final v = styled.styles[style][PropertyId.visibility];
+    return v is CssKeyword &&
+        (v.id == CssKeywords.hidden || v.id == CssKeywords.collapse);
+  }();
+
+  bool _isHiddenNote(int n) {
+    final h = _hidden;
+    while (_hiddenAt < h.length && h[_hiddenAt] < n) {
+      _hiddenAt++;
+    }
+    return _hiddenAt < h.length && h[_hiddenAt] == n;
+  }
+
+  /// O `body` XHTML (ou o elemento raiz; ou o nó do documento).
+  int _root() {
+    final bodies = tree.elementsNamed(Namespaces.xhtml, 'body');
+    return bodies.isEmpty ? tree.documentNode : bodies.first;
+  }
+
+  void walk() {
+    final styles = styled.elementStyles;
+    final root = _root();
+    if (root != tree.documentNode) {
+      final s = styles[root];
+      if (s >= 0 && _displayOf(styled, s) == CssKeywords.none) return;
+    }
+    var n = tree.firstChildOf(root);
+    while (n != -1 && n != root) {
+      var descend = false;
+      switch (tree.kindOf(n)) {
+        case NodeKind.text:
+          final style = styles[tree.parentOf(n)];
+          if (style >= 0 && !_isInvisible(style)) _text(n, _spaceOf(style));
+        case NodeKind.element:
+          descend = _enter(n, styles[n]);
+        case NodeKind.document:
+          break;
+      }
+      if (descend && tree.firstChildOf(n) != -1) {
+        n = tree.firstChildOf(n);
+        continue;
+      }
+      if (descend) _leave(n);
+      while (n != root && tree.nextSiblingOf(n) == -1) {
+        n = tree.parentOf(n);
+        if (n != root) _leave(n);
+      }
+      if (n == root) break;
+      n = tree.nextSiblingOf(n);
+    }
+  }
+
+  /// Entra no elemento [n]; `true` se os filhos entram no texto.
+  bool _enter(int n, int style) {
+    if (_isHiddenNote(n)) return false;
+    if (style >= 0 && _displayOf(styled, style) == CssKeywords.none) {
+      return false;
+    }
+    final name = tree.localNameOf(n);
+    if (tree.namespaceOf(n) != Namespaces.xhtml) {
+      if (name == 'svg' || name == 'image') _image(n, style);
+      return false;
+    }
+    if (style < 0) return true;
+    switch (name) {
+      case 'img':
+        _image(n, style);
+        return false;
+      case 'br':
+        _lineBreak(n);
+        return false;
+      case 'rt':
+        rubyTexts.add(n);
+    }
+    if (isBlockLevelDisplay(_displayOf(styled, style))) _boundary();
+    return true;
+  }
+
+  void _leave(int n) {
+    final style = styled.elementStyles[n];
+    if (style >= 0 && isBlockLevelDisplay(_displayOf(styled, style))) {
+      _boundary();
+    }
+  }
+
+  void _boundary() {
+    _spaceNode = -1;
+    _afterSpace = true;
+    _pendingBreak = true;
+  }
+
+  void _image(int n, int style) {
+    if (style >= 0 && _isInvisible(style)) return;
+    _beforeContent(n, -1);
+    final alt = _altOf(n);
+    if (alt != null) alts[_length] = alt;
+    _append(_objectReplacementChar, n, -1);
+    _afterSpace = false;
+  }
+
+  String? _altOf(int n) {
+    final alt =
+        tree.attribute(n, Namespaces.none, 'alt') ??
+        tree.attribute(n, Namespaces.none, 'aria-label') ??
+        _svgTitle(n);
+    if (alt == null) return null;
+    final t = alt.trim();
+    return t.isEmpty ? null : t;
+  }
+
+  String? _svgTitle(int n) {
+    for (var c = tree.firstChildOf(n); c != -1; c = tree.nextSiblingOf(c)) {
+      if (tree.kindOf(c) == NodeKind.element &&
+          tree.localNameOf(c) == 'title') {
+        return textContentOf(tree, c);
+      }
+    }
+    return null;
+  }
+
+  void _lineBreak(int br) {
+    _spaceNode = -1;
+    _beforeContent(br, -1);
+    _append('\n', br, -1);
+    _afterSpace = true;
+  }
+
+  /// Antes de conteúdo em ([node], [offset]): a fronteira de bloco e o
+  /// espaço pendentes.
+  void _beforeContent(int node, int offset) {
+    if (_pendingBreak) {
+      _pendingBreak = false;
+      if (_length > 0 && !_endsWithNewline) {
+        _append('\n', node, offset);
+        // O `\n` aponta para o que vem depois: não estende.
+        _curNode = -1;
+      }
+    }
+    if (_spaceNode >= 0) {
+      final node = _spaceNode;
+      _spaceNode = -1;
+      _append(' ', node, _spaceOffset);
+    }
+  }
+
+  void _append(String s, int node, int offset) {
+    if (offset < 0 || node != _curNode || offset != _curNext) {
+      starts.add(_length);
+      nodes.add(node);
+      offsets.add(offset);
+    }
+    out.write(s);
+    _length += s.length;
+    _curNode = offset < 0 ? -1 : node;
+    _curNext = offset < 0 ? -1 : offset + s.length;
+    _endsWithNewline = s.codeUnitAt(s.length - 1) == 0x0A;
+  }
+
+  void _text(int n, _Space space) {
+    final text = tree.textOf(n);
+    final length = text.length;
+    var i = 0;
+    while (i < length) {
+      final c = text.codeUnitAt(i);
+      if (c == _softHyphen) {
+        i++;
+        continue;
+      }
+      if (space != _Space.preserve && _isCollapsible(c)) {
+        if (c == 0x0A && space == _Space.preLine) {
+          _spaceNode = -1;
+          _beforeContent(n, i);
+          _append('\n', n, i);
+          _afterSpace = true;
+        } else if (!_afterSpace) {
+          _spaceNode = n;
+          _spaceOffset = i;
+          _afterSpace = true;
+        }
+        i++;
+        continue;
+      }
+      // Um trecho de conteúdo até o próximo espaço colapsável ou U+00AD.
+      var j = i + 1;
+      while (j < length) {
+        final d = text.codeUnitAt(j);
+        if (d == _softHyphen) break;
+        if (space != _Space.preserve && _isCollapsible(d)) break;
+        j++;
+      }
+      _beforeContent(n, i);
+      _append(text.substring(i, j), n, i);
+      _afterSpace = false;
+      i = j;
+    }
+  }
+}
