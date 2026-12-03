@@ -1072,6 +1072,29 @@ Organização e testes:
 - Fuzz só com ASCII/UTF-8 e sem seed SVG; ampliar.
 - `dumpTree` (helper de teste) ordena atributos e imprime namespace como número.
 
+## Refatoração pós-SP7
+
+Junto com a rodada de otimização pós-SP7 (depois da 7b, antes de congelar a
+API da 1.0), com os gates de instruções e A/B como rede de segurança. Antes
+de começar, um levantamento das fronteiras naturais e do custo de cada item.
+Tamanho na entrada da 7a: ~185 mil linhas de Dart, das quais ~47 mil de
+código escrito à mão em `lib/` (fora tabelas de hifenização, linhas em
+branco e comentários).
+
+- **`layout/domain/block_layout.dart` (~7 mil linhas):** separar as
+  responsabilidades (blocos, floats, margens, listas, fragmentação). É o
+  caminho quente onde está o custo de instruções da 7a.
+- **`reader/presentation/reader_session.dart` (~2,1 mil linhas) e
+  `galley_paged_view.dart`:** cresceram com a seleção, os links, as notas e
+  as regras de toque. Extrair o roteamento de toques para um componente com a
+  tabela de prioridades explícita (seleção → alças → link/nota → destaque →
+  bordas → `onTap`). Fazer antes que a busca e o TTS da 7b pesem na mesma
+  área, ou logo depois.
+- **Tabelas de hifenização como código Dart (~46,5 mil linhas; só o alemão
+  tem ~36,8 mil):** avaliar guardá-las como dados compactados e carregar sob
+  demanda, só no idioma do livro. Medir o efeito no APK (já acima do teto),
+  no tempo de compilação e na primeira hifenização.
+
 ## Antes da primeira publicação no pub.dev
 
 - **Requisitos do pub.dev** (levantados em 2026-12-02; o nome `galley` estava
