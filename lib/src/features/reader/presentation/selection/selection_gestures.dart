@@ -32,6 +32,7 @@ import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:meta/meta.dart' show internal;
@@ -474,10 +475,15 @@ final class SelectionGestures extends ChangeNotifier {
   // ------------------------------------------------------------ alças
 
   /// Os cursores das pontas da seleção na tela (área do leitor): de
-  /// largura zero, na borda **lógica** da primeira caixa da página que
-  /// contém o início e da última da que contém o fim ([_caretOf]: numa
-  /// linha RTL, o início fica na borda direita e o fim na esquerda);
-  /// `null` na ponta fora das páginas na tela.
+  /// largura zero, na borda **lógica** do caractere da ponta (numa linha
+  /// RTL, o início fica na borda direita e o fim na esquerda); `null` na
+  /// ponta fora das páginas na tela.
+  ///
+  /// As caixas do medidor vêm em ordem **visual**, uma por trecho de
+  /// direção: numa linha bidi mista (número ou latim no meio de hebraico),
+  /// a primeira não é a do início lógico. A caixa da ponta é a que contém
+  /// o caractere dela ([_endBox]), e a borda sai de onde ele está nela
+  /// ([_caretAt]).
   ({ui.Rect? start, ui.Rect? end}) caretRects() {
     final s = _session;
     final a = s?.selection.start;
@@ -491,15 +497,73 @@ final class SelectionGestures extends ChangeNotifier {
       final hasStart = page.start <= a && a < page.end;
       final hasEnd = page.start < b && b <= page.end;
       if (!hasStart && !hasEnd) continue;
-      final rects = s.geometryOf(page.key)?.rectsFor(a, b) ?? const [];
+      final geometry = s.geometryOf(page.key);
+      if (geometry == null) continue;
+      final rects = geometry.rectsFor(a, b);
       if (rects.isEmpty) continue;
       final origin = page.rect.topLeft;
-      if (hasStart) {
-        start ??= _caretOf(s, rects.first.shift(origin), isStart: true);
+      if (hasStart && start == null) {
+        final char = _charBox(geometry, a, forward: true);
+        final box = _endBox(rects, char) ?? rects.first;
+        start = _caretAt(s, box, char, origin, isStart: true);
       }
-      if (hasEnd) end = _caretOf(s, rects.last.shift(origin), isStart: false);
+      if (hasEnd) {
+        final char = _charBox(geometry, b, forward: false);
+        final box = _endBox(rects, char) ?? rects.last;
+        end = _caretAt(s, box, char, origin, isStart: false);
+      }
     }
     return (start: start, end: end);
+  }
+
+  /// A caixa (na página) do caractere logo depois de [p] ([forward]) ou
+  /// logo antes; `null` se não há (ponta na borda do nó). Um par
+  /// substituto pode pedir dois deslocamentos.
+  static ui.Rect? _charBox(
+    PageGeometry geometry,
+    DocumentPosition p, {
+    required bool forward,
+  }) {
+    for (final n in const [1, 2]) {
+      final o = forward ? p.offset + n : p.offset - n;
+      if (o < 0) return null;
+      final q = DocumentPosition(p.spineIndex, p.node, o);
+      final rects = forward ? geometry.rectsFor(p, q) : geometry.rectsFor(q, p);
+      if (rects.isNotEmpty) return forward ? rects.first : rects.last;
+    }
+    return null;
+  }
+
+  /// A caixa de [rects] (as da seleção na página) que contém o caractere
+  /// [char]: a da mesma linha cujo intervalo horizontal tem o centro dele.
+  static ui.Rect? _endBox(List<ui.Rect> rects, ui.Rect? char) {
+    if (char == null) return null;
+    final c = char.center;
+    for (final r in rects) {
+      if (c.dy < r.top || c.dy > r.bottom) continue;
+      if (c.dx >= r.left - 0.5 && c.dx <= r.right + 0.5) return r;
+    }
+    return null;
+  }
+
+  /// O cursor da ponta na caixa [box] (página), levado à área do leitor
+  /// por [origin]. Uma caixa de um trecho só começa no caractere da ponta
+  /// de início e acaba no da ponta de fim, na ordem lógica: o cursor fica
+  /// na borda da caixa do lado em que [char] está (sem consultar
+  /// posições). Caixa de um caractere só (ou sem [char]): [_caretOf].
+  static ui.Rect _caretAt(
+    ReaderSession s,
+    ui.Rect box,
+    ui.Rect? char,
+    ui.Offset origin, {
+    required bool isStart,
+  }) {
+    if (char == null || box.width - char.width <= 0.5) {
+      return _caretOf(s, box.shift(origin), isStart: isStart);
+    }
+    final atLeft = char.left - box.left <= box.right - char.right;
+    final x = (atLeft ? box.left : box.right) + origin.dx;
+    return ui.Rect.fromLTRB(x, box.top + origin.dy, x, box.bottom + origin.dy);
   }
 
   /// O cursor (largura zero) da ponta de início ([isStart]) ou de fim na

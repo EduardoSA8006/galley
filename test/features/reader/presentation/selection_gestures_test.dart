@@ -586,6 +586,108 @@ void main() {
     }
   });
 
+  group('alças em linha bidi mista (medidor real)', () {
+    // Parágrafo RTL com número e palavras latinas no meio: as caixas da
+    // seleção vêm em ordem visual, uma por trecho de direção.
+    const mixed = 'שלום עולם 123 hello world זהו ספר טוב';
+
+    Future<(_Rig, DocumentPosition, DocumentPosition)> open(
+      WidgetTester tester, {
+      required int from,
+      required int to,
+    }) async {
+      await loadRealFonts();
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: kRigCss,
+          body: (_) => '<p style="direction:rtl">$mixed</p>',
+        ),
+      ))!;
+      final r = await _Rig.open(
+        tester,
+        book: book,
+        measurer: const FlutterTextMeasurer(),
+      );
+      final n = r.textNode(0, mixed.substring(0, 2));
+      final a = DocumentPosition(0, n, from);
+      final b = DocumentPosition(0, n, to);
+      r.session.select(a, b);
+      await tester.pumpAndSettle();
+      expect(r.handles, findsNWidgets(2));
+      expect(
+        r.c.rectsFor(a, b).length,
+        greaterThan(1),
+        reason: 'mais de um trecho de direção na seleção',
+      );
+      return (r, a, b);
+    }
+
+    Rect charBox(_Rig r, DocumentPosition p) => r.c
+        .rectsFor(p, DocumentPosition(p.spineIndex, p.node, p.offset + 1))
+        .single;
+
+    // (início, fim, início em RTL, fim em RTL)
+    const cases = [
+      (5, 28, true, true), // hebraico … hebraico, com 123 e latim no meio
+      (11, 23, false, false), // do meio do 123 ao meio de "world"
+      (7, 17, true, false), // hebraico … latim
+    ];
+    for (final (from, to, startRtl, endRtl) in cases) {
+      final name = '[$from, $to)';
+      testWidgets('$name: cada alça na borda lógica do caractere da ponta', (
+        tester,
+      ) async {
+        final (r, a, b) = await open(tester, from: from, to: to);
+        final first = charBox(r, a);
+        final last = charBox(r, DocumentPosition(0, b.node, b.offset - 1));
+        expect(
+          r.handle(isStart: true).dx,
+          moreOrLessEquals(startRtl ? first.right : first.left),
+        );
+        expect(
+          r.handle(isStart: false).dx,
+          moreOrLessEquals(endRtl ? last.left : last.right),
+        );
+        await r.close();
+      });
+
+      for (final isStart in [true, false]) {
+        final rtl = isStart ? startRtl : endRtl;
+        testWidgets('$name: pegar a alça de ${isStart ? 'início' : 'fim'} '
+            'sem andar não muda a seleção; arrastar move só a ponta dela', (
+          tester,
+        ) async {
+          final (r, a, b) = await open(tester, from: from, to: to);
+          final from0 = r.handle(isStart: isStart) - const Offset(0, 16);
+          final g = await tester.startGesture(from0);
+          await g.moveTo(from0);
+          await tester.pump(const Duration(milliseconds: 16));
+          var s = r.c.selection.value!;
+          expect((s.start, s.end), (a, b), reason: 'agarre parado');
+          // Um caractere adiante na ordem lógica da ponta.
+          final step = charBox(r, isStart ? a : b).width;
+          await g.moveTo(from0 + Offset(rtl ? -step : step, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          s = r.c.selection.value!;
+          if (isStart) {
+            expect(s.end, b);
+            expect(
+              s.start.offset,
+              inInclusiveRange(a.offset + 1, a.offset + 2),
+            );
+          } else {
+            expect(s.start, a);
+            expect(s.end.offset, inInclusiveRange(b.offset + 1, b.offset + 2));
+          }
+          await g.up();
+          await tester.pumpAndSettle();
+          await r.close();
+        });
+      }
+    }
+  });
+
   group('alças', () {
     testWidgets('a alça de início além da de fim troca as pontas', (
       tester,
