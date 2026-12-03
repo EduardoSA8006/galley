@@ -69,9 +69,9 @@ void main() {
         if (controller.value.page == expectedPage) break;
       }
       expect(controller.value.page, expectedPage);
-      // A página muda no início da animação de virada; um toque no meio
-      // dela só a assenta na página mais próxima (spec §8.2f). O próximo
-      // toque espera a virada terminar.
+      // A página muda no início da animação de virada. O próximo toque
+      // espera a virada terminar, para conferir uma página por toque (os
+      // toques rápidos, que acumulam pelo spec §8.2f, têm teste de widget).
       await tester.pumpAndSettle();
       expect(controller.value.page, expectedPage);
     }

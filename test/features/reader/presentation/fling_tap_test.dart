@@ -39,13 +39,19 @@ final class _Rig {
   static Future<_Rig> open(
     WidgetTester tester, {
     GalleyLayout layout = const GalleyLayout(),
+    String spineAttrs = '',
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final book = (await tester.runAsync(
-      () => readerBook(chapters: 2, linesPerChapter: 100, css: kRigCss),
+      () => readerBook(
+        chapters: 2,
+        linesPerChapter: 100,
+        css: kRigCss,
+        spineAttrs: spineAttrs,
+      ),
     ))!;
     final h = ControllerHarness(layout: layout)..settler = tester.pump;
     final r = _Rig(tester, h);
@@ -141,6 +147,21 @@ final class _Rig {
   }
 }
 
+/// [pages] sobe (sem repetir nem voltar) de no mínimo [from] até [to].
+void _expectAscending(
+  Iterable<int> pages, {
+  required int from,
+  required int to,
+}) {
+  final list = pages.toList();
+  expect(list, isNotEmpty);
+  expect(list.first, greaterThanOrEqualTo(from), reason: '$list');
+  expect(list.last, to, reason: '$list');
+  for (var i = 1; i < list.length; i++) {
+    expect(list[i], greaterThan(list[i - 1]), reason: '$list');
+  }
+}
+
 void main() {
   group('rolagem', () {
     const scroll = GalleyLayout(mode: ReadingMode.scroll);
@@ -189,6 +210,19 @@ void main() {
       await tester.tapAt(_center);
       await tester.pumpAndSettle();
       expect(r.taps, hasLength(2));
+      await r.close();
+    });
+
+    testWidgets('sem zonas de borda: toque na borda vai ao onTap', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, layout: scroll);
+      for (final x in [8.0, 440.0]) {
+        await tester.tapAt(Offset(x, 312));
+        await tester.pumpAndSettle();
+      }
+      expect(r.taps, const [Offset(8, 312), Offset(440, 312)]);
+      expect(r.gestureChanges, isEmpty);
       await r.close();
     });
   });
@@ -271,22 +305,129 @@ void main() {
       await r.close();
     });
 
-    testWidgets('toque na borda direita no meio da virada só assenta', (
+    testWidgets('toque na borda direita no meio da virada anda uma a partir '
+        'da de destino', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(const Offset(440, 312));
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 3);
+      expect(r.gestureChanges.map((c) => c.page), [3]);
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('três toques rápidos na borda direita a partir da 1 → '
+        'página 4, sem PageChanged(gesture) para trás', (tester) async {
+      final r = await _Rig.open(tester);
+      expect(r.h.state.page, 1);
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(const Offset(440, 312));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 4);
+      // Toque que chega antes de a sessão virar soma ao pedido pendente: só
+      // as páginas que de fato entram na tela, em ordem e sem repetir.
+      _expectAscending(r.gestureChanges.map((c) => c.page), from: 2, to: 4);
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('toque na borda esquerda numa virada para a frente volta à de '
+        'origem', (tester) async {
+      final r = await _Rig.open(tester);
+      await tester.tapAt(const Offset(440, 312));
+      for (final ms in [60, 200]) {
+        await tester.pump(Duration(milliseconds: ms));
+        await tester.tapAt(const Offset(8, 312));
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.tapAt(const Offset(440, 312));
+      }
+      await tester.pump(const Duration(milliseconds: 30));
+      await tester.tapAt(const Offset(8, 312));
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, 1);
+      // Cada toque é uma página de fato: sem assentar no meio.
+      expect(r.gestureChanges.map((c) => c.page), [2, 1, 2, 1, 2, 1]);
+      expect(r.taps, isEmpty);
+      // A virada desfeita volta sem salto: a 1 inteira na tela.
+      expect(r.leftOf(const PageKey(0, 0, 0)), 0);
+      await r.close();
+    });
+
+    testWidgets('next() a 200 ms, toque na borda esquerda → volta à 1', (
       tester,
     ) async {
       final r = await _Rig.open(tester);
       await r.h.run(r.c.next);
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.tapAt(const Offset(440, 312));
+      final x0 = r.leftOf(const PageKey(0, 1, 0))!;
+      await tester.tapAt(const Offset(8, 312));
+      await tester.pump();
+      // A mesma virada, desfeita de onde parou: sem salto.
+      expect(r.leftOf(const PageKey(0, 1, 0)), closeTo(x0, 2));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(r.leftOf(const PageKey(0, 1, 0)), greaterThan(x0));
+      await r.h.drain();
       await tester.pumpAndSettle();
-      expect(r.h.state.page, 2);
-      expect(r.gestureChanges, isEmpty);
+      expect(r.h.state.page, 1);
+      expect(r.gestureChanges.map((c) => c.page), [1]);
       expect(r.taps, isEmpty);
-      // Parada, a borda volta a virar.
+      await r.close();
+    });
+
+    testWidgets('rtl: três toques rápidos na borda esquerda avançam três', (
+      tester,
+    ) async {
+      final r = await _Rig.open(
+        tester,
+        spineAttrs: 'page-progression-direction="rtl"',
+      );
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(const Offset(8, 312));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
       await tester.tapAt(const Offset(440, 312));
+      await r.h.drain();
       await tester.pumpAndSettle();
       expect(r.h.state.page, 3);
-      expect(r.gestureChanges, hasLength(1));
+      final pages = r.gestureChanges.map((c) => c.page).toList();
+      expect(pages.last, 3);
+      expect(pages.every((p) => p >= 2 && p <= 4), isTrue, reason: '$pages');
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('lado a lado: três toques rápidos na borda direita andam '
+        'três pares', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        layout: const GalleyLayout(mode: ReadingMode.spread),
+      );
+      final first = r.h.state.page!;
+      await tester.tapAt(const Offset(440, 312));
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      final step = r.h.state.page! - first;
+      expect(step, 2);
+      final before = r.gestureChanges.length;
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(const Offset(440, 312));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await r.h.drain();
+      await tester.pumpAndSettle();
+      expect(r.h.state.page, first + 4 * step);
+      _expectAscending(
+        r.gestureChanges.skip(before).map((c) => c.page),
+        from: first + 2 * step,
+        to: first + 4 * step,
+      );
       await r.close();
     });
 

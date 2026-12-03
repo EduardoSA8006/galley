@@ -157,8 +157,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   List<PageKey> _dragOut = const [];
   double _drag = 0;
 
-  /// Ponteiros que tocaram no meio de uma virada: o toque deles só assenta
-  /// a virada ([_settleNearest]) — não vai às bordas nem ao `onTap`.
+  /// Ponteiros que tocaram no meio de uma virada: o toque deles não vai ao
+  /// `onTap`. Numa zona de borda, anda uma vista a partir do destino da
+  /// virada ([_stepFromTurn]); fora delas, assenta ([_settleNearest]).
   final Set<int> _settlePointers = {};
 
   /// O toque que vai terminar agora é de um ponteiro de [_settlePointers]
@@ -469,7 +470,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
   /// Um dedo no meio de uma virada a para na hora (sem esperar o
   /// `kPressTimeout` do toque) e o toque dele fica marcado. O que ela vira
-  /// depende do que o dedo faz: solto sem arrastar, assenta na vista mais
+  /// depende do que o dedo faz: solto sem arrastar numa zona de borda, anda
+  /// uma vista a partir do destino ([_stepFromTurn]); solto fora delas (ou
+  /// com seleção ativa, que o toque só limpa), assenta na vista mais
   /// próxima ([_settleNearest]); arrastado, o arraste a pega
   /// ([_onDragStart]).
   void _onPointerDown(PointerDownEvent event) {
@@ -483,7 +486,14 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _swallowTap = _settlePointers.remove(event.pointer);
     // Antes do `onTapUp` e do fim do arraste: um arraste solta pelo
     // `_release`.
-    if (_swallowTap && !_dragging) setState(_settleNearest);
+    if (!_swallowTap || _dragging) return;
+    final session = _session;
+    final step = _edgeStep(event.localPosition);
+    if (step != 0 && session != null && !session.selection.isActive) {
+      setState(() => _stepFromTurn(step));
+    } else {
+      setState(_settleNearest);
+    }
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
@@ -551,10 +561,75 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     );
   }
 
+  /// O passo de um toque em [p] nas zonas de borda: 1 avança, −1 volta
+  /// (esquerda volta e direita avança; em `rtl`, o contrário); 0 fora
+  /// delas ou sem zonas.
+  int _edgeStep(Offset p) {
+    final zones = widget.edgeTaps;
+    final width = widget.size.width;
+    if (zones == null || !(width > 0)) return 0;
+    final f = zones.fraction.isFinite ? zones.fraction.clamp(0.0, 0.5) : 0.0;
+    final band = f * width;
+    final left = p.dx < band;
+    final right = p.dx > width - band;
+    if (!left && !right) return 0;
+    return right != _rtl ? 1 : -1;
+  }
+
+  /// Toque de borda no meio de uma virada (parada pelo `onPointerDown`):
+  /// anda [step] vistas a partir do destino dela, como o arremesso no
+  /// mesmo sentido (spec §8.2f, decisão do usuário). A sessão já está no
+  /// destino (ou a caminho), e o `turn` soma aos pedidos pendentes: toques
+  /// rápidos acumulam.
+  ///
+  /// - Para a outra vista da virada (o passo que a desfaz, ou o que
+  ///   completa uma que voltava): a mesma virada, redirecionada, anima de
+  ///   onde parou.
+  /// - Senão: a virada termina no destino e o `_sync` da mudança anima a
+  ///   seguinte.
+  void _stepFromTurn(int step) {
+    final turn = _turn;
+    final session = _session;
+    if (turn == null || session == null) return;
+    final dir = turn.forward ? 1 : -1;
+    final reverse =
+        turn.incoming.isNotEmpty &&
+        (turn.completing ? step == -dir : step == dir) &&
+        !_instant;
+    if (reverse) {
+      final p = _progress;
+      final redirected = _Turn(
+        outgoing: turn.outgoing,
+        incoming: turn.incoming,
+        behind: turn.behind,
+        forward: turn.forward,
+        completing: !turn.completing,
+      );
+      // A virada nova antes da sessão: o `_sync` da mudança já a encontra.
+      _turn = redirected;
+      _rest = redirected.completing ? turn.incoming : turn.outgoing;
+      final token = ++_animation;
+      _anim.value = p;
+      unawaited(
+        _anim
+            .animateTo(
+              redirected.completing ? 1 : 0,
+              duration: widget.turnDuration,
+              curve: Curves.easeOut,
+            )
+            .then((_) => _settled(token)),
+      );
+    } else {
+      _finish();
+    }
+    unawaited(session.turn(step, PageChangeOrigin.gesture));
+  }
+
   void _onTapUp(TapUpDetails details) {
     if (_swallowTap) {
-      // O toque assentou uma virada: não vira outra nem vai ao app; com
-      // seleção ativa, também a limpa (ruling F22, spec §8.4).
+      // O toque pegou uma virada (assentou ou andou a partir dela): não
+      // vira outra nem vai ao app; com seleção ativa, também a limpa
+      // (ruling F22, spec §8.4).
       _swallowTap = false;
       final session = _interact(InteractionKind.tap);
       if (session != null) clearActiveSelection(session);
@@ -565,19 +640,10 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     // Seleção ativa, link/nota e marcação ficam com o toque antes das
     // bordas e do app (spec §8.4).
     if (session != null && readerContentTaps(session).handle(p)) return;
-    final zones = widget.edgeTaps;
-    final width = widget.size.width;
-    if (zones != null && session != null && width > 0) {
-      final f = zones.fraction.isFinite ? zones.fraction.clamp(0.0, 0.5) : 0.0;
-      final band = f * width;
-      final left = p.dx < band;
-      final right = p.dx > width - band;
-      if (left || right) {
-        // Esquerda volta e direita avança; em `rtl`, o contrário.
-        final forward = right != _rtl;
-        unawaited(session.turn(forward ? 1 : -1, PageChangeOrigin.gesture));
-        return;
-      }
+    final step = _edgeStep(p);
+    if (step != 0 && session != null) {
+      unawaited(session.turn(step, PageChangeOrigin.gesture));
+      return;
     }
     widget.onTap?.call(p);
   }

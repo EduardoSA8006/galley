@@ -859,6 +859,21 @@ void main() {
       await r.close();
     });
 
+    testWidgets('F22: o toque na borda que pega a virada só limpa a seleção '
+        'e assenta, sem acumular', (tester) async {
+      final r = await _Rig.open(tester);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 5));
+      await r.h.run(r.c.next);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tapAt(Offset(_w - 8, _center.dy));
+      await tester.pumpAndSettle();
+      expect(r.c.selection.value, isNull);
+      expect(r.taps, isEmpty);
+      expect(r.h.state.page, 2);
+      await r.close();
+    });
+
     testWidgets('rolagem: com seleção ativa o toque só limpa', (tester) async {
       final r = await _Rig.open(tester, layout: _scroll);
       final n = r.textNode(0);
