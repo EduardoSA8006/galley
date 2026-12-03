@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
@@ -6,33 +6,55 @@ import 'package:galley_example/app/app.dart';
 import 'package:galley_example/features/reader/presentation/reader_providers.dart';
 import 'package:integration_test/integration_test.dart';
 
+/// Abre o app, toca no livro embutido e devolve o controller já pronto.
+Future<GalleyController> _openReader(WidgetTester tester) async {
+  await tester.pumpWidget(const ProviderScope(child: GalleyExampleApp()));
+  // A biblioteca mostra o EPUB embutido.
+  for (var i = 0; i < 100; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (find.text('3 capítulos').evaluate().isNotEmpty) break;
+  }
+  expect(find.textContaining('Livro de Exemplo do Galley'), findsOneWidget);
+  expect(find.text('3 capítulos'), findsOneWidget);
+
+  await tester.tap(find.byKey(const Key('library-book')));
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(GalleyExampleApp)),
+  );
+  GalleyController? controller;
+  for (var i = 0; i < 200; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    controller = container.read(readerControllerProvider).value;
+    if (controller?.value.status is ReaderReady) break;
+  }
+  expect(controller?.value.status, isA<ReaderReady>());
+  expect(controller!.value.page, 1);
+  return controller;
+}
+
+/// O retângulo de [node] em pixels lógicos da tela.
+Rect _globalRect(WidgetTester tester, SemanticsNode node) {
+  var rect = node.rect;
+  for (SemanticsNode? n = node; n != null; n = n.parent) {
+    final transform = n.transform;
+    if (transform != null) rect = MatrixUtils.transformRect(transform, rect);
+  }
+  final ratio = tester.view.devicePixelRatio;
+  return Rect.fromLTRB(
+    rect.left / ratio,
+    rect.top / ratio,
+    rect.right / ratio,
+    rect.bottom / ratio,
+  );
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('abre o livro, vira 3 páginas pela borda e volta', (
     tester,
   ) async {
-    await tester.pumpWidget(const ProviderScope(child: GalleyExampleApp()));
-    // A biblioteca mostra o EPUB embutido.
-    for (var i = 0; i < 100; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      if (find.text('3 capítulos').evaluate().isNotEmpty) break;
-    }
-    expect(find.textContaining('Livro de Exemplo do Galley'), findsOneWidget);
-    expect(find.text('3 capítulos'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('library-book')));
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(GalleyExampleApp)),
-    );
-    GalleyController? controller;
-    for (var i = 0; i < 200; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      controller = container.read(readerControllerProvider).value;
-      if (controller?.value.status is ReaderReady) break;
-    }
-    expect(controller?.value.status, isA<ReaderReady>());
-    expect(controller!.value.page, 1);
+    final controller = await _openReader(tester);
 
     final reader = find.byType(GalleyReader);
     final box = tester.getRect(reader);
@@ -44,9 +66,14 @@ void main() {
       await tester.tapAt(at);
       for (var i = 0; i < 100; i++) {
         await tester.pump(const Duration(milliseconds: 50));
-        if (controller!.value.page == expectedPage) break;
+        if (controller.value.page == expectedPage) break;
       }
-      expect(controller!.value.page, expectedPage);
+      expect(controller.value.page, expectedPage);
+      // A página muda no início da animação de virada; um toque no meio
+      // dela só a assenta na página mais próxima (spec §8.2f). O próximo
+      // toque espera a virada terminar.
+      await tester.pumpAndSettle();
+      expect(controller.value.page, expectedPage);
     }
 
     for (var page = 2; page <= 4; page++) {
@@ -56,5 +83,36 @@ void main() {
       await turn(left, page);
     }
     expect(controller.value.isFirstPage, isTrue);
+  });
+
+  testWidgets('toque na chamada de nota abre o popup da nota', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final controller = await _openReader(tester);
+    final events = <ReaderEvent>[];
+    final sub = controller.events.listen(events.add);
+    addTearDown(sub.cancel);
+
+    // A chamada `<sup><a epub:type="noteref" href="#n1">1</a></sup>` do 1º
+    // parágrafo do capítulo 1: o nó de link dela dá onde tocar.
+    final noteref = find.semantics.byPredicate(
+      (n) => n.flagsCollection.isLink && n.label == '1',
+      describeMatch: (_) => 'link da chamada de nota "1"',
+    );
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (noteref.evaluate().isNotEmpty) break;
+    }
+    expect(noteref, findsOne);
+    await tester.tapAt(_globalRect(tester, noteref.evaluate().single).center);
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.byKey(const Key('note-view')).evaluate().isNotEmpty) break;
+    }
+
+    expect(events.whereType<NoteTapped>(), hasLength(1));
+    expect(events.whereType<InternalLinkTapped>(), isEmpty);
+    expect(find.byKey(const Key('note-view')), findsOneWidget);
+    expect(controller.value.page, 1);
+    semantics.dispose();
   });
 }
