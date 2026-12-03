@@ -42,6 +42,7 @@ import 'package:galley/src/features/style/domain/restyle.dart'
     show restyle;
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:meta/meta.dart';
 
 /// Capítulos cujo [MatchedDocument] (com o documento) o worker guarda para
 /// o `restyle` (LRU; decide a pendência "retenção do `MatchedDocument`").
@@ -233,6 +234,23 @@ final class ChapterPipeline {
   /// Capítulos com o casamento guardado (do menos ao mais recente).
   Iterable<int> get retainedSpines => _retained.keys;
 
+  /// Quantos documentos [_match] já leu e casou (só para testes).
+  @visibleForTesting
+  int get debugMatchCount => _matchCount;
+  int _matchCount = 0;
+
+  /// O item do spine do arquivo de notas guardado, ou `null` (só para
+  /// testes).
+  @visibleForTesting
+  int? get debugNoteTargetSpine => _noteTarget?.$1;
+
+  /// O último arquivo-alvo de nota fora da janela de leitura (item do
+  /// spine e capítulo casado), fora de [_retained] para não mexer na
+  /// janela: notas de fim num arquivo próprio (`notas.xhtml`) não relêem
+  /// nem recasam o arquivo a cada toque. Um só arquivo; sai num `restyle`
+  /// de métricas e no [close].
+  (int, _Chapter)? _noteTarget;
+
   /// Última versão de texto de leitura dada (única neste worker).
   int _readingVersions = 0;
 
@@ -319,7 +337,7 @@ final class ChapterPipeline {
     if (id == null) return null;
     final target = targetSpine == spine
         ? call
-        : await _load(targetSpine, retain: false);
+        : await _load(targetSpine, retain: false, noteTarget: true);
     final targetTree = target.document.tree;
     final element = targetTree.elementById(id);
     if (element == null) {
@@ -568,6 +586,17 @@ final class ChapterPipeline {
       if (c.summary!.styleHash != oldHash) colorsOnly = false;
     }
     invalid.forEach(_retained.remove);
+    final note = _noteTarget;
+    if (note != null) {
+      final (_, c) = note;
+      if (!colorsOnly || !c.matched.isValidFor(environment)) {
+        _noteTarget = null;
+      } else {
+        c
+          ..styled = null
+          ..summary = null;
+      }
+    }
     return colorsOnly ? RestyleKind.colorsOnly : RestyleKind.metrics;
   }
 
@@ -596,19 +625,38 @@ final class ChapterPipeline {
   /// Fecha o livro, se é deste worker.
   Future<void> close() async {
     _retained.clear();
+    _noteTarget = null;
     if (_ownsBook) await _book.close();
   }
 
   /// O capítulo [spine] casado e estilizado no ambiente e nas preferências
-  /// atuais; com [retain], entra (ou sobe) no LRU dos guardados.
-  Future<_Chapter> _load(int spine, {required bool retain}) async {
+  /// atuais; com [retain], entra (ou sobe) no LRU dos guardados (e sai de
+  /// [_noteTarget]); com [noteTarget], fora dos guardados, vira o
+  /// [_noteTarget].
+  Future<_Chapter> _load(
+    int spine, {
+    required bool retain,
+    bool noteTarget = false,
+  }) async {
     var c = _retained[spine];
     if (c != null && !c.matched.isValidFor(_environment)) {
       _retained.remove(spine);
       c = null;
     }
+    final note = _noteTarget;
+    if (c == null && note != null && note.$1 == spine) {
+      c = note.$2;
+      if (!c.matched.isValidFor(_environment)) {
+        _noteTarget = null;
+        c = null;
+      }
+    }
     c ??= await _match(spine);
     if (c.styled == null) _style(c);
+    if (retain && _noteTarget?.$1 == spine) _noteTarget = null;
+    if (noteTarget && !_retained.containsKey(spine)) {
+      _noteTarget = (spine, c);
+    }
     if (retain) {
       _retained
         ..remove(spine)
@@ -621,6 +669,7 @@ final class ChapterPipeline {
   }
 
   Future<_Chapter> _match(int spine) async {
+    _matchCount++;
     final items = _book.spine.items;
     if (spine < 0 || spine >= items.length) {
       throw InvalidPositionException(

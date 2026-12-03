@@ -520,6 +520,7 @@ em aparelho vem do checklist manual abaixo.
 | `render/rss` | `ProcessInfo.currentRss` depois de abrir e depois de 100 viradas, e `maxRss` |
 | `render/selection-drag` | 60 quadros de arraste de alça: `query` (`positionAt` + `rectsFor`), `select` e build/raster das camadas por quadro (p50/p90/max); meta < 1 ms por quadro (SP7) |
 | `render/note-open` | do toque na chamada ao fragmento pintado no `GalleyNoteView`: `first` (a frio), `p50` e `max` de 5 toques; limite 100 ms; quantizado pelo vsync (SP7) |
+| `render/note-open-other-file` | o mesmo com notas de fim num arquivo próprio (~250 KiB, 400 notas, último item do spine, fora da janela de leitura) e cada toque numa chamada diferente (todos vão ao worker): `first` (lê e casa o arquivo), `p50` e `max` das 5 seguintes (o worker guarda o último arquivo de notas); limite 100 ms (SP7) |
 
 Os benchmarks que passam pela abertura (`open-jank`, `page-turn`, `scroll`,
 `theme-switch`) trazem também `slice-overruns` (fatias do agendador acima do
@@ -884,8 +885,8 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       leitura):** catálogo `reading/*` (`reading/worker-open-hm` e
       `-base`, `reading/worker-restyle-hm` e `-base` (mais `-reuse`),
       `reading/text-build-large`, `reading/notes-detect`), no gate de
-      instruções; `render/selection-drag` e `render/note-open` no
-      `flutter-layout` (informativos). `layout/spine-hm-notes` →
+      instruções; `render/selection-drag`, `render/note-open` e
+      `render/note-open-other-file` no `flutter-layout` (informativos). `layout/spine-hm-notes` →
       `layout/spine-hm-notes-v2` (carga mudou: notas semânticas saem do
       fluxo). Livro novo `hm/notes-epub2` em todas as suítes de spine e na
       conservação. Calibração das notas com `tool/calibrate_notes.dart`

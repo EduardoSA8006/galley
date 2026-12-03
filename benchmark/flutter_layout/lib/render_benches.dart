@@ -459,6 +459,7 @@ final List<RenderBench> renderBenches = [
   (id: 'render/rss', run: _rss),
   (id: 'render/selection-drag', run: _selectionDrag),
   (id: 'render/note-open', run: _noteOpen),
+  (id: 'render/note-open-other-file', run: _noteOpenOtherFile),
 ];
 
 /// Do `open` ao primeiro quadro com a página pintada.
@@ -888,6 +889,131 @@ Future<List<RenderMetric>> _noteOpen(RenderHost host, RenderParams p) async {
       (name: '$id/p50', value: percentile(warm, 0.5), unit: 'us'),
       (name: '$id/max', value: percentile(warm, 1), unit: 'us'),
       (name: '$id/opens', value: warm.length + 1, unit: 'count'),
+    ];
+  } finally {
+    r.dispose();
+    slot.dispose();
+  }
+}
+
+/// Notas de fim do arquivo de notas de `render/note-open-other-file`.
+const int _kOtherFileNotes = 400;
+
+/// XHTML do capítulo de `render/note-open-other-file`: [calls] chamadas,
+/// uma por parágrafo no começo (sem recuo, na borda esquerda), para as
+/// notas `e1`… de [notesFile], e o texto.
+Uint8List _otherFileCallsXhtml(int words, int calls, String notesFile) {
+  final body = utf8.decode(chapterXhtml(words));
+  return Uint8List.fromList(
+    utf8.encode(
+      body
+          .replaceFirst(
+            '<html xmlns="http://www.w3.org/1999/xhtml"',
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+                'xmlns:epub="http://www.idpf.org/2007/ops"',
+          )
+          .replaceFirst(
+            '<body>',
+            <String>[
+              '<body>',
+              for (var i = 1; i <= calls; i++)
+                '<p style="text-indent:0"><a epub:type="noteref" '
+                    'href="$notesFile#e$i" id="r$i">[$i]</a> Chamada $i.</p>',
+            ].join(),
+          ),
+    ),
+  );
+}
+
+/// XHTML do arquivo de notas: [_kOtherFileNotes] notas de fim em `ol/li`
+/// (~250 KiB, o caso EPUB 3 comum de `notas.xhtml`).
+Uint8List _otherFileNotesXhtml() {
+  final sb = StringBuffer(
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Notas</title>'
+    '</head><body><section epub:type="endnotes"><h1>Notas</h1><ol>',
+  );
+  for (var i = 1; i <= _kOtherFileNotes; i++) {
+    sb.write(
+      '<li id="e$i" epub:type="endnote"><p>Nota de fim $i do benchmark, '
+      '${'com texto bastante para ocupar algumas linhas no balão. ' * 8}'
+      '<a href="c0.xhtml#r$i" epub:type="backlink">↩</a></p></li>',
+    );
+  }
+  sb.write('</ol></section></body></html>');
+  return Uint8List.fromList(utf8.encode(sb.toString()));
+}
+
+/// Latência de abrir notas de fim num arquivo próprio, fora da janela de
+/// leitura (o último item do spine): do toque ao fragmento pintado, em
+/// µs, cada toque numa chamada diferente (o cache de fragmentos da sessão
+/// não serve; cada nota vai ao worker). `first` é a fria (lê e casa o
+/// arquivo de notas); `p50` e `max` das [RenderParams.noteOpens] chamadas
+/// seguintes (o worker guarda o arquivo de notas). Acima de 100 ms é
+/// problema.
+Future<List<RenderMetric>> _noteOpenOtherFile(
+  RenderHost host,
+  RenderParams p,
+) async {
+  const id = 'render/note-open-other-file';
+  final calls = p.noteOpens + 1;
+  // Com 1 capítulo de texto o arquivo de notas seria o vizinho (retido).
+  final chapters = math.max(3, p.chapters);
+  final notesFile = 'c$chapters.xhtml';
+  final book = await EpubBook.fromBytes(
+    buildRenderBook([
+      _otherFileCallsXhtml(p.wordsPerChapter, calls, notesFile),
+      for (var i = 1; i < chapters; i++) chapterXhtml(p.wordsPerChapter),
+      _otherFileNotesXhtml(),
+    ]),
+  );
+  final slot = ValueNotifier<ReaderNote?>(null);
+  final r = await _Reader.mount(host, p, noteSlot: slot);
+  try {
+    await r.open(book);
+    await r.frames(r.turnFrames);
+    final notes = StreamIterator<ReaderEvent>(
+      r.controller.events.where((e) => e is NoteTapped),
+    );
+    // Varre as linhas do começo da página: cada toque consumido abre uma
+    // nota; só a primeira abertura de cada chamada conta (as outras linhas
+    // da mesma chamada saem do cache da sessão).
+    final seen = <String>{};
+    final times = <int>[];
+    final watch = Stopwatch();
+    final scan = Stopwatch()..start();
+    var y = 4.0;
+    while (times.length < calls) {
+      if (y > r.viewport.height) {
+        if (scan.elapsed > p.timeout) {
+          throw TimeoutException('chamadas de nota não achadas', p.timeout);
+        }
+        // O texto do capítulo ainda não chegou: recomeça.
+        await r.host.tick();
+        y = 4;
+        continue;
+      }
+      for (var x = 2.0; x < 80; x += 3) {
+        watch
+          ..reset()
+          ..start();
+        if (!r.session.tapLink(Offset(x, y))) continue;
+        final us = await _awaitNote(r, notes, slot, watch);
+        if (seen.add(slot.value!.id)) times.add(us);
+        slot.value = null;
+        await host.frame();
+        break;
+      }
+      y += 4;
+    }
+    await notes.cancel();
+    final warm = times.sublist(1);
+    return [
+      (name: '$id/first', value: times.first, unit: 'us'),
+      (name: '$id/p50', value: percentile(warm, 0.5), unit: 'us'),
+      (name: '$id/max', value: percentile(warm, 1), unit: 'us'),
+      (name: '$id/opens', value: times.length, unit: 'count'),
     ];
   } finally {
     r.dispose();

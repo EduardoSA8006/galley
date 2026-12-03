@@ -190,4 +190,19 @@ void main() {
     expect(m['render/note-open/first'], greaterThan(0));
     expect(m['render/note-open/opens'], 2);
   });
+
+  testWidgets('render/note-open-other-file: chamadas diferentes, notas '
+      'num arquivo fora da janela', (tester) async {
+    final m = await run(tester, 'render/note-open-other-file', _small);
+    expect(
+      m.keys,
+      containsAll([
+        'render/note-open-other-file/first',
+        'render/note-open-other-file/p50',
+        'render/note-open-other-file/max',
+      ]),
+    );
+    expect(m['render/note-open-other-file/first'], greaterThan(0));
+    expect(m['render/note-open-other-file/opens'], 2);
+  });
 }
