@@ -500,6 +500,92 @@ void main() {
     }
   });
 
+  group('alças em texto RTL (medidor real)', () {
+    const hebrew =
+        'שלום עולם זהו ספר טוב מאוד לקריאה ועוד כמה מילים בשורה הזאת';
+
+    /// Livro de um parágrafo [dir] com o texto hebraico e a seleção de
+    /// `[a, b)` do nó dele (já assentada, com as alças).
+    Future<(_Rig, DocumentPosition, DocumentPosition)> open(
+      WidgetTester tester, {
+      required String dir,
+      required int from,
+      required int to,
+    }) async {
+      await loadRealFonts();
+      final book = (await tester.runAsync(
+        () => readerBook(
+          chapters: 1,
+          css: kRigCss,
+          body: (_) => '<p style="direction:$dir">$hebrew</p>',
+        ),
+      ))!;
+      final r = await _Rig.open(
+        tester,
+        book: book,
+        measurer: const FlutterTextMeasurer(),
+      );
+      final n = r.textNode(0, hebrew.substring(0, 2));
+      final a = DocumentPosition(0, n, from);
+      final b = DocumentPosition(0, n, to);
+      r.session.select(a, b);
+      await tester.pumpAndSettle();
+      expect(r.handles, findsNWidgets(2));
+      return (r, a, b);
+    }
+
+    /// A caixa do caractere em [p] (de [p] ao seguinte).
+    Rect charBox(_Rig r, DocumentPosition p) => r.c
+        .rectsFor(p, DocumentPosition(p.spineIndex, p.node, p.offset + 1))
+        .single;
+
+    for (final dir in ['rtl', 'ltr']) {
+      testWidgets('parágrafo $dir: a alça de início na borda direita do '
+          'primeiro caractere e a de fim na esquerda do último', (
+        tester,
+      ) async {
+        final (r, a, b) = await open(tester, dir: dir, from: 5, to: 13);
+        final first = charBox(r, a);
+        final last = charBox(r, DocumentPosition(0, b.node, b.offset - 1));
+        expect(first.left, greaterThan(last.left), reason: 'linha RTL');
+        expect(r.handle(isStart: true).dx, moreOrLessEquals(first.right));
+        expect(r.handle(isStart: false).dx, moreOrLessEquals(last.left));
+        await r.close();
+      });
+
+      for (final isStart in [true, false]) {
+        testWidgets('parágrafo $dir: pegar a alça de '
+            '${isStart ? 'início' : 'fim'} sem andar não muda a seleção; '
+            'arrastar segue o dedo', (tester) async {
+          final (r, a, b) = await open(tester, dir: dir, from: 5, to: 13);
+          final from = r.handle(isStart: isStart) - const Offset(0, 16);
+          final g = await tester.startGesture(from);
+          await g.moveTo(from);
+          await tester.pump(const Duration(milliseconds: 16));
+          var s = r.c.selection.value!;
+          expect((s.start, s.end), (a, b), reason: 'agarre parado');
+          // Arrastar para a esquerda (adiante na ordem RTL) um caractere.
+          final step = charBox(r, a).width;
+          await g.moveTo(from - Offset(step, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          s = r.c.selection.value!;
+          if (isStart) {
+            expect(s.end, b);
+            expect(s.start.offset, inInclusiveRange(a.offset, a.offset + 2));
+            expect(s.start, isNot(a));
+          } else {
+            expect(s.start, a);
+            expect(s.end.offset, inInclusiveRange(b.offset, b.offset + 2));
+            expect(s.end, isNot(b));
+          }
+          await g.up();
+          await tester.pumpAndSettle();
+          await r.close();
+        });
+      }
+    }
+  });
+
   group('alças', () {
     testWidgets('a alça de início além da de fim troca as pontas', (
       tester,

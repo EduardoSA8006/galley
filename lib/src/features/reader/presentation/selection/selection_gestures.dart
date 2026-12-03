@@ -216,9 +216,7 @@ final class SelectionGestures extends ChangeNotifier {
     final local = _toLocal(global);
     final carets = caretRects();
     final rect = isStart ? carets.start : carets.end;
-    final caret = rect == null
-        ? local
-        : ui.Offset(isStart ? rect.left : rect.right, rect.center.dy);
+    final caret = rect == null ? local : _grabPoint(s, rect, isStart ? a : b);
     _drag = _HandleDrag(
       fixed: isStart ? b : a,
       moving: isStart ? a : b,
@@ -231,6 +229,24 @@ final class SelectionGestures extends ChangeNotifier {
       ..reportInteraction(InteractionKind.select)
       ..select(a, b, adjusting: true, fromGesture: true);
     notifyListeners();
+  }
+
+  /// O ponto seguido no agarre da ponta [moving] com o cursor [caret]: o
+  /// ponto do cursor, ou meio pixel ao lado, o primeiro cuja posição é a da
+  /// ponta — o agarre parado não muda a seleção. A posição sob uma borda é
+  /// a do caractere cuja caixa começa nela, então, numa linha RTL, a borda
+  /// lógica dá o caractere vizinho.
+  static ui.Offset _grabPoint(
+    ReaderSession s,
+    ui.Rect caret,
+    DocumentPosition moving,
+  ) {
+    final at = caret.centerLeft;
+    for (final dx in const [0.0, -0.5, 0.5]) {
+      final p = at.translate(dx, 0);
+      if (s.positionAt(p) == moving) return p;
+    }
+    return at;
   }
 
   /// O dedo da alça andou até [global].
@@ -457,8 +473,10 @@ final class SelectionGestures extends ChangeNotifier {
 
   // ------------------------------------------------------------ alças
 
-  /// As caixas das pontas da seleção na tela (área do leitor): a primeira
-  /// caixa da página que contém o início e a última da que contém o fim;
+  /// Os cursores das pontas da seleção na tela (área do leitor): de
+  /// largura zero, na borda **lógica** da primeira caixa da página que
+  /// contém o início e da última da que contém o fim ([_caretOf]: numa
+  /// linha RTL, o início fica na borda direita e o fim na esquerda);
   /// `null` na ponta fora das páginas na tela.
   ({ui.Rect? start, ui.Rect? end}) caretRects() {
     final s = _session;
@@ -476,10 +494,41 @@ final class SelectionGestures extends ChangeNotifier {
       final rects = s.geometryOf(page.key)?.rectsFor(a, b) ?? const [];
       if (rects.isEmpty) continue;
       final origin = page.rect.topLeft;
-      if (hasStart) start ??= rects.first.shift(origin);
-      if (hasEnd) end = rects.last.shift(origin);
+      if (hasStart) {
+        start ??= _caretOf(s, rects.first.shift(origin), isStart: true);
+      }
+      if (hasEnd) end = _caretOf(s, rects.last.shift(origin), isStart: false);
     }
     return (start: start, end: end);
+  }
+
+  /// O cursor (largura zero) da ponta de início ([isStart]) ou de fim na
+  /// caixa [box] (área do leitor), na borda lógica dela.
+  ///
+  /// A geometria não leva a direção das caixas: ela sai da ordem das
+  /// posições sob as duas bordas (bidi-cientes, `positionAt`). Primeiro
+  /// por dentro da caixa (um caractere de cada ponta); numa caixa de um
+  /// caractere só, pelos vizinhos de fora (em RTL, o da esquerda vem
+  /// depois). Sem como decidir, LTR.
+  static ui.Rect _caretOf(
+    ReaderSession s,
+    ui.Rect box, {
+    required bool isStart,
+  }) {
+    final y = box.center.dy;
+    int order(double left, double right) {
+      final l = s.positionAt(ui.Offset(left, y));
+      final r = s.positionAt(ui.Offset(right, y));
+      if (l == null || r == null) return 0;
+      return l.compareTo(r);
+    }
+
+    final inset = math.min(1.0, box.width / 4);
+    var o = order(box.left + inset, box.right - inset);
+    if (o == 0) o = order(box.left - 1, box.right + 1);
+    final rtl = o > 0;
+    final x = isStart != rtl ? box.left : box.right;
+    return ui.Rect.fromLTRB(x, box.top, x, box.bottom);
   }
 
   @override

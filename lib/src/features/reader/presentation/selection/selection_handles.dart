@@ -194,7 +194,8 @@ class SelectionHandles extends StatelessWidget {
   }
 
   Widget _handle(bool isStart, Rect? caret, bool hidden) {
-    final x = caret == null ? 0.0 : (isStart ? caret.left : caret.right);
+    // O cursor já vem na borda lógica da ponta (largura zero).
+    final x = caret?.left ?? 0.0;
     final y = caret?.bottom ?? 0.0;
     final off = hidden || caret == null || !x.isFinite || !y.isFinite;
     return Positioned(
