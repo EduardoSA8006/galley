@@ -2173,6 +2173,7 @@ final class FlowLayouter {
   void _emitPage(double height) {
     final out = _rootCtx.out;
     final paragraphs = <MeasuredParagraph>[];
+    final sources = <ParagraphSource?>[];
     final items = <PaintItem>[];
     final positions = <PositionSpan>[];
     final stack = <_Flatten>[
@@ -2185,14 +2186,17 @@ final class FlowLayouter {
     // recebem); trechos cujo parágrafo ainda não entrou ficam para o fim.
     final index = Map<MeasuredParagraph, int>.identity();
     var pending = 0;
-    void addParagraphs(List<MeasuredParagraph> list) {
-      for (final m in list) {
+    void addParagraphs(_Out from) {
+      final list = from.paragraphs;
+      for (var i = 0; i < list.length; i++) {
+        final m = list[i];
         index[m] ??= paragraphs.length;
         paragraphs.add(m);
+        sources.add(from.sources[i]);
       }
     }
 
-    addParagraphs(out.paragraphs);
+    addParagraphs(out);
     pending += _addPositions(
       positions,
       out,
@@ -2228,7 +2232,7 @@ final class FlowLayouter {
               entry.dy +
               (here ? _pageShiftV(entry, top.dy + entry.dy, height) : 0.0);
           final base = paragraphs.length;
-          addParagraphs(fragment.paragraphs);
+          addParagraphs(fragment);
           pending += _addPositions(
             positions,
             fragment,
@@ -2263,6 +2267,7 @@ final class FlowLayouter {
     _ready.add(
       PageContent(
         paragraphs: paragraphs,
+        sources: sources,
         items: items,
         positions: pending == 0 ? positions : _pagePositions(positions, index),
         clip: LayoutRect(originLeft, originTop, contentWidth, height),
@@ -2460,7 +2465,13 @@ final class FlowLayouter {
         final end = lower(hi - _epsilon);
         if (end > first) {
           out.entries.add(
-            TextLinesItem(out.paragraph(m), first, end - first, e.dx, e.dy),
+            TextLinesItem(
+              out.paragraph(m, src.sources[e.paragraph]),
+              first,
+              end - first,
+              e.dx,
+              e.dy,
+            ),
           );
         }
       case BoxDecorationItem():
@@ -2601,6 +2612,7 @@ final class FlowLayouter {
             p.end,
             paragraph: p.paragraph,
             textStart: p.textStart,
+            subtreeEnd: p.subtreeEnd,
           ),
         );
       }
@@ -2882,7 +2894,15 @@ final class FlowLayouter {
         ),
       );
     }
-    out.positions.add(PositionSpan(LayoutRect(0, 0, bbw, bbh), box.node, 0, 0));
+    out.positions.add(
+      PositionSpan(
+        LayoutRect(0, 0, bbw, bbh),
+        box.node,
+        0,
+        0,
+        subtreeEnd: _subtreeEnd(box.node),
+      ),
+    );
     return _Fragment(out, bbw, bbh, double.nan, e);
   }
 
@@ -4151,21 +4171,38 @@ final class FlowLayouter {
     var gCount = 0;
     var gdx = 0.0;
     var gdy = 0.0;
+    var gDelta = 0;
 
-    int indexOf(MeasuredParagraph m) {
+    // A ligação [map] com o deslocamento [delta] só é criada na primeira
+    // vez que o parágrafo entra na saída.
+    int indexOf(
+      MeasuredParagraph m,
+      SourceMap? map, [
+      int delta = 0,
+      bool hyphen = false,
+    ]) {
       final out = ctx.out;
       if (!identical(f.indexOut, out)) {
         f
           ..indexOut = out
           ..index.clear();
       }
-      return f.index[m] ??= out.paragraph(m);
+      return f.index[m] ??= out.paragraph(
+        m,
+        map == null ? null : ParagraphSource(map, delta, hyphen: hyphen),
+      );
     }
 
     void flush() {
       if (gPiece >= 0) {
         ctx.out.entries.add(
-          TextLinesItem(indexOf(pieces[gPiece]), gFirst, gCount, gdx, gdy),
+          TextLinesItem(
+            indexOf(pieces[gPiece], p.source, gDelta),
+            gFirst,
+            gCount,
+            gdx,
+            gdy,
+          ),
         );
         gPiece = -1;
       }
@@ -4330,6 +4367,9 @@ final class FlowLayouter {
       final paint = remounted ?? line.piece;
       final m = pieces[paint];
       final info = m.lineAt(remounted == null ? line.lineInPiece : 0);
+      // O texto do pedaço (ou da linha remontada) é o do parágrafo de
+      // layout a partir de `line.sourceStart − info.start`.
+      final textOffset = info.start - line.sourceStart;
       final double ox;
       final double oy;
       if (remounted != null) {
@@ -4337,7 +4377,15 @@ final class FlowLayouter {
         ox = cl + line.left;
         oy = y0 + line.baseline - info.baseline;
         used[remounted] = true;
-        ctx.out.entries.add(TextLinesItem(indexOf(m), 0, 1, ox, oy));
+        ctx.out.entries.add(
+          TextLinesItem(
+            indexOf(m, p.source, textOffset, line.hyphenated),
+            0,
+            1,
+            ox,
+            oy,
+          ),
+        );
       } else {
         ox = cl + line.left - info.left;
         oy = y0 + line.top - info.top;
@@ -4354,6 +4402,7 @@ final class FlowLayouter {
           gCount = 1;
           gdx = ox;
           gdy = oy;
+          gDelta = textOffset;
         }
       }
       _placeholders(f, line, m, info, ox, oy, extras, subSpans, indexOf);
@@ -4365,7 +4414,7 @@ final class FlowLayouter {
         line.sourceEnd,
         LayoutRect(cl + line.left, top, line.width, line.height),
         paragraph: m,
-        textOffset: info.start - line.sourceStart,
+        textOffset: textOffset,
       );
       // As do texto em placeholders depois das da linha (ordem de
       // documento dentro da linha não é garantida, como nos embutidos).
@@ -4474,7 +4523,7 @@ final class FlowLayouter {
     double oy,
     List<Object> extras,
     List<PositionSpan> spans,
-    int Function(MeasuredParagraph) indexOf,
+    int Function(MeasuredParagraph, SourceMap?) indexOf,
   ) {
     final objects = f.objects;
     var g = _lowerBound(objects, line.sourceStart);
@@ -4521,7 +4570,8 @@ final class FlowLayouter {
           extras
             ..add(
               TextLinesItem(
-                indexOf(annotation),
+                // A anotação não tem mapa: texto fora do documento.
+                indexOf(annotation, null),
                 0,
                 annotation.lineCount,
                 rect.left + (rect.width - aw) / 2,
@@ -4529,7 +4579,13 @@ final class FlowLayouter {
               ),
             )
             ..add(
-              TextLinesItem(indexOf(rubyBase), 0, rubyBase.lineCount, bx, by),
+              TextLinesItem(
+                indexOf(rubyBase, texts.baseSource),
+                0,
+                rubyBase.lineCount,
+                bx,
+                by,
+              ),
             );
           _subSpans(spans, rubyBase, texts.baseSource, bx, by);
           pending.add((texts.base, rubyBase, bx, by));
@@ -4538,7 +4594,10 @@ final class FlowLayouter {
           final shifted = _oneLine(p.shifted[ref]);
           extras.add(
             TextLinesItem(
-              indexOf(shifted),
+              indexOf(
+                shifted,
+                ref < p.shiftedSources.length ? p.shiftedSources[ref] : null,
+              ),
               0,
               shifted.lineCount,
               rect.left,
@@ -6624,6 +6683,10 @@ final class _LayoutSpan extends PositionSpan {
 final class _Out {
   final List<Object?> entries = [];
   final List<MeasuredParagraph> paragraphs = [];
+
+  /// A ligação de cada parágrafo de [paragraphs] com o documento
+  /// (paralela a ele; `null` = sem mapa, como a anotação de um ruby).
+  final List<ParagraphSource?> sources = [];
   final List<PositionSpan> positions = [];
   final Map<MeasuredParagraph, int> _index = Map.identity();
 
@@ -6632,11 +6695,14 @@ final class _Out {
     return entries.length - 1;
   }
 
-  /// Índice de [m] em [paragraphs] (cada parágrafo entra uma vez).
-  int paragraph(MeasuredParagraph m) => _index[m] ??= () {
-    paragraphs.add(m);
-    return paragraphs.length - 1;
-  }();
+  /// Índice de [m] em [paragraphs] (cada parágrafo entra uma vez, com a
+  /// ligação [source] dele).
+  int paragraph(MeasuredParagraph m, ParagraphSource? source) =>
+      _index[m] ??= () {
+        paragraphs.add(m);
+        sources.add(source);
+        return paragraphs.length - 1;
+      }();
 
   /// Acrescenta as entradas e posições de [other], com os índices dos
   /// parágrafos refeitos.
@@ -6645,7 +6711,10 @@ final class _Out {
       entries.add(
         e is TextLinesItem
             ? TextLinesItem(
-                paragraph(other.paragraphs[e.paragraph]),
+                paragraph(
+                  other.paragraphs[e.paragraph],
+                  other.sources[e.paragraph],
+                ),
                 e.firstLine,
                 e.lineCount,
                 e.dx,

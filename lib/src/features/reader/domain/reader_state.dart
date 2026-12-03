@@ -111,65 +111,9 @@ enum InteractionKind {
 
   /// Ação de acessibilidade.
   accessibility,
-}
 
-/// Evento do leitor (spec §8.2): página trocada ou interação do usuário.
-@immutable
-sealed class ReaderEvent {
-  const ReaderEvent();
-}
-
-/// A página (ou vista) na tela mudou.
-final class PageChanged extends ReaderEvent {
-  /// Cria o evento.
-  const PageChanged({
-    required this.origin,
-    required this.page,
-    required this.position,
-  });
-
-  /// De onde veio a troca.
-  final PageChangeOrigin origin;
-
-  /// Número da página para exibir (base 1; provisório até o layout
-  /// completo — ver [ReaderState.pageIsEstimate]).
-  final int page;
-
-  /// O início da página (ou vista) nova, com `href`.
-  final DocumentPosition position;
-
-  @override
-  bool operator ==(Object other) =>
-      other is PageChanged &&
-      other.origin == origin &&
-      other.page == page &&
-      other.position == position;
-
-  @override
-  int get hashCode => Object.hash(origin, page, position);
-
-  @override
-  String toString() => 'PageChanged(${origin.name}, $page, $position)';
-}
-
-/// Interação do usuário (toque, arraste, rolagem, acessibilidade): o app a
-/// usa para marcar atividade da sessão.
-final class ReaderInteraction extends ReaderEvent {
-  /// Cria o evento.
-  const ReaderInteraction({required this.kind});
-
-  /// O tipo da interação.
-  final InteractionKind kind;
-
-  @override
-  bool operator ==(Object other) =>
-      other is ReaderInteraction && other.kind == kind;
-
-  @override
-  int get hashCode => kind.hashCode;
-
-  @override
-  String toString() => 'ReaderInteraction(${kind.name})';
+  /// Seleção de texto (pressão longa, ajuste das alças).
+  select,
 }
 
 /// O capítulo da posição atual.

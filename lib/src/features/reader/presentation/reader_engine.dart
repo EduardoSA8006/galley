@@ -13,6 +13,9 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reading/presentation/marks_painter.dart'
+    show kDefaultSelectionColor;
 
 /// As partes do livro aberto que os widgets usam.
 @internal
@@ -20,6 +23,7 @@ final class ReaderEngineParts {
   /// Cria o conjunto.
   const ReaderEngineParts({
     required this.session,
+    required this.readings,
     required this.pages,
     required this.pictures,
     required this.images,
@@ -33,6 +37,9 @@ final class ReaderEngineParts {
 
   /// A sessão.
   final ReaderSession session;
+
+  /// O texto de leitura dos capítulos (marcações, seleção, notas).
+  final ReadingCache readings;
 
   /// A loja de páginas.
   final PageStore pages;
@@ -80,10 +87,28 @@ final class ReaderEngine extends ChangeNotifier {
   final void Function(double width, double height, double dpr) _onViewport;
   ReaderEngineParts? _parts;
   PagePaintContext _paintContext;
+  int _selectionColor = kDefaultSelectionColor;
   bool _disposed = false;
+
+  /// Cor da seleção (ARGB) dada pelo `GalleyReader`: passa ao pintor das
+  /// marcações do livro aberto e de cada livro aberto depois. Não notifica
+  /// (só as camadas repintam).
+  int get selectionColor => _selectionColor;
+  set selectionColor(int value) {
+    if (_disposed) return;
+    _selectionColor = value;
+    _parts?.session.marks.selectionColor = value;
+  }
+
+  /// Os gestos de seleção estão ligados (`GalleyReader.enableSelection`).
+  /// Desligados, `select` do controller continua valendo. Não notifica.
+  bool enableSelection = true;
 
   /// A sessão do livro aberto.
   ReaderSession? get session => _parts?.session;
+
+  /// O texto de leitura dos capítulos do livro aberto.
+  ReadingCache? get readings => _parts?.readings;
 
   /// A loja de páginas do livro aberto.
   PageStore? get pages => _parts?.pages;
@@ -144,6 +169,7 @@ final class ReaderEngine extends ChangeNotifier {
   void install(ReaderEngineParts? parts) {
     if (_disposed || identical(parts, _parts)) return;
     _parts = parts;
+    parts?.session.marks.selectionColor = _selectionColor;
     notifyListeners();
   }
 

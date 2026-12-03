@@ -548,4 +548,122 @@ void main() {
     expect(factory.built.every((p) => p.debugDisposed), isTrue);
     expect(() => b.step(1), throwsStateError);
   });
+
+  /// Pinta [c] como o `RenderGalleyPage`: fundo da página, uma camada de
+  /// baixo verde na página inteira e o `Picture`.
+  Future<Pixels> overGreen(TestChapter c, int background, int text) async {
+    final page = (await realPages(c)).first;
+    final colors = colorsOf(c);
+    final paragraphs = buildAll(page, colors, fallbackText: text);
+    addTearDown(paragraphs.dispose);
+    final ctx = PagePaintContext(
+      fallbackBackground: background,
+      fallbackText: text,
+      imageOf: _noImage,
+      onItemError: _rethrow,
+    );
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    paintPageBackground(canvas, kPaintPageSize, colors, ctx);
+    canvas.drawRect(
+      ui.Offset.zero & kPaintPageSize,
+      ui.Paint()..color = const ui.Color(0xFF00FF00),
+    );
+    paintPage(canvas, page, kPaintPageSize, paragraphs, colors, ctx);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(448, 624);
+    picture.dispose();
+    addTearDown(image.dispose);
+    return Pixels.of(image);
+  }
+
+  test('tema escuro explícito: o fundo do body (cor da página) fica fora '
+      'do Picture e não cobre a camada de baixo', () async {
+    const dark = ReaderPreferences(
+      theme: Preference(
+        ReaderTheme(background: 0xFF1E1E1E, text: 0xFFE0E0E0, link: 0xFF8AB4F8),
+      ),
+    );
+    final c = chapter('<p>Texto da página.</p>', css: _base, prefs: dark);
+    expect(colorsOf(c).pageBackground, 0xFF1E1E1E);
+    final page = (await realPages(c)).first;
+    final body = page.items.whereType<BoxDecorationItem>().single;
+    final px = await overGreen(c, 0xFF1E1E1E, 0xFFE0E0E0);
+    final r = body.rect;
+    expect(px.at((r.right - 3).floor(), (r.bottom - 3).floor()), 0xFF00FF00);
+  });
+
+  test('caixa de outra cor continua cobrindo; caixa opaca na cor da página '
+      'não; cor da página com transparência continua', () async {
+    final c = chapter(
+      '<p>Texto.</p>'
+      '<div class="r">vermelho</div>'
+      '<div class="m">mesma cor</div>'
+      '<div class="t">translúcida</div>',
+      css:
+          '$_base body{background:#fafafa} div{margin:0; height:60px}'
+          '.r{background:#cc0000} .m{background:#fafafa}'
+          '.t{background:rgba(250,250,250,0.5)}',
+    );
+    final colors = colorsOf(c);
+    expect(colors.pageBackground, 0xFFFAFAFA);
+    final page = (await realPages(c)).first;
+    final boxes = page.items.whereType<BoxDecorationItem>().toList();
+    LayoutRect last(bool Function(int argb) test) =>
+        boxes.lastWhere((b) => test(colors.background(b.styleRef) ?? 0)).rect;
+    final red = last((c) => c == 0xFFCC0000);
+    final same = last((c) => c == 0xFFFAFAFA);
+    final translucent = last((c) => c != 0 && c >>> 24 < 0xFF);
+    final px = await overGreen(c, kPaintBackground, kPaintText);
+    int corner(LayoutRect r) =>
+        px.at((r.right - 3).floor(), (r.bottom - 3).floor());
+    expect(corner(red), 0xFFCC0000);
+    expect(corner(same), 0xFF00FF00);
+    expect(corner(translucent), isNot(0xFF00FF00));
+  });
+
+  test('caixa da cor da página dentro de caixa colorida continua pintada; '
+      'a de fora, sobre a página, não', () async {
+    final c = chapter(
+      '<p>Texto.</p>'
+      '<div class="callout"><div class="card">cartão</div></div>'
+      '<div class="solta">solta</div>',
+      css:
+          '$_base body{background:#fff} div{margin:0}'
+          '.callout{background:#eee; padding:20px}'
+          '.card{background:#fff; height:60px}'
+          '.solta{background:#fff; height:60px}',
+    );
+    final colors = colorsOf(c);
+    expect(colors.pageBackground, 0xFFFFFFFF);
+    final page = (await realPages(c)).first;
+    final boxes = page.items.whereType<BoxDecorationItem>().toList();
+    final callout = boxes
+        .firstWhere((b) => colors.background(b.styleRef) == 0xFFEEEEEE)
+        .rect;
+    final whites = [
+      for (final b in boxes)
+        if (colors.background(b.styleRef) == 0xFFFFFFFF) b.rect,
+    ];
+    final card = whites.firstWhere(
+      (r) => r.top >= callout.top && r.bottom <= callout.bottom,
+    );
+    final loose = whites.lastWhere((r) => r.top >= callout.bottom);
+    final px = await overGreen(c, kPaintBackground, kPaintText);
+    int corner(LayoutRect r) =>
+        px.at((r.right - 3).floor(), (r.bottom - 3).floor());
+    // O cartão branco cobre o quadro cinza (e a camada de baixo).
+    expect(corner(card), 0xFFFFFFFF);
+    // O quadro cinza, fora do cartão.
+    expect(
+      px.at((callout.left + 5).floor(), (callout.bottom - 5).floor()),
+      0xFFEEEEEE,
+    );
+    // A caixa branca solta, sobre a página: não cobre a camada.
+    expect(corner(loose), 0xFF00FF00);
+  });
 }
+
+ui.Image? _noImage(ImageItem _) => null;
+
+void _rethrow(Object e, int i) => throw StateError('item $i falhou: $e');

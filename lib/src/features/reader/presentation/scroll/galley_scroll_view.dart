@@ -10,7 +10,10 @@
 ///   `OffsetLayer` guardada por `PageKey`): rolar só muda o deslocamento e
 ///   o raster dela é reaproveitado. As camadas do SP7 ([PageOverlay]) são
 ///   pintadas na gravação da faixa, por baixo e por cima do `Picture` da
-///   página, com a [PageGeometry] dela.
+///   página, com a [PageGeometry] dela; as marcações ([MarksPainter]), por
+///   baixo das camadas de baixo (fundos) e por cima das de cima
+///   (sublinhados, seleção). Uma notificação das camadas ou das marcações
+///   regrava só a gravação da faixa, não o `Picture` da página.
 /// - **Posição:** o topo visível é `positionAtPoint` na faixa do topo
 ///   (margem esquerda + 1 px, topo + 1 px) e vai para a sessão
 ///   (`focusScroll`) com as faixas visíveis — a sessão as monta, com as
@@ -44,11 +47,14 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
+import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
+import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 
 /// As faixas da rolagem de uma geração de layout: a extensão dos capítulos
 /// e quantas faixas cada capítulo paginado tem.
@@ -181,6 +187,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     this._images,
     required PagePaintContext paint,
     this._overlays = const [],
+    this._marks,
     double devicePixelRatio = 1.0,
     this.onLayout,
     this.takeJump,
@@ -193,6 +200,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   DecodedImageCache? _images;
   PagePaintContext _ownerContext;
   List<PageOverlay> _overlays;
+  MarksPainter? _marks;
   double _dpr;
   PagePaintContext? _effective;
   StreamSubscription<String>? _arrivals;
@@ -210,6 +218,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   final Map<PageKey, (PageContent, PageSemanticsData?)> _semantics = {};
   final Map<PageKey, SemanticsNode> _stripNodes = {};
   final Map<PageKey, List<SemanticsNode>> _imageNodes = {};
+  final Map<PageKey, List<SemanticsNode>> _linkNodes = {};
+  PageLinkSemantics? _links;
 
   /// Chamado ao fim de cada layout (as faixas visíveis mudaram ou não).
   VoidCallback? onLayout;
@@ -268,12 +278,30 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _overlaysChanged();
   }
 
+  /// Marcações e seleção.
+  set marks(MarksPainter? value) {
+    if (identical(value, _marks)) return;
+    if (attached) _marks?.removeListener(_overlaysChanged);
+    _marks = value;
+    if (attached) _marks?.addListener(_overlaysChanged);
+    _overlaysChanged();
+  }
+
   /// Densidade de pixels (tamanho em que as imagens são procuradas).
   set devicePixelRatio(double value) {
     if (value == _dpr) return;
     _dpr = value;
     _effective = null;
     markNeedsPaint();
+  }
+
+  /// Os links das faixas na semântica.
+  set links(PageLinkSemantics? value) {
+    if (identical(value, _links)) return;
+    if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
+    _links = value;
+    if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
   }
 
   /// Idioma do livro (o do rótulo das faixas).
@@ -315,12 +343,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     super.attach(owner);
     _listenImages();
     _listenOverlays();
+    _links?.addListener(markNeedsSemanticsUpdate);
   }
 
   @override
   void detach() {
     _unlistenImages();
     _unlistenOverlays();
+    _links?.removeListener(markNeedsSemanticsUpdate);
     super.detach();
   }
 
@@ -343,12 +373,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     for (final o in _overlays) {
       o.repaint?.addListener(_overlaysChanged);
     }
+    _marks?.addListener(_overlaysChanged);
   }
 
   void _unlistenOverlays() {
     for (final o in _overlays) {
       o.repaint?.removeListener(_overlaysChanged);
     }
+    _marks?.removeListener(_overlaysChanged);
   }
 
   void _overlaysChanged() {
@@ -460,6 +492,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     return data;
   }
 
+  /// Os links de [key] (vazia se a consulta falha: a faixa fica com o nó,
+  /// o texto e as imagens).
+  List<PageLinkNode> _linksOf(PageKey key) {
+    try {
+      return _links?.linksOf(key) ?? const [];
+    } on Object {
+      return const [];
+    }
+  }
+
   @override
   void assembleSemanticsNode(
     SemanticsNode node,
@@ -484,13 +526,21 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             origin: Offset(0, top),
           );
           _imageNodes[key] = images;
+          final links = pageLinkNodes(
+            _linksOf(key),
+            locale,
+            data.textDirection,
+            _linkNodes[key] ?? const [],
+            origin: Offset(0, top),
+          );
+          _linkNodes[key] = links;
           final stripConfig = SemanticsConfiguration();
           describePageSemantics(stripConfig, data, locale);
           strip
             ..rect = Rect.fromLTWH(0, top, s.stripWidth, s.heightOf(key))
             ..updateWith(
               config: stripConfig,
-              childrenInInversePaintOrder: images,
+              childrenInInversePaintOrder: [...images, ...links],
             );
           strips.add(strip);
           shown.add(key);
@@ -502,6 +552,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     // As faixas que saíram soltam os nós e a semântica guardada.
     _stripNodes.removeWhere((k, _) => !shown.contains(k));
     _imageNodes.removeWhere((k, _) => !shown.contains(k));
+    _linkNodes.removeWhere((k, _) => !shown.contains(k));
     _semantics.removeWhere((k, _) => !shown.contains(k));
     node.updateWith(
       config: config,
@@ -514,6 +565,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     super.clearSemantics();
     _stripNodes.clear();
     _imageNodes.clear();
+    _linkNodes.clear();
   }
 
   @override
@@ -585,20 +637,17 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final canvas = Canvas(recorder);
     try {
       canvas.clipRect(Offset.zero & size);
+      paintPageBackground(
+        canvas,
+        size,
+        snapshot.colors,
+        snapshot.paintContext ?? _ownerContext,
+      );
+      _paintMarks(canvas, snapshot, below: true);
       _paintOverlays(canvas, snapshot, geometry, above: false);
-      if (source != null) {
-        canvas.drawPicture(source);
-      } else {
-        canvas.drawRect(
-          Offset.zero & size,
-          Paint()
-            ..color = Color(
-              snapshot.colors.pageBackground ??
-                  (snapshot.paintContext ?? _ownerContext).fallbackBackground,
-            ),
-        );
-      }
+      if (source != null) canvas.drawPicture(source);
       _paintOverlays(canvas, snapshot, geometry, above: true);
+      _paintMarks(canvas, snapshot, below: false);
     } on Object catch (e) {
       _report(snapshot, e, 'faixa');
     }
@@ -634,6 +683,22 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       } finally {
         canvas.restoreToCount(depth);
       }
+    }
+  }
+
+  void _paintMarks(Canvas canvas, PageSnapshot s, {required bool below}) {
+    final marks = _marks;
+    if (marks == null) return;
+    final depth = canvas.getSaveCount();
+    canvas.save();
+    try {
+      final range = drawnRangeOf(s.content);
+      if (range == null) return;
+      marks.paint(canvas, s.content, range.start, range.end, below: below);
+    } on Object catch (e) {
+      _report(s, e, 'marcações');
+    } finally {
+      canvas.restoreToCount(depth);
     }
   }
 
@@ -752,9 +817,11 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.images,
     required this.paint,
     required this.overlays,
+    required this.marks,
     required this.onLayout,
     required this.takeJump,
     required this.language,
+    required this.links,
   });
 
   final ScrollStrips? strips;
@@ -763,23 +830,28 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final DecodedImageCache? images;
   final PagePaintContext paint;
   final List<PageOverlay> overlays;
+  final MarksPainter? marks;
   final VoidCallback onLayout;
   final double? Function() takeJump;
   final String? language;
+  final PageLinkSemantics? links;
 
   @override
   RenderGalleyScrollSliver createRenderObject(BuildContext context) =>
       RenderGalleyScrollSliver(
-        strips: strips,
-        snapshotOf: snapshotOf,
-        pictures: pictures,
-        images: images,
-        paint: paint,
-        overlays: overlays,
-        devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
-        onLayout: onLayout,
-        takeJump: takeJump,
-      )..language = language;
+          strips: strips,
+          snapshotOf: snapshotOf,
+          pictures: pictures,
+          images: images,
+          paint: paint,
+          overlays: overlays,
+          marks: marks,
+          devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+          onLayout: onLayout,
+          takeJump: takeJump,
+        )
+        ..language = language
+        ..links = links;
 
   @override
   void updateRenderObject(
@@ -793,10 +865,12 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..images = images
       ..paintContext = paint
       ..overlays = overlays
+      ..marks = marks
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
       ..onLayout = onLayout
       ..takeJump = takeJump
-      ..language = language;
+      ..language = language
+      ..links = links;
   }
 }
 
@@ -811,10 +885,15 @@ class GalleyScrollView extends StatefulWidget {
     required this.controller,
     this.overlays = const [],
     this.onTap,
+    this.selection,
   });
 
   /// O controller do livro.
   final GalleyController controller;
+
+  /// Os gestos de seleção do leitor: a vista lhes dá a posição de rolagem
+  /// (a autorrolagem da alça).
+  final SelectionGestures? selection;
 
   /// Camadas do SP7, pintadas em cada faixa.
   final List<PageOverlay> overlays;
@@ -848,6 +927,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// Uma rolagem está em curso (entre o início e o fim notificados).
   bool _scrolling = false;
 
+  /// O último toque parou uma rolagem em andamento (arremesso ou
+  /// animação): o toque dele só para, não chega ao `onTap`.
+  bool _stoppedFling = false;
+
+  /// Uma rolagem em andamento acabou na entrega do evento de ponteiro em
+  /// curso (o `hold` do toque que a parou). Vale só até o fim dessa
+  /// entrega (microtarefa): o fim natural de um arremesso, num quadro, não
+  /// chega ao toque seguinte.
+  bool _endedNow = false;
+
   /// O usuário rolou (início ou passo de rolagem notificado) desde o
   /// último topo informado.
   bool _userMoved = false;
@@ -870,6 +959,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// voltou do cache sem página pronta).
   bool _debugHideContent = false;
 
+  /// A posição de rolagem do `Scrollable` (a que os gestos de seleção
+  /// receberam).
+  ScrollPosition? _position;
+
   RenderGalleyScrollSliver? get _render =>
       _sliverKey.currentContext?.findRenderObject()
           as RenderGalleyScrollSliver?;
@@ -891,6 +984,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   @override
   void dispose() {
+    // Fora da árvore: nada desta vista segue na tela para os ganchos.
+    _session?.clearViewGeometry();
+    final selection = widget.selection;
+    if (selection != null && identical(selection.scrollPosition, _position)) {
+      selection.scrollPosition = null;
+    }
     _detach();
     super.dispose();
   }
@@ -1215,42 +1314,81 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           _scrolling = true;
           _userMoved = true;
           _accessibility = _semanticsScroll;
-          _session?.reportInteraction(
-            _accessibility
-                ? InteractionKind.accessibility
-                : InteractionKind.scroll,
-          );
+          // A autorrolagem da alça rola um passo por quadro: um relato só.
+          if (widget.selection?.shouldReportScroll() ?? true) {
+            _session?.reportInteraction(
+              _accessibility
+                  ? InteractionKind.accessibility
+                  : InteractionKind.scroll,
+            );
+          }
         } else if (n is ScrollUpdateNotification) {
           _userMoved = true;
         } else if (n is ScrollEndNotification) {
           _scrolling = false;
+          _endedNow = true;
+          scheduleMicrotask(() => _endedNow = false);
         }
         return false;
       },
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
+        // Como na vista paginada: o toque na área inteira não é um alvo
+        // de acessibilidade (sem rótulo); os links são nós próprios.
+        excludeFromSemantics: true,
         onTapUp: (d) {
-          _session?.reportInteraction(InteractionKind.tap);
+          if (_stoppedFling) {
+            // O toque só parou a rolagem; com seleção ativa, também a limpa
+            // (como o que assenta uma virada, ruling F22).
+            final session = _session;
+            session?.reportInteraction(InteractionKind.scroll);
+            if (session != null) clearActiveSelection(session);
+            return;
+          }
+          final session = _session;
+          session?.reportInteraction(InteractionKind.tap);
+          // Seleção ativa, link/nota e marcação ficam com o toque antes do
+          // app (spec §8.4).
+          if (session != null &&
+              readerContentTaps(session).handle(d.localPosition)) {
+            return;
+          }
           widget.onTap?.call(d.localPosition);
         },
-        child: Scrollable(
-          // As ações de rolar são as do `_ScrollAccessibility`: as do
-          // `Scrollable` (arraste simulado) não diriam a origem.
-          excludeFromSemantics: true,
-          viewportBuilder: (context, offset) {
-            final viewport = Viewport(
-              offset: offset,
-              slivers: [_sliver(engine)],
-            );
-            return offset is ScrollPosition
-                ? _ScrollAccessibility(
-                    key: _semanticsKey,
-                    position: offset,
-                    onScroll: _semanticScroll,
-                    child: viewport,
-                  )
-                : viewport;
+        // O `RawGestureDetector` do `Scrollable` (mais fundo) recebe o
+        // toque antes deste `Listener`: o `hold` dele já parou a rolagem
+        // em andamento, e o fim dela foi notificado nesta mesma entrega
+        // ([_endedNow]). Um `Listener` dentro do `viewportBuilder` não
+        // serve: durante o arremesso, o `IgnorePointer` do `Scrollable`
+        // tira a vista do teste de acerto.
+        child: Listener(
+          onPointerDown: (_) {
+            _stoppedFling = _endedNow;
+            _endedNow = false;
           },
+          child: Scrollable(
+            // As ações de rolar são as do `_ScrollAccessibility`: as do
+            // `Scrollable` (arraste simulado) não diriam a origem.
+            excludeFromSemantics: true,
+            viewportBuilder: (context, offset) {
+              final viewport = Viewport(
+                offset: offset,
+                slivers: [_sliver(engine)],
+              );
+              if (offset is ScrollPosition) {
+                _position = offset;
+                widget.selection?.scrollPosition = offset;
+              }
+              return offset is ScrollPosition
+                  ? _ScrollAccessibility(
+                      key: _semanticsKey,
+                      position: offset,
+                      onScroll: _semanticScroll,
+                      child: viewport,
+                    )
+                  : viewport;
+            },
+          ),
         ),
       ),
     );
@@ -1264,9 +1402,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     images: engine.images,
     paint: engine.paintContext,
     overlays: widget.overlays,
+    marks: engine.session?.marks,
     onLayout: _onLayout,
     takeJump: _takeJump,
     language: engine.bookLanguage,
+    links: engine.session?.linkSemantics,
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás

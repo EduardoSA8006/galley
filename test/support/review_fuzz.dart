@@ -279,6 +279,10 @@ bool _space(int c) =>
 final class ReviewResult {
   /// Trabalho determinístico do layout paginado ([layoutWork]).
   int work = 0;
+
+  /// Tempo de relógio só do layout (o laço `flow.step()` paginado mais o
+  /// relayout de altura infinita), em ms: as conferências ficam de fora.
+  int layoutMs = 0;
   final problems = <String>[];
   final soft = <String>[]; // heurísticos: investigar
 }
@@ -365,6 +369,7 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
       if (step is FlowPage) pages.add(step.page);
       if (step is FlowEnd) break;
     }
+    res.layoutMs = sw.elapsedMilliseconds;
     res.work = layoutWork(flow, pages);
   } on Object catch (e, st) {
     res.problems.add(
@@ -595,6 +600,7 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
     }
 
     final whole = <PageContent>[];
+    final wholeSw = Stopwatch()..start();
     final flow = FlowLayouter(
       c.boxes(),
       c.document,
@@ -621,6 +627,7 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
       if (step is FlowPage) whole.add(step.page);
       if (step is FlowEnd) break;
     }
+    res.layoutMs += wholeSw.elapsedMilliseconds;
     final want = tops(whole);
     final got = tops(pages);
     if (got < want) {
@@ -645,8 +652,8 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
       if (d.code == DiagnosticCodes.layoutOversizedContent)
         ?rangeOfLocation(d.location),
   ];
-  bool inCut(int node, int k) =>
-      cutRanges.any((r) => rangeContains(r, node, k));
+  final cutIndex = NodeRangeIndex(cutRanges);
+  bool inCut(int node, int k) => cutIndex.contains(node, k);
   for (var n = 0; n < tree.nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.text) continue;
     final text = tree.textOf(n);
@@ -749,7 +756,9 @@ ReviewResult reviewCheck(String src, double width, double h, bool hyph) {
   return res;
 }
 
-/// Guarda de travamento por documento (layout e conferências), em ms
+/// Guarda de travamento do layout por documento (o laço `flow.step()` e o
+/// relayout de altura infinita; as conferências do teste ficam fora do
+/// relógio, ou a carga da máquina as faria estourar), em ms
 /// (`DOC_LIMIT_MS`): só pega laço que não termina — o custo é conferido
 /// pelo contador determinístico ([_workLimit]).
 final int _docLimitMs = int.parse(
@@ -819,8 +828,8 @@ void reviewFuzz({
       final r = reviewCheck(src, w, h, hyph);
       final ms = sw.elapsedMilliseconds;
       // Guardas: trabalho determinístico acima do teto reprova (custo
-      // superlinear); tempo de parede acima do limite também (travamento) —
-      // o fuzz nunca trava em silêncio.
+      // superlinear); tempo de parede do layout acima do limite também
+      // (travamento) — o fuzz nunca trava em silêncio.
       if (r.work > _workLimit) {
         r.problems.add('trabalho ${r.work} > teto $_workLimit');
       }
@@ -828,8 +837,8 @@ void reviewFuzz({
         maxWork = r.work;
         maxWorkAt = '$seed/$round';
       }
-      if (ms > _docLimitMs) {
-        r.problems.add('lento: documento inteiro em $ms ms (> $_docLimitMs)');
+      if (r.layoutMs > _docLimitMs) {
+        r.problems.add('lento: layout em ${r.layoutMs} ms (> $_docLimitMs)');
       }
       if (dir != null && ms > 2000) {
         File('$dir/slow.txt').writeAsStringSync(
@@ -874,7 +883,19 @@ void reviewFuzz({
   if (dir != null) {
     File('$dir/fuzz_out.txt').writeAsStringSync(out.toString());
   }
-  expect(hard, 0, reason: out.toString().split('\n').take(5).join('\n'));
+  // O motivo traz as linhas HARD primeiro (a ordem de `out` é a dos
+  // documentos: um HARD tardio ficaria atrás de 5 SOFT), depois o resumo e
+  // as SOFT até completar 5 linhas.
+  final lines = out.toString().split('\n').where((l) => l.isNotEmpty);
+  final hardLines = lines.where((l) => l.startsWith('HARD '));
+  final summary = lines.where((l) => l.startsWith('hard='));
+  final softLines = lines.where((l) => l.startsWith('SOFT '));
+  final room = math.max(0, 5 - hardLines.length - summary.length);
+  expect(
+    hard,
+    0,
+    reason: [...hardLines, ...summary, ...softLines.take(room)].join('\n'),
+  );
 }
 
 /// Fatias de cada semente no job `heavy`: o CI reparte os testes de cada

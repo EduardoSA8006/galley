@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,8 @@ import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
@@ -39,6 +42,7 @@ import 'package:galley/src/features/style/domain/styled_document.dart';
 
 import '../../../support/epub_builder.dart';
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
+import '../../../support/notes_fixture.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/style_fixture.dart' show elementsNamed;
 
@@ -194,6 +198,70 @@ void _expectSameStats(ChapterStats a, ChapterStats b) {
 
 String _hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+/// Texto dos segmentos de texto de [boxes] (de [tree]), com os espaços
+/// colapsados.
+String boxesText(DocumentTree tree, BoxTree boxes) {
+  final out = StringBuffer();
+  void box(LayoutBox b) {
+    switch (b) {
+      case TableBox(:final rows, :final caption):
+        if (caption != null) box(caption);
+        rows.forEach(box);
+      case TableRowBox(:final cells):
+        cells.forEach(box);
+      case BlockBox(:final children):
+        children.forEach(box);
+      case InlineContentBox(:final segments):
+        for (final s in segments) {
+          if (s is TextSegment) {
+            out.write(tree.textOf(s.node).substring(s.start, s.end));
+          } else if (s is AtomicSegment) {
+            box(s.box);
+          }
+        }
+      case FloatBox(:final content):
+        box(content);
+      case ImageBox():
+        break;
+    }
+  }
+
+  box(boxes.root);
+  return out.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
+/// Texto do fragmento da nota.
+String fragmentText(NoteFragment f) =>
+    boxesText(f.input.document.tree, f.input.boxes!);
+
+/// O livro `corpus/handmade/notes` (cap1, cap2 e a folha) num EPUB.
+Future<EpubBook> handmadeNotesBook() {
+  var dir = Directory.current.absolute;
+  while (!Directory('${dir.path}/corpus/handmade/notes').existsSync()) {
+    final parent = dir.parent;
+    if (parent.path == dir.path) throw StateError('corpus/handmade/notes');
+    dir = parent;
+  }
+  String read(String name) =>
+      File('${dir.path}/corpus/handmade/notes/$name').readAsStringSync();
+  return EpubBook.fromBytes(
+    buildEpub({
+      'OEBPS/content.opf': opf3(
+        manifest:
+            '<item id="css" href="style.css" media-type="text/css"/>'
+            '<item id="c1" href="cap1.xhtml" '
+            'media-type="application/xhtml+xml"/>'
+            '<item id="c2" href="cap2.xhtml" '
+            'media-type="application/xhtml+xml"/>',
+        spine: '<itemref idref="c1"/><itemref idref="c2"/>',
+      ),
+      'OEBPS/style.css': read('style.css'),
+      'OEBPS/cap1.xhtml': read('cap1.xhtml'),
+      'OEBPS/cap2.xhtml': read('cap2.xhtml'),
+    }),
+  );
+}
 
 /// Roda o contrato contra [open]; [crash] é o `crashForTest` da
 /// implementação.
@@ -629,6 +697,283 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       expect((await source.chapter(0)).document.path, readerChapterPath(0));
     },
   );
+
+  group('leitura e notas', () {
+    int sent() => (source as SupervisedChapterSource).requestsSent;
+
+    test('readings: chapter(1) emite o texto antes de o Future completar; '
+        'reading(1) não faz pedido extra', () async {
+      await start();
+      final emitted = <ChapterReading>[];
+      final sub = source.readings.listen(emitted.add);
+      try {
+        await source.chapter(1).then((_) {
+          expect(emitted.map((r) => r.spine), [1]);
+        });
+        final before = sent();
+        final r = await source.reading(1);
+        expect(sent(), before);
+        expect(identical(r, emitted.single), isTrue);
+        expect(r.text.text, contains('Bonjour'));
+        expect(r.links.entries, hasLength(1));
+      } finally {
+        await sub.cancel();
+      }
+    });
+
+    test('reading(2) sem chapter(2): texto do capítulo 2, atrás de um '
+        'target', () async {
+      await start();
+      final order = <String>[];
+      final busy = source.chapter(0).then((_) => order.add('c0'));
+      final reading = source.reading(2).then((r) {
+        order.add('r2');
+        return r;
+      });
+      final target = source.chapter(3).then((_) => order.add('c3'));
+      await Future.wait([busy, reading, target]);
+      expect(order, ['c0', 'c3', 'r2']);
+      final r = await reading;
+      expect(r.spine, 2);
+      expect(r.text.text, contains('nota'));
+    });
+
+    test('restyle só de cor → o ChapterReading emitido é o mesmo objeto; '
+        'fonte maior também (estrutura igual)', () async {
+      await start();
+      final emitted = <ChapterReading>[];
+      final sub = source.readings.listen(emitted.add);
+      try {
+        await source.chapter(1);
+        const theme = ReaderPreferences(
+          theme: Preference(
+            ReaderTheme(
+              background: 0xFF101010,
+              text: 0xFFEEEEEE,
+              link: 0xFF88AAFF,
+            ),
+          ),
+        );
+        expect(
+          await source.restyle(theme, kLayoutTestEnvironment),
+          RestyleKind.colorsOnly,
+        );
+        await source.chapter(1);
+        expect(emitted, hasLength(2));
+        expect(identical(emitted[0], emitted[1]), isTrue);
+
+        expect(
+          await source.restyle(
+            const ReaderPreferences(fontSize: Preference(1.5)),
+            kLayoutTestEnvironment,
+          ),
+          RestyleKind.metrics,
+        );
+        // Depois de métricas, reading confere com o worker (sem cópia).
+        final before = sent();
+        expect(identical(await source.reading(1), emitted[0]), isTrue);
+        expect(sent(), before + 1);
+        await source.chapter(1);
+        expect(identical(emitted.last, emitted[0]), isTrue);
+      } finally {
+        await sub.cancel();
+      }
+    });
+
+    test('restyle que muda display refaz o texto', () async {
+      final b = await readerBook(
+        chapters: 1,
+        css: '@media (min-width: 600px) { .w { display: none } }',
+        body: (_) => '<p>a <span class="w">largo</span> b</p>',
+      );
+      try {
+        await start(from: b);
+        final first = await source.reading(0);
+        expect(first.text.text, contains('largo'));
+        expect(identical(source.peekReading(0), first), isTrue);
+        expect(
+          await source.restyle(
+            ReaderPreferences.none,
+            const StyleEnvironment(pageWidth: 800, pageHeight: 624),
+          ),
+          RestyleKind.metrics,
+        );
+        // Não conferido depois do restyle: peek não serve o velho.
+        expect(source.peekReading(0), isNull);
+        final wide = await source.reading(0);
+        expect(identical(wide, first), isFalse);
+        expect(wide.text.text, isNot(contains('largo')));
+        expect(identical(source.peekReading(0), wide), isTrue);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test(
+      'noteFragment (a): semântica, texto sem o número e sem Voltar',
+      () async {
+        final notes = await notesSemanticAside();
+        try {
+          await start(from: notes.book);
+          final r1 = notes.named('cap1.xhtml', 'a').first;
+          final f = await source.noteFragment(0, r1, callSuperscript: false);
+          expect(f, isNotNull);
+          expect(f!.detection, NoteDetection.semantic);
+          expect(fragmentText(f), 'O rio foi desviado no século XIX.');
+          expect(fragmentText(f), isNot(contains('Voltar')));
+          expect(f.target.spineIndex, 0);
+          expect(f.target.node, notes.byId('cap1.xhtml', 'n1'));
+          expect(f.target.offset, 0);
+          // A nota saiu do fluxo do capítulo.
+          final reading = await source.reading(0);
+          expect(reading.text.text, isNot(contains('desviado')));
+        } finally {
+          await notes.book.close();
+        }
+      },
+    );
+
+    for (final (name, css) in [
+      ('display: none', 'aside { display: none }'),
+      ('visibility: hidden', 'aside { visibility: hidden }'),
+    ]) {
+      test(
+        'noteFragment: aside escondido pela editora ($name) aparece',
+        () async {
+          final b = await readerBook(
+            chapters: 1,
+            css: css,
+            body: (_) =>
+                '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a>.</p>'
+                '<aside epub:type="footnote" id="n1"><p>1. O rio foi desviado '
+                'no século XIX. <a href="#r1">Voltar</a></p></aside>',
+          );
+          try {
+            await start(from: b);
+            final input = await source.chapter(0);
+            final r1 = input.document.tree.elementById('r1')!;
+            final f = await source.noteFragment(0, r1, callSuperscript: false);
+            expect(fragmentText(f!), 'O rio foi desviado no século XIX.');
+          } finally {
+            await b.close();
+          }
+        },
+      );
+    }
+
+    test('noteFragment (d): heurística em notas.xhtml', () async {
+      final notes = await notesEpub2SeparateFile();
+      try {
+        await start(from: notes.book);
+        final r1 = notes.named('cap1.xhtml', 'a').first;
+        final f = await source.noteFragment(0, r1, callSuperscript: true);
+        expect(f, isNotNull);
+        expect(f!.detection, NoteDetection.heuristic);
+        expect(f.target.spineIndex, 1);
+        expect(f.target.node, notes.byId('notas.xhtml', 'n1'));
+        expect(f.input.document.path, notesPath('notas.xhtml'));
+        expect(fragmentText(f), 'Texto da nota.');
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('noteFragment: sumário interno → null', () async {
+      final notes = await notesFalsePositives();
+      try {
+        await start(from: notes.book);
+        final t3 = notes.byId('cap1.xhtml', 't3');
+        expect(
+          await source.noteFragment(0, t3, callSuperscript: false),
+          isNull,
+        );
+        // Elemento que não é link: null.
+        final p = notes.named('cap1.xhtml', 'p').first;
+        expect(await source.noteFragment(0, p, callSuperscript: true), isNull);
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('noteFragment: alvo inexistente → null e um '
+        'reading.linkTargetMissing por alvo', () async {
+      final notes = await notesBook({
+        'cap1.xhtml':
+            '<p>Texto<sup><a href="notas.xhtml#nada" id="r1">1</a></sup> e'
+            '<sup><a href="fora.xhtml#x" id="r2">2</a></sup>.</p>',
+        'notas.xhtml': '<h1>Notas</h1><p id="n1">1. Nota.</p>',
+      }, epub2: true);
+      try {
+        await start(from: notes.book);
+        bool missing(Diagnostic d) =>
+            d.code == DiagnosticCodes.readingLinkTargetMissing;
+        final r1 = notes.byId('cap1.xhtml', 'r1');
+        expect(await source.noteFragment(0, r1, callSuperscript: true), isNull);
+        expect(await source.noteFragment(0, r1, callSuperscript: true), isNull);
+        expect(diagnostics.where(missing), hasLength(1));
+        // Fora do spine.
+        final r2 = notes.byId('cap1.xhtml', 'r2');
+        expect(await source.noteFragment(0, r2, callSuperscript: true), isNull);
+        expect(diagnostics.where(missing), hasLength(2));
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('duas notas heurísticas → um reading.noteHeuristic', () async {
+      final notes = await notesEpub2SeparateFile();
+      try {
+        await start(from: notes.book);
+        final [r1, r2, ...] = notes.named('cap1.xhtml', 'a');
+        for (final call in [r1, r2]) {
+          final f = await source.noteFragment(0, call, callSuperscript: true);
+          expect(f?.detection, NoteDetection.heuristic);
+        }
+        final heuristic = diagnostics.where(
+          (d) => d.code == DiagnosticCodes.readingNoteHeuristic,
+        );
+        expect(heuristic, hasLength(1));
+        expect(heuristic.single.severity, DiagnosticSeverity.info);
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('hm-notes pelo worker: as notas escondidas saem das caixas e do '
+        'texto; o fragmento as mostra', () async {
+      final b = await handmadeNotesBook();
+      try {
+        await start(from: b);
+        final input = await source.chapter(0);
+        final text = boxesText(input.document.tree, input.boxes!);
+        expect(text, contains('O mapa antigo'));
+        expect(text, isNot(contains('desviado')));
+        expect(text, isNot(contains('pescadores')));
+        final reading = await source.reading(0);
+        expect(reading.text.text, isNot(contains('desviado')));
+        expect(reading.links.hiddenNotes, hasLength(2));
+        // A estimativa (stats) também sai sem as notas.
+        final stats = await source.stats().firstWhere((e) => e.$1 == 0);
+        final direct = await directChapter(b, 0);
+        expect(
+          stats.$2.blocks.length,
+          lessThan(chapterStats(direct.document, direct.styled).blocks.length),
+        );
+
+        final r1 = input.document.tree.elementById('r1')!;
+        final f = await source.noteFragment(0, r1, callSuperscript: true);
+        expect(f!.detection, NoteDetection.semantic);
+        expect(fragmentText(f), 'O rio foi desviado no século XIX.');
+        // A paleta da época do fragmento é atendida.
+        expect(
+          await source.colors(f.target.spineIndex, f.input.styleEpoch),
+          isNotNull,
+        );
+      } finally {
+        await b.close();
+      }
+    });
+  });
 
   test(
     'dispose com 3 pendentes: os 3 completam com BookClosedException',

@@ -68,7 +68,8 @@ final class FontContext {
 /// Os U+00AD inseridos pela hifenização, o U+FFFC do recuo e o texto gerado
 /// (`::before`/`::after`) não vêm do documento: valem como o caractere
 /// seguinte que vem. O U+FFFC de ruby, `vertical-align` ou caixa atômica
-/// vale como o elemento (deslocamento 0); a quebra `<br>`, como o `br`.
+/// vale como o elemento (deslocamento 0); a quebra `<br>`, como o `br`
+/// (deslocamento 0, com o fim no nó seguinte, como os outros elementos).
 ///
 /// As posições de origem crescem em ordem de documento ao longo do texto
 /// (nó em pré-ordem, depois deslocamento), o que permite [offsetOf] por
@@ -108,6 +109,34 @@ final class SourceMap {
   /// Nó de um parágrafo sem nenhum caractere do documento (o bloco).
   final int _fallbackNode;
 
+  /// Mapa de um texto que é, caractere a caractere, o do nó de texto
+  /// [node] a partir do deslocamento 0, com [length] unidades (o layout
+  /// simples do paginador).
+  factory SourceMap.textNode(int node, int length) => SourceMap._(
+    Int32List(0),
+    Int32List.fromList(length > 0 ? const [0] : const []),
+    Int32List.fromList(length > 0 ? [node] : const []),
+    Int32List.fromList(length > 0 ? const [0] : const []),
+    Uint8List.fromList(length > 0 ? const [0] : const []),
+    Int32List.fromList(length > 0 ? const [-1] : const []),
+    length,
+    length,
+    node,
+  );
+
+  /// Comprimento do texto do parágrafo que o mapa liga.
+  int get length => _length;
+
+  /// Bytes dos arranjos do mapa (o que uma página que o guarda retém além
+  /// do objeto; contador de memória do SP7).
+  int get retainedBytes =>
+      _ignored.lengthInBytes +
+      _pieceLogical.lengthInBytes +
+      _pieceNode.lengthInBytes +
+      _pieceStart.lengthInBytes +
+      _pieceFixed.lengthInBytes +
+      _pieceEnd.lengthInBytes;
+
   /// Nó da `DocumentTree` do caractere em [offset] (texto, ou o elemento de
   /// um U+FFFC / `br`).
   int nodeAt(int offset) {
@@ -134,8 +163,8 @@ final class SourceMap {
 
   /// Posição de origem logo depois do caractere em [offset] (o fim,
   /// excluído, de uma faixa que o inclui): no texto, o caractere seguinte
-  /// do nó; num U+FFFC de elemento, o primeiro nó depois da subárvore; num
-  /// `br` ou expansão, o deslocamento seguinte.
+  /// do nó; num U+FFFC de elemento ou num `br`, o primeiro nó depois da
+  /// subárvore (deslocamento 0); numa expansão, o deslocamento seguinte.
   ({int node, int offset}) sourceEndAt(int offset) {
     final logical = _logicalAt(offset);
     if (logical < 0) return (node: _fallbackNode, offset: 0);
@@ -157,7 +186,8 @@ final class SourceMap {
   /// vem de uma posição a partir dela. Uma âncora vazia, um nó oculto
   /// (`display: none`) ou um espaço colapsado caem no caractere seguinte;
   /// dentro de um ruby, `sup` ou caixa atômica, no U+FFFC dele; depois de
-  /// tudo, o fim do texto.
+  /// tudo, o fim do texto. Num elemento (U+FFFC ou `br`), todo
+  /// deslocamento vale o 0.
   int offsetOf(int node, int nodeOffset) {
     final n = _pieceNode.length;
     var lo = 0;
@@ -1002,13 +1032,25 @@ final class _TextSink {
   void source(int node, int offset, {bool fixed = false, int subtreeEnd = -1}) {
     if (!track) return;
     final n = _pieceNode.length;
-    final extends_ =
-        !fixed &&
-        subtreeEnd < 0 &&
-        n > 0 &&
-        _pieceFixed[n - 1] == 0 &&
-        _pieceNode[n - 1] == node &&
-        offset == _pieceStart[n - 1] + _logical - _pieceLogical[n - 1];
+    final bool extends_;
+    if (!fixed) {
+      extends_ =
+          subtreeEnd < 0 &&
+          n > 0 &&
+          _pieceFixed[n - 1] == 0 &&
+          _pieceNode[n - 1] == node &&
+          offset == _pieceStart[n - 1] + _logical - _pieceLogical[n - 1];
+    } else {
+      // Os caracteres de uma expansão (`ß` → `SS`) num trecho só: o
+      // `offsetOf` dela cai no primeiro, e um intervalo não a corta.
+      extends_ =
+          subtreeEnd < 0 &&
+          n > 0 &&
+          _pieceFixed[n - 1] != 0 &&
+          _pieceEnd[n - 1] < 0 &&
+          _pieceNode[n - 1] == node &&
+          _pieceStart[n - 1] == offset;
+    }
     if (!extends_) {
       _pieceLogical.add(_logical);
       _pieceNode.add(node);
@@ -1141,7 +1183,9 @@ final class _Flow {
         case LineBreakSegment(:final node):
           _pending = null;
           out.unit(_lf, _currentSpec());
-          out.source(node, 0, fixed: true);
+          // Como os outros elementos (spec SP7 §8.2a): posição dentro do
+          // `br` é `(br, 0)` e o fim dele é o nó seguinte.
+          out.source(node, 0, fixed: true, subtreeEnd: ctx.subtreeEnd(node));
           _atLineStart = true;
           _prevWordChar = false;
         case InlineStart(:final element, :final style):
@@ -1561,15 +1605,22 @@ final class _Flow {
   String _transform(String s, int transform) {
     switch (transform) {
       case CssKeywords.uppercase:
-        return s.toUpperCase();
+        return _upper(s, 'SS');
       case CssKeywords.lowercase:
         return s.toLowerCase();
       case CssKeywords.capitalize:
-        return _prevWordChar ? s : s.toUpperCase();
+        return _prevWordChar ? s : _upper(s, 'Ss');
       default:
         return s;
     }
   }
+
+  /// [s] em maiúsculas. O `toUpperCase` do Dart nativo só faz o mapeamento
+  /// simples (`ß` fica `ß`); o CSS pede o completo (CSS Text 3 §2.1), e o
+  /// `ß` → [sharpS] (`SS`; `Ss` no `capitalize`) é o caso que aparece em
+  /// livros. Os demais do SpecialCasing (ligaduras, ʼn...) ficam no simples.
+  static String _upper(String s, String sharpS) =>
+      s == 'ß' ? sharpS : s.toUpperCase();
 
   /// Letra, dígito ou apóstrofo (continua a palavra para `capitalize`).
   static bool _isWordChar(int c) {

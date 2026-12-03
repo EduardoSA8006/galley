@@ -18,9 +18,11 @@ Iterable<File> _dartFiles(String dir) {
       .where((f) => f.path.endsWith('.dart'));
 }
 
-List<String> _uris(File f) => [
-  for (final m in _directive.allMatches(f.readAsStringSync())) m.group(1)!,
+List<String> _urisOf(String source) => [
+  for (final m in _directive.allMatches(source)) m.group(1)!,
 ];
+
+List<String> _uris(File f) => _urisOf(f.readAsStringSync());
 
 bool _isFlutter(String uri) =>
     uri == 'dart:ui' || uri.startsWith('package:flutter/');
@@ -44,6 +46,14 @@ String? _resolve(String fromPath, String uri) {
 const _domainComDataPermitido = {
   'lib/src/features/container/domain/epub_book.dart',
 };
+
+/// Imports de [source] (o arquivo [path]) que levam a `features/reader/`.
+/// Nada em `features/reading/` pode importar o `reader` (SP7).
+List<String> _readerImports(String path, String source) => [
+  for (final uri in _urisOf(source))
+    if ((_resolve(path, uri) ?? uri).contains('features/reader/'))
+      '$path -> $uri',
+];
 
 void main() {
   test(
@@ -71,6 +81,7 @@ void main() {
       RegExp(r'^lib/src/features/layout/data/flutter_[a-z_]+\.dart$'),
       RegExp(r'^lib/src/features/reader/data/'),
       RegExp(r'^lib/src/features/reader/presentation/'),
+      RegExp(r'^lib/src/features/reading/presentation/'),
       RegExp(r'^lib/galley\.dart$'),
     ];
     final offenders = <String>[];
@@ -80,6 +91,37 @@ void main() {
       if (_uris(f).any(_isFlutter)) offenders.add(path);
     }
     expect(offenders, isEmpty);
+  });
+
+  test('nada em features/reading/ importa features/reader/', () {
+    final offenders = <String>[
+      for (final f in _dartFiles('lib/src/features/reading'))
+        ..._readerImports(f.path, f.readAsStringSync()),
+    ];
+    expect(offenders, isEmpty);
+  });
+
+  test('a regra reading ↛ reader reprova import do reader', () {
+    const path = 'lib/src/features/reading/domain/x.dart';
+    expect(
+      _readerImports(
+        path,
+        "import 'package:galley/src/features/reader/domain/chapter_source.dart';",
+      ),
+      hasLength(1),
+    );
+    expect(
+      _readerImports(path, "import '../../reader/presentation/y.dart';"),
+      hasLength(1),
+    );
+    expect(
+      _readerImports(
+        path,
+        "import '../../layout/domain/node_location.dart';\n"
+        "import 'notes.dart';",
+      ),
+      isEmpty,
+    );
   });
 
   test('o fecho de lib/src/engine.dart não contém Flutter nem reader/', () {

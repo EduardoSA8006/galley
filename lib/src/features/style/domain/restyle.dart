@@ -42,6 +42,10 @@ import 'value_computer.dart';
 /// ([PublisherSnapshot]) dos elementos de texto corrido, e o instantâneo do
 /// pai também entra na chave. Sem preferências, o resultado é o do livro.
 ///
+/// Os elementos de [MatchedDocument.hiddenNodes] recebem `display: none`
+/// depois da cascata (vence até `!important`), em todo `restyle` e também
+/// nos estilos de reserva do [guardRestyle].
+///
 /// Só [GalleyException] escapa: um defeito interno (exceção inesperada)
 /// vira os estilos da folha padrão, sem preferências, com
 /// [StyledDocument.internalError] e `css.internalError` (error) em [sink]
@@ -100,6 +104,7 @@ StyledDocument _fallback(MatchedDocument matched, String internalError) {
         pageHeight: matched.pageHeight,
       ),
       internalError: internalError,
+      hiddenNodes: matched.hiddenNodes,
     );
     return _restyle(reserve, ReaderPreferences.none);
   } on GalleyException {
@@ -142,7 +147,12 @@ StyledDocument _restyle(
   final out = _TaggedStyles();
   final styles = out.styles;
   final elementStyles = Int32List(nodeCount)..fillRange(0, nodeCount, -1);
-  final setCount = matched.sets.length;
+  // Elementos fora do fluxo ([MatchedDocument.hiddenNodes]): cada conjunto
+  // deles ganha uma variante com `display: none` depois dos conjuntos da
+  // editora, aplicada depois da cascata (vence até `!important`).
+  final hidden = matched.hiddenNodes;
+  final (sets, hiddenSets) = _withHiddenVariants(matched);
+  final setCount = sets.length;
   final memo = <int, int>{};
   final pass = PreferencePass(preferences, matched);
   final active = pass.isActive;
@@ -205,7 +215,7 @@ StyledDocument _restyle(
   bool declaresColors(int set) {
     var state = setColors![set];
     if (state == 0) {
-      final cascaded = matched.sets[set];
+      final cascaded = sets[set];
       state = 1;
       for (final p in _themedColorProperties) {
         if (cascaded.valueOf(p) != null) {
@@ -265,7 +275,7 @@ StyledDocument _restyle(
       if (known != null) return known;
     }
     if (entry == null) {
-      final cascaded = matched.sets[set];
+      final cascaded = sets[set];
       final computed = computer.compute(
         cascaded,
         parent: parentStyle < 0 ? null : styles[parentStyle],
@@ -338,7 +348,7 @@ StyledDocument _restyle(
         publisher = parentPublisher;
       } else {
         final colors = _publisherColors(
-          matched.sets[set],
+          sets[set],
           entryColors[entry],
           parentPublisher < 0 ? null : publisherColors[parentPublisher].values,
         );
@@ -398,8 +408,18 @@ StyledDocument _restyle(
   // Id do nome `body` do XHTML (−1 se o documento não o tem).
   final bodyName = tree.names.lookup(Namespaces.xhtml, 'body') ?? -1;
   var rootSeen = false;
+  var hiddenCursor = 0;
   for (var n = 0; n < nodeCount; n++) {
     if (tree.kindOf(n) != NodeKind.element) continue;
+    var set = matched.elementSets[n];
+    if (hiddenCursor < hidden.length) {
+      while (hiddenCursor < hidden.length && hidden[hiddenCursor] < n) {
+        hiddenCursor++;
+      }
+      if (hiddenCursor < hidden.length && hidden[hiddenCursor] == n) {
+        set = hiddenSets[set]!;
+      }
+    }
     final parent = tree.parentOf(n);
     while (open.isNotEmpty && open.last != parent) {
       close();
@@ -415,7 +435,7 @@ StyledDocument _restyle(
     final link = flags & ElementFlags.link != 0 ? 1 : 0;
     final style = styleFor(
       parentStyle,
-      matched.elementSets[n],
+      set,
       0,
       flags,
       isRoot: isRoot,
@@ -606,6 +626,57 @@ List<CssValue> _computedColors(List<CssValue> computed) => [
 
 /// Fator das chaves inteiras que juntam dois índices (cada um < 2³²).
 const int _indexLimit = 0x100000000;
+
+/// Os conjuntos de [matched] seguidos das variantes com `display: none`
+/// dos conjuntos dos elementos de [MatchedDocument.hiddenNodes], e o
+/// índice da variante de cada um desses conjuntos. Sem elementos ocultos,
+/// os próprios conjuntos.
+(List<CascadedValues>, Map<int, int>) _withHiddenVariants(
+  MatchedDocument matched,
+) {
+  final hidden = matched.hiddenNodes;
+  if (hidden.isEmpty) return (matched.sets, const {});
+  final tree = matched.tree;
+  final sets = [...matched.sets];
+  final variants = <int, int>{};
+  for (final n in hidden) {
+    if (n < 0 || n >= tree.nodeCount) continue;
+    if (tree.kindOf(n) != NodeKind.element) continue;
+    final set = matched.elementSets[n];
+    if (variants.containsKey(set)) continue;
+    variants[set] = sets.length;
+    sets.add(_displayNone(matched.sets[set]));
+  }
+  return (sets, variants);
+}
+
+/// [cascaded] com `display: none` no lugar do `display` vencedor.
+CascadedValues _displayNone(CascadedValues cascaded) {
+  final properties = <int>[];
+  final values = <CssValue>[];
+  var placed = false;
+  for (var i = 0; i < cascaded.properties.length; i++) {
+    final p = cascaded.properties[i];
+    if (p == PropertyId.display) continue;
+    if (!placed && p > PropertyId.display) {
+      properties.add(PropertyId.display);
+      values.add(_none);
+      placed = true;
+    }
+    properties.add(p);
+    values.add(cascaded.values[i]);
+  }
+  if (!placed) {
+    properties.add(PropertyId.display);
+    values.add(_none);
+  }
+  return CascadedValues(
+    Int32List.fromList(properties),
+    List.unmodifiable(values),
+  );
+}
+
+const CssValue _none = CssKeyword(CssKeywords.none);
 
 /// Estilos de saída de um documento: estilos iguais por valor **e** de
 /// mesma marca viram o mesmo índice em [styles]. Valores iguais com marcas

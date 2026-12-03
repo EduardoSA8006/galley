@@ -39,24 +39,38 @@ export 'src/features/reader/domain/reader_state.dart'
     show
         InteractionKind,
         PageChangeOrigin,
-        PageChanged,
         ReaderChapter,
-        ReaderEvent,
         ReaderFailed,
         ReaderIdle,
-        ReaderInteraction,
         ReaderOpening,
         ReaderReady,
         ReaderState,
         ReaderStatus;
+export 'src/features/reader/presentation/reader_events.dart'
+    show
+        ExternalLinkTapped,
+        HighlightTapped,
+        InternalLinkTapped,
+        NoteTapped,
+        PageChanged,
+        ReaderEvent,
+        ReaderInteraction;
 // `ChapterSourceFactory` (typedef interno do mesmo arquivo) fica de fora.
 export 'src/features/reader/presentation/galley_controller.dart'
     show GalleyController;
 export 'src/features/reader/presentation/galley_reader.dart' show GalleyReader;
+export 'src/features/reader/presentation/note/galley_note_view.dart'
+    show GalleyNoteView;
 export 'src/features/reader/presentation/page/galley_page.dart'
     show PageGeometry, PageOverlay;
 export 'src/features/reader/presentation/page_transition.dart'
     show EdgeTapZones, PageTransition, PageTransitions, PageTurnDirection;
+export 'src/features/reading/domain/highlight.dart'
+    show Highlight, HighlightStyle;
+export 'src/features/reading/domain/notes.dart' show NoteDetection;
+export 'src/features/reading/presentation/reader_note.dart' show ReaderNote;
+export 'src/features/reading/presentation/reader_selection.dart'
+    show ReaderSelection;
 export 'src/features/style/domain/reader_preferences.dart'
     show
         Preference,

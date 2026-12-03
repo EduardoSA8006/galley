@@ -41,6 +41,10 @@ const _required = <String>{
   'PageChangeOrigin', 'InteractionKind', 'ReaderChapter', 'PageTransition',
   'PageTransitions', 'PageTurnDirection', 'EdgeTapZones',
   'GalleyImageDecoder', 'PageOverlay', 'PageGeometry',
+  // Seleção, marcações, notas e links (7a)
+  'ReaderSelection', 'Highlight', 'HighlightStyle', 'ReaderNote',
+  'NoteDetection', 'HighlightTapped', 'NoteTapped', 'InternalLinkTapped',
+  'ExternalLinkTapped', 'GalleyNoteView',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo
@@ -145,6 +149,47 @@ void main() {
         if (_hidden(e)) e.name,
     ];
     expect(bad, isEmpty);
+  });
+
+  test('positionAt/rectsFor estáveis; PageOverlay/PageGeometry '
+      'experimentais', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    for (final name in ['positionAt', 'rectsFor']) {
+      final m = controller.methods.firstWhere((m) => m.name == name);
+      expect(m.metadata.hasExperimental, isFalse, reason: name);
+    }
+    for (final name in ['PageOverlay', 'PageGeometry']) {
+      expect(exported[name]!.metadata.hasExperimental, isTrue, reason: name);
+    }
+  });
+
+  test('marcações no controller (7a): highlights (get/set) e textBetween '
+      'estáveis', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final getter = controller.getters.firstWhere((g) => g.name == 'highlights');
+    final setter = controller.setters.firstWhere(
+      (s) => s.name == 'highlights' || s.name == 'highlights=',
+    );
+    final text = controller.methods.firstWhere((m) => m.name == 'textBetween');
+    for (final e in [getter, setter, text]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
+  test('seleção (7a): selection, select e clearSelection no controller e '
+      'selectionColor/enableSelection no GalleyReader, estáveis', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final reader = exported['GalleyReader']! as InterfaceElement;
+    final members = <Element>[
+      controller.getters.firstWhere((g) => g.name == 'selection'),
+      controller.methods.firstWhere((m) => m.name == 'select'),
+      controller.methods.firstWhere((m) => m.name == 'clearSelection'),
+      reader.fields.firstWhere((f) => f.name == 'selectionColor'),
+      reader.fields.firstWhere((f) => f.name == 'enableSelection'),
+    ];
+    for (final e in members) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
   });
 
   test('nenhum tipo interno aparece numa assinatura pública', () {

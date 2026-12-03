@@ -20,6 +20,7 @@ import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:meta/meta.dart';
@@ -66,6 +67,10 @@ final class _Job {
 
   /// O capítulo de um pedido `chapter` (os que `focus` rebaixa).
   final int? chapterSpine;
+
+  /// O texto de leitura que o raiz tinha ao enviar o pedido (o que vale se
+  /// o worker responde "versão já conhecida").
+  ChapterReading? knownReading;
 
   final Completer<Object?> completer = Completer<Object?>();
 
@@ -124,8 +129,23 @@ abstract class SupervisedChapterSource implements ChapterSource {
   final StreamController<ChapterTiming> _timings =
       StreamController<ChapterTiming>.broadcast(sync: true);
 
+  /// Textos de leitura recebidos, do menos ao mais recente (LRU com a
+  /// janela do worker): o que volta, sem cópia, enquanto o worker diz que
+  /// a versão não mudou.
+  final LinkedHashMap<int, _CachedReading> _readingCache = LinkedHashMap();
+  final StreamController<ChapterReading> _readings =
+      StreamController<ChapterReading>.broadcast(sync: true);
+
   @override
   Stream<Diagnostic> get diagnostics => _diagnostics.stream;
+
+  @override
+  Stream<ChapterReading> get readings => _readings.stream;
+
+  /// Pedidos enviados ao worker desde a criação (depuração e testes).
+  @visibleForTesting
+  int get requestsSent => _requestsSent;
+  int _requestsSent = 0;
 
   /// Estatísticas de capítulo entregues pelo worker desde a criação
   /// (depuração; o benchmark da Task 24 espera por `spine.length`).
@@ -178,6 +198,46 @@ abstract class SupervisedChapterSource implements ChapterSource {
       chapterSpine: spine,
     );
     return (value! as PipelineChapter).input;
+  }
+
+  @override
+  Future<ChapterReading> reading(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.background,
+  }) async {
+    final cached = peekReading(spine);
+    if (cached != null) return cached;
+    return (await _submit(ReadingRequest(spine), priority))! as ChapterReading;
+  }
+
+  @override
+  ChapterReading? peekReading(int spine) {
+    if (_state != _State.running && _state != _State.restarting) return null;
+    final cached = _readingCache[spine];
+    if (cached == null || !cached.verified) return null;
+    _readingCache
+      ..remove(spine)
+      ..[spine] = cached;
+    return cached.reading;
+  }
+
+  @override
+  Future<NoteFragment?> noteFragment(
+    int spine,
+    int callElement, {
+    required bool callSuperscript,
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    final value = await _submit(
+      NoteFragmentRequest(
+        spine,
+        callElement,
+        callSuperscript: callSuperscript,
+        epoch: _nextEpoch++,
+      ),
+      priority,
+    );
+    return (value as PipelineNote?)?.fragment;
   }
 
   @override
@@ -328,11 +388,13 @@ abstract class SupervisedChapterSource implements ChapterSource {
       job.fail(const BookClosedException());
     }
     _epochs.clear();
+    _readingCache.clear();
     try {
       await _channel.close();
     } finally {
       await _diagnostics.close();
       await _timings.close();
+      await _readings.close();
     }
   }
 
@@ -368,11 +430,13 @@ abstract class SupervisedChapterSource implements ChapterSource {
     final crash = _crashNext;
     _crashNext = false;
     final channel = _channel;
+    final request = _withKnownReading(job);
+    _requestsSent++;
     _sent
       ..reset()
       ..start();
     channel
-        .execute(job.request, crash: crash)
+        .execute(request, crash: crash)
         .then(
           (reply) {
             if (!identical(_current, job) || !identical(_channel, channel)) {
@@ -402,6 +466,43 @@ abstract class SupervisedChapterSource implements ChapterSource {
         );
   }
 
+  /// O pedido de [job] com a versão do texto de leitura que o raiz tem
+  /// agora (no worker atual: o cache é esvaziado quando ele cai).
+  WorkerRequest _withKnownReading(_Job job) {
+    final request = job.request;
+    final spine = switch (request) {
+      ChapterRequest(:final spine) || ReadingRequest(:final spine) => spine,
+      _ => null,
+    };
+    if (spine == null) return request;
+    final cached = _readingCache[spine];
+    job.knownReading = cached?.reading;
+    if (cached == null) return request;
+    return switch (request) {
+      final ChapterRequest r => r.withKnownReading(cached.version),
+      final ReadingRequest r => r.withKnownReading(cached.version),
+      _ => request,
+    };
+  }
+
+  /// Guarda o texto de leitura [version] de [spine] (o [sent] pelo worker
+  /// ou, sem ele, o que o raiz já tinha) e o devolve.
+  ChapterReading _acceptReading(
+    _Job job,
+    int spine,
+    int version,
+    ChapterReading? sent,
+  ) {
+    final reading = sent ?? job.knownReading!;
+    _readingCache
+      ..remove(spine)
+      ..[spine] = _CachedReading(version, reading);
+    while (_readingCache.length > kRetainedMatchedChapters) {
+      _readingCache.remove(_readingCache.keys.first);
+    }
+    return reading;
+  }
+
   void _deliver(_Job job, WorkerReply reply, int replyMicros) {
     for (final d in reply.diagnostics) {
       if (_seen.add(d)) _diagnostics.add(d);
@@ -424,12 +525,40 @@ abstract class SupervisedChapterSource implements ChapterSource {
             replyMicros: replyMicros,
           ),
         );
+        final reading = _acceptReading(
+          job,
+          spine,
+          chapter.readingVersion,
+          chapter.reading,
+        );
+        if (!_readings.isClosed) _readings.add(reading);
+      case ReadingRequest(:final spine):
+        final r = value! as PipelineReading;
+        job.completer.complete(
+          _acceptReading(job, spine, r.version, r.reading),
+        );
+        return;
+      case NoteFragmentRequest(:final epoch):
+        if (value is PipelineNote) {
+          _epochs[epoch] = (
+            value.fragment.target.spineIndex,
+            value.representatives,
+          );
+        }
       case StatsRequest():
         _statsDelivered++;
       case RestyleRequest(:final preferences, :final environment):
         _preferences = preferences;
         _environment = environment;
         if (value == RestyleKind.metrics) _epochs.clear();
+        // Depois de um restyle de métricas, o texto guardado volta a ser
+        // conferido pelo worker (sem cópia se não mudou). Só de cor, o
+        // texto não muda (não depende de cor): segue valendo.
+        if (value != RestyleKind.colorsOnly) {
+          for (final cached in _readingCache.values) {
+            cached.verified = false;
+          }
+        }
       default:
         break;
     }
@@ -447,6 +576,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
     final inFlight = _current;
     _current = null;
     _deaths++;
+    // As versões de texto são do worker que caiu.
+    _readingCache.clear();
     if (_deaths >= 2) {
       inFlight?.fail(_fatal());
       _fail();
@@ -510,4 +641,17 @@ abstract class SupervisedChapterSource implements ChapterSource {
 
   bool _endsBook(Object e) =>
       e is BookClosedException || (e is WorkerFailedException && e.fatal);
+}
+
+/// Um texto de leitura guardado no raiz: a versão do worker e se já foi
+/// conferido depois do último `restyle`.
+final class _CachedReading {
+  _CachedReading(this.version, this.reading);
+
+  final int version;
+  final ChapterReading reading;
+
+  /// `false` depois de um `restyle`: o próximo `reading` confere com o
+  /// worker.
+  bool verified = true;
 }

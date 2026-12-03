@@ -74,6 +74,7 @@ const List<String> _books = <String>[
   'fonts-idpf',
   'fonts-adobe',
   'epub2-ncx',
+  'notes-epub2',
 ];
 
 /// Benchmarks macro: abrir cada livro, e abrir + ler o spine inteiro.
@@ -82,12 +83,12 @@ List<Bench> containerMacroBenches() => <Bench>[
     _MacroBench(
       name,
       readSpine: false,
-      repeats: name == 'epub2-ncx' ? _opensPerRunSmall : _opensPerRun,
+      repeats: name.contains('epub2') ? _opensPerRunSmall : _opensPerRun,
     ),
     _MacroBench(
       name,
       readSpine: true,
-      repeats: name == 'epub2-ncx' ? _opensPerRunSmall : _opensPerRun,
+      repeats: name.contains('epub2') ? _opensPerRunSmall : _opensPerRun,
     ),
   ],
 ];

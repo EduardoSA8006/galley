@@ -14,6 +14,7 @@ import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/matched_document.dart';
@@ -97,7 +98,7 @@ const Map<String, int> _spineRepeats = {
 };
 
 /// Um capítulo pronto para o paginador.
-typedef _Chapter = ({
+typedef StyledChapterFixture = ({
   ParsedDocument document,
   MatchedDocument matched,
   StyledDocument styled,
@@ -113,14 +114,23 @@ StyledDocument _checkedStyled(StyledDocument s) {
   return s;
 }
 
-_Chapter _styleBytes(
+StyledChapterFixture _styleBytes(
   Uint8List xhtml, {
   Map<String, Uint8List> resources = const {},
   String path = 'OEBPS/grande.xhtml',
   String key = 'layout',
+  bool hideNotes = false,
 }) {
   final document = parseDocumentBytes(xhtml, path: path);
-  final matched = matchDocument(_context(resources, key), document, _env);
+  final matched = matchDocument(
+    _context(resources, key),
+    document,
+    _env,
+    // O caminho da produção: as notas de rodapé referidas saem do fluxo.
+    hiddenNodes: hideNotes
+        ? linkPass(document.tree, path: path).hiddenNotes
+        : null,
+  );
   if (matched.internalError != null) {
     throw StateError('erro interno no casamento: ${matched.internalError}');
   }
@@ -132,7 +142,7 @@ _Chapter _styleBytes(
 }
 
 /// Capítulo de [bytes] com a folha da editora.
-_Chapter _largeChapter(int bytes) => _styleBytes(
+StyledChapterFixture largeStyledChapter(int bytes) => _styleBytes(
   buildLargeXhtml(bytes, head: _sheetLink),
   resources: {_sheetPath: Uint8List.fromList(utf8.encode(buildPublisherCss()))},
 );
@@ -147,7 +157,7 @@ Uint8List _page(String body, {String css = ''}) => Uint8List.fromList(
 
 /// Paginador de [chapters] com o medidor falso e o relógio [clock].
 BookPaginator _paginator(
-  List<_Chapter> chapters,
+  List<StyledChapterFixture> chapters,
   FakeTextMeasurer measurer,
   FakeClock clock, {
   Map<String, Uint8List> resources = const {},
@@ -161,7 +171,7 @@ BookPaginator _paginator(
   clock: clock,
 );
 
-ChapterProvider _provider(List<_Chapter> chapters) =>
+ChapterProvider _provider(List<StyledChapterFixture> chapters) =>
     (i) async => ChapterInput(
       document: chapters[i].document,
       styled: chapters[i].styled,
@@ -204,7 +214,7 @@ Future<int> _checksum(BookPaginator paginator) async {
 /// O relógio é sempre um [FakeClock] (nunca o cronômetro real): o orçamento
 /// de tempo não influi no resultado, que é determinístico.
 Future<int> _paginate(
-  List<_Chapter> chapters, {
+  List<StyledChapterFixture> chapters, {
   Map<String, Uint8List> resources = const {},
   int budgetMicros = _unboundedBudgetMicros,
   double microsPerChar = 0,
@@ -221,8 +231,10 @@ Future<int> _paginate(
 }
 
 /// O capítulo de [bytes] em 16 px e em 20 px (preferência de fonte 1,25).
-({_Chapter normal, _Chapter big}) _repaginateInput(int bytes) {
-  final normal = _largeChapter(bytes);
+({StyledChapterFixture normal, StyledChapterFixture big}) _repaginateInput(
+  int bytes,
+) {
+  final normal = largeStyledChapter(bytes);
   final big = (
     document: normal.document,
     matched: normal.matched,
@@ -242,8 +254,8 @@ Future<int> _paginate(
 /// de novo. Devolve a soma dos checksums das três fases; [pages] recebe as
 /// páginas de cada fase e [measuredOnReturn] as medições da volta.
 Future<int> _repaginate(
-  _Chapter normal,
-  _Chapter big, {
+  StyledChapterFixture normal,
+  StyledChapterFixture big, {
   List<int>? pages,
   void Function(int calls)? measuredOnReturn,
 }) async {
@@ -368,7 +380,9 @@ List<(String, String)> buildHyphenationText(int targetBytes) {
 }
 
 /// Capítulos estilizados do spine de `hm/<name>` e os recursos (imagens).
-Future<({List<_Chapter> chapters, Map<String, Uint8List> resources})>
+Future<
+  ({List<StyledChapterFixture> chapters, Map<String, Uint8List> resources})
+>
 _spineInput(String name) async {
   final corpus = await buildHandmadeCorpus();
   final book = await EpubBook.fromBytes(corpus['hm/$name']!);
@@ -378,7 +392,7 @@ _spineInput(String name) async {
         if (item.mediaType != 'application/xhtml+xml')
           item.path: await book.resource(item.path),
     };
-    final chapters = <_Chapter>[];
+    final chapters = <StyledChapterFixture>[];
     for (final item in book.spine.items) {
       chapters.add(
         _styleBytes(
@@ -386,6 +400,7 @@ _spineInput(String name) async {
           resources: resources,
           path: item.item.path,
           key: 'hm/$name',
+          hideNotes: true,
         ),
       );
     }
@@ -395,12 +410,16 @@ _spineInput(String name) async {
   }
 }
 
+/// Id do `layout/spine-hm-*` do livro [name].
+String _spineId(String name) =>
+    name == 'notes' ? 'layout/spine-hm-notes-v2' : 'layout/spine-hm-$name';
+
 /// Benchmarks de layout com o medidor falso: paginação de capítulo grande,
 /// repaginação com outra fonte, fragmentação, tabela, hifenização, o spine
 /// dos livros `hm/*` e a paginação em passos de 4 ms.
 List<Bench> layoutBenches() => <Bench>[
   PreparedBench('layout/chapter-large-256kib', () async {
-    final chapter = _largeChapter(kChapterBytes);
+    final chapter = largeStyledChapter(kChapterBytes);
     return () => _paginate([chapter]);
   }),
   // O mesmo capítulo em 16, 20 e 16 px (preferência de fonte 1,25) num só
@@ -434,7 +453,9 @@ List<Bench> layoutBenches() => <Bench>[
     };
   }),
   for (final name in kHandmadeSpineBooks)
-    PreparedBench('layout/spine-hm-$name', () async {
+    // `-v2` em notes: as notas de rodapé referidas saem do fluxo (SP7,
+    // Task 7), carga diferente da medida antes.
+    PreparedBench(_spineId(name), () async {
       final input = await _spineInput(name);
       final repeats = _spineRepeats[name] ?? _defaultSpineRepeats;
       return () async {
@@ -446,7 +467,7 @@ List<Bench> layoutBenches() => <Bench>[
       };
     }),
   PreparedBench('layout/steps-4ms', () async {
-    final chapter = _largeChapter(kStepsBytes);
+    final chapter = largeStyledChapter(kStepsBytes);
     return () => _paginate(
       [chapter],
       budgetMicros: _stepBudgetMicros,

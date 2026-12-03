@@ -13,6 +13,8 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
+import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
 
 /// O leitor de EPUB: mostra o livro aberto em [controller].
 ///
@@ -21,9 +23,19 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 /// repaginam mantendo a posição). No modo paginado, arrastar com o dedo
 /// vira a página com a [transition]; [edgeTaps] liga o toque nas bordas
 /// (`null`: desligado) e [onTap] recebe os toques fora delas, na posição
-/// local (na rolagem contínua, todo toque vai ao [onTap]). [overlays] pinta as camadas do SP7 em cada página; [turnDuration]
-/// é a duração de uma virada por toque ou pelo app. Livros `rtl` invertem
-/// gestos, transições, bordas e o par do lado a lado.
+/// local (na rolagem contínua, todo toque vai ao [onTap]). [overlays]
+/// pinta as camadas do SP7 em cada página; [turnDuration] é a duração de
+/// uma virada por toque ou pelo app. Livros `rtl` invertem gestos,
+/// transições, bordas e o par do lado a lado.
+///
+/// A seleção (`GalleyController.selection`) é desenhada por cima do texto
+/// na [selectionColor] (padrão: a do `DefaultSelectionStyle`, ou um azul
+/// translúcido); [enableSelection] liga os gestos de seleção (desligados,
+/// `GalleyController.select` continua valendo, sem alças): segurar o dedo
+/// seleciona a palavra (arrastando sem soltar, estende), e as alças, num
+/// `Stack` sobre as páginas, ajustam as pontas — a alça parada na borda
+/// vira a página (ou rola), sem sair do capítulo. Um toque com seleção
+/// ativa só a limpa: não chega às marcações, às bordas nem ao [onTap].
 class GalleyReader extends StatefulWidget {
   /// Leitor de [controller].
   const GalleyReader({
@@ -34,6 +46,8 @@ class GalleyReader extends StatefulWidget {
     this.onTap,
     this.overlays = const [],
     this.turnDuration = const Duration(milliseconds: 280),
+    this.selectionColor,
+    this.enableSelection = true,
   });
 
   /// O controller do leitor.
@@ -54,12 +68,35 @@ class GalleyReader extends StatefulWidget {
   /// Duração de uma virada por toque ou pelo app.
   final Duration turnDuration;
 
+  /// Cor da seleção (`null`: a do `DefaultSelectionStyle`, ou
+  /// `Color(0x662196F3)`).
+  final Color? selectionColor;
+
+  /// Liga os gestos de seleção (long-press e alças).
+  final bool enableSelection;
+
   @override
   State<GalleyReader> createState() => _GalleyReaderState();
 }
 
-class _GalleyReaderState extends State<GalleyReader> {
+class _GalleyReaderState extends State<GalleyReader>
+    with SingleTickerProviderStateMixin {
   bool _changeQueued = false;
+  final GlobalKey _areaKey = GlobalKey();
+  late final SelectionGestures _selection = SelectionGestures(
+    vsync: this,
+    engine: () => readerEngineOf(widget.controller),
+    toLocal: (global) {
+      final box = _areaKey.currentContext?.findRenderObject();
+      return box is RenderBox && box.attached
+          ? box.globalToLocal(global)
+          : global;
+    },
+    area: () {
+      final box = _areaKey.currentContext?.findRenderObject();
+      return box is RenderBox && box.hasSize ? box.size : Size.zero;
+    },
+  );
 
   @override
   void initState() {
@@ -79,6 +116,7 @@ class _GalleyReaderState extends State<GalleyReader> {
   @override
   void dispose() {
     _unlisten(widget.controller);
+    _selection.dispose();
     super.dispose();
   }
 
@@ -115,10 +153,69 @@ class _GalleyReaderState extends State<GalleyReader> {
   ReadingMode _shownMode(ReaderEngine engine) =>
       engine.shownLayoutConfig?.mode ?? widget.controller.layout.mode;
 
+  /// Cor da seleção quando nem o widget nem o `DefaultSelectionStyle` dão
+  /// uma.
+  static const Color _fallbackSelectionColor = Color(0x662196F3);
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    final color =
+        widget.selectionColor ??
+        DefaultSelectionStyle.of(context).selectionColor ??
+        _fallbackSelectionColor;
+    final engine = readerEngineOf(widget.controller)
+      ..selectionColor = color.toARGB32()
+      ..enableSelection = widget.enableSelection;
+    // A vista recebe as restrições como vinham (passthrough); as alças
+    // ficam por cima, na mesma área.
+    return Stack(
+      key: _areaKey,
+      alignment: Alignment.topLeft,
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        _longPress(_layout(engine)),
+        Positioned.fill(child: _handles(engine, color.withAlpha(0xFF))),
+      ],
+    );
+  }
+
+  /// O long-press que seleciona (só com [GalleyReader.enableSelection];
+  /// fora da semântica: não vira ação de acessibilidade).
+  Widget _longPress(Widget view) {
+    final on = widget.enableSelection;
+    final s = _selection;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
+      onLongPressStart: on ? (d) => s.longPressStart(d.localPosition) : null,
+      onLongPressMoveUpdate: on
+          ? (d) => s.longPressMove(d.localPosition)
+          : null,
+      onLongPressEnd: on ? (_) => s.longPressEnd() : null,
+      onLongPressCancel: on ? s.longPressEnd : null,
+      child: view,
+    );
+  }
+
+  /// As alças sobre as vistas.
+  Widget _handles(ReaderEngine engine, Color color) {
+    final session = engine.session;
+    final on = widget.enableSelection;
+    return SelectionHandles(
+      gestures: _selection,
+      listenable: Listenable.merge([
+        _selection,
+        ?session?.selection,
+        ?session?.geometryChanges,
+      ]),
+      color: color,
+      active: () => on && (engine.session?.selection.isActive ?? false),
+    );
+  }
+
+  Widget _layout(ReaderEngine engine) => LayoutBuilder(
     builder: (context, constraints) {
-      final engine = readerEngineOf(widget.controller);
       final dpr =
           MediaQuery.maybeDevicePixelRatioOf(context) ??
           View.maybeOf(context)?.devicePixelRatio ??
@@ -144,6 +241,7 @@ class _GalleyReaderState extends State<GalleyReader> {
               controller: widget.controller,
               overlays: widget.overlays,
               onTap: widget.onTap,
+              selection: _selection,
             ),
           ),
         );
@@ -156,6 +254,7 @@ class _GalleyReaderState extends State<GalleyReader> {
         onTap: widget.onTap,
         overlays: widget.overlays,
         turnDuration: widget.turnDuration,
+        selection: _selection,
       );
     },
   );

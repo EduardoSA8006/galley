@@ -17,13 +17,24 @@
 ///   quebra por caractere; `\n` força a quebra e fica no fim da linha;
 /// - alinhamento só desloca `left`; `justify` vale como `start` e a
 ///   largura das linhas é a natural (contrato de [TextMeasurer]); `rtl` só
-///   espelha `start`/`end` (não há reordenação bidi);
+///   espelha `start`/`end`;
+/// - sem reordenação bidi, salvo no modo `bidi` ([FakeTextMeasurer.bidi]):
+///   nele, cada faixa máxima de U+0590–U+08FF (hebraico, árabe...) de uma
+///   linha é disposta da direita para a esquerda dentro do espaço que
+///   ocuparia; as quebras, larguras e `left` das linhas não mudam;
 /// - as métricas devolvidas são quantizadas a 1e-6 px, para que somas de
 ///   decimais (3 × 19,2) deem o valor decimal esperado (57,6);
 /// - `offsetAt` acha a linha pelo `y` (acima da primeira vale a primeira,
 ///   abaixo da última, a última) e, nela, a fronteira de caractere mais
 ///   próxima do `x` (o `\n` final fica de fora); `boxesFor` dá uma caixa
-///   por linha, da altura da linha, com os avanços da grade.
+///   por linha, da altura da linha, com os avanços da grade. No modo
+///   `bidi`, os dois seguem a ordem visual: `offsetAt` dá a borda lógica do
+///   caractere sob o `x` do lado mais próximo (o centro vale o fim lógico,
+///   como no texto da esquerda para a direita) e `boxesFor` dá, por linha,
+///   uma caixa por faixa de direção, da esquerda para a direita;
+/// - `wordBoundaryAt` dá a maior faixa de letras e dígitos (`\p{L}\p{N}`,
+///   com `'` entre letras) que contém o deslocamento, ou o próprio
+///   caractere fora de palavra.
 library;
 
 import 'dart:math' as math;
@@ -48,8 +59,13 @@ final class FakeClock implements LayoutClock {
 /// [TextMeasurer] determinístico com as convenções desta biblioteca.
 final class FakeTextMeasurer implements TextMeasurer {
   /// Medidor que, a cada [layout], avança [clock] (se dado) em
-  /// `microsPerChar × text.length` microssegundos.
-  FakeTextMeasurer({this.clock, this.microsPerChar = 0});
+  /// `microsPerChar × text.length` microssegundos; [bidi] liga a disposição
+  /// da direita para a esquerda das faixas U+0590–U+08FF.
+  FakeTextMeasurer({this.clock, this.microsPerChar = 0, this.bidi = false});
+
+  /// Dispõe cada faixa máxima de U+0590–U+08FF de uma linha da direita
+  /// para a esquerda (`offsetAt` e `boxesFor` seguem a ordem visual).
+  final bool bidi;
 
   /// Relógio avançado a cada [layout] (opcional).
   final FakeClock? clock;
@@ -65,7 +81,7 @@ final class FakeTextMeasurer implements TextMeasurer {
   MeasuredParagraph layout(ParagraphSpec spec, double width) {
     _layoutCalls++;
     clock?.advance((microsPerChar * spec.text.length).round());
-    return _FakeLayout(spec, width).run();
+    return _FakeLayout(spec, width, bidi: bidi).run();
   }
 
   /// Quantas das chamadas contadas em [layoutCalls] foram [relayout].
@@ -121,7 +137,7 @@ double _ascentOf(TextStyleSpec s) =>
     0.8 * s.fontSize + (_lineHeightOf(s) - s.fontSize) / 2;
 
 final class _FakeLayout {
-  _FakeLayout(this.spec, this.width)
+  _FakeLayout(this.spec, this.width, {required this.bidi})
     : text = spec.text,
       n = spec.text.length,
       styleAt = List.filled(spec.text.length, spec.baseStyle),
@@ -130,6 +146,7 @@ final class _FakeLayout {
 
   final ParagraphSpec spec;
   final double width;
+  final bool bidi;
   final String text;
   final int n;
   final List<TextStyleSpec> styleAt;
@@ -185,6 +202,7 @@ final class _FakeLayout {
       _minIntrinsic(),
       _maxIntrinsic(),
       advance,
+      bidi,
     );
   }
 
@@ -364,6 +382,7 @@ final class _FakeParagraph implements MeasuredParagraph {
     this._minIntrinsicWidth,
     this._maxIntrinsicWidth,
     this._advance,
+    this._bidi,
   );
 
   @override
@@ -371,6 +390,9 @@ final class _FakeParagraph implements MeasuredParagraph {
 
   /// Avanço de cada unidade UTF-16 (a grade de [offsetAt] e [boxesFor]).
   final Float64List _advance;
+
+  /// Modo bidi ([FakeTextMeasurer.bidi]).
+  final bool _bidi;
   final double _width;
   final double _height;
   final List<LineInfo> _lines;
@@ -466,6 +488,8 @@ final class _FakeParagraph implements MeasuredParagraph {
     final line = _lines[_lineAtY(y)];
     var end = line.end;
     if (line.hardBreak && end > line.start) end--;
+    final lefts = _visualLefts(line);
+    if (lefts != null) return _visualOffsetAt(line, end, lefts, x);
     var at = line.left;
     for (var k = line.start; k < end; k++) {
       final adv = _advance[k];
@@ -483,6 +507,11 @@ final class _FakeParagraph implements MeasuredParagraph {
       final s = math.max(start, line.start);
       final e = math.min(end, line.end);
       if (s >= e) continue;
+      final lefts = _visualLefts(line);
+      if (lefts != null) {
+        _visualBoxes(out, line, s, e, lefts);
+        continue;
+      }
       var x = line.left;
       for (var k = line.start; k < s; k++) {
         x += _advance[k];
@@ -497,7 +526,130 @@ final class _FakeParagraph implements MeasuredParagraph {
   }
 
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) {
+    _checkValid();
+    final text = spec.text;
+    if (offset < 0 || offset >= text.length) {
+      final at = offset.clamp(0, text.length);
+      return (start: at, end: at);
+    }
+    for (final w in _word.allMatches(text)) {
+      if (w.start > offset) break;
+      if (offset < w.end) return (start: w.start, end: w.end);
+    }
+    return (start: offset, end: offset + 1);
+  }
+
+  /// Borda esquerda de cada caractere da [line] (índice `k − line.start`)
+  /// no modo bidi, ou `null` se a linha não tem faixa da direita para a
+  /// esquerda (a grade comum vale).
+  Float64List? _visualLefts(LineInfo line) {
+    if (!_bidi) return null;
+    final text = spec.text;
+    var any = false;
+    for (var k = line.start; k < line.end; k++) {
+      if (_isRtl(text.codeUnitAt(k))) {
+        any = true;
+        break;
+      }
+    }
+    if (!any) return null;
+    final lefts = Float64List(line.end - line.start);
+    var x = line.left;
+    var k = line.start;
+    while (k < line.end) {
+      if (!_isRtl(text.codeUnitAt(k))) {
+        lefts[k - line.start] = x;
+        x += _advance[k];
+        k++;
+        continue;
+      }
+      var runEnd = k;
+      var w = 0.0;
+      while (runEnd < line.end && _isRtl(text.codeUnitAt(runEnd))) {
+        w += _advance[runEnd];
+        runEnd++;
+      }
+      // Da direita para a esquerda: o 1º caractere lógico na ponta direita.
+      var right = x + w;
+      for (var j = k; j < runEnd; j++) {
+        right -= _advance[j];
+        lefts[j - line.start] = right;
+      }
+      x += w;
+      k = runEnd;
+    }
+    return lefts;
+  }
+
+  /// [offsetAt] numa linha com faixa da direita para a esquerda: a borda
+  /// lógica do caractere sob [x] do lado mais próximo (o centro vale o fim
+  /// lógico); fora da linha, a borda lógica da ponta visual.
+  int _visualOffsetAt(LineInfo line, int end, Float64List lefts, double x) {
+    final text = spec.text;
+    var leftmost = -1;
+    var rightmost = -1;
+    for (var k = line.start; k < end; k++) {
+      final adv = _advance[k];
+      if (adv <= 0) continue;
+      final left = lefts[k - line.start];
+      final rtl = _isRtl(text.codeUnitAt(k));
+      if (x >= left && x < left + adv) {
+        final middle = left + adv / 2;
+        if (rtl) return x > middle ? k : k + 1;
+        return x < middle ? k : k + 1;
+      }
+      if (leftmost < 0 || left < lefts[leftmost - line.start]) leftmost = k;
+      if (rightmost < 0 || left > lefts[rightmost - line.start]) {
+        rightmost = k;
+      }
+    }
+    if (leftmost < 0) return line.start;
+    if (x < lefts[leftmost - line.start]) {
+      return _isRtl(text.codeUnitAt(leftmost)) ? leftmost + 1 : leftmost;
+    }
+    return _isRtl(text.codeUnitAt(rightmost)) ? rightmost : end;
+  }
+
+  /// Caixas de `[s, e)` (dentro da [line]) no modo bidi: uma por faixa de
+  /// direção, da esquerda para a direita.
+  void _visualBoxes(
+    List<LayoutRect> out,
+    LineInfo line,
+    int s,
+    int e,
+    Float64List lefts,
+  ) {
+    final text = spec.text;
+    final boxes = <LayoutRect>[];
+    var k = s;
+    while (k < e) {
+      final rtl = _isRtl(text.codeUnitAt(k));
+      var j = k;
+      var w = 0.0;
+      while (j < e && _isRtl(text.codeUnitAt(j)) == rtl) {
+        w += _advance[j];
+        j++;
+      }
+      final left = lefts[(rtl ? j - 1 : k) - line.start];
+      boxes.add(LayoutRect(_q(left), line.top, _q(w), line.height));
+      k = j;
+    }
+    boxes.sort((a, b) => a.left.compareTo(b.left));
+    out.addAll(boxes);
+  }
+
+  @override
   void dispose() {
     _checkValid();
   }
 }
+
+/// Faixa de direita para a esquerda do modo bidi: U+0590–U+08FF.
+bool _isRtl(int c) => c >= 0x0590 && c <= 0x08FF;
+
+/// Palavra do medidor falso: letras e dígitos, com `'` entre letras.
+final RegExp _word = RegExp(
+  r"[\p{L}\p{N}]+(?:(?<=\p{L})'(?=\p{L})[\p{L}\p{N}]+)*",
+  unicode: true,
+);

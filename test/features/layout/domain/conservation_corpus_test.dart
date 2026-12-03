@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -32,6 +33,7 @@ const List<String> _books = [
   'fonts-idpf',
   'fonts-adobe',
   'epub2-ncx',
+  'notes-epub2',
 ];
 
 Directory _corpusRoot() {
@@ -80,7 +82,12 @@ void main() {
         final styled = checkedStyle(
           restyle(
             checkedMatch(
-              matchDocument(context, document, kLayoutTestEnvironment),
+              matchDocument(
+                context,
+                document,
+                kLayoutTestEnvironment,
+                hiddenNodes: linkPass(document.tree, path: path).hiddenNotes,
+              ),
             ),
             ReaderPreferences.none,
           ),

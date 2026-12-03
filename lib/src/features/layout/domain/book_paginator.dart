@@ -34,6 +34,8 @@ import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart'
+    show SourceMap;
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/layout/domain/memory_window.dart';
@@ -444,6 +446,16 @@ final class BookPaginator {
   /// Número de nós do documento do capítulo [spine], depois de carregado
   /// (`null` antes).
   int? nodeCountOf(int spine) => _known[spine]?.nodeCount;
+
+  /// A árvore do documento do capítulo [spine], enquanto ele está
+  /// carregado (`null` antes, ou depois de sair da memória).
+  DocumentTree? treeOf(int spine) =>
+      (_chapters[spine] ?? _prefetched[spine])?.input.document.tree;
+
+  /// O estilo calculado do capítulo [spine], enquanto ele está carregado
+  /// (`null` antes, ou depois de sair da memória).
+  StyledDocument? styledOf(int spine) =>
+      (_chapters[spine] ?? _prefetched[spine])?.input.styled;
 
   /// Rolagem: altura exata da faixa do capítulo [spine] (margens e
   /// [kScrollChapterGap] incluídos); `null` antes de o capítulo completar
@@ -1586,6 +1598,7 @@ final class BookPaginator {
     if (!wrapped && page.styleEpoch == epoch) return page;
     return PageContent(
       paragraphs: [for (final p in page.paragraphs) p is _Owned ? p.inner : p],
+      sources: page.sources,
       items: page.items,
       positions: page.positions,
       clip: page.clip,
@@ -1597,6 +1610,7 @@ final class BookPaginator {
   static PageContent _withStart(PageContent page, DocumentPosition start) =>
       PageContent(
         paragraphs: page.paragraphs,
+        sources: page.sources,
         items: page.items,
         positions: page.positions,
         clip: page.clip,
@@ -1725,7 +1739,7 @@ final class BookPaginator {
             final s = strips[k];
             s.items.add(
               TextLinesItem(
-                s.indexOf(para),
+                s.indexOf(para, page.sourceOf(item.paragraph)),
                 run.$1,
                 run.$2,
                 item.dx,
@@ -1812,6 +1826,7 @@ final class BookPaginator {
             s.end,
             paragraph: index,
             textStart: index < 0 ? -1 : s.textStart,
+            subtreeEnd: s.subtreeEnd,
           ),
         );
       }
@@ -1820,6 +1835,7 @@ final class BookPaginator {
       for (final s in strips)
         PageContent(
           paragraphs: s.paragraphs,
+          sources: s.sources,
           items: s.items,
           positions: s.positions,
           clip: LayoutRect(clip.left, 0, clip.width, s.height),
@@ -2238,6 +2254,10 @@ final class _Owned implements MeasuredParagraph {
   List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
 
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      inner.wordBoundaryAt(offset);
+
+  @override
   double get width => inner.width;
 
   @override
@@ -2291,15 +2311,21 @@ final class _Strip {
   /// Altura da faixa.
   final double height;
   final List<MeasuredParagraph> paragraphs = [];
+
+  /// Paralela a [paragraphs].
+  final List<ParagraphSource?> sources = [];
   final Map<MeasuredParagraph, int> _indices = Map.identity();
   final List<PaintItem> items = [];
   final List<PositionSpan> positions = [];
 
-  /// Índice de [p] em [paragraphs] (acrescentado na primeira vez).
-  int indexOf(MeasuredParagraph p) => _indices[p] ??= () {
-    paragraphs.add(p);
-    return paragraphs.length - 1;
-  }();
+  /// Índice de [p] em [paragraphs] (acrescentado na primeira vez, com a
+  /// ligação [source] dele).
+  int indexOf(MeasuredParagraph p, ParagraphSource? source) =>
+      _indices[p] ??= () {
+        paragraphs.add(p);
+        sources.add(source);
+        return paragraphs.length - 1;
+      }();
 
   /// Índice de [p] em [paragraphs], ou −1 se ele não está na faixa.
   int indexIfPresent(MeasuredParagraph p) => _indices[p] ?? -1;
@@ -2316,6 +2342,7 @@ final class _SimplePages {
   final double pageHeight;
   final List<PageContent> pages = [];
   List<MeasuredParagraph> _paragraphs = [];
+  List<ParagraphSource?> _sources = [];
   List<PaintItem> _items = [];
   List<PositionSpan> _positions = [];
   DocumentPosition? _start;
@@ -2325,10 +2352,16 @@ final class _SimplePages {
     var first = -1;
     var count = 0;
     var origin = 0.0;
+    // O texto medido é o do nó, caractere a caractere.
+    final source = ParagraphSource(
+      SourceMap.textNode(node, p.spec.text.length),
+      0,
+    );
     void close() {
       if (count == 0) return;
       final index = _paragraphs.length;
       _paragraphs.add(p);
+      _sources.add(source);
       _items.add(TextLinesItem(index, first, count, area.left, origin));
       count = 0;
     }
@@ -2371,6 +2404,7 @@ final class _SimplePages {
     pages.add(
       PageContent(
         paragraphs: _paragraphs,
+        sources: _sources,
         items: _items,
         positions: _positions,
         clip: pageHeight.isFinite
@@ -2380,6 +2414,7 @@ final class _SimplePages {
       ),
     );
     _paragraphs = [];
+    _sources = [];
     _items = [];
     _positions = [];
     _start = null;

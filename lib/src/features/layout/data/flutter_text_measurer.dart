@@ -233,6 +233,13 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   }
 
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) {
+    _checkValid();
+    final r = _paragraph.getWordBoundary(ui.TextPosition(offset: offset));
+    return (start: r.start, end: r.end);
+  }
+
+  @override
   double get minIntrinsicWidth {
     _checkValid();
     return _paragraph.minIntrinsicWidth;

@@ -39,11 +39,33 @@ import 'package:galley/src/features/style/domain/styled_document.dart';
 /// anônimas; `<col>`/`<colgroup>` são ignorados.
 ///
 /// Iterativo: a profundidade do documento não consome pilha.
+///
+/// Com [fragment], monta só a subárvore de [BoxFragment.root] (o popup de
+/// nota, spec §8.5): a raiz vira um bloco (inclusive com `display: none`,
+/// da folha da editora ou das notas ocultas, e sem marcador de lista, como
+/// `list-style-type: none`), os elementos de [BoxFragment.skip] com
+/// `end == -1` saem inteiros e as faixas dos nós de texto saem do texto.
+/// `visibility` não muda caixas nem pintura (simplificação do SP5), então
+/// a raiz oculta por ela (ou que a herda) já aparece.
 BoxTree buildBoxTree(
   ParsedDocument document,
   StyledDocument styled, {
   required DiagnosticSink sink,
-}) => _BoxBuilder(document, styled, sink).build();
+  BoxFragment? fragment,
+}) => _BoxBuilder(document, styled, sink, fragment).build();
+
+/// O que [buildBoxTree] monta no modo fragmento.
+final class BoxFragment {
+  /// O fragmento de [root] sem os trechos de [skip].
+  const BoxFragment({required this.root, this.skip = const []});
+
+  /// O elemento raiz do fragmento.
+  final int root;
+
+  /// O que sai: elementos inteiros (`end == -1`) e faixas `[start, end)`
+  /// de nós de texto.
+  final List<({int node, int start, int end})> skip;
+}
 
 /// Teto de elementos em linha abertos ao mesmo tempo num bloco: além dele
 /// o elemento não gera `InlineStart`/`InlineEnd` (custo linear quando um
@@ -176,15 +198,32 @@ final class _Exit {
 // --------------------------------------------------------------- construtor
 
 final class _BoxBuilder {
-  _BoxBuilder(this.document, this.styled, this.sink)
+  _BoxBuilder(this.document, this.styled, this.sink, this.fragment)
     : tree = document.tree,
-      styles = styled.styles;
+      styles = styled.styles {
+    final f = fragment;
+    if (f == null) return;
+    for (final cut in f.skip) {
+      if (cut.end == -1) {
+        _skipped.add(cut.node);
+      } else if (cut.end > cut.start) {
+        (_cuts[cut.node] ??= []).add((cut.start, cut.end));
+      }
+    }
+  }
 
   final ParsedDocument document;
   final StyledDocument styled;
   final DiagnosticSink sink;
+  final BoxFragment? fragment;
   final DocumentTree tree;
   final List<ComputedStyle> styles;
+
+  /// Elementos que o fragmento omite inteiros.
+  final Set<int> _skipped = {};
+
+  /// Faixas `[start, end)` que o fragmento tira de cada nó de texto.
+  final Map<int, List<(int, int)>> _cuts = {};
 
   final List<_Frame> _frames = [];
   final List<_Exit> _exits = [];
@@ -193,7 +232,7 @@ final class _BoxBuilder {
   int _boxCount = 0;
 
   BoxTree build() {
-    final root = _buildRoot();
+    final root = fragment == null ? _buildRoot() : _buildFragment();
     return BoxTree(
       root: root,
       boxCount: _boxCount,
@@ -252,6 +291,25 @@ final class _BoxBuilder {
     return _blockBox(root);
   }
 
+  /// A raiz do fragmento como bloco, qualquer que seja o `display` dela.
+  LayoutBox _buildFragment() {
+    final root = fragment!.root;
+    if (root < 0 ||
+        root >= tree.nodeCount ||
+        tree.kindOf(root) != NodeKind.element ||
+        _skipped.contains(root)) {
+      return _emptyRoot(root < 0 || root >= tree.nodeCount ? 0 : root);
+    }
+    final style = styled.elementStyles[root];
+    if (style < 0) return _emptyRoot(root);
+    final frame = _newBlockFrame(root, style, BlockKind.block);
+    _frames.add(frame);
+    _generated(frame, root, PseudoElement.before);
+    _walk(root, _enter, _exit);
+    _generated(frame, root, PseudoElement.after);
+    return _blockBox(frame);
+  }
+
   bool _isSvg(int element, String localName) =>
       tree.namespaceOf(element) == Namespaces.svg &&
       tree.localNameOf(element) == localName;
@@ -305,6 +363,7 @@ final class _BoxBuilder {
       return false;
     }
     if (tree.kindOf(n) != NodeKind.element) return false;
+    if (_skipped.isNotEmpty && _skipped.contains(n)) return false;
     final exit = _enterElement(n);
     if (exit == null) return false;
     _exits.add(exit);
@@ -367,7 +426,22 @@ final class _BoxBuilder {
     if (style < 0) return;
     final length = tree.textEndOf(n) - tree.textStartOf(n);
     if (length == 0) return;
-    final segment = TextSegment(n, 0, length, style);
+    final cuts = _cuts.isEmpty ? null : _cuts[n];
+    if (cuts == null) {
+      _addText(TextSegment(n, 0, length, style));
+      return;
+    }
+    // Fragmento: só as faixas fora dos cortes.
+    cuts.sort((a, b) => a.$1 - b.$1);
+    var at = 0;
+    for (final (start, end) in cuts) {
+      if (start > at) _addText(TextSegment(n, at, start, style));
+      if (end > at) at = end;
+    }
+    if (at < length) _addText(TextSegment(n, at, length, style));
+  }
+
+  void _addText(TextSegment segment) {
     if (_frames.last is! _BlockFrame && !_isMeaningful(segment)) return;
     final pushed = _pushBlockTarget();
     _addInline(_frames.last as _BlockFrame, segment);

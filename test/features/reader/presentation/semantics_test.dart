@@ -13,17 +13,22 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
-import 'package:galley/src/features/reader/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/page_semantics.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/notes_fixture.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -451,6 +456,192 @@ void main() {
     handle.dispose();
   });
 
+  group('links (Task 15)', () {
+    /// Os nós de link abaixo de [root].
+    List<SemanticsNode> links(SemanticsNode root) => [
+      for (final n in _descendants(root))
+        if (n.getSemanticsData().flagsCollection.isLink) n,
+    ];
+
+    Future<void> frames(WidgetTester tester, ControllerHarness h) async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await h.drain();
+      }
+      await tester.pump();
+    }
+
+    testWidgets('paginado: cada link visível é filho da página (rótulo = '
+        'texto, ação tap pelo mesmo caminho); rótulo da página igual', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      tester.view
+        ..physicalSize = const Size(_w, _h)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final notes = (await tester.runAsync(notesSemanticAside))!;
+      final h = ControllerHarness()..settler = tester.pump;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: _w,
+              height: _h,
+              child: GalleyReader(controller: h.controller),
+            ),
+          ),
+        ),
+      );
+      await h.openReady(notes.book);
+      await frames(tester, h);
+
+      final page = tester.widget<GalleyPage>(find.byType(GalleyPage));
+      final content = page.snapshot!.content;
+      final node = tester.getSemantics(find.byType(GalleyPage));
+      expect(node.label, semanticsText(pageSemanticsParts(content)));
+      final nodes = links(node);
+      expect(nodes.map((n) => n.label), ['1', '2']);
+      final one = nodes.first;
+      expect(one.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      expect(
+        (one.attributedLabel.attributes.single as LocaleStringAttribute)
+            .locale
+            .languageCode,
+        'pt',
+      );
+      // A caixa do nó é a da chamada na página.
+      final tree = readerPaginatorOf(h.controller)!.treeOf(0)!;
+      final call = tree.elementById('r1')!;
+      final rects = h.controller.rectsFor(
+        DocumentPosition(0, call, 0),
+        DocumentPosition(0, call + 2, 0),
+      );
+      expect(one.rect, rects.reduce((a, b) => a.expandToInclude(b)));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+      one.owner!.performAction(one.id, SemanticsAction.tap);
+      await frames(tester, h);
+      final tapped = h.events.whereType<NoteTapped>().single.note;
+      expect(tapped.referenceStart, DocumentPosition(0, call, 0));
+      expect(tapped.target, DocumentPosition(0, tree.elementById('n1')!, 0));
+      expect(
+        h.events.whereType<ReaderInteraction>().last.kind,
+        InteractionKind.accessibility,
+      );
+      final after = tester.getSemantics(find.byType(GalleyPage));
+      expect(after.label, node.label);
+      expect(links(after).map((n) => n.label), ['1', '2']);
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+      await tester.pumpWidget(const SizedBox());
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+      handle.dispose();
+    });
+
+    testWidgets('link só com imagem: o alt é o rótulo; sem alt, sem nó', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final r = await _Rig.open(
+        tester,
+        chapters: 1,
+        body: (_) =>
+            '<p>Veja <a href="http://x"><img src="m.png" alt="Figura"/></a> '
+            'e <a href="http://y"><img src="n.png"/></a>.</p>',
+        extra: {'OEBPS/m.png': _png(40, 30), 'OEBPS/n.png': _png(40, 30)},
+      );
+      await frames(tester, r.h);
+      final node = tester.getSemantics(find.byType(GalleyPage));
+      final nodes = links(node);
+      expect(nodes.map((n) => n.label), ['Figura']);
+      expect(
+        nodes.single.getSemanticsData().hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      nodes.single.owner!.performAction(nodes.single.id, SemanticsAction.tap);
+      await frames(tester, r.h);
+      expect(
+        r.h.events.whereType<ExternalLinkTapped>().single.uri,
+        Uri.parse('http://x'),
+      );
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await r.close();
+      await tester.pump(const Duration(seconds: 11));
+      handle.dispose();
+    });
+
+    testWidgets('rolagem: os links da faixa são filhos dela, deslocados com '
+        'ela', (tester) async {
+      final handle = tester.ensureSemantics();
+      tester.view
+        ..physicalSize = const Size(_w, _h)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final notes = (await tester.runAsync(notesSemanticAside))!;
+      final h = await _openScroll(tester, book: notes.book);
+      final strip = [
+        for (final n in _descendants(_root(tester)))
+          if (n.label.startsWith('Capítulo 1')) n,
+      ].single;
+      final nodes = links(strip);
+      expect(nodes.map((n) => n.label), ['1', '2']);
+      final tree = readerPaginatorOf(h.controller)!.treeOf(0)!;
+      final call = tree.elementById('r2')!;
+      final rects = h.controller.rectsFor(
+        DocumentPosition(0, call, 0),
+        DocumentPosition(0, call + 2, 0),
+      );
+      expect(nodes.last.rect, rects.reduce((a, b) => a.expandToInclude(b)));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+      nodes.last.owner!.performAction(nodes.last.id, SemanticsAction.tap);
+      await frames(tester, h);
+      expect(
+        h.events.whereType<NoteTapped>().single.note.referenceStart,
+        DocumentPosition(0, call, 0),
+      );
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+      await tester.pumpWidget(const SizedBox());
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+      handle.dispose();
+    });
+  });
+
+  testWidgets('rolagem: links que falham não derrubam o nó da faixa', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final h = await _openScroll(tester);
+    final sliver = tester.allRenderObjects
+        .whereType<RenderGalleyScrollSliver>()
+        .single;
+    final throwing = _ThrowingLinks();
+    sliver.links = throwing;
+    throwing.ping();
+    await tester.pump();
+    final strips = [
+      for (final n in _descendants(_root(tester)))
+        if (n.label.startsWith('w0x0')) n,
+    ];
+    expect(strips, hasLength(1));
+    expect(throwing.calls, greaterThan(0));
+    sliver.links = null;
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+    handle.dispose();
+  });
+
   group('rolagem', () {
     Future<void> close(WidgetTester tester, ControllerHarness h) async {
       await tester.pumpWidget(const SizedBox());
@@ -598,8 +789,9 @@ void main() {
 Future<ControllerHarness> _openScroll(
   WidgetTester tester, {
   bool scrollbar = false,
+  EpubBook? book,
 }) async {
-  final book = (await tester.runAsync(
+  book ??= (await tester.runAsync(
     () => readerBook(css: kRigCss, body: _words),
   ))!;
   final h = ControllerHarness(
@@ -652,4 +844,17 @@ Future<void> frames(WidgetTester tester, ControllerHarness h) async {
     await h.drain();
   }
   await tester.pump();
+}
+
+/// Links que sempre lançam (a consulta da sessão falhou).
+final class _ThrowingLinks extends ChangeNotifier implements PageLinkSemantics {
+  int calls = 0;
+
+  @override
+  List<PageLinkNode> linksOf(PageKey key) {
+    calls++;
+    throw StateError('falha de teste');
+  }
+
+  void ping() => notifyListeners();
 }

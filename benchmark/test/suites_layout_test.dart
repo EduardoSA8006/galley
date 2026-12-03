@@ -15,12 +15,15 @@ void main() {
     'layout/fragment-many-breaks',
     'layout/table-large',
     'layout/hyphenate-long-text',
-    for (final b in kHandmadeSpineBooks) 'layout/spine-hm-$b',
+    for (final b in kHandmadeSpineBooks)
+      b == 'notes' ? 'layout/spine-hm-notes-v2' : 'layout/spine-hm-$b',
     'layout/steps-4ms',
   ];
 
   test('os ids de layout existem no catálogo, são únicos e bem formados', () {
     final all = [for (final b in Catalog.all()) b.id];
+    // As notas de rodapé referidas saem do fluxo (SP7, Task 7): carga nova.
+    expect(all, isNot(contains('layout/spine-hm-notes')));
     expect(all.toSet().length, all.length);
     expect(all, containsAll(ids));
     for (final id in ids) {

@@ -7,6 +7,7 @@ library;
 
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:meta/meta.dart';
 
@@ -212,6 +213,7 @@ base class PositionSpan {
     this.end, {
     this.paragraph = -1,
     this.textStart = -1,
+    this.subtreeEnd = -1,
   });
 
   /// Caixa na página.
@@ -232,8 +234,37 @@ base class PositionSpan {
   /// Deslocamento de [start] no texto do parágrafo, ou −1.
   final int textStart;
 
+  /// Num trecho de elemento sem parágrafo (imagem, em bloco ou em linha):
+  /// o primeiro nó (pré-ordem) depois da subárvore dele — o fim do
+  /// elemento como intervalo, igual ao `SourceMap.sourceEndAt` de um
+  /// U+FFFC. −1 nos demais trechos.
+  final int subtreeEnd;
+
   @override
   String toString() => 'PositionSpan(nó $node, $start..$end, $rect)';
+}
+
+/// Ligação do texto de um parágrafo medido da página com o documento: o
+/// deslocamento `t` no texto do `MeasuredParagraph` é o `t - delta` do
+/// [map] (o parágrafo medido pode ser um pedaço ou uma linha remontada do
+/// parágrafo de layout).
+///
+/// [hyphen]: o último caractere do texto medido é o `-` que o layout
+/// desenha no lugar do U+00AD em que a linha parte (linha remontada) —
+/// não é texto do livro, nem quando o U+00AD é do livro.
+@immutable
+final class ParagraphSource {
+  /// Cria a ligação.
+  const ParagraphSource(this.map, this.delta, {this.hyphen = false});
+
+  /// O mapa do parágrafo de layout.
+  final SourceMap map;
+
+  /// Deslocamento do texto medido em relação ao do [map].
+  final int delta;
+
+  /// O texto medido termina no `-` de uma linha hifenizada.
+  final bool hyphen;
 }
 
 /// Conteúdo de uma página. Nenhum item carrega cor (N2): cada um aponta o
@@ -250,13 +281,24 @@ final class PageContent {
     required List<PositionSpan> positions,
     required this.clip,
     required this.start,
+    List<ParagraphSource?> sources = const [],
     this.styleEpoch = 0,
   }) : paragraphs = List.unmodifiable(paragraphs),
+       sources = sources.isEmpty ? const [] : List.unmodifiable(sources),
        items = List.unmodifiable(items),
        positions = List.unmodifiable(positions);
 
   /// Parágrafos medidos referidos por [TextLinesItem.paragraph].
   final List<MeasuredParagraph> paragraphs;
+
+  /// A ligação de cada parágrafo de [paragraphs] com o documento (paralela
+  /// a ele; vazia = todos `null`). `null` num parágrafo sem mapa: a
+  /// anotação de um ruby (o marcador de lista não é parágrafo).
+  final List<ParagraphSource?> sources;
+
+  /// A ligação do parágrafo [paragraph] com o documento, ou `null`.
+  ParagraphSource? sourceOf(int paragraph) =>
+      paragraph >= 0 && paragraph < sources.length ? sources[paragraph] : null;
 
   /// Itens de pintura, de trás para a frente.
   final List<PaintItem> items;

@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
@@ -119,5 +120,153 @@ void main() {
       sink.diagnostics.where((d) => d.severity == DiagnosticSeverity.error),
       isEmpty,
     );
+  });
+
+  test('tipos e eventos da 7a se constroem só pela API pública', () {
+    const a = DocumentPosition(0, 0, 1, href: 'a.xhtml');
+    const b = DocumentPosition(0, 0, 4, href: 'a.xhtml');
+    const rect = Rect.fromLTWH(0, 0, 10, 10);
+    const style = HighlightStyle.background(0xFFFFFF00);
+    final note = ReaderNote(
+      id: '0:n1',
+      referenceStart: a,
+      referenceEnd: b,
+      target: b,
+      anchorRect: rect,
+      detection: NoteDetection.heuristic,
+    );
+    final selection = ReaderSelection(
+      start: a,
+      end: b,
+      text: 'abc',
+      anchorRect: rect,
+      isAdjusting: false,
+    );
+    final events = <ReaderEvent>[
+      HighlightTapped(ids: const ['h'], anchorRect: rect),
+      NoteTapped(note: note),
+      InternalLinkTapped(target: b),
+      ExternalLinkTapped(uri: Uri.parse('https://example.org')),
+    ];
+    expect(events, hasLength(4));
+    expect(selection.text, 'abc');
+    expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
+    expect(InteractionKind.select.name, 'select');
+  });
+
+  testWidgets('GalleyNoteView só pela API pública: sem livro aberto, o '
+      'placeholder', (tester) async {
+    final controller = GalleyController();
+    addTearDown(controller.dispose);
+    const a = DocumentPosition(0, 0, 0, href: 'a.xhtml');
+    const note = ReaderNote(
+      id: '0:1',
+      referenceStart: a,
+      referenceEnd: a,
+      target: a,
+      anchorRect: Rect.zero,
+      detection: NoteDetection.semantic,
+    );
+    const placeholder = Key('placeholder');
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 280,
+            child: GalleyNoteView(
+              controller: controller,
+              note: note,
+              placeholder: const SizedBox(key: placeholder, height: 20),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(placeholder), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('marcações e seleção: highlights =, textBetween, selection, '
+      'select e clearSelection só pela API pública', (tester) async {
+    final book = (await tester.runAsync(_book))!;
+    final controller = GalleyController(
+      layout: const GalleyLayout(margins: PageInsets.all(24)),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(
+            controller: controller,
+            selectionColor: const Color(0x663390FF),
+            enableSelection: false,
+          ),
+        ),
+      ),
+    );
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(done(), isTrue);
+    }
+
+    final opening = controller.open(book);
+    await until(() => controller.value.status is ReaderReady);
+    await tester.runAsync(() => opening);
+
+    // O app passa a lista inteira e confere o texto de uma marcação salva.
+    const point = Offset(40, 120);
+    await until(() => controller.positionAt(point) != null);
+    final start = controller.positionAt(point)!;
+    final end = DocumentPosition(
+      start.spineIndex,
+      start.node,
+      start.offset + 3,
+      href: start.href,
+    );
+    controller.highlights = [
+      Highlight(
+        id: 'h1',
+        start: start,
+        end: end,
+        style: const HighlightStyle.background(0x66FFEB3B),
+      ),
+    ];
+    expect(controller.highlights.single.id, 'h1');
+    await tester.pump();
+    final excerpt = await tester.runAsync(
+      () => controller.textBetween(start, end),
+    );
+    expect(excerpt, hasLength(3));
+    expect('palavra', contains(excerpt!.trim()));
+
+    // Seleção pelo app (com os gestos desligados): texto e âncora.
+    final selection = controller.selection;
+    expect(selection, isA<ValueListenable<ReaderSelection?>>());
+    expect(selection.value, isNull);
+    controller.select(end, start);
+    await until(() => selection.value != null);
+    expect(selection.value!.start, start);
+    expect(selection.value!.text, excerpt);
+    expect(selection.value!.anchorRect, isNot(Rect.zero));
+    expect(selection.value!.isAdjusting, isFalse);
+    controller.clearSelection();
+    expect(selection.value, isNull);
+
+    // Fecha dentro do teste: nenhuma fatia do agendador fica pendente.
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 }

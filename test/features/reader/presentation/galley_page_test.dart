@@ -6,6 +6,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
@@ -97,6 +98,17 @@ final class _Layer extends PageOverlay {
     this.geometry = geometry;
     log.add(name);
     if (fail) throw StateError('camada $name falhou');
+  }
+}
+
+/// Camada opaca que cobre a página inteira com [argb], por baixo do texto.
+final class _Fill extends PageOverlay {
+  _Fill(this.argb) : super(aboveText: false);
+  final int argb;
+
+  @override
+  void paint(Canvas canvas, Size pageSize, PageGeometry geometry) {
+    canvas.drawRect(Offset.zero & pageSize, Paint()..color = Color(argb));
   }
 }
 
@@ -434,6 +446,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('camada por baixo do texto fica sobre o fundo e sob o texto: '
+      'pixel de uma linha sem tinta é o da camada', (tester) async {
+    final paragraphs = buildAll(_textPage, _colors);
+    addTearDown(paragraphs.dispose);
+    final images = _images();
+    addTearDown(images.dispose);
+    final pictures = PagePictureCache();
+    addTearDown(pictures.dispose);
+    final key = GlobalKey();
+    final texts = _textPage.items.whereType<TextLinesItem>().toList();
+    final line = _textPage.paragraphs[texts.first.paragraph].lineAt(0);
+    final y = (texts.first.dy + line.top + line.height / 2).round();
+    await tester.pumpWidget(
+      _host(
+        RepaintBoundary(
+          key: key,
+          child: GalleyPage(
+            snapshot: _snapshot(_textPage, paragraphs),
+            pictures: pictures,
+            images: images,
+            paint: _ctx(),
+            overlays: [_Fill(0xFFFF0000)],
+          ),
+        ),
+      ),
+    );
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final px = await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        return await Pixels.of(image);
+      } finally {
+        image.dispose();
+      }
+    });
+    expect(px!.at(2, y), 0xFFFF0000);
+    expect(px.at(2, 2), 0xFFFF0000);
+    // O texto continua por cima da camada.
+    final band = Rect.fromLTWH(
+      0,
+      texts.first.dy + line.top,
+      kPaintPageSize.width,
+      line.height,
+    );
+    expect(px.inkIn(band, 0xFFFF0000), isNotEmpty);
+    // O Picture em si não tem fundo.
+    final raw = await tester.runAsync(() async {
+      final image = await pictures
+          .pictureFor(_snapshot(_textPage, paragraphs), _ctx())
+          .toImage(kPaintPageSize.width.ceil(), kPaintPageSize.height.ceil());
+      try {
+        return await Pixels.of(image);
+      } finally {
+        image.dispose();
+      }
+    });
+    expect(raw!.at(2, 2) >> 24, 0);
+  });
+
   testWidgets('falha: parágrafo descartado → fundo e os outros itens, um '
       'reader.paintFailed, repintar não repete, sem exceção', (tester) async {
     final factory = _Counting();
@@ -488,8 +560,9 @@ void main() {
         image.dispose();
       }
     });
-    expect(px!.at(2, 2), kPaintBackground);
-    expect(px.inkIn(band, kPaintBackground), isNotEmpty);
+    // Fundo fora do Picture: o guardado é transparente, só com o texto.
+    expect(px!.at(2, 2) >> 24, 0);
+    expect(px.inkIn(band, 0x00000000), isNotEmpty);
     // Regrava (invalidada) e repinta: a falha não é reportada de novo.
     pictures.invalidate(s.key);
     notifier.notifyListeners();

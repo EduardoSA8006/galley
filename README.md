@@ -26,7 +26,7 @@ O Galley abre e renderiza livros EPUB 2 e 3 com um motor próprio de estilo e la
 | 4. Estilo (motor CSS + preferências do leitor) | ✅ concluído |
 | 5. Layout e paginação | ✅ concluído |
 | 6. Render e API pública (widget, controller) | ✅ concluído |
-| 7. Recursos de leitura (seleção, CFI, busca, TTS) | planejado |
+| 7. Recursos de leitura (seleção, marcações, notas, busca, TTS) | 7a concluída; 7b planejada |
 | 8. Casos difíceis (layout fixo, texto vertical) | planejado |
 
 A arquitetura e as decisões estão em [`docs/superpowers/specs/`](docs/superpowers/specs/); o que ficou de fora de propósito está em [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md).
@@ -84,7 +84,61 @@ await controller.open(book, at: position);
 
 **Fontes do app:** o Galley mede e pinta com o motor de texto do Flutter. Uma família registrada pelo app (Google Fonts, `FontLoader`, assets do `pubspec`) funciona pelo nome, sem API nova: use o nome da família nas preferências (`fontFamily`) ou em `GalleyLayout.fallbackFamilies`.
 
-Os ganchos `PageOverlay` e `PageGeometry` (camadas por página, base do SP7) são `@experimental` e podem mudar.
+### Seleção, destaques e notas
+
+```dart
+// Seleção: long-press numa palavra, alças e travessia de páginas são do
+// Galley (`GalleyReader(enableSelection: false)` desliga os gestos).
+ValueListenableBuilder<ReaderSelection?>(
+  valueListenable: controller.selection,
+  builder: (context, selection, _) => selection == null || selection.isAdjusting
+      ? const SizedBox.shrink()
+      // `anchorRect` está nas coordenadas da área do `GalleyReader`:
+      // ponha o menu num `Stack` junto com ele.
+      : MeuMenu(at: selection.anchorRect, text: selection.text), // do app
+);
+controller.select(start, end); // seleção programática
+controller.clearSelection();
+
+// Destaques: o app guarda a lista (posições + o texto, para conferir) e
+// entrega a lista inteira; o Galley pinta e diz quando um é tocado.
+controller.highlights = [
+  Highlight(
+    id: 'h1',
+    start: selection.start,
+    end: selection.end,
+    style: const HighlightStyle.background(0x66FFEB3B), // ou .underline
+  ),
+];
+// Conferir um destaque salvo contra o texto do livro (outra edição?):
+final trecho = await controller.textBetween(salvo.start, salvo.end);
+
+// Toques em destaques, links e chamadas de nota chegam como eventos.
+controller.events.listen((event) {
+  switch (event) {
+    case HighlightTapped(:final ids, :final anchorRect):
+      // a mais recente primeiro
+    case NoteTapped(:final note):
+      // o conteúdo da nota no estilo do livro, na largura que o app der
+      showModalBottomSheet<void>(
+        context: context,
+        builder: (_) => SingleChildScrollView(
+          child: GalleyNoteView(controller: controller, note: note),
+        ),
+      );
+      // "ir para a nota": controller.goTo(note.target)
+    case InternalLinkTapped(:final target):
+      controller.goTo(target); // o app decide se salta
+    case ExternalLinkTapped(:final uri):
+      // abrir no navegador, se o app quiser
+    case _:
+  }
+});
+```
+
+As notas de rodapé são reconhecidas pela marcação semântica (`epub:type="noteref"`/`footnote`, `role="doc-noteref"`/`doc-footnote`) ou, no EPUB 2 sem marcação, por uma heurística (chamada curta em sobrescrito ou com link de volta); `note.detection` diz qual. Uma nota de rodapé semântica referida no mesmo arquivo sai do fluxo do texto e só aparece no `GalleyNoteView`. Links e notas também são nós de semântica para o leitor de tela.
+
+`controller.positionAt(ponto)` e `controller.rectsFor(início, fim)` convertem entre pontos da área do leitor e posições do livro (estáveis). Só os ganchos `PageOverlay` e `PageGeometry` (camadas próprias por página) seguem `@experimental` e podem mudar.
 
 ### Só o container
 
@@ -130,8 +184,9 @@ O benchmark já usa isso (`benchmark/flutter_layout/linux/runner/my_application.
 
 Gates de desempenho no CI (instruções e tempo, contra a `main`), comparação com
 outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor
-completo o delta é de 2,44 MiB, mantido por ora, com investigação a fundo
-depois; ver [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
+completo o delta é de 2,44 MiB no SP6 e de 2,94 MiB com a seleção e as notas
+da 7a, mantido por ora, com investigação a fundo depois; ver
+[`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
 local: veja [`benchmark/README.md`](benchmark/README.md).
 
 ## Licença

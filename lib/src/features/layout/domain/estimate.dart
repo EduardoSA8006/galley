@@ -237,7 +237,7 @@ ChapterStats chapterStats(ParsedDocument d, StyledDocument s) {
           acc.lineBreak(style);
           break;
         }
-        if (_isBlockLevel(acc.display(style))) acc.flush();
+        if (isBlockLevelDisplay(acc.display(style))) acc.flush();
         acc.generated(n, PseudoElement.before);
         descend = true;
       case NodeKind.document:
@@ -292,7 +292,7 @@ int _bodyOf(DocumentTree tree) {
 
 /// `display` que abre/fecha um bloco de texto (os de nível de bloco e os
 /// internos de tabela que contêm texto).
-bool _isBlockLevel(int display) =>
+bool isBlockLevelDisplay(int display) =>
     display == CssKeywords.block ||
     display == CssKeywords.listItem ||
     display == CssKeywords.flowRoot ||
@@ -435,7 +435,7 @@ final class _BlockAccumulator {
   void leave(int element) {
     generated(element, PseudoElement.after);
     final style = styled.elementStyles[element];
-    if (style >= 0 && _isBlockLevel(display(style))) flush();
+    if (style >= 0 && isBlockLevelDisplay(display(style))) flush();
   }
 
   /// Quebra forçada com o estilo [style]: fecha a linha corrente, mesmo

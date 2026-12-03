@@ -365,10 +365,12 @@ erro interno e com 70 se nenhum documento foi comparado.
 Compila (`flutter build apk --release --split-per-abi --target-platform
 android-arm64`) os dois apps de `benchmark/size/`: `with_galley` e
 `without_galley`. São apps Android mínimos e idênticos, exceto pela dependência
-`galley` e pelas linhas marcadas com `GALLEY`: `EpubBook.fromBytes` sobre um
-asset vazio e um `GalleyController` + `GalleyReader` montados sobre ele (o
-leitor inteiro fica fora do tree-shaking: layout, pintura, agendador e
-worker). O resultado é a diferença de
+`galley`, pelas linhas que terminam em `// GALLEY` e pelo bloco entre
+`// GALLEY begin` e `// GALLEY end` do `with_galley`: `EpubBook.fromBytes`
+sobre um asset vazio e um `GalleyController` + `GalleyReader` montados sobre
+ele, com a seleção e o `GalleyNoteView` (o leitor inteiro fica fora do
+tree-shaking: layout, pintura, agendador, worker, seleção e notas). O
+resultado é a diferença de
 bytes entre os dois APKs, gravada como `size-bytes` em
 `size/galley-delta-arm64`. Exige o Android SDK. Cada app tem a sua análise
 (`cd benchmark/size/with_galley && flutter analyze`), e os dois ficam fora do
@@ -390,6 +392,31 @@ de novo 16 px, trocando o estilo por `reconfigure`; a volta sai do cache),
 com o medidor falso) não é suíte (passaria do ciclo de 50 ms); medido à
 mão em 2026-11-27 (AOT, i5-11400H, 12 execuções): 965 páginas,
 mediana ~195 ms (mínimo ~171 ms).
+
+### Suítes de leitura (`reading/*`)
+
+Dart puro, determinísticas, no gate de instruções como as demais (SP7):
+
+| benchmark | o que mede |
+|---|---|
+| `reading/worker-open-hm` | a passagem de abertura do capítulo no worker (casamento, cascata, `linkPass` e `ReadingText`) sobre os 10 livros `hm/*`; `-base` é a mesma passagem sem `linkPass` nem `ReadingText`, e a razão entre os dois é o custo da leitura (+3,6% a +4,1%) |
+| `reading/worker-restyle-hm` | um `restyle` de métricas que refaz o texto de leitura; `-base` sem o texto; `-reuse` confere e reaproveita o texto quando a estrutura não muda (+1,6% sobre `-base`) |
+| `reading/text-build-large` | `linkPass` + `ReadingText` sobre o XHTML sintético de 1 MiB (~33 ms nativos) |
+| `reading/notes-detect` | capítulo sintético com 500 notas (250 `aside` semânticos, 250 `<sup><a>` com link de volta): `linkPass`, `classifyNote` e `extractNote` por chamada (~12 ms); lança se não achar as 500 |
+
+O livro `hm/notes-epub2` (EPUB 2 com as notas num arquivo separado, sem
+marcação semântica) entra nas suítes de container, documento, estilo e
+layout (`*/spine-hm-notes-epub2`) e na conservação do texto.
+
+**Calibração das notas** (`dart run tool/calibrate_notes.dart`, dentro de
+`benchmark/`): mede a heurística de notas numa grade de limiares (texto da
+chamada × tamanho do alvo) e imprime **só agregados** (contagens, precisão e
+revocação por célula), nunca títulos, nomes de arquivo ou trechos. Lê o
+corpus privado (`GALLEY_PRIVATE_CORPUS`) ou, com `--public <dir>` (ou
+`GALLEY_PUBLIC_CORPUS`), os `.epub` de um diretório local, sem baixar nada;
+`--proxy` liga o gabarito de apoio (texto curto, sobrescrito e link de
+volta) para livros sem marcação semântica. Sem corpus, sai com 2. Os
+resultados da última calibração estão em `docs/PENDENCIAS.md` (SP7).
 
 ### O modo `flutter-layout` (medidor real, informativo)
 
@@ -491,6 +518,9 @@ em aparelho vem do checklist manual abaixo.
 | `render/scroll` | rolagem animada de 20 telas, as mesmas medidas |
 | `render/theme-switch` | 20 trocas claro ↔ escuro no lado a lado (6 páginas montadas, a partir do meio de um capítulo): jank, maior quadro e `until-p50`/`until-max` (a troca até toda página montada ter a geração de cor nova na tela, N3) |
 | `render/rss` | `ProcessInfo.currentRss` depois de abrir e depois de 100 viradas, e `maxRss` |
+| `render/selection-drag` | 60 quadros de arraste de alça: `query` (`positionAt` + `rectsFor`), `select` e build/raster das camadas por quadro (p50/p90/max); meta < 1 ms por quadro (SP7) |
+| `render/note-open` | do toque na chamada ao fragmento pintado no `GalleyNoteView`: `first` (a frio), `p50` e `max` de 5 toques; limite 100 ms; quantizado pelo vsync (SP7) |
+| `render/note-open-other-file` | o mesmo com notas de fim num arquivo próprio (~250 KiB, 400 notas, último item do spine, fora da janela de leitura) e cada toque numa chamada diferente (todos vão ao worker): `first` (lê e casa o arquivo), `p50` e `max` das 5 seguintes (o worker guarda o último arquivo de notas); limite 100 ms (SP7) |
 
 Os benchmarks que passam pela abertura (`open-jank`, `page-turn`, `scroll`,
 `theme-switch`) trazem também `slice-overruns` (fatias do agendador acima do
@@ -546,7 +576,8 @@ Os estouros de fatia (maior fatia de 5,5 ms na rolagem contra o orçamento de
 `size` com o leitor inteiro em `with_galley`: delta do APK arm64 de
 2.556.204 bytes (2,44 MiB), **acima** do teto de 2 MiB; o usuário decidiu
 manter por enquanto e investigar depois (se não valer, o teto sobe para
-3 MiB). Até lá o job `size` noturno fica vermelho.
+3 MiB). Até lá o job `size` noturno fica vermelho. Com a seleção e as notas
+da 7a no `with_galley`, o delta foi a 3.080.492 bytes (2,94 MiB, +512 KiB).
 
 #### Aparelho físico (checklist manual, não é gate)
 
@@ -833,7 +864,10 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       `layout/chapter-large-256kib`, `layout/repaginate-font-size`,
       `layout/fragment-many-breaks`, `layout/table-large`,
       `layout/hyphenate-long-text`, `layout/spine-hm-<livro>` e
-      `layout/steps-4ms` (com `budgetOverruns` no checksum). Modo
+      `layout/steps-4ms` (com `budgetOverruns` no checksum). No SP7 o
+      `layout/spine-hm-notes` virou `layout/spine-hm-notes-v2`: as notas
+      de rodapé semânticas referidas no mesmo arquivo saem do fluxo, e a
+      carga mudou. Modo
       `flutter-layout` (medidor real, app Linux em profile, informativo
       até decisão registrada). Tetos de memória do layout:
       `test/features/layout/memory_counter_test.dart`. O `wide` pagina o
@@ -847,7 +881,28 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       leitor completo no job `size`. **Fora do SP6:** compatibilidade visual
       contra o Chromium, comparação com os leitores que renderizam e os
       números de aparelho físico (ver `docs/PENDENCIAS.md`).
-- [ ] **SP7, recursos de leitura:** busca, CFI.
+- [x] **SP7a, recursos de leitura (seleção, marcações, notas, texto de
+      leitura):** catálogo `reading/*` (`reading/worker-open-hm` e
+      `-base`, `reading/worker-restyle-hm` e `-base` (mais `-reuse`),
+      `reading/text-build-large`, `reading/notes-detect`), no gate de
+      instruções; `render/selection-drag`, `render/note-open` e
+      `render/note-open-other-file` no `flutter-layout` (informativos). `layout/spine-hm-notes` →
+      `layout/spine-hm-notes-v2` (carga mudou: notas semânticas saem do
+      fluxo). Livro novo `hm/notes-epub2` em todas as suítes de spine e na
+      conservação. Calibração das notas com `tool/calibrate_notes.dart`
+      (só agregados). Conservação do texto de leitura no `wide`
+      (`textFailures`, ainda informativo; proposta de gate em
+      `docs/PENDENCIAS.md`).
+      **Checklist do PR:** gates de instruções e `ab` verdes, ou a
+      regressão aceita **só pelo usuário** (rótulo
+      `perf-regression-accepted`, com a causa por commit no PR; nunca
+      aplicado pelo implementador); id novo (`-v2`) quando a carga muda;
+      mudanças de paginação nos instantâneos registradas no PR. Na 7a, 12
+      `layout/*` passaram de 0,5% (pior `table-large` +1,53%; causa e plano
+      em `docs/PENDENCIAS.md`, SP7).
+- [ ] **SP7b, busca e TTS:** `reading/search-common`,
+      `reading/search-rare`, `reading/normalize-large`,
+      `reading/sentences-large` e `render/search-book`.
 
 ## Futuro: máquina dedicada
 

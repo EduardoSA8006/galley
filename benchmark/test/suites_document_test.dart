@@ -18,6 +18,7 @@ const _books = <String>[
   'fonts-idpf',
   'fonts-adobe',
   'epub2-ncx',
+  'notes-epub2',
 ];
 
 void main() {

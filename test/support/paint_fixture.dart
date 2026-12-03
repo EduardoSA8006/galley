@@ -96,20 +96,15 @@ Future<ui.Image> paintToImage(
 }) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
-  paintPage(
-    canvas,
-    page,
-    size,
-    paragraphs,
-    colors,
-    PagePaintContext(
-      fallbackBackground: kPaintBackground,
-      fallbackText: kPaintText,
-      imageOf: imageOf ?? (_) => null,
-      onItemError:
-          onItemError ?? (e, i) => throw StateError('item $i falhou: $e'),
-    ),
+  final ctx = PagePaintContext(
+    fallbackBackground: kPaintBackground,
+    fallbackText: kPaintText,
+    imageOf: imageOf ?? (_) => null,
+    onItemError:
+        onItemError ?? (e, i) => throw StateError('item $i falhou: $e'),
   );
+  paintPageBackground(canvas, size, colors, ctx);
+  paintPage(canvas, page, size, paragraphs, colors, ctx);
   final picture = recorder.endRecording();
   try {
     return await picture.toImage(size.width.ceil(), size.height.ceil());

@@ -8,6 +8,7 @@ import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
@@ -229,6 +230,58 @@ class ProbeChapterSource implements ChapterSource {
     if (error != null) return Future.error(error);
     return inner.restyle(preferences, environment);
   }
+
+  @override
+  Stream<ChapterReading> get readings => inner.readings;
+
+  /// Pedidos de texto de leitura, em ordem.
+  final List<ChapterCall> readingCalls = [];
+
+  @override
+  Future<ChapterReading> reading(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.background,
+  }) {
+    readingCalls.add((spine: spine, priority: priority));
+    return inner.reading(spine, priority: priority);
+  }
+
+  @override
+  ChapterReading? peekReading(int spine) => inner.peekReading(spine);
+
+  /// Pedidos de fragmento de nota, em ordem: (capítulo, chamada).
+  final List<(int, int)> noteCalls = [];
+
+  @override
+  Future<NoteFragment?> noteFragment(
+    int spine,
+    int callElement, {
+    required bool callSuperscript,
+    ChapterPriority priority = ChapterPriority.target,
+  }) {
+    noteCalls.add((spine, callElement));
+    noteSuperscripts.add(callSuperscript);
+    final error = noteError;
+    if (error != null) return Future.error(error);
+    final hold = holdNote;
+    final f = inner.noteFragment(
+      spine,
+      callElement,
+      callSuperscript: callSuperscript,
+      priority: priority,
+    );
+    if (hold == null) return f;
+    return hold.future.then((_) => f);
+  }
+
+  /// O sinal "sobrescrito" de cada pedido de [noteCalls].
+  final List<bool> noteSuperscripts = [];
+
+  /// Se dado, cada `noteFragment` falha com isto.
+  Object? noteError;
+
+  /// Se dado, a resposta de cada `noteFragment` espera por ele.
+  Completer<void>? holdNote;
 
   @override
   Stream<Diagnostic> get diagnostics => inner.diagnostics;

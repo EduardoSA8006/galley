@@ -22,7 +22,9 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
@@ -36,7 +38,7 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart'
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 
-import 'paging.dart' show kBenchSerif;
+import 'paging.dart' show chapterXhtml, kBenchSerif;
 import 'render_book.dart';
 
 /// Quadro com `vsyncOverhead + build` ou raster acima deste tempo é jank: o
@@ -65,6 +67,8 @@ final class RenderParams {
     this.screens = 20,
     this.switches = 20,
     this.rssTurns = 100,
+    this.dragFrames = 60,
+    this.noteOpens = 5,
     this.receiveSizes = const {'100k': 100 * 1024, '1m': 1024 * 1024},
     this.receiveRepeats = 5,
     this.timeout = const Duration(minutes: 3),
@@ -87,6 +91,12 @@ final class RenderParams {
 
   /// Viradas de `render/rss`.
   final int rssTurns;
+
+  /// Quadros de arraste de `render/selection-drag`.
+  final int dragFrames;
+
+  /// Aberturas de nota depois da primeira em `render/note-open`.
+  final int noteOpens;
 
   /// Capítulos de `render/chapter-receive`: rótulo → bytes de XHTML.
   final Map<String, int> receiveSizes;
@@ -295,6 +305,7 @@ final class _Reader {
     ReadingMode mode = ReadingMode.singlePage,
     Size viewport = kSingleViewport,
     ReaderTheme theme = _light,
+    ValueNotifier<ReaderNote?>? noteSlot,
   }) async {
     final controller = GalleyController(
       layout: _layout(mode),
@@ -306,7 +317,30 @@ final class _Reader {
         child: Center(
           child: SizedBox.fromSize(
             size: viewport,
-            child: GalleyReader(controller: controller),
+            child: noteSlot == null
+                ? GalleyReader(controller: controller)
+                : Stack(
+                    children: [
+                      Positioned.fill(
+                        child: GalleyReader(controller: controller),
+                      ),
+                      // A nota aberta, por cima do leitor (como um balão).
+                      ValueListenableBuilder<ReaderNote?>(
+                        valueListenable: noteSlot,
+                        builder: (_, note, _) => note == null
+                            ? const SizedBox.shrink()
+                            : Positioned(
+                                left: 20,
+                                right: 20,
+                                top: 200,
+                                child: GalleyNoteView(
+                                  controller: controller,
+                                  note: note,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
           ),
         ),
       ),
@@ -423,6 +457,9 @@ final List<RenderBench> renderBenches = [
   (id: 'render/scroll', run: _scroll),
   (id: 'render/theme-switch', run: _themeSwitch),
   (id: 'render/rss', run: _rss),
+  (id: 'render/selection-drag', run: _selectionDrag),
+  (id: 'render/note-open', run: _noteOpen),
+  (id: 'render/note-open-other-file', run: _noteOpenOtherFile),
 ];
 
 /// Do `open` ao primeiro quadro com a página pintada.
@@ -694,4 +731,323 @@ Future<List<RenderMetric>> _rss(RenderHost host, RenderParams p) async {
   } finally {
     r.dispose();
   }
+}
+
+/// Quadros de [RenderParams.dragFrames] de arraste de alça: por quadro, a
+/// consulta (`positionAt` + `rectsFor`, síncrona), o `select` (síncrono) e,
+/// pelos quadros medidos do motor, o build e o raster da repintura das
+/// camadas, em µs. Meta informativa: a consulta abaixo de 1 ms. (O tempo de
+/// parede do quadro não entra: é o do vsync.)
+Future<List<RenderMetric>> _selectionDrag(
+  RenderHost host,
+  RenderParams p,
+) async {
+  const id = 'render/selection-drag';
+  final book = await _largeBook(p);
+  final r = await _Reader.mount(host, p);
+  try {
+    await r.open(book);
+    await r.frames(r.turnFrames);
+    final anchor = r.controller.positionAt(const Offset(60, 100));
+    if (anchor == null) throw StateError('sem texto sob o ponto de partida');
+    // Aquece: o texto do capítulo precisa estar no cache da sessão.
+    final first = r.controller.positionAt(const Offset(300, 200));
+    if (first == null) throw StateError('sem texto sob o ponto de teste');
+    r.session.select(anchor, first, adjusting: true);
+    await r.until(
+      () => r.controller.selection.value != null,
+      why: () => 'seleção publicada',
+    );
+    final n = p.dragFrames;
+    final query = <int>[];
+    final selectUs = <int>[];
+    var last = first;
+    host.startFrames();
+    for (var i = 0; i < n; i++) {
+      final t = i / math.max(1, n - 1);
+      final point = Offset(60 + 290 * t, 100 + 560 * t);
+      final watch = Stopwatch()..start();
+      final end = r.controller.positionAt(point) ?? last;
+      final rects = r.controller.rectsFor(anchor, end);
+      final queryUs = watch.elapsedMicroseconds;
+      if (rects.isEmpty && end > anchor) {
+        throw StateError('o intervalo arrastado não tem caixas');
+      }
+      last = end;
+      watch
+        ..reset()
+        ..start();
+      r.session.select(anchor, end, adjusting: true);
+      selectUs.add(watch.elapsedMicroseconds);
+      query.add(queryUs);
+      await host.frame();
+    }
+    final frames = await host.stopFrames();
+    r.session.settleSelection();
+    return [
+      (name: '$id/drag-frames', value: n, unit: 'count'),
+      (name: '$id/query-p50', value: percentile(query, 0.5), unit: 'us'),
+      (name: '$id/query-p90', value: percentile(query, 0.9), unit: 'us'),
+      (name: '$id/query-max', value: percentile(query, 1), unit: 'us'),
+      (name: '$id/select-p50', value: percentile(selectUs, 0.5), unit: 'us'),
+      (name: '$id/select-p90', value: percentile(selectUs, 0.9), unit: 'us'),
+      (name: '$id/select-max', value: percentile(selectUs, 1), unit: 'us'),
+      ...frameMetrics(id, frames),
+    ];
+  } finally {
+    r.dispose();
+  }
+}
+
+/// XHTML do capítulo da nota: a chamada na primeira linha (sem recuo, na
+/// borda esquerda), o texto e o `aside` da nota no fim.
+Uint8List _noteChapterXhtml(int words) {
+  final body = utf8.decode(chapterXhtml(words));
+  return Uint8List.fromList(
+    utf8.encode(
+      body
+          .replaceFirst(
+            '<html xmlns="http://www.w3.org/1999/xhtml"',
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+                'xmlns:epub="http://www.idpf.org/2007/ops"',
+          )
+          .replaceFirst(
+            '<body>',
+            '<body><p style="text-indent:0"><a epub:type="noteref" '
+                'href="#nota1" id="ref1">[1]</a> Texto da chamada.</p>',
+          )
+          .replaceFirst(
+            '</body>',
+            '<aside epub:type="footnote" id="nota1"><p>Nota de rodapé do '
+                'benchmark, com algumas palavras para ocupar duas ou três '
+                'linhas quando paginada na largura do balão.</p></aside>'
+                '</body>',
+          ),
+    ),
+  );
+}
+
+/// Latência de abrir uma nota: do toque na chamada ao fragmento pintado
+/// (classificação no worker, o fragmento, o layout pelo agendador e o
+/// quadro), em µs. A primeira (`first`) é a fria; `p50` das
+/// [RenderParams.noteOpens] seguintes. Acima de 100 ms é problema.
+Future<List<RenderMetric>> _noteOpen(RenderHost host, RenderParams p) async {
+  const id = 'render/note-open';
+  final book = await EpubBook.fromBytes(
+    buildRenderBook([
+      _noteChapterXhtml(p.wordsPerChapter),
+      for (var i = 1; i < p.chapters; i++) chapterXhtml(p.wordsPerChapter),
+    ]),
+  );
+  final slot = ValueNotifier<ReaderNote?>(null);
+  final r = await _Reader.mount(host, p, noteSlot: slot);
+  try {
+    await r.open(book);
+    await r.frames(r.turnFrames);
+    final notes = StreamIterator<ReaderEvent>(
+      r.controller.events.where((e) => e is NoteTapped),
+    );
+    // Acha a chamada: o primeiro toque consumido (o texto do capítulo
+    // chega do worker; até lá o toque não consome).
+    Offset? point;
+    int? firstUs;
+    final watch = Stopwatch();
+    final scan = Stopwatch()..start();
+    while (point == null) {
+      for (var y = 4.0; y < 60 && point == null; y += 4) {
+        for (var x = 2.0; x < 80; x += 3) {
+          watch
+            ..reset()
+            ..start();
+          if (r.session.tapLink(Offset(x, y))) {
+            point = Offset(x, y);
+            firstUs = await _awaitNote(r, notes, slot, watch);
+            break;
+          }
+        }
+      }
+      if (point == null) {
+        if (scan.elapsed > p.timeout) {
+          throw TimeoutException('chamada de nota não achada', p.timeout);
+        }
+        await r.host.tick();
+      }
+    }
+    final warm = <int>[];
+    for (var i = 0; i < p.noteOpens; i++) {
+      slot.value = null;
+      await host.frame();
+      watch
+        ..reset()
+        ..start();
+      if (!r.session.tapLink(point)) throw StateError('toque não consumido');
+      warm.add(await _awaitNote(r, notes, slot, watch));
+    }
+    await notes.cancel();
+    return [
+      (name: '$id/first', value: firstUs!, unit: 'us'),
+      (name: '$id/p50', value: percentile(warm, 0.5), unit: 'us'),
+      (name: '$id/max', value: percentile(warm, 1), unit: 'us'),
+      (name: '$id/opens', value: warm.length + 1, unit: 'count'),
+    ];
+  } finally {
+    r.dispose();
+    slot.dispose();
+  }
+}
+
+/// Notas de fim do arquivo de notas de `render/note-open-other-file`.
+const int _kOtherFileNotes = 400;
+
+/// XHTML do capítulo de `render/note-open-other-file`: [calls] chamadas,
+/// uma por parágrafo no começo (sem recuo, na borda esquerda), para as
+/// notas `e1`… de [notesFile], e o texto.
+Uint8List _otherFileCallsXhtml(int words, int calls, String notesFile) {
+  final body = utf8.decode(chapterXhtml(words));
+  return Uint8List.fromList(
+    utf8.encode(
+      body
+          .replaceFirst(
+            '<html xmlns="http://www.w3.org/1999/xhtml"',
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+                'xmlns:epub="http://www.idpf.org/2007/ops"',
+          )
+          .replaceFirst(
+            '<body>',
+            <String>[
+              '<body>',
+              for (var i = 1; i <= calls; i++)
+                '<p style="text-indent:0"><a epub:type="noteref" '
+                    'href="$notesFile#e$i" id="r$i">[$i]</a> Chamada $i.</p>',
+            ].join(),
+          ),
+    ),
+  );
+}
+
+/// XHTML do arquivo de notas: [_kOtherFileNotes] notas de fim em `ol/li`
+/// (~250 KiB, o caso EPUB 3 comum de `notas.xhtml`).
+Uint8List _otherFileNotesXhtml() {
+  final sb = StringBuffer(
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Notas</title>'
+    '</head><body><section epub:type="endnotes"><h1>Notas</h1><ol>',
+  );
+  for (var i = 1; i <= _kOtherFileNotes; i++) {
+    sb.write(
+      '<li id="e$i" epub:type="endnote"><p>Nota de fim $i do benchmark, '
+      '${'com texto bastante para ocupar algumas linhas no balão. ' * 8}'
+      '<a href="c0.xhtml#r$i" epub:type="backlink">↩</a></p></li>',
+    );
+  }
+  sb.write('</ol></section></body></html>');
+  return Uint8List.fromList(utf8.encode(sb.toString()));
+}
+
+/// Latência de abrir notas de fim num arquivo próprio, fora da janela de
+/// leitura (o último item do spine): do toque ao fragmento pintado, em
+/// µs, cada toque numa chamada diferente (o cache de fragmentos da sessão
+/// não serve; cada nota vai ao worker). `first` é a fria (lê e casa o
+/// arquivo de notas); `p50` e `max` das [RenderParams.noteOpens] chamadas
+/// seguintes (o worker guarda o arquivo de notas). Acima de 100 ms é
+/// problema.
+Future<List<RenderMetric>> _noteOpenOtherFile(
+  RenderHost host,
+  RenderParams p,
+) async {
+  const id = 'render/note-open-other-file';
+  final calls = p.noteOpens + 1;
+  // Com 1 capítulo de texto o arquivo de notas seria o vizinho (retido).
+  final chapters = math.max(3, p.chapters);
+  final notesFile = 'c$chapters.xhtml';
+  final book = await EpubBook.fromBytes(
+    buildRenderBook([
+      _otherFileCallsXhtml(p.wordsPerChapter, calls, notesFile),
+      for (var i = 1; i < chapters; i++) chapterXhtml(p.wordsPerChapter),
+      _otherFileNotesXhtml(),
+    ]),
+  );
+  final slot = ValueNotifier<ReaderNote?>(null);
+  final r = await _Reader.mount(host, p, noteSlot: slot);
+  try {
+    await r.open(book);
+    await r.frames(r.turnFrames);
+    final notes = StreamIterator<ReaderEvent>(
+      r.controller.events.where((e) => e is NoteTapped),
+    );
+    // Varre as linhas do começo da página: cada toque consumido abre uma
+    // nota; só a primeira abertura de cada chamada conta (as outras linhas
+    // da mesma chamada saem do cache da sessão).
+    final seen = <String>{};
+    final times = <int>[];
+    final watch = Stopwatch();
+    final scan = Stopwatch()..start();
+    var y = 4.0;
+    while (times.length < calls) {
+      if (y > r.viewport.height) {
+        if (scan.elapsed > p.timeout) {
+          throw TimeoutException('chamadas de nota não achadas', p.timeout);
+        }
+        // O texto do capítulo ainda não chegou: recomeça.
+        await r.host.tick();
+        y = 4;
+        continue;
+      }
+      for (var x = 2.0; x < 80; x += 3) {
+        watch
+          ..reset()
+          ..start();
+        if (!r.session.tapLink(Offset(x, y))) continue;
+        final us = await _awaitNote(r, notes, slot, watch);
+        if (seen.add(slot.value!.id)) times.add(us);
+        slot.value = null;
+        await host.frame();
+        break;
+      }
+      y += 4;
+    }
+    await notes.cancel();
+    final warm = times.sublist(1);
+    return [
+      (name: '$id/first', value: times.first, unit: 'us'),
+      (name: '$id/p50', value: percentile(warm, 0.5), unit: 'us'),
+      (name: '$id/max', value: percentile(warm, 1), unit: 'us'),
+      (name: '$id/opens', value: times.length, unit: 'count'),
+    ];
+  } finally {
+    r.dispose();
+    slot.dispose();
+  }
+}
+
+/// Espera o `NoteTapped`, monta a nota em [slot] e espera o fragmento
+/// pintado (o `GalleyNoteView` com altura e um quadro depois); [watch] já
+/// está correndo (começou no toque). µs.
+Future<int> _awaitNote(
+  _Reader r,
+  StreamIterator<ReaderEvent> notes,
+  ValueNotifier<ReaderNote?> slot,
+  Stopwatch watch,
+) async {
+  final tapped = await r.drive(notes.moveNext());
+  if (!tapped) throw StateError('sem NoteTapped');
+  slot.value = (notes.current as NoteTapped).note;
+  await r.until(() => _noteViewHeight() > 0, why: () => 'nota pintada');
+  await r.host.frame();
+  return watch.elapsedMicroseconds;
+}
+
+double _noteViewHeight() {
+  double h = 0;
+  void visit(Element e) {
+    if (e.widget is GalleyNoteView) {
+      h = (e.renderObject as RenderBox?)?.size.height ?? 0;
+      return;
+    }
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  return h;
 }

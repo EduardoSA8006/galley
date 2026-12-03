@@ -51,6 +51,7 @@ final Map<String, _Spec> _specs = {
   'publisher-css': const _Spec('Publisher CSS', 'en'),
   'tables': const _Spec('Tables', 'en'),
   'notes': const _Spec('Notas', 'pt-BR'),
+  'notes-epub2': const _Spec('Notas EPUB 2', 'pt-BR', epub2: true),
   'images': _Spec('Imagens', 'pt-BR', extraFiles: {'pixel.png': _checkerPng()}),
   'cjk': const _Spec('日本語の本', 'ja'),
   'rtl-bidi': const _Spec('كتاب ودفتر', 'ar', rtl: true),

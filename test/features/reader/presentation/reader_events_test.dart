@@ -1,0 +1,125 @@
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/galley.dart';
+
+DocumentPosition _pos(int spine, [int offset = 0]) =>
+    DocumentPosition(spine, 0, offset, href: 'c$spine.xhtml');
+
+ReaderNote _note({String id = '0:a', Rect? rect}) => ReaderNote(
+  id: id,
+  referenceStart: _pos(0, 1),
+  referenceEnd: _pos(0, 2),
+  target: _pos(1),
+  anchorRect: rect ?? const Rect.fromLTWH(1, 2, 3, 4),
+  detection: NoteDetection.semantic,
+);
+
+String _describe(ReaderEvent e) => switch (e) {
+  PageChanged() => 'page',
+  ReaderInteraction() => 'interaction',
+  HighlightTapped() => 'highlight',
+  NoteTapped() => 'note',
+  InternalLinkTapped() => 'internal',
+  ExternalLinkTapped() => 'external',
+};
+
+void _equalPair(Object a, Object b, Object different) {
+  expect(a, b);
+  expect(a.hashCode, b.hashCode);
+  expect(a, isNot(different));
+  expect(a.toString(), isNotEmpty);
+}
+
+void main() {
+  test('InteractionKind tem select', () {
+    expect(InteractionKind.values.last, InteractionKind.select);
+  });
+
+  test('igualdade por valor de estilo e marcação', () {
+    _equalPair(
+      const HighlightStyle.background(0xFFFFFF00),
+      const HighlightStyle.background(0xFFFFFF00),
+      const HighlightStyle.underline(0xFFFFFF00),
+    );
+    const bg = HighlightStyle.background(0x80FF0000);
+    expect(bg.isBackground, isTrue);
+    expect(bg.color, 0x80FF0000);
+    expect(const HighlightStyle.underline(1).isBackground, isFalse);
+    _equalPair(
+      Highlight(id: 'h', start: _pos(0), end: _pos(0, 5), style: bg),
+      Highlight(id: 'h', start: _pos(0), end: _pos(0, 5), style: bg),
+      Highlight(id: 'x', start: _pos(0), end: _pos(0, 5), style: bg),
+    );
+  });
+
+  test('igualdade por valor de seleção e nota', () {
+    ReaderSelection sel({bool adj = false}) => ReaderSelection(
+      start: _pos(0),
+      end: _pos(0, 3),
+      text: 'abc',
+      anchorRect: const Rect.fromLTWH(0, 0, 1, 1),
+      isAdjusting: adj,
+    );
+    _equalPair(sel(), sel(), sel(adj: true));
+    _equalPair(_note(), _note(), _note(id: '0:b'));
+    expect(_note().id, '0:a');
+  });
+
+  test('igualdade por valor dos eventos', () {
+    PageChanged page(int n) => PageChanged(
+      origin: PageChangeOrigin.gesture,
+      page: n,
+      position: _pos(0),
+    );
+    _equalPair(page(2), page(2), page(3));
+    _equalPair(
+      const ReaderInteraction(kind: InteractionKind.select),
+      const ReaderInteraction(kind: InteractionKind.select),
+      const ReaderInteraction(kind: InteractionKind.tap),
+    );
+    _equalPair(
+      HighlightTapped(ids: const ['a', 'b'], anchorRect: Rect.zero),
+      HighlightTapped(ids: const ['a', 'b'], anchorRect: Rect.zero),
+      HighlightTapped(ids: const ['a'], anchorRect: Rect.zero),
+    );
+    _equalPair(
+      NoteTapped(note: _note()),
+      NoteTapped(note: _note()),
+      NoteTapped(note: _note(), fromNote: true),
+    );
+    _equalPair(
+      InternalLinkTapped(target: _pos(1)),
+      InternalLinkTapped(target: _pos(1)),
+      InternalLinkTapped(target: _pos(1), fromNote: true),
+    );
+    _equalPair(
+      ExternalLinkTapped(uri: Uri.parse('https://a.b')),
+      ExternalLinkTapped(uri: Uri.parse('https://a.b')),
+      ExternalLinkTapped(uri: Uri.parse('https://a.c')),
+    );
+    expect(NoteTapped(note: _note()).fromNote, isFalse);
+  });
+
+  test('HighlightTapped.ids é uma cópia não modificável', () {
+    final original = ['a', 'b'];
+    final event = HighlightTapped(ids: original, anchorRect: Rect.zero);
+    final hash = event.hashCode;
+    original.add('c');
+    expect(event.ids, ['a', 'b']);
+    expect(event.hashCode, hash);
+    expect(() => event.ids.add('x'), throwsUnsupportedError);
+  });
+
+  test('switch exaustivo sobre ReaderEvent com os 6 casos', () {
+    final events = <ReaderEvent>[
+      PageChanged(origin: PageChangeOrigin.program, page: 1, position: _pos(0)),
+      const ReaderInteraction(kind: InteractionKind.tap),
+      HighlightTapped(ids: const ['a'], anchorRect: Rect.zero),
+      NoteTapped(note: _note()),
+      InternalLinkTapped(target: _pos(1)),
+      ExternalLinkTapped(uri: Uri.parse('https://a.b')),
+    ];
+    expect(events.map(_describe).toSet(), hasLength(6));
+  });
+}

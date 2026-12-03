@@ -134,3 +134,24 @@ List<int> pathOf(DocumentTree t, int node) {
   }
   return reversed.reversed.toList();
 }
+
+/// [p] com o deslocamento normalizado contra a árvore [tree] do capítulo
+/// (spec SP7 §8.2a, regra única **[A]**: posição dentro de um elemento é
+/// sempre `(elemento, 0)`):
+/// - num elemento (inclusive `br`) com deslocamento ≠ 0 → `(elemento, 0)`;
+/// - num nó de texto, deslocamento além do fim → o fim do texto.
+///
+/// Nó fora da árvore fica como está (quem chama decide); o `href` segue.
+DocumentPosition normalizeElementOffset(DocumentPosition p, DocumentTree tree) {
+  final node = p.node;
+  if (node < 0 || node >= tree.nodeCount) return p;
+  final int offset;
+  if (tree.kindOf(node) == NodeKind.text) {
+    final length = tree.textEndOf(node) - tree.textStartOf(node);
+    offset = p.offset.clamp(0, length);
+  } else {
+    offset = 0;
+  }
+  if (offset == p.offset) return p;
+  return DocumentPosition(p.spineIndex, node, offset, href: p.href);
+}

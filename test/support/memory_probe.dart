@@ -83,6 +83,10 @@ final class _Tracked implements MeasuredParagraph {
   List<LayoutRect> boxesFor(int start, int end) => _inner.boxesFor(start, end);
 
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      _inner.wordBoundaryAt(offset);
+
+  @override
   double get minIntrinsicWidth => _inner.minIntrinsicWidth;
 
   @override

@@ -410,6 +410,13 @@ abstract interface class MeasuredParagraph {
   /// `getBoxesForRange`); vazio sem caracteres.
   List<LayoutRect> boxesFor(int start, int end);
 
+  /// A palavra que contém o [offset] UTF-16, `[start, end)` no texto do
+  /// parágrafo (como `getWordBoundary`): no medidor real, a segmentação do
+  /// motor (ICU: CJK, tailandês, apóstrofo); no falso, a maior faixa de
+  /// letras e dígitos (com `'` entre letras). Fora de palavra, o próprio
+  /// caractere (espaço, pontuação).
+  ({int start, int end}) wordBoundaryAt(int offset);
+
   /// Largura do maior trecho sem oportunidade de quebra.
   double get minIntrinsicWidth;
 

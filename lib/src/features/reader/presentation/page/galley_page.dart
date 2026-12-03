@@ -36,7 +36,8 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
-import 'package:galley/src/features/reader/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:meta/meta.dart' show experimental, internal;
 
@@ -302,14 +303,11 @@ final class PagePictureCache {
       );
       return recorder.endRecording();
     } on Object catch (e) {
-      // A página inteira falhou: só o fundo.
+      // A página inteira falhou: `Picture` vazio (o fundo vem do render).
       if (recorder.isRecording) recorder.endRecording().dispose();
       drawn.clear();
       reportPaintFailure(s.key, s.colorGeneration, e, where: 'gravação');
-      return _background(
-        s.pageSize,
-        s.colors.pageBackground ?? theme.fallbackBackground,
-      );
+      return _emptyPicture();
     }
   }
 
@@ -335,11 +333,10 @@ final class PagePictureCache {
   }
 }
 
-/// Um `Picture` só com o fundo [argb] em [size].
-ui.Picture _background(ui.Size size, int argb) {
+/// Um `Picture` vazio: reserva de falha da gravação (o fundo é do render).
+ui.Picture _emptyPicture() {
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder)
-      .drawRect(ui.Offset.zero & size, ui.Paint()..color = ui.Color(argb));
+  ui.Canvas(recorder);
   return recorder.endRecording();
 }
 
@@ -603,6 +600,57 @@ List<SemanticsNode> pageImageNodes(
   return out;
 }
 
+/// Um link visível de uma página, para a semântica (spec §8.8): o texto
+/// dele, a união das caixas (coordenadas da página), o endereço (só de um
+/// link externo) e o toque, que segue o mesmo caminho do toque na tela.
+@internal
+typedef PageLinkNode = ({
+  String label,
+  Rect rect,
+  Uri? url,
+  VoidCallback onTap,
+});
+
+/// Os links visíveis de cada página, para a semântica (a sessão de
+/// leitura); avisa quando eles podem ter mudado (o texto de um capítulo
+/// chegou).
+@internal
+abstract interface class PageLinkSemantics implements Listenable {
+  /// Os links desenhados na página [key] (vazia se o texto dela ainda não
+  /// está no raiz).
+  List<PageLinkNode> linksOf(PageKey key);
+}
+
+/// Os nós dos [links] (reaproveita os de [previous], na ordem), deslocados
+/// por [origin]: rótulo no idioma [locale], marcados como link (os alvos
+/// pequenos do texto corrido não seguem o tamanho mínimo de toque) e com a
+/// ação de toque.
+@internal
+List<SemanticsNode> pageLinkNodes(
+  List<PageLinkNode> links,
+  Locale? locale,
+  TextDirection textDirection,
+  List<SemanticsNode> previous, {
+  Offset origin = Offset.zero,
+}) {
+  final out = <SemanticsNode>[];
+  for (var i = 0; i < links.length; i++) {
+    final link = links[i];
+    final node = i < previous.length ? previous[i] : SemanticsNode();
+    final config = SemanticsConfiguration()
+      ..isLink = true
+      ..linkUrl = link.url
+      ..textDirection = textDirection
+      ..attributedLabel = attributedInLocale(link.label, locale)
+      ..onTap = link.onTap;
+    node
+      ..rect = link.rect.shift(origin)
+      ..updateWith(config: config);
+    out.add(node);
+  }
+  return out;
+}
+
 /// Uma página: [snapshot] gravado no [pictures], imagens do [images] e as
 /// camadas [overlays]. `snapshot == null` pinta só o fundo.
 class GalleyPage extends LeafRenderObjectWidget {
@@ -614,7 +662,9 @@ class GalleyPage extends LeafRenderObjectWidget {
     required this.images,
     required this.paint,
     this.overlays = const [],
+    this.marks,
     this.language,
+    this.links,
   });
 
   /// A página pronta, ou `null`.
@@ -633,8 +683,14 @@ class GalleyPage extends LeafRenderObjectWidget {
   /// Camadas do SP7.
   final List<PageOverlay> overlays;
 
+  /// Marcações e seleção do livro aberto (`null`: nenhuma).
+  final MarksPainter? marks;
+
   /// Idioma do livro (`dc:language`), o da semântica da página.
   final String? language;
+
+  /// Os links da página na semântica (`null`: nenhum).
+  final PageLinkSemantics? links;
 
   @override
   RenderGalleyPage createRenderObject(BuildContext context) => RenderGalleyPage(
@@ -643,8 +699,10 @@ class GalleyPage extends LeafRenderObjectWidget {
     images: images,
     paint: paint,
     overlays: overlays,
+    marks: marks,
     devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
     language: language,
+    links: links,
   );
 
   @override
@@ -655,14 +713,19 @@ class GalleyPage extends LeafRenderObjectWidget {
       ..images = images
       ..paintContext = paint
       ..overlays = overlays
+      ..marks = marks
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0
-      ..language = language;
+      ..language = language
+      ..links = links;
   }
 }
 
 /// O `RenderBox` de uma página: ocupa `constraints.biggest`, é limite de
-/// repintura e pinta as camadas de baixo, o `Picture` da página e as de
-/// cima.
+/// repintura e pinta, nesta ordem: o fundo, os fundos das marcações
+/// ([marks], `below: true`), as camadas de baixo, o `Picture` da página, as
+/// camadas de cima e os sublinhados e a seleção (`below: false`). Uma
+/// notificação das camadas ou do [marks] repinta só elas (o `Picture`
+/// guardado fica).
 final class RenderGalleyPage extends RenderBox {
   /// Cria a página.
   RenderGalleyPage({
@@ -671,8 +734,10 @@ final class RenderGalleyPage extends RenderBox {
     required this._images,
     required PagePaintContext paint,
     this._overlays = const [],
+    this._marks,
     double devicePixelRatio = 1.0,
     this._language,
+    this._links,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio {
     _requestImages();
@@ -683,6 +748,7 @@ final class RenderGalleyPage extends RenderBox {
   DecodedImageCache _images;
   PagePaintContext _ownerContext;
   List<PageOverlay> _overlays;
+  MarksPainter? _marks;
   double _dpr;
   StreamSubscription<String>? _arrivals;
   PagePaintContext? _effective;
@@ -693,6 +759,8 @@ final class RenderGalleyPage extends RenderBox {
   PageContent? _semanticsOf;
   PageSemanticsData? _semantics;
   List<SemanticsNode> _imageNodes = const [];
+  PageLinkSemantics? _links;
+  List<SemanticsNode> _linkNodes = const [];
 
   /// A página pronta, ou `null`. Trocar por outra geração de cor só quando
   /// o dono já tem a nova pronta (N3): até lá, este mantém a antiga.
@@ -708,6 +776,16 @@ final class RenderGalleyPage extends RenderBox {
       markNeedsSemanticsUpdate();
     }
     markNeedsPaint();
+  }
+
+  /// Os links da página na semântica.
+  PageLinkSemantics? get links => _links;
+  set links(PageLinkSemantics? value) {
+    if (identical(value, _links)) return;
+    if (attached) _links?.removeListener(markNeedsSemanticsUpdate);
+    _links = value;
+    if (attached) _links?.addListener(markNeedsSemanticsUpdate);
+    markNeedsSemanticsUpdate();
   }
 
   /// Idioma do livro (o do rótulo da semântica).
@@ -759,6 +837,16 @@ final class RenderGalleyPage extends RenderBox {
     markNeedsPaint();
   }
 
+  /// Marcações e seleção.
+  MarksPainter? get marks => _marks;
+  set marks(MarksPainter? value) {
+    if (identical(value, _marks)) return;
+    if (attached) _marks?.removeListener(markNeedsPaint);
+    _marks = value;
+    if (attached) _marks?.addListener(markNeedsPaint);
+    markNeedsPaint();
+  }
+
   /// Densidade de pixels: o tamanho físico em que as imagens são pedidas.
   double get devicePixelRatio => _dpr;
   set devicePixelRatio(double value) {
@@ -786,12 +874,14 @@ final class RenderGalleyPage extends RenderBox {
     super.attach(owner);
     _listenImages();
     _listenOverlays();
+    _links?.addListener(markNeedsSemanticsUpdate);
   }
 
   @override
   void detach() {
     _unlistenImages();
     _unlistenOverlays();
+    _links?.removeListener(markNeedsSemanticsUpdate);
     super.detach();
   }
 
@@ -808,12 +898,14 @@ final class RenderGalleyPage extends RenderBox {
     for (final o in _overlays) {
       o.repaint?.addListener(markNeedsPaint);
     }
+    _marks?.addListener(markNeedsPaint);
   }
 
   void _unlistenOverlays() {
     for (final o in _overlays) {
       o.repaint?.removeListener(markNeedsPaint);
     }
+    _marks?.removeListener(markNeedsPaint);
   }
 
   /// Uma imagem chegou: os `Picture` guardados com ela saem (também os das
@@ -859,18 +951,20 @@ final class RenderGalleyPage extends RenderBox {
         return;
       }
       final geometry = _geometry ??= pageGeometryOf(s.content);
+      _fill(
+        canvas,
+        s.colors.pageBackground ??
+            (s.paintContext ?? _ownerContext).fallbackBackground,
+      );
+      _paintMarks(canvas, s, below: true);
       _layers(canvas, s, geometry, above: false);
       try {
         canvas.drawPicture(_pictures.pictureFor(s, _context));
       } on Object catch (e) {
-        _fill(
-          canvas,
-          s.colors.pageBackground ??
-              (s.paintContext ?? _ownerContext).fallbackBackground,
-        );
         _report(s, e, 'gravação');
       }
       _layers(canvas, s, geometry, above: true);
+      _paintMarks(canvas, s, below: false);
     } on Object catch (e) {
       // Nada escapa do `paint`.
       if (s != null) _report(s, e, 'página');
@@ -896,6 +990,22 @@ final class RenderGalleyPage extends RenderBox {
       } finally {
         canvas.restoreToCount(depth);
       }
+    }
+  }
+
+  void _paintMarks(Canvas canvas, PageSnapshot s, {required bool below}) {
+    final marks = _marks;
+    if (marks == null) return;
+    final depth = canvas.getSaveCount();
+    canvas.save();
+    try {
+      final range = drawnRangeOf(s.content);
+      if (range == null) return;
+      marks.paint(canvas, s.content, range.start, range.end, below: below);
+    } on Object catch (e) {
+      _report(s, e, 'marcações');
+    } finally {
+      canvas.restoreToCount(depth);
     }
   }
 
@@ -946,30 +1056,48 @@ final class RenderGalleyPage extends RenderBox {
     Iterable<SemanticsNode> children,
   ) {
     final data = _semantics;
-    if (data == null || data.images.isEmpty) {
+    final key = _snapshot?.key;
+    final links = data == null || key == null
+        ? const <PageLinkNode>[]
+        : _linksOf(key);
+    if (data == null || (data.images.isEmpty && links.isEmpty)) {
       _imageNodes = const [];
+      _linkNodes = const [];
       super.assembleSemanticsNode(node, config, children);
       return;
     }
+    final locale = localeOfLanguageTag(_language);
     try {
-      _imageNodes = pageImageNodes(
-        data,
-        localeOfLanguageTag(_language),
-        _imageNodes,
-      );
+      _imageNodes = pageImageNodes(data, locale, _imageNodes);
     } on Object {
       _imageNodes = const [];
     }
+    try {
+      _linkNodes = pageLinkNodes(links, locale, data.textDirection, _linkNodes);
+    } on Object {
+      _linkNodes = const [];
+    }
     node.updateWith(
       config: config,
-      childrenInInversePaintOrder: [...children, ..._imageNodes],
+      childrenInInversePaintOrder: [...children, ..._imageNodes, ..._linkNodes],
     );
+  }
+
+  /// Os links de [key] (vazia se a consulta falha: nada lança na
+  /// semântica).
+  List<PageLinkNode> _linksOf(PageKey key) {
+    try {
+      return _links?.linksOf(key) ?? const [];
+    } on Object {
+      return const [];
+    }
   }
 
   @override
   void clearSemantics() {
     super.clearSemantics();
     _imageNodes = const [];
+    _linkNodes = const [];
   }
 
   @override

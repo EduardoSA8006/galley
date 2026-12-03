@@ -399,22 +399,11 @@ final class PagePaintContext {
   final void Function(Object error, int itemIndex) onItemError;
 }
 
-/// Pinta [page] em [canvas] na página de [pageSize]: o fundo da página
-/// inteira, depois, recortados pela área de conteúdo (`page.clip`), os
-/// itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
-/// prontos). Cada item num `try`: uma exceção vai a
-/// [PagePaintContext.onItemError] e a pintura segue.
-///
-/// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
-/// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
-/// desloca itens, posições e `clip`), então itens e `clip` estão em
-/// coordenadas da página e não há deslocamento aqui — o conteúdo em
-/// (0, 0) da área de conteúdo já vem em (margem esquerda, margem de cima).
-void paintPage(
+/// Pinta o fundo da página (`ChapterColors.pageBackground` ou o fallback do
+/// tema) em [pageSize]. Fica fora do `Picture` de [paintPage].
+void paintPageBackground(
   ui.Canvas canvas,
-  PageContent page,
   ui.Size pageSize,
-  PagePaintParagraphs paragraphs,
   ChapterColors colors,
   PagePaintContext ctx,
 ) {
@@ -423,6 +412,30 @@ void paintPage(
     ui.Paint()
       ..color = ui.Color(colors.pageBackground ?? ctx.fallbackBackground),
   );
+}
+
+/// Pinta [page] em [canvas] na página de [pageSize]: recortados pela área
+/// de conteúdo (`page.clip`), os itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
+/// prontos). Cada item num `try`: uma exceção vai a
+/// [PagePaintContext.onItemError] e a pintura segue.
+///
+/// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
+/// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
+/// desloca itens, posições e `clip`), então itens e `clip` estão em
+/// coordenadas da página e não há deslocamento aqui — o conteúdo em
+/// (0, 0) da área de conteúdo já vem em (margem esquerda, margem de cima).
+///
+/// O fundo da página NÃO é pintado aqui: quem compõe a página chama antes
+/// [paintPageBackground], para que camadas por baixo do texto fiquem entre
+/// o fundo e este `Picture`.
+void paintPage(
+  ui.Canvas canvas,
+  PageContent page,
+  ui.Size pageSize,
+  PagePaintParagraphs paragraphs,
+  ChapterColors colors,
+  PagePaintContext ctx,
+) {
   final clip = page.clip;
   final left = _finite(clip.left);
   final top = _finite(clip.top);
@@ -478,6 +491,9 @@ final class _ItemPainter {
   final PagePaintContext ctx;
   final ui.Rect content;
 
+  /// As caixas cujos fundos já foram gravados nesta página.
+  final List<ui.Rect> _backgrounds = [];
+
   void paint(PaintItem item, int index) {
     switch (item) {
       case TextLinesItem():
@@ -532,6 +548,15 @@ final class _ItemPainter {
 
   // ------------------------------------------------------------ decoração
 
+  /// O fundo [argb] da caixa [box] é só o fundo da página: opaco, igual a
+  /// `colors.pageBackground` e sem fundo de caixa já gravado por baixo
+  /// dele (um cartão da cor da página dentro de um quadro colorido
+  /// continua pintado).
+  bool _onlyPageBackground(int argb, ui.Rect box) =>
+      argb >>> 24 == 0xFF &&
+      argb == colors.pageBackground &&
+      !_backgrounds.any((b) => b.overlaps(box));
+
   void _box(BoxDecorationItem item) {
     final r = item.rect;
     final outer = ui.Rect.fromLTWH(r.left, r.top, r.width, r.height);
@@ -550,7 +575,13 @@ final class _ItemPainter {
     );
     if (item.hasBackground) {
       final bg = colors.background(item.styleRef);
-      if (bg != null) {
+      // Fundo opaco da cor da página sobre a própria página: já pintado
+      // fora do `Picture` ([paintPageBackground], com a paleta desta
+      // geração). Gravá-lo de novo não muda nada à vista e cobriria as
+      // camadas de baixo (os fundos das marcações), como o `body` com o
+      // fundo do tema.
+      if (bg != null && !_onlyPageBackground(bg, outer)) {
+        _backgrounds.add(outer);
         final paint = ui.Paint()..color = ui.Color(bg);
         if (rounded) {
           canvas.drawRRect(outerR, paint);

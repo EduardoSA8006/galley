@@ -1,3 +1,8 @@
+// Cada teste faz `dart run bin/bench_runner.dart` (compila o catálogo e o
+// `galley` em JIT): sob carga, o primeiro passa dos 30 s padrão.
+@Timeout(Duration(minutes: 2))
+library;
+
 import 'dart:io';
 
 import 'package:galley_benchmark/src/corpus/synthetic.dart';

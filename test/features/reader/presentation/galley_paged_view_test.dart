@@ -11,6 +11,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
@@ -634,13 +635,23 @@ void main() {
         greaterThan(1),
       );
       expect(r.shown, [r.h.currentPage]);
-      final gestures = r.changes.where(
-        (c) => c.origin == PageChangeOrigin.gesture,
-      );
+      final gestures = [
+        for (final c in r.changes)
+          if (c.origin == PageChangeOrigin.gesture) c.page,
+      ];
+      // Cada arremesso anda uma página (a partir da mais próxima, quando
+      // pega a virada anterior no meio).
       expect(
         gestures.length,
         r.h.currentPage!.local + 4 * r.h.currentPage!.spine,
       );
+      // E os PageChanged(gesture) andam de uma em uma página até a atual.
+      var page = 1;
+      for (final g in gestures) {
+        expect((g - page).abs(), 1, reason: 'salto em $gestures');
+        page = g;
+      }
+      expect(page, r.h.state.page);
       await r.close();
     });
   });

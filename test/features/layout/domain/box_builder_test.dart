@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/document/domain/names.dart';
+import 'package:galley/src/features/layout/domain/box_builder.dart';
 import 'package:galley/src/features/layout/domain/box_tree.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
@@ -673,6 +675,77 @@ void main() {
       expect(layoutStyleHash(dark), layoutStyleHash(none));
       expect(layoutStyleHash(bigger), isNot(layoutStyleHash(none)));
       expect(layoutStyleHash(styledChapter(body)), layoutStyleHash(none));
+    });
+  });
+
+  group('fragmento', () {
+    BoxTree fragment(TestChapter c, BoxFragment f) => buildBoxTree(
+      c.document,
+      c.styled,
+      sink: const NullDiagnosticSink(),
+      fragment: f,
+    );
+
+    test('BoxFragment(root: p, skip: [(t, 0, 3)]) sobre <p>1. Texto</p> → '
+        'só Texto', () {
+      final c = chapter('<p>1. Texto</p><p>Outro</p>');
+      final tree = c.document.tree;
+      final p = tree.elementsNamed(Namespaces.xhtml, 'p').first;
+      final t = tree.firstChildOf(p);
+      final boxes = fragment(
+        c,
+        BoxFragment(root: p, skip: [(node: t, start: 0, end: 3)]),
+      );
+      expect(visibleText(c, boxes), 'Texto');
+      expect(boxes.root.node, p);
+    });
+
+    test('elemento de skip com end == -1 sai inteiro; faixa no meio corta o '
+        'texto', () {
+      final c = chapter('<p>Antes <a href="#x">Voltar</a> depois fim</p>');
+      final tree = c.document.tree;
+      final p = tree.elementsNamed(Namespaces.xhtml, 'p').single;
+      final a = tree.elementsNamed(Namespaces.xhtml, 'a').single;
+      final last = tree.nextSiblingOf(a);
+      final boxes = fragment(
+        c,
+        BoxFragment(
+          root: p,
+          skip: [(node: a, start: 0, end: -1), (node: last, start: 7, end: 11)],
+        ),
+      );
+      expect(visibleText(c, boxes), 'Antes  depois');
+    });
+
+    test('raiz com display: none (folha da editora) vira bloco; filho '
+        'display: none continua fora', () {
+      final c = chapter(
+        '<aside id="n"><p>Nota <span class="x">oculta</span> aqui</p></aside>',
+        css: 'aside{display:none} .x{display:none}',
+      );
+      final aside = c.document.tree.elementById('n')!;
+      expect(visibleText(c, c.boxes()), isEmpty);
+      final boxes = fragment(c, BoxFragment(root: aside));
+      expect(visibleText(c, boxes), 'Nota  aqui');
+      final root = boxes.root as BlockBox;
+      expect(root.node, aside);
+      expect(root.kind, BlockKind.block);
+    });
+
+    test('raiz li: sem marcador (list-style-type: none)', () {
+      final c = chapter('<ol><li id="e1">Nota de fim.</li></ol>');
+      final li = c.document.tree.elementById('e1')!;
+      final boxes = fragment(c, BoxFragment(root: li));
+      expect(visibleText(c, boxes), 'Nota de fim.');
+      for (final b in allBoxes(boxes.root)) {
+        if (b is BlockBox) expect(b.markerText, isNull);
+      }
+      expect(
+        boxesOf<InlineContentBox>(boxes.root)
+            .expand((b) => b.segments)
+            .whereType<GeneratedTextSegment>(),
+        isEmpty,
+      );
     });
   });
 }

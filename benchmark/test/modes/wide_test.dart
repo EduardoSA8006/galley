@@ -281,7 +281,11 @@ void main() {
           final real = conservationCheck(chapter, pages, diagnostics);
           // O primeiro capítulo "perde" 2 elementos.
           return path == 'c0.xhtml'
-              ? (violations: real.violations + 2, exceptions: real.exceptions)
+              ? (
+                  violations: real.violations + 2,
+                  exceptions: real.exceptions,
+                  textFailures: real.textFailures,
+                )
               : real;
         },
       ),
@@ -296,6 +300,9 @@ void main() {
     expect(seen['c1.xhtml'], contains('layout.oversizedContent'));
     expect(r.pagination.violations, 2);
     expect(r.pagination.violatingChapters, 1);
+    // O mini-EPUB conserva o texto de leitura nas páginas.
+    expect(r.pagination.textFailures, 0);
+    expect(report.textFailures, 0);
     expect(r.pagination.exceptions, greaterThan(0));
     expect(r.pagination.oversized, greaterThan(0));
     expect(report.booksWithViolations, 1);
@@ -312,6 +319,7 @@ void main() {
     expect(r.pages, greaterThan(0));
     expect(r.conservationChecked, r.styledDocuments);
     expect(r.conservationViolations, 0);
+    expect(r.pagination.textFailures, 0);
     expect(report.pages, r.pages);
     expect(report.summary(), contains('páginas'));
     final bmf = report.toBmf();

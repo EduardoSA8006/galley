@@ -7,6 +7,7 @@ import 'package:galley/galley.dart';
 
 import '../data/book_repository.dart';
 import '../domain/reader_settings.dart';
+import '../domain/saved_highlight.dart';
 
 /// Repositório de livros.
 final bookRepositoryProvider = Provider<BookRepository>(
@@ -64,6 +65,47 @@ class SavedPositionNotifier extends Notifier<Map<String, String>> {
   }
 }
 
+/// Destaques do leitor (só em memória; um app real gravaria em disco ou num
+/// banco). Aplicados ao `GalleyController.highlights` pelo
+/// [readerControllerProvider].
+final highlightsProvider =
+    NotifierProvider<HighlightsNotifier, List<SavedHighlight>>(
+      HighlightsNotifier.new,
+    );
+
+/// Dono da lista de [SavedHighlight].
+class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
+  int _next = 0;
+
+  @override
+  List<SavedHighlight> build() => const [];
+
+  /// Cria um destaque entre [start] e [end].
+  void add({
+    required DocumentPosition start,
+    required DocumentPosition end,
+    required HighlightStyle style,
+    required String text,
+  }) {
+    state = [
+      ...state,
+      SavedHighlight(
+        id: 'h${_next++}',
+        start: start,
+        end: end,
+        style: style,
+        text: text,
+      ),
+    ];
+  }
+
+  /// Remove o destaque [id].
+  void remove(String id) => state = [
+    for (final h in state)
+      if (h.id != id) h,
+  ];
+}
+
 /// O controller do leitor: criado ao entrar em `/reader`, descartado ao sair.
 ///
 /// Abre o livro na posição salva, repassa as configurações (preferências e
@@ -96,6 +138,9 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
       ..preferences = next.toPreferences()
       ..layout = next.toLayout();
   });
+  ref.listen(highlightsProvider, (_, next) {
+    controller.highlights = [for (final h in next) h.toHighlight()];
+  }, fireImmediately: true);
   // Sem `await`: o `open` espera o `GalleyReader` informar o tamanho.
   unawaited(
     controller

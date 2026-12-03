@@ -495,6 +495,9 @@ final class _Tracked implements MeasuredParagraph {
   @override
   List<LayoutRect> boxesFor(int start, int end) => inner.boxesFor(start, end);
   @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      inner.wordBoundaryAt(offset);
+  @override
   double get width => inner.width;
   @override
   double get height => inner.height;

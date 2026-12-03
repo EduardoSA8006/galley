@@ -41,6 +41,7 @@ import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -325,11 +326,122 @@ _Result _check(_Doc doc) {
     final bad = nonFinite(pages[i]);
     if (bad.isNotEmpty) res.problems.add('p$i não finito: ${bad.take(3)}');
   }
+  res.problems.addAll(_geometryProblems(pages, math.Random(doc.body.length)));
   final report = conservationOf(c, pages, sink.diagnostics);
   for (final v in report.violations) {
     res.conservation.add('${v.kind.name} n${v.node}: ${v.reason}');
   }
   return res;
+}
+
+/// Caracteres conferidos pela invariante de geometria (prova de que ela
+/// roda: um fuzz sem candidatos passaria em branco).
+int _geometryChecked = 0;
+
+/// Caracteres sorteados por documento na invariante de geometria.
+const int _geometrySamples = 20;
+
+/// Invariante de geometria (7a, Task 17; spec SP7 §8.2a/§10): para cada
+/// caractere visível sorteado, `positionAtPoint` no centro da caixa dele dá
+/// a posição do caractere no documento.
+///
+/// Sorteia até [_geometrySamples] páginas (com repetição) e, em cada uma,
+/// um caractere entre os candidatos: do documento (`SourceMap.fromDocument`,
+/// nem o hífen inserido, U+00AD, U+FFFC nem branco), de uma linha inteira
+/// dentro do recorte, com uma caixa só e finita cujo centro não cai sobre
+/// o trecho de outro parágrafo (sobreposição por margem negativa, float ou
+/// `inline-block`: aí o menor trecho vence por regra, e o caractere sob o
+/// ponto não é o sorteado). [rnd] é só da invariante: não mexe na geração
+/// dos documentos.
+List<String> _geometryProblems(List<PageContent> pages, math.Random rnd) {
+  final out = <String>[];
+  if (pages.isEmpty) return out;
+  final cache = <int, List<_Visible>>{};
+  for (var n = 0; n < _geometrySamples; n++) {
+    final i = rnd.nextInt(pages.length);
+    final candidates = cache[i] ??= _visibleChars(pages[i]);
+    if (candidates.isEmpty) continue;
+    final v = candidates[rnd.nextInt(candidates.length)];
+    _geometryChecked++;
+    final got = positionAtPoint(pages[i], v.x, v.y);
+    if (got != v.position) {
+      out.add(
+        'geometria p$i: caractere ${v.position} em (${v.x}, ${v.y}) deu '
+        '$got',
+      );
+    }
+  }
+  return out;
+}
+
+/// Um caractere visível: o centro da caixa e a posição dele no documento.
+typedef _Visible = ({double x, double y, DocumentPosition position});
+
+/// Os caracteres candidatos da invariante em [page] (ver
+/// [_geometryProblems]).
+List<_Visible> _visibleChars(PageContent page) {
+  final out = <_Visible>[];
+  final spine = page.start.spineIndex;
+  final clip = page.clip;
+  bool inClip(double x, double y) =>
+      x.isFinite &&
+      y.isFinite &&
+      x >= clip.left &&
+      x <= clip.right &&
+      y >= clip.top &&
+      y <= clip.bottom;
+  for (final item in page.items) {
+    if (item is! TextLinesItem) continue;
+    final pi = item.paragraph;
+    if (pi < 0 || pi >= page.paragraphs.length) continue;
+    final source = page.sourceOf(pi);
+    if (source == null) continue;
+    final m = page.paragraphs[pi];
+    final text = m.spec.text;
+    final map = source.map;
+    final last = item.firstLine + item.lineCount;
+    for (var l = item.firstLine; l < last; l++) {
+      if (l < 0 || l >= m.lineCount) continue;
+      final line = m.lineAt(l);
+      final top = item.dy + line.top;
+      final bottom = top + line.height;
+      if (!inClip(item.dx + line.left, top) ||
+          !inClip(item.dx + line.left + line.width, bottom)) {
+        continue;
+      }
+      for (var k = line.start; k < line.end && k < text.length; k++) {
+        final u = text.codeUnitAt(k);
+        if (u == 0xAD || u == 0xFFFC || (u >= 0xD800 && u <= 0xDFFF)) continue;
+        if (text.substring(k, k + 1).trim().isEmpty) continue;
+        if (source.hyphen && k == text.length - 1) continue;
+        final o = k - source.delta;
+        if (o < 0 || o >= map.length || !map.fromDocument(o)) continue;
+        final boxes = m.boxesFor(k, k + 1);
+        if (boxes.length != 1) continue;
+        final box = boxes.single;
+        if (!(box.width > 0.01 && box.height > 0.01)) continue;
+        final x = item.dx + box.left + box.width / 2;
+        final y = item.dy + box.top + box.height / 2;
+        if (!inClip(x, y) || y < top || y > bottom) continue;
+        final covered = page.positions.any(
+          (s) =>
+              s.paragraph != pi &&
+              spanShownOnPage(s, page) &&
+              s.rect.left <= x &&
+              x <= s.rect.right &&
+              s.rect.top <= y &&
+              y <= s.rect.bottom,
+        );
+        if (covered) continue;
+        out.add((
+          x: x,
+          y: y,
+          position: DocumentPosition(spine, map.nodeAt(o), map.nodeOffsetAt(o)),
+        ));
+      }
+    }
+  }
+  return out;
 }
 
 /// O mesmo documento no [BookPaginator] (margens 24 em volta da área de
@@ -702,6 +814,9 @@ void main() {
       'finitas', () async {
     final s = await summary();
     expect(s.failures, isEmpty, reason: s.failures.take(5).join('\n'));
+    // A invariante de geometria (`positionAtPoint` no centro do caractere)
+    // conferiu caracteres de fato.
+    expect(_geometryChecked, greaterThan(docs));
   }, timeout: const Timeout(Duration(minutes: 45)));
   test('fuzz de estilos extremos, $docs documentos: conservação de '
       'elementos', () async {

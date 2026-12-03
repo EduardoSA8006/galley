@@ -37,16 +37,20 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
-import 'package:meta/meta.dart' show experimental;
 
 /// Cria a fonte de capítulos de um livro (o worker).
 typedef ChapterSourceFactory = Future<ChapterSource> Function(
@@ -98,6 +102,7 @@ final class _Book {
     required this.scheduler,
     required this.store,
     required this.session,
+    required this.readings,
     required this.estimate,
     required this.pictures,
     required this.images,
@@ -113,6 +118,7 @@ final class _Book {
   final LayoutScheduler scheduler;
   final PageStore store;
   final ReaderSession session;
+  final ReadingCache readings;
   final EstimateJob estimate;
   final PagePictureCache pictures;
   final DecodedImageCache images;
@@ -139,6 +145,94 @@ final class _Book {
   final Map<int, LayoutConfig> configs = {};
 
   bool failed = false;
+
+  /// O que o `GalleyNoteView` usa deste livro.
+  late final NoteLayoutKit noteKit;
+}
+
+/// O que o `GalleyNoteView` usa do livro aberto (interno): a sessão (o
+/// cache de fragmentos, os links), o texto de leitura, o agendador do
+/// livro (as fatias da nota), a fonte (paletas), as imagens, a pintura, o
+/// relógio e os diagnósticos, e um paginador de um capítulo só montado
+/// com as mesmas dependências do livro ([paginatorFor]).
+@internal
+final class NoteLayoutKit {
+  NoteLayoutKit._({
+    required this.session,
+    required this.readings,
+    required this.scheduler,
+    required this.source,
+    required this.images,
+    required this.paintFactory,
+    required this.clock,
+    required this.sink,
+    required this.bookLanguage,
+    required this._colorGeneration,
+    required this._config,
+    required this._paginatorFor,
+  });
+
+  /// A sessão do livro.
+  final ReaderSession session;
+
+  /// O texto de leitura (a tabela de links do capítulo da nota).
+  final ReadingCache readings;
+
+  /// O agendador do livro: a nota é paginada e montada nas fatias dele.
+  final LayoutScheduler scheduler;
+
+  /// A fonte de capítulos (a paleta da nota depois de uma troca de tema).
+  final ChapterSource source;
+
+  /// O cache de imagens do livro.
+  final DecodedImageCache images;
+
+  /// A fábrica dos parágrafos de pintura.
+  final PaintParagraphFactory paintFactory;
+
+  /// O relógio das fatias.
+  final LayoutClock clock;
+
+  /// Os diagnósticos do controller.
+  final DiagnosticSink sink;
+
+  /// Idioma do livro (`dc:language`).
+  final String? bookLanguage;
+
+  final int Function() _colorGeneration;
+  final LayoutConfig Function() _config;
+  final BookPaginator Function(NoteFragment, LayoutConfig) _paginatorFor;
+
+  /// A geração de cor da loja (0 até a primeira troca só de tema).
+  int get colorGeneration => _colorGeneration();
+
+  /// A configuração de layout do livro (a da vista na tela).
+  LayoutConfig get config => _config();
+
+  /// Um paginador de um capítulo só (o fragmento de [fragment]) com
+  /// [config], sobre as dependências do livro (medidor, hifenização,
+  /// fontes, recursos e tamanhos das imagens pelo worker). As margens do
+  /// `@page` da editora não valem na nota (só as de [config]).
+  BookPaginator paginatorFor(NoteFragment fragment, LayoutConfig config) =>
+      _paginatorFor(fragment, config);
+}
+
+/// [input] sem as margens do `@page` (a nota não é uma página do livro).
+ChapterInput _withoutPageMargins(ChapterInput input) {
+  final known = input.summary ?? ChapterSummary.of(input);
+  return ChapterInput(
+    document: input.document,
+    styled: input.styled,
+    boxes: input.boxes,
+    colors: input.colors,
+    styleEpoch: input.styleEpoch,
+    summary: ChapterSummary(
+      styleHash: known.styleHash,
+      nodeCount: known.nodeCount,
+      pageMargins: null,
+      rootFontSize: known.rootFontSize,
+    ),
+  );
 }
 
 /// Tentativas seguidas de aplicar preferências/layout que caem sem ser
@@ -462,6 +556,7 @@ class GalleyController extends ChangeNotifier
       schedule: scheduler.addIdleWork,
       onEstimate: scheduler.estimatesChanged,
     );
+    final readings = ReadingCache(source);
     final session = ReaderSession(
       paginator: paginator,
       scheduler: scheduler,
@@ -471,7 +566,12 @@ class GalleyController extends ChangeNotifier
       onStateChanged: () => _onSessionState(token),
       onViewChanged: _engine.viewChanged,
       sink: _sink,
+      readings: readings,
+      onSelectionChanged: (s) => _onSelection(token, s),
+      chapters: source,
+      releaseEpoch: source is SupervisedChapterSource ? source.release : null,
     );
+    session.highlights = _highlights;
     final b = _book = _Book(
       token: token,
       book: book,
@@ -480,6 +580,7 @@ class GalleyController extends ChangeNotifier
       scheduler: scheduler,
       store: store,
       session: session,
+      readings: readings,
       estimate: estimate,
       pictures: pictures,
       images: images,
@@ -488,12 +589,54 @@ class GalleyController extends ChangeNotifier
       environment: environment,
     );
     b.configs[0] = config;
+    b.noteKit = NoteLayoutKit._(
+      session: session,
+      readings: readings,
+      scheduler: scheduler,
+      source: source,
+      images: images,
+      paintFactory: _deps.paintFactory ?? const FlutterPaintParagraphFactory(),
+      clock: clock,
+      sink: _sink,
+      bookLanguage: book.metadata.languages.firstOrNull,
+      colorGeneration: () => store.colorGeneration,
+      config: () => _engine.shownLayoutConfig ?? paginator.config,
+      paginatorFor: (fragment, noteConfig) => BookPaginator(
+        chapterCount: 1,
+        provider: (_) async {
+          final spine = fragment.target.spineIndex;
+          try {
+            await pool.ensure(await source.languages(spine));
+          } on Object {
+            // Sem os idiomas: a nota sai sem hifenizar neles.
+          }
+          return _withoutPageMargins(fragment.input);
+        },
+        measurer: measurer,
+        config: noteConfig,
+        resources: source.resource,
+        imageSizes: (paths, _) => source.imageSizes(paths.toList()),
+        hyphenators: pool.lookup,
+        bookLanguage: book.metadata.languages.firstOrNull,
+        direction: book.spine.direction,
+        sink: _sink,
+        clock: clock,
+        fonts: FontRegistry(
+          _deps.fontLoader ?? const FlutterFontLoader(),
+          source.resource,
+          sink: _sink,
+          cache: _deps.fontCache ?? FontLoadCache.process,
+          digest: source.digest,
+        ),
+      ),
+    );
     b.subscriptions
       ..add(source.diagnostics.listen((d) => _onWorkerDiagnostic(token, d)))
       ..add(session.events.listen(_forward));
     _engine.install(
       ReaderEngineParts(
         session: session,
+        readings: b.readings,
         pages: store,
         pictures: pictures,
         images: images,
@@ -505,6 +648,11 @@ class GalleyController extends ChangeNotifier
         layoutChanges: scheduler.changes,
       ),
     );
+  }
+
+  void _onSelection(int token, ReaderSelection? selection) {
+    if (_stale(token)) return;
+    _selection.value = selection;
   }
 
   void _forward(ReaderEvent e) {
@@ -567,11 +715,13 @@ class GalleyController extends ChangeNotifier
     final b = _book;
     _book = null;
     if (b == null) return;
+    _selection.value = null;
     _engine.install(null);
     for (final s in b.subscriptions) {
       unawaited(s.cancel());
     }
     b.session.dispose();
+    b.readings.dispose();
     b.scheduler.dispose();
     b.store.dispose();
     // Depois da loja (que solta as retenções): os parágrafos medidos saem.
@@ -600,7 +750,6 @@ class GalleyController extends ChangeNotifier
   /// se o ponto não cai em página alguma (entre as páginas do lado a lado,
   /// fora da área) ou a página não tem texto. Com o livro fechado ou o
   /// controller descartado, devolve `null` (não lança).
-  @experimental
   DocumentPosition? positionAt(Offset viewportPoint) =>
       _book?.session.positionAt(viewportPoint);
 
@@ -608,9 +757,113 @@ class GalleyController extends ChangeNotifier
   /// coordenadas da área do `GalleyReader` (no lado a lado, as da página da
   /// direita vêm deslocadas por `pageWidth + spreadGap`). Intervalo fora das
   /// páginas visíveis, livro fechado ou controller descartado: lista vazia.
-  @experimental
   List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
       _book?.session.rectsFor(start, end) ?? const [];
+
+  // ------------------------------------------------------------ marcações
+
+  List<Highlight> _highlights = const [];
+
+  /// As marcações desenhadas pelo Galley (spec §8.4), na ordem dada (a
+  /// última fica por cima e é a primeira de um `HighlightTapped`).
+  List<Highlight> get highlights => _highlights;
+
+  /// Troca a lista inteira de marcações (o único jeito de mudá-las). Cada
+  /// uma fica no capítulo do início: um fim em outro capítulo é cortado
+  /// no fim do capítulo, e uma posição fora do texto vai ao ponto visível
+  /// mais próximo — os dois com `reading.positionOutOfText`, uma vez por
+  /// marcação, quando o capítulo é carregado. Só as camadas repintam.
+  set highlights(List<Highlight> value) {
+    if (_disposed) return;
+    _highlights = List.unmodifiable(value);
+    _book?.session.highlights = _highlights;
+  }
+
+  // ------------------------------------------------------------ seleção
+
+  /// Não é descartado no [dispose]: um ouvinte do app pode sair depois do
+  /// controller.
+  final ValueNotifier<ReaderSelection?> _selection = ValueNotifier(null);
+
+  /// A seleção de texto corrente (spec §8.3), ou `null`: as pontas, o texto
+  /// de leitura entre elas, o retângulo âncora (a união das caixas
+  /// visíveis da seleção, em coordenadas do `GalleyReader`; [Rect.zero] se
+  /// nada dela está na tela, recalculado quando as páginas na tela mudam)
+  /// e se o usuário ainda a ajusta. A seleção nunca atravessa capítulos e
+  /// sobrevive a repaginação, tema e rotação; fechar o livro a limpa.
+  ValueListenable<ReaderSelection?> get selection => _selection;
+
+  /// Seleciona de [start] a [end] (em qualquer ordem), no capítulo do
+  /// início: um fim em outro capítulo para no fim do capítulo, e uma
+  /// posição fora do texto vai ao ponto visível mais próximo — os dois com
+  /// `reading.positionOutOfText`. Se o texto do capítulo não está no raiz,
+  /// [selection] muda quando ele chega do worker. Sem livro aberto, nada
+  /// acontece; [start] num capítulo fora do spine → [ArgumentError].
+  void select(DocumentPosition start, DocumentPosition end) {
+    final b = _book;
+    if (_disposed || b == null) return;
+    final first = start <= end ? start : end;
+    if (first.spineIndex < 0 || first.spineIndex >= b.book.spine.items.length) {
+      throw ArgumentError.value(first, 'start', 'capítulo fora do spine');
+    }
+    b.session.select(start, end);
+  }
+
+  /// Limpa a seleção.
+  void clearSelection() => _book?.session.clearSelection();
+
+  /// O texto de leitura entre [start] e [end] (em qualquer ordem), para o
+  /// app conferir o trecho de uma marcação salva. Pede o texto do capítulo
+  /// ao worker se ele não está no raiz.
+  ///
+  /// - [start] e [end] em capítulos diferentes → [ArgumentError], já na
+  ///   chamada (um intervalo nunca atravessa capítulos).
+  /// - Controller descartado ou livro fechado, antes ou durante →
+  ///   [BookClosedException].
+  Future<String> textBetween(DocumentPosition start, DocumentPosition end) {
+    if (start.spineIndex != end.spineIndex) {
+      throw ArgumentError(
+        'textBetween: início e fim em capítulos diferentes ($start, $end)',
+      );
+    }
+    final b = _book;
+    if (_disposed || b == null) {
+      return Future.error(const BookClosedException());
+    }
+    final spine = start.spineIndex;
+    if (spine < 0 || spine >= b.book.spine.items.length) {
+      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+    }
+    return _textBetween(b, start, end);
+  }
+
+  Future<String> _textBetween(
+    _Book b,
+    DocumentPosition start,
+    DocumentPosition end,
+  ) async {
+    final spine = start.spineIndex;
+    final ChapterReading reading;
+    try {
+      reading = await b.readings.get(spine);
+    } on BookClosedException {
+      rethrow;
+    } on Object {
+      if (_disposed || !identical(_book, b)) throw const BookClosedException();
+      rethrow;
+    }
+    if (_disposed || !identical(_book, b)) throw const BookClosedException();
+    // Posições salvas antes da 7a (`(br, 1)`): `(elemento, 0)` (regra [A]).
+    final tree = b.paginator.treeOf(spine);
+    var a = start;
+    var z = end;
+    if (tree != null) {
+      a = normalizeElementOffset(a, tree);
+      z = normalizeElementOffset(z, tree);
+    }
+    final clamped = clampToChapter(a, z, reading.text);
+    return reading.text.textBetween(clamped.start, clamped.end);
+  }
 
   /// Vai para [position] (conferida com o spine como no [open]).
   Future<void> goTo(DocumentPosition position) {
@@ -984,6 +1237,16 @@ GalleyController debugGalleyController({
 /// O motor de [c] para os widgets do leitor.
 @internal
 ReaderEngine readerEngineOf(GalleyController c) => c._engine;
+
+/// [c] já foi descartado (o motor dele não aceita mais ouvintes).
+@internal
+bool readerControllerDisposed(GalleyController c) => c._disposed;
+
+/// O que o `GalleyNoteView` usa do livro aberto em [c] (`null` sem livro
+/// ou com o controller descartado).
+@internal
+NoteLayoutKit? readerNoteKitOf(GalleyController c) =>
+    c._disposed ? null : c._book?.noteKit;
 
 /// O paginador do livro aberto em [c] (testes e benchmark).
 @visibleForTesting
