@@ -446,7 +446,8 @@ Margem negativa interna (onda A2 da área A):
 ## SP6 — Render e API
 
 Cada grupo diz o que ficou e o que fazer. Os itens vêm das revisões das
-tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
+tasks 1–25 do SP6 (PR #9; os relatórios não são versionados, e cada item
+aqui se explica sozinho).
 
 **Decisões e escopo**
 - **Compatibilidade visual com o Chromium** (spec pai §6 e §8) não entrou no
@@ -753,9 +754,8 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 ## SP7 — Recursos de leitura (7a)
 
 Seleção, marcações, notas de rodapé e texto em ordem de leitura. Os itens vêm
-dos relatórios e revisões das tasks da 7a
-(`.superpowers/sdd/2026-12-02-galley-sp7a-leitura/`). A 7b (busca e TTS) tem
-plano próprio.
+dos relatórios e revisões das tasks da 7a (não versionados; cada item aqui
+se explica sozinho). A 7b (busca e TTS) tem plano próprio.
 
 **Decisões e escopo**
 - **Destaque por baixo de um fundo de caixa:** fundos de caixa
@@ -776,11 +776,22 @@ plano próprio.
   passagem do livro inteiro antes da primeira página. Ela continua abrindo
   no popup pelo toque.
 - **Classificação de notas no toque:** a heurística roda no worker só
-  quando o leitor toca a chamada. Latência medida em `render/note-open` (do
-  toque ao fragmento pintado): 54 ms a frio e p50 de 66,5 ms, abaixo do
-  limite de 100 ms; o número é quantizado pelo vsync (de 2 a 4 quadros de
-  ~16,7 ms) e não distingue ganhos menores que um quadro. Sem cancelamento
-  real no worker: um pedido de nota por vez, e o último toque vence.
+  quando o leitor toca a chamada. Latência do toque ao fragmento pintado,
+  abaixo do limite de 100 ms nos dois casos:
+  - `render/note-open` (nota no mesmo capítulo, já retido no worker): 53
+    a 54 ms a frio; o p50 de 66,5 ms retoca a mesma chamada, que sai do
+    cache de fragmentos da sessão, então mede cache + layout + quadros, não
+    o worker;
+  - `render/note-open-other-file` (notas de fim num arquivo de ~250 KiB
+    fora da janela de leitura, cada toque numa chamada diferente, cada um
+    indo ao worker): 91 ms a frio (lê e casa o arquivo); p50 de 65,8 ms nas
+    seguintes, porque o worker guarda o último arquivo de notas (sem esse
+    cache, 82,6 ms: o arquivo inteiro era relido e recasado a cada toque).
+  O número é quantizado pelo vsync (de 2 a 5 quadros de ~16,7 ms) e não
+  distingue ganhos menores que um quadro. O fragmento ainda leva o
+  `DocumentTree` e o `StyledDocument` do arquivo de notas inteiro ao raiz
+  (o desenho de cópia herdado do SP5/SP6). Sem cancelamento real no
+  worker: um pedido de nota por vez, e o último toque vence.
 - **Papéis `noteRef` do `ReadingText` aproximados:** o papel vem da chamada
   semântica ou do texto curto em sobrescrito, sem conferir o alvo nem o
   link de volta como a classificação do toque faz. Basta para a 7a; a 7b
@@ -859,11 +870,11 @@ plano próprio.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **`runner_test` "harness/noop"** (benchmark): ~29 s contra o limite
-  padrão de 30 s, porque cada teste faz `dart run bin/bench_runner.dart`
-  (compila o catálogo e o `galley` em JIT, 4 a 5 s isolado). Proposta:
-  `@Timeout(Duration(minutes: 2))` já, e depois compilar o runner uma vez
-  no `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
+- **`runner_test` lento** (benchmark): cada teste faz `dart run
+  bin/bench_runner.dart` (compila o catálogo e o `galley` em JIT, 4 a 5 s
+  isolado; o "harness/noop" chegou a ~29 s sob carga). O arquivo já tem
+  `@Timeout(Duration(minutes: 2))`. Proposta: compilar o runner uma vez no
+  `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
 - **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
   listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
   `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
@@ -875,7 +886,7 @@ plano próprio.
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
   das demais: `document` 410 e `layout` 140 (muda o checksum).
 
-**Minors adiados** (um por linha; detalhes na revisão de cada task)
+**Minors adiados** (um por linha, com o efeito)
 - T1: `_release` supõe `session.turn` síncrono (um pedido pendente somaria
   `pos` duas vezes); zerar `pos` sempre ou pedir num `turn` só.
 - T1: `_release` com ~115 linhas e cinco ramos; extrair a decisão "base +
@@ -956,19 +967,24 @@ plano próprio.
 - T13: `engine.selectionColor` notifica durante o `build`.
 - T13: falta teste de troca de tema na sobrevivência da seleção.
 - T14: a virada pela borda pode sair do capítulo com
-  `pagesLeftInChapter == null`.
-- T14: o tempo da borda conta durante a animação da virada.
-- T14: tocar a alça sem arrastar faz `isAdjusting` piscar.
-- T14: `ContentTaps.handle` engole exceções sem relatar em debug.
-- T14: o roteador de toques é montado em dois lugares.
-- T14: alças em texto RTL usam `rects.first.left`/`rects.last.right`.
-- T14: o ticker da autorrolagem segue por quadro com a ponta presa.
+  `pagesLeftInChapter == null` (última página de um capítulo ainda não
+  indexado por inteiro): a página vai ao capítulo seguinte, contra o §8.3;
+  a ponta da seleção fica certa.
+- T14: o tempo da borda conta durante a animação da virada: a virada
+  seguinte pode vir menos de 500 ms depois de a página assentar (não armar
+  o timer com a vista em movimento).
+- T14: tocar a alça sem arrastar faz `isAdjusting` piscar (o menu do app
+  pisca); entrar em ajuste só no primeiro movimento.
+- T14: `ContentTaps.handle` engole exceções sem relatar em debug (um erro
+  de programação num estágio passa em silêncio).
+- T14: o roteador de toques é montado em dois lugares (paginada e
+  rolagem): um estágio novo precisa entrar nos dois.
+- T14: o ticker da autorrolagem segue por quadro com a ponta presa (custo
+  desprezível; poderia parar até o dedo sair da zona).
 - T14: faltam testes do long-press com texto fora do cache, da contagem de
   eventos na autorrolagem, da autorrolagem para cima e da borda em RTL.
 - T15: `_noteInFlight` sem prazo próprio (depende de o worker falhar os
   pedidos ao morrer); comentar.
-- T15: `_linkNodesOf` sem `try` na rolagem derruba a faixa inteira da
-  semântica.
 - T15: link só com imagem e sem `alt` não vira nó de semântica;
   `linkTargetMissing` do raiz sai sem `location`.
 - T15: qualquer chegada de texto pede `markNeedsSemanticsUpdate` em todas as
@@ -1122,8 +1138,7 @@ Organização e testes:
   - o app de exemplo não trata `ReaderOpening` nem `ReaderFailed`: um EPUB
     inválido deixa a tela vazia, e a referência do readlivra não mostra o
     caminho de erro (uma faixa simples em `reader_page.dart` basta).
-- **Atritos para a 1.0** (app de exemplo da 7a, revisão da Task 18 em
-  `.superpowers/sdd/2026-12-02-galley-sp7a-leitura/task-18-review.md`),
+- **Atritos para a 1.0** (app de exemplo da 7a, revisão da Task 18),
   resolver documentando ou mudando a API:
   - não há API para achar a chamada de nota nem os links de uma página: o
     teste do exemplo varre `positionAt`/`rectsFor` por pixels e escolhe a
@@ -1142,8 +1157,9 @@ Organização e testes:
   - o espaço de coordenadas do `anchorRect` (o mesmo `Stack` do
     `GalleyReader`) só está dito no exemplo, não no dartdoc da API;
   - o toque de nota é assíncrono (worker) e o exemplo não dá retorno entre
-    o toque e a folha (latência em `render/note-open`: 54 a 67 ms, ver
-    "SP7 — Recursos de leitura");
+    o toque e a folha (latência em `render/note-open` e
+    `render/note-open-other-file`: 53 a 91 ms, ver "SP7 — Recursos de
+    leitura");
   - o exemplo descarta o `ValueNotifier` da nota no `whenComplete` do pop,
     antes de a folha terminar a animação de saída (hoje não quebra; padrão
     frágil para um exemplo de referência).
