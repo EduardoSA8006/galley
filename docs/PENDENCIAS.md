@@ -282,7 +282,9 @@ Texto e medidor:
   capítulo) o risco é ~1e-9 por consulta; num
   cache em disco (fora do SP6), usar 64 bits ou guardar a chave inteira.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
-  pontuação acima de U+00C0; `text-transform` sem expansão do `ß`.
+  pontuação acima de U+00C0; `text-transform` só expande o `ß` (→ `SS`);
+  as outras expansões do SpecialCasing (`ﬁ`, `ŉ`, `ΐ`…) seguem o mapeamento
+  simples.
 - Testes faltando do parágrafo em linha (Task 5): `lang` do elemento
   prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
   `vw`/`vh` em linha.
@@ -480,22 +482,22 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 - A paleta que falha usa `reader.paintFailed` (warning); talvez mereça código
   próprio, assim como o `StateError` de época descartada.
 
-**Geometria e ganchos do SP7** (`positionAt`, `rectsFor`, `PageOverlay`,
-`PageGeometry`, todos `@experimental`)
-- U+00AD original (`hyphens: manual`) conta como inserido no
-  `positionAt`/`rectsFor`. Resolver no SP7, quando o domínio souber distinguir.
-- `text-transform` que muda o tamanho (`ß` → `SS`) desalinha o mapeamento
-  posição ↔ texto (2 caracteres no parágrafo, 1 no nó).
-- `<br>`: o ponto depois dele pode dar `(br, 1)` em vez de `(br, 0)`; falta
-  o tipo do nó no domínio.
-- Bidi: `offsetAt` e o agrupamento por `textStart` supõem ordem visual igual à
-  lógica; sem teste bidi/RTL. `inline-block` aninhado: trecho do texto interno
-  e da linha externa só se desempatam por área.
+**Geometria e ganchos do SP7** (`positionAt` e `rectsFor` estáveis desde a
+7a; `PageOverlay` e `PageGeometry` seguem `@experimental`)
+- `inline-block` aninhado: o trecho do texto interno e o da linha externa só
+  se desempatam por área (o de menor área vence). Fica porque acerta o caso
+  comum (o interno é o menor) e um desempate pela árvore exigiria guardar o
+  aninhamento dos trechos na página, que hoje é plana.
 - Faixas extras no `PageIndex` com HTML indentado: medir.
-- `positionAt`/`rectsFor`: sem teste RTL nem intervalo em duas páginas;
-  geometria velha depois de o `GalleyReader` sair da árvore; `pageGeometryOf`
-  sem cache dentro do `positionAt`; a faixa da rolagem pode ser mais estreita
-  que a viewport; só translada (sem escala nem rotação de transição).
+- `positionAt`/`rectsFor` na rolagem: a faixa pode ser mais estreita que a
+  viewport, e um ponto fora dela dá `null`. Fica porque, entre faixas e nas
+  margens, não há texto a apontar; só muda se um app precisar do ponto mais
+  próximo.
+- A geometria das vistas só translada: durante uma transição que gira ou
+  escala a página, `positionAt` vale para a página parada (doc do método).
+  Fica porque as transições do pacote só transladam e a seleção espera a
+  página assentar; uma transição do app com escala precisaria registrar a
+  matriz da página.
 - Na rolagem sem a vista, a posição publicada é a âncora pedida (ex.:
   `(6,0,0)` de um `goToSpine`), que pode vir antes do primeiro trecho da faixa.
 - Navegação: `ReaderChapter.tocEntry` é a entrada mais funda com o `path`
@@ -511,8 +513,8 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
 
 **Vistas (paginada e rolagem)**
 - Paginada: solavanco quando o gesto completa com um pedido do app esperando
-  layout ou com par incompleto do lado a lado (a vista anima de volta); pegar
-  a página no meio da animação salta para o fim; uma vizinha que fica pronta
+  layout ou com par incompleto do lado a lado (a vista anima de volta); uma
+  vizinha que fica pronta
   no meio de um arraste resistido troca a resistência pelo progresso cheio;
   `_GalleyReaderState` e `GalleyPagedView` reconstroem os dois na
   notificação, e a paginada reconstrói a árvore inteira (semântica, gestos,
@@ -524,11 +526,8 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   `_backgroundOf`.
 - Rolagem: rolagem rápida com a página atual de outro capítulo (posição vira
   `(capítulo, 0, 0)` até o alvo ficar pronto); custo do `_sync`; hit testing
-  com faixa menor que a área; agendamento do próximo capítulo implícito;
-  toque que para um fling dispara `onTap` (incomoda no app: as barras
-  alternam ao parar a rolagem; atacar no começo do SP7); o teste do tap não
-  confere
-  `reportInteraction`. Só rolagem vertical para baixo.
+  com faixa menor que a área; agendamento do próximo capítulo implícito. Só rolagem vertical para
+  baixo.
 - Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; mudar a
   densidade de pixels não pede as imagens de novo às páginas montadas; uma
   imagem 4096² ocupa sozinha o teto de 64 MB do cache; um timeout transitório
@@ -751,6 +750,277 @@ tasks 1–25 (relatórios em `.superpowers/sdd/2026-12-01-galley-sp6-render/`).
   + `fileHash`/edição + JSON da posição + `progress` + `updatedAt`/`deviceId`;
   marcações do SP7 = par de posições + `fileHash` + trecho de texto.
 
+## SP7 — Recursos de leitura (7a)
+
+Seleção, marcações, notas de rodapé e texto em ordem de leitura. Os itens vêm
+dos relatórios e revisões das tasks da 7a
+(`.superpowers/sdd/2026-12-02-galley-sp7a-leitura/`). A 7b (busca e TTS) tem
+plano próprio.
+
+**Decisões e escopo**
+- **Destaque por baixo de um fundo de caixa:** fundos de caixa
+  (`BoxDecorationItem`) continuam no `Picture` e cobrem um destaque pintado
+  por baixo do texto (texto em caixa sombreada). Uma caixa opaca na cor da
+  página sai do `Picture` (o fundo da página já foi pintado fora dele), mas
+  só quando nenhum fundo já gravado na página a intersecta, para preservar
+  caixas aninhadas; nos outros casos o destaque fica coberto. Raro: um fundo
+  na cor da página por cima de uma imagem deixaria a imagem aparecer. Se
+  incomodar, pintar os destaques de baixo dentro do `Picture`, entre o fundo
+  da caixa e o texto.
+- **Seleção e marcação por leitor de tela:** fora da 7a. O Flutter não tem
+  um caminho bom para seleção num `RenderObject` próprio sem
+  `SemanticsConfiguration.textSelection` com campo editável. Os links e as
+  chamadas de nota já são nós de semântica.
+- **Nota referida só de outro arquivo fica no fluxo:** a convenção de nota
+  de rodapé é o mesmo documento, e decidir entre arquivos exigiria uma
+  passagem do livro inteiro antes da primeira página. Ela continua abrindo
+  no popup pelo toque.
+- **Classificação de notas no toque:** a heurística roda no worker só
+  quando o leitor toca a chamada. Latência medida em `render/note-open` (do
+  toque ao fragmento pintado): 54 ms a frio e p50 de 66,5 ms, abaixo do
+  limite de 100 ms; o número é quantizado pelo vsync (de 2 a 4 quadros de
+  ~16,7 ms) e não distingue ganhos menores que um quadro. Sem cancelamento
+  real no worker: um pedido de nota por vez, e o último toque vence.
+- **Papéis `noteRef` do `ReadingText` aproximados:** o papel vem da chamada
+  semântica ou do texto curto em sobrescrito, sem conferir o alvo nem o
+  link de volta como a classificação do toque faz. Basta para a 7a; a 7b
+  (TTS que pula a chamada, busca) deve decidir se usa a classificação
+  completa.
+- **Calibração da heurística de notas** (Task 8,
+  `benchmark/tool/calibrate_notes.dart`, só agregados):
+  - corpus privado: 14 livros (11 EPUB 3, 3 EPUB 2), 0 chamadas positivas,
+    0 `sup` e 0 marcas de nota, 33 links internos com fragmento, 17
+    negativos; não há o que calibrar;
+  - corpus público (cache do `wide`, 300 livros do Gutenberg, nada baixado):
+    0 positivos semânticos; com o gabarito de apoio (`--proxy`: texto curto,
+    sobrescrito e link de volta), 1.938 positivos e 2.530 negativos (alvo em
+    título ou `nav`); precisão de 100% em toda a grade; revocação de 94,9%
+    (alvo ≤ 800), 98,9% (≤ 1.500) e 99,6% (≤ 3.000), igual para chamada de
+    3, 4 ou 5 caracteres; `class` com "note" não mudou nada;
+  - valores: `kNoteMaxTargetChars = 3000` (calibrado) e
+    `kNoteMaxRefChars = 4` (a grade não distingue 3, 4 e 5; 3 rejeitaria
+    "[12]");
+  - ressalva: o gabarito de apoio usa os sinais da própria regra, e os
+    negativos saem pela estrutura, então só o limiar do alvo é de fato
+    medido e a precisão de 100% pouco informa (um link comum com alvo de
+    1.500 a 3.000 caracteres não é medido). Recalibrar com um corpus que
+    tenha notas EPUB 2 marcadas à mão.
+
+**Desempenho e tamanho**
+- **Regressões do gate de instruções da 7a** (Task 19, contra a `main`
+  `e427fee`): 12 `layout/*` acima de 0,5%. O pior é `layout/table-large`
+  com +1,53%; depois `spine-hm-tables` +1,25%, `spine-hm-cjk` +0,84%,
+  `spine-hm-images` +0,81%, `spine-hm-epub2-ncx` +0,71%,
+  `fragment-many-breaks` +0,69%, `spine-hm-typography` +0,66%,
+  `spine-hm-fonts-idpf` +0,61%, `spine-hm-rtl-bidi` +0,61%,
+  `spine-hm-fonts-adobe` +0,59%, `spine-hm-publisher-css` +0,57% e
+  `steps-4ms` +0,50% (`chapter-large-256kib` +0,498%, no limite). Causa
+  provável: o `SourceMap` guardado na página, com um `ParagraphSource` por
+  parágrafo e a lista `sources` paralela (`0661a52`); o `78c5d60` recuperou
+  de 0,03 a 0,17 ponto percentual. No `spine-hm-tables`, cerca de 0,8 ponto
+  percentual vem do `FakeTextMeasurer` (`265fe68`), que não existe na
+  produção. Vai para a **rodada de otimização pós-SP7** já definida pelo
+  usuário: compartilhar ou memoizar o `ParagraphSource` por (mapa, delta,
+  hífen), ou guardar em listas paralelas de inteiros, sem mudar a saída. No
+  tempo (A/B), nenhum IC inteiro acima de +5%.
+- **Custo da leitura no worker** (Tasks 6, 9 e 19): a abertura do worker
+  custa +3,6% a +4,1% em instruções (`linkPass` + `ReadingText`,
+  `reading/worker-open-hm` contra `-base`). O `restyle` que refaz o texto
+  custaria +12,6%; conferindo e reaproveitando o texto quando a estrutura
+  não muda, fica em +1,6% (`-reuse`). `reading/text-build-large`: ~33 ms
+  nativos por ciclo para 1 MiB. A Task 7 (notas fora do fluxo) mediu ≈ 0
+  (+0,055% em `spine-hm-tables`, +0,012% em `spine-hm-typography`).
+- **Memória do `SourceMap`** (Task 2): tetos `kMaxWindowSourceMapBytes =
+  11.029` (medido 8.823 no paginado, 200 páginas) e
+  `kMaxSpreadWindowSourceMapBytes = 11.539` (medido 9.231 no lado a lado).
+  O teste não cobre a rolagem, em que o capítulo preso retém os mapas de
+  todos os parágrafos (até `kScrollHoldMaxParagraphs`), nem conta o
+  `ParagraphSource` e as listas `sources` (só os arranjos tipados).
+- **RSS** (Tasks 9 e 19, `render/rss`, xvfb): +7,8 MiB depois de abrir e
+  +25,4 MiB depois das 100 viradas (máximo +18,6 MiB); a Task 9 viu +14 MiB
+  depois de abrir, sob carga. Causa provável: os caches novos
+  (`ReadingCache`, links, geometria em cache). Confirmar com mais
+  execuções numa máquina quieta antes de agir; se se confirmar, baixar o
+  limite do `ReadingCache`.
+- **Tamanho do APK** (Task 19, job `size` local): a diferença com e sem
+  Galley subiu de 2.556.204 B para 3.080.492 B (+512 KiB exatos, provável
+  alinhamento do `libapp.so`). A `main` já estava acima do teto de 2 MiB
+  (ver SP6, "Tamanho"). Parte do aumento é o `with_galley` usar agora
+  seleção e `GalleyNoteView` (código que antes saía no tree-shaking), e
+  parte pode ser framework (`StreamBuilder`, `Stack`) que o
+  `without_galley` não tem.
+- **Seleção** (`render/selection-drag`): consulta (`positionAt` +
+  `rectsFor`) p50 de 0,04 a 0,05 ms, `select` p50 0,03 ms, build p50
+  0,25 ms e raster p50 0,55 ms (por software): ~0,9 ms por quadro, dentro
+  da meta de 1 ms, mas a soma de medianas de grandezas diferentes é só
+  indicativa.
+- **`textFailures` do `wide` como gate** (proposta da Task 19): é da mesma
+  natureza de `conservationViolations` (invariante entre `ReadingText` e
+  páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
+  `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
+  mostrando 0.
+- **`runner_test` "harness/noop"** (benchmark): ~29 s contra o limite
+  padrão de 30 s, porque cada teste faz `dart run bin/bench_runner.dart`
+  (compila o catálogo e o `galley` em JIT, 4 a 5 s isolado). Proposta:
+  `@Timeout(Duration(minutes: 2))` já, e depois compilar o runner uma vez
+  no `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
+- **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
+  listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
+  `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
+  fragmentação falharam na suíte completa com a máquina carregada e passam
+  isolados. Aquecer antes de medir, folgar a guarda ou levar para uma tag
+  de desempenho.
+- Repetições de `document/parse-spine-hm-notes-epub2` e
+  `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
+  23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
+  das demais: `document` 410 e `layout` 140 (muda o checksum).
+
+**Minors adiados** (um por linha; detalhes na revisão de cada task)
+- T1: `_release` supõe `session.turn` síncrono (um pedido pendente somaria
+  `pos` duas vezes); zerar `pos` sempre ou pedir num `turn` só.
+- T1: `_release` com ~115 linhas e cinco ramos; extrair a decisão "base +
+  virada + delta" numa função pura.
+- T1: faltam testes do arraste solto sem velocidade com p < 0,5, do
+  `_onPointerCancel` e do arremesso contrário que resiste sem snapshot.
+- T2: seleção através de uma quebra com hífen automático não pinta o `-`
+  (anterior à 7a; só recuar quando `hi < b`).
+- T2: `PageContent` não confere `sources.length == paragraphs.length`
+  (falta um `assert`).
+- T2: `(br, 1)` de um capítulo indexado mas descarregado é publicado sem
+  normalizar até o capítulo carregar.
+- T2: parâmetros posicionais opcionais do `indexOf` local
+  (`block_layout.dart`) sem nome.
+- T2: a parte do marcador na semântica é `'1. '` (com o espaço).
+- T3: `final inside` local esconde o parâmetro `inside` em `_spanAt`.
+- T3: o caminho sem mapa (`_spanOfOffset`, `source == null` em
+  `wordRangeAtPoint`) e o trecho de texto sem parágrafo não têm teste.
+- T3: toque no `-` desenhado de uma linha remontada com `hyphens: manual`
+  dá uma "palavra" só com o hífen invisível.
+- T4: o teste de ordem na rolagem não confere que o `Picture` fica por cima
+  da camada de baixo; doc longa em `page_painter.dart`.
+- T5: `_isLinkMarker` tira qualquer link numérico do início da nota, mesmo
+  com `callId` conhecido e alvo que não é a chamada.
+- T5: `extractNote` recebe um só `callId`; um link de volta para o `id` do
+  `sup` (não do `a`) não é reconhecido na extração.
+- T5: `_blocksOf` deixa fora um filho em linha solto entre blocos (ex.:
+  `<img/>`).
+- T5: `notes.dart` grande (separar estrutura, extração e classificação);
+  `ChapterLinks.hiddenNotes` é um `Int32List` mutável exposto.
+- T5: faltam testes do aside com 30 blocos, do texto só do aside e de
+  `noteUnresolved` com extração vazia.
+- T6: o texto curto da chamada usa `textContentOf` cru (inclui
+  `display: none`), e o `callIsSuperscript` não; o "há texto" no `sup`
+  também não pula oculto aninhado.
+- T6: `_isSeparator` deduz o separador pela forma; o `ReadingText` é
+  construído duas vezes (a primeira só para `_roles`).
+- T6: faltam testes de `svg`/`image`, `visibility: visible` dentro de
+  `hidden` e `offsetOf` em região oculta.
+- T7: o `_fallback` de último recurso do `restyle` não esconde as notas.
+- T7: ordem crescente de `hiddenNodes` sem `assert`; `hiddenSets[set]!`
+  depende de `_withHiddenVariants` sem comentário.
+- T8: a regra de decisão está duplicada em `calibrate_notes.dart` (expor
+  `heuristicMatch` em `NoteSignals`).
+- T8: livro que falha no meio deixa contagens parciais, e `calibrate()` não
+  conta `failed`.
+- T8: `--public` sem valor cai no corpus privado em silêncio (sair com 2).
+- T8: o teste sem tag `slow` faz `dart run` em subprocesso;
+  `kNoteMaxTargetChars ~/ 7 + 10` obscuro em `notes_test.dart`.
+- T9: o atalho de `reading()` ignora um `restyle` ainda na fila (só
+  documentar).
+- T9: alvo inexistente entre arquivos com chamada semântica dá
+  `linkTargetMissing`, e o `linkPass` dá `noteUnresolved`; alinhar.
+- T9: o teste "restyle que muda display" não passa pelo `sameReadingStyle`
+  (chamar `chapter(0)` antes).
+- T9: `_enterText` não limita as faixas a `length`;
+  `NoteFragment.input.summary` é o do capítulo inteiro.
+- T10: `debugGeometryBuilds` é campo público mutável (getter
+  `@visibleForTesting`).
+- T10: `VisiblePage.end` numa página de geração anterior é o fim do
+  capítulo; documentar.
+- T10: `wordAt` não passa pelo cache de geometria.
+- T10: faltam testes de restyle só de cor reaproveitando a geometria, troca
+  paginado ↔ rolagem sem desmontar e `ReadingCache` descartado no `close`.
+- T10: offset além do texto de um nó visível é canonicalizado sem
+  diagnóstico.
+- T11: a doc de `Highlight` não diz que início e fim ficam no mesmo item
+  do spine (o fim é cortado) nem que os `id` são únicos.
+- T11: a cobertura de desigualdade muda um campo só por tipo.
+- T12: trocar a lista de marcações com `peek` nulo (logo depois de um
+  restyle de métricas) faz as marcações do capítulo piscarem.
+- T12: qualquer `arrived` com marcações repinta todas as páginas visíveis,
+  mesmo de capítulo fora da tela.
+- T12: `crossing` roda duas vezes por pintura (baixo e cima).
+- T12: `textBetween` corta ao texto em silêncio (documentar ou
+  diagnosticar).
+- T13: a seleção não é reajustada quando chega um `ReadingText` novo.
+- T13: `engine.selectionColor` notifica durante o `build`.
+- T13: falta teste de troca de tema na sobrevivência da seleção.
+- T14: a virada pela borda pode sair do capítulo com
+  `pagesLeftInChapter == null`.
+- T14: o tempo da borda conta durante a animação da virada.
+- T14: tocar a alça sem arrastar faz `isAdjusting` piscar.
+- T14: `ContentTaps.handle` engole exceções sem relatar em debug.
+- T14: o roteador de toques é montado em dois lugares.
+- T14: alças em texto RTL usam `rects.first.left`/`rects.last.right`.
+- T14: o ticker da autorrolagem segue por quadro com a ponta presa.
+- T14: faltam testes do long-press com texto fora do cache, da contagem de
+  eventos na autorrolagem, da autorrolagem para cima e da borda em RTL.
+- T15: `_noteInFlight` sem prazo próprio (depende de o worker falhar os
+  pedidos ao morrer); comentar.
+- T15: `_linkNodesOf` sem `try` na rolagem derruba a faixa inteira da
+  semântica.
+- T15: link só com imagem e sem `alt` não vira nó de semântica;
+  `linkTargetMissing` do raiz sai sem `location`.
+- T15: qualquer chegada de texto pede `markNeedsSemanticsUpdate` em todas as
+  páginas.
+- T15: `NoteTapped` depois de uma troca de estilo sai com fragmento fora do
+  cache (o `GalleyNoteView` pede de novo).
+- T15: o estágio de links e notas de `reader_session.dart` cabe num
+  `reader_links.dart` próprio.
+- T15: faltam testes de `beginReconfigure` liberando épocas, de alvo fora
+  do spine e de falha do worker.
+- T16: `Clip.hardEdge` no retângulo das linhas da nota pode cortar glifos
+  pendentes (itálico, acentos altos).
+- T16: um paginador e um `FontRegistry` por nota e por largura; largura
+  animada refaz o layout a cada quadro.
+- T16: diagnósticos do layout da nota saem com `spine[0]`.
+- T16: `_withoutPageMargins` sem `summary` percorre o documento no raiz.
+- T17: faltam testes negativos de duplicação e de deslocamento na
+  conservação.
+- T17: `ẞ` (U+1E9E) e `İ` com `text-transform` dão falso positivo na
+  conservação.
+- T17: o parâmetro `tree` de `textConserved` não é usado.
+- T17: `linkPass` roda duas vezes por capítulo no `wide`.
+- T17: a invariante de geometria do fuzz confere menos de 20 caracteres
+  por documento.
+- T17: `_corpusRoot` e `_books` duplicam `conservation_corpus_test.dart`
+  (extrair para `test/support`).
+- T17: `_readingSide` supõe `text.roles` em ordem de início.
+- T17: a ordem entre páginas pode dar falso positivo com float adiado para
+  a página seguinte (hipótese).
+- T18 (exemplo): `_closeNote` usa `maybePop` (fecha a rota do topo);
+  trocar de controller com a folha aberta não a fecha.
+- T18 (exemplo): o SnackBar do link externo aparece sob a barreira da
+  nota; o menu de seleção tem largura fixa e pode estourar com fonte
+  grande.
+- T18 (exemplo): sem testes de Copiar, `isAdjusting`, "Ir para a nota",
+  nota dentro da nota e links; o teste da nota varre a tela em 2D.
+- T18 (exemplo): `HighlightSheet` mora em `reader_page.dart`; com `ids`
+  obsoletos a folha fica vazia sem fechar.
+- T19: `render/note-open` só falha por timeout de 3 min se a chamada sair
+  da primeira linha (dar uma mensagem e um limite menor).
+- T19: ordem dos imports em `render_benches.dart`.
+- T20: `_failure(c, 400, 576)` em `notas.xhtml` repete o laço de
+  conservação.
+- Fuzz (correção): `NodeRangeIndex` sem teste unitário próprio; a
+  varredura de `_wide` continua linear.
+- Fuzz (correção): `chapter()` (parse e cascata) e as conferências ficaram
+  fora de qualquer guarda de tempo.
+- Fuzz (correção): o filtro por prefixo do motivo descarta as linhas de
+  continuação de um `HARD` com quebra de linha.
+- Imports fora da ordem alfabética (T10, T11); `directives_ordering` não
+  está ativo.
+
 ## SP3 — Documento
 
 Desempenho e API:
@@ -822,8 +1092,14 @@ Organização e testes:
   (o app de exemplo) achou 5 atritos (mais 3 na revisão final, abaixo).
   Falta definir semver e changelog.
 - **Política de estabilidade da API:** o que congela na 1.0 e o que segue
-  `@experimental` (hoje os ganchos do SP7: `positionAt`, `rectsFor`,
-  `PageOverlay`, `PageGeometry`).
+  `@experimental`. Desde a 7a, `GalleyController.positionAt` e `rectsFor`
+  são estáveis (a seleção do próprio Galley os usa, com a geometria pelo
+  `SourceMap` testada). `PageOverlay` e `PageGeometry` seguem
+  `@experimental` até o readlivra provar a forma deles (passo 3 do plano
+  acima): com seleção e marcações pintadas pelo Galley, a camada virou ponto
+  de extensão para casos raros. Decidir também os eventos: `ReaderEvent` é
+  `sealed`, então um evento novo depois da 1.0 quebra os `switch`
+  exaustivos dos apps (só em versão major, ou documentar o uso de `_`).
 - **Atritos achados pelo app de exemplo (Task 23)**, resolver documentando ou
   mudando a API:
   - unidades das preferências confusas: `paragraphSpacing` e `letterSpacing`
@@ -846,6 +1122,31 @@ Organização e testes:
   - o app de exemplo não trata `ReaderOpening` nem `ReaderFailed`: um EPUB
     inválido deixa a tela vazia, e a referência do readlivra não mostra o
     caminho de erro (uma faixa simples em `reader_page.dart` basta).
+- **Atritos para a 1.0** (app de exemplo da 7a, revisão da Task 18 em
+  `.superpowers/sdd/2026-12-02-galley-sp7a-leitura/task-18-review.md`),
+  resolver documentando ou mudando a API:
+  - não há API para achar a chamada de nota nem os links de uma página: o
+    teste do exemplo varre `positionAt`/`rectsFor` por pixels e escolhe a
+    menor caixa (sugestão: `controller.linksIn(page)` ou um auxiliar de
+    teste);
+  - o `GalleyNoteView` consome o toque fora de link, então o app não sabe
+    do "toque fora" para fechar o balão; só funciona com rota modal
+    (sugestão: `onTapOutside`/`onDismiss` no widget, ou um evento);
+  - criar um destaque a partir da seleção exige montar o `Highlight` à mão
+    (id, início, fim, estilo) e guardar o texto à parte (sugestão:
+    `ReaderSelection.toHighlight(id, style)`);
+  - `HighlightTapped` entrega só os `ids`: o app refaz a busca no próprio
+    estado e trata sobreposição e ids obsoletos;
+  - `controller.highlights` só aceita a lista inteira, então o app
+    reconstrói a lista a cada mudança; o padrão merece estar documentado;
+  - o espaço de coordenadas do `anchorRect` (o mesmo `Stack` do
+    `GalleyReader`) só está dito no exemplo, não no dartdoc da API;
+  - o toque de nota é assíncrono (worker) e o exemplo não dá retorno entre
+    o toque e a folha (latência em `render/note-open`: 54 a 67 ms, ver
+    "SP7 — Recursos de leitura");
+  - o exemplo descarta o `ValueNotifier` da nota no `whenComplete` do pop,
+    antes de a folha terminar a animação de saída (hoje não quebra; padrão
+    frágil para um exemplo de referência).
 - **Documentação:** dartdoc completo da API pública, guia de primeiros passos
   e seção de limitações conhecidas.
 - **Contribuição:** `CONTRIBUTING`, código de conduta e templates de issue e
