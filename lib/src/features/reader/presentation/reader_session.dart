@@ -1251,8 +1251,17 @@ final class ReaderSession {
   /// Os links desenhados na página [key], para a semântica: rótulo = o
   /// texto do link, caixa = a união das caixas dele na página, toque = o
   /// mesmo caminho do toque na tela. Vazia sem o texto do capítulo (pedido
-  /// aqui; [linkSemantics] avisa quando chega).
+  /// aqui; [linkSemantics] avisa quando chega). Uma falha dá a lista
+  /// vazia: nada lança na semântica.
   List<PageLinkNode> _linkNodesOf(PageKey key) {
+    try {
+      return _linkNodesOrThrow(key);
+    } on Object {
+      return const [];
+    }
+  }
+
+  List<PageLinkNode> _linkNodesOrThrow(PageKey key) {
     final readings = _readings;
     if (_disposed || readings == null) return const [];
     final content = _pages.snapshotOf(key)?.content;

@@ -492,6 +492,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     return data;
   }
 
+  /// Os links de [key] (vazia se a consulta falha: a faixa fica com o nó,
+  /// o texto e as imagens).
+  List<PageLinkNode> _linksOf(PageKey key) {
+    try {
+      return _links?.linksOf(key) ?? const [];
+    } on Object {
+      return const [];
+    }
+  }
+
   @override
   void assembleSemanticsNode(
     SemanticsNode node,
@@ -517,7 +527,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
           );
           _imageNodes[key] = images;
           final links = pageLinkNodes(
-            _links?.linksOf(key) ?? const [],
+            _linksOf(key),
             locale,
             data.textDirection,
             _linkNodes[key] ?? const [],

@@ -617,6 +617,31 @@ void main() {
     });
   });
 
+  testWidgets('rolagem: links que falham não derrubam o nó da faixa', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final h = await _openScroll(tester);
+    final sliver = tester.allRenderObjects
+        .whereType<RenderGalleyScrollSliver>()
+        .single;
+    final throwing = _ThrowingLinks();
+    sliver.links = throwing;
+    throwing.ping();
+    await tester.pump();
+    final strips = [
+      for (final n in _descendants(_root(tester)))
+        if (n.label.startsWith('w0x0')) n,
+    ];
+    expect(strips, hasLength(1));
+    expect(throwing.calls, greaterThan(0));
+    sliver.links = null;
+    await tester.pumpWidget(const SizedBox());
+    h.controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+    handle.dispose();
+  });
+
   group('rolagem', () {
     Future<void> close(WidgetTester tester, ControllerHarness h) async {
       await tester.pumpWidget(const SizedBox());
@@ -819,4 +844,17 @@ Future<void> frames(WidgetTester tester, ControllerHarness h) async {
     await h.drain();
   }
   await tester.pump();
+}
+
+/// Links que sempre lançam (a consulta da sessão falhou).
+final class _ThrowingLinks extends ChangeNotifier implements PageLinkSemantics {
+  int calls = 0;
+
+  @override
+  List<PageLinkNode> linksOf(PageKey key) {
+    calls++;
+    throw StateError('falha de teste');
+  }
+
+  void ping() => notifyListeners();
 }
