@@ -758,6 +758,14 @@ dos relatórios e revisões das tasks da 7a (não versionados; cada item aqui
 se explica sozinho). A 7b (busca e TTS) tem plano próprio.
 
 **Decisões e escopo**
+- **Toque na borda no meio da virada:** acumula a partir do destino (decisão
+  do usuário, padrão de mercado). Débitos: (1) na virada para a frente, o
+  passo seguinte termina a virada em curso de uma vez antes de animar a
+  próxima, então a página salta no meio da animação; toques somados antes de
+  a sessão virar (2→4) trocam sem animar; (2) com seleção ativa, o toque na
+  borda só limpa e assenta, sem acumular (coerente com o §8.4; trocar é uma
+  linha); (3) segurar o dedo na borda durante a virada e soltar também
+  avança; (4) lado a lado em RTL sem teste próprio.
 - **Destaque por baixo de um fundo de caixa:** fundos de caixa
   (`BoxDecorationItem`) continuam no `Picture` e cobrem um destaque pintado
   por baixo do texto (texto em caixa sombreada). Uma caixa opaca na cor da
