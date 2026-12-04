@@ -293,7 +293,8 @@ int searchBook(
 }
 
 /// Passagem `stats()` do worker pelo pipeline real, em todos os capítulos
-/// dos livros `hm/*` (monta e guarda o texto de leitura de cada um).
+/// dos livros `hm/*` (monta e guarda o texto de leitura de cada um). Mede
+/// também a partida do pipeline (CSS do livro), não só o `stats()`.
 Future<int> _workerStats(List<EpubBook> books) async {
   var sum = 0;
   for (final book in books) {
@@ -511,6 +512,34 @@ List<Bench> readingBenches() => <Bench>[
     final book = _searchBook();
     return () {
       final found = searchBook(book, kSearchRare, limit: 1 << 20);
+      if (found != kSearchChapters) {
+        throw StateError('esperados $kSearchChapters, vieram $found');
+      }
+      return found;
+    };
+  }),
+  // O caso frio, o que o worker faz na PRIMEIRA busca de cada capítulo: o
+  // `NormalizedText` não sai do `stats()`, é montado sob demanda; então um
+  // pedido de busca = normalizar + varrer. Só os `ReadingText` são prévios.
+  PreparedBench('reading/search-rare-cold', () async {
+    final texts = _searchBook().texts;
+    return () {
+      var found = 0;
+      for (final t in texts) {
+        final normalized = normalizeForSearch(
+          t.text,
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+          isBlockBreak: t.isBlockBreak,
+        );
+        found += searchChapter(
+          t,
+          normalized,
+          kSearchRare,
+          limit: 1 << 20,
+        ).matches.length;
+      }
       if (found != kSearchChapters) {
         throw StateError('esperados $kSearchChapters, vieram $found');
       }

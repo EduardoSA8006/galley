@@ -74,6 +74,8 @@ final class RenderParams {
     this.timeout = const Duration(minutes: 3),
     this.searchBookPath,
     this.searchTerm,
+    this.searchChapters = 12,
+    this.searchWordsPerChapter = 130000,
   });
 
   /// Capítulos do livro grande.
@@ -116,6 +118,13 @@ final class RenderParams {
   /// Termo de `render/search-book` (`GALLEY_SEARCH_TERM`); sem ele,
   /// [kSearchBookTerm] (que ocorre no livro sintético).
   final String? searchTerm;
+
+  /// Capítulos do livro sintético de `render/search-book`.
+  final int searchChapters;
+
+  /// Palavras por capítulo dele (o padrão dá ~1 MiB de XHTML, o capítulo
+  /// grande: o `target` atrás de uma busca precisa de capítulos que pesem).
+  final int searchWordsPerChapter;
 }
 
 /// O custo de um quadro, em µs: build, raster, o atraso da thread de UI
@@ -1075,12 +1084,13 @@ final class _CountingSink implements DiagnosticSink {
       counts[diagnostic.code] = (counts[diagnostic.code] ?? 0) + 1;
 }
 
-/// Uma busca de [term] com os tempos do primeiro resultado e do `done`; a
-/// cada 100 ms chama [navigate] (a virada de página concorrente).
+/// Uma busca de [term] com os tempos do primeiro resultado e do `done`;
+/// [onTick] recebe os µs desde o início da busca antes de cada espera de
+/// quadro (a navegação concorrente), a primeira vez com 0.
 Future<({int firstHit, int done, int found, bool truncated})> _timedSearch(
   _Reader r,
   String term, {
-  required void Function(int step) navigate,
+  required void Function(int micros) onTick,
 }) async {
   final watch = Stopwatch()..start();
   int? firstHit;
@@ -1101,18 +1111,13 @@ Future<({int firstHit, int done, int found, bool truncated})> _timedSearch(
       doneAt = watch.elapsedMicroseconds;
     }, onError: (Object _) => doneAt = watch.elapsedMicroseconds),
   );
-  var step = 0;
-  var lastNav = -1 << 30;
   while (doneAt == null) {
     if (watch.elapsed > r.params.timeout) {
       search.cancel();
       throw TimeoutException('busca do benchmark', r.params.timeout);
     }
+    onTick(watch.elapsedMicroseconds);
     await r.host.tick();
-    if (watch.elapsedMicroseconds - lastNav >= 100000) {
-      lastNav = watch.elapsedMicroseconds;
-      navigate(step++);
-    }
   }
   await sub.cancel();
   return (
@@ -1123,12 +1128,22 @@ Future<({int firstHit, int done, int found, bool truncated})> _timedSearch(
   );
 }
 
+/// Intervalo entre os `goToSpine` para capítulos fora da janela durante a
+/// busca (µs): vários pedidos `target` atrás dos capítulos da busca.
+const int _kJumpEveryMicros = 25000;
+
+/// Intervalo entre os `next()` durante a busca (µs).
+const int _kNextEveryMicros = 100000;
+
 /// Busca no livro inteiro com o leitor em uso (informativo): abre o livro,
 /// espera o fim do `stats()`, busca [RenderParams.searchTerm] enquanto vira
-/// páginas (`next()` a cada 100 ms e um `goToSpine` para um capítulo fora da
-/// janela) e repete a busca depois de um `restyle` de `fontSize` (o texto
-/// guardado no worker tem de valer). Metas: espera do pedido `target` atrás
-/// da busca <= 16 ms e nenhum quadro perdido no raiz.
+/// páginas (`next()` a cada 100 ms) e salta para capítulos fora da janela
+/// (`goToSpine` a cada 25 ms, a começar no instante 0): são os pedidos
+/// `target` que esperam atrás da busca. Repete a busca depois de um
+/// `restyle` de `fontSize` (o texto guardado no worker tem de valer). Só os
+/// `ChapterTiming` `target` recebidos **entre o início e o `done` da busca**
+/// entram em `target-during-search` e `max-target-wait`. Metas: espera do
+/// `target` <= 16 ms e nenhum quadro perdido no raiz.
 Future<List<RenderMetric>> _searchBook(RenderHost host, RenderParams p) async {
   const id = 'render/search-book';
   final path = p.searchBookPath;
@@ -1136,23 +1151,22 @@ Future<List<RenderMetric>> _searchBook(RenderHost host, RenderParams p) async {
     path != null
         ? await File(path).readAsBytes()
         : buildSearchRenderBook(
-            chapters: p.chapters,
-            wordsPerChapter: p.wordsPerChapter,
+            chapters: p.searchChapters,
+            wordsPerChapter: p.searchWordsPerChapter,
           ),
   );
   final term = p.searchTerm ?? kSearchBookTerm;
   final sink = _CountingSink();
   final r = await _Reader.mount(host, p, diagnostics: sink);
   StreamSubscription<ChapterTiming>? timings;
-  ChapterTiming? last;
+  var searching = false;
   var maxTargetWait = 0;
-  var targetRequests = 0;
+  var targetDuring = 0;
   try {
     await r.open(book);
     timings = r.source.timings.listen((t) {
-      last = t;
-      if (t.priority != ChapterPriority.target) return;
-      targetRequests++;
+      if (!searching || t.priority != ChapterPriority.target) return;
+      targetDuring++;
       maxTargetWait = math.max(maxTargetWait, t.queueMicros);
     });
     final spine = book.spine.items.length;
@@ -1162,33 +1176,42 @@ Future<List<RenderMetric>> _searchBook(RenderHost host, RenderParams p) async {
     final maxBefore = r.scheduler.maxSliceMicros;
     void swallow(Future<Object?> f) =>
         unawaited(f.then<void>((_) {}, onError: (Object _) {}));
-    // Um capítulo fora da janela de leitura (2/3 do livro).
-    final far = math.min(spine - 1, math.max(1, spine * 2 ~/ 3));
+
+    // Capítulos longe da janela de leitura, alternando extremos do livro.
+    final targets = <int>[
+      for (var i = 0; i < spine; i++) i.isEven ? spine - 1 - i ~/ 2 : i ~/ 2,
+    ];
+    var jump = 0;
+    var lastJump = -_kJumpEveryMicros;
+    var lastNext = 0;
+    void onTick(int micros) {
+      if (micros - lastJump >= _kJumpEveryMicros) {
+        lastJump = micros;
+        swallow(r.controller.goToSpine(targets[jump++ % targets.length]));
+      }
+      if (micros - lastNext >= _kNextEveryMicros) {
+        lastNext = micros;
+        swallow(r.controller.next());
+      }
+    }
 
     host.startFrames();
-    final first = await _timedSearch(
-      r,
-      term,
-      navigate: (step) {
-        if (step == 3) {
-          swallow(r.controller.goToSpine(far));
-        } else {
-          swallow(r.controller.next());
-        }
-      },
-    );
+    searching = true;
+    final first = await _timedSearch(r, term, onTick: onTick);
+    searching = false;
     await r.frames(r.turnFrames);
 
     r.controller.preferences = renderPreferences(_light)
         .copyWith(fontSize: const Preference(22));
     await r.frames(10);
-    final second = await _timedSearch(
-      r,
-      term,
-      navigate: (step) => swallow(r.controller.next()),
-    );
+    lastJump = -_kJumpEveryMicros;
+    lastNext = 0;
+    final duringFirst = targetDuring;
+    final waitFirst = maxTargetWait;
+    searching = true;
+    final second = await _timedSearch(r, term, onTick: onTick);
+    searching = false;
     final frames = await host.stopFrames();
-    if (last == null) throw StateError('sem ChapterTiming');
     return [
       ...frameMetrics(id, frames),
       (name: '$id/chapters', value: spine, unit: 'count'),
@@ -1200,7 +1223,13 @@ Future<List<RenderMetric>> _searchBook(RenderHost host, RenderParams p) async {
       (name: '$id/done-after-restyle', value: second.done, unit: 'us'),
       (name: '$id/found-after-restyle', value: second.found, unit: 'count'),
       (name: '$id/max-target-wait', value: maxTargetWait, unit: 'us'),
-      (name: '$id/target-requests', value: targetRequests, unit: 'count'),
+      (name: '$id/max-target-wait-first', value: waitFirst, unit: 'us'),
+      (name: '$id/target-during-search', value: targetDuring, unit: 'count'),
+      (
+        name: '$id/target-during-first-search',
+        value: duringFirst,
+        unit: 'count',
+      ),
       (
         name: '$id/text-cache-limited',
         value: sink.counts[DiagnosticCodes.readingTextCacheLimited] ?? 0,

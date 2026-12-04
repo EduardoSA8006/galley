@@ -212,8 +212,8 @@ void main() {
       tester,
       'render/search-book',
       const RenderParams(
-        chapters: 3,
-        wordsPerChapter: 1500,
+        searchChapters: 4,
+        searchWordsPerChapter: 6000,
         timeout: Duration(seconds: 60),
       ),
     );
@@ -222,12 +222,15 @@ void main() {
       'done',
       'first-hit-after-restyle',
       'max-target-wait',
+      'target-during-search',
       'jank-frames',
     ]) {
       expect(m, contains('render/search-book/$k'), reason: k);
     }
     // O termo do livro sintético ocorre: nada de medir busca sem resultado.
     expect(m['render/search-book/found'], greaterThan(0));
+    // Pedidos `target` de verdade enquanto a busca corre (não só depois).
+    expect(m['render/search-book/target-during-first-search'], greaterThan(0));
     expect(
       m['render/search-book/found-after-restyle'],
       m['render/search-book/found'],

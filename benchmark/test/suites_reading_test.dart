@@ -17,6 +17,7 @@ void main() {
     'reading/normalize-large',
     'reading/search-common',
     'reading/search-rare',
+    'reading/search-rare-cold',
     'reading/sentences-large',
   ];
 
@@ -48,6 +49,7 @@ void main() {
     for (final (id, expected) in [
       ('reading/search-common', 1001),
       ('reading/search-rare', 4),
+      ('reading/search-rare-cold', 4),
     ]) {
       final bench = Catalog.byId(id);
       await bench.setUp();
