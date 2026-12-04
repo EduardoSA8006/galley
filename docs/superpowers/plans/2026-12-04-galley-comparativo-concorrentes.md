@@ -14,6 +14,7 @@
 **Spec:** `docs/superpowers/specs/2026-12-04-galley-comparativo-concorrentes-design.md` (aprovado em 2026-12-04). Os executores leem o spec junto com este plano.
 - Decisões [U] são inegociáveis; [A] valem.
 - O que a §18 deixa a quem implementa e as adaptações do plano: **(decisão do plano)**.
+- Decisões tomadas pelo coordenador na revisão do plano (2026-12-04, achados C1–C2 e I1–I15): **(decisão do coordenador)**. A de maior alcance é a ordem das rodadas por quadrado latino equilibrado (Williams), que substitui "gira e inverte nas rodadas pares" e já está na §9.2 revisada do spec.
 - Modelo de formato: `docs/superpowers/plans/2026-12-03-galley-sp7b-busca-tts.md`.
 
 ## Global Constraints
@@ -25,10 +26,12 @@
 - **Hosts:** `applicationId` `online.eduardoalves.galleybench.<leitor>`; `publish_to: none`; `pubspec.lock` commitado; versões exatas (`flutter_epub_viewer: 2.2.1`, `flutter_readium: 0.10.2`, `epub_view: 3.3.0`, `cosmos_epub: 1.0.1`); host do Galley por `path` e só `package:galley/galley.dart`; nenhum pacote além do leitor (sem `path_provider`: o caminho vem do canal da activity).
 - **Livros:** `small` = `pg-frankenstein`, `large` = `pg-war-and-peace`, `ja` = `pg-rashomon`, `ar` = `es-regime-anticancer-arabic`; edição de benchmark sem a capa só-imagem no spine; bytes fora do git, `sha256` no `books/manifest.json`.
 - **Aparelho [U]:** Galaxy A13 (SM-A135M), Android 14, 1080 × 2408 a 60 Hz, sem root. O agente opera por adb (instalar, `pm clear`, `settings put` com instantâneo e restauração, `input`, `screencap`/`screenrecord`, Perfetto). Compilar e sondar: adb por Wi-Fi (`192.168.40.3:46579`). **Sessões de medição válidas:** adb por USB + Wi-Fi desligado + modo avião, trocados pelo usuário quando o agente pedir.
-- **Limiares do spec:** IoU `text-stable` ≥ 0,90; conferência de página ≥ 0,85; `first-ink` > 0,5% dos pixels da ROI; quadro final estável = 3 s sem mudança; `turn-settle` fecha em 300 ms parados; janela de animação fecha em 200 ms sem apresentação; quadro perdido = intervalo > 1,5 × 16,67 ms, conta `round(intervalo / 16,67) − 1`.
-- **Gestos:** virada = swipe horizontal de 720 px em 150 ms; rolagem = swipe vertical de 1.200 px em 200 ms; um gesto a cada 1,5 s; 30 por sequência; faixa do gesto ±80 px fora da ROI.
-- **Controles:** portão CPU ≤ repouso + 3 °C, bateria ≤ repouso + 2 °C, `Thermal Status: 0`, consulta a cada 15 s, até 10 min; repouso mínimo de 30 s; bateria ≥ 80%; 10 execuções válidas por célula; ordem que gira e se inverte nas rodadas pares.
-- **Estatística:** mediana + intervalo de ordem (2º e 9º de 10); razão concorrente ÷ Galley com IC 95% por bootstrap percentil, 10.000 reamostragens, semente fixa; margem clara = IC inteiro ≥ 1,10 ou ≤ 0,91 **e** intervalos de ordem sem sobreposição; fator anunciado = limite inferior do IC arredondado para baixo com uma casa; "várias vezes" só com limite ≥ 2.
+- **Limiares do spec:** IoU `text-stable` ≥ 0,90; conferência de página ≥ 0,85; `first-ink` > 0,5% dos pixels da ROI; quadro final estável = ≥ 3 s sem mudança na ROI até o fim do segmento (o `screenrecord` só emite quadro quando a tela muda: ausência de quadro é ausência de mudança); `turn-settle` fecha em 300 ms parados; janela de animação fecha em 200 ms sem apresentação; quadro perdido = intervalo > 1,5 × 16,67 ms, conta `round(intervalo / 16,67) − 1`.
+- **Limiares congelados (decisão do coordenador):** todos os limiares (IoU, estabilidade, detector, portões de temperatura, margens da §11, mínimo de quadros de animação) ficam no `campaign.yaml` e, com o `calibration.json`, são commitados no fim da Task 18, **antes** da Task 19 começar; a Task 19 confere esse commit e grava os `sha256` no `campaign.json`; mudar um limiar depois exige `--reason` e reanálise de todos os leitores (Task 17).
+- **Linha do tempo de eventos (C2):** toda ação do driver no aparelho grava o instante do relógio do aparelho (`date +%s%N` na mesma chamada de `adb shell`, antes da ação); um toque de sincronia sobre a tela inicial vazia, no começo de cada gravação, alinha esse relógio ao do `screenrecord`. Os segmentos de medida (abertura fria, quente, cada gesto) vão de um evento ao seguinte.
+- **Gestos:** virada = swipe horizontal de 720 px em 150 ms; rolagem = swipe vertical de 1.200 px em 200 ms; um gesto a cada 1,5 s; 30 por sequência; faixa do gesto ±80 px fora da ROI. Toques de abertura e de sincronia = pressão parada de 80 ms (`input swipe x y x y 80`), igual para todos.
+- **Controles:** portão CPU ≤ repouso + 3 °C, bateria ≤ repouso + 2 °C, `Thermal Status: 0`, consulta a cada 15 s, até 10 min; repouso mínimo de 30 s; bateria ≥ 80%; 10 execuções válidas por célula; ordem das rodadas por quadrado latino equilibrado (desenho de Williams) **(decisão do coordenador)**, repetido em ciclo.
+- **Estatística:** mediana + intervalo de ordem (2º e 9º de 10); razão concorrente ÷ Galley com IC 95% por bootstrap percentil, 10.000 reamostragens, semente fixa; margem clara = IC inteiro ≥ 1,10 ou ≤ 0,91 **e** intervalos de ordem sem sobreposição; fator anunciado = limite inferior do IC arredondado para baixo com uma casa; "várias vezes" só com limite ≥ 2. Só as métricas da lista `claimMetrics` (Task 14) geram afirmação; o APK tem regra própria, determinística, sem IC (Task 14).
 - **Fora do git [A]:** vídeos das execuções e traces Perfetto (release `bench-competitors-<data>` do GitHub, com `sha256` no `campaign.json`). Dentro: `report.md`, `campaign.json`, `runs.csv`, `runs/`, `frames/`, `screens/`.
 - Comentários e docs em pt-BR; commits `tipo(escopo): descrição` em português; sem push (o PR é decisão do usuário).
 - `dart format --output=none --set-exit-if-changed .`, `dart analyze --fatal-infos` e `dart test` verdes no driver em todo commit; `flutter analyze --fatal-infos` verde em cada host tocado.
@@ -36,7 +39,7 @@
 
 ## Review Focus
 
-1. **Execução que não chega a uma página estável** (crash do host, tela de erro do leitor, gravação que termina antes de 3 s parados, spinner que nunca some): a execução é **inválida com motivo**, nunca um número. (Tasks 8 e 17.)
+1. **Execução que não chega a uma página estável** (crash do host, tela de erro do leitor, segmento sem 3 s parados antes do evento seguinte, spinner que nunca some, espera estável que estoura o tempo): a execução é **inválida com motivo**, nunca um número. (Tasks 8, 16 e 17.)
 2. **Processo que muda no meio** (a Samsung mata o host entre a abertura fria e a quente, ou o renderer da WebView reinicia): pid diferente antes e depois → inválida; o PSS nunca soma processos de execuções diferentes. (Tasks 13 e 17.)
 3. **Retomada depois de interrupção** (adb cai, sessão pausada pelo portão, campanha em vários dias): nenhuma execução duplicada nem perdida, contagem de válidas por célula exata, ordem da rodada preservada. (Tasks 1 e 17.)
 4. **Mediana zero ou amostras iguais** (0 quadros perdidos nos dois leitores, APK sem variância): a razão não existe ou o bootstrap degenera; o veredito é "sem diferença clara" com os valores absolutos no relatório, nunca `NaN`/`∞` nem fator inventado. (Task 14.)
@@ -55,7 +58,7 @@ benchmark/competitors/readers/
   builds/<host>.json, <host>.log    resultado de build por host; toolchain.json (2, 4–9, 12)
   hosts/{baseline,galley,flutter_epub_viewer,flutter_readium,epub_view,cosmos_epub}/  (2, 4–9)
   device/gestures.sh, open_warm.sh  gestos e marcadores, empurrados ao aparelho (16)
-  perfetto/reading.pbtxt, open.pbtxt, layers.sql, input.sql, cpu.sql, clock.sql  (11)
+  perfetto/reading.pbtxt, open.pbtxt, layers.sql, buffer_tx.sql, input.sql, markers.sql, cpu.sql, clock.sql  (11)
   driver/
     bin/bench_readers.dart          registra os comandos (1)
     lib/src/paths.dart              readersRoot, caminhos (1)
@@ -63,14 +66,14 @@ benchmark/competitors/readers/
     lib/src/data/run_record.dart, runs_csv.dart, campaign_info.dart  (1)
     lib/src/build/gradle_versions.dart, build_host.dart  (1)
     lib/src/books/prepare_book.dart, book_checks.dart, chars.dart  (3; chars 18)
-    lib/src/analysis/video_frames.dart, ink.dart, time_to_text.dart  (8)
+    lib/src/analysis/video_frames.dart, ink.dart, timeline.dart, time_to_text.dart  (8)
     lib/src/analysis/gestures_video.dart  (10)
     lib/src/analysis/presentations.dart, cpu.dart, trace_processor.dart  (11)
     lib/src/analysis/meminfo.dart, app_processes.dart, apk_size.dart  (13)
     lib/src/stats/comparison.dart, claims.dart  (14)
     lib/src/report/report.dart  (15)
-    lib/src/device/adb.dart, device.dart, conditions.dart, thermal_gate.dart  (16)
-    lib/src/run/schedule.dart, runner.dart, scenarios.dart  (17)
+    lib/src/device/adb.dart, device.dart, conditions.dart, thermal_gate.dart, stable_wait.dart  (16)
+    lib/src/run/schedule.dart, runner.dart, scenarios.dart, run_detail.dart  (17)
     lib/src/video/montage.dart  (21)
     lib/src/commands/<nome>_command.dart  um por comando (1 cria os esqueletos; cada task preenche o seu)
     test/…  espelha lib/src; fixtures em test/fixtures/
@@ -105,31 +108,33 @@ docs/comparativo-concorrentes-a13.md  resumo dos resultados para a landing (22)
 
 **Interfaces:**
 - `pubspec.yaml`: `name: galley_bench_readers`, `publish_to: none`, `sdk: ">=3.13.0 <4.0.0"`; deps `args: ^2.7.0`, `yaml: ^3.1.4`, `archive: ^4.7.1`, `crypto: ^3.0.8`, `path: ^1.9.1`, `galley_benchmark: {path: ../../..}`; dev `test: ^1.25.0`, `flutter_lints: ^6.0.0`. Todas as dependências do driver entram aqui; nenhuma task depois acrescenta outra sem registrar no relatório.
-- `analysis_options.yaml`: `include: ../../../../analysis_options.yaml` (como o `epubx_runner`). `dart_test.yaml`: tag `tools`.
+- `analysis_options.yaml`: `include: ../../../analysis_options.yaml` (o `benchmark/analysis_options.yaml`, como o `epubx_runner`, que inclui `../../analysis_options.yaml` a partir de `benchmark/competitors/epubx_runner/`). `dart_test.yaml`: tag `tools`.
 - `Directory readersRoot()` (pai do pacote do driver, achado a partir de `Platform.script`); `String hostDir(String id)`, `String resultsDir(String campaign)`.
 - **`final class CampaignConfig`** com `static CampaignConfig load(String path)`:
-  - `List<ReaderSpec> readers` — `ReaderSpec(id, package, version, {paginated, scroll})`; `package` = `online.eduardoalves.galleybench.<id>`;
+  - `List<ReaderSpec> readers` — `ReaderSpec(id, package, version, {paginated, scroll, persistsPosition})`; `package` = `online.eduardoalves.galleybench.<id>`; `persistsPosition` = o leitor grava a posição de leitura no próprio armazenamento (`cosmos_epub: true`, os demais `false`; usado pelo `pm clear` da Task 17);
+  - `Map<String, HostSpec> hosts` — `HostSpec(id, package)` de todos os hosts, **incluindo o `baseline`** (que não é leitor); usado por `install`, `calibrate` e pelo cenário A (I1);
   - `List<BookSpec> books` — `BookSpec(id, corpusId)`;
-  - `Map<Scenario, ScenarioSpec> scenarios`, `enum Scenario { a, b, c, d, eVideo, ePerfetto, f }` com `books` e `readers` (`all`, `paginated`, `scroll`) da tabela §10.9;
-  - `int repetitions` (10), `Thresholds` (`iouStable 0.90`, `iouReference 0.85`, `inkFraction 0.005`, `stableHoldMs 3000`, `settleQuietMs 300`, `animationGapMs 200`, `vsyncMs 16.67`, `dropFactor 1.5`, `diffThreshold` em níveis de cinza, valor inicial 2.0, ajustado na Task 18);
+  - `Map<Scenario, ScenarioSpec> scenarios`, `enum Scenario { a, b, c, d, eVideo, ePerfetto, f }` com `books`, `readers` (`all`, `paginated`, `scroll`) da tabela §10.9 e `withBaseline: bool` (`true` só em `a`, para o PSS de base, e em `f`);
+  - `int repetitions` (10), `Thresholds` (`iouStable 0.90`, `iouReference 0.85`, `inkFraction 0.005`, `stableHoldMs 3000`, `settleQuietMs 300`, `animationGapMs 200`, `vsyncMs 16.67`, `dropFactor 1.5`, `minAnimationFrames 6`, `touchBoxHalfPx 40`, `pressMs 80`, `stablePollMs 1000`, `stableMinFirstPollMs 2000`, `stableFirstPollFactor 1.5`, `stableTimeoutMs 60000`, `diffThreshold` em níveis de cinza, valor inicial 2.0, ajustado na Task 18);
   - `GestureSpec turn(720, 150)`, `GestureSpec scroll(1200, 200)`, `cadenceMs 1500`, `gesturesPerSequence 30`, `bandHalfPx 80`;
   - `ThermalSpec(cpuDeltaC 3, battDeltaC 2, pollS 15, maxWaitS 600, minRestS 30, minBatteryPct 80)`;
-  - `StatsSpec(resamples 10000, seed 20261204)`;
+  - `StatsSpec(resamples 10000, seed 20261204, marginHi 1.10, marginLo 0.91)`;
   - `ToolsSpec(traceProcessorVersion, traceProcessorSha256)` (preenchidos na Task 11).
+  - `String thresholdsSha256()` — `sha256` do JSON canônico (chaves ordenadas) de `Thresholds` + `ThermalSpec` + `StatsSpec`: o que a Task 19 congela e o `analyze` confere (I12).
   - Lança `FormatException` com o caminho da chave em campo ausente ou inválido.
 - **`final class RunRecord`** com os campos da §13, na ordem: `session`, `round`, `orderPos`, `reader`, `readerVersion`, `book`, `scenario`, `metric`, `value` (`double?`), `unit`, `runId`, `valid`, `invalidReason`, `cpuTempStart`, `cpuTempEnd`, `battTempStart`, `battLevel`, `charging`, `timestamp`.
-  - `runs.csv` tem **uma linha por medida e por execução**: métricas por gesto entram como agregado da execução (mediana por gesto, soma, fração); o detalhe por gesto fica em `runs/<run_id>.json` (decisão do plano).
+  - `runs.csv` tem **uma linha por medida e por execução**: métricas por gesto entram como agregado da execução (mediana por gesto, soma, fração); o detalhe por gesto fica em `runs/<run_id>.json` (`RunDetail`, definido e escrito pela Task 17) (decisão do plano).
   - Execução inválida grava **uma** linha com `metric = 'run'`, `value = null`, `valid = false` e o motivo.
-- `runs_csv.dart`: `void appendRuns(File f, List<RunRecord> rs)` (cria o cabeçalho se o arquivo não existe; nunca reescreve linhas), `List<RunRecord> readRuns(File f)`, `int validRuns(List<RunRecord> rs, {required String reader, required String book, required Scenario scenario})` (conta `runId` distintos com `valid`).
-- `campaign_info.dart`: `final class CampaignInfo` (os campos da §13 para `campaign.json`, com `sessions: List<SessionInfo>`, `buildFailures`, `conditionDifferences`, `thresholds`, `seed`, `assets: Map<String, String>` nome → sha256) com `toJson`/`fromJson` e `void addSession(SessionInfo s)`.
+- `runs_csv.dart`: `void appendRuns(File f, List<RunRecord> rs)` (cria o cabeçalho se o arquivo não existe; nunca reescreve linhas), `List<RunRecord> readRuns(File f)`, `int validRuns(List<RunRecord> rs, {required String reader, required String book, required Scenario scenario})` (conta `runId` distintos com `valid`), `int lastRound(List<RunRecord> rs, Scenario scenario)` (maior `round` **daquele cenário**, 0 se nenhum).
+- `campaign_info.dart`: `final class CampaignInfo` (os campos da §13 para `campaign.json`, com `sessions: List<SessionInfo>` — cada sessão com a sua temperatura de repouso medida —, `restBaseline` (a da primeira sessão, usada no portão de todas), `buildFailures`, `conditionDifferences`, `thresholds`, `seed`, `frozen: FrozenInputs(commit, campaignYamlSha256, calibrationSha256, thresholdsSha256)`, `apkSha256: Map<String, String>` host → sha256, `thresholdOverrides: List<(reason, timestamp, thresholdsSha256)>`, `assets: Map<String, String>` nome → sha256) com `toJson`/`fromJson` e `void addSession(SessionInfo s)`.
 - `gradle_versions.dart`: `AndroidToolchain parseAndroidToolchain({required String settingsGradle, required String wrapperProperties, required String appBuildGradle})` → `(agp, gradle, kotlin, compileSdk, minSdk, desugaring: bool, fragmentActivity: bool)`; o último lido do `MainActivity.kt` por parâmetro opcional `mainActivity`.
 - `build_host.dart`: `Future<BuildResult> buildHost(String id, {required ProcessRunner run})` — `flutter --version --machine`, `flutter pub get`, `flutter build apk --release --split-per-abi --target-platform android-arm64`; grava `builds/<id>.json` (`host`, `flutter`, `dart`, toolchain Android, `config: unified|template`, `ok`, `reason`, `apk`, `apkSha256`, `durationS`) e, só em falha, `builds/<id>.log` (o log inteiro). Falha cujo log contém `linearscan.cc` ganha `reason: 'dart-aot-64917'`.
 - `typedef ProcessRunner = Future<ProcessResult> Function(String exe, List<String> args, {String? workingDirectory});` (usado também pelas Tasks 8, 11, 16).
 - Comando `build --host <id>|--all`.
 
 - [ ] **Step 1: Testes que falham**
-  - `campaign_config_test`: o `campaign.yaml` do repositório carrega; 5 leitores + `baseline` fora da lista de leitores (é host, não leitor); `epub_view` com `paginated: false, scroll: true`; cenário `c` só com paginados e livros `large`, `ja`, `ar`; `eVideo` só `large`; `repetitions == 10`; YAML sem `thresholds.iouStable` → `FormatException` contendo `thresholds.iouStable`.
-  - `runs_csv_test`: `appendRuns` duas vezes no mesmo arquivo → um cabeçalho, linhas na ordem; ida e volta preserva `value == null` e `invalidReason`; `validRuns` conta 2 para dois `runId` válidos com 3 métricas cada e ignora um inválido.
+  - `campaign_config_test`: o `campaign.yaml` do repositório carrega; 5 leitores + `baseline` fora da lista de leitores (é host, não leitor) e presente em `hosts` com `package == 'online.eduardoalves.galleybench.baseline'`; `epub_view` com `paginated: false, scroll: true`; `cosmos_epub` com `persistsPosition: true` e os demais `false`; cenário `a` com `withBaseline: true` e `c` com `false`; cenário `c` só com paginados e livros `large`, `ja`, `ar`; `eVideo` só `large`; `repetitions == 10`; `stats.marginHi == 1.10`; YAML sem `thresholds.iouStable` → `FormatException` contendo `thresholds.iouStable`; `thresholdsSha256()` igual em duas cargas do mesmo YAML e diferente se `iouStable` mudar para 0.91.
+  - `runs_csv_test`: `appendRuns` duas vezes no mesmo arquivo → um cabeçalho, linhas na ordem; ida e volta preserva `value == null` e `invalidReason`; `validRuns` conta 2 para dois `runId` válidos com 3 métricas cada e ignora um inválido; `lastRound` com o cenário `a` até a rodada 5 e o `d` até a 2 → `5` e `2`.
   - `gradle_versions_test`: fixture do `size/with_galley` (copiada para `test/fixtures/gradle/`) → `agp '9.1.0'`, `gradle '9.3.1'`, `kotlin '2.4.0'`, `compileSdk` `null` (vem do Flutter) e `fragmentActivity false`; fixture da configuração única → `9.1.1`, `37`, `desugaring true`, `fragmentActivity true`.
   - `build_host` com `ProcessRunner` falso: saída do `gen_snapshot` com `linearscan.cc` → `ok false`, `reason 'dart-aot-64917'`, `.log` escrito.
 - [ ] **Step 2:** FAIL (`dart test`).
@@ -153,7 +158,7 @@ docs/comparativo-concorrentes-a13.md  resumo dos resultados para a landing (22)
   - `enum BenchMode { paginated, scroll, delay, blank }` e `final class BenchLaunch { book, mode, autoOpen, bookPath }`, `bookPath = '$filesDir/books/$book.epub'`;
   - `Future<BenchLaunch> readLaunch()`;
   - `void runBench({required Color background, required Widget Function(BenchLaunch) reader})`: `MaterialApp` tema claro, sem banner; tela inicial com fundo `background` e um `FilledButton` "Abrir" de 240 × 64 px lógicos, centrado na faixa inferior (fundo a 96 px da borda inferior do `SafeArea`), `Key('abrir')`; com `autoOpen` empurra a rota do leitor no primeiro quadro; a rota do leitor ocupa a tela, sem barra de app, barra de status visível; voltar faz `pop` (o `State` do leitor descarta o controller no `dispose`).
-- **`lib/reader_page.dart` do baseline:** `blank` → tela vazia com o fundo; `delay` → mostra o texto fixo "Calibração 500 ms" depois de exatamente 500 ms, medido com `Stopwatch` (o `Timer` reagenda se disparar cedo).
+- **`lib/reader_page.dart` do baseline:** `blank` → tela vazia com o fundo; `delay` → mostra o texto fixo "Calibração 500 ms" depois de um `Timer(const Duration(milliseconds: 500))` simples, sem reagendar; um `Stopwatch` só registra no log o tempo real decorrido (o `FakeAsync` do teste de widget avança `Timer`, não `Stopwatch`; a exatidão real é conferida pela própria calibração, que mede a constante). O toque em "Abrir" chega do driver como pressão parada de 80 ms (`input swipe x y x y 80`); o `onPressed` dispara no `up`, atraso que a constante da calibração absorve e que é igual em todos os hosts.
 - **Android:** `settings.gradle.kts` com AGP `9.1.1` (ou a menor ≥ 9.1.1 disponível) e Kotlin ≥ `2.3`; wrapper Gradle `9.3.1`; `app/build.gradle.kts` com `compileSdk = 37`, `minSdk = 24`, `isCoreLibraryDesugaringEnabled = true` + `coreLibraryDesugaring(...)`, `applicationId = "online.eduardoalves.galleybench.baseline"`.
 - `analysis_options.yaml` como o do `size/with_galley` (`flutter_lints`, exclui `build/**` e `android/**`).
 
@@ -226,7 +231,7 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 
 - [ ] **Step 1:** Criar o host pelas regras comuns.
 - [ ] **Step 2:** `flutter analyze --fatal-infos` e `build --host galley`.
-- [ ] **Step 3: Pré-condição da §17.** `cd example && flutter build apk --release --target-platform android-arm64` e `cd benchmark/size/with_galley && flutter build apk --release --split-per-abi --target-platform android-arm64` no 3.50.1. Resultado no relatório; o crash em `lib/` segue a regra comum.
+- [ ] **Step 3: Pré-condição da §17.** `cd example && flutter build apk --release --target-platform android-arm64` e `cd benchmark/size/with_galley && flutter build apk --release --split-per-abi --target-platform android-arm64` no 3.50.1. Resultado no relatório; o crash em `lib/` segue a regra comum. Esses builds podem reescrever `example/pubspec.lock` e `benchmark/size/with_galley/pubspec.lock`: restaurar os dois (`git checkout -- <arquivo>`) depois e nunca commitá-los (§16.10). Atenção: o `example/pubspec.lock` já pode estar modificado antes da task; não incluí-lo em commit nenhum.
 - [ ] **Step 4: Commit** `feat(bench): host do Galley no comparativo`
 
 ### Task 5: Host do `flutter_readium` (maior risco de build)
@@ -250,7 +255,7 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 
 **Files:** Create `hosts/flutter_epub_viewer/**`, `builds/flutter_epub_viewer.json`
 
-**Interfaces:** `flutter_epub_viewer: 2.2.1`. `EpubViewer(epubSource: EpubSource.fromFile(File(launch.bookPath)))`, fluxo paginado (padrão) ou rolado conforme `mode` (pela configuração de exibição do pacote), nenhum controle extra na tela; fonte pela mesma configuração quando `kFontScale != 1.0`.
+**Interfaces:** `flutter_epub_viewer: 2.2.1`. `EpubViewer(epubSource: EpubSource.fromFile(File(launch.bookPath)), epubController: EpubController())` — o 2.x exige o `epubController`; ele é criado e não é usado (nenhuma chamada nele); fluxo paginado (padrão) ou rolado conforme `mode` (pela configuração de exibição do pacote), nenhum controle extra na tela; fonte pela mesma configuração quando `kFontScale != 1.0`.
 
 - [ ] **Step 1:** Criar o host. **Step 2:** analyze + `build --host flutter_epub_viewer`. **Step 3:** Commit `feat(bench): host do flutter_epub_viewer no comparativo`
 
@@ -280,40 +285,49 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 
 ---
 
-### Task 8: Analisador de vídeo — quadros, tinta, IoU e tempo até o texto
+### Task 8: Analisador de vídeo — quadros, tinta, IoU, linha do tempo e tempo até o texto
 
 **Modelo sugerido:** opus · **Aparelho:** não
 
 **Files:**
-- Create: `driver/lib/src/analysis/{video_frames,ink,time_to_text}.dart`, `driver/test/support/frames.dart`
-- Test: `driver/test/analysis/{ink,time_to_text,video_frames}_test.dart`
+- Create: `driver/lib/src/analysis/{video_frames,ink,timeline,time_to_text}.dart`, `driver/test/support/frames.dart`
+- Test: `driver/test/analysis/{ink,timeline,time_to_text,video_frames}_test.dart`
 
 **Interfaces:**
-- `final class GrayFrame { double tMs; int width, height; Uint8List pixels; }`; `final class Rect { int left, top, width, height; }` (do driver, sem `dart:ui`).
+- `final class GrayFrame { double tMs; int width, height; Uint8List pixels; }`; `final class Rect { int left, top, width, height; }` (do driver, sem `dart:ui`; usado também pela Task 16).
 - `List<double> parseFramePts(String ffprobeCsv)`: uma linha por quadro (`best_effort_timestamp_time` em segundos) → ms.
-- `Stream<GrayFrame> extractFrames(String video, {required ProcessRunner run})`: `ffprobe -select_streams v -show_entries frame=best_effort_timestamp_time -of csv=p=0` para os tempos e `ffmpeg -i <v> -vf format=gray -fps_mode passthrough -f rawvideo -` para os bytes, lidos em blocos de `w × h`; nº de quadros ≠ nº de tempos → `StateError`.
+- `Stream<GrayFrame> extractFrames(String video, {required ProcessRunner run})`: `ffprobe -select_streams v -show_entries frame=best_effort_timestamp_time -of csv=p=0` para os tempos e `ffmpeg -i <v> -vf format=gray -fps_mode passthrough -f rawvideo -` para os bytes, lidos em blocos de `w × h`; nº de quadros ≠ nº de tempos → `StateError`. **Quadros esparsos:** o `screenrecord` só emite quadro quando a tela muda; o analisador nunca supõe cadência fixa, e um intervalo sem quadro significa "tela igual ao último quadro".
 - `InkMask inkMask(GrayFrame f, Rect roi, {required int luminanceThreshold, List<Rect> exclude = const []})` (bitset); `double inkFraction(InkMask m)`; `double iou(InkMask a, InkMask b)` — as duas vazias → 1,0; uma vazia → 0,0. `Uint16List rowProfile(InkMask m)` (tinta por linha, para a Task 10).
 - `double meanAbsDiff(GrayFrame a, GrayFrame b, Rect region, {List<Rect> exclude})`.
-- **`FrameSummary`** (`tMs`, `changed` em relação ao anterior, `InkMask ink`, `bool touch`) e `List<FrameSummary> summarize(Stream<GrayFrame>, AnalysisGeometry g, Thresholds t, {TouchSignature? touch})` — passada única, guarda só máscaras; `AnalysisGeometry` (`roi`, `bars: List<Rect>`, `band: Rect?`, `button: Rect?`) vem do `calibration.json` (Task 18).
-- `final class TouchSignature { int lumMin, lumMax; int minPixels; }` e `bool touchPresent(GrayFrame f, Rect region, TouchSignature s)` — pixels da região com luminância em `[lumMin, lumMax]` ≥ `minPixels`; sem assinatura, `touch` fica `false`. A assinatura é aprendida na Task 18 (toque sobre a tela vazia do `baseline`); a região é o `button` (abertura quente) ou a `band` (gestos, Task 10).
-- **`OpenTiming measureOpen(List<FrameSummary> fs, {required OpenKind kind, required Thresholds t, InkMask? reference})`** → `(startMs, firstInkMs?, textStableMs?, valid, invalidReason?)`:
-  - início: `cold` → primeiro quadro com `changed` fora das barras; `warm` → primeiro com `touch` (no `button`);
-  - quadro final estável = o último, exigido ≥ `stableHoldMs` depois da última mudança na ROI; senão inválida `'sem-quadro-estavel'`;
+- **Toque (I7):** `final class TouchSignature { int lumMin, lumMax; int minPixels; }` e `bool touchPresent(GrayFrame f, Rect box, TouchSignature s)` — pixels da **caixa** com luminância em `[lumMin, lumMax]` ≥ `minPixels`. A caixa é pequena, `±touchBoxHalfPx` em volta de um ponto conhecido do script (ponto de sincronia, botão "Abrir", início e fim do swipe), nunca a faixa inteira (texto antisserrilhado deslizando dentro da faixa não pode disparar). A assinatura é aprendida na Task 18 sobre fundo liso (tela `blank` do `baseline`) e vale sempre sobre fundo liso; `touchOverText` (Task 18) diz se ela também separa o círculo do texto.
+- `AnalysisGeometry` (`roi`, `bars: List<Rect>`, `band: Rect?`, `touchBoxes: Map<String, Rect>` com as chaves `sync`, `button`, `gestureStart`, `gestureEnd`) vem do `calibration.json` (Task 18).
+- **`FrameSummary`** (`tMs`, `changed` em relação ao anterior, `changedOutsideBars`, `InkMask ink`, `Set<String> touchIn` = chaves de `touchBoxes` com toque) e **`Future<List<FrameSummary>> summarizeFrames(Stream<GrayFrame>, AnalysisGeometry g, Thresholds t, {TouchSignature? touch})`** — passada única, guarda só máscaras; sem assinatura, `touchIn` fica vazio.
+- **Linha do tempo (C2), `timeline.dart`:**
+  - `final class TimelineEvent { String name; int deviceNs; }` — instante do relógio do aparelho gravado pelo driver antes de cada ação (`sync`, `amStart`, `meminfo`, `back`, `warmPress`, `gesture-<i>`, `stop`; Tasks 16 e 17);
+  - `final class VideoTimeline { List<TimelineEvent> events; double offsetMs; double toVideoMs(String name); }` — `offsetMs` converte o relógio do aparelho no tempo do vídeo;
+  - `VideoTimeline alignTimeline(List<TimelineEvent> events, List<FrameSummary> fs)`: o primeiro quadro com `'sync'` em `touchIn` corresponde ao evento `sync`; `offsetMs = quadro.tMs − sync.deviceNs / 1e6`; sem esse quadro → `StateError('sem-sincronia')` (execução inválida na Task 17). A incerteza do alinhamento é de ±1 quadro mais a latência de injeção do `input`, igual para todos; ela só posiciona os limites dos segmentos, nunca entra numa medida (as medidas são de quadro a quadro).
+  - `final class Segment { double startMs, endMs; }` e `Segment segmentBetween(VideoTimeline tl, String startEvent, String endEvent)` (`startMs` = evento de início − 1 quadro; `endMs` = evento seguinte).
+- **`OpenTiming measureOpen(List<FrameSummary> fs, {required OpenKind kind, required Segment segment, required Thresholds t, InkMask? reference})`** → `(startMs, firstInkMs?, textStableMs?, valid, invalidReason?)`. Só olha quadros com `tMs` em `[segment.startMs, segment.endMs)`:
+  - início: `cold` → primeiro quadro do segmento com `changedOutsideBars` (o segmento começa no `amStart`, então um widget do launcher que mude antes não conta; a Task 16 exige tela inicial estática); `warm` → primeiro quadro com `'button'` em `touchIn`;
+  - quadro final estável = o último quadro do segmento, **válido só se `segment.endMs − t(última mudança na ROI) ≥ stableHoldMs`** (sem quadros nesse intervalo = sem mudança); senão inválida `'sem-quadro-estavel'`;
   - `text-stable` = primeiro quadro depois do início com `iou(quadro, final) ≥ iouStable`; `first-ink` = primeiro com `inkFraction > inkFraction`; resultados em ms relativos ao início;
   - `reference` dada e `iou(final, reference) < iouReference` → inválida `'pagina-errada'`.
-- `KnownDelayCheck evaluateKnownDelay(List<double> measuredMs, {double expectedMs = 500, double frameMs = 16.67})` → `(constantMs = mediana − 500, spreadMs = max − min, ok = spreadMs ≤ frameMs)`.
+- `KnownDelayCheck evaluateKnownDelay(List<double> measuredMs, {double expectedMs = 500, double frameMs = 16.67})` → `(constantMs = mediana − 500, spreadMs = max − min, spreadFrames = round(spreadMs / frameMs), ok = spreadFrames ≤ 1)` — regra em quadros, porque o espalhamento de um quadro mede 16,6–16,8 ms conforme o arredondamento dos `pts` (I8).
 - `String framesCsv(List<FrameSummary> fs, InkMask finalMask)` → `t_ms,changed,ink_fraction,iou_final,touch` (o `frames/<run_id>.csv` da §13).
 
-- [ ] **Step 1: Testes que falham** (quadros sintéticos 54 × 120 com ROI no meio, quadros a cada 16,67 ms):
+- [ ] **Step 1: Testes que falham** (quadros sintéticos 54 × 120 com ROI no meio, **esparsos**: um quadro só quando a tela muda, como o `screenrecord`):
   - `parseFramePts('0.000000\n0.016667\n')` → `[0.0, 16.667]`;
   - `iou` de máscaras iguais 1,0; disjuntas 0,0; vazia × vazia 1,0;
-  - sequência fria: branco (0 ms), janela inicial (100 ms), spinner pequeno (200 ms), texto provisório com outra máscara (400 ms), texto final (600 ms), parada até 3.700 ms → `startMs 100`, `firstInkMs 100` (spinner > 0,5%), `textStableMs 500`;
-  - a mesma com o fim aos 2.000 ms (sem 3 s parados) → `valid false`, `'sem-quadro-estavel'`;
+  - `alignTimeline`: quadro com o círculo na caixa `sync` em 200 ms e evento `sync` em `deviceNs = 5.000.000.000` → `offsetMs == 200 − 5000`, `toVideoMs('amStart')` com `amStart` 0,8 s depois → 1000; sem quadro de toque → `StateError` com `sem-sincronia`;
+  - **abertura fria esparsa:** quadros em 0 (tela inicial), 200 e 300 (sincronia), 1.100 (janela), 1.200 (spinner pequeno), 1.400 (texto provisório com outra máscara), 1.600 (texto final) e **nenhum depois**; segmento `[amStart = 1000, back = 9000)` → `startMs 1100`, `firstInkMs 100` (spinner > 0,5%), `textStableMs 500`, `valid true`;
+  - a mesma com `back` em 4.000 (2.400 ms parados < 3.000) → `valid false`, `'sem-quadro-estavel'`;
+  - a mesma sem `back`, segmento até `stop = 5600` e nenhum quadro entre 1.600 e 5.600 → `valid true` (a ausência de quadros conta como parada);
+  - **dois segmentos no mesmo vídeo:** depois do `back` em 9.000, quadro em 9.100 (casca), círculo na caixa `button` em 10.017 e 10.100, texto final em 10.400, `stop` em 16.000 → quente `startMs 10017`, `textStableMs 383`; a fria continua com `textStableMs 500` (o final da fria é o quadro de 1.600, não o da quente);
+  - mudança fora das barras em 600 ms (antes do `amStart`) não é o início frio; mudança só dentro das barras também não;
   - `reference` com outro texto → `'pagina-errada'`;
-  - mudança só dentro das barras não conta como início;
-  - `touchPresent`: região com 200 pixels cinza-médios e `minPixels: 150` → `true`; com texto preto → `false`;
-  - `evaluateKnownDelay([530, 531, 530, 547, 530, 530, 531, 530, 530, 530])` → `ok true`, `constantMs 30`; com um 560 → `ok false`.
-  - `video_frames_test` (tag `tools`): `ffmpeg -f lavfi -i color=white:s=540x1204:r=60:d=2,drawbox=…:enable='gte(t,0.5)'` gera um vídeo; o pipeline acha a primeira mudança a 500 ms ± 16,7 ms.
+  - `touchPresent`: caixa com 200 pixels cinza-médios e `minPixels: 150` → `true`; caixa com texto preto → `false`; texto cinza antisserrilhado fora da caixa (dentro da faixa) → `false`;
+  - `evaluateKnownDelay([530, 531, 530, 547, 530, 530, 531, 530, 530, 530])` → `constantMs 30`, `spreadMs 17`, `spreadFrames 1`, `ok true`; trocando o 547 por 546 → `ok true`; trocando por 564 (34 ms, 2 quadros) → `ok false`.
+  - `video_frames_test` (tag `tools`): `ffmpeg -f lavfi -i color=white:s=540x1204:r=60:d=2,drawbox=…:enable='gte(t,0.5)'` com `mpdecimate` e `-fps_mode vfr` gera um vídeo **esparso**; o pipeline acha a primeira mudança a 500 ms ± 16,7 ms e lê menos quadros que 2 s × 60.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS + format/analyze.
 - [ ] **Step 5: Commit** `feat(bench): analisador de vídeo do tempo até o texto`
 
@@ -328,18 +342,22 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 - Test: `driver/test/analysis/gestures_video_test.dart`
 
 **Interfaces:**
-- Consumes: `FrameSummary`, `InkMask`, `iou`, `rowProfile`, `Thresholds` (Task 8).
-- Consumes também `TouchSignature`/`touchPresent` (Task 8), já aplicados no `FrameSummary.touch`.
-- **`List<GestureTiming> measureGestures(List<FrameSummary> fs, {required int count, required Thresholds t, required bool vertical, double? scriptedDurationMs})`** — por gesto: `downMs` (primeiro `touch` depois do `up` anterior), `responseMs` (primeiro `changed` na ROI depois do `down`, menos `down`), `upMs` (primeiro quadro sem `touch` depois do `down`; **se a assinatura não separar o círculo do conteúdo, `up = down + scriptedDurationMs`**, e `upFromScript = true` vai para os dados), `settleMs` (último `changed` antes de `settleQuietMs` parados, menos `up`), `videoDropped` (na janela resposta → assentamento, `Σ round(Δ/vsync) − 1` para `Δ > dropFactor × vsync`), `scrollPx?` (vertical: soma dos deslocamentos entre quadros consecutivos, cada um pelo melhor deslocamento do `rowProfile` em ±200 px).
-  - Menos gestos detectados que `count` → `StateError('gestos: n de count')` (a execução fica inválida na Task 17).
+- Consumes: `FrameSummary`, `InkMask`, `iou`, `rowProfile`, `VideoTimeline`, `Thresholds` (Task 8).
+- **`List<GestureTiming> measureGestures(List<FrameSummary> fs, {required List<double> gestureEventsMs, required Thresholds t, required bool vertical, required double scriptedDurationMs, required bool touchOverText})`** — os gestos vêm da linha do tempo (`gesture-<i>` gravados pelo `gestures.sh`, convertidos por `VideoTimeline`); a janela do gesto *i* vai do seu evento ao evento seguinte (ou ao `stop`). Por gesto:
+  - `downMs`: primeiro quadro com `'gestureStart'` em `touchIn` em `[evento − 1 quadro, evento + 100 ms]`; com `touchOverText: false`, `downMs = evento` e `downFromTimeline = true`;
+  - `responseMs`: primeiro `changed` na ROI fora da faixa depois do `down`, menos `down`; **com `touchOverText: false` fica `null`** e `responseSource = 'perfetto'` (o `turn-response` sai do `analyzeGesture` da Task 11, do `deliverInputEvent` à primeira apresentação da camada de conteúdo; desvio registrado no relatório);
+  - `upMs`: primeiro quadro sem `'gestureEnd'` em `touchIn` depois de um quadro com ele; sem esse par, `up = down + scriptedDurationMs` e `upFromScript = true`;
+  - `settleMs` (último `changed` antes de `settleQuietMs` parados, menos `up`; quadros ausentes contam como parados), `videoDropped` (na janela resposta → assentamento, `Σ round(Δ/vsync) − 1` para `Δ > dropFactor × vsync`), `scrollPx?` (vertical: soma dos deslocamentos entre quadros consecutivos, cada um pelo melhor deslocamento do `rowProfile` em ±200 px);
+  - com `touchOverText: true` e toque não visto num gesto → `StateError('toque-nao-visto: i')`; `gestureEventsMs.length` < 30 esperado → `StateError('gestos: n de count')` (a execução fica inválida na Task 17).
 - `bool finalPageMatches(InkMask last, InkMask reference, Thresholds t)` (`iou ≥ iouReference`; virada perdida ou dupla).
 
-- [ ] **Step 1: Testes que falham** (sintéticos):
-  - 3 viradas com toque aos 0/1.500/3.000 ms, conteúdo deslizando 10 quadros a partir de +33 ms → `responseMs ≈ 33`, `settleMs` = fim do deslize − `up`, `videoDropped 0`;
+- [ ] **Step 1: Testes que falham** (sintéticos, esparsos):
+  - 3 viradas com eventos em 0/1.500/3.000 ms, círculo na caixa `gestureStart` a +17 ms, conteúdo deslizando 10 quadros a partir de +50 ms, círculo na caixa `gestureEnd` até +167 ms → `responseMs ≈ 33`, `settleMs` = fim do deslize − `up`, `videoDropped 0`;
   - a mesma com um buraco de 50 ms no meio da animação → `videoDropped 2` naquele gesto;
-  - `scriptedDurationMs: 150` com assinatura nula → `upMs == downMs + 150`, `upFromScript`;
+  - `touchOverText: false` e nenhum `touchIn` → não lança; `downMs == evento`, `responseMs == null`, `responseSource == 'perfetto'`, `upMs == downMs + 150`, `upFromScript`;
+  - `touchOverText: true` e o círculo ausente no 2º gesto → `StateError` com `toque-nao-visto: 2`;
   - rolagem: perfil deslocado 40 px por quadro em 5 quadros → `scrollPx == 200`;
-  - 2 toques para `count: 3` → `StateError`.
+  - 2 eventos para 3 gestos esperados → `StateError`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
 - [ ] **Step 5: Commit** `feat(bench): latência de virada e rolagem medida no vídeo`
 
@@ -350,30 +368,37 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 **Modelo sugerido:** opus · **Aparelho:** não (a validação com trace real é na Task 18)
 
 **Files:**
-- Create: `perfetto/{reading,open}.pbtxt`, `perfetto/{layers,input,markers,cpu,clock}.sql`, `driver/lib/src/analysis/{presentations,cpu,trace_processor}.dart`
+- Create: `perfetto/{reading,open}.pbtxt`, `perfetto/{layers,buffer_tx,input,markers,cpu,clock}.sql`, `driver/lib/src/analysis/{presentations,cpu,trace_processor}.dart`
 - Modify: `campaign.yaml` (`tools.traceProcessorVersion`/`Sha256`)
 - Test: `driver/test/analysis/{presentations,cpu,trace_processor}_test.dart`, fixtures `test/fixtures/perfetto/*.csv`
 
 **Interfaces:**
 - `reading.pbtxt`: `android.surfaceflinger.frametimeline`; `linux.ftrace` com `sched/sched_switch`, `sched/sched_wakeup`, `power/cpu_frequency`, `power/cpu_idle`, `ftrace/print`; atrace `gfx view input webview am`; `linux.process_stats` com `scan_all_processes_on_start`; buffer e duração a critério (cabem 30 gestos × 1,5 s + 10 s). `open.pbtxt`: o mesmo sem frametimeline obrigatória, para a CPU da abertura.
 - SQL (saída CSV do `trace_processor_shell -q`):
-  - `layers.sql` → `ts, dur, layer_name, present_type, jank_type` de `actual_frame_timeline_slice` com `layer_name LIKE '%' || $pkg || '%'`;
+  - `layers.sql` → `ts + dur AS present_ts, layer_name, present_type, jank_type` de `actual_frame_timeline_slice` com `layer_name LIKE '%' || $pkg || '%'` e `present_type != 'Dropped Frame'` (o `ts` da fatia é o início do trabalho; a apresentação é `ts + dur`; quadro descartado não chegou à tela) (I6);
+  - **`buffer_tx.sql` (plano B, I6)** → `present_ts, layer_name` a partir do contador `BufferTX - <camada>` do SurfaceFlinger (cada incremento = um buffer entregue à camada) ou, se ele faltar, das fatias `latchBuffer` da thread principal do SurfaceFlinger com o nome da camada; mesma saída que o `layers.sql`, para a mesma regra de intervalos. Necessário porque a `SurfaceView` do Flutter não manda `FrameTimelineInfo` e pode não aparecer (ou aparecer mal) no FrameTimeline;
   - `input.sql` → `ts` das fatias `deliverInputEvent` das threads dos processos do pacote;
   - `markers.sql` → `ts, dur, name` das fatias `gesture-%`; `clock.sql` → `clock_snapshot` (plano B quando o `trace_marker` é negado);
-  - `cpu.sql` → por `upid`: soma de `dur` das fatias de `sched` com `utid` do processo, e residência por frequência.
+  - `cpu.sql` → por `upid`: soma de `dur` das fatias de `sched` com `utid` do processo, e residência por frequência; também o fim da abertura tirado do próprio trace (última apresentação da camada de conteúdo antes de 1 s sem apresentação), para a CPU do cenário B.
   - O nome do pacote entra por substituição de texto antes de rodar (`$pkg`), escapado.
-- `final class Presentation { int tsNs; String layer; String? jankType; }`; `List<Presentation> parsePresentations(String csv)`.
-- **`GestureJank analyzeGesture(List<Presentation> ps, {required int inputTsNs, int? nextInputTsNs, required Thresholds t})`**: camada de conteúdo = a de mais apresentações entre `inputTs` e `nextInputTs`; janela = primeira apresentação dela depois do `inputTs` até a última antes de um intervalo ≥ `animationGapMs`; `dropped = Σ round(Δ/vsync) − 1` para `Δ > dropFactor × vsync`; `intervalsMs`; `jankTypes` (contagem por tipo, `null` excluído); `contentLayer`.
-- `SequenceJank summarize(List<GestureJank> gs)` → `droppedMedian`, `droppedSum`, `fractionWithDrop`, `p50`, `p90`, `p99`, `max` dos intervalos, `contentLayers` (camada → nº de gestos).
+- `enum JankSource { frameTimeline, bufferTx }` (escolhido por leitor na Task 18 e gravado em `calibration.json` como `jankSource`).
+- `final class Presentation { int presentTsNs; String layer; String? jankType; }`; `List<Presentation> parsePresentations(String csv, {required JankSource source})`.
+- **`GestureJank analyzeGesture(List<Presentation> ps, {required int inputTsNs, int? nextInputTsNs, required Thresholds t})`**: camada de conteúdo = a de mais apresentações entre `inputTs` e `nextInputTs`; janela = primeira apresentação dela depois do `inputTs` até a última antes de um intervalo ≥ `animationGapMs`; `dropped = Σ round(Δ/vsync) − 1` para `Δ > dropFactor × vsync`; `intervalsMs`; `jankTypes` (contagem por tipo, `null` excluído); `contentLayer`; **`presented`** (apresentações na janela), **`expected`** (`round(duração da janela / vsync) + 1`), **`animationMs`** (duração da janela) (I5); **`responseMs`** (primeira apresentação da camada de conteúdo − `inputTs`, o `turn-response` de reserva da Task 10).
+- **`SequenceJank summarizeJank(List<GestureJank> gs)`** → `droppedMedian`, `droppedSum`, `fractionWithDrop`, `p50`, `p90`, `p99`, `max` dos intervalos, `presentedMedian`, `expectedMedian`, `animationMsMedian`, `responseMsMedian`, `contentLayers` (camada → nº de gestos).
+- **`bool jankComparable(SequenceJank s, Thresholds t)`** → `s.expectedMedian ≥ t.minAnimationFrames` (I5: quem troca a página sem animação apresenta 1–2 quadros por gesto e, por definição, não "perde" quadro; a comparação de quadros perdidos só vale entre leitores com janela de animação comparável).
 - `bool crossCheckDiverges(List<int> video, List<int> perfetto)` → `|mediana(video) − mediana(perfetto)| > 1`.
 - `cpu.dart`: `Map<int, double> parseCpuMs(String csv)` e `ProcTimes parseProcStat(String stat)` (`utime + stime` em ticks, campos 14 e 15 depois do `)` do nome, que pode ter espaços).
 - `trace_processor.dart`: `Future<File> ensureTraceProcessor(ToolsSpec s, Directory cache)` (baixa `https://get.perfetto.dev/trace_processor`… a versão fixada, confere `sha256`, recusa se divergir) e `Future<String> query(File tp, File trace, String sql, {required ProcessRunner run})`.
 
 - [ ] **Step 1: Testes que falham** (fixtures CSV sintéticas):
-  - apresentações a cada 16,67 ms por 300 ms numa camada `SurfaceView[online.eduardoalves.galleybench.galley…]` e 2 numa outra → conteúdo = a primeira, `dropped 0`;
+  - apresentações a cada 16,67 ms por 300 ms numa camada `SurfaceView[online.eduardoalves.galleybench.galley…]` e 2 numa outra → conteúdo = a primeira, `dropped 0`, `presented 19`, `expected 19`, `animationMs ≈ 300`;
   - com um intervalo de 50 ms → `dropped 2`; com 25 ms (1,5×) → `0`; 26 ms → `1`;
   - apresentação 250 ms depois da última → fora da janela;
-  - `summarize` de `[0, 2, 0, 1]` → mediana `0.5`, soma 3, fração 0,5;
+  - fixture do `layers.sql` com `ts`/`dur` → `presentTsNs == ts + dur`; linha `Dropped Frame` fica de fora;
+  - fixture do `buffer_tx.sql` com os mesmos instantes → `analyzeGesture` dá o mesmo `dropped`, `presented` e `contentLayer` que a do FrameTimeline;
+  - leitor sem animação: 2 apresentações por gesto, 33 ms entre elas → `presented 2`, `expected 3`, `jankComparable false`;
+  - `responseMs` = primeira apresentação − `inputTs`;
+  - `summarizeJank` de `dropped [0, 2, 0, 1]` → mediana `0.5`, soma 3, fração 0,5;
   - `crossCheckDiverges([0,0,1], [2,2,3])` → `true`;
   - `parseProcStat` com nome `(Thread (x) y)` → `utime + stime` certos;
   - `ensureTraceProcessor` com `sha256` errado → `StateError`.
@@ -417,13 +442,14 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 - `MemInfo parseMeminfo(String dumpsys)` → `(totalPssKb, totalSwapPssKb, graphicsKb, glMtrackKb, nativeHeapKb)`; aceita a linha `TOTAL PSS: … TOTAL SWAP PSS: …` do Android 14 e o `App Summary`; campo ausente → `FormatException` com o nome.
 - `int pssPlusSwapKb(MemInfo m)` (= `totalPss + totalSwapPss`, o valor principal).
 - `Set<int> appPids({required String package, required String ps, required String activityProcesses, required String services})`: os processos do pacote (`<pkg>` e `<pkg>:*`) **mais** os isolados (`u0_i*`, ex.: `com.google.android.webview:sandboxed_process*`) cujo serviço tem como cliente um pid do app (ligação lida de `dumpsys activity services`/`processes`; a forma exata sai da fixture real da Task 18, mantida a regra de somar).
-- `AppMemory sumApp(Map<int, MemInfo> byPid)` → total e por processo (para `runs/<run_id>.json`).
+- `AppMemory sumApp(Map<int, MemInfo> byPid, {required Set<int> expectedPids})` → total e por processo (para `runs/<run_id>.json`); as chaves de `byPid` diferentes de `expectedPids` (os `appPids` lidos no começo da execução) → `StateError('pid-mudou')`: o PSS nunca soma processos de execuções diferentes (Review Focus 2).
 - `ApkSize measureApk(File apk)` → `(fileBytes, libBytes /* lib/arm64-v8a/ */, dexBytes /* classes*.dex */, assetsBytes)` pelo diretório central (tamanho comprimido de cada entrada), e `int? parseDownloadSize(String apkanalyzerOut)` (`apkanalyzer apk download-size`).
 - `Map<String, int> apkDeltas(Map<String, ApkSize> byHost)` contra `baseline`.
 
 - [ ] **Step 1: Testes que falham:**
   - fixture escrita à mão no formato do Android 14: `totalPssKb 123456`, `totalSwapPssKb 2048` → `pssPlusSwapKb 125504`; `Graphics`, `GL mtrack`, `Native Heap` lidos;
   - `appPids`: o app 1234, `:sandboxed` próprio 1240, renderer isolado 2001 ligado a 1234 e outro isolado 2002 ligado a outro app → `{1234, 1240, 2001}`;
+  - `sumApp` com `byPid {1234, 2001}` e `expectedPids {1234, 2001}` → soma certa; com `byPid {1234, 2077}` (renderer reiniciado) → `StateError` com `pid-mudou`;
   - `measureApk` de um zip montado no teste com `lib/arm64-v8a/libapp.so`, `classes.dex`, `classes2.dex`, `assets/x` → somas certas;
   - `apkDeltas` sem `baseline` → `StateError`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
@@ -440,19 +466,25 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 - Test: `driver/test/stats/{comparison,claims}_test.dart`
 
 **Interfaces:**
-- Consumes: `bootstrapMedianRatio(base, head, {resamples, seed})` de `package:galley_benchmark/src/modes/stats.dart` (`// ignore_for_file: implementation_imports`), com `base = galley`, `head = concorrente` → razão concorrente ÷ Galley; `median` do mesmo arquivo.
-- `CellStats cellStats(List<double> xs)` → `median`, `orderLo = sorted[1]`, `orderHi = sorted[8]`, `min`, `max`; `xs.length != 10` → `ArgumentError` (as células têm sempre 10 válidas).
-- `enum Verdict { galleyBetter, noClearDifference, galleyWorse, notApplicable, failed }` — `notApplicable` = o leitor não tem o cenário (ex.: `epub_view` nas viradas) ou não compilou; `failed` = compilou, mas a célula não chegou a 10 válidas (não abre o livro).
-- **`CellComparison compareCell(List<double> galley, List<double> other, StatsSpec s)`** → `ratio?`, `ci?`, `verdict`, `factor?`. Todas as métricas do plano são "menor é melhor".
-  - **Mediana zero (decisão do plano):** se alguma mediana é 0 ou alguma reamostragem dá divisão por zero, `ratio`/`ci` ficam `null` e o veredito é `noClearDifference` (sem fator); o relatório mostra os valores absolutos. Mais conservador que inventar suavização.
-  - `galleyBetter` ⇔ `ci.lower ≥ 1.10` **e** `galley.orderHi < other.orderLo`; `galleyWorse` ⇔ `ci.upper ≤ 0.91` **e** `other.orderHi < galley.orderLo`.
+- Consumes: `bootstrapMedianRatio(base, head, {resamples, seed})` de `package:galley_benchmark/src/modes/stats.dart` (`// ignore_for_file: implementation_imports`), com `base = galley`, `head = concorrente` → razão concorrente ÷ Galley; `median` do mesmo arquivo. `StatsSpec` (Task 1), com as margens congeladas no `campaign.yaml`.
+- `CellStats cellStats(List<double> xs)` → `median`, `orderLo = sorted[1]`, `orderHi = sorted[8]`, `min`, `max`; `xs.length != 10` → `ArgumentError` (as células de métricas repetidas têm sempre 10 válidas; o APK não passa por aqui).
+- `enum Verdict { galleyBetter, noClearDifference, galleyWorse, notApplicable, notComparable, failed }` — `notApplicable` = o leitor não tem o cenário (ex.: `epub_view` nas viradas) ou não compilou; `notComparable` = quadros perdidos entre leitores cuja janela de animação não é comparável (I5); `failed` = compilou, mas a célula não chegou a 10 válidas (não abre o livro).
+- `final class MarginSpec { double hi, lo; }` — a partir de `StatsSpec.marginHi/marginLo` (1,10 / 0,91).
+- **`CellComparison compareCell(List<double> galley, List<double> other, StatsSpec s, {required MarginSpec margin})`** → `ratio?`, `ci?`, `verdict`, `factor?`. Todas as métricas do plano são "menor é melhor".
+  - **Mediana zero (decisão do plano):** se alguma mediana é 0 ou alguma reamostragem dá divisão por zero, `ratio`/`ci` ficam `null` e o veredito é `noClearDifference` (sem fator); o relatório mostra os valores absolutos. Mais conservador que inventar suavização (consequência para quadros perdidos anotada em PENDENCIAS, Task 22).
+  - `galleyBetter` ⇔ `ci.lower ≥ margin.hi` **e** `galley.orderHi < other.orderLo`; `galleyWorse` ⇔ `ci.upper ≤ margin.lo` **e** `other.orderHi < galley.orderLo`.
   - `factor = (ci.lower * 10).floorToDouble() / 10` só com `galleyBetter`.
-- `CellComparison worstOfDays(CellComparison d1, CellComparison d2)` (o menos favorável ao Galley) e `bool reproduces(CellStats day1, double day2Median)` (dentro de `[orderLo, orderHi]`).
-- **`claims.dart`:** `List<Claim> allowedClaims(Map<CellKey, CellComparison> cells, {required List<String> competitors})`, `CellKey(metric, book, competitor)`; `Claim(id, pt, en, metric, cells, ratio, ci, conditions)`:
-  - por concorrente e livro, uma frase com fator (`"Abre o livro large pelo menos 2,3× mais rápido que o flutter_epub_viewer"` / `"Opens the large book at least 2.3× faster than flutter_epub_viewer"`); "várias vezes"/"several times" só com `factor ≥ 2`;
-  - "abrir livros" (sem citar o livro) só com `galleyBetter` em `small` **e** `large`;
-  - "que os leitores existentes" só com `galleyBetter` contra **cada** concorrente com célula naquela métrica; célula `notApplicable` conta como ausente e a frase cita os nomes medidos; célula `failed` bloqueia a frase geral;
-  - "leve"/"lightweight" só com `galleyBetter` em PSS **e** em APK contra o mesmo concorrente; senão a frase diz o eixo ("usa menos memória que…").
+- **APK, regra própria (I3, decisão do coordenador):** `DeterministicComparison compareDeterministic(int galleyBytes, int otherBytes, {required MarginSpec margin})` → `deltaBytes = other − galley`, `relative = other / galley`, `verdict` (`galleyBetter` se `galley < other`, `galleyWorse` se `>`, `noClearDifference` se iguais), `clearForLightweight = relative ≥ margin.hi`. Um valor determinístico por host, comparação direta, sem IC nem intervalo de ordem (é medida exata); a frase diz "menor"/"maior" sempre com o delta absoluto e relativo. A margem de 10% só entra no "leve" (o spec exige margem clara em APK para essa palavra).
+- **Margem depois do segundo dia (I14, decisão do plano a confirmar com o usuário antes da Task 20):** `double dayDeviation(Map<String, (double day1Median, double day2Median)> m)` → maior `max(d2/d1, d1/d2)` entre os leitores repetidos; `MarginSpec marginAfterDay2(MarginSpec base, {required bool reproduced, required double d})` → `base` se reproduziu; senão `hi = base.hi × d`, `lo = base.lo / d`, aplicada a **todas** as células e afirmações da campanha (é a leitura da §11 "a margem exigida passa a ser a do pior dos dois dias" para as células não repetidas). `CellComparison worstOfDays(CellComparison d1, CellComparison d2)` (o menos favorável ao Galley) continua para a célula repetida, e `bool reproduces(CellStats day1, double day2Median)` (dentro de `[orderLo, orderHi]`).
+- **`claims.dart`:**
+  - **`const claimMetrics`** (I4) — as únicas métricas que geram frase: `open-cold-text-stable`, `open-warm-text-stable`, `open-cpu-ms`, `turn-response`, `scroll-response`, `dropped-per-gesture` (só com `jankComparable` nos dois leitores), `cpu-ms-sequence`, `cpu-ms-per-gesture`, `pss-after-open`, `pss-after-turns`, `apk-download-bytes` (pela regra determinística). Ficam só no relatório, sem frase: `open-cold-first-ink`, `open-warm-first-ink`, `am-start-total`, `turn-settle`, `scroll-settle`, `video-dropped-per-gesture`, `scroll-px`, `frame-interval-p50/p90/p99/max`, `jank-type-*`, `apk-file-bytes`, `apk-lib-bytes`, `apk-dex-bytes`, `apk-delta-bytes`, e tudo do `baseline`.
+  - `List<Claim> allowedClaims(Map<CellKey, CellComparison> cells, Map<String, DeterministicComparison> apk, {required List<String> competitors})`, `CellKey(metric, book, competitor)`; `Claim(id, pt, en, metric, cells, ratio, ci, conditions)`:
+    - célula de métrica fora de `claimMetrics` → nenhuma frase, qualquer que seja o veredito;
+    - por concorrente e livro, uma frase com fator (`"Abre o livro large pelo menos 2,3× mais rápido que o flutter_epub_viewer"` / `"Opens the large book at least 2.3× faster than flutter_epub_viewer"`); "várias vezes"/"several times" só com `factor ≥ 2`;
+    - "abrir livros" (sem citar o livro) só com `galleyBetter` em `small` **e** `large`;
+    - "que os leitores existentes" só com `galleyBetter` contra **cada** concorrente com célula naquela métrica; célula `notApplicable` conta como ausente e a frase cita os nomes medidos; célula `failed` ou `notComparable` bloqueia a frase geral;
+    - APK: `"APK X MB menor (−Y%) que o <concorrente>"` com os números do `DeterministicComparison`, sem fator nem IC;
+    - "leve"/"lightweight" só com `galleyBetter` em `pss-after-open` **e** `clearForLightweight` no APK contra o mesmo concorrente; senão a frase diz o eixo ("usa menos memória que…").
   - `String claimsJson(List<Claim>)`.
 
 - [ ] **Step 1: Testes que falham:**
@@ -462,9 +494,11 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
   - IC além de 10% mas intervalos de ordem sobrepostos (um valor extremo) → `noClearDifference`;
   - Galley pior → `galleyWorse`, sem fator;
   - medianas 0 e 0, e 0 e 3 → `noClearDifference`, `ratio == null`, nenhum `NaN`/`∞` no JSON;
-  - mesma semente → mesmo IC; outra semente → IC diferente;
+  - mesma semente → mesmo IC (duas chamadas, valores idênticos);
+  - `compareDeterministic(10 MB, 12 MB)` → `galleyBetter`, `deltaBytes 2 MB`, `relative 1.2`, `clearForLightweight true`; `(10 MB, 10,5 MB)` → `galleyBetter`, `clearForLightweight false`; iguais → `noClearDifference`;
+  - `dayDeviation({galley: (100, 120), outro: (300, 310)})` → `1.2`; `marginAfterDay2(1.10/0.91, reproduced: false, d: 1.2)` → `hi 1.32`, `lo ≈ 0.758`; célula com `ci.lower 1.25` e intervalos separados → `galleyBetter` com a margem base, `noClearDifference` com a nova; `reproduced: true` → margem base;
   - `worstOfDays` escolhe o dia de menor `ci.lower`;
-  - claims: `galleyBetter` só em `large` → nenhuma frase sem livro; contra 2 de 3 concorrentes → frase cita os 2 nomes, sem "os leitores existentes"; `factor 1.8` → sem "várias vezes"; PSS melhor e APK pior → frase só de memória; um concorrente `failed` no `ar` → nenhuma frase geral sobre `ar`, as frases por concorrente continuam.
+  - claims: `turn-settle` com `galleyBetter` → nenhuma frase; `am-start-total` com `galleyBetter` → nenhuma; `dropped-per-gesture` com um leitor `notComparable` → nenhuma frase e nenhuma frase geral; `galleyBetter` só em `large` → nenhuma frase sem livro; contra 2 de 3 concorrentes → frase cita os 2 nomes, sem "os leitores existentes"; `factor 1.8` → sem "várias vezes"; PSS melhor e APK maior → frase só de memória; PSS melhor e APK 4% menor → "usa menos memória" + frase de APK com o delta, sem "leve"; PSS melhor e APK 20% menor → "leve"; um concorrente `failed` no `ar` → nenhuma frase geral sobre `ar`, as frases por concorrente continuam.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
 - [ ] **Step 5: Commit** `feat(bench): margem clara e afirmações permitidas do comparativo`
 
@@ -480,15 +514,18 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 - Test: `driver/test/report/report_test.dart`, fixtures `test/fixtures/campaign/{campaign.json,runs.csv,runs/}`
 
 **Interfaces:**
-- Consumes: `readRuns`, `CampaignInfo` (Task 1); `cellStats`, `compareCell`, `worstOfDays`, `allowedClaims`, `claimsJson` (Task 14); `crossCheckDiverges` (Task 11); `builds/toolchain.json` (Task 12).
+- Consumes: `readRuns`, `CampaignInfo` (Task 1); `cellStats`, `compareCell`, `compareDeterministic`, `marginAfterDay2`, `dayDeviation`, `worstOfDays`, `allowedClaims`, `claimsJson`, `claimMetrics` (Task 14); `crossCheckDiverges`, `jankComparable`, `SequenceJank` (Task 11); **`RunDetail` (Task 17, `run/run_detail.dart`)**; `builds/toolchain.json` (Task 12). Por isso a Task 15 vem depois da 17 (tabela de ondas).
 - `String renderReport({required CampaignInfo info, required List<RunRecord> runs, required Map<String, RunDetail> details, CampaignInfo? day2Info, List<RunRecord>? day2Runs})`, seções na ordem da §13:
-  1. cabeçalho (aparelho, toolchain, versões, condições, sha e tag do Galley) + aviso "um aparelho (Samsung Galaxy A13), estes quatro livros; fria = processo novo, cache de páginas do sistema não limpo";
-  2. uma tabela por métrica e livro: `leitor | mediana [2º–9º] | razão [IC 95%] | veredito`, com `±16,7 ms` ao lado das métricas de vídeo e a duração da animação de cada leitor ao lado de `turn-settle`; células `notApplicable` como "não se aplica" e falhas como "falhou";
-  3. diferenças de condição; 4. falhas de build (com o motivo); 5. execuções inválidas por motivo e por célula; 6. camada de conteúdo por leitor; 7. conferência vídeo × Perfetto (aponta os leitores que divergem); 8. reprodutibilidade do segundo dia (e a margem que passou a valer); 9. distância rolada por swipe; 10. APK com a nota "os leitores de WebView usam a WebView do sistema"; 11. afirmações permitidas.
+  1. cabeçalho (aparelho, toolchain, versões, condições, sha e tag do Galley, `sha256` dos limiares congelados e as trocas de limiar com o motivo, se houver) + aviso "um aparelho (Samsung Galaxy A13), estes quatro livros; fria = processo novo, cache de páginas do sistema não limpo";
+  2. uma tabela por métrica e livro: `leitor | mediana [2º–9º] | razão [IC 95%] | veredito`, com `±16,7 ms` ao lado das métricas de vídeo e a duração da animação de cada leitor ao lado de `turn-settle`; em quadros perdidos, `presented/expected` e `animationMs` medianos ao lado, e "sem animação comparável" na célula `notComparable`; métricas fora de `claimMetrics` marcadas "referência, sem afirmação"; células `notApplicable` como "não se aplica" e falhas como "falhou"; na tabela de PSS, a linha do `baseline` e a coluna "acrescentado pelo leitor" (mediana do app − mediana do `baseline`, I1);
+  3. diferenças de condição (inclui o `pm clear` dos hosts com `persistsPosition`, I2, e a fonte do `turn-response`/dos quadros perdidos quando não é a principal); 4. falhas de build (com o motivo); 5. execuções inválidas por motivo, por célula **e a taxa por motivo por leitor**, com aviso de assimetria quando a taxa de um motivo difere em ≥ 20 pontos percentuais entre dois leitores (I11); 6. camada de conteúdo e `jankSource` por leitor; 7. conferência vídeo × Perfetto (aponta os leitores que divergem); 8. reprodutibilidade do segundo dia (e a margem que passou a valer para todas as afirmações); 9. distância rolada por swipe; 10. APK: bytes, delta absoluto e relativo contra o Galley e contra o `baseline`, sem IC, com a nota "os leitores de WebView usam a WebView do sistema"; 11. afirmações permitidas.
 - Comando `report --campaign <data>-a13 [--day2 <dir>]` grava `report.md` e `claims.json`.
 
-- [ ] **Step 1: Testes que falham** (fixture de 2 leitores × 1 livro × cenário A, 10 válidas + 2 inválidas, e um cosmos falho no `campaign.json`):
+- [ ] **Step 1: Testes que falham** (fixture de 2 leitores + `baseline` × 1 livro × cenário A, 10 válidas + 2 inválidas, um cosmos falho no `campaign.json`, um `epub_view` sem cenário C e um leitor com 3 de 10 válidas no `ar`):
   - `report.md` contém o aviso, a tabela `open-cold-text-stable` do `small` com o veredito certo, "Execuções inválidas" com `sem-quadro-estavel: 2`, a linha do `cosmos_epub` em "falhas de build" e "não compilou com Flutter 3.50.1";
+  - a célula do `epub_view` nas viradas diz "não se aplica" e a do leitor com 3 válidas no `ar` diz "falhou" (Review Focus 5);
+  - a tabela de PSS tem a linha `baseline` e a coluna "acrescentado pelo leitor";
+  - taxa de `temperatura` 30% num leitor e 0% no outro → aviso de assimetria;
   - duas chamadas → mesmo texto (determinístico);
   - célula com mediana 0 → "sem diferença clara" e nenhum `NaN`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
@@ -501,28 +538,45 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 **Modelo sugerido:** opus · **Aparelho:** Wi-Fi
 
 **Files:**
-- Create: `driver/lib/src/device/{adb,device,conditions,thermal_gate}.dart`, `device/gestures.sh`, `device/open_warm.sh`
+- Create: `driver/lib/src/device/{adb,device,conditions,thermal_gate,stable_wait}.dart`, `device/gestures.sh`, `device/open_warm.sh`
 - Modify: `driver/lib/src/commands/{doctor,install}_command.dart`
-- Test: `driver/test/device/{conditions,thermal_gate,adb}_test.dart`, `driver/test/hosts_consistency_test.dart`
+- Test: `driver/test/device/{conditions,thermal_gate,stable_wait,adb}_test.dart`, `driver/test/hosts_consistency_test.dart`
 
 **Interfaces:**
+- Consumes: `Rect` (Task 8); `books/manifest.json` e `.books/` (Task 3).
 - `final class Adb` (`serial`, `ProcessRunner`): `shell`, `push`, `pull`, `install`, `uninstall`.
-- **`abstract interface class Device`** (o que o orquestrador usa): `Future<void> forceStop(pkg)`, `start(pkg, {book, mode, autoOpen})` → `amStartTotalMs` (`am start -W -n <pkg>/.MainActivity --es book … --es mode … --ez autoOpen …`), `tap(x, y)`, `back()`, `Future<int?> pid(pkg)`, `startScreenrecord(name, {size, bitRate})`/`stopScreenrecord` → arquivo puxado, `startPerfetto(config, name)`/`stopPerfetto`, `runGestureScript(GestureScriptArgs)`, `meminfo(pid)`, `appProcesses(pkg)` (as três saídas da Task 13), `procStat(pid)`, `Thermals thermals()`, `Battery battery()`, `screencap(name)`. `AdbDevice implements Device`.
-- `device/gestures.sh <tipo> <n> <cadência_ms> <x1> <y1> <x2> <y2> <dur_ms>`: para cada gesto escreve `B|$$|gesture-<i>` no `trace_marker` (falha ignorada; o driver anota se o SELinux negou), `input swipe`, `E|$$`, `sleep` fracionário até a cadência. Empurrado para `/data/local/tmp/bench/`.
+- **`abstract interface class Device`** (o que o orquestrador usa). **Toda ação devolve o instante do relógio do aparelho** (`int deviceNs`, de `date +%s%N` na mesma chamada de `adb shell`, logo antes da ação), que a Task 17 grava como `TimelineEvent` (C2):
+  - `Future<void> forceStop(pkg)`, `Future<void> pmClear(pkg)`;
+  - `start(pkg, {book, mode, autoOpen})` → `(deviceNs, amStartTotalMs)` (`am start -W -n <pkg>/.MainActivity --es book … --es mode … --ez autoOpen …`);
+  - `press(x, y, {int ms = 80})` → `deviceNs` (`input swipe x y x y 80`: pressão parada, para o círculo do `show_touches` durar vários quadros; usado no "Abrir" e na sincronia) (I7);
+  - `back()` → `deviceNs`; `Future<int?> pid(pkg)`;
+  - `startScreenrecord(name, {size, bitRate})`/`stopScreenrecord` → `(deviceNs, arquivo puxado)`; `startPerfetto(config, name)`/`stopPerfetto`;
+  - `runGestureScript(GestureScriptArgs)` → `List<TimelineEvent>` (o log `gesture-<i> <ns>` que o script grava no aparelho, puxado no fim);
+  - `meminfo(pid)`, `appProcesses(pkg)` (as três saídas da Task 13), `procStat(pid)`, `ThermalReading thermals()` (`cpuC`, `battC`, `thermalStatus`, `scalingMaxFreqKhz`, `cpuinfoMaxFreqKhz`), `Battery battery()`, `screencap(name)`;
+  - `Future<String> roiHash(Rect roiPx)` — `screencap` cru no aparelho, só as linhas da ROI (`screencap | tail -c +<início> | head -c <bytes> | md5sum`), sem trazer a imagem ao PC.
+  - `AdbDevice implements Device`.
+- **`stable_wait.dart` (C2):** `Future<StableWait> waitStable(Device d, Rect roiPx, {required int firstPollMs, required int pollMs, required int timeoutMs, required Clock clock})` → `(stable, polls, elapsedMs)`: espera `firstPollMs`, depois chama `roiHash` a cada `pollMs`; estável quando **duas capturas consecutivas, com `pollMs` de intervalo, têm o mesmo hash**; passou de `timeoutMs` → `stable: false` (execução inválida `'sem-pagina-estavel'`). `firstPollMs = max(stableMinFirstPollMs, stableFirstPollFactor × mediana do text-stable da calibração para aquele leitor e livro)`, para que a maioria das execuções já esteja estável na primeira sondagem e a sondagem não dispute CPU com a abertura; `polls` vai para o `RunDetail`. Essa espera só decide quando o driver segue; a medida e o critério de estabilidade continuam sendo os do vídeo (Task 8).
+- `device/gestures.sh <tipo> <n> <cadência_ms> <x1> <y1> <x2> <y2> <dur_ms> <log>`: para cada gesto grava `gesture-<i> $(date +%s%N)` no `<log>`, escreve `B|$$|gesture-<i>` no `trace_marker` (falha ignorada; o driver anota se o SELinux negou), `input swipe`, `E|$$`, `sleep` fracionário até a cadência. Empurrado para `/data/local/tmp/bench/`.
 - **Condições:** `ConditionsSnapshot captureConditions(Device d)` (os itens da §9.1: `getprop`, `settings list global|system|secure` filtrado, `dumpsys webviewupdate|battery|thermalservice`, `/sys/class/thermal/*`, `/proc/meminfo`, `ps -A`) → JSON da sessão.
 - **Ajustes reversíveis:** `SettingsPlan` com os pares `(namespace, chave, valor)` da §9.1 que o adb alcança (`window_animation_scale 0`, `transition_animation_scale 0`, `animator_duration_scale 1`, brilho manual e fixo, `screen_off_timeout` longo, `show_touches`, "Não perturbe", tema claro; `svc power stayon usb`); `Map<String, String?> snapshotSettings(...)` antes e `restoreSettings(...)` depois (chave que não existia é apagada com `settings delete`). O original fica em `results/<campanha>/sessions/<n>/settings-before.json` (não no aparelho).
-- **`thermal_gate.dart`:** `GateDecision decide(Thermals now, ThermalBaseline base, ThermalSpec s)` → `open`/`wait(reason)`; `Future<bool> waitForGate(...)` (consulta a cada `pollS`, desiste depois de `maxWaitS` → sessão pausada). `ThermalBaseline measureBaseline(...)`: 10 min de tela ligada sem nada rodando, mediana das leituras. A zona de CPU é escolhida pelo `type` em `/sys/class/thermal/thermal_zone*/type` (gravada no `campaign.json`).
-- `doctor [--restore] [--session-kind usb|wifi]`: confere `adb`, `ffmpeg`, `ffprobe`, `apkanalyzer`, `trace_processor_shell`; aparelho certo (`ro.product.model == SM-A135M`); grava o instantâneo de condições e o das configurações; aplica o `SettingsPlan`; confere bateria ≥ 80%, modo avião e transporte (USB ou Wi-Fi, anotado); devolve a lista do que só a interface do One UI faz e não deu para conferir (RAM Plus, "Proteger bateria", "Apps que nunca hibernam", atualização automática das lojas).
-- `install`: instala os APKs de `builds/`, cria `files/books/` de cada pacote, empurra os livros de `.books/` e confere `sha256sum` no aparelho contra o `books/manifest.json`; `install --uninstall-all` remove os hosts (fim da campanha).
+- **`thermal_gate.dart`:**
+  - `GateDecision decide(ThermalReading now, ThermalBaseline base, ThermalSpec s)` → `open`/`wait(reason)`; `Future<bool> waitForGate(...)` (consulta a cada `pollS`, desiste depois de `maxWaitS` → sessão pausada). `ThermalBaseline measureBaseline(...)`: 10 min de tela ligada sem nada rodando, mediana das leituras. A zona de CPU é escolhida pelo `type` em `/sys/class/thermal/thermal_zone*/type` (gravada no `campaign.json`). Cada sessão mede e grava a sua temperatura de repouso; o portão de todas usa a da primeira sessão (a da campanha, como no spec), e o relatório mostra as de cada sessão.
+  - **`MidRunDecision decideMidRun(ThermalReading start, ThermalReading end)` (I11)** → inválida `'temperatura'` só se `end.thermalStatus > 0` ou se `end.scalingMaxFreqKhz < end.cpuinfoMaxFreqKhz` (teto de frequência rebaixado = estrangulamento); temperatura de fim acima do portão **não** invalida (vai para os dados), para não descartar mais as execuções longas dos leitores pesados (viés de sobrevivência).
+- `doctor [--restore] [--session-kind usb|wifi]`: confere `adb`, `ffmpeg`, `ffprobe`, `apkanalyzer`, `trace_processor_shell`; aparelho certo (`ro.product.model == SM-A135M`); grava o instantâneo de condições e o das configurações; aplica o `SettingsPlan`; confere bateria ≥ 80%, modo avião e transporte (USB ou Wi-Fi, anotado); **confere a tela inicial estática** (duas `roiHash` da tela inteira com 2 s de intervalo iguais; senão pede ao usuário uma página vazia do launcher e papel de parede liso — o início frio e a sincronia dependem disso); devolve a lista do que só a interface do One UI faz e não deu para conferir (RAM Plus, "Proteger bateria", "Apps que nunca hibernam", atualização automática das lojas).
+- `install`: instala os APKs de `builds/` de todos os `hosts` (inclui o `baseline`); **abre cada app uma vez** (`mode: blank`) e o fecha, para o próprio app criar `Android/data/<pkg>/files` com o dono certo; depois cria `files/books/`, empurra os livros de `.books/` e confere `sha256sum` no aparelho contra o `books/manifest.json`; `install --uninstall-all` remove os hosts (fim da campanha). `void pushBook(Device d, String pkg, BookSpec b)` (abrir em `blank` + `mkdir` + `push` + `sha256sum`) é exportado para o `pm clear` da Task 17.
 
 - [ ] **Step 1: Testes que falham** (`ProcessRunner` falso):
   - `snapshotSettings` → `restoreSettings` com uma chave ausente no começo → emite `settings delete` só para ela e `put` com o valor original para as outras;
   - `decide`: CPU repouso 35 °C e agora 38,1 → `wait`; 37,9 com bateria +2,5 → `wait`; `Thermal Status: 1` → `wait`; tudo dentro → `open`;
+  - `decideMidRun`: fim 4 °C acima do portão com status 0 e teto intacto → válida; status 1 no fim → `'temperatura'`; teto 1.690 MHz com máximo 2.002 MHz → `'temperatura'`;
   - `waitForGate` com relógio falso: 41 consultas fechadas → `false` (pausa);
-  - `start` monta exatamente `am start -W -n online.eduardoalves.galleybench.galley/.MainActivity --es book small --es mode paginated --ez autoOpen true` e lê `TotalTime`;
+  - `waitStable` com `roiHash` falso `[a, b, b]` → `stable`, `polls 3`, primeira sondagem em `firstPollMs`; hashes sempre diferentes até `timeoutMs` → `stable: false`;
+  - `start` monta exatamente `am start -W -n online.eduardoalves.galleybench.galley/.MainActivity --es book small --es mode paginated --ez autoOpen true`, devolve o `deviceNs` impresso pelo `date` e lê `TotalTime`;
+  - `press(540, 2200)` monta `input swipe 540 2200 540 2200 80`;
+  - `install` com `FakeDevice`: para cada pacote, `start … mode blank` vem antes do `mkdir` e do `push`;
   - `hosts_consistency_test`: em todo `hosts/*/` existente, `lib/bench_shell.dart` igual ao do `baseline` e o `MainActivity.kt` igual tirando a linha `package`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
-- [ ] **Step 5: No aparelho (Wi-Fi).** `doctor --session-kind wifi`, depois `doctor --restore`; conferir que `settings list` depois da restauração é igual ao de antes (diff vazio, salvo chaves voláteis anotadas). Navegar pelos Ajustes do One UI com `input` + `screencap` e tentar: RAM Plus desligada (pede reinício), "Proteger bateria", hosts em "Apps que nunca hibernam" (depois do `install`), lojas sem atualização automática, economia de energia, bateria adaptativa e "Otimização automática" desligadas. Anotar o que exigiu o usuário: essa lista é anunciada antes da primeira sessão de medição.
+- [ ] **Step 5: No aparelho (Wi-Fi).** `doctor --session-kind wifi`, depois `doctor --restore`; conferir que `settings list` depois da restauração é igual ao de antes (diff vazio, salvo chaves voláteis anotadas). Navegar pelos Ajustes do One UI com `input` + `screencap` e tentar: RAM Plus desligada (pede reinício), "Proteger bateria", hosts em "Apps que nunca hibernam" (depois do `install`), lojas sem atualização automática, economia de energia, bateria adaptativa e "Otimização automática" desligadas. Anotar o que exigiu o usuário: essa lista é anunciada antes da primeira sessão de medição. Medir o custo de uma `roiHash` no aparelho (tempo e CPU) e anotar.
 - [ ] **Step 6: Commit** `feat(bench): camada de aparelho, doctor e scripts de gesto`
 
 ---
@@ -532,58 +586,73 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 **Modelo sugerido:** opus · **Aparelho:** Wi-Fi (fumaça; dados descartados)
 
 **Files:**
-- Create: `driver/lib/src/run/{schedule,runner,scenarios}.dart`
+- Create: `driver/lib/src/run/{schedule,runner,scenarios,run_detail}.dart`
 - Modify: `driver/lib/src/commands/{run,analyze}_command.dart`
-- Test: `driver/test/run/{schedule,runner}_test.dart`, `driver/test/support/fake_device.dart`
+- Test: `driver/test/run/{schedule,runner,run_detail}_test.dart`, `driver/test/support/fake_device.dart`
 
 **Interfaces:**
-- **`List<String> roundOrder(List<String> readers, int round)`** (rodadas a partir de 1): gira para começar em `readers[round % k]`; nas rodadas pares inverte a lista girada (decisão do plano sobre a frase da §9.2).
-- `scenarios.dart`: uma função por cenário, todas com a forma `Future<RunOutcome> runX(Device d, RunContext c)`:
-  - **A:** `forceStop` → `screenrecord` (540×1204, 8 Mbit/s) → `start(autoOpen: true)` → espera estável → +5 s → `meminfo` dos `appPids` → `back` → espera → `tap` no "Abrir" → estável → para a gravação; `pid` antes e depois iguais; `analyze` mede `open-cold-*`, `open-warm-*`, `am-start-total`, `pss-after-open`;
-  - **B:** a mesma abertura fria com `open.pbtxt` e sem vídeo → `open-cpu-ms` (do `start` ao quadro estável, com o fim tirado do `text-stable` mediano da célula A) e a conferência por `/proc/<pid>/stat`;
-  - **C/E-video:** abre, espera estável, vai ao começo do primeiro capítulo de texto (posição salva da calibração: nº de viradas a partir da abertura), `screenrecord` + `gestures.sh` 30× → `turn-response`, `turn-settle`, `video-dropped-per-gesture`, `scroll-px` (E);
-  - **D/E-perfetto:** o mesmo com Perfetto (`reading.pbtxt`) → as métricas de `summarize`, `cpu-ms-sequence`, `cpu-ms-per-gesture` e `pss-after-turns` (5 s depois do último gesto);
-  - **F:** sem aparelho: `measureApk` + `parseDownloadSize` + deltas.
-- **`Future<void> runCampaign(Device d, CampaignConfig cfg, {required Scenario scenario, required String campaign, bool resume = false})`**: para cada rodada, para cada leitor de `roundOrder`, para cada livro do cenário cuja célula tem < 10 válidas: portão (`waitForGate`; pausa → sai com código 3 e mensagem "sessão pausada"), repouso mínimo, `am kill-all`, execução, `appendRuns` + `runs/<run_id>.json` + `frames/<run_id>.csv`, temperatura e bateria no começo e no fim; inválida → linha de inválida e a célula continua pedindo; para quando todas as células têm 10. `run_id = <cenário>-<leitor>-<livro>-<sessão>-<rodada>`.
-  - **Retomada:** com `--resume`, conta as válidas de `runs.csv` e continua da próxima rodada (`max(round) + 1`); sem `--resume` e com `runs.csv` existente → recusa.
-  - Inválida por: crash/`pid` mudou (`'pid-mudou'`), portão violado no meio (`'temperatura'`), `measureOpen`/`measureGestures` inválidos, página final errada, bateria < 80% (pausa).
-- `analyze --campaign <c>` refaz `runs.csv` a partir dos brutos (vídeos e traces) — útil depois de ajustar um limiar na calibração, sem medir de novo.
+- **Ordem das rodadas (C1, decisão do coordenador):** quadrado latino equilibrado (desenho de Williams), que cumpre a regra da §9.2 (sem ordem fixa, sem vizinho fixo) melhor que a frase antiga "gira e inverte nas rodadas pares", que com 2 leitores dava ordem fixa e com 4 deixava cada leitor só em duas posições; a §9.2 do spec foi revisada para dizer isto.
+  - `List<List<String>> williamsCycle(List<String> readers)`: primeira linha pelos índices `0, 1, k−1, 2, k−2, …`; linha *i* = primeira linha + *i* (mod *k*), para *i* = 0..k−1. Com *k* par, o ciclo são essas *k* linhas (cada leitor uma vez em cada posição; cada par ordenado de vizinhos uma vez). Com *k* ímpar, o ciclo são as *k* linhas seguidas das *k* linhas espelhadas, na mesma ordem (2*k* linhas; cada posição e cada par ordenado duas vezes).
+  - **`List<String> roundOrder(List<String> readers, int round)`** (rodadas a partir de 1) = `williamsCycle(readers)[(round − 1) % L]`, `L = k` (par) ou `2k` (ímpar). A lista de entrada é a do cenário em ordem fixa (a do `campaign.yaml`, com o `baseline` no fim no cenário A).
+- **`RunDetail` (`run/run_detail.dart`, definido aqui, onde é produzido; consumido pela Task 15):** `final class RunDetail` com `runId`, `scenario`, `reader`, `book`, `events: List<TimelineEvent>`, `offsetMs?`, `stableWaits: List<StableWait>`, `gestures: List<GestureTiming>?`, `jank: List<GestureJank>?`, `responseSource` (`video`|`perfetto`), `jankSource?`, `contentLayer?`, `pssByPid: Map<int, MemInfo>?`, `pidsStart`, `pidsEnd`, `scrollPx?`, `thermalStart`, `thermalEnd`, `pmCleared: bool`, `cpuOpenEndOffsetMs?` (M5), `toJson`/`fromJson`.
+- `scenarios.dart`: uma função por cenário, todas com a forma `Future<RunOutcome> runX(Device d, RunContext c)`. Antes de qualquer cenário, nos leitores com `persistsPosition` (hoje só o `cosmos_epub`, I2): `pmClear` → `pushBook` (Task 16: abrir em `blank`, `mkdir`, `push`, `sha256sum`) → `forceStop`, e `pmCleared: true` no detalhe; o custo de banco novo entra na abertura dele e vai para "diferenças de condição". **Não** se aplica aos hosts de WebView (puniria o cache de código do V8).
+  - **A (linha do tempo, C2):** `forceStop` → `startScreenrecord` (540×1204, 8 Mbit/s) → 500 ms → `press` no ponto de sincronia da tela inicial (evento `sync`) → `start(autoOpen: true)` (evento `amStart`) → `waitStable` → +5 s → `meminfo` dos `appPids` (evento `meminfo`) → `back` (evento `back`) → `waitStable` (casca) → `press` no "Abrir" (evento `warmPress`) → `waitStable` → + `stableHoldMs` + 500 ms → `stopScreenrecord` (evento `stop`); `pid` antes e depois iguais. O `analyze` alinha a linha do tempo (`alignTimeline`), mede a fria em `segmentBetween('amStart', 'back')` e a quente em `segmentBetween('warmPress', 'stop')`, e grava `open-cold-*`, `open-warm-*`, `am-start-total`, `pss-after-open`.
+  - **A, `baseline` (I1):** a mesma sequência com `mode: blank`; só `pss-after-open` (e os tempos como referência); fora das comparações e das afirmações, dentro da ordem de Williams do cenário (não pega posição fixa).
+  - **B:** a mesma abertura fria com `open.pbtxt` e sem vídeo → `open-cpu-ms` do `amStart` ao fim tirado do próprio trace (última apresentação da camada de conteúdo antes de 1 s parado, `cpu.sql`), com o deslocamento até o `text-stable` mediano da célula A gravado em `cpuOpenEndOffsetMs` (M5); conferência por `/proc/<pid>/stat`.
+  - **C/E-video:** abre (`start`, `waitStable`), vai ao começo do primeiro capítulo de texto (`turnsToFirstChapter` da calibração; no `large` podem ser dezenas de viradas) **antes** do repouso mínimo e do portão, que só então liberam a sequência medida (M12); `startScreenrecord` → `sync` → `gestures.sh` 30× → `stop` → `turn-response`, `turn-settle`, `video-dropped-per-gesture`, `scroll-px` (E). `responseSource = perfetto` quando a calibração disse `touchOverText: false`.
+  - **D/E-perfetto:** o mesmo com Perfetto (`reading.pbtxt`, consultas pela `jankSource` do leitor) → `dropped-per-gesture`, `dropped-sum`, `fraction-with-drop`, `frame-interval-p50/p90/p99/max`, `presented`/`expected`/`animation-ms` medianos, `turn-response` de reserva (`responseMs`), `cpu-ms-sequence`, `cpu-ms-per-gesture` e `pss-after-turns` (5 s depois do último gesto).
+  - **F:** sem aparelho: `measureApk` + `parseDownloadSize` + deltas, um valor por host.
+- **`Future<void> runCampaign(Device d, CampaignConfig cfg, {required Scenario scenario, required String campaign, bool resume = false, Set<String>? readers, Set<String>? books, int? repetitions})`** (filtros para a fumaça e para o segundo dia, M8): para cada rodada, **para cada livro do cenário** (ordem fixa do `campaign.yaml`), para cada leitor de `roundOrder` (M4) cuja célula tem < `repetitions` válidas: portão (`waitForGate`; pausa → sai com código 3 e mensagem "sessão pausada"), repouso mínimo, `am kill-all`, execução, `appendRuns` + `runs/<run_id>.json` + `frames/<run_id>.csv`, temperatura e bateria no começo e no fim; inválida → linha de inválida e a célula continua pedindo; para quando todas as células têm `repetitions`. Nas rodadas extras (células com inválidas), a ordem é a linha de Williams daquela rodada, filtrada para os leitores que ainda precisam. `run_id = <cenário>-<leitor>-<livro>-<sessão>-<rodada>`.
+  - **Retomada:** com `--resume`, conta as válidas de `runs.csv` e continua da rodada `lastRound(runs, scenario) + 1` (por cenário, M8); sem `--resume` e com `runs.csv` existente → recusa.
+  - Inválida por: crash/`pid` mudou (`'pid-mudou'`, também quando `sumApp` acusa), `decideMidRun` (`'temperatura'`, I11), sem quadro de sincronia (`'sem-sincronia'`), `waitStable` estourou (`'sem-pagina-estavel'`), `measureOpen`/`measureGestures` inválidos (`'sem-quadro-estavel'`, `'toque-nao-visto'`, …), página final errada, bateria < 80% (pausa).
+- `analyze --campaign <c> [--reason "<texto>"]` refaz `runs.csv` a partir dos brutos (vídeos e traces) **de todos os leitores**. Se `cfg.thresholdsSha256()` ou o `sha256` do `calibration.json` diferir do congelado em `campaign.json` (`frozen`), recusa (sai 2) salvo com `--reason`, que vai para `thresholdOverrides` e para o cabeçalho do relatório (I12).
 
 - [ ] **Step 1: Testes que falham** (`FakeDevice`):
-  - `roundOrder(['a','b','c'], 1..6)` → `[b,c,a]`, `[b,a,c]`, `[a,b,c]`, `[a,c,b]`, `[c,a,b]`, `[c,b,a]`; em 6 rodadas, cada leitor começa ao menos uma vez;
+  - `roundOrder(['a','b'], 1..4)` → `[a,b]`, `[b,a]`, `[a,b]`, `[b,a]` (alterna);
+  - `roundOrder(['a','b','c'], 1..6)` → `[a,b,c]`, `[b,c,a]`, `[c,a,b]`, `[c,b,a]`, `[a,c,b]`, `[b,a,c]`;
+  - **equilíbrio, para k = 2..5 e R = 1..20 rodadas** (as asserções exatas):
+    - posição: cada leitor ocupa cada posição entre ⌊R/k⌋ e ⌈R/k⌉ vezes;
+    - vizinhos: com R múltiplo de L, cada par ordenado de leitores consecutivos ocorre exatamente R/k vezes; com *k* par, para todo R, entre ⌊R/k⌋ e ⌈R/k⌉ vezes; com *k* ímpar, para todo R, |contagem − R/k| < 2;
+    - no plano (R = 10): k = 2 e k = 5 exatos (posição 5 e 2; pares 5 e 2); k = 4 com posições e pares em {2, 3}; k = 3 com posições em {3, 4} e pares em {2, 3, 4};
   - campanha de 2 leitores × 1 livro, 10 repetições, com a 3ª execução do leitor `b` com `pid` diferente → 11 execuções de `b`, 10 válidas, 1 `'pid-mudou'`;
-  - interromper depois de 5 rodadas e chamar com `resume: true` → total 10 válidas por célula, nenhum `run_id` repetido, rodadas continuam em 6;
+  - cenário A com `cosmos_epub`: a sequência de comandos contém `pm clear online.eduardoalves.galleybench.cosmos_epub`, seguido de `push` e `sha256sum`, antes do `am start` medido; a do `galley` não contém `pm clear`;
+  - cenário A com o `baseline`: as linhas do `baseline` vão para `runs.csv` com `pss-after-open` e ele aparece em todas as posições ao longo de um ciclo;
+  - cenário A: o `RunDetail` gravado tem os eventos `sync`, `amStart`, `meminfo`, `back`, `warmPress`, `stop` em ordem crescente de `deviceNs`; `RunDetail` ida e volta por JSON preserva tudo;
+  - `waitStable` que estoura → execução inválida `'sem-pagina-estavel'` e a célula pede mais uma;
+  - interromper depois de 5 rodadas e chamar com `resume: true` → total 10 válidas por célula, nenhum `run_id` repetido, rodadas continuam em 6; com o cenário `d` parado na rodada 2 e o `a` na 5, retomar o `d` continua em 3;
   - portão fechado por mais de 10 min → código 3, `runs.csv` intacto;
-  - sem `resume` com `runs.csv` existente → `StateError`.
+  - sem `resume` com `runs.csv` existente → `StateError`;
+  - `analyze` com `iouStable` mudado depois do congelamento → sai 2; com `--reason "x"` → reanalisa os 2 leitores e grava o motivo.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
-- [ ] **Step 5: Fumaça no aparelho (Wi-Fi).** `install`, depois `run --scenario a` com `campaign.yaml` reduzido por flag (`--readers baseline,galley --books small --repetitions 1 --campaign smoke`), e um `run --scenario d` igual. Conferir que os arquivos saem e que `analyze` roda; apagar `results/smoke/` (sessão Wi-Fi não vale).
+- [ ] **Step 5: Fumaça no aparelho (Wi-Fi).** `install`, depois `run --scenario a --readers baseline,galley --books small --repetitions 1 --campaign smoke`, e um `run --scenario d` igual. Conferir que os arquivos saem, que a sincronia é achada e que `analyze` roda; apagar `results/smoke/` (sessão Wi-Fi não vale).
 - [ ] **Step 6: Commit** `feat(bench): orquestrador das rodadas, retomada e análise`
 
 ---
 
-### Task 18: Calibração no aparelho
+### Task 18: Calibração no aparelho e congelamento dos limiares
 
 **Modelo sugerido:** opus · **Aparelho:** Wi-Fi
 
 **Files:**
 - Create: `calibration.json`, `driver/lib/src/books/chars.dart`, `results/<data>-a13/screens/*.jpg` (capturas da §10.10 e referências)
-- Modify: `driver/lib/src/commands/{calibrate,chars}_command.dart`, `hosts/*/lib/reader_page.dart` (só `kFontScale`), `campaign.yaml` (`diffThreshold`), fixtures reais em `driver/test/fixtures/{dumpsys,perfetto}/` e testes das Tasks 11 e 13
+- Modify: `driver/lib/src/commands/{calibrate,chars}_command.dart`, `hosts/*/lib/reader_page.dart` (só `kFontScale`), `campaign.yaml` (`diffThreshold` e demais limiares), fixtures reais em `driver/test/fixtures/{dumpsys,perfetto}/` e testes das Tasks 11 e 13
 - Test: `driver/test/books/chars_test.dart`
 
 **Interfaces:**
-- `calibration.json`: por leitor e livro: `roi`, `bars`, `band` (virada e rolagem), `button` (px reais 1080 × 2408 e na escala 540), `luminanceThreshold` (Otsu no quadro de referência), `touchSignature` (ou `null` → `up` pelo script), `advanceSwipe` (`ltr` ou `rtl`, conferido no `ar`), `turnsToFirstChapter`, `fontScale`, `charsPerScreen`, `animationMs` (duração da animação de virada medida no vídeo), `referenceFrames` (arquivos em `screens/`).
-- `int charsBetween(String chapterText, String firstWords, String lastWords)`: caracteres sem espaços entre o começo de `firstWords` e o fim de `lastWords` no texto do capítulo do livro preparado (lido com `package:galley`); ambíguo ou ausente → `ArgumentError`. Comando `chars --book small --from "…" --to "…"`.
+- `calibration.json`: global: `syncPoint` (ponto vazio da tela inicial para o toque de sincronia), `touchSignature` (sobre fundo liso; obrigatória), `touchOverText` (se a assinatura também separa o círculo do texto; `false` → `turn-response` pelo Perfetto, Task 10), `diffThreshold`. Por leitor: `jankSource` (`frameTimeline` ou `bufferTx`, I6), `fontScale`. Por leitor e livro: `roi`, `bars`, `band` (virada e rolagem), `touchBoxes` (`sync`, `button`, `gestureStart`, `gestureEnd`, px reais 1080 × 2408 e na escala 540), `luminanceThreshold` (Otsu no quadro de referência), `advanceSwipe` (`ltr` ou `rtl`, conferido no `ar`), `turnsToFirstChapter`, `charsPerScreen`, `animationMs` (duração da animação de virada medida no vídeo), `textStableMedianMs` (para o `firstPollMs` do `waitStable`), `referenceFrames` (arquivos em `screens/`), `manualCheck`.
+- `int charsBetween(String chapterText, String firstWords, String lastWords)`: conta todo caractere que não é espaço em branco (pontuação inclusa) entre o começo de `firstWords` e o fim de `lastWords` no texto do capítulo do livro preparado (lido com `package:galley`); hífens suaves (U+00AD) e caracteres de largura zero não contam; ambíguo ou ausente → `ArgumentError`. Comando `chars --book small --from "…" --to "…"`.
 - `calibrate --reader <id> --book <id>`: instala se preciso, abre (`autoOpen`), espera estável, `screencap` da primeira página de texto (JPEG 540 px de largura em `screens/<leitor>-<livro>-p1.jpg`), 30 viradas e captura da página 31 (`-p31.jpg`), quadro final de rolagem para os leitores com `scroll`.
 
-- [ ] **Step 1: `chars_test` que falha:** `charsBetween('Era uma vez um gato. Fim.', 'Era uma', 'um gato.')` → 15; trecho repetido → `ArgumentError`. FAIL → implementar → PASS.
+- [ ] **Step 1: `chars_test` que falha:** `charsBetween('Era uma vez um gato. Fim.', 'Era uma', 'um gato.')` → **16** (`Eraumavezumgato.`: 16 caracteres sem espaços, com o ponto); com um U+00AD dentro de `gato` → 16; trecho repetido → `ArgumentError`. FAIL → implementar → PASS.
 - [ ] **Step 2: Fumaça de cada host no aparelho.** `install`; para cada leitor e livro: abrir, `screencap`, confirmar que mostra o livro (e não erro). Leitor que não abre um livro: registrar; a célula vai "falhou" no relatório (nunca trocar o livro por isso, §4).
-- [ ] **Step 3: Geometria e assinatura do toque.** Pelos `screencap`: ROI (área de texto sem barras), faixa de ±80 px das linhas de swipe, botão "Abrir". Assinatura do toque: `show_touches` ligado, toque sobre a tela `blank` do `baseline`, gravação → `lumMin/lumMax/minPixels`; testar se separa o círculo do texto num leitor com texto; se não separar, `touchSignature: null` (a Task 10 usa a duração do script para o `up`) e registrar.
+- [ ] **Step 3: Geometria, sincronia e assinatura do toque.** Pelos `screencap`: ROI (área de texto sem barras), faixa de ±80 px das linhas de swipe, botão "Abrir", `syncPoint` numa área vazia da tela inicial, e as `touchBoxes` (±`touchBoxHalfPx` em volta de cada ponto). Assinatura do toque: `show_touches` ligado, `press` de 80 ms sobre a tela `blank` do `baseline`, gravação → `lumMin/lumMax/minPixels`; conferir que acha o círculo na sincronia e no "Abrir" (fundo liso). **Sem assinatura sobre fundo liso, parar e levar ao coordenador** (a sincronia e a abertura quente dependem dela). Testar se separa o círculo do texto na caixa `gestureStart` num leitor com texto; se não, `touchOverText: false` e registrar.
 - [ ] **Step 4: Igualdade de texto por tela (§7.4).** No `small`, primeira página de texto: para cada leitor, ler a primeira e a última palavra visíveis na captura e rodar `chars`; fora de ±15% do Galley, ajustar `kFontScale` do host pela API do leitor, recompilar (`build --host`), repetir. Valor e família de fonte efetiva em `calibration.json`; o que não iguala vai para "diferenças de condição".
 - [ ] **Step 5: Direção e posições.** No `ar`, conferir o sentido que avança em cada leitor; `turnsToFirstChapter` por leitor e livro; referências da página 1 e 31 capturadas **depois** do ajuste de fonte.
-- [ ] **Step 6: Trace real.** Uma execução D e uma B por leitor: o `trace_marker` foi aceito ou negado (anotar; plano B `clock.sql`); nomes das camadas de cada leitor (ajustar o `LIKE` se a WebView ou o Readium usarem outro nome); `layers.sql`/`input.sql`/`cpu.sql` rodam. Recortar CSVs pequenos dessas saídas para `test/fixtures/perfetto/real-*.csv` e acrescentar um teste por fixture em `presentations_test.dart` (camada de conteúdo esperada por leitor).
+- [ ] **Step 6: Trace real e fonte dos quadros (I6).** Uma execução D e uma B por leitor: o `trace_marker` foi aceito ou negado (anotar; plano B `clock.sql`); nomes das camadas de cada leitor (ajustar o `LIKE` se a WebView ou o Readium usarem outro nome); `layers.sql`/`buffer_tx.sql`/`input.sql`/`cpu.sql` rodam. **Por leitor:** se a camada de conteúdo tem linhas no FrameTimeline com uma apresentação por quadro visto no vídeo, `jankSource: frameTimeline`; senão `bufferTx`; gravar em `calibration.json` e, se os leitores ficarem com fontes diferentes, em "diferenças de condição". Recortar CSVs pequenos de cada fonte para `test/fixtures/perfetto/real-*.csv` e acrescentar um teste por fixture em `presentations_test.dart` (camada de conteúdo esperada por leitor).
 - [ ] **Step 7: PSS real.** `dumpsys meminfo`, `ps -A -o PID,UID,NAME` e os `dumpsys activity` de um leitor de WebView aberto → `test/fixtures/dumpsys/real-*.txt`; teste em `app_processes_test.dart` que acha o renderer sandboxed; ajustar o parser se a ligação real for outra.
-- [ ] **Step 8: Detector × olho (§16.3).** 3 execuções A por leitor (Wi-Fi): extrair os quadros em volta do início e do fim detectados (`ffmpeg -ss`) e conferir quadro a quadro que o detector acerta a ±1 quadro; ajustar `diffThreshold`/limiares se não; `analyze` de novo e conferir. Registrar a conferência (leitor, execução, quadro detectado × visto) no relatório da task e em `calibration.json` (`manualCheck`).
+- [ ] **Step 8: Detector × olho (§16.3).** 3 execuções A por leitor (Wi-Fi): extrair os quadros em volta do início e do fim detectados (`ffmpeg -ss`) e conferir quadro a quadro que o detector acerta a ±1 quadro; ajustar `diffThreshold`/limiares se não; `analyze` de novo e conferir. Registrar a conferência (leitor, execução, quadro detectado × visto) no relatório da task e em `calibration.json` (`manualCheck`). Das mesmas execuções sai `textStableMedianMs` por leitor e livro.
 - [ ] **Step 9:** Driver verde (com as fixtures novas); `flutter analyze --fatal-infos` nos hosts com `kFontScale` mudado. **Commit** `feat(bench): calibração no A13, referências e igualdade de texto`
+- [ ] **Step 10: Congelar os limiares (I12, decisão do coordenador).** Conferir que `campaign.yaml` tem os valores finais de todos os limiares (IoU, estabilidade, detector, `touchBoxHalfPx`, espera estável, portões de temperatura, `marginHi`/`marginLo`, `minAnimationFrames`) e que `calibration.json` está completo; nenhuma mudança neles depois deste commit sem `--reason`. **Commit** `chore(bench): limiares do comparativo congelados para a campanha` (só esses dois arquivos); anotar o sha do commit para a Task 19.
 
 ---
 
@@ -598,11 +667,14 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 - Consumes: tudo das Tasks 1–18.
 - Produces: `runs.csv` com 10 válidas em cada célula do plano §10.9; `campaign.json` com as sessões.
 
-- [ ] **Step 1: Antes da primeira sessão.** Conferir que o commit medido é o candidato a 0.1.0 (`pubspec.yaml` da raiz com `xml` 6.6.1, `lib/` igual ao da `main`); `git tag bench-competitors-<data>` nele (local, sem push); gravar sha e `git rev-parse HEAD:lib` no `campaign.json`. Anunciar ao usuário a lista de ajustes de interface que a Task 16 não conseguiu fazer e **pedir: cabo USB, Wi-Fi desligado, modo avião**. Esperar a confirmação.
-- [ ] **Step 2: Abertura da sessão.** `doctor --session-kind usb` (passa ou a sessão não começa); `install` (confere `sha256` dos livros); WebView: versão registrada e igual à da calibração.
-- [ ] **Step 3: Calibração do medidor (§10.2, §16.3).** Temperatura de repouso (10 min). 10 execuções do modo `delay` do `baseline` gravadas → `evaluateKnownDelay` com `ok` (espalhamento ≤ 1 quadro). Se falhar, parar: o pipeline de vídeo está errado (voltar à Task 8/18).
+- [ ] **Step 1: Antes da primeira sessão.** Conferir que o commit medido é o candidato a 0.1.0 (`pubspec.yaml` da raiz com `xml` 6.6.1, `lib/` igual ao da `main`); `git tag bench-competitors-<data>` nele (local, sem push); gravar sha e `git rev-parse HEAD:lib` no `campaign.json`.
+  - **Limiares congelados (I12):** conferir que o commit do Step 10 da Task 18 é ancestral do `HEAD` e que `git status --porcelain -- campaign.yaml calibration.json` está vazio; gravar em `campaign.json` (`frozen`) o sha desse commit, o `sha256` dos dois arquivos e `thresholdsSha256()`. Arquivo mudado depois do congelamento → parar (só seguir com `--reason` aprovado pelo coordenador).
+  - **Entradas fora do git (I15):** as Tasks 16–21 rodam num único worktree; nele, `prepare-books --out ../.books` sem `--update-manifest` (confere os `sha256` do `books/manifest.json`) e `build --all` limpo (`flutter clean` em cada host) no commit marcado, porque a Task 18 pode ter mudado `kFontScale`; gravar o `sha256` de cada APK em `campaign.json` (`apkSha256`) e só então `install` (que recusa APK com `sha256` diferente do gravado).
+  - Anunciar ao usuário a lista de ajustes de interface que a Task 16 não conseguiu fazer e **pedir: cabo USB, Wi-Fi desligado, modo avião**. Esperar a confirmação.
+- [ ] **Step 2: Abertura da sessão.** `doctor --session-kind usb` (passa ou a sessão não começa; inclui a tela inicial estática); `install` (confere `sha256` dos APKs e dos livros); WebView: versão registrada e igual à da calibração.
+- [ ] **Step 3: Calibração do medidor (§10.2, §16.3).** Temperatura de repouso (10 min), gravada na sessão; o portão usa a da primeira sessão (Task 16). 10 execuções do modo `delay` do `baseline` gravadas → `evaluateKnownDelay` com `ok` (espalhamento ≤ 1 quadro). Se falhar, parar: o pipeline de vídeo está errado (voltar à Task 8/18).
 - [ ] **Step 4: Cenários.** `run --scenario f` (sem aparelho), depois `a`, `b`, `c`, `d`, `e-video`, `e-perfetto`, nesta ordem, cada um com `--resume` nas sessões seguintes. Vídeo e Perfetto nunca juntos. A cada pausa (portão, bateria < 80%, fim do dia): `doctor --restore`, e na volta `doctor` de novo (instantâneo por sessão).
-- [ ] **Step 5: Conferência da campanha.** Cada célula com 10 válidas; inválidas contadas por motivo; WebView sem mudança entre sessões (se mudou, refazer as células afetadas); frequências máximas da CPU nos traces dentro do normal (execuções com frequência máxima abaixo da normal marcadas).
+- [ ] **Step 5: Conferência da campanha.** Cada célula com 10 válidas; inválidas contadas por motivo e por leitor (assimetria de `temperatura` ou `sem-pagina-estavel` entre leitores é levada ao coordenador antes da Task 20); WebView sem mudança entre sessões (se mudou, refazer as células afetadas); frequências máximas da CPU nos traces dentro do normal (execuções com frequência máxima abaixo da normal marcadas).
 - [ ] **Step 6: Commit** `feat(bench): campanha do comparativo no A13 (dados brutos)` — só os arquivos que entram no git.
 
 ---
@@ -618,10 +690,11 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 **Interfaces:**
 - `pack --campaign <c>` → `raw-videos.tar.zst` e `raw-traces.tar.zst` em `results/<c>/release/` (fora do git) com os `sha256` gravados em `campaign.json` (`assets`).
 
-- [ ] **Step 1: Reprodutibilidade (§11).** Noutro dia, mesma preparação (Steps 1–3 da Task 19, sem nova tag): cenário A, livro `large`, Galley e o concorrente mais rápido nessa célula, 10 execuções (`--campaign <c>/day2`).
-- [ ] **Step 2:** `analyze` e `report --campaign <c> --day2 <c>/day2`. Conferir no `report.md`: as 11 seções, a reprodutibilidade (e a margem do pior dia quando não reproduziu), a conferência vídeo × Perfetto, a lista de afirmações seguindo as regras da Task 14.
-- [ ] **Step 3: Assets.** `pack`; os arquivos e os `sha256` conferidos. **Criar a release `bench-competitors-<data>` no GitHub só com aprovação do usuário** (publicação externa); até lá, o `campaign.json` guarda os `sha256` e o caminho local.
-- [ ] **Step 4:** `doctor --restore`. **Commit** `feat(bench): relatório e afirmações permitidas do comparativo`
+- [ ] **Step 1: Reprodutibilidade (§11).** Noutro dia, mesma preparação (Steps 1–3 da Task 19, sem nova tag): cenário A, livro `large`, Galley e o concorrente mais rápido nessa célula, 10 execuções (`run --scenario a --readers galley,<concorrente> --books large --campaign <c>/day2`; com 2 leitores a ordem de Williams alterna a cada rodada).
+- [ ] **Step 2: Regra da margem do segundo dia (I14).** Antes do relatório, o coordenador confirma com o usuário a regra de `marginAfterDay2` (Task 14: sem reprodução, a margem passa a `1,10 × d` e `0,91 / d` em todas as afirmações); se o usuário escolher outra, ela entra na Task 14 antes de seguir.
+- [ ] **Step 3:** `analyze` e `report --campaign <c> --day2 <c>/day2`. Conferir no `report.md`: as 11 seções, a reprodutibilidade (e a margem que passou a valer quando não reproduziu), a conferência vídeo × Perfetto, a lista de afirmações seguindo as regras da Task 14.
+- [ ] **Step 4: Assets.** `pack`; os arquivos e os `sha256` conferidos. **Criar a release `bench-competitors-<data>` no GitHub só com aprovação do usuário** (publicação externa); até lá, o `campaign.json` guarda os `sha256` e o caminho local.
+- [ ] **Step 5:** `doctor --restore`. **Commit** `feat(bench): relatório e afirmações permitidas do comparativo`
 
 ---
 
@@ -637,13 +710,14 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 **Interfaces:**
 - `String pickFastestPaginated(Map<String, CellComparison> coldLarge, Map<String, CellStats> stats)` — o concorrente paginado de menor mediana `open-cold-text-stable` no `large`.
 - `int pickMedianRun(List<double> runValues, double campaignMedian)` → índice da execução mais próxima da mediana da campanha (empate → a primeira).
-- `List<String> montageArgs({required String left, required String right, required double leftStartS, required double rightStartS, required String leftLabel, required String rightLabel, required String caption, required String endCard})` → argumentos do `ffmpeg`: `trim` a partir do quadro do toque de abertura de cada lado, `hstack`, `drawtext` dos rótulos (nome e versão), da legenda fixa e do cartão final com o número e o intervalo, saída 720 px de altura, sem mudar a velocidade.
+- **Alinhamento (I13, decisão do coordenador):** a abertura fria não tem toque (é `am start`), então a parte da abertura alinha cada lado no **primeiro quadro da janela do app** (início do processo, o mesmo início da medida `open-cold`); a parte das viradas alinha cada lado no **quadro do toque** da primeira virada (círculo do `show_touches`). É a leitura do plano para "alinhados no quadro do toque de abertura" da §14.5, que não existe na abertura fria.
+- `final class MontageCut { double leftStartS, rightStartS, durationS; }` e `List<String> montageArgs({required String left, required String right, required MontageCut open, required MontageCut turns, required String leftLabel, required String rightLabel, required String caption, required String endCard})` → argumentos do `ffmpeg`: por lado, dois `trim` (abertura a partir do primeiro quadro da janela; viradas a partir do toque da primeira virada, até o fim da 10ª), `setpts=PTS-STARTPTS` sem fator, `concat` das duas partes, `hstack`, `drawtext` dos rótulos (nome e versão), da legenda fixa e do cartão final com o número e o intervalo, saída 720 px de altura, sem mudar a velocidade. A espera parada entre a página estável e a primeira virada sai igual dos dois lados (o vídeo diz "corte" entre as partes); dentro de cada parte, nada é cortado.
 - `video --campaign <c> --record|--montage`: `--record` grava 5 execuções de cada (abertura fria do `large` + 10 viradas, `show_touches`, `screenrecord` 1080 × 2408 a 20 Mbit/s; se o codificador recusar, 720 × 1600, registrado); `--montage` mede `text-stable` de cada gravação, escolhe pela mediana da campanha e monta MP4 (H.264) e WebM (VP9) com alvo de ~5 MB (ajuste de `crf`) e o pôster PNG.
 
-- [ ] **Step 1: Testes que falham:** `pickMedianRun([400, 420, 450, 380, 500], 430)` → índice 1 (420) — nunca o melhor nem o pior por regra; `montageArgs` contém `hstack`, os dois `trim=start=`, a legenda exata "Samsung Galaxy A13, build release, mesmo livro e mesmos gestos; execução mediana de 10" e nenhum `setpts` que acelere; `pickFastestPaginated` ignora `epub_view`.
+- [ ] **Step 1: Testes que falham:** `pickMedianRun([400, 420, 450, 380, 500], 430)` → índice 1 (420) — nunca o melhor nem o pior por regra; `montageArgs` contém `hstack`, `concat`, quatro `trim=start=` (os dois de abertura com os `startS` da janela, os dois de viradas com os do toque), a legenda exata "Samsung Galaxy A13, build release, mesmo livro e mesmos gestos; execução mediana de 10" e nenhum `setpts` que acelere; `pickFastestPaginated` ignora `epub_view`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. **Step 4:** PASS.
 - [ ] **Step 5: Decisão de publicar (§14.7).** Se a abertura fria do `large` não tem `galleyBetter` contra esse concorrente, o vídeo **não** é montado como argumento de velocidade: registrar em `video.json` (`published: false`, motivo) e, se houver outro cenário com margem clara, propor ao usuário a troca dita na legenda (decisão dele).
-- [ ] **Step 6: Gravação no aparelho** (pedir USB + Wi-Fi desligado + modo avião), `--record`, `--montage`; conferir duração real, alinhamento no toque, tamanho ≤ ~5 MB. Arquivos vão para a release junto com os da Task 20 (mesma aprovação).
+- [ ] **Step 6: Gravação no aparelho** (pedir USB + Wi-Fi desligado + modo avião), `--record`, `--montage`; conferir duração real, alinhamento (abertura no primeiro quadro da janela, viradas no toque), tamanho ≤ ~5 MB. Arquivos vão para a release junto com os da Task 20 (mesma aprovação).
 - [ ] **Step 7:** `doctor --restore`; `install --uninstall-all` (fim da campanha, §9.1). **Commit** `feat(bench): vídeo lado a lado da landing`
 
 ---
@@ -659,7 +733,7 @@ Regras comuns às seis (Tasks 4, 5, 6, 7 e 9 são leitores; a 12 consolida):
 - [ ] **Step 1: `README.md` do harness.** Pré-requisitos (Flutter 3.50.1 ou o da `builds/toolchain.json`, Android SDK com `android-37`, `ffmpeg`, `apkanalyzer`), condições do aparelho (§9.1, com a lista de ajustes de interface), e o passo a passo para refazer **uma célula**: `prepare-books` → `build --host` → `install` → `doctor` → `calibrate` → `run --scenario a --readers … --books …` → `analyze` → `report`. Nota do desvio de `books/prepare.dart` (comando `prepare-books`). O que fica fora do git e onde baixar.
 - [ ] **Step 2: `docs/comparativo-concorrentes-a13.md`.** Uma página: data, aparelho, commit e tag, a tabela-resumo dos vereditos por métrica (só os números do `report.md`), as afirmações permitidas (pt e en) com a nota "medido num Samsung Galaxy A13, <data>; metodologia e dados: <link>", o estado do vídeo e o que não pode ser dito. Sem número que não esteja no `report.md`.
 - [ ] **Step 3: `docs/PENDENCIAS.md`.**
-  - Seção nova "Comparativo contra concorrentes (A13, <data>)": um item por métrica e célula em que o Galley perde ou não tem margem clara (número, concorrente, hipótese de causa, próximo passo); as decisões do plano (mediana zero sem razão, `up` pelo script se a assinatura do toque falhou, prepare como comando); a repetição da campanha depois do `xml` 7.2.0; e a decisão do gate contra concorrentes da 1.0 para o passo 4 do plano de publicação.
+  - Seção nova "Comparativo contra concorrentes (A13, <data>)": um item por métrica e célula em que o Galley perde ou não tem margem clara (número, concorrente, hipótese de causa, próximo passo); as decisões do plano e do coordenador (mediana zero sem razão; ordem de Williams; APK comparado direto, sem IC; quadros perdidos só entre leitores com animação comparável; margem do segundo dia; `turn-response` pelo Perfetto se `touchOverText` falhou; prepare como comando); a consequência da mediana zero para quadros perdidos (nenhuma afirmação de fluidez possível se o Galley perde 0) e a proposta de usar o p90 do intervalo entre apresentações (sempre > 0) como métrica de afirmação de fluidez numa campanha futura; a repetição da campanha depois do `xml` 7.2.0; e a decisão do gate contra concorrentes da 1.0 para o passo 4 do plano de publicação.
   - Itens existentes atualizados com referência: "Aparelho físico" (Android coberto em parte; iOS pendente), "Abertura de livros pequenos", "Estouros de fatia do agendador" (se houve quadros perdidos nas viradas), "Tamanho do APK"; em "Benchmark", o item "comparação com leitores que renderizam … ainda não existe" passa a apontar para o harness.
 - [ ] **Step 4: `benchmark/README.md`.** Primeira linha da tabela "Aparelho físico" (data, A13, commit, abertura, quadros perdidos, PSS, link para o `report.md`) e uma seção curta apontando para `benchmark/competitors/readers/`.
 - [ ] **Step 5: Reprodução por terceiro (§16.9).** Pedir ao usuário que refaça uma célula só com o `README.md` do harness; anotar o resultado (e corrigir o README se ele travar).
@@ -686,23 +760,25 @@ Até 3 tasks por onda, em worktrees separados, integradas na ordem do número; n
 | O2 | 5 | `hosts/flutter_readium/**`, `builds/flutter_readium.json` | 1, 2 | não |
 | O3 | 6 | `hosts/flutter_epub_viewer/**`, `builds/flutter_epub_viewer.json` | 1, 2 | não |
 | O3 | 7 | `hosts/epub_view/**`, `builds/epub_view.json` | 1, 2 | não |
-| O3 | 8 | `driver/lib/src/analysis/{video_frames,ink,time_to_text}.dart`, `test/support/frames.dart` | 1 | não |
+| O3 | 8 | `driver/lib/src/analysis/{video_frames,ink,timeline,time_to_text}.dart`, `test/support/frames.dart` | 1 | não |
 | O4 | 9 | `hosts/cosmos_epub/**`, `builds/cosmos_epub.*` | 1, 2 | não |
 | O4 | 10 | `driver/lib/src/analysis/gestures_video.dart` | 8 | não |
 | O4 | 11 | `perfetto/**`, `driver/lib/src/analysis/{presentations,cpu,trace_processor}.dart`, `campaign.yaml` (`tools`) | 1 | não |
 | O5 | 12 | `builds/**`, `campaign.yaml` (`readers`) | 2, 4–7, 9 | não |
 | O5 | 13 | `driver/lib/src/analysis/{meminfo,app_processes,apk_size}.dart` | 1 | não |
 | O5 | 14 | `driver/lib/src/stats/**` | 1 | não |
-| O6 | 15 | `driver/lib/src/report/**`, `report_command.dart` | 11, 12, 14 | não |
-| O6 | 16 | `driver/lib/src/device/**`, `device/**`, `{doctor,install}_command.dart`, `hosts_consistency_test.dart` | 1, 12, 13 | Wi-Fi |
-| O7 | 17 | `driver/lib/src/run/**`, `{run,analyze}_command.dart` | 8, 10, 11, 13, 16 | Wi-Fi |
-| O8 | 18 | `calibration.json`, `chars*`, `calibrate_command.dart`, `hosts/*/lib/reader_page.dart` (`kFontScale`), `campaign.yaml` (limiares), fixtures reais e testes das 11 e 13, `screens/` | 17 | Wi-Fi |
+| O6 | 16 | `driver/lib/src/device/**`, `device/**`, `{doctor,install}_command.dart`, `hosts_consistency_test.dart` | 1, 3, 8, 12, 13 | Wi-Fi |
+| O7 | 17 | `driver/lib/src/run/**` (com `run_detail.dart`), `{run,analyze}_command.dart` | 8, 10, 11, 13, 16 | Wi-Fi |
+| O8 | 15 | `driver/lib/src/report/**`, `report_command.dart` | 11, 12, 14, 17 | não |
+| O8 | 18 | `calibration.json`, `chars*`, `calibrate_command.dart`, `hosts/*/lib/reader_page.dart` (`kFontScale`), `campaign.yaml` (limiares, congelados no Step 10), fixtures reais e testes das 11 e 13, `screens/` | 17 | Wi-Fi |
 | O9 | 19 | `results/<data>-a13/**` (brutos) | 18 | **medição** |
 | O10 | 20 | `results/<data>-a13/{day2,report.md,claims.json,campaign.json}`, `pack_command.dart` | 15, 19 | **medição** |
 | O11 | 21 | `driver/lib/src/video/**`, `video_command.dart`, `results/<data>-a13/video/` | 20 | **medição** |
 | O12 | 22 | `readers/README.md`, `docs/comparativo-concorrentes-a13.md`, `docs/PENDENCIAS.md`, `benchmark/README.md` | 21 | usuário (Step 5) |
 
-- **Conferência:** `campaign.yaml` está nas Tasks 1 (O1), 11 (O4, só `tools`), 12 (O5, só `readers`) e 18 (O8): uma por onda. `builds/` é escrito por host nas O2–O4 (arquivos distintos) e reescrito inteiro só na 12 (O5). `hosts/*/lib/reader_page.dart` só volta a mudar na 18. As fixtures e testes das Tasks 11 e 13 voltam a mudar só na 18.
+- **Conferência:** `campaign.yaml` está nas Tasks 1 (O1), 11 (O4, só `tools`), 12 (O5, só `readers`) e 18 (O8): uma por onda; depois do Step 10 da 18 ele fica congelado. `builds/` é escrito por host nas O2–O4 (arquivos distintos) e reescrito inteiro só na 12 (O5); a 19 reconstrói os APKs no worktree de aparelho sem mudar `builds/*.json` versionados além do `sha256` gravado no `campaign.json`. `hosts/*/lib/reader_page.dart` só volta a mudar na 18. As fixtures e testes das Tasks 11 e 13 voltam a mudar só na 18; a 15, na mesma onda, edita só `report/**` e o seu comando.
+- **Mudanças de dependência na revisão:** a 15 passou a depender da 17 (o `RunDetail` é definido onde é produzido) e foi da O6 para a O8, ao lado da 18 (lógica pura × aparelho, arquivos distintos); a 16 passou a depender da 3 (livros em `.books/`) e da 8 (`Rect`).
+- **Worktree único para o aparelho (I15):** as Tasks 16–21 rodam num só worktree, onde `.books/`, `.tools/`, os APKs e `results/*/raw/` (fora do git) existem; a 15, se rodar em paralelo com a 18, usa worktree próprio (não precisa desses arquivos).
 - **Portão da O5:** a Task 12 decide toolchain e leitores. Se ela recuar para 3.47.5, as Tasks 16 em diante usam os builds novos; se parar (Steps 2/4), nada de aparelho começa sem o usuário.
 - **Revisão:** tasks de opus com revisor opus; 1, 2, 4, 13, 15, 21 e 22 com revisor opus apesar de sonnet na implementação (dados que sustentam afirmações públicas); 3, 6, 7 e 9 com revisor sonnet.
 - **PR:** um só, no fim, com o `report.md`, o link da release (se aprovada) e a lista de afirmações; abrir é decisão do usuário.
@@ -718,31 +794,33 @@ Até 3 tasks por onda, em worktrees separados, integradas na ordem do número; n
 | §7.4 ±15% de caracteres, fonte efetiva, diferenças de condição | 18, 15 |
 | §8 quatro livros, capa fora, `sha256`, conferência `ja`/`ar` | 3 |
 | §9.1 rede, operação por adb, ajustes da interface, carga, tela, animações, Samsung, `show_touches`, instantâneo | 16, 19 |
-| §9.2 portão de temperatura, repouso, 10 válidas, ordem alternada, retomada em vários dias | 16, 17, 19 |
+| §9.2 portão de temperatura, repouso, 10 válidas, ordem por quadrado latino equilibrado (Williams, §9.2 revisada), inválida por temperatura, retomada em vários dias | 16, 17, 19 |
 | §10.1 gestos por script, marcadores, `trace_marker` e plano B | 16, 11, 18 |
-| §10.2 vídeo, início frio/quente, `text-stable`/`first-ink`, conferência de página, calibração "atraso conhecido", 3 execuções à mão | 8, 18, 19 (Step 3) |
+| §10.2 vídeo (quadros esparsos, linha do tempo e segmentos), início frio/quente, `text-stable`/`first-ink`, conferência de página, calibração "atraso conhecido", 3 execuções à mão | 8, 16, 17, 18, 19 (Step 3) |
 | §10.3 `turn-response`, `turn-settle` secundária, página 31 | 10, 17, 18 |
-| §10.4 SurfaceFlinger por camada, janela, quadro perdido, medidas por sequência, conferência cruzada | 11, 15, 18 |
+| §10.4 SurfaceFlinger por camada (FrameTimeline ou `BufferTX`), janela, quadro perdido, apresentados × esperados, medidas por sequência, conferência cruzada | 11, 15, 18 |
 | §10.5 rolagem, distância por swipe | 10, 17 |
-| §10.6 PSS + Swap somando processos da WebView, `baseline` | 13, 17, 18 |
+| §10.6 PSS + Swap somando processos da WebView, `baseline` medido no cenário A, acrescentado pelo leitor | 1, 13, 15, 17, 18 |
 | §10.7 CPU por `sched`, abertura com Perfetto, `/proc/<pid>/stat` | 11, 17 |
-| §10.8 APK, delta, nota da WebView | 13, 15, 17 (F) |
+| §10.8 APK, delta, nota da WebView, comparação determinística | 13, 14, 15, 17 (F) |
 | §10.9 plano A–F | 1 (`campaign.yaml`), 17, 19 |
 | §10.10 capturas por escrita | 18 |
-| §11 estatística, margem clara, fator, generalização, segundo dia | 14, 20 |
+| §11 estatística, margem clara, fator, generalização, métricas elegíveis, segundo dia e margem que passa a valer | 14, 20 |
 | §12 layout, driver em Dart com os comandos, tag, `pubspec.lock` e análise por host | 1, 2, 4–9, 19 (tag) — desvio: `books/prepare.dart` virou `prepare-books` |
 | §13 `campaign.json`, `runs.csv`, `runs/`, `frames/`, `screens/`, `report.md`, brutos na release | 1, 8, 15, 17, 18, 20 |
-| §14 vídeo: concorrente, execução mediana, montagem, saídas, não publicar sem margem | 21 |
+| §14 vídeo: concorrente, execução mediana, montagem (alinhamento da decisão do coordenador), saídas, não publicar sem margem | 21 |
 | §15 `claims.json`, "leve", PENDENCIAS, `benchmark/README.md`, 1.0 | 14, 22 |
 | §16 critérios 1–10 | 1: 12 · 2: 16, 19 · 3: 18, 19 · 4: 19 · 5: 20 · 6: 20 · 7: 14, 21 · 8: 22 · 9: 22 · 10: 22 |
 | §17 riscos: readium, cosmos, AOT, térmica, Samsung, WebView, swap, `screenrecord`, `trace_marker`, camadas | 5, 9, 4–12, 16, 17, 18, 19, 21 |
 
 **Nomes conferidos entre as tasks:**
 - `ProcessRunner`: Tasks 1, 8, 11, 16.
-- `Thresholds`, `ThermalSpec`, `StatsSpec`, `ToolsSpec`, `Scenario`: Task 1 → 8, 10, 11, 14, 16, 17.
-- `FrameSummary`, `InkMask`, `iou`, `rowProfile`: Task 8 → 10, 17; `TouchSignature`, `touchPresent`: Task 8 → 10, 18.
-- `analyzeGesture`, `summarize`, `crossCheckDiverges`: Task 11 → 15, 17.
-- `appPids`, `pssPlusSwapKb`, `measureApk`, `apkDeltas`: Task 13 → 17.
-- `cellStats`, `compareCell`, `worstOfDays`, `allowedClaims`: Task 14 → 15, 20, 21.
-- `Device`, `waitForGate`, `captureConditions`: Task 16 → 17, 18, 19.
-- `roundOrder`, `runCampaign`: Task 17 → 19, 20.
+- `Thresholds`, `ThermalSpec`, `StatsSpec` (com `marginHi`/`marginLo`), `ToolsSpec`, `Scenario`, `HostSpec`, `thresholdsSha256`: Task 1 → 8, 10, 11, 14, 16, 17, 19.
+- `lastRound`, `CampaignInfo.frozen`/`apkSha256`/`thresholdOverrides`: Task 1 → 15, 17, 19.
+- `Rect`, `FrameSummary`, `InkMask`, `iou`, `rowProfile`, `summarizeFrames`: Task 8 → 10, 16 (`Rect`), 17; `TouchSignature`, `touchPresent`: Task 8 → 10, 18; `TimelineEvent`, `VideoTimeline`, `alignTimeline`, `Segment`, `segmentBetween`, `measureOpen`: Task 8 → 10, 16, 17, 21.
+- `measureGestures`, `GestureTiming`: Task 10 → 17.
+- `analyzeGesture`, `GestureJank`, `summarizeJank`, `SequenceJank`, `jankComparable`, `JankSource`, `crossCheckDiverges`: Task 11 → 14 (via `jankComparable` nas células), 15, 17, 18.
+- `appPids`, `pssPlusSwapKb`, `sumApp`, `measureApk`, `apkDeltas`: Task 13 → 17.
+- `cellStats`, `compareCell`, `compareDeterministic`, `MarginSpec`, `marginAfterDay2`, `dayDeviation`, `worstOfDays`, `claimMetrics`, `allowedClaims`: Task 14 → 15, 20, 21.
+- `Device`, `press`, `pmClear`, `roiHash`, `waitStable`, `StableWait`, `pushBook`, `waitForGate`, `decideMidRun`, `ThermalReading`, `captureConditions`: Task 16 → 17, 18, 19.
+- `roundOrder`, `williamsCycle`, `runCampaign`, `RunDetail`: Task 17 → 15 (`RunDetail`), 19, 20.
