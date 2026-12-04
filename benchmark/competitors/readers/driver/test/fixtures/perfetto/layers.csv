@@ -1,0 +1,5 @@
+"present_ts","layer_name","present_type","jank_type"
+1016670000,"SurfaceView[online.eduardoalves.galleybench.galley/online.eduardoalves.galleybench.galley.MainActivity]#12(BLAST Consumer)12","On-time Present","None"
+1033340000,"SurfaceView[online.eduardoalves.galleybench.galley/online.eduardoalves.galleybench.galley.MainActivity]#12(BLAST Consumer)12","Dropped Frame","Dropped Frame"
+1050010000,"SurfaceView[online.eduardoalves.galleybench.galley/online.eduardoalves.galleybench.galley.MainActivity]#12(BLAST Consumer)12","Late Present","App Deadline Missed, Buffer Stuffing"
+1060000000,"online.eduardoalves.galleybench.galley/online.eduardoalves.galleybench.galley.MainActivity#10","On-time Present","[NULL]"

@@ -122,9 +122,12 @@ stats:
   marginLo: 0.91
   day2Rule: scale-by-deviation
 
-# Preenchido na Task 11 (versão, URL e sha256 do trace_processor_shell).
+# trace_processor_shell fixado (Task 11): zip da release do Perfetto no
+# GitHub; `traceProcessorZipSha256` = `digest` publicado para o asset;
+# `traceProcessorSha256` = binário `linux-amd64/trace_processor_shell` do zip
+# (`--version`: Perfetto v59.1-1e9c61e98). Baixado para `.tools/` pelo driver.
 tools:
-  traceProcessorVersion: ''
-  traceProcessorUrl: ''
-  traceProcessorZipSha256: ''
-  traceProcessorSha256: ''
+  traceProcessorVersion: v59.1
+  traceProcessorUrl: https://github.com/google/perfetto/releases/download/v59.1/linux-amd64.zip
+  traceProcessorZipSha256: 7deb8c2572c6ae7ec80cd719d388041079827b0c44a1659694d5d88faa4f501e
+  traceProcessorSha256: 2434129a3af4dc9e2034a476f7b76447b490975213e301769310d3bd0d5d6458

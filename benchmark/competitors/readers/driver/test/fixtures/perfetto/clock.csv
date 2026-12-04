@@ -1,0 +1,3 @@
+"snapshot_id","clock_id","clock_name","clock_value","ts"
+0,1,"REALTIME",1764800000000000000,5000000000
+0,6,"BOOTTIME",5000000000,5000000000
