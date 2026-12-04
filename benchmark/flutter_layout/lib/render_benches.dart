@@ -72,6 +72,8 @@ final class RenderParams {
     this.receiveSizes = const {'100k': 100 * 1024, '1m': 1024 * 1024},
     this.receiveRepeats = 5,
     this.timeout = const Duration(minutes: 3),
+    this.searchBookPath,
+    this.searchTerm,
   });
 
   /// Capítulos do livro grande.
@@ -106,6 +108,14 @@ final class RenderParams {
 
   /// Espera máxima de cada passo que depende do motor.
   final Duration timeout;
+
+  /// EPUB de `render/search-book` (`GALLEY_SEARCH_BOOK`): o app não embute
+  /// o corpus público; sem ele, vale o livro sintético.
+  final String? searchBookPath;
+
+  /// Termo de `render/search-book` (`GALLEY_SEARCH_TERM`); sem ele,
+  /// [kSearchBookTerm] (que ocorre no livro sintético).
+  final String? searchTerm;
 }
 
 /// O custo de um quadro, em µs: build, raster, o atraso da thread de UI
@@ -306,10 +316,12 @@ final class _Reader {
     Size viewport = kSingleViewport,
     ReaderTheme theme = _light,
     ValueNotifier<ReaderNote?>? noteSlot,
+    DiagnosticSink? diagnostics,
   }) async {
     final controller = GalleyController(
       layout: _layout(mode),
       preferences: renderPreferences(theme),
+      diagnostics: diagnostics,
     );
     await host.mount(
       Directionality(
@@ -460,6 +472,7 @@ final List<RenderBench> renderBenches = [
   (id: 'render/selection-drag', run: _selectionDrag),
   (id: 'render/note-open', run: _noteOpen),
   (id: 'render/note-open-other-file', run: _noteOpenOtherFile),
+  (id: 'render/search-book', run: _searchBook),
 ];
 
 /// Do `open` ao primeiro quadro com a página pintada.
@@ -1050,4 +1063,153 @@ double _noteViewHeight() {
 
   WidgetsBinding.instance.rootElement?.visitChildren(visit);
   return h;
+}
+
+/// Conta os diagnósticos por código (o `render/search-book` quer saber do
+/// `reading.textCacheLimited`).
+final class _CountingSink implements DiagnosticSink {
+  final Map<String, int> counts = {};
+
+  @override
+  void report(Diagnostic diagnostic) =>
+      counts[diagnostic.code] = (counts[diagnostic.code] ?? 0) + 1;
+}
+
+/// Uma busca de [term] com os tempos do primeiro resultado e do `done`; a
+/// cada 100 ms chama [navigate] (a virada de página concorrente).
+Future<({int firstHit, int done, int found, bool truncated})> _timedSearch(
+  _Reader r,
+  String term, {
+  required void Function(int step) navigate,
+}) async {
+  final watch = Stopwatch()..start();
+  int? firstHit;
+  int? doneAt;
+  var found = 0;
+  var truncated = false;
+  final search = r.controller.search(
+    term,
+    options: const SearchOptions(maxResults: 1 << 20),
+  );
+  final sub = search.results.listen((_) {
+    found++;
+    firstHit ??= watch.elapsedMicroseconds;
+  });
+  unawaited(
+    search.done.then((s) {
+      truncated = s.truncated;
+      doneAt = watch.elapsedMicroseconds;
+    }, onError: (Object _) => doneAt = watch.elapsedMicroseconds),
+  );
+  var step = 0;
+  var lastNav = -1 << 30;
+  while (doneAt == null) {
+    if (watch.elapsed > r.params.timeout) {
+      search.cancel();
+      throw TimeoutException('busca do benchmark', r.params.timeout);
+    }
+    await r.host.tick();
+    if (watch.elapsedMicroseconds - lastNav >= 100000) {
+      lastNav = watch.elapsedMicroseconds;
+      navigate(step++);
+    }
+  }
+  await sub.cancel();
+  return (
+    firstHit: firstHit ?? doneAt!,
+    done: doneAt!,
+    found: found,
+    truncated: truncated,
+  );
+}
+
+/// Busca no livro inteiro com o leitor em uso (informativo): abre o livro,
+/// espera o fim do `stats()`, busca [RenderParams.searchTerm] enquanto vira
+/// páginas (`next()` a cada 100 ms e um `goToSpine` para um capítulo fora da
+/// janela) e repete a busca depois de um `restyle` de `fontSize` (o texto
+/// guardado no worker tem de valer). Metas: espera do pedido `target` atrás
+/// da busca <= 16 ms e nenhum quadro perdido no raiz.
+Future<List<RenderMetric>> _searchBook(RenderHost host, RenderParams p) async {
+  const id = 'render/search-book';
+  final path = p.searchBookPath;
+  final book = await EpubBook.fromBytes(
+    path != null
+        ? await File(path).readAsBytes()
+        : buildSearchRenderBook(
+            chapters: p.chapters,
+            wordsPerChapter: p.wordsPerChapter,
+          ),
+  );
+  final term = p.searchTerm ?? kSearchBookTerm;
+  final sink = _CountingSink();
+  final r = await _Reader.mount(host, p, diagnostics: sink);
+  StreamSubscription<ChapterTiming>? timings;
+  ChapterTiming? last;
+  var maxTargetWait = 0;
+  var targetRequests = 0;
+  try {
+    await r.open(book);
+    timings = r.source.timings.listen((t) {
+      last = t;
+      if (t.priority != ChapterPriority.target) return;
+      targetRequests++;
+      maxTargetWait = math.max(maxTargetWait, t.queueMicros);
+    });
+    final spine = book.spine.items.length;
+    await r.until(() => r.source.statsDelivered >= spine);
+    await r.frames(5);
+    final before = r.scheduler.sliceOverruns;
+    final maxBefore = r.scheduler.maxSliceMicros;
+    void swallow(Future<Object?> f) =>
+        unawaited(f.then<void>((_) {}, onError: (Object _) {}));
+    // Um capítulo fora da janela de leitura (2/3 do livro).
+    final far = math.min(spine - 1, math.max(1, spine * 2 ~/ 3));
+
+    host.startFrames();
+    final first = await _timedSearch(
+      r,
+      term,
+      navigate: (step) {
+        if (step == 3) {
+          swallow(r.controller.goToSpine(far));
+        } else {
+          swallow(r.controller.next());
+        }
+      },
+    );
+    await r.frames(r.turnFrames);
+
+    r.controller.preferences = renderPreferences(_light)
+        .copyWith(fontSize: const Preference(22));
+    await r.frames(10);
+    final second = await _timedSearch(
+      r,
+      term,
+      navigate: (step) => swallow(r.controller.next()),
+    );
+    final frames = await host.stopFrames();
+    if (last == null) throw StateError('sem ChapterTiming');
+    return [
+      ...frameMetrics(id, frames),
+      (name: '$id/chapters', value: spine, unit: 'count'),
+      (name: '$id/first-hit', value: first.firstHit, unit: 'us'),
+      (name: '$id/done', value: first.done, unit: 'us'),
+      (name: '$id/found', value: first.found, unit: 'count'),
+      (name: '$id/truncated', value: first.truncated ? 1 : 0, unit: 'count'),
+      (name: '$id/first-hit-after-restyle', value: second.firstHit, unit: 'us'),
+      (name: '$id/done-after-restyle', value: second.done, unit: 'us'),
+      (name: '$id/found-after-restyle', value: second.found, unit: 'count'),
+      (name: '$id/max-target-wait', value: maxTargetWait, unit: 'us'),
+      (name: '$id/target-requests', value: targetRequests, unit: 'count'),
+      (
+        name: '$id/text-cache-limited',
+        value: sink.counts[DiagnosticCodes.readingTextCacheLimited] ?? 0,
+        unit: 'count',
+      ),
+      ...sliceMetrics(id, r.scheduler, before, maxBefore: maxBefore),
+    ];
+  } finally {
+    await timings?.cancel();
+    r.dispose();
+  }
 }

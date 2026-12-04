@@ -13,6 +13,11 @@ void main() {
     'reading/worker-restyle-hm-reuse',
     'reading/text-build-large',
     'reading/notes-detect',
+    'reading/worker-stats-hm',
+    'reading/normalize-large',
+    'reading/search-common',
+    'reading/search-rare',
+    'reading/sentences-large',
   ];
 
   test('os ids da leitura existem no catálogo, são únicos e bem formados', () {
@@ -38,6 +43,21 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 2)));
   }
+
+  test('os checksums das buscas são os resultados esperados', () async {
+    for (final (id, expected) in [
+      ('reading/search-common', 1001),
+      ('reading/search-rare', 4),
+    ]) {
+      final bench = Catalog.byId(id);
+      await bench.setUp();
+      try {
+        expect(await bench.run(), expected, reason: id);
+      } finally {
+        await bench.tearDown();
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test(
     'reading/worker-restyle-hm-reuse dá o mesmo texto que refazer',

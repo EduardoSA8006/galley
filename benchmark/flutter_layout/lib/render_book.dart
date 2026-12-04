@@ -11,7 +11,7 @@ import 'dart:typed_data';
 
 import 'package:galley/src/features/container/data/zip/crc32.dart';
 
-import 'paging.dart';
+import 'paging.dart' show chapterXhtml, pseudoWords;
 
 /// Capítulos do livro grande.
 const int kBookChapters = 40;
@@ -47,6 +47,44 @@ Uint8List buildRenderBook(List<Uint8List> chapters) {
   };
   return _storedZip(files);
 }
+
+/// Frase em português do livro de busca; contém [kSearchBookTerm].
+const String kSearchBookSentence =
+    'A tipografia digital precisa equilibrar o tamanho da fonte e a largura '
+    'da coluna para que a leitura longa seja confortável.';
+
+/// Termo de `render/search-book` que ocorre no livro sintético (e em
+/// `kSyntheticProse` do benchmark de instruções): a frase acima o tem.
+const String kSearchBookTerm = 'leitura';
+
+/// XHTML de [words] palavras como o `chapterXhtml`, mas com
+/// [kSearchBookSentence] no fim de um parágrafo em [every] (resultados
+/// esparsos: o capítulo de 15.000 palavras tem ~12, o livro todo < 1.000).
+Uint8List searchChapterXhtml(int words, {int every = 10}) {
+  final b = StringBuffer(
+    '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n'
+    '<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR"><head>'
+    '<title>Capítulo</title><style>p{margin:0 0 0.5em;text-indent:1.5em}'
+    '</style></head><body>',
+  );
+  final paragraphs = (words / 120).ceil();
+  for (var i = 0; i < paragraphs; i++) {
+    if (i % 20 == 0) b.write('<h2>Parte ${i ~/ 20 + 1}</h2>');
+    final tail = i % every == every - 1 ? ' $kSearchBookSentence' : '';
+    b.write('<p>${pseudoWords(120, seed: i + 1)}$tail</p>');
+  }
+  b.write('</body></html>');
+  return Uint8List.fromList(utf8.encode(b.toString()));
+}
+
+/// O livro de `render/search-book`: [chapters] capítulos de
+/// [wordsPerChapter] palavras com o termo [kSearchBookTerm] esparso.
+Uint8List buildSearchRenderBook({
+  int chapters = kBookChapters,
+  int wordsPerChapter = kBookWordsPerChapter,
+}) => buildRenderBook([
+  for (var i = 0; i < chapters; i++) searchChapterXhtml(wordsPerChapter),
+]);
 
 /// O livro grande: [chapters] capítulos de [wordsPerChapter] palavras.
 Uint8List buildLargeRenderBook({
