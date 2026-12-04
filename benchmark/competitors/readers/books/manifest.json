@@ -4,33 +4,60 @@
       "id": "small",
       "corpusId": "pg-frankenstein",
       "sourceSha256": "4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6",
-      "benchSha256": "f289b0d938031688e0b7047f36b4053840e1ae5ddeb34f3aace568fcf5c6f4c3",
+      "benchSha256": "275336b9e68c427331b43750564fa8c2b3c33c46e0d3ca6827f9b1297bc9b378",
       "removedIdref": "coverpage-wrapper",
-      "bytes": 269820
+      "removed": {
+        "document": "OEBPS/wrap0000.html",
+        "manifestItems": 1,
+        "guideReferences": 1,
+        "navEntries": {}
+      },
+      "bytes": 269375
     },
     {
       "id": "large",
       "corpusId": "pg-war-and-peace",
       "sourceSha256": "7b032ea0ead55ad5ce2d00ef05761dc63497d9b27d0f278f8d05f696961782fa",
-      "benchSha256": "d469d45e3d31d9e6c6afc71255e2cf45d3ab2633b258156de5b00a156f54fcd4",
+      "benchSha256": "1b8b72f9b51cbbca2644c8d6f8d05d13ae95dd056e4ba73945af908224265412",
       "removedIdref": "coverpage-wrapper",
-      "bytes": 1855050
+      "removed": {
+        "document": "OEBPS/wrap0000.html",
+        "manifestItems": 1,
+        "guideReferences": 1,
+        "navEntries": {}
+      },
+      "bytes": 1854597
     },
     {
       "id": "ja",
       "corpusId": "pg-rashomon",
       "sourceSha256": "090f520a4178b3a5575952728e5da718cc5e631de5255130d5ccd6608d11ed94",
-      "benchSha256": "315364c47f227a17cd069311247e4354442cdb55de01b3fdd3aef4adcd91256d",
+      "benchSha256": "0e5b83808146284f733f8c966635c38c66f77409bb70eea45e524075dbc06b8b",
       "removedIdref": "coverpage-wrapper",
-      "bytes": 73474
+      "removed": {
+        "document": "OEBPS/wrap0000.xhtml",
+        "manifestItems": 1,
+        "guideReferences": 0,
+        "navEntries": {}
+      },
+      "bytes": 72987
     },
     {
       "id": "ar",
       "corpusId": "es-regime-anticancer-arabic",
       "sourceSha256": "5d10bf6a73f461b7b23294b6e34b72f2a1184c9543a424b4a0f737ed33967e96",
-      "benchSha256": "3dfeb0bc48011aa3356dfc003f3e89aa79ace3f2d2afbc8f83f76308d859e4df",
+      "benchSha256": "bc927fbbfeafd1b180eca16eeb36bc1d4552e985c2cb787c74382749e2f03226",
       "removedIdref": "coverpage",
-      "bytes": 110653
+      "removed": {
+        "document": "EPUB/Content/A_cover.xhtml",
+        "manifestItems": 1,
+        "guideReferences": 0,
+        "navEntries": {
+          "EPUB/Navigation/toc.ncx": 1,
+          "EPUB/Navigation/nav.xhtml": 2
+        }
+      },
+      "bytes": 110047
     }
   ]
 }

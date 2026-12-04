@@ -115,6 +115,7 @@ final class PrepareBooksCommand extends Command<int> {
           'sourceSha256': source.sha256,
           'benchSha256': benchSha,
           'removedIdref': prepared.removedIdref,
+          'removed': prepared.removed,
           'bytes': prepared.bytes.length,
         });
       }

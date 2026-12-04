@@ -18,12 +18,59 @@ $metaExtra  </metadata>
     <item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
     <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
     <item id="css" href="s.css" media-type="text/css"/>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
   </manifest>
-  <spine$spineAttrs>
+  <spine toc="ncx"$spineAttrs>
     <itemref idref="cover"/>
     <itemref idref="c1"/>
   </spine>
+  <guide>
+    <reference type="cover" title="Capa" href="cover.xhtml"/>
+    <reference type="text" title="Texto" href="c1.xhtml"/>
+  </guide>
 </package>
+''';
+
+const String fixtureNav = '''<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>nav</title></head>
+<body>
+  <nav epub:type="toc">
+    <ol>
+      <li><a href="cover.xhtml">Capa</a></li>
+      <li><a href="c1.xhtml">Capítulo um</a></li>
+      <li><a href="c1.xhtml#s2">Seção</a></li>
+    </ol>
+  </nav>
+  <nav epub:type="landmarks">
+    <ol>
+      <li><a epub:type="cover" href="cover.xhtml#top">Capa</a></li>
+    </ol>
+  </nav>
+</body>
+</html>
+''';
+
+const String fixtureNcx = '''<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="x"/></head>
+  <docTitle><text>T</text></docTitle>
+  <navMap>
+    <navPoint id="np1" playOrder="1">
+      <navLabel><text>Capa</text></navLabel>
+      <content src="cover.xhtml"/>
+    </navPoint>
+    <navPoint id="np2" playOrder="2">
+      <navLabel><text>Capítulo um</text></navLabel>
+      <content src="c1.xhtml"/>
+    </navPoint>
+    <navPoint id="np3" playOrder="3">
+      <navLabel><text>Seção</text></navLabel>
+      <content src="c1.xhtml#s2"/>
+    </navPoint>
+  </navMap>
+</ncx>
 ''';
 
 String xhtml(String body) =>
@@ -54,6 +101,8 @@ Uint8List buildEpub({
     ..addBytes('OEBPS/content.opf', utf8.encode(opf ?? fixtureOpf()))
     ..addBytes('OEBPS/cover.xhtml', utf8.encode(xhtml(coverBody)))
     ..addBytes('OEBPS/c1.xhtml', utf8.encode(xhtml('<p>Capítulo um</p>')))
+    ..addBytes('OEBPS/nav.xhtml', utf8.encode(fixtureNav))
+    ..addBytes('OEBPS/toc.ncx', utf8.encode(fixtureNcx))
     ..addBytes('OEBPS/s.css', utf8.encode(css))
     ..addBytes('OEBPS/img.png', List<int>.generate(300, (i) => i % 251))
     ..finish();

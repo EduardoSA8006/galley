@@ -49,16 +49,38 @@ final class EpubPackage {
     return null;
   }
 
+  /// Itens do manifesto: caminho no zip, tipo de mídia e `properties`.
+  List<({String id, String path, String mediaType, Set<String> properties})>
+  get manifestItems => [
+    for (final item in document.findAllElements('item'))
+      if (item.getAttribute('href') != null)
+        (
+          id: item.getAttribute('id') ?? '',
+          path: resolveHref(opfPath, item.getAttribute('href')!),
+          mediaType: item.getAttribute('media-type') ?? '',
+          properties: (item.getAttribute('properties') ?? '')
+              .split(RegExp(r'\s+'))
+              .where((e) => e.isNotEmpty)
+              .toSet(),
+        ),
+  ];
+
   /// Caminho no zip do item do manifesto [id], ou `null`.
   String? zipPathOf(String id) {
     for (final item in document.findAllElements('item')) {
       if (item.getAttribute('id') != id) continue;
       final href = item.getAttribute('href');
       if (href == null) return null;
-      final clean = Uri.decodeFull(href.split('#').first.split('?').first);
-      final dir = p.posix.dirname(opfPath);
-      return p.posix.normalize(dir == '.' ? clean : p.posix.join(dir, clean));
+      return resolveHref(opfPath, href);
     }
     return null;
   }
+}
+
+/// Caminho no zip de [href] (sem fragmento nem consulta) visto de dentro do
+/// arquivo [fromPath].
+String resolveHref(String fromPath, String href) {
+  final clean = Uri.decodeFull(href.split('#').first.split('?').first);
+  final dir = p.posix.dirname(fromPath);
+  return p.posix.normalize(dir == '.' ? clean : p.posix.join(dir, clean));
 }
