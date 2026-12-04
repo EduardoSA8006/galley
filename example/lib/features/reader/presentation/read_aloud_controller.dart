@@ -79,7 +79,7 @@ class ReadAloudController extends Notifier<ReadAloudState> {
     }
     _progress = _engine.progress.listen(_onProgress(controller));
     _completed = _engine.completed.listen((_) {
-      if (!_interrupted) _sentenceDone?.complete(true);
+      if (!_interrupted) _finishSentence(true);
     });
     try {
       final reader = await controller.sentencesFrom(from);
@@ -151,15 +151,18 @@ class ReadAloudController extends Notifier<ReadAloudState> {
     if (state.status != ReadAloudStatus.reading) return;
     state = const ReadAloudState(ReadAloudStatus.paused);
     _interrupted = true;
-    await _engine.stop();
-    _sentenceDone?.complete(false);
+    try {
+      await _engine.stop();
+    } finally {
+      _finishSentence(false);
+    }
   }
 
   /// Continua uma leitura pausada.
   void resume() {
     if (state.status != ReadAloudStatus.paused) return;
     state = const ReadAloudState(ReadAloudStatus.reading);
-    _resume?.complete();
+    _wake();
     _resume = null;
   }
 
@@ -169,11 +172,28 @@ class ReadAloudController extends Notifier<ReadAloudState> {
     _run++;
     _interrupted = true;
     state = const ReadAloudState();
-    _sentenceDone?.complete(false);
-    _resume?.complete();
+    _finishSentence(false);
+    _wake();
     _teardown();
-    await _engine.stop();
-    ref.read(readerControllerProvider).value?.clearSpoken();
+    try {
+      await _engine.stop();
+    } finally {
+      // Mesmo que o motor falhe ao parar, a faixa falada some.
+      ref.read(readerControllerProvider).value?.clearSpoken();
+    }
+  }
+
+  /// Encerra a frase em curso, uma vez só: um `completed` repetido do motor
+  /// ou um `pause` seguido de `stop` não podem completar duas vezes.
+  void _finishSentence(bool finished) {
+    final done = _sentenceDone;
+    if (done != null && !done.isCompleted) done.complete(finished);
+  }
+
+  /// Acorda o laço pausado, uma vez só.
+  void _wake() {
+    final resume = _resume;
+    if (resume != null && !resume.isCompleted) resume.complete();
   }
 
   void _teardown() {

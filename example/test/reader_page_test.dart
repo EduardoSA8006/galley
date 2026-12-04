@@ -454,4 +454,34 @@ void main() {
     expect(find.byKey(const Key('reader-search')), findsOneWidget);
     expect(find.byTooltip('Ler em voz alta'), findsNothing);
   });
+
+  testWidgets('completed repetido e pause seguido de stop não dão erro', (
+    tester,
+  ) async {
+    final engine = FakeSpeechEngine();
+    final h = _Harness(tester);
+    await h.start(engine: engine);
+    await h.openReader();
+    await h.until(
+      () => find.byTooltip('Ler em voz alta').evaluate().isNotEmpty,
+    );
+    final reader = h.container.read(readAloudProvider.notifier);
+    unawaited(reader.start());
+    await h.until(() => engine.spoken.length == 1);
+    // O motor dispara `completed` duas vezes seguidas.
+    engine
+      ..finish()
+      ..finish();
+    await h.until(() => engine.spoken.length == 2);
+    expect(tester.takeException(), isNull);
+
+    // Pausa e para sem continuar.
+    await reader.pause();
+    expect(h.container.read(readAloudProvider).status, ReadAloudStatus.paused);
+    final stops = engine.stopCount;
+    await reader.stop();
+    expect(engine.stopCount, greaterThan(stops));
+    expect(h.container.read(readAloudProvider).status, ReadAloudStatus.idle);
+    expect(tester.takeException(), isNull);
+  });
 }
