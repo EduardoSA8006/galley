@@ -55,11 +55,19 @@ final class ReadingText {
     required Map<int, String> imageAlts,
     required List<({int start, int end, TextRole role})> roles,
     Int32List? hiddenNodes,
+    Int32List? languageRunStart,
+    List<String?> languageRunValue = const [],
   }) : hiddenNodes = hiddenNodes ?? Int32List(0),
+       languageRunStart = languageRunStart ?? Int32List(0),
+       languageRunValue = List.unmodifiable(languageRunValue),
        assert(
          pieceStart.length == pieceNode.length &&
              pieceStart.length == pieceOffset.length,
          'trechos não paralelos',
+       ),
+       assert(
+         (languageRunStart?.length ?? 0) == languageRunValue.length,
+         'corridas de idioma não paralelas',
        ),
        imageAlts = Map.unmodifiable(imageAlts),
        roles = List.unmodifiable(roles);
@@ -97,6 +105,14 @@ final class ReadingText {
   /// os textos fora do `body`. Uma posição num deles não cai no texto.
   final Int32List hiddenNodes;
 
+  /// Início de cada corrida de idioma no [text] (crescente): a corrida `i`
+  /// vai de `languageRunStart[i]` ao início da seguinte. Vazio se o texto
+  /// é vazio.
+  final Int32List languageRunStart;
+
+  /// Idioma de cada corrida (ver [languageAt]).
+  final List<String?> languageRunValue;
+
   /// `true` se o nó [node] está oculto (ver [hiddenNodes]).
   bool isHiddenNode(int node) {
     final h = hiddenNodes;
@@ -130,6 +146,50 @@ final class ReadingText {
       pieceNode[k],
       o < 0 ? 0 : o + offset - pieceStart[k],
     );
+  }
+
+  /// `true` se o caractere [offset] é o `\n` entre blocos (o `\n` de `br`,
+  /// `pre` e `pre-line` não é).
+  bool isBlockBreak(int offset) {
+    RangeError.checkValidIndex(offset, text, 'offset', text.length);
+    final k = _pieceAt(offset);
+    return pieceStart[k] == offset && _isSeparator(k);
+  }
+
+  /// O idioma declarado mais próximo do nó do caractere [offset], subindo
+  /// até o `<html>`: `xml:lang` vence `lang` no mesmo elemento, o valor é
+  /// aparado. `null` sem declaração; `''` para `lang=""` explícito (o
+  /// idioma do livro fica por conta de quem chama).
+  String? languageAt(int offset) {
+    RangeError.checkValidIndex(offset, text, 'offset', text.length);
+    var lo = 0;
+    var hi = languageRunStart.length - 1;
+    var k = 0;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (languageRunStart[mid] <= offset) {
+        k = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return languageRunValue[k];
+  }
+
+  /// A posição logo depois do caractere `end − 1` do [text]: o fim
+  /// exclusivo de um resultado de busca ou de uma frase. Num trecho de
+  /// texto é `(nó, deslocamento + 1)`; num elemento (`br`, imagem) e no
+  /// `\n` entre blocos, [positionAt] de [end]; `0` → `positionAt(0)`.
+  DocumentPosition endPositionAt(int end) {
+    RangeError.checkValueInInterval(end, 0, text.length, 'end');
+    if (end == 0) return positionAt(0);
+    final k = _pieceAt(end - 1);
+    final o = pieceOffset[k];
+    if (o < 0 || (pieceStart[k] == end - 1 && _isSeparator(k))) {
+      return positionAt(end);
+    }
+    return DocumentPosition(spine, pieceNode[k], o + end - pieceStart[k]);
   }
 
   /// O índice no [text] do próximo ponto visível a partir de [p] (o
@@ -234,9 +294,14 @@ final class ReadingText {
         pieceStart.lengthInBytes +
         pieceNode.lengthInBytes +
         pieceOffset.lengthInBytes +
-        roles.length * 40;
+        roles.length * 40 +
+        languageRunStart.lengthInBytes +
+        languageRunValue.length * 8;
     for (final alt in imageAlts.values) {
       bytes += 32 + alt.length * 2;
+    }
+    for (final lang in languageRunValue) {
+      if (lang != null) bytes += 16 + lang.length * 2;
     }
     return bytes;
   }
@@ -384,7 +449,9 @@ ReadingText buildReadingText(
   if (styled.elementStyles.length != tree.nodeCount) {
     throw ArgumentError('estilo de outro documento');
   }
-  final builder = _TextBuilder(tree, styled, links)..walk();
+  final builder = _TextBuilder(tree, styled, links)
+    ..walk()
+    ..finishLanguageRuns();
   final pieceStart = Int32List.fromList(builder.starts);
   final text = ReadingText(
     spine: spine,
@@ -396,6 +463,8 @@ ReadingText buildReadingText(
     imageAlts: builder.alts,
     roles: const [],
     hiddenNodes: Int32List.fromList(builder.hidden),
+    languageRunStart: Int32List.fromList(builder.langStarts),
+    languageRunValue: builder.langValues,
   );
   final roles = _roles(text, tree, styled, links, builder.rubyTexts);
   if (roles.isEmpty) return text;
@@ -409,6 +478,8 @@ ReadingText buildReadingText(
     imageAlts: text.imageAlts,
     roles: roles,
     hiddenNodes: text.hiddenNodes,
+    languageRunStart: text.languageRunStart,
+    languageRunValue: text.languageRunValue,
   );
 }
 
@@ -464,13 +535,19 @@ final class _TextBuilder {
   _TextBuilder(this.tree, this.styled, ChapterLinks links)
     : _hidden = links.hiddenNotes,
       _spaces = List<_Space?>.filled(styled.styles.length, null),
-      _invisible = List<bool?>.filled(styled.styles.length, null);
+      _invisible = List<bool?>.filled(styled.styles.length, null),
+      _xmlLangId = tree.names.lookup(Namespaces.xml, 'lang'),
+      _langId = tree.names.lookup(Namespaces.none, 'lang');
 
   final DocumentTree tree;
   final StyledDocument styled;
   final Int32List _hidden;
   final List<_Space?> _spaces;
   final List<bool?> _invisible;
+
+  /// Ids dos atributos `xml:lang` e `lang` (`null` se o documento não os tem).
+  final int? _xmlLangId;
+  final int? _langId;
 
   final StringBuffer out = StringBuffer();
   final List<int> starts = [];
@@ -503,6 +580,26 @@ final class _TextBuilder {
       if (tree.kindOf(n) == NodeKind.text) _hide(n, n + 1);
     }
   }
+
+  /// Corridas de idioma (ver [ReadingText.languageRunStart]).
+  final List<int> langStarts = [];
+  final List<String?> langValues = [];
+
+  /// Idioma do elemento corrente. Os elementos que o mudam empilham o nó
+  /// ([_langNodes]) e o idioma de fora ([_langOuter]); os demais herdam.
+  String? _lang;
+  final List<int> _langNodes = [];
+  final List<String?> _langOuter = [];
+
+  /// O idioma do espaço pendente foi guardado em [_spaceLang] (o idioma
+  /// mudou depois de ele nascer).
+  bool _spaceLangSet = false;
+
+  /// O último nó em [_langNodes] (−1 = nenhum).
+  int _langTop = -1;
+
+  /// Idioma do espaço colapsado pendente.
+  String? _spaceLang;
 
   int _length = 0;
   int _hiddenAt = 0;
@@ -556,9 +653,68 @@ final class _TextBuilder {
     return bodies.isEmpty ? tree.documentNode : bodies.first;
   }
 
+  /// O idioma declarado por [el]: `xml:lang` vence `lang`, aparado;
+  /// `null` sem declaração.
+  String? _declaredLang(int el) {
+    final xml = _xmlLangId;
+    final plain = _langId;
+    final v =
+        (xml == null ? null : tree.attributeById(el, xml)) ??
+        (plain == null ? null : tree.attributeById(el, plain));
+    return v?.trim();
+  }
+
+  /// Muda o idioma corrente para [value], abrindo uma corrida no ponto em
+  /// que o texto está (uma corrida vazia é refeita; as redundantes saem em
+  /// [finishLanguageRuns]).
+  void _setLang(String? value) {
+    if (_spaceNode >= 0 && !_spaceLangSet) {
+      _spaceLang = _lang;
+      _spaceLangSet = true;
+    }
+    _lang = value;
+    if (langStarts.last == _length) {
+      langValues.last = value;
+    } else if (langValues.last != value) {
+      langStarts.add(_length);
+      langValues.add(value);
+    }
+  }
+
+  /// Tira as corridas sem caractere (a última, se começa no fim do texto)
+  /// e junta as vizinhas de mesmo idioma; sem texto, nenhuma corrida.
+  void finishLanguageRuns() {
+    if (_length == 0) {
+      langStarts.clear();
+      langValues.clear();
+      return;
+    }
+    var w = 0;
+    for (var r = 0; r < langStarts.length; r++) {
+      if (langStarts[r] >= _length) break;
+      if (w > 0 && langValues[w - 1] == langValues[r]) continue;
+      langStarts[w] = langStarts[r];
+      langValues[w] = langValues[r];
+      w++;
+    }
+    langStarts.length = w;
+    langValues.length = w;
+  }
+
   void walk() {
     final styles = styled.elementStyles;
     final root = _root();
+    // Idioma herdado pelo `body`: o mais próximo de [root] para cima.
+    for (var el = root; el != -1; el = tree.parentOf(el)) {
+      if (tree.kindOf(el) != NodeKind.element) continue;
+      final declared = _declaredLang(el);
+      if (declared != null) {
+        _lang = declared;
+        break;
+      }
+    }
+    langStarts.add(0);
+    langValues.add(_lang);
     final rootEnd = subtreeEnd(tree, root);
     // Fora do `body` (o `head`): texto que não se lê.
     _hideTexts(0, root);
@@ -588,7 +744,19 @@ final class _TextBuilder {
             _hide(n, n + 1);
           }
         case NodeKind.element:
+          final outer = _lang;
+          final declared = _declaredLang(n);
+          if (declared != null) _setLang(declared);
           descend = _enter(n, styles[n]);
+          if (declared != null) {
+            if (descend) {
+              _langNodes.add(n);
+              _langOuter.add(outer);
+              _langTop = n;
+            } else {
+              _setLang(outer);
+            }
+          }
         case NodeKind.document:
           break;
       }
@@ -638,6 +806,11 @@ final class _TextBuilder {
   }
 
   void _leave(int n) {
+    if (_langTop == n) {
+      _langNodes.removeLast();
+      _langTop = _langNodes.isEmpty ? -1 : _langNodes.last;
+      _setLang(_langOuter.removeLast());
+    }
     final style = styled.elementStyles[n];
     if (style >= 0 && isBlockLevelDisplay(_displayOf(styled, style))) {
       _boundary();
@@ -703,7 +876,15 @@ final class _TextBuilder {
     if (_spaceNode >= 0) {
       final node = _spaceNode;
       _spaceNode = -1;
-      _append(' ', node, _spaceOffset);
+      if (_spaceLangSet) {
+        // O idioma mudou depois do espaço: ele é do idioma de onde nasceu.
+        final current = _lang;
+        _setLang(_spaceLang);
+        _append(' ', node, _spaceOffset);
+        _setLang(current);
+      } else {
+        _append(' ', node, _spaceOffset);
+      }
     }
   }
 
@@ -739,6 +920,7 @@ final class _TextBuilder {
         } else if (!_afterSpace) {
           _spaceNode = n;
           _spaceOffset = i;
+          _spaceLangSet = false;
           _afterSpace = true;
         }
         i++;

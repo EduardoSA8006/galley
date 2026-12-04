@@ -24,10 +24,10 @@ const int _spine = 3;
   ChapterLinks links,
   ReadingText text,
 })
-_build(String body, {String css = ''}) {
+_build(String body, {String css = '', String htmlAttrs = ''}) {
   final matched = matchSource(
     '<html xmlns="http://www.w3.org/1999/xhtml"'
-    ' xmlns:epub="http://www.idpf.org/2007/ops">'
+    ' xmlns:epub="http://www.idpf.org/2007/ops" $htmlAttrs>'
     '<head><title>n</title><style>$css</style></head>'
     '<body>$body</body></html>',
     defaultSheet: true,
@@ -307,5 +307,98 @@ void main() {
         }
       },
     );
+  });
+
+  group('quebra de bloco, idioma e fim de intervalo', () {
+    int nodeOf(DocumentTree tree, String text) {
+      for (var n = 0; n < tree.nodeCount; n++) {
+        if (tree.kindOf(n) == NodeKind.text && tree.textOf(n) == text) return n;
+      }
+      throw StateError('sem o nó "$text"');
+    }
+
+    test('isBlockBreak é só o \\n entre blocos', () {
+      final t = _build('<p>um<br/>dois</p><p>três</p>').text;
+      expect(t.text, 'um\ndois\ntrês');
+      expect(t.isBlockBreak(2), isFalse);
+      expect(t.isBlockBreak(7), isTrue);
+      expect(t.isBlockBreak(0), isFalse);
+      expect(() => t.isBlockBreak(t.text.length), throwsRangeError);
+    });
+
+    test('o \\n de pre e de pre-line não é quebra de bloco', () {
+      expect(_build('<pre>a\nb</pre>').text.isBlockBreak(1), isFalse);
+      final t = _build('<p style="white-space:pre-line">a\nb</p>').text;
+      expect(t.text, 'a\nb');
+      expect(t.isBlockBreak(1), isFalse);
+    });
+
+    test('languageAt: o mais próximo, com herança e xml:lang', () {
+      final t = _build(
+        '<p>Olá <span xml:lang="en">world</span>.</p><p lang="">x</p>',
+        htmlAttrs: 'lang="pt-BR"',
+      ).text;
+      expect(t.text, 'Olá world.\nx');
+      expect(t.languageAt(0), 'pt-BR');
+      expect(t.languageAt(3), 'pt-BR'); // o espaço é do `p`
+      expect(t.languageAt(4), 'en');
+      expect(t.languageAt(9), 'pt-BR');
+      expect(t.languageAt(11), '');
+    });
+
+    test('languageAt: sem declaração é null; valor aparado', () {
+      expect(_build('<p>x</p>').text.languageAt(0), isNull);
+      expect(_build('<p lang=" fr ">x</p>').text.languageAt(0), 'fr');
+    });
+
+    test('languageAt: xml:lang vence lang no mesmo elemento', () {
+      final t = _build('<p><span lang="fr" xml:lang="de">x</span></p>').text;
+      expect(t.languageAt(0), 'de');
+    });
+
+    test('as corridas só mudam com o idioma', () {
+      final t = _build(
+        '<p>a <b>b</b> <i lang="en">c</i> d</p>',
+        htmlAttrs: 'lang="pt"',
+      ).text;
+      expect(t.languageRunValue, ['pt', 'en', 'pt']);
+      expect(t.languageRunStart.length, 3);
+    });
+
+    test('endPositionAt: logo depois do caractere end − 1', () {
+      final b = _build('<p>Um <b>dois</b></p>');
+      final t = b.text;
+      final um = nodeOf(b.tree, 'Um ');
+      final dois = nodeOf(b.tree, 'dois');
+      expect(t.endPositionAt(7), DocumentPosition(_spine, dois, 4));
+      expect(t.endPositionAt(2), DocumentPosition(_spine, um, 2));
+      expect(t.endPositionAt(0), t.positionAt(0));
+    });
+
+    test('endPositionAt conta o U+00AD do livro no nó', () {
+      final b = _build('<p>extra\u00ADordinário</p>');
+      expect(b.text.text, 'extraordinário');
+      expect(
+        b.text.endPositionAt(14),
+        DocumentPosition(_spine, nodeOf(b.tree, 'extra\u00ADordinário'), 15),
+      );
+    });
+
+    test('endPositionAt de elemento e do \\n entre blocos', () {
+      final t = _build('<p>a<img alt="x"/></p><p>b</p>').text;
+      expect(t.endPositionAt(2), t.positionAt(2));
+      expect(t.text, 'a\uFFFC\nb');
+      expect(t.endPositionAt(3), t.positionAt(3));
+    });
+
+    test('retainedBytes cresce com as corridas de idioma', () {
+      final plain = _build('<p>a <i>b</i> c</p>').text;
+      final langs = _build(
+        '<p>a <i lang="en">b</i> c</p>',
+        htmlAttrs: 'lang="pt"',
+      ).text;
+      expect(plain.text, langs.text);
+      expect(langs.retainedBytes, greaterThan(plain.retainedBytes));
+    });
   });
 }
