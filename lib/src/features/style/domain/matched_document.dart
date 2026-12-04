@@ -80,11 +80,18 @@ final class MatchedDocument {
     required this.publisherFamilies,
     required this.familyTable,
     required this.viewportFontSize,
-    required this._mediaQueries,
-    required this._mediaResults,
+    required List<MediaQueryList> mediaQueries,
+    required List<bool> mediaResults,
     this.internalError,
     Int32List? hiddenNodes,
-  }) : hiddenNodes = hiddenNodes ?? _noNodes;
+  }) : hiddenNodes = hiddenNodes ?? _noNodes,
+       validity = MediaValidity(
+         queries: mediaQueries,
+         results: mediaResults,
+         viewportFontSize: viewportFontSize,
+         pageWidth: pageWidth,
+         pageHeight: pageHeight,
+       );
 
   static final Int32List _noNodes = Int32List(0);
 
@@ -171,24 +178,17 @@ final class MatchedDocument {
   /// livro).
   final List<CssFontFamilies> familyTable;
 
-  final List<MediaQueryList> _mediaQueries;
-  final List<bool> _mediaResults;
+  /// O que decide se o casamento vale num ambiente novo ([isValidFor]),
+  /// sem segurar o documento: o worker o guarda junto do texto de leitura.
+  final MediaValidity validity;
 
   /// `true` se todas as media queries avaliadas no casamento dão o mesmo
   /// resultado em [env]: o casamento continua valendo e só a passada de
   /// preferências precisa ser refeita. Com `vw`/`vh` em `font-size`
   /// ([viewportFontSize]), a página também precisa ter o mesmo tamanho: o
-  /// `restyle` usa [pageWidth] e [pageHeight] do casamento.
-  bool isValidFor(StyleEnvironment env) {
-    if (viewportFontSize &&
-        (env.pageWidth != pageWidth || env.pageHeight != pageHeight)) {
-      return false;
-    }
-    for (var i = 0; i < _mediaQueries.length; i++) {
-      if (_mediaQueries[i].evaluate(env) != _mediaResults[i]) return false;
-    }
-    return true;
-  }
+  /// `restyle` usa [pageWidth] e [pageHeight] do casamento. Ver
+  /// [MediaValidity.isValidFor].
+  bool isValidFor(StyleEnvironment env) => validity.isValidFor(env);
 
   /// Bytes retidos: a árvore, os arranjos e os conjuntos (estimativa).
   int get retainedBytes {
@@ -204,11 +204,56 @@ final class MatchedDocument {
         familyTable.length * 8 +
         sets.length * 8 +
         fontFaces.length * 8 +
-        _mediaQueries.length * 9;
+        validity.queryCount * 9;
     for (final s in sets) {
       bytes += s.retainedBytes;
     }
     return bytes;
+  }
+}
+
+/// A validade de um casamento noutro ambiente: as media queries avaliadas
+/// nele, os resultados e o tamanho da página quando `font-size` usa
+/// `vw`/`vh`. Só depende da mídia (as preferências do leitor não entram):
+/// um texto de leitura guardado continua valendo enquanto [isValidFor].
+final class MediaValidity {
+  /// Cria a validade; [queries] e [results] paralelos.
+  MediaValidity({
+    required List<MediaQueryList> queries,
+    required List<bool> results,
+    required this.viewportFontSize,
+    required this.pageWidth,
+    required this.pageHeight,
+  }) : assert(queries.length == results.length, 'arranjos não paralelos'),
+       _queries = queries,
+       _results = results;
+
+  final List<MediaQueryList> _queries;
+  final List<bool> _results;
+
+  /// `font-size` usa `vw`/`vh` (ver `MatchedDocument.viewportFontSize`).
+  final bool viewportFontSize;
+
+  /// Largura da página do casamento, em px.
+  final double pageWidth;
+
+  /// Altura da página do casamento, em px.
+  final double pageHeight;
+
+  /// Quantas media queries foram avaliadas.
+  int get queryCount => _queries.length;
+
+  /// `true` se todas as media queries dão o mesmo resultado em [env] e,
+  /// com [viewportFontSize], a página tem o mesmo tamanho.
+  bool isValidFor(StyleEnvironment env) {
+    if (viewportFontSize &&
+        (env.pageWidth != pageWidth || env.pageHeight != pageHeight)) {
+      return false;
+    }
+    for (var i = 0; i < _queries.length; i++) {
+      if (_queries[i].evaluate(env) != _results[i]) return false;
+    }
+    return true;
   }
 }
 

@@ -25,10 +25,14 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/layout_style.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
@@ -971,6 +975,344 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         );
       } finally {
         await b.close();
+      }
+    });
+  });
+
+  group('busca', () {
+    SupervisedChapterSource sup() => source as SupervisedChapterSource;
+
+    /// Livro de [chapters] capítulos com `ação` nos de [withTerm].
+    Future<EpubBook> searchBook({
+      int chapters = 3,
+      Set<int> withTerm = const {0, 2},
+    }) => readerBook(
+      chapters: chapters,
+      body: (i) => withTerm.contains(i)
+          ? '<p>A ação começa aqui.</p><p>${wordsForLines(2)}</p>'
+          : '<p>Nada por aqui.</p><p>${wordsForLines(2)}</p>',
+    );
+
+    Future<List<ChapterSearchResult>> all(
+      String query, [
+      SearchOptions options = const SearchOptions(),
+    ]) => source.search(query, options).toList();
+
+    test('depois de stats(), "acao" emite [0, 1, 2] com [1, 0, 1] '
+        'casamentos, em ordem de spine', () async {
+      final b = await searchBook();
+      try {
+        await start(from: b);
+        await source.stats().drain<void>();
+        final results = await all('acao');
+        expect(results.map((r) => r.spine), [0, 1, 2]);
+        expect(results.map((r) => r.matches.length), [1, 0, 1]);
+        expect(results.map((r) => r.token).toSet(), hasLength(1));
+        final m = results.first.matches.single;
+        expect(m.excerpt.substring(m.matchStart, m.matchEnd), 'ação');
+        // Sem stats(): o texto é montado sob demanda, mesmo resultado.
+        final again = await all('AÇÃO');
+        expect(again.map((r) => r.matches.length), [1, 0, 1]);
+        expect(again.first.token, isNot(results.first.token));
+        // Com acentos considerados, "acao" não acha.
+        final strict = await all(
+          'acao',
+          const SearchOptions(matchDiacritics: true),
+        );
+        expect(strict.map((r) => r.matches.length), [0, 0, 0]);
+        // O limite por capítulo é maxResults + 1.
+        final words = await all('aaaa', const SearchOptions(maxResults: 3));
+        expect(words.map((r) => r.matches.length), [4, 4, 4]);
+        expect(words.every((r) => r.more), isTrue);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('queda durante o SearchRequest do spine 1: ele sai vazio e a '
+        'emissão segue [0, 1, 2]', () async {
+      final b = await searchBook();
+      try {
+        await start(from: b);
+        sup().onSendForTest = (request) {
+          if (request is SearchRequest && request.spine == 0) {
+            sup().crashForTest(duringRequest: true);
+          }
+        };
+        final results = await all('acao');
+        expect(results.map((r) => r.spine), [0, 1, 2]);
+        expect(results.map((r) => r.matches.length), [1, 0, 1]);
+        expect(
+          diagnostics.where(
+            (d) => d.code == DiagnosticCodes.readerWorkerRestarted,
+          ),
+          hasLength(1),
+        );
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('queda fatal durante a busca: addError e fecha', () async {
+      final b = await searchBook(chapters: 5);
+      try {
+        await start(from: b);
+        var sends = 0;
+        sup().onSendForTest = (request) {
+          if (request is SearchRequest && sends++ < 2) {
+            sup().crashForTest(duringRequest: true);
+          }
+        };
+        final events = <Object>[];
+        final done = Completer<void>();
+        source
+            .search('acao', const SearchOptions())
+            .listen(events.add, onError: events.add, onDone: done.complete);
+        await done.future;
+        expect(events.last, isA<WorkerFailedException>());
+        expect(events.whereType<WorkerFailedException>(), hasLength(1));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('cancelar depois do primeiro resultado: fila sem pedidos, nenhum '
+        'evento depois, a resposta em voo descartada', () async {
+      final b = await searchBook(
+        chapters: 30,
+        withTerm: {for (var i = 0; i < 30; i++) i},
+      );
+      try {
+        await start(from: b);
+        final events = <int>[];
+        final first = Completer<void>();
+        late StreamSubscription<ChapterSearchResult> s;
+        s = source.search('acao', const SearchOptions()).listen((r) {
+          events.add(r.spine);
+          if (!first.isCompleted) first.complete();
+        });
+        await first.future;
+        await s.cancel();
+        expect(sup().queuedRequests, 0);
+        // Um pedido depois do em voo: quando ele volta, o em voo já voltou.
+        expect((await source.chapter(0)).document.path, readerChapterPath(0));
+        await pumpEventQueue();
+        expect(events, [0]);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('busca nova com a anterior ainda na fila: cada uma com o seu token '
+        'e sem resultados repetidos', () async {
+      final b = await searchBook(chapters: 6, withTerm: {1, 4});
+      try {
+        await start(from: b);
+        final first = source.search('acao', const SearchOptions()).toList();
+        final second = source.search('nada', const SearchOptions()).toList();
+        final a = await first;
+        final c = await second;
+        expect(a.map((r) => r.spine), [0, 1, 2, 3, 4, 5]);
+        expect(c.map((r) => r.spine), [0, 1, 2, 3, 4, 5]);
+        expect(a.map((r) => r.matches.length), [0, 1, 0, 0, 1, 0]);
+        expect(c.map((r) => r.matches.length), [1, 0, 1, 1, 0, 1]);
+        expect(a.first.token, isNot(c.first.token));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('chapter(5) com 30 SearchRequest na fila: no máximo 1 busca entre o '
+        'pedido e o envio; o ChapterTiming tem priority target', () async {
+      final b = await searchBook(chapters: 30);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final timings = <ChapterTiming>[];
+        final t = sup().timings.listen(timings.add);
+        final search = source.search('acao', const SearchOptions()).toList();
+        expect(sup().queuedRequests, greaterThanOrEqualTo(29));
+        final mark = sends.length;
+        final input = await source.chapter(5);
+        final at = sends.indexWhere((r) => r is ChapterRequest && r.spine == 5);
+        expect(at, greaterThanOrEqualTo(mark));
+        expect(
+          sends.sublist(mark, at).whereType<SearchRequest>().length,
+          lessThanOrEqualTo(1),
+        );
+        final timing = timings.singleWhere(
+          (x) => x.styleEpoch == input.styleEpoch,
+        );
+        expect(timing.priority, ChapterPriority.target);
+        expect(timing.queueMicros, greaterThanOrEqualTo(0));
+        expect((await search).map((r) => r.spine), [
+          for (var i = 0; i < 30; i++) i,
+        ]);
+        await t.cancel();
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('stats() e logo depois search(): o primeiro SearchRequest sai antes '
+        'do segundo StatsRequest', () async {
+      final b = await searchBook(chapters: 5);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final stats = source.stats().drain<void>();
+        final search = source.search('acao', const SearchOptions()).toList();
+        await Future.wait([stats, search]);
+        final firstSearch = sends.indexWhere((r) => r is SearchRequest);
+        final secondStats = sends.indexed
+            .where((e) => e.$2 is StatsRequest)
+            .elementAt(1)
+            .$1;
+        expect(firstSearch, lessThan(secondStats));
+        expect((await search).map((r) => r.matches.length), [1, 0, 1, 0, 0]);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('restyle de métricas no meio da busca: os mesmos casamentos, sem '
+        'repetidos', () async {
+      final b = await searchBook(chapters: 6, withTerm: {0, 2, 3, 5});
+      try {
+        await start(from: b);
+        await source.stats().drain<void>();
+        final baseline = await all('acao');
+        final restyled = Completer<RestyleKind>();
+        final results = <ChapterSearchResult>[];
+        await source.search('acao', const SearchOptions()).forEach((r) {
+          results.add(r);
+          if (!restyled.isCompleted) {
+            restyled.complete(
+              source.restyle(
+                const ReaderPreferences(fontSize: Preference(1.5)),
+                kLayoutTestEnvironment,
+              ),
+            );
+          }
+        });
+        expect(await restyled.future, RestyleKind.metrics);
+        expect(results.map((r) => r.spine), [0, 1, 2, 3, 4, 5]);
+        for (var i = 0; i < 6; i++) {
+          expect(results[i].matches, baseline[i].matches);
+        }
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('dispose no meio da busca: BookClosedException e fecha', () async {
+      final b = await searchBook(chapters: 10);
+      try {
+        await start(from: b);
+        final events = <Object>[];
+        final done = Completer<void>();
+        source
+            .search('acao', const SearchOptions())
+            .listen(events.add, onError: events.add, onDone: done.complete);
+        await source.dispose();
+        await done.future;
+        expect(events.whereType<BookClosedException>(), hasLength(1));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('nota oculta (aside semântico) não é achada', () async {
+      final notes = await notesSemanticAside();
+      try {
+        await start(from: notes.book);
+        final results = await all('desviado');
+        expect(results.map((r) => r.matches.length), [0]);
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('nota de fim no fluxo é achada', () async {
+      final notes = await notesEndnotesFile();
+      try {
+        await start(from: notes.book);
+        final results = await all('outra');
+        expect(results.map((r) => r.matches.length), [0, 1]);
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('volta numérica em sobrescrito em notas.xhtml não é chamada: o '
+        'capítulo fica só com noteRef, as notas ganham noteBody', () async {
+      final notes = await notesBook({
+        'cap1.xhtml':
+            '<h1>Capítulo 1</h1>'
+            '<p>Texto<sup><a href="notas.xhtml#n1" id="r1">1</a></sup> e '
+            'mais.</p>',
+        'notas.xhtml':
+            '<h1>Notas</h1>'
+            '<p id="n1"><sup><a href="cap1.xhtml#r1">1</a></sup> Texto da '
+            'nota.</p>',
+      }, epub2: true);
+      try {
+        await start(from: notes.book);
+        List<String> roles(ChapterReading r, TextRole role) => [
+          for (final x in r.text.roles)
+            if (x.role == role) r.text.text.substring(x.start, x.end),
+        ];
+        final before = await source.reading(0);
+        expect(roles(before, TextRole.noteRef), ['1']);
+        expect(roles(before, TextRole.noteBody), isEmpty);
+        await source.reading(1);
+        await source.stats().drain<void>();
+        final cap = await source.reading(0);
+        expect(roles(cap, TextRole.noteBody), isEmpty);
+        expect(roles(cap, TextRole.noteRef), ['1']);
+        final notas = await source.reading(1);
+        expect(roles(notas, TextRole.noteBody), ['1 Texto da nota.']);
+        expect(roles(notas, TextRole.backlink), ['1']);
+      } finally {
+        await notes.book.close();
+      }
+    });
+
+    test('EPUB 2 com notas.xhtml: antes do stats() o texto das notas não tem '
+        'noteBody; o stats() empurra uma versão nova com noteBody e '
+        'backlink', () async {
+      final notes = await notesEpub2SeparateFile();
+      try {
+        await start(from: notes.book);
+        bool has(ChapterReading r, TextRole role) =>
+            r.text.roles.any((x) => x.role == role);
+        final before = await source.reading(1);
+        expect(has(before, TextRole.noteBody), isFalse);
+        final pushed = <ChapterReading>[];
+        final s = source.readings.listen(pushed.add);
+        await source.stats().drain<void>();
+        await s.cancel();
+        expect(pushed.map((r) => r.spine), [1]);
+        final after = pushed.single;
+        expect(identical(source.peekReading(1), after), isTrue);
+        expect(has(after, TextRole.noteBody), isTrue);
+        final text = after.text.text;
+        final body = after.text.roles.firstWhere(
+          (x) => x.role == TextRole.noteBody,
+        );
+        expect(text.substring(body.start, body.end), contains('Texto da nota'));
+        final back = after.text.roles.firstWhere(
+          (x) => x.role == TextRole.backlink,
+        );
+        expect(text.substring(back.start, back.end), '↩');
+        // O reading seguinte não copia de novo.
+        final sentBefore = sup().requestsSent;
+        expect(identical(await source.reading(1), after), isTrue);
+        expect(sup().requestsSent, sentBefore);
+      } finally {
+        await notes.book.close();
       }
     });
   });

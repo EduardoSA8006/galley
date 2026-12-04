@@ -4,15 +4,21 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show RestyleKind;
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
 import '../../../support/notes_fixture.dart';
+import '../../../support/reader_fixture.dart';
 
 void main() {
   late NotesBook notes;
@@ -97,5 +103,299 @@ void main() {
     expect(pipeline.debugNoteTargetSpine, 1);
     await pipeline.close();
     expect(pipeline.debugNoteTargetSpine, isNull);
+  });
+
+  _textCacheTests();
+}
+
+/// Coletor de diagnósticos dos testes do cache de texto.
+final class _ListSink implements DiagnosticSink {
+  final List<Diagnostic> all = [];
+
+  @override
+  void report(Diagnostic diagnostic) => all.add(diagnostic);
+}
+
+void _textCacheTests() {
+  group('cache de texto do livro', () {
+    late EpubBook book;
+    late ChapterPipeline pipeline;
+    late _ListSink sink;
+
+    Future<ChapterPipeline> open(
+      EpubBook b, {
+      int textCacheBytes = kSearchTextCacheBytes,
+    }) async {
+      sink = _ListSink();
+      return ChapterPipeline.start(
+        b,
+        preferences: const ReaderPreferences(),
+        environment: kLayoutTestEnvironment,
+        sink: sink,
+        textCacheBytes: textCacheBytes,
+      );
+    }
+
+    Future<void> drainStats(ChapterPipeline p, EpubBook b) async {
+      for (var i = 0; i < b.spine.items.length; i++) {
+        await p.stats(i);
+      }
+    }
+
+    Future<List<List<ChapterMatch>>> searchAll(
+      ChapterPipeline p,
+      String query, [
+      SearchOptions options = const SearchOptions(),
+    ]) async => [
+      for (var i = 0; i < book.spine.items.length; i++)
+        (await p.search(
+          i,
+          query,
+          options,
+          limit: options.maxResults + 1,
+          token: 1,
+        )).matches,
+    ];
+
+    setUp(() async {
+      book = await readerBook(
+        chapters: 5,
+        body: (i) => i.isEven
+            ? '<p>A ação começa.</p><p>${wordsForLines(20)}</p>'
+            : '<p>Nada.</p><p>${wordsForLines(20)}</p>',
+      );
+      pipeline = await open(book);
+    });
+
+    tearDown(() async {
+      await pipeline.close();
+      await book.close();
+    });
+
+    test('depois de stats(), a busca não monta texto', () async {
+      await drainStats(pipeline, book);
+      final builds = pipeline.debugTextBuilds;
+      expect(builds, 5);
+      final matches = await searchAll(pipeline, 'acao');
+      expect(matches.map((m) => m.length), [1, 0, 1, 0, 1]);
+      expect(pipeline.debugTextBuilds, builds);
+      // A segunda busca com a mesma dobra reaproveita o normalizado.
+      expect(await searchAll(pipeline, 'ACAO'), matches);
+      expect(pipeline.debugTextBuilds, builds);
+    });
+
+    test('chapter() depois de stats() reaproveita o texto guardado', () async {
+      await drainStats(pipeline, book);
+      final builds = pipeline.debugTextBuilds;
+      final c = await pipeline.chapter(2, epoch: 1);
+      expect(c.reading, isNotNull);
+      expect(pipeline.debugTextBuilds, builds);
+    });
+
+    test('teto (I1): o prefixo fica quente, a segunda busca monta no máximo '
+        '3 textos, 1 reading.textCacheLimited', () async {
+      await pipeline.stats(0);
+      final one = pipeline.debugTextCacheBytes;
+      expect(one, greaterThan(0));
+      final expected = await searchAll(pipeline, 'acao');
+
+      final capped = await open(book, textCacheBytes: (one * 2.5).round());
+      try {
+        await drainStats(capped, book);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(one * 2.5));
+        final first = await searchAll(capped, 'acao');
+        final builds = capped.debugTextBuilds;
+        final second = await searchAll(capped, 'acao');
+        expect(capped.debugTextBuilds - builds, lessThanOrEqualTo(3));
+        expect(first, expected);
+        expect(second, expected);
+        final limited = sink.all.where(
+          (d) => d.code == DiagnosticCodes.readingTextCacheLimited,
+        );
+        expect(limited, hasLength(1));
+        expect(limited.single.severity, DiagnosticSeverity.info);
+        expect(limited.single.location, isNotNull);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(one * 2.5));
+      } finally {
+        await capped.close();
+      }
+    });
+
+    test('teto só dos normalizados: o prefixo normalizado sobrevive à '
+        'segunda busca (o novo que não cabe não entra)', () async {
+      // Sem teto: o tamanho de todos os textos e o de um normalizado.
+      await drainStats(pipeline, book);
+      final texts = pipeline.debugTextCacheBytes;
+      await searchAll(pipeline, 'acao');
+      final perNormalized = (pipeline.debugTextCacheBytes - texts) / 5;
+      expect(perNormalized, greaterThan(0));
+
+      // Cabem todos os textos e só dois normalizados e meio.
+      final cap = texts + (perNormalized * 2.5).round();
+      final capped = await open(book, textCacheBytes: cap);
+      try {
+        await drainStats(capped, book);
+        final expected = await searchAll(capped, 'acao');
+        expect(capped.debugNormalizations, 5);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+        final before = capped.debugNormalizations;
+        final builds = capped.debugTextBuilds;
+        expect(await searchAll(capped, 'ACAO'), expected);
+        // Os capítulos 0 e 1 ficam quentes; só 2, 3 e 4 normalizam de novo
+        // (com expulsão do mais antigo, seriam os 5).
+        expect(capped.debugNormalizations - before, 3);
+        expect(capped.debugTextBuilds, builds);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+        // Nenhum texto ficou de fora: sem reading.textCacheLimited.
+        expect(
+          sink.all.where(
+            (d) => d.code == DiagnosticCodes.readingTextCacheLimited,
+          ),
+          isEmpty,
+        );
+
+        // Outra dobra: os normalizados da dobra antiga dão lugar aos novos.
+        const exact = SearchOptions(matchDiacritics: true);
+        await searchAll(capped, 'ação', exact);
+        final again = capped.debugNormalizations;
+        await searchAll(capped, 'ação', exact);
+        expect(capped.debugNormalizations - again, 3);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+      } finally {
+        await capped.close();
+      }
+    });
+
+    test('livro com chamadas entre arquivos: o segundo stats() (depois de um '
+        'restyle de fonte) não monta texto', () async {
+      // notas.xhtml chama cap1.xhtml de volta: o texto de cap1, guardado
+      // antes, fica com as chamadas velhas (só os papéis mudam).
+      final notes = await notesEpub2SeparateFile();
+      final p = await open(notes.book);
+      try {
+        await drainStats(p, notes.book);
+        final builds = p.debugTextBuilds;
+        await p.restyle(
+          const ReaderPreferences(fontSize: Preference(1.5)),
+          kLayoutTestEnvironment,
+        );
+        await drainStats(p, notes.book);
+        expect(p.debugTextBuilds, builds);
+        // A busca usa o texto guardado (o texto não depende das chamadas).
+        final r = await p.search(
+          0,
+          'texto',
+          const SearchOptions(),
+          limit: 10,
+          token: 1,
+        );
+        expect(r.matches, hasLength(1));
+        expect(p.debugTextBuilds, builds);
+      } finally {
+        await p.close();
+        await notes.book.close();
+      }
+    });
+
+    test('restyle de fonte (I2): stats() de novo não monta texto e a busca '
+        'seguinte não casa documento', () async {
+      await drainStats(pipeline, book);
+      final builds = pipeline.debugTextBuilds;
+      expect(
+        await pipeline.restyle(
+          const ReaderPreferences(fontSize: Preference(1.5)),
+          kLayoutTestEnvironment,
+        ),
+        RestyleKind.metrics,
+      );
+      await drainStats(pipeline, book);
+      expect(pipeline.debugTextBuilds, builds);
+      final matches = pipeline.debugMatchCount;
+      expect((await searchAll(pipeline, 'acao')).map((m) => m.length), [
+        1,
+        0,
+        1,
+        0,
+        1,
+      ]);
+      expect(pipeline.debugMatchCount, matches);
+    });
+
+    group('restyle com mídia que muda', () {
+      late EpubBook media;
+
+      setUp(() async {
+        media = await readerBook(
+          chapters: 1,
+          css: '@media (max-width: 300px) { p.x { display: none } }',
+          body: (_) => '<p>a</p><p class="x">largo</p><p>b</p>',
+        );
+      });
+
+      tearDown(() => media.close());
+
+      Future<int> count(ChapterPipeline p) async => (await p.search(
+        0,
+        'largo',
+        const SearchOptions(),
+        limit: 10,
+        token: 1,
+      )).matches.length;
+
+      const narrow = StyleEnvironment(pageWidth: 200, pageHeight: 624);
+
+      test('a entrada vira unchecked; depois do stats() o texto de p.x '
+          'sai', () async {
+        final p = await open(media);
+        try {
+          await p.stats(0);
+          expect(await count(p), 1);
+          expect(p.debugTextUnchecked(0), isFalse);
+          await p.restyle(const ReaderPreferences(), narrow);
+          expect(p.debugTextUnchecked(0), isTrue);
+          await p.stats(0);
+          expect(p.debugTextUnchecked(0), isFalse);
+          expect(await count(p), 0);
+        } finally {
+          await p.close();
+        }
+      });
+
+      test('a busca sobre entrada unchecked confere antes de usar', () async {
+        final p = await open(media);
+        try {
+          await p.stats(0);
+          await p.restyle(const ReaderPreferences(), narrow);
+          expect(await count(p), 0);
+          expect(p.debugTextUnchecked(0), isFalse);
+        } finally {
+          await p.close();
+        }
+      });
+
+      test(
+        'mídia que muda sem mudar o texto: a conferência reaproveita',
+        () async {
+          final b = await readerBook(
+            chapters: 1,
+            css: '@media (max-width: 300px) { p { font-size: 30px } }',
+            body: (_) => '<p>a largo b</p>',
+          );
+          final p = await open(b);
+          try {
+            await p.stats(0);
+            final builds = p.debugTextBuilds;
+            await p.restyle(const ReaderPreferences(), narrow);
+            expect(p.debugTextUnchecked(0), isTrue);
+            await p.stats(0);
+            expect(p.debugTextUnchecked(0), isFalse);
+            expect(p.debugTextBuilds, builds);
+          } finally {
+            await p.close();
+            await b.close();
+          }
+        },
+      );
+    });
   });
 }

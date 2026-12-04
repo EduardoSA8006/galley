@@ -21,8 +21,15 @@ enum TextRole {
   /// Chamada de nota (`1` de `<sup><a>1</a></sup>`).
   noteRef,
 
-  /// Corpo de nota que fica no fluxo (nota de fim, nota não oculta).
+  /// Corpo de nota que fica no fluxo: elemento com marca de nota (nota de
+  /// fim, nota não oculta) e, com [NoteContext], os blocos das notas que a
+  /// classificação do popup reconhece (EPUB 2 sem marcação).
   noteBody,
+
+  /// Link de volta da nota para a chamada (`↩`, `Voltar`): marca
+  /// `backlink`/`doc-backlink`, texto só de seta ([isBacklinkText]) ou,
+  /// com [NoteContext], `href` para uma chamada reconhecida.
+  backlink,
 
   /// Anotação de ruby (`rt`).
   rubyAnnotation,
@@ -55,11 +62,21 @@ final class ReadingText {
     required Map<int, String> imageAlts,
     required List<({int start, int end, TextRole role})> roles,
     Int32List? hiddenNodes,
+    Int32List? languageRunStart,
+    List<String?> languageRunValue = const [],
+    Int32List? closingBreaks,
   }) : hiddenNodes = hiddenNodes ?? Int32List(0),
+       closingBreaks = closingBreaks ?? Int32List(0),
+       languageRunStart = languageRunStart ?? Int32List(0),
+       languageRunValue = List.unmodifiable(languageRunValue),
        assert(
          pieceStart.length == pieceNode.length &&
              pieceStart.length == pieceOffset.length,
          'trechos não paralelos',
+       ),
+       assert(
+         (languageRunStart?.length ?? 0) == languageRunValue.length,
+         'corridas de idioma não paralelas',
        ),
        imageAlts = Map.unmodifiable(imageAlts),
        roles = List.unmodifiable(roles);
@@ -97,6 +114,19 @@ final class ReadingText {
   /// os textos fora do `body`. Uma posição num deles não cai no texto.
   final Int32List hiddenNodes;
 
+  /// Início de cada corrida de idioma no [text] (crescente): a corrida `i`
+  /// vai de `languageRunStart[i]` ao início da seguinte. Vazio se o texto
+  /// é vazio.
+  final Int32List languageRunStart;
+
+  /// Idioma de cada corrida (ver [languageAt]).
+  final List<String?> languageRunValue;
+
+  /// Os `\n` de `br`, `pre` ou `pre-line` que fecham um bloco
+  /// (crescentes): depois de um `\n` o separador entre blocos não é
+  /// escrito, e este `\n` faz as vezes dele em [isBlockBreak].
+  final Int32List closingBreaks;
+
   /// `true` se o nó [node] está oculto (ver [hiddenNodes]).
   bool isHiddenNode(int node) {
     final h = hiddenNodes;
@@ -130,6 +160,64 @@ final class ReadingText {
       pieceNode[k],
       o < 0 ? 0 : o + offset - pieceStart[k],
     );
+  }
+
+  /// `true` se o caractere [offset] é o `\n` entre blocos. O `\n` de `br`,
+  /// `pre` e `pre-line` não é, salvo quando fecha o bloco e faz as vezes
+  /// do separador ([closingBreaks]: `<p>um<br/></p><p>dois</p>`).
+  bool isBlockBreak(int offset) {
+    RangeError.checkValidIndex(offset, text, 'offset', text.length);
+    final k = _pieceAt(offset);
+    if (pieceStart[k] == offset && _isSeparator(k)) return true;
+    var lo = 0;
+    var hi = closingBreaks.length - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final v = closingBreaks[mid];
+      if (v == offset) return true;
+      if (v < offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return false;
+  }
+
+  /// O idioma declarado mais próximo do nó do caractere [offset], subindo
+  /// até o `<html>`: `xml:lang` vence `lang` no mesmo elemento, o valor é
+  /// aparado. `null` sem declaração; `''` para `lang=""` explícito (o
+  /// idioma do livro fica por conta de quem chama).
+  String? languageAt(int offset) {
+    RangeError.checkValidIndex(offset, text, 'offset', text.length);
+    var lo = 0;
+    var hi = languageRunStart.length - 1;
+    var k = 0;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (languageRunStart[mid] <= offset) {
+        k = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return languageRunValue[k];
+  }
+
+  /// A posição logo depois do caractere `end − 1` do [text]: o fim
+  /// exclusivo de um resultado de busca ou de uma frase. Num trecho de
+  /// texto é `(nó, deslocamento + 1)`; num elemento (`br`, imagem) e no
+  /// `\n` entre blocos, [positionAt] de [end]; `0` → `positionAt(0)`.
+  DocumentPosition endPositionAt(int end) {
+    RangeError.checkValueInInterval(end, 0, text.length, 'end');
+    if (end == 0) return positionAt(0);
+    final k = _pieceAt(end - 1);
+    final o = pieceOffset[k];
+    if (o < 0 || (pieceStart[k] == end - 1 && _isSeparator(k))) {
+      return positionAt(end);
+    }
+    return DocumentPosition(spine, pieceNode[k], o + end - pieceStart[k]);
   }
 
   /// O índice no [text] do próximo ponto visível a partir de [p] (o
@@ -234,9 +322,15 @@ final class ReadingText {
         pieceStart.lengthInBytes +
         pieceNode.lengthInBytes +
         pieceOffset.lengthInBytes +
-        roles.length * 40;
+        roles.length * 40 +
+        languageRunStart.lengthInBytes +
+        closingBreaks.lengthInBytes +
+        languageRunValue.length * 8;
     for (final alt in imageAlts.values) {
       bytes += 32 + alt.length * 2;
+    }
+    for (final lang in languageRunValue) {
+      if (lang != null) bytes += 16 + lang.length * 2;
     }
     return bytes;
   }
@@ -362,16 +456,46 @@ bool _textAllSuperscript(
   return any;
 }
 
+/// O que [buildReadingText] precisa saber das notas do livro além do
+/// próprio capítulo, para os papéis [TextRole.noteBody] e
+/// [TextRole.backlink] das notas reconhecidas pela classificação do popup.
+final class NoteContext {
+  /// Cria o contexto.
+  const NoteContext({
+    required this.path,
+    this.incoming = const {},
+    this.isNavTarget,
+  });
+
+  /// Caminho no zip do capítulo (o de [linkPass]).
+  final String path;
+
+  /// As chamadas de outros arquivos que apontam para este, pelo `id` do
+  /// alvo.
+  final Map<String, List<NoteCallSignals>> incoming;
+
+  /// `true` se `(path, id)` é alvo da navegação do livro; sem ele, nenhum
+  /// alvo é.
+  final bool Function(String path, String id)? isNavTarget;
+}
+
 /// Monta o [ReadingText] do capítulo [spine] a partir da árvore, do estilo
 /// calculado e da tabela de links ([linkPass]).
 ///
 /// Percorre o `body` em pré-ordem e pula `display: none`,
 /// `visibility: hidden` e as notas de [ChapterLinks.hiddenNotes]. Os papéis
-/// ([ReadingText.roles]) não mudam [links]: `noteRef` para a chamada
-/// semântica ou com texto curto ([isNoteRefText]) em sobrescrito
-/// ([callIsSuperscript]); `noteBody` para elemento com marca de nota
-/// ([hasNoteMark]) que fica no fluxo; `rubyAnnotation` para `rt`; `link`
-/// para os demais links.
+/// ([ReadingText.roles]) não mudam [links]:
+/// - `backlink` para o link com marca de volta ([hasBacklinkMark]), com
+///   texto só de seta ([isBacklinkText]) ou, com [notes], que aponta para
+///   uma chamada reconhecida (do mesmo documento ou de
+///   [NoteContext.incoming]);
+/// - `noteRef` para a chamada semântica ou com texto curto
+///   ([isNoteRefText]) em sobrescrito ([callIsSuperscript]);
+/// - `noteBody` para elemento com marca de nota ([hasNoteMark]) que fica
+///   no fluxo e, com [notes], para os blocos ([extractNote]) das notas que
+///   a classificação do popup ([targetSignals]) reconhece: as dos links
+///   internos do mesmo documento e as das chamadas de outros arquivos;
+/// - `rubyAnnotation` para `rt`; `link` para os demais links.
 ///
 /// [styled] de outro documento (número de nós diferente) →
 /// [ArgumentError].
@@ -379,12 +503,15 @@ ReadingText buildReadingText(
   int spine,
   DocumentTree tree,
   StyledDocument styled,
-  ChapterLinks links,
-) {
+  ChapterLinks links, {
+  NoteContext? notes,
+}) {
   if (styled.elementStyles.length != tree.nodeCount) {
     throw ArgumentError('estilo de outro documento');
   }
-  final builder = _TextBuilder(tree, styled, links)..walk();
+  final builder = _TextBuilder(tree, styled, links)
+    ..walk()
+    ..finishLanguageRuns();
   final pieceStart = Int32List.fromList(builder.starts);
   final text = ReadingText(
     spine: spine,
@@ -396,8 +523,11 @@ ReadingText buildReadingText(
     imageAlts: builder.alts,
     roles: const [],
     hiddenNodes: Int32List.fromList(builder.hidden),
+    languageRunStart: Int32List.fromList(builder.langStarts),
+    languageRunValue: builder.langValues,
+    closingBreaks: Int32List.fromList(builder.closingBreaks),
   );
-  final roles = _roles(text, tree, styled, links, builder.rubyTexts);
+  final roles = _roles(text, tree, styled, links, builder.rubyTexts, notes);
   if (roles.isEmpty) return text;
   return ReadingText(
     spine: spine,
@@ -409,6 +539,9 @@ ReadingText buildReadingText(
     imageAlts: text.imageAlts,
     roles: roles,
     hiddenNodes: text.hiddenNodes,
+    languageRunStart: text.languageRunStart,
+    languageRunValue: text.languageRunValue,
+    closingBreaks: text.closingBreaks,
   );
 }
 
@@ -418,6 +551,7 @@ List<({int start, int end, TextRole role})> _roles(
   StyledDocument styled,
   ChapterLinks links,
   List<int> rubyTexts,
+  NoteContext? notes,
 ) {
   final spine = text.spine;
   final out = <({int start, int end, TextRole role})>[];
@@ -427,14 +561,124 @@ List<({int start, int end, TextRole role})> _roles(
     if (s < e) out.add((start: s, end: e, role: role));
   }
 
+  // Notas reconhecidas pela classificação do popup: os `id`s das chamadas
+  // do mesmo documento, as chamadas recebidas (`caminho\0id`) e os blocos
+  // de nota já marcados.
+  final callIds = <String>{};
+  final incomingCalls = <String>{};
+  if (notes != null) {
+    final bodies = <int>{};
+    void addBody(int target, List<String> ids) {
+      if (!bodies.add(noteBlockOf(tree, target))) return;
+      final note = extractNote(
+        tree,
+        target,
+        callId: ids.isEmpty ? null : ids.first,
+      );
+      if (note == null) return;
+      add(
+        note.blocks.first,
+        subtreeEnd(tree, note.blocks.last),
+        TextRole.noteBody,
+      );
+    }
+
+    final path = notes.path;
+    final isNavTarget = notes.isNavTarget;
+    // Em ordem de documento: um link para uma chamada já reconhecida é de
+    // volta, não outra nota (o número sobrescrito de volta na nota).
+    for (final entry in links.entries) {
+      final id = entry.targetId;
+      if (id == null || entry.targetPath != path || callIds.contains(id)) {
+        continue;
+      }
+      final a = entry.element;
+      if (hasBacklinkMark(tree, a) || isBacklinkSubtree(tree, a)) {
+        continue;
+      }
+      final target = tree.elementById(id);
+      if (target == null) continue;
+      final call = callSignals(
+        tree,
+        a,
+        path: path,
+        superscript: callIsSuperscript(tree, styled, a),
+      );
+      final signals = targetSignals(
+        call,
+        tree,
+        target,
+        targetIsNavTarget: isNavTarget?.call(path, id) ?? false,
+        sameDocument: true,
+      );
+      if (signals.detection == null) continue;
+      callIds.addAll(call.callIds);
+      // Alvo com marca: o elemento marcado já é `noteBody` (abaixo).
+      if (!signals.semanticTarget) addBody(target, call.callIds);
+    }
+    for (final MapEntry(key: id, value: calls) in notes.incoming.entries) {
+      final target = tree.elementById(id);
+      if (target == null) continue;
+      final navTarget = isNavTarget?.call(path, id) ?? false;
+      for (final call in calls) {
+        // Um link de volta de outro arquivo (`<sup><a href="cap1#r1">1`
+        // nas notas) chega como chamada: o alvo é a própria chamada deste
+        // arquivo, não uma nota.
+        if (call.path != path &&
+            _isCallBackTo(tree, styled, links, target, call.path)) {
+          continue;
+        }
+        final signals = targetSignals(
+          call,
+          tree,
+          target,
+          targetIsNavTarget: navTarget,
+          sameDocument: call.path == path,
+        );
+        if (signals.detection == null) continue;
+        for (final c in call.callIds) {
+          incomingCalls.add('${call.path}\u0000$c');
+        }
+        if (!signals.semanticTarget) addBody(target, call.callIds);
+      }
+    }
+  }
+
+  // Sem o token `backlink` nem atributo `role` no documento, nenhum link
+  // tem marca de volta (evita a lista de `epubTypesOf` por link).
+  final anyBacklinkMark =
+      tree.tokens.lookup('backlink') != null ||
+      tree.names.lookup(Namespaces.none, 'role') != null;
+
+  bool pointsToCall(LinkEntry entry) {
+    final id = entry.targetId;
+    if (id == null) return false;
+    if (callIds.isNotEmpty &&
+        entry.targetPath == notes!.path &&
+        callIds.contains(id)) {
+      return true;
+    }
+    return incomingCalls.isNotEmpty &&
+        incomingCalls.contains('${entry.targetPath}\u0000$id');
+  }
+
   for (final entry in links.entries) {
     final a = entry.element;
-    final noteRef =
-        entry.semanticRef ||
-        (entry.kind == LinkKind.internal &&
+    final internal = entry.kind == LinkKind.internal;
+    final TextRole role;
+    if ((internal && pointsToCall(entry)) ||
+        (anyBacklinkMark && hasBacklinkMark(tree, a)) ||
+        isBacklinkSubtree(tree, a)) {
+      role = TextRole.backlink;
+    } else if (entry.semanticRef ||
+        (internal &&
             isNoteRefText(textContentOf(tree, a)) &&
-            callIsSuperscript(tree, styled, a));
-    add(a, entry.subtreeEnd, noteRef ? TextRole.noteRef : TextRole.link);
+            callIsSuperscript(tree, styled, a))) {
+      role = TextRole.noteRef;
+    } else {
+      role = TextRole.link;
+    }
+    add(a, entry.subtreeEnd, role);
   }
   for (final rt in rubyTexts) {
     add(rt, subtreeEnd(tree, rt), TextRole.rubyAnnotation);
@@ -454,6 +698,61 @@ List<({int start, int end, TextRole role})> _roles(
   return out;
 }
 
+/// `true` se o alvo [target] de uma chamada vinda de [fromPath] é uma
+/// chamada deste documento de volta para [fromPath]: [target] é (ou está
+/// dentro de) um link interno para [fromPath], ou é um elemento em linha
+/// (`<sup id="r1"><a href="notas.xhtml#n1">`) que o contém, **e** há texto
+/// antes dele no bloco.
+///
+/// Chamada e nota costumam apontar uma para a outra (`<a id="r1"
+/// href="notas#n1">` ↔ `<a id="n1" href="cap1#r1">`); o que as separa é a
+/// posição: a chamada vem depois do texto que anota, o marcador da nota
+/// abre o bloco dela.
+bool _isCallBackTo(
+  DocumentTree tree,
+  StyledDocument styled,
+  ChapterLinks links,
+  int target,
+  String fromPath,
+) {
+  bool back(LinkEntry? e) =>
+      e != null && e.kind == LinkKind.internal && e.targetPath == fromPath;
+  var link = back(links.linkAt(target));
+  if (!link) {
+    final style = styled.elementStyles[target];
+    if (style >= 0 && isBlockLevelDisplay(_displayOf(styled, style))) {
+      return false;
+    }
+    // Primeira entrada depois de [target], dentro da subárvore dele.
+    final entries = links.entries;
+    var lo = 0;
+    var hi = entries.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (entries[mid].element <= target) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    final end = subtreeEnd(tree, target);
+    for (var i = lo; i < entries.length && entries[i].element < end; i++) {
+      if (back(entries[i])) {
+        link = true;
+        break;
+      }
+    }
+  }
+  if (!link) return false;
+  final block = noteBlockOf(tree, target);
+  for (var n = block + 1; n < target; n++) {
+    if (tree.kindOf(n) == NodeKind.text && tree.textOf(n).trim().isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool _isCollapsible(int c) =>
     c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C;
 
@@ -464,7 +763,9 @@ final class _TextBuilder {
   _TextBuilder(this.tree, this.styled, ChapterLinks links)
     : _hidden = links.hiddenNotes,
       _spaces = List<_Space?>.filled(styled.styles.length, null),
-      _invisible = List<bool?>.filled(styled.styles.length, null);
+      _invisible = List<bool?>.filled(styled.styles.length, null),
+      _xmlLangId = tree.names.lookup(Namespaces.xml, 'lang') ?? -1,
+      _langId = tree.names.lookup(Namespaces.none, 'lang') ?? -1;
 
   final DocumentTree tree;
   final StyledDocument styled;
@@ -472,11 +773,18 @@ final class _TextBuilder {
   final List<_Space?> _spaces;
   final List<bool?> _invisible;
 
+  /// Ids dos atributos `xml:lang` e `lang` (−1 se o documento não os tem).
+  final int _xmlLangId;
+  final int _langId;
+
   final StringBuffer out = StringBuffer();
   final List<int> starts = [];
   final List<int> nodes = [];
   final List<int> offsets = [];
   final Map<int, String> alts = {};
+
+  /// Ver [ReadingText.closingBreaks].
+  final List<int> closingBreaks = [];
 
   /// `rt` visíveis, para o papel [TextRole.rubyAnnotation].
   final List<int> rubyTexts = [];
@@ -503,6 +811,26 @@ final class _TextBuilder {
       if (tree.kindOf(n) == NodeKind.text) _hide(n, n + 1);
     }
   }
+
+  /// Corridas de idioma (ver [ReadingText.languageRunStart]).
+  final List<int> langStarts = [];
+  final List<String?> langValues = [];
+
+  /// Idioma do elemento corrente. Os elementos que o mudam empilham o nó
+  /// ([_langNodes]) e o idioma de fora ([_langOuter]); os demais herdam.
+  String? _lang;
+  final List<int> _langNodes = [];
+  final List<String?> _langOuter = [];
+
+  /// O idioma do espaço pendente foi guardado em [_spaceLang] (o idioma
+  /// mudou depois de ele nascer).
+  bool _spaceLangSet = false;
+
+  /// O último nó em [_langNodes] (−1 = nenhum).
+  int _langTop = -1;
+
+  /// Idioma do espaço colapsado pendente.
+  String? _spaceLang;
 
   int _length = 0;
   int _hiddenAt = 0;
@@ -556,9 +884,64 @@ final class _TextBuilder {
     return bodies.isEmpty ? tree.documentNode : bodies.first;
   }
 
+  /// O idioma declarado por [el]: `xml:lang` vence `lang`, aparado;
+  /// `null` sem declaração.
+  String? _declaredLang(int el) {
+    final v = tree.attributeByIdOr(el, _xmlLangId, _langId);
+    return v?.trim();
+  }
+
+  /// Muda o idioma corrente para [value], abrindo uma corrida no ponto em
+  /// que o texto está (uma corrida vazia é refeita; as redundantes saem em
+  /// [finishLanguageRuns]).
+  void _setLang(String? value) {
+    if (_spaceNode >= 0 && !_spaceLangSet) {
+      _spaceLang = _lang;
+      _spaceLangSet = true;
+    }
+    _lang = value;
+    if (langStarts.last == _length) {
+      langValues.last = value;
+    } else if (langValues.last != value) {
+      langStarts.add(_length);
+      langValues.add(value);
+    }
+  }
+
+  /// Tira as corridas sem caractere (a última, se começa no fim do texto)
+  /// e junta as vizinhas de mesmo idioma; sem texto, nenhuma corrida.
+  void finishLanguageRuns() {
+    if (_length == 0) {
+      langStarts.clear();
+      langValues.clear();
+      return;
+    }
+    var w = 0;
+    for (var r = 0; r < langStarts.length; r++) {
+      if (langStarts[r] >= _length) break;
+      if (w > 0 && langValues[w - 1] == langValues[r]) continue;
+      langStarts[w] = langStarts[r];
+      langValues[w] = langValues[r];
+      w++;
+    }
+    langStarts.length = w;
+    langValues.length = w;
+  }
+
   void walk() {
     final styles = styled.elementStyles;
     final root = _root();
+    // Idioma herdado pelo `body`: o mais próximo de [root] para cima.
+    for (var el = root; el != -1; el = tree.parentOf(el)) {
+      if (tree.kindOf(el) != NodeKind.element) continue;
+      final declared = _declaredLang(el);
+      if (declared != null) {
+        _lang = declared;
+        break;
+      }
+    }
+    langStarts.add(0);
+    langValues.add(_lang);
     final rootEnd = subtreeEnd(tree, root);
     // Fora do `body` (o `head`): texto que não se lê.
     _hideTexts(0, root);
@@ -588,7 +971,19 @@ final class _TextBuilder {
             _hide(n, n + 1);
           }
         case NodeKind.element:
+          final outer = _lang;
+          final declared = _declaredLang(n);
+          if (declared != null) _setLang(declared);
           descend = _enter(n, styles[n]);
+          if (declared != null) {
+            if (descend) {
+              _langNodes.add(n);
+              _langOuter.add(outer);
+              _langTop = n;
+            } else {
+              _setLang(outer);
+            }
+          }
         case NodeKind.document:
           break;
       }
@@ -638,6 +1033,11 @@ final class _TextBuilder {
   }
 
   void _leave(int n) {
+    if (_langTop == n) {
+      _langNodes.removeLast();
+      _langTop = _langNodes.isEmpty ? -1 : _langNodes.last;
+      _setLang(_langOuter.removeLast());
+    }
     final style = styled.elementStyles[n];
     if (style >= 0 && isBlockLevelDisplay(_displayOf(styled, style))) {
       _boundary();
@@ -646,6 +1046,7 @@ final class _TextBuilder {
 
   void _boundary() {
     _spaceNode = -1;
+    _spaceLangSet = false;
     _afterSpace = true;
     _pendingBreak = true;
   }
@@ -684,6 +1085,7 @@ final class _TextBuilder {
 
   void _lineBreak(int br) {
     _spaceNode = -1;
+    _spaceLangSet = false;
     _beforeContent(br, -1);
     _append('\n', br, -1);
     _afterSpace = true;
@@ -698,12 +1100,25 @@ final class _TextBuilder {
         _append('\n', node, offset);
         // O `\n` aponta para o que vem depois: não estende.
         _curNode = -1;
+      } else if (_length > 0 &&
+          (closingBreaks.isEmpty || closingBreaks.last != _length - 1)) {
+        // O `\n` de `br`/`pre` no fim do bloco é a fronteira.
+        closingBreaks.add(_length - 1);
       }
     }
     if (_spaceNode >= 0) {
       final node = _spaceNode;
       _spaceNode = -1;
-      _append(' ', node, _spaceOffset);
+      if (_spaceLangSet) {
+        // O idioma mudou depois do espaço: ele é do idioma de onde nasceu.
+        final current = _lang;
+        _spaceLangSet = false;
+        _setLang(_spaceLang);
+        _append(' ', node, _spaceOffset);
+        _setLang(current);
+      } else {
+        _append(' ', node, _spaceOffset);
+      }
     }
   }
 
@@ -733,6 +1148,7 @@ final class _TextBuilder {
       if (space != _Space.preserve && _isCollapsible(c)) {
         if (c == 0x0A && space == _Space.preLine) {
           _spaceNode = -1;
+          _spaceLangSet = false;
           _beforeContent(n, i);
           _append('\n', n, i);
           _afterSpace = true;

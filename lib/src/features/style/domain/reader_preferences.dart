@@ -44,6 +44,8 @@ final class ReaderTheme {
     required this.background,
     required this.text,
     required this.link,
+    this.searchHighlight,
+    this.speechHighlight,
   });
 
   /// Cor do fundo da página.
@@ -55,15 +57,24 @@ final class ReaderTheme {
   /// Cor dos links.
   final int link;
 
+  /// Cor ARGB do resultado de busca escolhido; `null` = derivada.
+  final int? searchHighlight;
+
+  /// Cor ARGB da frase falada; `null` = derivada.
+  final int? speechHighlight;
+
   @override
   bool operator ==(Object other) =>
       other is ReaderTheme &&
       other.background == background &&
       other.text == text &&
-      other.link == link;
+      other.link == link &&
+      other.searchHighlight == searchHighlight &&
+      other.speechHighlight == speechHighlight;
 
   @override
-  int get hashCode => Object.hash(background, text, link);
+  int get hashCode =>
+      Object.hash(background, text, link, searchHighlight, speechHighlight);
 }
 
 /// Alinhamento escolhido pelo leitor.

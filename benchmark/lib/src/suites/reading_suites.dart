@@ -4,6 +4,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:galley/src/engine.dart';
+import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/reading/data/fold_table_data.dart';
+import 'package:galley/src/features/reading/domain/sentences.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
@@ -200,6 +204,118 @@ _restyleInput() async {
   ];
 }
 
+/// Capítulos do livro de busca (cada um com [kReadingLargeBytes]).
+const int kSearchChapters = 4;
+
+/// Termo frequente da busca (casa em `kSyntheticProse` e em `casamento`...).
+const String kSearchCommon = 'casa';
+
+/// Termo raro: uma vez por capítulo ("texto épico número 57," do XHTML
+/// sintético), já normalizado (sem caixa nem acentos).
+const String kSearchRare = 'epico numero 57,';
+
+/// Teto de resultados da busca comum (o padrão do `SearchOptions` + 1).
+const int kSearchCommonLimit = 1001;
+
+/// Parágrafos fixos em grego e cirílico do `reading/normalize-large`.
+const String _greek =
+    'Η τυπογραφία των ψηφιακών βιβλίων πρέπει να ισορροπεί το μέγεθος της '
+    'γραμματοσειράς με το πλάτος της στήλης και τα κενά μεταξύ των γραμμών.';
+const String _cyrillic =
+    'Цифровая типографика должна уравновешивать размер шрифта, ширину '
+    'колонки и интервалы между строками, чтобы долгое чтение было удобным.';
+
+/// Prosa inglesa fixa do `reading/sentences-large` (com abreviações e
+/// iniciais, que o segmentador precisa pular).
+const String _english =
+    'Mr. Smith walked down the long road, thinking about the house at the '
+    'end of the street. Nobody had lived there since the rain of March '
+    'brought the porch roof down! Did the children still dare each other to '
+    'touch the gate? J. R. R. Tolkien would have said so; e.g. the lights '
+    'upstairs came on by themselves, or so the story went. It cost 3.14 '
+    'dollars, no more.';
+
+/// [bytes] unidades de texto: o texto de [parts] repetido em sequência.
+String _repeatTo(int bytes, List<String> parts) {
+  final b = StringBuffer();
+  var i = 0;
+  while (b.length < bytes) {
+    b
+      ..write(parts[i % parts.length])
+      ..write(' ');
+    i++;
+  }
+  return b.toString().substring(0, bytes);
+}
+
+/// O livro de busca: [kSearchChapters] capítulos de [kReadingLargeBytes] com
+/// o `ReadingText` e o `NormalizedText` montados (como no cache do worker).
+({List<ReadingText> texts, List<NormalizedText> normalized}) _searchBook() {
+  final chapter = largeStyledChapter(kReadingLargeBytes);
+  final tree = chapter.document.tree;
+  final links = linkPass(tree, path: chapter.matched.path);
+  final texts = <ReadingText>[
+    for (var i = 0; i < kSearchChapters; i++)
+      buildReadingText(i, tree, chapter.styled, links),
+  ];
+  return (
+    texts: texts,
+    normalized: [
+      for (final t in texts)
+        normalizeForSearch(
+          t.text,
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+          isBlockBreak: t.isBlockBreak,
+        ),
+    ],
+  );
+}
+
+/// Busca [query] (já normalizada) em ordem de livro até [limit] resultados
+/// ou o fim; devolve quantos achou.
+int searchBook(
+  ({List<ReadingText> texts, List<NormalizedText> normalized}) book,
+  String query, {
+  required int limit,
+}) {
+  var found = 0;
+  for (var i = 0; i < book.texts.length && found < limit; i++) {
+    found += searchChapter(
+      book.texts[i],
+      book.normalized[i],
+      query,
+      limit: limit - found,
+    ).matches.length;
+  }
+  return found;
+}
+
+/// Passagem `stats()` do worker pelo pipeline real, em todos os capítulos
+/// dos livros `hm/*` (monta e guarda o texto de leitura de cada um). Mede
+/// também a partida do pipeline (CSS do livro), não só o `stats()`.
+Future<int> _workerStats(List<EpubBook> books) async {
+  var sum = 0;
+  for (final book in books) {
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: _env,
+      sink: const NullDiagnosticSink(),
+    );
+    try {
+      for (var i = 0; i < book.spine.items.length; i++) {
+        final stats = (await pipeline.stats(i)).stats;
+        sum += stats.blocks.length + 1;
+      }
+    } finally {
+      await pipeline.close();
+    }
+  }
+  return sum;
+}
+
 /// Benchmarks da leitura (Dart puro): o custo que o `ReadingText` e a
 /// tabela de links acrescentam à abertura e ao `restyle` do worker (lado a
 /// lado com as bases sem eles) e a montagem num capítulo de 1 MiB.
@@ -353,6 +469,99 @@ List<Bench> readingBenches() => <Bench>[
         throw StateError('esperadas $kNotesDetectCount notas, vieram $notes');
       }
       return notes + size;
+    };
+  }),
+  // A passagem `stats()` da abertura pelo pipeline real: cascata de
+  // estilo mais o texto de leitura de todos os capítulos no cache.
+  PreparedBench('reading/worker-stats-hm', () async {
+    final corpus = await buildHandmadeCorpus();
+    final books = <EpubBook>[
+      for (final name in kHandmadeSpineBooks)
+        await EpubBook.fromBytes(corpus['hm/$name']!),
+    ];
+    return () => _workerStats(books);
+  }),
+  PreparedBench('reading/normalize-large', () async {
+    final mixed = _repeatTo(kReadingLargeBytes, [
+      ...kSyntheticProse,
+      _greek,
+      ...kSyntheticProse,
+      _cyrillic,
+    ]);
+    return () {
+      final normalized = normalizeForSearch(
+        mixed,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      return normalized.text.length;
+    };
+  }),
+  PreparedBench('reading/search-common', () async {
+    final book = _searchBook();
+    return () {
+      final found = searchBook(book, kSearchCommon, limit: kSearchCommonLimit);
+      if (found != kSearchCommonLimit) {
+        throw StateError('esperados $kSearchCommonLimit, vieram $found');
+      }
+      return found;
+    };
+  }),
+  PreparedBench('reading/search-rare', () async {
+    final book = _searchBook();
+    return () {
+      final found = searchBook(book, kSearchRare, limit: 1 << 20);
+      if (found != kSearchChapters) {
+        throw StateError('esperados $kSearchChapters, vieram $found');
+      }
+      return found;
+    };
+  }),
+  // O caso frio, o que o worker faz na PRIMEIRA busca de cada capítulo: o
+  // `NormalizedText` não sai do `stats()`, é montado sob demanda; então um
+  // pedido de busca = normalizar + varrer. Só os `ReadingText` são prévios.
+  PreparedBench('reading/search-rare-cold', () async {
+    final texts = _searchBook().texts;
+    return () {
+      var found = 0;
+      for (final t in texts) {
+        final normalized = normalizeForSearch(
+          t.text,
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+          isBlockBreak: t.isBlockBreak,
+        );
+        found += searchChapter(
+          t,
+          normalized,
+          kSearchRare,
+          limit: 1 << 20,
+        ).matches.length;
+      }
+      if (found != kSearchChapters) {
+        throw StateError('esperados $kSearchChapters, vieram $found');
+      }
+      return found;
+    };
+  }),
+  PreparedBench('reading/sentences-large', () async {
+    final half = kReadingLargeBytes ~/ 2;
+    final pt = _repeatTo(half, kSyntheticProse);
+    final en = _repeatTo(half, [_english]);
+    return () {
+      var count = 0;
+      for (final (text, language) in [(pt, 'pt'), (en, 'en')]) {
+        var from = 0;
+        while (true) {
+          final s = nextSentence(text, from, language: language);
+          if (s == null) break;
+          count++;
+          from = s.end;
+        }
+      }
+      return count;
     };
   }),
 ];

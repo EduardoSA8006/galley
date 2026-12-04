@@ -1,0 +1,435 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/reading/data/fold_table_data.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+
+import '../../../support/style_fixture.dart';
+
+/// Capítulo (spine 0) montado do corpo [body], com a folha padrão.
+({DocumentTree tree, ReadingText text}) _rt(String body) {
+  final matched = matchSource(
+    '<html xmlns="http://www.w3.org/1999/xhtml">'
+    '<head><title>n</title></head><body>$body</body></html>',
+    defaultSheet: true,
+  );
+  final styled = restyleChecked(matched, ReaderPreferences.none);
+  final links = linkPass(matched.tree, path: matched.path);
+  return (
+    tree: matched.tree,
+    text: buildReadingText(0, matched.tree, styled, links),
+  );
+}
+
+/// O primeiro nó de texto que contém [part].
+int _textNode(DocumentTree tree, String part) {
+  for (var n = 0; n < tree.nodeCount; n++) {
+    if (tree.kindOf(n) == NodeKind.text && tree.textOf(n).contains(part)) {
+      return n;
+    }
+  }
+  throw StateError('sem texto "$part"');
+}
+
+NormalizedText _norm(
+  ReadingText t, {
+  bool foldCase = true,
+  bool foldDiacritics = true,
+}) => normalizeForSearch(
+  t.text,
+  kFoldTable,
+  foldCase: foldCase,
+  foldDiacritics: foldDiacritics,
+  isBlockBreak: t.isBlockBreak,
+);
+
+/// Busca [query] no capítulo [body] com a dobra pedida.
+List<ChapterMatch> _search(
+  String body,
+  String query, {
+  bool foldCase = true,
+  bool foldDiacritics = true,
+  int limit = 100,
+}) {
+  final t = _rt(body).text;
+  return searchChapter(
+    t,
+    _norm(t, foldCase: foldCase, foldDiacritics: foldDiacritics),
+    normalizeQuery(
+      query,
+      kFoldTable,
+      foldCase: foldCase,
+      foldDiacritics: foldDiacritics,
+    ),
+    limit: limit,
+  ).matches;
+}
+
+/// `[início, fim)` dos deslocamentos de cada resultado (mesmo nó).
+List<(int, int)> _offsets(List<ChapterMatch> ms) => [
+  for (final m in ms) (m.start.offset, m.end.offset),
+];
+
+void main() {
+  group('mapa', () {
+    test('straße expande e o mapa repete a origem do ß', () {
+      final n = normalizeForSearch(
+        'straße',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'strasse');
+      expect(n.toOriginal, [0, 1, 2, 3, 4, 4, 5, 6]);
+    });
+
+    test('brancos colapsam em um espaço e acentos caem', () {
+      final n = normalizeForSearch(
+        'Ação  e',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'acao e');
+      expect(n.toOriginal.length, n.text.length + 1);
+      expect(n.toOriginal.last, 'Ação  e'.length);
+    });
+
+    test('fronteira de bloco vira U+0000 com os brancos em volta', () {
+      final n = normalizeForSearch(
+        'um \n dois \ttres',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+        isBlockBreak: (i) => i == 3,
+      );
+      expect(n.text, 'um\u0000dois tres');
+    });
+
+    test('U+FFFC fica e par substituto passa inteiro', () {
+      final n = normalizeForSearch(
+        'a￼😀B',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'a￼😀b');
+      expect(n.toOriginal, [0, 1, 2, 3, 4, 5]);
+    });
+
+    test('originalEnd cobre a expansão e as marcas removidas depois', () {
+      // a, c, U+0327, a, U+0303, o (NFD) → acao.
+      final n = normalizeForSearch(
+        'ac\u0327a\u0303o',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'acao');
+      expect(n.toOriginal, [0, 1, 3, 5, 6]);
+      expect(n.originalStart(2), 3);
+      expect(n.originalEnd(3), 5);
+      expect(n.originalEnd(4), 6);
+      final s = normalizeForSearch(
+        'straße',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(s.originalEnd(5), 5);
+      expect(s.originalEnd(6), 5);
+      expect(s.originalEnd(7), 6);
+      expect(s.retainedBytes, greaterThan(0));
+    });
+
+    test('й NFC e NFD normalizam igual e não viram и', () {
+      for (final diacritics in [true, false]) {
+        for (final caseFold in [true, false]) {
+          String norm(String s) => normalizeForSearch(
+            s,
+            kFoldTable,
+            foldCase: caseFold,
+            foldDiacritics: diacritics,
+          ).text;
+          expect(norm('йод'), norm('и\u0306од'));
+          expect(norm('ЙОД'), norm('И\u0306ОД'));
+          expect(norm('йод'), isNot(norm('иод')));
+        }
+      }
+      final nfd = normalizeForSearch(
+        'и\u0306од',
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(nfd.text, 'йод');
+      expect(nfd.originalEnd(1), 2);
+      expect(_search('<p>и\u0306од</p>', 'иод'), isEmpty);
+      expect(_search('<p>и\u0306од</p>', 'йод'), hasLength(1));
+      expect(_offsets(_search('<p>и\u0306од</p>', 'й')), [(0, 2)]);
+      expect(_search('<p>йод</p>', 'и\u0306од'), hasLength(1));
+    });
+  });
+
+  group('tamanho que muda', () {
+    test('s em straße', () {
+      expect(_offsets(_search('<p>straße</p>', 's')), [(0, 1), (4, 5)]);
+    });
+
+    test('fi em ﬁm', () {
+      expect(_offsets(_search('<p>ﬁm</p>', 'fi')), [(0, 1)]);
+    });
+
+    test('acao em NFD ação', () {
+      expect(_offsets(_search('<p>ac\u0327a\u0303o</p>', 'acao')), [(0, 6)]);
+    });
+
+    test('istanbul em İstanbul', () {
+      expect(_offsets(_search('<p>İstanbul</p>', 'istanbul')), [(0, 8)]);
+    });
+
+    test('grego, cirílico, árabe e hebraico', () {
+      expect(_search('<p>ΆΝΘΡΩΠΟΣ</p>', 'ανθρωπος'), hasLength(1));
+      expect(_search('<p>ёлка</p>', 'елка'), hasLength(1));
+      expect(_search('<p>йод</p>', 'иод'), isEmpty);
+      expect(_search('<p>كِتَاب</p>', 'كتاب'), hasLength(1));
+      expect(_search('<p>שָׁלוֹם</p>', 'שלום'), hasLength(1));
+    });
+  });
+
+  group('opções', () {
+    test('matchCase', () {
+      final ms = _search('<p>Casa casa</p>', 'casa', foldCase: false);
+      expect(_offsets(ms), [(5, 9)]);
+    });
+
+    test('matchDiacritics', () {
+      final ms = _search('<p>ação acao</p>', 'acao', foldDiacritics: false);
+      expect(_offsets(ms), [(5, 9)]);
+    });
+
+    test('matchDiacritics com NFD no livro e NFC na consulta', () {
+      final ms = _search(
+        '<p>ac\u0327a\u0303o</p>',
+        'ação',
+        foldDiacritics: false,
+      );
+      expect(_offsets(ms), [(0, 6)]);
+    });
+  });
+
+  group('acento na última letra com matchDiacritics', () {
+    test('termo sem acento não casa com o acentuado (NFC e NFD)', () {
+      for (final livro in ['você', 'voc\u0065\u0302']) {
+        expect(
+          _search('<p>$livro</p>', 'voce', foldDiacritics: false),
+          isEmpty,
+          reason: livro,
+        );
+        expect(
+          _search('<p>$livro</p>', 'você', foldDiacritics: false),
+          hasLength(1),
+          reason: livro,
+        );
+        expect(_search('<p>$livro</p>', 'voce'), hasLength(1), reason: livro);
+      }
+      expect(_search('<p>vê</p>', 've', foldDiacritics: false), isEmpty);
+      expect(_search('<p>é</p>', 'e', foldDiacritics: false), isEmpty);
+      expect(_search('<p>й</p>', 'и', foldDiacritics: false), isEmpty);
+      expect(
+        _offsets(_search('<p>você voce</p>', 'voce', foldDiacritics: false)),
+        [(5, 9)],
+      );
+    });
+
+    test('toda marca que a tabela remove é marca combinante', () {
+      final faltam = <String>[];
+      for (final range in [(0, 0x2000), (0xFB00, 0xFB50)]) {
+        for (var u = range.$1; u < range.$2; u++) {
+          final r = kFoldTable.foldUnit(
+            u,
+            foldCase: true,
+            foldDiacritics: true,
+          );
+          if (r == '' && !isCombiningMark(u)) {
+            faltam.add(u.toRadixString(16));
+          }
+        }
+      }
+      expect(faltam, isEmpty);
+      expect(isCombiningMark(0x3099), isTrue);
+      expect(isCombiningMark(0x61), isFalse);
+    });
+  });
+
+  group('através do invisível', () {
+    test('termo através de <i> e <b>', () {
+      final r = _rt('<p>O <i>rio</i> foi <b>des</b>viado</p>');
+      final ms = searchChapter(
+        r.text,
+        _norm(r.text),
+        'rio foi desviado',
+        limit: 10,
+      ).matches;
+      expect(ms, hasLength(1));
+      expect(ms.single.start, DocumentPosition(0, _textNode(r.tree, 'rio'), 0));
+      expect(ms.single.end, DocumentPosition(0, _textNode(r.tree, 'viado'), 5));
+    });
+
+    test('<br> casa, fronteira de bloco não', () {
+      expect(_search('<p>um<br/>dois</p>', 'um dois'), hasLength(1));
+      expect(_search('<p>um</p><p>dois</p>', 'um dois'), isEmpty);
+      expect(_search('<p>um<br/></p><p>dois</p>', 'um dois'), isEmpty);
+    });
+
+    test('U+00AD do livro', () {
+      final r = _rt('<p>extra\u00adordinário</p>');
+      final ms = searchChapter(
+        r.text,
+        _norm(r.text),
+        'extraordinario',
+        limit: 10,
+      ).matches;
+      final node = _textNode(r.tree, 'extra');
+      expect(ms, hasLength(1));
+      expect(ms.single.start, DocumentPosition(0, node, 0));
+      expect(ms.single.end, DocumentPosition(0, node, 15));
+    });
+
+    test('espaços da fonte e pre', () {
+      expect(_search('<p>casa\n   azul</p>', 'casa azul'), hasLength(1));
+      expect(_search('<pre>casa\nazul</pre>', 'casa azul'), hasLength(1));
+    });
+  });
+
+  test('CJK por substring', () {
+    expect(_offsets(_search('<p>今日は晴れ</p>', '晴れ')), [(3, 5)]);
+  });
+
+  group('teto', () {
+    test('para no limite e avisa que há mais', () {
+      final t = _rt('<p>a a a a a</p>').text;
+      final n = _norm(t);
+      final r3 = searchChapter(t, n, 'a', limit: 3, token: 7);
+      expect(r3.matches, hasLength(3));
+      expect(r3.more, isTrue);
+      expect(r3.spine, 0);
+      expect(r3.token, 7);
+      final r5 = searchChapter(t, n, 'a', limit: 5);
+      expect(r5.matches, hasLength(5));
+      expect(r5.more, isFalse);
+    });
+  });
+
+  group('trecho', () {
+    test('latino: reticências, termo marcado, palavras inteiras', () {
+      final before = List.filled(19, 'palavra').join(' ');
+      final text = '$before Ação ${List.filled(20, 'palavra').join(' ')}';
+      final start = before.length + 1;
+      expect(start, greaterThan(140));
+      final r = buildExcerpt(text, start, start + 4);
+      expect(r.excerpt, startsWith('…'));
+      expect(r.excerpt, endsWith('…'));
+      expect(r.excerpt.substring(r.matchStart, r.matchEnd), 'Ação');
+      expect(r.excerpt.length, lessThanOrEqualTo(40 + 4 + 80 + 2));
+      final body = r.excerpt.substring(1, r.excerpt.length - 1);
+      for (final w in body.split(' ')) {
+        expect(['palavra', 'Ação'], contains(w));
+      }
+    });
+
+    test('CJK sem branco tem contexto', () {
+      final text = '${'晴' * 150}今日${'晴' * 148}';
+      final r = buildExcerpt(text, 150, 152);
+      expect(r.excerpt.length, greaterThanOrEqualTo(100));
+      expect(r.excerpt.substring(r.matchStart, r.matchEnd), '今日');
+      expect(r.excerpt, startsWith('…'));
+      expect(r.excerpt, endsWith('…'));
+    });
+
+    test('CJK não passa de um terminador nem corta par substituto', () {
+      final text = '${'晴' * 60}。${'雨' * 30}今日${'雨' * 30}！${'晴' * 60}';
+      final s = 61 + 30;
+      final r = buildExcerpt(text, s, s + 2);
+      expect(r.excerpt, '…${'雨' * 30}今日${'雨' * 30}！…');
+      final emoji = '😀' * 40 + 'x';
+      final e = buildExcerpt(emoji, 80, 81, before: 5, after: 0);
+      expect(e.excerpt, '…😀😀x');
+      final e2 = buildExcerpt(emoji, 0, 2, before: 0, after: 3);
+      expect(e2.excerpt, '😀😀…');
+    });
+
+    test('\\n e U+FFFC viram espaço; sem corte, sem reticências', () {
+      final r = buildExcerpt('a\nb￼c', 2, 3);
+      expect(r.excerpt, 'a b c');
+      expect((r.matchStart, r.matchEnd), (2, 3));
+    });
+
+    test('searchChapter preenche o trecho', () {
+      final m = _search('<p>Uma casa azul</p>', 'casa').single;
+      expect(m.excerpt, 'Uma casa azul');
+      expect(m.excerpt.substring(m.matchStart, m.matchEnd), 'casa');
+    });
+  });
+
+  group('consulta', () {
+    test('normalizeQuery dobra, colapsa e apara', () {
+      expect(
+        normalizeQuery(
+          '  Ação\t ',
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+        ),
+        'acao',
+      );
+      expect(
+        normalizeQuery(
+          '\u0301',
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+        ),
+        '',
+      );
+      expect(
+        normalizeQuery(
+          'a\u0000\u0007b  c',
+          kFoldTable,
+          foldCase: true,
+          foldDiacritics: true,
+        ),
+        'ab c',
+      );
+    });
+
+    test('consulta vazia não casa', () {
+      final t = _rt('<p>abc</p>').text;
+      expect(searchChapter(t, _norm(t), '', limit: 10).matches, isEmpty);
+    });
+  });
+
+  test('ChapterMatch tem igualdade por valor', () {
+    const p = DocumentPosition(0, 1, 2);
+    const q = DocumentPosition(0, 1, 3);
+    expect(
+      const ChapterMatch(
+        start: p,
+        end: q,
+        excerpt: 'x',
+        matchStart: 0,
+        matchEnd: 1,
+      ),
+      const ChapterMatch(
+        start: p,
+        end: q,
+        excerpt: 'x',
+        matchStart: 0,
+        matchEnd: 1,
+      ),
+    );
+  });
+}

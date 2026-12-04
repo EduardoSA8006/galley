@@ -6,13 +6,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Migrar `xml` 6.6.1 → 7.x:** a 7.1.0 (2026-09-27) **não** traz os PRs
+- **Migrar `xml` 6.6.1 → 7.x:** a 7.2.0 (2026-12-04) traz os PRs
   mergeados em 2026-11-25: renggli/dart-xml#222 (decodificação linear de
-  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e #225
-  (normalização de espaço em atributos, §3.3.3). O mantenedor disse em
-  2026-11-30 que lança uma versão nova antes do fim do ano. Até lá dá para
-  depender de um commit git; quando a release sair, conferir no changelog que
-  os três estão nela. Ao migrar: remover `LinearHtml5EntityMapping`
+  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e
+  #225 (normalização de espaço em atributos, §3.3.3); a 7.1.0 (2026-09-27)
+  ainda não os tinha. Conferir os três no changelog ao migrar. A migração
+  fica para depois da SP7b. Ao migrar: remover `LinearHtml5EntityMapping`
   (`lib/src/features/document/data/event_adapter.dart`, manter os testes de
   equivalência e de tempo), a normalização de CRLF do mesmo arquivo
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
@@ -708,11 +707,12 @@ aqui se explica sozinho).
   `dart analyze --fatal-infos` nesse passo.
 
 **Tamanho (job `size`)**
-- O APK arm64 com o leitor completo pesa +2,44 MiB (2.556.204 bytes), acima
-  do teto inicial de 2 MiB. Decisão do usuário (2026-12-01): manter por
-  enquanto. Investigar a fundo (o que pesa, se dá para baixar, se compensa;
-  suspeita: catálogo de hifenização); se não valer, subir o teto para 3 MiB.
-  **Até lá o job `size` noturno fica vermelho.**
+- O APK arm64 com o leitor completo pesa +3,00 MiB (3.146.028 bytes, com a
+  7b; era +2,44 MiB no SP6), acima do teto inicial de 2 MiB. Decisão do
+  usuário (2026-12-01): manter por enquanto. Investigar a fundo (o que
+  pesa, se dá para baixar, se compensa; suspeita: catálogo de
+  hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
+  passa dele). **Até lá o job `size` noturno fica vermelho.**
 
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
@@ -755,17 +755,18 @@ aqui se explica sozinho).
 
 Seleção, marcações, notas de rodapé e texto em ordem de leitura. Os itens vêm
 dos relatórios e revisões das tasks da 7a (não versionados; cada item aqui
-se explica sozinho). A 7b (busca e TTS) tem plano próprio.
+se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
 
 **Decisões e escopo**
 - **Toque na borda no meio da virada:** acumula a partir do destino (decisão
   do usuário, padrão de mercado). Débitos: (1) na virada para a frente, o
   passo seguinte termina a virada em curso de uma vez antes de animar a
   próxima, então a página salta no meio da animação; toques somados antes de
-  a sessão virar (2→4) trocam sem animar; (2) com seleção ativa, o toque na
-  borda só limpa e assenta, sem acumular (coerente com o §8.4; trocar é uma
-  linha); (3) segurar o dedo na borda durante a virada e soltar também
-  avança; (4) lado a lado em RTL sem teste próprio.
+  a sessão virar (2→4) trocam sem animar; (2) segurar o dedo na borda
+  durante a virada e soltar também avança; (3) lado a lado em RTL sem teste
+  próprio. **[U] 2026-12-03:** com seleção ativa, o toque na borda no meio
+  da virada só limpa a seleção e assenta, sem acumular (coerente com o
+  §8.4).
 - **Destaque por baixo de um fundo de caixa:** fundos de caixa
   (`BoxDecorationItem`) continuam no `Picture` e cobrem um destaque pintado
   por baixo do texto (texto em caixa sombreada). Uma caixa opaca na cor da
@@ -800,11 +801,11 @@ se explica sozinho). A 7b (busca e TTS) tem plano próprio.
   `DocumentTree` e o `StyledDocument` do arquivo de notas inteiro ao raiz
   (o desenho de cópia herdado do SP5/SP6). Sem cancelamento real no
   worker: um pedido de nota por vez, e o último toque vence.
-- **Papéis `noteRef` do `ReadingText` aproximados:** o papel vem da chamada
-  semântica ou do texto curto em sobrescrito, sem conferir o alvo nem o
-  link de volta como a classificação do toque faz. Basta para a 7a; a 7b
-  (TTS que pula a chamada, busca) deve decidir se usa a classificação
-  completa.
+- **Papéis `noteRef` do `ReadingText` aproximados (fechado na 7b):** o
+  papel vem da chamada semântica ou do texto curto em sobrescrito. A 7b
+  decidiu (coordenador) usar a classificação do popup para o TTS e a busca:
+  links de volta nunca são lidos e as notas EPUB 2 são puladas. O que sobra
+  está em "SP7 — Busca e TTS (7b)".
 - **Calibração da heurística de notas** (Task 8,
   `benchmark/tool/calibrate_notes.dart`, só agregados):
   - corpus privado: 14 livros (11 EPUB 3, 3 EPUB 2), 0 chamadas positivas,
@@ -1045,6 +1046,209 @@ se explica sozinho). A 7b (busca e TTS) tem plano próprio.
 - Imports fora da ordem alfabética (T10, T11); `directives_ordering` não
   está ativo.
 
+## SP7 — Busca e TTS (7b)
+
+Busca no livro, frases para leitura em voz alta (TTS), destaque do resultado
+e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
+(não versionados; cada item aqui se explica sozinho). `textFailures` e o
+`runner_test` continuam como propostas da 7a: o spec da 7b não os pede.
+
+**Decisões e escopo**
+- **[U 2026-12-03] Partida na palavra e cores no `ReaderTheme`:** a primeira
+  frase de `sentencesFrom` começa no início da palavra da posição (em CJK, no
+  próprio caractere), e as cores do resultado e da frase falada são
+  `ReaderTheme.searchHighlight`/`speechHighlight`, derivadas do tema quando
+  nulas; trocá-las só repinta as camadas.
+- **Links de volta e notas EPUB 2 (coordenador):** links de volta nunca são
+  lidos, e as notas EPUB 2 são puladas pela classificação do popup.
+- **Decisões do plano:**
+  - ligaduras casam com qualquer opção de busca;
+  - o cache de texto não sofre inundação (a busca não expulsa o que a
+    leitura precisa) e é preservado no `restyle`;
+  - a busca vai à frente das estatísticas na fila do worker;
+  - o `token` é conferido pela supervisão (desvio do texto do spec; registrar
+    no PR);
+  - as abreviações da segmentação em frases são a união de todos os idiomas,
+    sem escolher por idioma;
+  - `lang=""` vale o idioma do livro;
+  - `results` tem buffer (assinatura única);
+  - livro fechado no meio da busca (revisão final): `results` fecha **sem**
+    erro e o `BookClosedException` vai só para `done`; uma falha do worker
+    ou do leitor continua chegando aos dois.
+- **Requisitos acrescentados pelo plano (M16):** `SearchProgress.found`,
+  `skipRubyAnnotations`, `ChapterTiming.queueMicros`/`priority`,
+  `GALLEY_SEARCH_BOOK` (benchmark), `BookClosedException` em `done` quando o
+  livro fecha e `searchHits` ordenados.
+
+**Pendências novas**
+- **Chamada só heurística, sem sobrescrito, é lida:** o TTS pula a chamada
+  semântica ou a que a classificação do popup reconhece; uma chamada
+  reconhecida só pela heurística e sem sobrescrito continua lida.
+- **Notas EPUB 2:** antes de o `stats()` passar pelo capítulo das chamadas,
+  um arquivo de notas EPUB 2 é lido pelo TTS. Uma nota com id no próprio ↩
+  final perde o `noteBody`, e uma chamada no começo de bloco sem texto antes
+  ainda pode dar `noteBody` ao parágrafo do capítulo (heurística do link de
+  volta entre arquivos).
+- **A busca não atravessa uma chamada de nota (M7):** `rio¹ secou` não casa
+  com `rio secou`. Não aplicado: o spec não pede, e o número da chamada
+  deixaria de ser encontrável.
+- **Acentos ignorados e ordem canônica:** com `matchDiacritics`, várias
+  marcas sobre a mesma letra em outra ordem canônica não casam (sem
+  reordenação). Na dobra, 44 símbolos matemáticos com U+0338 (≠) perdem o
+  corte em NFD com acentos ignorados. `isCombiningMark` inclui marcas
+  hebraicas, árabes e de kana que a tabela pode não remover: o casamento
+  imediatamente antes delas é rejeitado.
+- **Destaque por baixo de um fundo de caixa (M17):** o resultado e a frase
+  falada ficam cobertos por um fundo de caixa, como na 7a (ver "Destaque por
+  baixo de um fundo de caixa"). Pintar por cima tingiria os glifos.
+- **`limit = maxResults + 1` fixo (M11):** cada capítulo pede até 1.001
+  trechos mesmo quando falta 1, pois os pedidos vão para a fila todos de uma
+  vez. Pedir um por vez custaria uma ida e volta por capítulo. O custo só
+  aparece quando o teto é atingido.
+- **Queda não fatal do worker durante a busca:** o capítulo em curso volta
+  vazio e a busca perde resultados em silêncio; repetir arrisca a segunda
+  queda. Já documentado no dartdoc de `GalleySearch` e `SearchSummary`.
+  Opções: reenviar uma vez o pedido perdido quando a queda veio de outro
+  pedido, ou marcar o resumo (`incomplete`, muda a API: decisão do
+  usuário).
+- **`SentenceReader` e capítulo que não carrega:** a falha sai no `next()` e
+  se repete no mesmo capítulo (já documentado no `next()`). A exceção pode
+  não dizer qual spine falhou. Alternativa mais coerente com "capítulo sem
+  frase é pulado": pular o capítulo com um diagnóstico.
+- **`isInView` errado durante a repaginação:** a página da geração antiga
+  cobre até o fim do capítulo, então um `showSpoken` nessa janela não
+  acompanha; a frase seguinte corrige.
+- **Chamadas entre arquivos somem depois de uma queda não fatal:** o
+  worker novo começa com `_incoming`, `_callsFrom` e `_rootReadings`
+  vazios, e ninguém refaz a passada `stats()` (`_collectCalls` roda uma
+  vez por capítulo, só nela). Até reabrir o livro, o TTS volta a ler os
+  corpos de nota EPUB 2 de outro arquivo e os links de volta numéricos sem
+  sobrescrito. Correção: pedir de novo as estatísticas (ou só a coleta de
+  chamadas) depois de `_onDeath` → `running`, ou recolher as chamadas sob
+  demanda no primeiro `reading()` de um arquivo-alvo.
+- **`incomingVersion` velho remonta texto a cada carga (EPUB 2 com notas no
+  fim):** qualquer link entre arquivos sobe a versão do alvo (inclusive os
+  de volta, que `_isCallBackTo` descarta depois), e `chapter()`/`reading()`
+  não gravam no cache o texto refeito. Depois da passada `stats()`, cada
+  carga de capítulo fora da janela monta o `ReadingText` de novo e manda
+  uma cópia nova ao raiz (o TTS que atravessa capítulos remonta cada um).
+  Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
+  monta o texto e já há entrada, e subir a versão só para link candidato a
+  chamada.
+- **`chapter` em `background` atrás da busca:** um pedido de capítulo em
+  `background` feito depois do início da busca vai para o fim da fila,
+  atrás de todos os `SearchRequest` (`_submitAll` só reordena na
+  inserção). A virada de página não sofre (`target` vem antes), mas o
+  layout ocioso espera a busca inteira. Documentar, ou inserir esses
+  pedidos à frente dos `SearchRequest`.
+- **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
+  sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
+  até a próxima inserção.
+- **Bloco único enorme montado no raiz numa chamada:** o orçamento do
+  `SpeechView.of` (`sentence.dart`) só é conferido em quebra de bloco com a
+  vista vazia. Um capítulo inteiro num `<p>` com `<br/>`, ou num `<pre>`, é
+  varrido e copiado numa fatia só no raiz, e `debugScannedUnits` passa do
+  orçamento. Medir no benchmark do TTS.
+- **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
+  apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
+  começa no meio da palavra composta. Segue a regra "letras e dígitos".
+- **`closed.then` por leitor de frases:** cada `SentenceReader` deixa uma
+  closure viva até o livro fechar (depois do `dispose` sobra só o objeto
+  pequeno). Apertar play muitas vezes no mesmo livro as acumula.
+- **`SearchHit` sem `href`:** o resultado guarda `spineIndex` e posições,
+  não o `href` do capítulo. O `showSearchHit` não precisa dele, mas quem
+  for persistir um resultado (entre aberturas ou edições do livro) precisa.
+- **`_withoutHighlightColors` reconstrói o `ReaderTheme` campo a campo**
+  (`galley_controller.dart`): um campo novo do tema seria descartado sem
+  aviso antes de ir ao worker. Um teste que falhe quando o `ReaderTheme`
+  ganhar campo, ou um `copyWith` que limpe só as cores.
+- **`showSpoken` com `end` num capítulo anterior ao de `start`:** o `end` é
+  cortado para o fim do capítulo de `start`, que fica destacado até o fim
+  (`start > end` no mesmo capítulo não desenha nada). Entrada inválida; um
+  `assert(start <= end)` ou cortar só quando `end.spineIndex > spine`
+  deixaria o contrato explícito.
+- **Busca, casamento descartado:** depois de um casamento descartado,
+  `from` avança o tamanho inteiro da consulta (`text_search.dart`) e pode
+  pular um casamento válido que comece dentro dele (exige uma expansão no
+  meio; raro). `from = at + 1` no ramo de descarte é mais seguro.
+- **Busca dentro de uma expansão:** a consulta `se` casa `ße` em `straße`,
+  a partir da segunda metade do `ß` (dentro do spec; decisão de produto).
+- **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
+  consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
+- **Frases: chamada depois de número:** as isenções de `º`/`ª` e
+  dígito.dígito rodam antes de `isCloser` (`sentences.dart`), então em
+  `Foi em 1990.¹ Depois.` a chamada depois do número que fecha a frase não
+  a quebra (1 frase só). Testar `isCloser` antes da regra de dígitos.
+- **Frases: árabe sem branco depois de `؟`/`۔`** (`هنا؟نعم`) não quebra; só
+  CJK quebra sem branco (o brief não pede para o árabe).
+- **Dobra: armênio pela metade:** as ligaduras FB13–FB17 dobram, mas as
+  letras armênias (U+0531–0587) e o cirílico estendido-C (U+1C80–1C88)
+  ficam fora das faixas (`ﬓ` dobra para `մն` só com caixa; `Մ` não dobra).
+  Nenhuma das duas é escrita da 1.0.
+- **Tabela de dobra sem conferência no CI:** o teste "regenerar das
+  entradas" fica sempre em skip no CI (precisa do UCD); só o teste de
+  renderização protege `fold_table_data.dart`, e ele não detecta dados
+  desatualizados em relação ao gerador. Ideia: um job que baixe o UCD.
+- **Travamento de teste de widget (pré-existente):** worker real com laço
+  `runAsync` + `pump(16 ms)` trava em ~50% das vezes (CPU a 90%, ~2,6 GB),
+  também sem a 7b. Evitar esse padrão nos testes.
+
+**Desempenho e tamanho**
+- **Gate de instruções** (contra a `main` `e62be58`): `reading/text-build-large`
+  +0,95% (263,65M → 266,15M) e `reading/worker-restyle-hm` +0,85% (116,54M →
+  117,53M), pelas faixas de idioma por nó que o spec exige (Task 1); a
+  decisão do rótulo `perf-regression-accepted` é do usuário, no PR. Ideia:
+  calcular o idioma sob demanda. No A/B de tempo (16 rodadas), nenhum IC
+  inteiro acima de +5%; sem o filtro `reading/*`, 0 "regressed".
+- **Medidas novas** (instruções por iteração; tempo no A/B): `normalize-large`
+  181,7M (15,3 ms), `search-common` 84,5M (4,6 ms, teto de 1.001),
+  `search-rare` 220,1M (11,2 ms nos 4 capítulos de 1 MiB, 2,8 ms cada),
+  `search-rare-cold` 75,1 ms (18,8 ms por capítulo de 1 MiB: normaliza ~15 e
+  varre ~3), `sentences-large` 77,3M (4,3 ms), `worker-stats-hm` 51,8M
+  (5,1 ms, monta o cache de texto).
+- **Busca fria em capítulo gigante:** num capítulo de ~1 MiB, a primeira
+  busca normaliza ~13 ms e busca ~3 ms; o `target` esperou 14,4 a 18,2 ms
+  (acima de ~16 ms em 3 de 4 execuções) no livro sintético de 12 capítulos
+  de 1 MiB. Corpus público (300 livros, 4.064 capítulos): frio p50 1,45 ms,
+  p99 2,94 ms, máx 8,79 ms (capítulo de 375 mil caracteres). Não passou de
+  16 ms em livro real. O plano B (isolate próprio) não foi implementado;
+  mitigação barata: normalizar e buscar em fatias por bloco, ou montar o
+  `NormalizedText` no `stats()`.
+- **Isolate próprio para a busca (plano B do spec), prioridade baixa:** não
+  foi descartado, só adiado. Reavaliar se aparecer livro real com espera do
+  `target` acima de ~16 ms atrás de uma busca, se as fatias por bloco não
+  bastarem, ou se a busca ganhar trabalho mais pesado (regex, busca fuzzy,
+  índice). Custo a pesar: um segundo isolate por livro, com memória e
+  texto duplicados ou compartilhados com o worker.
+- **Maior livro do corpus** (Gutenberg #71280, "Lexicon Latinum", 2.276.813
+  bytes, 90 capítulos, 4.119.214 caracteres), `render/search-book`: "aqua"
+  190 resultados, `first-hit` 3,6 ms, `done` 156 ms, `max-target-wait` 1,0 a
+  7,8 ms; "est" 11.247 resultados, `first-hit` 1,4 ms, `done` 149 ms; 0
+  quadros perdidos, `max-frame` ≤ 10,6 ms; as fatias acima de 4 ms
+  (`max-slice` 10,7 a 13,5 ms) são as mesmas de antes da busca, da abertura.
+- **Teto do cache de texto (~32 MiB):** no maior livro, o texto ocupa 12,36
+  MiB e cabe; os normalizados (mais ~24,7 MB) não cabem todos. Um
+  normalizado que não cabe **não** emite `reading.textCacheLimited` (o
+  diagnóstico é só para um **texto** que não cabe, e ficou 0 nas
+  execuções): ele simplesmente não é guardado, em silêncio, e é refeito a
+  cada busca. Desde a revisão final, um normalizado novo que não cabe não
+  entra (só saem antes os de outra dobra), em vez de expulsar o mais
+  antigo: o prefixo do livro fica quente na segunda busca (com a expulsão
+  FIFO, toda busca nesse livro era fria em todos os capítulos). Um texto
+  novo continua tendo prioridade e tira normalizados para caber.
+  `tool/search_costs.dart` não soma o normalizado.
+- **Fatias do layout durante a busca:** no sintético, `slice-overruns` 1 e
+  `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
+  estouros (fatias de 3,98 → 4,07 ms), provável ruído.
+- **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
+  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela
+  de dobra) sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o
+  job `size` continua vermelho como antes. Candidato a reduzir: as tabelas
+  de hifenização ("Refatoração pós-SP7").
+- **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
+  proibia importar `reader/`; abriu-se exceção só para
+  `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
+
 ## SP3 — Documento
 
 Desempenho e API:
@@ -1103,7 +1307,7 @@ branco e comentários).
     normal por `git` ou `path`. Se a migração do `xml` 7.x for feita
     dependendo de um commit git do dart-xml (porque a release ainda não saiu),
     a publicação fica bloqueada até a versão com os PRs #222/#224/#225 sair no
-    pub.dev.
+    pub.dev (a 7.2.0 saiu em 2026-12-04, então basta depender dela).
   - **`description`:** entre 60 e 180 caracteres conta pontos. A atual tem 52
     e está em português. Reescrever, de preferência em inglês, que é a língua
     da busca do pub.dev. A identidade pública continua "EPUB" até o segundo
@@ -1123,7 +1327,7 @@ branco e comentários).
   - **Opcional:** publicação automática pelo GitHub Actions com OIDC,
     disparada por tag, sem token guardado.
 - **Plano de publicação** (decisão do usuário, 2026-12-01):
-  1. SP7.
+  1. SP7 (concluído: 7a e 7b).
   2. Publicar 0.x no pub.dev (ex.: 0.9.0) com a API marcada como pré-1.0,
      dartdoc e guia de primeiros passos prontos.
   3. Migrar o readlivra para validar a API em uso real, corrigindo os

@@ -23,6 +23,13 @@ quem integra o pacote.
   "Ir para a nota" (`goTo(note.target)`); o toque fora de link não chega ao
   app, então quem fecha o balão é a barreira da folha. `InternalLinkTapped`
   salta com `goTo`; `ExternalLinkTapped` mostra a URL num `SnackBar`.
+- **Busca**: o botão "Buscar" da barra abre uma folha com campo, progresso e
+  a lista de resultados (capítulo e trecho com o achado em negrito, aviso
+  quando há mais de 1.000). Tocar num resultado vai até ele e o destaca.
+- **Ler em voz alta**: o botão "Ler em voz alta"/"Parar" fala o livro frase a
+  frase com `flutter_tts` (só no app de exemplo; o Galley não depende dele),
+  a partir da palavra do início da seleção ou da página. A página acompanha
+  a fala e a palavra falada é destacada. Sem motor de voz (Linux) o botão some.
 - **Posição salva** por livro (`DocumentPosition.toJson`/`fromJson`), em
   memória, atualizada a cada `PageChanged`.
 
@@ -34,8 +41,9 @@ lib/
   features/
     library/presentation/    biblioteca
     reader/
-      data/                  BookRepository (o EPUB dos assets)
-      domain/                ReaderSettings -> ReaderPreferences + GalleyLayout
+      data/                  BookRepository (o EPUB dos assets), FlutterTtsEngine
+      domain/                ReaderSettings -> ReaderPreferences + GalleyLayout,
+                             SpeechEngine (contrato do motor de voz)
       presentation/          providers (view models), página, barras, painéis
 ```
 

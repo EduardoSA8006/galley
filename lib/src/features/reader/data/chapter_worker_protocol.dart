@@ -9,6 +9,7 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
@@ -159,6 +160,35 @@ final class DigestRequest extends WorkerRequest {
 
   /// Caminho do recurso.
   final String path;
+}
+
+/// `search`: a busca de [query] no capítulo [spine]. A resposta é um
+/// `ChapterSearchResult` com o [token] ecoado (a supervisão descarta a de
+/// uma busca cancelada).
+final class SearchRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const SearchRequest(
+    this.spine,
+    this.query,
+    this.options,
+    this.token,
+    this.limit,
+  );
+
+  /// Item do spine.
+  final int spine;
+
+  /// A consulta, como o usuário a deu (o worker a normaliza).
+  final String query;
+
+  /// Caixa, acentos e teto da busca.
+  final SearchOptions options;
+
+  /// A busca do raiz a que o pedido pertence.
+  final int token;
+
+  /// Resultados no máximo (o raiz pede `maxResults + 1`).
+  final int limit;
 }
 
 /// `restyle`.
@@ -330,6 +360,14 @@ final class ChapterWorkerCore {
       preferences,
       environment,
     ),
+    SearchRequest(
+      :final spine,
+      :final query,
+      :final options,
+      :final token,
+      :final limit,
+    ) =>
+      _pipeline.search(spine, query, options, limit: limit, token: token),
   };
 
   /// Fecha o livro, se é do worker.

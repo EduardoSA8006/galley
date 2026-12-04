@@ -82,8 +82,10 @@ void main() {
   test('o benchmark não importa galley.dart, Flutter, dart:ui nem reader/', () {
     // O `galley.dart` exporta widgets (Flutter); o benchmark, Dart puro,
     // usa o `lib/src/engine.dart`. Ficam de fora `flutter_layout/` e `size/`.
+    // Única exceção: `reader/data/chapter_pipeline.dart`, o worker sem
+    // isolate (Dart puro), que o `reading/worker-stats-hm` mede de verdade.
     final forbidden = RegExp(
-      r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui|[^'"]*features/reader/[^'"]*)['"]''',
+      r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui|[^'"]*features/reader/(?!data/chapter_pipeline\.dart)[^'"]*)['"]''',
       multiLine: true,
     );
     final offenders = <String>[];

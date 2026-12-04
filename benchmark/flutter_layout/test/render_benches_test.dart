@@ -205,4 +205,39 @@ void main() {
     expect(m['render/note-open-other-file/first'], greaterThan(0));
     expect(m['render/note-open-other-file/opens'], 2);
   });
+
+  testWidgets('render/search-book: busca com o leitor em uso e depois do '
+      'restyle', (tester) async {
+    final m = await run(
+      tester,
+      'render/search-book',
+      const RenderParams(
+        searchChapters: 4,
+        searchWordsPerChapter: 6000,
+        timeout: Duration(seconds: 60),
+      ),
+    );
+    for (final k in [
+      'first-hit',
+      'done',
+      'first-hit-after-restyle',
+      'max-target-wait',
+      'target-during-search',
+      'jank-frames',
+    ]) {
+      expect(m, contains('render/search-book/$k'), reason: k);
+    }
+    // O termo do livro sintético ocorre: nada de medir busca sem resultado.
+    expect(m['render/search-book/found'], greaterThan(0));
+    // Pedidos `target` de verdade enquanto a busca corre (não só depois).
+    expect(m['render/search-book/target-during-first-search'], greaterThan(0));
+    expect(
+      m['render/search-book/found-after-restyle'],
+      m['render/search-book/found'],
+    );
+    expect(
+      m['render/search-book/first-hit']!,
+      lessThanOrEqualTo(m['render/search-book/done']!),
+    );
+  });
 }

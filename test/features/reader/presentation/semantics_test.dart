@@ -7,6 +7,7 @@
 // As diretrizes (`meetsGuideline`) rodam, mas não são a prova: um
 // `RenderBox` próprio passa nelas sem semântica nenhuma. A prova são as
 // asserções explícitas de rótulo, idioma, filhos e ações.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
@@ -19,7 +20,9 @@ import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
@@ -259,6 +262,90 @@ void main() {
     // O prazo da decodificação das imagens (que nunca chega no relógio
     // falso).
     await tester.pump(const Duration(seconds: 11));
+    handle.dispose();
+  });
+
+  testWidgets('busca (SP7b): o destaque do resultado não muda o rótulo da '
+      'página; diretrizes antes e depois', (tester) async {
+    final handle = tester.ensureSemantics();
+    final r = await _Rig.open(tester);
+    final c = r.h.controller;
+    final label = tester.getSemantics(find.byType(GalleyPage)).label;
+    expect(label, startsWith('w0x0 w0x1'));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    final search = c.search(
+      'w0x5',
+      options: const SearchOptions(highlightAll: true),
+    );
+    final hits = <SearchHit>[];
+    search.results.listen(hits.add);
+    var finished = false;
+    unawaited(search.done.whenComplete(() => finished = true));
+    await r.until(() => finished);
+    final before = r.h.pageChanges.length;
+    await c.showSearchHit(hits.first);
+    await tester.pump();
+    expect(r.h.pageChanges.length, before, reason: 'já visível');
+    expect(r.h.engine.session!.marks.searchHit, isNotNull);
+    expect(tester.getSemantics(find.byType(GalleyPage)).label, label);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    c.clearSearchHighlight();
+    await tester.pump();
+    expect(tester.getSemantics(find.byType(GalleyPage)).label, label);
+    await r.close();
+    handle.dispose();
+  });
+
+  testWidgets('fala (SP7b): a frase falada e o resultado de busca não '
+      'mudam o rótulo da página; diretrizes antes e depois', (tester) async {
+    final handle = tester.ensureSemantics();
+    final r = await _Rig.open(tester);
+    final c = r.h.controller;
+    final label = tester.getSemantics(find.byType(GalleyPage)).label;
+    expect(label, startsWith('w0x0 w0x1'));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    // Busca com highlightAll e o resultado escolhido.
+    final search = c.search(
+      'w0x5',
+      options: const SearchOptions(highlightAll: true),
+    );
+    final hits = <SearchHit>[];
+    search.results.listen(hits.add);
+    var finished = false;
+    unawaited(search.done.whenComplete(() => finished = true));
+    await r.until(() => finished);
+    await c.showSearchHit(hits.first);
+    await tester.pump();
+    expect(r.h.engine.session!.marks.searchHits, isNotEmpty);
+
+    // A frase falada na mesma página (sem virar).
+    final before = r.h.pageChanges.length;
+    final start = c.positionAt(const Offset(_w / 2, _h / 2))!;
+    final end = DocumentPosition(
+      start.spineIndex,
+      start.node,
+      start.offset + 6,
+    );
+    await c.showSpoken(start, end);
+    await tester.pump();
+    expect(r.h.pageChanges.length, before, reason: 'já visível');
+    expect(r.h.engine.session!.marks.spoken, (start: start, end: end));
+    expect(tester.getSemantics(find.byType(GalleyPage)).label, label);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    c
+      ..clearSpoken()
+      ..clearSearchHighlight();
+    await tester.pump();
+    expect(tester.getSemantics(find.byType(GalleyPage)).label, label);
+    await r.close();
     handle.dispose();
   });
 

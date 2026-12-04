@@ -1,0 +1,469 @@
+/// Busca exata num capítulo: o texto de leitura normalizado (caixa e
+/// acentos dobrados, brancos colapsados) com um mapa de volta ao original,
+/// para devolver posições exatas e um trecho de contexto.
+library;
+
+import 'dart:typed_data';
+
+import '../../layout/domain/document_position.dart';
+import 'reading_text.dart';
+import 'text_fold.dart';
+
+/// Texto normalizado para a busca e o mapa de cada unidade dele para o
+/// texto original.
+final class NormalizedText {
+  /// Cria o texto; use [normalizeForSearch].
+  NormalizedText(this.text, this.toOriginal);
+
+  /// O texto normalizado.
+  final String text;
+
+  /// Para cada unidade do [text], o índice da unidade original de onde ela
+  /// veio; tem `text.length + 1` posições, e a última é o tamanho do
+  /// original. Não decrescente: as unidades de uma expansão (`ß` → `ss`)
+  /// repetem a origem.
+  final Int32List toOriginal;
+
+  /// O início no original de um intervalo que começa em [i] do [text].
+  int originalStart(int i) => toOriginal[i];
+
+  /// O fim (exclusivo) no original de um intervalo que acaba em [b] do
+  /// [text] (`b ≥ 1`): o primeiro `toOriginal[j]`, `j ≥ b`, maior que
+  /// `toOriginal[b − 1]`. Um fim dentro de uma expansão cobre o caractere
+  /// original inteiro, e as marcas removidas logo depois entram.
+  int originalEnd(int b) {
+    final last = toOriginal[b - 1];
+    var j = b;
+    while (toOriginal[j] <= last) {
+      j++;
+    }
+    return toOriginal[j];
+  }
+
+  /// Bytes retidos (estimativa).
+  int get retainedBytes => 32 + text.length * 2 + toOriginal.lengthInBytes;
+}
+
+const int _blockSentinel = 0x0000;
+const int _combiningBreve = 0x0306;
+const int _cyrillicI = 0x0438;
+const int _cyrillicCapitalI = 0x0418;
+const int _cyrillicShortI = 0x0439;
+const int _cyrillicCapitalShortI = 0x0419;
+
+/// `true` se [c] é branco Unicode (separadores `Zs`, `Zl`, `Zp` e os
+/// controles de espaço).
+bool _isSpace(int c) {
+  if (c <= 0x20) return c == 0x20 || (c >= 0x09 && c <= 0x0D);
+  if (c < 0x85) return false;
+  return c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000;
+}
+
+/// `true` se [c] é marca combinante (`Mn`/`Me`) das escritas cobertas
+/// pela busca: as faixas gerais (U+0300–036F, U+1AB0–1AFF, U+1DC0–1DFF,
+/// U+20D0–20FF, U+FE20–FE2F), as do cirílico, do hebraico e do árabe e as
+/// de som sonoro do kana (U+3099–309A).
+bool isCombiningMark(int c) {
+  if (c < 0x0300) return false;
+  if (c <= 0x036F) return true;
+  if (c < 0x0483) return false;
+  if (c <= 0x0489) return true;
+  if (c >= 0x0591 && c <= 0x05C7) {
+    return c <= 0x05BD ||
+        c == 0x05BF ||
+        c == 0x05C1 ||
+        c == 0x05C2 ||
+        c == 0x05C4 ||
+        c == 0x05C5 ||
+        c == 0x05C7;
+  }
+  if (c >= 0x0610 && c <= 0x061A) return true;
+  if (c >= 0x064B && c <= 0x065F) return true;
+  if (c == 0x0670) return true;
+  if (c >= 0x06D6 && c <= 0x06ED) {
+    return c <= 0x06DC ||
+        (c >= 0x06DF && c <= 0x06E4) ||
+        c == 0x06E7 ||
+        c == 0x06E8 ||
+        c >= 0x06EA;
+  }
+  return (c >= 0x1AB0 && c <= 0x1AFF) ||
+      (c >= 0x1DC0 && c <= 0x1DFF) ||
+      (c >= 0x20D0 && c <= 0x20FF) ||
+      (c >= 0x3099 && c <= 0x309A) ||
+      (c >= 0xFE20 && c <= 0xFE2F) ||
+      c == 0xFB1E;
+}
+
+/// `true` se [c] é controle (`Cc`) ou o hífen opcional U+00AD, que a
+/// consulta descarta.
+bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
+
+/// Normaliza [text] para a busca, com a dobra de [table]:
+///
+/// - cada unidade passa pela dobra ([FoldTable.foldUnit]), que pode
+///   removê-la (marca) ou expandi-la (`ß` → `ss`);
+/// - com [foldDiacritics], `и`/`И` seguido de U+0306 (breve combinante,
+///   `й` em NFD) vira `й`/`Й` (a dobra de caixa vale), como o `й` em NFC:
+///   `й` e `и` são letras distintas no russo;
+/// - uma sequência de brancos Unicode (`\n` que não é bloco, U+00A0, tab)
+///   vira um `' '`; uma sequência que contém um `\n` de bloco
+///   ([isBlockBreak] dá o deslocamento no [text]) vira só U+0000, que
+///   nenhuma consulta contém;
+/// - U+FFFC fica como está; pares substitutos passam inteiros.
+NormalizedText normalizeForSearch(
+  String text,
+  FoldTable table, {
+  required bool foldCase,
+  required bool foldDiacritics,
+  bool Function(int offset)? isBlockBreak,
+}) => _normalize(
+  text,
+  table,
+  foldCase: foldCase,
+  foldDiacritics: foldDiacritics,
+  isBlockBreak: isBlockBreak,
+  dropControls: false,
+);
+
+/// A consulta [query] com a mesma dobra de [normalizeForSearch], os
+/// brancos colapsados, as pontas aparadas e os controles removidos.
+String normalizeQuery(
+  String query,
+  FoldTable table, {
+  required bool foldCase,
+  required bool foldDiacritics,
+}) {
+  final text = _normalize(
+    query,
+    table,
+    foldCase: foldCase,
+    foldDiacritics: foldDiacritics,
+    isBlockBreak: null,
+    dropControls: true,
+  ).text;
+  var start = 0;
+  var end = text.length;
+  while (start < end && text.codeUnitAt(start) == 0x20) {
+    start++;
+  }
+  while (end > start && text.codeUnitAt(end - 1) == 0x20) {
+    end--;
+  }
+  return text.substring(start, end);
+}
+
+NormalizedText _normalize(
+  String text,
+  FoldTable table, {
+  required bool foldCase,
+  required bool foldDiacritics,
+  required bool Function(int offset)? isBlockBreak,
+  required bool dropControls,
+}) {
+  final n = text.length;
+  final out = _UnitBuffer(n + 16);
+  var i = 0;
+  while (i < n) {
+    final c = text.codeUnitAt(i);
+    if (_isSpace(c)) {
+      final start = i;
+      var block = false;
+      while (i < n && _isSpace(text.codeUnitAt(i))) {
+        if (!block && isBlockBreak != null && isBlockBreak(i)) block = true;
+        i++;
+      }
+      out.add(block ? _blockSentinel : 0x20, start);
+      continue;
+    }
+    if (dropControls && _isControl(c)) {
+      i++;
+      continue;
+    }
+    if (foldDiacritics &&
+        (c == _cyrillicI || c == _cyrillicCapitalI) &&
+        i + 1 < n &&
+        text.codeUnitAt(i + 1) == _combiningBreve) {
+      out.add(
+        c == _cyrillicI || foldCase ? _cyrillicShortI : _cyrillicCapitalShortI,
+        i,
+      );
+      i += 2;
+      continue;
+    }
+    final folded = table.foldUnit(
+      c,
+      foldCase: foldCase,
+      foldDiacritics: foldDiacritics,
+    );
+    if (folded == null) {
+      out.add(c, i);
+    } else {
+      for (var k = 0; k < folded.length; k++) {
+        out.add(folded.codeUnitAt(k), i);
+      }
+    }
+    i++;
+  }
+  return out.build(n);
+}
+
+/// Buffer crescente das unidades normalizadas e da origem de cada uma.
+final class _UnitBuffer {
+  _UnitBuffer(int capacity)
+    : _units = Uint16List(capacity),
+      _origin = Int32List(capacity + 1);
+
+  Uint16List _units;
+  Int32List _origin;
+  int _length = 0;
+
+  void add(int unit, int origin) {
+    if (_length == _units.length) {
+      final units = Uint16List(_units.length * 2);
+      final origins = Int32List(units.length + 1);
+      units.setRange(0, _length, _units);
+      origins.setRange(0, _length, _origin);
+      _units = units;
+      _origin = origins;
+    }
+    _units[_length] = unit;
+    _origin[_length] = origin;
+    _length++;
+  }
+
+  NormalizedText build(int originalLength) {
+    final map = Int32List(_length + 1)..setRange(0, _length, _origin);
+    map[_length] = originalLength;
+    return NormalizedText(
+      String.fromCharCodes(Uint16List.sublistView(_units, 0, _length)),
+      map,
+    );
+  }
+}
+
+/// Um resultado da busca num capítulo.
+final class ChapterMatch {
+  /// Resultado de [start] a [end], com o [excerpt] e o termo em
+  /// `[matchStart, matchEnd)` dele.
+  const ChapterMatch({
+    required this.start,
+    required this.end,
+    required this.excerpt,
+    required this.matchStart,
+    required this.matchEnd,
+  });
+
+  /// Início do termo no documento.
+  final DocumentPosition start;
+
+  /// Fim (exclusivo) do termo no documento.
+  final DocumentPosition end;
+
+  /// Trecho de contexto (ver [buildExcerpt]).
+  final String excerpt;
+
+  /// Início do termo no [excerpt].
+  final int matchStart;
+
+  /// Fim (exclusivo) do termo no [excerpt].
+  final int matchEnd;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChapterMatch &&
+      other.start == start &&
+      other.end == end &&
+      other.excerpt == excerpt &&
+      other.matchStart == matchStart &&
+      other.matchEnd == matchEnd;
+
+  @override
+  int get hashCode => Object.hash(start, end, excerpt, matchStart, matchEnd);
+
+  @override
+  String toString() =>
+      'ChapterMatch($start, $end, "$excerpt", $matchStart, $matchEnd)';
+}
+
+/// Os resultados da busca no capítulo [spine], para o pedido [token].
+final class ChapterSearchResult {
+  /// Resultado com [matches] e [more].
+  const ChapterSearchResult({
+    required this.spine,
+    required this.token,
+    required this.matches,
+    required this.more,
+  });
+
+  /// O item do spine.
+  final int spine;
+
+  /// O token do pedido (para descartar respostas de uma busca cancelada).
+  final int token;
+
+  /// Os resultados, em ordem do texto.
+  final List<ChapterMatch> matches;
+
+  /// `true` se o capítulo tem mais resultados além do limite.
+  final bool more;
+}
+
+/// Busca [query] (já normalizada por [normalizeQuery] com as mesmas opções
+/// de [normalized]) no capítulo [text], cujo texto normalizado é
+/// [normalized].
+///
+/// `indexOf` em laço, sem sobreposição; um casamento que começa no
+/// original antes do fim do anterior é descartado (as duas metades de
+/// `ß`), e também o seguido de marca combinante ([isCombiningMark]: o
+/// acento da última letra, que com acentos considerados distingue `ê` de
+/// `e`). Para em [limit] resultados, e [ChapterSearchResult.more] diz se
+/// há outro. Consulta vazia → nenhum resultado.
+ChapterSearchResult searchChapter(
+  ReadingText text,
+  NormalizedText normalized,
+  String query, {
+  required int limit,
+  int token = 0,
+}) {
+  final matches = <ChapterMatch>[];
+  var more = false;
+  if (query.isNotEmpty) {
+    final haystack = normalized.text;
+    var from = 0;
+    var previousEnd = 0;
+    while (true) {
+      final at = haystack.indexOf(query, from);
+      if (at < 0) break;
+      final after = at + query.length;
+      // Uma marca combinante logo depois é parte da última letra (`voce`
+      // em `vo-c-e-^`, quando os acentos não são ignorados): não casa.
+      if (after < haystack.length &&
+          isCombiningMark(haystack.codeUnitAt(after))) {
+        from = at + 1;
+        continue;
+      }
+      from = after;
+      final start = normalized.originalStart(at);
+      if (start < previousEnd) continue;
+      if (matches.length >= limit) {
+        more = true;
+        break;
+      }
+      final end = normalized.originalEnd(from);
+      previousEnd = end;
+      final excerpt = buildExcerpt(text.text, start, end);
+      matches.add(
+        ChapterMatch(
+          start: text.positionAt(start),
+          end: text.endPositionAt(end),
+          excerpt: excerpt.excerpt,
+          matchStart: excerpt.matchStart,
+          matchEnd: excerpt.matchEnd,
+        ),
+      );
+    }
+  }
+  return ChapterSearchResult(
+    spine: text.spine,
+    token: token,
+    matches: matches,
+    more: more,
+  );
+}
+
+/// Distância máxima, em unidades, do corte da janela ao branco para onde
+/// ele recua.
+const int _wordSearch = 10;
+const String _ellipsis = '…';
+
+bool _isCjkTerminator(int c) => c == 0x3002 || c == 0xFF01 || c == 0xFF1F;
+
+bool _isHighSurrogate(int c) => c >= 0xD800 && c <= 0xDBFF;
+
+bool _isLowSurrogate(int c) => c >= 0xDC00 && c <= 0xDFFF;
+
+/// O trecho de contexto do intervalo `[start, end)` de [text].
+///
+/// Janela `[start − before, end + after)`. Cada ponta cortada encolhe até
+/// o branco mais próximo para dentro, se houver branco a até 10 unidades;
+/// sem branco (CJK), corta na própria ponta, sem partir par substituto e
+/// sem passar de um terminador CJK (`。！？`) para o lado de fora. `…` em
+/// cada ponta cortada; `\n` e U+FFFC viram `' '`. [matchStart] e
+/// [matchEnd] são o intervalo no trecho.
+({String excerpt, int matchStart, int matchEnd}) buildExcerpt(
+  String text,
+  int start,
+  int end, {
+  int before = 40,
+  int after = 80,
+}) {
+  final n = text.length;
+  var ws = start - before;
+  if (ws <= 0) {
+    ws = 0;
+  } else if (!_isSpace(text.codeUnitAt(ws - 1))) {
+    var space = -1;
+    for (var k = ws; k <= ws + _wordSearch && k < start; k++) {
+      if (_isSpace(text.codeUnitAt(k))) {
+        space = k;
+        break;
+      }
+    }
+    if (space >= 0) {
+      ws = space + 1;
+    } else {
+      if (_isLowSurrogate(text.codeUnitAt(ws))) ws++;
+      for (var k = start - 1; k >= ws; k--) {
+        if (_isCjkTerminator(text.codeUnitAt(k))) {
+          ws = k + 1;
+          break;
+        }
+      }
+    }
+  }
+  var we = end + after;
+  if (we >= n) {
+    we = n;
+  } else if (!_isSpace(text.codeUnitAt(we))) {
+    var space = -1;
+    for (var k = we - 1; k >= we - _wordSearch && k >= end; k--) {
+      if (_isSpace(text.codeUnitAt(k))) {
+        space = k;
+        break;
+      }
+    }
+    if (space >= 0) {
+      we = space;
+    } else {
+      if (_isHighSurrogate(text.codeUnitAt(we - 1))) we--;
+      for (var k = end; k < we; k++) {
+        if (_isCjkTerminator(text.codeUnitAt(k))) {
+          we = k + 1;
+          break;
+        }
+      }
+    }
+  }
+  final out = StringBuffer();
+  final prefix = ws > 0 ? _ellipsis.length : 0;
+  if (ws > 0) out.write(_ellipsis);
+  for (var k = ws; k < we; k++) {
+    final c = text.codeUnitAt(k);
+    out.writeCharCode(c == 0x0A || c == 0xFFFC ? 0x20 : c);
+  }
+  if (we < n) out.write(_ellipsis);
+  return (
+    excerpt: out.toString(),
+    matchStart: prefix + start - ws,
+    matchEnd: prefix + end - ws,
+  );
+}

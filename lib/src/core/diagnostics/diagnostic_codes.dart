@@ -267,4 +267,9 @@ abstract final class DiagnosticCodes {
   /// ajustada ao próximo ponto visível; uma vez por marcação ou por
   /// seleção (warning).
   static const String readingPositionOutOfText = 'reading.positionOutOfText';
+
+  /// O cache de texto do livro no worker (busca) passou do teto: um
+  /// capítulo ficou fora e é refeito sob demanda; uma vez por livro, com o
+  /// `location` da raiz do primeiro capítulo que não coube (info).
+  static const String readingTextCacheLimited = 'reading.textCacheLimited';
 }

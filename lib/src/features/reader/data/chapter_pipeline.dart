@@ -29,10 +29,13 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/node_location.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
+import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/matched_document.dart';
@@ -49,6 +52,13 @@ import 'package:meta/meta.dart';
 /// São os pedidos por `chapter`: a janela de leitura. Um casamento que o
 /// ambiente novo invalida (`isValidFor` falso) é refeito.
 const int kRetainedMatchedChapters = 8;
+
+/// Teto, em bytes, do cache de texto do livro no worker (o texto de
+/// leitura de cada capítulo, montado na passagem `stats()` da abertura, e
+/// o texto normalizado da última busca). Um texto que não cabe é refeito
+/// sob demanda (`reading.textCacheLimited`); um normalizado que não cabe
+/// não é guardado (em silêncio) e é refeito a cada busca.
+const int kSearchTextCacheBytes = 32 << 20;
 
 /// Media types de documento que o SP3 lê.
 const Set<String> _documentTypes = {
@@ -130,6 +140,21 @@ final class PipelineReading {
   final ChapterReading? reading;
 }
 
+/// A estatística de um capítulo e os textos de leitura que o pedido
+/// refez: os de capítulos que o raiz já tem e que ganharam chamadas de
+/// outros arquivos ao recolher as deste (o raiz troca o que tem e os
+/// anuncia, sem esperar um `reading`).
+final class PipelineStats {
+  /// Cria o resultado.
+  const PipelineStats(this.stats, [this.readings = const []]);
+
+  /// A estatística do capítulo.
+  final ChapterStats stats;
+
+  /// Textos novos de outros capítulos (cada um com o texto).
+  final List<PipelineReading> readings;
+}
+
 /// O fragmento de uma nota e os representantes do estilo dele (o raiz os
 /// guarda pela época do fragmento, como a de um capítulo).
 final class PipelineNote {
@@ -159,11 +184,56 @@ final class _Chapter {
   /// Resumo de [styled] (`null` = calcular).
   ChapterSummary? summary;
 
-  /// O texto de leitura (`null` = montar), a versão dele e o estilo de que
-  /// saiu: um `restyle` só o refaz se o estilo novo muda o texto.
+  /// O texto de leitura (`null` = montar), a versão dele, o estilo de que
+  /// saiu e a versão das chamadas de outros arquivos com que foi montado:
+  /// um `restyle` só o refaz se o estilo novo muda o texto, e uma chamada
+  /// nova para o arquivo o refaz.
   ChapterReading? reading;
   int readingVersion = 0;
   StyledDocument? readingStyled;
+  int readingIncoming = 0;
+}
+
+/// Uma entrada do cache de texto do livro: o texto de leitura (com a versão
+/// e o estilo de que saiu), o normalizado da última dobra buscada e o que
+/// diz se ainda vale.
+final class _TextEntry {
+  _TextEntry(
+    this.reading,
+    this.version,
+    this.styled,
+    this.validity,
+    this.incomingVersion,
+  ) : bytes = _bytesOf(reading, styled);
+
+  final ChapterReading reading;
+  final int version;
+
+  /// O estilo de que [reading] saiu (para conferir com `sameReadingStyle`).
+  StyledDocument styled;
+
+  /// A mídia do casamento de que [reading] saiu.
+  MediaValidity validity;
+
+  /// A versão das chamadas de outros arquivos de [reading] (só os papéis
+  /// dependem dela, não o texto: a busca a ignora).
+  int incomingVersion;
+
+  /// Um `restyle` mudou a mídia de um jeito que o casamento não vale mais:
+  /// conferir o estilo novo antes de usar.
+  bool unchecked = false;
+
+  /// O texto normalizado e a dobra `(caixa, acentos)` dele.
+  NormalizedText? normalized;
+  (bool, bool)? foldKey;
+
+  /// Bytes de [reading] e de [styled] (sem [normalized]).
+  int bytes;
+
+  static int _bytesOf(ChapterReading reading, StyledDocument styled) =>
+      reading.text.retainedBytes +
+      reading.links.entries.length * 48 +
+      styled.retainedBytes;
 }
 
 /// O worker de um livro, sem isolate: mesma superfície do `ChapterSource`
@@ -179,18 +249,21 @@ final class ChapterPipeline {
     this._preferences,
     this._environment,
     this._sink,
+    this._textCacheBytes,
   );
 
   /// Prepara o livro [book]: pré-carrega as folhas `text/css` do manifest
   /// (o `BookStyleContext` resolve síncrono; folha fora do manifest →
   /// `css.missingStyleSheet`) e usa a chave `identificador único|OPF`.
-  /// Com [ownsBook], [close] fecha o livro.
+  /// Com [ownsBook], [close] fecha o livro. [textCacheBytes] é o teto do
+  /// cache de texto (outro valor só nos testes).
   static Future<ChapterPipeline> start(
     EpubBook book, {
     required ReaderPreferences preferences,
     required StyleEnvironment environment,
     required DiagnosticSink sink,
     bool ownsBook = false,
+    @visibleForTesting int textCacheBytes = kSearchTextCacheBytes,
   }) async {
     final css = <String, Uint8List>{};
     final read = resourceBytesOver(book.resource);
@@ -211,6 +284,7 @@ final class ChapterPipeline {
       preferences,
       environment,
       sink,
+      textCacheBytes,
     );
   }
 
@@ -265,6 +339,64 @@ final class ChapterPipeline {
   final Set<String> _reportedTargets = {};
   bool _heuristicReported = false;
 
+  // ------------------------------------------------- cache de texto
+
+  /// Teto do cache de texto ([kSearchTextCacheBytes]).
+  final int _textCacheBytes;
+
+  /// O cache de texto do livro, por item do spine. Uma entrada só sai
+  /// quando é refeita (ou no [close]): passado o teto, o texto novo não
+  /// entra, e num percurso em ordem do spine um prefixo do livro fica
+  /// quente, sem a inundação de um LRU.
+  final Map<int, _TextEntry> _texts = {};
+
+  /// Capítulos com texto normalizado guardado, do mais antigo ao mais
+  /// novo (o primeiro a sair quando um texto novo precisa do espaço, ou
+  /// quando o normalizado é de outra dobra).
+  final LinkedHashSet<int> _normalizedOrder = LinkedHashSet();
+
+  /// Bytes do cache (textos, estilos e normalizados) e só dos normalizados.
+  int _textBytes = 0;
+  int _normalizedBytes = 0;
+  bool _textLimitReported = false;
+  int _textBuilds = 0;
+  int _normalizations = 0;
+
+  // ------------------------------------- chamadas entre arquivos
+
+  /// Chamadas de outros arquivos: caminho do alvo → `id` → sinais de cada
+  /// chamada (todo link interno para outro arquivo, recolhido pelo
+  /// [stats] do capítulo dele).
+  final Map<String, Map<String, List<NoteCallSignals>>> _incoming = {};
+
+  /// Versão das chamadas recebidas por caminho (sobe a cada capítulo que
+  /// traz chamada nova para ele; 0 = nenhuma).
+  final Map<String, int> _incomingVersions = {};
+
+  /// Capítulos cujas chamadas já foram recolhidas.
+  final Set<int> _callsFrom = {};
+
+  /// Versão do texto de leitura entregue ao raiz por capítulo (por
+  /// [chapter] ou [reading]): a que o raiz pode ter guardado.
+  final Map<int, int> _rootReadings = {};
+
+  /// Quantos textos de leitura foram montados (só para testes).
+  @visibleForTesting
+  int get debugTextBuilds => _textBuilds;
+
+  /// Bytes do cache de texto (só para testes).
+  @visibleForTesting
+  int get debugTextCacheBytes => _textBytes;
+
+  /// Quantos textos normalizados a busca montou (só para testes).
+  @visibleForTesting
+  int get debugNormalizations => _normalizations;
+
+  /// Se a entrada de [spine] no cache de texto espera conferência, ou
+  /// `null` sem entrada (só para testes).
+  @visibleForTesting
+  bool? debugTextUnchecked(int spine) => _texts[spine]?.unchecked;
+
   /// O capítulo [spine] pronto, com a época [epoch]; o texto de leitura
   /// vai junto, salvo se o raiz já tem a versão [knownReading].
   Future<PipelineChapter> chapter(
@@ -277,6 +409,7 @@ final class ChapterPipeline {
     final tree = c.document.tree;
     final boxes = buildBoxTree(c.document, styled, sink: _sink);
     final reading = _readingOf(c, spine);
+    _rootReadings[spine] = c.readingVersion;
     return PipelineChapter(
       ChapterInput(
         document: c.document,
@@ -297,6 +430,7 @@ final class ChapterPipeline {
   Future<PipelineReading> reading(int spine, {int knownReading = 0}) async {
     final c = await _load(spine, retain: false);
     final reading = _readingOf(c, spine);
+    _rootReadings[spine] = c.readingVersion;
     return PipelineReading(
       c.readingVersion,
       c.readingVersion == knownReading ? null : reading,
@@ -416,26 +550,297 @@ final class ChapterPipeline {
     );
   }
 
-  /// O texto de leitura de [c] no estilo atual: o guardado, se o estilo
-  /// novo dá o mesmo texto ([sameReadingStyle]); senão um novo, com versão
-  /// nova.
+  /// O texto de leitura de [c] no estilo atual: o guardado em [c] ou no
+  /// cache de texto, se foi montado com as mesmas chamadas de outros
+  /// arquivos e o estilo novo dá o mesmo texto ([sameReadingStyle]); senão
+  /// um novo, com versão nova.
   ChapterReading _readingOf(_Chapter c, int spine) {
     final styled = c.styled!;
+    final path = c.document.path;
+    final incoming = _incomingVersions[path] ?? 0;
     final old = c.reading;
     final from = c.readingStyled;
-    if (old != null && from != null && sameReadingStyle(from, styled)) {
+    if (old != null &&
+        from != null &&
+        c.readingIncoming == incoming &&
+        sameReadingStyle(from, styled)) {
       c.readingStyled = styled;
       return old;
     }
+    final e = _texts[spine];
+    if (e != null &&
+        e.incomingVersion == incoming &&
+        sameReadingStyle(e.styled, styled)) {
+      _restamp(e, styled, c.matched.validity, incoming);
+      c
+        ..reading = e.reading
+        ..readingStyled = styled
+        ..readingVersion = e.version
+        ..readingIncoming = incoming;
+      return e.reading;
+    }
+    _textBuilds++;
     final reading = ChapterReading(
-      buildReadingText(spine, c.document.tree, styled, c.links),
+      buildReadingText(
+        spine,
+        c.document.tree,
+        styled,
+        c.links,
+        notes: NoteContext(
+          path: path,
+          incoming: _incoming[path] ?? const {},
+          isNavTarget: _isNavTarget,
+        ),
+      ),
       c.links,
     );
     c
       ..reading = reading
       ..readingStyled = styled
-      ..readingVersion = ++_readingVersions;
+      ..readingVersion = ++_readingVersions
+      ..readingIncoming = incoming;
     return reading;
+  }
+
+  /// Recolhe as chamadas de [c] (o capítulo [spine]) para outros arquivos,
+  /// uma vez por capítulo: os sinais de cada link interno com outro
+  /// caminho, em [_incoming]. Cada caminho que ganha chamada sobe de
+  /// versão; o texto dele, se o raiz já o tem, é refeito e devolvido (o
+  /// raiz o troca sem pedir: `reading()` e o cache do raiz usam `peek`).
+  Future<List<PipelineReading>> _collectCalls(int spine, _Chapter c) async {
+    if (!_callsFrom.add(spine)) return const [];
+    final tree = c.document.tree;
+    final styled = c.styled!;
+    final path = c.document.path;
+    final changed = <String>{};
+    for (final entry in c.links.entries) {
+      final target = entry.targetPath;
+      final id = entry.targetId;
+      if (entry.kind != LinkKind.internal ||
+          target == null ||
+          id == null ||
+          target == path) {
+        continue;
+      }
+      final a = entry.element;
+      final call = callSignals(
+        tree,
+        a,
+        path: path,
+        superscript: callIsSuperscript(tree, styled, a),
+      );
+      ((_incoming[target] ??= {})[id] ??= []).add(call);
+      changed.add(target);
+    }
+    if (changed.isEmpty) return const [];
+    final pushed = <PipelineReading>[];
+    for (final target in changed) {
+      _incomingVersions[target] = (_incomingVersions[target] ?? 0) + 1;
+      final other = _spineOf(target);
+      if (other == null || !_rootReadings.containsKey(other)) continue;
+      final _Chapter o;
+      try {
+        // Como o arquivo de notas de um toque: fora da janela de leitura.
+        o = await _load(other, retain: false, noteTarget: true);
+      } on GalleyException {
+        continue;
+      }
+      final reading = _readingOf(o, other);
+      _rootReadings[other] = o.readingVersion;
+      _storeText(other, o, reading);
+      pushed.add(PipelineReading(o.readingVersion, reading));
+    }
+    return pushed;
+  }
+
+  // ------------------------------------------------- cache de texto
+
+  /// Põe o texto de [c] (o capítulo [spine]) no cache, se não há entrada
+  /// ou se a que há espera conferência depois de um `restyle`. Uma entrada
+  /// de chamadas velhas fica: o texto não depende delas (a busca a usa),
+  /// e só os papéis mudam, refeitos quando o raiz pede o texto.
+  void _keepText(int spine, _Chapter c) {
+    final e = _texts[spine];
+    if (e != null && !e.unchecked && e.validity.isValidFor(_environment)) {
+      return;
+    }
+    _storeText(spine, c, _readingOf(c, spine));
+  }
+
+  /// Guarda [reading], o texto de [c] (capítulo [spine]), no cache, pela
+  /// política do teto; devolve a entrada, ou `null` se não coube.
+  _TextEntry? _storeText(int spine, _Chapter c, ChapterReading reading) {
+    final old = _texts[spine];
+    if (old != null && identical(old.reading, reading)) {
+      _restamp(old, c.readingStyled!, c.matched.validity, c.readingIncoming);
+      return old;
+    }
+    if (old != null) _dropText(spine);
+    final entry = _TextEntry(
+      reading,
+      c.readingVersion,
+      c.readingStyled!,
+      c.matched.validity,
+      c.readingIncoming,
+    );
+    // Política do teto (I1): os normalizados saem primeiro (refazem-se
+    // barato); se nem sem eles cabe, o texto novo não entra.
+    if (_textBytes - _normalizedBytes + entry.bytes > _textCacheBytes) {
+      _reportTextLimit(c.document.path);
+      return null;
+    }
+    _texts[spine] = entry;
+    _textBytes += entry.bytes;
+    _evictNormalized();
+    return entry;
+  }
+
+  /// [e] conferido com o estilo [styled] (da mídia [validity]) e as
+  /// chamadas [incoming].
+  void _restamp(
+    _TextEntry e,
+    StyledDocument styled,
+    MediaValidity validity,
+    int incoming,
+  ) {
+    if (!identical(e.styled, styled)) {
+      final bytes = _TextEntry._bytesOf(e.reading, styled);
+      _textBytes += bytes - e.bytes;
+      e
+        ..styled = styled
+        ..bytes = bytes;
+    }
+    e
+      ..validity = validity
+      ..incomingVersion = incoming
+      ..unchecked = false;
+  }
+
+  void _dropText(int spine) {
+    final e = _texts.remove(spine);
+    if (e == null) return;
+    _clearNormalized(spine, e);
+    _textBytes -= e.bytes;
+  }
+
+  /// Guarda [normalized] (da dobra [key]) na entrada [e] de [spine], pela
+  /// política do teto: saem antes os normalizados de outra dobra (do mais
+  /// antigo ao mais novo); se ainda não cabe, o novo não entra. Expulsar
+  /// os da mesma dobra esvaziaria o prefixo quente: numa segunda busca em
+  /// ordem do spine, cada capítulo expulsaria justamente o próximo.
+  void _setNormalized(
+    int spine,
+    _TextEntry e,
+    NormalizedText normalized,
+    (bool, bool) key,
+  ) {
+    _clearNormalized(spine, e);
+    final bytes = normalized.retainedBytes;
+    if (_textBytes + bytes > _textCacheBytes) {
+      final stale = [
+        for (final s in _normalizedOrder)
+          if (_texts[s]!.foldKey != key) s,
+      ];
+      for (final s in stale) {
+        if (_textBytes + bytes <= _textCacheBytes) break;
+        _clearNormalized(s, _texts[s]!);
+      }
+      if (_textBytes + bytes > _textCacheBytes) return;
+    }
+    e
+      ..normalized = normalized
+      ..foldKey = key;
+    _textBytes += bytes;
+    _normalizedBytes += bytes;
+    _normalizedOrder.add(spine);
+  }
+
+  void _clearNormalized(int spine, _TextEntry e) {
+    final n = e.normalized;
+    if (n == null) return;
+    final bytes = n.retainedBytes;
+    _textBytes -= bytes;
+    _normalizedBytes -= bytes;
+    e
+      ..normalized = null
+      ..foldKey = null;
+    _normalizedOrder.remove(spine);
+  }
+
+  /// Tira normalizados, do mais antigo ao mais novo, até caber no teto
+  /// (um texto novo tem prioridade sobre eles).
+  void _evictNormalized() {
+    while (_textBytes > _textCacheBytes && _normalizedOrder.isNotEmpty) {
+      final spine = _normalizedOrder.first;
+      _clearNormalized(spine, _texts[spine]!);
+    }
+  }
+
+  void _reportTextLimit(String path) {
+    if (_textLimitReported) return;
+    _textLimitReported = true;
+    _sink.report(
+      Diagnostic(
+        severity: DiagnosticSeverity.info,
+        code: DiagnosticCodes.readingTextCacheLimited,
+        message:
+            'cache de texto do livro no teto ($_textCacheBytes bytes): '
+            'capítulos fora dele são refeitos sob demanda',
+        location: nodeLocation(path, 0),
+      ),
+    );
+  }
+
+  /// Busca [query] no capítulo [spine] com [options]: até [limit]
+  /// resultados, com o [token] ecoado. O texto vem do cache (sem montar),
+  /// ou é montado e tenta entrar nele; o normalizado da dobra pedida fica
+  /// guardado (só o da última dobra por capítulo).
+  Future<ChapterSearchResult> search(
+    int spine,
+    String query,
+    SearchOptions options, {
+    required int limit,
+    required int token,
+  }) async {
+    var e = _texts[spine];
+    final ChapterReading reading;
+    if (e != null && !e.unchecked && e.validity.isValidFor(_environment)) {
+      reading = e.reading;
+    } else {
+      // Sem entrada, ou à espera de conferência: monta o estilo atual e
+      // confere (ou refaz) o texto.
+      final c = await _load(spine, retain: false);
+      reading = _readingOf(c, spine);
+      e = _storeText(spine, c, reading);
+    }
+    final foldCase = !options.matchCase;
+    final foldDiacritics = !options.matchDiacritics;
+    final key = (foldCase, foldDiacritics);
+    final text = reading.text;
+    var normalized = e != null && e.foldKey == key ? e.normalized : null;
+    if (normalized == null) {
+      _normalizations++;
+      normalized = normalizeForSearch(
+        text.text,
+        kFoldTable,
+        foldCase: foldCase,
+        foldDiacritics: foldDiacritics,
+        isBlockBreak: text.isBlockBreak,
+      );
+      if (e != null) _setNormalized(spine, e, normalized, key);
+    }
+    return searchChapter(
+      text,
+      normalized,
+      normalizeQuery(
+        query,
+        kFoldTable,
+        foldCase: foldCase,
+        foldDiacritics: foldDiacritics,
+      ),
+      limit: limit,
+      token: token,
+    );
   }
 
   int? _spineOf(String path) => (_spineOfPath ??= {
@@ -495,10 +900,17 @@ final class ChapterPipeline {
     return ChapterColors.remapFrom(representatives, c.styled!);
   }
 
-  /// A estatística de texto de [spine].
-  Future<ChapterStats> stats(int spine) async {
+  /// A estatística de texto de [spine]. Na mesma passagem, recolhe as
+  /// chamadas do capítulo para outros arquivos (e devolve os textos que o
+  /// raiz tem e que elas mudaram) e põe o texto de leitura dele no cache de
+  /// texto, reaproveitando uma entrada que ainda vale ou o texto do
+  /// capítulo retido.
+  Future<PipelineStats> stats(int spine) async {
     final c = await _load(spine, retain: false);
-    return chapterStats(c.document, c.styled!);
+    final stats = chapterStats(c.document, c.styled!);
+    final pushed = await _collectCalls(spine, c);
+    _keepText(spine, c);
+    return PipelineStats(stats, pushed);
   }
 
   /// Emite os totais dos diagnósticos de folha omitidos no livro
@@ -586,6 +998,15 @@ final class ChapterPipeline {
       if (c.summary!.styleHash != oldHash) colorsOnly = false;
     }
     invalid.forEach(_retained.remove);
+    // Cache de texto (I2): as preferências não mexem no que o texto lê
+    // (`display`, `visibility`, `white-space`, `vertical-align`); só a
+    // mídia mexe. A entrada cuja mídia ainda vale fica como está; as
+    // outras esperam conferência (no próximo `stats()` ou busca).
+    for (final e in _texts.values) {
+      if (!e.unchecked && !e.validity.isValidFor(environment)) {
+        e.unchecked = true;
+      }
+    }
     final note = _noteTarget;
     if (note != null) {
       final (_, c) = note;
@@ -626,6 +1047,10 @@ final class ChapterPipeline {
   Future<void> close() async {
     _retained.clear();
     _noteTarget = null;
+    _texts.clear();
+    _normalizedOrder.clear();
+    _textBytes = 0;
+    _normalizedBytes = 0;
     if (_ownsBook) await _book.close();
   }
 

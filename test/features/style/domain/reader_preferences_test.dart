@@ -16,6 +16,34 @@ const _escuro = ReaderTheme(
 );
 
 void main() {
+  group('ReaderTheme: cores de destaque', () {
+    test('o construtor sem elas continua valendo e deixa null', () {
+      expect(_claro.searchHighlight, isNull);
+      expect(_claro.speechHighlight, isNull);
+    });
+
+    test('mudar só uma delas muda == e hashCode', () {
+      const base = ReaderTheme(background: 1, text: 2, link: 3);
+      for (final o in const [
+        ReaderTheme(
+          background: 1,
+          text: 2,
+          link: 3,
+          searchHighlight: 0x80FF0000,
+        ),
+        ReaderTheme(
+          background: 1,
+          text: 2,
+          link: 3,
+          speechHighlight: 0x80FF0000,
+        ),
+      ]) {
+        expect(o, isNot(base));
+        expect(o.hashCode, isNot(base.hashCode));
+      }
+    });
+  });
+
   group('igualdade', () {
     test('mapas distintos de mesmo conteúdo são == e têm o mesmo hashCode', () {
       final a = ReaderPreferences(genericFamilies: {'serif': 'A', 'mono': 'B'});

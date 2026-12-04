@@ -45,6 +45,9 @@ const _required = <String>{
   'ReaderSelection', 'Highlight', 'HighlightStyle', 'ReaderNote',
   'NoteDetection', 'HighlightTapped', 'NoteTapped', 'InternalLinkTapped',
   'ExternalLinkTapped', 'GalleyNoteView',
+  // Busca e fala (7b)
+  'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
+  'SearchHit', 'Sentence', 'SentenceReader', 'GalleySearch',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo
@@ -189,6 +192,91 @@ void main() {
     ];
     for (final e in members) {
       expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
+  test('fala (7b): sentencesFrom no controller; Sentence e SentenceReader '
+      'sem construtor público', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final from = controller.methods.firstWhere(
+      (m) => m.name == 'sentencesFrom',
+    );
+    expect(from.metadata.hasExperimental, isFalse);
+    expect(from.returnType.getDisplayString(), 'Future<SentenceReader>');
+    for (final name in ['Sentence', 'SentenceReader']) {
+      final c = exported[name]! as InterfaceElement;
+      expect(c.constructors.where((k) => k.isPublic), isEmpty, reason: name);
+    }
+    final reader = exported['SentenceReader']! as InterfaceElement;
+    for (final name in ['next', 'dispose']) {
+      expect(reader.methods.where((m) => m.name == name), hasLength(1));
+    }
+    // `debugScannedUnits` é só leitura: o app não escreve nele.
+    expect(
+      reader.getters.where((g) => g.name == 'debugScannedUnits'),
+      hasLength(1),
+    );
+    expect(reader.setters.where((s) => s.isPublic), isEmpty);
+    final sentence = exported['Sentence']! as InterfaceElement;
+    expect(sentence.methods.where((m) => m.name == 'positionAt'), hasLength(1));
+  });
+
+  test('fala (7b): showSpoken e clearSpoken no controller', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final show = controller.methods.firstWhere((m) => m.name == 'showSpoken');
+    expect(show.returnType.getDisplayString(), 'Future<void>');
+    expect(
+      [for (final p in show.formalParameters) p.name],
+      ['start', 'end', 'follow'],
+    );
+    final follow = show.formalParameters.last;
+    expect(follow.isNamed, isTrue);
+    expect(follow.defaultValueCode, 'true');
+    final clear = controller.methods.firstWhere((m) => m.name == 'clearSpoken');
+    expect(clear.returnType.getDisplayString(), 'void');
+    for (final e in [show, clear]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
+  test('busca (7b): search, showSearchHit e clearSearchHighlight no '
+      'controller; GalleySearch sem construtor público', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final search = controller.methods.firstWhere((m) => m.name == 'search');
+    expect(search.returnType.getDisplayString(), 'GalleySearch');
+    final show = controller.methods.firstWhere(
+      (m) => m.name == 'showSearchHit',
+    );
+    expect(show.returnType.getDisplayString(), 'Future<void>');
+    final clear = controller.methods.firstWhere(
+      (m) => m.name == 'clearSearchHighlight',
+    );
+    for (final e in [search, show, clear]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+    final s = exported['GalleySearch']! as InterfaceElement;
+    expect(s.constructors.where((k) => k.isPublic), isEmpty);
+    final getters = {for (final g in s.getters) g.name: g};
+    expect(
+      getters['results']!.returnType.getDisplayString(),
+      'Stream<SearchHit>',
+    );
+    expect(
+      getters['progress']!.returnType.getDisplayString(),
+      'ValueListenable<SearchProgress>',
+    );
+    expect(
+      getters['done']!.returnType.getDisplayString(),
+      'Future<SearchSummary>',
+    );
+    expect(s.methods.where((m) => m.name == 'cancel'), hasLength(1));
+  });
+
+  test('ReaderTheme.searchHighlight e speechHighlight são int?', () {
+    final theme = exported['ReaderTheme']! as InterfaceElement;
+    for (final name in ['searchHighlight', 'speechHighlight']) {
+      final f = theme.fields.firstWhere((f) => f.name == name);
+      expect(f.type.getDisplayString(), 'int?', reason: name);
     }
   });
 

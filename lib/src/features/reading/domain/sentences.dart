@@ -1,0 +1,312 @@
+/// Segmentação de frases por regras, sem dependência (spec §7b, TTS):
+/// terminadores, fechamentos, abreviações por idioma e partição das frases
+/// longas para o limite dos motores de fala.
+library;
+
+import 'package:meta/meta.dart';
+
+/// Tamanho máximo de uma frase, em unidades UTF-16; acima dele a frase é
+/// partida (limite dos motores de TTS).
+const int kMaxSentenceChars = 300;
+
+/// Abreviações que não terminam frase, pela subtag primária do idioma.
+///
+/// A comparação é exata, com a palavra sem o ponto final (`e.g`, `z.B`
+/// guardam os pontos internos). Idioma ausente ou fora da lista usa a união
+/// de todas: juntar duas frases é melhor que partir num `Sr.`.
+const Map<String, Set<String>> kSentenceAbbreviations = {
+  'pt': {
+    'Sr', 'Sra', 'Srta', 'Dr', 'Dra', 'Prof', 'Profa', 'Exmo', 'Exma', //
+    'pág', 'págs', 'cap', 'fig', 'vol', 'núm', 'art', 'obs', 'aprox', 'tel',
+  },
+  'en': {
+    'Mr', 'Mrs', 'Ms', 'Dr', 'Prof', 'St', 'Jr', 'Sr', 'vs', 'e.g', 'i.e', //
+    'cf', 'Fig', 'No', 'Vol', 'pp',
+  },
+  'es': {'Sr', 'Sra', 'Srta', 'Dr', 'Dra', 'Ud', 'Uds', 'pág', 'núm'},
+  'fr': {'M', 'Mme', 'Mlle', 'Dr', 'Pr', 'p'},
+  'de': {'Hr', 'Fr', 'Dr', 'Prof', 'Nr', 'z.B', 'bzw', 'ca', 'S', 'vgl'},
+};
+
+/// A união de [kSentenceAbbreviations], para idioma ausente ou sem lista.
+final Set<String> _allAbbreviations = {
+  for (final set in kSentenceAbbreviations.values) ...set,
+};
+
+Set<String> _abbreviationsFor(String? language) {
+  if (language == null) return _allAbbreviations;
+  var end = language.length;
+  for (var i = 0; i < language.length; i++) {
+    final c = language.codeUnitAt(i);
+    if (c == 0x2D || c == 0x5F) {
+      end = i;
+      break;
+    }
+  }
+  final primary = language.substring(0, end).toLowerCase();
+  return kSentenceAbbreviations[primary] ?? _allAbbreviations;
+}
+
+/// A próxima frase de [text] a partir de [from], ou `null` se só restam
+/// brancos.
+///
+/// Pula os brancos (inclusive `\n`) a partir de [from]; `end` é exclusivo e
+/// não inclui brancos finais. Quebra em `\n`, e depois de um terminador
+/// (`.` `!` `?` `…` `...` `。` `！` `？` `؟` `۔`) seguido dos fechamentos
+/// (aspas, parênteses, colchetes e as unidades em que [isCloser] é
+/// verdadeiro, como a chamada de nota) e de branco ou fim; os terminadores
+/// de CJK quebram também sem branco depois. Não quebra num `.` depois de uma
+/// abreviação de [language] ou de uma inicial maiúscula, num `.` entre
+/// dígitos ou antes de `º`/`ª`, nem em reticências seguidas de branco e
+/// minúscula.
+///
+/// Uma frase com mais de [maxChars] unidades é partida no último `;`, senão
+/// `:`, `,` ou branco entre `maxChars ~/ 2` e `maxChars`; sem nenhum, em
+/// `maxChars`, recuando uma unidade para não cortar um par substituto.
+({int start, int end})? nextSentence(
+  String text,
+  int from, {
+  String? language,
+  int maxChars = kMaxSentenceChars,
+  bool Function(int offset)? isCloser,
+}) {
+  assert(maxChars >= 2, 'maxChars precisa de pelo menos duas unidades');
+  final n = text.length;
+  var start = from < 0 ? 0 : from;
+  while (start < n && _isSpace(text.codeUnitAt(start))) {
+    start++;
+  }
+  if (start >= n) return null;
+
+  final limit = start + maxChars;
+  Set<String>? abbreviations;
+  var i = start;
+  while (i < n) {
+    if (i >= limit) {
+      // Branco até a quebra de linha ou o fim: a frase termina em limit.
+      var j = i;
+      while (j < n && _isSpace(text.codeUnitAt(j)) && !_isLineBreak(text, j)) {
+        j++;
+      }
+      if (j >= n || _isLineBreak(text, j)) {
+        return (start: start, end: _trimEnd(text, start, i));
+      }
+      return _partition(text, start, maxChars);
+    }
+    final c = text.codeUnitAt(i);
+    if (_isLineBreak(text, i)) {
+      return (start: start, end: _trimEnd(text, start, i));
+    }
+    if (!_isTerminator(c)) {
+      i++;
+      continue;
+    }
+
+    // Sequência de terminadores (`?!`, `...`, `…`).
+    final runStart = i;
+    var dots = 0;
+    var strong = false;
+    var ellipsis = false;
+    var cjk = false;
+    while (i < n && _isTerminator(text.codeUnitAt(i))) {
+      final t = text.codeUnitAt(i);
+      if (t == 0x2E) {
+        dots++;
+      } else if (t == 0x2026) {
+        ellipsis = true;
+      } else {
+        strong = true;
+        if (t == 0x3002 || t == 0xFF01 || t == 0xFF1F) cjk = true;
+      }
+      i++;
+    }
+    if (dots >= 2) ellipsis = true;
+    final singleDot = dots == 1 && i - runStart == 1;
+
+    if (singleDot) {
+      final next = i < n ? text.codeUnitAt(i) : -1;
+      final prev = runStart > 0 ? text.codeUnitAt(runStart - 1) : -1;
+      if (next == 0xBA || next == 0xAA) continue;
+      if (_isDigit(prev) && _isDigit(next)) continue;
+      final word = _wordBefore(text, start, runStart);
+      if (word.isNotEmpty) {
+        if (_isIsolatedUpper(word)) continue;
+        abbreviations ??= _abbreviationsFor(language);
+        if (abbreviations.contains(word)) continue;
+      }
+    }
+
+    // Fechamentos depois do terminador.
+    while (i < n &&
+        (_isClosing(text.codeUnitAt(i)) || (isCloser?.call(i) ?? false))) {
+      i++;
+    }
+    final end = i;
+
+    final atBoundary = i >= n || _isSpace(text.codeUnitAt(i));
+    if (!atBoundary) {
+      if (cjk) return _finish(text, start, end, maxChars);
+      continue;
+    }
+
+    if (ellipsis && !strong && _lowercaseFollows(text, i)) continue;
+    return _finish(text, start, end, maxChars);
+  }
+  return _finish(text, start, n, maxChars);
+}
+
+({int start, int end}) _finish(String text, int start, int end, int max) {
+  final e = _trimEnd(text, start, end);
+  if (e - start > max) return _partition(text, start, max);
+  return (start: start, end: e);
+}
+
+/// Parte uma frase longa (M9): último `;`, `:`, `,` ou branco da janela
+/// `[max ~/ 2, max)`; sem nenhum, corta em `max` sem partir um par
+/// substituto.
+({int start, int end}) _partition(String text, int start, int max) {
+  final lo = start + max ~/ 2;
+  final hi = start + max; // exclusivo; hi <= text.length (frase passou dele)
+  var semicolon = -1, colon = -1, comma = -1, space = -1;
+  for (var p = lo; p < hi; p++) {
+    final c = text.codeUnitAt(p);
+    if (c == 0x3B || c == 0xFF1B) {
+      semicolon = p;
+    } else if (c == 0x3A || c == 0xFF1A) {
+      colon = p;
+    } else if (c == 0x2C || c == 0xFF0C || c == 0x3001 || c == 0x060C) {
+      comma = p;
+    } else if (_isSpace(c)) {
+      space = p;
+    }
+  }
+  final punct = semicolon >= 0
+      ? semicolon
+      : colon >= 0
+      ? colon
+      : comma;
+  if (punct >= 0) return (start: start, end: punct + 1);
+  if (space > start) {
+    final e = _trimEnd(text, start, space);
+    if (e > start) return (start: start, end: e);
+  }
+  var cut = hi;
+  if (cut < text.length &&
+      _isHighSurrogate(text.codeUnitAt(cut - 1)) &&
+      _isLowSurrogate(text.codeUnitAt(cut))) {
+    cut--;
+  }
+  return (start: start, end: cut);
+}
+
+/// A palavra logo antes do ponto em [dot]: unidades que não são branco nem
+/// pontuação de abertura ou fechamento, a partir de [floor].
+String _wordBefore(String text, int floor, int dot) {
+  var b = dot;
+  while (b > floor) {
+    final c = text.codeUnitAt(b - 1);
+    if (_isSpace(c) || _isClosing(c) || _isOpening(c)) break;
+    b--;
+  }
+  return text.substring(b, dot);
+}
+
+bool _isIsolatedUpper(String word) {
+  if (word.length != 1) return false;
+  return word.toUpperCase() == word && word.toLowerCase() != word;
+}
+
+/// Depois de [i] (um branco), sem quebra de linha, vem uma minúscula?
+bool _lowercaseFollows(String text, int i) {
+  final n = text.length;
+  while (i < n && _isSpace(text.codeUnitAt(i))) {
+    if (_isLineBreak(text, i)) return false;
+    i++;
+  }
+  if (i >= n) return false;
+  final c = text.codeUnitAt(i);
+  final ch = _isHighSurrogate(c) && i + 1 < n
+      ? text.substring(i, i + 2)
+      : String.fromCharCode(c);
+  return ch.toLowerCase() == ch && ch.toUpperCase() != ch;
+}
+
+int _trimEnd(String text, int start, int end) {
+  while (end > start && _isSpace(text.codeUnitAt(end - 1))) {
+    end--;
+  }
+  return end;
+}
+
+bool _isTerminator(int c) =>
+    c == 0x2E || // .
+    c == 0x21 || // !
+    c == 0x3F || // ?
+    c == 0x2026 || // …
+    c == 0x3002 || // 。
+    c == 0xFF01 || // ！
+    c == 0xFF1F || // ？
+    c == 0x061F || // ؟
+    c == 0x06D4; // ۔
+
+bool _isClosing(int c) =>
+    c == 0x22 || // "
+    c == 0x201D || // ”
+    c == 0x2019 || // ’
+    c == 0xBB || // »
+    c == 0x29 || // )
+    c == 0x5D || // ]
+    c == 0x300D || // 」
+    c == 0x300F || // 』
+    c == 0xFF09; // ）
+
+bool _isOpening(int c) =>
+    c == 0x27 || // '
+    c == 0x201C || // “
+    c == 0x2018 || // ‘
+    c == 0xAB || // «
+    c == 0x28 || // (
+    c == 0x5B || // [
+    c == 0x7B || // {
+    c == 0x300C || // 「
+    c == 0x300E || // 『
+    c == 0xFF08 || // （
+    c == 0xBF || // ¿
+    c == 0xA1 || // ¡
+    c == 0x2014 || // —
+    c == 0x2013; // –
+
+bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
+
+bool _isHighSurrogate(int c) => c >= 0xD800 && c <= 0xDBFF;
+
+bool _isLowSurrogate(int c) => c >= 0xDC00 && c <= 0xDFFF;
+
+bool _isLineBreak(String text, int i) {
+  final c = text.codeUnitAt(i);
+  return c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029;
+}
+
+/// `true` se [c] é branco para a segmentação (os brancos que
+/// [nextSentence] pula e apara, inclusive as quebras de linha).
+@internal
+bool isSentenceSpace(int c) => _isSpace(c);
+
+/// `true` se [c] quebra a linha para a segmentação (`\n`, `\r`, U+2028,
+/// U+2029).
+@internal
+bool isSentenceLineBreak(int c) =>
+    c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029;
+
+bool _isSpace(int c) =>
+    c == 0x20 ||
+    (c >= 0x09 && c <= 0x0D) ||
+    c == 0xA0 ||
+    c == 0x1680 ||
+    (c >= 0x2000 && c <= 0x200A) ||
+    c == 0x2028 ||
+    c == 0x2029 ||
+    c == 0x202F ||
+    c == 0x205F ||
+    c == 0x3000 ||
+    c == 0xFEFF;

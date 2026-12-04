@@ -269,4 +269,190 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });
+
+  testWidgets('fala: sentencesFrom, next, positionAt, dispose, showSpoken e '
+      'clearSpoken só pela API pública', (tester) async {
+    final book = (await tester.runAsync(_book))!;
+    final controller = GalleyController(
+      layout: const GalleyLayout(margins: PageInsets.all(24)),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(controller: controller),
+        ),
+      ),
+    );
+    for (var i = 0; i < 400 && controller.value.status is! ReaderReady; i++) {
+      if (i == 0) unawaited(controller.open(book));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.value.status, isA<ReaderReady>());
+
+    final SentenceReader reader = (await tester.runAsync(
+      () => controller.sentencesFrom(
+        controller.value.position!,
+        options: const SpeechOptions(readImageAlt: true),
+      ),
+    ))!;
+    final Sentence? maybe = await tester.runAsync<Sentence?>(reader.next);
+    final first = maybe!;
+    expect(first.text, 'Capítulo 0');
+    expect(first.language, 'pt-BR'); // o dc:language do livro
+    expect(first.positionAt(0), first.start);
+    expect(first.positionAt(first.text.length), first.end);
+    expect(first.start < first.end, isTrue);
+    final second = (await tester.runAsync(reader.next))!;
+    expect(second.text, startsWith('palavra palavra'));
+    // A frase já está na tela: só o destaque (sem virar); depois some.
+    await controller.showSpoken(first.start, first.end);
+    await controller.showSpoken(
+      second.positionAt(0),
+      second.positionAt(7),
+      follow: false,
+    );
+    expect(controller.value.page, 1);
+    controller.clearSpoken();
+    await tester.runAsync(reader.dispose);
+    expect(await tester.runAsync(reader.next), isNull);
+
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('busca: search, results, progress, done, cancel, '
+      'showSearchHit e clearSearchHighlight só pela API pública', (
+    tester,
+  ) async {
+    final book = (await tester.runAsync(_book))!;
+    final controller = GalleyController(
+      layout: const GalleyLayout(margins: PageInsets.all(24)),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(controller: controller),
+        ),
+      ),
+    );
+    for (var i = 0; i < 400 && controller.value.status is! ReaderReady; i++) {
+      if (i == 0) unawaited(controller.open(book));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.value.status, isA<ReaderReady>());
+
+    // "capitulo" acha "Capítulo" (caixa e acento ignorados).
+    final GalleySearch search = controller.search(
+      'capitulo',
+      options: const SearchOptions(highlightAll: true),
+    );
+    final ValueListenable<SearchProgress> progress = search.progress;
+    final hits = <SearchHit>[];
+    search.results.listen(hits.add);
+    SearchSummary? finished;
+    unawaited(search.done.then((s) => finished = s));
+    for (var i = 0; i < 400 && finished == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    final SearchSummary summary = finished!;
+    expect(summary.total, 2);
+    expect(summary.cancelled, isFalse);
+    expect(progress.value.chaptersDone, 2);
+    expect(hits.map((h) => h.spineIndex), [0, 1]);
+    expect(
+      hits.first.excerpt.substring(hits.first.matchStart, hits.first.matchEnd),
+      'Capítulo',
+    );
+    // O resultado do capítulo 0 já está na tela: só o destaque.
+    await controller.showSearchHit(hits.first);
+    expect(controller.value.chapter!.spineIndex, 0);
+    controller.clearSearchHighlight();
+
+    final again = controller.search('palavra');
+    again.cancel();
+    SearchSummary? cancelled;
+    unawaited(again.done.then((s) => cancelled = s));
+    await tester.pump();
+    expect(cancelled!.cancelled, isTrue);
+
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  test('tipos de busca e fala (7b)', () {
+    const options = SearchOptions(
+      matchCase: true,
+      matchDiacritics: true,
+      maxResults: 10,
+      highlightAll: true,
+    );
+    expect(options.maxResults, 10);
+    const progress = SearchProgress(
+      chaptersDone: 1,
+      chaptersTotal: 2,
+      found: 3,
+      truncated: false,
+    );
+    expect(progress.found, 3);
+    const summary = SearchSummary(total: 3, truncated: false, cancelled: true);
+    expect(summary.cancelled, isTrue);
+    const speech = SpeechOptions(
+      skipNotes: false,
+      skipRubyAnnotations: false,
+      readImageAlt: true,
+    );
+    expect(speech.readImageAlt, isTrue);
+    final hit = SearchHit(
+      start: const DocumentPosition(0, 1, 2),
+      end: const DocumentPosition(0, 1, 5),
+      spineIndex: 0,
+      chapter: ReaderChapter(
+        spineIndex: 0,
+        item: SpineItem(
+          item: ManifestItem(
+            id: 'c0',
+            path: 'ch0.xhtml',
+            mediaType: 'application/xhtml+xml',
+          ),
+        ),
+      ),
+      excerpt: 'um trecho',
+      matchStart: 3,
+      matchEnd: 8,
+    );
+    expect(hit.excerpt, 'um trecho');
+    expect(hit.matchEnd - hit.matchStart, 5);
+    const theme = ReaderTheme(
+      background: 0xFFFFFFFF,
+      text: 0xFF000000,
+      link: 0xFF0000EE,
+      searchHighlight: 0x80FF0000,
+      speechHighlight: 0x2000FF00,
+    );
+    expect(theme.searchHighlight, 0x80FF0000);
+    expect(theme.speechHighlight, 0x2000FF00);
+    expect(PageChangeOrigin.speech, isA<PageChangeOrigin>());
+  });
 }

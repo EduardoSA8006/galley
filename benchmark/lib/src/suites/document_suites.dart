@@ -22,8 +22,9 @@ const int kDenseXhtmlBytes = 256 * 1024;
 /// Tamanho do documento malformado sintético.
 const int _tolerantBytes = 256 * 1024;
 
-/// Trechos de prosa que dão corpo ao texto do XHTML sintético.
-const List<String> _prose = <String>[
+/// Trechos de prosa (pt-BR acentuada) que dão corpo ao texto do XHTML
+/// sintético; as suítes de leitura os usam como texto de busca.
+const List<String> kSyntheticProse = <String>[
   'A tipografia digital precisa equilibrar o tamanho da fonte, a largura da '
       'coluna e o espaçamento entre linhas para que a leitura longa seja '
       'confortável, mesmo em telas pequenas e com brilho variável ao longo '
@@ -67,9 +68,9 @@ Uint8List buildLargeXhtml(int targetBytes, {String head = ''}) {
       'Um parágrafo com <em class="e">ênfase</em>, <a href="#s${i + 1}" '
       'epub:type="noteref">um link</a> &amp; texto &eacute;pico número $i, '
       'com <span style="font-weight:bold">negrito</span> e mais palavras '
-      'para dar corpo ao texto corrido. ${_prose[i % 2]}</p>'
-      '<p>${_prose[(i + 1) % 2]} ${_prose[i % 2]}</p>'
-      '<p>${_prose[i % 2]} ${_prose[i % 2]} ${_prose[(i + 1) % 2]}</p>'
+      'para dar corpo ao texto corrido. ${kSyntheticProse[i % 2]}</p>'
+      '<p>${kSyntheticProse[(i + 1) % 2]} ${kSyntheticProse[i % 2]}</p>'
+      '<p>${kSyntheticProse[i % 2]} ${kSyntheticProse[i % 2]} ${kSyntheticProse[(i + 1) % 2]}</p>'
       '<p><ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby> e kanji $i.</p>'
       '<table class="t"><thead><tr><th>A</th><th>B</th><th>C</th></tr></thead>'
       '<tbody><tr><td>${i * 3}</td><td>${i * 7}</td><td>${i * 11}</td></tr>'

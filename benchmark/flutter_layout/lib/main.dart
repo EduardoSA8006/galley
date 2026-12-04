@@ -135,7 +135,15 @@ Future<int> _run(List<String> args) async {
 /// Roda um benchmark de render uma vez, com quadros de verdade.
 Future<int> _runRender(RenderBench bench) async {
   final clock = Stopwatch()..start();
-  final metrics = await bench.run(AppRenderHost(), const RenderParams());
+  final metrics = await bench.run(
+    AppRenderHost(),
+    RenderParams(
+      // O livro e o termo do `render/search-book` (o app não embute o corpus).
+      searchBookPath: Platform.environment['GALLEY_SEARCH_BOOK'],
+      searchTerm: Platform.environment['GALLEY_SEARCH_TERM'],
+      timeout: const Duration(minutes: 15),
+    ),
+  );
   clock.stop();
   stdout
     ..writeln('ns=${clock.elapsedMicroseconds * 1000}')

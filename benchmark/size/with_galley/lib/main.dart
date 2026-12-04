@@ -20,6 +20,15 @@ Future<void> main() async {
     controller = GalleyController(); // GALLEY
     await controller.open(book); // GALLEY
     result = '${book.metadata.title}'; // GALLEY
+    // A busca e as frases (TTS) entram no tamanho medido. // GALLEY
+    final search = controller.search('a'); // GALLEY
+    final sentences = await controller.sentencesFrom(
+      // GALLEY
+      const DocumentPosition(0, 0, 0), // GALLEY
+    ); // GALLEY
+    final first = await sentences.next(); // GALLEY
+    result =
+        '$result ${first?.text.length} ${(await search.done).total}'; // GALLEY
   } on Object catch (e) {
     result = '$e';
   }

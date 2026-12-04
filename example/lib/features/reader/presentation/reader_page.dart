@@ -8,6 +8,7 @@ import 'note_sheet.dart';
 import 'preferences_sheet.dart';
 import 'reader_bars.dart';
 import 'reader_providers.dart';
+import 'search_sheet.dart';
 import 'selection_menu.dart';
 import 'toc_sheet.dart';
 
@@ -146,8 +147,11 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                   child: GalleyReader(
                     controller: controller,
                     edgeTaps: const EdgeTapZones(),
-                    onTap: (_) =>
-                        ref.read(barsVisibleProvider.notifier).toggle(),
+                    onTap: (_) {
+                      // O resultado escolhido na busca some no próximo toque.
+                      controller.clearSearchHighlight();
+                      ref.read(barsVisibleProvider.notifier).toggle();
+                    },
                   ),
                 ),
                 SelectionMenu(controller: controller),
@@ -165,6 +169,9 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                 _openSheet(() => showTocSheet(context, controller: controller)),
             onPreferences: () =>
                 _openSheet(() => showPreferencesSheet(context)),
+            onSearch: () => _openSheet(
+              () => showSearchSheet(context, controller: controller),
+            ),
           ),
         ),
         Positioned(

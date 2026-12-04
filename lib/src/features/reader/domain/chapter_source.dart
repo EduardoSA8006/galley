@@ -15,6 +15,8 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
@@ -42,8 +44,9 @@ enum RestyleKind {
 }
 
 /// Tempo de um capítulo entregue (campo de depuração, para o benchmark da
-/// Task 24): o cálculo no worker e o tempo do envio do pedido ao worker até
-/// a resposta chegar no raiz (cálculo + cópia + desserialização).
+/// Task 24): a espera na fila, o cálculo no worker e o tempo do envio do
+/// pedido ao worker até a resposta chegar no raiz (cálculo + cópia +
+/// desserialização).
 final class ChapterTiming {
   /// Cria o registro.
   const ChapterTiming({
@@ -51,6 +54,8 @@ final class ChapterTiming {
     required this.styleEpoch,
     required this.workerMicros,
     required this.replyMicros,
+    this.queueMicros = 0,
+    this.priority = ChapterPriority.target,
   });
 
   /// Item do spine.
@@ -66,10 +71,19 @@ final class ChapterTiming {
   /// espera na fila.
   final int replyMicros;
 
+  /// Espera na fila do raiz, do pedido ao envio ao worker (µs): o quanto
+  /// o pedido esperou pelos que estavam à frente (e pelo em execução).
+  final int queueMicros;
+
+  /// A prioridade com que o pedido foi enviado ao worker (depois de
+  /// qualquer `focus`).
+  final ChapterPriority priority;
+
   @override
   String toString() =>
-      'ChapterTiming(spine $spine, época $styleEpoch, worker '
-      '$workerMicros µs, resposta $replyMicros µs)';
+      'ChapterTiming(spine $spine, época $styleEpoch, ${priority.name}, '
+      'fila $queueMicros µs, worker $workerMicros µs, resposta '
+      '$replyMicros µs)';
 }
 
 /// O fragmento de uma nota: a árvore de caixas só da subárvore da nota
@@ -164,6 +178,20 @@ abstract interface class ChapterSource {
   /// por item, em ordem de chegada; fecha depois do último. Um capítulo
   /// ilegível dá uma estatística vazia.
   Stream<(int, ChapterStats)> stats();
+
+  /// Busca [query] em cada item do spine, em `background`: um pedido por
+  /// capítulo, com até `options.maxResults + 1` resultados cada (o `+ 1`
+  /// diz se há mais), emitidos **em ordem de spine** (o que chega fora de
+  /// ordem espera). Os pedidos entram na fila à frente das estatísticas
+  /// ainda pendentes; um pedido `target` espera no máximo a busca de um
+  /// capítulo.
+  ///
+  /// Cada chamada tem um `token` próprio (o de cada resultado). Um capítulo
+  /// ilegível, ou cujo pedido se perdeu numa queda não fatal do worker, dá
+  /// um resultado vazio; uma falha fatal (ou o [dispose]) sai como erro e
+  /// fecha o fluxo. Cancelar a assinatura tira da fila os pedidos ainda
+  /// pendentes, e a resposta do pedido em execução é descartada.
+  Stream<ChapterSearchResult> search(String query, SearchOptions options);
 
   /// Os idiomas declarados no capítulo [spine] e o do livro.
   Future<Set<String>> languages(int spine);

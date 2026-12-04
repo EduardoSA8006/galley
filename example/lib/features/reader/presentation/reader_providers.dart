@@ -6,12 +6,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
 
 import '../data/book_repository.dart';
+import '../data/flutter_tts_engine.dart';
 import '../domain/reader_settings.dart';
 import '../domain/saved_highlight.dart';
+import '../domain/speech_engine.dart';
 
 /// Repositório de livros.
 final bookRepositoryProvider = Provider<BookRepository>(
   (ref) => const BookRepository(),
+);
+
+/// O motor de voz (os testes o trocam por um falso).
+final speechEngineProvider = Provider<SpeechEngine>(
+  (ref) => FlutterTtsEngine(),
+);
+
+/// Se há motor de voz nesta plataforma (esconde o botão de ler).
+final speechAvailableProvider = FutureProvider<bool>(
+  (ref) => ref.watch(speechEngineProvider).available,
 );
 
 /// O livro embutido, aberto uma vez e fechado quando o provedor morre.

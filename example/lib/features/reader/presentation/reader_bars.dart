@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'read_aloud_controller.dart';
 import 'reader_providers.dart';
 
 /// Texto do indicador de página: "página ~N de ~T" enquanto o número é
@@ -53,6 +56,7 @@ class ReaderTopBar extends ConsumerWidget {
     required this.controller,
     required this.onToc,
     required this.onPreferences,
+    required this.onSearch,
   });
 
   /// Controller do leitor (o título do capítulo vem do estado).
@@ -64,9 +68,14 @@ class ReaderTopBar extends ConsumerWidget {
   /// Abre o painel de preferências.
   final VoidCallback onPreferences;
 
+  /// Abre a busca no livro.
+  final VoidCallback onSearch;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final book = ref.watch(bookProvider).value;
+    final canSpeak = ref.watch(speechAvailableProvider).value ?? false;
+    final reading = ref.watch(readAloudProvider.select((s) => s.active));
     return _BarFrame(
       child: SafeArea(
         bottom: false,
@@ -90,6 +99,22 @@ class ReaderTopBar extends ConsumerWidget {
                   ),
                 ),
               ),
+              IconButton(
+                key: const Key('reader-search'),
+                tooltip: 'Buscar',
+                icon: const Icon(Icons.search),
+                onPressed: onSearch,
+              ),
+              if (canSpeak)
+                IconButton(
+                  key: const Key('reader-read-aloud'),
+                  tooltip: reading ? 'Parar' : 'Ler em voz alta',
+                  icon: Icon(reading ? Icons.stop : Icons.record_voice_over),
+                  onPressed: () {
+                    final reader = ref.read(readAloudProvider.notifier);
+                    unawaited(reading ? reader.stop() : reader.start());
+                  },
+                ),
               IconButton(
                 key: const Key('reader-toc'),
                 tooltip: 'Sumário',
