@@ -110,6 +110,8 @@ class _InicialState extends State<_Inicial> {
     // em `text-stable` em todos os hosts): o leitor aparece no mesmo quadro.
     Navigator.of(context).push(
       PageRouteBuilder<void>(
+        // Opaca: a tela inicial deixa de ser construída e pintada sob o leitor.
+        opaque: true,
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
         pageBuilder: (_, _, _) => Scaffold(

@@ -80,6 +80,10 @@ void main() {
     )!;
     expect(rota.transitionDuration, Duration.zero);
     expect(rota.reverseTransitionDuration, Duration.zero);
+    expect(rota.opaque, isTrue);
+    // A tela inicial fica fora de cena (não construída/pintada).
+    expect(find.byKey(const Key('abrir')), findsNothing);
+    expect(find.byKey(const Key('abrir'), skipOffstage: false), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pump();
