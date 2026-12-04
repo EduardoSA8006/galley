@@ -11,7 +11,7 @@ com as opções padrão. O pacote só tem rolagem contínua: `mode: paginated` m
 
 Fora da caixa o build falha: o `flutter_html` 3.0.0 usa `package:html/src/query_selector.dart`
 (API privada) e o `html` 0.15.6+ removeu `matches` (log em `builds/epub_view-default.log`).
-O host declara `html: '>=0.15.5 <0.15.6'` direto no `pubspec.yaml`, dentro da faixa que
-`flutter_html` (`^0.15.5`) e `epub_view` (`^0.15.4`) declaram; resolve para 0.15.5+1.
+O host declara `html: '>=0.15.5 <0.15.7'` direto no `pubspec.yaml`, dentro da faixa que
+`flutter_html` (`^0.15.5`) e `epub_view` (`^0.15.4`) declaram; resolve para 0.15.6.
 Sem `dependency_overrides`, fork ou patch. Os dois fatos (`outOfTheBox` e `constraints`)
 entram em `builds/epub_view.json` via `build-notes.json`.
