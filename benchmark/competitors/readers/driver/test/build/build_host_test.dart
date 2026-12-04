@@ -252,4 +252,45 @@ void main() {
     expect(r.ok, isFalse);
     expect(r.reason, startsWith('build: exit 1'));
   });
+
+  group('build-notes.json', () {
+    Future<ProcessResult> fake(
+      String exe,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      if (args.first == 'build') {
+        File(p.join(host, arm64ApkPath))
+          ..createSync(recursive: true)
+          ..writeAsBytesSync([1]);
+      }
+      return ok('{"frameworkVersion":"3.50.1","dartSdkVersion":"3.14.0"}');
+    }
+
+    test('notas do host entram no JSON sem sobrescrever o resultado', () async {
+      File(p.join(host, 'build-notes.json')).writeAsStringSync(
+        jsonEncode({
+          'outOfTheBox': {'ok': false, 'error': 'x'},
+          'constraints': {'html': '<0.15.6', 'reason': 'y'},
+          'ok': false,
+        }),
+      );
+      await buildHost('demo', run: fake, outDir: out, hostPath: host);
+      final j = jsonDecode(
+        File(p.join(out, 'demo.json')).readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect((j['outOfTheBox'] as Map)['ok'], isFalse);
+      expect((j['constraints'] as Map)['html'], '<0.15.6');
+      expect(j['ok'], isTrue);
+    });
+
+    test('sem notas o JSON não ganha chaves extras', () async {
+      await buildHost('demo', run: fake, outDir: out, hostPath: host);
+      final j = jsonDecode(
+        File(p.join(out, 'demo.json')).readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(j.containsKey('outOfTheBox'), isFalse);
+      expect(j.containsKey('constraints'), isFalse);
+    });
+  });
 }

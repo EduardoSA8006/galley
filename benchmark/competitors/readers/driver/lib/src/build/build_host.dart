@@ -58,6 +58,7 @@ final class BuildResult {
     required this.apkSha256,
     required this.durationS,
     this.nativeDependencies = const {},
+    this.notes = const {},
   });
 
   final String host;
@@ -83,19 +84,31 @@ final class BuildResult {
   /// não declara grupos ou o build falhou.
   final Map<String, Object?> nativeDependencies;
 
-  Map<String, Object?> toJson() => {
-    'host': host,
-    'flutter': flutter,
-    'dart': dart,
-    'toolchain': toolchain?.toJson(),
-    'config': config,
-    'ok': ok,
-    'reason': reason,
-    'apk': apk,
-    'apkSha256': apkSha256,
-    'durationS': double.parse(durationS.toStringAsFixed(1)),
-    if (nativeDependencies.isNotEmpty) 'nativeDependencies': nativeDependencies,
-  };
+  /// Fatos registrados à mão em `<host>/build-notes.json` (ex.: `outOfTheBox`
+  /// e `constraints` do `epub_view`); entram no JSON ao final, sem sobrescrever
+  /// as chaves do próprio resultado.
+  final Map<String, Object?> notes;
+
+  Map<String, Object?> toJson() {
+    final json = <String, Object?>{
+      'host': host,
+      'flutter': flutter,
+      'dart': dart,
+      'toolchain': toolchain?.toJson(),
+      'config': config,
+      'ok': ok,
+      'reason': reason,
+      'apk': apk,
+      'apkSha256': apkSha256,
+      'durationS': double.parse(durationS.toStringAsFixed(1)),
+      if (nativeDependencies.isNotEmpty)
+        'nativeDependencies': nativeDependencies,
+    };
+    for (final e in notes.entries) {
+      json.putIfAbsent(e.key, () => e.value);
+    }
+    return json;
+  }
 }
 
 /// Compila o host em release (`flutter build apk --release --split-per-abi
@@ -206,6 +219,7 @@ Future<BuildResult> buildHost(
   }
 
   final (toolchain, config) = _readToolchain(host);
+  final notes = _readNotes(host);
   final result = BuildResult(
     host: id,
     flutter: flutterVersion,
@@ -218,6 +232,7 @@ Future<BuildResult> buildHost(
     apkSha256: apkSha,
     durationS: sw.elapsedMilliseconds / 1000,
     nativeDependencies: native,
+    notes: notes,
   );
 
   File(p.join(out, '$id.json')).writeAsStringSync(
@@ -230,6 +245,20 @@ Future<BuildResult> buildHost(
     logFile.writeAsStringSync(log.toString());
   }
   return result;
+}
+
+/// Lê `<host>/build-notes.json` (opcional): objeto JSON de fatos registrados
+/// à mão. Ausente ou inválido vira vazio.
+Map<String, Object?> _readNotes(String host) {
+  final f = File(p.join(host, 'build-notes.json'));
+  if (!f.existsSync()) return const {};
+  try {
+    final j = jsonDecode(f.readAsStringSync());
+    if (j is Map<String, Object?>) return j;
+  } on FormatException {
+    // notas ilegíveis não derrubam o build
+  }
+  return const {};
 }
 
 String _failureSummary(ProcessResult r) {

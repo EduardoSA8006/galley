@@ -1,0 +1,11 @@
+{
+  "outOfTheBox": {
+    "ok": false,
+    "error": "flutter_html-3.0.0/lib/src/tree/styled_element.dart:31:17: Error: Method not found: 'matches'. (html 0.15.7 resolvido)",
+    "log": "builds/epub_view-default.log"
+  },
+  "constraints": {
+    "html": ">=0.15.5 <0.15.6",
+    "reason": "O flutter_html 3.0.0 importa package:html/src/query_selector.dart (API privada) e o html 0.15.6+ removeu matches. Restrição direta dentro da faixa declarada por flutter_html (^0.15.5) e epub_view (^0.15.4); sem dependency_overrides, fork ou patch."
+  }
+}

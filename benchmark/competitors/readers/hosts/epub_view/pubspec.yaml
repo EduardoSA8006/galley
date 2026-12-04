@@ -32,6 +32,9 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   epub_view: 3.3.0
+  # Restrição direta dentro da faixa declarada (html ^0.15.4 / ^0.15.5): o html 0.15.6+
+  # removeu a API privada que o flutter_html 3.0.0 usa. Ver README.
+  html: '>=0.15.5 <0.15.6'
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
