@@ -63,8 +63,40 @@ void main() {
     _simulaCanal(autoOpen: true);
     await _abre(tester);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(BaselineReaderPage), findsOneWidget);
+  });
+
+  testWidgets('abrir: rota sem transição e leitor no primeiro quadro', (
+    tester,
+  ) async {
+    _simulaCanal();
+    await _abre(tester);
+    await tester.tap(find.byKey(const Key('abrir')));
+    await tester.pump(); // um único pump, sem pumpAndSettle
+    expect(find.byType(BaselineReaderPage), findsOneWidget);
+
+    final rota = ModalRoute.of(
+      tester.element(find.byType(BaselineReaderPage)),
+    )!;
+    expect(rota.transitionDuration, Duration.zero);
+    expect(rota.reverseTransitionDuration, Duration.zero);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byType(BaselineReaderPage), findsNothing);
+  });
+
+  testWidgets('modo inválido falha alto', (tester) async {
+    _simulaCanal(mode: 'paginado');
+    final erro = await tester.runAsync(() async {
+      try {
+        await readLaunch();
+        return null;
+      } on ArgumentError catch (e) {
+        return e;
+      }
+    });
+    expect(erro, isA<ArgumentError>());
   });
 
   testWidgets('mode delay: texto ausente aos 499 ms e presente aos 500 ms', (

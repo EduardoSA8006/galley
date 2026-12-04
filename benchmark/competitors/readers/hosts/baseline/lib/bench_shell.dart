@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Casca comum dos hosts do comparativo. Este arquivo é idêntico, byte a
-/// byte, em todos os hosts (a Task 16 confere); só `reader_page.dart` muda.
+/// byte, em todos os hosts (o teste de consistência da Task 16 confere); só `reader_page.dart` muda.
 
 /// Modo de execução pedido pelo driver (extra `mode` da intent).
 enum BenchMode { paginated, scroll, delay, blank }
@@ -38,10 +38,8 @@ Future<BenchLaunch> readLaunch() async {
   final modo = args?['mode'] as String?;
   return BenchLaunch(
     book: args?['book'] as String?,
-    mode: BenchMode.values.firstWhere(
-      (m) => m.name == modo,
-      orElse: () => BenchMode.paginated,
-    ),
+    // Só a ausência do modo cai no padrão; valor inválido falha alto.
+    mode: modo == null ? BenchMode.paginated : BenchMode.values.byName(modo),
     autoOpen: (args?['autoOpen'] as bool?) ?? false,
     filesDir: (args?['filesDir'] as String?) ?? '',
   );
@@ -108,9 +106,13 @@ class _InicialState extends State<_Inicial> {
   }
 
   void _abrir() {
+    // Sem transição de rota (o padrão do Android leva 450 ms e poria um piso
+    // em `text-stable` em todos os hosts): o leitor aparece no mesmo quadro.
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
+      PageRouteBuilder<void>(
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder: (_, _, _) => Scaffold(
           backgroundColor: widget.background,
           body: widget.reader(widget.launch),
         ),

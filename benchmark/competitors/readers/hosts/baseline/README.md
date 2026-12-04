@@ -1,17 +1,6 @@
 # baseline
 
-A new Flutter project.
+Host de referência do comparativo de leitores EPUB: a casca comum (`lib/bench_shell.dart`) sem leitor.
+O `reader_page.dart` só oferece os modos `blank` e `delay` (calibração de 500 ms).
 
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+A rota do leitor não aplica `SafeArea`: cada leitor trata os insets como quiser (a ROI da medição exclui a barra de status).
