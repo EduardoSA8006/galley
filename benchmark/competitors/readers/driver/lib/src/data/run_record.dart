@@ -87,35 +87,4 @@ final class RunRecord {
   final int? battLevel;
   final bool? charging;
   final DateTime timestamp;
-
-  /// Cópia com campos trocados (usada pelo `analyze` ao reanalisar).
-  RunRecord copyWith({
-    double? value,
-    bool clearValue = false,
-    bool? valid,
-    String? invalidReason,
-    bool clearInvalidReason = false,
-  }) => RunRecord(
-    session: session,
-    round: round,
-    orderPos: orderPos,
-    reader: reader,
-    readerVersion: readerVersion,
-    book: book,
-    scenario: scenario,
-    metric: metric,
-    value: clearValue ? null : (value ?? this.value),
-    unit: unit,
-    runId: runId,
-    valid: valid ?? this.valid,
-    invalidReason: clearInvalidReason
-        ? null
-        : (invalidReason ?? this.invalidReason),
-    cpuTempStart: cpuTempStart,
-    cpuTempEnd: cpuTempEnd,
-    battTempStart: battTempStart,
-    battLevel: battLevel,
-    charging: charging,
-    timestamp: timestamp,
-  );
 }

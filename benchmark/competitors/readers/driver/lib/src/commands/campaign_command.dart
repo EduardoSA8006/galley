@@ -102,9 +102,16 @@ final class _FreezeCommand extends _CampaignSub {
     argParser
       ..addOption(
         'commit',
-        help: 'Commit do Galley medido (tag bench-competitors-<data>).',
+        help:
+            'Commit que congela campaign.yaml e calibration.json '
+            '(Task 18, Step 10); não é o commit medido do Galley.',
         mandatory: true,
       )
+      ..addOption(
+        'galley-commit',
+        help: 'Commit medido do Galley (o da tag bench-competitors-<data>).',
+      )
+      ..addOption('galley-tag', help: 'Tag bench-competitors-<data>.')
       ..addOption(
         'builds',
         help: 'Pasta com os <host>.json do build (e o toolchain.json).',
@@ -126,10 +133,11 @@ final class _FreezeCommand extends _CampaignSub {
     if (!File(infoPath).existsSync()) {
       throw CommandFailure('$infoPath não existe; rode `campaign init` antes.');
     }
-    final calibration = File(p.join(campaignDir, 'calibration.json'));
+    final calibration = File(p.join(readers, 'calibration.json'));
     if (!calibration.existsSync()) {
       throw CommandFailure(
-        '${calibration.path} não existe; congele depois da calibração.',
+        '${calibration.path} não existe; congele depois da calibração '
+        '(Task 18).',
       );
     }
     final buildsDirectory = Directory(buildsPath);
@@ -137,6 +145,8 @@ final class _FreezeCommand extends _CampaignSub {
       throw CommandFailure('$buildsPath não existe.');
     }
 
+    final galleyCommit = argResults!['galley-commit'] as String?;
+    final galleyTag = argResults!['galley-tag'] as String?;
     final cfg = loadConfig();
     final info = CampaignInfo.load(infoPath);
     final frozen = FrozenInputs(
@@ -187,8 +197,27 @@ final class _FreezeCommand extends _CampaignSub {
       }
     }
 
+    final alreadyFrozen = info.frozen != null;
+    if (alreadyFrozen && !_sameMap(info.apkSha256, apk)) {
+      throw const CommandFailure(
+        'campaign.json já está congelado com outros APKs (apkSha256); '
+        'recusado.',
+      );
+    }
+    if ((galleyCommit != null &&
+            info.galleyCommit != null &&
+            info.galleyCommit != galleyCommit) ||
+        (galleyTag != null &&
+            info.galleyTag != null &&
+            info.galleyTag != galleyTag)) {
+      throw const CommandFailure(
+        'galleyCommit/galleyTag já gravados com outros valores; recusado.',
+      );
+    }
+
     info
-      ..galleyCommit = commit
+      ..galleyCommit = galleyCommit ?? info.galleyCommit
+      ..galleyTag = galleyTag ?? info.galleyTag
       ..frozen = frozen
       ..apkSha256.clear()
       ..apkSha256.addAll(apk)
@@ -203,6 +232,9 @@ final class _FreezeCommand extends _CampaignSub {
     );
     return 0;
   }
+
+  bool _sameMap(Map<String, String> a, Map<String, String> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 
   String _sha(File f) => sha256.convert(f.readAsBytesSync()).toString();
 }

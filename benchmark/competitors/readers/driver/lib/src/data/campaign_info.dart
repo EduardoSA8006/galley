@@ -24,7 +24,7 @@ final class SessionInfo {
     required this.startedAt,
     this.endedAt,
     this.rest,
-    this.conditions = const {},
+    this.conditions = const <String, Object?>{},
   });
 
   factory SessionInfo.fromJson(Map<String, Object?> j) => SessionInfo(
@@ -37,7 +37,7 @@ final class SessionInfo {
     rest: j['rest'] == null
         ? null
         : RestBaseline.fromJson((j['rest']! as Map).cast<String, Object?>()),
-    conditions: ((j['conditions'] ?? const {}) as Map).cast<String, String>(),
+    conditions: ((j['conditions'] ?? const {}) as Map).cast<String, Object?>(),
   );
 
   final int n;
@@ -51,7 +51,7 @@ final class SessionInfo {
   final RestBaseline? rest;
 
   /// Instantâneo das condições do aparelho no início da sessão.
-  final Map<String, String> conditions;
+  final Map<String, Object?> conditions;
 
   Map<String, Object?> toJson() => {
     'n': n,

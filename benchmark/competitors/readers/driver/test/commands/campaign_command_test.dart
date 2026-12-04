@@ -45,7 +45,7 @@ void main() {
     await runner.run(['campaign', 'init', '--campaign', campaign]);
   }
 
-  Future<void> freeze(String commit) async {
+  Future<void> freeze(String commit, {List<String> extra = const []}) async {
     await runner.run([
       'campaign',
       'freeze',
@@ -55,6 +55,7 @@ void main() {
       commit,
       '--builds',
       builds.path,
+      ...extra,
     ]);
   }
 
@@ -75,9 +76,8 @@ void main() {
     writeBuild('cosmos_epub', ok: false);
     File(p.join(builds.path, 'toolchain.json'))
         .writeAsStringSync(jsonEncode({'flutter': '3.50.1'}));
-    final calibration = File(
-      p.join(root.path, 'results', campaign, 'calibration.json'),
-    )..writeAsStringSync('{"ok":true}');
+    final calibration = File(p.join(root.path, 'calibration.json'))
+      ..writeAsStringSync('{"ok":true}');
 
     await freeze('abc123');
 
@@ -90,7 +90,9 @@ void main() {
     expect(info.buildFailures.single.host, 'cosmos_epub');
     expect(info.buildFailures.single.reason, 'dart-aot-64917');
     expect(info.buildFailures.single.log, 'cosmos_epub.log');
-    expect(info.galleyCommit, 'abc123');
+    // --commit é o commit dos limiares, não o medido do Galley.
+    expect(info.galleyCommit, isNull);
+    expect(info.galleyTag, isNull);
     expect(info.toolchain['flutter'], '3.50.1');
     expect(info.frozen!.commit, 'abc123');
     expect(info.frozen!.thresholdsSha256, cfg.thresholdsSha256());
@@ -98,8 +100,30 @@ void main() {
     expect(info.frozen!.calibrationSha256, hasLength(64));
     expect(calibration.existsSync(), isTrue);
 
-    // Mesmos valores: idempotente.
-    await freeze('abc123');
+    // Mesmos valores: idempotente; as flags do Galley medido entram à parte.
+    await freeze(
+      'abc123',
+      extra: [
+        '--galley-commit',
+        'meas1',
+        '--galley-tag',
+        'bench-competitors-x',
+      ],
+    );
+    final tagged = CampaignInfo.load(infoPath());
+    expect(tagged.galleyCommit, 'meas1');
+    expect(tagged.galleyTag, 'bench-competitors-x');
+    expect(tagged.frozen!.commit, 'abc123');
+    await expectLater(
+      freeze('abc123', extra: ['--galley-commit', 'outro']),
+      throwsA(isA<CommandFailure>()),
+    );
+    // APK diferente depois de congelado: recusa.
+    File(p.join(builds.path, 'galley.json')).writeAsStringSync(
+      jsonEncode({'host': 'galley', 'ok': true, 'apkSha256': 'trocado'}),
+    );
+    await expectLater(freeze('abc123'), throwsA(isA<CommandFailure>()));
+    writeBuild('galley', ok: true);
     // Outro commit: recusa.
     await expectLater(freeze('def456'), throwsA(isA<CommandFailure>()));
     expect(CampaignInfo.load(infoPath()).frozen!.commit, 'abc123');

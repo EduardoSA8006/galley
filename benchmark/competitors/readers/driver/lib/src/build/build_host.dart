@@ -136,12 +136,12 @@ Future<BuildResult> buildHost(
       // versão ilegível não derruba o build; fica `null` no registro
     }
   } else {
-    reason = 'flutter-version: ${_lastLine(version)}';
+    reason = 'flutter-version: ${_failureSummary(version)}';
   }
 
   if (reason == null) {
     final pub = await step('dependências', const ['pub', 'get']);
-    if (pub.exitCode != 0) reason = 'pub-get: ${_lastLine(pub)}';
+    if (pub.exitCode != 0) reason = 'pub-get: ${_failureSummary(pub)}';
   }
 
   if (reason == null) {
@@ -156,7 +156,7 @@ Future<BuildResult> buildHost(
     if (build.exitCode != 0) {
       reason = '${build.stdout}\n${build.stderr}'.contains('linearscan.cc')
           ? dartAotBugReason
-          : 'build: ${_lastLine(build)}';
+          : 'build: ${_failureSummary(build)}';
     }
   }
   sw.stop();
@@ -199,16 +199,22 @@ Future<BuildResult> buildHost(
   return result;
 }
 
-String _lastLine(ProcessResult r) {
+String _failureSummary(ProcessResult r) {
   final lines = '${r.stderr}\n${r.stdout}'
       .split('\n')
       .map((l) => l.trim())
       .where((l) => l.isNotEmpty)
       .toList();
   if (lines.isEmpty) return 'exit ${r.exitCode}';
-  final line = lines.first.length > 200
-      ? lines.first.substring(0, 200)
-      : lines.first;
+  // Prefere a linha que o Gradle/Flutter marca como causa; senão a primeira.
+  final cause = lines.firstWhere(
+    (l) =>
+        l.startsWith('FAILURE:') ||
+        l.contains('Error:') ||
+        l.contains('error:'),
+    orElse: () => lines.first,
+  );
+  final line = cause.length > 200 ? cause.substring(0, 200) : cause;
   return 'exit ${r.exitCode}: $line';
 }
 
