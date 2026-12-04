@@ -815,6 +815,7 @@ final class _TextBuilder {
 
   void _boundary() {
     _spaceNode = -1;
+    _spaceLangSet = false;
     _afterSpace = true;
     _pendingBreak = true;
   }
@@ -853,6 +854,7 @@ final class _TextBuilder {
 
   void _lineBreak(int br) {
     _spaceNode = -1;
+    _spaceLangSet = false;
     _beforeContent(br, -1);
     _append('\n', br, -1);
     _afterSpace = true;
@@ -875,6 +877,7 @@ final class _TextBuilder {
       if (_spaceLangSet) {
         // O idioma mudou depois do espaço: ele é do idioma de onde nasceu.
         final current = _lang;
+        _spaceLangSet = false;
         _setLang(_spaceLang);
         _append(' ', node, _spaceOffset);
         _setLang(current);
@@ -910,13 +913,13 @@ final class _TextBuilder {
       if (space != _Space.preserve && _isCollapsible(c)) {
         if (c == 0x0A && space == _Space.preLine) {
           _spaceNode = -1;
+          _spaceLangSet = false;
           _beforeContent(n, i);
           _append('\n', n, i);
           _afterSpace = true;
         } else if (!_afterSpace) {
           _spaceNode = n;
           _spaceOffset = i;
-          _spaceLangSet = false;
           _afterSpace = true;
         }
         i++;
