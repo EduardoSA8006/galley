@@ -1,0 +1,72 @@
+$ flutter --version --machine   # versão
+{
+  "frameworkVersion": "3.50.1",
+  "channel": "stable",
+  "repositoryUrl": "https://github.com/flutter/flutter.git",
+  "frameworkRevision": "ae9b586f34a8443573f82ef57c3bf914a908cbf7",
+  "frameworkCommitDate": "2026-11-18 17:01:07 -0800",
+  "engineRevision": "4d35714800b9266b6693a58e1225ecd7e9e45ed7",
+  "engineCommitDate": "2026-11-18 01:50:07.000Z",
+  "engineContentHash": "51379e6df48ea8ee7205623b90fe66491cad8df3",
+  "engineBuildDate": "2026-11-18 03:29:07.499",
+  "dartSdkVersion": "3.14.0",
+  "devToolsVersion": "2.61.0",
+  "flutterVersion": "3.50.1",
+  "flutterRoot": "/home/eduardo8006/develop/flutter"
+}
+
+
+# exit 0
+$ flutter pub get   # dependências
+Resolving dependencies...
+Downloading packages...
+  archive 3.6.1 (4.7.1 available)
+  equatable 2.1.0 (3.0.0 available)
+  image 3.3.0 (4.13.1 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  test_api 0.7.14 (0.7.15 available)
+  xml 6.6.1 (7.2.0 available)
+Got dependencies!
+6 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+
+
+# exit 0
+$ flutter build apk --release --split-per-abi --target-platform android-arm64   # build
+Running Gradle task 'assembleRelease'...                        
+Running Gradle task 'assembleRelease'...                           43,2s
+
+Warning: Flutter support for your project's Gradle version (9.3.1) will soon be dropped. Please upgrade your Gradle version to a version of at least 9.5.0 soon.
+Alternatively, use the flag "--android-skip-build-dependency-validation" to bypass this check.
+
+Potential fix: Your project's gradle version is typically defined in the gradle wrapper file. By default, this can be found at /home/eduardo8006/Documentos/projetos/galley/.claude/worktrees/agent-a30430ddf11fe7c1c/benchmark/competitors/readers/hosts/epub_view/android/gradle/wrapper/gradle-wrapper.properties. 
+For more information, see https://docs.gradle.org/current/userguide/gradle_wrapper.html.
+
+Warning: Flutter support for your project's Android Gradle Plugin version (Android Gradle Plugin version 9.1.1) will soon be dropped. Please upgrade your Android Gradle Plugin version to a version of at least Android Gradle Plugin version 9.3.1 soon.
+Alternatively, use the flag "--android-skip-build-dependency-validation" to bypass this check.
+
+Potential fix: Your project's AGP version is typically defined in the plugins block of the `settings.gradle` file (/home/eduardo8006/Documentos/projetos/galley/.claude/worktrees/agent-a30430ddf11fe7c1c/benchmark/competitors/readers/hosts/epub_view/android/settings.gradle), by a plugin with the id of com.android.application. 
+If you don't see a plugins block, your project was likely created with an older template version. In this case it is most likely defined in the top-level build.gradle file (/home/eduardo8006/Documentos/projetos/galley/.claude/worktrees/agent-a30430ddf11fe7c1c/benchmark/competitors/readers/hosts/epub_view/android/build.gradle) by the following line in the dependencies block of the buildscript: "classpath 'com.android.tools.build:gradle:<version>'".
+
+../../../../../../../../../../../.pub-cache/hosted/pub.dev/flutter_html-3.0.0/lib/src/tree/styled_element.dart:31:17: Error: Method not found: 'matches'.
+      return qs.matches(element, selector);
+                ^^^^^^^
+Target kernel_snapshot_program failed: Exception
+
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileFlutterBuildRelease'.
+> Process 'command '/home/eduardo8006/develop/flutter/bin/flutter'' finished with non-zero exit value 1
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 42s
+Gradle task assembleRelease failed with exit code 1
+
+# exit 1
