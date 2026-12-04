@@ -39,6 +39,10 @@ data_sources {
       ftrace_events: "power/cpu_frequency"
       ftrace_events: "power/cpu_idle"
       ftrace_events: "ftrace/print"
+      # Nome dos processos criados durante o trace (abertura fria, renderer
+      # da WebView) sem depender só da raspagem do process_stats.
+      ftrace_events: "task/task_newtask"
+      ftrace_events: "task/task_rename"
       atrace_categories: "gfx"
       atrace_categories: "view"
       atrace_categories: "input"

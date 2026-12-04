@@ -1,7 +1,14 @@
 -- Plano B das apresentações (spec §10.4, I6): para quando a SurfaceView do
 -- Flutter (que não manda FrameTimelineInfo) não aparece, ou aparece mal, no
 -- FrameTimeline. Mesma saída do layers.sql sem as colunas do FrameTimeline:
--- `present_ts, layer_name`. Parâmetro: $pkg.
+-- `present_ts, layer_name`. Parâmetros (o driver passa todos por
+-- `presentationSql`): $pkg; $txEdge (-1 = a apresentação é a descida do
+-- contador, 1 = a subida; a escolha fica na constante `bufferTxEdge` do
+-- presentations.dart, I3); $txMinGapNs (meio vsync: descidas da mesma
+-- camada mais próximas que isso, por exemplo dois buffers aplicados no
+-- mesmo commit, contam como uma só apresentação; a comparação é com a
+-- borda anterior, então uma rajada colada vira uma só). A primeira amostra
+-- de cada contador não conta: o valor anterior ao trace é desconhecido.
 --
 -- Fonte 1: contador `BufferTX - <camada>` do SurfaceFlinger (atrace `gfx`):
 -- buffers entregues à camada e ainda não travados. Sobe quando o app entrega
@@ -24,10 +31,18 @@ WITH tx AS (
   WHERE t.name GLOB 'BufferTX - *'
     AND instr(t.name, $pkg) > 0
 ),
-latched AS (
-  SELECT ts AS present_ts, layer_name
+edges AS (
+  SELECT
+    ts AS present_ts,
+    layer_name,
+    lag(ts) OVER (PARTITION BY layer_name ORDER BY ts) AS prev_ts
   FROM tx
-  WHERE prev IS NOT NULL AND value < prev
+  WHERE prev IS NOT NULL AND (value - prev) * $txEdge > 0
+),
+latched AS (
+  SELECT present_ts, layer_name
+  FROM edges
+  WHERE prev_ts IS NULL OR present_ts - prev_ts >= $txMinGapNs
 ),
 latch_slices AS (
   SELECT

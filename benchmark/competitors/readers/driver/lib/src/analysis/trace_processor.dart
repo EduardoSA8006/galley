@@ -49,9 +49,13 @@ Future<File> ensureTraceProcessor(ToolsSpec s, Directory cache) async {
   final target = File(
     p.join(cache.path, '$_binaryName-${s.traceProcessorVersion}'),
   );
-  if (target.existsSync() &&
-      _sha(target.readAsBytesSync()) == s.traceProcessorSha256) {
-    return target;
+  if (target.existsSync()) {
+    if (_sha(target.readAsBytesSync()) == s.traceProcessorSha256) {
+      return target;
+    }
+    // Binário adulterado ou de outra versão: sai antes do download, para
+    // não ficar no cache se o download falhar.
+    target.deleteSync();
   }
 
   final zip = await _download(Uri.parse(s.traceProcessorUrl));
@@ -159,9 +163,14 @@ Future<String> query(
 /// inteiros vira `a, b, c` (vazia → `-1`, que não casa com nenhum pid).
 ///
 /// `$` seguido de algo que não é letra (ex.: o `$` de uma regex) fica como
-/// está. Parâmetro sem valor → [ArgumentError].
-String renderSql(String sql, Map<String, Object> params) =>
-    sql.replaceAllMapped(RegExp(r'\$([A-Za-z][A-Za-z0-9_]*)'), (m) {
+/// está. Linhas só de comentário (`-- …`) saem antes da troca, então um
+/// `$nome` citado num comentário não exige valor. Parâmetro sem valor →
+/// [ArgumentError].
+String renderSql(String sql, Map<String, Object> params) => sql
+    .split('\n')
+    .where((l) => !l.trimLeft().startsWith('--'))
+    .join('\n')
+    .replaceAllMapped(RegExp(r'\$([A-Za-z][A-Za-z0-9_]*)'), (m) {
       final name = m.group(1)!;
       final v = params[name];
       return switch (v) {
@@ -176,8 +185,9 @@ String renderSql(String sql, Map<String, Object> params) =>
 /// Linhas do CSV do `trace_processor_shell` (cabeçalho → valor).
 ///
 /// O CSV dele não escapa aspas dentro do texto (`"a, "b""`): um campo entre
-/// aspas termina na aspa seguida de vírgula ou de fim de linha. `"[NULL]"`
-/// vira `null`. Sem cabeçalho ou linha com nº de campos diferente →
+/// aspas termina na aspa seguida de vírgula ou de fim de linha. Limite: um
+/// texto que contenha `",` é cortado ali (improvável em nomes de camada e
+/// de fatia). `"[NULL]"` vira `null`. Sem cabeçalho ou linha com nº de campos diferente →
 /// [FormatException].
 List<Map<String, String?>> parseQueryCsv(String csv) {
   final lines = csv

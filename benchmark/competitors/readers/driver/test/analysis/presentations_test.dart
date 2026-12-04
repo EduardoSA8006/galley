@@ -50,15 +50,24 @@ String bufferTxCsv(Map<String, List<int>> byLayer) {
   ].join('\n');
 }
 
-GestureJank analyze(List<int> galley, {List<int> other = const []}) =>
-    analyzeGesture(
-      parsePresentations(
-        layersCsv({galleyLayer: galley, windowLayer: other}),
-        source: JankSource.frameTimeline,
-      ),
-      inputTsNs: t0,
-      t: thresholds,
-    );
+/// Fim da janela dos testes que não tratam dele: 1,2 s depois da entrada
+/// (na campanha é o fim do settle medido no vídeo, Task 10).
+const int testWindowEnd = t0 + 1200 * ms;
+
+GestureJank analyze(
+  List<int> galley, {
+  List<int> other = const [],
+  int windowEndNs = testWindowEnd,
+  String jank = 'None',
+}) => analyzeGesture(
+  parsePresentations(
+    layersCsv({galleyLayer: galley, windowLayer: other}, jank: jank),
+    source: JankSource.frameTimeline,
+  ),
+  inputTsNs: t0,
+  windowEndNs: windowEndNs,
+  t: thresholds,
+);
 
 /// Sequência de 60 Hz com um intervalo de [gapMs] no meio.
 List<int> withGap(double gapMs) {
@@ -145,7 +154,16 @@ void main() {
       expect(g.animationMs, closeTo(300, 0.5));
       expect(g.intervalsMs, hasLength(18));
       expect(g.responseMs, closeTo(20, 0.001));
-      expect(g.jankTypes, {'None': 19});
+      expect(g.lost, isNull);
+      // `None` não é motivo de jank.
+      expect(g.jankTypes, isEmpty);
+      expect(
+        analyze(
+          every60Hz(50),
+          jank: 'App Deadline Missed, Buffer Stuffing',
+        ).jankTypes,
+        {'App Deadline Missed': 4, 'Buffer Stuffing': 4},
+      );
     });
 
     test('intervalo de 50 ms → 2 perdidos', () {
@@ -157,12 +175,33 @@ void main() {
       expect(analyze(withGap(26)).dropped, 1);
     });
 
-    test('apresentação 250 ms depois da última fica fora da janela', () {
+    test('apresentação depois do fim da janela (settle) fica fora', () {
       final ps = every60Hz(300);
-      final g = analyze([...ps, ps.last + 250 * ms]);
+      final g = analyze([
+        ...ps,
+        ps.last + 250 * ms,
+      ], windowEndNs: ps.last + 100 * ms);
       expect(g.presented, 19);
       expect(g.dropped, 0);
       expect(g.animationMs, closeTo(300, 0.5));
+    });
+
+    test('parada de 300 ms no meio da virada conta (I2)', () {
+      // 100 ms a 60 Hz, 300 ms parado, mais 100 ms a 60 Hz.
+      final ps = withGap(300);
+      final g = analyze(ps, windowEndNs: ps.last + 50 * ms);
+      // 7 quadros (0–100 ms) + 6 depois da parada.
+      expect(g.presented, 13);
+      expect(g.intervalsMs!.reduce((a, b) => a > b ? a : b), closeTo(300, 0.5));
+      // round(300 / 16,67) − 1 = 17 quadros perdidos.
+      expect(g.dropped, 17);
+      // A janela vai do primeiro ao último quadro, parada incluída:
+      // 100 + 300 + 83,4 ms → round(483,4 / 16,67) + 1 = 30.
+      expect(g.animationMs, closeTo(483.4, 0.5));
+      expect(g.expected, 30);
+      final s = summarizeJank([g, analyze(every60Hz(300))], thresholds);
+      expect(s.max, closeTo(300, 0.5));
+      expect(s.p99, closeTo(300, 0.5));
     });
 
     test('apresentação antes da entrada ou depois da próxima não conta', () {
@@ -176,6 +215,7 @@ void main() {
         ),
         inputTsNs: t0,
         nextInputTsNs: ps[10] + 1,
+        windowEndNs: testWindowEnd,
         t: thresholds,
       );
       expect(g.presented, 11);
@@ -195,11 +235,13 @@ void main() {
       final ft = analyzeGesture(
         parsePresentations(layersCsv(layers), source: JankSource.frameTimeline),
         inputTsNs: t0,
+        windowEndNs: testWindowEnd,
         t: thresholds,
       );
       final tx = analyzeGesture(
         parsePresentations(bufferTxCsv(layers), source: JankSource.bufferTx),
         inputTsNs: t0,
+        windowEndNs: testWindowEnd,
         t: thresholds,
       );
       expect(tx.dropped, ft.dropped);
@@ -215,26 +257,39 @@ void main() {
       ];
       expect(gs.first.presented, 2);
       expect(gs.first.expected, 3);
-      final s = summarizeJank(gs);
+      final s = summarizeJank(gs, thresholds);
       expect(s.expectedMedian, 3);
       expect(jankComparable(s, thresholds), false);
       expect(
-        jankComparable(summarizeJank([analyze(every60Hz(300))]), thresholds),
+        jankComparable(
+          summarizeJank([analyze(every60Hz(300))], thresholds),
+          thresholds,
+        ),
         true,
       );
     });
 
-    test('gesto sem apresentação → StateError', () {
-      expect(
-        () => analyzeGesture(const [], inputTsNs: t0, t: thresholds),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            startsWith('sem-apresentacao'),
-          ),
-        ),
+    test('gesto sem apresentação ou sem entrada → perdido, sem lançar', () {
+      final none = analyzeGesture(
+        const [],
+        inputTsNs: t0,
+        windowEndNs: testWindowEnd,
+        t: thresholds,
       );
+      expect(none.lost, GestureLoss.noPresentation);
+      expect(none.dropped, isNull);
+      expect(none.presented, isNull);
+      final noInput = analyzeGesture(
+        parsePresentations(
+          layersCsv({galleyLayer: every60Hz(300)}),
+          source: JankSource.frameTimeline,
+        ),
+        inputTsNs: null,
+        windowEndNs: testWindowEnd,
+        t: thresholds,
+      );
+      expect(noInput.lost, GestureLoss.noInput);
+      expect(noInput.toJson()['lost'], 'noInput');
     });
   });
 
@@ -245,7 +300,7 @@ void main() {
         gesture(dropped: 2, intervals: [50, 16], layer: windowLayer),
         gesture(dropped: 0, intervals: [17]),
         gesture(dropped: 1, intervals: [33]),
-      ]);
+      ], thresholds);
       expect(s.droppedMedian, 0.5);
       expect(s.droppedSum, 3);
       expect(s.fractionWithDrop, 0.5);
@@ -258,10 +313,53 @@ void main() {
       expect(s.responseMsMedian, 20);
       expect(s.contentLayers, {galleyLayer: 3, windowLayer: 1});
       expect(s.toJson()['droppedSum'], 3);
+      expect(s.n, 4);
+      expect(s.lost, 0);
+      expect(s.valid, true);
+    });
+
+    test('1 de 30 gestos sem apresentação → execução válida (I1)', () {
+      final gs = [
+        for (var i = 0; i < 29; i++) gesture(dropped: i == 0 ? 2 : 0),
+        const GestureJank.lost(GestureLoss.noPresentation),
+      ];
+      final s = summarizeJank(gs, thresholds);
+      expect(s.n, 30);
+      expect(s.lost, 1);
+      expect(s.lostFraction, closeTo(1 / 30, 1e-9));
+      expect(s.valid, true);
+      // O perdido fica fora das medidas.
+      expect(s.droppedSum, 2);
+      expect(s.fractionWithDrop, closeTo(1 / 29, 1e-9));
+      expect(s.contentLayers, {galleyLayer: 29});
+    });
+
+    test('perdidos acima de maxLostGestureFraction → execução inválida', () {
+      final gs = [
+        for (var i = 0; i < 26; i++) gesture(),
+        for (var i = 0; i < 4; i++) const GestureJank.lost(GestureLoss.noInput),
+      ];
+      // 4 / 30 = 0,133 > 0,1.
+      expect(summarizeJank(gs, thresholds).valid, false);
+      // 27 medidos + 3 perdidos: 3 / 30 = 0,1, ainda válida.
+      expect(
+        summarizeJank([gesture(), ...gs.sublist(0, 29)], thresholds).valid,
+        true,
+      );
+    });
+
+    test('todos perdidos → medidas nulas, inválida, não comparável', () {
+      final s = summarizeJank([
+        const GestureJank.lost(GestureLoss.noInput),
+      ], thresholds);
+      expect(s.valid, false);
+      expect(s.droppedMedian, isNull);
+      expect(s.max, isNull);
+      expect(jankComparable(s, thresholds), false);
     });
 
     test('lista vazia → ArgumentError', () {
-      expect(() => summarizeJank(const []), throwsArgumentError);
+      expect(() => summarizeJank(const [], thresholds), throwsArgumentError);
     });
   });
 
@@ -306,20 +404,19 @@ void main() {
       expect(gi[2].nextInputTsNs, isNull);
     });
 
-    test('gesto sem entrada → StateError sem-entrada: 1', () {
-      expect(
-        () => firstInputPerGesture(
-          [1000 * ms, 2500 * ms, 4000 * ms],
-          [1030 * ms, 4030 * ms],
-        ),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            'sem-entrada: 1',
-          ),
-        ),
+    test('gesto sem entrada → null, sem derrubar os outros (I1)', () {
+      final gi = firstInputPerGesture(
+        [1000 * ms, 2500 * ms, 4000 * ms],
+        [1030 * ms, 4030 * ms],
       );
+      expect(gi, hasLength(3));
+      expect(gi[0].inputTsNs, 1030 * ms);
+      // Próxima entrada existente: a do gesto 2.
+      expect(gi[0].nextInputTsNs, 4030 * ms);
+      expect(gi[1].inputTsNs, isNull);
+      expect(gi[1].nextInputTsNs, 4030 * ms);
+      expect(gi[2].inputTsNs, 4030 * ms);
+      expect(gi[2].nextInputTsNs, isNull);
     });
   });
 

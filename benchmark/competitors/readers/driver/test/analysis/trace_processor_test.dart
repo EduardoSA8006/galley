@@ -64,6 +64,13 @@ void main() {
       expect(() => renderSql(r'SELECT $pkg', {}), throwsArgumentError);
     });
 
+    test(r'$nome em linha de comentário não exige valor', () {
+      expect(
+        renderSql('-- usa \$naoExiste\nSELECT \$pkg', {'pkg': 'a'}),
+        "SELECT 'a'",
+      );
+    });
+
     test('os SQL do harness existem e só usam parâmetros conhecidos', () {
       for (final name in perfettoSqlFiles) {
         final sql = loadPerfettoSql(name);
@@ -73,6 +80,8 @@ void main() {
             'pids': [1],
             'startNs': 0,
             'endNs': 1,
+            'txEdge': -1,
+            'txMinGapNs': 8335000,
           }),
           returnsNormally,
           reason: name,
@@ -218,6 +227,17 @@ void main() {
       expect(cached(), isEmpty);
     });
 
+    test('binário adulterado e download falho → cache vazio', () async {
+      cache.createSync(recursive: true);
+      File(p.join(cache.path, 'trace_processor_shell-v0.1'))
+          .writeAsStringSync('adulterado');
+      await expectLater(
+        ensureTraceProcessor(spec(zipSha: '0' * 64), cache),
+        throwsStateError,
+      );
+      expect(cached(), isEmpty);
+    });
+
     test('binário em cache adulterado → baixa de novo', () async {
       cache.createSync(recursive: true);
       File(p.join(cache.path, 'trace_processor_shell-v0.1'))
@@ -318,8 +338,12 @@ void main() {
           printEvent(990 * ms, 400, 'C|400|BufferTX - $sv|1'),
           printEvent(1000 * ms, 400, 'C|400|BufferTX - $sv|0'),
           cpuFrequency(1000 * ms, cpu: 0, khz: 2002000),
+          // Dois buffers entregues e travados a 3 ms um do outro (mesmo
+          // commit): contam como uma apresentação só.
           printEvent(1005 * ms, 400, 'C|400|BufferTX - $sv|1'),
-          printEvent(1016 * ms, 400, 'C|400|BufferTX - $sv|0'),
+          printEvent(1006 * ms, 400, 'C|400|BufferTX - $sv|2'),
+          printEvent(1016 * ms, 400, 'C|400|BufferTX - $sv|1'),
+          printEvent(1019 * ms, 400, 'C|400|BufferTX - $sv|0'),
           schedSwitch(1040 * ms, prevPid: appPid, nextPid: 0),
           printEvent(1050 * ms, 400, 'C|400|BufferTX - $other|1'),
           printEvent(1060 * ms, 400, 'C|400|BufferTX - $other|0'),
@@ -363,22 +387,52 @@ void main() {
       expect(ps.where((x) => x.layer == win).single.presentTsNs, 1020 * ms);
       expect(ps.any((x) => x.layer == other), false);
       expect(ps.first.jankType, 'None');
-      final g = analyzeGesture(ps, inputTsNs: 980 * ms, t: thresholds);
+      final g = analyzeGesture(
+        ps,
+        inputTsNs: 980 * ms,
+        windowEndNs: 1200 * ms,
+        t: thresholds,
+      );
       expect(g.contentLayer, sv);
       expect(g.presented, 6);
       expect(g.dropped, 1); // 33,3 ms onde estava o quadro descartado
     });
 
-    test('buffer_tx.sql: cada buffer travado (contador desce)', () async {
+    Future<List<Presentation>> bufferTx(BufferTxEdge edge) async =>
+        parsePresentations(
+          await query(
+            tp!,
+            trace,
+            presentationSql(
+              JankSource.bufferTx,
+              pkg: pkg,
+              t: thresholds,
+              edge: edge,
+            ),
+            run: runProcess,
+          ),
+          source: JankSource.bufferTx,
+        );
+
+    test(
+      'buffer_tx.sql: cada descida, duplicadas a < meio vsync juntas',
+      () async {
+        if (tp == null) return markTestSkipped('sem trace_processor_shell');
+        expect(bufferTxEdge, BufferTxEdge.decrement);
+        final ps = await bufferTx(bufferTxEdge);
+        expect(ps.map((x) => (x.presentTsNs, x.layer)), [
+          (1000 * ms, sv),
+          (1016 * ms, sv),
+        ]);
+      },
+    );
+
+    test('buffer_tx.sql com a borda de subida (I3)', () async {
       if (tp == null) return markTestSkipped('sem trace_processor_shell');
-      final ps = parsePresentations(
-        await run('buffer_tx.sql'),
-        source: JankSource.bufferTx,
-      );
-      expect(ps.map((x) => (x.presentTsNs, x.layer)), [
-        (1000 * ms, sv),
-        (1016 * ms, sv),
-      ]);
+      final ps = await bufferTx(BufferTxEdge.increment);
+      // A 1ª amostra (990 ms) não tem valor anterior e não conta; 1005 e
+      // 1006 ms (1 ms) viram uma.
+      expect(ps.map((x) => x.presentTsNs), [1005 * ms]);
     });
 
     test('markers.sql e input.sql', () async {

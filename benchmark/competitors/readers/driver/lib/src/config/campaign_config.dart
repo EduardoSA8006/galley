@@ -148,9 +148,10 @@ final class Thresholds {
   /// texto que a média de `|Δ|` não vê. Ajustado na Task 18.
   final double inkChangeFraction;
 
-  /// Fração máxima dos gestos de uma sequência sem resposta no vídeo (virada
-  /// ou rolagem perdida, ou resposta fora da janela) acima da qual a execução
-  /// é inválida (Task 10). Até ela, só o gesto fica marcado.
+  /// Fração máxima de gestos perdidos numa sequência (sem entrada, sem
+  /// apresentação ou sem resposta no vídeo) acima da qual a execução é
+  /// inválida (Tasks 10 e 11). Até ela, só o gesto fica marcado e fora das
+  /// medidas.
   final double maxLostGestureFraction;
 
   Map<String, Object?> toJson() => {

@@ -36,6 +36,38 @@ enum JankSource {
   );
 }
 
+/// Borda do contador `BufferTX - <camada>` que conta como apresentação.
+enum BufferTxEdge {
+  /// Descida: o SurfaceFlinger travou (latch) o buffer para a próxima
+  /// composição.
+  decrement(-1),
+
+  /// Subida: o app entregou o buffer.
+  increment(1);
+
+  const BufferTxEdge(this.sign);
+
+  /// Valor do `$txEdge` no `buffer_tx.sql`.
+  final int sign;
+}
+
+/// Hipótese do BufferTX em uso (I3). A Task 18 confere contra o
+/// FrameTimeline e o vídeo; se a subida casar melhor, troca só esta linha.
+const BufferTxEdge bufferTxEdge = BufferTxEdge.decrement;
+
+/// SQL pronto da [source] para o pacote [pkg]: `layers.sql` ou
+/// `buffer_tx.sql` com a borda [edge] e a deduplicação de meio vsync.
+String presentationSql(
+  JankSource source, {
+  required String pkg,
+  required Thresholds t,
+  BufferTxEdge edge = bufferTxEdge,
+}) => renderSql(loadPerfettoSql(source.sqlFile), {
+  'pkg': pkg,
+  'txEdge': edge.sign,
+  'txMinGapNs': (t.vsyncMs / 2 * 1e6).round(),
+});
+
 /// Um buffer apresentado numa camada.
 final class Presentation {
   const Presentation({
@@ -86,47 +118,78 @@ List<Presentation> parsePresentations(
   return out;
 }
 
-/// Medidas de um gesto na camada de conteúdo.
+/// Por que um gesto ficou sem medida (I1). O gesto perdido fica fora das
+/// medidas, mas conta na fração perdida da sequência: falha do leitor conta
+/// contra ele.
+enum GestureLoss {
+  /// Nenhum `deliverInputEvent` do app na janela do gesto.
+  noInput,
+
+  /// Nenhuma apresentação de camada do pacote entre a entrada e o fim da
+  /// janela.
+  noPresentation,
+}
+
+/// Medidas de um gesto na camada de conteúdo, ou o gesto perdido ([lost]
+/// ≠ `null`, medidas `null`).
 final class GestureJank {
   const GestureJank({
-    required this.dropped,
-    required this.intervalsMs,
-    required this.jankTypes,
-    required this.contentLayer,
-    required this.presented,
-    required this.expected,
-    required this.animationMs,
-    required this.responseMs,
-  });
+    required int this.dropped,
+    required List<double> this.intervalsMs,
+    required Map<String, int> this.jankTypes,
+    required String this.contentLayer,
+    required int this.presented,
+    required int this.expected,
+    required double this.animationMs,
+    required double this.responseMs,
+  }) : lost = null;
 
-  /// `Σ round(Δ / vsync) − 1` dos intervalos `Δ > dropFactor × vsync`.
-  final int dropped;
+  /// Gesto perdido: sem nenhuma medida.
+  const GestureJank.lost(GestureLoss this.lost)
+    : dropped = null,
+      intervalsMs = null,
+      jankTypes = null,
+      contentLayer = null,
+      presented = null,
+      expected = null,
+      animationMs = null,
+      responseMs = null;
 
-  /// Intervalos entre apresentações consecutivas na janela de animação.
-  final List<double> intervalsMs;
+  /// Motivo da perda; `null` no gesto medido.
+  final GestureLoss? lost;
+
+  /// `Σ round(Δ / vsync) − 1` dos intervalos `Δ > dropFactor × vsync` dentro
+  /// da janela, inclusive as paradas longas no meio da animação (I2).
+  final int? dropped;
+
+  /// Intervalos entre apresentações consecutivas da camada de conteúdo na
+  /// janela.
+  final List<double>? intervalsMs;
 
   /// Contagem por motivo do `jank_type` na janela (um `jank_type` com vários
-  /// motivos conta em cada um; `null` fica de fora).
-  final Map<String, int> jankTypes;
+  /// motivos conta em cada um; `null` e `None` ficam de fora).
+  final Map<String, int>? jankTypes;
 
-  /// Camada com mais apresentações entre a entrada e a próxima entrada.
-  final String contentLayer;
+  /// Camada com mais apresentações na janela.
+  final String? contentLayer;
 
-  /// Apresentações na janela de animação (I5).
-  final int presented;
+  /// Apresentações da camada de conteúdo na janela (I5).
+  final int? presented;
 
-  /// `round(duração da janela / vsync) + 1`: os quadros que uma animação a
-  /// 60 Hz sem perda apresentaria na mesma janela (I5).
-  final int expected;
+  /// `round(animationMs / vsync) + 1`: os quadros que uma animação a 60 Hz
+  /// sem perda apresentaria do primeiro ao último quadro da janela,
+  /// paradas incluídas (I5).
+  final int? expected;
 
-  /// Duração da janela de animação (da primeira à última apresentação).
-  final double animationMs;
+  /// Da primeira à última apresentação da camada de conteúdo na janela.
+  final double? animationMs;
 
   /// Primeira apresentação da camada de conteúdo − entrada: o
   /// `turn-response` de reserva da Task 10.
-  final double responseMs;
+  final double? responseMs;
 
   Map<String, Object?> toJson() => {
+    'lost': lost?.name,
     'dropped': dropped,
     'intervalsMs': intervalsMs,
     'jankTypes': jankTypes,
@@ -140,27 +203,37 @@ final class GestureJank {
 
 /// Mede um gesto cuja (primeira) entrada foi em [inputTsNs].
 ///
-/// - Considera as apresentações em `(inputTsNs, nextInputTsNs)` (sem fim se
-///   [nextInputTsNs] é `null`).
-/// - Camada de conteúdo = a de mais apresentações nesse trecho (empate: a
-///   que apresentou primeiro).
-/// - Janela de animação = da primeira apresentação dela até a última antes
-///   de um intervalo ≥ `animationGapMs`.
+/// Janela do gesto (I2): de [inputTsNs] (o DOWN) até [windowEndNs], o fim
+/// do `turn-settle` medido no vídeo pela Task 10, ou o fim da janela do
+/// gesto se o settle foi censurado (a Task 17 converte para o relógio do
+/// trace e passa o limite tardio da incerteza do alinhamento). A janela
+/// **não** fecha numa lacuna de apresentações: parada longa no meio da
+/// virada conta como quadros perdidos e entra em `max`/`p99`. Também nunca
+/// passa de [nextInputTsNs].
 ///
-/// Nenhuma apresentação no trecho → `StateError('sem-apresentacao: …')`.
+/// - Apresentações em `(inputTsNs, fim]`; camada de conteúdo = a de mais
+///   apresentações nesse trecho (empate: a que apresentou primeiro).
+/// - [inputTsNs] `null` → [GestureLoss.noInput]; nenhuma apresentação no
+///   trecho → [GestureLoss.noPresentation] (nada lança: o gesto perdido
+///   conta na fração perdida do [summarizeJank]).
 GestureJank analyzeGesture(
   List<Presentation> ps, {
-  required int inputTsNs,
+  required int? inputTsNs,
   int? nextInputTsNs,
+  required int windowEndNs,
   required Thresholds t,
 }) {
-  bool inRange(Presentation x) =>
-      x.presentTsNs > inputTsNs &&
-      (nextInputTsNs == null || x.presentTsNs < nextInputTsNs);
-  final inside = ps.where(inRange).toList()
-    ..sort((a, b) => a.presentTsNs.compareTo(b.presentTsNs));
+  if (inputTsNs == null) return const GestureJank.lost(GestureLoss.noInput);
+  final end = nextInputTsNs != null && nextInputTsNs - 1 < windowEndNs
+      ? nextInputTsNs - 1
+      : windowEndNs;
+  final inside =
+      ps
+          .where((x) => x.presentTsNs > inputTsNs && x.presentTsNs <= end)
+          .toList()
+        ..sort((a, b) => a.presentTsNs.compareTo(b.presentTsNs));
   if (inside.isEmpty) {
-    throw StateError('sem-apresentacao: entrada em $inputTsNs ns');
+    return const GestureJank.lost(GestureLoss.noPresentation);
   }
   final counts = <String, int>{};
   for (final x in inside) {
@@ -169,32 +242,25 @@ GestureJank analyzeGesture(
   // `inside` está em ordem de tempo e o mapa guarda a ordem de inserção:
   // no empate fica a camada que apresentou primeiro.
   final layer = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-  final content = inside.where((x) => x.layer == layer).toList();
-
-  final gapNs = t.animationGapMs * 1e6;
-  final window = <Presentation>[content.first];
-  for (final x in content.skip(1)) {
-    if (x.presentTsNs - window.last.presentTsNs >= gapNs) break;
-    window.add(x);
-  }
+  final window = inside.where((x) => x.layer == layer).toList();
 
   final intervals = [
     for (var i = 1; i < window.length; i++)
       (window[i].presentTsNs - window[i - 1].presentTsNs) / 1e6,
   ];
-  final dropped = droppedFrames(intervals, t);
   final jank = <String, int>{};
   for (final x in window) {
     final j = x.jankType;
     if (j == null) continue;
     for (final reason in j.split(', ')) {
+      if (reason == 'None') continue;
       jank[reason] = (jank[reason] ?? 0) + 1;
     }
   }
   final animationMs =
       (window.last.presentTsNs - window.first.presentTsNs) / 1e6;
   return GestureJank(
-    dropped: dropped,
+    dropped: droppedFrames(intervals, t),
     intervalsMs: List.unmodifiable(intervals),
     jankTypes: Map.unmodifiable(jank),
     contentLayer: layer,
@@ -215,9 +281,13 @@ int droppedFrames(List<double> intervalsMs, Thresholds t) {
   return n;
 }
 
-/// Medidas de uma sequência de gestos.
+/// Medidas de uma sequência de gestos. As medidas vêm só dos gestos medidos
+/// (`null` se todos se perderam); [lost] e [valid] contam todos.
 final class SequenceJank {
   const SequenceJank({
+    required this.n,
+    required this.lost,
+    required this.valid,
     required this.droppedMedian,
     required this.droppedSum,
     required this.fractionWithDrop,
@@ -232,25 +302,40 @@ final class SequenceJank {
     required this.contentLayers,
   });
 
-  final double droppedMedian;
+  /// Gestos da sequência (medidos + perdidos).
+  final int n;
+
+  /// Gestos perdidos ([GestureJank.lost]).
+  final int lost;
+
+  /// `lost / n ≤ maxLostGestureFraction`; acima disso a execução é
+  /// inválida (I1).
+  final bool valid;
+
+  double get lostFraction => lost / n;
+
+  final double? droppedMedian;
   final int droppedSum;
-  final double fractionWithDrop;
+  final double? fractionWithDrop;
 
   /// Percentis (posto mais próximo) e máximo de todos os intervalos dos
-  /// gestos juntos; `null` se nenhum gesto teve dois quadros.
+  /// gestos medidos juntos; `null` se nenhum teve dois quadros.
   final double? p50;
   final double? p90;
   final double? p99;
   final double? max;
-  final double presentedMedian;
-  final double expectedMedian;
-  final double animationMsMedian;
-  final double responseMsMedian;
+  final double? presentedMedian;
+  final double? expectedMedian;
+  final double? animationMsMedian;
+  final double? responseMsMedian;
 
   /// Camada de conteúdo → nº de gestos em que ela foi a de conteúdo.
   final Map<String, int> contentLayers;
 
   Map<String, Object?> toJson() => {
+    'n': n,
+    'lost': lost,
+    'valid': valid,
     'droppedMedian': droppedMedian,
     'droppedSum': droppedSum,
     'fractionWithDrop': fractionWithDrop,
@@ -266,36 +351,54 @@ final class SequenceJank {
   };
 }
 
-/// Resume [gs]; lista vazia → [ArgumentError].
-SequenceJank summarizeJank(List<GestureJank> gs) {
+/// Resume [gs] (I1: os perdidos ficam fora das medidas e contam na fração
+/// perdida, comparada com `t.maxLostGestureFraction`). Lista vazia →
+/// [ArgumentError].
+SequenceJank summarizeJank(List<GestureJank> gs, Thresholds t) {
   if (gs.isEmpty) throw ArgumentError.value(gs, 'gs', 'lista vazia');
-  final intervals = [for (final g in gs) ...g.intervalsMs];
+  final ok = [
+    for (final g in gs)
+      if (g.lost == null) g,
+  ];
+  final lost = gs.length - ok.length;
+  final intervals = [for (final g in ok) ...g.intervalsMs!];
   double? pct(double q) => intervals.isEmpty ? null : percentile(intervals, q);
+  double? med(Iterable<num> xs) {
+    final l = [for (final x in xs) x.toDouble()];
+    return l.isEmpty ? null : median(l);
+  }
+
   final layers = <String, int>{};
-  for (final g in gs) {
-    layers[g.contentLayer] = (layers[g.contentLayer] ?? 0) + 1;
+  for (final g in ok) {
+    layers[g.contentLayer!] = (layers[g.contentLayer!] ?? 0) + 1;
   }
   return SequenceJank(
-    droppedMedian: median([for (final g in gs) g.dropped.toDouble()]),
-    droppedSum: gs.fold(0, (s, g) => s + g.dropped),
-    fractionWithDrop: gs.where((g) => g.dropped > 0).length / gs.length,
+    n: gs.length,
+    lost: lost,
+    valid: lost / gs.length <= t.maxLostGestureFraction,
+    droppedMedian: med([for (final g in ok) g.dropped!]),
+    droppedSum: ok.fold(0, (s, g) => s + g.dropped!),
+    fractionWithDrop: ok.isEmpty
+        ? null
+        : ok.where((g) => g.dropped! > 0).length / ok.length,
     p50: pct(0.5),
     p90: pct(0.9),
     p99: pct(0.99),
     max: pct(1),
-    presentedMedian: median([for (final g in gs) g.presented.toDouble()]),
-    expectedMedian: median([for (final g in gs) g.expected.toDouble()]),
-    animationMsMedian: median([for (final g in gs) g.animationMs]),
-    responseMsMedian: median([for (final g in gs) g.responseMs]),
+    presentedMedian: med([for (final g in ok) g.presented!]),
+    expectedMedian: med([for (final g in ok) g.expected!]),
+    animationMsMedian: med([for (final g in ok) g.animationMs!]),
+    responseMsMedian: med([for (final g in ok) g.responseMs!]),
     contentLayers: Map.unmodifiable(layers),
   );
 }
 
 /// A comparação de quadros perdidos só vale entre leitores com janela de
 /// animação comparável (I5): quem troca a página sem animação apresenta 1–2
-/// quadros por gesto e, por definição, não "perde" quadro.
+/// quadros por gesto e, por definição, não "perde" quadro. Sem gesto medido
+/// → `false`.
 bool jankComparable(SequenceJank s, Thresholds t) =>
-    s.expectedMedian >= t.minAnimationFrames;
+    (s.expectedMedian ?? 0) >= t.minAnimationFrames;
 
 /// Conferência vídeo × Perfetto (§10.4): quadros perdidos por gesto pelos
 /// dois instrumentos divergem se as medianas diferem em mais de 1 quadro.
@@ -355,12 +458,14 @@ List<int> parseInputs(String csv) {
   return [for (final r in parseQueryCsv(csv)) requireInt(r, 'ts')]..sort();
 }
 
-/// Entrada de um gesto para o [analyzeGesture].
-typedef GestureInput = ({int inputTsNs, int? nextInputTsNs});
+/// Entrada de um gesto para o [analyzeGesture]: `inputTsNs` `null` = gesto
+/// sem entrada ([GestureLoss.noInput]).
+typedef GestureInput = ({int? inputTsNs, int? nextInputTsNs});
 
 /// Por gesto *i* (início em [gestureStartNs]`[i]`), a primeira entrada em
-/// `[início_i, início_{i+1})` e a primeira do gesto seguinte (`null` no
-/// último). Gesto sem entrada na janela → `StateError('sem-entrada: <i>')`.
+/// `[início_i, início_{i+1})` (`null` se não houver: o gesto vira perdido, a
+/// sequência não cai) e a próxima entrada existente a partir de
+/// `início_{i+1}` (`null` no último ou se não houver mais nenhuma).
 ///
 /// [gestureStartNs] vem dos marcadores `gesture-<i>` ou, com o
 /// `trace_marker` negado, dos `TimelineEvent` convertidos pelo `clock.sql`.
@@ -369,21 +474,18 @@ List<GestureInput> firstInputPerGesture(
   List<int> inputTsNs,
 ) {
   final inputs = List<int>.of(inputTsNs)..sort();
-  final first = <int>[];
-  for (var i = 0; i < gestureStartNs.length; i++) {
-    final start = gestureStartNs[i];
-    final end = i + 1 < gestureStartNs.length ? gestureStartNs[i + 1] : null;
-    final hit = inputs
-        .where((x) => x >= start && (end == null || x < end))
-        .firstOrNull;
-    if (hit == null) throw StateError('sem-entrada: $i');
-    first.add(hit);
-  }
+  int? firstFrom(int start, int? end) =>
+      inputs.where((x) => x >= start && (end == null || x < end)).firstOrNull;
   return [
-    for (var i = 0; i < first.length; i++)
+    for (var i = 0; i < gestureStartNs.length; i++)
       (
-        inputTsNs: first[i],
-        nextInputTsNs: i + 1 < first.length ? first[i + 1] : null,
+        inputTsNs: firstFrom(
+          gestureStartNs[i],
+          i + 1 < gestureStartNs.length ? gestureStartNs[i + 1] : null,
+        ),
+        nextInputTsNs: i + 1 < gestureStartNs.length
+            ? firstFrom(gestureStartNs[i + 1], null)
+            : null,
       ),
   ];
 }

@@ -53,6 +53,10 @@ data_sources {
       ftrace_events: "power/cpu_idle"
       # Marcadores do driver (`trace_marker`) e do atrace.
       ftrace_events: "ftrace/print"
+      # Nome dos processos criados durante o trace (abertura fria, renderer
+      # da WebView) sem depender só da raspagem do process_stats.
+      ftrace_events: "task/task_newtask"
+      ftrace_events: "task/task_rename"
       # gfx: BufferTX/latchBuffer do SurfaceFlinger (buffer_tx.sql);
       # view/input: deliverInputEvent (input.sql).
       atrace_categories: "gfx"
