@@ -4,7 +4,7 @@
 - **Status:** rascunho para aprovação
 - **Documento pai:** `2026-11-24-galley-arquitetura-design.md` (§2 meta 2, §6 "Comparação com concorrentes" e "Quando vale"); SP2 (`2026-11-24-galley-sp2-benchmark-design.md`), dono do `benchmark/`.
 - **Depende de:** SP1 a SP7 mergeados (SP7b: PR #11, `7c17710`). Nada do pacote `galley` muda: o projeto inteiro vive em `benchmark/competitors/readers/` e em `docs/`.
-- **Fontes:** levantamento de concorrentes (2026-12-04, dados do pub.dev nessa data); levantamento de evidências para a landing (2026-12-04, só leitura, sobre `97251b2`); `benchmark/README.md` (render, "Aparelho físico", `size`); `docs/PENDENCIAS.md` ("Benchmark", "Aparelho físico", "Plano de publicação"); `flutter-contrib/DART-aot-linearscan-crash.md`.
+- **Fontes:** levantamento de concorrentes (2026-12-04, dados do pub.dev nessa data); levantamento de evidências para a landing (2026-12-04, só leitura, sobre `97251b2`); `benchmark/README.md` (render, "Aparelho físico", `size`); `docs/PENDENCIAS.md` ("Benchmark", "Aparelho físico", "Plano de publicação"); as notas do crash do AOT do Dart, fora do repositório, em `/home/eduardo8006/Documentos/projetos/flutter-contrib/DART-aot-linearscan-crash.md` (no repositório: `docs/PENDENCIAS.md` e `benchmark/bin/bench_runner.dart`).
 - **Entrega:** uma campanha de medição no aparelho, com harness, dados brutos, relatório e um vídeo; um plano e um PR (§16).
 
 Legenda das decisões: **[U]** decisão do usuário (2026-12-04), inclusive as propostas do coordenador que o usuário aceitou; **[A]** chamada do autor deste spec, com o motivo, para revisão (lista na §19).
@@ -52,6 +52,7 @@ Antes de publicar o Galley 0.1.0 no pub.dev, a landing page (galley.eduardoalves
 
 - **Aparelho [U]:** Samsung Galaxy A13 (SM-A135M), Exynos 850 (8× Cortex-A55), ~3,8 GB de RAM, Android 14 (API 34), One UI, 1080 × 2408 a 60 Hz. Sem root: nada de `drop_caches`, de fixar frequência de CPU nem de cortar a carga por software do kernel.
 - **Toolchain [U]:** Flutter 3.50.1 estável (Dart 3.14.0), o mesmo em todos os hosts; build **release**. O CI do benchmark segue em 3.47.5; esta campanha é à parte.
+- **Commit do Galley medido [A]:** o commit que vira o 0.1.0 (ainda no `xml` 6.6.1), porque os números da landing descrevem o que os usuários instalam. A campanha é repetida depois da migração para o `xml` 7.2.0 (`docs/superpowers/specs/2026-12-04-galley-xml7-migracao-refatoracao-design.md`) e os resultados são atualizados.
 - Nenhuma dependência nova no pacote `galley`. As dependências dos concorrentes ficam só nos apps host (`publish_to: none`); `benchmark/` já está fora do `.pubignore` e da análise da raiz (`analysis_options.yaml`), e cada host tem a sua análise.
 - O host do Galley usa só a API pública (`package:galley/galley.dart`), como o `example/`.
 - Licenças: os quatro concorrentes são MIT ou BSD-3; os livros são domínio público ou CC-BY-SA (§8). Os bytes dos livros seguem a regra do corpus: não entram no git (§8).
@@ -125,7 +126,9 @@ Quatro livros, os mesmos bytes em todos os apps, tirados do corpus público já 
 
 ### 9.1 Preparação (uma vez por sessão de medição) **[U]/[A]**
 
-- **Rede:** modo avião (Wi-Fi, dados e Bluetooth desligados); adb **por USB**. Se o adb por Wi-Fi tiver de ser usado em alguma sessão, isso é registrado na sessão (rádio ligado aquece e acorda a CPU).
+- **Rede:** modo avião (Wi-Fi, dados e Bluetooth desligados); adb **por USB**. **[U]** O usuário troca para USB + Wi-Fi desligado + modo avião quando o agente pedir, e só nas sessões de medição; adb por Wi-Fi vale para compilar e sondar. Se o adb por Wi-Fi tiver de ser usado numa sessão de medição, isso é registrado na sessão (rádio ligado aquece e acorda a CPU).
+- **Operação do aparelho [U] (2026-12-04):** o agente opera o A13 sozinho por adb durante as sessões: instala e desinstala os APKs dos hosts, `pm clear`, `am force-stop`/kill, `settings put` temporários (animações, tela sempre ligada), captura de tela (`screencap`/`screenrecord`) para ver o que está na tela e toques e deslizes (`input tap/swipe/keyevent`); o usuário diz que muita coisa se resolve sem ele. O `doctor` grava as configurações originais do usuário antes da sessão e as restaura depois, e a campanha termina com a desinstalação dos apps de teste.
+- **Ajustes só da interface do One UI [U]:** RAM Plus desligada (com reinício), "Proteger bateria", modo avião e isentar os apps de teste da hibernação são tentados primeiro por adb e automação da interface (o agente navega pelos Ajustes com `input` + `screencap`). O que de fato exigir o usuário vira uma lista curta que o agente anuncia antes da sessão.
 - **Carga [A]:** "Proteger bateria" do One UI ligado (limite de carga em 85%): no cabo, a bateria para em 85% e o aparelho deixa de carregar, o que dá bateria > 80% sem o calor da carga. O One UI não oferece pausa de carga por software sem root; `dumpsys battery unplug` só engana o gerenciador de energia, não corta a corrente, e por isso não é usado. Além disso, toda execução passa pelo portão de temperatura (§9.2). Se o nível cair abaixo de 80%, a sessão pausa até voltar.
 - **Tela:** brilho automático desligado, brilho fixo (valor registrado), 60 Hz (o A13 não tem outro modo), tela sempre ligada no cabo (`svc power stayon usb`), tempo de tela longo, "Não perturbe" ligado, tema claro do sistema, tamanho de fonte e de tela padrão do sistema.
 - **Animações do sistema [A]:** `window_animation_scale` e `transition_animation_scale` em 0 (tiram a animação de abrir activity, igual para todos e que só somaria ruído); `animator_duration_scale` fica em 1, porque o Flutter o lê como "desligar animações" e as viradas animadas são parte do que se mede.
@@ -273,7 +276,7 @@ benchmark/competitors/
       2026-12-xx-a13/           uma pasta por campanha (§13)
 ```
 
-- **Driver em Dart [A]** (`dart run driver/bin/bench_readers.dart <comando>`), como o resto do `benchmark/`: comandos `doctor` (confere aparelho, condições, ferramentas), `build`, `install`, `calibrate`, `run --scenario ... [--resume]`, `analyze`, `report`, `video`. Ferramentas externas: `adb`, `ffmpeg`, `apkanalyzer` (SDK) e `trace_processor_shell` (versão e `sha256` fixados).
+- **Driver em Dart [A]** (`dart run driver/bin/bench_readers.dart <comando>`), como o resto do `benchmark/`: comandos `doctor` (confere aparelho, condições, ferramentas), `build`, `install`, `calibrate`, `run --scenario ... [--resume]`, `analyze`, `report`, `video`; o `doctor` grava e restaura as configurações originais do usuário (§9.1) e a campanha termina desinstalando os apps de teste. Ferramentas externas: `adb`, `ffmpeg`, `apkanalyzer` (SDK) e `trace_processor_shell` (versão e `sha256` fixados).
 - O commit do Galley medido ganha a tag `bench-competitors-<data>`; o host do Galley depende do pacote por `path`, e o relatório traz o sha.
 - Cada host tem `pubspec.lock` commitado e a sua análise (`flutter analyze`), fora da raiz como os satélites do `size`.
 
@@ -312,7 +315,7 @@ Por campanha, em `results/<data>-a13/`:
 
 1. Hosts de todos os leitores da §7.1 e o `baseline` em `benchmark/competitors/readers/hosts/`, com `pubspec.lock`, compilando em release no Flutter 3.50.1 — ou a falha registrada com log e motivo (o `cosmos_epub` pode sair assim).
 2. `driver doctor` passando no A13 com as condições da §9.1; instantâneo de condições em cada sessão.
-3. Calibração: o modo "atraso conhecido" do `baseline` dentro de ±1 quadro; conferência manual de 3 execuções por leitor a ±1 quadro; quadros de referência capturados; critério de caracteres por tela (§7.4) cumprido ou a diferença registrada.
+3. Calibração: o modo "atraso conhecido" do `baseline` dentro de ±1 quadro; conferência de 3 execuções por leitor a ±1 quadro, feita pelo agente nos quadros de `screencap`/`screenrecord` **[U]**; quadros de referência capturados; critério de caracteres por tela (§7.4) cumprido ou a diferença registrada.
 4. 10 execuções válidas por célula do plano da §10.9, com a ordem alternada; execuções inválidas contadas por motivo.
 5. `report.md`, `campaign.json`, `runs.csv`, `runs/`, `frames/` e `screens/` commitados; vídeos e traces na release, com `sha256`.
 6. Conferência vídeo × Perfetto dos quadros perdidos e a repetição do segundo dia no relatório.
@@ -325,7 +328,7 @@ Por campanha, em `results/<data>-a13/`:
 
 - **`flutter_readium` × toolchain:** exige AGP 9.1.1+, Gradle 9.3.1+, Kotlin 2.3+, `compileSdk` 37+ e `FlutterFragmentActivity`. O plugin Gradle do Flutter 3.50.1 pode não aceitar AGP 9 (API do AGP mudou na 9). Mitigação: tentar primeiro com a configuração única (§7.2); se o Flutter 3.50.1 não montar, registrar e tentar o mesmo host com a configuração mínima que funcione; se nada montar, ele sai como "não compilou com Flutter 3.50.1". Nunca usar outro Flutter só para ele (§17, toolchain).
 - **`cosmos_epub`:** a análise do pub.dev falha (`isar_community`, código gerado `book_progress_model.g.dart`). Build falho é resultado registrado **[U]**; nada de patch.
-- **Crash do AOT do Dart 3.14.0** (dart-lang/sdk#64917, `linearscan.cc`, corrigido no 3.14.1): o build release passa pelo `gen_snapshot`, e qualquer pacote (concorrente ou o próprio Galley) com o padrão do crash quebra o build. O Galley já contorna o caso conhecido no `bench_runner`, não no pacote; o `example/` e o app do `size` precisam compilar em release no 3.50.1 antes de começar. **Regra [A]:** todos os hosts usam o mesmo Flutter. Se o crash impedir algum host no 3.50.1, a campanha inteira passa para o primeiro Flutter estável com Dart ≥ 3.14.1 (o mesmo gatilho do spec do `xml` 7.2.0), ou, se o usuário preferir não esperar, para o 3.47.5 do CI; a escolha e o motivo vão para o `campaign.json`. Misturar toolchains numa campanha é proibido.
+- **Crash do AOT do Dart 3.14.0** (dart-lang/sdk#64917, `linearscan.cc`, corrigido no 3.14.1; notas em `/home/eduardo8006/Documentos/projetos/flutter-contrib/DART-aot-linearscan-crash.md`, fora do repositório): o build release passa pelo `gen_snapshot`, e qualquer pacote (concorrente ou o próprio Galley) com o padrão do crash quebra o build. O Galley já contorna o caso conhecido no `bench_runner` (`benchmark/bin/bench_runner.dart`, `docs/PENDENCIAS.md`), não no pacote; o `example/` e o app do `size` precisam compilar em release no 3.50.1 antes de começar. **Regra [A]:** todos os hosts usam o mesmo Flutter. Se o gatilho conhecido estiver em código nosso (Galley, hosts, harness), contorna-se a forma do código, como no `bench_runner`. Só se o gatilho estiver dentro do código de um concorrente a campanha inteira volta para o Flutter 3.47.5 do CI, e o concorrente que não compilar ali é registrado como falha de build. A escolha e o motivo vão para o `campaign.json`. Misturar toolchains numa campanha é proibido.
 - **Limitação térmica do Exynos 850:** limita a frequência cedo, sobretudo com a tela ligada e o codificador de vídeo rodando. Mitigação: portão de temperatura relativo ao repouso (§9.2), vídeo e Perfetto em execuções separadas, ordem alternada, frequências da CPU registradas no trace (uma execução com frequência máxima abaixo da normal é marcada).
 - **Restrições de segundo plano da Samsung** ("Apps em suspensão", otimização automática, matar processo em cache): podem matar o processo entre a abertura fria e a quente, ou o processo do renderer da WebView. Mitigação: hosts em "nunca hibernam", otimização automática desligada, a abertura quente na mesma execução da fria, e o driver confere o pid antes e depois (pid mudou → execução inválida).
 - **Atualização da WebView do sistema** no meio da campanha mudaria dois concorrentes. Mitigação: atualização automática desligada, modo avião, versão conferida em cada sessão; se mudar, as células afetadas são refeitas.
@@ -344,7 +347,7 @@ Por campanha, em `results/<data>-a13/`:
 - Os ajustes de fonte por concorrente para cumprir o critério da §7.4.
 - Estrutura interna do driver (comandos, módulos) e do analisador de vídeo, mantidos os comandos da §12 e o formato da §13.
 - Ordem das tarefas do plano (o `baseline` e a calibração vêm antes dos concorrentes; o `flutter_readium` cedo, por ser o de maior risco de build).
-- Se a campanha cabe no 3.50.1 ou cai na regra de toolchain da §17.
+- Se a campanha cabe no 3.50.1 ou cai na regra de toolchain da §17 (primeiro contornar no nosso código; recuar para o 3.47.5 só se o gatilho estiver num concorrente).
 
 ## 19. Chamadas do autor (para revisão)
 
@@ -358,4 +361,5 @@ Por campanha, em `results/<data>-a13/`:
 7. Margem clara = IC 95% da razão inteiro além de 10% **e** intervalos de ordem das medianas sem sobreposição; fator anunciado = limite inferior do IC; segunda rodada num outro dia para reprodutibilidade (§11).
 8. Harness em `benchmark/competitors/readers/` com driver em Dart; vídeos e traces numa release do GitHub, não no git; resultados fora do Bencher (§3, §12, §13).
 9. Vídeo: concorrente mais rápido na abertura fria do `large` entre os paginados; execução mais próxima da mediana; não publicar como argumento de velocidade sem margem clara (§14).
-10. Toolchain único por campanha: se o crash do AOT do Dart 3.14.0 impedir algum host, a campanha inteira muda de Flutter (§17).
+10. Toolchain único por campanha: o crash do AOT do Dart 3.14.0 é contornado primeiro no nosso código; só se estiver no código de um concorrente a campanha inteira volta para o Flutter 3.47.5, e o concorrente que não compilar é registrado como tal (§17).
+11. Commit medido: o que vira o 0.1.0 (ainda no `xml` 6.6.1), com a campanha repetida após a migração para o `xml` 7.2.0 e os resultados atualizados (§5).
