@@ -96,6 +96,9 @@ enum PageChangeOrigin {
 
   /// A abertura com posição salva.
   restore,
+
+  /// Acompanhamento da fala (`showSpoken`).
+  speech,
 }
 
 /// Tipo de interação do usuário com o leitor.

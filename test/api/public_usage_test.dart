@@ -269,4 +269,59 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });
+
+  test('tipos de busca e fala (7b)', () {
+    const options = SearchOptions(
+      matchCase: true,
+      matchDiacritics: true,
+      maxResults: 10,
+      highlightAll: true,
+    );
+    expect(options.maxResults, 10);
+    const progress = SearchProgress(
+      chaptersDone: 1,
+      chaptersTotal: 2,
+      found: 3,
+      truncated: false,
+    );
+    expect(progress.found, 3);
+    const summary = SearchSummary(total: 3, truncated: false, cancelled: true);
+    expect(summary.cancelled, isTrue);
+    const speech = SpeechOptions(
+      skipNotes: false,
+      skipRubyAnnotations: false,
+      readImageAlt: true,
+    );
+    expect(speech.readImageAlt, isTrue);
+    final hit = SearchHit(
+      start: const DocumentPosition(0, 1, 2),
+      end: const DocumentPosition(0, 1, 5),
+      spineIndex: 0,
+      chapter: ReaderChapter(
+        spineIndex: 0,
+        item: SpineItem(
+          item: ManifestItem(
+            id: 'c0',
+            path: 'ch0.xhtml',
+            mediaType: 'application/xhtml+xml',
+          ),
+        ),
+      ),
+      excerpt: 'um trecho',
+      matchStart: 3,
+      matchEnd: 8,
+    );
+    expect(hit.excerpt, 'um trecho');
+    expect(hit.matchEnd - hit.matchStart, 5);
+    const theme = ReaderTheme(
+      background: 0xFFFFFFFF,
+      text: 0xFF000000,
+      link: 0xFF0000EE,
+      searchHighlight: 0x80FF0000,
+      speechHighlight: 0x2000FF00,
+    );
+    expect(theme.searchHighlight, 0x80FF0000);
+    expect(theme.speechHighlight, 0x2000FF00);
+    expect(PageChangeOrigin.speech, isA<PageChangeOrigin>());
+  });
 }

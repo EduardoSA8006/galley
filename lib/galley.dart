@@ -67,7 +67,10 @@ export 'src/features/reader/presentation/page_transition.dart'
     show EdgeTapZones, PageTransition, PageTransitions, PageTurnDirection;
 export 'src/features/reading/domain/highlight.dart'
     show Highlight, HighlightStyle;
+export 'src/features/reader/domain/search_hit.dart' show SearchHit;
 export 'src/features/reading/domain/notes.dart' show NoteDetection;
+export 'src/features/reading/domain/search_options.dart'
+    show SearchOptions, SearchProgress, SearchSummary, SpeechOptions;
 export 'src/features/reading/presentation/reader_note.dart' show ReaderNote;
 export 'src/features/reading/presentation/reader_selection.dart'
     show ReaderSelection;

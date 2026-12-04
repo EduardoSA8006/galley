@@ -45,6 +45,9 @@ const _required = <String>{
   'ReaderSelection', 'Highlight', 'HighlightStyle', 'ReaderNote',
   'NoteDetection', 'HighlightTapped', 'NoteTapped', 'InternalLinkTapped',
   'ExternalLinkTapped', 'GalleyNoteView',
+  // Busca e fala (7b)
+  'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
+  'SearchHit',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo
@@ -189,6 +192,14 @@ void main() {
     ];
     for (final e in members) {
       expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
+  test('ReaderTheme.searchHighlight e speechHighlight são int?', () {
+    final theme = exported['ReaderTheme']! as InterfaceElement;
+    for (final name in ['searchHighlight', 'speechHighlight']) {
+      final f = theme.fields.firstWhere((f) => f.name == name);
+      expect(f.type.getDisplayString(), 'int?', reason: name);
     }
   });
 
