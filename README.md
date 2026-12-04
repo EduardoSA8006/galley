@@ -71,7 +71,7 @@ controller.dispose();
 await book.close();
 ```
 
-O `GalleyController` é um `ValueListenable<ReaderState>`: `page` (base 1) e `estimatedTotalPages` (estimado até `layoutComplete`), `position` (o início da vista visível), `chapter`, `progress` (0 a 1), `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O fluxo `events` traz `PageChanged` (com a origem: gesto, programa, acessibilidade ou restauração) e `ReaderInteraction`. Falhas de abertura chegam como `ReaderFailed` com uma `GalleyException`; o que se recupera vira diagnóstico.
+O `GalleyController` é um `ValueListenable<ReaderState>`: `page` (base 1) e `estimatedTotalPages` (estimado até `layoutComplete`), `position` (o início da vista visível), `chapter`, `progress` (0 a 1), `pagesLeftInChapter`, `isFirstPage` e `isLastPage`. O fluxo `events` traz `PageChanged` (com a origem: gesto, programa, acessibilidade, restauração ou fala, `speech`, quando o `showSpoken` vira a página) e `ReaderInteraction`. Falhas de abertura chegam como `ReaderFailed` com uma `GalleyException`; o que se recupera vira diagnóstico.
 
 Salvar e restaurar a posição de leitura:
 
@@ -150,9 +150,15 @@ final busca = controller.search(
   'leitura',
   options: const SearchOptions(highlightAll: true), // pinta os demais, mais fracos
 );
-busca.results.listen((SearchHit hit) {
-  // hit.excerpt, hit.matchStart/matchEnd (no trecho), hit.chapter
-});
+busca.results.listen(
+  (SearchHit hit) {
+    // hit.excerpt, hit.matchStart/matchEnd (no trecho), hit.chapter
+  },
+  // Só uma falha do worker chega aqui; com o leitor fechado no meio da
+  // busca, `results` fecha sem erro e `done` falha com
+  // BookClosedException.
+  onError: (Object erro) {},
+);
 // busca.progress é um ValueListenable (capítulos varridos, achados, teto);
 // busca.cancel() para; uma busca nova cancela a anterior.
 await controller.showSearchHit(hit); // destaca e vai até o resultado
@@ -160,10 +166,14 @@ controller.clearSearchHighlight();
 
 // TTS: o Galley entrega as frases em ordem de leitura, a partir de uma
 // posição (início da palavra), pulando chamadas e corpos de nota e ruby;
-// a VOZ é do app (por exemplo, `flutter_tts`).
+// a VOZ é do app (por exemplo, `flutter_tts`). `next()` dá null no fim do
+// livro.
+final posicao = controller.value.position!; // o início da página na tela
 final frases = await controller.sentencesFrom(posicao);
 for (var s = await frases.next(); s != null; s = await frases.next()) {
-  await controller.showSpoken(s.start, s.end); // destaca e acompanha (vira a página)
+  // Destaca e acompanha: se a frase sai da tela, vira a página (um
+  // PageChanged com origem PageChangeOrigin.speech).
+  await controller.showSpoken(s.start, s.end);
   await minhaVoz.falar(s.text, idioma: s.language); // do app
 }
 controller.clearSpoken();
@@ -217,7 +227,8 @@ O benchmark já usa isso (`benchmark/flutter_layout/linux/runner/my_application.
 Gates de desempenho no CI (instruções e tempo, contra a `main`), comparação com
 outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor
 completo o delta é de 2,44 MiB no SP6, de 2,94 MiB com a seleção e as notas
-da 7a e de 3,00 MiB com a busca e as frases da 7b, mantido por ora, com investigação a fundo depois; ver
+da 7a e de 3,00 MiB com a busca e as frases da 7b, mantido por ora, com
+investigação a fundo depois; ver
 [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
 local: veja [`benchmark/README.md`](benchmark/README.md).
 

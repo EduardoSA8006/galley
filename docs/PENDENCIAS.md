@@ -6,15 +6,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Dependem de upstream
 
-- **Migrar `xml` 6.6.1 → 7.x:** a 7.2.0 saiu em 2026-12-04 com os PRs
-  renggli/dart-xml#222, #224 e #225 (conferir no changelog ao migrar); a
-  migração fica para depois da SP7b. Nota original: a 7.1.0 (2026-09-27)
-  **não** trazia os PRs mergeados em 2026-11-25: renggli/dart-xml#222 (decodificação linear de
-  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e #225
-  (normalização de espaço em atributos, §3.3.3). O mantenedor disse em
-  2026-11-30 que lança uma versão nova antes do fim do ano. Até lá dá para
-  depender de um commit git; quando a release sair, conferir no changelog que
-  os três estão nela. Ao migrar: remover `LinearHtml5EntityMapping`
+- **Migrar `xml` 6.6.1 → 7.x:** a 7.2.0 (2026-12-04) traz os PRs
+  mergeados em 2026-11-25: renggli/dart-xml#222 (decodificação linear de
+  entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e
+  #225 (normalização de espaço em atributos, §3.3.3); a 7.1.0 (2026-09-27)
+  ainda não os tinha. Conferir os três no changelog ao migrar. A migração
+  fica para depois da SP7b. Ao migrar: remover `LinearHtml5EntityMapping`
   (`lib/src/features/document/data/event_adapter.dart`, manter os testes de
   equivalência e de tempo), a normalização de CRLF do mesmo arquivo
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
@@ -710,11 +707,12 @@ aqui se explica sozinho).
   `dart analyze --fatal-infos` nesse passo.
 
 **Tamanho (job `size`)**
-- O APK arm64 com o leitor completo pesa +2,44 MiB (2.556.204 bytes), acima
-  do teto inicial de 2 MiB. Decisão do usuário (2026-12-01): manter por
-  enquanto. Investigar a fundo (o que pesa, se dá para baixar, se compensa;
-  suspeita: catálogo de hifenização); se não valer, subir o teto para 3 MiB.
-  **Até lá o job `size` noturno fica vermelho.**
+- O APK arm64 com o leitor completo pesa +3,00 MiB (3.146.028 bytes, com a
+  7b; era +2,44 MiB no SP6), acima do teto inicial de 2 MiB. Decisão do
+  usuário (2026-12-01): manter por enquanto. Investigar a fundo (o que
+  pesa, se dá para baixar, se compensa; suspeita: catálogo de
+  hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
+  passa dele). **Até lá o job `size` noturno fica vermelho.**
 
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
@@ -1073,7 +1071,10 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   - as abreviações da segmentação em frases são a união de todos os idiomas,
     sem escolher por idioma;
   - `lang=""` vale o idioma do livro;
-  - `results` tem buffer (assinatura única).
+  - `results` tem buffer (assinatura única);
+  - livro fechado no meio da busca (revisão final): `results` fecha **sem**
+    erro e o `BookClosedException` vai só para `done`; uma falha do worker
+    ou do leitor continua chegando aos dois.
 - **Requisitos acrescentados pelo plano (M16):** `SearchProgress.found`,
   `skipRubyAnnotations`, `ChapterTiming.queueMicros`/`priority`,
   `GALLEY_SEARCH_BOOK` (benchmark), `BookClosedException` em `done` quando o
@@ -1106,12 +1107,88 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   aparece quando o teto é atingido.
 - **Queda não fatal do worker durante a busca:** o capítulo em curso volta
   vazio e a busca perde resultados em silêncio; repetir arrisca a segunda
-  queda.
+  queda. Já documentado no dartdoc de `GalleySearch` e `SearchSummary`.
+  Opções: reenviar uma vez o pedido perdido quando a queda veio de outro
+  pedido, ou marcar o resumo (`incomplete`, muda a API: decisão do
+  usuário).
 - **`SentenceReader` e capítulo que não carrega:** a falha sai no `next()` e
-  se repete no mesmo capítulo. Documentar, ou pular com diagnóstico.
+  se repete no mesmo capítulo (já documentado no `next()`). A exceção pode
+  não dizer qual spine falhou. Alternativa mais coerente com "capítulo sem
+  frase é pulado": pular o capítulo com um diagnóstico.
 - **`isInView` errado durante a repaginação:** a página da geração antiga
   cobre até o fim do capítulo, então um `showSpoken` nessa janela não
   acompanha; a frase seguinte corrige.
+- **Chamadas entre arquivos somem depois de uma queda não fatal:** o
+  worker novo começa com `_incoming`, `_callsFrom` e `_rootReadings`
+  vazios, e ninguém refaz a passada `stats()` (`_collectCalls` roda uma
+  vez por capítulo, só nela). Até reabrir o livro, o TTS volta a ler os
+  corpos de nota EPUB 2 de outro arquivo e os links de volta numéricos sem
+  sobrescrito. Correção: pedir de novo as estatísticas (ou só a coleta de
+  chamadas) depois de `_onDeath` → `running`, ou recolher as chamadas sob
+  demanda no primeiro `reading()` de um arquivo-alvo.
+- **`incomingVersion` velho remonta texto a cada carga (EPUB 2 com notas no
+  fim):** qualquer link entre arquivos sobe a versão do alvo (inclusive os
+  de volta, que `_isCallBackTo` descarta depois), e `chapter()`/`reading()`
+  não gravam no cache o texto refeito. Depois da passada `stats()`, cada
+  carga de capítulo fora da janela monta o `ReadingText` de novo e manda
+  uma cópia nova ao raiz (o TTS que atravessa capítulos remonta cada um).
+  Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
+  monta o texto e já há entrada, e subir a versão só para link candidato a
+  chamada.
+- **`chapter` em `background` atrás da busca:** um pedido de capítulo em
+  `background` feito depois do início da busca vai para o fim da fila,
+  atrás de todos os `SearchRequest` (`_submitAll` só reordena na
+  inserção). A virada de página não sofre (`target` vem antes), mas o
+  layout ocioso espera a busca inteira. Documentar, ou inserir esses
+  pedidos à frente dos `SearchRequest`.
+- **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
+  sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
+  até a próxima inserção.
+- **Bloco único enorme montado no raiz numa chamada:** o orçamento do
+  `SpeechView.of` (`sentence.dart`) só é conferido em quebra de bloco com a
+  vista vazia. Um capítulo inteiro num `<p>` com `<br/>`, ou num `<pre>`, é
+  varrido e copiado numa fatia só no raiz, e `debugScannedUnits` passa do
+  orçamento. Medir no benchmark do TTS.
+- **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
+  apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
+  começa no meio da palavra composta. Segue a regra "letras e dígitos".
+- **`closed.then` por leitor de frases:** cada `SentenceReader` deixa uma
+  closure viva até o livro fechar (depois do `dispose` sobra só o objeto
+  pequeno). Apertar play muitas vezes no mesmo livro as acumula.
+- **`SearchHit` sem `href`:** o resultado guarda `spineIndex` e posições,
+  não o `href` do capítulo. O `showSearchHit` não precisa dele, mas quem
+  for persistir um resultado (entre aberturas ou edições do livro) precisa.
+- **`_withoutHighlightColors` reconstrói o `ReaderTheme` campo a campo**
+  (`galley_controller.dart`): um campo novo do tema seria descartado sem
+  aviso antes de ir ao worker. Um teste que falhe quando o `ReaderTheme`
+  ganhar campo, ou um `copyWith` que limpe só as cores.
+- **`showSpoken` com `end` num capítulo anterior ao de `start`:** o `end` é
+  cortado para o fim do capítulo de `start`, que fica destacado até o fim
+  (`start > end` no mesmo capítulo não desenha nada). Entrada inválida; um
+  `assert(start <= end)` ou cortar só quando `end.spineIndex > spine`
+  deixaria o contrato explícito.
+- **Busca, casamento descartado:** depois de um casamento descartado,
+  `from` avança o tamanho inteiro da consulta (`text_search.dart`) e pode
+  pular um casamento válido que comece dentro dele (exige uma expansão no
+  meio; raro). `from = at + 1` no ramo de descarte é mais seguro.
+- **Busca dentro de uma expansão:** a consulta `se` casa `ße` em `straße`,
+  a partir da segunda metade do `ß` (dentro do spec; decisão de produto).
+- **Caracteres de formato na consulta:** com `dropControls`, o U+00AD da
+  consulta sai, mas U+200B e U+FEFF ficam e impedem o casamento.
+- **Frases: chamada depois de número:** as isenções de `º`/`ª` e
+  dígito.dígito rodam antes de `isCloser` (`sentences.dart`), então em
+  `Foi em 1990.¹ Depois.` a chamada depois do número que fecha a frase não
+  a quebra (1 frase só). Testar `isCloser` antes da regra de dígitos.
+- **Frases: árabe sem branco depois de `؟`/`۔`** (`هنا؟نعم`) não quebra; só
+  CJK quebra sem branco (o brief não pede para o árabe).
+- **Dobra: armênio pela metade:** as ligaduras FB13–FB17 dobram, mas as
+  letras armênias (U+0531–0587) e o cirílico estendido-C (U+1C80–1C88)
+  ficam fora das faixas (`ﬓ` dobra para `մն` só com caixa; `Մ` não dobra).
+  Nenhuma das duas é escrita da 1.0.
+- **Tabela de dobra sem conferência no CI:** o teste "regenerar das
+  entradas" fica sempre em skip no CI (precisa do UCD); só o teste de
+  renderização protege `fold_table_data.dart`, e ele não detecta dados
+  desatualizados em relação ao gerador. Ideia: um job que baixe o UCD.
 - **Travamento de teste de widget (pré-existente):** worker real com laço
   `runAsync` + `pump(16 ms)` trava em ~50% das vezes (CPU a 90%, ~2,6 GB),
   também sem a 7b. Evitar esse padrão nos testes.
@@ -1144,17 +1221,24 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   quadros perdidos, `max-frame` ≤ 10,6 ms; as fatias acima de 4 ms
   (`max-slice` 10,7 a 13,5 ms) são as mesmas de antes da busca, da abertura.
 - **Teto do cache de texto (~32 MiB):** no maior livro, o texto ocupa 12,36
-  MiB e o normalizado (só sob demanda, expulsável) mais ~24,7 MB passa do
-  teto: vira `reading.textCacheLimited` e refaz sob demanda
-  (`textCacheLimited` ficou 0 nas execuções). `tool/search_costs.dart` não
-  soma o normalizado.
+  MiB e cabe; os normalizados (mais ~24,7 MB) não cabem todos. Um
+  normalizado que não cabe **não** emite `reading.textCacheLimited` (o
+  diagnóstico é só para um **texto** que não cabe, e ficou 0 nas
+  execuções): ele simplesmente não é guardado, em silêncio, e é refeito a
+  cada busca. Desde a revisão final, um normalizado novo que não cabe não
+  entra (só saem antes os de outra dobra), em vez de expulsar o mais
+  antigo: o prefixo do livro fica quente na segunda busca (com a expulsão
+  FIFO, toda busca nesse livro era fria em todos os capítulos). Um texto
+  novo continua tendo prioridade e tira normalizados para caber.
+  `tool/search_costs.dart` não soma o normalizado.
 - **Fatias do layout durante a busca:** no sintético, `slice-overruns` 1 e
   `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
   estouros (fatias de 3,98 → 4,07 ms), provável ruído.
 - **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
-  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela de dobra)
-  sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o job `size` continua
-  vermelho como antes. Candidato a reduzir: as tabelas de hifenização ("Refatoração pós-SP7").
+  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela
+  de dobra) sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o
+  job `size` continua vermelho como antes. Candidato a reduzir: as tabelas
+  de hifenização ("Refatoração pós-SP7").
 - **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
   proibia importar `reader/`; abriu-se exceção só para
   `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
