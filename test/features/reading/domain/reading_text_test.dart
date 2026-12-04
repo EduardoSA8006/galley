@@ -289,6 +289,88 @@ void main() {
         expect(_rolesText(c.text, TextRole.backlink), ['↩']);
       });
 
+      test('volta numérica em sobrescrito de outro arquivo não é chamada: o '
+          'capítulo da chamada fica só com noteRef', () async {
+        final book = await notesBook({
+          'cap1.xhtml':
+              '<h1>Capítulo 1</h1>'
+              '<p>Texto<sup><a href="notas.xhtml#n1" id="r1">1</a></sup> e '
+              'mais.</p>',
+          'notas.xhtml':
+              '<h1>Notas</h1>'
+              '<p id="n1"><sup><a href="cap1.xhtml#r1">1</a></sup> Texto da '
+              'nota.</p>',
+        }, epub2: true);
+        final back = callSignals(
+          book.tree('notas.xhtml'),
+          book.named('notas.xhtml', 'a').single,
+          path: notesPath('notas.xhtml'),
+          superscript: true,
+        );
+        final cap1 = await _buildFromBook(
+          book,
+          'cap1.xhtml',
+          notes: NoteContext(
+            path: notesPath('cap1.xhtml'),
+            incoming: {
+              'r1': [back],
+            },
+          ),
+        );
+        expect(_rolesText(cap1.text, TextRole.noteBody), isEmpty);
+        expect(_rolesText(cap1.text, TextRole.noteRef), ['1']);
+        // O arquivo de notas, com a chamada de cap1, segue com o corpo, e o
+        // número de volta é de volta.
+        final call = callSignals(
+          book.tree('cap1.xhtml'),
+          book.byId('cap1.xhtml', 'r1'),
+          path: notesPath('cap1.xhtml'),
+          superscript: true,
+        );
+        final notas = await _buildFromBook(
+          book,
+          'notas.xhtml',
+          notes: NoteContext(
+            path: notesPath('notas.xhtml'),
+            incoming: {
+              'n1': [call],
+            },
+          ),
+        );
+        expect(_rolesText(notas.text, TextRole.noteBody), ['1 Texto da nota.']);
+        expect(_rolesText(notas.text, TextRole.backlink), ['1']);
+      });
+
+      test('nota cujo alvo é o próprio link de volta (chamada e nota apontam '
+          'uma para a outra) segue com noteBody', () async {
+        final book = await notesBook({
+          'cap1.xhtml':
+              '<h1>Capítulo 1</h1>'
+              '<p>Texto<sup><a href="notas.xhtml#n1" id="r1">1</a></sup> e '
+              'mais.</p>',
+          'notas.xhtml':
+              '<h1>Notas</h1>'
+              '<p><a id="n1" href="cap1.xhtml#r1">1</a> Texto da nota.</p>',
+        }, epub2: true);
+        final call = callSignals(
+          book.tree('cap1.xhtml'),
+          book.byId('cap1.xhtml', 'r1'),
+          path: notesPath('cap1.xhtml'),
+          superscript: true,
+        );
+        final notas = await _buildFromBook(
+          book,
+          'notas.xhtml',
+          notes: NoteContext(
+            path: notesPath('notas.xhtml'),
+            incoming: {
+              'n1': [call],
+            },
+          ),
+        );
+        expect(_rolesText(notas.text, TextRole.noteBody), ['1 Texto da nota.']);
+      });
+
       test('(d) notas.xhtml sem incoming: sem corpo, ↩ pelo texto', () async {
         final book = await notesEpub2SeparateFile();
         for (final notes in [

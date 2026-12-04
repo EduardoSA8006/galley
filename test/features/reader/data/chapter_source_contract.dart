@@ -1246,6 +1246,40 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
+    test('volta numérica em sobrescrito em notas.xhtml não é chamada: o '
+        'capítulo fica só com noteRef, as notas ganham noteBody', () async {
+      final notes = await notesBook({
+        'cap1.xhtml':
+            '<h1>Capítulo 1</h1>'
+            '<p>Texto<sup><a href="notas.xhtml#n1" id="r1">1</a></sup> e '
+            'mais.</p>',
+        'notas.xhtml':
+            '<h1>Notas</h1>'
+            '<p id="n1"><sup><a href="cap1.xhtml#r1">1</a></sup> Texto da '
+            'nota.</p>',
+      }, epub2: true);
+      try {
+        await start(from: notes.book);
+        List<String> roles(ChapterReading r, TextRole role) => [
+          for (final x in r.text.roles)
+            if (x.role == role) r.text.text.substring(x.start, x.end),
+        ];
+        final before = await source.reading(0);
+        expect(roles(before, TextRole.noteRef), ['1']);
+        expect(roles(before, TextRole.noteBody), isEmpty);
+        await source.reading(1);
+        await source.stats().drain<void>();
+        final cap = await source.reading(0);
+        expect(roles(cap, TextRole.noteBody), isEmpty);
+        expect(roles(cap, TextRole.noteRef), ['1']);
+        final notas = await source.reading(1);
+        expect(roles(notas, TextRole.noteBody), ['1 Texto da nota.']);
+        expect(roles(notas, TextRole.backlink), ['1']);
+      } finally {
+        await notes.book.close();
+      }
+    });
+
     test('EPUB 2 com notas.xhtml: antes do stats() o texto das notas não tem '
         'noteBody; o stats() empurra uma versão nova com noteBody e '
         'backlink', () async {

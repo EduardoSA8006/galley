@@ -621,6 +621,13 @@ List<({int start, int end, TextRole role})> _roles(
       if (target == null) continue;
       final navTarget = isNavTarget?.call(path, id) ?? false;
       for (final call in calls) {
+        // Um link de volta de outro arquivo (`<sup><a href="cap1#r1">1`
+        // nas notas) chega como chamada: o alvo é a própria chamada deste
+        // arquivo, não uma nota.
+        if (call.path != path &&
+            _isCallBackTo(tree, styled, links, target, call.path)) {
+          continue;
+        }
         final signals = targetSignals(
           call,
           tree,
@@ -689,6 +696,61 @@ List<({int start, int end, TextRole role})> _roles(
   }
   out.sort((x, y) => x.start != y.start ? x.start - y.start : y.end - x.end);
   return out;
+}
+
+/// `true` se o alvo [target] de uma chamada vinda de [fromPath] é uma
+/// chamada deste documento de volta para [fromPath]: [target] é (ou está
+/// dentro de) um link interno para [fromPath], ou é um elemento em linha
+/// (`<sup id="r1"><a href="notas.xhtml#n1">`) que o contém, **e** há texto
+/// antes dele no bloco.
+///
+/// Chamada e nota costumam apontar uma para a outra (`<a id="r1"
+/// href="notas#n1">` ↔ `<a id="n1" href="cap1#r1">`); o que as separa é a
+/// posição: a chamada vem depois do texto que anota, o marcador da nota
+/// abre o bloco dela.
+bool _isCallBackTo(
+  DocumentTree tree,
+  StyledDocument styled,
+  ChapterLinks links,
+  int target,
+  String fromPath,
+) {
+  bool back(LinkEntry? e) =>
+      e != null && e.kind == LinkKind.internal && e.targetPath == fromPath;
+  var link = back(links.linkAt(target));
+  if (!link) {
+    final style = styled.elementStyles[target];
+    if (style >= 0 && isBlockLevelDisplay(_displayOf(styled, style))) {
+      return false;
+    }
+    // Primeira entrada depois de [target], dentro da subárvore dele.
+    final entries = links.entries;
+    var lo = 0;
+    var hi = entries.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (entries[mid].element <= target) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    final end = subtreeEnd(tree, target);
+    for (var i = lo; i < entries.length && entries[i].element < end; i++) {
+      if (back(entries[i])) {
+        link = true;
+        break;
+      }
+    }
+  }
+  if (!link) return false;
+  final block = noteBlockOf(tree, target);
+  for (var n = block + 1; n < target; n++) {
+    if (tree.kindOf(n) == NodeKind.text && tree.textOf(n).trim().isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool _isCollapsible(int c) =>
