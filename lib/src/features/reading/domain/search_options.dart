@@ -87,6 +87,11 @@ final class SearchProgress {
 }
 
 /// Resumo final de uma busca.
+///
+/// Se o worker caiu e foi reiniciado no meio da busca (uma queda **não
+/// fatal**, anunciada como `reader.workerRestarted`), os resultados do
+/// capítulo que estava sendo varrido podem ter se perdido: o resumo sai
+/// sem erro, mas [total] pode ficar abaixo do que o livro tem.
 @immutable
 final class SearchSummary {
   /// Cria o resumo.

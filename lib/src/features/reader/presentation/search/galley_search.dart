@@ -25,10 +25,17 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 /// - [done]: o resumo, quando a busca acaba, é cancelada ([cancel], uma
 ///   busca nova do mesmo controller) ou atinge o teto (`truncated`).
 /// - Livro fechado ou controller descartado: [done] falha com
-///   [BookClosedException]; falha fatal do worker: com a
-///   [WorkerFailedException]. Nos dois casos, [results] fecha com o mesmo
-///   erro. Ninguém precisa ouvir [done] nem [results]: o erro não escapa
-///   como erro não tratado.
+///   [BookClosedException] e [results] fecha **sem** erro (é o caso comum
+///   de sair da tela do leitor no meio da busca).
+/// - Falha fatal do worker (ou do leitor): [done] falha com a
+///   [WorkerFailedException] (ou o erro do leitor) e [results] fecha com o
+///   mesmo erro. Quem assina [results] passa um `onError` para esse caso;
+///   sem ninguém assinando, o erro fica guardado e não escapa.
+/// - Ninguém precisa ouvir [done]: o erro dele não vira erro não tratado.
+/// - Uma queda **não fatal** do worker (`reader.workerRestarted`) pode
+///   perder os resultados do capítulo que estava sendo varrido naquele
+///   momento: a busca segue nos capítulos seguintes e o [SearchSummary]
+///   sai sem erro, mas pode estar incompleto.
 final class GalleySearch {
   GalleySearch._(int chaptersTotal)
     : _progress = ValueNotifier(
@@ -86,8 +93,10 @@ final class GalleySearch {
     _chapters = null;
     if (chapters != null) unawaited(chapters.cancel());
     _done.completeError(error);
-    // Com buffer: sem ouvinte, o erro fica guardado (não escapa).
-    _results.addError(error);
+    // Livro fechado não é erro para quem só lista os resultados: fecha
+    // limpo, e o motivo fica em `done`. Nas outras falhas, com buffer: sem
+    // ouvinte, o erro fica guardado (não escapa).
+    if (error is! BookClosedException) _results.addError(error);
     unawaited(_results.close());
   }
 }
@@ -103,7 +112,8 @@ final class SearchRun {
   /// Cancela (busca nova do mesmo controller).
   void cancel() => search.cancel();
 
-  /// O livro fechou ou o leitor falhou: [error] em `done` e `results`.
+  /// O livro fechou ou o leitor falhou: [error] em `done` (e em `results`,
+  /// salvo [BookClosedException]).
   void fail(Object error) => search._failWith(error);
 }
 

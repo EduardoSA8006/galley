@@ -436,7 +436,7 @@ void main() {
     });
 
     test('dispose no meio: done lança BookClosedException e results fecha '
-        'com o mesmo erro', () async {
+        'sem erro', () async {
       final h = await _openPlain(await _wordBook(chapters: 30));
       final s = h.controller.search('palavra');
       final errors = <Object>[];
@@ -451,8 +451,27 @@ void main() {
       });
       await expectLater(s.done, throwsA(isA<BookClosedException>()));
       await pumpEventQueue();
-      expect(errors.single, isA<BookClosedException>());
+      expect(errors, isEmpty);
       expect(closed, isTrue);
+    });
+
+    test('livro fechado no meio com results assinado sem onError: nenhum '
+        'erro não tratado; results fecha e done traz o erro', () async {
+      // Um erro em `results` sem `onError` escaparia para a zona do teste
+      // e o reprovaria.
+      final h = await _openPlain(await _wordBook(chapters: 30));
+      final s = h.controller.search('palavra');
+      final hits = <SearchHit>[];
+      var closed = false;
+      // Como no README: só o callback de dados.
+      s.results.listen(hits.add, onDone: () => closed = true);
+      s.progress.addListener(() {
+        if (s.progress.value.chaptersDone == 2) h.controller.dispose();
+      });
+      await expectLater(s.done, throwsA(isA<BookClosedException>()));
+      await pumpEventQueue(times: 50);
+      expect(closed, isTrue);
+      expect(hits, isNotEmpty);
     });
 
     test('dispose sem ninguém ouvindo done nem results: nenhum erro não '
@@ -470,10 +489,7 @@ void main() {
       addTearDown(h.close);
       final s = h.controller.search('casa');
       await expectLater(s.done, throwsA(isA<BookClosedException>()));
-      await expectLater(
-        s.results.toList(),
-        throwsA(isA<BookClosedException>()),
-      );
+      expect(await s.results.toList(), isEmpty);
     });
 
     test('falha fatal do worker: done e results falham com a '
