@@ -326,6 +326,16 @@ void main() {
       expect(() => t.isBlockBreak(t.text.length), throwsRangeError);
     });
 
+    test('o \\n que fecha o bloco faz as vezes da fronteira', () {
+      final br = _build('<p>um<br/></p><p>dois</p>').text;
+      expect(br.text, 'um\ndois');
+      expect(br.isBlockBreak(2), isTrue);
+      final pre = _build('<pre>a\n</pre><p>b</p>').text;
+      expect(pre.text, 'a\nb');
+      expect(pre.isBlockBreak(1), isTrue);
+      expect(_build('<p>um<br/>dois</p>').text.isBlockBreak(2), isFalse);
+    });
+
     test('o \\n de pre e de pre-line não é quebra de bloco', () {
       expect(_build('<pre>a\nb</pre>').text.isBlockBreak(1), isFalse);
       final t = _build('<p style="white-space:pre-line">a\nb</p>').text;

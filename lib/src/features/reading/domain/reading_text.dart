@@ -57,7 +57,9 @@ final class ReadingText {
     Int32List? hiddenNodes,
     Int32List? languageRunStart,
     List<String?> languageRunValue = const [],
+    Int32List? closingBreaks,
   }) : hiddenNodes = hiddenNodes ?? Int32List(0),
+       closingBreaks = closingBreaks ?? Int32List(0),
        languageRunStart = languageRunStart ?? Int32List(0),
        languageRunValue = List.unmodifiable(languageRunValue),
        assert(
@@ -113,6 +115,11 @@ final class ReadingText {
   /// Idioma de cada corrida (ver [languageAt]).
   final List<String?> languageRunValue;
 
+  /// Os `\n` de `br`, `pre` ou `pre-line` que fecham um bloco
+  /// (crescentes): depois de um `\n` o separador entre blocos não é
+  /// escrito, e este `\n` faz as vezes dele em [isBlockBreak].
+  final Int32List closingBreaks;
+
   /// `true` se o nó [node] está oculto (ver [hiddenNodes]).
   bool isHiddenNode(int node) {
     final h = hiddenNodes;
@@ -148,12 +155,26 @@ final class ReadingText {
     );
   }
 
-  /// `true` se o caractere [offset] é o `\n` entre blocos (o `\n` de `br`,
-  /// `pre` e `pre-line` não é).
+  /// `true` se o caractere [offset] é o `\n` entre blocos. O `\n` de `br`,
+  /// `pre` e `pre-line` não é, salvo quando fecha o bloco e faz as vezes
+  /// do separador ([closingBreaks]: `<p>um<br/></p><p>dois</p>`).
   bool isBlockBreak(int offset) {
     RangeError.checkValidIndex(offset, text, 'offset', text.length);
     final k = _pieceAt(offset);
-    return pieceStart[k] == offset && _isSeparator(k);
+    if (pieceStart[k] == offset && _isSeparator(k)) return true;
+    var lo = 0;
+    var hi = closingBreaks.length - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final v = closingBreaks[mid];
+      if (v == offset) return true;
+      if (v < offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return false;
   }
 
   /// O idioma declarado mais próximo do nó do caractere [offset], subindo
@@ -296,6 +317,7 @@ final class ReadingText {
         pieceOffset.lengthInBytes +
         roles.length * 40 +
         languageRunStart.lengthInBytes +
+        closingBreaks.lengthInBytes +
         languageRunValue.length * 8;
     for (final alt in imageAlts.values) {
       bytes += 32 + alt.length * 2;
@@ -465,6 +487,7 @@ ReadingText buildReadingText(
     hiddenNodes: Int32List.fromList(builder.hidden),
     languageRunStart: Int32List.fromList(builder.langStarts),
     languageRunValue: builder.langValues,
+    closingBreaks: Int32List.fromList(builder.closingBreaks),
   );
   final roles = _roles(text, tree, styled, links, builder.rubyTexts);
   if (roles.isEmpty) return text;
@@ -480,6 +503,7 @@ ReadingText buildReadingText(
     hiddenNodes: text.hiddenNodes,
     languageRunStart: text.languageRunStart,
     languageRunValue: text.languageRunValue,
+    closingBreaks: text.closingBreaks,
   );
 }
 
@@ -554,6 +578,9 @@ final class _TextBuilder {
   final List<int> nodes = [];
   final List<int> offsets = [];
   final Map<int, String> alts = {};
+
+  /// Ver [ReadingText.closingBreaks].
+  final List<int> closingBreaks = [];
 
   /// `rt` visíveis, para o papel [TextRole.rubyAnnotation].
   final List<int> rubyTexts = [];
@@ -869,6 +896,10 @@ final class _TextBuilder {
         _append('\n', node, offset);
         // O `\n` aponta para o que vem depois: não estende.
         _curNode = -1;
+      } else if (_length > 0 &&
+          (closingBreaks.isEmpty || closingBreaks.last != _length - 1)) {
+        // O `\n` de `br`/`pre` no fim do bloco é a fronteira.
+        closingBreaks.add(_length - 1);
       }
     }
     if (_spaceNode >= 0) {
