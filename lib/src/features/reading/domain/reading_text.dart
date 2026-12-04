@@ -536,8 +536,8 @@ final class _TextBuilder {
     : _hidden = links.hiddenNotes,
       _spaces = List<_Space?>.filled(styled.styles.length, null),
       _invisible = List<bool?>.filled(styled.styles.length, null),
-      _xmlLangId = tree.names.lookup(Namespaces.xml, 'lang'),
-      _langId = tree.names.lookup(Namespaces.none, 'lang');
+      _xmlLangId = tree.names.lookup(Namespaces.xml, 'lang') ?? -1,
+      _langId = tree.names.lookup(Namespaces.none, 'lang') ?? -1;
 
   final DocumentTree tree;
   final StyledDocument styled;
@@ -545,9 +545,9 @@ final class _TextBuilder {
   final List<_Space?> _spaces;
   final List<bool?> _invisible;
 
-  /// Ids dos atributos `xml:lang` e `lang` (`null` se o documento não os tem).
-  final int? _xmlLangId;
-  final int? _langId;
+  /// Ids dos atributos `xml:lang` e `lang` (−1 se o documento não os tem).
+  final int _xmlLangId;
+  final int _langId;
 
   final StringBuffer out = StringBuffer();
   final List<int> starts = [];
@@ -656,11 +656,7 @@ final class _TextBuilder {
   /// O idioma declarado por [el]: `xml:lang` vence `lang`, aparado;
   /// `null` sem declaração.
   String? _declaredLang(int el) {
-    final xml = _xmlLangId;
-    final plain = _langId;
-    final v =
-        (xml == null ? null : tree.attributeById(el, xml)) ??
-        (plain == null ? null : tree.attributeById(el, plain));
+    final v = tree.attributeByIdOr(el, _xmlLangId, _langId);
     return v?.trim();
   }
 

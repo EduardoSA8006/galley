@@ -377,6 +377,35 @@ void main() {
       expect(t.attributeById(p, cls), isNull);
     });
 
+    test('attributeByIdOr: o preferido vence, senão o reserva', () {
+      final b = TreeBuilder();
+      final a = b.names.intern(Namespaces.none, 'a');
+      final c = b.names.intern(Namespaces.none, 'c');
+      final d = b.names.intern(Namespaces.none, 'd');
+      b
+        ..startElement(b.names.intern(Namespaces.xhtml, 'p'))
+        ..attribute(c, 'reserva')
+        ..attribute(a, 'preferido')
+        ..attribute(c, 'duplicado')
+        ..endElement()
+        ..startElement(b.names.intern(Namespaces.xhtml, 'p'))
+        ..attribute(c, 'reserva')
+        ..attribute(c, 'duplicado')
+        ..endElement()
+        ..startElement(b.names.intern(Namespaces.xhtml, 'p'))
+        ..endElement();
+      final t = b.build();
+      final p1 = t.firstChildOf(0);
+      final p2 = t.nextSiblingOf(p1);
+      final p3 = t.nextSiblingOf(p2);
+      expect(t.attributeByIdOr(p1, a, c), 'preferido');
+      expect(t.attributeByIdOr(p1, d, c), 'reserva');
+      expect(t.attributeByIdOr(p2, a, c), 'reserva');
+      expect(t.attributeByIdOr(p2, -1, c), 'reserva');
+      expect(t.attributeByIdOr(p2, a, -1), isNull);
+      expect(t.attributeByIdOr(p3, a, c), isNull);
+    });
+
     test('faixas de texto sobre o buffer base', () {
       final b = TreeBuilder();
       b

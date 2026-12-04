@@ -191,6 +191,21 @@ final class DocumentTree {
     return null;
   }
 
+  /// Valor do atributo [preferredId] do [element] se ele tiver, senão o
+  /// do [fallbackId], ou `null`: [attributeById] dos dois em uma só
+  /// varredura. Um id negativo nunca casa (nome ausente do documento).
+  String? attributeByIdOr(int element, int preferredId, int fallbackId) {
+    _checkKind(element, NodeKind.element);
+    final end = _attributeEnds[element];
+    String? fallback;
+    for (var i = _data1[element]; i < end; i++) {
+      final name = _attributeNames[i];
+      if (name == preferredId) return _attributeValues[i];
+      if (name == fallbackId) fallback ??= _attributeValues[i];
+    }
+    return fallback;
+  }
+
   /// Atributos do [element], na ordem do original.
   Iterable<({int name, String value})> attributesOf(int element) sync* {
     _checkKind(element, NodeKind.element);
