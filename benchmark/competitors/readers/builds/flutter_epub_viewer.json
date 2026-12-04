@@ -1,0 +1,20 @@
+{
+  "host": "flutter_epub_viewer",
+  "flutter": "3.50.1",
+  "dart": "3.14.0",
+  "toolchain": {
+    "agp": "9.1.1",
+    "gradle": "9.3.1",
+    "kotlin": "2.4.20",
+    "compileSdk": 37,
+    "minSdk": 24,
+    "desugaring": true,
+    "fragmentActivity": true
+  },
+  "config": "unified",
+  "ok": true,
+  "reason": null,
+  "apk": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
+  "apkSha256": "cd1303f1802d0dc166e2d63f551d34e0c3f05f9c49e13babe752a6b5b87b17df",
+  "durationS": 67.4
+}
