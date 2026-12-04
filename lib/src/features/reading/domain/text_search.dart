@@ -67,6 +67,42 @@ bool _isSpace(int c) {
       c == 0x3000;
 }
 
+/// `true` se [c] é marca combinante (`Mn`/`Me`) das escritas cobertas
+/// pela busca: as faixas gerais (U+0300–036F, U+1AB0–1AFF, U+1DC0–1DFF,
+/// U+20D0–20FF, U+FE20–FE2F), as do cirílico, do hebraico e do árabe e as
+/// de som sonoro do kana (U+3099–309A).
+bool isCombiningMark(int c) {
+  if (c < 0x0300) return false;
+  if (c <= 0x036F) return true;
+  if (c < 0x0483) return false;
+  if (c <= 0x0489) return true;
+  if (c >= 0x0591 && c <= 0x05C7) {
+    return c <= 0x05BD ||
+        c == 0x05BF ||
+        c == 0x05C1 ||
+        c == 0x05C2 ||
+        c == 0x05C4 ||
+        c == 0x05C5 ||
+        c == 0x05C7;
+  }
+  if (c >= 0x0610 && c <= 0x061A) return true;
+  if (c >= 0x064B && c <= 0x065F) return true;
+  if (c == 0x0670) return true;
+  if (c >= 0x06D6 && c <= 0x06ED) {
+    return c <= 0x06DC ||
+        (c >= 0x06DF && c <= 0x06E4) ||
+        c == 0x06E7 ||
+        c == 0x06E8 ||
+        c >= 0x06EA;
+  }
+  return (c >= 0x1AB0 && c <= 0x1AFF) ||
+      (c >= 0x1DC0 && c <= 0x1DFF) ||
+      (c >= 0x20D0 && c <= 0x20FF) ||
+      (c >= 0x3099 && c <= 0x309A) ||
+      (c >= 0xFE20 && c <= 0xFE2F) ||
+      c == 0xFB1E;
+}
+
 /// `true` se [c] é controle (`Cc`) ou o hífen opcional U+00AD, que a
 /// consulta descarta.
 bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
@@ -287,7 +323,9 @@ final class ChapterSearchResult {
 ///
 /// `indexOf` em laço, sem sobreposição; um casamento que começa no
 /// original antes do fim do anterior é descartado (as duas metades de
-/// `ß`). Para em [limit] resultados, e [ChapterSearchResult.more] diz se
+/// `ß`), e também o seguido de marca combinante ([isCombiningMark]: o
+/// acento da última letra, que com acentos considerados distingue `ê` de
+/// `e`). Para em [limit] resultados, e [ChapterSearchResult.more] diz se
 /// há outro. Consulta vazia → nenhum resultado.
 ChapterSearchResult searchChapter(
   ReadingText text,
@@ -305,7 +343,15 @@ ChapterSearchResult searchChapter(
     while (true) {
       final at = haystack.indexOf(query, from);
       if (at < 0) break;
-      from = at + query.length;
+      final after = at + query.length;
+      // Uma marca combinante logo depois é parte da última letra (`voce`
+      // em `vo-c-e-^`, quando os acentos não são ignorados): não casa.
+      if (after < haystack.length &&
+          isCombiningMark(haystack.codeUnitAt(after))) {
+        from = at + 1;
+        continue;
+      }
+      from = after;
       final start = normalized.originalStart(at);
       if (start < previousEnd) continue;
       if (matches.length >= limit) {

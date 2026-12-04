@@ -221,6 +221,50 @@ void main() {
     });
   });
 
+  group('acento na última letra com matchDiacritics', () {
+    test('termo sem acento não casa com o acentuado (NFC e NFD)', () {
+      for (final livro in ['você', 'voc\u0065\u0302']) {
+        expect(
+          _search('<p>$livro</p>', 'voce', foldDiacritics: false),
+          isEmpty,
+          reason: livro,
+        );
+        expect(
+          _search('<p>$livro</p>', 'você', foldDiacritics: false),
+          hasLength(1),
+          reason: livro,
+        );
+        expect(_search('<p>$livro</p>', 'voce'), hasLength(1), reason: livro);
+      }
+      expect(_search('<p>vê</p>', 've', foldDiacritics: false), isEmpty);
+      expect(_search('<p>é</p>', 'e', foldDiacritics: false), isEmpty);
+      expect(_search('<p>й</p>', 'и', foldDiacritics: false), isEmpty);
+      expect(
+        _offsets(_search('<p>você voce</p>', 'voce', foldDiacritics: false)),
+        [(5, 9)],
+      );
+    });
+
+    test('toda marca que a tabela remove é marca combinante', () {
+      final faltam = <String>[];
+      for (final range in [(0, 0x2000), (0xFB00, 0xFB50)]) {
+        for (var u = range.$1; u < range.$2; u++) {
+          final r = kFoldTable.foldUnit(
+            u,
+            foldCase: true,
+            foldDiacritics: true,
+          );
+          if (r == '' && !isCombiningMark(u)) {
+            faltam.add(u.toRadixString(16));
+          }
+        }
+      }
+      expect(faltam, isEmpty);
+      expect(isCombiningMark(0x3099), isTrue);
+      expect(isCombiningMark(0x61), isFalse);
+    });
+  });
+
   group('através do invisível', () {
     test('termo através de <i> e <b>', () {
       final r = _rt('<p>O <i>rio</i> foi <b>des</b>viado</p>');
