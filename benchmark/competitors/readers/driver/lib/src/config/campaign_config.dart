@@ -121,6 +121,7 @@ final class Thresholds {
     required this.stableTimeoutMs,
     required this.diffThreshold,
     required this.inkChangeFraction,
+    required this.maxLostGestureFraction,
   });
 
   final double iouStable;
@@ -147,6 +148,11 @@ final class Thresholds {
   /// texto que a média de `|Δ|` não vê. Ajustado na Task 18.
   final double inkChangeFraction;
 
+  /// Fração máxima dos gestos de uma sequência sem resposta no vídeo (virada
+  /// ou rolagem perdida, ou resposta fora da janela) acima da qual a execução
+  /// é inválida (Task 10). Até ela, só o gesto fica marcado.
+  final double maxLostGestureFraction;
+
   Map<String, Object?> toJson() => {
     'iouStable': iouStable,
     'iouReference': iouReference,
@@ -165,6 +171,7 @@ final class Thresholds {
     'stableTimeoutMs': stableTimeoutMs,
     'diffThreshold': diffThreshold,
     'inkChangeFraction': inkChangeFraction,
+    'maxLostGestureFraction': maxLostGestureFraction,
   };
 }
 
@@ -386,6 +393,7 @@ final class CampaignConfig {
       stableTimeoutMs: t.integer('stableTimeoutMs'),
       diffThreshold: t.dbl('diffThreshold'),
       inkChangeFraction: t.dbl('inkChangeFraction'),
+      maxLostGestureFraction: t.dbl('maxLostGestureFraction'),
     );
 
     final g = root.map('gestures');

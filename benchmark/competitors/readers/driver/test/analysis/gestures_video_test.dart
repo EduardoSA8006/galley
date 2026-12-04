@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:galley_bench_readers/src/analysis/gestures_video.dart';
+import 'package:galley_bench_readers/src/analysis/timeline.dart' show frameMs;
 import 'package:galley_bench_readers/src/analysis/video_frames.dart';
 import 'package:test/test.dart';
 
@@ -48,12 +49,15 @@ FrameSummary frame(
 /// +50 ms, círculo em `gestureEnd` nos quadros de +133 e +150 ms e some no de
 /// +166,67 ms (o `up`). [skip] tira quadros do deslize (índices 0–9);
 /// [noTouch] não desenha círculo nenhum; [bandChangeAt] põe uma mudança só
-/// dentro da faixa nesse instante relativo.
+/// dentro da faixa nesse instante relativo; [slideFrames] estica o deslize
+/// (animação longa); [lost] tira toda mudança fora da faixa (virada perdida).
 List<FrameSummary> turn(
   double e, {
   Set<int> skip = const {},
   bool noTouch = false,
   double? bandChangeAt,
+  int slideFrames = 10,
+  bool lost = false,
 }) => [
   frame(
     e + vsync,
@@ -61,12 +65,12 @@ List<FrameSummary> turn(
     touch: noTouch ? const {} : const {'gestureStart'},
   ),
   if (bandChangeAt != null) frame(e + bandChangeAt, changed: true),
-  for (var k = 0; k < 10; k++)
+  for (var k = 0; k < slideFrames; k++)
     if (!skip.contains(k))
       frame(
         e + 50 + k * vsync,
         changed: true,
-        outsideBand: true,
+        outsideBand: !lost,
         touch: !noTouch && (k == 5 || k == 6) ? const {'gestureEnd'} : const {},
       ),
 ];
@@ -92,7 +96,7 @@ List<GestureTiming> measure(
   int expected = 3,
   bool vertical = false,
   bool touchOverText = true,
-  double? stopMs,
+  double stopMs = 4500,
 }) => measureGestures(
   fs,
   gestureEventsMs: events,
@@ -113,8 +117,22 @@ final List<int> pattern = () {
   ];
 }();
 
-/// ROI de 400 linhas mostrando o conteúdo a partir da linha [offset].
-InkMask scrolled(int offset) => maskOf(400, (y) => pattern[y + offset]);
+/// ROI de [h] linhas mostrando o conteúdo a partir da linha [offset].
+InkMask scrolled(int offset, {int h = 400}) =>
+    maskOf(h, (y) => pattern[y + offset]);
+
+/// [n] viradas a cada 1,5 s; [lost] = índices (0-based) de viradas perdidas.
+List<FrameSummary> manyTurns(int n, {Set<int> lost = const {}}) => [
+  frame(-1000, changed: true, outsideBand: true),
+  for (var i = 0; i < n; i++) ...turn(1500.0 * i, lost: lost.contains(i)),
+];
+
+List<GestureTiming> measureMany(int n, {Set<int> lost = const {}}) => measure(
+  manyTurns(n, lost: lost),
+  events: [for (var i = 0; i < n; i++) 1500.0 * i],
+  expected: n,
+  stopMs: 1500.0 * n,
+);
 
 void main() {
   group('viradas', () {
@@ -149,7 +167,7 @@ void main() {
       );
       expect(r.map((g) => g.videoDropped), [0, 2, 0]);
       // O buraco não encurta o assentamento.
-      expect(r[1].settleMs, closeTo(r[0].settleMs, 1e-9));
+      expect(r[1].settleMs, closeTo(r[0].settleMs!, 1e-9));
     });
 
     test('touchOverText: false sem toque → linha do tempo e Perfetto', () {
@@ -238,38 +256,92 @@ void main() {
       );
     });
 
-    test('nenhuma mudança fora da faixa depois do down → sem-resposta', () {
-      final fs = [
-        frame(-1000, changed: true, outsideBand: true),
-        ...turn(0),
-        frame(1500 + vsync, changed: true, touch: const {'gestureStart'}),
-        ...turn(3000),
-      ];
-      expect(
-        () => measure(fs),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('sem-resposta: 2'),
-          ),
-        ),
-      );
+    test('1 virada perdida em 30 → execução válida, só o gesto marcado', () {
+      final r = measureMany(30, lost: {6});
+      expect(r, hasLength(30));
+      final g = r[6];
+      expect(g.responseLost, isTrue);
+      expect(g.responseMs, isNull);
+      expect(g.settleMs, isNull);
+      expect(g.videoDropped, isNull);
+      expect(g.scrollPx, isNull);
+      for (final o in r.where((o) => o.index != 7)) {
+        expect(o.responseLost, isFalse);
+        expect(o.responseMs, closeTo(50 - vsync, 1e-9));
+      }
     });
 
-    test('stop antes de settleQuietMs parados → sem-assentamento', () {
-      expect(
-        () => measure(turns(), stopMs: 3000 + 50 + 9 * vsync + 100),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('sem-assentamento: 3'),
+    test(
+      'perdidas no limite (3 de 30) → válida; acima (4 de 30) → inválida',
+      () {
+        expect(measureMany(30, lost: {1, 10, 20}), hasLength(30));
+        expect(
+          () => measureMany(30, lost: {1, 10, 20, 29}),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('respostas-perdidas: 4 de 30'),
+            ),
           ),
-        ),
-      );
-      // Com tempo de sobra até o stop, mede normalmente.
-      expect(measure(turns(), stopMs: 4500), hasLength(3));
+        );
+      },
+    );
+
+    test('virada de 1,2 s: assentamento censurado, resposta mantida', () {
+      // O deslize vai de +50 a ≈ +1.250 ms; o próximo down observado é
+      // +1.516,67: menos de 300 ms parados antes dele.
+      final fs = [
+        frame(-1000, changed: true, outsideBand: true),
+        for (final e in events3) ...turn(e, slideFrames: 73),
+      ];
+      final r = measure(fs, stopMs: 6000);
+      expect(r, hasLength(3));
+      for (var i = 0; i < 2; i++) {
+        final g = r[i];
+        expect(g.responseMs, closeTo(50 - vsync, 1e-9));
+        expect(g.responseLost, isFalse);
+        expect(g.windowEndFromNextDown, isTrue);
+        expect(g.windowEndMs, closeTo(events3[i + 1] + vsync, 1e-9));
+        expect(g.settleCensored, isTrue);
+        expect(g.settleMs, closeTo(g.windowEndMs - g.upMs, 1e-9));
+        expect(g.videoDropped, 0);
+      }
+      // O último tem até o stop: assenta normalmente.
+      final last = r[2];
+      expect(last.windowEndFromNextDown, isFalse);
+      expect(last.windowEndMs, closeTo(6000 - 2 * frameMs, 1e-9));
+      expect(last.settleCensored, isFalse);
+      expect(last.settleMs, closeTo(3000 + 50 + 72 * vsync - last.upMs, 1e-9));
+    });
+
+    test('stop antes de settleQuietMs parados → último censurado', () {
+      final r = measure(turns(), stopMs: 3000 + 50 + 9 * vsync + 100);
+      expect(r[2].settleCensored, isTrue);
+      expect(r[2].settleMs, closeTo(r[2].windowEndMs - r[2].upMs, 1e-9));
+      expect(r[0].settleCensored, isFalse);
+      expect(r[1].settleCensored, isFalse);
+    });
+
+    test('par gestureEnd fora do intervalo plausível → up do roteiro', () {
+      final fs = [
+        frame(-1000, changed: true, outsideBand: true),
+        for (final e in events3) ...[
+          ...turn(e, noTouch: true).map(
+            (f) => f.tMs == e + vsync
+                ? frame(f.tMs, changed: true, touch: const {'gestureStart'})
+                : f,
+          ),
+          // Sombra de page-flip passando pela caixa gestureEnd a +600 ms.
+          frame(e + 600, changed: true, touch: const {'gestureEnd'}),
+          frame(e + 600 + vsync, changed: true),
+        ],
+      ];
+      final r = measure(fs);
+      for (final g in r) {
+        expect(g.upFromScript, isTrue);
+        expect(g.upMs, g.downMs + 150);
+      }
     });
 
     test('mudança depois de um intervalo curto estende o assentamento', () {
@@ -305,6 +377,35 @@ void main() {
       }
       final r = measure(fs, vertical: true, touchOverText: false);
       expect(r.map((g) => g.scrollPx), [200, 200, 200]);
+      expect(r.every((g) => g.responseSource == 'perfetto'), isTrue);
+    });
+
+    test('lacuna de 3 vsyncs com 300 px: o limite escala com a lacuna', () {
+      final fs = [
+        frame(
+          -1000,
+          changed: true,
+          outsideBand: true,
+          ink: scrolled(0, h: 800),
+        ),
+        frame(50, changed: true, outsideBand: true, ink: scrolled(40, h: 800)),
+        frame(
+          50 + 3 * vsync,
+          changed: true,
+          outsideBand: true,
+          ink: scrolled(340, h: 800),
+        ),
+      ];
+      final r = measure(
+        fs,
+        events: const [0],
+        expected: 1,
+        vertical: true,
+        touchOverText: false,
+        stopMs: 2000,
+      );
+      expect(r.single.scrollPx, 340);
+      expect(r.single.videoDropped, 2);
     });
   });
 
