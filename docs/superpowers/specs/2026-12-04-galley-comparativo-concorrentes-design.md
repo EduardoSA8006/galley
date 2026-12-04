@@ -1,7 +1,7 @@
 # Galley — Comparativo contra leitores concorrentes no Android
 
 - **Data:** 2026-12-04
-- **Status:** rascunho para aprovação
+- **Status:** **aprovado pelo usuário em 2026-12-04**
 - **Documento pai:** `2026-11-24-galley-arquitetura-design.md` (§2 meta 2, §6 "Comparação com concorrentes" e "Quando vale"); SP2 (`2026-11-24-galley-sp2-benchmark-design.md`), dono do `benchmark/`.
 - **Depende de:** SP1 a SP7 mergeados (SP7b: PR #11, `7c17710`). Nada do pacote `galley` muda: o projeto inteiro vive em `benchmark/competitors/readers/` e em `docs/`.
 - **Fontes:** levantamento de concorrentes (2026-12-04, dados do pub.dev nessa data); levantamento de evidências para a landing (2026-12-04, só leitura, sobre `97251b2`); `benchmark/README.md` (render, "Aparelho físico", `size`); `docs/PENDENCIAS.md` ("Benchmark", "Aparelho físico", "Plano de publicação"); as notas do crash do AOT do Dart, fora do repositório, em `/home/eduardo8006/Documentos/projetos/flutter-contrib/DART-aot-linearscan-crash.md` (no repositório: `docs/PENDENCIAS.md` e `benchmark/bin/bench_runner.dart`).

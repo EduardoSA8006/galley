@@ -1,7 +1,7 @@
 # Galley — Migração para o `xml` 7.2.0 e refatoração de `document/data` e `container/`
 
 - **Data:** 2026-12-04
-- **Status:** rascunho para aprovação; **execução adiada até o gatilho da §6** (o PR0 pode sair antes).
+- **Status:** **aprovado pelo usuário em 2026-12-04**; **execução adiada até o gatilho da §6** (o PR0 pode sair antes).
 - **Documento pai:** `2026-11-24-galley-arquitetura-design.md` (§7, utilidades em `core/`); SP1 (`2026-11-24-galley-sp1-fundacao-container-design.md`) e SP3 (`2026-11-25-galley-sp3-documento-design.md`), donos dos dois módulos.
 - **Depende de:** SP1 a SP7 mergeados (SP7b: PR #11, `7c17710`; `main` em `df29fee`). Externo: um Flutter estável com Dart ≥ 3.14.1 (§6).
 - **Entregas:** PR0 (caracterização, já), PR1 (só a migração) e PR2 (refatoração que preserva o comportamento), em sequência, cada um com plano próprio (§8 a §10).
