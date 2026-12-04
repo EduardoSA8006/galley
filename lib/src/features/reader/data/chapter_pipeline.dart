@@ -648,15 +648,13 @@ final class ChapterPipeline {
 
   // ------------------------------------------------- cache de texto
 
-  /// Põe o texto de [c] (o capítulo [spine]) no cache, se a entrada que
-  /// há não vale mais (outra versão das chamadas, ou à espera de
-  /// conferência depois de um `restyle`).
+  /// Põe o texto de [c] (o capítulo [spine]) no cache, se não há entrada
+  /// ou se a que há espera conferência depois de um `restyle`. Uma entrada
+  /// de chamadas velhas fica: o texto não depende delas (a busca a usa),
+  /// e só os papéis mudam, refeitos quando o raiz pede o texto.
   void _keepText(int spine, _Chapter c) {
     final e = _texts[spine];
-    if (e != null &&
-        !e.unchecked &&
-        e.incomingVersion == (_incomingVersions[c.document.path] ?? 0) &&
-        e.validity.isValidFor(_environment)) {
+    if (e != null && !e.unchecked && e.validity.isValidFor(_environment)) {
       return;
     }
     _storeText(spine, c, _readingOf(c, spine));

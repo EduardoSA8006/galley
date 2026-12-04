@@ -221,6 +221,37 @@ void _textCacheTests() {
       }
     });
 
+    test('livro com chamadas entre arquivos: o segundo stats() (depois de um '
+        'restyle de fonte) não monta texto', () async {
+      // notas.xhtml chama cap1.xhtml de volta: o texto de cap1, guardado
+      // antes, fica com as chamadas velhas (só os papéis mudam).
+      final notes = await notesEpub2SeparateFile();
+      final p = await open(notes.book);
+      try {
+        await drainStats(p, notes.book);
+        final builds = p.debugTextBuilds;
+        await p.restyle(
+          const ReaderPreferences(fontSize: Preference(1.5)),
+          kLayoutTestEnvironment,
+        );
+        await drainStats(p, notes.book);
+        expect(p.debugTextBuilds, builds);
+        // A busca usa o texto guardado (o texto não depende das chamadas).
+        final r = await p.search(
+          0,
+          'texto',
+          const SearchOptions(),
+          limit: 10,
+          token: 1,
+        );
+        expect(r.matches, hasLength(1));
+        expect(p.debugTextBuilds, builds);
+      } finally {
+        await p.close();
+        await notes.book.close();
+      }
+    });
+
     test('restyle de fonte (I2): stats() de novo não monta texto e a busca '
         'seguinte não casa documento', () async {
       await drainStats(pipeline, book);
