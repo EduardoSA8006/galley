@@ -63,12 +63,15 @@ export 'src/features/reader/presentation/note/galley_note_view.dart'
     show GalleyNoteView;
 export 'src/features/reader/presentation/page/galley_page.dart'
     show PageGeometry, PageOverlay;
+export 'src/features/reader/presentation/speech/sentence_reader.dart'
+    show SentenceReader;
 export 'src/features/reader/presentation/page_transition.dart'
     show EdgeTapZones, PageTransition, PageTransitions, PageTurnDirection;
 export 'src/features/reading/domain/highlight.dart'
     show Highlight, HighlightStyle;
 export 'src/features/reader/domain/search_hit.dart' show SearchHit;
 export 'src/features/reading/domain/notes.dart' show NoteDetection;
+export 'src/features/reading/domain/sentence.dart' show Sentence;
 export 'src/features/reading/domain/search_options.dart'
     show SearchOptions, SearchProgress, SearchSummary, SpeechOptions;
 export 'src/features/reading/presentation/reader_note.dart' show ReaderNote;

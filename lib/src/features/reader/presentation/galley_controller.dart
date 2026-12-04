@@ -45,8 +45,11 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reader/presentation/speech/sentence_reader.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/sentence.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -145,6 +148,10 @@ final class _Book {
   final Map<int, LayoutConfig> configs = {};
 
   bool failed = false;
+
+  /// Completa quando o livro fecha (os leitores de frase pendentes falham
+  /// com [BookClosedException]).
+  final Completer<void> closed = Completer<void>();
 
   /// O que o `GalleyNoteView` usa deste livro.
   late final NoteLayoutKit noteKit;
@@ -720,6 +727,7 @@ class GalleyController extends ChangeNotifier
     for (final s in b.subscriptions) {
       unawaited(s.cancel());
     }
+    b.closed.complete();
     b.session.dispose();
     b.readings.dispose();
     b.scheduler.dispose();
@@ -863,6 +871,56 @@ class GalleyController extends ChangeNotifier
     }
     final clamped = clampToChapter(a, z, reading.text);
     return reading.text.textBetween(clamped.start, clamped.end);
+  }
+
+  // ------------------------------------------------------------ fala
+
+  /// As frases do livro em ordem de leitura a partir de [position], para o
+  /// app falar (TTS): a primeira começa no início da palavra de
+  /// [position] (em CJK, no próprio caractere), e o leitor atravessa os
+  /// capítulos até o fim do livro. [options] diz o que pular (por padrão,
+  /// chamadas e corpos de nota e anotações de ruby; links de volta nunca
+  /// são lidos).
+  ///
+  /// - [position] num capítulo fora do spine → [InvalidPositionException].
+  /// - Sem livro aberto, controller descartado ou livro fechado antes da
+  ///   resposta → [BookClosedException].
+  Future<SentenceReader> sentencesFrom(
+    DocumentPosition position, {
+    SpeechOptions options = const SpeechOptions(),
+  }) async {
+    final b = _book;
+    if (_disposed || b == null) throw const BookClosedException();
+    final spine = position.spineIndex;
+    final count = b.book.spine.items.length;
+    if (spine < 0 || spine >= count) {
+      throw InvalidPositionException(
+        'sentencesFrom: capítulo $spine fora do spine (0..${count - 1})',
+      );
+    }
+    final ChapterReading reading;
+    try {
+      reading = await b.readings.get(spine, priority: ChapterPriority.target);
+    } on BookClosedException {
+      rethrow;
+    } on Object {
+      if (_disposed || !identical(_book, b)) throw const BookClosedException();
+      rethrow;
+    }
+    if (_disposed || !identical(_book, b)) throw const BookClosedException();
+    final tree = b.paginator.treeOf(spine);
+    final p = tree == null ? position : normalizeElementOffset(position, tree);
+    final text = reading.text;
+    final start = clampToChapter(p, p, text).start;
+    return newSentenceReader(
+      readings: b.readings,
+      spineCount: count,
+      spine: spine,
+      from: speechStartOffset(text.text, text.offsetOf(start)),
+      options: options,
+      bookLanguage: b.book.metadata.languages.firstOrNull,
+      closed: b.closed.future,
+    );
   }
 
   /// Vai para [position] (conferida com o spine como no [open]).

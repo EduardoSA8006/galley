@@ -270,6 +270,57 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('fala: sentencesFrom, next, positionAt e dispose só pela API '
+      'pública', (tester) async {
+    final book = (await tester.runAsync(_book))!;
+    final controller = GalleyController(
+      layout: const GalleyLayout(margins: PageInsets.all(24)),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(controller: controller),
+        ),
+      ),
+    );
+    for (var i = 0; i < 400 && controller.value.status is! ReaderReady; i++) {
+      if (i == 0) unawaited(controller.open(book));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.value.status, isA<ReaderReady>());
+
+    final SentenceReader reader = (await tester.runAsync(
+      () => controller.sentencesFrom(
+        controller.value.position!,
+        options: const SpeechOptions(readImageAlt: true),
+      ),
+    ))!;
+    final Sentence? maybe = await tester.runAsync<Sentence?>(reader.next);
+    final first = maybe!;
+    expect(first.text, 'Capítulo 0');
+    expect(first.language, 'pt-BR'); // o dc:language do livro
+    expect(first.positionAt(0), first.start);
+    expect(first.positionAt(first.text.length), first.end);
+    expect(first.start < first.end, isTrue);
+    final second = (await tester.runAsync(reader.next))!;
+    expect(second.text, startsWith('palavra palavra'));
+    await tester.runAsync(reader.dispose);
+    expect(await tester.runAsync(reader.next), isNull);
+
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   test('tipos de busca e fala (7b)', () {
     const options = SearchOptions(
       matchCase: true,

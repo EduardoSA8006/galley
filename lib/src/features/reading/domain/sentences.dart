@@ -3,6 +3,8 @@
 /// longas para o limite dos motores de fala.
 library;
 
+import 'package:meta/meta.dart';
+
 /// Tamanho máximo de uma frase, em unidades UTF-16; acima dele a frase é
 /// partida (limite dos motores de TTS).
 const int kMaxSentenceChars = 300;
@@ -284,6 +286,17 @@ bool _isLineBreak(String text, int i) {
   final c = text.codeUnitAt(i);
   return c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029;
 }
+
+/// `true` se [c] é branco para a segmentação (os brancos que
+/// [nextSentence] pula e apara, inclusive as quebras de linha).
+@internal
+bool isSentenceSpace(int c) => _isSpace(c);
+
+/// `true` se [c] quebra a linha para a segmentação (`\n`, `\r`, U+2028,
+/// U+2029).
+@internal
+bool isSentenceLineBreak(int c) =>
+    c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029;
 
 bool _isSpace(int c) =>
     c == 0x20 ||

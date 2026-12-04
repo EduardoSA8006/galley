@@ -47,7 +47,7 @@ const _required = <String>{
   'ExternalLinkTapped', 'GalleyNoteView',
   // Busca e fala (7b)
   'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
-  'SearchHit',
+  'SearchHit', 'Sentence', 'SentenceReader',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo
@@ -193,6 +193,26 @@ void main() {
     for (final e in members) {
       expect(e.metadata.hasExperimental, isFalse, reason: e.name);
     }
+  });
+
+  test('fala (7b): sentencesFrom no controller; Sentence e SentenceReader '
+      'sem construtor público', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final from = controller.methods.firstWhere(
+      (m) => m.name == 'sentencesFrom',
+    );
+    expect(from.metadata.hasExperimental, isFalse);
+    expect(from.returnType.getDisplayString(), 'Future<SentenceReader>');
+    for (final name in ['Sentence', 'SentenceReader']) {
+      final c = exported[name]! as InterfaceElement;
+      expect(c.constructors.where((k) => k.isPublic), isEmpty, reason: name);
+    }
+    final reader = exported['SentenceReader']! as InterfaceElement;
+    for (final name in ['next', 'dispose']) {
+      expect(reader.methods.where((m) => m.name == name), hasLength(1));
+    }
+    final sentence = exported['Sentence']! as InterfaceElement;
+    expect(sentence.methods.where((m) => m.name == 'positionAt'), hasLength(1));
   });
 
   test('ReaderTheme.searchHighlight e speechHighlight são int?', () {

@@ -1,0 +1,187 @@
+/// As frases do livro em ordem de leitura, para o app falar (spec §7b,
+/// TTS): atravessa os capítulos pelo [ReadingCache], pedindo o seguinte ao
+/// worker antes de acabar o atual.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/sentence.dart';
+
+/// Lê as frases do livro, uma por [next], a partir da posição dada a
+/// `GalleyController.sentencesFrom`.
+///
+/// - Capítulo sem frase (só imagens, só notas puladas) é pulado.
+/// - Ao dar a primeira frase de um capítulo, o texto do seguinte é pedido
+///   ao worker em segundo plano: a fala não para na virada de capítulo.
+/// - A varredura de cada chamada tem teto: num capítulo comprido sem nada a
+///   ler, o leitor cede ao laço de eventos e continua (o isolate raiz não
+///   trava).
+/// - [next] devolve `null` no fim do livro e depois do [dispose].
+/// - Livro fechado ou controller descartado → [BookClosedException],
+///   inclusive para o [next] pendente.
+final class SentenceReader {
+  SentenceReader._({
+    required this._readings,
+    required this._spineCount,
+    required this._spine,
+    required this._from,
+    required this._options,
+    required this._bookLanguage,
+    required Future<void> closed,
+  }) {
+    unawaited(closed.then((_) => _close()));
+  }
+
+  final ReadingCache _readings;
+  final int _spineCount;
+  final SpeechOptions _options;
+  final String? _bookLanguage;
+
+  int _spine;
+  int _from;
+  SpeechScanner? _scanner;
+  bool _gaveFirst = false;
+
+  bool _closed = false;
+  bool _disposed = false;
+
+  /// Os pedidos de [next] ainda sem resposta, em ordem.
+  final List<Completer<Sentence?>> _waiting = [];
+  Future<void> _tail = Future<void>.value();
+
+  /// Unidades do texto de leitura varridas na última fatia de varredura
+  /// (entre duas cessões ao laço de eventos).
+  @visibleForTesting
+  int debugScannedUnits = 0;
+
+  /// A próxima frase, ou `null` no fim do livro (ou depois do [dispose]).
+  /// Chamadas seguidas sem esperar dão frases seguidas.
+  Future<Sentence?> next() {
+    if (_disposed) return Future<Sentence?>.value();
+    if (_closed) return Future<Sentence?>.error(const BookClosedException());
+    final c = Completer<Sentence?>();
+    _waiting.add(c);
+    _tail = _tail.then((_) async {
+      if (c.isCompleted) return;
+      try {
+        final s = await _advance();
+        if (!c.isCompleted) c.complete(s);
+      } on Object catch (e, st) {
+        if (!c.isCompleted) c.completeError(e, st);
+      } finally {
+        _waiting.remove(c);
+      }
+    });
+    return c.future;
+  }
+
+  /// Solta o leitor: o [next] pendente e os seguintes dão `null`.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _scanner = null;
+    for (final c in List.of(_waiting)) {
+      if (!c.isCompleted) c.complete(null);
+    }
+    _waiting.clear();
+  }
+
+  void _close() {
+    if (_closed || _disposed) return;
+    _closed = true;
+    _scanner = null;
+    for (final c in List.of(_waiting)) {
+      if (!c.isCompleted) c.completeError(const BookClosedException());
+    }
+    _waiting.clear();
+  }
+
+  Future<Sentence?> _advance() async {
+    while (true) {
+      if (_disposed) return null;
+      if (_closed) throw const BookClosedException();
+      if (_spine >= _spineCount) return null;
+      var scanner = _scanner;
+      if (scanner == null) {
+        final reading = await _get(_spine, ChapterPriority.target);
+        if (_disposed) return null;
+        if (_closed) throw const BookClosedException();
+        scanner = _scanner = SpeechScanner(
+          reading.text,
+          _from,
+          _options,
+          bookLanguage: _bookLanguage,
+        );
+        _gaveFirst = false;
+      }
+      final r = scanner.next();
+      debugScannedUnits = scanner.scanned;
+      final s = r.sentence;
+      if (s != null) {
+        if (!_gaveFirst) {
+          _gaveFirst = true;
+          _prefetch(_spine + 1);
+        }
+        return s;
+      }
+      if (r.done) {
+        _spine++;
+        _from = 0;
+        _scanner = null;
+        continue;
+      }
+      // Orçamento estourado: cede e continua de onde parou.
+      await Future<void>(() {});
+    }
+  }
+
+  Future<ChapterReading> _get(int spine, ChapterPriority priority) async {
+    try {
+      return await _readings.get(spine, priority: priority);
+    } on BookClosedException {
+      rethrow;
+    } on Object {
+      if (_closed) throw const BookClosedException();
+      rethrow;
+    }
+  }
+
+  void _prefetch(int spine) {
+    if (spine >= _spineCount) return;
+    unawaited(
+      _readings
+          .get(spine, priority: ChapterPriority.prefetch)
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
+  }
+}
+
+/// Cria o leitor de frases do livro (o construtor é privado; quem cria é
+/// o `GalleyController.sentencesFrom`).
+///
+/// Começa no índice [from] do texto de leitura do capítulo [spine];
+/// [closed] completa quando o livro fecha.
+@internal
+SentenceReader newSentenceReader({
+  required ReadingCache readings,
+  required int spineCount,
+  required int spine,
+  required int from,
+  required SpeechOptions options,
+  required String? bookLanguage,
+  required Future<void> closed,
+}) => SentenceReader._(
+  readings: readings,
+  spineCount: spineCount,
+  spine: spine,
+  from: from,
+  options: options,
+  bookLanguage: bookLanguage,
+  closed: closed,
+);
