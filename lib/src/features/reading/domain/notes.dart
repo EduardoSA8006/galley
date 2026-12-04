@@ -61,6 +61,50 @@ final RegExp _backlinkNoise = RegExp('[︎️\\[\\]()]');
 bool isBacklinkText(String text) =>
     _backlinkGlyphs.contains(text.replaceAll(_backlinkNoise, '').trim());
 
+/// O mesmo que `isBacklinkText(textContentOf(tree, el))`, sem montar o
+/// texto: para no primeiro caractere que não é seta, espaço, seletor de
+/// variação nem colchete/parêntese (o custo de todo link do capítulo).
+bool isBacklinkSubtree(DocumentTree tree, int el) {
+  if (tree.kindOf(el) == NodeKind.text) return isBacklinkText(tree.textOf(el));
+  final end = subtreeEnd(tree, el);
+  var glyphs = 0;
+  for (var n = el + 1; n < end; n++) {
+    if (tree.kindOf(n) != NodeKind.text) continue;
+    final text = tree.textOf(n);
+    for (var i = 0; i < text.length; i++) {
+      switch (text.codeUnitAt(i)) {
+        case 0x21A9 || 0x2191 || 0x2934 || 0x5E: // ↩ ↑ ⤴ ^
+          if (++glyphs > 1) return false;
+        case 0xFE0E || 0xFE0F || 0x5B || 0x5D || 0x28 || 0x29:
+          break;
+        case final c when _isTrimSpace(c):
+          // Espaço só nas bordas: entre duas setas já são duas setas, e
+          // antes ou depois de uma o `trim` o tira.
+          break;
+        default:
+          return false;
+      }
+    }
+  }
+  return glyphs == 1;
+}
+
+/// `true` se [c] é espaço para `String.trim`.
+bool _isTrimSpace(int c) =>
+    c == 0x20 ||
+    (c >= 0x09 && c <= 0x0D) ||
+    (c >= 0x85 &&
+        (c == 0x85 ||
+            c == 0xA0 ||
+            c == 0x1680 ||
+            (c >= 0x2000 && c <= 0x200A) ||
+            c == 0x2028 ||
+            c == 0x2029 ||
+            c == 0x202F ||
+            c == 0x205F ||
+            c == 0x3000 ||
+            c == 0xFEFF));
+
 // ------------------------------------------------------------ nomes e marcas
 
 /// Elementos XHTML de bloco da folha padrão (inclusive listas e tabelas).
@@ -308,14 +352,23 @@ int _textMarkerLength(String text, String? label) {
   return m.end;
 }
 
+/// `true` se [el] tem a marca de link de volta: `backlink` em
+/// `epub:type` ou `doc-backlink` em `role`.
+bool hasBacklinkMark(DocumentTree tree, int el) {
+  final role = tree.attribute(el, Namespaces.none, 'role');
+  if (role != null &&
+      role.contains('doc-backlink') &&
+      _roles(tree, el).contains('doc-backlink')) {
+    return true;
+  }
+  return tree.epubTypesOf(el).contains('backlink');
+}
+
 /// `true` se o elemento [el] (dentro de uma nota) é link de volta: marca
 /// `backlink`/`doc-backlink`, ou um `<a>` que aponta para um dos
 /// [callIds] ou cujo texto é só a seta ([isBacklinkText]).
 bool _isBacklink(DocumentTree tree, int el, Set<String> callIds) {
-  if (tree.epubTypesOf(el).contains('backlink') ||
-      _roles(tree, el).contains('doc-backlink')) {
-    return true;
-  }
+  if (hasBacklinkMark(tree, el)) return true;
   if (!_isHtml(tree, el, const {'a'})) return false;
   final href = tree.attribute(el, Namespaces.none, 'href');
   if (href != null && callIds.isNotEmpty) {
@@ -598,35 +651,83 @@ final class NoteSignals {
   }
 }
 
-/// Calcula os sinais de nota da chamada [callElement] (em [callTree]) para
-/// o alvo [targetElement] (em [targetTree]).
+/// Os sinais do lado da chamada, que não dependem do alvo: servem para
+/// classificar a chamada de outro arquivo sem o documento dela (ver
+/// [targetSignals]).
+final class NoteCallSignals {
+  /// Cria os sinais; [callIds] é copiada para uma lista não modificável.
+  NoteCallSignals({
+    required this.path,
+    required List<String> callIds,
+    required this.semanticRef,
+    required this.shortText,
+    required this.superscript,
+  }) : callIds = List.unmodifiable(callIds);
+
+  /// Caminho no zip do documento da chamada.
+  final String path;
+
+  /// Os `id`s da chamada ([callIdsOf]).
+  final List<String> callIds;
+
+  /// A chamada tem `noteref`/`doc-noteref` ([isSemanticNoteRef]).
+  final bool semanticRef;
+
+  /// O texto da chamada é curto ([isNoteRefText]).
+  final bool shortText;
+
+  /// A chamada está em sobrescrito ([NoteSignals.superscript]).
+  final bool superscript;
+}
+
+/// Os sinais da chamada [callElement] (em [callTree], do documento
+/// [path]); [superscript] vem do estilo calculado. [maxRefChars] existe
+/// para a calibração.
+NoteCallSignals callSignals(
+  DocumentTree callTree,
+  int callElement, {
+  required String path,
+  required bool superscript,
+  int maxRefChars = kNoteMaxRefChars,
+}) => NoteCallSignals(
+  path: path,
+  callIds: callIdsOf(callTree, callElement),
+  semanticRef: isSemanticNoteRef(callTree, callElement),
+  shortText: isNoteRefText(
+    textContentOf(callTree, callElement),
+    maxChars: maxRefChars,
+  ),
+  superscript: superscript,
+);
+
+/// Os sinais de nota da chamada [call] para o alvo [targetElement] (em
+/// [targetTree]).
 ///
-/// [callSuperscript] vem do estilo calculado (`<sup>` ancestral ou
-/// `vertical-align: super`); [targetIsNavTarget] diz se o alvo está na
-/// navegação do livro; [sameDocument], se chamada e alvo estão no mesmo
-/// arquivo. Entre arquivos, o link de volta precisa de caminho no `href`
-/// (`cap1.xhtml#r1`), sem resolvê-lo. [maxRefChars] e [maxTargetChars]
-/// existem para a calibração.
-NoteSignals noteSignals({
-  required DocumentTree callTree,
-  required int callElement,
-  required bool callSuperscript,
-  required DocumentTree targetTree,
-  required int targetElement,
+/// [targetIsNavTarget] diz se o alvo está na navegação do livro;
+/// [sameDocument], se chamada e alvo estão no mesmo arquivo. Entre
+/// arquivos, o link de volta precisa de caminho no `href`
+/// (`cap1.xhtml#r1`), sem resolvê-lo. O tamanho do bloco do alvo é
+/// contado só até passar de [maxTargetChars] (existe para a calibração).
+/// [NoteSignals.noteClass] aqui só olha o alvo; [noteSignals] junta a
+/// chamada.
+NoteSignals targetSignals(
+  NoteCallSignals call,
+  DocumentTree targetTree,
+  int targetElement, {
   required bool targetIsNavTarget,
   required bool sameDocument,
-  int maxRefChars = kNoteMaxRefChars,
   int maxTargetChars = kNoteMaxTargetChars,
 }) {
   final block = noteBlockOf(targetTree, targetElement);
-  final callIds = callIdsOf(callTree, callElement).toSet();
+  final blockEnd = subtreeEnd(targetTree, block);
+  final callIds = call.callIds;
 
   var backlink = false;
   if (callIds.isNotEmpty) {
-    final end = subtreeEnd(targetTree, block);
-    for (final a in targetTree.elementsNamed(Namespaces.xhtml, 'a')) {
-      if (a < block) continue;
-      if (a >= end) break;
+    final as = targetTree.elementsNamed(Namespaces.xhtml, 'a');
+    for (var i = _lowerBound(as, block); i < as.length; i++) {
+      final a = as[i];
+      if (a >= blockEnd) break;
       final href = targetTree.attribute(a, Namespaces.none, 'href');
       if (href == null) continue;
       final fragment = _fragmentOf(href);
@@ -638,37 +739,152 @@ NoteSignals noteSignals({
     }
   }
 
-  final firstText = _firstBodyText(targetTree);
-  final blockEnd = subtreeEnd(targetTree, block);
-  final startsChapter = firstText > block && firstText < blockEnd;
-  final targetText = textContentOf(
-    targetTree,
-    block,
-  ).replaceAll(_whitespace, ' ').trim();
   final smallTarget =
-      targetText.length <= maxTargetChars &&
+      !targetIsNavTarget &&
       !_isHtml(targetTree, block, _headingNames) &&
-      !startsChapter &&
-      !targetIsNavTarget;
-
-  bool hasNoteClass(DocumentTree tree, int el) => tree
-      .classesOf(el)
-      .any((c) => tree.tokens.tokenOf(c).toLowerCase().contains('note'));
+      _collapsedLengthAtMost(targetTree, block, blockEnd, maxTargetChars) &&
+      !_startsChapter(targetTree, block, blockEnd);
 
   return NoteSignals(
-    semanticRef: isSemanticNoteRef(callTree, callElement),
+    semanticRef: call.semanticRef,
     semanticTarget: semanticNoteAncestor(targetTree, targetElement) >= 0,
-    shortText: isNoteRefText(
-      textContentOf(callTree, callElement),
-      maxChars: maxRefChars,
-    ),
-    superscript: callSuperscript,
+    shortText: call.shortText,
+    superscript: call.superscript,
     backlink: backlink,
     smallTarget: smallTarget,
     noteClass:
-        hasNoteClass(callTree, callElement) ||
-        hasNoteClass(targetTree, targetElement) ||
-        hasNoteClass(targetTree, block),
+        _hasNoteClass(targetTree, targetElement) ||
+        _hasNoteClass(targetTree, block),
+  );
+}
+
+bool _hasNoteClass(DocumentTree tree, int el) => tree
+    .classesOf(el)
+    .any((c) => tree.tokens.tokenOf(c).toLowerCase().contains('note'));
+
+/// O primeiro índice de [sorted] com valor `>=` [value].
+int _lowerBound(List<int> sorted, int value) {
+  var lo = 0;
+  var hi = sorted.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (sorted[mid] < value) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/// `true` se o primeiro texto do capítulo ([_firstBodyText]) está no
+/// bloco `[block, blockEnd)`.
+bool _startsChapter(DocumentTree tree, int block, int blockEnd) {
+  final firstText = _firstBodyText(tree);
+  return firstText > block && firstText < blockEnd;
+}
+
+/// `true` se o texto de `[block, blockEnd)`, com espaços colapsados e
+/// aparado (`replaceAll(\s+, ' ').trim()`), tem no máximo [max]
+/// caracteres. Para de contar ao passar de [max], sem montar o texto.
+bool _collapsedLengthAtMost(
+  DocumentTree tree,
+  int block,
+  int blockEnd,
+  int max,
+) {
+  var count = 0;
+  // Caracteres que só contam se vier texto depois (o `trim` tira os das
+  // bordas): um por sequência de espaços e um por U+0085, que o `trim`
+  // tira mas `\s` não colapsa.
+  var pending = 0;
+  var inSpace = false;
+  var seen = false;
+  for (var n = block + 1; n < blockEnd; n++) {
+    if (tree.kindOf(n) != NodeKind.text) continue;
+    final text = tree.textOf(n);
+    for (var i = 0; i < text.length; i++) {
+      final c = text.codeUnitAt(i);
+      if (_isRegExpSpace(c)) {
+        if (!inSpace) {
+          pending++;
+          inSpace = true;
+        }
+      } else if (c == 0x85) {
+        pending++;
+        inSpace = false;
+      } else {
+        if (seen) count += pending;
+        count++;
+        pending = 0;
+        inSpace = false;
+        seen = true;
+        if (count > max) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/// `true` se [c] casa com `\s` (os espaços do JavaScript).
+bool _isRegExpSpace(int c) =>
+    c == 0x20 ||
+    (c >= 0x09 && c <= 0x0D) ||
+    (c >= 0xA0 &&
+        (c == 0xA0 ||
+            c == 0x1680 ||
+            (c >= 0x2000 && c <= 0x200A) ||
+            c == 0x2028 ||
+            c == 0x2029 ||
+            c == 0x202F ||
+            c == 0x205F ||
+            c == 0x3000 ||
+            c == 0xFEFF));
+
+/// Calcula os sinais de nota da chamada [callElement] (em [callTree]) para
+/// o alvo [targetElement] (em [targetTree]): [targetSignals] sobre
+/// [callSignals], com [NoteSignals.noteClass] também da chamada.
+///
+/// [callSuperscript] vem do estilo calculado (`<sup>` ancestral ou
+/// `vertical-align: super`); [targetIsNavTarget] diz se o alvo está na
+/// navegação do livro; [sameDocument], se chamada e alvo estão no mesmo
+/// arquivo. [maxRefChars] e [maxTargetChars] existem para a calibração.
+NoteSignals noteSignals({
+  required DocumentTree callTree,
+  required int callElement,
+  required bool callSuperscript,
+  required DocumentTree targetTree,
+  required int targetElement,
+  required bool targetIsNavTarget,
+  required bool sameDocument,
+  int maxRefChars = kNoteMaxRefChars,
+  int maxTargetChars = kNoteMaxTargetChars,
+}) {
+  final target = targetSignals(
+    callSignals(
+      callTree,
+      callElement,
+      path: '',
+      superscript: callSuperscript,
+      maxRefChars: maxRefChars,
+    ),
+    targetTree,
+    targetElement,
+    targetIsNavTarget: targetIsNavTarget,
+    sameDocument: sameDocument,
+    maxTargetChars: maxTargetChars,
+  );
+  if (target.noteClass || !_hasNoteClass(callTree, callElement)) {
+    return target;
+  }
+  return NoteSignals(
+    semanticRef: target.semanticRef,
+    semanticTarget: target.semanticTarget,
+    shortText: target.shortText,
+    superscript: target.superscript,
+    backlink: target.backlink,
+    smallTarget: target.smallTarget,
+    noteClass: true,
   );
 }
 
@@ -683,12 +899,10 @@ NoteDetection? classifyNote({
   required int targetElement,
   required bool targetIsNavTarget,
   required bool sameDocument,
-}) => noteSignals(
-  callTree: callTree,
-  callElement: callElement,
-  callSuperscript: callSuperscript,
-  targetTree: targetTree,
-  targetElement: targetElement,
+}) => targetSignals(
+  callSignals(callTree, callElement, path: '', superscript: callSuperscript),
+  targetTree,
+  targetElement,
   targetIsNavTarget: targetIsNavTarget,
   sameDocument: sameDocument,
 ).detection;

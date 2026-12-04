@@ -5,6 +5,7 @@ import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -24,7 +25,12 @@ const int _spine = 3;
   ChapterLinks links,
   ReadingText text,
 })
-_build(String body, {String css = '', String htmlAttrs = ''}) {
+_build(
+  String body, {
+  String css = '',
+  String htmlAttrs = '',
+  bool notes = false,
+}) {
   final matched = matchSource(
     '<html xmlns="http://www.w3.org/1999/xhtml"'
     ' xmlns:epub="http://www.idpf.org/2007/ops" $htmlAttrs>'
@@ -38,15 +44,22 @@ _build(String body, {String css = '', String htmlAttrs = ''}) {
     tree: matched.tree,
     styled: styled,
     links: links,
-    text: buildReadingText(_spine, matched.tree, styled, links),
+    text: buildReadingText(
+      _spine,
+      matched.tree,
+      styled,
+      links,
+      notes: notes ? NoteContext(path: matched.path) : null,
+    ),
   );
 }
 
 /// [file] do livro de notas [book], estilizado com a folha padrão.
 Future<({DocumentTree tree, ReadingText text})> _buildFromBook(
   NotesBook book,
-  String file,
-) async {
+  String file, {
+  NoteContext? notes,
+}) async {
   final document = await parseDocument(book.book, notesPath(file));
   final matched = checkedMatch(
     matchDocument(
@@ -59,7 +72,7 @@ Future<({DocumentTree tree, ReadingText text})> _buildFromBook(
   final links = linkPass(document.tree, path: notesPath(file));
   return (
     tree: document.tree,
-    text: buildReadingText(_spine, document.tree, styled, links),
+    text: buildReadingText(_spine, document.tree, styled, links, notes: notes),
   );
 }
 
@@ -229,6 +242,133 @@ void main() {
       final c = await _buildFromBook(book, 'cap1.xhtml');
       expect(_rolesText(c.text, TextRole.noteRef), isEmpty);
       expect(_rolesText(c.text, TextRole.link), contains('Capítulo 3'));
+    });
+
+    group('papéis de nota com NoteContext', () {
+      test('(c) corpo, link de volta e chamada no mesmo arquivo', () async {
+        final book = await notesEpub2SameFile();
+        final c = await _buildFromBook(
+          book,
+          'cap1.xhtml',
+          notes: NoteContext(path: notesPath('cap1.xhtml')),
+        );
+        expect(_rolesText(c.text, TextRole.noteBody), ['1 Texto. ↩']);
+        expect(_rolesText(c.text, TextRole.backlink), ['1', '↩']);
+        expect(_rolesText(c.text, TextRole.noteRef), ['1']);
+        expect(_rolesText(c.text, TextRole.link), isEmpty);
+      });
+
+      test('(c) sem NoteContext: só o ↩ (pelo texto) é de volta', () async {
+        final book = await notesEpub2SameFile();
+        final c = await _buildFromBook(book, 'cap1.xhtml');
+        expect(_rolesText(c.text, TextRole.noteBody), isEmpty);
+        expect(_rolesText(c.text, TextRole.backlink), ['↩']);
+        expect(_rolesText(c.text, TextRole.noteRef), ['1']);
+        expect(_rolesText(c.text, TextRole.link), ['1']);
+      });
+
+      test('(d) notas.xhtml com a chamada recebida de cap1', () async {
+        final book = await notesEpub2SeparateFile();
+        final call = callSignals(
+          book.tree('cap1.xhtml'),
+          book.byId('cap1.xhtml', 'r1'),
+          path: notesPath('cap1.xhtml'),
+          superscript: true,
+        );
+        final c = await _buildFromBook(
+          book,
+          'notas.xhtml',
+          notes: NoteContext(
+            path: notesPath('notas.xhtml'),
+            incoming: {
+              'n1': [call],
+            },
+          ),
+        );
+        expect(_rolesText(c.text, TextRole.noteBody), ['1. Texto da nota. ↩']);
+        expect(_rolesText(c.text, TextRole.backlink), ['↩']);
+      });
+
+      test('(d) notas.xhtml sem incoming: sem corpo, ↩ pelo texto', () async {
+        final book = await notesEpub2SeparateFile();
+        for (final notes in [
+          null,
+          NoteContext(path: notesPath('notas.xhtml')),
+        ]) {
+          final c = await _buildFromBook(book, 'notas.xhtml', notes: notes);
+          expect(_rolesText(c.text, TextRole.noteBody), isEmpty);
+          expect(_rolesText(c.text, TextRole.backlink), ['↩']);
+        }
+      });
+
+      test('(g) falsos positivos: nenhum corpo novo', () async {
+        final book = await notesFalsePositives();
+        final c = await _buildFromBook(
+          book,
+          'cap1.xhtml',
+          notes: NoteContext(path: notesPath('cap1.xhtml')),
+        );
+        expect(_rolesText(c.text, TextRole.noteBody), isEmpty);
+        expect(_rolesText(c.text, TextRole.backlink), isEmpty);
+        expect(_rolesText(c.text, TextRole.link), contains('Capítulo 3'));
+
+        NoteCallSignals call(String id) => callSignals(
+          book.tree('cap1.xhtml'),
+          book.byId('cap1.xhtml', id),
+          path: notesPath('cap1.xhtml'),
+          superscript: true,
+        );
+        final cap2 = await _buildFromBook(
+          book,
+          'cap2.xhtml',
+          notes: NoteContext(
+            path: notesPath('cap2.xhtml'),
+            incoming: {
+              'c2': [call('l2')],
+              's2': [call('ls')],
+            },
+            isNavTarget: (path, id) =>
+                path == notesPath('cap2.xhtml') && id == 's2',
+          ),
+        );
+        expect(_rolesText(cap2.text, TextRole.noteBody), isEmpty);
+      });
+
+      test('link de volta pelo texto "Voltar" com href para a chamada', () {
+        const body =
+            '<p>Texto<sup><a href="#n1" id="r1">1</a></sup> mais.</p>'
+            '<p id="n1">Nota. <a href="#r1">Voltar</a></p>';
+        final c = _build(body, notes: true);
+        expect(_rolesText(c.text, TextRole.backlink), ['Voltar']);
+        expect(_rolesText(c.text, TextRole.noteBody), ['Nota. Voltar']);
+        expect(_rolesText(_build(body).text, TextRole.link), ['Voltar']);
+      });
+
+      test('link de volta por marca, mesmo sem NoteContext', () {
+        final c = _build(
+          '<p>Texto<a href="#n1" id="r1">ver</a>.</p>'
+          '<p id="n1">Nota. <a epub:type="backlink" href="#r1">a</a> '
+          '<a role="doc-backlink" href="#r1">b</a></p>',
+        );
+        expect(_rolesText(c.text, TextRole.backlink), ['a', 'b']);
+        // Só epub:type, sem nenhum role no documento.
+        final typeOnly = _build(
+          '<p>Texto<a href="#n1" id="r1">ver</a>.</p>'
+          '<p id="n1">Nota. <a epub:type="backlink" href="#r1">a</a></p>',
+        );
+        expect(_rolesText(typeOnly.text, TextRole.backlink), ['a']);
+      });
+
+      test('número sobrescrito de volta na nota não vira nota', () {
+        final c = _build(
+          '<p>Texto<sup><a href="#n1" id="r1">1</a></sup> mais.</p>'
+          '<p id="n1"><sup><a href="#r1">1</a></sup> Nota.</p>',
+          notes: true,
+        );
+        expect(_rolesText(c.text, TextRole.noteBody), ['1 Nota.']);
+        expect(_rolesText(c.text, TextRole.noteRef), ['1']);
+        expect(_rolesText(c.text, TextRole.backlink), ['1']);
+      });
     });
 
     test('textBetween entre capítulos → ArgumentError', () {

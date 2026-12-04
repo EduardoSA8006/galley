@@ -21,8 +21,15 @@ enum TextRole {
   /// Chamada de nota (`1` de `<sup><a>1</a></sup>`).
   noteRef,
 
-  /// Corpo de nota que fica no fluxo (nota de fim, nota não oculta).
+  /// Corpo de nota que fica no fluxo: elemento com marca de nota (nota de
+  /// fim, nota não oculta) e, com [NoteContext], os blocos das notas que a
+  /// classificação do popup reconhece (EPUB 2 sem marcação).
   noteBody,
+
+  /// Link de volta da nota para a chamada (`↩`, `Voltar`): marca
+  /// `backlink`/`doc-backlink`, texto só de seta ([isBacklinkText]) ou,
+  /// com [NoteContext], `href` para uma chamada reconhecida.
+  backlink,
 
   /// Anotação de ruby (`rt`).
   rubyAnnotation,
@@ -449,16 +456,46 @@ bool _textAllSuperscript(
   return any;
 }
 
+/// O que [buildReadingText] precisa saber das notas do livro além do
+/// próprio capítulo, para os papéis [TextRole.noteBody] e
+/// [TextRole.backlink] das notas reconhecidas pela classificação do popup.
+final class NoteContext {
+  /// Cria o contexto.
+  const NoteContext({
+    required this.path,
+    this.incoming = const {},
+    this.isNavTarget,
+  });
+
+  /// Caminho no zip do capítulo (o de [linkPass]).
+  final String path;
+
+  /// As chamadas de outros arquivos que apontam para este, pelo `id` do
+  /// alvo.
+  final Map<String, List<NoteCallSignals>> incoming;
+
+  /// `true` se `(path, id)` é alvo da navegação do livro; sem ele, nenhum
+  /// alvo é.
+  final bool Function(String path, String id)? isNavTarget;
+}
+
 /// Monta o [ReadingText] do capítulo [spine] a partir da árvore, do estilo
 /// calculado e da tabela de links ([linkPass]).
 ///
 /// Percorre o `body` em pré-ordem e pula `display: none`,
 /// `visibility: hidden` e as notas de [ChapterLinks.hiddenNotes]. Os papéis
-/// ([ReadingText.roles]) não mudam [links]: `noteRef` para a chamada
-/// semântica ou com texto curto ([isNoteRefText]) em sobrescrito
-/// ([callIsSuperscript]); `noteBody` para elemento com marca de nota
-/// ([hasNoteMark]) que fica no fluxo; `rubyAnnotation` para `rt`; `link`
-/// para os demais links.
+/// ([ReadingText.roles]) não mudam [links]:
+/// - `backlink` para o link com marca de volta ([hasBacklinkMark]), com
+///   texto só de seta ([isBacklinkText]) ou, com [notes], que aponta para
+///   uma chamada reconhecida (do mesmo documento ou de
+///   [NoteContext.incoming]);
+/// - `noteRef` para a chamada semântica ou com texto curto
+///   ([isNoteRefText]) em sobrescrito ([callIsSuperscript]);
+/// - `noteBody` para elemento com marca de nota ([hasNoteMark]) que fica
+///   no fluxo e, com [notes], para os blocos ([extractNote]) das notas que
+///   a classificação do popup ([targetSignals]) reconhece: as dos links
+///   internos do mesmo documento e as das chamadas de outros arquivos;
+/// - `rubyAnnotation` para `rt`; `link` para os demais links.
 ///
 /// [styled] de outro documento (número de nós diferente) →
 /// [ArgumentError].
@@ -466,8 +503,9 @@ ReadingText buildReadingText(
   int spine,
   DocumentTree tree,
   StyledDocument styled,
-  ChapterLinks links,
-) {
+  ChapterLinks links, {
+  NoteContext? notes,
+}) {
   if (styled.elementStyles.length != tree.nodeCount) {
     throw ArgumentError('estilo de outro documento');
   }
@@ -489,7 +527,7 @@ ReadingText buildReadingText(
     languageRunValue: builder.langValues,
     closingBreaks: Int32List.fromList(builder.closingBreaks),
   );
-  final roles = _roles(text, tree, styled, links, builder.rubyTexts);
+  final roles = _roles(text, tree, styled, links, builder.rubyTexts, notes);
   if (roles.isEmpty) return text;
   return ReadingText(
     spine: spine,
@@ -513,6 +551,7 @@ List<({int start, int end, TextRole role})> _roles(
   StyledDocument styled,
   ChapterLinks links,
   List<int> rubyTexts,
+  NoteContext? notes,
 ) {
   final spine = text.spine;
   final out = <({int start, int end, TextRole role})>[];
@@ -522,14 +561,117 @@ List<({int start, int end, TextRole role})> _roles(
     if (s < e) out.add((start: s, end: e, role: role));
   }
 
+  // Notas reconhecidas pela classificação do popup: os `id`s das chamadas
+  // do mesmo documento, as chamadas recebidas (`caminho\0id`) e os blocos
+  // de nota já marcados.
+  final callIds = <String>{};
+  final incomingCalls = <String>{};
+  if (notes != null) {
+    final bodies = <int>{};
+    void addBody(int target, List<String> ids) {
+      if (!bodies.add(noteBlockOf(tree, target))) return;
+      final note = extractNote(
+        tree,
+        target,
+        callId: ids.isEmpty ? null : ids.first,
+      );
+      if (note == null) return;
+      add(
+        note.blocks.first,
+        subtreeEnd(tree, note.blocks.last),
+        TextRole.noteBody,
+      );
+    }
+
+    final path = notes.path;
+    final isNavTarget = notes.isNavTarget;
+    // Em ordem de documento: um link para uma chamada já reconhecida é de
+    // volta, não outra nota (o número sobrescrito de volta na nota).
+    for (final entry in links.entries) {
+      final id = entry.targetId;
+      if (id == null || entry.targetPath != path || callIds.contains(id)) {
+        continue;
+      }
+      final a = entry.element;
+      if (hasBacklinkMark(tree, a) || isBacklinkSubtree(tree, a)) {
+        continue;
+      }
+      final target = tree.elementById(id);
+      if (target == null) continue;
+      final call = callSignals(
+        tree,
+        a,
+        path: path,
+        superscript: callIsSuperscript(tree, styled, a),
+      );
+      final signals = targetSignals(
+        call,
+        tree,
+        target,
+        targetIsNavTarget: isNavTarget?.call(path, id) ?? false,
+        sameDocument: true,
+      );
+      if (signals.detection == null) continue;
+      callIds.addAll(call.callIds);
+      // Alvo com marca: o elemento marcado já é `noteBody` (abaixo).
+      if (!signals.semanticTarget) addBody(target, call.callIds);
+    }
+    for (final MapEntry(key: id, value: calls) in notes.incoming.entries) {
+      final target = tree.elementById(id);
+      if (target == null) continue;
+      final navTarget = isNavTarget?.call(path, id) ?? false;
+      for (final call in calls) {
+        final signals = targetSignals(
+          call,
+          tree,
+          target,
+          targetIsNavTarget: navTarget,
+          sameDocument: call.path == path,
+        );
+        if (signals.detection == null) continue;
+        for (final c in call.callIds) {
+          incomingCalls.add('${call.path}\u0000$c');
+        }
+        if (!signals.semanticTarget) addBody(target, call.callIds);
+      }
+    }
+  }
+
+  // Sem o token `backlink` nem atributo `role` no documento, nenhum link
+  // tem marca de volta (evita a lista de `epubTypesOf` por link).
+  final anyBacklinkMark =
+      tree.tokens.lookup('backlink') != null ||
+      tree.names.lookup(Namespaces.none, 'role') != null;
+
+  bool pointsToCall(LinkEntry entry) {
+    final id = entry.targetId;
+    if (id == null) return false;
+    if (callIds.isNotEmpty &&
+        entry.targetPath == notes!.path &&
+        callIds.contains(id)) {
+      return true;
+    }
+    return incomingCalls.isNotEmpty &&
+        incomingCalls.contains('${entry.targetPath}\u0000$id');
+  }
+
   for (final entry in links.entries) {
     final a = entry.element;
-    final noteRef =
-        entry.semanticRef ||
-        (entry.kind == LinkKind.internal &&
+    final internal = entry.kind == LinkKind.internal;
+    final TextRole role;
+    if ((internal && pointsToCall(entry)) ||
+        (anyBacklinkMark && hasBacklinkMark(tree, a)) ||
+        isBacklinkSubtree(tree, a)) {
+      role = TextRole.backlink;
+    } else if (entry.semanticRef ||
+        (internal &&
             isNoteRefText(textContentOf(tree, a)) &&
-            callIsSuperscript(tree, styled, a));
-    add(a, entry.subtreeEnd, noteRef ? TextRole.noteRef : TextRole.link);
+            callIsSuperscript(tree, styled, a))) {
+      role = TextRole.noteRef;
+    } else {
+      role = TextRole.link;
+    }
+    add(a, entry.subtreeEnd, role);
   }
   for (final rt in rubyTexts) {
     add(rt, subtreeEnd(tree, rt), TextRole.rubyAnnotation);
