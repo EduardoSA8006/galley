@@ -9,6 +9,8 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
@@ -188,6 +190,15 @@ class ProbeChapterSource implements ChapterSource {
     final hold = holdStats;
     if (hold != null) await hold.future;
     yield* inner.stats();
+  }
+
+  /// Buscas pedidas, em ordem: (consulta, opções).
+  final List<(String, SearchOptions)> searchCalls = [];
+
+  @override
+  Stream<ChapterSearchResult> search(String query, SearchOptions options) {
+    searchCalls.add((query, options));
+    return inner.search(query, options);
   }
 
   @override

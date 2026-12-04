@@ -21,6 +21,8 @@ import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:meta/meta.dart';
@@ -60,10 +62,15 @@ enum _State { running, restarting, failed, disposed }
 
 /// Um pedido na fila.
 final class _Job {
-  _Job(this.request, this.priority, {this.chapterSpine});
+  _Job(this.request, this.priority, this.queuedAt, {this.chapterSpine});
 
   final WorkerRequest request;
   ChapterPriority priority;
+
+  /// Quando entrou na fila e quando foi enviado (µs do relógio da
+  /// supervisão).
+  final int queuedAt;
+  int sentAt = 0;
 
   /// O capítulo de um pedido `chapter` (os que `focus` rebaixa).
   final int? chapterSpine;
@@ -117,6 +124,18 @@ abstract class SupervisedChapterSource implements ChapterSource {
   _Job? _current;
   final Stopwatch _sent = Stopwatch();
   bool _crashNext = false;
+
+  /// Relógio da espera na fila ([ChapterTiming.queueMicros]).
+  final Stopwatch _clock = Stopwatch()..start();
+
+  /// Chamado com cada pedido enviado ao worker, no envio (só testes).
+  @visibleForTesting
+  void Function(WorkerRequest request)? onSendForTest;
+
+  /// Buscas vivas (o `token` de cada): a resposta de uma busca cancelada
+  /// é descartada.
+  final Set<int> _liveSearches = {};
+  int _nextSearchToken = 1;
 
   int _nextEpoch = 1;
 
@@ -339,6 +358,89 @@ abstract class SupervisedChapterSource implements ChapterSource {
   }
 
   @override
+  Stream<ChapterSearchResult> search(String query, SearchOptions options) {
+    final token = _nextSearchToken++;
+    final jobs = <_Job>[];
+    var closed = false;
+    void forget() {
+      closed = true;
+      _liveSearches.remove(token);
+    }
+
+    final out = StreamController<ChapterSearchResult>(
+      onCancel: () {
+        // O assinante desistiu: os pedidos ainda na fila saem dela, e a
+        // resposta do em execução é descartada pelo `token`.
+        forget();
+        for (final job in jobs) {
+          if (_queues[job.priority.index].remove(job)) {
+            job.fail(const BookClosedException());
+          }
+        }
+      },
+    );
+    if (_spineLength == 0) {
+      forget();
+      unawaited(out.close());
+      return out.stream;
+    }
+    _liveSearches.add(token);
+    // Em ordem de spine: o que chega fora de ordem espera aqui.
+    final arrived = <int, ChapterSearchResult>{};
+    var next = 0;
+    void emit(int spine, ChapterSearchResult result) {
+      if (closed) return;
+      arrived[spine] = result;
+      while (arrived.containsKey(next)) {
+        out.add(arrived.remove(next)!);
+        next++;
+      }
+      if (next == _spineLength) {
+        forget();
+        unawaited(out.close());
+      }
+    }
+
+    final limit = options.maxResults + 1;
+    final futures = _submitAll(
+      [
+        for (var i = 0; i < _spineLength; i++)
+          SearchRequest(i, query, options, token, limit),
+      ],
+      ChapterPriority.background,
+      // À frente das estatísticas da abertura ainda na fila; os capítulos
+      // em `background` (layout ocioso) continuam à frente: são páginas.
+      aheadOf: (job) => job.request is StatsRequest,
+      onQueued: jobs.add,
+    );
+    for (final (i, future) in futures.indexed) {
+      future.then<void>(
+        (value) => emit(i, value! as ChapterSearchResult),
+        onError: (Object e) {
+          if (closed) return;
+          if (_endsBook(e)) {
+            forget();
+            out.addError(e);
+            unawaited(out.close());
+          } else {
+            // Capítulo ilegível, ou pedido perdido numa queda não fatal.
+            emit(
+              i,
+              ChapterSearchResult(
+                spine: i,
+                token: token,
+                matches: const [],
+                more: false,
+              ),
+            );
+          }
+        },
+      );
+    }
+    return out.stream;
+  }
+
+  @override
   Future<Set<String>> languages(int spine) async =>
       (await _submit(LanguagesRequest(spine), ChapterPriority.target))!
           as Set<String>;
@@ -389,6 +491,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     }
     _epochs.clear();
     _readingCache.clear();
+    _liveSearches.clear();
     try {
       await _channel.close();
     } finally {
@@ -413,11 +516,54 @@ abstract class SupervisedChapterSource implements ChapterSource {
         return Future.error(_fatal());
       case _State.running:
       case _State.restarting:
-        final job = _Job(request, priority, chapterSpine: chapterSpine);
+        final job = _Job(
+          request,
+          priority,
+          _clock.elapsedMicroseconds,
+          chapterSpine: chapterSpine,
+        );
         _queues[priority.index].add(job);
         onQueued?.call(job);
         _pump();
         return job.completer.future;
+    }
+  }
+
+  /// Põe [requests] na fila [priority], nesta ordem, à frente do primeiro
+  /// pedido da fila para o qual [aheadOf] vale (no fim, se nenhum): uma
+  /// passada só pela fila, qualquer que seja o número de pedidos.
+  List<Future<Object?>> _submitAll(
+    List<WorkerRequest> requests,
+    ChapterPriority priority, {
+    required bool Function(_Job job) aheadOf,
+    required void Function(_Job job) onQueued,
+  }) {
+    switch (_state) {
+      case _State.disposed:
+        return [
+          for (final _ in requests) Future.error(const BookClosedException()),
+        ];
+      case _State.failed:
+        return [for (final _ in requests) Future.error(_fatal())];
+      case _State.running:
+      case _State.restarting:
+        final now = _clock.elapsedMicroseconds;
+        final jobs = [for (final r in requests) _Job(r, priority, now)];
+        final queue = _queues[priority.index];
+        final rest = <_Job>[];
+        // Tira do fim da fila tudo a partir do primeiro de [aheadOf].
+        final at = queue.toList().indexWhere(aheadOf);
+        if (at >= 0) {
+          while (queue.length > at) {
+            rest.add(queue.removeLast());
+          }
+        }
+        queue
+          ..addAll(jobs)
+          ..addAll(rest.reversed);
+        jobs.forEach(onQueued);
+        _pump();
+        return [for (final job in jobs) job.completer.future];
     }
   }
 
@@ -431,6 +577,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _crashNext = false;
     final channel = _channel;
     final request = _withKnownReading(job);
+    job.sentAt = _clock.elapsedMicroseconds;
+    onSendForTest?.call(request);
     _requestsSent++;
     _sent
       ..reset()
@@ -523,6 +671,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
             styleEpoch: epoch,
             workerMicros: reply.micros,
             replyMicros: replyMicros,
+            queueMicros: job.sentAt - job.queuedAt,
+            // A de envio: um `focus` só mexe nos que ainda estão na fila.
+            priority: job.priority,
           ),
         );
         final reading = _acceptReading(
@@ -547,6 +698,25 @@ abstract class SupervisedChapterSource implements ChapterSource {
         }
       case StatsRequest():
         _statsDelivered++;
+        final stats = value! as PipelineStats;
+        // Textos que o worker refez por chamadas novas de outros arquivos:
+        // troca os que o raiz guarda (e os anuncia); os que saíram do
+        // cache do raiz virão no próximo `reading`.
+        for (final r in stats.readings) {
+          final reading = r.reading!;
+          final spine = reading.spine;
+          if (!_readingCache.containsKey(spine)) continue;
+          _readingCache[spine] = _CachedReading(r.version, reading);
+          if (!_readings.isClosed) _readings.add(reading);
+        }
+        job.completer.complete(stats.stats);
+        return;
+      case SearchRequest(:final token):
+        if (!_liveSearches.contains(token)) {
+          // Busca cancelada: a resposta em voo é descartada.
+          job.fail(const BookClosedException());
+          return;
+        }
       case RestyleRequest(:final preferences, :final environment):
         _preferences = preferences;
         _environment = environment;
