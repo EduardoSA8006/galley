@@ -219,6 +219,7 @@ void main() {
         extractFrames(video, run: runProcess, start: startProcess),
         g,
         thresholds,
+        inkLuminance: inkLum,
       );
       // Esparso: bem menos quadros que 2 s × 60.
       expect(fs.length, lessThan(2 * 60));

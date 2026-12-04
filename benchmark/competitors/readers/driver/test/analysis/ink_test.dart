@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 import '../support/frames.dart';
 
 void main() {
-  InkMask mask(Screen s) => inkMask(s.at(0), roi, luminanceThreshold: 128);
+  InkMask mask(Screen s) => inkMask(s.at(0), roi, luminanceThreshold: inkLum);
 
   group('iou', () {
     test('máscaras iguais → 1,0', () {
@@ -33,16 +33,24 @@ void main() {
     final s = Screen()
       ..fill(const Rect(2, 10, 10, 5), 0) // 50 pixels na ROI
       ..fill(const Rect(0, 0, 54, 6), 0); // barra de status, fora da ROI
-    final m = inkMask(s.at(0), roi, luminanceThreshold: 128);
+    final m = inkMask(s.at(0), roi, luminanceThreshold: inkLum);
     expect(inkFraction(m), closeTo(50 / 5000, 1e-12));
     final ex = inkMask(
       s.at(0),
       roi,
-      luminanceThreshold: 128,
+      luminanceThreshold: inkLum,
       exclude: const [Rect(2, 10, 5, 5)],
     );
     // 25 pixels de tinta sobre 4.975 elegíveis.
     expect(inkFraction(ex), closeTo(25 / 4975, 1e-12));
+  });
+
+  test('inkDiffFraction respeita exclude', () {
+    final a = mask(finalText());
+    final b = mask(finalText()..fill(const Rect(2, 55, 50, 12), 0));
+    expect(inkDiffFraction(a, a), 0.0);
+    expect(inkDiffFraction(a, b), greaterThan(0.05));
+    expect(inkDiffFraction(a, b, exclude: const [band]), 0.0);
   });
 
   test('rowProfile: tinta por linha da ROI', () {
@@ -92,6 +100,7 @@ void main() {
           streamOf([base.at(0), inBand.at(100), outBand.at(200)]),
           geometryWithBand,
           thresholds,
+          inkLuminance: inkLum,
         );
         expect(fs.map((f) => f.tMs), [0, 100, 200]);
         expect(fs[1].changed, isTrue);
@@ -101,6 +110,49 @@ void main() {
       },
     );
 
+    test('uma linha de texto nova conta como mudança (I1)', () async {
+      final base = finalText();
+      // Linha curta e cinza: média de |Δ| abaixo do limiar, tinta trocada
+      // em 0,8% da ROI.
+      final line = base.copy()..fill(const Rect(4, 109, 20, 1), 100);
+      final line2 = line.copy()..fill(const Rect(24, 109, 20, 1), 100);
+      expect(meanAbsDiff(base.at(0), line2.at(0), roi), lessThan(2.0));
+      final fs = await summarizeFrames(
+        streamOf([base.at(0), line2.at(100)]),
+        geometry,
+        thresholds,
+        inkLuminance: inkLum,
+      );
+      expect(fs[1].changed, isTrue);
+    });
+
+    test('ruído do codec não é mudança', () async {
+      final base = finalText();
+      // Bordas antisserrilhadas perto do limiar (127) e ruído de ±3 níveis.
+      base.fill(const Rect(48, 18, 1, 3), 127);
+      final noisy = base.copy();
+      for (var i = 0; i < noisy.pixels.length; i++) {
+        final v = noisy.pixels[i] + (i % 7) - 3;
+        noisy.pixels[i] = v.clamp(0, 255);
+      }
+      // 3 pixels cruzam o limiar (127 → 129): 0,06% da ROI.
+      noisy.fill(const Rect(48, 18, 1, 3), 129);
+      expect(
+        inkDiffFraction(
+          inkMask(base.at(0), roi, luminanceThreshold: inkLum),
+          inkMask(noisy.at(0), roi, luminanceThreshold: inkLum),
+        ),
+        closeTo(3 / 5000, 1e-12),
+      );
+      final fs = await summarizeFrames(
+        streamOf([base.at(0), noisy.at(100)]),
+        geometry,
+        thresholds,
+        inkLuminance: inkLum,
+      );
+      expect(fs[1].changed, isFalse);
+    });
+
     test('sem faixa, changedOutsideBand igual a changed', () async {
       final base = finalText();
       final inBand = base.copy()..fill(const Rect(2, 55, 50, 12), 0);
@@ -108,6 +160,7 @@ void main() {
         streamOf([base.at(0), inBand.at(100)]),
         geometry,
         thresholds,
+        inkLuminance: inkLum,
       );
       expect(fs[1].changed, isTrue);
       expect(fs[1].changedOutsideBand, isTrue);
@@ -120,6 +173,7 @@ void main() {
         streamOf([a.at(0), b.at(100)]),
         geometry,
         thresholds,
+        inkLuminance: inkLum,
       );
       expect(fs[1].changedOutsideBars, isFalse);
       expect(fs[1].changed, isFalse);
@@ -131,10 +185,16 @@ void main() {
         streamOf([f]),
         geometry,
         thresholds,
+        inkLuminance: inkLum,
         touch: touchSignature,
       );
       expect(com.single.touchIn, {'sync'});
-      final sem = await summarizeFrames(streamOf([f]), geometry, thresholds);
+      final sem = await summarizeFrames(
+        streamOf([f]),
+        geometry,
+        thresholds,
+        inkLuminance: inkLum,
+      );
       expect(sem.single.touchIn, isEmpty);
     });
   });

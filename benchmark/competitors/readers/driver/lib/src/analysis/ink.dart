@@ -109,11 +109,14 @@ List<(int, int)> _rowSpans(Rect region, List<Rect> exclude, int y) {
 /// Máscara de tinta da ROI: um bit por pixel (1 = luminância abaixo do
 /// limiar). Pixels excluídos ficam com 0 e fora de [eligible].
 final class InkMask {
-  InkMask._(this.width, this.height, this.bits, this.inkCount, this.eligible);
+  InkMask._(this.roi, this.bits, this.inkCount, this.eligible);
+
+  /// ROI da máscara, em pixels do quadro.
+  final Rect roi;
 
   /// Dimensões da ROI.
-  final int width;
-  final int height;
+  int get width => roi.width;
+  int get height => roi.height;
 
   /// Bitset linha a linha (`índice = y * width + x`, relativos à ROI).
   final Uint32List bits;
@@ -157,7 +160,7 @@ InkMask inkMask(
       }
     }
   }
-  return InkMask._(w, h, bits, ink, eligible);
+  return InkMask._(roi, bits, ink, eligible);
 }
 
 /// Fração dos pixels elegíveis da ROI com tinta.
@@ -175,11 +178,8 @@ int _popcount(int v) {
 ///
 /// As duas vazias → 1,0 (mesma tela sem tinta); só uma vazia → 0,0.
 double iou(InkMask a, InkMask b) {
-  if (a.width != b.width || a.height != b.height) {
-    throw ArgumentError(
-      'máscaras de tamanhos diferentes: '
-      '${a.width}×${a.height} e ${b.width}×${b.height}',
-    );
+  if (a.roi != b.roi) {
+    throw ArgumentError('máscaras de ROIs diferentes: ${a.roi} e ${b.roi}');
   }
   if (a.inkCount == 0 && b.inkCount == 0) return 1.0;
   if (a.inkCount == 0 || b.inkCount == 0) return 0.0;
@@ -192,6 +192,49 @@ double iou(InkMask a, InkMask b) {
     union += _popcount(x | y);
   }
   return inter / union;
+}
+
+/// Bits 1 em `words[i0, i1)` (índices de bit).
+int _countBits(Uint32List words, int i0, int i1) {
+  var n = 0;
+  var i = i0;
+  while (i < i1) {
+    final w = i >> 5;
+    final lo = i & 31;
+    final hi = math.min(32, lo + (i1 - i));
+    final width = hi - lo;
+    final mask = width == 32 ? 0xFFFFFFFF : ((1 << width) - 1) << lo;
+    n += _popcount(words[w] & mask);
+    i += width;
+  }
+  return n;
+}
+
+/// Fração dos pixels da ROI (menos [exclude]) cuja tinta difere entre [a] e
+/// [b]. É o detector de mudança da ROI que enxerga uma linha de texto nova,
+/// pequena demais para mover a média de `|Δ|`, e ignora ruído do codec que
+/// não cruza o limiar de luminância.
+double inkDiffFraction(InkMask a, InkMask b, {List<Rect> exclude = const []}) {
+  if (a.roi != b.roi) {
+    throw ArgumentError('máscaras de ROIs diferentes: ${a.roi} e ${b.roi}');
+  }
+  final roi = a.roi;
+  final x = Uint32List(a.bits.length);
+  var any = false;
+  for (var i = 0; i < x.length; i++) {
+    x[i] = a.bits[i] ^ b.bits[i];
+    if (x[i] != 0) any = true;
+  }
+  var diff = 0;
+  var n = 0;
+  for (var y = roi.top; y < roi.bottom; y++) {
+    final base = (y - roi.top) * roi.width - roi.left;
+    for (final (x0, x1) in _rowSpans(roi, exclude, y)) {
+      n += x1 - x0;
+      if (any) diff += _countBits(x, base + x0, base + x1);
+    }
+  }
+  return n == 0 ? 0 : diff / n;
 }
 
 /// Tinta por linha da ROI (perfil vertical, para a rolagem da Task 10).

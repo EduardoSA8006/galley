@@ -62,7 +62,12 @@ const thresholds = Thresholds(
   stableFirstPollFactor: 1.5,
   stableTimeoutMs: 60000,
   diffThreshold: 2.0,
+  inkChangeFraction: 0.001,
 );
+
+/// Limiar de luminância da tinta destes quadros (no aparelho vem do
+/// `calibration.json`, por leitor e livro).
+const int inkLum = 128;
 
 /// Tela sintética mutável (cinza, linha a linha).
 final class Screen {

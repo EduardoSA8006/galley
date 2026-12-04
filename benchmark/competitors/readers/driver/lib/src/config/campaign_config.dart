@@ -120,6 +120,7 @@ final class Thresholds {
     required this.stableFirstPollFactor,
     required this.stableTimeoutMs,
     required this.diffThreshold,
+    required this.inkChangeFraction,
   });
 
   final double iouStable;
@@ -141,6 +142,11 @@ final class Thresholds {
   /// Em níveis de cinza; ajustado na Task 18.
   final double diffThreshold;
 
+  /// Fração dos pixels da ROI cuja tinta (máscara binária) mudou entre dois
+  /// quadros acima da qual a ROI "mudou" (Task 8, I1): pega uma linha de
+  /// texto que a média de `|Δ|` não vê. Ajustado na Task 18.
+  final double inkChangeFraction;
+
   Map<String, Object?> toJson() => {
     'iouStable': iouStable,
     'iouReference': iouReference,
@@ -158,6 +164,7 @@ final class Thresholds {
     'stableFirstPollFactor': stableFirstPollFactor,
     'stableTimeoutMs': stableTimeoutMs,
     'diffThreshold': diffThreshold,
+    'inkChangeFraction': inkChangeFraction,
   };
 }
 
@@ -378,6 +385,7 @@ final class CampaignConfig {
       stableFirstPollFactor: t.dbl('stableFirstPollFactor'),
       stableTimeoutMs: t.integer('stableTimeoutMs'),
       diffThreshold: t.dbl('diffThreshold'),
+      inkChangeFraction: t.dbl('inkChangeFraction'),
     );
 
     final g = root.map('gestures');

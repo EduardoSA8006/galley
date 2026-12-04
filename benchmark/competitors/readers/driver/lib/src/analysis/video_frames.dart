@@ -16,9 +16,6 @@ import 'ink.dart';
 export '../build/build_host.dart' show ProcessRunner, ProcessStarter;
 export 'ink.dart';
 
-/// Limiar de luminância padrão da tinta (texto escuro sobre fundo claro).
-const int defaultInkLuminance = 128;
-
 /// Tempos de apresentação (`best_effort_timestamp_time`, em segundos, um por
 /// linha) → ms, arredondados ao microssegundo.
 List<double> parseFramePts(String ffprobeCsv) {
@@ -79,7 +76,7 @@ Stream<GrayFrame> extractFrames(
     '-v',
     'error',
     '-select_streams',
-    'v',
+    'v:0',
     '-show_entries',
     'frame=best_effort_timestamp_time',
     '-of',
@@ -110,7 +107,9 @@ Stream<GrayFrame> extractFrames(
     '-',
   ]);
   // O stderr é drenado em paralelo (senão o ffmpeg trava com o pipe cheio);
-  // guarda só o fim, para a mensagem de erro.
+  // guarda só o fim, para a mensagem de erro. Um erro de leitura do stderr
+  // não pode ficar sem tratamento quando o caminho de erro do stdout sai antes
+  // de esperá-lo: vira uma nota no fim do texto.
   final errTail = StringBuffer();
   final errDone = proc.stderr
       .transform(const Utf8Decoder(allowMalformed: true))
@@ -122,7 +121,8 @@ Stream<GrayFrame> extractFrames(
             ..clear()
             ..write(keep);
         }
-      });
+      })
+      .catchError((Object e) => errTail.write('\n(stderr ilegível: $e)'));
 
   final frameSize = width * height;
   var buf = Uint8List(frameSize);
@@ -251,40 +251,59 @@ final class FrameSummary {
   final Set<String> touchIn;
 }
 
-/// Resume [frames] numa passada única: guarda só o quadro anterior e as
-/// máscaras. "Mudou" = diferença média absoluta > `t.diffThreshold` na
-/// região. O primeiro quadro conta como mudado (tela nova). Sem [touch],
-/// `touchIn` fica vazio.
+/// Resume [frames] numa passada única: guarda só o quadro anterior, a
+/// máscara anterior e as máscaras de cada quadro.
+///
+/// A ROI "mudou" quando a média de `|Δ|` passa de `t.diffThreshold` (cor,
+/// imagem, fundo) **ou** quando a fração de pixels cuja tinta trocou passa de
+/// `t.inkChangeFraction` (uma linha de texto nova, pequena demais para mexer
+/// na média; o ruído do codec que não cruza [inkLuminance] não conta).
+/// `changedOutsideBars` usa só a média, na tela inteira fora das barras. O
+/// primeiro quadro conta como mudado. Sem [touch], `touchIn` fica vazio.
+///
+/// [inkLuminance] é obrigatório: vem do `calibration.json` por leitor e livro
+/// (Task 18), nunca de um padrão.
 Future<List<FrameSummary>> summarizeFrames(
   Stream<GrayFrame> frames,
   AnalysisGeometry g,
   Thresholds t, {
+  required int inkLuminance,
   TouchSignature? touch,
-  int inkLuminance = defaultInkLuminance,
 }) async {
   final out = <FrameSummary>[];
-  final full = <Rect>[];
   final outsideBand = [...g.bars, ?g.band];
   GrayFrame? prev;
+  InkMask? prevInk;
   await for (final f in frames) {
-    if (full.isEmpty) full.add(Rect(0, 0, f.width, f.height));
+    final ink = inkMask(
+      f,
+      g.roi,
+      luminanceThreshold: inkLuminance,
+      exclude: g.bars,
+    );
     final before = prev;
-    bool diff(Rect region, List<Rect> exclude) =>
+    final beforeInk = prevInk;
+    bool roiChanged(List<Rect> exclude) =>
         before == null ||
-        meanAbsDiff(before, f, region, exclude: exclude) > t.diffThreshold;
-    final changed = diff(g.roi, g.bars);
+        beforeInk == null ||
+        meanAbsDiff(before, f, g.roi, exclude: exclude) > t.diffThreshold ||
+        inkDiffFraction(beforeInk, ink, exclude: exclude) > t.inkChangeFraction;
+    final changed = roiChanged(g.bars);
     out.add(
       FrameSummary(
         tMs: f.tMs,
         changed: changed,
-        changedOutsideBars: diff(full.first, g.bars),
-        changedOutsideBand: g.band == null ? changed : diff(g.roi, outsideBand),
-        ink: inkMask(
-          f,
-          g.roi,
-          luminanceThreshold: inkLuminance,
-          exclude: g.bars,
-        ),
+        changedOutsideBars:
+            before == null ||
+            meanAbsDiff(
+                  before,
+                  f,
+                  Rect(0, 0, f.width, f.height),
+                  exclude: g.bars,
+                ) >
+                t.diffThreshold,
+        changedOutsideBand: g.band == null ? changed : roiChanged(outsideBand),
+        ink: ink,
         touchIn: touch == null
             ? const {}
             : {
@@ -294,6 +313,7 @@ Future<List<FrameSummary>> summarizeFrames(
       ),
     );
     prev = f;
+    prevInk = ink;
   }
   return out;
 }

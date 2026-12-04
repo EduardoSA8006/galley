@@ -27,7 +27,8 @@ final class OpenTiming {
   final double? textStableMs;
   final bool valid;
 
-  /// `sem-inicio`, `sem-quadro-estavel` ou `pagina-errada`.
+  /// `sem-inicio`, `inicio-ambiguo`, `sem-quadro-estavel`, `sem-texto` ou
+  /// `pagina-errada`.
   final String? invalidReason;
 
   /// Quadro final estável (o último do segmento), quando houver.
@@ -49,11 +50,20 @@ final class OpenTiming {
 ///
 /// - Início: `cold` → primeiro quadro com `changedOutsideBars`; `warm` →
 ///   primeiro com toque na caixa `button`.
+/// - O início tem de ser uma borda limpa, senão a execução é inválida
+///   (`inicio-ambiguo`), nunca encurtada em silêncio: na quente, o quadro
+///   anterior (no vídeo inteiro) não pode já ter o círculo no botão (o toque
+///   começou antes do segmento); na fria, a mudança não pode ser um círculo
+///   de toque sumindo (o fim do toque de sincronia caiu no segmento).
 /// - Quadro final estável: o último do segmento, válido só se
 ///   `segment.endMs − última mudança na ROI ≥ stableHoldMs`. Sem quadros nesse
 ///   intervalo = sem mudança (o vídeo é esparso).
+/// - Final sem tinta (`inkFraction ≤ t.inkFraction`: tela branca, erro claro)
+///   → `sem-texto`; senão uma tela vazia "casaria" com o próprio final.
 /// - `text-stable`: primeiro quadro a partir do início com IoU ≥ `iouStable`
 ///   com o final; `first-ink`: primeiro com `inkFraction` > `t.inkFraction`.
+///   Na quente, a casca do leitor já tem tinta no quadro do toque, então o
+///   `first-ink` quente sai ≈ 0 e não é informativo (só o `text-stable`).
 /// - [reference] dada e IoU(final, reference) < `iouReference` →
 ///   `pagina-errada`.
 OpenTiming measureOpen(
@@ -63,9 +73,20 @@ OpenTiming measureOpen(
   required Thresholds t,
   InkMask? reference,
 }) {
+  OpenTiming invalid(String reason, {double? startMs, double? firstInkMs}) =>
+      OpenTiming(
+        startMs: startMs,
+        firstInkMs: firstInkMs,
+        textStableMs: null,
+        valid: false,
+        invalidReason: reason,
+      );
+
+  final first = fs.indexWhere((f) => segment.contains(f.tMs));
+  if (first < 0) return invalid('sem-inicio');
   final inSeg = [
-    for (final f in fs)
-      if (segment.contains(f.tMs)) f,
+    for (var i = first; i < fs.length && segment.contains(fs[i].tMs); i++)
+      fs[i],
   ];
   final startIdx = inSeg.indexWhere(
     (f) => switch (kind) {
@@ -73,16 +94,16 @@ OpenTiming measureOpen(
       OpenKind.warm => f.touchIn.contains('button'),
     },
   );
-  if (startIdx < 0) {
-    return const OpenTiming(
-      startMs: null,
-      firstInkMs: null,
-      textStableMs: null,
-      valid: false,
-      invalidReason: 'sem-inicio',
-    );
-  }
+  if (startIdx < 0) return invalid('sem-inicio');
   final start = inSeg[startIdx];
+  final prevIdx = first + startIdx - 1;
+  final prev = prevIdx >= 0 ? fs[prevIdx] : null;
+  final ambiguous = switch (kind) {
+    OpenKind.warm => prev != null && prev.touchIn.contains('button'),
+    OpenKind.cold =>
+      prev != null && prev.touchIn.difference(start.touchIn).isNotEmpty,
+  };
+  if (ambiguous) return invalid('inicio-ambiguo', startMs: start.tMs);
   final after = inSeg.sublist(startIdx);
 
   double? firstInk;
@@ -96,13 +117,14 @@ OpenTiming measureOpen(
   final last = inSeg.last;
   final lastChange = inSeg.lastWhere((f) => f.changed, orElse: () => start).tMs;
   if (segment.endMs - lastChange < t.stableHoldMs) {
-    return OpenTiming(
+    return invalid(
+      'sem-quadro-estavel',
       startMs: start.tMs,
       firstInkMs: firstInk,
-      textStableMs: null,
-      valid: false,
-      invalidReason: 'sem-quadro-estavel',
     );
+  }
+  if (inkFraction(last.ink) <= t.inkFraction) {
+    return invalid('sem-texto', startMs: start.tMs, firstInkMs: firstInk);
   }
 
   // Sempre existe: o próprio quadro final tem IoU 1 com ele mesmo.
