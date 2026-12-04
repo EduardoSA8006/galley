@@ -7,7 +7,44 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 import 'package:galley_example/app/app.dart';
 import 'package:galley_example/features/reader/domain/reader_settings.dart';
+import 'package:galley_example/features/reader/domain/speech_engine.dart';
+import 'package:galley_example/features/reader/presentation/read_aloud_controller.dart';
+import 'package:galley_example/features/reader/presentation/search_sheet.dart';
 import 'package:galley_example/features/reader/presentation/reader_providers.dart';
+
+/// Motor de voz falso: guarda o que foi falado e deixa o teste decidir
+/// quando cada frase termina (ou termina sozinha, com [autoComplete]).
+class FakeSpeechEngine implements SpeechEngine {
+  FakeSpeechEngine({this.isAvailable = true, this.autoComplete = false});
+
+  final bool isAvailable;
+  final bool autoComplete;
+  final spoken = <String>[];
+  int stopCount = 0;
+  final _progress = StreamController<({int start, int end})>.broadcast();
+  final _completed = StreamController<void>.broadcast();
+
+  /// A frase em curso terminou.
+  void finish() => _completed.add(null);
+
+  @override
+  Future<bool> get available async => isAvailable;
+
+  @override
+  Future<void> speak(String text, {String? language}) async {
+    spoken.add(text);
+    if (autoComplete) scheduleMicrotask(finish);
+  }
+
+  @override
+  Future<void> stop() async => stopCount++;
+
+  @override
+  Stream<({int start, int end})> get progress => _progress.stream;
+
+  @override
+  Stream<void> get completed => _completed.stream;
+}
 
 /// Abre o app com o livro de exemplo e devolve o que os testes precisam.
 class _Harness {
@@ -16,7 +53,7 @@ class _Harness {
   final WidgetTester tester;
   late final EpubBook book;
 
-  Future<void> start() async {
+  Future<void> start({SpeechEngine? engine}) async {
     book = (await tester.runAsync(
       () => EpubBook.fromBytes(File('assets/sample.epub').readAsBytesSync()),
     ))!;
@@ -27,7 +64,10 @@ class _Harness {
     });
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [bookProvider.overrideWith((ref) => book)],
+        overrides: [
+          bookProvider.overrideWith((ref) => book),
+          if (engine != null) speechEngineProvider.overrideWithValue(engine),
+        ],
         child: const GalleyExampleApp(),
       ),
     );
@@ -45,8 +85,8 @@ class _Harness {
   ReaderState get state => controller.value;
 
   /// Deixa o worker (isolate) e os quadros andarem até [done] valer.
-  Future<void> until(bool Function() done) async {
-    for (var i = 0; i < 500 && !done(); i++) {
+  Future<void> until(bool Function() done, {int tries = 500}) async {
+    for (var i = 0; i < tries && !done(); i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
@@ -323,5 +363,95 @@ void main() {
     await h.settleSheet();
     expect(find.text('Ir para a nota'), findsOneWidget);
     expect(find.byType(GalleyNoteView), findsOneWidget);
+  });
+
+  testWidgets('buscar "pagina" lista resultados e tocar leva ao capítulo', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    await h.start(engine: FakeSpeechEngine());
+    await h.openReader();
+    // O resultado esperado, pedido antes de abrir a folha (a busca da
+    // folha cancela esta).
+    final first = (await tester.runAsync(
+      () => h.controller.search('pagina').results.first,
+    ))!;
+    await h.showBars();
+    await tester.tap(find.byKey(const Key('reader-search')));
+    await h.settleSheet();
+    await tester.enterText(find.byKey(const Key('search-field')), 'pagina');
+    await tester.tap(find.byKey(const Key('search-submit')));
+    await h.until(
+      () => find.byKey(const Key('search-hit-0')).evaluate().isNotEmpty,
+    );
+    expect(find.textContaining('página'), findsWidgets);
+    await tester.tap(find.byKey(const Key('search-hit-0')));
+    await h.settleSheet();
+    expect(find.byType(SearchSheet), findsNothing);
+    await h.until(() => h.state.chapter?.spineIndex == first.spineIndex);
+    expect(h.state.chapter?.spineIndex, first.spineIndex);
+  });
+
+  testWidgets('ler em voz alta fala a primeira frase, segue e para', (
+    tester,
+  ) async {
+    final engine = FakeSpeechEngine();
+    final h = _Harness(tester);
+    await h.start(engine: engine);
+    await h.openReader();
+    await h.until(
+      () => find.byTooltip('Ler em voz alta').evaluate().isNotEmpty,
+    );
+    final expected = (await tester.runAsync(() async {
+      final reader = await h.controller.sentencesFrom(h.state.position!);
+      final sentence = await reader.next();
+      await reader.dispose();
+      return sentence!.text;
+    }))!;
+    await h.showBars();
+    await tester.tap(find.byTooltip('Ler em voz alta'));
+    await h.until(() => engine.spoken.isNotEmpty);
+    expect(engine.spoken.first, startsWith(expected));
+    engine.finish();
+    await h.until(() => engine.spoken.length == 2);
+    await h.showBars();
+    await h.until(() => find.byTooltip('Parar').evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Parar'));
+    await tester.pump();
+    expect(engine.stopCount, greaterThan(0));
+    expect(h.container.read(readAloudProvider).status, ReadAloudStatus.idle);
+  });
+
+  testWidgets('a leitura chega ao fim do livro e limpa a faixa falada', (
+    tester,
+  ) async {
+    final engine = FakeSpeechEngine(autoComplete: true);
+    final h = _Harness(tester);
+    await h.start(engine: engine);
+    await h.openReader();
+    await h.until(
+      () => find.byTooltip('Ler em voz alta').evaluate().isNotEmpty,
+    );
+    await h.showBars();
+    await tester.tap(find.byTooltip('Ler em voz alta'));
+    await h.until(
+      () =>
+          h.state.chapter?.spineIndex == 2 &&
+          h.container.read(readAloudProvider).status == ReadAloudStatus.idle,
+      tries: 3000,
+    );
+    // Voltar ao repouso só acontece depois do `clearSpoken` do fim.
+    expect(h.state.chapter?.spineIndex, 2);
+    expect(engine.spoken.length, greaterThan(2));
+  });
+
+  testWidgets('sem motor de voz, o botão de ler não aparece', (tester) async {
+    final h = _Harness(tester);
+    await h.start(engine: FakeSpeechEngine(isAvailable: false));
+    await h.openReader();
+    await h.showBars();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const Key('reader-search')), findsOneWidget);
+    expect(find.byTooltip('Ler em voz alta'), findsNothing);
   });
 }
