@@ -26,7 +26,13 @@ class CosmosEpubReaderPage extends StatefulWidget {
   State<CosmosEpubReaderPage> createState() => _CosmosEpubReaderPageState();
 }
 
+/// Inicialização única por processo: um app real inicializa uma vez. A abertura
+/// fria espera por ela (conta no tempo); as aberturas quentes reaproveitam.
+Future<bool>? _inicializacao;
+
 class _CosmosEpubReaderPageState extends State<CosmosEpubReaderPage> {
+  String? _erro;
+
   @override
   void initState() {
     super.initState();
@@ -35,7 +41,7 @@ class _CosmosEpubReaderPageState extends State<CosmosEpubReaderPage> {
 
   Future<void> _abrir() async {
     try {
-      await CosmosEpub.initialize();
+      await (_inicializacao ??= CosmosEpub.initialize());
       if (!mounted) return;
       await CosmosEpub.openLocalBook(
         localPath: widget.launch.bookPath,
@@ -44,9 +50,21 @@ class _CosmosEpubReaderPageState extends State<CosmosEpubReaderPage> {
       );
     } on Object catch (e) {
       debugPrint('cosmos_epub: falha ao abrir ${widget.launch.bookPath}: $e');
+      _inicializacao = null;
+      if (mounted) setState(() => _erro = 'cosmos_epub: falha ao abrir: $e');
     }
   }
 
   @override
-  Widget build(BuildContext context) => ColoredBox(color: widget.background);
+  Widget build(BuildContext context) => ColoredBox(
+    color: widget.background,
+    child: _erro == null
+        ? null
+        : Center(
+            child: Text(
+              _erro!,
+              style: const TextStyle(color: Color(0xFFB00020), fontSize: 16),
+            ),
+          ),
+  );
 }
