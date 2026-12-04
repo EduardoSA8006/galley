@@ -1,0 +1,6 @@
+include: ../../../analysis_options.yaml
+
+linter:
+  rules:
+    # CLI interna do harness: os campos dos modelos de dados se explicam pelo nome.
+    public_member_api_docs: false

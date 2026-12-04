@@ -1,0 +1,10 @@
+# Harness do comparativo de leitores: nada disto vai para o git.
+.books/
+.tools/
+results/**/raw/
+results/**/release/
+results/**/video/*.mp4
+results/**/video/*.webm
+
+# Logs de falha de build são resultado registrado (o `*.log` da raiz os ignoraria).
+!builds/*.log

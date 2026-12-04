@@ -1,0 +1,114 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/command_runner.dart';
+import 'package:galley_bench_readers/src/commands/campaign_command.dart';
+import 'package:galley_bench_readers/src/commands/command_failure.dart';
+import 'package:galley_bench_readers/src/config/campaign_config.dart';
+import 'package:galley_bench_readers/src/data/campaign_info.dart';
+import 'package:galley_bench_readers/src/paths.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+void main() {
+  late Directory root;
+  late Directory builds;
+  late CommandRunner<int> runner;
+  late CampaignConfig cfg;
+  const campaign = 'c1';
+
+  String infoPath() => p.join(root.path, 'results', campaign, 'campaign.json');
+
+  void writeBuild(String host, {required bool ok}) {
+    File(p.join(builds.path, '$host.json')).writeAsStringSync(
+      jsonEncode({
+        'host': host,
+        'ok': ok,
+        'reason': ok ? null : 'dart-aot-64917',
+        'apkSha256': ok ? 'sha-$host' : null,
+      }),
+    );
+    if (!ok) File(p.join(builds.path, '$host.log')).writeAsStringSync('log');
+  }
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('campaign_command_test');
+    builds = Directory(p.join(root.path, 'fixture-builds'))..createSync();
+    File(campaignYamlPath()).copySync(p.join(root.path, 'campaign.yaml'));
+    cfg = CampaignConfig.load(p.join(root.path, 'campaign.yaml'));
+    runner = CommandRunner<int>('t', 't')
+      ..addCommand(CampaignCommand(root: root));
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  Future<void> init() async {
+    await runner.run(['campaign', 'init', '--campaign', campaign]);
+  }
+
+  Future<void> freeze(String commit) async {
+    await runner.run([
+      'campaign',
+      'freeze',
+      '--campaign',
+      campaign,
+      '--commit',
+      commit,
+      '--builds',
+      builds.path,
+    ]);
+  }
+
+  test('init cria o arquivo e recusa na segunda vez', () async {
+    await init();
+    final info = CampaignInfo.load(infoPath());
+    expect(info.seed, cfg.stats.seed);
+    expect(info.frozen, isNull);
+    expect(info.device['model'], 'SM-A135M');
+    expect(info.readerVersions['epub_view'], '3.3.0');
+    await expectLater(init(), throwsA(isA<CommandFailure>()));
+  });
+
+  test('freeze preenche frozen, apkSha256 e buildFailures', () async {
+    await init();
+    writeBuild('galley', ok: true);
+    writeBuild('baseline', ok: true);
+    writeBuild('cosmos_epub', ok: false);
+    File(p.join(builds.path, 'toolchain.json'))
+        .writeAsStringSync(jsonEncode({'flutter': '3.50.1'}));
+    final calibration = File(
+      p.join(root.path, 'results', campaign, 'calibration.json'),
+    )..writeAsStringSync('{"ok":true}');
+
+    await freeze('abc123');
+
+    final info = CampaignInfo.load(infoPath());
+    expect(info.apkSha256, {
+      'baseline': 'sha-baseline',
+      'galley': 'sha-galley',
+    });
+    expect(info.buildFailures, hasLength(1));
+    expect(info.buildFailures.single.host, 'cosmos_epub');
+    expect(info.buildFailures.single.reason, 'dart-aot-64917');
+    expect(info.buildFailures.single.log, 'cosmos_epub.log');
+    expect(info.galleyCommit, 'abc123');
+    expect(info.toolchain['flutter'], '3.50.1');
+    expect(info.frozen!.commit, 'abc123');
+    expect(info.frozen!.thresholdsSha256, cfg.thresholdsSha256());
+    expect(info.frozen!.campaignYamlSha256, hasLength(64));
+    expect(info.frozen!.calibrationSha256, hasLength(64));
+    expect(calibration.existsSync(), isTrue);
+
+    // Mesmos valores: idempotente.
+    await freeze('abc123');
+    // Outro commit: recusa.
+    await expectLater(freeze('def456'), throwsA(isA<CommandFailure>()));
+    expect(CampaignInfo.load(infoPath()).frozen!.commit, 'abc123');
+  });
+
+  test('freeze sem calibration.json recusa', () async {
+    await init();
+    writeBuild('galley', ok: true);
+    await expectLater(freeze('abc123'), throwsA(isA<CommandFailure>()));
+    expect(CampaignInfo.load(infoPath()).frozen, isNull);
+  });
+}

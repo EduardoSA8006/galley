@@ -1,0 +1,3 @@
+tags:
+  # Testes que dependem de ferramentas externas (adb, ffmpeg, apkanalyzer...).
+  tools:

@@ -1,0 +1,257 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+
+import '../paths.dart';
+import 'gradle_versions.dart';
+
+/// Executa um programa e devolve a saída inteira em memória.
+typedef ProcessRunner = Future<ProcessResult> Function(
+  String exe,
+  List<String> args, {
+  String? workingDirectory,
+});
+
+/// Inicia um programa com a saída em fluxo de bytes (o `ffmpeg` da Task 8).
+typedef ProcessStarter = Future<Process> Function(
+  String exe,
+  List<String> args, {
+  String? workingDirectory,
+});
+
+/// `ProcessRunner` de verdade (`Process.run`, sem shell).
+Future<ProcessResult> runProcess(
+  String exe,
+  List<String> args, {
+  String? workingDirectory,
+}) => Process.run(exe, args, workingDirectory: workingDirectory);
+
+/// `ProcessStarter` de verdade (`Process.start`, sem shell).
+Future<Process> startProcess(
+  String exe,
+  List<String> args, {
+  String? workingDirectory,
+}) => Process.start(exe, args, workingDirectory: workingDirectory);
+
+/// Motivo gravado quando o `gen_snapshot` cai no bug do AOT
+/// (dart-lang/sdk#64917, `linearscan.cc UNREACHABLE`).
+const String dartAotBugReason = 'dart-aot-64917';
+
+/// Caminho do APK arm64 relativo ao host.
+const String arm64ApkPath =
+    'build/app/outputs/flutter-apk/app-arm64-v8a-release.apk';
+
+/// Resultado do build de um host (o que vai para `builds/<id>.json`).
+final class BuildResult {
+  const BuildResult({
+    required this.host,
+    required this.flutter,
+    required this.dart,
+    required this.toolchain,
+    required this.config,
+    required this.ok,
+    required this.reason,
+    required this.apk,
+    required this.apkSha256,
+    required this.durationS,
+  });
+
+  final String host;
+  final String? flutter;
+  final String? dart;
+
+  /// `null` se os arquivos Android do host não puderam ser lidos.
+  final AndroidToolchain? toolchain;
+
+  /// `unified` (configuração Android única da §7.2), `template` (outra) ou
+  /// `unknown` (não deu para ler).
+  final String config;
+  final bool ok;
+  final String? reason;
+
+  /// Caminho do APK (relativo ao host); `null` em falha.
+  final String? apk;
+  final String? apkSha256;
+  final double durationS;
+
+  Map<String, Object?> toJson() => {
+    'host': host,
+    'flutter': flutter,
+    'dart': dart,
+    'toolchain': toolchain?.toJson(),
+    'config': config,
+    'ok': ok,
+    'reason': reason,
+    'apk': apk,
+    'apkSha256': apkSha256,
+    'durationS': double.parse(durationS.toStringAsFixed(1)),
+  };
+}
+
+/// Compila o host em release (`flutter build apk --release --split-per-abi
+/// --target-platform android-arm64`) e grava o JSON do resultado em
+/// `outDir` (e, só em falha, o `.log` com a saída inteira).
+///
+/// [outDir] é `builds/` por padrão (o versionado); [hostPath] é a pasta do
+/// host em `hosts/` por padrão. Nenhuma falha de build lança exceção: ela é
+/// resultado (`ok: false`).
+Future<BuildResult> buildHost(
+  String id, {
+  required ProcessRunner run,
+  String? outDir,
+  String? hostPath,
+  String flutterExe = 'flutter',
+}) async {
+  final host = hostPath ?? hostDir(id);
+  final out = outDir ?? buildsDir();
+  Directory(out).createSync(recursive: true);
+  final sw = Stopwatch()..start();
+  final log = StringBuffer();
+
+  Future<ProcessResult> step(String title, List<String> args) async {
+    log.writeln('\$ $flutterExe ${args.join(' ')}   # $title');
+    final r = await run(flutterExe, args, workingDirectory: host);
+    log
+      ..writeln(r.stdout)
+      ..writeln(r.stderr)
+      ..writeln('# exit ${r.exitCode}');
+    return r;
+  }
+
+  String? flutterVersion;
+  String? dartVersion;
+  String? reason;
+
+  final version = await step('versão', const ['--version', '--machine']);
+  if (version.exitCode == 0) {
+    try {
+      final j = jsonDecode(_jsonPart('${version.stdout}'));
+      if (j is Map) {
+        flutterVersion = j['frameworkVersion'] as String?;
+        dartVersion = j['dartSdkVersion'] as String?;
+      }
+    } on FormatException {
+      // versão ilegível não derruba o build; fica `null` no registro
+    }
+  } else {
+    reason = 'flutter-version: ${_lastLine(version)}';
+  }
+
+  if (reason == null) {
+    final pub = await step('dependências', const ['pub', 'get']);
+    if (pub.exitCode != 0) reason = 'pub-get: ${_lastLine(pub)}';
+  }
+
+  if (reason == null) {
+    final build = await step('build', const [
+      'build',
+      'apk',
+      '--release',
+      '--split-per-abi',
+      '--target-platform',
+      'android-arm64',
+    ]);
+    if (build.exitCode != 0) {
+      reason = '${build.stdout}\n${build.stderr}'.contains('linearscan.cc')
+          ? dartAotBugReason
+          : 'build: ${_lastLine(build)}';
+    }
+  }
+  sw.stop();
+
+  String? apk;
+  String? apkSha;
+  if (reason == null) {
+    final f = File(p.join(host, arm64ApkPath));
+    if (f.existsSync()) {
+      apk = arm64ApkPath;
+      apkSha = sha256.convert(f.readAsBytesSync()).toString();
+    } else {
+      reason = 'apk-ausente: $arm64ApkPath não foi gerado';
+    }
+  }
+
+  final (toolchain, config) = _readToolchain(host);
+  final result = BuildResult(
+    host: id,
+    flutter: flutterVersion,
+    dart: dartVersion,
+    toolchain: toolchain,
+    config: config,
+    ok: reason == null,
+    reason: reason,
+    apk: apk,
+    apkSha256: apkSha,
+    durationS: sw.elapsedMilliseconds / 1000,
+  );
+
+  File(p.join(out, '$id.json')).writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert(result.toJson())}\n',
+  );
+  final logFile = File(p.join(out, '$id.log'));
+  if (result.ok) {
+    if (logFile.existsSync()) logFile.deleteSync();
+  } else {
+    logFile.writeAsStringSync(log.toString());
+  }
+  return result;
+}
+
+String _lastLine(ProcessResult r) {
+  final lines = '${r.stderr}\n${r.stdout}'
+      .split('\n')
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty)
+      .toList();
+  if (lines.isEmpty) return 'exit ${r.exitCode}';
+  final line = lines.first.length > 200
+      ? lines.first.substring(0, 200)
+      : lines.first;
+  return 'exit ${r.exitCode}: $line';
+}
+
+/// `flutter --version --machine` pode imprimir avisos antes do JSON.
+String _jsonPart(String s) {
+  final i = s.indexOf('{');
+  return i < 0 ? s : s.substring(i);
+}
+
+(AndroidToolchain?, String) _readToolchain(String host) {
+  String? read(List<String> candidates) {
+    for (final c in candidates) {
+      final f = File(p.join(host, 'android', c));
+      if (f.existsSync()) return f.readAsStringSync();
+    }
+    return null;
+  }
+
+  final settings = read(const ['settings.gradle.kts', 'settings.gradle']);
+  final wrapper = read(const ['gradle/wrapper/gradle-wrapper.properties']);
+  final app = read(const ['app/build.gradle.kts', 'app/build.gradle']);
+  if (settings == null || wrapper == null || app == null) {
+    return (null, 'unknown');
+  }
+  String? activity;
+  final src = Directory(p.join(host, 'android', 'app', 'src', 'main'));
+  if (src.existsSync()) {
+    for (final e in src.listSync(recursive: true)) {
+      if (e is File && p.basename(e.path) == 'MainActivity.kt') {
+        activity = e.readAsStringSync();
+        break;
+      }
+    }
+  }
+  try {
+    final t = parseAndroidToolchain(
+      settingsGradle: settings,
+      wrapperProperties: wrapper,
+      appBuildGradle: app,
+      mainActivity: activity,
+    );
+    return (t, t.isUnified ? 'unified' : 'template');
+  } on FormatException {
+    return (null, 'unknown');
+  }
+}

@@ -1,0 +1,126 @@
+# Configuração da campanha do comparativo de leitores (spec §§7.1, 8, 9, 10.9, 11).
+# Os limiares ficam congelados no fim da Task 18 (commit junto com o
+# calibration.json); mudar depois disso exige `analyze --reason`.
+
+# `package` de cada host = online.eduardoalves.galleybench.<id>.
+readers:
+  - id: galley
+    version: workspace # commit marcado (campaign.json.frozen.commit)
+    paginated: true
+    scroll: true
+    persistsPosition: false
+  - id: flutter_epub_viewer
+    version: 2.2.1
+    paginated: true
+    scroll: true
+    persistsPosition: false
+  - id: flutter_readium
+    version: 0.10.2
+    paginated: true
+    scroll: true
+    persistsPosition: false
+  - id: epub_view
+    version: 3.3.0
+    paginated: false
+    scroll: true
+    persistsPosition: false
+  - id: cosmos_epub
+    version: 1.0.1
+    paginated: true
+    scroll: false
+    persistsPosition: true
+    enabled: true
+
+books:
+  - id: small
+    corpusId: pg-frankenstein
+  - id: large
+    corpusId: pg-war-and-peace
+  - id: ja
+    corpusId: pg-rashomon
+  - id: ar
+    corpusId: es-regime-anticancer-arabic
+
+# Tabela §10.9. `readers`: all | paginated | scroll.
+scenarios:
+  a:
+    books: [small, large, ja, ar]
+    readers: all
+    withBaseline: true
+  b:
+    books: [small, large]
+    readers: all
+    withBaseline: false
+  c:
+    books: [large, ja, ar]
+    readers: paginated
+    withBaseline: false
+  d:
+    books: [large, ja, ar]
+    readers: paginated
+    withBaseline: false
+  e-video:
+    books: [large]
+    readers: scroll
+    withBaseline: false
+  e-perfetto:
+    books: [large]
+    readers: scroll
+    withBaseline: false
+  f:
+    books: []
+    readers: all
+    withBaseline: true
+
+repetitions: 10
+
+thresholds:
+  iouStable: 0.90
+  iouReference: 0.85
+  inkFraction: 0.005
+  stableHoldMs: 3000
+  settleQuietMs: 300
+  animationGapMs: 200
+  vsyncMs: 16.67
+  dropFactor: 1.5
+  minAnimationFrames: 6
+  touchBoxHalfPx: 40
+  pressMs: 80
+  stablePollMs: 1000
+  stableMinFirstPollMs: 2000
+  stableFirstPollFactor: 1.5
+  stableTimeoutMs: 60000
+  diffThreshold: 2.0 # níveis de cinza; ajustado na Task 18
+
+gestures:
+  turn:
+    distancePx: 720
+    durationMs: 150
+  scroll:
+    distancePx: 1200
+    durationMs: 200
+  cadenceMs: 1500
+  gesturesPerSequence: 30
+  bandHalfPx: 80
+
+thermal:
+  cpuDeltaC: 3
+  battDeltaC: 2
+  pollS: 15
+  maxWaitS: 600
+  minRestS: 30
+  minBatteryPct: 80
+
+stats:
+  resamples: 10000
+  seed: 20261204
+  marginHi: 1.10
+  marginLo: 0.91
+  day2Rule: scale-by-deviation
+
+# Preenchido na Task 11 (versão, URL e sha256 do trace_processor_shell).
+tools:
+  traceProcessorVersion: ''
+  traceProcessorUrl: ''
+  traceProcessorZipSha256: ''
+  traceProcessorSha256: ''
