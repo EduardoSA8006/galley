@@ -69,7 +69,7 @@ O PR1 e o PR2 só começam quando **existir um Flutter no canal estável cujo Da
 3. **Linhas citadas:** o código terá andado desde `df29fee`; refazer a contagem de usos do `xml` (`grep -rn "package:xml" lib test benchmark tool`) e os números de linha deste spec.
 4. **PR0 mergeado** e o snapshot de base gerado na `main` com o `xml` 6.6.1 **e o Flutter do gatilho** (§8.5).
 5. **Flutter ≥ 3.51?** Se sim, o item "Remover o contorno do hífen (SP5)" do PENDENCIAS fica acionável, mas como trabalho separado (§3).
-6. Clientes: o Galley ainda não está no pub.dev; conferir se o readlivra (ou outro app) já usa o Flutter do gatilho, porque o mínimo sobe para ele.
+6. Clientes **[U]** (2026-12-04): o readlivra será refeito e a versão de Flutter dele não importa; apps clientes não bloqueiam nem atrasam a subida do mínimo. Não há checagem a fazer.
 
 ## 7. Abordagens consideradas
 
@@ -94,7 +94,7 @@ Um segundo comando compara dois arquivos e lista as diferenças por livro e por 
 
 ### 8.2 Snapshot do documento, com o modo tolerante
 
-O `docdiff` compara o Galley com o DOM do `xml` e por isso só cobre documentos estritos (`docdiff.dart:47-58`). O modo tolerante (o mais mexido no PR1 e no PR2) não tem rede. Acrescentar ao mesmo modo `snapshot --target document`: para **todo** documento do spine de cada livro (estrito e tolerante), o hash do `dumpTree` (`test/support/document_dump.dart` ou um equivalente no `benchmark/`) + o modo usado + os diagnósticos. Na diferença, o comparador mostra o caminho do documento e o primeiro nó divergente (para o diagnóstico ficar barato). Se o `dumpTree` precisar sair de `test/support` para ser usado pelo `benchmark/`, mover para um lugar comum é parte do PR0.
+O `docdiff` compara o Galley com o DOM do `xml` e por isso só cobre documentos estritos (`docdiff.dart:47-58`). O modo tolerante (o mais mexido no PR1 e no PR2) não tem rede. Acrescentar ao mesmo modo `snapshot --target document`: para **todo** documento do spine de cada livro (estrito e tolerante), um **hash por nó, indexado pelo caminho do nó** (e um **hash por atributo, indexado pelo caminho do nó + nome do atributo**), calculados a partir do `dumpTree` (`test/support/document_dump.dart` ou um equivalente no `benchmark/`), + o modo usado + os diagnósticos. **[A]** Não um hash único por documento: assim o comparador aponta o **primeiro nó divergente** pelo caminho (diagnóstico barato) e o relatório do §9.5 conta os atributos alterados **por nome** (`alt`, `title`, `style`...), o que um hash só do documento não permite. A linha de base tem de ser gerada com o `xml` 6.6.1 (PR0, §8.5). Se o `dumpTree` precisar sair de `test/support` para ser usado pelo `benchmark/`, mover para um lugar comum é parte do PR0.
 
 ### 8.3 Testes de unidade das lacunas
 
@@ -154,8 +154,8 @@ Gerar os snapshots (container e documento, os três corpora) na `main` depois do
 ### 9.5 Relatório de impacto dos atributos **[U]**
 
 O `docdiff` não mostra a mudança (os dois lados mudam juntos). O relatório vem da **diferença do snapshot** (§8) entre a base (commit 1) e o head do PR1, nos três corpora, e entra na descrição do PR1:
-- quantos livros e quantos documentos mudam; quantos atributos, **por nome** (`alt`, `title`, `style`, `aria-label`, `content`, `class`, `href`...);
-- no container: quais campos do OPF/nav/NCX mudam pela normalização de espaço literal (ex.: `otherMeta`), e se algum `href`/`full-path`/URI muda a resolução de caminho;
+- quantos livros e quantos documentos mudam; quantos atributos, **por nome** (contados pelo hash por atributo do §8.2) (`alt`, `title`, `style`, `aria-label`, `content`, `class`, `href`...);
+- no container: quais campos do OPF/nav/NCX mudam pela normalização de espaço literal (ex.: `otherMeta`), e se algum `href`/`full-path`/URI muda a resolução de caminho. **[A] Bloqueia o merge do PR1:** se a normalização do espaço literal mudar a resolução de qualquer `href`/`full-path`/URI de modo que um capítulo, recurso ou link deixe de resolver, isso se corrige antes do merge; não basta uma linha no relatório;
 - **efeito visível:** onde um LF/TAB preservado chega ao usuário: rótulos de acessibilidade das imagens (`alt` → nó de semântica do SP6), `title`, texto que a busca e o TTS do SP7 leem de atributos (se algum), estilo inline (o leitor de CSS trata LF como espaço: confirmar sem efeito), tokens de `class` (separados por espaço: sem efeito);
 - **classificação obrigatória:** toda diferença do snapshot tem de cair em uma de três causas: (a) referência de caractere em atributo do documento; (b) espaço literal em atributo do container; (c) texto de mensagem vindo da lib (§9.2). Diferença fora disso é bug a corrigir no PR1.
 
@@ -287,7 +287,7 @@ Apagar no PR2: "`container/domain/epub_book.dart` importa `data/`" e, da seção
 - Mínimos de Dart/Flutter subidos em todos os pubspecs e workflows; CI verde na mínima e na `stable`.
 - `xml` 7.x no pacote e no `benchmark/`; `analyze` sem deprecações; contornos e cópias do `docdiff` apagados.
 - Snapshot do commit 1 (toolchain) igual ao da base; diferenças do head classificadas nas três causas do §9.5, nenhuma sem causa.
-- Relatório de impacto dos atributos na descrição do PR (§9.5).
+- Relatório de impacto dos atributos na descrição do PR (§9.5); nenhum capítulo, recurso ou link deixa de resolver por causa da normalização de espaço literal (bloqueia o merge).
 - `docdiff` completo sem divergência nem erro interno; `instructions` e `ab` sem regressão, com o ganho registrado (commit 1 × head); `compare` registrado.
 - PENDENCIAS e README atualizados; `bench-baseline` movida após o merge.
 
@@ -332,5 +332,7 @@ Apagar no PR2: "`container/domain/epub_book.dart` importa `data/`" e, da seção
 7. Nenhuma mudança de comportamento "trivial" entra no PR2: C21, C25, C26 e o `href=""` do guide vão todos para o PENDENCIAS (§11).
 8. `part of` só para `repair_policy.dart`; o resto como libraries normais (§10.4).
 9. D9 descartável se o gate reprovar; `recovery_test.dart` não é dividido; C24 (`ZipLimits` → `domain/models`) entra; C20 sem troca em massa (§10.2, §10.3).
+10. Snapshot do documento guarda hash por nó (chave: caminho) e por atributo (chave: caminho + nome), não um hash por documento; base gerada com o `xml` 6.6.1 no PR0 (§8.2).
+11. Se a normalização de espaço literal fizer algum `href`/`full-path`/URI deixar de resolver capítulo, recurso ou link, isso bloqueia o merge do PR1 (§9.5).
 
-**Decisões do usuário [U] (2026-12-04):** esperar um Flutter estável com Dart ≥ 3.14.1 e subir os mínimos para ele (§1, §6); dois PRs em sequência, migração e depois refatoração (§1, §7); adotar o §3.3.3 em atributos, apagar o ramo do `_sanitize` e medir o impacto no corpus (§2, §9.5); refatoração cobre `document/data` e `container/`, com mudanças de comportamento fora (§1, §10, §11).
+**Decisões do usuário [U] (2026-12-04):** esperar um Flutter estável com Dart ≥ 3.14.1 e subir os mínimos para ele (§1, §6); dois PRs em sequência, migração e depois refatoração (§1, §7); adotar o §3.3.3 em atributos, apagar o ramo do `_sanitize` e medir o impacto no corpus (§2, §9.5); refatoração cobre `document/data` e `container/`, com mudanças de comportamento fora (§1, §10, §11); readlivra será refeito e clientes não bloqueiam a subida do mínimo (§6).
