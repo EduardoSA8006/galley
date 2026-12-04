@@ -1214,6 +1214,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   16 ms em livro real. O plano B (isolate próprio) não foi implementado;
   mitigação barata: normalizar e buscar em fatias por bloco, ou montar o
   `NormalizedText` no `stats()`.
+- **Isolate próprio para a busca (plano B do spec), prioridade baixa:** não
+  foi descartado, só adiado. Reavaliar se aparecer livro real com espera do
+  `target` acima de ~16 ms atrás de uma busca, se as fatias por bloco não
+  bastarem, ou se a busca ganhar trabalho mais pesado (regex, busca fuzzy,
+  índice). Custo a pesar: um segundo isolate por livro, com memória e
+  texto duplicados ou compartilhados com o worker.
 - **Maior livro do corpus** (Gutenberg #71280, "Lexicon Latinum", 2.276.813
   bytes, 90 capítulos, 4.119.214 caracteres), `render/search-book`: "aqua"
   190 resultados, `first-hit` 3,6 ms, `done` 156 ms, `max-target-wait` 1,0 a
