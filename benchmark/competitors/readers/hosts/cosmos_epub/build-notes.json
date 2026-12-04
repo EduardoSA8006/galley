@@ -1,0 +1,12 @@
+{
+  "outOfTheBox": {
+    "ok": false,
+    "error": "cosmos_epub-1.0.1/lib/Model/book_progress_model.g.dart:16:33: Error: Constant evaluation error: Outdated generated code. Please re-run code generation using the latest generator. (isar_community 3.4.1 resolvido; o código gerado traz version '3.3.2')",
+    "log": "builds/cosmos_epub-default.log"
+  },
+  "constraints": {
+    "isar_community": "3.3.2",
+    "isar_community_flutter_libs": "3.3.2",
+    "reason": "O código gerado do cosmos_epub (book_progress_model.g.dart) foi gerado com o isar_community 3.3.2 e o CollectionSchema afirma Isar.version == version; o 3.4.1 resolvido recusa na compilação. Restrição direta para a versão exata do gerador, dentro da faixa declarada pelo pacote (^3.3.2); a libs nativa acompanha a mesma versão. Sem dependency_overrides, fork ou patch nem regeneração de código."
+  }
+}
