@@ -26,14 +26,19 @@ const String foldTableOutputPath =
     'lib/src/features/reading/data/fold_table_data.dart';
 
 /// Faixas cobertas (inclusivas): latino, grego, cirílico, as marcas do
-/// hebraico (niqqud) e do árabe (harakat), latino e grego estendidos, e as
-/// ligaduras latinas e formas hebraicas de apresentação.
+/// hebraico (niqqud) e do árabe (harakat), as letras árabes com hamza ou
+/// madda (decompostas nessas marcas: `أ` = `ا` + U+0654), latino e grego
+/// estendidos, e as ligaduras latinas e formas hebraicas de apresentação.
 const List<(int, int)> foldRanges = [
   (0x0000, 0x052F),
   (0x0591, 0x05C7),
   (0x0610, 0x061A),
+  (0x0622, 0x0626),
   (0x064B, 0x065F),
   (0x0670, 0x0670),
+  (0x06C0, 0x06C0),
+  (0x06C2, 0x06C2),
+  (0x06D3, 0x06D3),
   (0x06D6, 0x06ED),
   (0x1E00, 0x1FFF),
   (0xFB00, 0xFB4F),
@@ -118,6 +123,7 @@ List<int> _hexList(String s) => [
   }
 
   _checkCaseClosure(caseMap, base, decomposition);
+  _checkDecompositionCoverage(canonical, full, base);
 
   return (
     caseData: '${_encode(caseMap)}\u0000${_encode(always)}',
@@ -149,6 +155,30 @@ void _checkCaseClosure(
           );
         }
       }
+    }
+  }
+}
+
+/// Dentro do alcance da consulta (U+0000–U+1FFF e U+FB00–U+FB4F), todo
+/// caractere cuja decomposição leva uma marca removida tem de estar nas
+/// faixas; senão o NFD perderia a marca e o NFC não (ex.: `أ` fora e
+/// U+0654 dentro). Falha se uma faixa deixar um desses de fora.
+void _checkDecompositionCoverage(
+  Map<int, List<int>> canonical,
+  List<int> Function(int) full,
+  Map<int, List<int>> base,
+) {
+  final removed = {
+    for (final MapEntry(:key, :value) in base.entries)
+      if (value.isEmpty) key,
+  };
+  for (final cp in canonical.keys) {
+    final inLookup = cp < 0x2000 || (cp >= 0xFB00 && cp <= 0xFB4F);
+    if (!inLookup || _inRanges(cp)) continue;
+    if (full(cp).any(removed.contains)) {
+      throw StateError(
+        'U+${_hex(cp)} decompõe numa marca removida e está fora das faixas',
+      );
     }
   }
 }

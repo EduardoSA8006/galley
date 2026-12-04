@@ -72,6 +72,34 @@ void main() {
       }
     });
 
+    test('árabe com hamza/madda: NFC e NFD dobram igual', () {
+      // NFC → (NFD, base com acentos ignorados).
+      const casos = <String, (String, String)>{
+        '\u0622': ('\u0627\u0653', '\u0627'), // آ
+        '\u0623': ('\u0627\u0654', '\u0627'), // أ
+        '\u0624': ('\u0648\u0654', '\u0648'), // ؤ
+        '\u0625': ('\u0627\u0655', '\u0627'), // إ
+        '\u0626': ('\u064A\u0654', '\u064A'), // ئ
+        '\u06C0': ('\u06D5\u0654', '\u06D5'), // ۀ
+        '\u06C2': ('\u06C1\u0654', '\u06C1'), // ۂ
+        '\u06D3': ('\u06D2\u0654', '\u06D2'), // ۓ
+      };
+      casos.forEach((nfc, esperado) {
+        final (nfd, base) = esperado;
+        expect(_fold(nfc), base, reason: nfc);
+        for (final c in [true, false]) {
+          for (final d in [true, false]) {
+            expect(
+              _fold(nfc, foldCase: c, foldDiacritics: d),
+              _fold(nfd, foldCase: c, foldDiacritics: d),
+              reason: '$nfc caixa=$c acento=$d',
+            );
+          }
+        }
+      });
+      expect(_fold('أحمد'), 'احمد');
+    });
+
     test('ᾇ decompõe em 4 unidades', () {
       final r = kFoldTable.foldUnit(
         0x1F87,

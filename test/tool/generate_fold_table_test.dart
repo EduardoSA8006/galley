@@ -13,6 +13,9 @@ const String _unicodeData = '''
 00E7;LATIN SMALL LETTER C WITH CEDILLA;Ll;0;L;0063 0327;;;;N;LATIN SMALL LETTER C CEDILLA;;00C7;;00C7
 0306;COMBINING BREVE;Mn;230;NSM;;;;;N;NON-SPACING SHORT;;;;
 0327;COMBINING CEDILLA;Mn;202;NSM;;;;;N;NON-SPACING CEDILLA;;;;
+0623;ARABIC LETTER ALEF WITH HAMZA ABOVE;Lo;0;AL;0627 0654;;;;N;ARABIC LETTER HAMZAH ON ALEF;;;;
+0627;ARABIC LETTER ALEF;Lo;0;AL;;;;;N;;;;;
+0654;ARABIC HAMZA ABOVE;Mn;230;NSM;;;;;N;;;;;
 03C2;GREEK SMALL LETTER FINAL SIGMA;Ll;0;L;;;;;N;;;03A3;;03A3
 0419;CYRILLIC CAPITAL LETTER SHORT I;Lu;0;L;0418 0306;;;;N;CYRILLIC CAPITAL LETTER SHORT II;;;0439;
 0439;CYRILLIC SMALL LETTER SHORT I;Ll;0;L;0438 0306;;;;N;CYRILLIC SMALL LETTER SHORT II;;0419;;0419
@@ -63,6 +66,20 @@ void main() {
     expect(fold(0x1E9E, c: true), 'ss');
     expect(fold(0x3C2, c: true), 'σ');
     expect(fold(0xDF), isNull);
+  });
+
+  test('أ: base ا, decomposição ا + U+0654; a marca solta sai', () {
+    expect(fold(0x623, d: true), '\u0627');
+    expect(fold(0x623), '\u0627\u0654');
+    expect(fold(0x654, d: true), '');
+  });
+
+  test('letra decomponível com marca removida fora das faixas: falha', () {
+    // U+0628 fora das faixas, com decomposição em U+0654 (fictícia).
+    const ud =
+        '0628;FAKE;Lo;0;AL;0627 0654;;;;N;;;;;\n'
+        '0654;ARABIC HAMZA ABOVE;Mn;230;NSM;;;;;N;;;;;\n';
+    expect(() => buildFoldData(ud, ''), throwsStateError);
   });
 
   test('ﬁ → fi na seção "sempre"', () {
