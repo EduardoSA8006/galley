@@ -172,6 +172,16 @@ void main() {
       expect(r[1].start, 299);
     });
 
+    test('exatamente maxChars sem terminador, seguida de quebra', () {
+      final body = '${'a ' * 149}ab';
+      expect(body.length, 300);
+      for (final br in ['\n', '\r', ' ', ' ', '  \n']) {
+        expect(segment('$body${br}Fim.', 'pt'), [body, 'Fim.'], reason: br);
+      }
+      expect(segment(body, 'pt'), [body]);
+      expect(segment('$body   ', 'pt'), [body]);
+    });
+
     test('frase de exatamente maxChars não é partida', () {
       final s = '${'a ' * 149}a.\nFim.';
       expect(segment(s, 'pt'), [s.substring(0, 300), 'Fim.']);

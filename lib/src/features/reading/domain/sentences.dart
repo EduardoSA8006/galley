@@ -86,7 +86,7 @@ Set<String> _abbreviationsFor(String? language) {
       while (j < n && _isSpace(text.codeUnitAt(j)) && !_isLineBreak(text, j)) {
         j++;
       }
-      if (j > i && (j >= n || _isLineBreak(text, j))) {
+      if (j >= n || _isLineBreak(text, j)) {
         return (start: start, end: _trimEnd(text, start, i));
       }
       return _partition(text, start, maxChars);
