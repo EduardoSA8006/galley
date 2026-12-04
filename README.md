@@ -26,7 +26,7 @@ O Galley abre e renderiza livros EPUB 2 e 3 com um motor próprio de estilo e la
 | 4. Estilo (motor CSS + preferências do leitor) | ✅ concluído |
 | 5. Layout e paginação | ✅ concluído |
 | 6. Render e API pública (widget, controller) | ✅ concluído |
-| 7. Recursos de leitura (seleção, marcações, notas, busca, TTS) | 7a concluída; 7b planejada |
+| 7. Recursos de leitura (seleção, marcações, notas, busca, TTS) | ✅ concluído |
 | 8. Casos difíceis (layout fixo, texto vertical) | planejado |
 
 A arquitetura e as decisões estão em [`docs/superpowers/specs/`](docs/superpowers/specs/); o que ficou de fora de propósito está em [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md).
@@ -140,6 +140,38 @@ As notas de rodapé são reconhecidas pela marcação semântica (`epub:type="no
 
 `controller.positionAt(ponto)` e `controller.rectsFor(início, fim)` convertem entre pontos da área do leitor e posições do livro (estáveis). Só os ganchos `PageOverlay` e `PageGeometry` (camadas próprias por página) seguem `@experimental` e podem mudar.
 
+### Busca e leitura em voz alta
+
+```dart
+// Busca no livro inteiro, em segundo plano no worker (ignora caixa e
+// acentos por padrão: "acao" acha "ação"). Os resultados chegam em ordem
+// do livro; `done` traz o resumo (`total`, `truncated`, `cancelled`).
+final busca = controller.search(
+  'leitura',
+  options: const SearchOptions(highlightAll: true), // pinta os demais, mais fracos
+);
+busca.results.listen((SearchHit hit) {
+  // hit.excerpt, hit.matchStart/matchEnd (no trecho), hit.chapter
+});
+// busca.progress é um ValueListenable (capítulos varridos, achados, teto);
+// busca.cancel() para; uma busca nova cancela a anterior.
+await controller.showSearchHit(hit); // destaca e vai até o resultado
+controller.clearSearchHighlight();
+
+// TTS: o Galley entrega as frases em ordem de leitura, a partir de uma
+// posição (início da palavra), pulando chamadas e corpos de nota e ruby;
+// a VOZ é do app (por exemplo, `flutter_tts`).
+final frases = await controller.sentencesFrom(posicao);
+for (var s = await frases.next(); s != null; s = await frases.next()) {
+  await controller.showSpoken(s.start, s.end); // destaca e acompanha (vira a página)
+  await minhaVoz.falar(s.text, idioma: s.language); // do app
+}
+controller.clearSpoken();
+await frases.dispose();
+```
+
+As cores do resultado de busca e da frase falada são derivadas do tema; `ReaderTheme(searchHighlight: ..., speechHighlight: ...)` as sobrescreve (ARGB), e trocá-las só repinta as camadas, sem repaginar. O `example/` tem a busca e a leitura em voz alta funcionando com `flutter_tts`.
+
 ### Só o container
 
 ```dart
@@ -184,8 +216,8 @@ O benchmark já usa isso (`benchmark/flutter_layout/linux/runner/my_application.
 
 Gates de desempenho no CI (instruções e tempo, contra a `main`), comparação com
 outros parsers de EPUB, teto de tamanho no APK Android (2 MiB; com o leitor
-completo o delta é de 2,44 MiB no SP6 e de 2,94 MiB com a seleção e as notas
-da 7a, mantido por ora, com investigação a fundo depois; ver
+completo o delta é de 2,44 MiB no SP6, de 2,94 MiB com a seleção e as notas
+da 7a e de 3,00 MiB com a busca e as frases da 7b, mantido por ora, com investigação a fundo depois; ver
 [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md)) e registro
 local: veja [`benchmark/README.md`](benchmark/README.md).
 

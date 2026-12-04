@@ -900,9 +900,45 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       mudanças de paginação nos instantâneos registradas no PR. Na 7a, 12
       `layout/*` passaram de 0,5% (pior `table-large` +1,53%; causa e plano
       em `docs/PENDENCIAS.md`, SP7).
-- [ ] **SP7b, busca e TTS:** `reading/search-common`,
-      `reading/search-rare`, `reading/normalize-large`,
-      `reading/sentences-large` e `render/search-book`.
+- [x] **SP7b, busca e TTS:** `reading/normalize-large`,
+      `reading/search-common` (termo comum, teto de 1.001 resultados),
+      `reading/search-rare` (termo raro, 4 capítulos de 1 MiB, normalização
+      já em cache), `reading/search-rare-cold` (o mesmo com a normalização),
+      `reading/sentences-large` e `reading/worker-stats-hm` (monta o texto
+      de leitura nos 10 livros `hm/*`), no gate de instruções;
+      `render/search-book` no `flutter-layout` (informativo): livro
+      sintético (12 capítulos de ~1 MiB, `target` pedido a cada 25 ms
+      **durante** a busca) ou, com `GALLEY_SEARCH_BOOK=<epub>` (e
+      `GALLEY_SEARCH_TERM=<termo>`), o maior livro do corpus; mede
+      `first-hit`, `done`, `found`, as mesmas após o `restyle`,
+      `max-target-wait`, `text-cache-limited` e `jank-frames`.
+      **Metas:** busca < 5 ms por capítulo grande (quente) e espera do
+      `target` ≤ 16 ms. **Medidas:** quente 2,8 ms por capítulo de 1 MiB
+      (`search-rare` 11,2 ms nos 4); frio 18,8 ms (normalizar ~15 + varrer
+      ~3; `search-rare-cold` 75,1 ms), então a meta de 5 ms vale só para o
+      quente; no sintético de ~1 MiB por capítulo o `target` esperou 14,4 a
+      18,2 ms (acima de 16 ms em 3 de 4 execuções); no maior livro do corpus
+      (Gutenberg #71280, "Lexicon Latinum", 90 capítulos, 4,1 milhões de
+      caracteres) 1,0 a 7,8 ms, `jank-frames` 0. Custos reproduzíveis com
+      `dart compile exe tool/search_costs.dart -o /tmp/search_costs &&
+      /tmp/search_costs [--term t] <epub|diretório>...` (corpus público: frio
+      p99 2,9 ms e máx 8,8 ms por capítulo). A tabela de dobra de caixa e
+      acentos da busca é gerada por `tool/unicode_fold/` (raiz do repo;
+      `dart analyze --fatal-infos tool/unicode_fold`, pois o
+      `analysis_options.yaml` exclui `tool/**`). Números e pendências em
+      `docs/PENDENCIAS.md` (SP7b).
+      **Passo do maior livro** (obrigatório na aceitação):
+      `GALLEY_SEARCH_BOOK=<epub> xvfb-run -a
+      build/linux/x64/profile/bundle/galley_flutter_layout --bench
+      render/search-book --iterations 2 --timing`, dentro de
+      `benchmark/flutter_layout`, depois de `flutter build linux --profile`
+      (com o `PATH` sem o `depot_tools`).
+      **Checklist do PR:** gates de instruções e `ab` verdes, ou a
+      regressão aceita **só pelo usuário** (`reading/text-build-large`
+      +0,95% e `reading/worker-restyle-hm` +0,85% em instruções, pelas
+      faixas de idioma por nó que o spec exige); registrar o delta de
+      tamanho (+3,00 MiB), o resultado no maior livro e o desvio do
+      `token`.
 
 ## Futuro: máquina dedicada
 
