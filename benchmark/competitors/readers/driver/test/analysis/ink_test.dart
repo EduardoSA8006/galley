@@ -53,6 +53,18 @@ void main() {
     expect(inkDiffFraction(a, b, exclude: const [band]), 0.0);
   });
 
+  test('inkDiffFraction: denominador só com a ROI dentro do quadro', () {
+    // ROI passando 20 linhas da borda de baixo: 50 × 110 pixels existem.
+    const tall = Rect(2, 10, 50, 120);
+    final a = inkMask(Screen().at(0), tall, luminanceThreshold: inkLum);
+    final b = inkMask(
+      (Screen()..fill(const Rect(2, 10, 55 ~/ 5, 5), 0)).at(0),
+      tall,
+      luminanceThreshold: inkLum,
+    );
+    expect(inkDiffFraction(a, b), closeTo(55 / 5500, 1e-12));
+  });
+
   test('rowProfile: tinta por linha da ROI', () {
     final s = Screen()..fill(const Rect(4, 12, 7, 2), 0);
     final prof = rowProfile(mask(s));

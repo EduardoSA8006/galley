@@ -53,8 +53,8 @@ final class OpenTiming {
 /// - O início tem de ser uma borda limpa, senão a execução é inválida
 ///   (`inicio-ambiguo`), nunca encurtada em silêncio: na quente, o quadro
 ///   anterior (no vídeo inteiro) não pode já ter o círculo no botão (o toque
-///   começou antes do segmento); na fria, a mudança não pode ser um círculo
-///   de toque sumindo (o fim do toque de sincronia caiu no segmento).
+///   começou antes do segmento); na fria, a mudança não pode ser o círculo
+///   da caixa `sync` sumindo (o fim do toque de sincronia caiu no segmento).
 /// - Quadro final estável: o último do segmento, válido só se
 ///   `segment.endMs − última mudança na ROI ≥ stableHoldMs`. Sem quadros nesse
 ///   intervalo = sem mudança (o vídeo é esparso).
@@ -101,7 +101,12 @@ OpenTiming measureOpen(
   final ambiguous = switch (kind) {
     OpenKind.warm => prev != null && prev.touchIn.contains('button'),
     OpenKind.cold =>
-      prev != null && prev.touchIn.difference(start.touchIn).isNotEmpty,
+      // Só a caixa `sync`: as outras foram calibradas na tela do leitor e
+      // aqui caem sobre o launcher, onde um falso positivo invalidaria toda
+      // abertura fria.
+      prev != null &&
+          prev.touchIn.contains('sync') &&
+          !start.touchIn.contains('sync'),
   };
   if (ambiguous) return invalid('inicio-ambiguo', startMs: start.tMs);
   final after = inSeg.sublist(startIdx);

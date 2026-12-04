@@ -218,6 +218,33 @@ void main() {
       expect(r.invalidReason, 'inicio-ambiguo');
     });
 
+    test('fria com o launcher casando a assinatura numa caixa que não é a '
+        'sync → não é inicio-ambiguo', () async {
+      // Ícone cinza-médio do launcher bem na caixa `button` (calibrada na
+      // tela do leitor): o launcher "tem toque" em `button` até a janela.
+      Screen launcher() => homeScreen()..fill(buttonBox, 160);
+      final fs = await summarize([
+        (0, launcher()),
+        (200, launcher()..touch(syncBox)),
+        (300, launcher()..touch(syncBox)),
+        (400, launcher()),
+        (1100, windowScreen()),
+        (1600, finalText()),
+      ]);
+      expect(fs[3].touchIn, {'button'});
+      final tl = alignTimeline(events({'amStart': 1000, 'back': 9000}), fs);
+      final r = measureOpen(
+        fs,
+        kind: OpenKind.cold,
+        segment: segmentBetween(tl, 'amStart', 'back'),
+        t: thresholds,
+      );
+      expect(r.invalidReason, isNull);
+      expect(r.valid, isTrue);
+      expect(r.startMs, 1100);
+      expect(r.textStableMs, 500);
+    });
+
     test(
       'quente com o círculo já no quadro anterior → inicio-ambiguo',
       () async {

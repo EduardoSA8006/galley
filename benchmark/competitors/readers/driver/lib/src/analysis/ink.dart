@@ -109,10 +109,13 @@ List<(int, int)> _rowSpans(Rect region, List<Rect> exclude, int y) {
 /// Máscara de tinta da ROI: um bit por pixel (1 = luminância abaixo do
 /// limiar). Pixels excluídos ficam com 0 e fora de [eligible].
 final class InkMask {
-  InkMask._(this.roi, this.bits, this.inkCount, this.eligible);
+  InkMask._(this.roi, this.clipped, this.bits, this.inkCount, this.eligible);
 
   /// ROI da máscara, em pixels do quadro.
   final Rect roi;
+
+  /// A ROI cortada pelo quadro: os pixels que existem de fato.
+  final Rect clipped;
 
   /// Dimensões da ROI.
   int get width => roi.width;
@@ -160,7 +163,7 @@ InkMask inkMask(
       }
     }
   }
-  return InkMask._(roi, bits, ink, eligible);
+  return InkMask._(roi, clipped, bits, ink, eligible);
 }
 
 /// Fração dos pixels elegíveis da ROI com tinta.
@@ -227,9 +230,11 @@ double inkDiffFraction(InkMask a, InkMask b, {List<Rect> exclude = const []}) {
   }
   var diff = 0;
   var n = 0;
-  for (var y = roi.top; y < roi.bottom; y++) {
+  // Só os pixels dentro do quadro entram no denominador.
+  final area = a.clipped;
+  for (var y = area.top; y < area.bottom; y++) {
     final base = (y - roi.top) * roi.width - roi.left;
-    for (final (x0, x1) in _rowSpans(roi, exclude, y)) {
+    for (final (x0, x1) in _rowSpans(area, exclude, y)) {
       n += x1 - x0;
       if (any) diff += _countBits(x, base + x0, base + x1);
     }
