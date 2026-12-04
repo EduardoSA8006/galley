@@ -1,0 +1,36 @@
+{
+  "books": [
+    {
+      "id": "small",
+      "corpusId": "pg-frankenstein",
+      "sourceSha256": "4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6",
+      "benchSha256": "f289b0d938031688e0b7047f36b4053840e1ae5ddeb34f3aace568fcf5c6f4c3",
+      "removedIdref": "coverpage-wrapper",
+      "bytes": 269820
+    },
+    {
+      "id": "large",
+      "corpusId": "pg-war-and-peace",
+      "sourceSha256": "7b032ea0ead55ad5ce2d00ef05761dc63497d9b27d0f278f8d05f696961782fa",
+      "benchSha256": "d469d45e3d31d9e6c6afc71255e2cf45d3ab2633b258156de5b00a156f54fcd4",
+      "removedIdref": "coverpage-wrapper",
+      "bytes": 1855050
+    },
+    {
+      "id": "ja",
+      "corpusId": "pg-rashomon",
+      "sourceSha256": "090f520a4178b3a5575952728e5da718cc5e631de5255130d5ccd6608d11ed94",
+      "benchSha256": "315364c47f227a17cd069311247e4354442cdb55de01b3fdd3aef4adcd91256d",
+      "removedIdref": "coverpage-wrapper",
+      "bytes": 73474
+    },
+    {
+      "id": "ar",
+      "corpusId": "es-regime-anticancer-arabic",
+      "sourceSha256": "5d10bf6a73f461b7b23294b6e34b72f2a1184c9543a424b4a0f737ed33967e96",
+      "benchSha256": "3dfeb0bc48011aa3356dfc003f3e89aa79ace3f2d2afbc8f83f76308d859e4df",
+      "removedIdref": "coverpage",
+      "bytes": 110653
+    }
+  ]
+}
