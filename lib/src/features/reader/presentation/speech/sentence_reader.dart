@@ -25,6 +25,7 @@ import 'package:galley/src/features/reading/domain/sentence.dart';
 /// - [next] devolve `null` no fim do livro e depois do [dispose].
 /// - Livro fechado ou controller descartado → [BookClosedException],
 ///   inclusive para o [next] pendente.
+/// - Capítulo que não carrega: o erro sai no [next] (ver lá).
 final class SentenceReader {
   SentenceReader._({
     required this._readings,
@@ -55,13 +56,22 @@ final class SentenceReader {
   final List<Completer<Sentence?>> _waiting = [];
   Future<void> _tail = Future<void>.value();
 
+  int _scannedUnits = 0;
+
   /// Unidades do texto de leitura varridas na última fatia de varredura
   /// (entre duas cessões ao laço de eventos).
   @visibleForTesting
-  int debugScannedUnits = 0;
+  int get debugScannedUnits => _scannedUnits;
 
   /// A próxima frase, ou `null` no fim do livro (ou depois do [dispose]).
   /// Chamadas seguidas sem esperar dão frases seguidas.
+  ///
+  /// Se o texto de um capítulo não carrega (por exemplo, o worker falhou
+  /// ao montá-lo), o erro sai neste [next] e o leitor fica parado nesse
+  /// capítulo: a chamada seguinte tenta carregá-lo de novo e, se a falha
+  /// persistir, falha outra vez. Para seguir adiante, crie outro leitor
+  /// (`GalleyController.sentencesFrom`) a partir de uma posição depois do
+  /// capítulo.
   Future<Sentence?> next() {
     if (_disposed) return Future<Sentence?>.value();
     if (_closed) return Future<Sentence?>.error(const BookClosedException());
@@ -121,7 +131,7 @@ final class SentenceReader {
         _gaveFirst = false;
       }
       final r = scanner.next();
-      debugScannedUnits = scanner.scanned;
+      _scannedUnits = scanner.scanned;
       final s = r.sentence;
       if (s != null) {
         if (!_gaveFirst) {

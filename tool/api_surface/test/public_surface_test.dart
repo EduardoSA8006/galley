@@ -211,6 +211,12 @@ void main() {
     for (final name in ['next', 'dispose']) {
       expect(reader.methods.where((m) => m.name == name), hasLength(1));
     }
+    // `debugScannedUnits` é só leitura: o app não escreve nele.
+    expect(
+      reader.getters.where((g) => g.name == 'debugScannedUnits'),
+      hasLength(1),
+    );
+    expect(reader.setters.where((s) => s.isPublic), isEmpty);
     final sentence = exported['Sentence']! as InterfaceElement;
     expect(sentence.methods.where((m) => m.name == 'positionAt'), hasLength(1));
   });
