@@ -1152,8 +1152,8 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
   estouros (fatias de 3,98 → 4,07 ms), provável ruído.
 - **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
-  MiB; teto de 2 MiB). A 7b soma ~0,56 MiB (busca, frases, tabela de dobra)
-  sobre os +2,44 MiB que a `main` já tinha, então o job `size` continua
+  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela de dobra)
+  sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o job `size` continua
   vermelho como antes. Candidato a reduzir: as tabelas de hifenização ("Refatoração pós-SP7").
 - **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
   proibia importar `reader/`; abriu-se exceção só para
