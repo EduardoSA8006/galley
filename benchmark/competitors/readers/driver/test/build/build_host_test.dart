@@ -132,6 +132,110 @@ void main() {
     expect(json['apkSha256'], r.apkSha256);
   });
 
+  group('nativeDependencies', () {
+    const readium = 'org.readium.kotlin-toolkit';
+    final gradleOut = File(
+      'test/fixtures/gradle/dependencies/flutter_readium_release_runtime.txt',
+    ).readAsStringSync();
+
+    Future<ProcessResult> Function(
+      String,
+      List<String>, {
+      String? workingDirectory,
+    })
+    fake(List<List<String>> calls, {int gradleExit = 0}) =>
+        (exe, args, {workingDirectory}) async {
+          calls.add([exe, ...args]);
+          if (exe.endsWith('gradlew')) {
+            expect(workingDirectory, p.join(host, 'android'));
+            return ProcessResult(
+              1,
+              gradleExit,
+              gradleExit == 0 ? gradleOut : '',
+              'erro',
+            );
+          }
+          if (args.first == 'build') {
+            File(p.join(host, arm64ApkPath))
+              ..createSync(recursive: true)
+              ..writeAsBytesSync([1, 2, 3]);
+          }
+          return ok('{"frameworkVersion":"3.50.1"}');
+        };
+
+    Map<String, Object?> json() =>
+        (jsonDecode(File(p.join(out, 'demo.json')).readAsStringSync()) as Map)
+            .cast<String, Object?>();
+
+    test('sucesso: resolve pelo Gradle e grava no JSON', () async {
+      final calls = <List<String>>[];
+      final r = await buildHost(
+        'demo',
+        run: fake(calls),
+        outDir: out,
+        hostPath: host,
+        nativeDependencies: const [readium],
+      );
+      expect(r.ok, isTrue);
+      expect(r.nativeDependencies, {readium: '3.4.0'});
+      expect(json()['nativeDependencies'], {readium: '3.4.0'});
+      expect(calls.last, [
+        p.join(host, 'android', 'gradlew'),
+        ':app:dependencies',
+        '--configuration',
+        'releaseRuntimeClasspath',
+        '-q',
+      ]);
+    });
+
+    test('Gradle falha: grupos nulos, build continua ok', () async {
+      final r = await buildHost(
+        'demo',
+        run: fake([], gradleExit: 1),
+        outDir: out,
+        hostPath: host,
+        nativeDependencies: const [readium],
+      );
+      expect(r.ok, isTrue);
+      expect(json()['nativeDependencies'], {readium: null});
+    });
+
+    test(
+      'sem grupos declarados: Gradle não roda e o campo não aparece',
+      () async {
+        final calls = <List<String>>[];
+        await buildHost('demo', run: fake(calls), outDir: out, hostPath: host);
+        expect(calls.where((c) => c.first.endsWith('gradlew')), isEmpty);
+        expect(json().containsKey('nativeDependencies'), isFalse);
+      },
+    );
+
+    test('build falho: Gradle não roda', () async {
+      final calls = <List<String>>[];
+      Future<ProcessResult> falha(
+        String exe,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        calls.add([exe, ...args]);
+        if (args.first == 'build') {
+          return ProcessResult(1, 1, '', 'FAILURE: Build failed\n');
+        }
+        return ok();
+      }
+
+      final r = await buildHost(
+        'demo',
+        run: falha,
+        outDir: out,
+        hostPath: host,
+        nativeDependencies: const [readium],
+      );
+      expect(r.ok, isFalse);
+      expect(calls.where((c) => c.first.endsWith('gradlew')), isEmpty);
+    });
+  });
+
   test('falha comum de build ganha reason build:', () async {
     Future<ProcessResult> fake(
       String exe,

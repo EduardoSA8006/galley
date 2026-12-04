@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../paths.dart';
 import 'gradle_versions.dart';
+import 'native_dependencies.dart';
 
 /// Executa um programa e devolve a saída inteira em memória.
 typedef ProcessRunner = Future<ProcessResult> Function(
@@ -56,6 +57,7 @@ final class BuildResult {
     required this.apk,
     required this.apkSha256,
     required this.durationS,
+    this.nativeDependencies = const {},
   });
 
   final String host;
@@ -76,6 +78,11 @@ final class BuildResult {
   final String? apkSha256;
   final double durationS;
 
+  /// Versões resolvidas pelo Gradle por grupo Maven declarado no
+  /// `campaign.yaml` (ver `parseNativeDependencies`); vazio quando o leitor
+  /// não declara grupos ou o build falhou.
+  final Map<String, Object?> nativeDependencies;
+
   Map<String, Object?> toJson() => {
     'host': host,
     'flutter': flutter,
@@ -87,6 +94,7 @@ final class BuildResult {
     'apk': apk,
     'apkSha256': apkSha256,
     'durationS': double.parse(durationS.toStringAsFixed(1)),
+    if (nativeDependencies.isNotEmpty) 'nativeDependencies': nativeDependencies,
   };
 }
 
@@ -97,12 +105,18 @@ final class BuildResult {
 /// [outDir] é `builds/` por padrão (o versionado); [hostPath] é a pasta do
 /// host em `hosts/` por padrão. Nenhuma falha de build lança exceção: ela é
 /// resultado (`ok: false`).
+///
+/// Com [nativeDependencies] (grupos Maven), depois de um build bem-sucedido
+/// roda `android/gradlew :app:dependencies --configuration
+/// releaseRuntimeClasspath` e grava as versões resolvidas; se o Gradle falhar,
+/// os grupos ficam `null` (o APK continua válido).
 Future<BuildResult> buildHost(
   String id, {
   required ProcessRunner run,
   String? outDir,
   String? hostPath,
   String flutterExe = 'flutter',
+  List<String> nativeDependencies = const [],
 }) async {
   final host = hostPath ?? hostDir(id);
   final out = outDir ?? buildsDir();
@@ -173,6 +187,24 @@ Future<BuildResult> buildHost(
     }
   }
 
+  var native = const <String, Object?>{};
+  if (reason == null && nativeDependencies.isNotEmpty) {
+    final android = p.join(host, 'android');
+    final gradlew = p.join(android, 'gradlew');
+    const args = [
+      ':app:dependencies',
+      '--configuration',
+      'releaseRuntimeClasspath',
+      '-q',
+    ];
+    log.writeln('\$ $gradlew ${args.join(' ')}   # dependências nativas');
+    final r = await run(gradlew, args, workingDirectory: android);
+    log.writeln('# exit ${r.exitCode}');
+    native = r.exitCode == 0
+        ? parseNativeDependencies('${r.stdout}', nativeDependencies)
+        : {for (final g in nativeDependencies) g: null};
+  }
+
   final (toolchain, config) = _readToolchain(host);
   final result = BuildResult(
     host: id,
@@ -185,6 +217,7 @@ Future<BuildResult> buildHost(
     apk: apk,
     apkSha256: apkSha,
     durationS: sw.elapsedMilliseconds / 1000,
+    nativeDependencies: native,
   );
 
   File(p.join(out, '$id.json')).writeAsStringSync(

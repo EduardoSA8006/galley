@@ -130,6 +130,42 @@ void main() {
     expect(cosmos.disabledReason, 'não compilou');
   });
 
+  test('nativeDependencies: grupos Maven do leitor; vazio por padrão', () {
+    for (final r in cfg.readers) {
+      expect(
+        r.nativeDependencies,
+        r.id == 'flutter_readium' ? ['org.readium.kotlin-toolkit'] : isEmpty,
+        reason: r.id,
+      );
+    }
+    final semChave = CampaignConfig.parse(
+      yaml.replaceFirst(
+        RegExp(r'^    nativeDependencies:.*\n', multiLine: true),
+        '',
+      ),
+    );
+    expect(
+      semChave.readers
+          .firstWhere((r) => r.id == 'flutter_readium')
+          .nativeDependencies,
+      isEmpty,
+    );
+    final invalido = yaml.replaceFirst(
+      'nativeDependencies: [org.readium.kotlin-toolkit]',
+      'nativeDependencies: org.readium.kotlin-toolkit',
+    );
+    expect(
+      () => CampaignConfig.parse(invalido),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('nativeDependencies'),
+        ),
+      ),
+    );
+  });
+
   test('Scenario.parse e cliName', () {
     expect(Scenario.parse('e-video'), Scenario.eVideo);
     expect(Scenario.ePerfetto.cliName, 'e-perfetto');

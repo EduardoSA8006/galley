@@ -49,6 +49,7 @@ final class ReaderSpec {
     required this.persistsPosition,
     this.enabled = true,
     this.disabledReason,
+    this.nativeDependencies = const [],
   });
 
   final String id;
@@ -65,6 +66,11 @@ final class ReaderSpec {
   /// no relatório.
   final bool enabled;
   final String? disabledReason;
+
+  /// Grupos Maven das dependências nativas do leitor (ex.:
+  /// `org.readium.kotlin-toolkit`); o `build` grava as versões resolvidas
+  /// pelo Gradle em `builds/<id>.json`. Vazio quando o leitor não declara.
+  final List<String> nativeDependencies;
 }
 
 final class HostSpec {
@@ -303,6 +309,9 @@ final class CampaignConfig {
           persistsPosition: n.boolean('persistsPosition'),
           enabled: enabled,
           disabledReason: reason,
+          nativeDependencies: List.unmodifiable(
+            n.stringListOr('nativeDependencies', const []),
+          ),
         ),
       );
     }
@@ -511,6 +520,12 @@ final class _Node {
             ? v[i] as String
             : throw FormatException('${n.path}[$i]: esperado texto'),
     ];
+  }
+
+  List<String> stringListOr(String key, List<String> fallback) {
+    final v = value;
+    if (v is! Map || !v.containsKey(key) || v[key] == null) return fallback;
+    return stringList(key);
   }
 
   String string(String key) {

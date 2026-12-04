@@ -19,6 +19,8 @@ readers:
     paginated: true
     scroll: true
     persistsPosition: false
+    # Grupos Maven cujas versões resolvidas o `build` grava em builds/<id>.json.
+    nativeDependencies: [org.readium.kotlin-toolkit]
   - id: epub_view
     version: 3.3.0
     paginated: false

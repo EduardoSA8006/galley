@@ -1,0 +1,164 @@
+Warning: Flutter support for your project's Gradle version (9.3.1) will soon be dropped. Please upgrade your Gradle version to a version of at least 9.5.0 soon.
+Alternatively, use the flag "--android-skip-build-dependency-validation" to bypass this check.
+------------------------------------------------------------
+Project ':app'
+------------------------------------------------------------
+
+releaseRuntimeClasspath - Runtime classpath of '/release'.
++--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20
+|    \--- org.jetbrains:annotations:13.0 -> 23.0.0
++--- io.flutter:armeabi_v7a_release:1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7
++--- io.flutter:arm64_v8a_release:1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7
++--- io.flutter:x86_64_release:1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7
++--- project :package_info_plus
+|    +--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+|    \--- io.flutter:flutter_embedding_release:1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7
+|         +--- androidx.lifecycle:lifecycle-common:2.7.0 -> 2.11.0
+|         |    \--- androidx.lifecycle:lifecycle-common-jvm:2.11.0
+|         |         +--- androidx.annotation:annotation:1.9.1 -> 1.10.0
+|         |         |    \--- androidx.annotation:annotation-jvm:1.10.0
+|         |         |         \--- org.jetbrains.kotlin:kotlin-stdlib:2.1.20 -> 2.4.20 (*)
+|         |         +--- org.jetbrains.kotlin:kotlin-stdlib:2.1.20 -> 2.4.20 (*)
+|         |         +--- org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0 -> 1.11.0
+|         |         |    \--- org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0
+|         |         |         +--- org.jetbrains:annotations:23.0.0
+|         |         |         +--- org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0
+|         |         |         |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (c)
+|         |         |         |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0 (c)
+|         |         |         |    \--- org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0 (c)
+|         |         |         \--- org.jetbrains.kotlin:kotlin-stdlib:2.2.20 -> 2.4.20 (*)
+\--- project :flutter_readium
+     +--- androidx.databinding:viewbinding:9.1.1 -> 9.3.1
+     |    +--- androidx.annotation:annotation:1.0.0 -> 1.10.0 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.2.10 -> 2.4.20 (*)
+     +--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- androidx.fragment:fragment-ktx:1.8.9 -> 1.9.0
+     |    +--- androidx.fragment:fragment:1.9.0 (*)
+     |    +--- org.jetbrains.kotlin:kotlin-stdlib:2.1.20 -> 2.4.20 (*)
+     |    \--- androidx.fragment:fragment:1.9.0 (c)
+     +--- org.readium.kotlin-toolkit:readium-shared:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20
+     |    |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     |    +--- androidx.annotation:annotation:1.10.0 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1
+     |    |    +--- org.jetbrains.kotlin:kotlin-stdlib:1.5.21 -> 2.4.20 (*)
+     |    |    \--- org.jetbrains:annotations:20.1.0 -> 23.0.0
+     |    +--- org.jetbrains.kotlin:kotlin-reflect:2.4.20
+     |    |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-datetime:0.8.0
+     |    |    \--- org.jetbrains.kotlinx:kotlinx-datetime-jvm:0.8.0
+     |    |         \--- org.jetbrains.kotlin:kotlin-stdlib:2.1.20 -> 2.4.20 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0
+     |    |    \--- org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.11.0
+     |    |         +--- org.jetbrains.kotlinx:kotlinx-serialization-bom:1.11.0 (*)
+     |    |         +--- org.jetbrains.kotlin:kotlin-stdlib:2.3.20 -> 2.4.20 (*)
+     |    |         \--- org.jetbrains.kotlinx:kotlinx-serialization-core:1.11.0 (*)
+     |    +--- org.jsoup:jsoup:1.23.2
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- org.readium.kotlin-toolkit:readium-streamer:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    +--- com.mcxiaoke.koi:core:0.5.5
+     |    |    \--- org.jetbrains.kotlin:kotlin-stdlib:1.1.4 -> 2.4.20 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- org.readium.kotlin-toolkit:readium-opds:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- org.readium.kotlin-toolkit:readium-navigator:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- androidx.appcompat:appcompat:1.8.0
+     |    |    +--- androidx.activity:activity:1.8.0 -> 1.9.0 (*)
+     |    |    +--- androidx.annotation:annotation:1.8.1 -> 1.10.0 (*)
+     |    |    +--- androidx.appcompat:appcompat-resources:1.8.0
+     |    |    |    +--- androidx.annotation:annotation:1.8.1 -> 1.10.0 (*)
+     |    |    |    +--- androidx.collection:collection:1.4.2 -> 1.6.0 (*)
+     |    |    |    +--- androidx.core:core:1.6.0 -> 1.19.0 (*)
+     |    |    |    +--- androidx.vectordrawable:vectordrawable:1.1.0
+     |    |    |    |    +--- androidx.annotation:annotation:1.1.0 -> 1.10.0 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0 (*)
+     |    +--- org.jsoup:jsoup:1.23.2
+     |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    +--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     |    \--- androidx.databinding:viewbinding:9.3.1 (*)
+     +--- org.readium.kotlin-toolkit:readium-navigator-media-common:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- androidx.media3:media3-common-ktx:1.11.0 -> 1.11.1 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-navigator:3.4.0 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- org.readium.kotlin-toolkit:readium-navigator-media-tts:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- androidx.media3:media3-common-ktx:1.11.0 -> 1.11.1 (*)
+     |    +--- androidx.media3:media3-session:1.11.0 -> 1.11.1 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-navigator-media-common:3.4.0 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- org.readium.kotlin-toolkit:readium-navigator-media-audio:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- androidx.media3:media3-common-ktx:1.11.0 -> 1.11.1 (*)
+     |    +--- androidx.media3:media3-session:1.11.0 -> 1.11.1 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-navigator-media-common:3.4.0 (*)
+     |    +--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     |    \--- androidx.databinding:viewbinding:9.3.1 (*)
+     +--- org.readium.kotlin-toolkit:readium-adapter-exoplayer-audio:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- androidx.media3:media3-common-ktx:1.11.0 -> 1.11.1 (*)
+     |    +--- androidx.media3:media3-exoplayer:1.11.0 -> 1.11.1 (*)
+     |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    +--- org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-navigator-media-audio:3.4.0 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- org.readium.kotlin-toolkit:readium-adapter-pdfium:3.4.0
+     |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-adapter-pdfium-document:3.4.0
+     |    |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    |    +--- com.github.marain87:AndroidPdfViewer:3.2.8
+     |    |    |    +--- androidx.appcompat:appcompat:1.7.1 -> 1.8.0 (*)
+     |    |    |    \--- com.github.marain87:PdfiumAndroid:1.9.8
+     |    |    |         \--- androidx.appcompat:appcompat:1.7.1 -> 1.8.0 (*)
+     |    |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     |    +--- org.readium.kotlin-toolkit:readium-adapter-pdfium-navigator:3.4.0
+     |    |    +--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+     |    |    +--- com.github.marain87:PdfiumAndroid:1.9.8 (*)
+     |    |    +--- com.github.marain87:AndroidPdfViewer:3.2.8 (*)
+     |    |    +--- androidx.fragment:fragment-ktx:1.9.0 (*)
+     |    |    +--- com.jakewharton.timber:timber:5.0.1 (*)
+     |    |    +--- org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0 (*)
+     |    |    +--- org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0 (*)
+     |    |    +--- org.readium.kotlin-toolkit:readium-shared:3.4.0 (*)
+     |    |    +--- org.readium.kotlin-toolkit:readium-navigator:3.4.0 (*)
+     |    |    +--- org.readium.kotlin-toolkit:readium-adapter-pdfium-document:3.4.0 (*)
+     |    |    +--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     |    |    \--- androidx.databinding:viewbinding:9.3.1 (*)
+     |    \--- org.jetbrains.kotlin:kotlin-stdlib:2.4.20 (*)
+     +--- androidx.media3:media3-common:1.11.1 (*)
+     +--- androidx.media3:media3-session:1.11.1 (*)
+     +--- androidx.media3:media3-exoplayer:1.11.1 (*)
+     +--- org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2 -> 1.11.0 (*)
+     +--- org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0 -> 1.11.0 (*)
+     +--- androidx.constraintlayout:constraintlayout:2.2.1 -> 2.2.2 (*)
+     +--- project :wakelock_plus (*)
+     +--- io.flutter:flutter_embedding_release:1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7 (*)
+     \--- org.jetbrains.kotlin:kotlin-parcelize-runtime:2.4.20 (*)
+
+(c) - A dependency constraint, not a dependency. The dependency affected by the constraint occurs elsewhere in the tree.
+(*) - Indicates repeated occurrences of a transitive dependency subtree. Gradle expands transitive dependency subtrees only once per project; repeat occurrences only display the root of the subtree, followed by this annotation.
+
+A web-based, searchable dependency report is available by adding the --scan option.

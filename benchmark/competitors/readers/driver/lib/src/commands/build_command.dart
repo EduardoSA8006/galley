@@ -54,9 +54,25 @@ final class BuildCommand extends Command<int> {
     var failed = 0;
     for (final id in ids) {
       stdout.writeln('== build $id');
-      final r = await buildHost(id, run: _runner, outDir: out);
+      final native = cfg.readers
+          .where((r) => r.id == id)
+          .map((r) => r.nativeDependencies)
+          .firstOrNull;
+      final r = await buildHost(
+        id,
+        run: _runner,
+        outDir: out,
+        nativeDependencies: native ?? const [],
+      );
       if (r.ok) {
         stdout.writeln('   ok ${r.apk} (${r.durationS.toStringAsFixed(0)} s)');
+        for (final MapEntry(:key, :value) in r.nativeDependencies.entries) {
+          stdout.writeln(
+            value == null
+                ? '   AVISO: $key não resolvido pelo Gradle'
+                : '   $key: $value',
+          );
+        }
       } else {
         failed++;
         stdout.writeln('   FALHOU: ${r.reason}');

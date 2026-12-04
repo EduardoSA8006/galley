@@ -16,6 +16,8 @@
   "reason": null,
   "apk": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
   "apkSha256": "84e45c16df0e67cb54900345c079c22242032dab13166cb7adc4438b16e48cdf",
-  "durationS": 273.8,
-  "readiumToolkit": "3.4.0"
+  "durationS": 5.4,
+  "nativeDependencies": {
+    "org.readium.kotlin-toolkit": "3.4.0"
+  }
 }
