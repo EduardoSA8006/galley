@@ -1,0 +1,173 @@
+/// Dobra de caixa e de acentos por unidade de código, para a busca no
+/// livro ("acao" acha "ação"), sem dependência de ICU: os dados vêm de
+/// uma tabela gerada do UnicodeData por `tool/unicode_fold/`.
+///
+/// Esta camada (domain) define só a estrutura e a consulta; os dados e a
+/// instância ficam em `data/fold_table_data.dart`, e quem usa injeta a
+/// tabela.
+library;
+
+/// Tabela de dobra decodificada de três `String`s compactas.
+///
+/// **Formato.** Cada `String` é uma sequência de registros
+/// `[unidade][n][n unidades]`: a unidade de código de origem, o número de
+/// unidades da substituição como dígito ASCII (`'0'` a `'9'`) e a
+/// substituição. `n = 0` é "removida". Só BMP.
+///
+/// - `caseData`: dobra de caixa completa (`CaseFolding.txt`, status `C` e
+///   `F`), um U+0000 de separador e, depois dele, a seção **"sempre"**: as
+///   ligaduras U+FB00–U+FB06, expandidas com qualquer opção (não são caixa
+///   nem acento).
+/// - `baseData`: a letra base (sem marcas) de cada caractere decomposto, e
+///   `n = 0` para cada marca `Mn` das faixas cobertas.
+/// - `decompositionData`: a decomposição canônica completa (1 a 4
+///   unidades), para texto NFC e NFD se encontrarem.
+///
+/// A consulta é por arranjo direto para U+0000–U+1FFF e por mapa para
+/// U+FB00–U+FB4F, montados na primeira chamada de cada combinação de
+/// opções; o resto do BMP sai inalterado.
+final class FoldTable {
+  /// Tabela dos dados [caseData], [baseData] e [decompositionData] (formato
+  /// na doc da classe). A decodificação fica para a primeira consulta.
+  FoldTable.decode(String caseData, String baseData, String decompositionData)
+    : _caseData = caseData,
+      _baseData = baseData,
+      _decompositionData = decompositionData;
+
+  final String _caseData;
+  final String _baseData;
+  final String _decompositionData;
+
+  /// Fim (exclusivo) da faixa de consulta direta.
+  static const int _directEnd = 0x2000;
+  static const int _presentationStart = 0xFB00;
+  static const int _presentationEnd = 0xFB50;
+
+  late final _Records _records = _Records.parse(
+    _caseData,
+    _baseData,
+    _decompositionData,
+  );
+
+  /// Resultado pronto por combinação de opções (índice `caixa | acento<<1`).
+  final List<_Resolved?> _resolved = List<_Resolved?>.filled(4, null);
+
+  /// A dobra de [codeUnit]: `null` = inalterada, `''` = removida, senão a
+  /// substituição (1 a 4 unidades).
+  ///
+  /// Com [foldDiacritics], a letra base, sem marcas; sem ele, a
+  /// decomposição canônica completa (marcas mantidas). Depois, com
+  /// [foldCase], a caixa de cada unidade (`Á` → `a`). As ligaduras da seção
+  /// "sempre" expandem com qualquer opção.
+  String? foldUnit(
+    int codeUnit, {
+    required bool foldCase,
+    required bool foldDiacritics,
+  }) {
+    final index = (foldCase ? 1 : 0) | (foldDiacritics ? 2 : 0);
+    final resolved = _resolved[index] ??= _resolve(foldCase, foldDiacritics);
+    if (codeUnit >= 0 && codeUnit < _directEnd) {
+      return resolved.direct[codeUnit];
+    }
+    if (codeUnit >= _presentationStart && codeUnit < _presentationEnd) {
+      return resolved.presentation[codeUnit];
+    }
+    return null;
+  }
+
+  _Resolved _resolve(bool foldCase, bool foldDiacritics) {
+    final r = _records;
+    final direct = List<String?>.filled(_directEnd, null);
+    final presentation = <int, String>{};
+    for (final unit in r.keys) {
+      final folded = _fold(unit, foldCase, foldDiacritics);
+      if (folded == null) continue;
+      if (unit < _directEnd) {
+        direct[unit] = folded;
+      } else if (unit >= _presentationStart && unit < _presentationEnd) {
+        presentation[unit] = folded;
+      }
+    }
+    return _Resolved(direct, presentation);
+  }
+
+  String? _fold(int unit, bool foldCase, bool foldDiacritics) {
+    final r = _records;
+    final self = String.fromCharCode(unit);
+    var s = (foldDiacritics ? r.base[unit] : r.decomposition[unit]) ?? self;
+    if (foldCase) s = _mapUnits(s, r.caseFold);
+    s = _mapUnits(s, r.always);
+    return s == self ? null : s;
+  }
+
+  static String _mapUnits(String s, Map<int, String> map) {
+    if (s.isEmpty) return s;
+    if (s.length == 1) return map[s.codeUnitAt(0)] ?? s;
+    final out = StringBuffer();
+    for (final unit in s.codeUnits) {
+      final m = map[unit];
+      if (m == null) {
+        out.writeCharCode(unit);
+      } else {
+        out.write(m);
+      }
+    }
+    return out.toString();
+  }
+}
+
+final class _Resolved {
+  _Resolved(this.direct, this.presentation);
+
+  final List<String?> direct;
+  final Map<int, String> presentation;
+}
+
+/// Os registros decodificados das três `String`s.
+final class _Records {
+  _Records(this.caseFold, this.always, this.base, this.decomposition);
+
+  factory _Records.parse(String caseData, String baseData, String decomp) {
+    final separator = caseData.indexOf('\u0000');
+    final caseEnd = separator < 0 ? caseData.length : separator;
+    return _Records(
+      _parse(caseData, 0, caseEnd),
+      separator < 0
+          ? const <int, String>{}
+          : _parse(caseData, separator + 1, caseData.length),
+      _parse(baseData, 0, baseData.length),
+      _parse(decomp, 0, decomp.length),
+    );
+  }
+
+  final Map<int, String> caseFold;
+  final Map<int, String> always;
+  final Map<int, String> base;
+  final Map<int, String> decomposition;
+
+  /// Toda unidade com algum registro.
+  Iterable<int> get keys => <int>{
+    ...caseFold.keys,
+    ...always.keys,
+    ...base.keys,
+    ...decomposition.keys,
+  };
+
+  static Map<int, String> _parse(String data, int start, int end) {
+    final map = <int, String>{};
+    var i = start;
+    while (i < end) {
+      if (i + 1 >= end) {
+        throw FormatException('registro de dobra truncado', data, i);
+      }
+      final unit = data.codeUnitAt(i);
+      final n = data.codeUnitAt(i + 1) - 0x30;
+      if (n < 0 || n > 9 || i + 2 + n > end) {
+        throw FormatException('registro de dobra inválido', data, i);
+      }
+      map[unit] = data.substring(i + 2, i + 2 + n);
+      i += 2 + n;
+    }
+    return map;
+  }
+}
