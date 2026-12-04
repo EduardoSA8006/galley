@@ -55,8 +55,9 @@ const int kRetainedMatchedChapters = 8;
 
 /// Teto, em bytes, do cache de texto do livro no worker (o texto de
 /// leitura de cada capítulo, montado na passagem `stats()` da abertura, e
-/// o texto normalizado da última busca). Acima dele, o texto é refeito sob
-/// demanda (`reading.textCacheLimited`).
+/// o texto normalizado da última busca). Um texto que não cabe é refeito
+/// sob demanda (`reading.textCacheLimited`); um normalizado que não cabe
+/// não é guardado (em silêncio) e é refeito a cada busca.
 const int kSearchTextCacheBytes = 32 << 20;
 
 /// Media types de documento que o SP3 lê.
@@ -350,7 +351,8 @@ final class ChapterPipeline {
   final Map<int, _TextEntry> _texts = {};
 
   /// Capítulos com texto normalizado guardado, do mais antigo ao mais
-  /// novo (o primeiro a sair quando o cache passa do teto).
+  /// novo (o primeiro a sair quando um texto novo precisa do espaço, ou
+  /// quando o normalizado é de outra dobra).
   final LinkedHashSet<int> _normalizedOrder = LinkedHashSet();
 
   /// Bytes do cache (textos, estilos e normalizados) e só dos normalizados.
@@ -358,6 +360,7 @@ final class ChapterPipeline {
   int _normalizedBytes = 0;
   bool _textLimitReported = false;
   int _textBuilds = 0;
+  int _normalizations = 0;
 
   // ------------------------------------- chamadas entre arquivos
 
@@ -384,6 +387,10 @@ final class ChapterPipeline {
   /// Bytes do cache de texto (só para testes).
   @visibleForTesting
   int get debugTextCacheBytes => _textBytes;
+
+  /// Quantos textos normalizados a busca montou (só para testes).
+  @visibleForTesting
+  int get debugNormalizations => _normalizations;
 
   /// Se a entrada de [spine] no cache de texto espera conferência, ou
   /// `null` sem entrada (só para testes).
@@ -716,6 +723,11 @@ final class ChapterPipeline {
     _textBytes -= e.bytes;
   }
 
+  /// Guarda [normalized] (da dobra [key]) na entrada [e] de [spine], pela
+  /// política do teto: saem antes os normalizados de outra dobra (do mais
+  /// antigo ao mais novo); se ainda não cabe, o novo não entra. Expulsar
+  /// os da mesma dobra esvaziaria o prefixo quente: numa segunda busca em
+  /// ordem do spine, cada capítulo expulsaria justamente o próximo.
   void _setNormalized(
     int spine,
     _TextEntry e,
@@ -724,13 +736,23 @@ final class ChapterPipeline {
   ) {
     _clearNormalized(spine, e);
     final bytes = normalized.retainedBytes;
+    if (_textBytes + bytes > _textCacheBytes) {
+      final stale = [
+        for (final s in _normalizedOrder)
+          if (_texts[s]!.foldKey != key) s,
+      ];
+      for (final s in stale) {
+        if (_textBytes + bytes <= _textCacheBytes) break;
+        _clearNormalized(s, _texts[s]!);
+      }
+      if (_textBytes + bytes > _textCacheBytes) return;
+    }
     e
       ..normalized = normalized
       ..foldKey = key;
     _textBytes += bytes;
     _normalizedBytes += bytes;
     _normalizedOrder.add(spine);
-    _evictNormalized();
   }
 
   void _clearNormalized(int spine, _TextEntry e) {
@@ -745,7 +767,8 @@ final class ChapterPipeline {
     _normalizedOrder.remove(spine);
   }
 
-  /// Tira normalizados, do mais antigo ao mais novo, até caber no teto.
+  /// Tira normalizados, do mais antigo ao mais novo, até caber no teto
+  /// (um texto novo tem prioridade sobre eles).
   void _evictNormalized() {
     while (_textBytes > _textCacheBytes && _normalizedOrder.isNotEmpty) {
       final spine = _normalizedOrder.first;
@@ -796,6 +819,7 @@ final class ChapterPipeline {
     final text = reading.text;
     var normalized = e != null && e.foldKey == key ? e.normalized : null;
     if (normalized == null) {
+      _normalizations++;
       normalized = normalizeForSearch(
         text.text,
         kFoldTable,

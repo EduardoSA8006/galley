@@ -221,6 +221,51 @@ void _textCacheTests() {
       }
     });
 
+    test('teto só dos normalizados: o prefixo normalizado sobrevive à '
+        'segunda busca (o novo que não cabe não entra)', () async {
+      // Sem teto: o tamanho de todos os textos e o de um normalizado.
+      await drainStats(pipeline, book);
+      final texts = pipeline.debugTextCacheBytes;
+      await searchAll(pipeline, 'acao');
+      final perNormalized = (pipeline.debugTextCacheBytes - texts) / 5;
+      expect(perNormalized, greaterThan(0));
+
+      // Cabem todos os textos e só dois normalizados e meio.
+      final cap = texts + (perNormalized * 2.5).round();
+      final capped = await open(book, textCacheBytes: cap);
+      try {
+        await drainStats(capped, book);
+        final expected = await searchAll(capped, 'acao');
+        expect(capped.debugNormalizations, 5);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+        final before = capped.debugNormalizations;
+        final builds = capped.debugTextBuilds;
+        expect(await searchAll(capped, 'ACAO'), expected);
+        // Os capítulos 0 e 1 ficam quentes; só 2, 3 e 4 normalizam de novo
+        // (com expulsão do mais antigo, seriam os 5).
+        expect(capped.debugNormalizations - before, 3);
+        expect(capped.debugTextBuilds, builds);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+        // Nenhum texto ficou de fora: sem reading.textCacheLimited.
+        expect(
+          sink.all.where(
+            (d) => d.code == DiagnosticCodes.readingTextCacheLimited,
+          ),
+          isEmpty,
+        );
+
+        // Outra dobra: os normalizados da dobra antiga dão lugar aos novos.
+        const exact = SearchOptions(matchDiacritics: true);
+        await searchAll(capped, 'ação', exact);
+        final again = capped.debugNormalizations;
+        await searchAll(capped, 'ação', exact);
+        expect(capped.debugNormalizations - again, 3);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+      } finally {
+        await capped.close();
+      }
+    });
+
     test('livro com chamadas entre arquivos: o segundo stats() (depois de um '
         'restyle de fonte) não monta texto', () async {
       // notas.xhtml chama cap1.xhtml de volta: o texto de cap1, guardado
