@@ -269,6 +269,14 @@ void main() {
         expect(o.responseLost, isFalse);
         expect(o.responseMs, closeTo(50 - vsync, 1e-9));
       }
+      // O seguinte ao perdido fica contaminado; os outros, não.
+      expect(
+        [
+          for (final o in r)
+            if (o.responseContaminated) o.index,
+        ],
+        [8],
+      );
     });
 
     test(
@@ -297,9 +305,14 @@ void main() {
       ];
       final r = measure(fs, stopMs: 6000);
       expect(r, hasLength(3));
+      // A ROI parou só 266 ms antes do down seguinte (< settleQuietMs): o 2º
+      // e o 3º ficam marcados, mas a resposta deles é a própria (+50 ms).
+      expect(r.map((g) => g.responseContaminated), [false, true, true]);
+      for (final g in r) {
+        expect(g.responseMs, closeTo(50 - vsync, 1e-9));
+      }
       for (var i = 0; i < 2; i++) {
         final g = r[i];
-        expect(g.responseMs, closeTo(50 - vsync, 1e-9));
         expect(g.responseLost, isFalse);
         expect(g.windowEndFromNextDown, isTrue);
         expect(g.windowEndMs, closeTo(events3[i + 1] + vsync, 1e-9));
@@ -313,6 +326,91 @@ void main() {
       expect(last.windowEndMs, closeTo(6000 - 2 * frameMs, 1e-9));
       expect(last.settleCensored, isFalse);
       expect(last.settleMs, closeTo(3000 + 50 + 72 * vsync - last.upMs, 1e-9));
+    });
+
+    test(
+      'animação ainda rodando no down seguinte → contaminado, sem ~17 ms',
+      () {
+        // O deslize do 1º vai de +50 a +1.700 ms, atravessando o down do 2º
+        // (1.516,67). A resposta própria do 2º começa em 1.950, depois de uma
+        // pausa ≥ animationGapMs.
+        final fs = <FrameSummary>[
+          frame(-1000, changed: true, outsideBand: true),
+          ...turn(0, slideFrames: 100),
+          frame(1500 + vsync, changed: true, touch: const {'gestureStart'}),
+          for (var k = 0; k < 10; k++)
+            frame(1950 + k * vsync, changed: true, outsideBand: true),
+          ...turn(3000),
+        ]..sort((a, b) => a.tMs.compareTo(b.tMs));
+        final r = measure(fs);
+        expect(r.map((g) => g.responseContaminated), [false, true, false]);
+        expect(r[0].settleCensored, isTrue);
+        final g = r[1];
+        expect(g.responseLost, isFalse);
+        expect(g.responseMs, closeTo(1950 - (1500 + vsync), 1e-9));
+        expect(g.responseMs, greaterThan(400));
+      },
+    );
+
+    test(
+      'animação que emenda na resposta seguinte → perdida e contaminada',
+      () {
+        // O deslize do 7º atravessa o down do 8º sem pausa: não há quadro que
+        // comece uma mudança depois do down do 8º.
+        final fs = manyTurns(30);
+        final e = 1500.0 * 6;
+        fs
+          ..addAll([
+            for (var k = 10; k < 120; k++)
+              frame(e + 50 + k * vsync, changed: true, outsideBand: true),
+          ])
+          ..sort((a, b) => a.tMs.compareTo(b.tMs));
+        // Tira as duplicatas de tempo (o 8º desenha os próprios quadros).
+        final dedup = <FrameSummary>[];
+        for (final f in fs) {
+          if (dedup.isNotEmpty && (f.tMs - dedup.last.tMs).abs() < 1) {
+            // Mantém o círculo do 8º, se houver.
+            if (f.touchIn.isNotEmpty) dedup[dedup.length - 1] = f;
+            continue;
+          }
+          dedup.add(f);
+        }
+        final r = measure(
+          dedup,
+          events: [for (var i = 0; i < 30; i++) 1500.0 * i],
+          expected: 30,
+          stopMs: 45000,
+        );
+        final g = r[7];
+        expect(g.responseContaminated, isTrue);
+        expect(g.responseLost, isTrue);
+        expect(g.responseMs, isNull);
+      },
+    );
+
+    test('resposta atrasada do perdido não vira a resposta do seguinte', () {
+      // O 6º não responde na janela; a resposta atrasada dele aparece a +30 ms
+      // do evento do 7º, depois do down do 7º.
+      final e7 = 1500.0 * 6;
+      final fs = manyTurns(30, lost: {5})
+        ..add(frame(e7 + 30, changed: true, outsideBand: true))
+        ..sort((a, b) => a.tMs.compareTo(b.tMs));
+      final r = measure(
+        fs,
+        events: [for (var i = 0; i < 30; i++) 1500.0 * i],
+        expected: 30,
+        stopMs: 45000,
+      );
+      expect(r[5].responseLost, isTrue);
+      final g = r[6];
+      expect(g.responseContaminated, isTrue);
+      // O valor fica para o relatório, mas sai das estatísticas.
+      final stats = [
+        for (final o in r)
+          if (!o.responseLost && !o.responseContaminated) o.index,
+      ];
+      expect(stats, isNot(contains(7)));
+      expect(stats, hasLength(28));
     });
 
     test('stop antes de settleQuietMs parados → último censurado', () {

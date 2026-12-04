@@ -38,6 +38,7 @@ final class GestureTiming {
     required this.responseMs,
     required this.responseSource,
     required this.responseLost,
+    required this.responseContaminated,
     required this.upMs,
     required this.upFromScript,
     required this.settleMs,
@@ -72,6 +73,13 @@ final class GestureTiming {
   /// todas as medidas; a execução só cai acima de `maxLostGestureFraction`.
   final bool responseLost;
 
+  /// O gesto começou com a ROI ainda mudando: um quadro `changed` a menos de
+  /// `settleQuietMs` antes do [downMs] (o gesto anterior não assentou), ou o
+  /// gesto anterior ficou [responseLost] (a resposta atrasada dele cairia
+  /// aqui). [responseMs] fica no relatório, mas sai das estatísticas de
+  /// resposta. Não conta para `maxLostGestureFraction`.
+  final bool responseContaminated;
+
   /// Primeiro quadro sem o círculo na caixa `gestureEnd` depois de um com ele
   /// (`ACTION_UP`), dentro do intervalo plausível; senão `downMs + duração do
   /// roteiro` ([upFromScript]).
@@ -85,8 +93,9 @@ final class GestureTiming {
   final double? settleMs;
   final bool settleCensored;
 
-  /// Quadros perdidos no vídeo entre a resposta e o assentamento (até o fim
-  /// da janela, se censurado); `null` com [responseLost].
+  /// Quadros perdidos no vídeo do quadro da resposta ao da última mudança
+  /// encadeada dentro da janela (também quando censurado); `null` com
+  /// [responseLost].
   final int? videoDropped;
 
   /// Fim da janela do gesto: o `down` observado do gesto seguinte
@@ -108,6 +117,7 @@ final class GestureTiming {
     'responseMs': responseMs,
     'responseSource': responseSource,
     'responseLost': responseLost,
+    'responseContaminated': responseContaminated,
     'upMs': upMs,
     'upFromScript': upFromScript,
     'settleMs': settleMs,
@@ -143,9 +153,14 @@ final class GestureTiming {
 ///   se separa do texto: `down = evento` (`downFromTimeline`),
 ///   `responseMs = null`, `responseSource = 'perfetto'`, e as caixas de toque
 ///   são ignoradas (também no `up`).
-/// - resposta: primeiro quadro com `changedOutsideBand` depois do `down`;
-///   nenhum na janela → `responseLost` (o gesto fica sem medidas, a execução
-///   segue).
+/// - resposta: primeiro quadro com `changedOutsideBand` depois do `down` que
+///   **começa** uma mudança: se uma mudança fora da faixa já corria no `down`
+///   (a anterior a menos de `animationGapMs`), os quadros dela, encadeados com
+///   intervalos `< animationGapMs`, não são resposta. Nenhum quadro assim na
+///   janela → `responseLost` (o gesto fica sem medidas, a execução segue).
+/// - `responseContaminated`: algum quadro `changed` em
+///   `[down − settleQuietMs, down)` (a ROI ainda mudava: o gesto anterior não
+///   assentou), ou o gesto anterior `responseLost`.
 /// - `up`: primeiro quadro sem `'gestureEnd'` depois de um com ele, aceito
 ///   só em `[down + roteiro / 2, down + roteiro + upSlackMs]`; senão
 ///   `down + scriptedDurationMs` (`upFromScript`).
@@ -250,6 +265,7 @@ List<GestureTiming> measureGestures(
     GestureTiming timing({
       double? responseMs,
       required bool lost,
+      required bool contaminated,
       double? settleMs,
       bool censored = false,
       int? dropped,
@@ -262,6 +278,7 @@ List<GestureTiming> measureGestures(
       responseMs: touchOverText ? responseMs : null,
       responseSource: touchOverText ? 'video' : 'perfetto',
       responseLost: lost,
+      responseContaminated: contaminated,
       upMs: up,
       upFromScript: seenUp == null,
       settleMs: settleMs,
@@ -272,13 +289,41 @@ List<GestureTiming> measureGestures(
       scrollPx: scroll,
     );
 
-    // Primeira mudança fora da faixa do gesto.
-    final resp = win.firstWhere(
-      (k) => fs[k].tMs > down && fs[k].changedOutsideBand,
-      orElse: () => -1,
-    );
+    // Quadros antes do down (no vídeo inteiro).
+    final firstAtDown = fs.indexWhere((f) => f.tMs >= down);
+    final before = firstAtDown < 0 ? fs.length : firstAtDown;
+    var stillChanging = false;
+    double? lastOutside;
+    for (var k = before - 1; k >= 0; k--) {
+      final f = fs[k];
+      if (down - f.tMs >= t.settleQuietMs) break;
+      if (f.changed) stillChanging = true;
+      if (f.changedOutsideBand) {
+        lastOutside = f.tMs;
+        break;
+      }
+    }
+    final contaminated =
+        stillChanging || (out.isNotEmpty && out.last.responseLost);
+
+    // Primeira mudança fora da faixa que começa depois do down: a cadeia já
+    // em curso no down (intervalos < animationGapMs) não é resposta.
+    var chainTail = lastOutside != null && down - lastOutside < t.animationGapMs
+        ? lastOutside
+        : null;
+    var resp = -1;
+    for (final k in win) {
+      final f = fs[k];
+      if (f.tMs <= down || !f.changedOutsideBand) continue;
+      if (chainTail != null && f.tMs - chainTail < t.animationGapMs) {
+        chainTail = f.tMs;
+        continue;
+      }
+      resp = k;
+      break;
+    }
     if (resp < 0) {
-      out.add(timing(lost: true));
+      out.add(timing(lost: true, contaminated: contaminated));
       continue;
     }
 
@@ -318,6 +363,7 @@ List<GestureTiming> measureGestures(
       timing(
         responseMs: fs[resp].tMs - down,
         lost: false,
+        contaminated: contaminated,
         settleMs: settleEnd - up,
         censored: censored,
         dropped: dropped,
