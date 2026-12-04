@@ -300,6 +300,55 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('fala (SP7b): a frase falada e o resultado de busca não '
+      'mudam o rótulo da página; diretrizes antes e depois', (tester) async {
+    final handle = tester.ensureSemantics();
+    final r = await _Rig.open(tester);
+    final c = r.h.controller;
+    final label = tester.getSemantics(find.byType(GalleyPage)).label;
+    expect(label, startsWith('w0x0 w0x1'));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    // Busca com highlightAll e o resultado escolhido.
+    final search = c.search(
+      'w0x5',
+      options: const SearchOptions(highlightAll: true),
+    );
+    final hits = <SearchHit>[];
+    search.results.listen(hits.add);
+    var finished = false;
+    unawaited(search.done.whenComplete(() => finished = true));
+    await r.until(() => finished);
+    await c.showSearchHit(hits.first);
+    await tester.pump();
+    expect(r.h.engine.session!.marks.searchHits, isNotEmpty);
+
+    // A frase falada na mesma página (sem virar).
+    final before = r.h.pageChanges.length;
+    final start = c.positionAt(const Offset(_w / 2, _h / 2))!;
+    final end = DocumentPosition(
+      start.spineIndex,
+      start.node,
+      start.offset + 6,
+    );
+    await c.showSpoken(start, end);
+    await tester.pump();
+    expect(r.h.pageChanges.length, before, reason: 'já visível');
+    expect(r.h.engine.session!.marks.spoken, (start: start, end: end));
+    expect(tester.getSemantics(find.byType(GalleyPage)).label, label);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    c
+      ..clearSpoken()
+      ..clearSearchHighlight();
+    await tester.pump();
+    expect(tester.getSemantics(find.byType(GalleyPage)).label, label);
+    await r.close();
+    handle.dispose();
+  });
+
   testWidgets('paginado: scrollLeft → próxima página, PageChanged e '
       'interação accessibility, anúncio do início da página nova', (
     tester,

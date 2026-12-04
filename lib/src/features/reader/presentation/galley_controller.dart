@@ -932,6 +932,39 @@ class GalleyController extends ChangeNotifier
     );
   }
 
+  /// Desenha a faixa falada `[start, end)` (estilo próprio, por baixo do
+  /// texto e acima do resultado de busca; só as camadas repintam, a página
+  /// não é regravada). A faixa fica no capítulo de [start]: um [end] em
+  /// outro capítulo é cortado no fim dele, como nas marcações.
+  ///
+  /// Com [follow], se o **início** da faixa não está na vista, vira a
+  /// página (paginada) ou rola (rolagem: vale a linha do início, não a
+  /// faixa inteira) até ele, com `PageChanged` de origem
+  /// [PageChangeOrigin.speech]; completa quando a página está na tela.
+  /// Não há estado de "seguir": uma virada manual do usuário não é
+  /// desfeita — só a próxima chamada fora da vista volta (pausar ou
+  /// continuar a fala é decisão do app). Sem livro aberto, nada.
+  Future<void> showSpoken(
+    DocumentPosition start,
+    DocumentPosition end, {
+    bool follow = true,
+  }) async {
+    final b = _book;
+    if (_disposed || b == null || b.failed) return;
+    final spine = start.spineIndex;
+    if (spine < 0 || spine >= b.book.spine.items.length) return;
+    final clipped = end.spineIndex == spine
+        ? end
+        : DocumentPosition(spine, kUnknownChapterEnd, 0);
+    b.session.marks.spoken = (start: start, end: clipped);
+    if (!follow || b.session.isInView(start)) return;
+    _navigation++;
+    await b.session.request(start, PageChangeOrigin.speech);
+  }
+
+  /// Apaga a faixa falada (só as camadas repintam).
+  void clearSpoken() => _book?.session.marks.spoken = null;
+
   // ------------------------------------------------------------ busca
 
   /// A busca em andamento (a última criada por [search]).
@@ -1291,10 +1324,9 @@ class GalleyController extends ChangeNotifier
     ReaderPreferences preferences,
   ) {
     final colors = highlightColorsFor(preferences.theme?.value);
-    session.marks.setSearchColors(
-      hit: colors.searchHit,
-      other: colors.searchOther,
-    );
+    session.marks
+      ..setSearchColors(hit: colors.searchHit, other: colors.searchOther)
+      ..spokenColor = colors.spoken;
   }
 
   /// [preferences] sem as cores de destaque do tema (`searchHighlight`,

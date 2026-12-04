@@ -270,8 +270,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('fala: sentencesFrom, next, positionAt e dispose só pela API '
-      'pública', (tester) async {
+  testWidgets('fala: sentencesFrom, next, positionAt, dispose, showSpoken e '
+      'clearSpoken só pela API pública', (tester) async {
     final book = (await tester.runAsync(_book))!;
     final controller = GalleyController(
       layout: const GalleyLayout(margins: PageInsets.all(24)),
@@ -313,6 +313,15 @@ void main() {
     expect(first.start < first.end, isTrue);
     final second = (await tester.runAsync(reader.next))!;
     expect(second.text, startsWith('palavra palavra'));
+    // A frase já está na tela: só o destaque (sem virar); depois some.
+    await controller.showSpoken(first.start, first.end);
+    await controller.showSpoken(
+      second.positionAt(0),
+      second.positionAt(7),
+      follow: false,
+    );
+    expect(controller.value.page, 1);
+    controller.clearSpoken();
     await tester.runAsync(reader.dispose);
     expect(await tester.runAsync(reader.next), isNull);
 

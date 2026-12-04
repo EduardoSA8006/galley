@@ -215,6 +215,24 @@ void main() {
     expect(sentence.methods.where((m) => m.name == 'positionAt'), hasLength(1));
   });
 
+  test('fala (7b): showSpoken e clearSpoken no controller', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final show = controller.methods.firstWhere((m) => m.name == 'showSpoken');
+    expect(show.returnType.getDisplayString(), 'Future<void>');
+    expect(
+      [for (final p in show.formalParameters) p.name],
+      ['start', 'end', 'follow'],
+    );
+    final follow = show.formalParameters.last;
+    expect(follow.isNamed, isTrue);
+    expect(follow.defaultValueCode, 'true');
+    final clear = controller.methods.firstWhere((m) => m.name == 'clearSpoken');
+    expect(clear.returnType.getDisplayString(), 'void');
+    for (final e in [show, clear]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+  });
+
   test('busca (7b): search, showSearchHit e clearSearchHighlight no '
       'controller; GalleySearch sem construtor público', () {
     final controller = exported['GalleyController']! as InterfaceElement;

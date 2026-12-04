@@ -1,6 +1,6 @@
-/// A pintura das marcações, dos resultados de busca e da seleção nas
-/// páginas (SP7 7a, spec §8.4; SP7b): fundos e resultados por baixo do
-/// texto; sublinhados e seleção por cima.
+/// A pintura das marcações, dos resultados de busca, da frase falada e da
+/// seleção nas páginas (SP7 7a, spec §8.4; SP7b): fundos, resultados e
+/// frase falada por baixo do texto; sublinhados e seleção por cima.
 library;
 
 import 'dart:math' as math;
@@ -55,7 +55,8 @@ final Expando<_Range> _ranges = Expando<_Range>('drawnRangeOf');
 /// - `below: true`: os fundos das marcações (entre o fundo da página e o
 ///   texto) e, por cima deles e ainda por baixo do texto, os outros
 ///   resultados de busca ([searchHits], [searchOtherColor]) e o escolhido
-///   ([searchHit], [searchHitColor]).
+///   ([searchHit], [searchHitColor]); por cima dos resultados, ainda por
+///   baixo do texto, a frase falada ([spoken], [spokenColor]).
 /// - `below: false`: os sublinhados (espessura `max(1.5, altura × 0.06)`,
 ///   na base da caixa) e a seleção, por cima do texto.
 ///
@@ -77,6 +78,8 @@ final class MarksPainter extends ChangeNotifier {
   List<MarkRange> _searchHits = [];
   int _searchHitColor = highlightColorsFor(null).searchHit;
   int _searchOtherColor = highlightColorsFor(null).searchOther;
+  MarkRange? _spoken;
+  int _spokenColor = highlightColorsFor(null).spoken;
 
   /// Chamado (na pintura) com o spine de marcações ainda não ajustadas.
   void Function(int spine)? onPending;
@@ -147,6 +150,23 @@ final class MarksPainter extends ChangeNotifier {
     if (hit == _searchHitColor && other == _searchOtherColor) return;
     _searchHitColor = hit;
     _searchOtherColor = other;
+    notifyListeners();
+  }
+
+  /// A faixa falada (TTS), ou `null`. Fica no capítulo do início (quem a
+  /// dá corta um fim em outro capítulo).
+  MarkRange? get spoken => _spoken;
+  set spoken(MarkRange? value) {
+    if (value == _spoken) return;
+    _spoken = value;
+    notifyListeners();
+  }
+
+  /// Cor da frase falada (ARGB). Trocá-la só repinta as camadas.
+  int get spokenColor => _spokenColor;
+  set spokenColor(int value) {
+    if (value == _spokenColor) return;
+    _spokenColor = value;
     notifyListeners();
   }
 
@@ -225,6 +245,7 @@ final class MarksPainter extends ChangeNotifier {
     }
     if (below) {
       _paintSearch(canvas, page, pageStart, pageEnd);
+      _paintSpoken(canvas, page, pageStart, pageEnd);
       return;
     }
     final selection = _selection;
@@ -261,6 +282,19 @@ final class MarksPainter extends ChangeNotifier {
         ui.Paint()..color = ui.Color(_searchHitColor),
       );
     }
+  }
+
+  void _paintSpoken(
+    ui.Canvas canvas,
+    PageContent page,
+    DocumentPosition pageStart,
+    DocumentPosition pageEnd,
+  ) {
+    final spoken = _spoken;
+    if (spoken == null) return;
+    if (spoken.start.spineIndex != page.start.spineIndex) return;
+    if (spoken.end <= pageStart || spoken.start >= pageEnd) return;
+    _fill(canvas, page, spoken, ui.Paint()..color = ui.Color(_spokenColor));
   }
 
   static void _fill(
