@@ -47,7 +47,7 @@ const _required = <String>{
   'ExternalLinkTapped', 'GalleyNoteView',
   // Busca e fala (7b)
   'SearchOptions', 'SearchProgress', 'SearchSummary', 'SpeechOptions',
-  'SearchHit', 'Sentence', 'SentenceReader',
+  'SearchHit', 'Sentence', 'SentenceReader', 'GalleySearch',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
   // Estilo
@@ -213,6 +213,39 @@ void main() {
     }
     final sentence = exported['Sentence']! as InterfaceElement;
     expect(sentence.methods.where((m) => m.name == 'positionAt'), hasLength(1));
+  });
+
+  test('busca (7b): search, showSearchHit e clearSearchHighlight no '
+      'controller; GalleySearch sem construtor público', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final search = controller.methods.firstWhere((m) => m.name == 'search');
+    expect(search.returnType.getDisplayString(), 'GalleySearch');
+    final show = controller.methods.firstWhere(
+      (m) => m.name == 'showSearchHit',
+    );
+    expect(show.returnType.getDisplayString(), 'Future<void>');
+    final clear = controller.methods.firstWhere(
+      (m) => m.name == 'clearSearchHighlight',
+    );
+    for (final e in [search, show, clear]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+    }
+    final s = exported['GalleySearch']! as InterfaceElement;
+    expect(s.constructors.where((k) => k.isPublic), isEmpty);
+    final getters = {for (final g in s.getters) g.name: g};
+    expect(
+      getters['results']!.returnType.getDisplayString(),
+      'Stream<SearchHit>',
+    );
+    expect(
+      getters['progress']!.returnType.getDisplayString(),
+      'ValueListenable<SearchProgress>',
+    );
+    expect(
+      getters['done']!.returnType.getDisplayString(),
+      'Future<SearchSummary>',
+    );
+    expect(s.methods.where((m) => m.name == 'cancel'), hasLength(1));
   });
 
   test('ReaderTheme.searchHighlight e speechHighlight são int?', () {

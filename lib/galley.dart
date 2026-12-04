@@ -65,6 +65,8 @@ export 'src/features/reader/presentation/page/galley_page.dart'
     show PageGeometry, PageOverlay;
 export 'src/features/reader/presentation/speech/sentence_reader.dart'
     show SentenceReader;
+export 'src/features/reader/presentation/search/galley_search.dart'
+    show GalleySearch;
 export 'src/features/reader/presentation/page_transition.dart'
     show EdgeTapZones, PageTransition, PageTransitions, PageTurnDirection;
 export 'src/features/reading/domain/highlight.dart'

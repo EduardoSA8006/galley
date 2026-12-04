@@ -813,6 +813,40 @@ final class ReaderSession {
     return out;
   }
 
+  /// O capítulo [spine] do spine, com a entrada do sumário (a mesma forma
+  /// do `ReaderState.chapter`).
+  ReaderChapter chapterOf(int spine) => ReaderChapter(
+    spineIndex: spine,
+    item: _spine[spine],
+    tocEntry: _toc[spine],
+  );
+
+  /// [p] está na vista (SP7b, I3). Paginada: dentro do intervalo de uma
+  /// das páginas na tela (`start <= p < end`). Rolagem: a primeira caixa de
+  /// `[p, p + 1 unidade)` cruza a área do leitor (uma faixa só em parte na
+  /// tela não basta); sem caixa, não está. Sem vista, `false`.
+  bool isInView(DocumentPosition p) {
+    if (_disposed) return false;
+    final config = _paginator.config;
+    if (config.mode == ReadingMode.scroll) {
+      final next = DocumentPosition(p.spineIndex, p.node, p.offset + 1);
+      final boxes = rectsFor(p, next);
+      if (boxes.isEmpty) return false;
+      final viewport = ui.Rect.fromLTWH(
+        0,
+        0,
+        config.viewportWidth,
+        config.viewportHeight,
+      );
+      return boxes.first.overlaps(viewport);
+    }
+    for (final vp in visiblePages) {
+      if (vp.key.spine != p.spineIndex) continue;
+      if (vp.start <= p && p < vp.end) return true;
+    }
+    return false;
+  }
+
   /// A união das caixas de `[start, end)` nas páginas na tela, em
   /// coordenadas da área do `GalleyReader` ([rectsFor]); [ui.Rect.zero] se
   /// nada do intervalo está na tela. Nunca lança.
@@ -2018,13 +2052,7 @@ final class ReaderSession {
     if (spine != null && spine < _spine.length) {
       final chapter = state.chapter;
       if (chapter == null || chapter.spineIndex != spine) {
-        state = state.copyWith(
-          chapter: ReaderChapter(
-            spineIndex: spine,
-            item: _spine[spine],
-            tocEntry: _toc[spine],
-          ),
-        );
+        state = state.copyWith(chapter: chapterOf(spine));
       }
     }
     final current = _current;

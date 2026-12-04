@@ -37,6 +37,7 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -45,9 +46,11 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reader/presentation/speech/sentence_reader.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
+import 'package:galley/src/features/reading/domain/highlight_colors.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/sentence.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
@@ -446,7 +449,8 @@ class GalleyController extends ChangeNotifier
         await arrived.future;
         if (_stale(token)) return;
       }
-      final preferences = _preferences;
+      // O worker não vê as cores de destaque (só repintura, nunca estilo).
+      final preferences = _withoutHighlightColors(_preferences);
       final config = layoutConfigOf(_layout, _width, _height);
       final environment = _environmentOf(config, preferences);
       final ChapterSource source;
@@ -579,6 +583,7 @@ class GalleyController extends ChangeNotifier
       releaseEpoch: source is SupervisedChapterSource ? source.release : null,
     );
     session.highlights = _highlights;
+    _repaintHighlightColors(session, _preferences);
     final b = _book = _Book(
       token: token,
       book: book,
@@ -692,6 +697,8 @@ class GalleyController extends ChangeNotifier
     if (b != null) {
       if (b.failed) return;
       b.failed = true;
+      _search?.fail(error);
+      _search = null;
       b.scheduler.dispose();
       b.session.fail(error);
     } else {
@@ -722,6 +729,8 @@ class GalleyController extends ChangeNotifier
     final b = _book;
     _book = null;
     if (b == null) return;
+    _search?.fail(const BookClosedException());
+    _search = null;
     _selection.value = null;
     _engine.install(null);
     for (final s in b.subscriptions) {
@@ -923,6 +932,82 @@ class GalleyController extends ChangeNotifier
     );
   }
 
+  // ------------------------------------------------------------ busca
+
+  /// A busca em andamento (a última criada por [search]).
+  SearchRun? _search;
+
+  /// Busca [query] no livro, do primeiro capítulo ao último (sem dar a
+  /// volta a partir da posição atual), em segundo plano no worker: a
+  /// virada de página não espera mais que a busca de um capítulo. Por
+  /// padrão ignora caixa e acentos ("acao" acha "ação"); valem os primeiros
+  /// `options.maxResults` resultados do livro (`truncated` avisa que há
+  /// mais). Com `options.highlightAll`, os resultados são pintados, mais
+  /// fracos, à medida que chegam.
+  ///
+  /// Cancela a busca anterior deste controller (`done` dela com
+  /// `cancelled: true`) e limpa o destaque dela. Sem livro aberto, ou com
+  /// o controller descartado, devolve uma busca já terminada com
+  /// [BookClosedException].
+  GalleySearch search(
+    String query, {
+    SearchOptions options = const SearchOptions(),
+  }) {
+    _search?.cancel();
+    _search = null;
+    clearSearchHighlight();
+    final b = _book;
+    if (_disposed || b == null) {
+      return failedSearch(const BookClosedException());
+    }
+    if (b.failed) {
+      final status = _value.status;
+      return failedSearch(
+        status is ReaderFailed ? status.error : const BookClosedException(),
+      );
+    }
+    final marks = b.session.marks;
+    final run = _search = startSearch(
+      source: b.source,
+      query: query,
+      options: options,
+      chapterCount: b.book.spine.items.length,
+      chapterOf: b.session.chapterOf,
+      onHits: options.highlightAll
+          ? (hits) => marks.addSearchHits([
+              for (final h in hits) (start: h.start, end: h.end),
+            ])
+          : null,
+    );
+    return run.search;
+  }
+
+  /// Destaca [hit] (o resultado escolhido, com estilo próprio, por baixo do
+  /// texto) e, se o início dele não está na vista, vai até ele
+  /// (`PageChanged` com origem `program`). Completa quando a página dele
+  /// está na tela. Só as camadas repintam: a página não é regravada.
+  /// Sem livro aberto, nada.
+  Future<void> showSearchHit(SearchHit hit) async {
+    final b = _book;
+    if (_disposed || b == null || b.failed) return;
+    final spine = hit.start.spineIndex;
+    if (spine < 0 || spine >= b.book.spine.items.length) return;
+    b.session.marks.searchHit = (start: hit.start, end: hit.end);
+    if (b.session.isInView(hit.start)) return;
+    _navigation++;
+    await b.session.request(hit.start, PageChangeOrigin.program);
+  }
+
+  /// Apaga o destaque da busca: o resultado escolhido e os demais
+  /// (`highlightAll`).
+  void clearSearchHighlight() {
+    final marks = _book?.session.marks;
+    if (marks == null) return;
+    marks
+      ..searchHit = null
+      ..searchHits = const [];
+  }
+
   /// Vai para [position] (conferida com o spine como no [open]).
   Future<void> goTo(DocumentPosition position) {
     _navigation++;
@@ -1092,11 +1177,15 @@ class GalleyController extends ChangeNotifier
     _fail(b.token, e);
   }
 
-  /// Aplica uma vez o que mudou: `restyle` do worker (preferências ou
+  /// Aplica uma vez o que mudou: as cores de destaque (busca, fala) só
+  /// repintam as camadas; `restyle` do worker (preferências sem elas, ou
   /// ambiente novos); só cor → `recolor`; o resto → `reconfigure`
   /// mantendo a posição.
   Future<void> _applyChanges(_Book b) async {
-    final preferences = _preferences;
+    // Só repintura ([U 12-03]): as cores de destaque não vão ao worker nem
+    // regravam o `Picture`; uma troca só delas para aqui.
+    _repaintHighlightColors(b.session, _preferences);
+    final preferences = _withoutHighlightColors(_preferences);
     final config = layoutConfigOf(_layout, _width, _height);
     // Sem tamanho útil (área degenerada transitória): nada muda; a tela
     // fica como está e a próxima mudança de tamanho ou layout repete.
@@ -1195,17 +1284,51 @@ class GalleyController extends ChangeNotifier
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
 
-  ReaderTheme? _contextTheme;
+  /// As cores de destaque de [preferences] no [MarksPainter] de [session]
+  /// (só as camadas repintam, e só se mudaram).
+  static void _repaintHighlightColors(
+    ReaderSession session,
+    ReaderPreferences preferences,
+  ) {
+    final colors = highlightColorsFor(preferences.theme?.value);
+    session.marks.setSearchColors(
+      hit: colors.searchHit,
+      other: colors.searchOther,
+    );
+  }
+
+  /// [preferences] sem as cores de destaque do tema (`searchHighlight`,
+  /// `speechHighlight`): o que o worker e o estilo veem.
+  static ReaderPreferences _withoutHighlightColors(
+    ReaderPreferences preferences,
+  ) {
+    final theme = preferences.theme;
+    if (theme == null) return preferences;
+    final t = theme.value;
+    if (t.searchHighlight == null && t.speechHighlight == null) {
+      return preferences;
+    }
+    return preferences.copyWith(
+      theme: Preference(
+        ReaderTheme(background: t.background, text: t.text, link: t.link),
+        policy: theme.policy,
+      ),
+    );
+  }
+
+  (int, int)? _contextColors;
   PagePaintContext _context = kDefaultPaintContext;
 
   /// O contexto de pintura do tema de [preferences] (sem tema: fundo
-  /// branco, texto preto) — o mesmo objeto enquanto o tema não muda (os
-  /// widgets comparam por identidade). O `onItemError` não reporta: o
-  /// cache de `Picture` já reporta `reader.paintFailed`.
+  /// branco, texto preto) — o mesmo objeto enquanto o fundo e o texto do
+  /// tema não mudam (os widgets comparam por identidade; as cores de
+  /// destaque não entram). O `onItemError` não reporta: o cache de
+  /// `Picture` já reporta `reader.paintFailed`.
   PagePaintContext _paintContextFor(ReaderPreferences preferences) {
     final theme = preferences.theme?.value;
-    if (theme == _contextTheme) return _context;
-    _contextTheme = theme;
+    final colors = theme == null ? null : (theme.background, theme.text);
+    if (colors == _contextColors) return _context;
+    _contextColors = colors;
     return _context = theme == null
         ? kDefaultPaintContext
         : PagePaintContext(
