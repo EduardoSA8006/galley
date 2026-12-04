@@ -10,8 +10,22 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   mergeados em 2026-11-25: renggli/dart-xml#222 (decodificação linear de
   entidades, issue #221), #224 (parser de nomes, +10–30 % nos eventos) e
   #225 (normalização de espaço em atributos, §3.3.3); a 7.1.0 (2026-09-27)
-  ainda não os tinha. Conferir os três no changelog ao migrar. A migração
-  fica para depois da SP7b. Ao migrar: remover `LinearHtml5EntityMapping`
+  ainda não os tinha. Conferido em 2026-12-04: os três e o CRLF
+  (dart-xml#220) estão na 7.2.0. **Bloqueio:** a 7.2.0 exige Dart ^3.14.0 e
+  petitparser ^7.2.0, e o único Flutter estável com Dart 3.14 (3.50.x) traz o
+  Dart 3.14.0, que tem o crash do AOT dart-lang/sdk#64917 (corrigido no
+  3.14.1). Decisão do usuário (2026-12-04): esperar um Flutter estável com
+  Dart ≥ 3.14.1 e então subir o mínimo do pacote, do `example/`, do
+  `benchmark/` e da CI para ele. Cuidados de API da 7.x: namespaces do DOM
+  resolvidos no parse e `namespace:` deprecado (`findElements(namespace:
+  '*')` no teste do OPF, `XmlName('metadata')` em `opf_parser.dart`); o
+  recomeço após erro em `_runTolerant` precisa de teste explícito; a 7.2.0
+  preserva `&#10;`/`&#9;` em atributos (conforme a spec), então decidir entre
+  aceitar e ajustar o `docdiff` ou manter o ramo `attribute` do `_sanitize`.
+  Depois da migração, refatorar o módulo `document/data` (decisão do
+  usuário): separar as responsabilidades do `event_adapter.dart`, unificar o
+  `switch` de eventos de `_runStrict`/`_runTolerant`, os helpers de espaço
+  (`_isBlank`/`_isSpace`) e tirar o alias `reportLimit`. Ao migrar: remover `LinearHtml5EntityMapping`
   (`lib/src/features/document/data/event_adapter.dart`, manter os testes de
   equivalência e de tempo), a normalização de CRLF do mesmo arquivo
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
