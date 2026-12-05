@@ -1,0 +1,34 @@
+{
+  "flutter": "3.50.1",
+  "dart": "3.14.0",
+  "agp": "9.1.1",
+  "gradle": "9.3.1",
+  "kotlin": "2.4.20",
+  "compileSdk": 37,
+  "minSdk": 24,
+  "decision": "3.50.1",
+  "reason": "Regra da §17 aplicada: build --all do zero (flutter clean em cada host) em 2026-12-04, na mesma máquina, com Flutter 3.50.1 / Dart 3.14.0; os 6 hosts compilaram em release com a configuração Android única e nenhum build caiu no crash do AOT (dart-aot-64917, linearscan.cc). Sem gatilho dentro de concorrente, a campanha fica no 3.50.1; o fallback para o 3.47.5 não se aplica.",
+  "hosts": {
+    "baseline": "unified",
+    "galley": "unified",
+    "flutter_epub_viewer": "unified",
+    "flutter_readium": "unified",
+    "epub_view": "unified",
+    "cosmos_epub": "unified"
+  },
+  "constrained": {
+    "epub_view": "html >=0.15.5 <0.15.7 (não compila de fábrica: flutter_html 3.0.0 usa API privada removida no html 0.15.7)",
+    "cosmos_epub": "isar_community 3.3.2 (não compila de fábrica: código gerado 3.3.2 recusado pelo isar_community 3.4.1)"
+  },
+  "nativeDependencies": {
+    "flutter_readium": {
+      "org.readium.kotlin-toolkit": "3.4.0"
+    }
+  },
+  "unknownNativeDependencies": [],
+  "notes": [
+    "Restrições de dependência transitiva ficam dentro da faixa declarada pelo próprio pacote (sem dependency_overrides, fork ou patch); detalhes em builds/<id>.json (outOfTheBox + constraints).",
+    "nativeDependencies com valor null significa versão desconhecida (o Gradle não resolveu) e entra em unknownNativeDependencies; nesta consolidação não há nenhuma.",
+    "O example/ e o benchmark/size/with_galley do repositório usam AGP 9.1.0 e precisam de --android-skip-build-dependency-validation no Flutter 3.50.1; não fazem parte dos hosts da campanha. Correção real adiada para o preparo da 0.1.0."
+  ]
+}

@@ -15,8 +15,8 @@
   "ok": true,
   "reason": null,
   "apk": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
-  "apkSha256": "72b36e6b2341d24d0b8b59e357d3e4c5b2113a408f2b6e5202a1351f15009784",
-  "durationS": 34.3,
+  "apkSha256": "6e0528f4565718ec177201d61da9d61ae72b32090643779013115531c5d999af",
+  "durationS": 47.9,
   "outOfTheBox": {
     "ok": false,
     "error": "cosmos_epub-1.0.1/lib/Model/book_progress_model.g.dart:16:33: Error: Constant evaluation error: Outdated generated code. Please re-run code generation using the latest generator. (isar_community 3.4.1 resolvido; o código gerado traz version '3.3.2')",
