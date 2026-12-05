@@ -350,6 +350,10 @@ List<Claim> _lightweightClaims(
   List<String> competitors,
 ) {
   final out = <Claim>[];
+  final pssBooks = {
+    for (final k in cells.keys)
+      if (k.metric == 'pss-after-open') (k.scenario, k.book),
+  };
   for (final c in competitors) {
     final d = apk[c];
     if (d == null ||
@@ -364,7 +368,20 @@ List<Claim> _lightweightClaims(
             v.verdict != Verdict.notApplicable)
           k: v,
     };
-    if (pss.isEmpty ||
+    // Todo livro com PSS medido (contra qualquer concorrente) precisa de
+    // célula deste concorrente: falta bloqueia; só `notApplicable` explícito
+    // conta como ausente.
+    final missingBook = pssBooks.any(
+      (b) => !cells.keys.any(
+        (k) =>
+            k.metric == 'pss-after-open' &&
+            k.competitor == c &&
+            k.scenario == b.$1 &&
+            k.book == b.$2,
+      ),
+    );
+    if (missingBook ||
+        pss.isEmpty ||
         pss.values.any((v) => v.verdict != Verdict.galleyBetter)) {
       continue;
     }
@@ -504,16 +521,38 @@ Claim _rateClaim({
 }
 
 /// Quanto: "pelo menos 2,3×" ou "várias vezes".
+///
+/// Nas frases de "menos" (CPU, memória), "N× menos" só com fator ≥ 2; abaixo
+/// disso, "X% menos" com `X = ⌊100 × (1 − 1/fator)⌋` (limite inferior, como
+/// o fator): "1,1× menos" leria como "quase nada" ou "90% menos".
 final class _Amount {
   _Amount.factor(double f)
     : pt = 'pelo menos ${_num(f, pt: true)}×',
-      en = 'at least ${_num(f, pt: false)}×';
+      en = 'at least ${_num(f, pt: false)}×',
+      lessPt = f >= 2
+          ? 'pelo menos ${_num(f, pt: true)}×'
+          : 'pelo menos ${_lessPercent(f)}%',
+      lessEn = f >= 2
+          ? 'at least ${_num(f, pt: false)}×'
+          : 'at least ${_lessPercent(f)}%';
 
-  const _Amount.several() : pt = 'várias vezes', en = 'several times';
+  const _Amount.several()
+    : pt = 'várias vezes',
+      en = 'several times',
+      lessPt = 'várias vezes',
+      lessEn = 'several times';
 
+  /// "Mais rápido".
   final String pt;
   final String en;
+
+  /// "Menos" (CPU, memória).
+  final String lessPt;
+  final String lessEn;
 }
+
+/// Redução percentual garantida por um fator (`⌊100 × (1 − 1/f)⌋`).
+int _lessPercent(double f) => (100 * (1 - 1 / f) + 1e-9).floor();
 
 /// Contra quem: um ou mais nomes, ou "os leitores existentes (nomes)".
 final class _Target {
@@ -577,34 +616,34 @@ String _num(double x, {required bool pt}) {
       en: 'Reopens $bookEn (warm start) ${a.en} faster than ${t.en}',
     ),
     'open-cpu-ms' => (
-      pt: 'Gasta ${a.pt} menos CPU que ${t.pt} para abrir $bookPt',
-      en: 'Uses ${a.en} less CPU than ${t.en} to open $bookEn',
+      pt: 'Gasta ${a.lessPt} menos CPU que ${t.pt} para abrir $bookPt',
+      en: 'Uses ${a.lessEn} less CPU than ${t.en} to open $bookEn',
     ),
     'turn-response' || 'scroll-response' => (
       pt: 'Responde à $gPt $inPt ${a.pt} mais rápido que ${t.pt}',
       en: 'Responds to a $gEn $inEn ${a.en} faster than ${t.en}',
     ),
     'cpu-ms-sequence' => (
-      pt: 'Gasta ${a.pt} menos CPU que ${t.pt} numa sequência de $gsPt $inPt',
-      en: 'Uses ${a.en} less CPU than ${t.en} over a sequence of $gsEn $inEn',
+      pt: 'Gasta ${a.lessPt} menos CPU que ${t.pt} numa sequência de $gsPt $inPt',
+      en: 'Uses ${a.lessEn} less CPU than ${t.en} over a sequence of $gsEn $inEn',
     ),
     'cpu-ms-per-gesture' => (
-      pt: 'Gasta ${a.pt} menos CPU por $gPt que ${t.pt} $inPt',
-      en: 'Uses ${a.en} less CPU per $gEn than ${t.en} $inEn',
+      pt: 'Gasta ${a.lessPt} menos CPU por $gPt que ${t.pt} $inPt',
+      en: 'Uses ${a.lessEn} less CPU per $gEn than ${t.en} $inEn',
     ),
     'pss-after-open' => (
       pt:
-          'Usa menos memória que ${t.pt} depois de abrir $bookPt (${a.pt} '
+          'Usa menos memória que ${t.pt} depois de abrir $bookPt (${a.lessPt} '
           'menos)',
-      en: 'Uses less memory than ${t.en} after opening $bookEn (${a.en} less)',
+      en: 'Uses less memory than ${t.en} after opening $bookEn (${a.lessEn} less)',
     ),
     'pss-after-turns' => (
       pt:
           'Usa menos memória que ${t.pt} depois de uma sequência de $gsPt '
-          '$inPt (${a.pt} menos)',
+          '$inPt (${a.lessPt} menos)',
       en:
           'Uses less memory than ${t.en} after a sequence of $gsEn $inEn '
-          '(${a.en} less)',
+          '(${a.lessEn} less)',
     ),
     _ => throw ArgumentError.value(metric, 'metric', 'métrica sem frase'),
   };

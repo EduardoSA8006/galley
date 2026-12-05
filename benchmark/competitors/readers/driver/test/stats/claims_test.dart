@@ -329,6 +329,31 @@ void main() {
       ], anyElement(startsWith('Lighter than x')));
     });
 
+    test('célula de PSS faltando num livro bloqueia "leve"; notApplicable '
+        'explícito não', () {
+      final apk = {
+        'x': compareDeterministic(8 * mb, 10 * mb, margin: margin),
+        'y': compareDeterministic(8 * mb, 10 * mb, margin: margin),
+      };
+      // y tem o small; x não tem célula no small.
+      final missing = {
+        const CellKey(Scenario.a, 'pss-after-open', 'large', 'x'): better19,
+        const CellKey(Scenario.a, 'pss-after-open', 'large', 'y'): better19,
+        const CellKey(Scenario.a, 'pss-after-open', 'small', 'y'): better19,
+      };
+      final a = allowedClaims(missing, apk, competitors: ['x', 'y']);
+      expect(pts(a), everyElement(isNot(contains('mais leve que o x'))));
+      expect(pts(a), anyPt(contains('mais leve que o y')));
+
+      final na = {
+        ...missing,
+        const CellKey(Scenario.a, 'pss-after-open', 'small', 'x'):
+            CellComparison.unavailable(Verdict.notApplicable),
+      };
+      final b = allowedClaims(na, apk, competitors: ['x', 'y']);
+      expect(pts(b), anyPt(contains('mais leve que o x')));
+    });
+
     test('APK 20% menor sem margem no PSS → sem "leve"', () {
       final cs = allowedClaims(
         pss(none),
@@ -346,6 +371,48 @@ void main() {
       competitors: ['x'],
     );
     expect(pts(cs), ['APK 40 kB menor (−0,4%) que o x']);
+  });
+
+  test('"N× menos" só com fator ≥ 2; abaixo disso "X% menos"', () {
+    final low = allowedClaims(
+      {const CellKey(Scenario.a, 'open-cpu-ms', 'large', 'x'): better19},
+      const {},
+      competitors: ['x'],
+    );
+    // fator 1,8 → 1 − 1/1,8 = 44,4% → "pelo menos 44%".
+    expect(pts(low), [
+      'Gasta pelo menos 44% menos CPU que o x para abrir o livro large',
+    ]);
+    expect(
+      low.single.en,
+      'Uses at least 44% less CPU than x to open the '
+      'large book',
+    );
+    final mem = allowedClaims(
+      {const CellKey(Scenario.a, 'pss-after-open', 'large', 'x'): better19},
+      const {},
+      competitors: ['x'],
+    );
+    expect(pts(mem), [
+      'Usa menos memória que o x depois de abrir o livro large (pelo menos '
+          '44% menos)',
+    ]);
+    final high = allowedClaims(
+      {const CellKey(Scenario.a, 'open-cpu-ms', 'large', 'x'): better3},
+      const {},
+      competitors: ['x'],
+    );
+    expect(pts(high).first, contains('× menos CPU'));
+    // "mais rápido" continua com o fator.
+    final fast = allowedClaims(
+      {
+        const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'):
+            better19,
+      },
+      const {},
+      competitors: ['x'],
+    );
+    expect(pts(fast).single, contains('pelo menos 1,8× mais rápido'));
   });
 
   test('Galley pior → nenhuma frase', () {
