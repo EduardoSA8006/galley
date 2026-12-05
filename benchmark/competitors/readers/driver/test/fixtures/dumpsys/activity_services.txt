@@ -1,0 +1,16 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{d4e5f60 u0 com.google.android.webview/org.chromium.content.app.SandboxedProcessService0:0}
+    intent={cmp=com.google.android.webview/org.chromium.content.app.SandboxedProcessService0:0}
+    app=ProcessRecord{e5f6071 2001:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0i1}
+    Bindings:
+    * IntentBindRecord{f607182}:
+      Per-process Connections:
+        * Client AppBindRecord{1718293 ProcessRecord{a1b2c3d 1234:online.eduardoalves.galleybench.galley/u0a123}}
+  * ServiceRecord{2829304 u0 com.google.android.webview/org.chromium.content.app.SandboxedProcessService0:1}
+    intent={cmp=com.google.android.webview/org.chromium.content.app.SandboxedProcessService0:1}
+    app=ProcessRecord{3930415 2002:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:1/u0i2}
+    Bindings:
+    * IntentBindRecord{4a41526}:
+      Per-process Connections:
+        * Client AppBindRecord{5b52637 ProcessRecord{c3d4e5f 3000:com.outro.app/u0a124}}

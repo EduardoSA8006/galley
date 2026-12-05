@@ -1,0 +1,27 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 12345678 Realtime: 12345678
+
+** MEMINFO in pid 1234 [online.eduardoalves.galleybench.galley] **
+                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    30000    29900        0      100    31000    40000    35000     5000
+  Dalvik Heap     8000     7900        0       50     9000    12000     8000     4000
+        Stack      100      100        0        0      104
+      Graphics    45000    45000        0        0    45000
+     GL mtrack    20000    20000        0        0    20000
+        TOTAL   123456   110000     5000     2048   200000    52000    43000     9000
+
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:     8000                           9000
+         Native Heap:    30000                          31000
+                Code:    12000                          20000
+               Stack:      100                            104
+            Graphics:    45000                          45000
+       Private Other:     5000
+              System:    23356
+             Unknown:                                    3000
+
+           TOTAL PSS:   123456            TOTAL RSS:   200000       TOTAL SWAP PSS:     2048

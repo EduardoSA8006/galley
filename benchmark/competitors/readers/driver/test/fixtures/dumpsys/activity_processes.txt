@@ -1,0 +1,4 @@
+  All known processes:
+  *APP* UID 10123 ProcessRecord{a1b2c3d 1234:online.eduardoalves.galleybench.galley/u0a123}
+  *APP* UID 10123 ProcessRecord{b2c3d4e 1240:online.eduardoalves.galleybench.galley:sandboxed/u0a123}
+  *APP* UID 10124 ProcessRecord{c3d4e5f 3000:com.outro.app/u0a124}
