@@ -14,7 +14,7 @@ void main() {
     expect(m.graphicsKb, 45000);
     expect(m.glMtrackKb, 20000);
     expect(m.nativeHeapKb, 30000);
-    expect(pssPlusSwapKb(m), 125504);
+    expect(mainPssKb(m), 123456);
   });
 
   test('campo ausente → FormatException com o nome', () {
@@ -30,5 +30,42 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('mais de um processo na saída → FormatException', () {
+    final f = fixture('meminfo_android14.txt');
+    expect(() => parseMeminfo('$f\n$f'), throwsFormatException);
+  });
+
+  group('totalMatchesComponents', () {
+    test('fixture consistente: componentes somam o TOTAL PSS', () {
+      final c = totalMatchesComponents(fixture('meminfo_android14.txt'));
+      expect(c.totalKb, 123456);
+      expect(c.componentsKb, 123456);
+      expect(c.matches, isTrue);
+    });
+
+    test('divergência é reportada, não escondida', () {
+      final sem = fixture('meminfo_android14.txt')
+          .replaceAll('System:    23356', 'System:    20000');
+      final c = totalMatchesComponents(sem);
+      expect(c.matches, isFalse);
+      expect(c.componentsKb, 120100);
+    });
+
+    test('linha do resumo ausente → FormatException com o nome', () {
+      final sem = fixture('meminfo_android14.txt')
+          .replaceAll('Private Other:', 'Outro:');
+      expect(
+        () => totalMatchesComponents(sem),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('Private Other'),
+          ),
+        ),
+      );
+    });
   });
 }

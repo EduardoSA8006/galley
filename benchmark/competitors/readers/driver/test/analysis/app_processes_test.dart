@@ -27,15 +27,78 @@ void main() {
     expect(pids, {1234, 1240, 2001});
   });
 
+  group('falha alto', () {
+    const pkg = 'online.eduardoalves.galleybench.galley';
+
+    Set<int> run({
+      String? ps,
+      String? services,
+      String? activity,
+      bool expectRenderer = true,
+    }) => appPids(
+      package: pkg,
+      ps: ps ?? fixture('ps.txt'),
+      activityProcesses: activity ?? fixture('activity_processes.txt'),
+      services: services ?? fixture('activity_services.txt'),
+      expectRenderer: expectRenderer,
+    );
+
+    test('services sem nenhum ServiceRecord → FormatException', () {
+      expect(() => run(services: 'formato novo\n'), throwsFormatException);
+      expect(() => run(services: ''), throwsFormatException);
+    });
+
+    test('isolados no ps e nenhum ligado ao app → FormatException', () {
+      // Formato do cliente mudou: nenhum Client AppBindRecord reconhecido.
+      final quebrado = fixture('activity_services.txt')
+          .replaceAll('Client AppBindRecord', 'Cliente');
+      expect(() => run(services: quebrado), throwsFormatException);
+      // USER do isolado fora do padrão u0_i*: some do ps, mas o app fica sem
+      // renderer; sem isolados no ps não há o que acusar aqui (ver helper).
+    });
+
+    test('leitor sem WebView tolera isolados de outros apps', () {
+      final quebrado = fixture('activity_services.txt')
+          .replaceAll('Client AppBindRecord', 'Cliente');
+      expect(run(services: quebrado, expectRenderer: false), {1234, 1240});
+    });
+
+    test('pid só no activity processes e morto no ps não entra', () {
+      final morto =
+          '${fixture('activity_processes.txt')}'
+          '  *APP* UID 10123 ProcessRecord{9999999 4242:$pkg:cache/u0a123}\n';
+      expect(run(activity: morto), {1234, 1240, 2001});
+    });
+  });
+
+  group('memoryInvalidReason', () {
+    const sem = AppPids(own: {1234}, isolated: {});
+    const com = AppPids(own: {1234}, isolated: {2001});
+
+    test('espera renderer e não há → sem-renderer', () {
+      expect(
+        memoryInvalidReason(expectsRenderer: true, pids: sem),
+        'sem-renderer',
+      );
+    });
+
+    test('espera renderer e há → válida', () {
+      expect(memoryInvalidReason(expectsRenderer: true, pids: com), isNull);
+    });
+
+    test('não espera renderer → válida', () {
+      expect(memoryInvalidReason(expectsRenderer: false, pids: sem), isNull);
+    });
+  });
+
   group('sumApp', () {
-    test('soma PSS e Swap PSS de todos os processos', () {
+    test('soma TOTAL PSS de todos os processos (swap só informativo)', () {
       final a = sumApp(
         {1234: mem(1000, 10), 2001: mem(500, 5)},
         expectedPids: {1234, 2001},
       );
       expect(a.totalPssKb, 1500);
       expect(a.totalSwapPssKb, 15);
-      expect(a.pssPlusSwapKb, 1515);
       expect(a.byPid.keys, {1234, 2001});
     });
 

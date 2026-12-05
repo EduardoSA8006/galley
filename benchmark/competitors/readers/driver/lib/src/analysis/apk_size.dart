@@ -86,7 +86,8 @@ ApkSize measureApk(File apk) {
 }
 
 /// Bytes da saída de `apkanalyzer apk download-size`, ou `null` se não houver
-/// um número na saída.
+/// um número na saída. `apk-download-bytes` gera afirmação: quem chama deve
+/// tratar `null` como falha, não como zero.
 int? parseDownloadSize(String apkanalyzerOut) {
   final m = RegExp(
     r'^\s*(\d+)\s*$',
@@ -96,7 +97,8 @@ int? parseDownloadSize(String apkanalyzerOut) {
 }
 
 /// Diferença de `fileBytes` de cada host contra o `baseline` (o próprio
-/// `baseline` fica de fora). Sem `baseline` → [StateError].
+/// `baseline` fica de fora); deltas de download, lib e dex saem dos [ApkSize]
+/// quando o relatório precisar. Sem `baseline` → [StateError].
 Map<String, int> apkDeltas(Map<String, ApkSize> byHost) {
   final base = byHost['baseline'];
   if (base == null) throw StateError('apkDeltas: host "baseline" ausente');

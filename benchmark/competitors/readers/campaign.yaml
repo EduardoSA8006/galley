@@ -14,11 +14,14 @@ readers:
     paginated: true
     scroll: true
     persistsPosition: false
+    # Renderer de WebView isolado (u0_i*): a memória sem ele é inválida ('sem-renderer').
+    webviewRenderer: true
   - id: flutter_readium
     version: 0.10.2
     paginated: true
     scroll: true
     persistsPosition: false
+    webviewRenderer: true # WebView dentro do navigator
     # Grupos Maven cujas versões resolvidas o `build` grava em builds/<id>.json.
     nativeDependencies: [org.readium.kotlin-toolkit]
   - id: epub_view

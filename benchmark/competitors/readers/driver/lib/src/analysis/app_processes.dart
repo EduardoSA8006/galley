@@ -9,45 +9,104 @@
 
 import 'meminfo.dart';
 
-/// Pids do app [package]. [ps] é a saída de `ps -A -o USER,PID,PPID,NAME`
-/// (colunas lidas pelo cabeçalho), [activityProcesses] a de
-/// `dumpsys activity processes` e [services] a de `dumpsys activity services`.
+/// Pids do app, separados em próprios e isolados (renderer).
+final class AppPids {
+  const AppPids({required this.own, required this.isolated});
+
+  final Set<int> own;
+  final Set<int> isolated;
+
+  Set<int> get all => {...own, ...isolated};
+}
+
+/// Pids do app [package] (próprios + isolados atribuídos). [ps] é a saída de
+/// `ps -A -o USER,PID,PPID,NAME` (colunas lidas pelo cabeçalho),
+/// [activityProcesses] a de `dumpsys activity processes` e [services] a de
+/// `dumpsys activity services`.
+///
+/// Falha alto em vez de omitir o renderer em silêncio ([FormatException]):
+/// - [services] sem nenhum bloco `ServiceRecord` (formato não reconhecido);
+/// - com [expectRenderer], há isolados (`u0_i*`) no `ps` e nenhum foi ligado
+///   ao app. Leitores sem WebView passam `expectRenderer: false`, pois isolados
+///   de outros apps são esperados.
 Set<int> appPids({
   required String package,
   required String ps,
   required String activityProcesses,
   required String services,
+  bool expectRenderer = true,
+}) => appPidsDetailed(
+  package: package,
+  ps: ps,
+  activityProcesses: activityProcesses,
+  services: services,
+  expectRenderer: expectRenderer,
+).all;
+
+/// Como [appPids], mantendo a separação própria/isolada.
+AppPids appPidsDetailed({
+  required String package,
+  required String ps,
+  required String activityProcesses,
+  required String services,
+  bool expectRenderer = true,
 }) {
   bool isOwn(String name) => name == package || name.startsWith('$package:');
 
   final own = <int>{};
-  final isolated = <int>{};
+  final isolatedInPs = <int>{};
+  final inPs = <int>{};
   for (final p in _parsePs(ps)) {
+    inPs.add(p.pid);
     if (isOwn(p.name)) {
       own.add(p.pid);
     } else if (RegExp(r'^u\d+_i\d+$').hasMatch(p.user)) {
-      isolated.add(p.pid);
+      isolatedInPs.add(p.pid);
     }
   }
-  // `ProcessRecord{hash pid:nome/uid}`: o processo do pacote também aparece aqui.
+  // `ProcessRecord{hash pid:nome/uid}`: o processo do pacote também aparece
+  // aqui; só vale se ainda estiver no `ps` (registro em cache pode estar morto).
   final record = RegExp(r'ProcessRecord\{\w+ (\d+):([^/}\s]+)');
   for (final m in record.allMatches(activityProcesses)) {
-    if (isOwn(m.group(2)!)) own.add(int.parse(m.group(1)!));
+    final pid = int.parse(m.group(1)!);
+    if (isOwn(m.group(2)!) && inPs.contains(pid)) own.add(pid);
   }
 
-  final result = {...own};
-  for (final block in _serviceBlocks(services)) {
+  final blocks = _serviceBlocks(services);
+  if (blocks.isEmpty) {
+    throw FormatException(
+      'dumpsys activity services sem nenhum ServiceRecord',
+      services,
+    );
+  }
+  final isolated = <int>{};
+  for (final block in blocks) {
     final app = RegExp(r'\bapp=ProcessRecord\{\w+ (\d+):').firstMatch(block);
     if (app == null) continue;
     final pid = int.parse(app.group(1)!);
-    if (!isolated.contains(pid)) continue;
+    if (!isolatedInPs.contains(pid)) continue;
     final clients = RegExp(
       r'Client AppBindRecord\{\w+ ProcessRecord\{\w+ (\d+):',
     ).allMatches(block).map((m) => int.parse(m.group(1)!));
-    if (clients.any(own.contains)) result.add(pid);
+    if (clients.any(own.contains)) isolated.add(pid);
   }
-  return result;
+  if (expectRenderer && isolatedInPs.isNotEmpty && isolated.isEmpty) {
+    throw FormatException(
+      'há processos isolados no ps (${(isolatedInPs.toList()..sort())}) e '
+      'nenhum foi ligado ao app $package pelo dumpsys activity services',
+      services,
+    );
+  }
+  return AppPids(own: own, isolated: isolated);
 }
+
+/// Motivo de invalidar a amostra de memória, ou `null` se vale. Um leitor que
+/// espera renderer de WebView (`ReaderSpec.webviewRenderer`) sem nenhum
+/// isolado atribuído → `'sem-renderer'` (contaria a menos, spec §10.8).
+String? memoryInvalidReason({
+  required bool expectsRenderer,
+  required AppPids pids,
+}) => expectsRenderer && pids.isolated.isEmpty ? 'sem-renderer' : null;
 
 typedef _PsRow = ({String user, int pid, String name});
 
@@ -90,12 +149,13 @@ final class AppMemory {
 
   final Map<int, MemInfo> byPid;
 
+  /// Valor principal: `TOTAL PSS` somado em todos os processos (já inclui o
+  /// swap; ver `meminfo.dart`).
   int get totalPssKb => byPid.values.fold(0, (a, m) => a + m.totalPssKb);
+
+  /// Só informativo; não entra no valor principal.
   int get totalSwapPssKb =>
       byPid.values.fold(0, (a, m) => a + m.totalSwapPssKb);
-
-  /// Valor principal: PSS + Swap PSS somados em todos os processos.
-  int get pssPlusSwapKb => totalPssKb + totalSwapPssKb;
 }
 
 /// Soma [byPid]. Se as chaves diferem de [expectedPids] (processo reiniciado

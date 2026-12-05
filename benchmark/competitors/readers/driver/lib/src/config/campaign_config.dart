@@ -47,6 +47,7 @@ final class ReaderSpec {
     required this.paginated,
     required this.scroll,
     required this.persistsPosition,
+    this.webviewRenderer = false,
     this.enabled = true,
     this.disabledReason,
     this.nativeDependencies = const [],
@@ -61,6 +62,11 @@ final class ReaderSpec {
   /// O leitor grava a posição de leitura no próprio armazenamento (o `pm clear`
   /// da Task 17 só roda nesses).
   final bool persistsPosition;
+
+  /// O leitor usa WebView e, portanto, tem processo renderer isolado que a
+  /// memória deve atribuir ao app; sem ele a amostra é inválida
+  /// (`sem-renderer`, spec §10.8).
+  final bool webviewRenderer;
 
   /// `false` = não compilou (Task 12): pulado pelo agendador, `notApplicable`
   /// no relatório.
@@ -322,6 +328,7 @@ final class CampaignConfig {
           paginated: n.boolean('paginated'),
           scroll: n.boolean('scroll'),
           persistsPosition: n.boolean('persistsPosition'),
+          webviewRenderer: n.boolOr('webviewRenderer', false),
           enabled: enabled,
           disabledReason: reason,
           nativeDependencies: List.unmodifiable(

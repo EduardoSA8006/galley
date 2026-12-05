@@ -49,6 +49,19 @@ void main() {
     }
   });
 
+  test('webviewRenderer: só os leitores com WebView', () {
+    expect(
+      {for (final r in cfg.readers) r.id: r.webviewRenderer},
+      {
+        'galley': false,
+        'flutter_epub_viewer': true,
+        'flutter_readium': true,
+        'epub_view': false,
+        'cosmos_epub': false,
+      },
+    );
+  });
+
   test('cenários da §10.9', () {
     expect(cfg.scenarios[Scenario.a]!.withBaseline, isTrue);
     expect(cfg.scenarios[Scenario.c]!.withBaseline, isFalse);
