@@ -1,0 +1,186 @@
+import 'dart:io';
+
+import 'package:galley_bench_readers/src/analysis/ink.dart';
+import 'package:galley_bench_readers/src/device/adb.dart';
+import 'package:galley_bench_readers/src/device/device.dart';
+import 'package:test/test.dart';
+
+import '../support/fake_clock.dart';
+
+/// `ProcessRunner` falso: grava os argumentos e devolve as saídas em ordem.
+final class FakeRunner {
+  FakeRunner(this.outputs);
+
+  final List<String> outputs;
+  final List<List<String>> calls = [];
+
+  Future<ProcessResult> call(
+    String exe,
+    List<String> args, {
+    String? workingDirectory,
+  }) async {
+    calls.add([exe, ...args]);
+    if (outputs.isEmpty) throw StateError('sem saída roteirizada');
+    return ProcessResult(1, 0, outputs.removeAt(0), '');
+  }
+
+  /// O comando passado ao `adb shell` em cada chamada.
+  List<String> get shellCommands => [
+    for (final c in calls)
+      if (c.contains('shell')) c[c.indexOf('shell') + 1],
+  ];
+}
+
+void main() {
+  const pkg = 'online.eduardoalves.galleybench.galley';
+  const ns = 1796430269699846352;
+
+  AdbDevice device(FakeRunner r) => AdbDevice(
+    Adb(serial: '192.168.28.142:36215', run: r.call),
+    clock: FakeClock(),
+  );
+
+  test(
+    'start monta o am start exato, devolve o deviceNs e lê TotalTime',
+    () async {
+      final r = FakeRunner([
+        '$ns\n'
+            'Starting: Intent { cmp=$pkg/.MainActivity (has extras) }\n'
+            'Status: ok\nLaunchState: COLD\nActivity: $pkg/.MainActivity\n'
+            'TotalTime: 812\nWaitTime: 815\nComplete\n',
+      ]);
+      final s = await device(r)
+          .start(pkg, book: 'small', mode: 'paginated', autoOpen: true);
+      expect(r.calls.single.take(4), [
+        'adb',
+        '-s',
+        '192.168.28.142:36215',
+        'shell',
+      ]);
+      expect(
+        r.shellCommands.single,
+        'date +%s%N; am start -W -n $pkg/.MainActivity --es book small '
+        '--es mode paginated --ez autoOpen true',
+      );
+      expect(
+        AdbDevice.amStartCommand(
+          pkg,
+          book: 'small',
+          mode: 'paginated',
+          autoOpen: true,
+        ),
+        'am start -W -n online.eduardoalves.galleybench.galley/.MainActivity '
+        '--es book small --es mode paginated --ez autoOpen true',
+      );
+      expect(s.deviceNs, ns);
+      expect(s.amStartTotalMs, 812);
+    },
+  );
+
+  test('start em blank não passa livro', () {
+    expect(
+      AdbDevice.amStartCommand(pkg, mode: 'blank'),
+      'am start -W -n $pkg/.MainActivity --es mode blank --ez autoOpen false',
+    );
+  });
+
+  test('press(540, 2200) monta input swipe 540 2200 540 2200 80', () async {
+    final r = FakeRunner(['$ns\n']);
+    expect(await device(r).press(540, 2200), ns);
+    expect(
+      r.shellCommands.single,
+      'date +%s%N; input swipe 540 2200 540 2200 80',
+    );
+  });
+
+  test('syncPress grava o instante antes e depois na mesma chamada', () async {
+    final r = FakeRunner(['$ns\n${ns + 180000000}\n']);
+    final s = await device(r).syncPress(540, 300);
+    expect(
+      r.shellCommands.single,
+      'date +%s%N; input swipe 540 300 540 300 80; date +%s%N',
+    );
+    expect(s.beforeNs, ns);
+    expect(s.afterNs, ns + 180000000);
+    expect(s.uncertaintyMs, 180);
+    expect(s.events.map((e) => e.name), ['sync', 'syncAfter']);
+    // incerteza 180 + 2 quadros (33,34) → 214 + folga 200.
+    expect(s.pauseAfter(), const Duration(milliseconds: 414));
+    expect(s.holdBeforeEnd(3000), const Duration(milliseconds: 3414));
+  });
+
+  test('back e pid', () async {
+    final r = FakeRunner(['$ns\n', '12345 12399\n', '']);
+    final d = device(r);
+    expect(await d.back(), ns);
+    expect(await d.pid(pkg), 12345);
+    expect(await d.pid(pkg), isNull);
+    expect(r.shellCommands, [
+      'date +%s%N; input keyevent 4',
+      'pidof $pkg || true',
+      'pidof $pkg || true',
+    ]);
+  });
+
+  test('roiHash sonda o cabeçalho e lê só as linhas da ROI', () async {
+    final r = FakeRunner([
+      'Physical size: 1080x2408\n10402576\n',
+      'd41d8cd98f00b204e9800998ecf8427e  -\n',
+      '0cc175b9c0f1b6a831c399e269772661  -\n',
+    ]);
+    final d = device(r);
+    const roi = Rect(0, 70, 1080, 2296);
+    expect(await d.roiHash(roi), 'd41d8cd98f00b204e9800998ecf8427e');
+    expect(await d.roiHash(roi), '0cc175b9c0f1b6a831c399e269772661');
+    // Cabeçalho de 16 bytes; linha 70 começa em 16 + 70 × 1080 × 4.
+    expect(r.shellCommands, [
+      'wm size; screencap | wc -c',
+      'screencap | tail -c +302417 | head -c 9918720 | md5sum',
+      'screencap | tail -c +302417 | head -c 9918720 | md5sum',
+    ]);
+  });
+
+  test(
+    'pm clear, force-stop e uninstall recusam pacote fora do comparativo',
+    () async {
+      final d = device(FakeRunner([]));
+      expect(() => d.pmClear('com.whatsapp'), throwsArgumentError);
+      expect(() => d.forceStop('com.whatsapp'), throwsArgumentError);
+      expect(() => d.uninstall('com.whatsapp'), throwsArgumentError);
+      expect(() => d.start('com.whatsapp', mode: 'blank'), throwsArgumentError);
+    },
+  );
+
+  test('pmClear confere o Success', () async {
+    final r = FakeRunner(['Success\n']);
+    await device(r).pmClear(pkg);
+    expect(r.shellCommands.single, 'pm clear $pkg');
+  });
+
+  test('código de saída diferente de 0 lança AdbFailure', () async {
+    final adb = Adb(
+      run: (exe, args, {workingDirectory}) async =>
+          ProcessResult(1, 1, '', 'error: no devices'),
+    );
+    expect(() => adb.shell('true'), throwsA(isA<AdbFailure>()));
+  });
+
+  test('parseEventLog lê o log do gestures.sh e ignora o resto', () {
+    final ev = parseEventLog(
+      'kind turn\ngesture-0 1796430360803646672\nmarker-denied\n'
+      'gesture-1 1796430361168820941\n',
+    );
+    expect(ev.map((e) => e.name), ['gesture-0', 'gesture-1']);
+    expect(ev.last.deviceNs, 1796430361168820941);
+  });
+
+  test('parseBattery', () {
+    final b = parseBattery(
+      '  AC powered: false\n  USB powered: true\n  Wireless powered: false\n'
+      '  level: 69\n  scale: 100\n  temperature: 323\n',
+    );
+    expect(b.levelPct, 69);
+    expect(b.tempC, closeTo(32.3, 1e-9));
+    expect(b.plugged, ['usb']);
+  });
+}

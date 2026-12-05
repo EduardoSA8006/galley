@@ -1,16 +1,87 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
+
+import '../analysis/ink.dart' show Rect;
+import '../config/campaign_config.dart';
+import '../data/campaign_info.dart';
+import '../device/conditions.dart';
+import '../device/device.dart';
+import '../device/thermal_gate.dart';
+import '../paths.dart';
+import 'campaign_command.dart' show expectedDevice;
+import 'command_failure.dart';
+import 'device_options.dart';
+
+/// Confere se uma ferramenta do PC está disponível.
+typedef ToolCheck = Future<bool> Function(String tool);
+
+/// Ferramentas do PC que a campanha usa.
+const List<String> requiredTools = [
+  'adb',
+  'ffmpeg',
+  'ffprobe',
+  'apkanalyzer',
+  'trace_processor_shell',
+];
+
+/// O que só a interface do One UI faz e o `doctor` não confere (anunciado ao
+/// usuário antes da primeira sessão de medição). RAM Plus, "Proteger
+/// bateria" e economia de energia o `doctor` lê pelo adb (ver [runDoctor]).
+const List<String> oneUiManualChecks = [
+  'hosts em "Apps que nunca hibernam" (Bateria > Limites de uso em segundo '
+      'plano)',
+  'atualização automática da Galaxy Store e da Play Store desligadas',
+  'bateria adaptativa e "Otimização automática" desligadas (Assistência do '
+      'aparelho)',
+];
 
 /// Confere aparelho, condições e ferramentas; grava a sessão.
-///
-/// Esqueleto: a implementação chega na Task 16.
 final class DoctorCommand extends Command<int> {
-  DoctorCommand() {
-    argParser.addOption(
-      'campaign',
-      help: 'Campanha (pasta em results/).',
-      mandatory: true,
-    );
+  /// [root] é a pasta `readers/`; [device] e [tools] substituem o aparelho e
+  /// as ferramentas (testes).
+  DoctorCommand({
+    this._root,
+    this._device,
+    this._tools,
+    this._transport,
+    Clock? clock,
+  }) : _clock = clock ?? const SystemClock() {
+    argParser
+      ..addOption(
+        'campaign',
+        help: 'Campanha (pasta em results/).',
+        mandatory: true,
+      )
+      ..addFlag(
+        'restore',
+        negatable: false,
+        help: 'Restaura as configurações da última sessão aberta.',
+      )
+      ..addOption(
+        'session-kind',
+        allowed: ['usb', 'wifi'],
+        help:
+            'usb (medição válida) ou wifi (compilar e sondar); padrão: o '
+            'transporte do adb.',
+      )
+      ..addOption(
+        'rest-minutes',
+        defaultsTo: '0',
+        help:
+            'Mede a temperatura de repouso da sessão por N minutos '
+            '(10 na campanha; 0 = não mede).',
+      );
+    addSerialOption(argParser);
   }
+
+  final Directory? _root;
+  final Device Function()? _device;
+  final ToolCheck? _tools;
+  final String? _transport;
+  final Clock _clock;
 
   @override
   String get name => 'doctor';
@@ -20,5 +91,441 @@ final class DoctorCommand extends Command<int> {
       'Confere aparelho, condições e ferramentas; grava a sessão.';
 
   @override
-  Future<int> run() => throw UnimplementedError('Task 16');
+  Future<int> run() async {
+    final args = argResults!;
+    final readers = (_root ?? readersRoot()).path;
+    final campaignDir = p.join(readers, 'results', args['campaign'] as String);
+    final Device d;
+    final String transport;
+    if (_device != null) {
+      d = _device();
+      transport = _transport ?? 'usb';
+    } else {
+      final adb = await adbDeviceFor(
+        args['serial'] as String?,
+        clock: _clock,
+        readersDir: readers,
+      );
+      d = adb;
+      transport = adb.adb.isWifi ? 'wifi' : 'usb';
+    }
+
+    if (args['restore'] as bool) {
+      final diff = await runRestore(
+        d: d,
+        campaignDir: campaignDir,
+        say: stdout.writeln,
+      );
+      return diff.planKeys.isEmpty ? 0 : 1;
+    }
+
+    final out = await runDoctor(
+      d: d,
+      campaignDir: campaignDir,
+      cfg: CampaignConfig.load(p.join(readers, 'campaign.yaml')),
+      kind: (args['session-kind'] as String?) ?? transport,
+      transport: transport,
+      tools: _tools ?? (t) => defaultToolCheck(t, readers),
+      clock: _clock,
+      restMinutes: int.parse(args['rest-minutes'] as String),
+      say: stdout.writeln,
+    );
+    return out.failures.isEmpty ? 0 : 1;
+  }
+}
+
+/// Procura [tool] no `PATH` (e o `apkanalyzer` no SDK, o
+/// `trace_processor_shell` no `.tools/` do driver).
+Future<bool> defaultToolCheck(String tool, String readersDir) async {
+  if (tool == 'trace_processor_shell') {
+    final tools = Directory(p.join(readersDir, '.tools'));
+    if (tools.existsSync() &&
+        tools.listSync().any(
+          (f) => p.basename(f.path).startsWith('trace_processor_shell'),
+        )) {
+      return true;
+    }
+  }
+  if (tool == 'apkanalyzer') {
+    final sdk =
+        Platform.environment['ANDROID_HOME'] ??
+        Platform.environment['ANDROID_SDK_ROOT'];
+    if (sdk != null &&
+        File(p.join(sdk, 'cmdline-tools', 'latest', 'bin', 'apkanalyzer'))
+            .existsSync()) {
+      return true;
+    }
+  }
+  final r = await Process.run('which', [tool]);
+  return r.exitCode == 0;
+}
+
+/// Barras de sistema lidas dos insets do `dumpsys window`: fundo da barra de
+/// status e topo da de navegação (sem ela, [screenHeight]).
+({int statusBottom, int navTop}) parseSystemBars(
+  String dumpsysWindow, {
+  required int screenHeight,
+}) {
+  var status = 0;
+  var nav = screenHeight;
+  final re = RegExp(
+    r'InsetsSource id=\S+ type=(statusBars|navigationBars) '
+    r'frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\] visible=true',
+  );
+  for (final m in re.allMatches(dumpsysWindow)) {
+    final top = int.parse(m.group(3)!);
+    final bottom = int.parse(m.group(5)!);
+    if (m.group(1) == 'statusBars') {
+      if (bottom > status) status = bottom;
+    } else if (top > 0 && top < nav) {
+      nav = top;
+    }
+  }
+  return (statusBottom: status, navTop: nav);
+}
+
+/// `wm size` → (largura, altura) físicas.
+({int width, int height}) parseWmSize(String out) {
+  final m = RegExp(r'Physical size:\s*(\d+)x(\d+)').firstMatch(out);
+  if (m == null) throw FormatException('wm size inesperado', out);
+  return (width: int.parse(m.group(1)!), height: int.parse(m.group(2)!));
+}
+
+/// A tela fora das barras de sistema (onde o relógio não muda nada).
+Future<Rect> screenOutsideBars(Device d) async {
+  final size = parseWmSize(await d.shell('wm size'));
+  final bars = parseSystemBars(
+    await d.shell('dumpsys window'),
+    screenHeight: size.height,
+  );
+  return Rect(
+    0,
+    bars.statusBottom,
+    size.width,
+    bars.navTop - bars.statusBottom,
+  );
+}
+
+/// Resultado do [runDoctor].
+final class DoctorOutcome {
+  const DoctorOutcome({
+    required this.session,
+    required this.failures,
+    required this.warnings,
+    required this.manual,
+  });
+
+  final int session;
+  final List<String> failures;
+  final List<String> warnings;
+  final List<String> manual;
+}
+
+Map<String, Object?> _readJson(String path) =>
+    (jsonDecode(File(path).readAsStringSync()) as Map).cast<String, Object?>();
+
+void _writeJson(String path, Object? value) {
+  File(path).parent.createSync(recursive: true);
+  File(
+    path,
+  ).writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(value)}\n');
+}
+
+/// Abre a sessão `sessions.length + 1` em [campaignDir], grava condições e
+/// configurações em `sessions/<n>/`, aplica o [SettingsPlan] e confere as
+/// pré-condições da §9. Recusa (sem tocar no aparelho) se o modelo não for o
+/// esperado. Falhas de pré-condição não lançam: vão em `failures` (o
+/// comando sai com 1), e as configurações continuam aplicadas até o
+/// `--restore`.
+Future<DoctorOutcome> runDoctor({
+  required Device d,
+  required String campaignDir,
+  required CampaignConfig cfg,
+  required String kind,
+  required String transport,
+  required ToolCheck tools,
+  required Clock clock,
+  int restMinutes = 0,
+  SettingsPlan plan = SettingsPlan.campaign,
+  void Function(String) say = _quiet,
+}) async {
+  final infoPath = p.join(campaignDir, 'campaign.json');
+  if (!File(infoPath).existsSync()) {
+    throw CommandFailure('$infoPath não existe; rode `campaign init` antes.');
+  }
+  final model = (await d.shell('getprop ro.product.model')).trim();
+  if (model != expectedDevice['model']) {
+    throw CommandFailure(
+      'Aparelho errado: $model (esperado ${expectedDevice['model']}).',
+    );
+  }
+
+  final failures = <String>[];
+  final warnings = <String>[];
+  for (final t in requiredTools) {
+    if (!await tools(t)) {
+      // O `trace_processor_shell` é baixado pelo próprio driver (Task 11).
+      (t == 'trace_processor_shell' ? warnings : failures).add(
+        'ferramenta ausente: $t',
+      );
+    }
+  }
+
+  final info = CampaignInfo.load(infoPath);
+  if (info.sessions.isNotEmpty) {
+    // Sessão anterior com ajustes aplicados e sem restauração: um novo
+    // instantâneo gravaria os valores da campanha como "originais".
+    final prev = p.join(campaignDir, 'sessions', '${info.sessions.last.n}');
+    if (File(p.join(prev, 'settings-before.json')).existsSync() &&
+        !File(p.join(prev, 'restore.json')).existsSync()) {
+      throw CommandFailure(
+        'A sessão ${info.sessions.last.n} ainda não foi restaurada; rode '
+        '`doctor --restore` antes de abrir outra.',
+      );
+    }
+  }
+  final n = info.sessions.length + 1;
+  final dir = p.join(campaignDir, 'sessions', '$n');
+  if (Directory(dir).existsSync()) {
+    throw CommandFailure('$dir já existe; campaign.json fora de sincronia.');
+  }
+  final startedAt = DateTime.now().toUtc();
+  info.addSession(SessionInfo(n: n, kind: kind, startedAt: startedAt));
+  info.save(infoPath);
+  say('Sessão $n ($kind) em $dir');
+
+  final conditions = await captureConditions(d);
+  _writeJson(p.join(dir, 'conditions.json'), conditions);
+  _writeJson(
+    p.join(dir, 'settings-list-before.json'),
+    await settingsFingerprint(d),
+  );
+  // O original vai para o disco antes de qualquer `put`.
+  final snapshot = await snapshotSettings(d, plan);
+  _writeJson(p.join(dir, 'settings-before.json'), snapshot);
+  try {
+    await applySettings(d, plan);
+  } catch (_) {
+    await restoreSettings(d, snapshot);
+    rethrow;
+  }
+  final notApplied = await settingsDifferingFrom(d, {
+    for (final e in plan.entries) e.id: e.value,
+  });
+  for (final k in notApplied) {
+    warnings.add('ajuste não aplicado: $k');
+  }
+
+  final battery = await d.battery();
+  if (battery.levelPct < cfg.thermal.minBatteryPct) {
+    failures.add(
+      'bateria ${battery.levelPct}% < ${cfg.thermal.minBatteryPct}%',
+    );
+  }
+  final airplane =
+      (await d.shell('settings get global airplane_mode_on')).trim() == '1';
+  final wifiOn = (await d.shell('settings get global wifi_on')).trim() != '0';
+  if (kind == 'usb') {
+    if (transport != 'usb') failures.add('sessão usb com adb por $transport');
+    if (!airplane) failures.add('modo avião desligado');
+    if (wifiOn) failures.add('Wi-Fi ligado');
+  } else if (transport != kind) {
+    warnings.add('sessão $kind com adb por $transport');
+  }
+  // Ajustes do One UI que o adb só lê (mudá-los é do usuário): falha numa
+  // sessão de medição, aviso numa de sondagem.
+  void oneUi(String m) => (kind == 'usb' ? failures : warnings).add(m);
+  final powerSaver =
+      (await d.shell('settings get global low_power')).trim() == '1';
+  if (powerSaver) oneUi('economia de energia ligada');
+  final ramPlus = (await d.shell('getprop persist.sys.zram.ram_expand_size'))
+      .trim();
+  if (ramPlus.isNotEmpty && ramPlus != '0') {
+    oneUi('RAM Plus ligada ($ramPlus MB; desligar pede reinício)');
+  }
+  final protect = RegExp(r'mProtectBatteryMode:\s*(\d+)')
+      .firstMatch(await d.shell('dumpsys battery'))
+      ?.group(1);
+  if (protect != null && protect != '0') oneUi('"Proteger bateria" ligado');
+
+  final thermalDump = await d.shell('dumpsys thermalservice');
+  final sensor = pickCpuSensor(thermalDump);
+  if (sensor == null) {
+    failures.add('nenhum sensor de CPU no HAL térmico');
+  } else {
+    info.device['cpuThermalSensor'] = sensor;
+    if (d is AdbDevice) d.cpuSensor = sensor;
+  }
+  final rest = await d.thermals();
+  final restFreq = {
+    for (final pol in rest.scalingByPolicy.keys)
+      pol: {
+        'scalingMaxFreqKhz': rest.scalingByPolicy[pol],
+        'cpuinfoMaxFreqKhz': rest.cpuinfoByPolicy[pol],
+      },
+  };
+  for (final pol in rest.scalingByPolicy.keys) {
+    if (rest.scalingByPolicy[pol]! < rest.cpuinfoByPolicy[pol]!) {
+      warnings.add(
+        '$pol: scaling_max_freq ${rest.scalingByPolicy[pol]} < '
+        'cpuinfo_max_freq ${rest.cpuinfoByPolicy[pol]} já em repouso',
+      );
+    }
+  }
+
+  // Tela inicial estática (F18e): fora das barras, duas capturas com 2 s.
+  await d.shell('input keyevent KEYCODE_WAKEUP; input keyevent KEYCODE_HOME');
+  await clock.delay(const Duration(milliseconds: 1500));
+  final homeRoi = await screenOutsideBars(d);
+  final h1 = await d.roiHash(homeRoi);
+  await clock.delay(const Duration(seconds: 2));
+  final h2 = await d.roiHash(homeRoi);
+  final homeStatic = h1 == h2;
+  if (!homeStatic) {
+    failures.add(
+      'tela inicial não está parada: deixe uma página vazia do launcher, '
+      'sem widgets, com papel de parede liso (o início frio e a sincronia '
+      'dependem disso)',
+    );
+  }
+
+  RestBaseline? restBaseline;
+  if (restMinutes > 0) {
+    say('Medindo o repouso por $restMinutes min…');
+    restBaseline = await measureBaseline(
+      d,
+      clock: clock,
+      duration: Duration(minutes: restMinutes),
+    );
+  }
+
+  final webview = RegExp(
+    r'Current WebView package \(name, version\): \(([^)]*)\)',
+  ).firstMatch('${conditions['webviewupdate']}')?.group(1);
+  final getprop = (conditions['getprop']! as Map).cast<String, Object?>();
+  final summary = <String, Object?>{
+    'transport': transport,
+    'model': model,
+    'android': getprop['ro.build.version.release'],
+    'fingerprint': getprop['ro.build.fingerprint'],
+    'webview': ?webview,
+    'batteryPct': battery.levelPct,
+    'plugged': battery.plugged,
+    'airplane': airplane,
+    'wifi': wifiOn,
+    'powerSaver': powerSaver,
+    'ramPlusMb': int.tryParse(ramPlus),
+    'protectBatteryMode': ?protect,
+    'cpuThermalSensor': ?sensor,
+    'restCpuFreq': restFreq,
+    restScalingMaxFreqKey: rest.scalingMaxFreqKhz,
+    'homeStatic': homeStatic,
+    'files': 'sessions/$n/',
+  };
+  _writeJson(p.join(dir, 'doctor.json'), {
+    'session': n,
+    'kind': kind,
+    'startedAt': startedAt.toIso8601String(),
+    'summary': summary,
+    'restReading': rest.toJson(),
+    'homeRoi': homeRoi.toJson(),
+    'settingsApplied': {for (final e in plan.entries) e.id: e.value},
+    'failures': failures,
+    'warnings': warnings,
+    'manual': oneUiManualChecks,
+  });
+  info.sessions[info.sessions.length - 1] = SessionInfo(
+    n: n,
+    kind: kind,
+    startedAt: startedAt,
+    rest: restBaseline,
+    conditions: summary,
+  );
+  info.save(infoPath);
+
+  for (final f in failures) {
+    say('FALHA: $f');
+  }
+  for (final w in warnings) {
+    say('aviso: $w');
+  }
+  say('Conferir à mão no One UI (o adb não alcança):');
+  for (final m in oneUiManualChecks) {
+    say('  - $m');
+  }
+  return DoctorOutcome(
+    session: n,
+    failures: failures,
+    warnings: warnings,
+    manual: oneUiManualChecks,
+  );
+}
+
+void _quiet(String _) {}
+
+/// Resultado do [runRestore].
+final class RestoreDiff {
+  const RestoreDiff({required this.planKeys, required this.otherKeys});
+
+  /// Chaves do plano que não voltaram ao original.
+  final List<String> planKeys;
+
+  /// Demais diferenças de `settings list` entre o começo da sessão e agora
+  /// (`+`/`-`/`~ <namespace>/<chave>`; chaves voláteis do sistema aparecem
+  /// aqui).
+  final List<String> otherKeys;
+}
+
+/// Restaura as configurações da última sessão de [campaignDir], confere que
+/// as chaves do plano voltaram e compara o `settings list` inteiro com o do
+/// começo; fecha a sessão (`endedAt`).
+Future<RestoreDiff> runRestore({
+  required Device d,
+  required String campaignDir,
+  void Function(String) say = _quiet,
+}) async {
+  final infoPath = p.join(campaignDir, 'campaign.json');
+  final info = CampaignInfo.load(infoPath);
+  if (info.sessions.isEmpty) {
+    throw const CommandFailure('Nenhuma sessão aberta para restaurar.');
+  }
+  final s = info.sessions.last;
+  final dir = p.join(campaignDir, 'sessions', '${s.n}');
+  final snapshot = _readJson(p.join(dir, 'settings-before.json'))
+      .cast<String, String?>();
+  await restoreSettings(d, snapshot);
+  final planKeys = await settingsDifferingFrom(d, snapshot);
+  final beforePath = p.join(dir, 'settings-list-before.json');
+  final otherKeys = File(beforePath).existsSync()
+      ? fingerprintDiff(
+          _readJson(beforePath).cast<String, String>(),
+          await settingsFingerprint(d),
+        )
+      : <String>[];
+  final endedAt = DateTime.now().toUtc();
+  _writeJson(p.join(dir, 'restore.json'), {
+    'restoredAt': endedAt.toIso8601String(),
+    'planKeysNotRestored': planKeys,
+    'settingsListDiff': otherKeys,
+  });
+  info.sessions[info.sessions.length - 1] = SessionInfo(
+    n: s.n,
+    kind: s.kind,
+    startedAt: s.startedAt,
+    endedAt: endedAt,
+    rest: s.rest,
+    conditions: s.conditions,
+  );
+  info.save(infoPath);
+  say('Sessão ${s.n} restaurada.');
+  for (final k in planKeys) {
+    say('FALHA: não voltou ao original: $k');
+  }
+  if (otherKeys.isNotEmpty) {
+    say('Outras diferenças no settings list (voláteis?):');
+    for (final k in otherKeys) {
+      say('  $k');
+    }
+  }
+  return RestoreDiff(planKeys: planKeys, otherKeys: otherKeys);
 }

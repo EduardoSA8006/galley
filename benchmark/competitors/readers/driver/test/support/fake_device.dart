@@ -1,0 +1,218 @@
+import 'dart:collection';
+
+import 'package:galley_bench_readers/src/analysis/ink.dart';
+import 'package:galley_bench_readers/src/analysis/timeline.dart';
+import 'package:galley_bench_readers/src/device/device.dart';
+
+import 'fake_clock.dart';
+
+/// Dublê do aparelho (F2): grava cada chamada em [log] (o comando `adb shell`
+/// equivalente, em ordem) e devolve saídas roteirizadas por fila; fila vazia
+/// lança [StateError]. A Task 17 só acrescenta filas.
+final class FakeDevice implements Device {
+  FakeDevice({this.clock});
+
+  /// Com relógio, o `deviceNs` acompanha `clock.nowMs()` (e cresce sempre).
+  final FakeClock? clock;
+
+  final List<String> log = [];
+
+  final Queue<String> roiHashes = Queue();
+  final Queue<int?> pids = Queue();
+  final Queue<ThermalReading> thermalReadings = Queue();
+  final Queue<String> meminfos = Queue();
+  final Queue<Battery> batteries = Queue();
+  final Queue<AppProcessesDump> appProcessDumps = Queue();
+  final Queue<String> procStats = Queue();
+  final Queue<int> amStartTotals = Queue();
+
+  /// Respostas do [shell] pelo prefixo do comando (o primeiro que casa):
+  /// `String` ou `String Function(String comando)`.
+  final Map<String, Object> shellReplies = {};
+
+  /// Resposta para comando sem prefixo em [shellReplies]; `null` = lança.
+  String? shellFallback;
+
+  /// Pedidos de [roiHash], em ordem.
+  final List<Rect> roiRequests = [];
+
+  int _lastNs = 1000000000000;
+
+  /// Instante do aparelho: crescente e, com [clock], ≥ `nowMs × 10⁶`.
+  int nextNs() {
+    final fromClock = (clock?.nowMs() ?? 0) * 1000000;
+    _lastNs = fromClock > _lastNs ? fromClock : _lastNs + 1000;
+    return _lastNs;
+  }
+
+  T _take<T>(Queue<T> q, String what) {
+    if (q.isEmpty) throw StateError('FakeDevice: fila "$what" acabou');
+    return q.removeFirst();
+  }
+
+  @override
+  Future<String> shell(String command) async {
+    log.add(command);
+    for (final e in shellReplies.entries) {
+      if (command.startsWith(e.key)) {
+        final v = e.value;
+        return v is String ? v : (v as String Function(String))(command);
+      }
+    }
+    final f = shellFallback;
+    if (f != null) return f;
+    throw StateError('FakeDevice: sem resposta para "$command"');
+  }
+
+  @override
+  Future<void> push(String local, String remote) async =>
+      log.add('push $local $remote');
+
+  @override
+  Future<void> pull(String remote, String local) async =>
+      log.add('pull $remote $local');
+
+  @override
+  Future<void> install(String apk) async => log.add('install -r $apk');
+
+  @override
+  Future<void> uninstall(String pkg) async => log.add('uninstall $pkg');
+
+  @override
+  Future<void> forceStop(String pkg) async => log.add('am force-stop $pkg');
+
+  @override
+  Future<void> pmClear(String pkg) async => log.add('pm clear $pkg');
+
+  @override
+  Future<AmStart> start(
+    String pkg, {
+    String? book,
+    required String mode,
+    bool autoOpen = false,
+  }) async {
+    final ns = nextNs();
+    log.add(
+      AdbDevice.amStartCommand(pkg, book: book, mode: mode, autoOpen: autoOpen),
+    );
+    return (
+      deviceNs: ns,
+      amStartTotalMs: amStartTotals.isEmpty ? 0 : amStartTotals.removeFirst(),
+    );
+  }
+
+  @override
+  Future<int> press(int x, int y, {int ms = 80}) async {
+    final ns = nextNs();
+    log.add('input swipe $x $y $x $y $ms');
+    return ns;
+  }
+
+  @override
+  Future<SyncStamp> syncPress(int x, int y, {int ms = 80}) async {
+    final before = nextNs();
+    log.add('input swipe $x $y $x $y $ms');
+    return SyncStamp(before, nextNs());
+  }
+
+  @override
+  Future<int> back() async {
+    final ns = nextNs();
+    log.add('input keyevent 4');
+    return ns;
+  }
+
+  @override
+  Future<int?> pid(String pkg) async {
+    log.add('pidof $pkg');
+    return _take(pids, 'pid');
+  }
+
+  @override
+  Future<int> startScreenrecord(
+    String name, {
+    String size = '540x1204',
+    int bitRate = 8000000,
+  }) async {
+    final ns = nextNs();
+    log.add('screenrecord --size $size --bit-rate $bitRate $name');
+    return ns;
+  }
+
+  @override
+  Future<({int deviceNs, String file})> stopScreenrecord(
+    String localDir,
+  ) async {
+    final ns = nextNs();
+    log.add('kill -INT screenrecord');
+    return (deviceNs: ns, file: '$localDir/screenrecord.mp4');
+  }
+
+  @override
+  Future<int> startPerfetto(String configLocal, String name) async {
+    final ns = nextNs();
+    log.add('perfetto $configLocal $name');
+    return ns;
+  }
+
+  @override
+  Future<({int deviceNs, String file})> stopPerfetto(String localDir) async {
+    final ns = nextNs();
+    log.add('kill -TERM perfetto');
+    return (deviceNs: ns, file: '$localDir/trace.pftrace');
+  }
+
+  @override
+  Future<List<TimelineEvent>> runGestureScript(GestureScriptArgs a) async {
+    log.add('sh $deviceBenchDir/gestures.sh ${a.argv.join(' ')}');
+    return [
+      for (var i = 0; i < a.count; i++) TimelineEvent('gesture-$i', nextNs()),
+    ];
+  }
+
+  @override
+  Future<({int deviceNs, String dump})> meminfo(int pid) async {
+    final ns = nextNs();
+    log.add('dumpsys meminfo $pid');
+    return (deviceNs: ns, dump: _take(meminfos, 'meminfo'));
+  }
+
+  @override
+  Future<AppProcessesDump> appProcesses(String pkg) async {
+    log.add('appProcesses $pkg');
+    return _take(appProcessDumps, 'appProcesses');
+  }
+
+  @override
+  Future<String> procStat(int pid) async {
+    log.add('cat /proc/$pid/stat');
+    return _take(procStats, 'procStat');
+  }
+
+  @override
+  Future<ThermalReading> thermals() async {
+    log.add('thermals');
+    return _take(thermalReadings, 'thermals');
+  }
+
+  @override
+  Future<Battery> battery() async {
+    log.add('dumpsys battery');
+    return _take(batteries, 'battery');
+  }
+
+  @override
+  Future<String> screencap(String localPath) async {
+    log.add('screencap -p $localPath');
+    return localPath;
+  }
+
+  @override
+  Future<String> roiHash(Rect roiPx) async {
+    roiRequests.add(roiPx);
+    log.add(
+      'roiHash ${roiPx.left},${roiPx.top},${roiPx.width},${roiPx.height}',
+    );
+    return _take(roiHashes, 'roiHash');
+  }
+}

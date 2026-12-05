@@ -1,0 +1,280 @@
+// Condições do aparelho (§9.1): instantâneo gravado na sessão e ajustes
+// reversíveis (instantâneo antes, restauração depois).
+//
+// O aparelho é o celular pessoal do usuário: nada que identifique o aparelho
+// ou o usuário (serial, `android_id`, endereços, nomes de rede, contas, apps
+// instalados) vai para os arquivos da campanha, que são versionados.
+
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import '../config/campaign_config.dart' show hostPackagePrefix;
+import 'device.dart';
+
+/// Um ajuste `settings put <namespace> <key> <value>`.
+final class SettingSpec {
+  const SettingSpec(this.namespace, this.key, this.value);
+
+  /// `global`, `system` ou `secure`.
+  final String namespace;
+  final String key;
+  final String value;
+
+  /// Chave no instantâneo: `<namespace>/<key>`.
+  String get id => '$namespace/$key';
+}
+
+/// Os ajustes da §9.1 que o adb alcança.
+final class SettingsPlan {
+  const SettingsPlan(this.entries);
+
+  final List<SettingSpec> entries;
+
+  /// Plano da campanha. `stay_on_while_plugged_in 2` = `svc power stayon usb`
+  /// (a mesma chave que o `svc` grava, restaurável pelo instantâneo).
+  /// `zen_mode 1` = "Não perturbe" só prioridade; `ui_night_mode 1` = tema
+  /// claro (os dois aplicados por `cmd`, ver [settingCommand]). Brilho manual
+  /// e fixo; tela apagando só depois de 30 min.
+  static const SettingsPlan campaign = SettingsPlan([
+    SettingSpec('global', 'window_animation_scale', '0'),
+    SettingSpec('global', 'transition_animation_scale', '0'),
+    SettingSpec('global', 'animator_duration_scale', '1'),
+    SettingSpec('system', 'screen_brightness_mode', '0'),
+    SettingSpec('system', 'screen_brightness', '128'),
+    SettingSpec('system', 'screen_off_timeout', '1800000'),
+    SettingSpec('system', 'show_touches', '1'),
+    SettingSpec('global', 'zen_mode', '1'),
+    SettingSpec('secure', 'ui_night_mode', '1'),
+    SettingSpec('global', 'stay_on_while_plugged_in', '2'),
+  ]);
+}
+
+/// Aspas simples para o shell do aparelho.
+String shQuote(String s) => "'${s.replaceAll("'", r"'\''")}'";
+
+/// `cmd uimode night` por valor de `secure/ui_night_mode`.
+const Map<String, String> _uiModeByValue = {
+  '0': 'auto',
+  '1': 'no',
+  '2': 'yes',
+  '3': 'custom',
+};
+
+/// `cmd notification set_dnd` por valor de `global/zen_mode`.
+const Map<String, String> _dndByValue = {
+  '0': 'off',
+  '1': 'priority',
+  '2': 'none',
+  '3': 'alarms',
+};
+
+/// Comando que leva a chave [id] (`<namespace>/<key>`) ao valor [value]
+/// (`null` = a chave não existia → `settings delete`).
+///
+/// Duas chaves não aceitam `settings put` direto: o `ZenModeHelper` desfaz
+/// escrita externa em `global/zen_mode` (vai por `cmd notification set_dnd`)
+/// e `secure/ui_night_mode` só troca o tema na hora por `cmd uimode night`
+/// (que também grava a chave).
+String settingCommand(String id, String? value) {
+  final slash = id.indexOf('/');
+  final ns = id.substring(0, slash);
+  final key = id.substring(slash + 1);
+  if (value == null) return 'settings delete $ns $key';
+  if (id == 'secure/ui_night_mode' && _uiModeByValue.containsKey(value)) {
+    return 'cmd uimode night ${_uiModeByValue[value]}';
+  }
+  if (id == 'global/zen_mode' && _dndByValue.containsKey(value)) {
+    return 'cmd notification set_dnd ${_dndByValue[value]}';
+  }
+  return 'settings put $ns $key ${shQuote(value)}';
+}
+
+/// `settings get` de cada chave do plano → valor original (`null` = a chave
+/// não existia).
+Future<Map<String, String?>> snapshotSettings(
+  Device d,
+  SettingsPlan plan,
+) async {
+  final out = <String, String?>{};
+  for (final e in plan.entries) {
+    final v = (await d.shell('settings get ${e.namespace} ${e.key}')).trim();
+    out[e.id] = v == 'null' ? null : v;
+  }
+  return out;
+}
+
+/// Aplica o plano.
+Future<void> applySettings(Device d, SettingsPlan plan) async {
+  for (final e in plan.entries) {
+    await d.shell(settingCommand(e.id, e.value));
+  }
+}
+
+/// Devolve cada chave ao valor do instantâneo: o original, ou
+/// `settings delete` para a que não existia antes.
+Future<void> restoreSettings(Device d, Map<String, String?> snapshot) async {
+  for (final e in snapshot.entries) {
+    await d.shell(settingCommand(e.key, e.value));
+  }
+}
+
+/// Chaves do plano cujo valor atual difere do instantâneo (conferência da
+/// restauração).
+Future<List<String>> settingsDifferingFrom(
+  Device d,
+  Map<String, String?> snapshot,
+) async {
+  final out = <String>[];
+  for (final e in snapshot.entries) {
+    final slash = e.key.indexOf('/');
+    final v = (await d.shell(
+      'settings get ${e.key.substring(0, slash)} ${e.key.substring(slash + 1)}',
+    )).trim();
+    if ((v == 'null' ? null : v) != e.value) out.add('${e.key}=$v');
+  }
+  return out;
+}
+
+/// Chaves de `settings list` que identificam o aparelho ou o usuário.
+final RegExp _privateKey = RegExp(
+  r'(android_id|address|serial|token|account|ssid|name|imei|mac|location|'
+  r'lock|password|pin|wifi_.*config|enabled_input|default_input|assistant|'
+  r'notification_listeners|backup)',
+  caseSensitive: false,
+);
+
+/// Chaves de `settings list` que importam para a medição (§9.1).
+final RegExp _relevantKey = RegExp(
+  r'(animation|animator|brightness|screen_off|show_touches|zen_mode|'
+  r'night_mode|font_scale|display_density|stay_on|airplane|wifi_on|'
+  r'bluetooth_on|low_power|adaptive|power_sav|refresh_rate|accessibility|'
+  r'haptic|sound_effects|ram_expand|development_settings|adb_enabled|'
+  r'adb_wifi|auto_time|psm|battery|thermal|game|performance)',
+  caseSensitive: false,
+);
+
+/// `settings list <ns>` → mapa (linhas `chave=valor`).
+Map<String, String> parseSettingsList(String out) => {
+  for (final line in out.split('\n'))
+    if (line.contains('='))
+      line.substring(0, line.indexOf('=')).trim(): line
+          .substring(line.indexOf('=') + 1)
+          .trimRight(),
+};
+
+/// `settings list global|system|secure` inteiro, como
+/// `<namespace>/<chave>` → `sha256` do valor: compara antes e depois da
+/// restauração sem gravar valores privados.
+Future<Map<String, String>> settingsFingerprint(Device d) async {
+  final out = <String, String>{};
+  for (final ns in const ['global', 'system', 'secure']) {
+    final list = parseSettingsList(await d.shell('settings list $ns'));
+    for (final e in list.entries) {
+      out['$ns/${e.key}'] = sha256.convert(utf8.encode(e.value)).toString();
+    }
+  }
+  return out;
+}
+
+/// Diferenças entre dois [settingsFingerprint]: chaves novas, sumidas ou com
+/// valor trocado.
+List<String> fingerprintDiff(Map<String, String> a, Map<String, String> b) {
+  final keys = {...a.keys, ...b.keys}.toList()..sort();
+  return [
+    for (final k in keys)
+      if (!a.containsKey(k))
+        '+ $k'
+      else if (!b.containsKey(k))
+        '- $k'
+      else if (a[k] != b[k])
+        '~ $k',
+  ];
+}
+
+/// Linhas `chave=valor` de `getprop` (`[k]: [v]`).
+Map<String, String> parseGetprop(String out) => {
+  for (final m in RegExp(
+    r'^\[([^\]]+)\]: \[([^\]]*)\]',
+    multiLine: true,
+  ).allMatches(out))
+    m.group(1)!: m.group(2)!,
+};
+
+/// Propriedades que descrevem o aparelho e o software, sem identificá-lo.
+bool _relevantProp(String k) =>
+    !k.contains('serial') &&
+    (k.startsWith('ro.product.') ||
+        k.startsWith('ro.build.') ||
+        k.startsWith('ro.system.build.') ||
+        k.startsWith('ro.vendor.build.') ||
+        k.startsWith('ro.board.') ||
+        k.startsWith('ro.soc.') ||
+        k.startsWith('ro.hardware') ||
+        k.startsWith('ro.sf.') ||
+        k.startsWith('ro.surface_flinger.') ||
+        k.startsWith('ro.hwui.') ||
+        k.startsWith('debug.hwui.') ||
+        k.startsWith('dalvik.vm.') ||
+        k == 'ro.config.low_ram' ||
+        k == 'ro.zygote' ||
+        k == 'persist.sys.locale');
+
+/// Zonas térmicas: linhas `<zona> <tipo> <temp>`.
+Map<String, Map<String, String>> parseThermalZones(String out) => {
+  for (final line in out.split('\n'))
+    if (line.trim().split(RegExp(r'\s+')) case [
+      final zone,
+      final type,
+      final temp,
+    ])
+      zone: {'type': type, 'temp': temp},
+};
+
+/// Comando que lista as zonas térmicas (`<zona> <tipo> <temp>`).
+const String thermalZonesCommand =
+    r'for z in /sys/class/thermal/thermal_zone*; do '
+    r'echo ${z##*/} $(cat $z/type) $(cat $z/temp 2>/dev/null || echo -); done';
+
+/// Instantâneo das condições (§9.1) → JSON da sessão.
+///
+/// `ps -A` entra só como contagens e os processos dos hosts (os nomes dos
+/// apps do usuário ficam de fora); `settings list` só nas chaves relevantes.
+Future<Map<String, Object?>> captureConditions(Device d) async {
+  final props = parseGetprop(await d.shell('getprop'));
+  final settings = <String, Object?>{};
+  for (final ns in const ['global', 'system', 'secure']) {
+    final list = parseSettingsList(await d.shell('settings list $ns'));
+    settings[ns] = {
+      for (final e in list.entries)
+        if (_relevantKey.hasMatch(e.key) && !_privateKey.hasMatch(e.key))
+          e.key: e.value,
+    };
+  }
+  final ps = await d.shell('ps -A -o USER,NAME');
+  final psLines = ps.split('\n').skip(1).where((l) => l.trim().isNotEmpty);
+  return {
+    'capturedAt': DateTime.now().toUtc().toIso8601String(),
+    'getprop': {
+      for (final e in props.entries)
+        if (_relevantProp(e.key)) e.key: e.value,
+    },
+    'settings': settings,
+    'webviewupdate': await d.shell('dumpsys webviewupdate'),
+    'battery': await d.shell('dumpsys battery'),
+    'thermalservice': await d.shell('dumpsys thermalservice'),
+    'thermalZones': parseThermalZones(await d.shell(thermalZonesCommand)),
+    'meminfo': await d.shell('cat /proc/meminfo'),
+    'ps': {
+      'processes': psLines.length,
+      'appProcesses': psLines
+          .where((l) => RegExp(r'^u\d+_a\d+\s').hasMatch(l))
+          .length,
+      'benchProcesses': [
+        for (final l in psLines)
+          if (l.contains(hostPackagePrefix))
+            l.trim().split(RegExp(r'\s+')).last,
+      ],
+    },
+  };
+}
