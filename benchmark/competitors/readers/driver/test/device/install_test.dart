@@ -21,6 +21,33 @@ void main() {
 
   String sha(List<int> bytes) => sha256.convert(bytes).toString();
 
+  /// APKs e `<host>.json` de fixture para a ABI [abi] (o aparelho é 32 bits:
+  /// `armeabi-v7a`).
+  void writeHosts(String abi) {
+    for (final id in [
+      'baseline',
+      'galley',
+      'flutter_epub_viewer',
+      'flutter_readium',
+      'epub_view',
+      'cosmos_epub',
+    ]) {
+      final rel = 'build/app/outputs/flutter-apk/app-$abi-release.apk';
+      final bytes = utf8.encode('apk $id $abi');
+      File(p.join(hosts, id, rel))
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(bytes);
+      File(p.join(builds, '$id.json')).writeAsStringSync(
+        jsonEncode({
+          'host': id,
+          'ok': true,
+          'apk': rel,
+          'apkSha256': sha(bytes),
+        }),
+      );
+    }
+  }
+
   /// `campaign.yaml` real com `cosmos_epub` desabilitado.
   CampaignConfig config() {
     final yaml = File(campaignYamlPath()).readAsStringSync().replaceFirst(
@@ -46,32 +73,12 @@ void main() {
       File(p.join(books, '$id.epub')).writeAsBytesSync(bytes);
       bookSha[id] = sha(bytes);
     }
-    for (final id in [
-      'baseline',
-      'galley',
-      'flutter_epub_viewer',
-      'flutter_readium',
-      'epub_view',
-      'cosmos_epub',
-    ]) {
-      const rel = 'build/app/outputs/flutter-apk/app-arm64-v8a-release.apk';
-      final bytes = utf8.encode('apk $id');
-      File(p.join(hosts, id, rel))
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(bytes);
-      File(p.join(builds, '$id.json')).writeAsStringSync(
-        jsonEncode({
-          'host': id,
-          'ok': true,
-          'apk': rel,
-          'apkSha256': sha(bytes),
-        }),
-      );
-    }
+    writeHosts('armeabi-v7a');
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
   FakeDevice device() => FakeDevice()
+    ..shellReplies['getprop ro.product.cpu.abilist'] = 'armeabi-v7a,armeabi\n'
     ..shellReplies['test -d'] = 'ok\n'
     ..shellReplies['sha256sum'] = (String cmd) {
       final id = p.basenameWithoutExtension(cmd.split(' ').last);
@@ -146,6 +153,25 @@ void main() {
         throwsA(isA<CommandFailure>()),
       );
       expect(d.log, isEmpty);
+    },
+  );
+
+  test(
+    'APK arm64 num aparelho 32 bits → recusa antes de qualquer install',
+    () async {
+      writeHosts('arm64-v8a');
+      final d = device();
+      await expectLater(
+        install(d),
+        throwsA(
+          isA<CommandFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('arm64-v8a'),
+          ),
+        ),
+      );
+      expect(d.log.where((c) => c.startsWith('install')), isEmpty);
     },
   );
 

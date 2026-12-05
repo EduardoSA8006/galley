@@ -83,6 +83,34 @@ void main() {
     ]);
   });
 
+  test('id de leitor ou de livro fora do padrão → FormatException', () {
+    expect(
+      () => CampaignConfig.parse(
+        yaml.replaceFirst('- id: galley', "- id: 'galley; pm clear x'"),
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('readers[0].id'),
+        ),
+      ),
+    );
+    expect(
+      () => CampaignConfig.parse(
+        yaml.replaceFirst('- id: small', "- id: 'small book'"),
+      ),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('books[0].id'),
+        ),
+      ),
+    );
+    expect(benchPackagePattern.hasMatch('$hostPackagePrefix.galley'), isTrue);
+  });
+
   test('YAML sem thresholds.iouStable lança FormatException com o caminho', () {
     final broken = yaml.replaceFirst(
       RegExp(r'^  iouStable:.*\n', multiLine: true),

@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import 'package:galley_bench_readers/src/analysis/ink.dart';
 import 'package:galley_bench_readers/src/analysis/timeline.dart';
+import 'package:galley_bench_readers/src/device/adb.dart';
 import 'package:galley_bench_readers/src/device/device.dart';
 
 import 'fake_clock.dart';
@@ -16,6 +17,14 @@ final class FakeDevice implements Device {
   final FakeClock? clock;
 
   final List<String> log = [];
+
+  /// Arquivos no aparelho (caminho → conteúdo), mexidos pelos comandos
+  /// `cat <p> 2>/dev/null || true`, `rm -f <p>` e
+  /// `mkdir -p <dir> && printf '%s' <texto> > <p>` (o marcador de ajustes).
+  final Map<String, String> files = {};
+
+  @override
+  bool traceMarkerDenied = false;
 
   final Queue<String> roiHashes = Queue();
   final Queue<int?> pids = Queue();
@@ -50,9 +59,35 @@ final class FakeDevice implements Device {
     return q.removeFirst();
   }
 
+  static String _unquote(String q) => q.startsWith("'")
+      ? q.substring(1, q.length - 1).replaceAll(r"'\''", "'")
+      : q;
+
+  String? _fileCommand(String command) {
+    final cat = RegExp(r'^cat (\S+) 2>/dev/null \|\| true$')
+        .firstMatch(command);
+    if (cat != null) return files[cat.group(1)!] ?? '';
+    final rm = RegExp(r'^rm -f (\S+)$').firstMatch(command);
+    if (rm != null) {
+      files.remove(rm.group(1)!);
+      return '';
+    }
+    final write = RegExp(
+      r"^mkdir -p \S+ && printf '%s' (.*) > (\S+)$",
+      dotAll: true,
+    ).firstMatch(command);
+    if (write != null) {
+      files[write.group(2)!] = _unquote(write.group(1)!);
+      return '';
+    }
+    return null;
+  }
+
   @override
   Future<String> shell(String command) async {
     log.add(command);
+    final fileReply = _fileCommand(command);
+    if (fileReply != null) return fileReply;
     for (final e in shellReplies.entries) {
       if (command.startsWith(e.key)) {
         final v = e.value;
@@ -76,13 +111,16 @@ final class FakeDevice implements Device {
   Future<void> install(String apk) async => log.add('install -r $apk');
 
   @override
-  Future<void> uninstall(String pkg) async => log.add('uninstall $pkg');
+  Future<void> uninstall(String pkg) async =>
+      log.add('uninstall ${requireBenchPackage(pkg)}');
 
   @override
-  Future<void> forceStop(String pkg) async => log.add('am force-stop $pkg');
+  Future<void> forceStop(String pkg) async =>
+      log.add('am force-stop ${requireBenchPackage(pkg)}');
 
   @override
-  Future<void> pmClear(String pkg) async => log.add('pm clear $pkg');
+  Future<void> pmClear(String pkg) async =>
+      log.add('pm clear ${requireBenchPackage(pkg)}');
 
   @override
   Future<AmStart> start(

@@ -271,6 +271,17 @@ Future<DoctorOutcome> runDoctor({
     }
   }
 
+  // Trava autoritativa no aparelho: vale entre campanhas e sobrevive a
+  // `results/` apagado.
+  final marker = await readDeviceMarker(d);
+  if (marker != null) {
+    throw CommandFailure(
+      'O aparelho já tem ajustes de campanha aplicados (campanha '
+      '${marker['campaign']}, sessão ${marker['session']}; $deviceMarkerPath). '
+      'Rode `doctor --campaign ${marker['campaign']} --restore` antes.',
+    );
+  }
+
   final info = CampaignInfo.load(infoPath);
   if (info.sessions.isNotEmpty) {
     // Sessão anterior com ajustes aplicados e sem restauração: um novo
@@ -303,12 +314,68 @@ Future<DoctorOutcome> runDoctor({
   // O original vai para o disco antes de qualquer `put`.
   final snapshot = await snapshotSettings(d, plan);
   _writeJson(p.join(dir, 'settings-before.json'), snapshot);
+  await writeDeviceMarker(d, {
+    'campaign': p.basename(campaignDir),
+    'session': n,
+    'createdAt': startedAt.toIso8601String(),
+    'snapshot': snapshot,
+  });
   try {
     await applySettings(d, plan);
   } catch (_) {
     await restoreSettings(d, snapshot);
+    if ((await settingsDifferingFrom(d, snapshot)).isEmpty) {
+      await deleteDeviceMarker(d);
+    }
     rethrow;
   }
+  try {
+    return await _afterApply(
+      d: d,
+      dir: dir,
+      n: n,
+      kind: kind,
+      transport: transport,
+      model: model,
+      startedAt: startedAt,
+      info: info,
+      infoPath: infoPath,
+      cfg: cfg,
+      plan: plan,
+      clock: clock,
+      restMinutes: restMinutes,
+      conditions: conditions,
+      failures: failures,
+      warnings: warnings,
+      say: say,
+    );
+  } finally {
+    say(
+      'Ajustes da campanha APLICADOS no aparelho; ao fim da sessão rode '
+      '`doctor --campaign ${p.basename(campaignDir)} --restore`.',
+    );
+  }
+}
+
+Future<DoctorOutcome> _afterApply({
+  required Device d,
+  required String dir,
+  required int n,
+  required String kind,
+  required String transport,
+  required String model,
+  required DateTime startedAt,
+  required CampaignInfo info,
+  required String infoPath,
+  required CampaignConfig cfg,
+  required SettingsPlan plan,
+  required Clock clock,
+  required int restMinutes,
+  required Map<String, Object?> conditions,
+  required List<String> failures,
+  required List<String> warnings,
+  required void Function(String) say,
+}) async {
   final notApplied = await settingsDifferingFrom(d, {
     for (final e in plan.entries) e.id: e.value,
   });
@@ -476,48 +543,90 @@ final class RestoreDiff {
   final List<String> otherKeys;
 }
 
-/// Restaura as configurações da última sessão de [campaignDir], confere que
-/// as chaves do plano voltaram e compara o `settings list` inteiro com o do
-/// começo; fecha a sessão (`endedAt`).
+/// Restaura os valores originais. Fonte autoritativa: o marcador no
+/// aparelho ([deviceMarkerPath], com a campanha e a sessão que aplicaram);
+/// sem ele, a cópia local `settings-before.json` da última sessão de
+/// [campaignDir]. Confere as chaves do plano, compara o `settings list` com o
+/// do começo (quando a sessão é desta campanha) e fecha a sessão (`endedAt`).
+/// O marcador só é apagado quando todas as chaves voltaram.
 Future<RestoreDiff> runRestore({
   required Device d,
   required String campaignDir,
   void Function(String) say = _quiet,
 }) async {
   final infoPath = p.join(campaignDir, 'campaign.json');
-  final info = CampaignInfo.load(infoPath);
-  if (info.sessions.isEmpty) {
-    throw const CommandFailure('Nenhuma sessão aberta para restaurar.');
+  final info = File(infoPath).existsSync() ? CampaignInfo.load(infoPath) : null;
+  final marker = await readDeviceMarker(d);
+
+  // Sessão local correspondente (a do marcador, se for desta campanha).
+  SessionInfo? s;
+  if (info != null && info.sessions.isNotEmpty) {
+    if (marker == null) {
+      s = info.sessions.last;
+    } else if (marker['campaign'] == p.basename(campaignDir)) {
+      s = info.sessions.where((x) => x.n == marker['session']).firstOrNull;
+    }
   }
-  final s = info.sessions.last;
-  final dir = p.join(campaignDir, 'sessions', '${s.n}');
-  final snapshot = _readJson(p.join(dir, 'settings-before.json'))
-      .cast<String, String?>();
+  final dir = s == null ? null : p.join(campaignDir, 'sessions', '${s.n}');
+  final localPath = dir == null ? null : p.join(dir, 'settings-before.json');
+  final local = localPath != null && File(localPath).existsSync()
+      ? _readJson(localPath).cast<String, String?>()
+      : null;
+
+  final Map<String, String?> snapshot;
+  if (marker != null) {
+    snapshot = markerSnapshot(marker);
+    say(
+      'Restaurando pelo marcador do aparelho (campanha ${marker['campaign']}, '
+      'sessão ${marker['session']}).',
+    );
+    if (local != null && jsonEncode(local) != jsonEncode(snapshot)) {
+      say('aviso: a cópia local difere do marcador; vale o marcador.');
+    }
+  } else if (local != null) {
+    snapshot = local;
+    say('aviso: sem marcador no aparelho; restaurando pela cópia local.');
+  } else {
+    throw const CommandFailure(
+      'Nada para restaurar: sem marcador no aparelho e sem '
+      'settings-before.json local.',
+    );
+  }
+
   await restoreSettings(d, snapshot);
   final planKeys = await settingsDifferingFrom(d, snapshot);
-  final beforePath = p.join(dir, 'settings-list-before.json');
-  final otherKeys = File(beforePath).existsSync()
+  if (planKeys.isEmpty && marker != null) await deleteDeviceMarker(d);
+  final beforePath = dir == null
+      ? null
+      : p.join(dir, 'settings-list-before.json');
+  final otherKeys = beforePath != null && File(beforePath).existsSync()
       ? fingerprintDiff(
           _readJson(beforePath).cast<String, String>(),
           await settingsFingerprint(d),
         )
       : <String>[];
   final endedAt = DateTime.now().toUtc();
-  _writeJson(p.join(dir, 'restore.json'), {
-    'restoredAt': endedAt.toIso8601String(),
-    'planKeysNotRestored': planKeys,
-    'settingsListDiff': otherKeys,
-  });
-  info.sessions[info.sessions.length - 1] = SessionInfo(
-    n: s.n,
-    kind: s.kind,
-    startedAt: s.startedAt,
-    endedAt: endedAt,
-    rest: s.rest,
-    conditions: s.conditions,
-  );
-  info.save(infoPath);
-  say('Sessão ${s.n} restaurada.');
+  if (dir != null && s != null && info != null) {
+    _writeJson(p.join(dir, 'restore.json'), {
+      'restoredAt': endedAt.toIso8601String(),
+      'source': marker != null ? 'aparelho' : 'local',
+      'planKeysNotRestored': planKeys,
+      'settingsListDiff': otherKeys,
+    });
+    final i = info.sessions.indexOf(s);
+    info.sessions[i] = SessionInfo(
+      n: s.n,
+      kind: s.kind,
+      startedAt: s.startedAt,
+      endedAt: endedAt,
+      rest: s.rest,
+      conditions: s.conditions,
+    );
+    info.save(infoPath);
+    say('Sessão ${s.n} restaurada.');
+  } else {
+    say('Aparelho restaurado (sessão fora desta campanha ou sem results/).');
+  }
   for (final k in planKeys) {
     say('FALHA: não voltou ao original: $k');
   }

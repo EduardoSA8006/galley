@@ -33,8 +33,10 @@ final class SystemClock implements Clock {
 /// Pasta de trabalho do driver no aparelho (gravável pelo `shell`).
 const String deviceBenchDir = '/data/local/tmp/bench';
 
-/// Pasta `files` do app (a `getExternalFilesDir(null)` da activity).
-String appFilesDir(String pkg) => '/sdcard/Android/data/$pkg/files';
+/// Pasta `files` do app (a `getExternalFilesDir(null)` da activity); [pkg]
+/// conferido por [requireBenchPackage].
+String appFilesDir(String pkg) =>
+    '/sdcard/Android/data/${requireBenchPackage(pkg)}/files';
 
 /// Leitura de temperatura e de teto de frequência.
 final class ThermalReading {
@@ -174,8 +176,9 @@ final class GestureScriptArgs {
   /// Arquivo do log no aparelho.
   final String log;
 
+  /// Argumentos já conferidos e prontos para o shell do aparelho.
   List<String> get argv => [
-    kind,
+    shQuote(requireToken(kind, 'kind')),
     '$count',
     '$cadenceMs',
     '$x1',
@@ -183,8 +186,18 @@ final class GestureScriptArgs {
     '$x2',
     '$y2',
     '$durationMs',
-    log,
+    shQuote(requireDeviceLog(log)),
   ];
+}
+
+/// Caminho de log no aparelho: arquivo direto em [deviceBenchDir].
+String requireDeviceLog(String path) {
+  const dir = '$deviceBenchDir/';
+  if (!path.startsWith(dir)) {
+    throw ArgumentError.value(path, 'log', 'fora de $deviceBenchDir');
+  }
+  requireDeviceName(path.substring(dir.length), 'log');
+  return path;
 }
 
 /// As três saídas que o `appPids` (Task 13) lê.
@@ -240,6 +253,11 @@ abstract interface class Device {
 
   /// Roda o `gestures.sh` e devolve o log `gesture-<i> <ns>` como eventos.
   Future<List<TimelineEvent>> runGestureScript(GestureScriptArgs a);
+
+  /// `true` se o último `runGestureScript` não conseguiu escrever no
+  /// `trace_marker` (SELinux): o trace do Perfetto fica sem marcadores e o
+  /// orquestrador anota isso na execução.
+  bool get traceMarkerDenied;
 
   /// `dumpsys meminfo <pid>` → (instante antes, saída).
   Future<({int deviceNs, String dump})> meminfo(int pid);
@@ -438,13 +456,13 @@ final class AdbDevice implements Device {
   @override
   Future<void> forceStop(String pkg) async {
     requireBenchPackage(pkg);
-    await adb.shell('am force-stop $pkg');
+    await adb.shell('am force-stop ${requireBenchPackage(pkg)}');
   }
 
   @override
   Future<void> pmClear(String pkg) async {
     requireBenchPackage(pkg);
-    final out = await adb.shell('pm clear $pkg');
+    final out = await adb.shell('pm clear ${shQuote(pkg)}');
     if (!out.contains('Success')) {
       throw AdbFailure(['shell', 'pm clear $pkg'], 0, out);
     }
@@ -457,9 +475,9 @@ final class AdbDevice implements Device {
     required String mode,
     bool autoOpen = false,
   }) => [
-    'am start -W -n $pkg/.MainActivity',
-    if (book != null) '--es book $book',
-    '--es mode $mode',
+    'am start -W -n ${shQuote('${requireBenchPackage(pkg)}/.MainActivity')}',
+    if (book != null) '--es book ${shQuote(requireToken(book, 'book'))}',
+    '--es mode ${shQuote(requireToken(mode, 'mode'))}',
     '--ez autoOpen $autoOpen',
   ].join(' ');
 
@@ -496,7 +514,7 @@ final class AdbDevice implements Device {
 
   @override
   Future<int?> pid(String pkg) async {
-    final out = await adb.shell('pidof $pkg || true');
+    final out = await adb.shell('pidof ${shQuote(pkg)} || true');
     final first = out.trim().split(RegExp(r'\s+')).first;
     return int.tryParse(first);
   }
@@ -510,7 +528,10 @@ final class AdbDevice implements Device {
     if (_screenrecordPid != null) {
       throw StateError('screenrecord já está gravando');
     }
-    final file = '$deviceBenchDir/$name.mp4';
+    final file = shQuote('$deviceBenchDir/${requireDeviceName(name)}.mp4');
+    if (!RegExp(r'^\d+x\d+$').hasMatch(size)) {
+      throw ArgumentError.value(size, 'size', 'esperado <w>x<h>');
+    }
     final out = await adb.shell(
       'mkdir -p $deviceBenchDir; rm -f $file; $_now; '
       'screenrecord --size $size --bit-rate $bitRate $file '
@@ -550,17 +571,18 @@ final class AdbDevice implements Device {
     final ns = await _stopBackground(pid, 'INT');
     final local = '$localDir/${remote.split('/').last}';
     await adb.pull(remote, local);
-    await adb.shell('rm -f $remote');
+    await adb.shell('rm -f ${shQuote(remote)}');
     return (deviceNs: ns, file: local);
   }
 
   @override
   Future<int> startPerfetto(String configLocal, String name) async {
     if (_perfettoPid != null) throw StateError('perfetto já está gravando');
-    final cfg = '$deviceBenchDir/$name.pbtx';
-    final trace = '/data/misc/perfetto-traces/$name.pftrace';
+    requireDeviceName(name);
+    final cfg = shQuote('$deviceBenchDir/$name.pbtx');
+    final trace = shQuote('/data/misc/perfetto-traces/$name.pftrace');
     await adb.shell('mkdir -p $deviceBenchDir');
-    await adb.push(configLocal, cfg);
+    await adb.push(configLocal, '$deviceBenchDir/$name.pbtx');
     // A configuração vai pela entrada padrão: o `perfetto` não lê arquivos de
     // /data/local/tmp no Android 12+ (SELinux).
     final out = await adb.shell(
@@ -572,7 +594,7 @@ final class AdbDevice implements Device {
       throw FormatException('perfetto --background sem pid', out);
     }
     _perfettoPid = int.parse(pids.last.group(1)!);
-    _perfettoFile = trace;
+    _perfettoFile = '/data/misc/perfetto-traces/$name.pftrace';
     return parseDeviceNs(out);
   }
 
@@ -595,18 +617,27 @@ final class AdbDevice implements Device {
     if (_scriptsPushed) return;
     await adb.shell('mkdir -p $deviceBenchDir');
     for (final e in scripts.entries) {
-      await adb.push(e.key, '$deviceBenchDir/${e.value}');
+      await adb.push(e.key, '$deviceBenchDir/${requireDeviceName(e.value)}');
     }
     _scriptsPushed = true;
   }
 
   @override
+  bool traceMarkerDenied = false;
+
+  @override
   Future<List<TimelineEvent>> runGestureScript(GestureScriptArgs a) async {
     await _pushScripts();
+    final argv = a.argv;
+    final log = argv.last;
     final out = await adb.shell(
-      'rm -f ${a.log}; sh $deviceBenchDir/gestures.sh ${a.argv.join(' ')}; '
-      'cat ${a.log}',
+      'rm -f $log; sh $deviceBenchDir/gestures.sh ${argv.join(' ')}; '
+      'cat $log',
     );
+    traceMarkerDenied = RegExp(
+      r'^marker-denied\s*$',
+      multiLine: true,
+    ).hasMatch(out);
     return parseEventLog(out);
   }
 
@@ -623,7 +654,9 @@ final class AdbDevice implements Device {
   @override
   Future<AppProcessesDump> appProcesses(String pkg) async => (
     ps: await adb.shell('ps -A -o USER,PID,PPID,NAME'),
-    activityProcesses: await adb.shell('dumpsys activity processes $pkg'),
+    activityProcesses: await adb.shell(
+      'dumpsys activity processes ${shQuote(pkg)}',
+    ),
     services: await adb.shell('dumpsys activity services'),
   );
 

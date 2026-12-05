@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../config/campaign_config.dart' show hostPackagePrefix;
+import 'adb.dart' show shQuote;
 import 'device.dart';
 
 /// Um ajuste `settings put <namespace> <key> <value>`.
@@ -50,9 +51,6 @@ final class SettingsPlan {
   ]);
 }
 
-/// Aspas simples para o shell do aparelho.
-String shQuote(String s) => "'${s.replaceAll("'", r"'\''")}'";
-
 /// `cmd uimode night` por valor de `secure/ui_night_mode`.
 const Map<String, String> _uiModeByValue = {
   '0': 'auto',
@@ -77,9 +75,7 @@ const Map<String, String> _dndByValue = {
 /// e `secure/ui_night_mode` só troca o tema na hora por `cmd uimode night`
 /// (que também grava a chave).
 String settingCommand(String id, String? value) {
-  final slash = id.indexOf('/');
-  final ns = id.substring(0, slash);
-  final key = id.substring(slash + 1);
+  final (ns, key) = splitSettingId(id);
   if (value == null) return 'settings delete $ns $key';
   if (id == 'secure/ui_night_mode' && _uiModeByValue.containsKey(value)) {
     return 'cmd uimode night ${_uiModeByValue[value]}';
@@ -88,6 +84,14 @@ String settingCommand(String id, String? value) {
     return 'cmd notification set_dnd ${_dndByValue[value]}';
   }
   return 'settings put $ns $key ${shQuote(value)}';
+}
+
+/// `<namespace>/<key>` conferido (o instantâneo vem de arquivo: nada de
+/// texto arbitrário no shell do aparelho).
+(String, String) splitSettingId(String id) {
+  final m = RegExp(r'^(global|system|secure)/([A-Za-z0-9_.]+)$').firstMatch(id);
+  if (m == null) throw FormatException('chave de configuração inválida', id);
+  return (m.group(1)!, m.group(2)!);
 }
 
 /// `settings get` de cada chave do plano → valor original (`null` = a chave
@@ -127,14 +131,56 @@ Future<List<String>> settingsDifferingFrom(
 ) async {
   final out = <String>[];
   for (final e in snapshot.entries) {
-    final slash = e.key.indexOf('/');
-    final v = (await d.shell(
-      'settings get ${e.key.substring(0, slash)} ${e.key.substring(slash + 1)}',
-    )).trim();
+    final (ns, key) = splitSettingId(e.key);
+    final v = (await d.shell('settings get $ns $key')).trim();
     if ((v == 'null' ? null : v) != e.value) out.add('${e.key}=$v');
   }
   return out;
 }
+
+/// Marcador **no aparelho** de que há ajustes da campanha aplicados, com os
+/// valores ORIGINAIS (`snapshot`), a campanha e a sessão. É a trava que vale
+/// entre campanhas e sobrevive a `results/` apagado: o `doctor` recusa aplicar
+/// com ele presente, e só o `--restore` (que restaura a partir dele) o apaga.
+/// A pasta `/data/local/tmp/bench` nunca é apagada inteira pelo driver.
+const String deviceMarkerPath = '$deviceBenchDir/settings-applied.json';
+
+/// Lê o marcador; `null` se não existe. Marcador ilegível lança
+/// [FormatException] (nunca é tratado como ausente).
+Future<Map<String, Object?>?> readDeviceMarker(Device d) async {
+  final out = (await d.shell('cat $deviceMarkerPath 2>/dev/null || true'))
+      .trim();
+  if (out.isEmpty) return null;
+  final Object? j;
+  try {
+    j = jsonDecode(out);
+  } on FormatException {
+    throw FormatException('marcador $deviceMarkerPath ilegível', out);
+  }
+  if (j is! Map || j['snapshot'] is! Map) {
+    throw FormatException('marcador $deviceMarkerPath sem snapshot', out);
+  }
+  return j.cast<String, Object?>();
+}
+
+/// Grava o marcador e confere lendo de volta.
+Future<void> writeDeviceMarker(Device d, Map<String, Object?> marker) async {
+  final text = jsonEncode(marker);
+  await d.shell(
+    "mkdir -p $deviceBenchDir && printf '%s' ${shQuote(text)} > "
+    '$deviceMarkerPath',
+  );
+  final back = await readDeviceMarker(d);
+  if (back == null || jsonEncode(back) != text) {
+    throw StateError('marcador $deviceMarkerPath não foi gravado');
+  }
+}
+
+Future<void> deleteDeviceMarker(Device d) => d.shell('rm -f $deviceMarkerPath');
+
+/// Instantâneo (`<namespace>/<key>` → original) guardado no marcador.
+Map<String, String?> markerSnapshot(Map<String, Object?> marker) =>
+    (marker['snapshot']! as Map).cast<String, String?>();
 
 /// Chaves de `settings list` que identificam o aparelho ou o usuário.
 final RegExp _privateKey = RegExp(

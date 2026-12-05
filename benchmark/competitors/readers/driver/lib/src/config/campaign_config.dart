@@ -7,6 +7,18 @@ import 'package:yaml/yaml.dart';
 /// Prefixo do `applicationId` de todos os hosts.
 const String hostPackagePrefix = 'online.eduardoalves.galleybench';
 
+/// `applicationId` válido de um host: o prefixo e um id em minúsculas. É
+/// também a guarda de `pm clear`/`force-stop`/`uninstall` no aparelho pessoal.
+final RegExp benchPackagePattern = RegExp(
+  r'^online\.eduardoalves\.galleybench\.[a-z][a-z0-9_]*$',
+);
+
+/// Id válido de leitor/host (vira parte do `applicationId`).
+final RegExp readerIdPattern = RegExp(r'^[a-z][a-z0-9_]*$');
+
+/// Id válido de livro (vira nome de arquivo no aparelho).
+final RegExp bookIdPattern = RegExp(r'^[a-z0-9_-]+$');
+
 /// Id do host sem leitor (delta de APK, PSS de base, calibração).
 const String baselineHostId = 'baseline';
 
@@ -322,6 +334,11 @@ final class CampaignConfig {
     final readers = <ReaderSpec>[];
     for (final n in root.list('readers')) {
       final id = n.string('id');
+      if (!readerIdPattern.hasMatch(id)) {
+        throw FormatException(
+          '${n.path}.id: "$id" inválido (esperado ${readerIdPattern.pattern})',
+        );
+      }
       final enabled = n.boolOr('enabled', true);
       final reason = n.stringOrNull('disabledReason');
       if (!enabled && (reason == null || reason.trim().isEmpty)) {
@@ -360,7 +377,7 @@ final class CampaignConfig {
 
     final books = [
       for (final n in root.list('books'))
-        BookSpec(id: n.string('id'), corpusId: n.string('corpusId')),
+        BookSpec(id: _bookId(n), corpusId: n.string('corpusId')),
     ];
     final bookIds = books.map((b) => b.id).toSet();
 
@@ -496,6 +513,16 @@ final class CampaignConfig {
     'thermal': thermal.toJson(),
     'stats': stats.toJson(),
   };
+}
+
+String _bookId(_Node n) {
+  final id = n.string('id');
+  if (!bookIdPattern.hasMatch(id)) {
+    throw FormatException(
+      '${n.path}.id: "$id" inválido (esperado ${bookIdPattern.pattern})',
+    );
+  }
+  return id;
 }
 
 Object? _canonical(Object? v) {

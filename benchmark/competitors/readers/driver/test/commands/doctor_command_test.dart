@@ -6,6 +6,7 @@ import 'package:galley_bench_readers/src/analysis/ink.dart';
 import 'package:galley_bench_readers/src/commands/command_failure.dart';
 import 'package:galley_bench_readers/src/commands/doctor_command.dart';
 import 'package:galley_bench_readers/src/data/campaign_info.dart';
+import 'package:galley_bench_readers/src/device/conditions.dart';
 import 'package:galley_bench_readers/src/device/device.dart';
 import 'package:galley_bench_readers/src/device/thermal_gate.dart';
 import 'package:galley_bench_readers/src/paths.dart';
@@ -208,7 +209,7 @@ void main() {
     expect(d.log, contains('settings delete system show_touches'));
     expect(d.log, contains('cmd uimode night yes'));
     expect(d.log, contains('cmd notification set_dnd off'));
-    expect(d.log, contains("settings put global window_animation_scale '1.0'"));
+    expect(d.log, contains('settings put global window_animation_scale 1.0'));
     final restore = jsonDecode(
       File(p.join(campaignDir, 'sessions', '2', 'restore.json'))
           .readAsStringSync(),
@@ -229,6 +230,157 @@ void main() {
     await runner(d).run(['doctor', '--campaign', campaign, '--restore']);
     expect(await runner(device()).run(['doctor', '--campaign', campaign]), 0);
     expect(CampaignInfo.load(infoPath()).sessions, hasLength(3));
+  });
+
+  group('marcador no aparelho', () {
+    void newCampaign(String name) => CampaignInfo(
+      device: {'model': 'SM-A135M'},
+      toolchain: {},
+      seed: 1,
+      thresholds: {},
+    ).save(p.join(root.path, 'results', name, 'campaign.json'));
+
+    int puts(FakeDevice d) => d.log
+        .where((c) => c.startsWith('settings put') || c.startsWith('cmd '))
+        .length;
+
+    test('gravado com os originais antes do primeiro put', () async {
+      final d = device();
+      await runner(d).run(['doctor', '--campaign', campaign]);
+      final write = d.log.indexWhere(
+        (c) => c.contains(deviceMarkerPath) && c.contains('printf'),
+      );
+      final firstPut = d.log.indexWhere(
+        (c) => c.startsWith('settings put') || c.startsWith('cmd '),
+      );
+      expect(write, greaterThanOrEqualTo(0));
+      expect(write, lessThan(firstPut));
+      final m = jsonDecode(d.files[deviceMarkerPath]!) as Map;
+      expect(m['campaign'], campaign);
+      expect(m['session'], 2);
+      expect((m['snapshot'] as Map)['global/window_animation_scale'], '1.0');
+      expect((m['snapshot'] as Map)['secure/ui_night_mode'], '2');
+    });
+
+    test('outra campanha é bloqueada enquanto o marcador existe', () async {
+      final d = device();
+      await runner(d).run(['doctor', '--campaign', campaign]);
+      newCampaign('c2');
+      final before = puts(d);
+      final getsBefore = d.log
+          .where((c) => c.startsWith('settings get'))
+          .length;
+      await expectLater(
+        runner(d).run(['doctor', '--campaign', 'c2']),
+        throwsA(
+          isA<CommandFailure>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('campanha $campaign'), contains('--restore')),
+          ),
+        ),
+      );
+      expect(puts(d), before);
+      expect(
+        d.log.where((c) => c.startsWith('settings get')).length,
+        getsBefore,
+      );
+      expect(
+        Directory(p.join(root.path, 'results', 'c2', 'sessions')).existsSync(),
+        isFalse,
+      );
+      expect(d.files, contains(deviceMarkerPath));
+    });
+
+    test(
+      'apagar results/ não perde os originais: restore pelo marcador',
+      () async {
+        final d = device();
+        await runner(d).run(['doctor', '--campaign', campaign]);
+        Directory(campaignDir).deleteSync(recursive: true);
+        d.log.clear();
+        final code = await runner(d)
+            .run(['doctor', '--campaign', campaign, '--restore']);
+        expect(code, 0);
+        expect(
+          d.log,
+          contains('settings put global window_animation_scale 1.0'),
+        );
+        expect(d.log, contains('settings delete system show_touches'));
+        expect(d.log, contains('cmd uimode night yes'));
+        expect(d.log, contains('cmd notification set_dnd off'));
+        expect(d.files, isNot(contains(deviceMarkerPath)));
+        // Depois disso, uma campanha nova abre normalmente.
+        newCampaign('c3');
+        final fresh = device();
+        d.batteries.addAll(fresh.batteries);
+        d.thermalReadings.addAll(fresh.thermalReadings);
+        d.roiHashes.addAll(fresh.roiHashes);
+        expect(await runner(d).run(['doctor', '--campaign', 'c3']), 0);
+      },
+    );
+
+    test('restore usa o marcador mesmo com a cópia local adulterada', () async {
+      final d = device();
+      await runner(d).run(['doctor', '--campaign', campaign]);
+      final local = p.join(
+        campaignDir,
+        'sessions',
+        '2',
+        'settings-before.json',
+      );
+      File(
+        local,
+      ).writeAsStringSync(jsonEncode({'global/window_animation_scale': '0.5'}));
+      d.log.clear();
+      await runner(d).run(['doctor', '--campaign', campaign, '--restore']);
+      expect(d.log, contains('settings put global window_animation_scale 1.0'));
+      expect(d.log.where((c) => c.contains('0.5')), isEmpty);
+      final restore = jsonDecode(
+        File(p.join(campaignDir, 'sessions', '2', 'restore.json'))
+            .readAsStringSync(),
+      ) as Map;
+      expect(restore['source'], 'aparelho');
+      expect(restore['planKeysNotRestored'], isEmpty);
+      expect(d.files, isNot(contains(deviceMarkerPath)));
+    });
+
+    test(
+      'restore de outra campanha restaura o aparelho sem mexer nesta',
+      () async {
+        final d = device();
+        await runner(d).run(['doctor', '--campaign', campaign]);
+        newCampaign('c2');
+        final code = await runner(d)
+            .run(['doctor', '--campaign', 'c2', '--restore']);
+        expect(code, 0);
+        expect(d.files, isNot(contains(deviceMarkerPath)));
+        expect(
+          File(p.join(campaignDir, 'sessions', '2', 'restore.json'))
+              .existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test('sem marcador e sem cópia local → CommandFailure', () async {
+      newCampaign('vazia');
+      await expectLater(
+        runner(device()).run(['doctor', '--campaign', 'vazia', '--restore']),
+        throwsA(isA<CommandFailure>()),
+      );
+    });
+
+    test('marcador só sai quando todas as chaves voltaram', () async {
+      final d = device();
+      await runner(d).run(['doctor', '--campaign', campaign]);
+      // O aparelho "recusa" voltar o tema.
+      d.shellReplies['cmd uimode night yes'] = '';
+      final code = await runner(d)
+          .run(['doctor', '--campaign', campaign, '--restore']);
+      expect(code, 1);
+      expect(d.files, contains(deviceMarkerPath));
+    });
   });
 
   test('aparelho errado → recusa sem tocar nas configurações', () async {

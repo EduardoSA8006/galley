@@ -4,7 +4,8 @@
 // saída é o `AdbDevice` (device.dart).
 
 import '../build/build_host.dart' show ProcessRunner, runProcess;
-import '../config/campaign_config.dart' show hostPackagePrefix;
+import '../config/campaign_config.dart'
+    show benchPackagePattern, bookIdPattern, hostPackagePrefix;
 
 /// Falha de uma chamada ao `adb` (código de saída diferente de 0).
 final class AdbFailure implements Exception {
@@ -20,16 +21,47 @@ final class AdbFailure implements Exception {
 }
 
 /// Recusa de mexer num pacote que não é host do comparativo (o aparelho é o
-/// celular pessoal do usuário: `pm clear`, `force-stop` e `uninstall` só nos
-/// hosts `online.eduardoalves.galleybench.*`).
-void requireBenchPackage(String pkg) {
-  if (!pkg.startsWith('$hostPackagePrefix.')) {
+/// celular pessoal do usuário: `pm clear`, `force-stop`, `uninstall` e
+/// `am start` só nos hosts `online.eduardoalves.galleybench.<id>`, conferidos
+/// pelo padrão inteiro — nada de `;`, espaço ou outro pacote depois do
+/// prefixo). Devolve [pkg].
+String requireBenchPackage(String pkg) {
+  if (!benchPackagePattern.hasMatch(pkg)) {
     throw ArgumentError.value(
       pkg,
       'pkg',
-      'só pacotes $hostPackagePrefix.* podem ser parados, limpos ou removidos',
+      'só pacotes $hostPackagePrefix.<id> (${benchPackagePattern.pattern}) '
+          'podem ser abertos, parados, limpos ou removidos',
     );
   }
+  return pkg;
+}
+
+/// Nome de arquivo no aparelho (`screenrecord`, `perfetto`, logs): letras,
+/// dígitos, `.`, `_`, `-`, sem começar por `.`. Devolve [name].
+String requireDeviceName(String name, [String what = 'name']) {
+  if (!RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._-]*$').hasMatch(name)) {
+    throw ArgumentError.value(name, what, 'nome de arquivo inválido');
+  }
+  return name;
+}
+
+/// Palavra simples (id de livro, modo, tipo de gesto). Devolve [v].
+String requireToken(String v, [String what = 'valor']) {
+  if (!bookIdPattern.hasMatch(v)) {
+    throw ArgumentError.value(v, what, 'esperado ${bookIdPattern.pattern}');
+  }
+  return v;
+}
+
+/// Argumento para o shell do aparelho: sem mudança quando só tem caracteres
+/// seguros (o comando fica legível e igual ao do brief), senão entre aspas
+/// simples.
+String shQuote(String s) {
+  if (s.isNotEmpty && RegExp(r'^[A-Za-z0-9_@%+=:,./-]+$').hasMatch(s)) {
+    return s;
+  }
+  return "'${s.replaceAll("'", r"'\''")}'";
 }
 
 /// `adb [-s <serial>] …`.
@@ -41,8 +73,11 @@ final class Adb {
   final String executable;
   final ProcessRunner run;
 
-  /// `true` quando o serial é `host:porta` (adb por Wi-Fi).
-  bool get isWifi => serial != null && serial!.contains(':');
+  /// `true` quando o serial é `host:porta` ou o mDNS da "Depuração sem fio"
+  /// (adb por Wi-Fi).
+  bool get isWifi =>
+      serial != null &&
+      (serial!.contains(':') || serial!.contains('._adb-tls-connect.'));
 
   List<String> _args(List<String> rest) => [
     if (serial != null) ...['-s', serial!],

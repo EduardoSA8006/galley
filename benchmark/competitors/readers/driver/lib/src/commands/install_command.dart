@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../config/campaign_config.dart';
 import '../data/campaign_info.dart';
+import '../device/adb.dart' show requireToken, shQuote;
 import '../device/device.dart';
 import '../paths.dart';
 import 'command_failure.dart';
@@ -166,6 +167,25 @@ Future<void> installHosts({
     books.add(b);
   }
 
+  // ABI do APK (pelo nome do split) × ABIs do aparelho, antes do primeiro
+  // install (o A13 do usuário roda userspace 32 bits: só armeabi-v7a).
+  final abis = (await d.shell('getprop ro.product.cpu.abilist'))
+      .trim()
+      .split(',')
+      .where((a) => a.isNotEmpty)
+      .toSet();
+  for (final e in apks.entries) {
+    final abi = RegExp(r'app-(.+)-release\.apk$')
+        .firstMatch(p.basename(e.value))
+        ?.group(1);
+    if (abi != null && abis.isNotEmpty && !abis.contains(abi)) {
+      throw CommandFailure(
+        '${e.key.id}: APK $abi, mas o aparelho só aceita ${abis.join(', ')}; '
+        'recompile com o --target-platform certo.',
+      );
+    }
+  }
+
   for (final e in apks.entries) {
     say('Instalando ${e.key.package}');
     await d.install(e.value);
@@ -196,7 +216,10 @@ Future<void> ensureAppFiles(
   await d.start(pkg, mode: 'blank');
   var ok = false;
   for (var i = 0; i < 20 && !ok; i++) {
-    ok = (await d.shell('test -d $dir && echo ok || echo no')).trim() == 'ok';
+    ok =
+        (await d.shell('test -d ${shQuote(dir)} && echo ok || echo no'))
+            .trim() ==
+        'ok';
     if (!ok) await clock.delay(const Duration(milliseconds: 500));
   }
   await d.forceStop(pkg);
@@ -215,11 +238,14 @@ Future<void> pushBooks(
 }) async {
   await ensureAppFiles(d, pkg, clock: clock);
   final dir = '${appFilesDir(pkg)}/books';
-  await d.shell('mkdir -p $dir');
+  await d.shell('mkdir -p ${shQuote(dir)}');
   for (final b in books) {
-    final remote = '$dir/${b.id}.epub';
+    final remote = '$dir/${requireToken(b.id, 'book')}.epub';
     await d.push(p.join(booksDir, '${b.id}.epub'), remote);
-    final got = (await d.shell('sha256sum $remote')).trim().split(' ').first;
+    final got = (await d.shell('sha256sum ${shQuote(remote)}'))
+        .trim()
+        .split(' ')
+        .first;
     if (got != bookSha256[b.id]) {
       throw CommandFailure(
         '$pkg: $remote no aparelho tem sha256 $got, esperado '
@@ -251,7 +277,7 @@ Future<List<String>> uninstallAll(Device d) async {
   final out = await d.shell('pm list packages $hostPackagePrefix');
   final pkgs = [
     for (final m in RegExp(r'^package:(\S+)', multiLine: true).allMatches(out))
-      if (m.group(1)!.startsWith('$hostPackagePrefix.')) m.group(1)!,
+      if (benchPackagePattern.hasMatch(m.group(1)!)) m.group(1)!,
   ];
   for (final pkg in pkgs) {
     await d.uninstall(pkg);

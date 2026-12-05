@@ -29,9 +29,9 @@ void main() {
       d.log.clear();
       await restoreSettings(d, snap);
       expect(d.log, [
-        "settings put global window_animation_scale '1.0'",
+        'settings put global window_animation_scale 1.0',
         'settings delete system show_touches',
-        "settings put global stay_on_while_plugged_in '0'",
+        'settings put global stay_on_while_plugged_in 0',
       ]);
       expect(d.log.where((c) => c.startsWith('settings delete')), hasLength(1));
     });
@@ -40,9 +40,9 @@ void main() {
       final d = FakeDevice()..shellFallback = '';
       await applySettings(d, plan);
       expect(d.log, [
-        "settings put global window_animation_scale '0'",
-        "settings put system show_touches '1'",
-        "settings put global stay_on_while_plugged_in '2'",
+        'settings put global window_animation_scale 0',
+        'settings put system show_touches 1',
+        'settings put global stay_on_while_plugged_in 2',
       ]);
     });
   });
@@ -61,6 +61,18 @@ void main() {
     expect(
       settingCommand('secure/ui_night_mode', null),
       'settings delete secure ui_night_mode',
+    );
+  });
+
+  test('chave de configuração fora do padrão → FormatException', () {
+    expect(
+      () => settingCommand('global/x; reboot', '1'),
+      throwsFormatException,
+    );
+    expect(() => settingCommand('vendor/x', '1'), throwsFormatException);
+    expect(
+      settingCommand('system/screen_brightness', "1; reboot"),
+      "settings put system screen_brightness '1; reboot'",
     );
   });
 

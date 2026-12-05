@@ -151,6 +151,128 @@ void main() {
     },
   );
 
+  group('nomes maliciosos são recusados antes do shell', () {
+    test('pacote: prefixo certo com sufixo injetado', () {
+      for (final bad in [
+        '$pkg; pm clear com.whatsapp',
+        'online.eduardoalves.galleybench.a b',
+        'online.eduardoalves.galleybench.',
+        'online.eduardoalves.galleybench.Galley',
+        'online.eduardoalves.galleybench.x\$(reboot)',
+        'online.eduardoalves.galleybench.x/../../y',
+      ]) {
+        expect(
+          () => requireBenchPackage(bad),
+          throwsArgumentError,
+          reason: bad,
+        );
+      }
+      expect(requireBenchPackage(pkg), pkg);
+    });
+
+    test('nada vai ao aparelho com pacote, livro, modo ou nome ruim', () async {
+      final r = FakeRunner([]);
+      final d = device(r);
+      expect(() => d.pmClear('$pkg; reboot'), throwsArgumentError);
+      expect(() => d.forceStop('$pkg reboot'), throwsArgumentError);
+      expect(() => d.uninstall('$pkg;reboot'), throwsArgumentError);
+      expect(
+        () => d.start(pkg, book: 'small; reboot', mode: 'paginated'),
+        throwsArgumentError,
+      );
+      expect(() => d.start(pkg, mode: 'blank;reboot'), throwsArgumentError);
+      expect(() => d.startScreenrecord('a; rm -rf /'), throwsArgumentError);
+      expect(() => d.startScreenrecord('../x'), throwsArgumentError);
+      expect(
+        () => d.startScreenrecord('ok', size: '540x1204; reboot'),
+        throwsArgumentError,
+      );
+      expect(() => d.startPerfetto('/tmp/cfg', 'x y'), throwsArgumentError);
+      expect(r.calls, isEmpty);
+    });
+
+    test('argumentos do gestures.sh conferidos', () {
+      const ok = GestureScriptArgs(
+        kind: 'turn',
+        count: 2,
+        cadenceMs: 1500,
+        x1: 900,
+        y1: 1200,
+        x2: 180,
+        y2: 1200,
+        durationMs: 150,
+      );
+      expect(ok.argv.first, 'turn');
+      expect(ok.argv.last, '/data/local/tmp/bench/gestures.log');
+      expect(
+        () => const GestureScriptArgs(
+          kind: 'turn; reboot',
+          count: 1,
+          cadenceMs: 1,
+          x1: 0,
+          y1: 0,
+          x2: 0,
+          y2: 0,
+          durationMs: 1,
+        ).argv,
+        throwsArgumentError,
+      );
+      expect(
+        () => const GestureScriptArgs(
+          kind: 'turn',
+          count: 1,
+          cadenceMs: 1,
+          x1: 0,
+          y1: 0,
+          x2: 0,
+          y2: 0,
+          durationMs: 1,
+          log: '/sdcard/../x.log',
+        ).argv,
+        throwsArgumentError,
+      );
+    });
+
+    test('shQuote: seguro fica igual, o resto vai entre aspas', () {
+      expect(shQuote('small'), 'small');
+      expect(
+        shQuote('/sdcard/Android/data/$pkg/files'),
+        '/sdcard/Android/data/$pkg/files',
+      );
+      expect(shQuote('a b'), "'a b'");
+      expect(shQuote("it's; reboot"), "'it'\\''s; reboot'");
+      expect(shQuote(''), "''");
+    });
+  });
+
+  test('runGestureScript anota o trace_marker negado', () async {
+    final r = FakeRunner([
+      '',
+      'kind turn\ngesture-0 $ns\nmarker-denied\ngesture-1 ${ns + 1}\n',
+    ]);
+    final d = device(r);
+    final ev = await d.runGestureScript(
+      const GestureScriptArgs(
+        kind: 'turn',
+        count: 2,
+        cadenceMs: 1500,
+        x1: 900,
+        y1: 1200,
+        x2: 180,
+        y2: 1200,
+        durationMs: 150,
+      ),
+    );
+    expect(ev, hasLength(2));
+    expect(d.traceMarkerDenied, isTrue);
+  });
+
+  test('isWifi reconhece host:porta e o mDNS da depuração sem fio', () {
+    expect(Adb(serial: '192.168.28.142:36215').isWifi, isTrue);
+    expect(Adb(serial: 'adb-RX-HQ._adb-tls-connect._tcp').isWifi, isTrue);
+    expect(Adb(serial: 'RX8T702F5MZ').isWifi, isFalse);
+  });
+
   test('pmClear confere o Success', () async {
     final r = FakeRunner(['Success\n']);
     await device(r).pmClear(pkg);
