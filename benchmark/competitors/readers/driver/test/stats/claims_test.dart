@@ -1,0 +1,276 @@
+import 'dart:convert';
+
+import 'package:galley_bench_readers/src/config/campaign_config.dart';
+import 'package:galley_bench_readers/src/stats/claims.dart';
+import 'package:galley_bench_readers/src/stats/comparison.dart';
+import 'package:test/test.dart';
+
+const stats = StatsSpec(
+  resamples: 2000,
+  seed: 20261204,
+  marginHi: 1.10,
+  marginLo: 0.91,
+  day2Rule: 'scale-by-deviation',
+);
+
+final margin = MarginSpec.fromStats(stats);
+
+const galley100 = <double>[98, 99, 100, 101, 102, 100, 99, 101, 98, 102];
+
+/// Comparação real com o concorrente [k] vezes o Galley.
+CellComparison vs(double k) => compareCell(
+  galley100,
+  [for (final x in galley100) x * k],
+  stats,
+  margin: margin,
+);
+
+final better3 = vs(3);
+final better19 = vs(1.9);
+final none = vs(1.05);
+final worse = vs(0.5);
+
+const mb = 1000000;
+
+List<String> pts(List<Claim> cs) => [for (final c in cs) c.pt];
+
+Matcher anyPt(Object m) => anyElement(m);
+
+void main() {
+  test('pré-condições dos dados sintéticos', () {
+    expect(better3.verdict, Verdict.galleyBetter);
+    expect(better3.factor, greaterThanOrEqualTo(2));
+    expect(better19.verdict, Verdict.galleyBetter);
+    expect(better19.factor, 1.8);
+    expect(none.verdict, Verdict.noClearDifference);
+    expect(worse.verdict, Verdict.galleyWorse);
+  });
+
+  test('métricas fora da lista não geram frase', () {
+    final cells = {
+      const CellKey(Scenario.c, 'turn-settle', 'large', 'x'): better3,
+      const CellKey(Scenario.a, 'am-start-total', 'large', 'x'): better3,
+      const CellKey(Scenario.a, 'open-cold-first-ink', 'large', 'x'): better3,
+    };
+    expect(allowedClaims(cells, const {}, competitors: ['x']), isEmpty);
+  });
+
+  test('frase por concorrente e livro com o fator e a lista de condições', () {
+    final cells = {
+      const CellKey(
+        Scenario.a,
+        'open-cold-text-stable',
+        'large',
+        'flutter_epub_viewer',
+      ): better3,
+    };
+    final cs = allowedClaims(
+      cells,
+      const {},
+      competitors: ['flutter_epub_viewer'],
+    );
+    final f = better3.factor!;
+    final fPt = f.toStringAsFixed(1).replaceAll('.', ',');
+    final fEn = f.toStringAsFixed(1);
+    final c = cs.firstWhere((c) => !c.id.endsWith(':varias-vezes'));
+    expect(
+      c.pt,
+      'Abre o livro large pelo menos $fPt× mais rápido que o '
+      'flutter_epub_viewer',
+    );
+    expect(
+      c.en,
+      'Opens the large book at least $fEn× faster than flutter_epub_viewer',
+    );
+    expect(c.scenario, Scenario.a);
+    expect(c.metric, 'open-cold-text-stable');
+    expect(c.ci!.lower, better3.ci!.lower);
+    expect(c.cells, hasLength(1));
+    expect(c.conditions, isNotEmpty);
+    // Fator ≥ 2: também a frase de "várias vezes".
+    expect(pts(cs), anyPt(contains('várias vezes')));
+    expect([for (final c in cs) c.en], anyElement(contains('several times')));
+  });
+
+  test('fator 1,8 → sem "várias vezes"', () {
+    final cells = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'):
+          better19,
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x']);
+    expect(pts(cs), [contains('1,8×')]);
+    expect(pts(cs), everyElement(isNot(contains('várias vezes'))));
+  });
+
+  test('"abrir livros" só com margem em small e large', () {
+    final onlyLarge = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'small', 'x'): none,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'): better3,
+    };
+    final a = allowedClaims(onlyLarge, const {}, competitors: ['x']);
+    expect(pts(a), everyElement(isNot(contains('Abre livros'))));
+    expect(pts(a), anyPt(contains('Abre o livro large')));
+
+    final both = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'small', 'x'):
+          better19,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'): better3,
+    };
+    final b = allowedClaims(both, const {}, competitors: ['x']);
+    // Fator do mais fraco dos dois livros.
+    expect(pts(b), anyPt(startsWith('Abre livros pelo menos 1,8×')));
+  });
+
+  test('contra 2 de 3 concorrentes → cita os 2 nomes, sem "os leitores '
+      'existentes"', () {
+    final cells = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'): better3,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'y'):
+          better19,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'z'): none,
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x', 'y', 'z']);
+    expect(pts(cs), everyElement(isNot(contains('leitores existentes'))));
+    expect(pts(cs), anyPt(allOf(contains('o x'), contains('o y'))));
+    expect(pts(cs), everyElement(isNot(contains('o z'))));
+  });
+
+  test('contra todos os medidos → "os leitores existentes"; notApplicable '
+      'conta como ausente', () {
+    final cells = {
+      const CellKey(Scenario.c, 'turn-response', 'large', 'x'): better3,
+      const CellKey(Scenario.c, 'turn-response', 'large', 'y'): better19,
+      const CellKey(Scenario.c, 'turn-response', 'large', 'epub_view'):
+          CellComparison.unavailable(Verdict.notApplicable),
+    };
+    final cs = allowedClaims(
+      cells,
+      const {},
+      competitors: ['x', 'y', 'epub_view'],
+    );
+    final general = cs.where((c) => c.pt.contains('leitores existentes'));
+    expect(general, isNotEmpty);
+    expect(general.first.pt, contains('x'));
+    expect(general.first.pt, contains('y'));
+    expect(general.first.pt, isNot(contains('epub_view')));
+    expect(general.first.pt, contains('1,8×'));
+    expect(general.first.cells, hasLength(2));
+  });
+
+  test('um concorrente failed no ar → sem frase geral do ar; as por '
+      'concorrente continuam', () {
+    final cells = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'ar', 'x'): better3,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'ar', 'y'): better3,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'ar', 'z'):
+          CellComparison.unavailable(Verdict.failed),
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x', 'y', 'z']);
+    expect(pts(cs), everyElement(isNot(contains('leitores existentes'))));
+    expect(pts(cs), anyPt(contains('que o x')));
+    expect(pts(cs), anyPt(contains('que o y')));
+  });
+
+  test('quadros perdidos com um leitor notComparable → nenhuma frase dele e '
+      'nenhuma geral', () {
+    final cells = {
+      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x'): better3,
+      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'y'):
+          CellComparison.unavailable(Verdict.notComparable),
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x', 'y']);
+    expect(pts(cs), everyElement(isNot(contains('leitores existentes'))));
+    expect(pts(cs), everyElement(isNot(contains('o y'))));
+    expect(pts(cs), anyPt(contains('o x')));
+  });
+
+  test('viradas e rolagem são células distintas', () {
+    final cells = {
+      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x'): better3,
+      const CellKey(Scenario.ePerfetto, 'dropped-per-gesture', 'large', 'x'):
+          none,
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x']);
+    expect(cs, isNotEmpty);
+    expect(cs.every((c) => c.scenario == Scenario.d), isTrue);
+    expect(pts(cs), everyElement(contains('virada')));
+    expect(pts(cs), everyElement(isNot(contains('rolagem'))));
+  });
+
+  group('memória, APK e "leve"', () {
+    Map<CellKey, CellComparison> pss(CellComparison c) => {
+      const CellKey(Scenario.a, 'pss-after-open', 'large', 'x'): c,
+    };
+
+    test('PSS melhor e APK maior → só a frase de memória', () {
+      final cs = allowedClaims(
+        pss(better19),
+        {'x': compareDeterministic(12 * mb, 10 * mb, margin: margin)},
+        competitors: ['x'],
+      );
+      expect(pts(cs), [contains('Usa menos memória que o x')]);
+    });
+
+    test('PSS melhor e APK 4% menor → memória + APK com delta, sem "leve"', () {
+      final cs = allowedClaims(
+        pss(better19),
+        {'x': compareDeterministic(96 * mb ~/ 10, 10 * mb, margin: margin)},
+        competitors: ['x'],
+      );
+      expect(pts(cs), anyPt(contains('Usa menos memória que o x')));
+      expect(pts(cs), contains('APK 0,4 MB menor (−4,0%) que o x'));
+      expect(pts(cs), everyElement(isNot(contains('leve'))));
+      final apk = cs.firstWhere((c) => c.metric == 'apk-download-bytes');
+      expect(apk.en, 'APK 0.4 MB smaller (−4.0%) than x');
+      expect(apk.ci, isNull);
+      expect(apk.ratio, closeTo(10 / 9.6, 1e-12));
+    });
+
+    test('PSS melhor e APK 20% menor → "leve"', () {
+      final cs = allowedClaims(
+        pss(better19),
+        {'x': compareDeterministic(8 * mb, 10 * mb, margin: margin)},
+        competitors: ['x'],
+      );
+      expect(pts(cs), anyPt(contains('leve')));
+      expect([
+        for (final c in cs) c.en,
+      ], anyElement(startsWith('Lighter than x')));
+    });
+
+    test('APK 20% menor sem margem no PSS → sem "leve"', () {
+      final cs = allowedClaims(
+        pss(none),
+        {'x': compareDeterministic(8 * mb, 10 * mb, margin: margin)},
+        competitors: ['x'],
+      );
+      expect(pts(cs), ['APK 2,0 MB menor (−20,0%) que o x']);
+    });
+  });
+
+  test('Galley pior → nenhuma frase', () {
+    final cells = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'): worse,
+    };
+    expect(allowedClaims(cells, const {}, competitors: ['x']), isEmpty);
+  });
+
+  test('claimsJson é JSON válido, sem NaN/∞', () {
+    final cells = {
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'large', 'x'): better3,
+    };
+    final cs = allowedClaims(
+      cells,
+      {'x': compareDeterministic(8 * mb, 10 * mb, margin: margin)},
+      competitors: ['x'],
+    );
+    final s = claimsJson(cs);
+    expect(s, isNot(contains('NaN')));
+    expect(s, isNot(contains('Infinity')));
+    final list = jsonDecode(s) as List;
+    expect(list, hasLength(cs.length));
+    final first = list.first as Map;
+    expect(first['scenario'], 'a');
+    expect(first['cells'], ['a/open-cold-text-stable/large/x']);
+  });
+}
