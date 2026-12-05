@@ -407,7 +407,29 @@ void main() {
       other: other300,
       stats: stats,
       margin: margin,
+      metric: 'open-cold-text-stable',
     );
+
+    test('dropped-rate com comparable nulo → notComparable (portão fechado '
+        'por padrão)', () {
+      final c = classifyCell(
+        const CellState(applicable: true, built: true, validRuns: 10),
+        galley: List.filled(10, 0),
+        other: const [4.8, 5.1, 5.0, 4.9, 5.2, 5.0, 4.7, 5.3, 5.0, 4.9],
+        stats: stats,
+        margin: margin,
+        metric: 'dropped-rate',
+      );
+      expect(c.verdict, Verdict.notComparable);
+    });
+
+    test('métrica de razão com comparable nulo → compara', () {
+      expect(
+        classify(const CellState(applicable: true, built: true, validRuns: 10))
+            .verdict,
+        Verdict.galleyBetter,
+      );
+    });
 
     test('não compilou → notApplicable', () {
       expect(

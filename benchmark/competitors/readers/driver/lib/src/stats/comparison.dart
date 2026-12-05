@@ -279,6 +279,9 @@ DiffInterval bootstrapMedianDifference(
   if (resamples < 1) {
     throw ArgumentError.value(resamples, 'resamples', 'deve ser ≥ 1');
   }
+  if (confidence <= 0 || confidence >= 1) {
+    throw ArgumentError.value(confidence, 'confidence', 'deve estar em (0, 1)');
+  }
   final rng = math.Random(seed);
   final b = List<double>.filled(base.length, 0);
   final h = List<double>.filled(head.length, 0);
@@ -379,7 +382,9 @@ final class CellState {
 }
 
 /// Classifica a célula: não compilou ou sem o cenário → `notApplicable`;
-/// menos de 10 válidas → `failed`; `comparable == false` → `notComparable`;
+/// menos de 10 válidas → `failed`; `comparable == false` → `notComparable`
+/// (nas [rateMetrics], também `comparable == null`: o portão do
+/// `jankComparable` fica fechado sem a verificação);
 /// senão [compareRateCell] para [metric] em [rateMetrics], ou [compareCell].
 /// Vale para o par (use [CellState.combine]): o Galley
 /// `failed` numa célula a deixa `failed`.
@@ -389,18 +394,19 @@ CellComparison classifyCell(
   required List<double> other,
   required StatsSpec stats,
   required MarginSpec margin,
-  String? metric,
+  required String metric,
 }) {
   if (!s.built || !s.applicable) {
     return CellComparison.unavailable(Verdict.notApplicable);
   }
   if (s.validRuns < cellRuns) return CellComparison.unavailable(Verdict.failed);
-  if (s.comparable == false) {
+  // Nas taxas, o portão do jankComparable fica fechado por padrão: sem a
+  // verificação (`null`) a célula não é comparável.
+  final rate = rateMetrics.contains(metric);
+  if (s.comparable == false || (rate && s.comparable != true)) {
     return CellComparison.unavailable(Verdict.notComparable);
   }
-  if (rateMetrics.contains(metric)) {
-    return compareRateCell(galley, other, stats, margin: margin);
-  }
+  if (rate) return compareRateCell(galley, other, stats, margin: margin);
   return compareCell(galley, other, stats, margin: margin);
 }
 
@@ -517,7 +523,10 @@ double dayDeviation(Map<String, (double day1Median, double day2Median)> m) {
 /// Margem depois do segundo dia (I14, regra congelada `scale-by-deviation`):
 /// reproduziu → [base]; senão `hi = base.hi × d`, `lo = base.lo / d`, para
 /// todas as células e afirmações da campanha (o relatório declara `d`); a
-/// margem das taxas vira `droppedPp × d`.
+/// margem das taxas vira `droppedPp × d`. O `d` vem do [dayDeviation] da
+/// célula repetida (abertura fria do `large`, §11: medianas > 0); aplicá-lo à
+/// margem absoluta das taxas é a leitura congelada de "a margem exigida passa
+/// a ser a do pior dos dois dias" para as células não repetidas.
 MarginSpec marginAfterDay2(
   MarginSpec base, {
   required String rule,

@@ -173,6 +173,31 @@ void main() {
     expect(general.first.cells, hasLength(2));
   });
 
+  test('concorrente sem célula bloqueia "os leitores existentes" (só '
+      'notApplicable explícito conta como ausente)', () {
+    final cells = {
+      const CellKey(Scenario.c, 'turn-response', 'large', 'x'): better3,
+      const CellKey(Scenario.c, 'turn-response', 'large', 'y'): better19,
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x', 'y', 'z']);
+    expect(pts(cs), everyElement(isNot(contains('leitores existentes'))));
+    // A frase que cita os nomes continua.
+    expect(pts(cs), anyPt(allOf(contains('o x'), contains('o y'))));
+
+    final books = {
+      for (final b in ['small', 'large'])
+        for (final c in ['x', 'y'])
+          CellKey(Scenario.a, 'open-cold-text-stable', b, c): better3,
+      const CellKey(Scenario.a, 'open-cold-text-stable', 'small', 'z'): better3,
+    };
+    final bs = allowedClaims(books, const {}, competitors: ['x', 'y', 'z']);
+    expect(
+      pts(bs).where((p) => p.startsWith('Abre livros')),
+      everyElement(isNot(contains('leitores existentes'))),
+    );
+    expect(pts(bs), anyPt(startsWith('Abre livros')));
+  });
+
   test('um concorrente failed no ar → sem frase geral do ar; as por '
       'concorrente continuam', () {
     final cells = {
@@ -207,12 +232,12 @@ void main() {
     };
     final cs = allowedClaims(cells, const {}, competitors: ['x']);
     expect(pts(cs), [
-      'Quadros perdidos por virada no livro large: 0,0% no Galley contra '
+      'Quadros perdidos nas viradas do livro large: 0,0% no Galley contra '
           '5,0% no x',
     ]);
     expect(
       cs.single.en,
-      'Dropped frames per page turn in the large book: 0.0% in Galley vs '
+      'Dropped frames during page turns in the large book: 0.0% in Galley vs '
       '5.0% in x',
     );
     expect(cs.single.ratio, isNull);
@@ -238,7 +263,7 @@ void main() {
     expect(
       pts(cs),
       contains(
-        'Quadros perdidos por virada no livro large: 0,0% no Galley contra '
+        'Quadros perdidos nas viradas do livro large: 0,0% no Galley contra '
         '5,0% no x e 5,0% no y (os leitores existentes)',
       ),
     );
@@ -312,6 +337,15 @@ void main() {
       );
       expect(pts(cs), ['APK 2,0 MB menor (−20,0%) que o x']);
     });
+  });
+
+  test('APK com delta abaixo de 0,1 MB sai em kB', () {
+    final cs = allowedClaims(
+      const {},
+      {'x': compareDeterministic(10 * mb - 40000, 10 * mb, margin: margin)},
+      competitors: ['x'],
+    );
+    expect(pts(cs), ['APK 40 kB menor (−0,4%) que o x']);
   });
 
   test('Galley pior → nenhuma frase', () {

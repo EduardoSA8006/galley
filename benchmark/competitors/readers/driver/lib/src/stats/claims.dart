@@ -180,7 +180,11 @@ List<Claim> allowedClaims(
       for (final c in competitors)
         if (group[c] != null && group[c]!.verdict != Verdict.notApplicable) c,
     ];
-    final blocked = measured.any((c) => _blocks(group[c]!.verdict));
+    // Concorrente sem célula não conta como ausente (só `notApplicable`
+    // explícito): o portão da frase plural fica fechado.
+    final blocked =
+        competitors.any((c) => group[c] == null) ||
+        measured.any((c) => _blocks(group[c]!.verdict));
     final support = {
       for (final c in better) CellKey(scenario, metric, book, c): group[c]!,
     };
@@ -280,8 +284,8 @@ List<Claim> _bookGeneralClaims(
           ))
             c,
       ];
-      final blocked = measured.any(
-        (c) => perBook.any((g) => g![c] != null && _blocks(g[c]!.verdict)),
+      final blocked = competitors.any(
+        (c) => perBook.any((g) => g![c] == null || _blocks(g[c]!.verdict)),
       );
       if (!blocked && measured.length >= 2 && measured.every(better.contains)) {
         out.addAll(
@@ -329,10 +333,13 @@ List<Claim> _apkClaims(
 
 /// `2,0 MB menor (−20,0%)` / `2.0 MB smaller (−20.0%)`: delta absoluto em MB
 /// decimais e relativo ao concorrente.
+/// Abaixo de 0,1 MB, em kB inteiros (não sai "0,0 MB").
 String _apkDelta(DeterministicComparison d, {required bool pt}) {
-  final mb = _num(d.deltaBytes / 1e6, pt: pt);
+  final size = d.deltaBytes < 100000
+      ? '${(d.deltaBytes / 1e3).round()} kB'
+      : '${_num(d.deltaBytes / 1e6, pt: pt)} MB';
   final pct = _num(d.deltaBytes / d.otherBytes * 100, pt: pt);
-  return pt ? '$mb MB menor (−$pct%)' : '$mb MB smaller (−$pct%)';
+  return pt ? '$size menor (−$pct%)' : '$size smaller (−$pct%)';
 }
 
 /// "Leve": margem em todo `pss-after-open` medido contra o concorrente e
@@ -477,11 +484,11 @@ Claim _rateClaim({
   return Claim(
     id: id,
     pt:
-        'Quadros perdidos por ${scroll ? 'rolagem' : 'virada'} no livro '
+        'Quadros perdidos nas ${scroll ? 'rolagens' : 'viradas'} do livro '
         '$book: ${pct(galley, true)} no Galley contra $othersPt$existingPt',
     en:
-        'Dropped frames per ${scroll ? 'scroll' : 'page turn'} in the $book '
-        'book: ${pct(galley, false)} in Galley vs $othersEn$existingEn',
+        'Dropped frames during ${scroll ? 'scrolls' : 'page turns'} in the '
+        '$book book: ${pct(galley, false)} in Galley vs $othersEn$existingEn',
     scenario: scenario,
     metric: metric,
     cells: List.unmodifiable(support.keys),
