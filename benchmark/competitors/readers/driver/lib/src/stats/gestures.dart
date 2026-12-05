@@ -48,7 +48,13 @@ final class LowerBoundedMedian {
 }
 
 /// Mediana de [xs] com censura à direita (`censored` = o verdadeiro é
-/// `≥ value`). Ver o cabeçalho do arquivo.
+/// `≥ value`). API pública para o relatório (Task 15): use por gesto (os
+/// `settleMs` de uma execução com `settleCensored`) ou por célula (as
+/// medianas das execuções com `lowerBound` delas como `censored`) e mostre
+/// `≥ value` quando [LowerBoundedMedian.lowerBound], com
+/// [LowerBoundedMedian.censoredFraction] ao lado. `value` é a mediana
+/// observada (sempre um limite inferior válido); é exata quando trocar cada
+/// censurado por +∞ não a muda. Lista vazia → `ArgumentError`.
 LowerBoundedMedian censoredMedian(List<({double value, bool censored})> xs) {
   if (xs.isEmpty) throw ArgumentError.value(xs, 'xs', 'lista vazia');
   final observed = median([for (final x in xs) x.value]);

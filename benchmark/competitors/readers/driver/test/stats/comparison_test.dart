@@ -16,7 +16,7 @@ const stats = StatsSpec(
   day2Rule: 'scale-by-deviation',
 );
 
-final margin = MarginSpec.fromStats(stats);
+final margin = MarginSpec.fromStats(stats, droppedPp: 1.0);
 
 /// Galley em torno de 100 (±2).
 const galley100 = <double>[98, 99, 100, 101, 102, 100, 99, 101, 98, 102];
@@ -148,6 +148,136 @@ void main() {
         ),
         throwsArgumentError,
       );
+    });
+  });
+
+  group('compareRateCell (quadros perdidos, diferença de taxas)', () {
+    const other5 = <double>[4.8, 5.1, 5.0, 4.9, 5.2, 5.0, 4.7, 5.3, 5.0, 4.9];
+
+    test('Galley todo zero × concorrente ~5% → galleyBetter', () {
+      final c = compareRateCell(
+        List<double>.filled(10, 0),
+        other5,
+        stats,
+        margin: margin,
+      );
+      expect(c.verdict, Verdict.galleyBetter);
+      expect(c.difference, closeTo(5.0, 1e-9));
+      expect(c.diffCi!.lower, greaterThanOrEqualTo(1.0));
+      expect(c.ratio, isNull);
+      expect(c.ci, isNull);
+      expect(c.factor, isNull);
+      final json = jsonEncode(c.toJson());
+      expect(json, isNot(contains('NaN')));
+      expect(json, isNot(contains('Infinity')));
+    });
+
+    test('0,2% × 0,8% → sem diferença clara', () {
+      final c = compareRateCell(
+        const [0.2, 0.1, 0.3, 0.2, 0.2, 0.1, 0.3, 0.2, 0.2, 0.2],
+        const [0.8, 0.7, 0.9, 0.8, 0.8, 0.7, 0.9, 0.8, 0.8, 0.8],
+        stats,
+        margin: margin,
+      );
+      expect(c.verdict, Verdict.noClearDifference);
+      expect(c.difference, closeTo(0.6, 1e-9));
+    });
+
+    test('empate → sem diferença clara', () {
+      final zeros = List<double>.filled(10, 0);
+      final c = compareRateCell(zeros, zeros, stats, margin: margin);
+      expect(c.verdict, Verdict.noClearDifference);
+      expect(c.difference, 0);
+      expect(
+        compareRateCell(other5, other5, stats, margin: margin).verdict,
+        Verdict.noClearDifference,
+      );
+    });
+
+    test('Galley pior → galleyWorse', () {
+      final c = compareRateCell(
+        other5,
+        List<double>.filled(10, 0),
+        stats,
+        margin: margin,
+      );
+      expect(c.verdict, Verdict.galleyWorse);
+      expect(c.diffCi!.upper, lessThanOrEqualTo(-1.0));
+    });
+
+    test('IC além da margem mas intervalos de ordem sobrepostos → sem '
+        'diferença clara', () {
+      // Dois valores baixos no concorrente: o 2º ordenado (0) encosta no 9º
+      // do Galley (0).
+      const other = <double>[0, 0, 5, 5, 5, 5, 5, 5, 5, 5];
+      final c = compareRateCell(
+        List<double>.filled(10, 0),
+        other,
+        stats,
+        margin: margin,
+      );
+      expect(c.diffCi!.lower, greaterThanOrEqualTo(1.0));
+      expect(c.verdict, Verdict.noClearDifference);
+    });
+
+    test('mesma semente → mesmo IC; sem droppedPp → ArgumentError', () {
+      final a = compareRateCell(
+        List.filled(10, 0),
+        other5,
+        stats,
+        margin: margin,
+      );
+      final b = compareRateCell(
+        List.filled(10, 0),
+        other5,
+        stats,
+        margin: margin,
+      );
+      expect(a.diffCi!.lower, b.diffCi!.lower);
+      expect(a.diffCi!.upper, b.diffCi!.upper);
+      expect(
+        () => compareRateCell(
+          List.filled(10, 0),
+          other5,
+          stats,
+          margin: MarginSpec.fromStats(stats),
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('droppedRatePp = 100 × perdidos ÷ esperados', () {
+      expect(droppedRatePp(3, 60), closeTo(5, 1e-12));
+      expect(() => droppedRatePp(1, 0), throwsArgumentError);
+    });
+
+    test('classifyCell compara dropped-rate pela diferença', () {
+      final c = classifyCell(
+        const CellState(
+          applicable: true,
+          built: true,
+          validRuns: 10,
+          comparable: true,
+        ),
+        galley: List.filled(10, 0),
+        other: other5,
+        stats: stats,
+        margin: margin,
+        metric: 'dropped-rate',
+      );
+      expect(c.verdict, Verdict.galleyBetter);
+      expect(c.difference, isNotNull);
+      expect(c.ratio, isNull);
+    });
+
+    test('margem do dia 2 escala também os pontos percentuais', () {
+      final m = marginAfterDay2(
+        margin,
+        rule: 'scale-by-deviation',
+        reproduced: false,
+        d: 1.2,
+      );
+      expect(m.droppedPp, closeTo(1.2, 1e-12));
     });
   });
 
@@ -391,15 +521,10 @@ void main() {
 
   group('CellKey', () {
     test('mesma métrica em cenários diferentes são células distintas', () {
-      const d = CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x');
-      const e = CellKey(
-        Scenario.ePerfetto,
-        'dropped-per-gesture',
-        'large',
-        'x',
-      );
+      const d = CellKey(Scenario.d, 'dropped-rate', 'large', 'x');
+      const e = CellKey(Scenario.ePerfetto, 'dropped-rate', 'large', 'x');
       expect(d == e, isFalse);
-      expect(d, const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x'));
+      expect(d, const CellKey(Scenario.d, 'dropped-rate', 'large', 'x'));
       expect({d: 1, e: 2}, hasLength(2));
     });
   });

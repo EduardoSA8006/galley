@@ -13,7 +13,7 @@ const stats = StatsSpec(
   day2Rule: 'scale-by-deviation',
 );
 
-final margin = MarginSpec.fromStats(stats);
+final margin = MarginSpec.fromStats(stats, droppedPp: 1.0);
 
 const galley100 = <double>[98, 99, 100, 101, 102, 100, 99, 101, 98, 102];
 
@@ -30,6 +30,20 @@ final better19 = vs(1.9);
 final none = vs(1.05);
 final worse = vs(0.5);
 
+/// Taxas de quadros perdidos (pontos percentuais por execução).
+final rateBetter = compareRateCell(
+  List<double>.filled(10, 0),
+  const [4.8, 5.1, 5.0, 4.9, 5.2, 5.0, 4.7, 5.3, 5.0, 4.9],
+  stats,
+  margin: margin,
+);
+final rateNone = compareRateCell(
+  const [0.2, 0.1, 0.3, 0.2, 0.2, 0.1, 0.3, 0.2, 0.2, 0.2],
+  const [0.8, 0.7, 0.9, 0.8, 0.8, 0.7, 0.9, 0.8, 0.8, 0.8],
+  stats,
+  margin: margin,
+);
+
 const mb = 1000000;
 
 List<String> pts(List<Claim> cs) => [for (final c in cs) c.pt];
@@ -44,6 +58,8 @@ void main() {
     expect(better19.factor, 1.8);
     expect(none.verdict, Verdict.noClearDifference);
     expect(worse.verdict, Verdict.galleyWorse);
+    expect(rateBetter.verdict, Verdict.galleyBetter);
+    expect(rateNone.verdict, Verdict.noClearDifference);
   });
 
   test('métricas fora da lista não geram frase', () {
@@ -174,21 +190,71 @@ void main() {
   test('quadros perdidos com um leitor notComparable → nenhuma frase dele e '
       'nenhuma geral', () {
     final cells = {
-      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x'): better3,
-      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'y'):
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'x'): rateBetter,
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'y'):
           CellComparison.unavailable(Verdict.notComparable),
     };
     final cs = allowedClaims(cells, const {}, competitors: ['x', 'y']);
     expect(pts(cs), everyElement(isNot(contains('leitores existentes'))));
-    expect(pts(cs), everyElement(isNot(contains('o y'))));
-    expect(pts(cs), anyPt(contains('o x')));
+    expect(pts(cs), everyElement(isNot(contains(' y'))));
+    expect(pts(cs), anyPt(contains('no x')));
+  });
+
+  test('quadros perdidos: frase com valores absolutos, sem "N×" nem "várias '
+      'vezes"', () {
+    final cells = {
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'x'): rateBetter,
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x']);
+    expect(pts(cs), [
+      'Quadros perdidos por virada no livro large: 0,0% no Galley contra '
+          '5,0% no x',
+    ]);
+    expect(
+      cs.single.en,
+      'Dropped frames per page turn in the large book: 0.0% in Galley vs '
+      '5.0% in x',
+    );
+    expect(cs.single.ratio, isNull);
+    expect(cs.single.ci, isNull);
+    expect(cs.single.difference, closeTo(5.0, 1e-9));
+    expect(cs.single.diffCi!.lower, greaterThanOrEqualTo(1.0));
+    expect(cs.single.conditions, anyElement(contains('jankComparable')));
+  });
+
+  test('quadros perdidos sem margem (0,2% × 0,8%) → nenhuma frase', () {
+    final cells = {
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'x'): rateNone,
+    };
+    expect(allowedClaims(cells, const {}, competitors: ['x']), isEmpty);
+  });
+
+  test('quadros perdidos contra todos → "os leitores existentes"', () {
+    final cells = {
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'x'): rateBetter,
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'y'): rateBetter,
+    };
+    final cs = allowedClaims(cells, const {}, competitors: ['x', 'y']);
+    expect(
+      pts(cs),
+      contains(
+        'Quadros perdidos por virada no livro large: 0,0% no Galley contra '
+        '5,0% no x e 5,0% no y (os leitores existentes)',
+      ),
+    );
+  });
+
+  test('a métrica antiga dropped-per-gesture não gera frase', () {
+    final cells = {
+      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x'): better3,
+    };
+    expect(allowedClaims(cells, const {}, competitors: ['x']), isEmpty);
   });
 
   test('viradas e rolagem são células distintas', () {
     final cells = {
-      const CellKey(Scenario.d, 'dropped-per-gesture', 'large', 'x'): better3,
-      const CellKey(Scenario.ePerfetto, 'dropped-per-gesture', 'large', 'x'):
-          none,
+      const CellKey(Scenario.d, 'dropped-rate', 'large', 'x'): rateBetter,
+      const CellKey(Scenario.ePerfetto, 'dropped-rate', 'large', 'x'): rateNone,
     };
     final cs = allowedClaims(cells, const {}, competitors: ['x']);
     expect(cs, isNotEmpty);

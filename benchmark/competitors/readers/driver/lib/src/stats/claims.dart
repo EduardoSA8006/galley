@@ -15,6 +15,10 @@
 //   ausente e a frase cita os nomes medidos; `failed` ou `notComparable`
 //   bloqueiam. Sem isso, com margem contra dois ou mais, a frase cita os
 //   nomes;
+// - quadros perdidos (`dropped-rate`, [rateMetrics]): comparados pela
+//   diferença das taxas, a frase diz os valores absolutos ("0,0% no Galley
+//   contra 5,0% no x"), sem fator nem "várias vezes"; só com janela de
+//   animação comparável nos dois leitores (o `notComparable` da célula);
 // - APK: regra determinística, "APK X MB menor (−Y%)", sem fator nem IC;
 // - "leve" só com margem em `pss-after-open` (em todos os livros medidos
 //   contra o concorrente) **e** `clearForLightweight` no APK contra o mesmo
@@ -31,6 +35,7 @@ import 'comparison.dart';
 /// As únicas métricas que geram frase (I4), na ordem das frases. Ficam só no
 /// relatório, sem frase: `open-cold-first-ink`, `open-warm-first-ink`,
 /// `am-start-total`, `turn-settle`, `scroll-settle`,
+/// `dropped-per-gesture` (contagem por gesto; a frase vem de `dropped-rate`),
 /// `video-dropped-per-gesture`, `scroll-px`, `frame-interval-*`,
 /// `jank-type-*`, `apk-file-bytes`, `apk-lib-bytes`, `apk-dex-bytes`,
 /// `apk-delta-bytes` e tudo do `baseline`.
@@ -40,7 +45,7 @@ const List<String> claimMetrics = [
   'open-cpu-ms',
   'turn-response',
   'scroll-response',
-  'dropped-per-gesture',
+  'dropped-rate',
   'cpu-ms-sequence',
   'cpu-ms-per-gesture',
   'pss-after-open',
@@ -73,6 +78,8 @@ final class Claim {
     required this.ratio,
     required this.ci,
     required this.conditions,
+    this.difference,
+    this.diffCi,
   });
 
   final String id;
@@ -92,6 +99,11 @@ final class Claim {
   /// Condições verificadas (para o relatório).
   final List<String> conditions;
 
+  /// Taxas ([rateMetrics]): diferença concorrente − Galley (pp) e o IC da
+  /// célula mais fraca; `null` nas razões.
+  final double? difference;
+  final DiffInterval? diffCi;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'pt': pt,
@@ -102,6 +114,8 @@ final class Claim {
     'ratio': ratio,
     'ci': ciJson(ci),
     'conditions': conditions,
+    'difference': difference,
+    'diffCi': ciJson(diffCi),
   };
 }
 
@@ -209,9 +223,14 @@ List<Claim> allowedClaims(
 bool _blocks(Verdict v) => v == Verdict.failed || v == Verdict.notComparable;
 
 List<String> _cellConditions(String metric) => [
-  'margem clara: IC 95% inteiro além da margem e intervalos de ordem sem '
-      'sobreposição',
-  if (metric == 'dropped-per-gesture')
+  if (rateMetrics.contains(metric))
+    'margem clara: IC 95% inteiro da diferença das taxas (concorrente − '
+        'Galley) além de droppedMarginPp e intervalos de ordem sem '
+        'sobreposição'
+  else
+    'margem clara: IC 95% inteiro da razão além da margem e intervalos de '
+        'ordem sem sobreposição',
+  if (rateMetrics.contains(metric))
     'janela de animação comparável (jankComparable) nos dois leitores',
 ];
 
@@ -385,6 +404,19 @@ List<Claim> _factorClaims({
   required Map<CellKey, CellComparison> support,
   required List<String> conditions,
 }) {
+  if (rateMetrics.contains(metric)) {
+    return [
+      _rateClaim(
+        id: id,
+        scenario: scenario,
+        metric: metric,
+        book: book!,
+        target: target,
+        support: support,
+        conditions: conditions,
+      ),
+    ];
+  }
   final factor = support.values.map((c) => c.factor!).reduce(math.min);
   final weakest = _weakest(support);
   Claim make(String suffix, _Amount amount, List<String> extra) {
@@ -415,6 +447,55 @@ List<Claim> _factorClaims({
   ];
 }
 
+/// Frase de taxa com os valores absolutos (medianas das taxas por execução),
+/// sem fator.
+Claim _rateClaim({
+  required String id,
+  required Scenario scenario,
+  required String metric,
+  required String book,
+  required _Target target,
+  required Map<CellKey, CellComparison> support,
+  required List<String> conditions,
+}) {
+  final weakest = support.entries.reduce(
+    (a, b) => b.value.diffCi!.lower < a.value.diffCi!.lower ? b : a,
+  );
+  final scroll = scenario == Scenario.eVideo || scenario == Scenario.ePerfetto;
+  String pct(double x, bool pt) => '${_num(x, pt: pt)}%';
+  final galley = support.values.first.galley!.median;
+  final othersPt = _list([
+    for (final e in support.entries)
+      '${pct(e.value.other!.median, true)} no ${e.key.competitor}',
+  ], 'e');
+  final othersEn = _list([
+    for (final e in support.entries)
+      '${pct(e.value.other!.median, false)} in ${e.key.competitor}',
+  ], 'and');
+  final existingPt = target.existing ? ' (os leitores existentes)' : '';
+  final existingEn = target.existing ? ' (the existing readers)' : '';
+  return Claim(
+    id: id,
+    pt:
+        'Quadros perdidos por ${scroll ? 'rolagem' : 'virada'} no livro '
+        '$book: ${pct(galley, true)} no Galley contra $othersPt$existingPt',
+    en:
+        'Dropped frames per ${scroll ? 'scroll' : 'page turn'} in the $book '
+        'book: ${pct(galley, false)} in Galley vs $othersEn$existingEn',
+    scenario: scenario,
+    metric: metric,
+    cells: List.unmodifiable(support.keys),
+    ratio: null,
+    ci: null,
+    difference: weakest.value.difference,
+    diffCi: weakest.value.diffCi,
+    conditions: List.unmodifiable([
+      ...conditions,
+      'taxa = 100 × perdidos ÷ esperados por execução; valores = medianas',
+    ]),
+  );
+}
+
 /// Quanto: "pelo menos 2,3×" ou "várias vezes".
 final class _Amount {
   _Amount.factor(double f)
@@ -431,14 +512,19 @@ final class _Amount {
 final class _Target {
   _Target.names(List<String> cs)
     : pt = _list([for (final c in cs) 'o $c'], 'e'),
-      en = _list(cs, 'and');
+      en = _list(cs, 'and'),
+      existing = false;
 
   _Target.existing(List<String> cs)
     : pt = 'os leitores existentes (${_list(cs, 'e')})',
-      en = 'the existing readers (${_list(cs, 'and')})';
+      en = 'the existing readers (${_list(cs, 'and')})',
+      existing = true;
 
   final String pt;
   final String en;
+
+  /// Contra todos os concorrentes medidos.
+  final bool existing;
 }
 
 String _list(List<String> xs, String and) => xs.length == 1
@@ -490,10 +576,6 @@ String _num(double x, {required bool pt}) {
     'turn-response' || 'scroll-response' => (
       pt: 'Responde à $gPt $inPt ${a.pt} mais rápido que ${t.pt}',
       en: 'Responds to a $gEn $inEn ${a.en} faster than ${t.en}',
-    ),
-    'dropped-per-gesture' => (
-      pt: 'Perde ${a.pt} menos quadros por $gPt que ${t.pt} $inPt',
-      en: 'Drops ${a.en} fewer frames per $gEn than ${t.en} $inEn',
     ),
     'cpu-ms-sequence' => (
       pt: 'Gasta ${a.pt} menos CPU que ${t.pt} numa sequência de $gsPt $inPt',

@@ -98,6 +98,7 @@ thresholds:
   diffThreshold: 2.0 # níveis de cinza; ajustado na Task 18
   inkChangeFraction: 0.001 # fração da ROI com tinta trocada; ajustado na Task 18
   maxLostGestureFraction: 0.1 # gestos perdidos (sem entrada, sem apresentação ou sem resposta no vídeo) acima disto invalidam a execução
+  droppedMarginPp: 1.0 # margem clara dos quadros perdidos: IC da diferença das taxas (concorrente − Galley, pontos percentuais) além disto
 
 gestures:
   turn:

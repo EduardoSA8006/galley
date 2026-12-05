@@ -19,6 +19,7 @@ void main() {
     expect(cfg.stats.marginLo, 0.91);
     expect(cfg.stats.day2Rule, 'scale-by-deviation');
     expect(cfg.thresholds.iouStable, 0.90);
+    expect(cfg.thresholds.droppedMarginPp, 1.0);
     expect(cfg.turn.distancePx, 720);
     expect(cfg.turn.durationMs, 150);
     expect(cfg.scroll.distancePx, 1200);
@@ -110,6 +111,10 @@ void main() {
       yaml.replaceFirst('day2Rule: scale-by-deviation', 'day2Rule: worst-day'),
     );
     expect(changedRule.thresholdsSha256(), isNot(cfg.thresholdsSha256()));
+    final changedDropped = CampaignConfig.parse(
+      yaml.replaceFirst('droppedMarginPp: 1.0', 'droppedMarginPp: 2.0'),
+    );
+    expect(changedDropped.thresholdsSha256(), isNot(cfg.thresholdsSha256()));
     // Mudar algo fora do que é congelado não altera o hash.
     final changedReps = CampaignConfig.parse(
       yaml.replaceFirst('repetitions: 10', 'repetitions: 12'),

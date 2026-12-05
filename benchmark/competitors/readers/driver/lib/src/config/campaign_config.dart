@@ -128,6 +128,7 @@ final class Thresholds {
     required this.diffThreshold,
     required this.inkChangeFraction,
     required this.maxLostGestureFraction,
+    required this.droppedMarginPp,
   });
 
   final double iouStable;
@@ -160,6 +161,13 @@ final class Thresholds {
   /// medidas.
   final double maxLostGestureFraction;
 
+  /// Margem clara dos quadros perdidos (Task 14): a diferença das medianas
+  /// das taxas (concorrente − Galley, em pontos percentuais de
+  /// `perdidos ÷ esperados`) precisa ter o IC 95% inteiro além disto. As
+  /// contagens comparam por diferença, não por razão (o caso "0 × N" é o que
+  /// importa e não tem razão).
+  final double droppedMarginPp;
+
   Map<String, Object?> toJson() => {
     'iouStable': iouStable,
     'iouReference': iouReference,
@@ -179,6 +187,7 @@ final class Thresholds {
     'diffThreshold': diffThreshold,
     'inkChangeFraction': inkChangeFraction,
     'maxLostGestureFraction': maxLostGestureFraction,
+    'droppedMarginPp': droppedMarginPp,
   };
 }
 
@@ -402,6 +411,7 @@ final class CampaignConfig {
       diffThreshold: t.dbl('diffThreshold'),
       inkChangeFraction: t.dbl('inkChangeFraction'),
       maxLostGestureFraction: t.dbl('maxLostGestureFraction'),
+      droppedMarginPp: t.dbl('droppedMarginPp'),
     );
 
     final g = root.map('gestures');

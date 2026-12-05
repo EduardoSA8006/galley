@@ -64,6 +64,7 @@ const thresholds = Thresholds(
   diffThreshold: 2.0,
   inkChangeFraction: 0.001,
   maxLostGestureFraction: 0.1,
+  droppedMarginPp: 1.0,
 );
 
 /// Limiar de luminância da tinta destes quadros (no aparelho vem do

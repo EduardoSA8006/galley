@@ -11,6 +11,15 @@
 // Margem clara exige as duas coisas: o IC inteiro além da margem e os
 // intervalos de ordem (2º e 9º de 10) das duas medianas sem sobreposição. O
 // fator anunciado é o limite inferior do IC truncado numa casa.
+//
+// Contagens (quadros perdidos, [rateMetrics]) não usam razão: o caso que
+// importa ("0 × N quadros") não tem razão definida. Comparam a diferença das
+// medianas das taxas por execução (concorrente − Galley, em pontos
+// percentuais de `perdidos ÷ esperados`), com IC 95% por bootstrap percentil
+// e a mesma exigência dos intervalos de ordem; a margem é
+// `Thresholds.droppedMarginPp`, congelada no `campaign.yaml`.
+
+import 'dart:math' as math;
 
 import 'package:galley_benchmark/src/modes/stats.dart';
 
@@ -98,19 +107,49 @@ enum Verdict {
 }
 
 /// Margem exigida da razão concorrente ÷ Galley: `≥ hi` (Galley melhor) ou
-/// `≤ lo` (Galley pior).
+/// `≤ lo` (Galley pior); e, nas taxas, da diferença concorrente − Galley:
+/// `≥ droppedPp` ou `≤ −droppedPp`.
 final class MarginSpec {
-  const MarginSpec({required this.hi, required this.lo});
+  const MarginSpec({required this.hi, required this.lo, this.droppedPp});
 
-  /// As margens congeladas no `campaign.yaml` (1,10 / 0,91).
-  factory MarginSpec.fromStats(StatsSpec s) =>
-      MarginSpec(hi: s.marginHi, lo: s.marginLo);
+  /// As margens congeladas no `campaign.yaml` (1,10 / 0,91); [droppedPp] =
+  /// `Thresholds.droppedMarginPp` (sem ele, [compareRateCell] recusa).
+  factory MarginSpec.fromStats(StatsSpec s, {double? droppedPp}) =>
+      MarginSpec(hi: s.marginHi, lo: s.marginLo, droppedPp: droppedPp);
+
+  /// [fromStats] com a margem das taxas de [t].
+  factory MarginSpec.fromConfig(StatsSpec s, Thresholds t) =>
+      MarginSpec.fromStats(s, droppedPp: t.droppedMarginPp);
 
   final double hi;
   final double lo;
 
-  Map<String, Object?> toJson() => {'hi': hi, 'lo': lo};
+  /// Margem da diferença das taxas, em pontos percentuais.
+  final double? droppedPp;
+
+  Map<String, Object?> toJson() => {'hi': hi, 'lo': lo, 'droppedPp': droppedPp};
 }
+
+/// Métricas de contagem comparadas pela diferença das taxas (pontos
+/// percentuais), não pela razão.
+const Set<String> rateMetrics = {'dropped-rate'};
+
+/// Taxa de quadros perdidos de uma execução em pontos percentuais:
+/// `100 × perdidos ÷ esperados`, com as somas dos gestos medidos da
+/// sequência (o `expected` do Perfetto, Task 11). [expected] ≤ 0 →
+/// `ArgumentError`.
+double droppedRatePp(num dropped, num expected) {
+  if (!(expected > 0)) {
+    throw ArgumentError.value(expected, 'expected', 'precisa ser > 0');
+  }
+  if (dropped < 0) {
+    throw ArgumentError.value(dropped, 'dropped', 'negativo');
+  }
+  return 100 * dropped / expected;
+}
+
+/// Intervalo de confiança da diferença das medianas (`head − base`).
+typedef DiffInterval = ({double lower, double point, double upper});
 
 /// Resultado de uma célula. [ratio], [ci] e [factor] nunca são NaN nem ∞:
 /// quando não há razão definida ficam `null`.
@@ -120,6 +159,8 @@ final class CellComparison {
     this.ratio,
     this.ci,
     this.factor,
+    this.difference,
+    this.diffCi,
     this.galley,
     this.other,
   });
@@ -144,6 +185,11 @@ final class CellComparison {
   /// Fator anunciável ("pelo menos N×"): só com [Verdict.galleyBetter].
   final double? factor;
 
+  /// Taxas ([rateMetrics]): diferença das medianas concorrente − Galley (pp)
+  /// e o IC dela; `null` nas razões.
+  final double? difference;
+  final DiffInterval? diffCi;
+
   /// Estatísticas de cada lado (valores absolutos do relatório); `null` nas
   /// células sem comparação.
   final CellStats? galley;
@@ -154,6 +200,8 @@ final class CellComparison {
     'ratio': ratio,
     'ci': ciJson(ci),
     'factor': factor,
+    'difference': difference,
+    'diffCi': ciJson(diffCi),
     'galley': galley?.toJson(),
     'other': other?.toJson(),
   };
@@ -214,6 +262,88 @@ CellComparison compareCell(
   );
 }
 
+/// Bootstrap percentil da diferença das medianas `median(head) −
+/// median(base)`: em cada reamostragem, [base] e [head] são reamostradas com
+/// reposição (cada uma com o próprio tamanho), na mesma ordem de sorteio do
+/// `bootstrapMedianRatio`. Determinístico para uma mesma [seed].
+DiffInterval bootstrapMedianDifference(
+  List<double> base,
+  List<double> head, {
+  required int resamples,
+  required int seed,
+  double confidence = 0.95,
+}) {
+  if (base.isEmpty || head.isEmpty) {
+    throw ArgumentError('base e head precisam de ao menos uma amostra');
+  }
+  if (resamples < 1) {
+    throw ArgumentError.value(resamples, 'resamples', 'deve ser ≥ 1');
+  }
+  final rng = math.Random(seed);
+  final b = List<double>.filled(base.length, 0);
+  final h = List<double>.filled(head.length, 0);
+  final diffs = List<double>.filled(resamples, 0);
+  for (var i = 0; i < resamples; i++) {
+    for (var j = 0; j < b.length; j++) {
+      b[j] = base[rng.nextInt(base.length)];
+    }
+    for (var j = 0; j < h.length; j++) {
+      h[j] = head[rng.nextInt(head.length)];
+    }
+    diffs[i] = median(h) - median(b);
+  }
+  diffs.sort();
+  final tail = (1 - confidence) / 2;
+  final lo = (tail * resamples).floor().clamp(0, resamples - 1);
+  final hi = (((1 - tail) * resamples).ceil() - 1).clamp(0, resamples - 1);
+  return (
+    lower: diffs[lo],
+    point: median(head) - median(base),
+    upper: diffs[hi],
+  );
+}
+
+/// Compara as taxas por execução (pontos percentuais, menor é melhor) pela
+/// diferença das medianas concorrente − Galley: `galleyBetter` ⇔
+/// `diffCi.lower ≥ droppedPp` e intervalos de ordem separados
+/// (`galley.orderHi < other.orderLo`); `galleyWorse` simétrico. Sem fator: a
+/// frase diz os valores absolutos. `margin.droppedPp` nulo →
+/// `ArgumentError`.
+CellComparison compareRateCell(
+  List<double> galleyPp,
+  List<double> otherPp,
+  StatsSpec s, {
+  required MarginSpec margin,
+}) {
+  final m = margin.droppedPp;
+  if (m == null) {
+    throw ArgumentError.value(margin, 'margin', 'sem droppedPp');
+  }
+  final g = cellStats(galleyPp);
+  final o = cellStats(otherPp);
+  final ci = bootstrapMedianDifference(
+    galleyPp,
+    otherPp,
+    resamples: s.resamples,
+    seed: s.seed,
+  );
+  final Verdict verdict;
+  if (ci.lower >= m && g.orderHi < o.orderLo) {
+    verdict = Verdict.galleyBetter;
+  } else if (ci.upper <= -m && o.orderHi < g.orderLo) {
+    verdict = Verdict.galleyWorse;
+  } else {
+    verdict = Verdict.noClearDifference;
+  }
+  return CellComparison._(
+    verdict: verdict,
+    difference: ci.point,
+    diffCi: ci,
+    galley: g,
+    other: o,
+  );
+}
+
 /// Estado de uma célula antes da comparação (F6).
 final class CellState {
   const CellState({
@@ -250,7 +380,8 @@ final class CellState {
 
 /// Classifica a célula: não compilou ou sem o cenário → `notApplicable`;
 /// menos de 10 válidas → `failed`; `comparable == false` → `notComparable`;
-/// senão [compareCell]. Vale para o par (use [CellState.combine]): o Galley
+/// senão [compareRateCell] para [metric] em [rateMetrics], ou [compareCell].
+/// Vale para o par (use [CellState.combine]): o Galley
 /// `failed` numa célula a deixa `failed`.
 CellComparison classifyCell(
   CellState s, {
@@ -258,6 +389,7 @@ CellComparison classifyCell(
   required List<double> other,
   required StatsSpec stats,
   required MarginSpec margin,
+  String? metric,
 }) {
   if (!s.built || !s.applicable) {
     return CellComparison.unavailable(Verdict.notApplicable);
@@ -265,6 +397,9 @@ CellComparison classifyCell(
   if (s.validRuns < cellRuns) return CellComparison.unavailable(Verdict.failed);
   if (s.comparable == false) {
     return CellComparison.unavailable(Verdict.notComparable);
+  }
+  if (rateMetrics.contains(metric)) {
+    return compareRateCell(galley, other, stats, margin: margin);
   }
   return compareCell(galley, other, stats, margin: margin);
 }
@@ -381,7 +516,8 @@ double dayDeviation(Map<String, (double day1Median, double day2Median)> m) {
 
 /// Margem depois do segundo dia (I14, regra congelada `scale-by-deviation`):
 /// reproduziu → [base]; senão `hi = base.hi × d`, `lo = base.lo / d`, para
-/// todas as células e afirmações da campanha (o relatório declara `d`).
+/// todas as células e afirmações da campanha (o relatório declara `d`); a
+/// margem das taxas vira `droppedPp × d`.
 MarginSpec marginAfterDay2(
   MarginSpec base, {
   required String rule,
@@ -395,7 +531,12 @@ MarginSpec marginAfterDay2(
     throw ArgumentError.value(d, 'd', 'divergência precisa ser ≥ 1');
   }
   if (reproduced) return base;
-  return MarginSpec(hi: base.hi * d, lo: base.lo / d);
+  final pp = base.droppedPp;
+  return MarginSpec(
+    hi: base.hi * d,
+    lo: base.lo / d,
+    droppedPp: pp == null ? null : pp * d,
+  );
 }
 
 /// Mediana do dia 2 dentro do intervalo de ordem do dia 1.
@@ -411,12 +552,13 @@ int _favor(Verdict v) => switch (v) {
 };
 
 /// O dia menos favorável ao Galley na célula repetida: o veredito pior; no
-/// empate, o de menor `ci.lower` (sem IC conta como o menor).
+/// empate, o de menor limite inferior (`ci.lower` ou, nas taxas,
+/// `diffCi.lower`; sem IC conta como o menor).
 CellComparison worstOfDays(CellComparison d1, CellComparison d2) {
   final f1 = _favor(d1.verdict);
   final f2 = _favor(d2.verdict);
   if (f1 != f2) return f1 < f2 ? d1 : d2;
-  final l1 = d1.ci?.lower ?? double.negativeInfinity;
-  final l2 = d2.ci?.lower ?? double.negativeInfinity;
+  final l1 = d1.ci?.lower ?? d1.diffCi?.lower ?? double.negativeInfinity;
+  final l2 = d2.ci?.lower ?? d2.diffCi?.lower ?? double.negativeInfinity;
   return l2 < l1 ? d2 : d1;
 }
