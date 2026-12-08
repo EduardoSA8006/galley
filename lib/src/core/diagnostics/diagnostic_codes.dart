@@ -75,6 +75,37 @@ abstract final class DiagnosticCodes {
   /// do EPUB 3 (info).
   static const String opfSeriesConflict = 'opf.seriesConflict';
 
+  /// Mais de um item com `cover-image`; vale o primeiro (info).
+  static const String coverMultiple = 'cover.multiple';
+
+  /// `<meta name="cover">` não aponta para nenhum item do manifest nem
+  /// entrada do zip; a cascata segue (info).
+  static const String coverMetaUnresolved = 'cover.metaUnresolved';
+
+  /// `<meta name="cover">` aponta para um documento: ele é tratado como
+  /// página de capa, nunca como a capa (info).
+  static const String coverMetaPointsToDocument = 'cover.metaPointsToDocument';
+
+  /// Capa achada só por heurística (spine, página do spine ou nome do
+  /// arquivo), sem declaração do livro (info).
+  static const String coverHeuristic = 'cover.heuristic';
+
+  /// O formato farejado nos bytes da capa difere do media type declarado;
+  /// vale o farejado (info).
+  static const String coverMediaTypeMismatch = 'cover.mediaTypeMismatch';
+
+  /// Candidato a capa inexistente, cifrado, grande demais, ilegível, que não
+  /// é imagem ou reprovado pelo filtro da heurística; o motivo vai na
+  /// mensagem e a cascata passa ao seguinte (info).
+  static const String coverUnreadable = 'cover.unreadable';
+
+  /// Nenhum candidato a capa (info).
+  static const String coverNone = 'cover.none';
+
+  /// O teto de páginas de capa XHTML lidas foi atingido sem achar a capa
+  /// (info).
+  static const String coverPageLimit = 'cover.pageLimit';
+
   /// Documento de navegação (`nav.xhtml`) malformado; navegação ignorada
   /// (warning).
   static const String navInvalid = 'nav.invalid';

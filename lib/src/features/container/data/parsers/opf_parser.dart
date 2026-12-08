@@ -153,46 +153,42 @@ OpfDocument parseOpf(
       (tocId == null ? null : manifest[tocId]) ??
       items.where((i) => i.mediaType == 'application/x-dtbncx+xml').firstOrNull;
 
-  // Capa.
-  ManifestItem? cover = items
-      .where((i) => i.properties.contains('cover-image'))
-      .firstOrNull;
-  final metaCover = metadata.metaValue('cover');
-  if (cover == null && metaCover != null) cover = manifest[metaCover];
-  if (cover == null) {
-    final guide = package.childElements
-        .where((e) => isOpfElement(e, 'guide'))
-        .firstOrNull;
-    for (final ref in guide?.childElements ?? const <XmlElement>[]) {
-      if (!isOpfElement(ref, 'reference') ||
-          ref.getAttribute('type')?.trim() != 'cover') {
-        continue;
-      }
-      final href = ref.getAttribute('href');
-      final resolved = href == null ? null : resolveHref(opfPath, href.trim());
-      if (resolved == null) continue;
-      final target = items
-          .where(
-            (i) => i.path == resolved.path && i.mediaType.startsWith('image/'),
-          )
-          .firstOrNull;
-      if (target != null) {
-        cover = target;
-        break;
-      }
-    }
-  }
-
   return OpfDocument(
     version: version,
     metadata: metadata,
     manifest: manifest,
     spine: EpubSpine(items: spineItems, direction: direction),
     rendition: _parseRendition(metadata, warn),
-    cover: cover,
+    guide: _parseGuide(package, opfPath),
     navItem: navItem,
     ncxItem: ncxItem,
   );
+}
+
+/// Referências do `<guide>` com `type` e `href` resolvível; a capa é
+/// decidida depois, pelo `CoverResolver`.
+List<GuideReference> _parseGuide(XmlElement package, String opfPath) {
+  final guide = package.childElements
+      .where((e) => isOpfElement(e, 'guide'))
+      .firstOrNull;
+  return [
+    for (final ref in guide?.childElements ?? const <XmlElement>[])
+      if (isOpfElement(ref, 'reference'))
+        ?_guideReference(
+          ref.getAttribute('type'),
+          ref.getAttribute('href'),
+          opfPath,
+        ),
+  ];
+}
+
+GuideReference? _guideReference(String? type, String? href, String opfPath) {
+  final t = type?.trim().toLowerCase();
+  final h = href?.trim();
+  if (t == null || t.isEmpty || h == null || h.isEmpty) return null;
+  final resolved = resolveHref(opfPath, h);
+  if (resolved == null || resolved.path.isEmpty) return null;
+  return (type: t, path: resolved.path);
 }
 
 EpubRendition _parseRendition(

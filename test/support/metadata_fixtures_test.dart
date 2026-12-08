@@ -21,7 +21,8 @@ void main() {
     test('misfitEpub', () async {
       final book = await EpubBook.fromBytes(misfitEpub());
       expect(book.spine.items.length, 2);
-      expect(book.cover, isNull);
+      // Sem capa declarada: só a página do spine (Task 9) a acha.
+      expect(book.cover?.path, 'OEBPS/Images/Cover.jpg');
     });
 
     test('shadowSlaveEpub', () async {

@@ -22,6 +22,8 @@ export 'src/features/container/data/zip/zip_limits.dart' show ZipLimits;
 export 'src/features/container/domain/epub_book.dart' show EpubBook;
 export 'src/features/container/domain/models/epub_contributor.dart'
     show EpubContributor;
+export 'src/features/container/domain/models/epub_cover.dart'
+    show EpubCover, EpubCoverConfidence, EpubCoverImage, EpubCoverSource;
 export 'src/features/container/domain/models/epub_date.dart'
     show EpubDate, EpubDatePrecision;
 export 'src/features/container/domain/models/epub_identifier.dart'

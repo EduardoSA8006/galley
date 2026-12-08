@@ -7,6 +7,7 @@ import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../core/errors/galley_exception.dart';
+import '../data/cover/cover_resolver.dart';
 import '../data/fonts/font_deobfuscator.dart';
 import '../data/parsers/container_xml_parser.dart';
 import '../data/parsers/encryption_parser.dart';
@@ -19,6 +20,7 @@ import '../data/zip/zip_archive.dart';
 import '../data/zip/zip_entry.dart';
 import '../data/zip/zip_limits.dart';
 import '../data/epub_origin.dart';
+import 'models/epub_cover.dart';
 import 'models/epub_metadata.dart';
 import 'models/manifest.dart';
 import 'models/navigation.dart';
@@ -141,7 +143,7 @@ final class EpubBook {
       sink: sink,
     );
     final navigation = await _loadNavigation(archive, opf, sink);
-    return EpubBook._(
+    final book = EpubBook._(
       archive,
       opf,
       opfEntry.name,
@@ -150,6 +152,8 @@ final class EpubBook {
       sink,
       origin,
     );
+    book._cover = await book._coverResolver.resolveAtOpen();
+    return book;
   }
 
   final ZipArchive _archive;
@@ -162,6 +166,23 @@ final class EpubBook {
   final Map<String, String> _obfuscated;
   Map<String, ManifestItem>? _byPath;
   bool _closed = false;
+  EpubCover? _cover;
+
+  late final CoverResolver _coverResolver = CoverResolver(
+    _opf,
+    opfPath: packagePath,
+    entrySize: (path) =>
+        (_archive.entry(path) ?? _archive.entryIgnoringCase(path))
+            ?.uncompressedSize,
+    read: resource,
+    unreadable: (path) {
+      final entry = _archive.entry(path) ?? _archive.entryIgnoringCase(path);
+      return _obfuscated.containsKey(path) ||
+          (entry != null &&
+              (entry.isEncrypted || _obfuscated.containsKey(entry.name)));
+    },
+    sink: _sink,
+  );
 
   /// Caminho do documento de pacote (OPF) no zip.
   final String packagePath;
@@ -190,8 +211,27 @@ final class EpubBook {
   /// Propriedades de rendition.
   EpubRendition get rendition => _opf.rendition;
 
-  /// Imagem de capa, se houver.
-  ManifestItem? get cover => _opf.cover;
+  /// Referência à imagem de capa, resolvida na abertura sem ler bytes de
+  /// imagem (no máximo uma página de capa XHTML pequena); `null` se nenhum
+  /// candidato coube nessa leitura.
+  ///
+  /// É o primeiro candidato antes da validação: a fonte de verdade é
+  /// [readCover], que pode acabar usando um candidato posterior.
+  EpubCover? get cover => _cover;
+
+  /// Bytes da capa, validados pelo formato (e, nas capas heurísticas, pela
+  /// proporção), passando ao candidato seguinte quando um falha; lê até três
+  /// páginas de capa XHTML no total.
+  ///
+  /// Capa ruim ou ausente dá `null` com diagnóstico (`cover.*`), nunca
+  /// exceção. Lança [BookClosedException] após [close], inclusive se o livro
+  /// for fechado durante a leitura.
+  Future<EpubCoverImage?> readCover() async {
+    if (_closed) throw const BookClosedException();
+    final image = await _coverResolver.readCover();
+    if (_closed) throw const BookClosedException();
+    return image;
+  }
 
   /// Todos os diagnósticos da abertura e dos acessos a recursos posteriores
   /// (visão viva e não modificável).

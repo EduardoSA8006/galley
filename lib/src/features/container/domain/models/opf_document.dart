@@ -5,6 +5,10 @@ import 'manifest.dart';
 import 'rendition.dart';
 import 'spine.dart';
 
+/// Referência do `guide` (EPUB 2): [type] sem espaços nas pontas e em
+/// minúsculas; [path] resolvido contra o OPF, sem `#fragmento`.
+typedef GuideReference = ({String type, String path});
+
 /// Documento de pacote (OPF) interpretado.
 @immutable
 final class OpfDocument {
@@ -15,10 +19,11 @@ final class OpfDocument {
     required Map<String, ManifestItem> manifest,
     required this.spine,
     required this.rendition,
-    this.cover,
+    List<GuideReference> guide = const [],
     this.navItem,
     this.ncxItem,
-  }) : manifest = Map.unmodifiable(manifest);
+  }) : manifest = Map.unmodifiable(manifest),
+       guide = List.unmodifiable(guide);
 
   /// Versão do EPUB.
   final EpubVersion version;
@@ -35,8 +40,8 @@ final class OpfDocument {
   /// Propriedades de rendition.
   final EpubRendition rendition;
 
-  /// Imagem de capa, se encontrada.
-  final ManifestItem? cover;
+  /// Referências do `guide`, na ordem do documento.
+  final List<GuideReference> guide;
 
   /// Documento de navegação EPUB 3 (property `nav`).
   final ManifestItem? navItem;

@@ -320,3 +320,49 @@ Uint8List drmEpub() {
     'META-INF/encryption.xml': encryption,
   });
 }
+
+/// EPUB 3 com quatro páginas de capa declaradas, nesta ordem: `p1.xhtml`
+/// (`cover-image` num XHTML), `p2.xhtml` (`meta name="cover"`), `p3.xhtml`
+/// (guide `cover`) e `p4.xhtml` (guide `other.ms-coverimage-standard`).
+///
+/// As [failing] primeiras não têm imagem (só texto); as demais até a
+/// terceira têm uma `<img>` única de `Images/c<n>.jpg` (600×900); a quarta
+/// só tem imagem se [fourthValid]. Serve ao teto de páginas XHTML (abertura
+/// lê 1, `readCover` até 3).
+Uint8List coverPagesEpub({int failing = 3, bool fourthValid = true}) {
+  bool valid(int n) => n <= 3 ? n > failing : fourthValid;
+  String page(int n) => _page(
+    valid(n)
+        ? '<img src="../Images/c$n.jpg"/>'
+        : '<p>Página $n sem imagem.</p>',
+    title: 'Capa $n',
+  );
+  final opf =
+      opf3(
+        title: 'Título B',
+        manifest: [
+          _item('nav', 'nav.xhtml', _xhtml, 'nav'),
+          _item('p1', 'Text/p1.xhtml', _xhtml, 'cover-image'),
+          _item('p2', 'Text/p2.xhtml', _xhtml),
+          _item('p3', 'Text/p3.xhtml', _xhtml),
+          _item('p4', 'Text/p4.xhtml', _xhtml),
+          _item('ch1', 'Text/ch1.xhtml', _xhtml),
+          for (var n = 1; n <= 4; n++)
+            _item('c$n', 'Images/c$n.jpg', 'image/jpeg'),
+        ].join(),
+        spine: '<itemref idref="ch1"/>',
+        extraMetadata: '<meta name="cover" content="p2"/>',
+      ).replaceFirst(
+        '</package>',
+        '<guide><reference type="cover" href="Text/p3.xhtml"/>'
+            '<reference type="other.ms-coverimage-standard" '
+            'href="Text/p4.xhtml"/></guide></package>',
+      );
+  return buildEpub({
+    'OEBPS/content.opf': opf,
+    'OEBPS/nav.xhtml': _nav(_epubNs),
+    for (var n = 1; n <= 4; n++) 'OEBPS/Text/p$n.xhtml': page(n),
+    'OEBPS/Text/ch1.xhtml': _page(_chapter),
+    for (var n = 1; n <= 4; n++) 'OEBPS/Images/c$n.jpg': fakeJpeg(600, 900),
+  });
+}

@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 
 import '../support/epub_builder.dart';
+import '../support/metadata_fixtures.dart';
 
 String _chapter(int i) =>
     '<?xml version="1.0" encoding="UTF-8"?>'
@@ -497,5 +498,28 @@ void main() {
       contains(EpubIdentifierScheme.isbn),
     );
     expect(metadata.meta.map((e) => e.kind), contains(EpubMetaKind.property));
+  });
+
+  test('capa só pela API pública', () async {
+    final book = await EpubBook.fromBytes(gutenbergEpub());
+    addTearDown(book.close);
+    final EpubCover? cover = book.cover;
+    expect(cover?.path, 'OEBPS/images/cover.jpg');
+    final EpubCoverSource? source = cover?.source;
+    expect(source, EpubCoverSource.coverPage);
+    final EpubCoverConfidence? confidence = cover?.confidence;
+    expect(confidence, EpubCoverConfidence.derived);
+    expect(cover?.pagePath, 'OEBPS/wrap0000.xhtml');
+    final EpubCoverImage? image = await book.readCover();
+    expect(image?.mediaType, 'image/jpeg');
+    expect(image?.declaredMediaType, 'image/jpeg');
+    expect((image?.width, image?.height), (600, 900));
+    expect(image?.isRaster, isTrue);
+    expect(image?.cover, cover);
+    expect(image?.bytes, isNotEmpty);
+    expect(
+      DiagnosticCodes.coverNone,
+      isNot(isIn(book.diagnostics.map((d) => d.code))),
+    );
   });
 }

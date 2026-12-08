@@ -157,7 +157,7 @@ void main() {
     });
 
     test('capa', () async {
-      expect(book.cover?.id, 'cover');
+      expect(book.cover?.path, 'OEBPS/Images/cover.png');
       expect(await book.resource(book.cover!.path), _coverBytes);
     });
 
@@ -315,6 +315,7 @@ void main() {
       expect(sink.diagnostics.map((d) => d.code), [
         DiagnosticCodes.mimetypeMissing,
         DiagnosticCodes.navMissing,
+        DiagnosticCodes.coverNone,
         DiagnosticCodes.resourceCaseMismatch,
       ]);
       expect(book.diagnostics, sink.diagnostics);

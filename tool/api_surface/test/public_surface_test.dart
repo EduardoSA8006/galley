@@ -31,6 +31,8 @@ const _required = <String>{
   'EpubContributor', 'EpubIdentifier', 'EpubIdentifierScheme', 'EpubDate',
   'EpubDatePrecision', 'EpubSeries', 'EpubRawSeries', 'EpubCollectionType',
   'EpubSeriesSource', 'EpubSubject', 'EpubMetaEntry', 'EpubMetaKind',
+  // Capa
+  'EpubCover', 'EpubCoverSource', 'EpubCoverConfidence', 'EpubCoverImage',
   // Diagnósticos
   'Diagnostic', 'DiagnosticSeverity', 'DiagnosticSink',
   'CollectingDiagnosticSink', 'NullDiagnosticSink', 'DiagnosticCodes',
