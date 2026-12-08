@@ -28,7 +28,7 @@ readers:
     webviewRenderer: true
     # Diferenças de condição que a calibração (Task 18) não igualou.
     conditionDifferences:
-      - "fontSize só aceita inteiro: kFontScale 1,2 → 18 (padrão 15); na primeira página de texto do small, 915 caracteres contra 1.015 do Galley (−10%)."
+      - "fontSize só aceita inteiro (padrão 15): 17 (kFontScale 17/15) foi o mais próximo do Galley na página do small que começa em Letter 1: 1.076 × 1.015 (+6%); 18 dava 915 (−10%)."
       - "Fonte sem serifa (Roboto, a da WebView) contra a serifada do Galley: o leitor não usa a fonte do livro com a configuração padrão."
       - "Virada sem animação (o epub.js troca a página num salto, 2 apresentações por gesto): a janela de animação tem ~220 ms e os quadros perdidos medem o salto."
   - id: flutter_readium
@@ -66,7 +66,7 @@ readers:
     conditionDifferences:
       - "Pagina por seções do índice: cada entrada do NCX vira um capítulo, e o documento inicial do small/large reaparece sob várias entradas; os parágrafos quebram em linhas curtas."
       - "Fonte sem serifa (Roboto: o pacote pede 'Segoe', que não vem empacotada) contra a serifada do Galley, fontSize 17 do pacote."
-      - "Texto por tela a remedir no mesmo trecho do Galley (Task 18, rodada 2); a medida provisória (−12%) comparava a 2ª página do cosmos com a página do Galley que traz o cabeçalho da carta."
+      - "Texto por tela não igualável: na 2ª página de prosa do small, 890 caracteres contra 1.318 do Galley (−32%), porque o pacote mantém as quebras de linha do XHTML de origem (metade das linhas sai curta); compensar com fonte menor deixaria as letras bem menores que as dos outros leitores (kFontScale 1,0)."
       - "ja: só uma página do conto aparece antes da licença do Project Gutenberg (o resto do capítulo não é paginado)."
       - "ar: a página de título fica em branco; avança com o swipe da direita para a esquerda."
       - "O primeiro swipe depois da abertura às vezes não vira a página (visto na calibração)."

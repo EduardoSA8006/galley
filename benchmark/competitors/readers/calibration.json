@@ -98,7 +98,8 @@
             "p31": "screens/galley-small-p31.jpg"
           },
           "manualCheck": "Step 8 (Task 18): 3 × A no small; início frio, text-stable frio e quente conferidos quadro a quadro: o detectado é o 1º quadro do app / o 1º com o texto.",
-          "textStableMedianMs": 1112.0
+          "textStableMedianMs": 1112.0,
+          "charsPerScreen": 1015
         },
         "large": {
           "geometry": {
@@ -138,7 +139,9 @@
             "p1": "screens/galley-large-p1.jpg",
             "p31": "screens/galley-large-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ja": {
           "geometry": {
@@ -178,7 +181,9 @@
             "p1": "screens/galley-ja-p1.jpg",
             "p31": "screens/galley-ja-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ar": {
           "geometry": {
@@ -218,30 +223,50 @@
             "p1": "screens/galley-ar-p1.jpg",
             "p31": "screens/galley-ar-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         }
       }
     },
     "flutter_epub_viewer": {
       "jankSource": "bufferTx",
-      "fontScale": 1.2,
+      "fontScale": 1.1333,
       "font": {
         "family": "Roboto (sem serifa; padrão da WebView, o leitor não usa a fonte do livro)",
-        "size": "EpubDisplaySettings.fontSize 18 (padrão 15; só inteiro)",
+        "size": "EpubDisplaySettings.fontSize 17 (padrão 15; só inteiro)",
         "serif": false
       },
       "textEquality": {
         "small": {
-          "chars": 915,
-          "vsGalley": -0.099,
+          "chars": 1076,
+          "vsGalley": 0.06,
           "from": "Letter 1",
-          "to": "my sister, I will put some"
+          "to": "in beauty every region hitherto discovered on"
         },
-        "atDefault": {
-          "fontSize": 15,
-          "chars": 1466,
-          "vsGalley": 0.444
-        }
+        "secondPage": {
+          "chars": 1437,
+          "galleyChars": 1318,
+          "vsGalley": 0.09
+        },
+        "tried": [
+          {
+            "fontSize": 15,
+            "chars": 1466,
+            "vsGalley": 0.444
+          },
+          {
+            "fontSize": 18,
+            "chars": 915,
+            "vsGalley": -0.099
+          },
+          {
+            "fontSize": 17,
+            "chars": 1076,
+            "vsGalley": 0.06
+          }
+        ],
+        "chosen": "fontSize 17, o mais próximo do Galley"
       },
       "books": {
         "small": {
@@ -274,7 +299,7 @@
             },
             "touchBoxes": {}
           },
-          "luminanceThreshold": 147,
+          "luminanceThreshold": 148,
           "advanceSwipe": "rtl",
           "turnsToFirstChapter": 5,
           "animationMs": 0.0,
@@ -282,8 +307,9 @@
             "p1": "screens/flutter_epub_viewer-small-p1.jpg",
             "p31": "screens/flutter_epub_viewer-small-p31.jpg"
           },
-          "manualCheck": "Step 8 (Task 18): 3 × A no small; text-stable frio e quente = 1º quadro com o texto; na A-2 o vídeo começou 25 ms depois do am start e o início frio caiu no launcher (+~260 ms): corrigido no driver (recordWarmup 1,5 s, 1º quadro não é mudança, video-tardio).",
-          "textStableMedianMs": 1948.0
+          "manualCheck": "Step 8 (Task 18): 3 × A no small (fontSize 18); text-stable frio e quente = 1º quadro com o texto; na A-2 o vídeo começou 25 ms depois do am start e o início frio caiu no launcher (+~260 ms): corrigido no driver (recordWarmup 1,5 s, 1º quadro não é mudança, video-tardio). Referências p1/p31 refeitas com fontSize 17 (rodada 2).",
+          "textStableMedianMs": 1948.0,
+          "charsPerScreen": 1076
         },
         "large": {
           "geometry": {
@@ -315,15 +341,17 @@
             },
             "touchBoxes": {}
           },
-          "luminanceThreshold": 147,
+          "luminanceThreshold": 148,
           "advanceSwipe": "rtl",
-          "turnsToFirstChapter": 16,
+          "turnsToFirstChapter": 14,
           "animationMs": 0.0,
           "referenceFrames": {
             "p1": "screens/flutter_epub_viewer-large-p1.jpg",
             "p31": "screens/flutter_epub_viewer-large-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ja": {
           "geometry": {
@@ -355,15 +383,17 @@
             },
             "touchBoxes": {}
           },
-          "luminanceThreshold": 148,
+          "luminanceThreshold": 150,
           "advanceSwipe": "rtl",
-          "turnsToFirstChapter": 2,
+          "turnsToFirstChapter": 1,
           "animationMs": 0.0,
           "referenceFrames": {
             "p1": "screens/flutter_epub_viewer-ja-p1.jpg",
             "p31": "screens/flutter_epub_viewer-ja-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ar": {
           "geometry": {
@@ -403,7 +433,9 @@
             "p1": "screens/flutter_epub_viewer-ar-p1.jpg",
             "p31": "screens/flutter_epub_viewer-ar-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         }
       }
     },
@@ -463,7 +495,8 @@
             "p31": "screens/flutter_readium-small-p31.jpg"
           },
           "manualCheck": "Step 8 (Task 18): 3 × A no small, conferidos quadro a quadro; um quadro antes do text-stable há página parcial (o detector espera a página assentada).",
-          "textStableMedianMs": 2213.0
+          "textStableMedianMs": 2213.0,
+          "charsPerScreen": 941
         },
         "large": {
           "geometry": {
@@ -503,7 +536,9 @@
             "p1": "screens/flutter_readium-large-p1.jpg",
             "p31": "screens/flutter_readium-large-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ja": {
           "geometry": {
@@ -543,7 +578,9 @@
             "p1": "screens/flutter_readium-ja-p1.jpg",
             "p31": "screens/flutter_readium-ja-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ar": {
           "geometry": {
@@ -583,7 +620,9 @@
             "p1": "screens/flutter_readium-ar-p1.jpg",
             "p31": "screens/flutter_readium-ar-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         }
       }
     },
@@ -596,15 +635,16 @@
         "serif": false
       },
       "textEquality": {
-        "small": {
-          "status": "a remedir no mesmo trecho do Galley (rodada 2 da Task 18)",
-          "provisional": {
-            "chars": 890,
-            "from": "I am already far north",
-            "to": "heavenly bodies undoubtedly are in",
-            "note": "2ª página do cosmos contra a página do Galley que começa em Letter 1: não comparável"
-          }
-        }
+        "secondPage": {
+          "chars": 890,
+          "from": "I am already far north",
+          "to": "heavenly bodies undoubtedly are in",
+          "galleyChars": 1318,
+          "galleyFrom": "surpassing in wonders and in beauty",
+          "galleyTo": "a point on which the soul may fix its",
+          "vsGalley": -0.325
+        },
+        "status": "não igualável: o pacote mantém as quebras de linha do XHTML de origem (metade das linhas sai curta); compensar com fonte menor deixaria as letras bem menores que as dos outros. Registrado em conditionDifferences; kFontScale 1,0."
       },
       "books": {
         "small": {
@@ -646,7 +686,8 @@
             "p31": "screens/cosmos_epub-small-p31.jpg"
           },
           "manualCheck": "Step 8 (Task 18): 3 × A no small (host corrigido), conferidos quadro a quadro: início = 1º quadro do app, text-stable = 1º quadro com o texto depois do spinner.",
-          "textStableMedianMs": 1964.0
+          "textStableMedianMs": 1964.0,
+          "charsPerScreen": 890
         },
         "large": {
           "geometry": {
@@ -686,7 +727,9 @@
             "p1": "screens/cosmos_epub-large-p1.jpg",
             "p31": "screens/cosmos_epub-large-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ja": {
           "geometry": {
@@ -726,7 +769,9 @@
             "p1": "screens/cosmos_epub-ja-p1.jpg",
             "p31": "screens/cosmos_epub-ja-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ar": {
           "geometry": {
@@ -766,7 +811,9 @@
             "p1": "screens/cosmos_epub-ar-p1.jpg",
             "p31": "screens/cosmos_epub-ar-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         }
       }
     },
@@ -826,7 +873,9 @@
             "p31": "screens/epub_view-small-p31.jpg"
           },
           "manualCheck": "Step 8 (Task 18): 3 × A no small, conferidos quadro a quadro; o pacote faz fade-in de 1 s e o detectado é o quadro com o texto em contraste pleno.",
-          "textStableMedianMs": 2229.0
+          "textStableMedianMs": 2229.0,
+          "charsPerScreen": null,
+          "charsPerScreenNote": "rolagem: igualdade por densidade (textEquality)"
         },
         "large": {
           "geometry": {
@@ -866,7 +915,9 @@
             "p1": "screens/epub_view-large-p1.jpg",
             "p31": "screens/epub_view-large-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ja": {
           "geometry": {
@@ -906,7 +957,9 @@
             "p1": "screens/epub_view-ja-p1.jpg",
             "p31": "screens/epub_view-ja-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         },
         "ar": {
           "geometry": {
@@ -946,7 +999,9 @@
             "p1": "screens/epub_view-ar-p1.jpg",
             "p31": "screens/epub_view-ar-p31.jpg"
           },
-          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18).",
+          "charsPerScreen": null,
+          "charsPerScreenNote": "igualdade de texto medida só no small (§7.4)"
         }
       }
     }
@@ -974,6 +1029,83 @@
     "BufferTX × vídeo (mesma janela, mediana por gesto): ok no flutter_epub_viewer (1/1) e no cosmos_epub (1/2); BufferTX > vídeo no galley (44,5/36), flutter_readium (31/27,5) e epub_view (60/52): o screenrecord do A13 pula composições em animação pesada, então quadros perdidos medidos no vídeo são superestimados para todos; a fonte dos perdidos é o BufferTX.",
     "animationMs medido no vídeo do large (C ou E-video), da resposta à última mudança; usado também no small/ja/ar. textStableMedianMs = mediana da fria do small (3 × A).",
     "luminanceThreshold = Otsu na referência p1 (ROI na escala do vídeo); cosmos_epub/ar usa 150 (a página de título abre em branco).",
-    "sem-quadro-estavel por ruído de codec: 0 nas execuções válidas da calibração (A, C, E-video); captura-durante-assentamento: 0 nas C/E-video."
-  ]
+    "sem-quadro-estavel por ruído de codec: 0 nas execuções válidas da calibração (A, C, E-video); captura-durante-assentamento: 0 nas C/E-video.",
+    "BufferTX × dumpsys SurfaceFlinger --latency (rodada 2, 3 gestos, a mesma camada SurfaceView): galley 126 de 127 quadros do SF casados com descidas do BufferTX, epub_view 126 de 126 (127 descidas), atraso trava → apresentação ~15 ms (1 vsync); cosmos_epub 7 × 7 (5 casados até 40 ms; atraso ~31 ms). Confirma o BufferTX nos leitores de superfície Flutter sem depender do vídeo.",
+    "B por leitor (open.pbtxt, small, rodada 2): todas válidas, trace_marker aceito. O fim da abertura (última apresentação antes de 1 s parada) não pode vir antes da página estável vista pelo driver: epub_view e cosmos_epub leem o livro mais de 1 s sem pintar e a regra antiga parava no indicador de carregamento (677 e 723 ms). Fim da abertura: galley 6.102 ms (segue apresentando depois do texto), flutter_epub_viewer 2.069, flutter_readium 2.928 (a SurfaceView do Flutter segue ~0,7 s depois do texto da WebView), epub_view 2.279, cosmos_epub 2.092. open.pbtxt em RING_BUFFER.",
+    "A calibração rodou com a economia de energia LIGADA (low_power=1, restricted_device_performance \"1, 1\"): animationMs, textStableMedianMs e cpuFreqAtRest saíram nesse estado (igual para todos); as sessões de medição exigem a economia desligada."
+  ],
+  "cpuFreqAtRest": {
+    "capturedAt": "2026-12-08, sessão 3, logo depois do repouso de 1 min do doctor (Thermal Status 0)",
+    "policies": {
+      "policy0": "cpu0–cpu3",
+      "policy4": "cpu4–cpu7"
+    },
+    "cores": [
+      {
+        "cpu": "cpu0",
+        "curKhz": 1456000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu1",
+        "curKhz": 1456000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu2",
+        "curKhz": 1456000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu3",
+        "curKhz": 1456000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu4",
+        "curKhz": 546000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu5",
+        "curKhz": 546000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu6",
+        "curKhz": 546000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      },
+      {
+        "cpu": "cpu7",
+        "curKhz": 546000,
+        "minKhz": 546000,
+        "maxKhz": 2002000,
+        "hwMaxKhz": 2002000,
+        "governor": "energy_step"
+      }
+    ],
+    "note": "Frequência inicial por núcleo em repouso (carry item 4): cpu0–3 a 1.456 MHz, cpu4–7 a 546 MHz (o mínimo); teto 2.002 MHz em todos; governor energy_step. Lida com a economia de energia ligada (low_power=1)."
+  }
 }
