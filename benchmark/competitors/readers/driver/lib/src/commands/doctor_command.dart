@@ -588,17 +588,24 @@ Future<List<String>> probeVideoAndInput(
     await d.shell('input keyevent KEYCODE_HOME');
     await clock.delay(const Duration(milliseconds: 800));
     recording = false;
-    final video = (await d.stopScreenrecord(tmp.path)).file;
-    await clock.delay(traceSettle);
-    tracing = false;
-    final trace = (await d.stopPerfetto(tmp.path)).file;
+    final String video;
+    final String traceFile;
+    try {
+      video = (await d.stopScreenrecord(tmp.path)).file;
+    } finally {
+      // O Perfetto para mesmo se parar o vídeo falhar.
+      await clock.delay(traceSettle);
+      tracing = false;
+      traceFile = (await d.stopPerfetto(tmp.path)).file;
+    }
+
     try {
       await media.screenrecordMeta(video);
     } on FormatException catch (e) {
       out.add('MP4 do screenrecord sem a trilha Winscope (${e.message})');
     }
     final rows = parseInjections(
-      await media.query(trace, loadPerfettoSql('input_inject.sql')),
+      await media.query(traceFile, loadPerfettoSql('input_inject.sql')),
     );
     if (rows.isEmpty) {
       out.add('trace só-input sem eventos de entrada (atrace input)');

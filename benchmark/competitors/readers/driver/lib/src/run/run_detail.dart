@@ -122,7 +122,8 @@ final class RunDetail {
   final ThermalReading thermalStart;
   final ThermalReading thermalEnd;
 
-  /// `pm clear` antes da execução (leitores com `persistsPosition`, I2).
+  /// `pm clear` (com o livro de volta e a abertura de aquecimento) antes da
+  /// execução: o prelúdio uniforme de todo host (I2, I4).
   final bool pmCleared;
 
   /// Cenário B: fim da abertura no trace − `text-stable` mediano da célula A

@@ -218,6 +218,9 @@ final class FakeDevice implements Device {
 
   String? _recording;
 
+  /// `true` = o `stopScreenrecord` lança (falha do aparelho).
+  bool failStopScreenrecord = false;
+
   /// Gravações que o `screenrecord` "parou sozinho" (vídeo cortado).
   final Set<String> screenrecordDied = {};
 
@@ -227,6 +230,10 @@ final class FakeDevice implements Device {
   ) async {
     final ns = nextNs();
     log.add('kill -INT screenrecord');
+    if (failStopScreenrecord) {
+      _recording = null;
+      throw StateError('FakeDevice: stopScreenrecord falhou');
+    }
     final name = _recording;
     _recording = null;
     return (

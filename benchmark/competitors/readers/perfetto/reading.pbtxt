@@ -5,7 +5,9 @@
 # 30 gestos, cada um depois da espera de página estável (Task 17: primeira
 # leitura 1,5 s depois do swipe e a segunda 1 s depois, ~0,85 s cada), ≈ 4 s
 # por gesto ≈ 2 min, + 5 s até o PSS; `duration_ms` (15 min) cobre até 30
-# esperas longas (o teto de cada uma é 60 s) e o driver para antes. O trace vai para o arquivo a cada 2,5 s
+# esperas longas (o teto de cada uma é 60 s) e o driver para antes. É só o
+# piso: o driver troca o valor pelo pior caso derivado do `campaign.yaml`
+# (`perfettoDurationMs`). O trace vai para o arquivo a cada 2,5 s
 # (`write_into_file`), então os buffers só precisam cobrir esse período;
 # RING_BUFFER é o recomendado com `write_into_file` (o trace_processor avisa
 # contra DISCARD nesse modo; o buffer é esvaziado no arquivo a cada 2,5 s).

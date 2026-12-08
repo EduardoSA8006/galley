@@ -13,6 +13,10 @@
 # (`write_into_file`, buffer `RING_BUFFER`, o recomendado nesse modo), só o
 # último ~1 s fica de fora, e o driver espera 2 s depois do último toque
 # antes de parar.
+#
+# `duration_ms` aqui é só o piso: o driver troca o valor pelo pior caso da
+# sequência derivado do `campaign.yaml` (`perfettoDurationMs`), porque com o
+# vídeo em segmentos uma sequência de leitor lento passa de 5 min.
 
 buffers {
   size_kb: 4096
@@ -22,7 +26,7 @@ buffers {
 write_into_file: true
 file_write_period_ms: 1000
 flush_period_ms: 1000
-duration_ms: 300000
+duration_ms: 900000
 
 data_sources {
   config {

@@ -502,6 +502,23 @@ void main() {
       ]);
     });
 
+    test('stop do vídeo falhando: o Perfetto para mesmo assim', () async {
+      final d = FakeDevice(clock: FakeClock(1000000000))
+        ..writePulledFiles = true
+        ..shellFallback = ''
+        ..failStopScreenrecord = true;
+      await expectLater(
+        probeVideoAndInput(
+          d,
+          readersDir: readersRoot().path,
+          media: _ProbeMedia(winscope: true, csv: 'ts,kind\n1,queue\n'),
+          clock: FakeClock(),
+        ),
+        throwsStateError,
+      );
+      expect(d.log.where((l) => l == 'kill -TERM perfetto'), hasLength(1));
+    });
+
     test('runDoctor junta as falhas do probe', () async {
       final out = await runDoctor(
         d: device(),

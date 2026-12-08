@@ -9,6 +9,7 @@ import 'package:galley_bench_readers/src/data/run_record.dart';
 import 'package:galley_bench_readers/src/data/runs_csv.dart';
 import 'package:galley_bench_readers/src/device/device.dart';
 import 'package:galley_bench_readers/src/device/thermal_gate.dart';
+import 'package:galley_bench_readers/src/paths.dart';
 import 'package:galley_bench_readers/src/run/calibration_file.dart';
 import 'package:galley_bench_readers/src/run/runner.dart';
 import 'package:path/path.dart' as p;
@@ -221,7 +222,16 @@ final class TestCampaign {
       ),
     );
     cal.save(p.join(dir, 'calibration.json'));
-    Directory(p.join(root.path, 'perfetto')).createSync(recursive: true);
+    // As configurações de verdade (o driver deriva a duração delas).
+    final perfetto = Directory(p.join(root.path, 'perfetto'))
+      ..createSync(recursive: true);
+    for (final f in Directory(
+      p.join(readersRoot().path, 'perfetto'),
+    ).listSync().whereType<File>()) {
+      if (f.path.endsWith('.pbtxt')) {
+        f.copySync(p.join(perfetto.path, p.basename(f.path)));
+      }
+    }
     device = FakeDevice(clock: clock)
       ..writePulledFiles = true
       ..shellFallback = ''

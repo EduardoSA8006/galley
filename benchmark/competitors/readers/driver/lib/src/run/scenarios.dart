@@ -527,6 +527,52 @@ final class _Recorder {
   }
 }
 
+/// Duração (ms) do Perfetto de uma execução: o pior caso da sequência mais
+/// longa, derivado do `campaign.yaml` — cada gesto com a espera estável no
+/// teto (`stableTimeoutMs`), o roteiro mais lento e 3 s de folga (troca de
+/// segmento, `input`), mais a abertura, a navegação e o fim (4 esperas no
+/// teto) e 2 min de margem. Um trace mais curto que a sequência perderia os
+/// últimos toques e invalidaria os leitores lentos (`toque-nao-visto`).
+int perfettoDurationMs(CampaignConfig cfg) {
+  final t = cfg.thresholds;
+  final slowest = math.max(cfg.turn.durationMs, cfg.scroll.durationMs);
+  final perGesture = t.stableTimeoutMs + slowest + 3000;
+  return cfg.gesturesPerSequence * perGesture +
+      4 * t.stableTimeoutMs +
+      t.stableHoldMs +
+      120000;
+}
+
+/// [template] (de `perfetto/`) com o `duration_ms` trocado por
+/// `max(piso do arquivo, perfettoDurationMs)`. Sem `duration_ms` no arquivo
+/// → [FormatException].
+String perfettoConfigWithDuration(String template, CampaignConfig cfg) {
+  final re = RegExp(r'^duration_ms:[ \t]*(\d+)[ \t]*$', multiLine: true);
+  final m = re.firstMatch(template);
+  if (m == null) {
+    throw const FormatException('config do Perfetto sem duration_ms');
+  }
+  final ms = math.max(int.parse(m.group(1)!), perfettoDurationMs(cfg));
+  return template.replaceFirst(re, 'duration_ms: $ms');
+}
+
+/// Inicia o Perfetto com [name] de `perfetto/` e a duração derivada.
+Future<int> _startTrace(Device d, RunContext c, String name) async {
+  final tmp = Directory.systemTemp.createTempSync('bench_pf');
+  try {
+    final cfgFile = File(p.join(tmp.path, name))
+      ..writeAsStringSync(
+        perfettoConfigWithDuration(
+          File(p.join(c.perfettoDir, name)).readAsStringSync(),
+          c.cfg,
+        ),
+      );
+    return await d.startPerfetto(cfgFile.path, c.runId);
+  } finally {
+    tmp.deleteSync(recursive: true);
+  }
+}
+
 /// Espera antes de parar o Perfetto só-`input` (2 flushes periódicos).
 const Duration traceSettle = Duration(seconds: 2);
 
@@ -540,10 +586,7 @@ Future<void> _recording(
   RunOutcome o,
   Future<void> Function(_Recorder rec) body,
 ) async {
-  o.event(
-    'perfetto',
-    await d.startPerfetto(p.join(c.perfettoDir, 'input_only.pbtxt'), c.runId),
-  );
+  o.event('perfetto', await _startTrace(d, c, 'input_only.pbtxt'));
   final rec = _Recorder(d, c, o);
   var traceStopped = false;
   Future<void> stopTrace() async {
@@ -827,10 +870,7 @@ Future<RunOutcome> _gesturesPerfetto(
   if (!await _openAndNavigate(d, c, o, vertical: vertical)) return o;
   o.thermalStart = await c.gateAndRest();
   o.pidsStart = await _pid(d, c);
-  o.event(
-    'perfetto',
-    await d.startPerfetto(p.join(c.perfettoDir, 'reading.pbtxt'), c.runId),
-  );
+  o.event('perfetto', await _startTrace(d, c, 'reading.pbtxt'));
   var stopped = false;
   try {
     await c.clock.delay(const Duration(seconds: 1));
