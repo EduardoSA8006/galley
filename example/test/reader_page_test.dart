@@ -96,7 +96,13 @@ class _Harness {
   }
 
   Future<void> openReader() async {
-    await tester.tap(find.byKey(const Key('library-book')));
+    // Da biblioteca passa pelos detalhes; depois de sair do leitor já se está
+    // na página de detalhes.
+    if (find.byKey(const Key('library-book')).evaluate().isNotEmpty) {
+      await tester.tap(find.byKey(const Key('library-book')));
+    }
+    await until(() => find.byKey(const Key('book-read')).evaluate().isNotEmpty);
+    await tester.tap(find.byKey(const Key('book-read')));
     await until(() => find.byType(GalleyReader).evaluate().isNotEmpty);
     await until(
       () =>
@@ -163,7 +169,7 @@ void main() {
   ) async {
     final h = _Harness(tester);
     await h.start();
-    expect(find.text('3 capítulos'), findsOneWidget);
+    expect(find.text('Livro de Exemplo do Galley'), findsOneWidget);
     await h.openReader();
     expect(find.byType(GalleyReader), findsOneWidget);
     expect(h.state.status, isA<ReaderReady>());
