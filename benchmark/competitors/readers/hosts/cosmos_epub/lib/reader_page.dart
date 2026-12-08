@@ -33,10 +33,44 @@ Future<bool>? _inicializacao;
 class _CosmosEpubReaderPageState extends State<CosmosEpubReaderPage> {
   String? _erro;
 
+  /// Animação secundária da rota desta página: completa quando a rota do
+  /// leitor (`ShowEpub`) do pacote a cobre, e volta a `dismissed` quando ela
+  /// sai.
+  Animation<double>? _cobertura;
+  bool _coberta = false;
+
   @override
   void initState() {
     super.initState();
     _abrir();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final a = ModalRoute.of(context)?.secondaryAnimation;
+    if (a != _cobertura) {
+      _cobertura?.removeStatusListener(_aoCobrir);
+      _cobertura = a?..addStatusListener(_aoCobrir);
+    }
+  }
+
+  /// Fechar o leitor (BACK) tira só a rota do pacote; esta página, vazia,
+  /// ficaria por baixo e o "Abrir" seguinte não seria alcançado. Como nos
+  /// outros hosts, um BACK volta à casca: quando a rota do leitor sai, esta
+  /// sai junto (Task 18).
+  void _aoCobrir(AnimationStatus s) {
+    if (s == AnimationStatus.completed) _coberta = true;
+    if (s == AnimationStatus.dismissed && _coberta && mounted) {
+      _coberta = false;
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cobertura?.removeStatusListener(_aoCobrir);
+    super.dispose();
   }
 
   Future<void> _abrir() async {
@@ -48,6 +82,12 @@ class _CosmosEpubReaderPageState extends State<CosmosEpubReaderPage> {
         context: context,
         bookId: 'bench',
       );
+      // O pacote empurra a rota do leitor num `addPostFrameCallback`, que só
+      // roda no próximo quadro. Na abertura automática de um processo frio
+      // nada mais pede quadro depois da leitura do livro (o toque em "Abrir"
+      // pede, pela animação do botão), e o leitor nunca aparecia: pedir o
+      // quadro aqui é o que a interação faria, sem mudar o uso do pacote.
+      WidgetsBinding.instance.scheduleFrame();
     } on Object catch (e) {
       debugPrint('cosmos_epub: falha ao abrir ${widget.launch.bookPath}: $e');
       _inicializacao = null;

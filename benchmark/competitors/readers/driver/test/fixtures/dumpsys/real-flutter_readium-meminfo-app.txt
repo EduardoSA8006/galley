@@ -1,0 +1,51 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 323963870 Realtime: 555697749
+
+** MEMINFO in pid 26544 [online.eduardoalves.galleybench.flutter_readium] **
+                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    25075    25032       24       11    25892    40016    34531     5484
+  Dalvik Heap     4111     4084        0      115     4892    11613     5469     6144
+ Dalvik Other     1080      812        0        1     1736                           
+        Stack     1640     1640        0        0     1644                           
+       Ashmem      403      240        0        0      972                           
+    Other dev       53        8       36        0      340                           
+     .so mmap     4769      248      868       11    22476                           
+    .jar mmap     2038        0      600        0    17772                           
+    .apk mmap    16655      504    10980        0    25568                           
+    .ttf mmap      882        0      240        0     2804                           
+    .dex mmap     4022        4     3916        0     4828                           
+    .oat mmap      670        0      168        0     6944                           
+    .art mmap     1887     1468       60      135    10464                           
+   Other mmap     2032       12      532        0     5568                           
+   EGL mtrack    72520    72520        0        0    72520                           
+      Unknown     8726     8700       24        1     8952                           
+        TOTAL   146837   115272    17448      274   213372    51629    40000    11628
+ 
+ App Summary
+                       Pss(KB)                        Rss(KB)
+                        ------                         ------
+           Java Heap:     5612                          15356
+         Native Heap:    25032                          25892
+                Code:    17532                          80924
+               Stack:     1640                           1644
+            Graphics:    72520                          72520
+       Private Other:    10384
+              System:    14117
+             Unknown:                                   17036
+ 
+           TOTAL PSS:   146837            TOTAL RSS:   213372       TOTAL SWAP PSS:      274
+ 
+ Objects
+               Views:       21         ViewRootImpl:        1
+         AppContexts:        8           Activities:        1
+              Assets:       33        AssetManagers:        0
+       Local Binders:       67        Proxy Binders:       59
+       Parcel memory:       15         Parcel count:       63
+    Death Recipients:        6             WebViews:        2
+ 
+ SQL
+         MEMORY_USED:        0
+  PAGECACHE_OVERFLOW:        0          MALLOC_SIZE:        0
+ 

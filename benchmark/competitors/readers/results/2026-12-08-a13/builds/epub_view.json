@@ -1,0 +1,31 @@
+{
+  "host": "epub_view",
+  "flutter": "3.50.1",
+  "dart": "3.14.0",
+  "toolchain": {
+    "agp": "9.1.1",
+    "gradle": "9.3.1",
+    "kotlin": "2.4.20",
+    "compileSdk": 37,
+    "minSdk": 24,
+    "desugaring": true,
+    "fragmentActivity": true
+  },
+  "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
+  "ok": true,
+  "reason": null,
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "3f3a77c58817e73486d6ecbeebd3d53c210a74acc877d9c3dbe01ab2ff09cd9c",
+  "durationS": 27.0,
+  "outOfTheBox": {
+    "ok": false,
+    "error": "flutter_html-3.0.0/lib/src/tree/styled_element.dart:31:17: Error: Method not found: 'matches'. (html 0.15.7 resolvido)",
+    "log": "builds/epub_view-default.log"
+  },
+  "constraints": {
+    "html": ">=0.15.5 <0.15.7",
+    "reason": "O flutter_html 3.0.0 importa package:html/src/query_selector.dart (API privada) e o html 0.15.7 removeu matches de src/query_selector.dart. Restrição direta dentro da faixa declarada por flutter_html (^0.15.5) e epub_view (^0.15.4); sem dependency_overrides, fork ou patch."
+  }
+}

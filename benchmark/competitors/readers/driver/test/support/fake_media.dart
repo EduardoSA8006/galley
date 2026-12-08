@@ -86,8 +86,11 @@ final class FakeMedia implements MediaSource {
 
   static int _boot(TimelineEvent e) => e.deviceNs - realToBootNs;
 
-  /// Atraso do 1º quadro de cada segmento depois do `record-<k>`.
-  static const double firstFrameLagMs = 300;
+  /// Atraso do 1º quadro de cada segmento depois do `record-<k>` (no A13,
+  /// 430–620 ms; os testes que mudam isto restauram o padrão).
+  static double firstFrameLagMs = defaultFirstFrameLagMs;
+
+  static const double defaultFirstFrameLagMs = 300;
 
   /// Segmento [k]: os quadros (tempo local, a partir do 1º quadro) e o
   /// tempo global (ms desde o `record-0`) de cada um.

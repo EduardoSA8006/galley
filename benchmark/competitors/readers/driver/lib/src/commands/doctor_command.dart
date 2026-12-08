@@ -326,9 +326,17 @@ Future<DoctorOutcome> runDoctor({
 
   final conditions = await captureConditions(d);
   _writeJson(p.join(dir, 'conditions.json'), conditions);
+  // Versionado: só a lista de permissão, em claro. O `settings list`
+  // inteiro (hash de cada valor) fica em `local/`, fora do git, só para
+  // conferir a restauração.
+  final settingsBefore = await settingsListAll(d);
   _writeJson(
     p.join(dir, 'settings-list-before.json'),
-    await settingsFingerprint(d),
+    committedSettings(settingsBefore),
+  );
+  _writeJson(
+    p.join(dir, localSessionDir, 'settings-list-full.json'),
+    fingerprintOf(settingsBefore),
   );
   // O original vai para o disco antes de qualquer `put`.
   final snapshot = await snapshotSettings(d, plan);
@@ -685,22 +693,33 @@ Future<RestoreDiff> runRestore({
   await restoreSettings(d, snapshot);
   final planKeys = await settingsDifferingFrom(d, snapshot);
   if (planKeys.isEmpty && marker != null) await deleteDeviceMarker(d);
-  final beforePath = dir == null
-      ? null
-      : p.join(dir, 'settings-list-before.json');
-  final otherKeys = beforePath != null && File(beforePath).existsSync()
-      ? fingerprintDiff(
-          _readJson(beforePath).cast<String, String>(),
-          await settingsFingerprint(d),
-        )
+  final now = await settingsListAll(d);
+  List<String> diffAgainst(String? path, Map<String, String> current) =>
+      path != null && File(path).existsSync()
+      ? fingerprintDiff(_readJson(path).cast<String, String>(), current)
       : <String>[];
+  // Versionado: só as chaves da lista de permissão.
+  final committedKeys = diffAgainst(
+    dir == null ? null : p.join(dir, 'settings-list-before.json'),
+    committedSettings(now),
+  );
+  // Local (fora do git): o `settings list` inteiro, só para o terminal.
+  final otherKeys = diffAgainst(
+    dir == null
+        ? null
+        : p.join(dir, localSessionDir, 'settings-list-full.json'),
+    fingerprintOf(now),
+  );
   final endedAt = DateTime.now().toUtc();
   if (dir != null && s != null && info != null) {
     _writeJson(p.join(dir, 'restore.json'), {
       'restoredAt': endedAt.toIso8601String(),
       'source': marker != null ? 'aparelho' : 'local',
       'planKeysNotRestored': planKeys,
-      'settingsListDiff': otherKeys,
+      'settingsListDiff': committedKeys,
+      'otherSettingsChanged': otherKeys
+          .where((k) => !committedSettingKeys.contains(k.substring(2).trim()))
+          .length,
     });
     final i = info.sessions.indexOf(s);
     info.sessions[i] = SessionInfo(

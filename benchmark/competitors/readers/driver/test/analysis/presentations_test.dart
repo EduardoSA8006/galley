@@ -448,4 +448,87 @@ void main() {
       5000000000 - 1764800000000000000,
     );
   });
+
+  // Recortes reais do A13 (Task 18, Step 6): a janela do gesto 5 de uma
+  // execução D (E-perfetto no epub_view) de cada leitor, pelas duas fontes.
+  group('A13 real', () {
+    const pkg = 'online.eduardoalves.galleybench.';
+    // Camada de conteúdo esperada: a SurfaceView do Flutter, ou a janela da
+    // activity quando a WebView é platform view em composição híbrida.
+    for (final (host, content) in [
+      (
+        'galley',
+        'SurfaceView[$pkg'
+            'galley/',
+      ),
+      (
+        'cosmos_epub',
+        'SurfaceView[$pkg'
+            'cosmos_epub/',
+      ),
+      (
+        'epub_view',
+        'SurfaceView[$pkg'
+            'epub_view/',
+      ),
+      (
+        'flutter_epub_viewer',
+        '$pkg'
+            'flutter_epub_viewer/',
+      ),
+      (
+        'flutter_readium',
+        '$pkg'
+            'flutter_readium/',
+      ),
+    ]) {
+      test('$host: BufferTX acha a camada de conteúdo', () {
+        final ps = parsePresentations(
+          fixture('real-bufferTx-$host.csv'),
+          source: JankSource.bufferTx,
+        );
+        expect(ps, isNotEmpty);
+        final counts = <String, int>{};
+        for (final x in ps) {
+          counts[x.layer] = (counts[x.layer] ?? 0) + 1;
+        }
+        final top = counts.entries
+            .reduce((a, b) => b.value > a.value ? b : a)
+            .key;
+        expect(top, startsWith(content));
+      });
+    }
+
+    test('SurfaceView do Flutter não aparece no FrameTimeline', () {
+      for (final host in ['galley', 'cosmos_epub', 'epub_view']) {
+        expect(
+          parsePresentations(
+            fixture('real-frameTimeline-$host.csv'),
+            source: JankSource.frameTimeline,
+          ),
+          isEmpty,
+          reason: host,
+        );
+      }
+    });
+
+    test('janela da activity: FrameTimeline e BufferTX casam 1 a 1', () {
+      for (final host in ['flutter_epub_viewer', 'flutter_readium']) {
+        final window = '$pkg$host/$pkg$host.MainActivity\$';
+        final ft = parsePresentations(
+          fixture('real-frameTimeline-$host.csv'),
+          source: JankSource.frameTimeline,
+        ).where((x) => x.layer.startsWith('TX - $window')).toList();
+        final tx = parsePresentations(
+          fixture('real-bufferTx-$host.csv'),
+          source: JankSource.bufferTx,
+        ).where((x) => x.layer.startsWith(window)).toList();
+        expect(ft.length, tx.length, reason: host);
+        for (var i = 0; i < ft.length; i++) {
+          final d = (ft[i].presentTsNs - tx[i].presentTsNs).abs() / ms;
+          expect(d, lessThan(16.67), reason: '$host #$i');
+        }
+      }
+    });
+  });
 }

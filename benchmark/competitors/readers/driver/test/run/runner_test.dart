@@ -20,6 +20,41 @@ void main() {
   tearDown(() => c.dispose());
 
   group('cenário A', () {
+    test('vídeo cujo 1º quadro vem depois do amStart → video-tardio '
+        '(Task 18)', () async {
+      FakeMedia.firstFrameLagMs = 5000;
+      addTearDown(
+        () => FakeMedia.firstFrameLagMs = FakeMedia.defaultFirstFrameLagMs,
+      );
+      c = TestCampaign([reader('a')]);
+      await c.run(
+        Scenario.a,
+        readers: {'a'},
+        books: {'small'},
+        repetitions: 1,
+        maxAttemptsPerCell: 1,
+      );
+      final a = c.runs.where((r) => r.reader == 'a').toList();
+      expect(a.map((r) => r.invalidReason).toSet(), {'video-tardio'});
+    });
+
+    test(
+      'o 1º quadro do vídeo não é mudança (abre o vídeo, Task 18)',
+      () async {
+        c = TestCampaign([reader('a')]);
+        await c.run(
+          Scenario.a,
+          readers: {'a'},
+          books: {'small'},
+          repetitions: 1,
+          maxAttemptsPerCell: 1,
+        );
+        final run = c.runs.firstWhere((r) => r.reader == 'a').runId;
+        final csv = File(p.join(c.dir, 'frames', '$run.csv')).readAsLinesSync();
+        expect(csv[1].split(',')[1], '0');
+      },
+    );
+
     test('3ª execução de b com pid diferente → 11 execuções, 10 válidas, '
         '1 pid-mudou', () async {
       c = TestCampaign([reader('a'), reader('b')]);

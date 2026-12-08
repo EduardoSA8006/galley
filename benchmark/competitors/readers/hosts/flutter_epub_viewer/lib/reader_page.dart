@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bench_shell.dart';
 
-/// Escala de fonte relativa ao padrão do leitor; ajustada só na Task 18,
-/// pela API do leitor (`EpubDisplaySettings.fontSize`, padrão 15).
-const double kFontScale = 1.0;
+/// Escala de fonte relativa ao padrão do leitor, pela API do leitor
+/// (`EpubDisplaySettings.fontSize`, padrão 15, só inteiros). Task 18
+/// (igualdade de texto por tela, §7.4): com 15 a primeira página de texto do
+/// `small` tinha 1.466 caracteres contra 1.015 do Galley (+44%); 1,2 → 18.
+const double kFontScale = 1.2;
 
 /// Tamanho de fonte padrão do `EpubDisplaySettings` (px).
 const int _fontePadrao = 15;

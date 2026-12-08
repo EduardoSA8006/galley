@@ -5,6 +5,8 @@ results/**/raw/
 results/**/release/
 results/**/video/*.mp4
 results/**/video/*.webm
+# Instantâneo completo do `settings list` (hash de cada valor): só local.
+results/**/local/
 
 # Logs de falha de build são resultado registrado (o `*.log` da raiz os ignoraria).
 !builds/*.log

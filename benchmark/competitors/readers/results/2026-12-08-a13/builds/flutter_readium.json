@@ -1,0 +1,25 @@
+{
+  "host": "flutter_readium",
+  "flutter": "3.50.1",
+  "dart": "3.14.0",
+  "toolchain": {
+    "agp": "9.1.1",
+    "gradle": "9.3.1",
+    "kotlin": "2.4.20",
+    "compileSdk": 37,
+    "minSdk": 24,
+    "desugaring": true,
+    "fragmentActivity": true
+  },
+  "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
+  "ok": true,
+  "reason": null,
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "bbc0aa7c873e3c337ae4a4dfdce6cf4cc5a7c2567c7060c73dae1d049aabad2e",
+  "durationS": 89.1,
+  "nativeDependencies": {
+    "org.readium.kotlin-toolkit": "3.4.0"
+  }
+}

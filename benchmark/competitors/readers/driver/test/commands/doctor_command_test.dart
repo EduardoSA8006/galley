@@ -78,6 +78,13 @@ void main() {
       'global airplane_mode_on': '1',
       'global wifi_on': '0',
       'global low_power': lowPower,
+      // Chaves pessoais (nomes de app, conta): nunca saem nos versionados.
+      'global synced_account_name': 'fulano@example.com',
+      'secure autofill_service': 'com.example.senhas/.Autofill',
+      'secure accessibility_button_target_component':
+          'com.example.clicker/.MouseAccessibilityService',
+      'secure notified_non_accessibility_category_services':
+          'com.example.kde/.MouseReceiverService',
     };
     final d = FakeDevice();
     d.shellReplies.addAll({
@@ -179,6 +186,31 @@ void main() {
       expect(File(p.join(dir, f)).existsSync(), isTrue, reason: f);
     }
     expect(Directory(p.join(campaignDir, 'sessions', '1')).existsSync(), false);
+    // Versionados: só a lista de permissão (Task 18, correção 1); o
+    // `settings list` inteiro fica em local/, fora do git.
+    final listBefore = jsonDecode(
+      File(p.join(dir, 'settings-list-before.json')).readAsStringSync(),
+    ) as Map;
+    expect(listBefore.keys.toSet().difference(committedSettingKeys), isEmpty);
+    expect(listBefore['global/window_animation_scale'], '1.0');
+    final cond = jsonDecode(
+      File(p.join(dir, 'conditions.json')).readAsStringSync(),
+    ) as Map;
+    for (final ns in ['global', 'system', 'secure']) {
+      for (final k in ((cond['settings'] as Map)[ns] as Map).keys) {
+        expect(committedSettingKeys, contains('$ns/$k'));
+      }
+    }
+    for (final f in ['settings-list-before.json', 'conditions.json']) {
+      final text = File(p.join(dir, f)).readAsStringSync();
+      for (final secret in ['example', 'autofill', 'account', 'clicker']) {
+        expect(text, isNot(contains(secret)), reason: '$f: $secret');
+      }
+    }
+    expect(
+      File(p.join(dir, 'local', 'settings-list-full.json')).readAsStringSync(),
+      contains('secure/autofill_service'),
+    );
     final before = jsonDecode(
       File(p.join(dir, 'settings-before.json')).readAsStringSync(),
     ) as Map;

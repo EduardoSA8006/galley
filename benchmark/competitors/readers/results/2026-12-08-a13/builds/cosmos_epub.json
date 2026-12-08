@@ -1,0 +1,32 @@
+{
+  "host": "cosmos_epub",
+  "flutter": "3.50.1",
+  "dart": "3.14.0",
+  "toolchain": {
+    "agp": "9.1.1",
+    "gradle": "9.3.1",
+    "kotlin": "2.4.20",
+    "compileSdk": 37,
+    "minSdk": 24,
+    "desugaring": true,
+    "fragmentActivity": true
+  },
+  "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
+  "ok": true,
+  "reason": null,
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "0948e6ecd7befd68f61407f19b9d5d24b5b067b20092cf5eabf2b3e06dbc3695",
+  "durationS": 33.1,
+  "outOfTheBox": {
+    "ok": false,
+    "error": "cosmos_epub-1.0.1/lib/Model/book_progress_model.g.dart:16:33: Error: Constant evaluation error: Outdated generated code. Please re-run code generation using the latest generator. (isar_community 3.4.1 resolvido; o código gerado traz version '3.3.2')",
+    "log": "builds/cosmos_epub-default.log"
+  },
+  "constraints": {
+    "isar_community": "3.3.2",
+    "isar_community_flutter_libs": "3.3.2",
+    "reason": "O código gerado do cosmos_epub (book_progress_model.g.dart) foi gerado com o isar_community 3.3.2 e o CollectionSchema afirma Isar.version == version; o 3.4.1 resolvido recusa na compilação. Restrição direta para a versão exata do gerador, dentro da faixa declarada pelo pacote (^3.3.2); a libs nativa acompanha a mesma versão. Sem dependency_overrides, fork ou patch nem regeneração de código."
+  }
+}

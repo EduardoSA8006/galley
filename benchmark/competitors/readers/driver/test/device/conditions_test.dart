@@ -91,6 +91,52 @@ void main() {
     });
   });
 
+  test('committedSettings: só a lista de permissão (Task 18)', () async {
+    final d = FakeDevice()
+      ..shellReplies['settings list global'] =
+          'device_name=Galaxy A13 de Fulano\n'
+          'synced_account_name=fulano@example.com\n'
+          'zen_mode=0\n'
+          'low_power=1\n'
+      ..shellReplies['settings list system'] =
+          'next_alarm_formatted=seg 07:00\n'
+          'screen_brightness=120\n'
+      ..shellReplies['settings list secure'] =
+          'autofill_service=com.example.senhas/.Autofill\n'
+          'sms_default_application=com.example.sms\n'
+          'accessibility_button_target_component=com.example.c/.S\n'
+          'ui_night_mode=2\n';
+    final all = await settingsListAll(d);
+    expect(committedSettings(all), {
+      'global/zen_mode': '0',
+      'global/low_power': '1',
+      'system/screen_brightness': '120',
+      'secure/ui_night_mode': '2',
+    });
+    // O inteiro só serve à conferência local.
+    expect(fingerprintOf(all).keys, contains('secure/autofill_service'));
+    // Todo o plano da campanha está na lista (é o que se restaura).
+    for (final e in SettingsPlan.campaign.entries) {
+      expect(committedSettingKeys, contains(e.id));
+    }
+  });
+
+  test('captureConditions: settings só da lista de permissão', () async {
+    final d = FakeDevice()
+      ..shellFallback = ''
+      ..shellReplies['settings list global'] = 'low_power=1\nfoo_name=x\n'
+      ..shellReplies['settings list system'] = 'show_touches=0\n'
+      ..shellReplies['settings list secure'] =
+          'accessibility_button_target_component=com.example.c/.S\n'
+          'accessibility_enabled=1\n';
+    final c = await captureConditions(d);
+    expect(c['settings'], {
+      'global': {'low_power': '1'},
+      'system': {'show_touches': '0'},
+      'secure': {'accessibility_enabled': '1'},
+    });
+  });
+
   test('fingerprintDiff aponta novas, sumidas e trocadas', () {
     expect(
       fingerprintDiff(

@@ -573,6 +573,9 @@ Future<int> _startTrace(Device d, RunContext c, String name) async {
   }
 }
 
+/// Espera entre o início do `screenrecord` e a primeira ação gravada.
+const Duration recordWarmup = Duration(milliseconds: 1500);
+
 /// Espera antes de parar o Perfetto só-`input` (2 flushes periódicos).
 const Duration traceSettle = Duration(seconds: 2);
 
@@ -600,7 +603,10 @@ Future<void> _recording(
     await c.clock.delay(const Duration(milliseconds: 500));
     await rec.start();
     try {
-      await c.clock.delay(const Duration(milliseconds: 500));
+      // O 1º quadro do `screenrecord` sai 430–620 ms depois do início no A13
+      // (Task 18); a ação seguinte (o `am start` do A) espera bem mais que
+      // isso, senão o começo da abertura fria cai antes do vídeo.
+      await c.clock.delay(recordWarmup);
       await body(rec);
       final hold = o.extra['holdEndMs'] as int?;
       if (hold != null) await c.clock.delay(Duration(milliseconds: hold));
@@ -631,8 +637,8 @@ String _moveRaw(String pulled, String rawDir, String name) {
 
 /// **A (C2):** fria e quente na mesma gravação. Prelúdio (aquecimento) →
 /// portão e repouso → `am kill-all` → `force-stop` → Perfetto só-`input` →
-/// `screenrecord` → 500 ms → `am start` (`amStart`) → página estável → 5 s →
-/// `meminfo` → `back` →
+/// `screenrecord` → [recordWarmup] (1,5 s) → `am start` (`amStart`) → página
+/// estável → 5 s → `meminfo` → `back` →
 /// casca estável → "Abrir" (`warmPress`) → página estável → tela parada
 /// (`stableHoldMs` + 500 ms, no mínimo o `holdBeforeEnd`) → `stop`. O `pid`
 /// antes da memória e no fim tem de ser o mesmo. No `baseline`, o mesmo com

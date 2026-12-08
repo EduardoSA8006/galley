@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bench_shell.dart';
 
-/// Escala de fonte relativa ao padrão do leitor; ajustada só na Task 18.
-/// O `epub_view` não tem preferência de fonte: a Task 18 decide como aplicá-la
-/// (ex.: `DefaultBuilderOptions.textStyle`).
+/// Escala de fonte relativa ao padrão do leitor. O `epub_view` não tem
+/// preferência de fonte (o caminho seria `DefaultBuilderOptions.textStyle`).
+/// Task 18 (igualdade de texto por tela, §7.4): em rolagem, no mesmo trecho
+/// do `small`, a densidade do padrão (1,228 caractere por px de altura) é a
+/// do Galley em rolagem (1,219), +1%: fica 1,0.
 const double kFontScale = 1.0;
 
 /// Leitor do host do `epub_view`: abre o EPUB pelo arquivo (`launch.bookPath`)

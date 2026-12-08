@@ -1,0 +1,22 @@
+{
+  "host": "baseline",
+  "flutter": "3.50.1",
+  "dart": "3.14.0",
+  "toolchain": {
+    "agp": "9.1.1",
+    "gradle": "9.3.1",
+    "kotlin": "2.4.20",
+    "compileSdk": 37,
+    "minSdk": 24,
+    "desugaring": true,
+    "fragmentActivity": true
+  },
+  "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
+  "ok": true,
+  "reason": null,
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "2e026723bf7e532c1b5cfa46f148da518f5c6d21cb6b2fc1347103b3bfb16774",
+  "durationS": 53.4
+}

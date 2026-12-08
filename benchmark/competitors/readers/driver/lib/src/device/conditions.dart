@@ -183,24 +183,6 @@ Future<void> deleteDeviceMarker(Device d) => d.shell('rm -f $deviceMarkerPath');
 Map<String, String?> markerSnapshot(Map<String, Object?> marker) =>
     (marker['snapshot']! as Map).cast<String, String?>();
 
-/// Chaves de `settings list` que identificam o aparelho ou o usuário.
-final RegExp _privateKey = RegExp(
-  r'(android_id|address|serial|token|account|ssid|name|imei|mac|location|'
-  r'lock|password|pin|wifi_.*config|enabled_input|default_input|assistant|'
-  r'notification_listeners|backup)',
-  caseSensitive: false,
-);
-
-/// Chaves de `settings list` que importam para a medição (§9.1).
-final RegExp _relevantKey = RegExp(
-  r'(animation|animator|brightness|screen_off|show_touches|zen_mode|'
-  r'night_mode|font_scale|display_density|stay_on|airplane|wifi_on|'
-  r'bluetooth_on|low_power|adaptive|power_sav|refresh_rate|accessibility|'
-  r'haptic|sound_effects|ram_expand|development_settings|adb_enabled|'
-  r'adb_wifi|auto_time|psm|battery|thermal|game|performance)',
-  caseSensitive: false,
-);
-
 /// `settings list <ns>` → mapa (linhas `chave=valor`).
 Map<String, String> parseSettingsList(String out) => {
   for (final line in out.split('\n'))
@@ -210,19 +192,81 @@ Map<String, String> parseSettingsList(String out) => {
           .trimRight(),
 };
 
-/// `settings list global|system|secure` inteiro, como
-/// `<namespace>/<chave>` → `sha256` do valor: compara antes e depois da
-/// restauração sem gravar valores privados.
-Future<Map<String, String>> settingsFingerprint(Device d) async {
+/// Lista de permissão (Task 18, correção 1): as únicas chaves do
+/// `settings list` que saem nos arquivos versionados da campanha
+/// (`conditions.json`, `settings-list-before.json`, `restore.json`). São as
+/// que o harness altera ([SettingsPlan.campaign]) e as condições que o
+/// `doctor` e o relatório conferem; os valores delas não identificam ninguém.
+/// Nenhuma outra chave sai, nem como hash (um `sha256` simples de nome de
+/// app, conta ou rede se reverte por dicionário).
+const Set<String> committedSettingKeys = {
+  // Plano da campanha (alterado e restaurado).
+  'global/window_animation_scale',
+  'global/transition_animation_scale',
+  'global/animator_duration_scale',
+  'system/screen_brightness_mode',
+  'system/screen_brightness',
+  'system/screen_off_timeout',
+  'global/zen_mode',
+  'secure/ui_night_mode',
+  'global/stay_on_while_plugged_in',
+  // Condições conferidas (§9.1, doctor e relatório).
+  'system/show_touches',
+  'system/pointer_location',
+  'global/airplane_mode_on',
+  'global/wifi_on',
+  'global/bluetooth_on',
+  'global/low_power',
+  'global/restricted_device_performance',
+  'global/adaptive_battery_management_enabled',
+  'global/adb_enabled',
+  'global/adb_wifi_enabled',
+  'global/development_settings_enabled',
+  'system/font_scale',
+  'secure/display_density_forced',
+  'system/peak_refresh_rate',
+  'system/min_refresh_rate',
+  'secure/refresh_rate_mode',
+  'system/haptic_feedback_enabled',
+  'system/sound_effects_enabled',
+  'secure/accessibility_enabled',
+};
+
+/// [settings] (`<namespace>/<chave>` → valor) reduzido a
+/// [committedSettingKeys].
+Map<String, String> committedSettings(Map<String, String> settings) => {
+  for (final e in settings.entries)
+    if (committedSettingKeys.contains(e.key)) e.key: e.value,
+};
+
+/// `settings list global|system|secure` em claro, `<namespace>/<chave>` →
+/// valor. Só para uso local: o que vai para o git passa por
+/// [committedSettings].
+Future<Map<String, String>> settingsListAll(Device d) async {
   final out = <String, String>{};
   for (final ns in const ['global', 'system', 'secure']) {
     final list = parseSettingsList(await d.shell('settings list $ns'));
     for (final e in list.entries) {
-      out['$ns/${e.key}'] = sha256.convert(utf8.encode(e.value)).toString();
+      out['$ns/${e.key}'] = e.value;
     }
   }
   return out;
 }
+
+/// Impressão digital do `settings list` inteiro (`sha256` de cada valor),
+/// para conferir a restauração. Fica **fora do git** (pasta `local/` da
+/// sessão, ignorada): no versionado vai só [committedSettings].
+Future<Map<String, String>> settingsFingerprint(Device d) async =>
+    fingerprintOf(await settingsListAll(d));
+
+/// `sha256` de cada valor de [settings].
+Map<String, String> fingerprintOf(Map<String, String> settings) => {
+  for (final e in settings.entries)
+    e.key: sha256.convert(utf8.encode(e.value)).toString(),
+};
+
+/// Subpasta da sessão que fica fora do git (`results/**/local/`).
+const String localSessionDir = 'local';
 
 /// Diferenças entre dois [settingsFingerprint]: chaves novas, sumidas ou com
 /// valor trocado.
@@ -286,18 +330,18 @@ const String thermalZonesCommand =
 /// Instantâneo das condições (§9.1) → JSON da sessão.
 ///
 /// `ps -A` entra só como contagens e os processos dos hosts (os nomes dos
-/// apps do usuário ficam de fora); `settings list` só nas chaves relevantes.
+/// apps do usuário ficam de fora); `settings list` só nas chaves de
+/// [committedSettingKeys].
 Future<Map<String, Object?>> captureConditions(Device d) async {
   final props = parseGetprop(await d.shell('getprop'));
-  final settings = <String, Object?>{};
-  for (final ns in const ['global', 'system', 'secure']) {
-    final list = parseSettingsList(await d.shell('settings list $ns'));
-    settings[ns] = {
-      for (final e in list.entries)
-        if (_relevantKey.hasMatch(e.key) && !_privateKey.hasMatch(e.key))
-          e.key: e.value,
-    };
-  }
+  final allowed = committedSettings(await settingsListAll(d));
+  final settings = <String, Object?>{
+    for (final ns in const ['global', 'system', 'secure'])
+      ns: {
+        for (final e in allowed.entries)
+          if (e.key.startsWith('$ns/')) e.key.substring(ns.length + 1): e.value,
+      },
+  };
   final ps = await d.shell('ps -A -o USER,NAME');
   final psLines = ps.split('\n').skip(1).where((l) => l.trim().isNotEmpty);
   return {

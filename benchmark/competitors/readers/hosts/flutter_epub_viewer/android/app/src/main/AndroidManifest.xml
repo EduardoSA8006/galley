@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Exigida pelo flutter_epub_viewer em release (README do pacote, "Install"
+         > Android): o flutter_inappwebview chama setBlockNetworkLoads ao criar a
+         WebView e, sem ela, falha com SecurityException ("application missing
+         INTERNET permission") e a página fica em branco (Task 18). O livro não
+         vai à rede: é servido por interceptação de requisições. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="bench_flutter_epub_viewer"
         android:name="${applicationName}"

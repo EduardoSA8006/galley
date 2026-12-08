@@ -333,6 +333,10 @@ final class _Analysis {
       // Abertura quente: começa na injeção do UP do toque em "Abrir" (o
       // evento que dispara a ação no botão do Flutter).
       final base = video.tl;
+      // O `screenrecord` emite o 1º quadro 430–620 ms depois de começar
+      // (A13); se ele vier depois do `am start`, o começo da abertura fria
+      // não está no vídeo (Task 18).
+      if (base.toVideoMs('amStart') <= 0) throw StateError('video-tardio');
       final warmTouch = touchIn(
         inj,
         startBootNs: base.toBootNs('warmPress'),
@@ -404,9 +408,10 @@ final class _Analysis {
   /// O vídeo da execução: os segmentos costurados pelo BOOTTIME da trilha
   /// Winscope (C1), o mapa exato vídeo ↔ aparelho e as lacunas entre
   /// segmentos (tempo do vídeo). Cada segmento confere a trilha contra os
-  /// próprios quadros; sem trilha → `sem-trilha-winscope`. O 1º quadro de um
-  /// segmento seguinte não é mudança: a tela estava parada (espera estável
-  /// antes da troca), e ele só reabre o vídeo.
+  /// próprios quadros; sem trilha → `sem-trilha-winscope`. O 1º quadro de
+  /// cada segmento não é mudança: ele só abre (ou reabre) o vídeo, sem
+  /// quadro anterior com que comparar; no 1º segmento, a medida começa
+  /// depois dele (`video-tardio` na abertura, Task 18).
   Future<
     ({List<FrameSummary> fs, VideoTimeline tl, List<(double, double)> gaps})
   >
@@ -438,7 +443,7 @@ final class _Analysis {
       }
       for (var i = 0; i < seg.length; i++) {
         final x = seg[i];
-        final reopen = k > 0 && i == 0;
+        final reopen = i == 0;
         fs.add(
           FrameSummary(
             tMs: f0.bootToVideoMs(meta.frameBootNs[i]),

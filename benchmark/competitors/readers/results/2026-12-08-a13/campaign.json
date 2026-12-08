@@ -1,0 +1,183 @@
+{
+  "device": {
+    "model": "SM-A135M",
+    "name": "Galaxy A13",
+    "android": "14",
+    "widthPx": 1080,
+    "heightPx": 2408,
+    "refreshHz": 60,
+    "root": false,
+    "cpuThermalSensor": "AP"
+  },
+  "toolchain": {
+    "flutter": "3.50.1",
+    "dart": "3.14.0",
+    "agp": "9.1.1",
+    "gradle": "9.3.1",
+    "kotlin": "2.4.20",
+    "compileSdk": 37,
+    "minSdk": 24,
+    "decision": "3.50.1",
+    "reason": "Regra da §17 aplicada: build --all do zero (flutter clean em cada host) em 2026-12-07 para android-arm (armeabi-v7a; o A13 de medição é userland 32 bits), na mesma máquina, com Flutter 3.50.1 / Dart 3.14.0; os 6 hosts compilaram em release com a configuração Android única e nenhum build caiu no crash do AOT (dart-aot-64917, linearscan.cc), inclusive no backend AOT de 32 bits. Sem gatilho dentro de concorrente, a campanha fica no 3.50.1; o fallback para o 3.47.5 não se aplica.",
+    "hosts": {
+      "baseline": "unified",
+      "galley": "unified",
+      "flutter_epub_viewer": "unified",
+      "flutter_readium": "unified",
+      "epub_view": "unified",
+      "cosmos_epub": "unified"
+    },
+    "constrained": {
+      "epub_view": "html >=0.15.5 <0.15.7 (não compila de fábrica: flutter_html 3.0.0 usa API privada removida no html 0.15.7)",
+      "cosmos_epub": "isar_community 3.3.2 (não compila de fábrica: código gerado 3.3.2 recusado pelo isar_community 3.4.1)"
+    },
+    "nativeDependencies": {
+      "flutter_readium": {
+        "org.readium.kotlin-toolkit": "3.4.0"
+      }
+    },
+    "unknownNativeDependencies": [],
+    "notes": [
+      "Restrições de dependência transitiva ficam dentro da faixa declarada pelo próprio pacote (sem dependency_overrides, fork ou patch); detalhes em builds/<id>.json (outOfTheBox + constraints).",
+      "nativeDependencies com valor null significa versão desconhecida (o Gradle não resolveu) e entra em unknownNativeDependencies; nesta consolidação não há nenhuma.",
+      "O example/ e o benchmark/size/with_galley do repositório usam AGP 9.1.0 e precisam de --android-skip-build-dependency-validation no Flutter 3.50.1; não fazem parte dos hosts da campanha. Correção real adiada para o preparo da 0.1.0."
+    ],
+    "targetPlatform": "android-arm",
+    "abi": "armeabi-v7a"
+  },
+  "seed": 20261204,
+  "thresholds": {
+    "thresholds": {
+      "iouStable": 0.9,
+      "iouReference": 0.85,
+      "inkFraction": 0.005,
+      "stableHoldMs": 3000,
+      "settleQuietMs": 300,
+      "animationGapMs": 200,
+      "vsyncMs": 16.67,
+      "dropFactor": 1.5,
+      "minAnimationFrames": 6,
+      "touchBoxHalfPx": 40,
+      "pressMs": 80,
+      "stablePollMs": 1000,
+      "stableMinFirstPollMs": 2000,
+      "stableFirstPollFactor": 1.5,
+      "stableTimeoutMs": 60000,
+      "diffThreshold": 2.0,
+      "inkChangeFraction": 0.001,
+      "maxLostGestureFraction": 0.1,
+      "droppedMarginPp": 1.0,
+      "maxAttemptsPerCell": 20
+    },
+    "thermal": {
+      "cpuDeltaC": 3.0,
+      "battDeltaC": 2.0,
+      "pollS": 15,
+      "maxWaitS": 600,
+      "minRestS": 30,
+      "minBatteryPct": 80
+    },
+    "stats": {
+      "resamples": 10000,
+      "seed": 20261204,
+      "marginHi": 1.1,
+      "marginLo": 0.91,
+      "day2Rule": "scale-by-deviation"
+    }
+  },
+  "readerVersions": {
+    "galley": "workspace",
+    "flutter_epub_viewer": "2.2.1",
+    "flutter_readium": "0.10.2",
+    "epub_view": "3.3.0",
+    "cosmos_epub": "1.0.1"
+  },
+  "targetPlatform": "android-arm",
+  "targetAbi": "armeabi-v7a",
+  "bookSha256": {},
+  "apkSha256": {},
+  "sessions": [
+    {
+      "n": 1,
+      "kind": "wifi",
+      "startedAt": "2026-12-08T14:38:23.984056Z",
+      "endedAt": "2026-12-08T14:43:54.612338Z",
+      "conditions": {
+        "transport": "usb",
+        "model": "SM-A135M",
+        "android": "14",
+        "fingerprint": "samsung/a13ub/a13:14/UP1A.231005.007/A135MUBSDDZB3:user/release-keys",
+        "webview": "com.google.android.webview, 158.0.8127.92",
+        "batteryPct": 93,
+        "plugged": [
+          "usb"
+        ],
+        "airplane": false,
+        "wifi": true,
+        "powerSaver": true,
+        "ramPlusMb": 0,
+        "protectBatteryMode": "0",
+        "cpuThermalSensor": "AP",
+        "restCpuFreq": {
+          "policy0": {
+            "scalingMaxFreqKhz": 2002000,
+            "cpuinfoMaxFreqKhz": 2002000
+          },
+          "policy4": {
+            "scalingMaxFreqKhz": 2002000,
+            "cpuinfoMaxFreqKhz": 2002000
+          }
+        },
+        "restScalingMaxFreqKhz": 2002000,
+        "homeStatic": true,
+        "mediaProbe": "ok",
+        "files": "sessions/1/"
+      }
+    },
+    {
+      "n": 2,
+      "kind": "wifi",
+      "startedAt": "2026-12-08T14:43:57.643737Z",
+      "endedAt": "2026-12-08T18:41:08.851100Z",
+      "rest": {
+        "cpuC": 36.5,
+        "battC": 34.7
+      },
+      "conditions": {
+        "transport": "usb",
+        "model": "SM-A135M",
+        "android": "14",
+        "fingerprint": "samsung/a13ub/a13:14/UP1A.231005.007/A135MUBSDDZB3:user/release-keys",
+        "webview": "com.google.android.webview, 158.0.8127.92",
+        "batteryPct": 92,
+        "plugged": [
+          "usb"
+        ],
+        "airplane": false,
+        "wifi": true,
+        "powerSaver": true,
+        "ramPlusMb": 0,
+        "protectBatteryMode": "0",
+        "cpuThermalSensor": "AP",
+        "restCpuFreq": {
+          "policy0": {
+            "scalingMaxFreqKhz": 2002000,
+            "cpuinfoMaxFreqKhz": 2002000
+          },
+          "policy4": {
+            "scalingMaxFreqKhz": 2002000,
+            "cpuinfoMaxFreqKhz": 2002000
+          }
+        },
+        "restScalingMaxFreqKhz": 2002000,
+        "homeStatic": true,
+        "mediaProbe": "ok",
+        "files": "sessions/2/"
+      }
+    }
+  ],
+  "conditionDifferences": [],
+  "buildFailures": [],
+  "thresholdOverrides": [],
+  "assets": {}
+}

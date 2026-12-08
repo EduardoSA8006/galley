@@ -1,0 +1,11 @@
+{
+  "global/window_animation_scale": "1.0",
+  "global/transition_animation_scale": "1.0",
+  "global/animator_duration_scale": "1.0",
+  "system/screen_brightness_mode": "0",
+  "system/screen_brightness": "120",
+  "system/screen_off_timeout": "1800000",
+  "global/zen_mode": "0",
+  "secure/ui_night_mode": "2",
+  "global/stay_on_while_plugged_in": "0"
+}

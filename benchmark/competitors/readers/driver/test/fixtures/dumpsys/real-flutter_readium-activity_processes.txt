@@ -1,0 +1,264 @@
+ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)
+  All known processes:
+  *APP* UID 99495 ProcessRecord{2e557b7 26617:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i495}
+    user #0 uid=10329 ISOLATED uid=99495 gids={}
+    mRequiredAbi=armeabi-v7a instructionSet=arm
+    class=org.chromium.android_webview.nonembedded.WebViewApkApplication
+    dir=/data/app/~~LkES45n82wTw3IDYfjdeUA==/com.google.android.webview-1Tg4lyeDYZGqlsEquJHg3w==/base.apk publicDir=/data/app/~~LkES45n82wTw3IDYfjdeUA==/com.google.android.webview-1Tg4lyeDYZGqlsEquJHg3w==/base.apk data=/data/user/0/com.google.android.webview
+    packageList={online.eduardoalves.galleybench.flutter_readium}
+    compat={450dpi}
+    thread=android.app.IApplicationThread$Stub$Proxy@4d16555
+    pid=26617
+    lastActivityTime=-11s594ms    startUptimeTime=+2d16h22m1s961ms    startElapsedTime=-11s918ms
+    startSeq=8310
+    mountMode=NONE
+    lastPssTime=-11s921ms pssProcState=20 pssStatType=0 nextPssTime=+8s130ms
+    lastPss=0,00 lastSwapPss=0,00 lastCachedPss=0,00 lastCachedSwapPss=0,00 lastRss=0,00
+    trimMemoryLevel=0
+    procStateMemTracker: best=4 () / pending state=2 highest=2 1.0x
+    lastRequestedGc=-11s870ms lastLowMemory=-11s870ms reportLowMemory=false
+    currentHostingComponentTypes=0x200 historicalHostingComponentTypes=0x200
+    reportedInteraction=true time=-11s869ms
+    adjSeq=595267 lruSeq=424487
+    oom adj: max=1001 curRaw=0 setRaw=0 cur=0 set=0
+    mCurSchedGroup=3 setSchedGroup=3 systemNoUi=false
+    curProcState=3 mRepProcState=3 setProcState=3 lastStateTime=-11s870ms
+    curCapability=---NFU setCapability=---NFU
+
+    cached=false empty=true
+    hasClientActivities=true hasAboveClient=false treatLikeActivity=false
+    Services:
+      - ServiceRecord{e7b6e8e u0 online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0}
+    lastCompactTime=0 lastCompactProfile=null
+    hasPendingCompaction=false    isFreezeExempt=false isPendingFreeze=false isFrozen=false
+    earliestFreezableTimeMs=-1s867ms
+     Configuration={1.0 724mcc5mnc [pt_BR,en_US] ldltr sw384dp w384dp h816dp 450dpi nrml long port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2408) mAppBounds=Rect(0, 65 - 1080, 2366) mMaxBounds=Rect(0, 0 - 1080, 2408) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0 mPopOver=undefined mOverlappingWithCutout=false mStageConfig=undefined mFreeformTaskPinningState=undefined mFreeformTranslucent=UNDEFINED} s.1622 fontWeightAdjustment=0 ff=0 bf=0 bts=0 cst=1.0 nightDim=-1 themeSeq=0}
+     OverrideConfiguration={0.0 ?mcc0mnc ?localeList ?layoutDir ?swdp ?wdp ?hdp ?density ?lsize ?long ?ldr ?wideColorGamut ?orien ?uimode ?night ?touch ?keyb/?/? ?nav/? winConfig={ mBounds=Rect(0, 0 - 0, 0) mAppBounds=null mMaxBounds=Rect(0, 0 - 0, 0) mDisplayRotation=undefined mWindowingMode=undefined mDisplayWindowingMode=undefined mActivityType=undefined mAlwaysOnTop=undefined mRotation=undefined mPopOver=undefined mOverlappingWithCutout=false mStageConfig=undefined mFreeformTaskPinningState=undefined mFreeformTranslucent=UNDEFINED} ?fontWeightAdjustment ff=0 bf=-1 bts=-1 cst=0.0 nightDim=-1 themeSeq=0}
+     mLastReportedConfiguration={1.0 724mcc5mnc [pt_BR,en_US] ldltr sw384dp w384dp h816dp 450dpi nrml long port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2408) mAppBounds=Rect(0, 65 - 1080, 2366) mMaxBounds=Rect(0, 0 - 1080, 2408) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0 mPopOver=undefined mOverlappingWithCutout=false mStageConfig=undefined mFreeformTaskPinningState=undefined mFreeformTranslucent=UNDEFINED} s.1622 fontWeightAdjustment=0 ff=0 bf=0 bts=0 cst=1.0 nightDim=-1 themeSeq=0}
+    isMLException=
+false
+  *APP* UID 10329 ProcessRecord{9d02f88 26544:online.eduardoalves.galleybench.flutter_readium/u0a329}
+    user #0 uid=10329 gids={3003, 50329, 20329, 9997}
+    mRequiredAbi=armeabi-v7a instructionSet=arm
+    class=android.app.Application
+    dir=/data/app/~~OxJ5CL7k_BRZ-Af58TGbKA==/online.eduardoalves.galleybench.flutter_readium-7bfRezhz-WXRlX6fKkNCLQ==/base.apk publicDir=/data/app/~~OxJ5CL7k_BRZ-Af58TGbKA==/online.eduardoalves.galleybench.flutter_readium-7bfRezhz-WXRlX6fKkNCLQ==/base.apk data=/data/user/0/online.eduardoalves.galleybench.flutter_readium
+    packageList={online.eduardoalves.galleybench.flutter_readium}
+    packageDependencies={com.google.android.webview}
+    compat={450dpi}
+    thread=android.app.IApplicationThread$Stub$Proxy@ec63b6a
+    pid=26544
+    lastActivityTime=-13s98ms    startUptimeTime=+2d16h22m0s669ms    startElapsedTime=-13s210ms
+    startSeq=8309
+    mountMode=DEFAULT
+    lastPssTime=-13s217ms pssProcState=20 pssStatType=0 nextPssTime=-3s113ms
+    lastPss=0,00 lastSwapPss=0,00 lastCachedPss=0,00 lastCachedSwapPss=0,00 lastRss=0,00
+    trimMemoryLevel=0
+    procStateMemTracker: best=4 () / pending state=1 highest=1 1.0x
+    lastRequestedGc=-13s133ms lastLowMemory=-13s133ms reportLowMemory=false
+    currentHostingComponentTypes=0x0 historicalHostingComponentTypes=0x0
+    reportedInteraction=true time=-13s113ms
+    adjSeq=595276 lruSeq=424473
+    oom adj: max=1001 curRaw=0 setRaw=0 cur=0 set=0
+    mCurSchedGroup=3 setSchedGroup=3 systemNoUi=false
+    curProcState=2 mRepProcState=2 setProcState=2 lastStateTime=-13s113ms
+    curCapability=LCMNFU setCapability=LCMNFU
+
+    hasShownUi=true pendingUiClean=true
+    cached=false empty=false
+    foregroundActivities=true (rep=true)
+    mConnections:
+      - ConnectionRecord{3f09042 u0 CR WPRI online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0:@a7f268d flags=0x80000021}
+      - ConnectionRecord{6fb9438 u0 CR IMP online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0:@b40889b flags=0x80000041}
+      - ConnectionRecord{92410bb u0 CR WACT CAPS com.example.outro2/.chimera.GmsApiService:@430e94a flags=0x1081}
+      - ConnectionRecord{d8557a2 u0 CR WACT CAPS com.example.outro2/.chimera.PersistentDirectBootAwareApiService:@996ef6d flags=0x1081}
+      - ConnectionRecord{e922b84 u0 CR WACT CAPS com.example.outro2/.chimera.GmsApiService:@478fd97 flags=0x1081}
+    Published Providers:
+      - androidx.startup.InitializationProvider
+        -> ContentProviderRecord{e7dc85b u0 online.eduardoalves.galleybench.flutter_readium/androidx.startup.InitializationProvider}
+    Connected Providers:
+      - 6fde59e/com.example.outro3/.SettingsProvider->26544:online.eduardoalves.galleybench.flutter_readium/u0a329 s1/1 u0/0 +13s17ms
+    mReceivers:
+      - ReceiverList{3e3823 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:dd6ed52}
+      - ReceiverList{3a59176 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:b975c11}
+      - ReceiverList{4cf9a45 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:6d9dabc}
+      - ReceiverList{6153bf9 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:5d6e2c0}
+      - ReceiverList{84c2dea 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:ac591d5}
+      - ReceiverList{a518df2 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:bd3ccfd}
+      - ReceiverList{acb9b95 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:b4acf4c}
+      - ReceiverList{d528c9e 26544 online.eduardoalves.galleybench.flutter_readium/10329/u0 remote:74c2ad9}
+    lastCompactTime=0 lastCompactProfile=null
+    hasPendingCompaction=false    isFreezeExempt=false isPendingFreeze=false isFrozen=false
+    earliestFreezableTimeMs=--
+    Activities:
+      - ActivityRecord{eb51bca u0 online.eduardoalves.galleybench.flutter_readium/.MainActivity t2931}
+    Recent Tasks:
+      - Task{9d0913b #2931 type=standard I=online.eduardoalves.galleybench.flutter_readium/.MainActivity}
+     Configuration={1.0 724mcc5mnc [pt_BR,en_US] ldltr sw384dp w384dp h816dp 450dpi nrml long port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2408) mAppBounds=Rect(0, 65 - 1080, 2366) mMaxBounds=Rect(0, 0 - 1080, 2408) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0 mPopOver=off mOverlappingWithCutout=false mStageConfig=undefined mFreeformTaskPinningState=unpinned mFreeformTranslucent=UNDEFINED} s.1812 fontWeightAdjustment=0 ff=0 bf=0 bts=0 cst=1.0 nightDim=-1 themeSeq=0}
+     OverrideConfiguration={1.0 724mcc5mnc [pt_BR,en_US] ldltr sw384dp w384dp h816dp 450dpi nrml long port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2408) mAppBounds=Rect(0, 65 - 1080, 2366) mMaxBounds=Rect(0, 0 - 1080, 2408) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=standard mAlwaysOnTop=undefined mRotation=ROTATION_0 mPopOver=off mOverlappingWithCutout=false mStageConfig=undefined mFreeformTaskPinningState=unpinned mFreeformTranslucent=UNDEFINED} s.1 fontWeightAdjustment=0 ff=0 bf=0 bts=0 cst=1.0 nightDim=-1 themeSeq=0}
+     mLastReportedConfiguration={1.0 724mcc5mnc [pt_BR,en_US] ldltr sw384dp w384dp h816dp 450dpi nrml long port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1080, 2408) mAppBounds=Rect(0, 65 - 1080, 2366) mMaxBounds=Rect(0, 0 - 1080, 2408) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0 mPopOver=off mOverlappingWithCutout=false mStageConfig=undefined mFreeformTaskPinningState=unpinned mFreeformTranslucent=UNDEFINED} s.1812 fontWeightAdjustment=0 ff=0 bf=0 bts=0 cst=1.0 nightDim=-1 themeSeq=0}
+     mActivityStateFlags=W|V|R|VT|taskLayer=1
+    isMLException=
+false
+
+  Isolated process list (sorted by uid):
+    Isolated #1: ProcessRecord{2e557b7 26617:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i495}
+
+  OOM levels:
+    -900: SYSTEM_ADJ (   73,728K)
+    -800: PERSISTENT_PROC_ADJ (   73,728K)
+    -700: PERSISTENT_SERVICE_ADJ (   73,728K)
+      0: FOREGROUND_APP_ADJ (   73,728K)
+     100: VISIBLE_APP_ADJ (   92,160K)
+     200: PERCEPTIBLE_APP_ADJ (  110,592K)
+     225: PERCEPTIBLE_MEDIUM_APP_ADJ (  129,024K)
+     250: PERCEPTIBLE_LOW_APP_ADJ (  129,024K)
+     300: BACKUP_APP_ADJ (  147,456K)
+     400: HEAVY_WEIGHT_APP_ADJ (  147,456K)
+     500: SERVICE_ADJ (  147,456K)
+     600: HOME_APP_ADJ (  147,456K)
+     700: PREVIOUS_APP_ADJ (  147,456K)
+     800: SERVICE_B_ADJ (  147,456K)
+     850: PICKED_ADJ (  147,456K)
+     900: CACHED_APP_MIN_ADJ (  147,456K)
+     999: CACHED_APP_MAX_ADJ (  184,320K)
+
+  Process OOM control (58 total, non-act at 7, non-svc at 7):
+    Proc # 0: fg     T/A/TOP  LCMNFU  t: 0 26544:online.eduardoalves.galleybench.flutter_readium/u0a329 (top-activity)
+        oom: max=1001 curRaw=0 setRaw=0 cur=0 set=0
+        state: cur=TOP  set=TOP  lastPss=0,00 lastSwapPss=0,00 lastCachedPss=0,00
+        cached=false empty=false hasAboveClient=false
+    Proc # 1: fg     T/ /BTOP ---NFU  t: 0 26617:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i495 (service)
+        online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0<=Proc{26544:online.eduardoalves.galleybench.flutter_readium/u0a329}
+        oom: max=1001 curRaw=0 setRaw=0 cur=0 set=0
+        state: cur=BTOP set=BTOP lastPss=0,00 lastSwapPss=0,00 lastCachedPss=0,00
+        cached=false empty=true hasAboveClient=false
+
+  mHomeProcess: ProcessRecord{993ff4b 1874:com.example.outro4/u0a104}
+  mPreviousProcess: ProcessRecord{512632e 23838:online.eduardoalves.galleybench.epub_view/u0a330}
+
+  Raw LRU list (dumpsys activity lru):
+    Activities:
+    #57: fg     TOP  LCMNFU 26544:online.eduardoalves.galleybench.flutter_readium/u0a329 act:activities|recents
+    #56: fg     BTOP ---NFU 26617:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i495 act:client
+
+  Process LRU list (sorted by oom_adj, 58 total, non-act at 7, non-svc at 7):
+    Proc # 0: fg     T/A/TOP  LCMNFU  t: 0 26544:online.eduardoalves.galleybench.flutter_readium/u0a329 (top-activity)
+    Proc # 1: fg     T/ /BTOP ---NFU  t: 0 26617:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i495 (service)
+        online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0<=Proc{26544:online.eduardoalves.galleybench.flutter_readium/u0a329}
+
+  PID mappings:
+    PID #26544: ProcessRecord{9d02f88 26544:online.eduardoalves.galleybench.flutter_readium/u0a329}
+    PID #26617: ProcessRecord{2e557b7 26617:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i495}
+  mProcessLimit: 38
+  mNumNonCachedProcs: 32
+  mNumCachedHiddenProcs: 1
+  mProcessLimitOverride(OverrideMaxCachedProcesses): -1
+  DHA_CACHE_MIN: 2
+  DHA_CACHE_MAX: 14
+  DHA_EMPTY_MIN: 4
+  DHA_EMPTY_MAX: 24
+  AMC_CUR_MAX_CACHED: 38
+  AMC_CUR_MAX_EMPTY: 24
+
+  LMKD_enable_userspace_lmk true
+  LMKD_use_minfree_levels false
+  LMKD_enable_upgrade_criadj true
+  LMKD_freelimit_enable true
+  LMKD_freelimit_val 13
+  LMKD_upgrade_pressure 80
+  LMKD_custom_sw_limit 500
+  LMKD_custom_tm_limit 1000
+  LMKD_psi_medium_th 70
+  LMKD_psi_critical_th 120
+  LMKD_use_lowmem_keep_except true
+  LOWMEMDETECTOR_ENABLE true
+  APPCOMPACTOR_ENABLE true
+
+ KPM Stats(policy):
+ [idx,avg_mem,mem_avl,avg_swap,hotCnt,prKillCnt,svKillCnt,PkgCnt,PkgKillCnt,lmkdTotal,lmkdPrev,lmkdService,lmkdPicked,lmkdSeed,lmkdCri,lmk,cachedkill,emptykill,cur_state,next_state,policy_state,psi_cpu_avg,psi_mem_avg,psi_io_avg,psi_cpu_max,psi_mem_max,psi_io_max,reset_status,lmkdState,lmkdStateCnt,lmkdCnt,tiny_nxst_history,time]
+ 
+ 8,1313,0,960,0,0,0,8,0,0,0,0,0,0,0,0,0,7,1,1,1,17,1,4,45,10,18,0,0,[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 1 1 1 1 1 1],20261208_110407
+ 7,1178,0,1033,3,0,0,16,0,3,0,0,0,0,0,0,0,15,1,1,1,18,2,5,45,10,16,0,1,[0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 1 1 1 1 1 1],20261207_235949
+ 6,886,0,1668,10,0,0,20,0,115,0,0,0,0,30,0,0,115,1,1,1,13,5,5,42,17,21,0,1,[0 106 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[115 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 1 1 1 1 1 1],20261207_103450
+ 5,1042,0,1269,7,0,0,20,0,22,0,0,0,0,0,0,0,37,1,1,2,11,3,5,30,13,14,0,1,[0 19 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[22 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 1 1 1 1 1 1],20261205_223715
+ 4,1037,0,1108,9,0,0,18,0,36,0,0,0,0,1,0,0,49,1,1,2,12,2,4,40,8,14,0,1,[0 34 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[36 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 1 1 1 1 1 1],20261205_013000
+ 3,1053,0,1335,4,0,0,9,0,41,0,0,0,0,3,0,0,49,1,1,2,12,4,4,30,11,12,0,1,[0 41 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[41 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 0 0 0 0 0 0],20261203_213956
+ 2,1066,0,1092,2,0,0,9,0,5,0,0,0,0,2,0,0,12,2,1,2,14,2,5,26,10,16,0,1,[0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 0 0 0 0 0 0],20261203_143656
+ 1,1183,0,1056,3,0,0,9,0,6,0,0,0,0,1,0,0,16,2,2,2,13,3,5,25,8,14,0,1,[0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[1 1 1 1 0 0 0 0 0 0],20261202_210836
+
+ Heavy Pss List(policy):
+ [idx, peakLmkdKillAdj, [procMemInfo], [{native(Pss SwapPss Rss)}{sys}{pers}{persvc}{fore}{vis}{percept}{perceptl}{perceptm}{backup}{heavy}{servicea}{home}{prev}{serviceb}{archived}{picked}{cached}], [Process name, Process version, Package name, Package version, label, pss, swap, rss, procstats_dumpPssUssRss], ...]
+ 9,didn't happen Previous App Kill by LMKD
+ 8,didn't happen Previous App Kill by LMKD
+ 7,didn't happen Previous App Kill by LMKD
+ 6,didn't happen Previous App Kill by LMKD
+ 5,didn't happen Previous App Kill by LMKD
+ 4,didn't happen Previous App Kill by LMKD
+ 3,didn't happen Previous App Kill by LMKD
+ 2,didn't happen Previous App Kill by LMKD
+ 1,didn't happen Previous App Kill by LMKD
+
+ KPM Stats(bigdata):
+ [idx,avg_mem,mem_avl,avg_swap,hotCnt,prKillCnt,svKillCnt,PkgCnt,PkgKillCnt,lmkdTotal,lmkdPrev,lmkdService,lmkdPicked,lmkdSeed,lmkdCri,lmk,cachedkill,emptykill,cur_state,next_state,policy_state,psi_cpu_avg,psi_mem_avg,psi_io_avg,psi_cpu_max,psi_mem_max,psi_io_max,reset_status,lmkdState,lmkdStateCnt,lmkdCnt,tiny_nxst_history,time]
+ 
+ 6,1191,0,1018,3,0,0,19,0,14,0,0,0,0,1,0,0,26,1,1,1,19,2,5,45,10,16,0,1,[0 14 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[14 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0],20261208_015107
+ 5,873,0,1721,9,0,0,18,0,82,0,0,0,0,23,0,0,84,1,1,1,14,5,5,42,17,21,0,1,[0 75 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[82 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0],20261207_014812
+ 4,1023,0,1308,8,0,0,21,0,44,0,0,0,0,6,0,0,58,1,1,2,11,3,5,30,13,14,0,1,[0 39 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[44 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0],20261206_015355
+ 3,1024,0,1101,8,0,0,14,0,36,0,0,0,0,1,0,0,48,1,1,2,12,2,4,28,7,14,0,1,[0 34 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[36 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0],20261205_015026
+ 2,1062,0,1220,7,0,0,15,0,41,0,0,0,0,3,0,0,55,2,1,2,13,3,4,40,11,14,0,1,[0 41 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[41 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0],20261204_015006
+ 1,1174,0,1047,3,0,0,10,0,11,0,0,0,0,3,0,0,23,2,1,2,13,3,6,26,10,16,0,1,[0 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[11 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0],[0 0 0 0 0 0 0 0 0 0],20261203_014808
+
+ Heavy Pss List(bigdata):
+ [idx, peakLmkdKillAdj, [procMemInfo], [{native(Pss SwapPss Rss)}{sys}{pers}{persvc}{fore}{vis}{percept}{perceptl}{perceptm}{backup}{heavy}{servicea}{home}{prev}{serviceb}{archived}{picked}{cached}], [Process name, Process version, Package name, Package version, label, pss, swap, rss, procstats_dumpPssUssRss], ...]
+ 7,didn't happen Previous App Kill by LMKD
+ 6,didn't happen Previous App Kill by LMKD
+ 5,didn't happen Previous App Kill by LMKD
+ 4,didn't happen Previous App Kill by LMKD
+ 3,didn't happen Previous App Kill by LMKD
+ 2,didn't happen Previous App Kill by LMKD
+ 1,didn't happen Previous App Kill by LMKD
+ 
+ KPM Tunable Parameters:
+ KPM_POLICY_ENABLE: true
+ KPM_DEBUG_ENABLE: false
+ KPM_CURRENT_STATE: LIGHT
+ KPM_WARM_UP_TRIGGER_TUNABLE: 20
+ KPM_POLICY_TRIGGER_TUNABLE: 50
+ KPM_WARM_UP_CYCLES_TUNABLE: 3
+ KPM_MEM_CRITICAL_LOW_DETECT_ENABLE: true
+ MEMORY_CRITICAL_LOW_KILL_DETECT_ADJ : 700
+ MEMORY_CRITICAL_LOW_PROCESS_KILL_RATIO_TH : 12%
+ MEMORY_CRITICAL_LOW_USE_PACKAGE_RATIO : true
+ MEMORY_CRITICAL_LOW_PROCESS_KILL_PACKAGE_RATIO_TH : 50%
+ KPM_POLICY_SWAPPINESS_DEFAULT : 160
+ KPM_POLICY_SWAPPINESS_CURRENT : 160
+ 
+
+ KPM Auto Restart Parameters
+ - Min Triggger Size    : 10
+ - Never Collect Within : 12
+ - Compact Trigger Size : 300
+ - Native Flood Ratio   : 30
+ - Syspers Flood Ratio  : 30
+
+
+ ChimeraTrigger Stats:
+ - Last Policy Score      : 1.0
+ - Trigger Threshold Score: 3.0
+ - Trigger Required       : false
+ - Last Triggered Time(ms): 0
+
+MemoryFloodDetector
+native :  I 305276 I 295268 I 301892 I 304209 I 328819 I 335424 I 332783 I 339677 I 328249 I 320894 I 340455
+sys :  I 341262 I 352770 I 350593 I 352518 I 382244 I 379952 I 374824 I 395119 I 412617 I 393995 I 405709
+pers :  I 397093 I 408770 I 409948 I 388703 I 436432 I 396999 I 438909 I 421649 I 437284 I 437425 I 452343
+  MLList NAP Process name : []
+  MLList AUF Process name : [0_&_com.example.outro5, 0_&_com.example.outro6, 0_&_com.example.outro7]
+
+  mDeviceIdleAllowlist=[1000, 1001, 2000, 5006, 5012, 5021, 5022, 5025, 5026, 5250, 10035, 10037, 10041, 10042, 10046, 10050, 10052, 10053, 10058, 10060, 10061, 10065, 10066, 10068, 10070, 10073, 10075, 10078, 10081, 10082, 10084, 10085, 10087, 10091, 10093, 10099, 10108, 10113, 10129, 10134, 10139, 10144, 10163, 10165, 10171, 10172, 10184, 10202, 10218, 10221, 10224, 10250, 10256, 10275, 10303, 10310, 10336, 10483, 10486]
+  mDeviceIdleExceptIdleAllowlist=[1000, 1001, 2000, 5006, 5012, 5021, 5022, 5025, 5026, 5250, 10035, 10037, 10041, 10042, 10046, 10050, 10052, 10053, 10058, 10060, 10061, 10065, 10066, 10068, 10070, 10071, 10073, 10075, 10078, 10081, 10082, 10084, 10085, 10087, 10091, 10093, 10099, 10108, 10113, 10129, 10134, 10135, 10139, 10144, 10163, 10165, 10171, 10172, 10174, 10181, 10183, 10184, 10202, 10218, 10221, 10224, 10250, 10256, 10275, 10303, 10310, 10336, 10483, 10486]
+  mDeviceIdleTempAllowlist=[]
+  mFgsStartTempAllowList:
+  mForceBackgroundCheck=true
+  CUR_TRIM_EMPTY_PROCESSES:12  CUR_TRIM_CACHED_PROCESSES:4  TRIM_CRITICAL_THRESHOLD: 3
+  TRIM_LOW_THRESHOLD: 5

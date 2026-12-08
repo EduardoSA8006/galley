@@ -125,4 +125,26 @@ void main() {
       );
     });
   });
+
+  // Dumps reais do A13 (Task 18): leitor de WebView aberto no livro, com
+  // isolados de outros apps no `ps` (pacotes de terceiros trocados por
+  // com.example.*).
+  group('A13 real', () {
+    for (final (host, app, renderer) in [
+      ('flutter_epub_viewer', 26132, 26190),
+      ('flutter_readium', 26544, 26617),
+    ]) {
+      test('$host: acha o app e só o renderer sandboxed ligado a ele', () {
+        final pids = appPidsDetailed(
+          package: 'online.eduardoalves.galleybench.$host',
+          ps: fixture('real-$host-ps.txt'),
+          activityProcesses: fixture('real-$host-activity_processes.txt'),
+          services: fixture('real-$host-activity_services.txt'),
+        );
+        expect(pids.own, {app});
+        expect(pids.isolated, {renderer});
+        expect(memoryInvalidReason(pids: pids, expectsRenderer: true), isNull);
+      });
+    }
+  });
 }

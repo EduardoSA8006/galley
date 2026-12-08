@@ -1,0 +1,90 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{fb01abb u0 com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0}
+    intent={cmp=com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0}
+    packageName=com.example.outro1
+    processName=com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+    baseDir=/data/app/~~LkES45n82wTw3IDYfjdeUA==/com.google.android.webview-1Tg4lyeDYZGqlsEquJHg3w==/base.apk
+    dataDir=/data/user/0/com.google.android.webview
+    app=ProcessRecord{57b3ff2 25937:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a483i493}
+    isolationHostProc=ProcessRecord{57b3ff2 25937:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a483i493}
+    mAllowWhileInUsePermissionInFgsReason=DENIED
+    allowUiJobScheduling=false
+    recentCallingPackage=com.example.outro1
+    recentCallingUid=10483
+    allowStartForeground=SYSTEM_ALERT_WINDOW_PERMISSION
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: com.example.outro1; callingUid: 10483; uidState: CEM ; uidBFSL: n/a; intent: Intent { cmp=com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0 (has extras) }; code:SYSTEM_ALERT_WINDOW_PERMISSION; tempAllowListReason:<,reasonCode:SYSTEM_ALLOW_LISTED,duration:9223372036854775807,callingUid:-1>; targetSdkVersion:36; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:true]
+    createTime=-2m30s9ms startingBgTimeout=--
+    lastActivity=-2m29s890ms restartTime=-2m29s890ms createdFromFg=false
+    Bindings:
+    * IntentBindRecord{12cc575 CREATE}:
+      intent={cmp=com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0}
+      binder=android.os.BinderProxy@1b7e90a
+      requested=true received=true hasBound=true doRebind=false
+      * Client AppBindRecord{c0b757b ProcessRecord{101ba79 25791:com.example.outro1/u0a483}}
+        Per-process Connections:
+          ConnectionRecord{34815f9 u0 CR WPRI com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0:@304e4c0 flags=0x80000021}
+          ConnectionRecord{bad06fd u0 CR com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0:@ffaa754 flags=0x80000001}
+    All Connections:
+      ConnectionRecord{34815f9 u0 CR WPRI com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0:@304e4c0 flags=0x80000021}
+      ConnectionRecord{bad06fd u0 CR com.example.outro1/org.chromium.content.app.SandboxedProcessService0:0:@ffaa754 flags=0x80000001}
+
+  * ServiceRecord{4e6f2e8 u0 online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0}
+    intent={cmp=online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0}
+    packageName=online.eduardoalves.galleybench.flutter_epub_viewer
+    processName=com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+    baseDir=/data/app/~~LkES45n82wTw3IDYfjdeUA==/com.google.android.webview-1Tg4lyeDYZGqlsEquJHg3w==/base.apk
+    dataDir=/data/user/0/com.google.android.webview
+    app=ProcessRecord{da5b9d0 26190:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a327i494}
+    isolationHostProc=ProcessRecord{da5b9d0 26190:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a327i494}
+    mAllowWhileInUsePermissionInFgsReason=PROC_STATE_TOP
+    allowUiJobScheduling=false
+    recentCallingPackage=online.eduardoalves.galleybench.flutter_epub_viewer
+    recentCallingUid=10327
+    allowStartForeground=PROC_STATE_TOP
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: online.eduardoalves.galleybench.flutter_epub_viewer; callingUid: 10327; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { cmp=online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0 (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<null>; targetSdkVersion:36; callerTargetSdkVersion:36; startForegroundCount:0; bindFromPackage:null: isBindService:true]
+    createTime=-13s248ms startingBgTimeout=--
+    lastActivity=-12s741ms restartTime=-13s122ms createdFromFg=true
+    Bindings:
+    * IntentBindRecord{6ceaf98 CREATE}:
+      intent={cmp=online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0}
+      binder=android.os.BinderProxy@71143f1
+      requested=true received=true hasBound=true doRebind=false
+      * Client AppBindRecord{2738bd6 ProcessRecord{2ab77d1 26132:online.eduardoalves.galleybench.flutter_epub_viewer/u0a327}}
+        Per-process Connections:
+          ConnectionRecord{c3547ef u0 CR WPRI online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0:@43c6cce flags=0x80000021}
+          ConnectionRecord{ccc838d u0 CR IMP online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0:@ccefc24 flags=0x80000041}
+    All Connections:
+      ConnectionRecord{c3547ef u0 CR WPRI online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0:@43c6cce flags=0x80000021}
+      ConnectionRecord{ccc838d u0 CR IMP online.eduardoalves.galleybench.flutter_epub_viewer/org.chromium.content.app.SandboxedProcessService0:0:@ccefc24 flags=0x80000041}
+
+  * ServiceRecord{3de058a u0 online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0}
+    intent={cmp=online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0}
+    packageName=online.eduardoalves.galleybench.flutter_readium
+    processName=com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+    baseDir=/data/app/~~LkES45n82wTw3IDYfjdeUA==/com.google.android.webview-1Tg4lyeDYZGqlsEquJHg3w==/base.apk
+    dataDir=/data/user/0/com.google.android.webview
+    app=ProcessRecord{8c13b83 21394:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i492}
+    isolationHostProc=ProcessRecord{8c13b83 21394:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a329i492}
+    mAllowWhileInUsePermissionInFgsReason=PROC_STATE_TOP
+    allowUiJobScheduling=false
+    recentCallingPackage=online.eduardoalves.galleybench.flutter_readium
+    recentCallingUid=10329
+    allowStartForeground=PROC_STATE_TOP
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: online.eduardoalves.galleybench.flutter_readium; callingUid: 10329; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { cmp=online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0 (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<null>; targetSdkVersion:36; callerTargetSdkVersion:36; startForegroundCount:0; bindFromPackage:null: isBindService:true]
+    createTime=-13m3s696ms startingBgTimeout=--
+    lastActivity=-7m51s66ms restartTime=-13m3s648ms createdFromFg=true
+    Bindings:
+    * IntentBindRecord{c634ec7 CREATE}:
+      intent={cmp=online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0}
+      binder=android.os.BinderProxy@d335cf4
+      requested=true received=true hasBound=true doRebind=false
+      * Client AppBindRecord{de91c1d ProcessRecord{85c79d 21316:online.eduardoalves.galleybench.flutter_readium/u0a329}}
+        Per-process Connections:
+          ConnectionRecord{e4e6f7e u0 CR WPRI online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0:@7d04d39 flags=0x80000021}
+    All Connections:
+      ConnectionRecord{e4e6f7e u0 CR WPRI online.eduardoalves.galleybench.flutter_readium/org.chromium.content.app.SandboxedProcessService0:0:@7d04d39 flags=0x80000021}
+

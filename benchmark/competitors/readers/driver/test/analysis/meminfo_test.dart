@@ -78,4 +78,24 @@ void main() {
       );
     });
   });
+
+  // Dumps reais do A13 (Task 18): sem a linha GL mtrack; o TOTAL PSS é a soma
+  // exata das linhas do App Summary (o SwapPss já está dentro do total).
+  group('A13 real', () {
+    for (final (name, pss, swap) in [
+      ('real-flutter_epub_viewer-meminfo-app.txt', 178803, 822),
+      ('real-flutter_epub_viewer-meminfo-renderer.txt', 19637, 594),
+      ('real-flutter_readium-meminfo-app.txt', 146837, 274),
+      ('real-flutter_readium-meminfo-renderer.txt', 44309, 625),
+    ]) {
+      test(name, () {
+        final m = parseMeminfo(fixture(name));
+        expect(m.totalPssKb, pss);
+        expect(m.totalSwapPssKb, swap);
+        expect(m.glMtrackKb, 0);
+        final c = totalMatchesComponents(fixture(name));
+        expect(c.matches, isTrue, reason: '$c');
+      });
+    }
+  });
 }
