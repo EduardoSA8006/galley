@@ -80,6 +80,8 @@ final class CoverResolver {
     final cover = await _walk<EpubCover>(
       kCoverOpenPageBudget,
       (image) async => image.cover,
+      // Sem diagnóstico de propósito: o teto da abertura não é falha, e o
+      // readCover segue para as páginas seguintes (e reporta o seu teto).
       onLimit: () {},
     );
     if (cover != null && cover.confidence == EpubCoverConfidence.heuristic) {
@@ -93,7 +95,18 @@ final class CoverResolver {
   ///
   /// Só [BookClosedException] atravessa; qualquer outra [GalleyException]
   /// vira `cover.unreadable` e a cascata segue.
-  Future<EpubCoverImage?> readCover() => _walk<EpubCoverImage>(
+  ///
+  /// Chamadas simultâneas são serializadas: cada uma começa depois que a
+  /// anterior termina, então o teto de páginas vale para todas juntas.
+  Future<EpubCoverImage?> readCover() {
+    final result = _pending.then((_) => _readCover());
+    _pending = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> _pending = Future.value();
+
+  Future<EpubCoverImage?> _readCover() => _walk<EpubCoverImage>(
     kCoverPageBudget,
     _validate,
     onLimit: () => _report(
@@ -175,7 +188,12 @@ final class CoverResolver {
     }
     for (final path in found.paths) {
       final target = _target(path);
-      if (target == null) continue;
+      // `<img src="x.xhtml">` não vira capa: só imagem, ou tipo desconhecido
+      // (decidido pelo farejo no readCover).
+      if (target == null ||
+          !(_isImage(target.mediaType) || target.mediaType == _octetStream)) {
+        continue;
+      }
       return _ImageCandidate(
         EpubCover(
           path: target.path,
@@ -190,7 +208,7 @@ final class CoverResolver {
     _pageFailed(
       page,
       'A imagem "${found.paths.first}" da página de capa não existe no '
-      'manifest nem no zip.',
+      'manifest nem no zip, ou não é imagem.',
     );
     return null;
   }
@@ -465,12 +483,13 @@ final class CoverResolver {
     return _target(resolved.path);
   }
 
-  /// Item do manifest com [path] (exato, depois sem caixa) ou entrada do zip;
-  /// `null` se não existe em nenhum dos dois.
+  /// Item do manifest com [path] (exato, depois sem caixa; o caminho
+  /// devolvido é o do item) ou entrada do zip; `null` se não existe em
+  /// nenhum dos dois.
   _Target? _target(String path) {
     final item =
         _manifestByPath[path] ?? _manifestByLowerPath[path.toLowerCase()];
-    if (item != null) return (path: path, mediaType: item.mediaType);
+    if (item != null) return (path: item.path, mediaType: item.mediaType);
     if (_entrySize(path) == null) return null;
     return (path: path, mediaType: _mediaTypeByExtension(path));
   }

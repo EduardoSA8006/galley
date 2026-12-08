@@ -54,7 +54,7 @@ Uint8List _epub({
 
 /// Resolvedor sobre o zip de [epub], como o `EpubBook` o monta.
 final class _Harness {
-  _Harness._(this.archive, this.resolver, this.sink);
+  _Harness._(this.archive, this.resolver, this.sink, this.reads);
 
   static Future<_Harness> open(
     Uint8List epub, {
@@ -63,6 +63,7 @@ final class _Harness {
   }) async {
     final archive = await ZipArchive.open(MemoryByteSource(epub));
     final sink = CollectingDiagnosticSink();
+    final reads = <String>[];
     final opf = parseOpf(
       decodeText(await archive.read(archive.entry(_opfPath)!)),
       opfPath: _opfPath,
@@ -74,6 +75,7 @@ final class _Harness {
       entrySize: (p) =>
           (archive.entry(p) ?? archive.entryIgnoringCase(p))?.uncompressedSize,
       read: (p) async {
+        reads.add(p);
         final e = archive.entry(p) ?? archive.entryIgnoringCase(p);
         if (e == null) throw ResourceNotFoundException(p);
         return archive.read(e);
@@ -82,12 +84,15 @@ final class _Harness {
       sink: sink,
       skipDeclared: skipDeclared,
     );
-    return _Harness._(archive, resolver, sink);
+    return _Harness._(archive, resolver, sink, reads);
   }
 
   final ZipArchive archive;
   final CoverResolver resolver;
   final CollectingDiagnosticSink sink;
+
+  /// Caminhos lidos, na ordem.
+  final List<String> reads;
 
   List<String> get codes => [for (final d in sink.diagnostics) d.code];
 }
@@ -760,6 +765,71 @@ void main() {
       expect(await h.resolver.resolveAtOpen(), isNull);
       expect(h.codes, contains(DiagnosticCodes.coverMetaUnresolved));
     });
+  });
+
+  group('imagem da página que não é imagem', () {
+    for (final (label, manifest, src) in [
+      ('XHTML do manifest', _item('x', 'outra.xhtml', _xhtml), 'outra.xhtml'),
+      ('.html fora do manifest', '', 'solta.html'),
+    ]) {
+      test('$label → candidato descartado', () async {
+        final h = await _open(
+          _epub(
+            manifest:
+                _item('pg', 'capa.xhtml', _xhtml, 'cover-image') + manifest,
+            files: {
+              'OEBPS/capa.xhtml': _page('<img src="$src"/>'),
+              'OEBPS/outra.xhtml': _chapter,
+              'OEBPS/solta.html': _chapter,
+            },
+          ),
+        );
+        expect(await h.resolver.resolveAtOpen(), isNull);
+        expect(await h.resolver.readCover(), isNull);
+        expect(h.codes, contains(DiagnosticCodes.coverUnreadable));
+      });
+    }
+  });
+
+  test('src com outra caixa usa o caminho do item do manifest', () async {
+    final h = await _open(
+      _epub(
+        manifest:
+            _item('pg', 'capa.xhtml', _xhtml, 'cover-image') +
+            _item('img', 'Images/Capa.jpg', 'image/jpeg'),
+        files: {
+          'OEBPS/capa.xhtml': _page('<img src="images/CAPA.JPG"/>'),
+          'OEBPS/Images/Capa.jpg': jpeg,
+        },
+      ),
+    );
+    expect((await h.resolver.resolveAtOpen())!.path, 'OEBPS/Images/Capa.jpg');
+  });
+
+  test('readCover simultâneos respeitam o teto juntos', () async {
+    final h = await _open(coverPagesEpub(fourthValid: true));
+    final results = await Future.wait([
+      h.resolver.readCover(),
+      h.resolver.readCover(),
+    ]);
+    expect(results, [isNull, isNull]);
+    expect(h.resolver.pagesRead, 3);
+    expect(h.reads, [
+      'OEBPS/Text/p1.xhtml',
+      'OEBPS/Text/p2.xhtml',
+      'OEBPS/Text/p3.xhtml',
+    ]);
+  });
+
+  test('bytes do EpubCoverImage não são modificáveis', () async {
+    final h = await _open(
+      _epub(
+        manifest: _item('img', 'c.jpg', 'image/jpeg', 'cover-image'),
+        files: {'OEBPS/c.jpg': jpeg},
+      ),
+    );
+    final image = (await h.resolver.readCover())!;
+    expect(() => image.bytes[0] = 0, throwsUnsupportedError);
   });
 
   group('imagem fora do manifest', () {

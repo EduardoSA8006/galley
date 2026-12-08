@@ -89,18 +89,20 @@ final class EpubCover {
 /// Bytes da capa, validados pelo farejo do formato.
 @immutable
 final class EpubCoverImage {
-  /// Cria a imagem; [bytes] não é copiado.
-  const EpubCoverImage({
-    required this.bytes,
+  /// Cria a imagem; [bytes] não é copiado, só embrulhado numa vista não
+  /// modificável.
+  EpubCoverImage({
+    required Uint8List bytes,
     required this.mediaType,
     required this.declaredMediaType,
     this.width,
     this.height,
     required this.isRaster,
     required this.cover,
-  });
+  }) : bytes = bytes.asUnmodifiableView();
 
-  /// Bytes da imagem, como estão no pacote.
+  /// Bytes da imagem, como estão no pacote (vista não modificável: escrever
+  /// nela lança [UnsupportedError]).
   final Uint8List bytes;
 
   /// Media type farejado pelos bytes; vence o declarado.
