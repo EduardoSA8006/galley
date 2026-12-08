@@ -217,8 +217,18 @@ void main() {
     expect(info.cover, book.cover);
     expect(info.direction, book.spine.direction);
     expect(info.diagnostics, book.diagnostics);
-    // Cópia: diagnósticos posteriores não entram.
-    expect(info.diagnostics, isNot(same(book.diagnostics)));
     expect(info, await EpubBook.readInfoFromBytes(misfitEpub()));
+
+    // Cópia: um diagnóstico posterior (recurso lido com outra caixa) entra
+    // em book.diagnostics, mas não no info já lido.
+    final before = info.diagnostics.length;
+    final path = book.manifest.values.first.path;
+    await book.resource(path.toUpperCase());
+    expect(
+      _codes(book.diagnostics),
+      contains(DiagnosticCodes.resourceCaseMismatch),
+    );
+    expect(book.diagnostics, hasLength(before + 1));
+    expect(info.diagnostics, hasLength(before));
   });
 }
