@@ -74,6 +74,17 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
+- **Comparativo de leitores sem nada fixo do Galaxy A13**
+  (`benchmark/competitors/readers/`), para colaboradores medirem com o
+  aparelho Android que tiverem: ler do aparelho conectado o modelo, a
+  resolução e a ABI (`android-arm` ou `android-arm64`), em vez dos valores
+  padrão de `campaign_command.dart`; derivar a região de estabilidade da tela
+  (`defaultStableRoi` em `calibrate_command.dart`, hoje em pixels do A13) da
+  resolução e das barras do sistema; tirar o nome do aparelho dos textos de
+  `report.dart` (usar o da campanha); conferir as chaves de configuração do
+  `doctor` fora da Samsung; documentar no README o roteiro "aparelho novo":
+  calibração (Task 18) antes de medir, números comparáveis só dentro do mesmo
+  aparelho.
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
