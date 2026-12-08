@@ -1,6 +1,7 @@
 import 'package:xml/xml.dart';
 
 import '../../../../core/path/epub_path.dart';
+import '../../../../core/xml/linear_html5_entities.dart';
 
 /// Imagem escolhida numa página de capa XHTML.
 final class CoverPageImage {
@@ -38,10 +39,7 @@ CoverPageImage? scanCoverPage(
   final scan = _Scan(pagePath);
   XmlDocument? doc;
   try {
-    doc = XmlDocument.parse(
-      xhtml,
-      entityMapping: const XmlDefaultEntityMapping.html5(),
-    );
+    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
   } on XmlException {
     doc = null;
   }
@@ -241,7 +239,7 @@ void _scanDocument(XmlDocument doc, _Scan scan) {
 
 // --- Regex (XHTML malformado) ----------------------------------------------
 
-final XmlEntityMapping _entities = XmlDefaultEntityMapping.html5();
+const XmlEntityMapping _entities = linearHtml5Entities;
 
 final RegExp _bodyContent = RegExp(
   r'<body\b([^>]*)>(.*?)(?:</body\s*>|$)',

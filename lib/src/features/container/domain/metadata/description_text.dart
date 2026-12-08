@@ -1,5 +1,7 @@
 import 'package:xml/xml.dart';
 
+import '../../../../core/xml/linear_html5_entities.dart';
+
 /// Converte o `description` lido do OPF (texto puro, HTML escapado ou
 /// fragmento com marcação) em texto simples para exibição.
 ///
@@ -36,7 +38,7 @@ String? descriptionToText(String? description) {
 const String _blockMark = '';
 const String _lineMark = '';
 
-const XmlEntityMapping _entities = _LinearHtml5EntityMapping();
+const XmlEntityMapping _entities = linearHtml5Entities;
 
 // Regexes que sobraram são lineares (sem retrocesso que atravesse o texto).
 final RegExp _tagStart = RegExp(r'<(?:[a-zA-Z]|/[a-zA-Z]|!)');
@@ -401,48 +403,3 @@ bool _isRegExpSpace(int c) =>
     c == 0x205F ||
     c == 0x3000 ||
     c == 0xFEFF;
-
-/// Entidades HTML5 com `decode` linear.
-///
-/// O `XmlEntityMapping.decode` do pacote xml procura o `;` a partir de cada
-/// `&` até o fim do texto: com muitos `&` soltos e sem `;` (comum em HTML
-/// escapado quebrado) vira quadrático. Aqui a busca para no próximo `&`, o que
-/// não muda o resultado: nenhuma entidade válida (nome HTML5 ou número)
-/// contém `&`, então um candidato com `&` sempre falharia em
-/// [decodeEntity]. Também é o mapeamento passado ao parser, que decodifica
-/// os nós de texto com ele.
-class _LinearHtml5EntityMapping extends XmlDefaultEntityMapping {
-  const _LinearHtml5EntityMapping() : super.html5();
-
-  @override
-  String decode(String input) {
-    var start = input.indexOf('&');
-    if (start < 0) return input;
-    final out = StringBuffer();
-    var copied = 0;
-    final n = input.length;
-    while (start >= 0) {
-      var j = start + 1;
-      while (j < n) {
-        final c = input.codeUnitAt(j);
-        if (c == 0x3B /* ; */ || c == 0x26 /* & */ ) break;
-        j++;
-      }
-      if (j < n && input.codeUnitAt(j) == 0x3B && j > start + 1) {
-        final value = decodeEntity(input.substring(start + 1, j));
-        if (value != null) {
-          out
-            ..write(input.substring(copied, start))
-            ..write(value);
-          copied = j + 1;
-          start = input.indexOf('&', copied);
-          continue;
-        }
-      }
-      start = input.indexOf('&', start + 1);
-    }
-    if (copied == 0) return input;
-    out.write(input.substring(copied));
-    return out.toString();
-  }
-}
