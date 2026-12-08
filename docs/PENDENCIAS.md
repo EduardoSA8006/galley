@@ -1337,15 +1337,6 @@ Refatoração dos metadados EPUB (`feat/metadados`; spec em
   Um leitor único (`domain/json/json_reader.dart`) aplica essas regras aos
   dois documentos, e os erros saem com o caminho a partir da raiz
   (`$.metadata.titles[0].text`).
-
-### Decisões fixadas na implementação
-
-- **`description` (Task 7):** vale o primeiro `dc:description` **não vazio**;
-  os demais vão para as metas cruas.
-- **`<meta>` sem `property` nem `name` (Task 7):** descartado, não entra nas
-  metas cruas.
-- **`v: 0` (Task 8):** recusado com `FormatException`; só `v` de 1 até a
-  versão atual do esquema é aceito.
 - **D5. `rawScheme`:** o `opf:scheme` como escrito; senão o valor do
   refinamento `identifier-type`, prefixado pelo `scheme` dele (ex.:
   `onix:codelist5:15`).
@@ -1358,6 +1349,19 @@ Refatoração dos metadados EPUB (`feat/metadados`; spec em
   `DrmProtectedException` nunca escapa do `readInfo`.
 - **D10. Mistura do `container/shelf-300`:** os 11 `hm/*`, um livro com
   `cover-image` e um com `rights.xml`, em rodízio.
+
+### Decisões fixadas na implementação
+
+- **`description` (Task 7):** vale o primeiro `dc:description` **não vazio**;
+  os demais vão para as metas cruas.
+- **`<meta>` sem `property` nem `name` (Task 7):** descartado, não entra nas
+  metas cruas.
+- **`v: 0` (Task 8):** recusado com `FormatException`; só `v` de 1 até a
+  versão atual do esquema é aceito.
+- **`<` literal em atributo no fallback da capa (pendência):** o fallback
+  por regex do `scanCoverPage` termina a tag no próximo `<` (`[^<>]*`, para
+  ficar linear), então `<img alt="1 < 2" src="c.jpg">` em XHTML malformado
+  perde a imagem. É XHTML inválido e raro; tratar se aparecer no corpus.
 
 ### Medidas (Task 13)
 

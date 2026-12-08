@@ -207,6 +207,23 @@ void main() {
       );
     });
 
+    test('script autofechado antes da imagem não engole o resto', () {
+      final r = scanCoverPage(
+        '<body><script src="a.js"/><img src="c.jpg"></body>',
+        pagePath: _page,
+      );
+      expect(r?.paths.first, 'OEBPS/Text/c.jpg');
+    });
+
+    test('svg com title autofechado antes da imagem → capa encontrada', () {
+      final r = scanCoverPage(
+        '<body><svg><title/><desc/>'
+        '<image xlink:href="c.jpg"></image></svg><br></body>',
+        pagePath: _page,
+      );
+      expect(r?.paths.first, 'OEBPS/Text/c.jpg');
+    });
+
     // Cada malformação abaixo fazia o fallback varrer até o fim do texto a
     // partir de cada ocorrência (de 0,3 s a 29 s em 64 KiB); a página cabe
     // no teto de leitura do passo 5 da capa, que roda na abertura.

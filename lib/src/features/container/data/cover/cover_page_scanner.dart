@@ -245,7 +245,8 @@ const XmlEntityMapping _entities = linearHtml5Entities;
 // um `<!--`, `<script>`, `<section`, `<body` ou aspas sem fechamento faziam
 // cada ocorrência varrer até o fim do texto: segundos em 64 KiB):
 // - comentário e `script`/`style`/`title`/`desc` sem fechamento engolem o
-//   resto da página (`(?:…|$)`), como no HTML;
+//   resto da página (`(?:…|$)`), como no HTML; a forma autofechada
+//   (`<script src="a.js"/>`, `<title/>` dentro do `svg`) não abre bloco;
 // - uma tag termina no `>` e é descartada se outro `<` vier antes dele
 //   (`[^<>]*`), então nenhuma busca atravessa a tag seguinte;
 // - o nome da tag e o do atributo não devolvem caracteres no retrocesso
@@ -258,7 +259,7 @@ final RegExp _bodyContent = RegExp(
 );
 final RegExp _htmlTag = RegExp(r'<html\b([^<>]*)>', caseSensitive: false);
 final RegExp _skipped = RegExp(
-  r'<!--.*?(?:-->|$)|<(script|style|title|desc)\b[^<>]*>.*?(?:</\1\s*>|$)',
+  r'<!--.*?(?:-->|$)|<(script|style|title|desc)\b(?:[^<>]*[^/<>])?>.*?(?:</\1\s*>|$)',
   caseSensitive: false,
   dotAll: true,
 );
