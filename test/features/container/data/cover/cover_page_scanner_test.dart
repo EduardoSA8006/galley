@@ -1,0 +1,183 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart';
+
+const String _page = 'OEBPS/Text/cover.xhtml';
+
+String _xhtml(String body, {String head = '', String bodyAttrs = ''}) =>
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<!DOCTYPE html>\n'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops" '
+    'xmlns:svg="http://www.w3.org/2000/svg" '
+    'xmlns:xlink="http://www.w3.org/1999/xlink">'
+    '<head><title>Capa</title>$head</head>'
+    '<body$bodyAttrs>$body</body></html>';
+
+CoverPageImage? _scan(
+  String body, {
+  String head = '',
+  bool strict = false,
+  bool guideTitlePage = false,
+}) => scanCoverPage(
+  _xhtml(body, head: head),
+  pagePath: _page,
+  strict: strict,
+  guideTitlePage: guideTitlePage,
+);
+
+void main() {
+  group('scanCoverPage aceita', () {
+    test('uma imagem sem texto, resolvida contra a página', () {
+      final r = _scan('<img src="../Images/Cover.jpg"/>')!;
+      expect(r.paths, ['OEBPS/Images/Cover.jpg']);
+    });
+
+    test('Shadow Slave: imagem marcada seguida de 268 caracteres', () {
+      final texto = 'Shadow Slave — Guiltythree. ${'a' * 240}';
+      expect(texto.length, 268);
+      final r = _scan(
+        '<div><img alt="Capa" class="cover-image" '
+        'src="../Images/cover_image"/></div><h1>$texto</h1>',
+      )!;
+      expect(r.paths, ['OEBPS/Images/cover_image']);
+      expect(r.marked, isTrue);
+    });
+
+    test('svg image com xlink:href', () {
+      final r = _scan(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<image xlink:href="c.jpg"/></svg>',
+      )!;
+      expect(r.paths, ['OEBPS/Text/c.jpg']);
+    });
+
+    test('object de tipo imagem', () {
+      final r = _scan('<object data="c.png" type="image/png">Capa</object>')!;
+      expect(r.paths, ['OEBPS/Text/c.png']);
+    });
+
+    test('texto só em title, style, hidden e aria-hidden, ou só &nbsp;', () {
+      final r = _scan(
+        '<style>p { color: red }</style>'
+        '<p hidden="hidden">escondido</p>'
+        '<span aria-hidden="true">decorativo</span>'
+        '<p>&nbsp; &#160;</p>'
+        '<img src="c.jpg"/>',
+        head: '<style>body { margin: 0 }</style>',
+      )!;
+      expect(r.paths, ['OEBPS/Text/c.jpg']);
+      expect(r.marked, isFalse);
+    });
+
+    test('marca pelo epub:type do section que contém a imagem', () {
+      final r = _scan(
+        '<section epub:type="cover"><img src="a.jpg"/></section><p>Título</p>',
+      )!;
+      expect(r.marked, isTrue);
+    });
+  });
+
+  group('scanCoverPage recusa', () {
+    test('imagem + texto sem marca', () {
+      expect(_scan('<img src="a.jpg"/><p>Título do livro</p>'), isNull);
+    });
+
+    test('texto antes da imagem marcada', () {
+      expect(_scan('<p>Título</p><img src="cover.jpg"/>'), isNull);
+    });
+
+    test('duas imagens sem marca', () {
+      expect(_scan('<img src="a.jpg"/><img src="b.jpg"/>'), isNull);
+    });
+
+    test('data:, esquema remoto e ../ além da raiz', () {
+      expect(_scan('<img src="data:image/png;base64,iVBORw0KGgo="/>'), isNull);
+      expect(_scan('<img src="https://x/c.jpg"/>'), isNull);
+      expect(_scan('<img src="//x/c.jpg"/>'), isNull);
+      expect(_scan('<img src="../../../c.jpg"/>'), isNull);
+    });
+
+    test('página sem imagem', () {
+      expect(_scan('<p>Só texto</p>'), isNull);
+    });
+  });
+
+  group('caminhos', () {
+    test('decodificado de % primeiro, depois o cru', () {
+      final r = _scan('<img src="My%20Cover.jpg"/>')!;
+      expect(r.paths, ['OEBPS/Text/My Cover.jpg', 'OEBPS/Text/My%20Cover.jpg']);
+    });
+
+    test('sem fragmento nem query', () {
+      expect(_scan('<img src="c.jpg#x"/>')!.paths, ['OEBPS/Text/c.jpg']);
+      expect(_scan('<img src="c.jpg?v=2"/>')!.paths, ['OEBPS/Text/c.jpg']);
+    });
+  });
+
+  group('strict', () {
+    const titlePage =
+        '<section epub:type="titlepage"><img src="t.png"/></section>';
+
+    test('titlepage sem marca → null; com id="cover" → aceita', () {
+      expect(_scan(titlePage, strict: true), isNull);
+      final r = _scan(
+        '<section epub:type="titlepage"><img id="cover" src="t.png"/></section>',
+        strict: true,
+      )!;
+      expect(r.paths, ['OEBPS/Text/t.png']);
+      expect(r.marked, isTrue);
+    });
+
+    test('halftitlepage no body também exige marca', () {
+      expect(
+        scanCoverPage(
+          _xhtml('<img src="t.png"/>', bodyAttrs: ' epub:type="halftitlepage"'),
+          pagePath: _page,
+          strict: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('sem strict, a titlepage vale', () {
+      expect(_scan(titlePage)!.paths, ['OEBPS/Text/t.png']);
+    });
+
+    test('guideTitlePage com strict, sem marca → null', () {
+      expect(
+        _scan('<img src="t.png"/>', strict: true, guideTitlePage: true),
+        isNull,
+      );
+      expect(_scan('<img src="t.png"/>', strict: true), isNotNull);
+    });
+  });
+
+  group('malformado (fallback por regex)', () {
+    test('texto antes da imagem, sem marca → null', () {
+      expect(
+        scanCoverPage(
+          '<html><body><p>x<img src="c.jpg"></body></html>',
+          pagePath: _page,
+        ),
+        isNull,
+      );
+    });
+
+    test('imagem sozinha sem fechar → aceita', () {
+      final r = scanCoverPage(
+        '<html><head><title>Capa</title></head>'
+        '<body><p>&nbsp;<img src="../Images/c%201.jpg"></body></html>',
+        pagePath: _page,
+      )!;
+      expect(r.paths, ['OEBPS/Images/c 1.jpg', 'OEBPS/Images/c%201.jpg']);
+    });
+
+    test('imagem marcada antes do texto → aceita', () {
+      final r = scanCoverPage(
+        "<body><div><img alt='Capa' src='a.jpg'><br><p>Título</body>",
+        pagePath: _page,
+      )!;
+      expect(r.marked, isTrue);
+    });
+  });
+}

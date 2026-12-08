@@ -1,0 +1,317 @@
+import 'package:xml/xml.dart';
+
+import '../../../../core/path/epub_path.dart';
+
+/// Imagem escolhida numa página de capa XHTML.
+final class CoverPageImage {
+  /// Cria o resultado do [scanCoverPage].
+  const CoverPageImage({required this.paths, required this.marked});
+
+  /// Caminhos a tentar no zip, em ordem: o `src` resolvido contra a página e
+  /// decodificado de `%`, seguido do caminho sem decodificar quando diferente.
+  /// Sem `#fragmento` nem `?query`.
+  final List<String> paths;
+
+  /// A imagem tem marca de capa (§9.1, regra 3b).
+  final bool marked;
+}
+
+/// Acha a imagem de capa de uma página XHTML pelas regras da §9.1 do spec,
+/// sem renderizar.
+///
+/// Aceita se há exatamente uma imagem e nenhum texto visível, ou se a
+/// primeira imagem tem marca de capa e vem antes de qualquer texto. Imagens
+/// `data:`, remotas ou com `../` além da raiz são descartadas.
+///
+/// [strict] vale para a página heurística (spine[0]): se ela é
+/// `titlepage`/`halftitlepage` (`epub:type` no `html`, `body` ou `section`
+/// que contém a imagem), ou se [guideTitlePage], só aceita imagem marcada.
+///
+/// Analisa com `XmlDocument` e entidades HTML5; se o XHTML não parsear, cai
+/// numa varredura por regex só dentro do `<body>`.
+CoverPageImage? scanCoverPage(
+  String xhtml, {
+  required String pagePath,
+  bool strict = false,
+  bool guideTitlePage = false,
+}) {
+  final scan = _Scan(pagePath);
+  XmlDocument? doc;
+  try {
+    doc = XmlDocument.parse(
+      xhtml,
+      entityMapping: XmlDefaultEntityMapping.html5(),
+    );
+  } on XmlException {
+    doc = null;
+  }
+  if (doc != null) {
+    _scanDocument(doc, scan);
+  } else {
+    _scanWithRegex(xhtml, scan);
+  }
+
+  final images = scan.images;
+  if (images.isEmpty) return null;
+  final first = images.first;
+  final accepted =
+      (images.length == 1 && !scan.textSeen) ||
+      (first.marked && !first.textBefore);
+  if (!accepted) return null;
+  if (strict && (first.inTitlePage || guideTitlePage) && !first.marked) {
+    return null;
+  }
+  return CoverPageImage(paths: first.paths, marked: first.marked);
+}
+
+final RegExp _coverWord = RegExp(
+  r'cover|capa|portada|couverture|copertina|umschlag|表紙|封面',
+  caseSensitive: false,
+);
+const Set<String> _coverRoles = {'cover', 'doc-cover'};
+const Set<String> _titlePageTypes = {'titlepage', 'halftitlepage'};
+const Set<String> _invisible = {'title', 'desc', 'style', 'script'};
+const String _opsNamespace = 'http://www.idpf.org/2007/ops';
+
+final RegExp _blank = RegExp(r'[\s ]+');
+
+Set<String> _tokens(String? value) =>
+    value == null ? const {} : value.trim().split(_blank).toSet();
+
+bool _hasCoverWord(Iterable<String?> values) =>
+    values.any((v) => v != null && _coverWord.hasMatch(v));
+
+/// Imagem achada, já com os caminhos resolvidos.
+final class _Image {
+  _Image({
+    required this.paths,
+    required this.marked,
+    required this.inTitlePage,
+    required this.textBefore,
+  });
+
+  final List<String> paths;
+  final bool marked;
+  final bool inTitlePage;
+  final bool textBefore;
+}
+
+/// Acumula, em ordem de documento, as imagens e se já houve texto visível.
+final class _Scan {
+  _Scan(this.pagePath);
+
+  final String pagePath;
+  final List<_Image> images = [];
+  bool textSeen = false;
+
+  void text(String s) {
+    if (!textSeen && s.replaceAll(_blank, '').isNotEmpty) textSeen = true;
+  }
+
+  void image(String src, {required bool marked, required bool inTitlePage}) {
+    final paths = _resolve(src.trim());
+    if (paths == null) return;
+    images.add(
+      _Image(
+        paths: paths,
+        marked: marked,
+        inTitlePage: inTitlePage,
+        textBefore: textSeen,
+      ),
+    );
+  }
+
+  List<String>? _resolve(String src) {
+    // `//host/x` é URL remota sem esquema; `resolveHref` já recusa esquemas
+    // (`data:`, `https:`) e `../` além da raiz.
+    if (src.isEmpty || src.startsWith('#') || src.startsWith('//')) {
+      return null;
+    }
+    final decoded = resolveHref(pagePath, src);
+    if (decoded == null || decoded.path.isEmpty) return null;
+    // `%` escapado de novo: a decodificação do `resolveHref` devolve o cru.
+    final raw = resolveHref(pagePath, src.replaceAll('%', '%25'))?.path;
+    return [decoded.path, if (raw != null && raw != decoded.path) raw];
+  }
+}
+
+// --- XML -------------------------------------------------------------------
+
+String? _attr(XmlElement e, String local) {
+  for (final a in e.attributes) {
+    if (a.name.local == local && a.name.prefix == null) return a.value;
+  }
+  return null;
+}
+
+String? _epubType(XmlElement e) {
+  for (final a in e.attributes) {
+    if (a.name.local == 'type' &&
+        (a.name.prefix == 'epub' || a.name.namespaceUri == _opsNamespace)) {
+      return a.value;
+    }
+  }
+  return null;
+}
+
+String? _href(XmlElement e) {
+  for (final a in e.attributes) {
+    if (a.name.local == 'href') return a.value;
+  }
+  return null;
+}
+
+bool _isHidden(XmlElement e) =>
+    _attr(e, 'hidden') != null ||
+    _attr(e, 'aria-hidden')?.trim().toLowerCase() == 'true';
+
+bool _hasCoverType(XmlElement e) =>
+    _tokens(_epubType(e)).any(_coverRoles.contains) ||
+    _tokens(_attr(e, 'role')).any(_coverRoles.contains);
+
+bool _isTitlePage(XmlElement e) =>
+    _tokens(_epubType(e)).any(_titlePageTypes.contains);
+
+void _scanDocument(XmlDocument doc, _Scan scan) {
+  final root = doc.rootElement;
+  final body =
+      root.descendantElements
+          .where((e) => e.name.local.toLowerCase() == 'body')
+          .firstOrNull ??
+      root;
+  final rootTitlePage = _isTitlePage(root) || _isTitlePage(body);
+
+  // Ancestrais `section`/`body` que contam para marca e titlepage.
+  final containers = <XmlElement>[body];
+
+  void addImage(XmlElement e, String src) {
+    final marked =
+        _hasCoverWord([
+          _attr(e, 'alt'),
+          _attr(e, 'class'),
+          _attr(e, 'id'),
+          src,
+        ]) ||
+        _hasCoverType(e) ||
+        containers.any(_hasCoverType);
+    scan.image(
+      src,
+      marked: marked,
+      inTitlePage: rootTitlePage || containers.any(_isTitlePage),
+    );
+  }
+
+  void visit(XmlNode node) {
+    if (node is XmlText || node is XmlCDATA) {
+      scan.text(node.value ?? '');
+      return;
+    }
+    if (node is! XmlElement) return;
+    final name = node.name.local.toLowerCase();
+    if (_invisible.contains(name) || _isHidden(node)) return;
+    switch (name) {
+      case 'img':
+        final src = _attr(node, 'src');
+        if (src != null) addImage(node, src);
+        return;
+      case 'image':
+        final href = _href(node);
+        if (href != null) addImage(node, href);
+        return;
+      case 'object':
+        final data = _attr(node, 'data');
+        final type = _attr(node, 'type')?.trim().toLowerCase();
+        // O conteúdo de um object de imagem é só reserva: não é exibido.
+        if (data != null && type != null && type.startsWith('image/')) {
+          addImage(node, data);
+          return;
+        }
+    }
+    final isSection = name == 'section';
+    if (isSection) containers.add(node);
+    node.children.forEach(visit);
+    if (isSection) containers.removeLast();
+  }
+
+  body.children.forEach(visit);
+}
+
+// --- Regex (XHTML malformado) ----------------------------------------------
+
+final XmlEntityMapping _entities = XmlDefaultEntityMapping.html5();
+
+final RegExp _bodyContent = RegExp(
+  r'<body\b([^>]*)>(.*?)(?:</body\s*>|$)',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _htmlTag = RegExp(r'<html\b([^>]*)>', caseSensitive: false);
+final RegExp _skipped = RegExp(
+  r'<!--.*?-->|<(script|style|title|desc)\b[^>]*>.*?</\1\s*>',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _tag = RegExp(r'<(/?)([a-zA-Z][\w:.-]*)([^>]*)>');
+final RegExp _attribute = RegExp(
+  r'''([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))''',
+);
+
+Map<String, String> _attrs(String source) => {
+  for (final m in _attribute.allMatches(source))
+    m[1]!.toLowerCase(): _entities.decode(m[2] ?? m[3] ?? m[4] ?? ''),
+};
+
+bool _mapHasCoverType(Map<String, String> a) =>
+    _tokens(a['epub:type']).any(_coverRoles.contains) ||
+    _tokens(a['role']).any(_coverRoles.contains);
+
+bool _mapIsTitlePage(Map<String, String> a) =>
+    _tokens(a['epub:type']).any(_titlePageTypes.contains);
+
+void _scanWithRegex(String xhtml, _Scan scan) {
+  final bodyMatch = _bodyContent.firstMatch(xhtml);
+  if (bodyMatch == null) return;
+  final bodyAttrs = _attrs(bodyMatch[1]!);
+  final htmlMatch = _htmlTag.firstMatch(xhtml);
+  final rootTitlePage =
+      (htmlMatch != null && _mapIsTitlePage(_attrs(htmlMatch[1]!))) ||
+      _mapIsTitlePage(bodyAttrs);
+  final containers = <Map<String, String>>[bodyAttrs];
+  final content = bodyMatch[2]!.replaceAll(_skipped, ' ');
+
+  var last = 0;
+  for (final m in _tag.allMatches(content)) {
+    scan.text(_entities.decode(content.substring(last, m.start)));
+    last = m.end;
+    final closing = m[1]!.isNotEmpty;
+    final name = m[2]!.toLowerCase();
+    if (name == 'section') {
+      if (closing) {
+        if (containers.length > 1) containers.removeLast();
+      } else {
+        containers.add(_attrs(m[3]!));
+      }
+      continue;
+    }
+    if (closing) continue;
+    final a = _attrs(m[3]!);
+    final String? src = switch (name) {
+      'img' => a['src'],
+      'image' || 'svg:image' => a['xlink:href'] ?? a['href'],
+      'object'
+          when (a['type'] ?? '').trim().toLowerCase().startsWith('image/') =>
+        a['data'],
+      _ => null,
+    };
+    if (src == null) continue;
+    scan.image(
+      src,
+      marked:
+          _hasCoverWord([a['alt'], a['class'], a['id'], src]) ||
+          _mapHasCoverType(a) ||
+          containers.any(_mapHasCoverType),
+      inTitlePage: rootTitlePage || containers.any(_mapIsTitlePage),
+    );
+  }
+  scan.text(_entities.decode(content.substring(last)));
+}
