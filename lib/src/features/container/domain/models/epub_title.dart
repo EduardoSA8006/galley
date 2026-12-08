@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../../../../core/equality/deep_equality.dart';
+import '../json/metadata_json.dart';
 
 /// Tipo de um título (`title-type`).
 enum EpubTitleType {
@@ -38,6 +39,13 @@ final class EpubAlternateScript {
 
   /// `xml:lang` da grafia.
   final String? lang;
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubAlternateScript.fromJson(Map<String, Object?> json) =>
+      decodeAlternateScript(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeAlternateScript(this);
 
   @override
   bool operator ==(Object other) =>
@@ -94,6 +102,12 @@ final class EpubTitle {
     }
     return EpubTitleType.unspecified;
   }
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubTitle.fromJson(Map<String, Object?> json) => decodeTitle(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeTitle(this);
 
   @override
   bool operator ==(Object other) =>

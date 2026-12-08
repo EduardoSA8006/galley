@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../../../../core/equality/deep_equality.dart';
+import '../json/metadata_json.dart';
 import '../metadata/description_text.dart';
 import '../metadata/language_tag.dart';
 import '../metadata/series_reconcile.dart';
@@ -65,6 +66,13 @@ final class EpubMetadata {
        rawSeries = List.unmodifiable(rawSeries),
        collections = reconcileSeries(rawSeries).collections,
        meta = List.unmodifiable(meta);
+
+  /// Lê o JSON de [toJson] (spec §10): exige `v` entre 1 e a versão atual e
+  /// recalcula as vistas a partir dos dados crus. Dado inválido lança
+  /// [FormatException] (a exceção documentada à regra "só
+  /// `GalleyException`").
+  factory EpubMetadata.fromJson(Map<String, Object?> json) =>
+      decodeMetadata(json, root: true);
 
   /// Títulos: o `main` primeiro, depois por `display-seq`, depois na ordem do
   /// documento.
@@ -210,6 +218,11 @@ final class EpubMetadata {
     }
     return null;
   }
+
+  /// Forma JSON versionada (`v` na raiz), só com os dados crus: as vistas
+  /// ([languages], [collections], [descriptionText] e as conveniências) ficam
+  /// de fora e são recalculadas no [EpubMetadata.fromJson].
+  Map<String, Object?> toJson() => encodeMetadata(this, root: true);
 
   static String? _safeDescriptionText(String? description) {
     try {

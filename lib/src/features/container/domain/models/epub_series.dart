@@ -1,5 +1,7 @@
 import 'package:meta/meta.dart';
 
+import '../json/metadata_json.dart';
+
 /// Tipo de uma coleção (`collection-type`).
 enum EpubCollectionType {
   /// Série.
@@ -62,6 +64,12 @@ final class EpubSeries {
   /// `id` da coleção que esta refina (aninhada).
   final String? parentId;
 
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubSeries.fromJson(Map<String, Object?> json) => decodeSeries(json);
+
+  /// Forma JSON da vista, sem `v`; nunca entra no JSON de `EpubMetadata`.
+  Map<String, Object?> toJson() => encodeSeries(this);
+
   @override
   bool operator ==(Object other) =>
       other is EpubSeries &&
@@ -114,6 +122,13 @@ final class EpubRawSeries {
 
   /// `id` da coleção que esta refina.
   final String? parentId;
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubRawSeries.fromJson(Map<String, Object?> json) =>
+      decodeRawSeries(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeRawSeries(this);
 
   @override
   bool operator ==(Object other) =>

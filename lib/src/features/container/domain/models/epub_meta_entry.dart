@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../../../../core/equality/deep_equality.dart';
+import '../json/metadata_json.dart';
 
 /// Origem de uma [EpubMetaEntry].
 enum EpubMetaKind {
@@ -55,6 +56,13 @@ final class EpubMetaEntry {
 
   /// Demais atributos (`media-type` do link etc.).
   final Map<String, String> attributes;
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubMetaEntry.fromJson(Map<String, Object?> json) =>
+      decodeMetaEntry(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeMetaEntry(this);
 
   @override
   bool operator ==(Object other) =>

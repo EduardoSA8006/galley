@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../../../../core/equality/deep_equality.dart';
+import '../json/metadata_json.dart';
 import 'epub_title.dart';
 
 /// Um `dc:creator` ou `dc:contributor` com seus refinamentos.
@@ -47,6 +48,13 @@ final class EpubContributor {
     }
     return seen.toList();
   }
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubContributor.fromJson(Map<String, Object?> json) =>
+      decodeContributor(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeContributor(this);
 
   @override
   bool operator ==(Object other) =>

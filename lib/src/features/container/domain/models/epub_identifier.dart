@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 
+import '../json/metadata_json.dart';
 import '../metadata/identifier_view.dart';
 
 /// Esquema de um identificador da publicação (`dc:identifier`).
@@ -53,6 +54,13 @@ final class EpubIdentifier {
 
   /// Se o valor é um ISBN com dígito verificador correto.
   bool get isValidIsbn => _view.isValidIsbn;
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubIdentifier.fromJson(Map<String, Object?> json) =>
+      decodeIdentifier(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeIdentifier(this);
 
   @override
   bool operator ==(Object other) =>

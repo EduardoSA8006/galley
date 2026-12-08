@@ -1,5 +1,6 @@
 import 'package:meta/meta.dart';
 
+import '../json/metadata_json.dart';
 import '../metadata/w3cdtf.dart';
 
 /// Precisão de uma data de publicação declarada no OPF (W3CDTF).
@@ -38,6 +39,12 @@ final class EpubDate {
 
   /// Precisão declarada; `null` quando [value] é `null`.
   EpubDatePrecision? get precision => _parsed?.precision;
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubDate.fromJson(Map<String, Object?> json) => decodeDate(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeDate(this);
 
   @override
   bool operator ==(Object other) =>

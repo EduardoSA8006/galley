@@ -1,0 +1,95 @@
+{
+  "v": 1,
+  "titles": [
+    {
+      "text": "Título B",
+      "rawType": "main",
+      "fileAs": "Titulo B",
+      "displaySeq": 1,
+      "lang": "pt-BR",
+      "alternateScripts": [{ "text": "タイトルB", "lang": "ja" }]
+    },
+    { "text": "Um subtítulo", "rawType": "subtitle", "displaySeq": 2 }
+  ],
+  "creators": [
+    {
+      "name": "Autor A",
+      "fileAs": "A, Autor",
+      "rawRoles": ["aut"],
+      "displaySeq": 1,
+      "alternateScripts": [{ "text": "著者A", "lang": "ja" }]
+    },
+    { "name": "Autor B", "rawRoles": ["ill"], "displaySeq": 2 }
+  ],
+  "contributors": [{ "name": "Tradutor E", "rawRoles": ["trl"] }],
+  "rawLanguages": ["pt_br", "Português"],
+  "packageLanguage": "pt-BR",
+  "identifiers": [
+    {
+      "value": "urn:uuid:12345678-1234-1234-1234-123456789abc",
+      "id": "bookid",
+      "rawScheme": "onix:codelist5:15"
+    },
+    { "value": "urn:isbn:9788535902778", "rawScheme": "ISBN" }
+  ],
+  "uniqueIdentifier": "urn:uuid:12345678-1234-1234-1234-123456789abc",
+  "publishers": ["Editora C"],
+  "subjects": [
+    { "label": "Fantasia", "authority": "BISAC", "code": "FIC009000" },
+    { "label": "Aventura" }
+  ],
+  "dates": [
+    { "raw": "2001-05-03", "event": "publication" },
+    { "raw": "0101-01-01T00:00:00+00:00" }
+  ],
+  "modified": { "raw": "2026-12-08T10:20:30Z" },
+  "rights": ["Domínio público"],
+  "description": "<p>Um resumo &amp; outro.</p>",
+  "rawSeries": [
+    {
+      "source": "epub3",
+      "name": "Shadow Slave",
+      "rawType": "series",
+      "rawPosition": "2",
+      "id": "col"
+    },
+    {
+      "source": "epub3",
+      "name": "Arco 1",
+      "rawType": "set",
+      "id": "arco",
+      "parentId": "col"
+    },
+    { "source": "calibre", "name": "Shadow Slave", "rawPosition": "2.0" },
+    { "source": "titleCollection", "name": "Coleção F" }
+  ],
+  "meta": [
+    {
+      "kind": "property",
+      "property": "se:long-description",
+      "value": "<p>Descrição longa &amp; completa.</p>",
+      "refines": "description"
+    },
+    {
+      "kind": "property",
+      "property": "role",
+      "value": "aut",
+      "refines": "c1",
+      "scheme": "marc:relators"
+    },
+    { "kind": "name", "property": "calibre:series", "value": "Shadow Slave" },
+    {
+      "kind": "link",
+      "property": "record",
+      "value": "meta/record.xml",
+      "id": "rec",
+      "attributes": { "media-type": "application/marcxml+xml" }
+    },
+    {
+      "kind": "dublinCore",
+      "property": "dc:source",
+      "value": "Fonte X",
+      "lang": "pt-BR"
+    }
+  ]
+}

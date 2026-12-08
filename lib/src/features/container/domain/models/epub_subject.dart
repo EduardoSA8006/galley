@@ -1,5 +1,7 @@
 import 'package:meta/meta.dart';
 
+import '../json/metadata_json.dart';
+
 /// Um `dc:subject`.
 @immutable
 final class EpubSubject {
@@ -15,6 +17,13 @@ final class EpubSubject {
 
   /// Código, do refinamento `term`.
   final String? code;
+
+  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  factory EpubSubject.fromJson(Map<String, Object?> json) =>
+      decodeSubject(json);
+
+  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  Map<String, Object?> toJson() => encodeSubject(this);
 
   @override
   bool operator ==(Object other) =>

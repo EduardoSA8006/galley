@@ -26,4 +26,30 @@ final class ManifestItem {
 
   /// Id do item de fallback, se houver.
   final String? fallbackId;
+
+  /// Igual quando todos os campos são iguais; [properties] comparado como
+  /// conjunto (a ordem não conta).
+  @override
+  bool operator ==(Object other) =>
+      other is ManifestItem &&
+      other.id == id &&
+      other.path == path &&
+      other.mediaType == mediaType &&
+      other.fallbackId == fallbackId &&
+      other.properties.length == properties.length &&
+      other.properties.containsAll(properties);
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    path,
+    mediaType,
+    fallbackId,
+    Object.hashAllUnordered(properties),
+  );
+
+  @override
+  String toString() =>
+      'ManifestItem(id: $id, path: $path, mediaType: $mediaType, '
+      'properties: $properties, fallbackId: $fallbackId)';
 }
