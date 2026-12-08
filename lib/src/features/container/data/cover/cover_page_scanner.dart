@@ -128,7 +128,10 @@ final class _Scan {
       return null;
     }
     final decoded = resolveHref(pagePath, src);
-    if (decoded == null || decoded.path.isEmpty) return null;
+    // Só fragmento ou só query resolve para a própria página: não é imagem.
+    if (decoded == null || decoded.path.isEmpty || decoded.path == pagePath) {
+      return null;
+    }
     // `%` escapado de novo: a decodificação do `resolveHref` devolve o cru.
     final raw = resolveHref(pagePath, src.replaceAll('%', '%25'))?.path;
     return [decoded.path, if (raw != null && raw != decoded.path) raw];

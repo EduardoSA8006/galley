@@ -207,6 +207,41 @@ void main() {
         expect(s.mediaType, 'image/svg+xml');
       });
 
+      test(
+        'svg com prefixo de namespace e DOCTYPE com subconjunto interno',
+        () {
+          expect(
+            sniffImage(
+              text(
+                '<?xml version="1.0"?><?xml-stylesheet href="a.css"?>'
+                '<!DOCTYPE svg [<!ENTITY x "y">]>'
+                '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"/>',
+              ),
+            )!.mediaType,
+            'image/svg+xml',
+          );
+        },
+      );
+
+      test('XHTML com <svg> dentro do body → null', () {
+        expect(
+          sniffImage(
+            text(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<html xmlns="http://www.w3.org/1999/xhtml"><head/>'
+              '<body><div><svg viewBox="0 0 1 1"><image href="c.jpg"/>'
+              '</svg></div></body></html>',
+            ),
+          ),
+          isNull,
+        );
+        expect(
+          sniffImage(text('<!DOCTYPE html><html><body><svg/></body></html>')),
+          isNull,
+        );
+        expect(sniffImage(text('<!-- x --><div><svg/></div>')), isNull);
+      });
+
       test('prólogo sem <svg> nos primeiros 1.024 bytes → null', () {
         expect(sniffImage(text('<?xml version="1.0"?><html/>')), isNull);
         expect(

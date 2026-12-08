@@ -97,6 +97,16 @@ void main() {
       expect(_scan('<img src="../../../c.jpg"/>'), isNull);
     });
 
+    test('referência à própria página (só query ou fragmento)', () {
+      expect(_scan('<img src="?x"/>'), isNull);
+      expect(_scan('<img src="#capa"/>'), isNull);
+      expect(_scan('<img src="cover.xhtml"/>'), isNull);
+      expect(
+        scanCoverPage('<body><img src="?x"></body>', pagePath: _page),
+        isNull,
+      );
+    });
+
     test('página sem imagem', () {
       expect(_scan('<p>Só texto</p>'), isNull);
     });

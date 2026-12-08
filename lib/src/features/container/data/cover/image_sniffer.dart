@@ -227,10 +227,13 @@ String? _isoBrand(Uint8List bytes, ByteData b) {
 /// DOCTYPE.
 const int _svgWindow = 1024;
 
-final RegExp _svgStart = RegExp(r'^<svg[\s/>]');
-final RegExp _svgAnywhere = RegExp(r'<svg[\s/>]');
+/// Elemento raiz `svg`, com ou sem prefixo de namespace (`svg:svg`).
+final RegExp _svgRoot = RegExp(r'^<(?:[A-Za-z_][\w.-]*:)?svg[\s/>]');
 final RegExp _leadingBlank = RegExp(r'^[ \t\r\n]+');
 
+/// SVG só se o primeiro elemento, depois de BOM, brancos, declaração XML,
+/// instruções de processamento, comentários e DOCTYPE, for `<svg`. Um XHTML
+/// com `<svg>` dentro do `body` não passa.
 bool _isSvg(Uint8List bytes) {
   var start = 0;
   if (bytes.length >= 3 &&
@@ -242,14 +245,38 @@ bool _isSvg(Uint8List bytes) {
   final end = bytes.length < start + _svgWindow
       ? bytes.length
       : start + _svgWindow;
-  final head = latin1
-      .decode(bytes.sublist(start, end))
-      .replaceFirst(_leadingBlank, '');
-  if (_svgStart.hasMatch(head)) return true;
-  final prolog =
-      head.startsWith('<?xml') ||
-      head.startsWith('<!--') ||
-      head.startsWith('<!DOCTYPE') ||
-      head.startsWith('<!doctype');
-  return prolog && _svgAnywhere.hasMatch(head);
+  var head = latin1.decode(bytes.sublist(start, end));
+  while (true) {
+    head = head.replaceFirst(_leadingBlank, '');
+    final int close;
+    if (head.startsWith('<?')) {
+      close = _endOf(head, '?>');
+    } else if (head.startsWith('<!--')) {
+      close = _endOf(head, '-->');
+    } else if (head.length >= 9 &&
+        head.substring(0, 9).toUpperCase() == '<!DOCTYPE') {
+      close = _doctypeEnd(head);
+    } else {
+      return _svgRoot.hasMatch(head);
+    }
+    if (close < 0) return false;
+    head = head.substring(close);
+  }
+}
+
+/// Posição logo depois de [terminator], ou -1 se não estiver na janela.
+int _endOf(String s, String terminator) {
+  final i = s.indexOf(terminator, 2);
+  return i < 0 ? -1 : i + terminator.length;
+}
+
+/// Fim do DOCTYPE, pulando o subconjunto interno `[...]` se houver.
+int _doctypeEnd(String s) {
+  final gt = s.indexOf('>');
+  final bracket = s.indexOf('[');
+  if (bracket < 0 || (gt >= 0 && gt < bracket)) return gt < 0 ? -1 : gt + 1;
+  final closeBracket = s.indexOf(']', bracket);
+  if (closeBracket < 0) return -1;
+  final end = s.indexOf('>', closeBracket);
+  return end < 0 ? -1 : end + 1;
 }
