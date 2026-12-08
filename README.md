@@ -201,6 +201,49 @@ await book.close();
 
 Livros malformados abrem sempre que possível; problemas recuperáveis aparecem em `diagnostics`. Só falhas que impedem a abertura lançam uma `GalleyException` (por exemplo `NotAnEpubException`, `DrmProtectedException`).
 
+#### Metadados do livro
+
+`book.metadata` traz o modelo tipado do OPF, com conveniências já resolvidas (ordem, normalização e fallback entre EPUB 2 e 3):
+
+```dart
+final m = book.metadata;
+print(m.title); // primeiro título, sem repetir o subtítulo
+print(m.authors.map((a) => a.name).join(', '));
+final serie = m.series; // EpubSeries? (EPUB 3 e Calibre reconciliados)
+if (serie != null) print('${serie.name} #${serie.positionLabel ?? serie.position}');
+print(m.descriptionText); // sinopse em texto puro; `m.description` é o cru
+```
+
+A capa vem em duas formas. `book.cover` é só a referência (síncrona, resolvida na abertura sem ler imagem); os bytes, validados pelo formato real, vêm sob demanda:
+
+```dart
+final capa = await book.readCover(); // EpubCoverImage? (null com diagnóstico `cover.*`)
+if (capa != null) {
+  print('${capa.mediaType} ${capa.width}x${capa.height} via ${capa.cover.source.name}');
+  // capa.bytes -> Image.memory(...)
+}
+```
+
+Para a estante, `EpubBook.readInfo` lê só o necessário (sem sumário, sem montar o livro) e tolera DRM (`drmProtected: true`, sem capa). Como é Dart puro e o resultado é enviável, roda fora do isolate raiz:
+
+```dart
+import 'dart:isolate';
+
+final info = await Isolate.run(
+  () => EpubBook.readInfo(caminho, withCover: true),
+);
+print('${info.metadata.title} (EPUB ${info.version.name}, drm: ${info.drmProtected})');
+
+// Persistência: o JSON leva `v: 1`, só campos crus e a referência da capa.
+final json = info.toJson();
+final volta = EpubInfo.fromJson(json); // volta == info
+```
+
+- `toJson` não inclui os bytes da capa (`coverImage`) nem os `diagnostics`: guarde a imagem à parte, no armazenamento do app.
+- `fromJson` lança `FormatException` para JSON inválido, versão (`v`) ausente ou fora do intervalo e valor de enum desconhecido; é a única exceção do pacote que não é uma `GalleyException`.
+- **Chave do livro no banco:** use o hash do arquivo, calculado pelo app. `uniqueIdentifier` e ISBN não servem (UUIDs do Calibre mudam e identificadores se repetem entre edições).
+- `EpubBook.readInfoFromBytes(bytes)` é o equivalente para EPUB já em memória.
+
 ## Desempenho
 
 A meta é que o motor gaste no máximo 4 ms de trabalho por quadro: o layout
