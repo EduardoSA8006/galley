@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
+import 'package:galley/src/features/container/domain/json/info_json.dart';
 
 import '../../../../support/metadata_fixtures.dart';
 
@@ -43,7 +45,72 @@ EpubInfo _info({EpubCover? cover = _cover}) => EpubInfo(
   drmProtected: true,
 );
 
+const _goldenPath = 'test/features/container/domain/json/info_v1.json';
+
+/// O modelo que o dourado `info_v1.json` descreve, montado à mão.
+EpubInfo _goldenModel() => EpubInfo(
+  metadata: EpubMetadata(
+    titles: [EpubTitle(text: 'Título B', rawType: 'main', lang: 'pt-BR')],
+    creators: [
+      EpubContributor(
+        name: 'Autor A',
+        fileAs: 'A, Autor',
+        rawRoles: const ['aut'],
+      ),
+    ],
+    packageLanguage: 'pt-BR',
+    identifiers: [
+      EpubIdentifier(value: 'urn:isbn:9788535902778', id: 'pub-id'),
+    ],
+    uniqueIdentifier: 'pub-id',
+    rawSeries: const [
+      EpubRawSeries(
+        source: EpubSeriesSource.calibre,
+        name: 'Shadow Slave',
+        rawPosition: '2',
+      ),
+    ],
+  ),
+  version: EpubVersion.epub3,
+  rendition: const EpubRendition(
+    layout: RenditionLayout.prePaginated,
+    orientation: RenditionOrientation.landscape,
+    spread: RenditionSpread.none,
+  ),
+  direction: PageProgressionDirection.rtl,
+  cover: const EpubCover(
+    path: 'OEBPS/images/cover.jpg',
+    mediaType: 'image/jpeg',
+    source: EpubCoverSource.coverPage,
+    confidence: EpubCoverConfidence.derived,
+    pagePath: 'OEBPS/Text/cover.xhtml',
+  ),
+  drmProtected: false,
+);
+
 void main() {
+  group('dourado v1', () {
+    final text = File(_goldenPath).readAsStringSync();
+
+    test('decodifica igual ao modelo montado à mão', () {
+      final info = EpubInfo.fromJson(jsonDecode(text) as Map<String, Object?>);
+      expect(info, _goldenModel());
+      // Vistas recalculadas a partir dos crus do metadata aninhado.
+      expect(info.metadata.title, 'Título B');
+      expect(info.metadata.languages, ['pt-BR']);
+      expect(info.metadata.series?.name, 'Shadow Slave');
+      expect(info.cover?.pagePath, 'OEBPS/Text/cover.xhtml');
+      expect(info.coverImage, isNull);
+      expect(info.diagnostics, isEmpty);
+    });
+
+    test('codifica de volta igual ao arquivo', () {
+      final info = EpubInfo.fromJson(jsonDecode(text) as Map<String, Object?>);
+      expect(jsonDecode(jsonEncode(info.toJson())), jsonDecode(text));
+      expect(jsonDecode(jsonEncode(_goldenModel().toJson())), jsonDecode(text));
+    });
+  });
+
   test('v só na raiz; metadata aninhado sem v', () async {
     final json = (await EpubBook.readInfoFromBytes(misfitEpub())).toJson();
     expect(json['v'], 1);
@@ -206,6 +273,63 @@ void main() {
         }),
         _formatError('path'),
       );
+    });
+
+    test('erro aninhado sai com o caminho a partir da raiz', () {
+      expect(
+        () => EpubInfo.fromJson({
+          ...json,
+          'metadata': {
+            'titles': [
+              {'text': 'a'},
+              {'text': 3},
+            ],
+          },
+        }),
+        _formatError(r'info JSON: $.metadata.titles[1].text deve ser texto'),
+      );
+      expect(
+        () => EpubInfo.fromJson({
+          ...json,
+          'rendition': {'layout': 'nope'},
+        }),
+        _formatError(r'$.rendition.layout'),
+      );
+      expect(
+        () => EpubInfo.fromJson({
+          ...json,
+          'cover': {...(json['cover']! as Map), 'source': 'nope'},
+        }),
+        _formatError(r'$.cover.source'),
+      );
+    });
+
+    test('mensagens não vazam tipos internos do Dart', () {
+      final cases = <Object?>[
+        'x',
+        <String, Object?>{...json, 'metadata': 'x'},
+        <String, Object?>{...json, 'drmProtected': 'sim'},
+        <String, Object?>{...json, 'cover': <Object?>[]},
+        <String, Object?>{...json, 'v': '1'},
+      ];
+      for (final c in cases) {
+        expect(
+          () => decodeInfo(c),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                isNot(contains('_Map')),
+                isNot(contains('String')),
+                isNot(contains('List<')),
+                isNot(contains('Map<')),
+                isNot(contains('_Growable')),
+              ),
+            ),
+          ),
+        );
+      }
     });
 
     test('chave desconhecida é ignorada', () {

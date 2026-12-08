@@ -2,11 +2,8 @@
 /// enum escritos à mão; as vistas são recalculadas pelos construtores ao ler.
 ///
 /// Escalares nulos e listas vazias são omitidos; `v` só existe na raiz
-/// ([encodeMetadata] e [decodeMetadata] com `root: true`). A leitura aceita o
-/// que o `jsonDecode` devolve (`Map<String, dynamic>`, `List<dynamic>`,
-/// inteiros como `2.0`), ignora chaves desconhecidas e trata `null` como
-/// ausente; tipo errado, campo obrigatório ausente, enum desconhecido ou `v`
-/// fora do suportado lançam [FormatException] com o caminho da chave.
+/// ([encodeMetadata] e [decodeMetadata] com `root: true`). A leitura segue
+/// as regras comuns do [JsonReader].
 library;
 
 import '../models/epub_contributor.dart';
@@ -18,9 +15,11 @@ import '../models/epub_series.dart';
 import '../models/epub_subject.dart';
 import '../models/epub_title.dart';
 import '../models/rendition.dart';
+import 'json_reader.dart';
 
-/// Versão atual do esquema JSON dos metadados.
-const int kMetadataJsonVersion = 1;
+export 'json_reader.dart' show kMetadataJsonVersion;
+
+const String _label = 'metadados JSON';
 
 // --- Metadata. ---
 
@@ -45,9 +44,14 @@ Map<String, Object?> encodeMetadata(EpubMetadata m, {required bool root}) => {
 };
 
 /// Decodifica [json]; com [root] exige `v` entre 1 e [kMetadataJsonVersion].
-EpubMetadata decodeMetadata(Object? json, {required bool root}) {
-  final r = _Obj.of(json, r'$');
-  if (root) _checkVersion(r);
+EpubMetadata decodeMetadata(Object? json, {required bool root}) =>
+    decodeMetadataFrom(JsonReader.of(json, label: _label), root: root);
+
+/// Decodifica o objeto em [r] (aninhado em outro documento, os erros saem
+/// com o caminho de [r], como `$.metadata.titles[0].text`); com [root]
+/// exige `v`.
+EpubMetadata decodeMetadataFrom(JsonReader r, {required bool root}) {
+  if (root) r.checkVersion();
   final modified = r.optObj('modified');
   return EpubMetadata(
     titles: r.list('titles', _decodeTitle),
@@ -68,17 +72,6 @@ EpubMetadata decodeMetadata(Object? json, {required bool root}) {
   );
 }
 
-void _checkVersion(_Obj r) {
-  final v = r.optInt('v');
-  if (v == null) throw r.error('v', 'ausente');
-  if (v < 1 || v > kMetadataJsonVersion) {
-    throw r.error(
-      'v',
-      'versão $v não suportada (máximo $kMetadataJsonVersion)',
-    );
-  }
-}
-
 // --- Títulos e colaboradores. ---
 
 /// Codifica um [EpubAlternateScript].
@@ -89,9 +82,9 @@ Map<String, Object?> encodeAlternateScript(EpubAlternateScript a) => {
 
 /// Decodifica um [EpubAlternateScript].
 EpubAlternateScript decodeAlternateScript(Object? json) =>
-    _decodeAlternateScript(_Obj.of(json, r'$'));
+    _decodeAlternateScript(JsonReader.of(json, label: _label));
 
-EpubAlternateScript _decodeAlternateScript(_Obj r) =>
+EpubAlternateScript _decodeAlternateScript(JsonReader r) =>
     EpubAlternateScript(text: r.string('text'), lang: r.optString('lang'));
 
 /// Codifica um [EpubTitle] (só os crus; `type` sai de `rawType`).
@@ -105,9 +98,10 @@ Map<String, Object?> encodeTitle(EpubTitle t) => {
 };
 
 /// Decodifica um [EpubTitle].
-EpubTitle decodeTitle(Object? json) => _decodeTitle(_Obj.of(json, r'$'));
+EpubTitle decodeTitle(Object? json) =>
+    _decodeTitle(JsonReader.of(json, label: _label));
 
-EpubTitle _decodeTitle(_Obj r) => EpubTitle(
+EpubTitle _decodeTitle(JsonReader r) => EpubTitle(
   text: r.string('text'),
   rawType: r.optString('rawType'),
   fileAs: r.optString('fileAs'),
@@ -127,9 +121,9 @@ Map<String, Object?> encodeContributor(EpubContributor c) => {
 
 /// Decodifica um [EpubContributor].
 EpubContributor decodeContributor(Object? json) =>
-    _decodeContributor(_Obj.of(json, r'$'));
+    _decodeContributor(JsonReader.of(json, label: _label));
 
-EpubContributor _decodeContributor(_Obj r) => EpubContributor(
+EpubContributor _decodeContributor(JsonReader r) => EpubContributor(
   name: r.string('name'),
   fileAs: r.optString('fileAs'),
   rawRoles: r.strings('rawRoles'),
@@ -148,9 +142,9 @@ Map<String, Object?> encodeIdentifier(EpubIdentifier i) => {
 
 /// Decodifica um [EpubIdentifier].
 EpubIdentifier decodeIdentifier(Object? json) =>
-    _decodeIdentifier(_Obj.of(json, r'$'));
+    _decodeIdentifier(JsonReader.of(json, label: _label));
 
-EpubIdentifier _decodeIdentifier(_Obj r) => EpubIdentifier(
+EpubIdentifier _decodeIdentifier(JsonReader r) => EpubIdentifier(
   value: r.string('value'),
   id: r.optString('id'),
   rawScheme: r.optString('rawScheme'),
@@ -163,9 +157,10 @@ Map<String, Object?> encodeDate(EpubDate d) => {
 };
 
 /// Decodifica um [EpubDate].
-EpubDate decodeDate(Object? json) => _decodeDate(_Obj.of(json, r'$'));
+EpubDate decodeDate(Object? json) =>
+    _decodeDate(JsonReader.of(json, label: _label));
 
-EpubDate _decodeDate(_Obj r) =>
+EpubDate _decodeDate(JsonReader r) =>
     EpubDate(raw: r.string('raw'), event: r.optString('event'));
 
 /// Codifica um [EpubSubject].
@@ -176,9 +171,10 @@ Map<String, Object?> encodeSubject(EpubSubject s) => {
 };
 
 /// Decodifica um [EpubSubject].
-EpubSubject decodeSubject(Object? json) => _decodeSubject(_Obj.of(json, r'$'));
+EpubSubject decodeSubject(Object? json) =>
+    _decodeSubject(JsonReader.of(json, label: _label));
 
-EpubSubject _decodeSubject(_Obj r) => EpubSubject(
+EpubSubject _decodeSubject(JsonReader r) => EpubSubject(
   label: r.string('label'),
   authority: r.optString('authority'),
   code: r.optString('code'),
@@ -226,9 +222,9 @@ Map<String, Object?> encodeRawSeries(EpubRawSeries s) => {
 
 /// Decodifica um [EpubRawSeries].
 EpubRawSeries decodeRawSeries(Object? json) =>
-    _decodeRawSeries(_Obj.of(json, r'$'));
+    _decodeRawSeries(JsonReader.of(json, label: _label));
 
-EpubRawSeries _decodeRawSeries(_Obj r) => EpubRawSeries(
+EpubRawSeries _decodeRawSeries(JsonReader r) => EpubRawSeries(
   source: r.enumValue('source', _seriesSourceOf)!,
   name: r.string('name'),
   rawType: r.optString('rawType'),
@@ -250,7 +246,7 @@ Map<String, Object?> encodeSeries(EpubSeries s) => {
 
 /// Decodifica um [EpubSeries]; `type` ausente vale `unspecified`.
 EpubSeries decodeSeries(Object? json) {
-  final r = _Obj.of(json, r'$');
+  final r = JsonReader.of(json, label: _label);
   return EpubSeries(
     name: r.string('name'),
     position: r.optDouble('position'),
@@ -295,9 +291,9 @@ Map<String, Object?> encodeMetaEntry(EpubMetaEntry m) => {
 
 /// Decodifica um [EpubMetaEntry].
 EpubMetaEntry decodeMetaEntry(Object? json) =>
-    _decodeMetaEntry(_Obj.of(json, r'$'));
+    _decodeMetaEntry(JsonReader.of(json, label: _label));
 
-EpubMetaEntry _decodeMetaEntry(_Obj r) => EpubMetaEntry(
+EpubMetaEntry _decodeMetaEntry(JsonReader r) => EpubMetaEntry(
   kind: r.enumValue('kind', _metaKindOf)!,
   property: r.string('property'),
   value: r.string('value'),
@@ -357,20 +353,20 @@ Map<String, Object?> encodeRendition(EpubRendition r) => {
 };
 
 /// Decodifica uma [EpubRendition]; campo ausente vale o padrão.
-EpubRendition decodeRendition(Object? json) {
-  final r = _Obj.of(json, r'$');
-  return EpubRendition(
-    layout:
-        r.enumValue('layout', _layoutOf, required: false) ??
-        RenditionLayout.reflowable,
-    orientation:
-        r.enumValue('orientation', _orientationOf, required: false) ??
-        RenditionOrientation.auto,
-    spread:
-        r.enumValue('spread', _spreadOf, required: false) ??
-        RenditionSpread.auto,
-  );
-}
+EpubRendition decodeRendition(Object? json) =>
+    decodeRenditionFrom(JsonReader.of(json, label: _label));
+
+/// Decodifica a [EpubRendition] em [r] (aninhada em outro documento).
+EpubRendition decodeRenditionFrom(JsonReader r) => EpubRendition(
+  layout:
+      r.enumValue('layout', _layoutOf, required: false) ??
+      RenditionLayout.reflowable,
+  orientation:
+      r.enumValue('orientation', _orientationOf, required: false) ??
+      RenditionOrientation.auto,
+  spread:
+      r.enumValue('spread', _spreadOf, required: false) ?? RenditionSpread.auto,
+);
 
 // --- Escrita. ---
 
@@ -392,131 +388,3 @@ Map<String, Object?> _list<T>(
     : {
         key: [for (final v in values) encode(v)],
       };
-
-// --- Leitura tolerante. ---
-
-/// Objeto JSON em leitura, com o caminho até ele para as mensagens de erro.
-final class _Obj {
-  _Obj._(this._map, this._path);
-
-  /// Exige que [json] seja um mapa (de qualquer tipo de chave e valor).
-  factory _Obj.of(Object? json, String path) {
-    if (json is! Map) {
-      throw FormatException(
-        'metadados JSON: $path deve ser um objeto, veio ${_kind(json)}',
-      );
-    }
-    return _Obj._(json, path);
-  }
-
-  final Map<Object?, Object?> _map;
-  final String _path;
-
-  String _at(String key) => '$_path.$key';
-
-  FormatException error(String key, String problem) =>
-      FormatException('metadados JSON: ${_at(key)} $problem');
-
-  String string(String key) =>
-      optString(key) ?? (throw error(key, 'obrigatório ausente'));
-
-  String? optString(String key) {
-    final v = _map[key];
-    if (v == null || v is String) return v as String?;
-    throw error(key, 'deve ser texto, veio ${_kind(v)}');
-  }
-
-  int? optInt(String key) {
-    final v = _map[key];
-    if (v == null) return null;
-    final n = _integral(v);
-    if (n != null) return n;
-    throw error(key, 'deve ser inteiro, veio ${_kind(v)} ($v)');
-  }
-
-  double? optDouble(String key) {
-    final v = _map[key];
-    if (v == null) return null;
-    if (v is num && v.isFinite) return v.toDouble();
-    throw error(key, 'deve ser número finito, veio ${_kind(v)} ($v)');
-  }
-
-  _Obj? optObj(String key) {
-    final v = _map[key];
-    return v == null ? null : _Obj.of(v, _at(key));
-  }
-
-  /// Valor de enum pelo nome de fio; desconhecido lança [FormatException].
-  T? enumValue<T extends Enum>(
-    String key,
-    T? Function(String wire) parse, {
-    bool required = true,
-  }) {
-    final wire = required ? string(key) : optString(key);
-    if (wire == null) return null;
-    return parse(wire) ?? (throw error(key, 'valor desconhecido "$wire"'));
-  }
-
-  List<Object?> _rawList(String key) {
-    final v = _map[key];
-    if (v == null) return const [];
-    if (v is List) return v;
-    throw error(key, 'deve ser lista, veio ${_kind(v)}');
-  }
-
-  List<String> strings(String key) {
-    final raw = _rawList(key);
-    return [
-      for (var i = 0; i < raw.length; i++)
-        if (raw[i] case final String s)
-          s
-        else
-          throw FormatException(
-            'metadados JSON: ${_at(key)}[$i] deve ser texto, '
-            'veio ${_kind(raw[i])}',
-          ),
-    ];
-  }
-
-  List<T> list<T>(String key, T Function(_Obj) decode) {
-    final raw = _rawList(key);
-    return [
-      for (var i = 0; i < raw.length; i++)
-        decode(_Obj.of(raw[i], '${_at(key)}[$i]')),
-    ];
-  }
-
-  Map<String, String> stringMap(String key) {
-    final v = _map[key];
-    if (v == null) return const {};
-    if (v is! Map) throw error(key, 'deve ser objeto, veio ${_kind(v)}');
-    final out = <String, String>{};
-    for (final MapEntry(key: k, value: s) in v.entries) {
-      if (k is! String) {
-        throw error(key, 'deve ter chaves de texto, veio ${_kind(k)}');
-      }
-      if (s is! String) {
-        throw error('$key.$k', 'deve ser texto, veio ${_kind(s)}');
-      }
-      out[k] = s;
-    }
-    return out;
-  }
-}
-
-/// [v] como inteiro, se for `int` ou `double` finito sem parte fracionária.
-int? _integral(Object v) {
-  if (v is int) return v;
-  if (v is double && v.isFinite && v == v.truncateToDouble()) return v.toInt();
-  return null;
-}
-
-String _kind(Object? v) => switch (v) {
-  null => 'null',
-  String() => 'texto',
-  bool() => 'booleano',
-  num() => 'número',
-  List() => 'lista',
-  Map() => 'objeto',
-  _ => v.runtimeType.toString(),
-};

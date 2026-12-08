@@ -2,10 +2,9 @@
 ///
 /// `v` só na raiz do [EpubInfo] (a mesma versão do esquema dos metadados);
 /// o `metadata` aninhado não o repete. Bytes da capa, [EpubCoverImage] e
-/// diagnósticos nunca entram. Nomes de enum escritos à mão; a leitura
-/// ignora chaves desconhecidas e trata `null` como ausente; tipo errado,
-/// campo obrigatório ausente, enum desconhecido ou `v` fora do suportado
-/// lançam [FormatException] com o caminho da chave.
+/// diagnósticos nunca entram. Nomes de enum escritos à mão; a leitura segue
+/// as regras comuns do [JsonReader], e um erro dentro do `metadata` aninhado
+/// sai com o caminho completo (`$.metadata.titles[0].text`).
 library;
 
 import '../models/epub_cover.dart';
@@ -13,7 +12,10 @@ import '../models/epub_info.dart';
 import '../models/epub_metadata.dart';
 import '../models/rendition.dart';
 import '../models/spine.dart';
+import 'json_reader.dart';
 import 'metadata_json.dart';
+
+const String _label = 'info JSON';
 
 // --- EpubInfo. ---
 
@@ -32,30 +34,20 @@ Map<String, Object?> encodeInfo(EpubInfo info) => {
 ///
 /// `rendition` e `direction` ausentes valem os padrões.
 EpubInfo decodeInfo(Object? json) {
-  final r = _Reader.of(json, r'$');
-  final v = r.value<int>('v', 'inteiro', required: true)!;
-  if (v < 1 || v > kMetadataJsonVersion) {
-    throw r.error(
-      'v',
-      'versão $v não suportada (máximo $kMetadataJsonVersion)',
-    );
-  }
-  final rendition = r.raw('rendition');
-  final cover = r.raw('cover');
+  final r = JsonReader.of(json, label: _label)..checkVersion();
+  final rendition = r.optObj('rendition');
+  final cover = r.optObj('cover');
   return EpubInfo(
-    metadata: decodeMetadata(
-      r.raw('metadata') ?? (throw r.error('metadata', 'obrigatório ausente')),
-      root: false,
-    ),
-    version: r.enumValue('version', _versionOf, required: true)!,
+    metadata: decodeMetadataFrom(r.obj('metadata'), root: false),
+    version: r.enumValue('version', _versionOf)!,
     rendition: rendition == null
         ? const EpubRendition()
-        : decodeRendition(rendition),
+        : decodeRenditionFrom(rendition),
     direction:
-        r.enumValue('direction', _directionOf) ??
+        r.enumValue('direction', _directionOf, required: false) ??
         PageProgressionDirection.unspecified,
-    cover: cover == null ? null : _decodeCover(_Reader.of(cover, r'$.cover')),
-    drmProtected: r.value<bool>('drmProtected', 'booleano', required: true)!,
+    cover: cover == null ? null : _decodeCover(cover),
+    drmProtected: r.boolean('drmProtected'),
   );
 }
 
@@ -95,14 +87,15 @@ Map<String, Object?> encodeCover(EpubCover c) => {
 };
 
 /// Decodifica uma referência de capa.
-EpubCover decodeCover(Object? json) => _decodeCover(_Reader.of(json, r'$'));
+EpubCover decodeCover(Object? json) =>
+    _decodeCover(JsonReader.of(json, label: _label));
 
-EpubCover _decodeCover(_Reader r) => EpubCover(
-  path: r.value<String>('path', 'texto', required: true)!,
-  mediaType: r.value<String>('mediaType', 'texto', required: true)!,
-  source: r.enumValue('source', _sourceOf, required: true)!,
-  confidence: r.enumValue('confidence', _confidenceOf, required: true)!,
-  pagePath: r.value<String>('pagePath', 'texto'),
+EpubCover _decodeCover(JsonReader r) => EpubCover(
+  path: r.string('path'),
+  mediaType: r.string('mediaType'),
+  source: r.enumValue('source', _sourceOf)!,
+  confidence: r.enumValue('confidence', _confidenceOf)!,
+  pagePath: r.optString('pagePath'),
 );
 
 String _sourceWire(EpubCoverSource s) => switch (s) {
@@ -136,53 +129,3 @@ EpubCoverConfidence? _confidenceOf(String wire) => switch (wire) {
   'heuristic' => EpubCoverConfidence.heuristic,
   _ => null,
 };
-
-// --- Leitura tolerante. ---
-
-/// Objeto JSON em leitura, com o caminho até ele para as mensagens de erro.
-final class _Reader {
-  _Reader._(this._map, this._path);
-
-  factory _Reader.of(Object? json, String path) {
-    if (json is! Map) {
-      throw FormatException(
-        'info JSON: $path deve ser um objeto, veio ${json.runtimeType}',
-      );
-    }
-    return _Reader._(json, path);
-  }
-
-  final Map<Object?, Object?> _map;
-  final String _path;
-
-  FormatException error(String key, String problem) =>
-      FormatException('info JSON: $_path.$key $problem');
-
-  Object? raw(String key) => _map[key];
-
-  /// Valor do tipo [T] (descrito como [kind] nas mensagens); inteiros
-  /// aceitam `2.0`, como o `jsonDecode` pode devolver.
-  T? value<T>(String key, String kind, {bool required = false}) {
-    Object? v = _map[key];
-    if (v == null) {
-      if (required) throw error(key, 'obrigatório ausente');
-      return null;
-    }
-    if (T == int && v is double && v.isFinite && v == v.truncateToDouble()) {
-      v = v.toInt();
-    }
-    if (v is T) return v as T;
-    throw error(key, 'deve ser $kind, veio ${v.runtimeType} ($v)');
-  }
-
-  /// Valor de enum pelo nome de fio; desconhecido lança [FormatException].
-  T? enumValue<T extends Enum>(
-    String key,
-    T? Function(String wire) parse, {
-    bool required = false,
-  }) {
-    final wire = value<String>(key, 'texto', required: required);
-    if (wire == null) return null;
-    return parse(wire) ?? (throw error(key, 'valor desconhecido "$wire"'));
-  }
-}
