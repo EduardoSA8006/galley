@@ -49,12 +49,50 @@ void main() {
     test('200 KiB de parágrafos converte rápido e sem marcação', () {
       const unit = '<p>texto &eacute;</p>';
       final input = unit * (200 * 1024 ~/ unit.length);
-      final watch = Stopwatch()..start();
       final out = descriptionToText(input)!;
-      watch.stop();
-      expect(watch.elapsedMilliseconds, lessThan(200));
+      // Mediana de 5 execuções e teto de 300 ms (antes: uma execução, 200 ms):
+      // com a CPU disputada por outros processos uma execução isolada passava
+      // do teto sem regressão nenhuma. Leva ~0,1 s em máquina livre.
+      expect(_medianMs(() => descriptionToText(input)), lessThan(300));
       expect(out.contains('<'), isFalse);
       expect(out.startsWith('texto é\n\ntexto é'), isTrue);
     });
+
+    // Sinopses grandes e quebradas caem no fallback por varredura; ele tem de
+    // ser linear (antes: até dezenas de segundos para 240 KB).
+    const malformed = {
+      'HTML escapado': '&lt;p&gt;a &amp; b&lt;/p&gt;',
+      'HTML escapado malformado': '&lt;p&gt;a &amp; b&lt;/b&gt;',
+      'escapado sem fechamento': '&lt;p&gt;a &amp; b ',
+      'cru malformado': '<p>a &amp; b</b>',
+      '< solto': '<p>a < b ',
+      '& solto num só nó': 'a & b ',
+      'br sem fechar': '<p>a<br b ',
+      'comentário sem fechar': '<p>a<!-- b ',
+      'script sem fechar': '<p>a<script>b ',
+      'entidade escapada sem ;': '&lt;p&gt;a &amp;amp b ',
+    };
+    for (final entry in malformed.entries) {
+      test('240 KB malformado (${entry.key}) converte em tempo linear', () {
+        final unit = entry.value;
+        final input = entry.key == '& solto num só nó'
+            ? '<p>${unit * (240 * 1024 ~/ unit.length)}</p>'
+            : unit * (240 * 1024 ~/ unit.length);
+        expect(_medianMs(() => descriptionToText(input)), lessThan(300));
+      });
+    }
   });
+}
+
+/// Mediana, em ms, de [runs] execuções de [body]: menos sensível a uma
+/// execução isolada atrasada pela CPU carregada.
+int _medianMs(void Function() body, {int runs = 5}) {
+  final times = <int>[];
+  for (var i = 0; i < runs; i++) {
+    final watch = Stopwatch()..start();
+    body();
+    times.add(watch.elapsedMilliseconds);
+  }
+  times.sort();
+  return times[runs ~/ 2];
 }
