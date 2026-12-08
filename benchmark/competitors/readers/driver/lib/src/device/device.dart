@@ -578,7 +578,7 @@ final class AdbDevice implements Device {
     // /data/local/tmp no Android 12+ (SELinux).
     final out = await adb.shell(
       'rm -f $trace; $_now; '
-      'cat $cfg | perfetto --background --txt -c - -o $trace',
+      'cat $cfg | perfetto --background --txt -c - -o $trace; rm -f $cfg',
     );
     final pids = RegExp(r'^\s*(\d{1,7})\s*$', multiLine: true).allMatches(out);
     if (pids.isEmpty) {
