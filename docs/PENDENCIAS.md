@@ -1475,3 +1475,22 @@ Recursos levantados olhando o que o Galley já tem. Ordem sugerida: 1, 2, 7,
 11. **Exportar/importar posições e marcações** em formato aberto (Locator do
     Readium ou W3C Web Annotation): sincronização entre aparelhos e migração
     de outros leitores (ex.: readlivra).
+
+## Beta 0.1.0 — metadados do livro (2026-12-08)
+
+Antes de publicar, para entrar na superfície estável. A página do livro do
+readlivra (autor, sinopse, série, capa) vai consumir isso.
+
+- **Série tipada (`EpubSeries`: nome e posição)** juntando
+  `belongs-to-collection` + `group-position` do EPUB 3 e
+  `calibre:series`/`calibre:series_index`. Hoje a posição do EPUB 3 se perde
+  (o refinamento é lido e não exposto) e só a primeira coleção fica em
+  `otherMeta`.
+- **Capa em bytes pela API** (ex.: `book.readCover()`), sem o app resolver o
+  caminho no zip.
+- **Sinopse em texto limpo** além da original (o `description` costuma
+  trazer HTML).
+- **Refatoração da entrega de metadados:** analisar a melhor forma de expor
+  os metadados (tipos, refinamentos, coleções, `otherMeta` com chave
+  repetida) e levantar furos e pontos de melhoria. Passa pelo brainstorming
+  antes de implementar.
