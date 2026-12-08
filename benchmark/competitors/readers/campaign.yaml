@@ -20,7 +20,6 @@ readers:
     persistsPosition: false
   - id: flutter_epub_viewer
     version: 2.2.1
-    conditionDifferences: []
     paginated: true
     scroll: true
     persistsPosition: false
@@ -33,7 +32,6 @@ readers:
       - "Virada sem animação (o epub.js troca a página num salto, 2 apresentações por gesto): a janela de animação tem ~220 ms e os quadros perdidos medem o salto."
   - id: flutter_readium
     version: 0.10.2
-    conditionDifferences: []
     paginated: true
     scroll: true
     persistsPosition: false
@@ -45,7 +43,6 @@ readers:
     nativeDependencies: [org.readium.kotlin-toolkit]
   - id: epub_view
     version: 3.3.0
-    conditionDifferences: []
     paginated: false
     scroll: true
     persistsPosition: false
