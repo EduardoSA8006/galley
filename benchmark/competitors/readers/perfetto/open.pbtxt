@@ -2,16 +2,19 @@
 # spec §10.7). O mesmo do reading.pbtxt sem o FrameTimeline obrigatório: o
 # fim da abertura (`openEndNs`, última apresentação antes de 1 s parada) sai
 # do BufferTX do SurfaceFlinger (atrace `gfx`, buffer_tx.sql), que já está
-# no ftrace. A abertura leva até `stableTimeoutMs` (60 s); `duration_ms` dá
-# folga e o driver para antes.
+# no ftrace, sem ir antes da página estável vista pelo driver (Task 18). A
+# abertura leva até `stableTimeoutMs` (60 s); `duration_ms` dá folga e o
+# driver para antes. Buffers em RING_BUFFER, o recomendado com
+# `write_into_file` (com DISCARD o trace_processor avisa de perda possível;
+# Task 18, como o reading.pbtxt na Task 17).
 
 buffers {
   size_kb: 65536
-  fill_policy: DISCARD
+  fill_policy: RING_BUFFER
 }
 buffers {
   size_kb: 4096
-  fill_policy: DISCARD
+  fill_policy: RING_BUFFER
 }
 
 write_into_file: true

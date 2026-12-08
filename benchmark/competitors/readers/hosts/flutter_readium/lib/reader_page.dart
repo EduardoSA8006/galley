@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bench_shell.dart';
 
-/// Escala de fonte relativa ao padrão do leitor; ajustada só na Task 18,
-/// pela API do leitor (`EPUBPreferences.fontSize`).
+/// Escala de fonte relativa ao padrão do leitor, pela API do leitor
+/// (`EPUBPreferences.fontSize`). Task 18 (§7.4): na página do `small` que
+/// começa em "Letter 1", 941 caracteres contra 1.015 do Galley (−7%, dentro
+/// de ±15%): fica 1,0.
 const double kFontScale = 1.0;
 
 /// Leitor do host do `flutter_readium`: abre o EPUB pelo arquivo

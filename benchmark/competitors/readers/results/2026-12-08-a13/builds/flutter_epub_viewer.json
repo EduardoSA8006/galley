@@ -17,6 +17,6 @@
   "ok": true,
   "reason": null,
   "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
-  "apkSha256": "6ddc5916f23ebc936f12b591131bb5492559381669a6619933b7dd0a85ff22b8",
-  "durationS": 28.0
+  "apkSha256": "3011b06dbcd1fbd4d39b37255efee957dfc7630cddcced1015ea3cda5887f2ab",
+  "durationS": 22.4
 }

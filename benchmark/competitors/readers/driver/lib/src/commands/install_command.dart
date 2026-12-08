@@ -140,32 +140,13 @@ Future<void> installHosts({
     if (stale != null) throw CommandFailure(stale);
   }
   for (final h in enabledHosts(cfg)) {
-    final jf = File(p.join(buildsDir, '${h.id}.json'));
-    if (!jf.existsSync()) throw CommandFailure('${jf.path} não existe.');
-    final j = (jsonDecode(jf.readAsStringSync()) as Map)
-        .cast<String, Object?>();
-    if (j['ok'] != true || j['apk'] == null) {
-      throw CommandFailure('${h.id}: build sem APK (${j['reason']}).');
-    }
-    final stale = buildTargetMismatch(j, cfg, '${h.id}.json');
-    if (stale != null) throw CommandFailure(stale);
-    final apk = File(p.join(hostsDir, h.id, j['apk']! as String));
-    if (!apk.existsSync()) throw CommandFailure('${apk.path} não existe.');
-    final sha = _sha256(apk);
-    if (j['apkSha256'] != sha) {
-      throw CommandFailure(
-        '${h.id}: o APK em disco ($sha) não é o do build '
-        '(${j['apkSha256']}); recompile ou aponte --builds.',
-      );
-    }
-    final recorded = recordedApkSha256[h.id];
-    if (recorded != null && recorded != sha) {
-      throw CommandFailure(
-        '${h.id}: sha256 do APK ($sha) difere do gravado no campaign.json '
-        '($recorded); recusado.',
-      );
-    }
-    apks[h] = apk.path;
+    apks[h] = verifiedApk(
+      h,
+      cfg: cfg,
+      buildsDir: buildsDir,
+      hostsDir: hostsDir,
+      recordedSha256: recordedApkSha256[h.id],
+    );
   }
   final books = <BookSpec>[];
   for (final b in cfg.books) {
@@ -295,4 +276,40 @@ Future<List<String>> uninstallAll(Device d) async {
     await d.uninstall(pkg);
   }
   return pkgs;
+}
+
+/// APK do host [h] conferido contra `<buildsDir>/<host>.json`: build `ok`,
+/// alvo do `campaign.yaml`, arquivo presente, `sha256` igual ao do build e,
+/// se houver, ao gravado no `campaign.json` ([recordedSha256]).
+String verifiedApk(
+  HostSpec h, {
+  required CampaignConfig cfg,
+  required String buildsDir,
+  required String hostsDir,
+  String? recordedSha256,
+}) {
+  final jf = File(p.join(buildsDir, '${h.id}.json'));
+  if (!jf.existsSync()) throw CommandFailure('${jf.path} não existe.');
+  final j = (jsonDecode(jf.readAsStringSync()) as Map).cast<String, Object?>();
+  if (j['ok'] != true || j['apk'] == null) {
+    throw CommandFailure('${h.id}: build sem APK (${j['reason']}).');
+  }
+  final stale = buildTargetMismatch(j, cfg, '${h.id}.json');
+  if (stale != null) throw CommandFailure(stale);
+  final apk = File(p.join(hostsDir, h.id, j['apk']! as String));
+  if (!apk.existsSync()) throw CommandFailure('${apk.path} não existe.');
+  final sha = _sha256(apk);
+  if (j['apkSha256'] != sha) {
+    throw CommandFailure(
+      '${h.id}: o APK em disco ($sha) não é o do build '
+      '(${j['apkSha256']}); recompile ou aponte --builds.',
+    );
+  }
+  if (recordedSha256 != null && recordedSha256 != sha) {
+    throw CommandFailure(
+      '${h.id}: sha256 do APK ($sha) difere do gravado no campaign.json '
+      '($recordedSha256); recusado.',
+    );
+  }
+  return apk.path;
 }

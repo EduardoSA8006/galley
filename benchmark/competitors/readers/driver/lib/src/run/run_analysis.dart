@@ -516,7 +516,14 @@ final class _Analysis {
       ),
       source: JankSource.bufferTx,
     );
-    final endNs = openEndNs(ps, startNs: startNs);
+    // A página já estava estável na 1ª captura do par igual da espera da
+    // abertura (REALTIME → relógio do trace pelo mesmo deslocamento).
+    final open = o.stableWaits.where((w) => w.label == 'open-cold').firstOrNull;
+    final caps = open?.wait.captureNs ?? const <int>[];
+    final stableAtNs = open != null && open.wait.stable && caps.length >= 2
+        ? caps[caps.length - 2] + offset
+        : null;
+    final endNs = openEndNs(ps, startNs: startNs, stableAtNs: stableAtNs);
     final openMs = (endNs - startNs) / 1e6;
     extra['openEndMs'] = openMs;
     add('open-cpu-ms', await _cpuMs(startNs, endNs), 'ms');

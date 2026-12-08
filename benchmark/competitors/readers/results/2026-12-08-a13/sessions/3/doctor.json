@@ -1,0 +1,81 @@
+{
+  "session": 3,
+  "kind": "wifi",
+  "startedAt": "2026-12-08T19:01:49.203052Z",
+  "summary": {
+    "transport": "usb",
+    "model": "SM-A135M",
+    "android": "14",
+    "fingerprint": "samsung/a13ub/a13:14/UP1A.231005.007/A135MUBSDDZB3:user/release-keys",
+    "webview": "com.google.android.webview, 158.0.8127.92",
+    "batteryPct": 77,
+    "plugged": [
+      "usb"
+    ],
+    "airplane": false,
+    "wifi": true,
+    "powerSaver": true,
+    "ramPlusMb": 0,
+    "protectBatteryMode": "0",
+    "cpuThermalSensor": "AP",
+    "restCpuFreq": {
+      "policy0": {
+        "scalingMaxFreqKhz": 2002000,
+        "cpuinfoMaxFreqKhz": 2002000
+      },
+      "policy4": {
+        "scalingMaxFreqKhz": 2002000,
+        "cpuinfoMaxFreqKhz": 2002000
+      }
+    },
+    "restScalingMaxFreqKhz": 2002000,
+    "homeStatic": true,
+    "mediaProbe": "ok",
+    "files": "sessions/3/"
+  },
+  "restReading": {
+    "cpuC": 32.5,
+    "battC": 30.1,
+    "thermalStatus": 0,
+    "scalingMaxFreqKhz": 2002000,
+    "cpuinfoMaxFreqKhz": 2002000,
+    "scalingByPolicy": {
+      "policy0": 2002000,
+      "policy4": 2002000
+    },
+    "cpuinfoByPolicy": {
+      "policy0": 2002000,
+      "policy4": 2002000
+    }
+  },
+  "homeRoi": {
+    "left": 0,
+    "top": 70,
+    "width": 1080,
+    "height": 2296
+  },
+  "settingsApplied": {
+    "global/window_animation_scale": "0",
+    "global/transition_animation_scale": "0",
+    "global/animator_duration_scale": "1",
+    "system/screen_brightness_mode": "0",
+    "system/screen_brightness": "128",
+    "system/screen_off_timeout": "1800000",
+    "global/zen_mode": "1",
+    "secure/ui_night_mode": "1",
+    "global/stay_on_while_plugged_in": "2",
+    "global/verifier_verify_adb_installs": "0"
+  },
+  "failures": [
+    "bateria 77% < 80%"
+  ],
+  "warnings": [
+    "sessão wifi com adb por usb",
+    "economia de energia ligada"
+  ],
+  "manual": [
+    "hosts em \"Apps que nunca hibernam\" (Bateria > Limites de uso em segundo plano)",
+    "atualização automática da Galaxy Store e da Play Store desligadas",
+    "bateria adaptativa e \"Otimização automática\" desligadas (Assistência do aparelho)"
+  ]
+}

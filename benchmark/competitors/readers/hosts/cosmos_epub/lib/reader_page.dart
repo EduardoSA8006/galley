@@ -3,9 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bench_shell.dart';
 
-/// Escala de fonte relativa ao padrão do leitor; ajustada só na Task 18.
-/// O `cosmos_epub` guarda tamanho de fonte próprio (`get_storage`): a Task 18
-/// decide como aplicá-la.
+/// Escala de fonte relativa ao padrão do leitor (o `cosmos_epub` guarda o
+/// tamanho próprio no `get_storage`, padrão 17). Task 18 (§7.4): fica 1,0 e
+/// a diferença vai para as diferenças de condição, porque não é de tamanho
+/// de fonte: o pacote mantém as quebras de linha do XHTML de origem (metade
+/// das linhas sai curta), e na 2ª página de prosa do `small` mostra 890
+/// caracteres contra 1.318 do Galley (−32%). Compensar com fonte menor
+/// deixaria as letras bem menores que as dos outros leitores.
 const double kFontScale = 1.0;
 
 /// Leitor do host do `cosmos_epub`: abre o EPUB pelo arquivo (`launch.bookPath`)

@@ -704,12 +704,13 @@ Future<RestoreDiff> runRestore({
     committedSettings(now),
   );
   // Local (fora do git): o `settings list` inteiro, só para o terminal.
-  final otherKeys = diffAgainst(
-    dir == null
-        ? null
-        : p.join(dir, localSessionDir, 'settings-list-full.json'),
-    fingerprintOf(now),
-  );
+  // Sem o arquivo local (outra máquina, pasta apagada), a contagem fica
+  // desconhecida (`null`) e o terminal avisa: nunca 0 em silêncio.
+  final fullPath = dir == null
+      ? null
+      : p.join(dir, localSessionDir, 'settings-list-full.json');
+  final fullKnown = fullPath != null && File(fullPath).existsSync();
+  final otherKeys = diffAgainst(fullPath, fingerprintOf(now));
   final endedAt = DateTime.now().toUtc();
   if (dir != null && s != null && info != null) {
     _writeJson(p.join(dir, 'restore.json'), {
@@ -717,9 +718,13 @@ Future<RestoreDiff> runRestore({
       'source': marker != null ? 'aparelho' : 'local',
       'planKeysNotRestored': planKeys,
       'settingsListDiff': committedKeys,
-      'otherSettingsChanged': otherKeys
-          .where((k) => !committedSettingKeys.contains(k.substring(2).trim()))
-          .length,
+      'otherSettingsChanged': fullKnown
+          ? otherKeys
+                .where(
+                  (k) => !committedSettingKeys.contains(k.substring(2).trim()),
+                )
+                .length
+          : null,
     });
     final i = info.sessions.indexOf(s);
     info.sessions[i] = SessionInfo(
@@ -737,6 +742,13 @@ Future<RestoreDiff> runRestore({
   }
   for (final k in planKeys) {
     say('FALHA: não voltou ao original: $k');
+  }
+  if (!fullKnown) {
+    say(
+      'aviso: sem ${fullPath ?? 'local/settings-list-full.json'}: as '
+      'chaves fora da lista de permissão não foram conferidas '
+      '(otherSettingsChanged: null).',
+    );
   }
   if (otherKeys.isNotEmpty) {
     say('Outras diferenças no settings list (voláteis?):');

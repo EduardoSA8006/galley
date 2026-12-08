@@ -17,8 +17,8 @@
   "ok": true,
   "reason": null,
   "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
-  "apkSha256": "0948e6ecd7befd68f61407f19b9d5d24b5b067b20092cf5eabf2b3e06dbc3695",
-  "durationS": 33.1,
+  "apkSha256": "d2ff1e86451c68022529fc5c006d5ee38beb089117e584ee313120b4ff660efa",
+  "durationS": 33.2,
   "outOfTheBox": {
     "ok": false,
     "error": "cosmos_epub-1.0.1/lib/Model/book_progress_model.g.dart:16:33: Error: Constant evaluation error: Outdated generated code. Please re-run code generation using the latest generator. (isar_community 3.4.1 resolvido; o código gerado traz version '3.3.2')",

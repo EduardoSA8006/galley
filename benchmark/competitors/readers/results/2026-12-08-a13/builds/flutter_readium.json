@@ -17,8 +17,8 @@
   "ok": true,
   "reason": null,
   "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
-  "apkSha256": "bbc0aa7c873e3c337ae4a4dfdce6cf4cc5a7c2567c7060c73dae1d049aabad2e",
-  "durationS": 89.1,
+  "apkSha256": "208addea20bbd44f81c07f7bf3238130710a2f4ef0c9cc4decc92fc74fa53f3b",
+  "durationS": 24.9,
   "nativeDependencies": {
     "org.readium.kotlin-toolkit": "3.4.0"
   }

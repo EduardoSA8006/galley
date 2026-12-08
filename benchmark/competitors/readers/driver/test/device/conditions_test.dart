@@ -88,6 +88,8 @@ void main() {
       'global/zen_mode': '1',
       'secure/ui_night_mode': '1',
       'global/stay_on_while_plugged_in': '2',
+      // Play Protect sem verificar instalações pelo adb (Task 18).
+      'global/verifier_verify_adb_installs': '0',
     });
   });
 

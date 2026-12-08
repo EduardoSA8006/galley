@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import '../analysis/ink.dart' show Rect;
 import '../config/campaign_config.dart';
+import '../data/campaign_info.dart';
 import '../device/device.dart';
 import '../device/stable_wait.dart';
 import '../paths.dart';
@@ -12,7 +13,7 @@ import '../run/calibration_file.dart';
 import '../run/runner.dart' show calibrationPathFor;
 import 'command_failure.dart';
 import 'device_options.dart';
-import 'install_command.dart' show pushBook, readBookManifest;
+import 'install_command.dart' show pushBook, readBookManifest, verifiedApk;
 
 /// ROI da espera estável sem calibração: a tela do A13 (1080 × 2408) sem a
 /// barra de status (80 px) e sem a de navegação (144 px).
@@ -28,11 +29,17 @@ const Rect defaultStableRoi = Rect(0, 80, 1080, 2184);
 /// abertura, a referência da `pagina-errada` do cenário A; depois [turns]
 /// viradas, cada uma depois da página estável, e `-p31.jpg`. Com `--mode scroll`, rolagens no lugar das
 /// viradas e `-scroll-p1.jpg`/`-scroll-end.jpg` (quadro final da rolagem).
-/// O host e os livros têm de estar instalados (`install`).
+/// Instala o host se preciso (o mesmo APK conferido do `install`).
 final class CalibrateCommand extends Command<int> {
   /// [root] é a pasta `readers/`; [device] substitui o aparelho (testes).
-  CalibrateCommand({this._root, this._device, Clock? clock})
-    : _clock = clock ?? const SystemClock() {
+  /// [jpeg] substitui a conversão PNG → JPEG pelo `ffmpeg` (testes).
+  CalibrateCommand({
+    this._root,
+    this._device,
+    Clock? clock,
+    Future<void> Function(String png, String jpg)? jpeg,
+  }) : _clock = clock ?? const SystemClock(),
+       _toJpeg = jpeg ?? _ffmpegJpeg {
     argParser
       ..addOption(
         'campaign',
@@ -57,6 +64,7 @@ final class CalibrateCommand extends Command<int> {
   final Directory? _root;
   final Device Function()? _device;
   final Clock _clock;
+  final Future<void> Function(String png, String jpg) _toJpeg;
 
   @override
   String get name => 'calibrate';
@@ -95,13 +103,27 @@ final class CalibrateCommand extends Command<int> {
     final cal = File(calPath).existsSync()
         ? CalibrationFile.load(calPath)
         : null;
-    final roi = _orNull(() => cal!.stableRoi(host, book)) ?? defaultStableRoi;
+    // Sem `calibration.json`, ou sem a entrada deste host e livro (antes da
+    // calibração), vale o padrão, com aviso; um arquivo malformado sobe.
+    T? fromCal<T>(String what, T Function(CalibrationFile c) f) {
+      if (cal == null) return null;
+      final v = _orNull(() => f(cal));
+      if (v == null) {
+        stderr.writeln('aviso: $calPath sem $what de $host/$book; padrão.');
+      }
+      return v;
+    }
+
+    final roi =
+        fromCal('stableRoi', (c) => c.stableRoi(host, book)) ??
+        defaultStableRoi;
     final gesture = vertical ? cfg.scroll : cfg.turn;
     final swipe =
-        _orNull(
-          () => vertical
-              ? cal!.scrollSwipe(host, book, distancePx: gesture.distancePx)
-              : cal!.turnSwipe(host, book, distancePx: gesture.distancePx),
+        fromCal(
+          'swipe',
+          (c) => vertical
+              ? c.scrollSwipe(host, book, distancePx: gesture.distancePx)
+              : c.turnSwipe(host, book, distancePx: gesture.distancePx),
         ) ??
         _defaultSwipe(roi, gesture.distancePx, vertical: vertical);
 
@@ -114,10 +136,22 @@ final class CalibrateCommand extends Command<int> {
         );
     final installed = await d.shell('pm path ${spec.package} || true');
     if (!installed.contains('package:')) {
-      throw CommandFailure(
-        '${spec.package} não está instalado; rode `install --campaign '
-        '${args['campaign']}` antes.',
+      // Instala se preciso, do mesmo build que o `install` usaria.
+      final builds = Directory(p.join(campaignDir, 'builds')).existsSync()
+          ? p.join(campaignDir, 'builds')
+          : p.join(readers, 'builds');
+      final infoPath = p.join(campaignDir, 'campaign.json');
+      final apk = verifiedApk(
+        spec,
+        cfg: cfg,
+        buildsDir: builds,
+        hostsDir: p.join(readers, 'hosts'),
+        recordedSha256: File(infoPath).existsSync()
+            ? CampaignInfo.load(infoPath).apkSha256[host]
+            : null,
       );
+      stdout.writeln('Instalando ${spec.package} ($apk)');
+      await d.install(apk);
     }
 
     Future<void> stable(String what, int firstPollMs) async {
@@ -191,22 +225,7 @@ final class CalibrateCommand extends Command<int> {
   Future<String> _jpeg(Device d, String path) async {
     final tmp = Directory.systemTemp.createTempSync('bench_cal');
     try {
-      final png = await d.screencap(p.join(tmp.path, 'cap.png'));
-      final r = await Process.run('ffmpeg', [
-        '-v',
-        'error',
-        '-y',
-        '-i',
-        png,
-        '-vf',
-        'scale=540:-2',
-        '-q:v',
-        '3',
-        path,
-      ]);
-      if (r.exitCode != 0) {
-        throw CommandFailure('ffmpeg falhou em $path: ${r.stderr}');
-      }
+      await _toJpeg(await d.screencap(p.join(tmp.path, 'cap.png')), path);
       return path;
     } finally {
       tmp.deleteSync(recursive: true);
@@ -214,10 +233,30 @@ final class CalibrateCommand extends Command<int> {
   }
 }
 
+Future<void> _ffmpegJpeg(String png, String jpg) async {
+  final r = await Process.run('ffmpeg', [
+    '-v',
+    'error',
+    '-y',
+    '-i',
+    png,
+    '-vf',
+    'scale=540:-2',
+    '-q:v',
+    '3',
+    jpg,
+  ]);
+  if (r.exitCode != 0) {
+    throw CommandFailure('ffmpeg falhou em $jpg: ${r.stderr}');
+  }
+}
+
+/// Valor de [f], ou `null` se o `calibration.json` não tem a entrada (a
+/// leitura lança `StateError` para chave ausente). Outros erros sobem.
 T? _orNull<T>(T Function() f) {
   try {
     return f();
-  } on Object {
+  } on StateError {
     return null;
   }
 }

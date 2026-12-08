@@ -494,11 +494,18 @@ List<GestureInput> firstInputPerGesture(
 /// apresentação da camada de conteúdo (a de mais apresentações depois de
 /// [startNs]) antes de [quietMs] sem apresentação dela.
 ///
+/// [stableAtNs] (relógio do trace): um instante em que o driver já viu a
+/// página final (a 1ª captura do par igual da espera estável). Uma pausa
+/// antes dele não encerra a abertura: o leitor pode ler o livro mais de
+/// [quietMs] sem pintar nada (epub_view e cosmos_epub no A13, Task 18) e o
+/// texto só aparece depois.
+///
 /// Nenhuma apresentação depois de [startNs] → [StateError].
 int openEndNs(
   List<Presentation> ps, {
   required int startNs,
   int quietMs = 1000,
+  int? stableAtNs,
 }) {
   final after = ps.where((x) => x.presentTsNs >= startNs).toList()
     ..sort((a, b) => a.presentTsNs.compareTo(b.presentTsNs));
@@ -513,7 +520,10 @@ int openEndNs(
   final content = after.where((x) => x.layer == layer);
   var last = content.first.presentTsNs;
   for (final x in content.skip(1)) {
-    if (x.presentTsNs - last >= quietMs * 1000000) break;
+    if (x.presentTsNs - last >= quietMs * 1000000 &&
+        (stableAtNs == null || x.presentTsNs > stableAtNs)) {
+      break;
+    }
     last = x.presentTsNs;
   }
   return last;

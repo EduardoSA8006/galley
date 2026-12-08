@@ -174,6 +174,47 @@
         "mediaProbe": "ok",
         "files": "sessions/2/"
       }
+    },
+    {
+      "n": 3,
+      "kind": "wifi",
+      "startedAt": "2026-12-08T19:01:49.203052Z",
+      "endedAt": "2026-12-08T19:34:22.884590Z",
+      "rest": {
+        "cpuC": 32.1,
+        "battC": 30.1
+      },
+      "conditions": {
+        "transport": "usb",
+        "model": "SM-A135M",
+        "android": "14",
+        "fingerprint": "samsung/a13ub/a13:14/UP1A.231005.007/A135MUBSDDZB3:user/release-keys",
+        "webview": "com.google.android.webview, 158.0.8127.92",
+        "batteryPct": 77,
+        "plugged": [
+          "usb"
+        ],
+        "airplane": false,
+        "wifi": true,
+        "powerSaver": true,
+        "ramPlusMb": 0,
+        "protectBatteryMode": "0",
+        "cpuThermalSensor": "AP",
+        "restCpuFreq": {
+          "policy0": {
+            "scalingMaxFreqKhz": 2002000,
+            "cpuinfoMaxFreqKhz": 2002000
+          },
+          "policy4": {
+            "scalingMaxFreqKhz": 2002000,
+            "cpuinfoMaxFreqKhz": 2002000
+          }
+        },
+        "restScalingMaxFreqKhz": 2002000,
+        "homeStatic": true,
+        "mediaProbe": "ok",
+        "files": "sessions/3/"
+      }
     }
   ],
   "conditionDifferences": [],

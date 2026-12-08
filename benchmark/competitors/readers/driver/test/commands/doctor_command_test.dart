@@ -235,16 +235,49 @@ void main() {
       (c) => c.startsWith('settings get global stay_on_while_plugged_in'),
     );
     expect(snapshotEnd, lessThan(firstPut));
+    // Play Protect desligado durante a sessão (Task 18).
+    expect(
+      d.log,
+      contains('settings put global verifier_verify_adb_installs 0'),
+    );
+  });
+
+  test('sem local/settings-list-full.json: otherSettingsChanged '
+      'desconhecido (null), não 0 (Task 18)', () async {
+    final d = device();
+    await runner(d).run(['doctor', '--campaign', campaign]);
+    Directory(p.join(campaignDir, 'sessions', '2', 'local'))
+        .deleteSync(recursive: true);
+    expect(
+      await runner(d).run(['doctor', '--campaign', campaign, '--restore']),
+      0,
+    );
+    final restore = jsonDecode(
+      File(p.join(campaignDir, 'sessions', '2', 'restore.json'))
+          .readAsStringSync(),
+    ) as Map;
+    expect(restore.containsKey('otherSettingsChanged'), isTrue);
+    expect(restore['otherSettingsChanged'], isNull);
   });
 
   test('--restore volta cada chave e fecha a sessão', () async {
     final d = device();
     await runner(d).run(['doctor', '--campaign', campaign]);
     d.log.clear();
+    expect(
+      d.log,
+      isNot(contains('settings delete global verifier_verify_adb_installs')),
+    );
     final code = await runner(d)
         .run(['doctor', '--campaign', campaign, '--restore']);
     expect(code, 0);
     expect(d.log, contains('settings delete system screen_off_timeout'));
+    // Play Protect: aplicado na sessão e devolvido ao original (a chave não
+    // existia → `settings delete`).
+    expect(
+      d.log,
+      contains('settings delete global verifier_verify_adb_installs'),
+    );
     expect(d.log, contains('cmd uimode night yes'));
     expect(d.log, contains('cmd notification set_dnd off'));
     expect(d.log, contains('settings put global window_animation_scale 1.0'));

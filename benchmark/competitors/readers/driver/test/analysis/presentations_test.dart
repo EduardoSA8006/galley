@@ -440,6 +440,28 @@ void main() {
     test('sem apresentação depois do início → StateError', () {
       expect(() => openEndNs(const [], startNs: t0), throwsStateError);
     });
+
+    test('pausa longa antes do texto (leitor que lê o livro sem pintar): o '
+        'fim não vem antes da página estável vista pelo driver (Task 18)', () {
+      final ps = parsePresentations(
+        layersCsv({
+          galleyLayer: [
+            ...every60Hz(100, delayMs: 300), // indicador de carregamento
+            // 1,5 s sem quadro (o leitor lê o livro), depois o texto.
+            ...every60Hz(100, delayMs: 2000),
+            t0 + 2600 * ms, // 0,5 s depois: ainda assentando
+            t0 + 4000 * ms, // 1,4 s depois: fora
+          ],
+        }),
+        source: JankSource.frameTimeline,
+      );
+      // Sem a página estável, a regra de 1 s parava no carregamento.
+      expect(openEndNs(ps, startNs: t0), lessThan(t0 + 500 * ms));
+      expect(
+        openEndNs(ps, startNs: t0, stableAtNs: t0 + 3000 * ms),
+        t0 + 2600 * ms,
+      );
+    });
   });
 
   test('realtimeToTraceOffsetNs pelo clock_snapshot', () {

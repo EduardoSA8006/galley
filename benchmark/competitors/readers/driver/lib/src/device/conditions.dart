@@ -36,7 +36,8 @@ final class SettingsPlan {
   /// (a mesma chave que o `svc` grava, restaurável pelo instantâneo).
   /// `zen_mode 1` = "Não perturbe" só prioridade; `ui_night_mode 1` = tema
   /// claro (os dois aplicados por `cmd`, ver [settingCommand]). Brilho manual
-  /// e fixo; tela apagando só depois de 30 min. Sem `show_touches`: o círculo
+  /// e fixo; tela apagando só depois de 30 min; Play Protect sem verificar
+  /// instalações pelo adb. Sem `show_touches`: o círculo
   /// não aparece para toques do `input` (sonda do toque); o instante do toque
   /// vem do trace só-`input`.
   static const SettingsPlan campaign = SettingsPlan([
@@ -49,6 +50,11 @@ final class SettingsPlan {
     SettingSpec('global', 'zen_mode', '1'),
     SettingSpec('secure', 'ui_night_mode', '1'),
     SettingSpec('global', 'stay_on_while_plugged_in', '2'),
+    // Play Protect (autorizado pelo usuário, Task 18): sem a verificação de
+    // instalações pelo adb, o `adb install` não para no diálogo "Enviar o
+    // app para uma verificação de segurança?". Só durante a sessão; o
+    // `--restore` devolve o original (no A13, a chave não existia).
+    SettingSpec('global', 'verifier_verify_adb_installs', '0'),
   ]);
 }
 
@@ -210,6 +216,7 @@ const Set<String> committedSettingKeys = {
   'global/zen_mode',
   'secure/ui_night_mode',
   'global/stay_on_while_plugged_in',
+  'global/verifier_verify_adb_installs',
   // Condições conferidas (§9.1, doctor e relatório).
   'system/show_touches',
   'system/pointer_location',
@@ -230,6 +237,8 @@ const Set<String> committedSettingKeys = {
   'system/haptic_feedback_enabled',
   'system/sound_effects_enabled',
   'secure/accessibility_enabled',
+  'global/package_verifier_user_consent',
+  'global/upload_apk_enable',
 };
 
 /// [settings] (`<namespace>/<chave>` → valor) reduzido a
