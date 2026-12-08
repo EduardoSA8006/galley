@@ -39,6 +39,7 @@ readers:
     persistsPosition: false
     webviewRenderer: true # WebView dentro do navigator
     conditionDifferences:
+      - "Fonte serifada (padrão do Readium com a CSS do livro), como a do Galley; texto por tela no small −7% (941 × 1.015)."
       - "O índice do large (uma linha por capítulo) ocupa ~32 páginas: turnsToFirstChapter 32 contra 15 do Galley; o leitor às vezes ignora um swipe (visto na calibração), o que pode deixar a sequência começar uma página antes."
     # Grupos Maven cujas versões resolvidas o `build` grava em builds/<id>.json.
     nativeDependencies: [org.readium.kotlin-toolkit]
@@ -50,6 +51,7 @@ readers:
     persistsPosition: false
     conditionDifferences:
       - "Só rolagem contínua; sem preferência de fonte (kFontScale 1,0): em rolagem, a densidade do texto no small é a do Galley (+1%)."
+      - "Fonte sem serifa (Roboto, a do DefaultBuilderOptions.textStyle) contra a serifada do Galley: o leitor não usa a fonte do livro."
       - "O swipe de rolagem lança (fling) bem mais longe que no Galley: a mesma distância de dedo avança mais texto."
   - id: cosmos_epub
     version: 1.0.1
@@ -62,7 +64,9 @@ readers:
       - "O tempo de abertura inclui a transição da rota própria do pacote (MaterialPageRoute interna empurrada pelo openLocalBook), que o host não controla."
       - "Task 18: a abertura automática num processo frio não chegava ao leitor (o pacote empurra a rota num addPostFrameCallback e nada pedia quadro depois da leitura do livro); o host pede o quadro (scheduleFrame) depois do openLocalBook, sem mudar o uso do pacote."
     conditionDifferences:
-      - "Pagina por seções do índice: cada entrada do NCX vira um capítulo, e o documento inicial do small/large reaparece sob várias entradas; os parágrafos quebram em linhas curtas (texto por tela ~−12% no small, menos no large)."
+      - "Pagina por seções do índice: cada entrada do NCX vira um capítulo, e o documento inicial do small/large reaparece sob várias entradas; os parágrafos quebram em linhas curtas."
+      - "Fonte sem serifa (Roboto: o pacote pede 'Segoe', que não vem empacotada) contra a serifada do Galley, fontSize 17 do pacote."
+      - "Texto por tela a remedir no mesmo trecho do Galley (Task 18, rodada 2); a medida provisória (−12%) comparava a 2ª página do cosmos com a página do Galley que traz o cabeçalho da carta."
       - "ja: só uma página do conto aparece antes da licença do Project Gutenberg (o resto do capítulo não é paginado)."
       - "ar: a página de título fica em branco; avança com o swipe da direita para a esquerda."
       - "O primeiro swipe depois da abertura às vezes não vira a página (visto na calibração)."

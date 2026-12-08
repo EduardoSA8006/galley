@@ -46,6 +46,18 @@
     "galley": {
       "jankSource": "bufferTx",
       "fontScale": 1.0,
+      "font": {
+        "family": "serifada (a do livro, CSS do EPUB)",
+        "size": "padrão do Galley, sem ajuste",
+        "serif": true
+      },
+      "textEquality": {
+        "small": {
+          "chars": 1015,
+          "from": "Letter 1",
+          "to": "be wafted to a land"
+        }
+      },
       "books": {
         "small": {
           "geometry": {
@@ -213,6 +225,24 @@
     "flutter_epub_viewer": {
       "jankSource": "bufferTx",
       "fontScale": 1.2,
+      "font": {
+        "family": "Roboto (sem serifa; padrão da WebView, o leitor não usa a fonte do livro)",
+        "size": "EpubDisplaySettings.fontSize 18 (padrão 15; só inteiro)",
+        "serif": false
+      },
+      "textEquality": {
+        "small": {
+          "chars": 915,
+          "vsGalley": -0.099,
+          "from": "Letter 1",
+          "to": "my sister, I will put some"
+        },
+        "atDefault": {
+          "fontSize": 15,
+          "chars": 1466,
+          "vsGalley": 0.444
+        }
+      },
       "books": {
         "small": {
           "geometry": {
@@ -380,6 +410,19 @@
     "flutter_readium": {
       "jankSource": "bufferTx",
       "fontScale": 1.0,
+      "font": {
+        "family": "serifada (padrão do Readium com a CSS do livro)",
+        "size": "padrão do Readium, sem ajuste",
+        "serif": true
+      },
+      "textEquality": {
+        "small": {
+          "chars": 941,
+          "vsGalley": -0.073,
+          "from": "Letter 1",
+          "to": "some trust in preceding navigators"
+        }
+      },
       "books": {
         "small": {
           "geometry": {
@@ -547,6 +590,22 @@
     "cosmos_epub": {
       "jankSource": "bufferTx",
       "fontScale": 1.0,
+      "font": {
+        "family": "Roboto (sem serifa): o pacote pede 'Segoe', que não vem empacotada",
+        "size": "17 (padrão do pacote, get_storage libFontSize)",
+        "serif": false
+      },
+      "textEquality": {
+        "small": {
+          "status": "a remedir no mesmo trecho do Galley (rodada 2 da Task 18)",
+          "provisional": {
+            "chars": 890,
+            "from": "I am already far north",
+            "to": "heavenly bodies undoubtedly are in",
+            "note": "2ª página do cosmos contra a página do Galley que começa em Letter 1: não comparável"
+          }
+        }
+      },
       "books": {
         "small": {
           "geometry": {
@@ -714,6 +773,19 @@
     "epub_view": {
       "jankSource": "bufferTx",
       "fontScale": 1.0,
+      "font": {
+        "family": "Roboto (sem serifa; DefaultBuilderOptions.textStyle sem família)",
+        "size": "TextStyle fontSize 16, height 1.25 (padrão)",
+        "serif": false
+      },
+      "textEquality": {
+        "small": {
+          "densityCharsPerPx": 1.228,
+          "galleyScrollDensityCharsPerPx": 1.219,
+          "vsGalley": 0.007,
+          "method": "rolagem: densidade na mesma região (o swipe lança longe e não alinha o começo)"
+        }
+      },
       "books": {
         "small": {
           "geometry": {
