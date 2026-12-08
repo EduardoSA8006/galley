@@ -1,0 +1,27 @@
+# Perfetto mínimo das execuções com vídeo (cenários A, C e E-video; sonda do
+# toque, 2026-12-07): só o atrace `input` e o `ftrace/print` dos marcadores.
+# Dá o instante exato (BOOTTIME, µs) de cada DOWN/UP injetado pelo `input`
+# (`interceptMotionBeforeQueueing` e o contador `iq` do InputDispatcher, no
+# system_server, fora do app e igual para todos os leitores). O trace
+# completo (`reading.pbtxt`) somava ~8–10 ms por resposta no A13; este pesa
+# ~180 KB por 30 s. Sem `write_into_file`: o buffer de 4 MB cobre os ~2,5
+# min de uma sequência de gestos e o trace é gravado no fim.
+
+buffers {
+  size_kb: 4096
+  fill_policy: DISCARD
+}
+
+duration_ms: 300000
+
+data_sources {
+  config {
+    name: "linux.ftrace"
+    ftrace_config {
+      atrace_categories: "input"
+      ftrace_events: "ftrace/print"
+      buffer_size_kb: 512
+      drain_period_ms: 1000
+    }
+  }
+}

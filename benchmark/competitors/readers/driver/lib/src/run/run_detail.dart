@@ -21,7 +21,6 @@ final class RunDetail {
     required this.book,
     required this.events,
     this.offsetMs,
-    this.offsetMaxMs,
     required this.stableWaits,
     this.gestures,
     this.jank,
@@ -53,7 +52,6 @@ final class RunDetail {
       book: j['book']! as String,
       events: [for (final e in maps('events')!) timelineEventFromJson(e)],
       offsetMs: (j['offsetMs'] as num?)?.toDouble(),
-      offsetMaxMs: (j['offsetMaxMs'] as num?)?.toDouble(),
       stableWaits: [
         for (final e in maps('stableWaits')!) stableWaitFromJson(e),
       ],
@@ -92,11 +90,8 @@ final class RunDetail {
   /// Linha do tempo do driver (relógio do aparelho).
   final List<TimelineEvent> events;
 
-  /// Deslocamento relógio → vídeo (limite inferior, `offsetMinMs`).
+  /// `videoMs − REALTIME ms` do mapa exato da trilha Winscope.
   final double? offsetMs;
-
-  /// Limite superior do deslocamento (`offsetMaxMs`).
-  final double? offsetMaxMs;
 
   /// Cada espera de página estável, em ordem (`polls` e duração).
   final List<StableWait> stableWaits;
@@ -147,7 +142,6 @@ final class RunDetail {
     'book': book,
     'events': [for (final e in events) timelineEventToJson(e)],
     'offsetMs': offsetMs,
-    'offsetMaxMs': offsetMaxMs,
     'stableWaits': [for (final s in stableWaits) stableWaitToJson(s)],
     'gestures': gestures?.map(gestureTimingToJson).toList(),
     'jank': jank?.map(gestureJankToJson).toList(),
@@ -209,15 +203,11 @@ Map<String, Object?> gestureTimingToJson(GestureTiming g) => g.toJson();
 
 GestureTiming gestureTimingFromJson(Map<String, Object?> j) => GestureTiming(
   index: j['index']! as int,
-  eventMs: _dbl(j['eventMs'])!,
   downMs: _dbl(j['downMs'])!,
-  downFromTimeline: j['downFromTimeline']! as bool,
   responseMs: _dbl(j['responseMs']),
-  responseSource: j['responseSource']! as String,
   responseLost: j['responseLost']! as bool,
   responseContaminated: j['responseContaminated']! as bool,
   upMs: _dbl(j['upMs'])!,
-  upFromScript: j['upFromScript']! as bool,
   settleMs: _dbl(j['settleMs']),
   settleCensored: j['settleCensored']! as bool,
   videoDropped: j['videoDropped'] as int?,

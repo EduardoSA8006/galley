@@ -93,20 +93,8 @@ void main() {
     );
   });
 
-  test('syncPress grava o instante antes e depois na mesma chamada', () async {
-    final r = FakeRunner(['$ns\n${ns + 180000000}\n']);
-    final s = await device(r).syncPress(540, 300);
-    expect(
-      r.shellCommands.single,
-      'date +%s%N; input swipe 540 300 540 300 80; date +%s%N',
-    );
-    expect(s.beforeNs, ns);
-    expect(s.afterNs, ns + 180000000);
-    expect(s.uncertaintyMs, 180);
-    expect(s.events.map((e) => e.name), ['sync', 'syncAfter']);
-    // incerteza 180 + 2 quadros (33,34) → 214 + folga 200.
-    expect(s.pauseAfter(), const Duration(milliseconds: 414));
-    expect(s.holdBeforeEnd(3000), const Duration(milliseconds: 3414));
+  test('holdBeforeEnd: stableHoldMs + 2 quadros + folga', () {
+    expect(holdBeforeEnd(3000), const Duration(milliseconds: 3234));
   });
 
   test('back e pid', () async {

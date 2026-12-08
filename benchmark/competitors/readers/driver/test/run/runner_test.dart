@@ -122,7 +122,8 @@ void main() {
     );
 
     test(
-      'RunDetail com sync, amStart, meminfo, back, warmPress, stop em ordem',
+      'RunDetail com perfetto, record, amStart, meminfo, back, warmPress, '
+      'stop em ordem; sem toque de sincronia; vídeo + trace só-input',
       () async {
         c = TestCampaign([reader('a')]);
         await c.run(
@@ -135,7 +136,8 @@ void main() {
         expect(id, 'a-a-small-1-1');
         final d = _detail(c, id);
         const want = [
-          'sync',
+          'perfetto',
+          'record',
           'amStart',
           'meminfo',
           'back',
@@ -149,7 +151,26 @@ void main() {
         for (var i = 1; i < ns.length; i++) {
           expect(ns[i], greaterThan(ns[i - 1]), reason: want[i]);
         }
-        expect(eventNames(d.events), contains('syncAfter'));
+        expect(eventNames(d.events), isNot(contains('sync')));
+        expect(
+          c.device.log.where((l) => l.startsWith('input swipe')),
+          hasLength(1),
+        );
+        expect(
+          c.device.log.where((l) => l.startsWith('perfetto ')).single,
+          endsWith('input_only.pbtxt a-a-small-1-1'),
+        );
+        expect(File(p.join(c.dir, 'raw', '$id.pftrace')).existsSync(), isTrue);
+        // A quente começa no UP injetado (+150 ms do `date`); o texto vem a
+        // +250: 100 ms.
+        expect(
+          c.runs.firstWhere((r) => r.metric == 'open-warm-text-stable').value,
+          closeTo(100, 1e-6),
+        );
+        expect(
+          c.runs.firstWhere((r) => r.metric == 'open-cold-text-stable').value,
+          closeTo(250, 1e-6),
+        );
         expect(d.pssByPid, isNotEmpty);
         expect(d.offsetMs, isNotNull);
         // Ida e volta do detalhe gravado.
@@ -363,6 +384,16 @@ void main() {
     },
   );
 
+  test('trace sem eventos de entrada → sem-toque-no-trace', () async {
+    c = TestCampaign([reader('a')]);
+    c.media.noInput.add('c-a-large-1-1');
+    await c.run(Scenario.c, repetitions: 1);
+    expect(
+      c.runs.where((r) => r.runId == 'c-a-large-1-1').single.invalidReason,
+      'sem-toque-no-trace',
+    );
+  });
+
   group('analyze', () {
     test(
       'reanálise invalida 1 de 10 → sai 4, lista a célula, 9 válidas',
@@ -370,7 +401,7 @@ void main() {
         c = TestCampaign([reader('a'), reader('b')]);
         await c.run(Scenario.a, readers: {'a', 'b'}, books: {'small'});
         final victim = runIds(c.runs, (r) => r.reader == 'b').first;
-        c.media.noSync.add(victim);
+        c.media.noWinscope.add(victim);
         final out = await analyzeCampaign(
           campaignDir: c.dir,
           cfg: c.cfg,
@@ -384,7 +415,7 @@ void main() {
         expect(runIds(rs, (r) => r.valid && r.reader == 'a'), hasLength(10));
         expect(
           rs.where((r) => r.runId == victim).single.invalidReason,
-          'sem-sincronia',
+          'sem-trilha-winscope',
         );
       },
     );

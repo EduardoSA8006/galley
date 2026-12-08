@@ -150,9 +150,6 @@ Map<String, Object?> testCalibration(
   List<String> books,
 ) => {
   'videoScale': 0.5,
-  'syncPoint': {'x': 540, 'y': 1300},
-  'touchSignature': {'lumMin': 200, 'lumMax': 255, 'minPixels': 120},
-  'touchOverText': true,
   'baseline': {
     'stableRoi': _rect(0, 70, 1080, 2296),
     'buttonPoint': {'x': 540, 'y': 2150},

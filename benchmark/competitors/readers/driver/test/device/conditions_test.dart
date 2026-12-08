@@ -76,7 +76,7 @@ void main() {
     );
   });
 
-  test('o plano da campanha tem os ajustes da §9.1', () {
+  test('o plano da campanha tem os ajustes da §9.1 (sem show_touches)', () {
     final ids = {for (final e in SettingsPlan.campaign.entries) e.id: e.value};
     expect(ids, {
       'global/window_animation_scale': '0',
@@ -85,7 +85,6 @@ void main() {
       'system/screen_brightness_mode': '0',
       'system/screen_brightness': '128',
       'system/screen_off_timeout': '1800000',
-      'system/show_touches': '1',
       'global/zen_mode': '1',
       'secure/ui_night_mode': '1',
       'global/stay_on_while_plugged_in': '2',

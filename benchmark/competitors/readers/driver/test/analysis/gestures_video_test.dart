@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:galley_bench_readers/src/analysis/gestures_video.dart';
-import 'package:galley_bench_readers/src/analysis/timeline.dart' show frameMs;
 import 'package:galley_bench_readers/src/analysis/video_frames.dart';
 import 'package:test/test.dart';
 
@@ -90,21 +89,24 @@ List<FrameSummary> turns({
     ),
 ];
 
+/// Toques "do trace" de um gesto começado em [e]: DOWN a +16,67 ms e UP a
+/// +166,67 ms (os instantes que o `turn()` desenha).
+GestureTouchMs touchAt(double e) =>
+    (downMs: e + vsync, upMs: e + 50 + 7 * vsync);
+
 List<GestureTiming> measure(
   List<FrameSummary> fs, {
   List<double> events = events3,
+  List<GestureTouchMs>? touches,
   int expected = 3,
   bool vertical = false,
-  bool touchOverText = true,
   double stopMs = 4500,
 }) => measureGestures(
   fs,
-  gestureEventsMs: events,
+  touches: touches ?? [for (final e in events) touchAt(e)],
   expectedGestures: expected,
   t: thresholds,
   vertical: vertical,
-  scriptedDurationMs: 150,
-  touchOverText: touchOverText,
   stopMs: stopMs,
 );
 
@@ -143,13 +145,9 @@ void main() {
         final g = r[i];
         final e = events3[i];
         expect(g.index, i + 1);
-        expect(g.eventMs, e);
         expect(g.downMs, closeTo(e + vsync, 1e-9));
-        expect(g.downFromTimeline, isFalse);
         expect(g.responseMs, closeTo(50 - vsync, 1e-9));
-        expect(g.responseSource, 'video');
         expect(g.upMs, closeTo(e + 50 + 7 * vsync, 1e-9));
-        expect(g.upFromScript, isFalse);
         final endOfSlide = e + 50 + 9 * vsync;
         expect(g.settleMs, closeTo(endOfSlide - g.upMs, 1e-9));
         expect(g.videoDropped, 0);
@@ -170,32 +168,28 @@ void main() {
       expect(r[1].settleMs, closeTo(r[0].settleMs!, 1e-9));
     });
 
-    test('touchOverText: false sem toque → linha do tempo e Perfetto', () {
-      final r = measure(turns(noTouch: {0, 1, 2}), touchOverText: false);
-      expect(r, hasLength(3));
-      for (var i = 0; i < 3; i++) {
-        final g = r[i];
-        expect(g.downMs, events3[i]);
-        expect(g.downFromTimeline, isTrue);
-        expect(g.responseMs, isNull);
-        expect(g.responseSource, 'perfetto');
-        expect(g.upMs, g.downMs + 150);
-        expect(g.upFromScript, isTrue);
-        expect(g.settleMs, closeTo(50 + 9 * vsync - 150, 1e-9));
-        expect(g.videoDropped, 0);
+    test('DOWN e UP vêm do trace: o down mais tarde encurta a resposta', () {
+      // Mesmo vídeo; o DOWN injetado 20 ms mais tarde e o UP 10 ms antes.
+      final r = measure(
+        turns(),
+        touches: [
+          for (final e in events3)
+            (downMs: e + vsync + 20, upMs: e + 50 + 7 * vsync - 10),
+        ],
+      );
+      for (final g in r) {
+        expect(g.responseMs, closeTo(50 - vsync - 20, 1e-9));
+        expect(g.settleMs, closeTo(2 * vsync + 10, 1e-9));
       }
     });
 
-    test('touchOverText: true e círculo ausente no 2º → toque-nao-visto', () {
+    test('toques fora de ordem → ArgumentError', () {
       expect(
-        () => measure(turns(noTouch: {1})),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('toque-nao-visto: 2'),
-          ),
+        () => measure(
+          turns(),
+          touches: [touchAt(0), touchAt(3000), touchAt(1500)],
         ),
+        throwsArgumentError,
       );
     });
 
@@ -218,39 +212,6 @@ void main() {
             (e) => e.message,
             'message',
             contains('gestos: 2 de 3'),
-          ),
-        ),
-      );
-    });
-
-    test('círculo depois de +100 ms (latência do input) ainda é o down', () {
-      // A linha do tempo usa o limite inferior do deslocamento e o `input`
-      // leva 100–300 ms: o círculo pode aparecer bem depois do evento.
-      final fs = [
-        frame(-1000, changed: true, outsideBand: true),
-        for (final e in events3) ...turn(e + 250),
-      ];
-      final r = measure(fs);
-      for (var i = 0; i < 3; i++) {
-        expect(r[i].downMs, closeTo(events3[i] + 250 + vsync, 1e-9));
-        expect(r[i].responseMs, closeTo(50 - vsync, 1e-9));
-      }
-    });
-
-    test('círculo já presente antes da janela → toque-ambiguo', () {
-      final fs = turns();
-      // O círculo de início já aparece antes do 3º evento.
-      fs.insert(
-        fs.indexWhere((f) => f.tMs >= 3000 - 100),
-        frame(2950, changed: true, touch: const {'gestureStart'}),
-      );
-      expect(
-        () => measure(fs),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('toque-ambiguo: 3'),
           ),
         ),
       );
@@ -323,7 +284,7 @@ void main() {
       // O último tem até o stop: assenta normalmente.
       final last = r[2];
       expect(last.windowEndFromNextDown, isFalse);
-      expect(last.windowEndMs, closeTo(6000 - 2 * frameMs, 1e-9));
+      expect(last.windowEndMs, 6000);
       expect(last.settleCensored, isFalse);
       expect(last.settleMs, closeTo(3000 + 50 + 72 * vsync - last.upMs, 1e-9));
     });
@@ -421,27 +382,6 @@ void main() {
       expect(r[1].settleCensored, isFalse);
     });
 
-    test('par gestureEnd fora do intervalo plausível → up do roteiro', () {
-      final fs = [
-        frame(-1000, changed: true, outsideBand: true),
-        for (final e in events3) ...[
-          ...turn(e, noTouch: true).map(
-            (f) => f.tMs == e + vsync
-                ? frame(f.tMs, changed: true, touch: const {'gestureStart'})
-                : f,
-          ),
-          // Sombra de page-flip passando pela caixa gestureEnd a +600 ms.
-          frame(e + 600, changed: true, touch: const {'gestureEnd'}),
-          frame(e + 600 + vsync, changed: true),
-        ],
-      ];
-      final r = measure(fs);
-      for (final g in r) {
-        expect(g.upFromScript, isTrue);
-        expect(g.upMs, g.downMs + 150);
-      }
-    });
-
     test('mudança depois de um intervalo curto estende o assentamento', () {
       final fs = turns();
       // Um quadro tardio no 1º gesto, 250 ms depois do fim do deslize.
@@ -473,9 +413,8 @@ void main() {
           );
         }
       }
-      final r = measure(fs, vertical: true, touchOverText: false);
+      final r = measure(fs, vertical: true);
       expect(r.map((g) => g.scrollPx), [200, 200, 200]);
-      expect(r.every((g) => g.responseSource == 'perfetto'), isTrue);
     });
 
     test('lacuna de 3 vsyncs com 300 px: o limite escala com a lacuna', () {
@@ -499,7 +438,6 @@ void main() {
         events: const [0],
         expected: 1,
         vertical: true,
-        touchOverText: false,
         stopMs: 2000,
       );
       expect(r.single.scrollPx, 340);

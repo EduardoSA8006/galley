@@ -27,7 +27,7 @@ final class OpenTiming {
   final double? textStableMs;
   final bool valid;
 
-  /// `sem-inicio`, `inicio-ambiguo`, `sem-quadro-estavel`, `sem-texto` ou
+  /// `sem-inicio`, `sem-quadro-estavel`, `sem-texto` ou
   /// `pagina-errada`.
   final String? invalidReason;
 
@@ -48,13 +48,10 @@ final class OpenTiming {
 /// Mede uma abertura olhando só os quadros com `tMs` em
 /// `[segment.startMs, segment.endMs)`.
 ///
-/// - Início: `cold` → primeiro quadro com `changedOutsideBars`; `warm` →
-///   primeiro com toque na caixa `button`.
-/// - O início tem de ser uma borda limpa, senão a execução é inválida
-///   (`inicio-ambiguo`), nunca encurtada em silêncio: na quente, o quadro
-///   anterior (no vídeo inteiro) não pode já ter o círculo no botão (o toque
-///   começou antes do segmento); na fria, a mudança não pode ser o círculo
-///   da caixa `sync` sumindo (o fim do toque de sincronia caiu no segmento).
+/// - Início: `cold` → primeiro quadro com `changedOutsideBars` (a janela
+///   inicial do app; o tempo do sistema até ela fica de fora, igual para
+///   todos); `warm` → o próprio `segment.startMs`, que é a injeção do UP do
+///   toque em "Abrir" tirada do trace (o evento que dispara a ação), exata.
 /// - Quadro final estável: o último do segmento, válido só se
 ///   `segment.endMs − última mudança na ROI ≥ stableHoldMs`. Sem quadros nesse
 ///   intervalo = sem mudança (o vídeo é esparso).
@@ -62,8 +59,8 @@ final class OpenTiming {
 ///   → `sem-texto`; senão uma tela vazia "casaria" com o próprio final.
 /// - `text-stable`: primeiro quadro a partir do início com IoU ≥ `iouStable`
 ///   com o final; `first-ink`: primeiro com `inkFraction` > `t.inkFraction`.
-///   Na quente, a casca do leitor já tem tinta no quadro do toque, então o
-///   `first-ink` quente sai ≈ 0 e não é informativo (só o `text-stable`).
+///   Na quente, a casca do leitor já tem tinta, então o `first-ink` quente
+///   não é informativo (só o `text-stable`).
 /// - [reference] dada e IoU(final, reference) < `iouReference` →
 ///   `pagina-errada`.
 OpenTiming measureOpen(
@@ -82,54 +79,45 @@ OpenTiming measureOpen(
         invalidReason: reason,
       );
 
-  final first = fs.indexWhere((f) => segment.contains(f.tMs));
-  if (first < 0) return invalid('sem-inicio');
   final inSeg = [
-    for (var i = first; i < fs.length && segment.contains(fs[i].tMs); i++)
-      fs[i],
+    for (final f in fs)
+      if (segment.contains(f.tMs)) f,
   ];
-  final startIdx = inSeg.indexWhere(
-    (f) => switch (kind) {
-      OpenKind.cold => f.changedOutsideBars,
-      OpenKind.warm => f.touchIn.contains('button'),
-    },
-  );
-  if (startIdx < 0) return invalid('sem-inicio');
-  final start = inSeg[startIdx];
-  final prevIdx = first + startIdx - 1;
-  final prev = prevIdx >= 0 ? fs[prevIdx] : null;
-  final ambiguous = switch (kind) {
-    OpenKind.warm => prev != null && prev.touchIn.contains('button'),
-    OpenKind.cold =>
-      // Só a caixa `sync`: as outras foram calibradas na tela do leitor e
-      // aqui caem sobre o launcher, onde um falso positivo invalidaria toda
-      // abertura fria.
-      prev != null &&
-          prev.touchIn.contains('sync') &&
-          !start.touchIn.contains('sync'),
-  };
-  if (ambiguous) return invalid('inicio-ambiguo', startMs: start.tMs);
-  final after = inSeg.sublist(startIdx);
+  if (inSeg.isEmpty) return invalid('sem-inicio');
+  final double startMs;
+  final List<FrameSummary> after;
+  switch (kind) {
+    case OpenKind.cold:
+      final startIdx = inSeg.indexWhere((f) => f.changedOutsideBars);
+      if (startIdx < 0) return invalid('sem-inicio');
+      startMs = inSeg[startIdx].tMs;
+      after = inSeg.sublist(startIdx);
+    case OpenKind.warm:
+      startMs = segment.startMs;
+      after = inSeg;
+  }
 
   double? firstInk;
   for (final f in after) {
     if (inkFraction(f.ink) > t.inkFraction) {
-      firstInk = f.tMs - start.tMs;
+      firstInk = f.tMs - startMs;
       break;
     }
   }
 
   final last = inSeg.last;
-  final lastChange = inSeg.lastWhere((f) => f.changed, orElse: () => start).tMs;
+  final lastChange = inSeg
+      .lastWhere((f) => f.changed, orElse: () => after.first)
+      .tMs;
   if (segment.endMs - lastChange < t.stableHoldMs) {
     return invalid(
       'sem-quadro-estavel',
-      startMs: start.tMs,
+      startMs: startMs,
       firstInkMs: firstInk,
     );
   }
   if (inkFraction(last.ink) <= t.inkFraction) {
-    return invalid('sem-texto', startMs: start.tMs, firstInkMs: firstInk);
+    return invalid('sem-texto', startMs: startMs, firstInkMs: firstInk);
   }
 
   // Sempre existe: o próprio quadro final tem IoU 1 com ele mesmo.
@@ -137,9 +125,9 @@ OpenTiming measureOpen(
   final wrongPage =
       reference != null && iou(last.ink, reference) < t.iouReference;
   return OpenTiming(
-    startMs: start.tMs,
+    startMs: startMs,
     firstInkMs: firstInk,
-    textStableMs: stable.tMs - start.tMs,
+    textStableMs: stable.tMs - startMs,
     valid: !wrongPage,
     invalidReason: wrongPage ? 'pagina-errada' : null,
     finalMs: last.tMs,

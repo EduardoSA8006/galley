@@ -21,6 +21,7 @@ const List<String> perfettoSqlFiles = [
   'markers.sql',
   'cpu.sql',
   'clock.sql',
+  'input_inject.sql',
 ];
 
 /// Nome do binário dentro do zip da release (`linux-amd64/…`).

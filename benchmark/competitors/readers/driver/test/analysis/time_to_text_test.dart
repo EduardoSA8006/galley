@@ -1,3 +1,4 @@
+import 'package:galley_bench_readers/src/analysis/screenrecord_meta.dart';
 import 'package:galley_bench_readers/src/analysis/time_to_text.dart';
 import 'package:galley_bench_readers/src/analysis/timeline.dart';
 import 'package:galley_bench_readers/src/analysis/video_frames.dart';
@@ -10,9 +11,6 @@ typedef Recording = List<(double, Screen)>;
 
 Recording coldOpen({bool extras = false}) => [
   (0, homeScreen()),
-  (200, homeScreen()..touch(syncBox)),
-  (300, homeScreen()..touch(syncBox)),
-  (400, homeScreen()), // o círculo some (fim do toque de 80 ms)
   // Widget do launcher que muda antes do amStart (fora das barras).
   if (extras) (600, homeScreen()..fill(const Rect(6, 40, 10, 10), 60)),
   // Mudança só na barra de status, depois do amStart.
@@ -29,51 +27,54 @@ Recording coldOpen({bool extras = false}) => [
   (1600, finalText()),
 ];
 
-Recording warmOpen() => [
-  (9100, shellScreen()),
-  (10017, shellScreen()..touch(buttonBox)),
-  (10100, shellScreen()..touch(buttonBox)),
-  (10400, finalText()),
-];
+/// Abertura quente: a casca depois do `back` e o texto depois do "Abrir".
+Recording warmOpen() => [(9100, shellScreen()), (10400, finalText())];
 
 Future<List<FrameSummary>> summarize(Recording r) => summarizeFrames(
   streamOf([for (final (t, s) in r) s.at(t)]),
   geometry,
   thresholds,
   inkLuminance: inkLum,
-  touch: touchSignature,
 );
 
-/// Relógio do aparelho = vídeo + 4,8 s (verdade do teste).
-int _device(double videoMs) => ((videoMs + 4800) * 1e6).round();
+/// REALTIME − BOOTTIME do teste: o aparelho está 4,8 s "à frente".
+const int _realToBoot = 4800000000;
 
-/// Eventos no relógio do aparelho. [commandMs] = instante verdadeiro (no
-/// tempo do vídeo) em que o driver gravou cada ação, antes do `input`. O
-/// círculo de sincronia aparece no quadro de 200 ms, [syncLatencyMs] depois
-/// do `sync`; o `syncAfter` é gravado 10 ms depois da injeção.
-List<TimelineEvent> events(
-  Map<String, double> commandMs, {
-  double syncLatencyMs = 100,
-}) => [
-  TimelineEvent('sync', _device(200 - syncLatencyMs)),
-  TimelineEvent('syncAfter', _device(210)),
-  for (final e in commandMs.entries) TimelineEvent(e.key, _device(e.value)),
-];
+/// Trilha Winscope dos quadros de [r] (BOOTTIME = tempo do vídeo; o 1º
+/// quadro em 0).
+ScreenrecordMeta metaOf(Recording r) => ScreenrecordMeta(
+  realToBootOffsetNs: _realToBoot,
+  frameBootNs: [for (final (t, _) in r) (t * 1e6).round()],
+);
+
+/// Evento do driver (REALTIME) no instante [videoMs] do vídeo.
+TimelineEvent ev(String name, double videoMs) =>
+    TimelineEvent(name, (videoMs * 1e6).round() + _realToBoot);
+
+VideoTimeline timeline(
+  Recording r,
+  Map<String, double> events, {
+  double? warmUpMs,
+}) => alignTimeline(
+  [for (final e in events.entries) ev(e.key, e.value)],
+  metaOf(r),
+  bootEvents: {if (warmUpMs != null) 'warmPress-up': (warmUpMs * 1e6).round()},
+);
 
 void main() {
   group('abertura fria esparsa', () {
     Future<OpenTiming> cold(
-      Map<String, double> ev,
+      Map<String, double> events,
       String end, {
       bool extras = false,
       InkMask? reference,
     }) async {
-      final fs = await summarize(coldOpen(extras: extras));
-      final tl = alignTimeline(events(ev), fs);
+      final r = coldOpen(extras: extras);
+      final fs = await summarize(r);
       return measureOpen(
         fs,
         kind: OpenKind.cold,
-        segment: segmentBetween(tl, 'amStart', end),
+        segment: segmentBetween(timeline(r, events), 'amStart', end),
         t: thresholds,
         reference: reference,
       );
@@ -117,159 +118,77 @@ void main() {
       expect(r.textStableMs, 500);
     });
 
+    test(
+      'janela 1 ms depois do amStart: o mapa exato não corta o início',
+      () async {
+        final r = await cold({'amStart': 1099, 'back': 9000}, 'back');
+        expect(r.valid, isTrue);
+        expect(r.startMs, 1100);
+      },
+    );
+
     test('reference com outro texto → pagina-errada', () async {
-      final ev = {'amStart': 1000.0, 'back': 9000.0};
+      final events = {'amStart': 1000.0, 'back': 9000.0};
       final outro = inkMask(
         provisionalText().at(0),
         roi,
         luminanceThreshold: inkLum,
       );
-      final r = await cold(ev, 'back', reference: outro);
+      final r = await cold(events, 'back', reference: outro);
       expect(r.valid, isFalse);
       expect(r.invalidReason, 'pagina-errada');
       final mesmo = inkMask(finalText().at(0), roi, luminanceThreshold: inkLum);
-      expect((await cold(ev, 'back', reference: mesmo)).valid, isTrue);
+      expect((await cold(events, 'back', reference: mesmo)).valid, isTrue);
     });
   });
 
-  test('dois segmentos no mesmo vídeo: fria e quente', () async {
-    final fs = await summarize([...coldOpen(), ...warmOpen()]);
-    final tl = alignTimeline(
-      events({'amStart': 1000, 'back': 9000, 'warmPress': 9980, 'stop': 16000}),
-      fs,
-    );
-    final warm = measureOpen(
-      fs,
-      kind: OpenKind.warm,
-      segment: segmentBetween(tl, 'warmPress', 'stop'),
-      t: thresholds,
-    );
-    expect(warm.valid, isTrue);
-    expect(warm.startMs, 10017);
-    expect(warm.textStableMs, closeTo(383, 1e-9));
-    expect(warm.finalMs, 10400);
-
-    final coldR = measureOpen(
-      fs,
-      kind: OpenKind.cold,
-      segment: segmentBetween(tl, 'amStart', 'back'),
-      t: thresholds,
-    );
-    expect(coldR.valid, isTrue);
-    expect(coldR.startMs, 1100);
-    expect(coldR.textStableMs, 500);
-    expect(coldR.finalMs, 1600);
-  });
-
-  group('latência variável do input de sincronia (C1)', () {
-    for (final latency in [100.0, 300.0]) {
-      test(
-        'sync com $latency ms: início perto do limite não é cortado',
-        () async {
-          final fs = await summarize([...coldOpen(), ...warmOpen()]);
-          // A janela aparece 20 ms depois do amStart, o círculo do "Abrir"
-          // 17 ms depois do warmPress e o primeiro quadro do back 20 ms depois
-          // dele: todos bem mais rápidos que a latência da sincronia.
-          final tl = alignTimeline(
-            events({
-              'amStart': 1080,
-              'back': 9080,
-              'warmPress': 10000,
-              'stop': 16000,
-            }, syncLatencyMs: latency),
-            fs,
-          );
-          expect(tl.uncertaintyMs, closeTo(latency + 10, 1e-6));
-          final coldR = measureOpen(
-            fs,
-            kind: OpenKind.cold,
-            segment: segmentBetween(tl, 'amStart', 'back'),
-            t: thresholds,
-          );
-          expect(coldR.valid, isTrue);
-          expect(coldR.startMs, 1100);
-          expect(coldR.textStableMs, 500);
-          // O quadro de 9.100 (efeito do back) não entra no segmento frio.
-          expect(coldR.finalMs, 1600);
-          final warm = measureOpen(
-            fs,
-            kind: OpenKind.warm,
-            segment: segmentBetween(tl, 'warmPress', 'stop'),
-            t: thresholds,
-          );
-          expect(warm.valid, isTrue);
-          expect(warm.startMs, 10017);
-          expect(warm.textStableMs, closeTo(383, 1e-9));
-        },
+  test(
+    'fria e quente no mesmo vídeo; a quente começa no UP do trace',
+    () async {
+      final rec = [...coldOpen(), ...warmOpen()];
+      final fs = await summarize(rec);
+      final tl = timeline(rec, {
+        'amStart': 1000,
+        'back': 9000,
+        'warmPress': 9930,
+        'stop': 16000,
+      }, warmUpMs: 10000);
+      final warm = measureOpen(
+        fs,
+        kind: OpenKind.warm,
+        segment: segmentBetween(tl, 'warmPress-up', 'stop'),
+        t: thresholds,
       );
-    }
+      expect(warm.valid, isTrue);
+      expect(warm.startMs, 10000);
+      expect(warm.textStableMs, closeTo(400, 1e-9));
+      expect(warm.finalMs, 10400);
 
-    test('fria com o fim do toque de sincronia no segmento → '
-        'inicio-ambiguo', () async {
-      final fs = await summarize(coldOpen());
-      final tl = alignTimeline(events({'amStart': 350, 'back': 9000}), fs);
-      final r = measureOpen(
+      final coldR = measureOpen(
         fs,
         kind: OpenKind.cold,
         segment: segmentBetween(tl, 'amStart', 'back'),
         t: thresholds,
       );
-      expect(r.valid, isFalse);
-      expect(r.invalidReason, 'inicio-ambiguo');
-    });
-
-    test('fria com o launcher casando a assinatura numa caixa que não é a '
-        'sync → não é inicio-ambiguo', () async {
-      // Ícone cinza-médio do launcher bem na caixa `button` (calibrada na
-      // tela do leitor): o launcher "tem toque" em `button` até a janela.
-      Screen launcher() => homeScreen()..fill(buttonBox, 160);
-      final fs = await summarize([
-        (0, launcher()),
-        (200, launcher()..touch(syncBox)),
-        (300, launcher()..touch(syncBox)),
-        (400, launcher()),
-        (1100, windowScreen()),
-        (1600, finalText()),
-      ]);
-      expect(fs[3].touchIn, {'button'});
-      final tl = alignTimeline(events({'amStart': 1000, 'back': 9000}), fs);
-      final r = measureOpen(
-        fs,
-        kind: OpenKind.cold,
-        segment: segmentBetween(tl, 'amStart', 'back'),
-        t: thresholds,
-      );
-      expect(r.invalidReason, isNull);
-      expect(r.valid, isTrue);
-      expect(r.startMs, 1100);
-      expect(r.textStableMs, 500);
-    });
-
-    test(
-      'quente com o círculo já no quadro anterior → inicio-ambiguo',
-      () async {
-        final fs = await summarize([...coldOpen(), ...warmOpen()]);
-        final r = measureOpen(
-          fs,
-          kind: OpenKind.warm,
-          segment: const Segment(10050, 16000),
-          t: thresholds,
-        );
-        expect(r.valid, isFalse);
-        expect(r.invalidReason, 'inicio-ambiguo');
-        expect(r.startMs, 10100);
-      },
-    );
-  });
+      expect(coldR.valid, isTrue);
+      expect(coldR.startMs, 1100);
+      // O quadro de 9.100 (efeito do back) não entra no segmento frio.
+      expect(coldR.finalMs, 1600);
+    },
+  );
 
   test('final sem tinta → sem-texto', () async {
-    final fs = await summarize(coldOpen().sublist(0, 5)); // até a janela
+    final rec = coldOpen().sublist(0, 2); // até a janela
+    final fs = await summarize(rec);
     expect(fs.last.tMs, 1100);
-    final tl = alignTimeline(events({'amStart': 1000, 'back': 9000}), fs);
     final r = measureOpen(
       fs,
       kind: OpenKind.cold,
-      segment: segmentBetween(tl, 'amStart', 'back'),
+      segment: segmentBetween(
+        timeline(rec, {'amStart': 1000, 'back': 9000}),
+        'amStart',
+        'back',
+      ),
       t: thresholds,
     );
     expect(r.valid, isFalse);
@@ -277,17 +196,19 @@ void main() {
     expect(r.textStableMs, isNull);
   });
 
-  test('segmento sem quadro de início → sem-inicio', () async {
+  test('segmento sem quadro → sem-inicio', () async {
     final fs = await summarize(coldOpen());
-    final r = measureOpen(
-      fs,
-      kind: OpenKind.warm,
-      segment: const Segment(1000, 9000),
-      t: thresholds,
-    );
-    expect(r.valid, isFalse);
-    expect(r.invalidReason, 'sem-inicio');
-    expect(r.startMs, isNull);
+    for (final kind in OpenKind.values) {
+      final r = measureOpen(
+        fs,
+        kind: kind,
+        segment: const Segment(2000, 9000),
+        t: thresholds,
+      );
+      expect(r.valid, isFalse);
+      expect(r.invalidReason, 'sem-inicio');
+      expect(r.startMs, isNull);
+    }
   });
 
   group('evaluateKnownDelay', () {
@@ -318,8 +239,7 @@ void main() {
     final lines = framesCsv(fs, fin).trimRight().split('\n');
     expect(lines.first, 't_ms,changed,ink_fraction,iou_final,touch');
     expect(lines.length, fs.length + 1);
-    expect(lines[2], startsWith('200.000,1,0.'));
-    expect(lines[2], endsWith(',sync'));
+    expect(lines[2], startsWith('1100.000,1,0.'));
     expect(lines.last, startsWith('1600.000,1,'));
     expect(lines.last, contains(',1.0000,'));
   });

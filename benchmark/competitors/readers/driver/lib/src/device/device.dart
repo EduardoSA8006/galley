@@ -2,14 +2,14 @@
 //
 // Toda ação devolve o instante do relógio do aparelho (`date +%s%N` na mesma
 // chamada de `adb shell`, logo antes da ação), que vira `TimelineEvent`. O
-// toque de sincronia grava também o instante **depois** da injeção
-// (`syncAfter`, obrigatório no `alignTimeline`).
+// mapa para o vídeo vem da trilha Winscope do MP4, e o instante exato de cada
+// toque, do trace só-`input` (sonda do toque).
 
 import 'dart:async';
 import 'dart:math' as math;
 
 import '../analysis/ink.dart' show Rect;
-import '../analysis/timeline.dart' show TimelineEvent, alignmentMarginMs;
+import '../analysis/timeline.dart' show TimelineEvent, frameMs;
 import 'adb.dart';
 
 /// Relógio do driver (F14): toda espera recebe um, para os testes não
@@ -116,38 +116,11 @@ final class Battery {
 /// `am start -W`: instante antes da ação e o `TotalTime` informado.
 typedef AmStart = ({int deviceNs, int amStartTotalMs});
 
-/// Instantes antes (`sync`) e depois (`syncAfter`) do toque de sincronia.
-final class SyncStamp {
-  const SyncStamp(this.beforeNs, this.afterNs);
-
-  final int beforeNs;
-  final int afterNs;
-
-  /// Largura do intervalo em que a injeção caiu (= `uncertaintyMs` do
-  /// `VideoTimeline`).
-  double get uncertaintyMs => (afterNs - beforeNs) / 1e6;
-
-  List<TimelineEvent> get events => [
-    TimelineEvent('sync', beforeNs),
-    TimelineEvent('syncAfter', afterNs),
-  ];
-
-  /// Pausa mínima entre o fim do toque de sincronia e a ação seguinte
-  /// (`amStart`): maior que a incerteza + 2 quadros (`alignmentMarginMs`), com
-  /// [slackMs] de folga. Sem ela, o limite inferior do segmento seguinte
-  /// (`toVideoMs − margem`) poderia cair antes do próprio toque.
-  Duration pauseAfter({int slackMs = 200}) => Duration(
-    milliseconds: (uncertaintyMs + alignmentMarginMs).ceil() + slackMs,
-  );
-
-  /// Tempo mínimo de tela parada antes de `back`/`stop`: o quadro final
-  /// estável precisa de `stableHoldMs` sem mudança dentro do segmento, que o
-  /// alinhamento conservador encurta em até incerteza + 2 quadros.
-  Duration holdBeforeEnd(int stableHoldMs, {int slackMs = 200}) => Duration(
-    milliseconds:
-        stableHoldMs + (uncertaintyMs + alignmentMarginMs).ceil() + slackMs,
-  );
-}
+/// Tempo mínimo de tela parada antes de `back`/`stop`: o quadro final
+/// estável precisa de `stableHoldMs` sem mudança dentro do segmento, mais 2
+/// quadros de quantização do vídeo esparso e [slackMs] de folga.
+Duration holdBeforeEnd(int stableHoldMs, {int slackMs = 200}) =>
+    Duration(milliseconds: stableHoldMs + (2 * frameMs).ceil() + slackMs);
 
 /// Argumentos do `gestures.sh`.
 final class GestureScriptArgs {
@@ -236,9 +209,6 @@ abstract interface class Device {
 
   /// Pressão parada (`input swipe x y x y ms`) → instante antes.
   Future<int> press(int x, int y, {int ms = 80});
-
-  /// [press] com o instante também depois da injeção (toque de sincronia).
-  Future<SyncStamp> syncPress(int x, int y, {int ms = 80});
 
   Future<int> back();
   Future<int?> pid(String pkg);
@@ -504,16 +474,6 @@ final class AdbDevice implements Device {
   @override
   Future<int> press(int x, int y, {int ms = 80}) async =>
       parseDeviceNs(await adb.shell('$_now; input swipe $x $y $x $y $ms'));
-
-  @override
-  Future<SyncStamp> syncPress(int x, int y, {int ms = 80}) async {
-    final out = await adb.shell('$_now; input swipe $x $y $x $y $ms; $_now');
-    final ns = parseAllDeviceNs(out);
-    if (ns.length != 2) {
-      throw FormatException('toque de sincronia sem os dois instantes', out);
-    }
-    return SyncStamp(ns[0], ns[1]);
-  }
 
   @override
   Future<int> back() async =>

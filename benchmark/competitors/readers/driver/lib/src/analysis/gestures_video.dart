@@ -1,12 +1,12 @@
 // Latência de virada e de rolagem medida no vídeo (spec §10.3).
 //
-// Os gestos vêm da linha do tempo (`gesture-<i>`, gravados pelo `gestures.sh`
-// antes de cada `input swipe` e convertidos para o tempo do vídeo pelo limite
-// inferior do deslocamento, `VideoTimeline.toVideoMs`). Como na abertura
-// (Task 8), o alinhamento só posiciona as janelas; as medidas são de quadro a
-// quadro, e o que não dá para medir sem viés nunca é encurtado em silêncio:
-// fica marcado no gesto (assentamento censurado, resposta perdida) ou, quando
-// compromete a sequência inteira, invalida a execução (`StateError`).
+// O DOWN e o UP de cada gesto vêm do trace só-`input` (instante exato da
+// injeção no InputDispatcher, `input_touches.dart`), convertidos para o tempo
+// do vídeo pela trilha Winscope do MP4 (`VideoTimeline`, exato em µs). As
+// medidas são de quadro a quadro, e o que não dá para medir sem viés nunca é
+// encurtado em silêncio: fica marcado no gesto (assentamento censurado,
+// resposta perdida, contaminação) ou, quando compromete a sequência inteira,
+// invalida a execução (`StateError`).
 //
 // O vídeo é esparso (o `screenrecord` só emite quadro quando a tela muda):
 // intervalo sem quadro = tela parada.
@@ -15,32 +15,25 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../config/campaign_config.dart';
-import 'timeline.dart';
 import 'video_frames.dart';
 
 /// Deslocamento máximo procurado por vsync entre dois quadros consecutivos da
 /// rolagem (escala com os vsyncs de uma lacuna do vídeo).
 const int maxScrollShiftPx = 200;
 
-/// Folga do `up` observado além da duração do roteiro: um par com/sem
-/// `gestureEnd` fora de `[down + roteiro / 2, down + roteiro + folga]` não é o
-/// fim do dedo (ex.: a sombra de um page-flip passando pela caixa).
-const double upSlackMs = 100;
+/// DOWN e UP de um gesto no tempo do vídeo (ms), vindos do trace.
+typedef GestureTouchMs = ({double downMs, double upMs});
 
-/// Medidas de um gesto. Tempos absolutos ([eventMs], [downMs], [upMs],
-/// [windowEndMs]) no tempo do vídeo; [responseMs] e [settleMs] são durações.
+/// Medidas de um gesto. Tempos absolutos ([downMs], [upMs], [windowEndMs])
+/// no tempo do vídeo; [responseMs] e [settleMs] são durações.
 final class GestureTiming {
   const GestureTiming({
     required this.index,
-    required this.eventMs,
     required this.downMs,
-    required this.downFromTimeline,
     required this.responseMs,
-    required this.responseSource,
     required this.responseLost,
     required this.responseContaminated,
     required this.upMs,
-    required this.upFromScript,
     required this.settleMs,
     required this.settleCensored,
     required this.videoDropped,
@@ -49,24 +42,15 @@ final class GestureTiming {
     this.scrollPx,
   });
 
-  /// Posição do gesto na sequência, a partir de 1 (o `i` de `gesture-<i>`).
+  /// Posição do gesto na sequência, a partir de 1 (`gesture-<index − 1>`).
   final int index;
 
-  /// Evento `gesture-<i>` no tempo do vídeo (limite inferior).
-  final double eventMs;
-
-  /// Quadro do círculo na caixa `gestureStart` (`ACTION_DOWN`); com
-  /// `touchOverText: false`, o próprio [eventMs] ([downFromTimeline]).
+  /// Injeção do DOWN (trace), no tempo do vídeo: o início da resposta.
   final double downMs;
-  final bool downFromTimeline;
 
   /// Do [downMs] ao primeiro quadro que muda a ROI fora da faixa do gesto;
-  /// `null` quando [responseSource] é `perfetto` ou com [responseLost].
+  /// `null` com [responseLost].
   final double? responseMs;
-
-  /// `video` ou `perfetto` (o `turn-response` sai do `analyzeGesture` da
-  /// Task 11 quando o círculo não se separa do texto).
-  final String responseSource;
 
   /// Nenhuma mudança fora da faixa na janela do gesto (virada ou rolagem
   /// perdida, ou resposta depois do gesto seguinte). O gesto fica fora de
@@ -80,11 +64,8 @@ final class GestureTiming {
   /// resposta. Não conta para `maxLostGestureFraction`.
   final bool responseContaminated;
 
-  /// Primeiro quadro sem o círculo na caixa `gestureEnd` depois de um com ele
-  /// (`ACTION_UP`), dentro do intervalo plausível; senão `downMs + duração do
-  /// roteiro` ([upFromScript]).
+  /// Injeção do UP (trace), no tempo do vídeo: o início do assentamento.
   final double upMs;
-  final bool upFromScript;
 
   /// Do [upMs] ao último quadro que muda a ROI antes de `settleQuietMs`
   /// parados (≥ 0). Com [settleCensored], a animação não parou dentro da
@@ -98,9 +79,8 @@ final class GestureTiming {
   /// [responseLost].
   final int? videoDropped;
 
-  /// Fim da janela do gesto: o `down` observado do gesto seguinte
-  /// ([windowEndFromNextDown]) ou o limite conservador
-  /// (`próximo evento` ou `stop`, menos `alignmentMarginMs`).
+  /// Fim da janela do gesto: o DOWN do gesto seguinte
+  /// ([windowEndFromNextDown]) ou, no último, o `stop`.
   final double windowEndMs;
   final bool windowEndFromNextDown;
 
@@ -111,15 +91,11 @@ final class GestureTiming {
 
   Map<String, Object?> toJson() => {
     'index': index,
-    'eventMs': eventMs,
     'downMs': downMs,
-    'downFromTimeline': downFromTimeline,
     'responseMs': responseMs,
-    'responseSource': responseSource,
     'responseLost': responseLost,
     'responseContaminated': responseContaminated,
     'upMs': upMs,
-    'upFromScript': upFromScript,
     'settleMs': settleMs,
     'settleCensored': settleCensored,
     'videoDropped': videoDropped,
@@ -129,41 +105,22 @@ final class GestureTiming {
   };
 }
 
-/// Mede cada gesto de [fs] (o vídeo inteiro, em ordem de tempo).
+/// Mede cada gesto de [fs] (o vídeo inteiro, em ordem de tempo) a partir dos
+/// toques do trace ([touches], em ordem, no tempo do vídeo).
 ///
-/// Janelas:
-/// - busca do `down` do gesto *i*: `[evento − 1 quadro, próximo evento −
-///   alignmentMarginMs)` (o último até `stopMs − alignmentMarginMs`). O efeito
-///   de uma ação nunca aparece antes do seu evento (limite inferior do
-///   deslocamento), então essa janela só contém o toque deste gesto. Ela
-///   cobre a janela inteira, não só `evento + 100 ms`: o `input` leva
-///   100–300 ms (spec §10.1) para injetar o toque.
-/// - medida do gesto *i* (resposta, `up`, assentamento): do `down` até o
-///   `down` **observado** do gesto seguinte (com [touchOverText]); sem ele (o
-///   último gesto, ou sem [touchOverText]) até o limite conservador acima. O
-///   limite conservador tira `s + latência` (≈ 100–600 ms) do intervalo entre
-///   gestos, o que penalizaria as animações longas.
+/// Janela do gesto *i*: do DOWN dele ao DOWN do seguinte (o último, até
+/// [stopMs]). O mapa vídeo ↔ aparelho é exato, então a janela não perde
+/// nada por incerteza de alinhamento.
 ///
 /// Por gesto:
-/// - `down`: com [touchOverText], primeiro quadro da busca com
-///   `'gestureStart'` em `touchIn`; o quadro anterior (no vídeo inteiro) não
-///   pode já ter o círculo ali (o toque começou antes da janela) →
-///   `StateError('toque-ambiguo: i')`; sem o círculo →
-///   `StateError('toque-nao-visto: i')`. Sem [touchOverText], o círculo não
-///   se separa do texto: `down = evento` (`downFromTimeline`),
-///   `responseMs = null`, `responseSource = 'perfetto'`, e as caixas de toque
-///   são ignoradas (também no `up`).
-/// - resposta: primeiro quadro com `changedOutsideBand` depois do `down` que
-///   **começa** uma mudança: se uma mudança fora da faixa já corria no `down`
-///   (a anterior a menos de `animationGapMs`), os quadros dela, encadeados com
-///   intervalos `< animationGapMs`, não são resposta. Nenhum quadro assim na
-///   janela → `responseLost` (o gesto fica sem medidas, a execução segue).
+/// - resposta: primeiro quadro com `changedOutsideBand` depois do DOWN que
+///   **começa** uma mudança: se uma mudança fora da faixa já corria no DOWN
+///   (a anterior a menos de `animationGapMs`), os quadros dela, encadeados
+///   com intervalos `< animationGapMs`, não são resposta. Nenhum quadro assim
+///   na janela → `responseLost` (o gesto fica sem medidas, a execução segue).
 /// - `responseContaminated`: algum quadro `changed` em
 ///   `[down − settleQuietMs, down)` (a ROI ainda mudava: o gesto anterior não
 ///   assentou), ou o gesto anterior `responseLost`.
-/// - `up`: primeiro quadro sem `'gestureEnd'` depois de um com ele, aceito
-///   só em `[down + roteiro / 2, down + roteiro + upSlackMs]`; senão
-///   `down + scriptedDurationMs` (`upFromScript`).
 /// - assentamento: a partir do quadro da resposta, os quadros `changed`
 ///   encadeados até um intervalo de `settleQuietMs` parados contado a partir
 ///   de `max(última mudança, up)` (mudanças com o dedo ainda na tela sempre
@@ -176,30 +133,29 @@ final class GestureTiming {
 ///   quadro anterior à resposta ao da última mudança, do melhor deslocamento
 ///   do `rowProfile` em `±maxScrollShiftPx × max(1, round(Δ / vsyncMs))`.
 ///
-/// Execução inválida (`StateError`): número de eventos diferente de
+/// Execução inválida (`StateError`): número de toques diferente de
 /// [expectedGestures] → `gestos: <n> de <expectedGestures>`; gestos com
 /// `responseLost` acima de `t.maxLostGestureFraction` →
 /// `respostas-perdidas: <k> de <n>`.
 List<GestureTiming> measureGestures(
   List<FrameSummary> fs, {
-  required List<double> gestureEventsMs,
+  required List<GestureTouchMs> touches,
   required int expectedGestures,
   required Thresholds t,
   required bool vertical,
-  required double scriptedDurationMs,
-  required bool touchOverText,
   required double stopMs,
 }) {
-  final n = gestureEventsMs.length;
+  final n = touches.length;
   if (n != expectedGestures) {
     throw StateError('gestos: $n de $expectedGestures');
   }
-  for (var i = 1; i < n; i++) {
-    if (gestureEventsMs[i] <= gestureEventsMs[i - 1]) {
-      throw ArgumentError('eventos de gesto fora de ordem: $gestureEventsMs');
+  for (var i = 0; i < n; i++) {
+    if (touches[i].upMs < touches[i].downMs ||
+        (i > 0 && touches[i].downMs <= touches[i - 1].downMs)) {
+      throw ArgumentError('toques fora de ordem: $touches');
     }
   }
-  if (n > 0 && stopMs <= gestureEventsMs.last) {
+  if (n > 0 && stopMs <= touches.last.downMs) {
     throw ArgumentError('stop ($stopMs) antes do último gesto');
   }
 
@@ -210,57 +166,13 @@ List<GestureTiming> measureGestures(
     return [for (var k = first; k < fs.length && fs[k].tMs < to; k++) k];
   }
 
-  double conservativeEnd(int i) =>
-      (i + 1 < n ? gestureEventsMs[i + 1] : stopMs) - alignmentMarginMs;
-
-  // 1ª passada: os `down` (precisam todos existir antes das janelas).
-  final downs = <double>[];
-  for (var i = 0; i < n; i++) {
-    final event = gestureEventsMs[i];
-    if (!touchOverText) {
-      downs.add(event);
-      continue;
-    }
-    final search = framesIn(event - frameMs, conservativeEnd(i));
-    final k = search.firstWhere(
-      (k) => fs[k].touchIn.contains('gestureStart'),
-      orElse: () => -1,
-    );
-    if (k < 0) throw StateError('toque-nao-visto: ${i + 1}');
-    if (k > 0 && fs[k - 1].touchIn.contains('gestureStart')) {
-      throw StateError('toque-ambiguo: ${i + 1}');
-    }
-    downs.add(fs[k].tMs);
-  }
-
   final out = <GestureTiming>[];
   for (var i = 0; i < n; i++) {
-    final down = downs[i];
-    final fromNextDown = touchOverText && i + 1 < n;
-    final winEnd = fromNextDown ? downs[i + 1] : conservativeEnd(i);
+    final down = touches[i].downMs;
+    final up = touches[i].upMs;
+    final fromNextDown = i + 1 < n;
+    final winEnd = fromNextDown ? touches[i + 1].downMs : stopMs;
     final win = framesIn(down, winEnd);
-
-    // ACTION_UP.
-    double? seenUp;
-    if (touchOverText) {
-      var sawEnd = false;
-      for (final k in win) {
-        if (fs[k].tMs <= down) continue;
-        final has = fs[k].touchIn.contains('gestureEnd');
-        if (has) {
-          sawEnd = true;
-        } else if (sawEnd) {
-          seenUp = fs[k].tMs;
-          break;
-        }
-      }
-      if (seenUp != null &&
-          (seenUp < down + scriptedDurationMs / 2 ||
-              seenUp > down + scriptedDurationMs + upSlackMs)) {
-        seenUp = null;
-      }
-    }
-    final up = seenUp ?? down + scriptedDurationMs;
 
     GestureTiming timing({
       double? responseMs,
@@ -272,15 +184,11 @@ List<GestureTiming> measureGestures(
       int? scroll,
     }) => GestureTiming(
       index: i + 1,
-      eventMs: gestureEventsMs[i],
       downMs: down,
-      downFromTimeline: !touchOverText,
-      responseMs: touchOverText ? responseMs : null,
-      responseSource: touchOverText ? 'video' : 'perfetto',
+      responseMs: responseMs,
       responseLost: lost,
       responseContaminated: contaminated,
       upMs: up,
-      upFromScript: seenUp == null,
       settleMs: settleMs,
       settleCensored: censored,
       videoDropped: dropped,

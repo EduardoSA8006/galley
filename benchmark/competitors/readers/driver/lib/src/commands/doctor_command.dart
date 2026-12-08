@@ -10,7 +10,11 @@ import '../data/campaign_info.dart';
 import '../device/conditions.dart';
 import '../device/device.dart';
 import '../device/thermal_gate.dart';
+import '../analysis/input_touches.dart';
+import '../analysis/trace_processor.dart' show loadPerfettoSql;
 import '../paths.dart';
+import '../run/run_analysis.dart' show MediaSource;
+import '../run/runner.dart' show defaultMedia;
 import 'campaign_command.dart' show expectedDevice;
 import 'command_failure.dart';
 import 'device_options.dart';
@@ -128,6 +132,19 @@ final class DoctorCommand extends Command<int> {
       tools: _tools ?? (t) => defaultToolCheck(t, readers),
       clock: _clock,
       restMinutes: int.parse(args['rest-minutes'] as String),
+      // Com aparelho injetado (testes) o probe não roda: ele lê os
+      // arquivos puxados de verdade.
+      mediaProbe: _device != null
+          ? null
+          : (d) => probeVideoAndInput(
+              d,
+              readersDir: readers,
+              media: defaultMedia(
+                CampaignConfig.load(p.join(readers, 'campaign.yaml')),
+                readers,
+              ),
+              clock: _clock,
+            ),
       say: stdout.writeln,
     );
     return out.failures.isEmpty ? 0 : 1;
@@ -247,6 +264,7 @@ Future<DoctorOutcome> runDoctor({
   required Clock clock,
   int restMinutes = 0,
   SettingsPlan plan = SettingsPlan.campaign,
+  Future<List<String>> Function(Device d)? mediaProbe,
   void Function(String) say = _quiet,
 }) async {
   final infoPath = p.join(campaignDir, 'campaign.json');
@@ -347,6 +365,7 @@ Future<DoctorOutcome> runDoctor({
       conditions: conditions,
       failures: failures,
       warnings: warnings,
+      mediaProbe: mediaProbe,
       say: say,
     );
   } finally {
@@ -374,6 +393,7 @@ Future<DoctorOutcome> _afterApply({
   required Map<String, Object?> conditions,
   required List<String> failures,
   required List<String> warnings,
+  required Future<List<String>> Function(Device d)? mediaProbe,
   required void Function(String) say,
 }) async {
   final notApplied = await settingsDifferingFrom(d, {
@@ -456,6 +476,11 @@ Future<DoctorOutcome> _afterApply({
     );
   }
 
+  // Pré-condições do método de medida (sonda do toque): MP4 com a trilha
+  // Winscope e trace com os eventos de entrada.
+  final probe = mediaProbe == null ? const <String>[] : await mediaProbe(d);
+  failures.addAll(probe);
+
   RestBaseline? restBaseline;
   if (restMinutes > 0) {
     say('Medindo o repouso por $restMinutes min…');
@@ -487,6 +512,9 @@ Future<DoctorOutcome> _afterApply({
     'restCpuFreq': restFreq,
     restScalingMaxFreqKey: rest.scalingMaxFreqKhz,
     'homeStatic': homeStatic,
+    'mediaProbe': mediaProbe == null
+        ? 'não rodou'
+        : (probe.isEmpty ? 'ok' : probe),
     'files': 'sessions/$n/',
   };
   _writeJson(p.join(dir, 'doctor.json'), {
@@ -529,6 +557,46 @@ Future<DoctorOutcome> _afterApply({
 }
 
 void _quiet(String _) {}
+
+/// Grava 2 s de vídeo com o Perfetto só-`input` e um `KEYCODE_HOME` (já na
+/// tela inicial: não muda nada) e confere as pré-condições do método: o MP4
+/// tem a trilha Winscope e o trace tem eventos de entrada. Devolve as falhas.
+Future<List<String>> probeVideoAndInput(
+  Device d, {
+  required String readersDir,
+  required MediaSource media,
+  required Clock clock,
+}) async {
+  final tmp = Directory.systemTemp.createTempSync('bench_probe');
+  final out = <String>[];
+  try {
+    await d.startPerfetto(
+      p.join(readersDir, 'perfetto', 'input_only.pbtxt'),
+      'doctor-probe',
+    );
+    await clock.delay(const Duration(milliseconds: 500));
+    await d.startScreenrecord('doctor-probe');
+    await clock.delay(const Duration(milliseconds: 800));
+    await d.shell('input keyevent KEYCODE_HOME');
+    await clock.delay(const Duration(milliseconds: 800));
+    final video = (await d.stopScreenrecord(tmp.path)).file;
+    final trace = (await d.stopPerfetto(tmp.path)).file;
+    try {
+      await media.screenrecordMeta(video);
+    } on FormatException catch (e) {
+      out.add('MP4 do screenrecord sem a trilha Winscope (${e.message})');
+    }
+    final rows = parseInjections(
+      await media.query(trace, loadPerfettoSql('input_inject.sql')),
+    );
+    if (rows.isEmpty) {
+      out.add('trace só-input sem eventos de entrada (atrace input)');
+    }
+  } finally {
+    tmp.deleteSync(recursive: true);
+  }
+  return out;
+}
 
 /// Resultado do [runRestore].
 final class RestoreDiff {

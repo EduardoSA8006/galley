@@ -1,10 +1,15 @@
 // Dublê do `ffmpeg`/`trace_processor_shell` para os testes do orquestrador:
-// sintetiza os quadros do vídeo e os CSVs do trace a partir da linha do tempo
-// gravada pela própria execução (`raw/<run_id>.events.json`), como um
-// aparelho bem-comportado mostraria.
+// sintetiza os quadros do vídeo, a trilha Winscope do MP4 e os CSVs do trace
+// a partir da linha do tempo gravada pela própria execução
+// (`raw/<run_id>.events.json`), como um aparelho bem-comportado mostraria.
+//
+// Relógios: o driver grava REALTIME; o vídeo (trilha Winscope) e o trace
+// usam BOOTTIME = REALTIME − [realToBootNs] (≠ 0, para exercitar a
+// conversão).
 
 import 'dart:typed_data';
 
+import 'package:galley_bench_readers/src/analysis/screenrecord_meta.dart';
 import 'package:galley_bench_readers/src/analysis/timeline.dart';
 import 'package:galley_bench_readers/src/analysis/video_frames.dart';
 import 'package:galley_bench_readers/src/config/campaign_config.dart';
@@ -12,6 +17,10 @@ import 'package:galley_bench_readers/src/run/run_analysis.dart';
 import 'package:galley_bench_readers/src/run/scenarios.dart';
 
 const double _vsync = 16.67;
+const int _ms = 1000000;
+
+/// REALTIME − BOOTTIME do aparelho falso.
+const int realToBootNs = 7000 * _ms;
 
 InkMask _mask(bool text) {
   const w = 8, h = 8;
@@ -39,20 +48,22 @@ FrameSummary _f(
   bool outsideBars = true,
   bool outsideBand = false,
   bool text = false,
-  Set<String> touch = const {},
 }) => FrameSummary(
   tMs: t,
   changed: changed,
   changedOutsideBars: outsideBars,
   changedOutsideBand: outsideBand,
   ink: text ? _text : _blank,
-  touchIn: touch,
+  touchIn: const {},
 );
 
 /// [MediaSource] sintético.
 final class FakeMedia implements MediaSource {
-  /// Execuções cujo vídeo não mostra o toque de sincronia.
-  final Set<String> noSync = {};
+  /// Execuções cujo MP4 não tem a trilha Winscope.
+  final Set<String> noWinscope = {};
+
+  /// Execuções cujo trace não tem nenhum evento injetado.
+  final Set<String> noInput = {};
 
   /// SQL de cada consulta, em ordem.
   final List<String> queries = [];
@@ -67,18 +78,12 @@ final class FakeMedia implements MediaSource {
     path.replaceAll(RegExp(r'\.(mp4|pftrace)$'), '.events.json'),
   );
 
-  @override
-  Future<List<FrameSummary>> frames(
-    String video,
-    AnalysisGeometry g,
-    Thresholds t, {
-    required int inkLuminance,
-    required TouchSignature touch,
-  }) async {
-    videos.add(video);
-    final o = _outcome(video);
+  static int _boot(TimelineEvent e) => e.deviceNs - realToBootNs;
+
+  /// Quadros do vídeo (tempo relativo ao `record`).
+  static List<FrameSummary> _frames(RunOutcome o) {
     final ev = o.events;
-    final origin = ev.first.deviceNs;
+    final origin = ev.firstWhere((e) => e.name == 'record').deviceNs;
     double? ms(String name) {
       for (final e in ev) {
         if (e.name == name) return (e.deviceNs - origin) / 1e6;
@@ -89,12 +94,6 @@ final class FakeMedia implements MediaSource {
     final text = o.host != baselineHostId;
     final gestures = o.gestureKind != null;
     final out = <FrameSummary>[_f(0, text: gestures)];
-    final sync = ms('syncAfter');
-    if (sync != null && !noSync.contains(_id(video))) {
-      out
-        ..add(_f(sync + 20, text: gestures, touch: const {'sync'}))
-        ..add(_f(sync + 100, text: gestures));
-    }
     final am = ms('amStart');
     if (am != null && !gestures) {
       out
@@ -103,29 +102,43 @@ final class FakeMedia implements MediaSource {
     }
     final back = ms('back');
     if (back != null) out.add(_f(back + 100));
+    // Abertura quente: o UP injetado vem a +150 ms; o texto, a +250.
     final warm = ms('warmPress');
-    if (warm != null) {
-      out
-        ..add(_f(warm + 40, touch: const {'button'}))
-        ..add(_f(warm + 120, text: text));
-    }
+    if (warm != null) out.add(_f(warm + 250, text: text));
     for (final e in ev) {
       if (!e.name.startsWith('gesture-')) continue;
+      // DOWN injetado a +60 ms; o conteúdo desliza de +90 a +240.
       final s = (e.deviceNs - origin) / 1e6 + 40;
-      out.add(_f(s + _vsync, text: true, touch: const {'gestureStart'}));
       for (var k = 0; k < 10; k++) {
-        out.add(
-          _f(
-            s + 50 + k * _vsync,
-            text: true,
-            outsideBand: true,
-            touch: k == 5 || k == 6 ? const {'gestureEnd'} : const {},
-          ),
-        );
+        out.add(_f(s + 50 + k * _vsync, text: true, outsideBand: true));
       }
     }
     out.sort((a, b) => a.tMs.compareTo(b.tMs));
     return out;
+  }
+
+  @override
+  Future<List<FrameSummary>> frames(
+    String video,
+    AnalysisGeometry g,
+    Thresholds t, {
+    required int inkLuminance,
+  }) async {
+    videos.add(video);
+    return _frames(_outcome(video));
+  }
+
+  @override
+  Future<ScreenrecordMeta> screenrecordMeta(String video) async {
+    if (noWinscope.contains(_id(video))) {
+      throw const FormatException('$noWinscopeReason: sem assinatura');
+    }
+    final o = _outcome(video);
+    final origin = _boot(o.events.firstWhere((e) => e.name == 'record'));
+    return ScreenrecordMeta(
+      realToBootOffsetNs: realToBootNs,
+      frameBootNs: [for (final f in _frames(o)) origin + (f.tMs * 1e6).round()],
+    );
   }
 
   @override
@@ -144,34 +157,46 @@ final class FakeMedia implements MediaSource {
       for (final e in o.events)
         if (e.name.startsWith('gesture-')) e,
     ];
-    const ms = 1000000;
     if (sql.contains('clock_snapshot')) {
+      const real = 1764800000000000000;
       return 'snapshot_id,clock_id,clock_name,clock_value,ts\n'
-          '1,1,REALTIME,0,0\n';
+          '1,1,REALTIME,$real,${real - realToBootNs}\n';
+    }
+    if (sql.contains('interceptMotionBeforeQueueing')) {
+      final rows = <String>[];
+      if (!noInput.contains(_id(trace))) {
+        for (final e in o.events) {
+          final b = _boot(e);
+          if (e.name == 'warmPress') {
+            rows
+              ..add('${b + 60 * _ms},motion')
+              ..add('${b + 150 * _ms},motion');
+          } else if (e.name.startsWith('gesture-')) {
+            for (final d in [60, 110, 160, 210]) {
+              rows.add('${b + d * _ms},motion');
+            }
+          } else if (e.name == 'back') {
+            rows.add('${b + 60 * _ms},queue');
+          }
+        }
+      }
+      return 'ts,kind\n${rows.join('\n')}\n';
     }
     if (sql.contains("'gesture-")) {
       return 'ts,dur,name\n'
-          '${[for (final g in gestures) '${g.deviceNs},$ms,${g.name}'].join('\n')}\n';
-    }
-    if (sql.contains('deliverInputEvent')) {
-      return 'ts\n${[
-        for (final g in gestures) ...[g.deviceNs + 30 * ms, g.deviceNs + 60 * ms, g.deviceNs + 150 * ms],
-      ].join('\n')}\n';
+          '${[for (final g in gestures) '${_boot(g)},$_ms,${g.name}'].join('\n')}\n';
     }
     final ft = sql.contains('actual_frame_timeline_slice');
     if (ft || sql.contains('BufferTX')) {
       final starts = gestures.isEmpty
-          ? [
-              o.events.firstWhere((e) => e.name == 'amStart').deviceNs +
-                  300 * ms,
-            ]
-          : [for (final g in gestures) g.deviceNs + 70 * ms];
+          ? [_boot(o.events.firstWhere((e) => e.name == 'amStart')) + 300 * _ms]
+          : [for (final g in gestures) _boot(g) + 70 * _ms];
       final rows = <String>[];
       for (final s in starts) {
         var t = s;
         for (var k = 0; k < 12; k++) {
           // Uma lacuna de 2 vsyncs por gesto: 1 quadro perdido.
-          t += ((k == 6 ? 2 : 1) * _vsync * ms).round();
+          t += ((k == 6 ? 2 : 1) * _vsync * _ms).round();
           rows.add(
             ft
                 ? '$t,SurfaceView[$pkg]#0,On-time Present,None'

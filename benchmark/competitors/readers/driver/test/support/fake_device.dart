@@ -187,13 +187,6 @@ final class FakeDevice implements Device {
   }
 
   @override
-  Future<SyncStamp> syncPress(int x, int y, {int ms = 80}) async {
-    final before = nextNs();
-    log.add('input swipe $x $y $x $y $ms');
-    return SyncStamp(before, nextNs());
-  }
-
-  @override
   Future<int> back() async {
     final ns = nextNs();
     log.add('input keyevent 4');

@@ -2,12 +2,14 @@
 // os brutos ([RunOutcome]); a medida sai do `run_analysis.dart`, igual no
 // `run` e no `analyze`.
 //
-// Toda ação grava o instante do relógio do aparelho (`TimelineEvent`). Os
-// tempos de espera seguem as primitivas da Task 16: pausa depois do toque de
-// sincronia (`SyncStamp.pauseAfter`), tela parada antes de `back`/`stop`
-// (`SyncStamp.holdBeforeEnd`) e espera de página estável antes de cada gesto
-// (`waitStable`, registrada em `stableWaits`, nunca durante a janela medida de
-// um gesto: a primeira leitura só vem `cadenceMs` depois do swipe).
+// Toda ação grava o REALTIME do aparelho (`TimelineEvent`). Nas execuções
+// com vídeo (A, C, E-video) roda junto um Perfetto só-`input`
+// (`input_only.pbtxt`): o MP4 traz o BOOTTIME de cada quadro (trilha
+// Winscope) e o trace, o instante exato de cada toque injetado (sonda do
+// toque); não há toque de sincronia. Esperas: tela parada antes de
+// `back`/`stop` (`holdBeforeEnd`) e página estável antes de cada gesto
+// (`waitStable`, registrada em `stableWaits`, nunca durante a janela medida
+// de um gesto: a primeira leitura só vem `cadenceMs` depois do swipe).
 
 import 'dart:convert';
 import 'dart:io';
@@ -426,31 +428,52 @@ void _checkPids(RunOutcome o) {
   }
 }
 
-/// Grava em [RunOutcome.video] e garante o `stopScreenrecord` mesmo com erro.
+/// Grava o vídeo ([RunOutcome.video]) com o Perfetto só-`input`
+/// ([RunOutcome.trace]) e garante os dois `stop` mesmo com erro. O Perfetto
+/// começa antes e para depois do vídeo, para cobrir todos os toques.
 Future<void> _recording(
   Device d,
   RunContext c,
   RunOutcome o,
   Future<void> Function() body,
 ) async {
-  o.event('record', await d.startScreenrecord(c.runId));
-  var stopped = false;
-  Future<void> stop() async {
-    if (stopped) return;
-    stopped = true;
+  o.event(
+    'perfetto',
+    await d.startPerfetto(p.join(c.perfettoDir, 'input_only.pbtxt'), c.runId),
+  );
+  var traceStopped = false;
+  var videoStopped = false;
+  Future<void> stopVideo() async {
+    if (videoStopped) return;
+    videoStopped = true;
     final r = await d.stopScreenrecord(c.rawDir);
     o.event('stop', r.deviceNs);
     o.video = _moveRaw(r.file, c.rawDir, '${c.runId}.mp4');
   }
 
+  Future<void> stopTrace() async {
+    if (traceStopped) return;
+    traceStopped = true;
+    final r = await d.stopPerfetto(c.rawDir);
+    o.trace = _moveRaw(r.file, c.rawDir, '${c.runId}.pftrace');
+  }
+
   try {
-    await body();
-    final hold = o.extra['holdEndMs'] as int?;
-    if (hold != null) await c.clock.delay(Duration(milliseconds: hold));
-    o.pidsEnd = await _pid(d, c);
-    await stop();
+    await c.clock.delay(const Duration(milliseconds: 500));
+    o.event('record', await d.startScreenrecord(c.runId));
+    try {
+      await c.clock.delay(const Duration(milliseconds: 500));
+      await body();
+      final hold = o.extra['holdEndMs'] as int?;
+      if (hold != null) await c.clock.delay(Duration(milliseconds: hold));
+      o.pidsEnd = await _pid(d, c);
+      await stopVideo();
+    } finally {
+      if (!videoStopped) await stopVideo();
+    }
+    await stopTrace();
   } finally {
-    if (!stopped) await stop();
+    if (!traceStopped) await stopTrace();
   }
 }
 
@@ -465,9 +488,8 @@ String _moveRaw(String pulled, String rawDir, String name) {
   return name;
 }
 
-/// **A (C2):** fria e quente na mesma gravação. `force-stop` →
-/// `screenrecord` → 500 ms → toque de sincronia (`sync`/`syncAfter`) → pausa
-/// → `am start` (`amStart`) → página estável → 5 s → `meminfo` → `back` →
+/// **A (C2):** fria e quente na mesma gravação. `force-stop` → Perfetto
+/// só-`input` → `screenrecord` → 500 ms → `am start` (`amStart`) → página estável → 5 s → `meminfo` → `back` →
 /// casca estável → "Abrir" (`warmPress`) → página estável → tela parada
 /// (`stableHoldMs` + 500 ms, no mínimo o `holdBeforeEnd`) → `stop`. O `pid`
 /// antes da memória e no fim tem de ser o mesmo. No `baseline`, o mesmo com
@@ -477,13 +499,8 @@ Future<RunOutcome> runA(Device d, RunContext c) async {
   await _prelude(d, c, o);
   await d.forceStop(c.pkg);
   await _home(d, c);
-  final sp = c.cal.syncPoint;
   final btn = c.cal.buttonPoint(c.host, c.book);
   await _recording(d, c, o, () async {
-    await c.clock.delay(const Duration(milliseconds: 500));
-    final sync = await d.syncPress(sp.x, sp.y, ms: c.t.pressMs);
-    o.events.addAll(sync.events);
-    await c.clock.delay(sync.pauseAfter());
     final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
     o.event('amStart', am.deviceNs);
     o.amStartTotalMs = am.amStartTotalMs;
@@ -498,7 +515,7 @@ Future<RunOutcome> runA(Device d, RunContext c) async {
     }
     // Memória 5 s depois da página estável (§10.6), que também cobre a tela
     // parada antes do `back`.
-    final holdMs = sync.holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;
+    final holdMs = holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;
     await c.clock.delay(Duration(milliseconds: math.max(5000, holdMs)));
     o.pidsStart = await _pid(d, c);
     await _memory(d, c, o);
@@ -665,18 +682,13 @@ Future<RunOutcome> _gesturesVideo(
   // M12: repouso e portão só agora, depois da navegação.
   o.thermalStart = await c.gateAndRest();
   o.pidsStart = await _pid(d, c);
-  final sp = c.cal.syncPoint;
   await _recording(d, c, o, () async {
-    await c.clock.delay(const Duration(milliseconds: 500));
-    final sync = await d.syncPress(sp.x, sp.y, ms: c.t.pressMs);
-    o.events.addAll(sync.events);
-    await c.clock.delay(sync.pauseAfter());
     await _sequence(d, c, o, vertical: vertical);
     if (o.invalidReason != null) return;
     if (!(await _wait(d, c, o, 'end', firstPollMs: c.cfg.cadenceMs)).stable) {
       return;
     }
-    o.extra['holdEndMs'] = sync.holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;
+    o.extra['holdEndMs'] = holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;
   });
   _checkPids(o);
   return o;

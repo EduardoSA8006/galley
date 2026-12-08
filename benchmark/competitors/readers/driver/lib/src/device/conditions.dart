@@ -36,7 +36,9 @@ final class SettingsPlan {
   /// (a mesma chave que o `svc` grava, restaurável pelo instantâneo).
   /// `zen_mode 1` = "Não perturbe" só prioridade; `ui_night_mode 1` = tema
   /// claro (os dois aplicados por `cmd`, ver [settingCommand]). Brilho manual
-  /// e fixo; tela apagando só depois de 30 min.
+  /// e fixo; tela apagando só depois de 30 min. Sem `show_touches`: o círculo
+  /// não aparece para toques do `input` (sonda do toque); o instante do toque
+  /// vem do trace só-`input`.
   static const SettingsPlan campaign = SettingsPlan([
     SettingSpec('global', 'window_animation_scale', '0'),
     SettingSpec('global', 'transition_animation_scale', '0'),
@@ -44,7 +46,6 @@ final class SettingsPlan {
     SettingSpec('system', 'screen_brightness_mode', '0'),
     SettingSpec('system', 'screen_brightness', '128'),
     SettingSpec('system', 'screen_off_timeout', '1800000'),
-    SettingSpec('system', 'show_touches', '1'),
     SettingSpec('global', 'zen_mode', '1'),
     SettingSpec('secure', 'ui_night_mode', '1'),
     SettingSpec('global', 'stay_on_while_plugged_in', '2'),

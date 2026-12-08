@@ -108,9 +108,7 @@ final class RunGestureSummary {
   /// Mediana das respostas limpas; `null` com [responseInvalidReason].
   final double? responseMedian;
 
-  /// `null` = válida; `resposta-no-perfetto` (o círculo não se separa do
-  /// texto, a resposta vem do Perfetto) ou
-  /// `respostas-limpas-insuficientes: <k> de <n>`.
+  /// `null` = válida; senão `respostas-limpas-insuficientes: <k> de <n>`.
   final String? responseInvalidReason;
 
   final int settleUsed;
@@ -146,7 +144,6 @@ RunGestureSummary summarizeGestures(List<GestureTiming> gs, Thresholds t) {
   final settles = <({double value, bool censored})>[];
   var responseExcluded = 0;
   var settleExcluded = 0;
-  var fromPerfetto = 0;
   for (var i = 0; i < n; i++) {
     final g = gs[i];
     final GestureExclusion? why;
@@ -162,12 +159,8 @@ RunGestureSummary summarizeGestures(List<GestureTiming> gs, Thresholds t) {
     if (why != null) exclusions[why] = (exclusions[why] ?? 0) + 1;
 
     if (why == null) {
-      final r = g.responseMs;
-      if (r != null) {
-        responses.add(r);
-      } else {
-        fromPerfetto++;
-      }
+      // Gesto não perdido sempre tem resposta (o DOWN vem do trace).
+      responses.add(g.responseMs!);
     } else {
       responseExcluded++;
     }
@@ -191,10 +184,8 @@ RunGestureSummary summarizeGestures(List<GestureTiming> gs, Thresholds t) {
     responseInvalid =
         'respostas-limpas-insuficientes: ${n - responseExcluded} '
         'de $n';
-  } else if (responses.isEmpty || fromPerfetto > 0) {
-    // Resposta medida no Perfetto (Task 11); misturar fontes na mesma
-    // execução não acontece no driver, mas não é agregado aqui.
-    responseInvalid = 'resposta-no-perfetto';
+  } else if (responses.isEmpty) {
+    responseInvalid = 'respostas-limpas-insuficientes: 0 de $n';
   } else {
     responseInvalid = null;
   }
@@ -234,8 +225,7 @@ final class ExclusionLedger {
       r.gestures[e.key.name] = (r.gestures[e.key.name] ?? 0) + e.value;
     }
     final resp = s.responseInvalidReason;
-    // A resposta medida no Perfetto não é exclusão.
-    if (resp != null && resp != 'resposta-no-perfetto') {
+    if (resp != null) {
       r.addRunReason('response:${_reasonKey(resp)}');
     }
     final settle = s.settleInvalidReason;

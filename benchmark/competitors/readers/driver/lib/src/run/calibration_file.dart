@@ -6,20 +6,17 @@
 //
 // ```
 // videoScale: 0.5                 # px do vídeo ÷ px do aparelho (540 / 1080)
-// syncPoint: {x, y}               # ponto vazio da tela inicial (sincronia)
-// touchSignature: {lumMin, lumMax, minPixels}   # obrigatória
-// touchOverText: bool             # a assinatura separa o círculo do texto
 // diffThreshold, bars             # informativos (o limiar vale do campaign.yaml)
 // baseline:
 //   stableRoi: Rect               # tela fora das barras, igual em todos os livros
 //   buttonPoint: {x, y}           # "Abrir" da casca (igual em todos os hosts)
-//   geometry: AnalysisGeometry    # ROI, barras, touchBoxes.sync/button
+//   geometry: AnalysisGeometry    # ROI e barras
 //   luminanceThreshold: int
 // readers.<id>:
 //   jankSource: frameTimeline | bufferTx
 //   fontScale
 //   books.<livro>:
-//     geometry: AnalysisGeometry  # roi, bars, band, touchBoxes (escala do vídeo)
+//     geometry: AnalysisGeometry  # roi, bars, band (escala do vídeo)
 //     luminanceThreshold: int     # Otsu no quadro de referência
 //     stableRoi?: Rect            # px do aparelho; padrão = roi ÷ videoScale
 //     buttonPoint?: {x, y}        # padrão = o do baseline
@@ -29,6 +26,11 @@
 //     referenceFrames: {p1, p31}  # caminhos relativos à campanha
 //     manualCheck
 // ```
+//
+// Sem toque de sincronia nem assinatura do círculo do `show_touches` (sonda
+// do toque): o mapa vídeo ↔ aparelho vem da trilha Winscope do MP4 e o
+// instante dos toques, do trace só-`input`. `touchBoxes` da geometria fica
+// vazio.
 
 import 'dart:convert';
 import 'dart:io';
@@ -84,14 +86,6 @@ final class CalibrationFile {
 
   /// px do vídeo ÷ px do aparelho (0,5 com o `screenrecord` em 540 px).
   double get videoScale => (json['videoScale'] as num?)?.toDouble() ?? 0.5;
-
-  Point get syncPoint => _point(json, 'syncPoint', r'$');
-
-  TouchSignature get touchSignature =>
-      TouchSignature.fromJson(_map(json, 'touchSignature', r'$'));
-
-  /// `false` → a resposta ao gesto sai do Perfetto (Task 10).
-  bool get touchOverText => (json['touchOverText'] as bool?) ?? false;
 
   /// Geometria da análise (escala do vídeo) de [host] no [book]; no
   /// `baseline`, a mesma em todos os livros.

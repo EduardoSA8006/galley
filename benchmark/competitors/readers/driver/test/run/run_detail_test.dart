@@ -12,15 +12,11 @@ import 'package:test/test.dart';
 
 const _gesture = GestureTiming(
   index: 1,
-  eventMs: 1000.5,
   downMs: 1016.67,
-  downFromTimeline: false,
   responseMs: 50.25,
-  responseSource: 'video',
   responseLost: false,
   responseContaminated: true,
   upMs: 1183.3,
-  upFromScript: true,
   settleMs: 200,
   settleCensored: true,
   videoDropped: 2,
@@ -68,7 +64,6 @@ RunDetail _detail() => RunDetail(
     TimelineEvent('syncAfter', 1000100000000),
   ],
   offsetMs: -12.5,
-  offsetMaxMs: 80.25,
   stableWaits: const [StableWait(stable: true, polls: 3, elapsedMs: 4000)],
   gestures: const [_gesture],
   jank: const [_jank, GestureJank.lost(GestureLoss.noInput)],

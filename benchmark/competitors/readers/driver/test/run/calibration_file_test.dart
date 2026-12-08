@@ -10,9 +10,6 @@ import 'package:test/test.dart';
 /// `calibration.json` de fixture (formato da Task 18).
 Map<String, Object?> calibrationFixture() => {
   'videoScale': 0.5,
-  'syncPoint': {'x': 540, 'y': 1300},
-  'touchSignature': {'lumMin': 200, 'lumMax': 255, 'minPixels': 120},
-  'touchOverText': true,
   'diffThreshold': 2.0,
   'bars': [
     {'left': 0, 'top': 0, 'width': 540, 'height': 35},
@@ -85,8 +82,6 @@ void main() {
     expect(g.touchBoxes.keys, containsAll(['sync', 'gestureStart']));
     expect(c.inkLuminance('galley', 'small'), 120);
     expect(c.jankSource('galley'), JankSource.bufferTx);
-    expect(c.touchOverText, isTrue);
-    expect(c.touchSignature.minPixels, 120);
     expect(c.turnsToFirstChapter('galley', 'small'), 2);
     expect(c.textStableMedianMs('galley', 'small'), 900);
   });

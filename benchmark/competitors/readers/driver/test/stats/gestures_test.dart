@@ -12,18 +12,13 @@ GestureTiming g(
   bool lost = false,
   bool contaminated = false,
   bool censored = false,
-  String source = 'video',
 }) => GestureTiming(
   index: index,
-  eventMs: index * 1500.0,
   downMs: index * 1500.0,
-  downFromTimeline: false,
   responseMs: lost ? null : response,
-  responseSource: source,
   responseLost: lost,
   responseContaminated: contaminated,
   upMs: index * 1500.0 + 150,
-  upFromScript: false,
   settleMs: lost ? null : settle,
   settleCensored: censored,
   videoDropped: lost ? null : 0,
@@ -133,16 +128,6 @@ void main() {
       expect(s.settleCensored, 16);
       expect(s.settleMedian!.lowerBound, isTrue);
       expect(s.settleMedian!.censoredFraction, closeTo(16 / 30, 1e-12));
-    });
-
-    test('resposta medida no Perfetto → sem mediana de vídeo', () {
-      final gs = [
-        for (var i = 1; i <= 30; i++) g(i, response: null, source: 'perfetto'),
-      ];
-      final s = summarizeGestures(gs, thresholds);
-      expect(s.responseMedian, isNull);
-      expect(s.responseInvalidReason, 'resposta-no-perfetto');
-      expect(s.settleMedian, isNotNull);
     });
 
     test('sem gestos → ArgumentError', () {

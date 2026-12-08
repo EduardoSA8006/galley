@@ -3,6 +3,11 @@ import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:galley_bench_readers/src/analysis/ink.dart';
+import 'package:galley_bench_readers/src/analysis/screenrecord_meta.dart';
+import 'package:galley_bench_readers/src/analysis/video_frames.dart'
+    show AnalysisGeometry, FrameSummary;
+import 'package:galley_bench_readers/src/config/campaign_config.dart'
+    show CampaignConfig, Thresholds;
 import 'package:galley_bench_readers/src/commands/command_failure.dart';
 import 'package:galley_bench_readers/src/commands/doctor_command.dart';
 import 'package:galley_bench_readers/src/data/campaign_info.dart';
@@ -10,6 +15,7 @@ import 'package:galley_bench_readers/src/device/conditions.dart';
 import 'package:galley_bench_readers/src/device/device.dart';
 import 'package:galley_bench_readers/src/device/thermal_gate.dart';
 import 'package:galley_bench_readers/src/paths.dart';
+import 'package:galley_bench_readers/src/run/run_analysis.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -66,7 +72,6 @@ void main() {
       'global animator_duration_scale': '1.0',
       'system screen_brightness_mode': '1',
       'system screen_brightness': '82',
-      'system screen_off_timeout': '60000',
       'global zen_mode': '0',
       'secure ui_night_mode': '2',
       'global stay_on_while_plugged_in': '0',
@@ -178,7 +183,8 @@ void main() {
       File(p.join(dir, 'settings-before.json')).readAsStringSync(),
     ) as Map;
     expect(before['global/window_animation_scale'], '1.0');
-    expect(before['system/show_touches'], isNull);
+    expect(before['system/screen_off_timeout'], isNull);
+    expect(before.keys, isNot(contains('system/show_touches')));
 
     // Tela fora das barras: abaixo da de status (70) e acima da de navegação.
     const outside = Rect(0, 70, 1080, 2296);
@@ -206,7 +212,7 @@ void main() {
     final code = await runner(d)
         .run(['doctor', '--campaign', campaign, '--restore']);
     expect(code, 0);
-    expect(d.log, contains('settings delete system show_touches'));
+    expect(d.log, contains('settings delete system screen_off_timeout'));
     expect(d.log, contains('cmd uimode night yes'));
     expect(d.log, contains('cmd notification set_dnd off'));
     expect(d.log, contains('settings put global window_animation_scale 1.0'));
@@ -306,7 +312,7 @@ void main() {
           d.log,
           contains('settings put global window_animation_scale 1.0'),
         );
-        expect(d.log, contains('settings delete system show_touches'));
+        expect(d.log, contains('settings delete system screen_off_timeout'));
         expect(d.log, contains('cmd uimode night yes'));
         expect(d.log, contains('cmd notification set_dnd off'));
         expect(d.files, isNot(contains(deviceMarkerPath)));
@@ -461,4 +467,83 @@ void main() {
       (statusBottom: 70, navTop: 2408),
     );
   });
+
+  group('probeVideoAndInput (pré-condições do método)', () {
+    Future<List<String>> probe({required bool winscope, required String csv}) {
+      final d = FakeDevice(clock: FakeClock(1000000000))
+        ..writePulledFiles = true
+        ..shellFallback = '';
+      return probeVideoAndInput(
+        d,
+        readersDir: readersRoot().path,
+        media: _ProbeMedia(winscope: winscope, csv: csv),
+        clock: FakeClock(),
+      ).then((out) {
+        // Perfetto antes do vídeo; o HOME no meio; os dois parados.
+        expect(d.log.first, startsWith('perfetto '));
+        expect(d.log.first, contains('input_only.pbtxt'));
+        expect(d.log, contains('input keyevent KEYCODE_HOME'));
+        expect(d.log, contains('kill -INT screenrecord'));
+        expect(d.log.last, 'kill -TERM perfetto');
+        return out;
+      });
+    }
+
+    test('trilha e eventos presentes → sem falhas', () async {
+      expect(await probe(winscope: true, csv: 'ts,kind\n1,queue\n'), isEmpty);
+    });
+
+    test('sem trilha Winscope ou sem eventos → falhas explícitas', () async {
+      final out = await probe(winscope: false, csv: 'ts,kind\n');
+      expect(out, [
+        contains('trilha Winscope'),
+        contains('sem eventos de entrada'),
+      ]);
+    });
+
+    test('runDoctor junta as falhas do probe', () async {
+      final out = await runDoctor(
+        d: device(),
+        campaignDir: campaignDir,
+        cfg: CampaignConfig.load(campaignYamlPath()),
+        kind: 'usb',
+        transport: 'usb',
+        tools: (_) async => true,
+        clock: FakeClock(),
+        mediaProbe: (_) async => ['falha do probe'],
+      );
+      expect(out.failures, contains('falha do probe'));
+    });
+  });
+}
+
+final class _ProbeMedia implements MediaSource {
+  _ProbeMedia({required this.winscope, required this.csv});
+
+  final bool winscope;
+  final String csv;
+
+  @override
+  Future<ScreenrecordMeta> screenrecordMeta(String video) async {
+    if (!winscope) throw const FormatException('$noWinscopeReason: x');
+    return const ScreenrecordMeta(realToBootOffsetNs: 0, frameBootNs: [1]);
+  }
+
+  @override
+  Future<String> query(String trace, String sql) async => csv;
+
+  @override
+  Future<List<FrameSummary>> frames(
+    String video,
+    AnalysisGeometry g,
+    Thresholds t, {
+    required int inkLuminance,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<InkMask?> referenceMask(
+    String image,
+    AnalysisGeometry g, {
+    required int inkLuminance,
+  }) => throw UnimplementedError();
 }

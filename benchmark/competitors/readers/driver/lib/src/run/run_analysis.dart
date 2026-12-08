@@ -14,8 +14,10 @@ import 'package:path/path.dart' as p;
 import '../analysis/app_processes.dart';
 import '../analysis/cpu.dart';
 import '../analysis/gestures_video.dart';
+import '../analysis/input_touches.dart';
 import '../analysis/meminfo.dart';
 import '../analysis/presentations.dart';
+import '../analysis/screenrecord_meta.dart';
 import '../analysis/time_to_text.dart';
 import '../analysis/timeline.dart';
 import '../analysis/trace_processor.dart' as tp;
@@ -38,8 +40,11 @@ abstract interface class MediaSource {
     AnalysisGeometry g,
     Thresholds t, {
     required int inkLuminance,
-    required TouchSignature touch,
   });
+
+  /// Trilha Winscope do MP4 [video] (BOOTTIME de cada quadro); sem ela →
+  /// [FormatException] (`sem-trilha-winscope`).
+  Future<ScreenrecordMeta> screenrecordMeta(String video);
 
   /// Máscara de tinta do quadro de referência [image] (calibração).
   Future<InkMask?> referenceMask(
@@ -72,14 +77,16 @@ final class ToolMedia implements MediaSource {
     AnalysisGeometry g,
     Thresholds t, {
     required int inkLuminance,
-    required TouchSignature touch,
   }) => summarizeFrames(
     extractFrames(video, run: _run, start: _start),
     g,
     t,
     inkLuminance: inkLuminance,
-    touch: touch,
   );
+
+  @override
+  Future<ScreenrecordMeta> screenrecordMeta(String video) async =>
+      readScreenrecordMeta(video);
 
   @override
   Future<InkMask?> referenceMask(
@@ -212,7 +219,6 @@ final class _Analysis {
   String? invalid;
   String? invalidFull;
   double? offsetMs;
-  double? offsetMaxMs;
   List<GestureTiming>? gestures;
   List<GestureJank>? jank;
   JankSource? jankSource;
@@ -316,17 +322,28 @@ final class _Analysis {
     if (baseline && invalid != null) return;
 
     final g = a.cal.geometryFor(o.host, o.book);
-    final fs = await a.media.frames(
-      a.raw(o.video!),
-      g,
-      t,
-      inkLuminance: a.cal.inkLuminance(o.host, o.book),
-      touch: a.cal.touchSignature,
-    );
+    final fs = await _frames(g);
     try {
-      final tl = alignTimeline(o.events, fs);
-      offsetMs = tl.offsetMinMs;
-      offsetMaxMs = tl.offsetMaxMs;
+      final inj = await _injections();
+      // Abertura quente: começa na injeção do UP do toque em "Abrir" (o
+      // evento que dispara a ação no botão do Flutter).
+      final base = await _videoTimeline(fs);
+      final warmTouch = touchIn(
+        inj,
+        startBootNs: base.toBootNs('warmPress'),
+        endBootNs: base.toBootNs('stop'),
+      );
+      if (warmTouch == null) throw StateError('toque-nao-visto: warmPress');
+      final tl = alignTimeline(
+        o.events,
+        base.meta,
+        bootEvents: {'warmPress-up': warmTouch.upNs},
+      );
+      offsetMs = tl.offsetMs;
+      extra['warmTouch'] = {
+        'downMs': tl.meta.bootToVideoMs(warmTouch.downNs),
+        'upMs': tl.meta.bootToVideoMs(warmTouch.upNs),
+      };
       final ref = await _reference('p1', g);
       final cold = measureOpen(
         fs,
@@ -338,7 +355,7 @@ final class _Analysis {
       final warm = measureOpen(
         fs,
         kind: OpenKind.warm,
-        segment: segmentBetween(tl, 'warmPress', 'stop'),
+        segment: segmentBetween(tl, 'warmPress-up', 'stop'),
         t: t,
         reference: ref,
       );
@@ -377,6 +394,38 @@ final class _Analysis {
       g,
       inkLuminance: a.cal.inkLuminance(o.host, o.book),
     );
+  }
+
+  /// Quadros do vídeo da execução.
+  Future<List<FrameSummary>> _frames(AnalysisGeometry g) => a.media.frames(
+    a.raw(o.video!),
+    g,
+    t,
+    inkLuminance: a.cal.inkLuminance(o.host, o.book),
+  );
+
+  /// Mapa exato vídeo ↔ aparelho pela trilha Winscope, conferida contra os
+  /// tempos dos quadros. Sem a trilha → `sem-trilha-winscope`.
+  Future<VideoTimeline> _videoTimeline(List<FrameSummary> fs) async {
+    final ScreenrecordMeta meta;
+    try {
+      meta = await a.media.screenrecordMeta(a.raw(o.video!));
+    } on FormatException catch (e) {
+      throw StateError(e.message);
+    }
+    meta.checkAgainst([for (final f in fs) f.tMs]);
+    return alignTimeline(o.events, meta);
+  }
+
+  /// Eventos injetados do trace (BOOTTIME). Nenhum movimento →
+  /// `sem-toque-no-trace` (atrace `input` não funcionou).
+  Future<List<Injection>> _injections() async {
+    if (o.trace == null) throw StateError('$noInputReason: sem trace');
+    final inj = parseInjections(
+      await _query(tp.loadPerfettoSql('input_inject.sql')),
+    );
+    if (!inj.any((i) => i.kind == 'motion')) throw StateError(noInputReason);
+    return inj;
   }
 
   // --- B: CPU da abertura (Perfetto) ---------------------------------------
@@ -451,27 +500,33 @@ final class _Analysis {
 
   Future<void> _gesturesVideo() async {
     final g = a.cal.geometryFor(o.host, o.book);
-    final fs = await a.media.frames(
-      a.raw(o.video!),
-      g,
-      t,
-      inkLuminance: a.cal.inkLuminance(o.host, o.book),
-      touch: a.cal.touchSignature,
-    );
+    final fs = await _frames(g);
     if (fs.isNotEmpty) framesCsvText = framesCsv(fs, fs.last.ink);
-    final tl = alignTimeline(o.events, fs);
-    offsetMs = tl.offsetMinMs;
-    offsetMaxMs = tl.offsetMaxMs;
-    final touchOverText = a.cal.touchOverText;
-    responseSource = touchOverText ? 'video' : 'perfetto';
+    final tl = await _videoTimeline(fs);
+    offsetMs = tl.offsetMs;
+    final inj = await _injections();
+    // Viradas e rolagens começam no DOWN injetado; o UP abre o assentamento
+    // (`input_touches.dart`).
+    final evs = _gestureEvents;
+    final touches = <GestureTouchMs>[];
+    for (var i = 0; i < evs.length; i++) {
+      final from = tl.toBootNs(evs[i].name);
+      final to = i + 1 < evs.length
+          ? tl.toBootNs(evs[i + 1].name)
+          : tl.toBootNs('stop');
+      final touch = touchIn(inj, startBootNs: from, endBootNs: to);
+      if (touch == null) throw StateError('toque-nao-visto: ${i + 1}');
+      touches.add((
+        downMs: tl.meta.bootToVideoMs(touch.downNs),
+        upMs: tl.meta.bootToVideoMs(touch.upNs),
+      ));
+    }
     final gs = measureGestures(
       fs,
-      gestureEventsMs: [for (final e in _gestureEvents) tl.toVideoMs(e.name)],
+      touches: touches,
       expectedGestures: a.cfg.gesturesPerSequence,
       t: t,
       vertical: vertical,
-      scriptedDurationMs: o.scriptedDurationMs!.toDouble(),
-      touchOverText: touchOverText,
       stopMs: tl.toVideoMs('stop'),
     );
     gestures = gs;
@@ -480,7 +535,7 @@ final class _Analysis {
     // Validade da execução pela fração (carry 4): perdidos e contaminados
     // contam contra o mínimo de respostas limpas.
     final resp = s.responseInvalidReason;
-    if (resp != null && resp != 'resposta-no-perfetto') throw StateError(resp);
+    if (resp != null) throw StateError(resp);
     final settleWhy = s.settleInvalidReason;
     if (settleWhy != null) throw StateError(settleWhy);
 
@@ -547,10 +602,27 @@ final class _Analysis {
       throw StateError('marcadores: ${starts.length} de $n');
     }
 
-    final inputs = parseInputs(
-      await _query(tp.loadPerfettoSql('input.sql'), {'pkg': pkg}),
-    );
-    final per = firstInputPerGesture(starts, inputs);
+    // Entrada de cada gesto = a injeção do DOWN no InputDispatcher (o mesmo
+    // instante dos cenários de vídeo, antes do app e igual para todos), na
+    // janela do marcador `gesture-<i>` até o gesto seguinte.
+    final inj = await _injections();
+    final downs = <int?>[
+      for (var i = 0; i < n; i++)
+        touchIn(
+          inj,
+          startBootNs: starts[i],
+          endBootNs: i + 1 < n ? starts[i + 1] : starts[i] + 10 * 1000000000,
+        )?.downNs,
+    ];
+    final per = [
+      for (var i = 0; i < n; i++)
+        (
+          inputTsNs: downs[i],
+          nextInputTsNs: i + 1 < n
+              ? downs.skip(i + 1).nonNulls.firstOrNull
+              : null,
+        ),
+    ];
     final ps = parsePresentations(
       await a.media.query(
         a.raw(o.trace!),
@@ -661,7 +733,6 @@ final class _Analysis {
       book: o.book,
       events: o.events,
       offsetMs: offsetMs,
-      offsetMaxMs: offsetMaxMs,
       stableWaits: [for (final w in o.stableWaits) w.wait],
       gestures: gestures,
       jank: jank,

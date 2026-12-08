@@ -1,32 +1,26 @@
-// Linha do tempo de eventos do driver alinhada ao vídeo (C2).
+// Linha do tempo de eventos do driver mapeada ao vídeo (C2, sonda do toque).
 //
-// Cada ação do driver no aparelho grava o instante do relógio do aparelho
-// (`date +%s%N` antes da ação). O toque de sincronia no começo da gravação
-// aparece num quadro conhecido e liga os dois relógios.
+// Cada ação do driver no aparelho grava o REALTIME (`date +%s%N`) antes da
+// ação. O MP4 do `screenrecord` traz o BOOTTIME de cada quadro e o offset
+// REALTIME − BOOTTIME (trilha Winscope, `screenrecord_meta.dart`), então o
+// mapa evento → vídeo é exato (µs), sem toque de sincronia nem intervalo de
+// incerteza. Os instantes que vêm do trace (toques injetados, já em BOOTTIME)
+// entram direto. MONOTONIC (`eventTimeNano`, `uptimeMillis`) nunca entra aqui
+// sem conversão: no A13, BOOTTIME − MONOTONIC ≈ 205 s.
 //
-// O `input` leva 100–300 ms (spec §10.1), variável de uma chamada para outra,
-// para injetar o toque. Por isso o driver grava o relógio **antes** (`sync`) e
-// **depois** (`syncAfter`) do toque de sincronia: a injeção caiu entre os dois,
-// e o deslocamento relógio → vídeo fica num intervalo
-// `[quadro − syncAfter, quadro − sync]`. Os segmentos usam o limite
-// **inferior** nas duas pontas: o efeito de uma ação gravada em E nunca
-// aparece antes de `E + offsetMin`, então o início do segmento sempre contém o
-// quadro de início verdadeiro e o fim nunca contém o efeito da ação seguinte.
-// O alinhamento só posiciona os limites; as medidas são de quadro a quadro.
+// O efeito de uma ação gravada em E só aparece num quadro composto depois de
+// E, então o segmento `[E_início, E_fim)` contém o quadro de início verdadeiro
+// e não contém o efeito da ação seguinte. O que sobra é a quantização do
+// vídeo esparso (o quadro existe no instante da composição).
 
-import 'video_frames.dart';
+import 'screenrecord_meta.dart';
 
 /// Duração de um quadro a 60 Hz, em ms.
 const double frameMs = 16.67;
 
-/// Margem dos limites dos segmentos: o quadro de sincronia e o quadro do
-/// efeito de cada ação são, cada um, quantizados em até 1 quadro.
-const double alignmentMarginMs = 2 * frameMs;
-
-/// Instante (relógio do aparelho, ns) gravado pelo driver antes de uma ação:
-/// `sync`, `amStart`, `meminfo`, `back`, `warmPress`, `gesture-<i>`, `stop`;
-/// e **depois** do toque de sincronia: `syncAfter` (obrigatório; o escritor
-/// da linha do tempo é da Task 16/17).
+/// Instante (REALTIME, ns, `date +%s%N`) gravado pelo driver antes de uma
+/// ação: `record`, `amStart`, `meminfo`, `back`, `warmPress`, `gesture-<i>`,
+/// `stop`.
 final class TimelineEvent {
   const TimelineEvent(this.name, this.deviceNs);
 
@@ -39,56 +33,44 @@ final class TimelineEvent {
   Map<String, Object?> toJson() => {'name': name, 'deviceNs': deviceNs};
 }
 
-/// Eventos com o intervalo do deslocamento relógio do aparelho → vídeo.
+/// Eventos do driver e do trace no relógio do vídeo.
 final class VideoTimeline {
-  const VideoTimeline(this.events, this.offsetMinMs, this.offsetMaxMs);
+  const VideoTimeline(this.events, this.meta, {this.bootEvents = const {}});
 
+  /// Eventos do driver (REALTIME).
   final List<TimelineEvent> events;
 
-  /// `quadro de sincronia − syncAfter`: limite inferior do deslocamento.
-  final double offsetMinMs;
+  /// Trilha Winscope do MP4.
+  final ScreenrecordMeta meta;
 
-  /// `quadro de sincronia − sync`: limite superior.
-  final double offsetMaxMs;
+  /// Instantes já em BOOTTIME (do trace), por nome; têm precedência sobre
+  /// [events] (ex.: `warmPress-up`, `gesture-3-down`).
+  final Map<String, int> bootEvents;
 
-  /// Largura do intervalo (≈ latência do `input` de sincronia).
-  double get uncertaintyMs => offsetMaxMs - offsetMinMs;
-
-  /// Instante mais cedo (ms do vídeo) em que o efeito do primeiro evento
-  /// chamado [name] pode aparecer: `deviceNs / 1e6 + offsetMinMs`.
-  double toVideoMs(String name) {
+  /// BOOTTIME (ns) do evento [name].
+  int toBootNs(String name) {
+    final b = bootEvents[name];
+    if (b != null) return b;
     for (final e in events) {
-      if (e.name == name) return e.deviceNs / 1e6 + offsetMinMs;
+      if (e.name == name) return meta.realtimeToBoot(e.deviceNs);
     }
     throw StateError('evento ausente na linha do tempo: $name');
   }
+
+  /// Instante (ms do vídeo) do evento [name]: exato.
+  double toVideoMs(String name) => meta.bootToVideoMs(toBootNs(name));
+
+  /// `videoMs − REALTIME ms` (constante do mapa, para o `RunDetail`).
+  double get offsetMs => -(meta.realToBootOffsetNs + meta.startBootNs) / 1e6;
 }
 
-/// Alinha [events] ao vídeo pelo quadro em que o círculo aparece na caixa
-/// `sync` (borda de subida: o quadro anterior não tem toque ali).
-///
-/// - Sem esse quadro, sem `sync` ou sem `syncAfter` (ou `syncAfter < sync`)
-///   → `StateError('sem-sincronia')`.
-/// - Toque já no primeiro quadro do vídeo (o papel de parede casa com a
-///   assinatura, ou a gravação começou tarde) → `StateError('sincronia-ambigua')`.
-VideoTimeline alignTimeline(List<TimelineEvent> events, List<FrameSummary> fs) {
-  final before = events.where((e) => e.name == 'sync').firstOrNull;
-  final after = events.where((e) => e.name == 'syncAfter').firstOrNull;
-  final idx = fs.indexWhere((f) => f.touchIn.contains('sync'));
-  if (before == null ||
-      after == null ||
-      after.deviceNs < before.deviceNs ||
-      idx < 0) {
-    throw StateError('sem-sincronia');
-  }
-  if (idx == 0) throw StateError('sincronia-ambigua');
-  final t = fs[idx].tMs;
-  return VideoTimeline(
-    events,
-    t - after.deviceNs / 1e6,
-    t - before.deviceNs / 1e6,
-  );
-}
+/// Liga [events] ao vídeo pela trilha [meta] (com os instantes do trace em
+/// [bootEvents]).
+VideoTimeline alignTimeline(
+  List<TimelineEvent> events,
+  ScreenrecordMeta meta, {
+  Map<String, int> bootEvents = const {},
+}) => VideoTimeline(events, meta, bootEvents: bootEvents);
 
 /// Intervalo `[startMs, endMs)` do vídeo.
 final class Segment {
@@ -103,14 +85,6 @@ final class Segment {
   String toString() => 'Segment($startMs, $endMs)';
 }
 
-/// Segmento conservador do evento [startEvent] ao evento [endEvent], com o
-/// limite inferior do deslocamento nas duas pontas e [margin] a menos em cada
-/// uma: o início nunca corta o quadro de início verdadeiro e o fim nunca
-/// inclui o efeito de [endEvent].
-Segment segmentBetween(
-  VideoTimeline tl,
-  String startEvent,
-  String endEvent, {
-  double margin = alignmentMarginMs,
-}) =>
-    Segment(tl.toVideoMs(startEvent) - margin, tl.toVideoMs(endEvent) - margin);
+/// Segmento do evento [startEvent] ao evento [endEvent], exato.
+Segment segmentBetween(VideoTimeline tl, String startEvent, String endEvent) =>
+    Segment(tl.toVideoMs(startEvent), tl.toVideoMs(endEvent));
