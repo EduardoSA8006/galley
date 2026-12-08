@@ -113,7 +113,7 @@ String _creator(String id, String name, String role, int seq) =>
 Uint8List misfitEpub() {
   final cover = _page(
     '<img src="../Images/Cover.jpg" alt="Capa"/>'
-    '<!-- ${'x' * 330} -->',
+    '<!-- ${'x' * 410} -->',
     title: 'Capa',
   );
   final opf = opf3(
@@ -165,7 +165,7 @@ Uint8List shadowSlaveEpub() {
       _item('nav', 'nav.xhtml', _xhtml, 'nav'),
       _item('cover', 'Text/cover_title.xhtml', _xhtml),
       _item('ch1', 'Text/ch1.xhtml', _xhtml),
-      _item('cover_image', 'Images/cover_image', 'image/jpeg', 'cover-image'),
+      _item('cover_image', 'Images/cover_image', 'image/jpeg'),
     ].join(),
     spine: '<itemref idref="cover"/><itemref idref="ch1"/>',
     extraMetadata: [

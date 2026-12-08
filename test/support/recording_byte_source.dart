@@ -36,11 +36,14 @@ final class RecordingByteSource implements ByteSource {
 }
 
 /// Nomes das entradas de [epub] cujo intervalo local (do cabeçalho local até
-/// o início da próxima entrada, ou do diretório central) contém algum
-/// `offset` que [source] leu depois de ler o diretório central.
+/// o início da próxima entrada, ou do diretório central) intersecta algum
+/// `[offset, offset + length)` que [source] leu depois de ler o diretório
+/// central.
 ///
 /// Abre o zip à parte, sobre os mesmos bytes, para obter os
-/// `localHeaderOffset`.
+/// `localHeaderOffset`. Em zips pequenos a leitura da cauda (EOCD) começa no
+/// offset 0; por isso só contam as leituras posteriores à do diretório
+/// central, não as de offset menor que ele.
 Future<List<String>> entriesRead(
   Uint8List epub,
   RecordingByteSource source,
@@ -49,19 +52,20 @@ Future<List<String>> entriesRead(
   final entries = [...archive.entries]
     ..sort((a, b) => a.localHeaderOffset.compareTo(b.localHeaderOffset));
   final directoryStart = _centralDirectoryOffset(epub);
-  // Leituras do EOCD e do diretório central ficam no fim do arquivo; as de
-  // conteúdo caem antes do diretório.
-  final offsets = [
-    for (final (offset, _) in source.reads)
-      if (offset < directoryStart) offset,
-  ];
+  final directoryRead = source.reads.indexWhere((r) => r.$1 == directoryStart);
+  if (directoryRead < 0) {
+    throw StateError('A fonte não leu o diretório central.');
+  }
+  final contentReads = source.reads.skip(directoryRead + 1);
   final names = <String>[];
   for (var i = 0; i < entries.length; i++) {
     final start = entries[i].localHeaderOffset;
     final end = i + 1 < entries.length
         ? entries[i + 1].localHeaderOffset
         : directoryStart;
-    if (offsets.any((o) => o >= start && o < end)) names.add(entries[i].name);
+    if (contentReads.any((r) => r.$1 < end && r.$1 + r.$2 > start)) {
+      names.add(entries[i].name);
+    }
   }
   await archive.close();
   return names;

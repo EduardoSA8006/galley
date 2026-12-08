@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
+import 'package:galley/src/features/container/data/zip/zip_archive.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 
 import 'metadata_fixtures.dart';
@@ -102,6 +103,36 @@ void main() {
       await book.close();
       expect(source.closed, isTrue);
     });
+  });
+
+  group('entriesRead', () {
+    test(
+      'zip pequeno: só abrir o diretório não conta nenhuma entrada',
+      () async {
+        final epub = misfitEpub();
+        // A cauda lida na abertura começa no offset 0 (zip < 64 KiB).
+        final source = RecordingByteSource(MemoryByteSource(epub));
+        final archive = await ZipArchive.open(source);
+        expect(source.reads.first.$1, 0);
+        expect(await entriesRead(epub, source), isEmpty);
+        await archive.close();
+      },
+    );
+
+    test('conta só a entrada lida depois do diretório', () async {
+      final epub = misfitEpub();
+      final source = RecordingByteSource(MemoryByteSource(epub));
+      final archive = await ZipArchive.open(source);
+      await archive.read(archive.entry('OEBPS/Images/Cover.jpg')!);
+      expect(await entriesRead(epub, source), ['OEBPS/Images/Cover.jpg']);
+      await archive.close();
+    });
+  });
+
+  test('misfit: a página de capa tem cerca de 600 bytes', () async {
+    final book = await EpubBook.fromBytes(misfitEpub());
+    final page = await book.resource('OEBPS/Text/cover.xhtml');
+    expect(page.length, inInclusiveRange(550, 650));
   });
 
   test('shadowSlave: a página de capa tem 268 caracteres de texto', () async {
