@@ -40,6 +40,7 @@ final class GestureTiming {
     required this.windowEndMs,
     required this.windowEndFromNextDown,
     this.scrollPx,
+    this.captureDuringSettle = false,
   });
 
   /// Posição do gesto na sequência, a partir de 1 (`gesture-<index − 1>`).
@@ -89,6 +90,28 @@ final class GestureTiming {
   /// e com [responseLost].
   final int? scrollPx;
 
+  /// Uma captura da espera estável (`screencap`, ~0,85 s e ~1 s de CPU) caiu
+  /// entre o DOWN e o fim do assentamento + `settleQuietMs` (I3): o
+  /// assentamento sai das estatísticas ([captureFlags]).
+  final bool captureDuringSettle;
+
+  /// Cópia com [captureDuringSettle].
+  GestureTiming withCaptureFlag(bool v) => GestureTiming(
+    index: index,
+    downMs: downMs,
+    responseMs: responseMs,
+    responseLost: responseLost,
+    responseContaminated: responseContaminated,
+    upMs: upMs,
+    settleMs: settleMs,
+    settleCensored: settleCensored,
+    videoDropped: videoDropped,
+    windowEndMs: windowEndMs,
+    windowEndFromNextDown: windowEndFromNextDown,
+    scrollPx: scrollPx,
+    captureDuringSettle: v,
+  );
+
   Map<String, Object?> toJson() => {
     'index': index,
     'downMs': downMs,
@@ -102,7 +125,82 @@ final class GestureTiming {
     'windowEndMs': windowEndMs,
     'windowEndFromNextDown': windowEndFromNextDown,
     'scrollPx': scrollPx,
+    'captureDuringSettle': captureDuringSettle,
   };
+}
+
+/// Duração de uma captura da espera estável no A13 (Task 16: ~0,85 s).
+const double captureMs = 900;
+
+/// Fim da parte medida de um gesto: o fim do assentamento + `settleQuietMs`
+/// (o intervalo parado que o fecha); censurado → o fim da janela.
+double measuredEndMs(GestureTiming g, Thresholds t) => g.settleCensored
+    ? g.windowEndMs
+    : g.upMs + (g.settleMs ?? 0) + t.settleQuietMs;
+
+/// Marca `captureDuringSettle` nos gestos (não perdidos) cuja parte medida
+/// `[down, measuredEndMs)` cruza alguma captura `[início, fim)` (tempos do
+/// vídeo, [captures]).
+List<GestureTiming> captureFlags(
+  List<GestureTiming> gs,
+  List<(double, double)> captures,
+  Thresholds t,
+) => [
+  for (final g in gs)
+    g.responseLost
+        ? g
+        : g.withCaptureFlag(
+            captures.any((c) => c.$1 < measuredEndMs(g, t) && c.$2 > g.downMs),
+          ),
+];
+
+/// Intervalos das capturas: do instante gravado (antes do `screencap`) até
+/// `captureMs` depois ou, antes disso, a ação seguinte do driver (que só
+/// roda quando a captura voltou). [eventsMs] = (nome, tempo do vídeo) de
+/// todos os eventos, em qualquer ordem.
+List<(double, double)> captureIntervals(List<(String, double)> eventsMs) {
+  final sorted = [...eventsMs]..sort((a, b) => a.$2.compareTo(b.$2));
+  final out = <(double, double)>[];
+  for (var i = 0; i < sorted.length; i++) {
+    if (sorted[i].$1 != 'capture') continue;
+    final c = sorted[i].$2;
+    var end = c + captureMs;
+    for (var j = i + 1; j < sorted.length; j++) {
+      if (sorted[j].$1 == 'capture') continue;
+      if (sorted[j].$2 < end) end = sorted[j].$2;
+      break;
+    }
+    out.add((c, end));
+  }
+  return out;
+}
+
+/// Confere as lacunas entre segmentos do vídeo ([gapsMs], `[fim do
+/// segmento, 1º quadro do seguinte)`, tempos do vídeo) contra os gestos
+/// (C1): uma lacuna só pode cair depois da parte medida de um gesto medido
+/// (não perdido, não censurado) e terminar `settleQuietMs` antes do DOWN
+/// seguinte (a contaminação olha esse intervalo). Senão →
+/// `StateError('video-cortado: …')`.
+void checkSegmentGaps(
+  List<GestureTiming> gs,
+  List<(double, double)> gapsMs,
+  Thresholds t,
+) {
+  for (final (a, b) in gapsMs) {
+    final before = gs.where((g) => g.downMs <= a).lastOrNull;
+    final after = gs.where((g) => g.downMs > a).firstOrNull;
+    if (before != null) {
+      if (before.responseLost || before.settleCensored) {
+        throw StateError('video-cortado: gesto ${before.index}');
+      }
+      if (a < measuredEndMs(before, t)) {
+        throw StateError('video-cortado: gesto ${before.index}');
+      }
+    }
+    if (after != null && b > after.downMs - t.settleQuietMs) {
+      throw StateError('video-cortado: gesto ${after.index}');
+    }
+  }
 }
 
 /// Mede cada gesto de [fs] (o vídeo inteiro, em ordem de tempo) a partir dos

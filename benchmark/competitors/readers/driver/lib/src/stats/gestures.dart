@@ -81,6 +81,10 @@ enum GestureExclusion {
 
   /// Contaminado com a ROI ainda mudando no `down`: fora só da resposta.
   contaminatedStillChanging,
+
+  /// Uma captura da espera estável caiu no assentamento (I3): fora só do
+  /// assentamento.
+  captureDuringSettle,
 }
 
 /// Agregado de uma sequência de gestos medida no vídeo.
@@ -153,12 +157,14 @@ RunGestureSummary summarizeGestures(List<GestureTiming> gs, Thresholds t) {
       why = i > 0 && gs[i - 1].responseLost
           ? GestureExclusion.contaminatedAfterLost
           : GestureExclusion.contaminatedStillChanging;
+    } else if (g.captureDuringSettle) {
+      why = GestureExclusion.captureDuringSettle;
     } else {
       why = null;
     }
     if (why != null) exclusions[why] = (exclusions[why] ?? 0) + 1;
 
-    if (why == null) {
+    if (why == null || why == GestureExclusion.captureDuringSettle) {
       // Gesto não perdido sempre tem resposta (o DOWN vem do trace).
       responses.add(g.responseMs!);
     } else {
@@ -166,7 +172,8 @@ RunGestureSummary summarizeGestures(List<GestureTiming> gs, Thresholds t) {
     }
 
     if (why == GestureExclusion.lost ||
-        why == GestureExclusion.contaminatedAfterLost) {
+        why == GestureExclusion.contaminatedAfterLost ||
+        g.captureDuringSettle) {
       settleExcluded++;
     } else {
       final s = g.settleMs;

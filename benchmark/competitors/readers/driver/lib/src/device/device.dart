@@ -214,15 +214,21 @@ abstract interface class Device {
   Future<int?> pid(String pkg);
 
   /// Inicia o `screenrecord` em segundo plano no aparelho → instante antes.
+  /// [timeLimitS] explícito (o `screenrecord` para sozinho em 180 s, o
+  /// máximo dele): o orquestrador grava em segmentos menores que isso.
   Future<int> startScreenrecord(
     String name, {
     String size = '540x1204',
     int bitRate = 8000000,
+    int timeLimitS = maxScreenrecordS,
   });
 
   /// Para o `screenrecord` (SIGINT), espera fechar o MP4 e o puxa para
-  /// [localDir] → (instante antes, arquivo local).
-  Future<({int deviceNs, String file})> stopScreenrecord(String localDir);
+  /// [localDir] → (instante antes, arquivo local, se ainda gravava: `false`
+  /// = o `screenrecord` já tinha parado sozinho, vídeo cortado).
+  Future<({int deviceNs, String file, bool wasRunning})> stopScreenrecord(
+    String localDir,
+  );
 
   /// Inicia o Perfetto com a configuração de texto [configLocal] → instante.
   Future<int> startPerfetto(String configLocal, String name);
@@ -246,9 +252,18 @@ abstract interface class Device {
   /// Captura PNG puxada para [localPath].
   Future<String> screencap(String localPath);
 
-  /// `md5` das linhas da ROI no `screencap` cru, calculado no aparelho.
-  Future<String> roiHash(Rect roiPx);
+  /// `md5` das linhas da ROI no `screencap` cru, calculado no aparelho, com
+  /// o instante (REALTIME, antes do `screencap`) da captura (carry 3: cada
+  /// captura vai para a linha do tempo).
+  Future<RoiCapture> roiHash(Rect roiPx);
 }
+
+/// Uma captura da espera de página estável.
+typedef RoiCapture = ({String hash, int deviceNs});
+
+/// Teto de cada gravação do orquestrador (s): abaixo dos 180 s em que o
+/// `screenrecord` para sozinho.
+const int maxScreenrecordS = 170;
 
 /// Primeira linha só com dígitos (`date +%s%N`).
 int parseDeviceNs(String out) {
@@ -491,7 +506,11 @@ final class AdbDevice implements Device {
     String name, {
     String size = '540x1204',
     int bitRate = 8000000,
+    int timeLimitS = maxScreenrecordS,
   }) async {
+    if (timeLimitS < 1 || timeLimitS > 180) {
+      throw ArgumentError.value(timeLimitS, 'timeLimitS', 'fora de 1–180');
+    }
     if (_screenrecordPid != null) {
       throw StateError('screenrecord já está gravando');
     }
@@ -501,7 +520,8 @@ final class AdbDevice implements Device {
     }
     final out = await adb.shell(
       'mkdir -p $deviceBenchDir; rm -f $file; $_now; '
-      'screenrecord --size $size --bit-rate $bitRate $file '
+      'screenrecord --size $size --bit-rate $bitRate '
+      '--time-limit $timeLimitS $file '
       '>/dev/null 2>&1 & echo pid \$!',
     );
     _screenrecordPid = int.parse(
@@ -525,7 +545,7 @@ final class AdbDevice implements Device {
   }
 
   @override
-  Future<({int deviceNs, String file})> stopScreenrecord(
+  Future<({int deviceNs, String file, bool wasRunning})> stopScreenrecord(
     String localDir,
   ) async {
     final pid = _screenrecordPid;
@@ -535,11 +555,15 @@ final class AdbDevice implements Device {
     }
     _screenrecordPid = null;
     _screenrecordFile = null;
+    final running =
+        (await adb.shell('kill -0 $pid 2>/dev/null && echo vivo || echo fim'))
+            .trim() ==
+        'vivo';
     final ns = await _stopBackground(pid, 'INT');
     final local = '$localDir/${remote.split('/').last}';
     await adb.pull(remote, local);
     await adb.shell('rm -f ${shQuote(remote)}');
-    return (deviceNs: ns, file: local);
+    return (deviceNs: ns, file: local, wasRunning: running);
   }
 
   @override
@@ -683,20 +707,18 @@ final class AdbDevice implements Device {
   }) {
     final start = header + roi.top * width * 4 + 1;
     final bytes = roi.height * width * 4;
-    return 'screencap | tail -c +$start | head -c $bytes | md5sum';
+    return '$_now; screencap | tail -c +$start | head -c $bytes | md5sum';
   }
 
   @override
-  Future<String> roiHash(Rect roiPx) async {
+  Future<RoiCapture> roiHash(Rect roiPx) async {
     final raw = await _probeRaw();
     final roi = roiPx.clip(raw.width, raw.height);
     final out = await adb.shell(
       roiHashCommand(roi, header: raw.header, width: raw.width),
     );
-    final hash = out.trim().split(RegExp(r'\s+')).first;
-    if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(hash)) {
-      throw FormatException('md5sum inesperado', out);
-    }
-    return hash;
+    final m = RegExp(r'^([0-9a-f]{32})\b', multiLine: true).firstMatch(out);
+    if (m == null) throw FormatException('md5sum inesperado', out);
+    return (hash: m.group(1)!, deviceNs: parseDeviceNs(out));
   }
 }

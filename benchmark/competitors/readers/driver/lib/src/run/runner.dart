@@ -59,33 +59,100 @@ List<String> scenarioHosts(
     baselineHostId,
 ];
 
-/// Execuções inválidas distintas da célula.
-int invalidRuns(
+/// Tentativas (execuções distintas, válidas e inválidas) da célula.
+int attemptRuns(
   List<RunRecord> rs, {
   required String reader,
   required String book,
   required Scenario scenario,
 }) => {
   for (final r in rs)
-    if (!r.valid &&
-        r.reader == reader &&
-        r.book == book &&
-        r.scenario == scenario)
-      r.runId,
+    if (r.reader == reader && r.book == book && r.scenario == scenario) r.runId,
 }.length;
+
+/// Uma célula que esgotou as tentativas sem chegar às repetições (`falhou`).
+typedef FailedCell = ({
+  Scenario scenario,
+  String reader,
+  String book,
+  int valid,
+  int attempts,
+  Map<String, int> reasons,
+});
+
+/// Células de [rs] com menos de [repetitions] válidas e [maxAttempts]
+/// tentativas ou mais.
+List<FailedCell> failedCells(
+  List<RunRecord> rs, {
+  required int repetitions,
+  required int maxAttempts,
+}) {
+  final cells = <(Scenario, String, String)>{
+    for (final r in rs)
+      if (r.scenario != Scenario.f) (r.scenario, r.reader, r.book),
+  };
+  final out = <FailedCell>[];
+  for (final (s, reader, book) in cells) {
+    final v = validRuns(rs, reader: reader, book: book, scenario: s);
+    final n = attemptRuns(rs, reader: reader, book: book, scenario: s);
+    if (v >= repetitions || n < maxAttempts) continue;
+    final reasons = <String, int>{};
+    final seen = <String>{};
+    for (final r in rs) {
+      if (r.valid ||
+          r.scenario != s ||
+          r.reader != reader ||
+          r.book != book ||
+          !seen.add(r.runId)) {
+        continue;
+      }
+      final k = r.invalidReason ?? '?';
+      reasons[k] = (reasons[k] ?? 0) + 1;
+    }
+    out.add((
+      scenario: s,
+      reader: reader,
+      book: book,
+      valid: v,
+      attempts: n,
+      reasons: reasons,
+    ));
+  }
+  return out;
+}
+
+/// `failed_cells.json`: as células `falhou` (o relatório mostra o motivo).
+void _writeFailedCells(String dir, List<FailedCell> cells) {
+  final f = File(p.join(dir, 'failed_cells.json'));
+  if (cells.isEmpty) {
+    if (f.existsSync()) f.deleteSync();
+    return;
+  }
+  f.writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert([
+      for (final c in cells) {'scenario': c.scenario.cliName, 'reader': c.reader, 'book': c.book, 'valid': c.valid, 'attempts': c.attempts, 'reasons': c.reasons},
+    ])}\n',
+  );
+}
+
+String _failedText(FailedCell c, int reps) =>
+    '${c.scenario.cliName}/${c.reader}/${c.book}: falhou com ${c.valid} de '
+    '$reps válidas em ${c.attempts} tentativas '
+    '(${c.reasons.entries.map((e) => '${e.key}: ${e.value}').join(', ')})';
 
 /// Roda [scenario] até cada célula (host × livro) ter [repetitions]
 /// execuções válidas (padrão: `cfg.repetitions`).
 ///
 /// Para cada rodada, para cada livro do cenário (ordem fixa), para cada host
 /// da linha de Williams da rodada (`roundOrder`) cuja célula ainda pede
-/// execução: portão de temperatura, repouso mínimo, `am kill-all`, execução,
-/// brutos em `raw/`, `runs.csv` (`appendRuns`), `runs/<run_id>.json` e
-/// `frames/<run_id>.csv`. Nos cenários C, D e E o portão e o repouso vêm
-/// depois da navegação até o primeiro capítulo (M12). Execução inválida
-/// grava a linha de inválida e a célula continua pedindo (até
-/// [maxInvalidPerCell] inválidas, padrão = [repetitions], quando a célula é
-/// abandonada com aviso: um leitor que sempre falha não prende a campanha).
+/// execução: o cenário (prelúdio uniforme com o aquecimento, depois portão de
+/// temperatura, repouso mínimo e `am kill-all`; em C, D e E o portão vem
+/// depois da navegação até o primeiro capítulo, M12), brutos em `raw/`,
+/// `runs.csv` (`appendRuns`), `runs/<run_id>.json` e `frames/<run_id>.csv`.
+/// Execução inválida grava a linha de inválida e a célula continua pedindo,
+/// até `repetitions` válidas ou [maxAttemptsPerCell] tentativas (padrão:
+/// `thresholds.maxAttemptsPerCell`, congelado); esgotadas, a célula é
+/// `falhou` (`failed_cells.json`, com os motivos).
 ///
 /// - `run_id = <cenário>-<host>-<livro>-<sessão>-<rodada>`.
 /// - [resume]: continua da rodada `lastRound(runs, scenario) + 1`. Sem ele e
@@ -112,7 +179,8 @@ Future<void> runCampaign(
   String? booksDir,
   ProcessRunner run = runProcess,
   String apkanalyzer = 'apkanalyzer',
-  int? maxInvalidPerCell,
+  int? maxAttemptsPerCell,
+  int maxSegmentS = maxScreenrecordS,
   void Function(String) say = _quiet,
 }) async {
   final root = readersDir ?? readersRoot().path;
@@ -131,7 +199,7 @@ Future<void> runCampaign(
     );
   }
   final reps = repetitions ?? cfg.repetitions;
-  final maxInvalid = maxInvalidPerCell ?? reps;
+  final maxAttempts = maxAttemptsPerCell ?? cfg.thresholds.maxAttemptsPerCell;
   final cal =
       calibration ?? CalibrationFile.load(calibrationPathFor(dir, root));
   final inputsMedia = media ?? defaultMedia(cfg, root);
@@ -227,12 +295,11 @@ Future<void> runCampaign(
       (File(p.join(root, 'books', 'manifest.json')).existsSync()
           ? readBookManifest(p.join(root, 'books', 'manifest.json'))
           : const <String, String>{});
-  final gated = scenario == Scenario.a || scenario == Scenario.b;
 
   bool needs(String host, String book) =>
       validRuns(runs, reader: host, book: book, scenario: scenario) < reps &&
-      invalidRuns(runs, reader: host, book: book, scenario: scenario) <
-          maxInvalid;
+      attemptRuns(runs, reader: host, book: book, scenario: scenario) <
+          maxAttempts;
 
   var round = resume ? lastRound(runs, scenario) + 1 : 1;
   try {
@@ -298,9 +365,8 @@ Future<void> runCampaign(
               clock: clock,
             ),
             say: say,
+            maxSegmentS: maxSegmentS,
           );
-          if (gated) await gateAndRest();
-          await d.shell('am kill-all');
           RunOutcome o;
           try {
             o = await scenarioRunner(scenario)(d, ctx);
@@ -346,17 +412,17 @@ Future<void> runCampaign(
     }
   } finally {
     _writeExclusions(dir, cfg, runs);
+    _writeFailedCells(
+      dir,
+      failedCells(runs, repetitions: reps, maxAttempts: maxAttempts),
+    );
   }
-  for (final book in bookIds) {
-    for (final host in hosts) {
-      final v = validRuns(runs, reader: host, book: book, scenario: scenario);
-      if (v < reps) {
-        say(
-          'aviso: ${scenario.cliName}/$host/$book abandonada com $v de $reps '
-          'válidas ($maxInvalid inválidas).',
-        );
-      }
-    }
+  for (final c in failedCells(
+    runs,
+    repetitions: reps,
+    maxAttempts: maxAttempts,
+  )) {
+    if (c.scenario == scenario) say('aviso: ${_failedText(c, reps)}.');
   }
 }
 
@@ -428,7 +494,10 @@ Future<void> _runApk(
     if (validRuns(runs, reader: host, book: 'apk', scenario: Scenario.f) > 0) {
       continue;
     }
-    final runId = 'f-$host-apk-$session-1';
+    // Uma F inválida refeita na mesma sessão não repete o `run_id`.
+    final attempt =
+        attemptRuns(runs, reader: host, book: 'apk', scenario: Scenario.f) + 1;
+    final runId = 'f-$host-apk-$session-$attempt';
     final ctx = RunContext(
       cfg: cfg,
       cal: cal,
@@ -572,6 +641,7 @@ Future<AnalyzeOutcome> analyzeCampaign({
   String? readersDir,
   String? reason,
   int? repetitions,
+  int? maxAttemptsPerCell,
   DateTime? now,
   void Function(String) say = _quiet,
 }) async {
@@ -584,6 +654,7 @@ Future<AnalyzeOutcome> analyzeCampaign({
       .convert(File(calibrationPath).readAsBytesSync())
       .toString();
   final frozen = info.frozen;
+  String? overrideReason;
   if (frozen != null) {
     final changed = [
       if (cfg.thresholdsSha256() != frozen.thresholdsSha256) 'limiares',
@@ -597,15 +668,7 @@ Future<AnalyzeOutcome> analyzeCampaign({
         );
         return const AnalyzeOutcome(2);
       }
-      info.thresholdOverrides.add(
-        ThresholdOverride(
-          reason: reason,
-          timestamp: now ?? DateTime.now().toUtc(),
-          thresholdsSha256: cfg.thresholdsSha256(),
-        ),
-      );
-      info.save(infoPath);
-      say('Mudança registrada em thresholdOverrides: $reason');
+      overrideReason = reason;
     }
   }
 
@@ -646,21 +709,57 @@ Future<AnalyzeOutcome> analyzeCampaign({
   }
   records.addAll(apkDeltaRecords(records));
   rewriteRuns(File(p.join(campaignDir, 'runs.csv')), records);
+  // A troca de limiar só fica registrada com a reanálise feita.
+  if (overrideReason != null) {
+    final reason = overrideReason;
+    info.thresholdOverrides.add(
+      ThresholdOverride(
+        reason: reason,
+        timestamp: now ?? DateTime.now().toUtc(),
+        thresholdsSha256: cfg.thresholdsSha256(),
+      ),
+    );
+    info.save(infoPath);
+    say('Mudança registrada em thresholdOverrides: $reason');
+  }
   _writeExclusions(campaignDir, cfg, records);
   say('runs.csv reescrito: ${outcomes.length} execuções.');
 
   final reps = repetitions ?? cfg.repetitions;
+  final maxAttempts = maxAttemptsPerCell ?? cfg.thresholds.maxAttemptsPerCell;
+  final failed = failedCells(
+    records,
+    repetitions: reps,
+    maxAttempts: maxAttempts,
+  );
+  _writeFailedCells(campaignDir, failed);
+  final failedKeys = {for (final c in failed) (c.scenario, c.reader, c.book)};
   final short = <String>[];
   final cells = <(Scenario, String, String)>{
     for (final o in outcomes)
       if (o.scenario != Scenario.f) (o.scenario, o.host, o.book),
   };
   for (final (s, host, book) in cells) {
+    if (failedKeys.contains((s, host, book))) continue;
     final v = validRuns(records, reader: host, book: book, scenario: s);
-    if (v < reps) short.add('${s.cliName}/$host/$book: $v de $reps válidas');
+    if (v < reps) {
+      short.add(
+        '${s.cliName}/$host/$book: $v de $reps válidas (complete com '
+        '`run --scenario ${s.cliName} --resume`)',
+      );
+    }
   }
   for (final c in short) {
     say('abaixo das repetições: $c');
   }
-  return AnalyzeOutcome(short.isEmpty ? 0 : 4, shortCells: short);
+  for (final c in failed) {
+    say(
+      '${_failedText(c, reps)} (tentativas esgotadas; não é completada '
+      'pelo `run --resume`)',
+    );
+  }
+  return AnalyzeOutcome(
+    short.isEmpty && failed.isEmpty ? 0 : 4,
+    shortCells: [...short, for (final c in failed) _failedText(c, reps)],
+  );
 }

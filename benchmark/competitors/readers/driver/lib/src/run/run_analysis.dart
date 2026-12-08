@@ -205,6 +205,10 @@ Future<RunAnalysis> analyzeOutcome(RunOutcome o, AnalysisInputs a) async {
     ctx.invalidate('formato: ${e.message}');
   } on ArgumentError catch (e) {
     ctx.invalidate('argumento: ${e.message}');
+  } on IOException catch (e) {
+    // Bruto ausente/ilegível, `ffmpeg`/`trace_processor` que não roda: a
+    // execução fica inválida com o motivo, sem derrubar o `run`/`analyze`.
+    ctx.invalidate('erro-analise: $e');
   }
   return ctx.result();
 }
@@ -322,12 +326,13 @@ final class _Analysis {
     if (baseline && invalid != null) return;
 
     final g = a.cal.geometryFor(o.host, o.book);
-    final fs = await _frames(g);
+    final video = await _video(g);
+    final fs = video.fs;
     try {
       final inj = await _injections();
       // Abertura quente: começa na injeção do UP do toque em "Abrir" (o
       // evento que dispara a ação no botão do Flutter).
-      final base = await _videoTimeline(fs);
+      final base = video.tl;
       final warmTouch = touchIn(
         inj,
         startBootNs: base.toBootNs('warmPress'),
@@ -396,25 +401,71 @@ final class _Analysis {
     );
   }
 
-  /// Quadros do vídeo da execução.
-  Future<List<FrameSummary>> _frames(AnalysisGeometry g) => a.media.frames(
-    a.raw(o.video!),
-    g,
-    t,
-    inkLuminance: a.cal.inkLuminance(o.host, o.book),
-  );
-
-  /// Mapa exato vídeo ↔ aparelho pela trilha Winscope, conferida contra os
-  /// tempos dos quadros. Sem a trilha → `sem-trilha-winscope`.
-  Future<VideoTimeline> _videoTimeline(List<FrameSummary> fs) async {
-    final ScreenrecordMeta meta;
-    try {
-      meta = await a.media.screenrecordMeta(a.raw(o.video!));
-    } on FormatException catch (e) {
-      throw StateError(e.message);
+  /// O vídeo da execução: os segmentos costurados pelo BOOTTIME da trilha
+  /// Winscope (C1), o mapa exato vídeo ↔ aparelho e as lacunas entre
+  /// segmentos (tempo do vídeo). Cada segmento confere a trilha contra os
+  /// próprios quadros; sem trilha → `sem-trilha-winscope`. O 1º quadro de um
+  /// segmento seguinte não é mudança: a tela estava parada (espera estável
+  /// antes da troca), e ele só reabre o vídeo.
+  Future<
+    ({List<FrameSummary> fs, VideoTimeline tl, List<(double, double)> gaps})
+  >
+  _video(AnalysisGeometry g) async {
+    if (o.videos.isEmpty) throw StateError('sem-video');
+    final fs = <FrameSummary>[];
+    final boots = <int>[];
+    final gapsBoot = <(int, int)>[];
+    ScreenrecordMeta? first;
+    for (var k = 0; k < o.videos.length; k++) {
+      final path = a.raw(o.videos[k]);
+      final seg = await a.media.frames(
+        path,
+        g,
+        t,
+        inkLuminance: a.cal.inkLuminance(o.host, o.book),
+      );
+      final ScreenrecordMeta meta;
+      try {
+        meta = await a.media.screenrecordMeta(path);
+      } on FormatException catch (e) {
+        throw StateError(e.message);
+      }
+      meta.checkAgainst([for (final f in seg) f.tMs]);
+      final f0 = first ??= meta;
+      if (k > 0) {
+        final prevStop = o.events.firstWhere((e) => e.name == 'stop-${k - 1}');
+        gapsBoot.add((f0.realtimeToBoot(prevStop.deviceNs), meta.startBootNs));
+      }
+      for (var i = 0; i < seg.length; i++) {
+        final x = seg[i];
+        final reopen = k > 0 && i == 0;
+        fs.add(
+          FrameSummary(
+            tMs: f0.bootToVideoMs(meta.frameBootNs[i]),
+            changed: !reopen && x.changed,
+            changedOutsideBars: !reopen && x.changedOutsideBars,
+            changedOutsideBand: !reopen && x.changedOutsideBand,
+            ink: x.ink,
+            touchIn: x.touchIn,
+          ),
+        );
+      }
+      boots.addAll(meta.frameBootNs);
     }
-    meta.checkAgainst([for (final f in fs) f.tMs]);
-    return alignTimeline(o.events, meta);
+    final stitched = ScreenrecordMeta(
+      realToBootOffsetNs: first!.realToBootOffsetNs,
+      frameBootNs: boots,
+    );
+    final tl = alignTimeline(o.events, stitched);
+    extra['videoSegments'] = o.videos.length;
+    return (
+      fs: fs,
+      tl: tl,
+      gaps: [
+        for (final (x, y) in gapsBoot)
+          (stitched.bootToVideoMs(x), stitched.bootToVideoMs(y)),
+      ],
+    );
   }
 
   /// Eventos injetados do trace (BOOTTIME). Nenhum movimento →
@@ -500,9 +551,10 @@ final class _Analysis {
 
   Future<void> _gesturesVideo() async {
     final g = a.cal.geometryFor(o.host, o.book);
-    final fs = await _frames(g);
+    final video = await _video(g);
+    final fs = video.fs;
     if (fs.isNotEmpty) framesCsvText = framesCsv(fs, fs.last.ink);
-    final tl = await _videoTimeline(fs);
+    final tl = video.tl;
     offsetMs = tl.offsetMs;
     final inj = await _injections();
     // Viradas e rolagens começam no DOWN injetado; o UP abre o assentamento
@@ -529,8 +581,23 @@ final class _Analysis {
       vertical: vertical,
       stopMs: tl.toVideoMs('stop'),
     );
-    gestures = gs;
-    final s = summarizeGestures(gs, t);
+    // Capturas da espera estável dentro da parte medida (I3) e lacunas
+    // entre segmentos do vídeo (C1).
+    final flagged = captureFlags(
+      gs,
+      captureIntervals([
+        for (final e in o.events)
+          (e.name, tl.meta.bootToVideoMs(tl.meta.realtimeToBoot(e.deviceNs))),
+      ]),
+      t,
+    );
+    gestures = flagged;
+    extra['captureDuringSettle'] = [
+      for (final x in flagged)
+        if (x.captureDuringSettle) x.index,
+    ];
+    checkSegmentGaps(flagged, video.gaps, t);
+    final s = summarizeGestures(flagged, t);
     extra['gestureSummary'] = s.toJson();
     // Validade da execução pela fração (carry 4): perdidos e contaminados
     // contam contra o mínimo de respostas limpas.
@@ -631,18 +698,18 @@ final class _Analysis {
       source: source,
     );
 
-    // Fim da janela (carry 4): o fim do assentamento medido no vídeo. Sem
-    // vídeo neste cenário, o limite tardio dele: o fim do roteiro + a
-    // animação da calibração + um intervalo de quietude (nunca passa da
-    // entrada do gesto seguinte).
-    final animMs = a.cal.animationMs(o.host, o.book) ?? 500;
-    final budgetNs = ((o.scriptedDurationMs! + animMs + t.settleQuietMs) * 1e6)
-        .round();
+    // Fim da janela (I1): o DOWN do gesto seguinte (sem ele, o início do
+    // gesto seguinte); o último, o `stop`. Cada gesto vem depois da página
+    // estável, então a janela cobre o assentamento inteiro, inclusive o
+    // estendido por jank ou momentum; o fechamento da animação fica com a
+    // regra de 200 ms sem apresentação.
+    final off = await _offsetNs();
+    final stopNs = o.events.firstWhere((e) => e.name == 'stop').deviceNs + off;
     final js = <GestureJank>[];
     final ends = <int>[];
     for (var i = 0; i < n; i++) {
       final g = per[i];
-      final end = (g.inputTsNs ?? starts[i]) + budgetNs;
+      final end = i + 1 < n ? (downs[i + 1] ?? starts[i + 1]) : stopNs;
       ends.add(end);
       js.add(
         analyzeGesture(
@@ -655,9 +722,32 @@ final class _Analysis {
       );
     }
     jank = js;
+    // Janela de cada gesto (ms desde a entrada ou o início do gesto).
+    extra['windowMs'] = [
+      for (var i = 0; i < n; i++)
+        (ends[i] - (per[i].inputTsNs ?? starts[i])) / 1e6,
+    ];
     final seq = summarizeJank(js, t);
     extra['sequence'] = seq.toJson();
-    extra['windowBudgetMs'] = budgetNs / 1e6;
+    // Capturas da espera estável durante a animação medida (I3): só
+    // anotadas (o trace é o mesmo para todos; a janela vai até o gesto
+    // seguinte).
+    final caps = [
+      for (final e in o.events)
+        if (e.name == 'capture') e.deviceNs + off,
+    ];
+    extra['captureDuringAnimation'] = [
+      for (var i = 0; i < n; i++)
+        if (js[i].lost == null &&
+            caps.any(
+              (c) =>
+                  c <
+                      per[i].inputTsNs! +
+                          (js[i].responseMs! + js[i].animationMs!) * 1e6 &&
+                  c + captureMs * 1e6 > per[i].inputTsNs!,
+            ))
+          i + 1,
+    ];
     if (seq.contentLayers.isNotEmpty) {
       contentLayer = seq.contentLayers.entries
           .reduce((x, y) => y.value > x.value ? y : x)
@@ -752,6 +842,11 @@ final class _Analysis {
         ...extra,
         'amStartTotalMs': ?o.amStartTotalMs,
         'traceMarkerDenied': o.traceMarkerDenied,
+        if (!baseline)
+          'readerNotes': a.cfg.readers
+              .where((r) => r.id == o.host)
+              .expand((r) => r.notes)
+              .toList(),
         'stableWaitLog': [for (final w in o.stableWaits) w.toJson()],
         if (o.appPids != null)
           'appPids': {'own': o.appPids!.own, 'isolated': o.appPids!.isolated},

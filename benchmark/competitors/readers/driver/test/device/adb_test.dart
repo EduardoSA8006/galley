@@ -110,23 +110,53 @@ void main() {
     ]);
   });
 
-  test('roiHash sonda o cabeçalho e lê só as linhas da ROI', () async {
+  test('roiHash sonda o cabeçalho, lê só as linhas da ROI e grava o instante '
+      'da captura', () async {
     final r = FakeRunner([
       'Physical size: 1080x2408\n10402576\n',
-      'd41d8cd98f00b204e9800998ecf8427e  -\n',
-      '0cc175b9c0f1b6a831c399e269772661  -\n',
+      '$ns\nd41d8cd98f00b204e9800998ecf8427e  -\n',
+      '${ns + 1}\n0cc175b9c0f1b6a831c399e269772661  -\n',
     ]);
     final d = device(r);
     const roi = Rect(0, 70, 1080, 2296);
-    expect(await d.roiHash(roi), 'd41d8cd98f00b204e9800998ecf8427e');
-    expect(await d.roiHash(roi), '0cc175b9c0f1b6a831c399e269772661');
+    expect(await d.roiHash(roi), (
+      hash: 'd41d8cd98f00b204e9800998ecf8427e',
+      deviceNs: ns,
+    ));
+    expect(await d.roiHash(roi), (
+      hash: '0cc175b9c0f1b6a831c399e269772661',
+      deviceNs: ns + 1,
+    ));
     // Cabeçalho de 16 bytes; linha 70 começa em 16 + 70 × 1080 × 4.
     expect(r.shellCommands, [
       'wm size; screencap | wc -c',
-      'screencap | tail -c +302417 | head -c 9918720 | md5sum',
-      'screencap | tail -c +302417 | head -c 9918720 | md5sum',
+      'date +%s%N; screencap | tail -c +302417 | head -c 9918720 | md5sum',
+      'date +%s%N; screencap | tail -c +302417 | head -c 9918720 | md5sum',
     ]);
   });
+
+  test(
+    'screenrecord com --time-limit e o stop diz se ainda gravava (C1)',
+    () async {
+      final r = FakeRunner([
+        '$ns\npid 4321\n', // start
+        'fim\n', // kill -0: já tinha parado sozinho
+        '$ns\n', // kill -INT
+        'fim\n', // espera sair
+        '', // pull
+        '', // rm
+      ]);
+      final d = device(r);
+      await d.startScreenrecord('x', timeLimitS: 170);
+      expect(r.shellCommands.first, contains('--time-limit 170 '));
+      final s = await d.stopScreenrecord('/tmp');
+      expect(s.wasRunning, isFalse);
+      expect(
+        () => d.startScreenrecord('y', timeLimitS: 181),
+        throwsArgumentError,
+      );
+    },
+  );
 
   test(
     'pm clear, force-stop e uninstall recusam pacote fora do comparativo',

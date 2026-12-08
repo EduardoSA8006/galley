@@ -465,9 +465,9 @@ Future<DoctorOutcome> _afterApply({
   await d.shell('input keyevent KEYCODE_WAKEUP; input keyevent KEYCODE_HOME');
   await clock.delay(const Duration(milliseconds: 1500));
   final homeRoi = await screenOutsideBars(d);
-  final h1 = await d.roiHash(homeRoi);
+  final h1 = (await d.roiHash(homeRoi)).hash;
   await clock.delay(const Duration(seconds: 2));
-  final h2 = await d.roiHash(homeRoi);
+  final h2 = (await d.roiHash(homeRoi)).hash;
   final homeStatic = h1 == h2;
   if (!homeStatic) {
     failures.add(
@@ -559,8 +559,8 @@ Future<DoctorOutcome> _afterApply({
 
 void _quiet(String _) {}
 
-/// Grava 2 s de vídeo com o Perfetto só-`input`, um `KEYCODE_HOME` (já na
-/// tela inicial) e uma pressão curta na tela inicial, e confere as pré-condições do método: o MP4
+/// Grava 2 s de vídeo com o Perfetto só-`input` e dois `KEYCODE_HOME` (já
+/// na tela inicial: não mudam nada nem tocam na tela do usuário), e confere as pré-condições do método: o MP4
 /// tem a trilha Winscope e o trace tem eventos de entrada. Devolve as falhas.
 Future<List<String>> probeVideoAndInput(
   Device d, {
@@ -570,22 +570,27 @@ Future<List<String>> probeVideoAndInput(
 }) async {
   final tmp = Directory.systemTemp.createTempSync('bench_probe');
   final out = <String>[];
+  var tracing = false;
+  var recording = false;
   try {
     await d.startPerfetto(
       p.join(readersDir, 'perfetto', 'input_only.pbtxt'),
       'doctor-probe',
     );
+    tracing = true;
     await clock.delay(const Duration(milliseconds: 500));
-    await d.startScreenrecord('doctor-probe');
+    await d.startScreenrecord('doctor-probe', timeLimitS: 10);
+    recording = true;
     await clock.delay(const Duration(milliseconds: 800));
-    // Pressão curta num ponto da tela inicial (o papel de parede, que o
-    // `doctor` já confere parado): gera DOWN/UP no InputDispatcher sem abrir
-    // nada.
+    // Só teclas (o HOME já na tela inicial não muda nada): sem tocar na
+    // tela do usuário. A subida do `iq` prova o atrace `input`.
     await d.shell('input keyevent KEYCODE_HOME');
-    await d.press(240, 2000, ms: 80);
+    await d.shell('input keyevent KEYCODE_HOME');
     await clock.delay(const Duration(milliseconds: 800));
+    recording = false;
     final video = (await d.stopScreenrecord(tmp.path)).file;
     await clock.delay(traceSettle);
+    tracing = false;
     final trace = (await d.stopPerfetto(tmp.path)).file;
     try {
       await media.screenrecordMeta(video);
@@ -595,10 +600,13 @@ Future<List<String>> probeVideoAndInput(
     final rows = parseInjections(
       await media.query(trace, loadPerfettoSql('input_inject.sql')),
     );
-    if (!rows.any((r) => r.kind == 'motion')) {
+    if (rows.isEmpty) {
       out.add('trace só-input sem eventos de entrada (atrace input)');
     }
   } finally {
+    // Nunca deixa gravação nem trace rodando no aparelho.
+    if (recording) await d.stopScreenrecord(tmp.path);
+    if (tracing) await d.stopPerfetto(tmp.path);
     tmp.deleteSync(recursive: true);
   }
   return out;

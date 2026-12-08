@@ -483,7 +483,7 @@ void main() {
         expect(d.log.first, startsWith('perfetto '));
         expect(d.log.first, contains('input_only.pbtxt'));
         expect(d.log, contains('input keyevent KEYCODE_HOME'));
-        expect(d.log, contains('input swipe 240 2000 240 2000 80'));
+        expect(d.log.where((l) => l.startsWith('input swipe')), isEmpty);
         expect(d.log, contains('kill -INT screenrecord'));
         expect(d.log.last, 'kill -TERM perfetto');
         return out;
@@ -491,15 +491,11 @@ void main() {
     }
 
     test('trilha e eventos presentes → sem falhas', () async {
-      expect(
-        await probe(winscope: true, csv: 'ts,kind\n1,motion\n2,queue\n'),
-        isEmpty,
-      );
+      expect(await probe(winscope: true, csv: 'ts,kind\n2,queue\n'), isEmpty);
     });
 
     test('sem trilha Winscope ou sem eventos → falhas explícitas', () async {
-      // Só a tecla (`queue`) não prova o atrace de movimento.
-      final out = await probe(winscope: false, csv: 'ts,kind\n1,queue\n');
+      final out = await probe(winscope: false, csv: 'ts,kind\n');
       expect(out, [
         contains('trilha Winscope'),
         contains('sem eventos de entrada'),

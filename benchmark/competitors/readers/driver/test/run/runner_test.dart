@@ -63,44 +63,58 @@ void main() {
       expect(pss.unit, 'kB');
     });
 
-    test('cosmos_epub: pm clear → push → sha256sum antes do am start medido; '
-        'galley sem pm clear', () async {
+    test('prelúdio uniforme (I4): todo host faz pm clear → push → sha256sum '
+        '→ abertura de aquecimento → force-stop, e só depois o portão e o '
+        'am start medido', () async {
       c = TestCampaign([
         reader('galley'),
         reader('cosmos_epub', persists: true),
       ]);
       await c.run(
         Scenario.a,
-        readers: {'galley', 'cosmos_epub'},
+        readers: {'galley', 'cosmos_epub', 'baseline'},
         books: {'small'},
         repetitions: 1,
       );
       final log = c.device.log;
-      const cosmos = 'online.eduardoalves.galleybench.cosmos_epub';
-      final clear = log.indexOf('pm clear $cosmos');
-      expect(clear, greaterThanOrEqualTo(0));
-      final push = log.indexWhere(
-        (l) => l.startsWith('push ') && l.contains('/$cosmos/'),
-        clear,
-      );
-      final sha = log.indexWhere((l) => l.startsWith('sha256sum '), push);
-      final measured = log.indexWhere(
-        (l) =>
-            l.contains('$cosmos/.MainActivity') && l.contains('autoOpen true'),
-      );
-      expect(push, greaterThan(clear));
-      expect(sha, greaterThan(push));
-      expect(measured, greaterThan(sha));
-      expect(log.where((l) => l.startsWith('pm clear')), hasLength(1));
+      for (final host in ['galley', 'cosmos_epub', 'baseline']) {
+        final pkg = 'online.eduardoalves.galleybench.$host';
+        final clear = log.indexOf('pm clear $pkg');
+        expect(clear, greaterThanOrEqualTo(0), reason: host);
+        final push = log.indexWhere(
+          (l) => l.startsWith('push ') && l.contains('/$pkg/'),
+          clear,
+        );
+        final sha = log.indexWhere((l) => l.startsWith('sha256sum '), push);
+        bool open(String l) =>
+            l.contains('$pkg/.MainActivity') && l.contains('autoOpen true');
+        final warmup = log.indexWhere(open, sha);
+        final stop = log.indexOf('am force-stop $pkg', warmup);
+        final gate = log.indexOf('thermals', stop);
+        final killAll = log.indexOf('am kill-all', gate);
+        final measured = log.indexWhere(open, warmup + 1);
+        expect(push, greaterThan(clear), reason: host);
+        expect(sha, greaterThan(push), reason: host);
+        expect(warmup, greaterThan(sha), reason: host);
+        expect(stop, greaterThan(warmup), reason: host);
+        // O portão vem depois do aquecimento (que esquenta o aparelho).
+        expect(gate, greaterThan(stop), reason: host);
+        expect(killAll, greaterThan(gate), reason: host);
+        expect(measured, greaterThan(killAll), reason: host);
+      }
+      expect(log.where((l) => l.startsWith('pm clear')), hasLength(3));
+      for (final r in runIds(c.runs, (_) => true)) {
+        final d = _detail(c, r);
+        expect(d.pmCleared, isTrue, reason: r);
+        expect((d.extra['warmup']! as Map)['stable'], isTrue, reason: r);
+      }
       expect(
-        log.any((l) => l == 'pm clear online.eduardoalves.galleybench.galley'),
-        isFalse,
+        _detail(
+          c,
+          runIds(c.runs, (r) => r.reader == 'cosmos_epub').single,
+        ).extra['readerNotes'],
+        isA<List<Object?>>(),
       );
-      final detail = _detail(
-        c,
-        c.runs.firstWhere((r) => r.reader == 'cosmos_epub').runId,
-      );
-      expect(detail.pmCleared, isTrue);
     });
 
     test(
@@ -185,7 +199,7 @@ void main() {
           jsonEncode(RunDetail.fromJson(d.toJson()).toJson()),
           jsonEncode(d.toJson()),
         );
-        expect(File(p.join(c.dir, 'raw', '$id.mp4')).existsSync(), isTrue);
+        expect(File(p.join(c.dir, 'raw', '$id-s0.mp4')).existsSync(), isTrue);
         expect(
           File(p.join(c.dir, 'raw', '$id.events.json')).existsSync(),
           isTrue,
@@ -199,14 +213,11 @@ void main() {
       () async {
         c = TestCampaign([reader('a')]);
         var n = 0;
-        var failing = true;
         c.device.roiHashOf = (_) {
-          // A primeira espera da primeira execução nunca estabiliza.
-          if (failing) {
-            if (++n > 61) failing = false;
-            return 'h$n';
-          }
-          return 'h';
+          // O aquecimento (2 capturas) estabiliza; a espera medida da 1ª
+          // execução, não.
+          n++;
+          return n > 2 && n <= 2 + 61 ? 'h$n' : 'h';
         };
         await c.run(
           Scenario.a,
@@ -391,6 +402,115 @@ void main() {
     },
   );
 
+  group('vídeo em segmentos (C1)', () {
+    test('sequência que pede 3 segmentos: costurada e válida', () async {
+      c = TestCampaign([reader('a')]);
+      // Troca de segmento depois de 75 − 60 − 10 = 5 s: a cada ~2 gestos.
+      await c.run(Scenario.c, repetitions: 1, maxSegmentS: 75);
+      final id = runIds(c.runs, (_) => true).single;
+      expect(c.runs.every((r) => r.valid), isTrue);
+      final starts = [
+        for (final l in c.device.log)
+          if (l.startsWith('screenrecord ')) l,
+      ];
+      expect(starts.length, greaterThanOrEqualTo(2));
+      expect(starts, everyElement(contains('--time-limit 75 ')));
+      final d = _detail(c, id);
+      expect(d.extra['videoSegments'], starts.length);
+      expect(d.gestures, hasLength(5));
+      for (var k = 0; k < starts.length; k++) {
+        expect(File(p.join(c.dir, 'raw', '$id-s$k.mp4')).existsSync(), isTrue);
+      }
+      // Cada troca fica entre gestos: record-<k> depois do gesto anterior e
+      // antes da espera do seguinte.
+      final names = eventNames(d.events);
+      expect(
+        names.where((n) => n.startsWith('record-')),
+        hasLength(starts.length),
+      );
+    });
+
+    test('screenrecord que parou sozinho → video-cortado', () async {
+      c = TestCampaign([reader('a')]);
+      c.device.screenrecordDied.add('c-a-large-1-1-s0');
+      await c.run(Scenario.c, repetitions: 1);
+      expect(
+        c.runs.where((r) => r.runId == 'c-a-large-1-1').single.invalidReason,
+        'video-cortado',
+      );
+    });
+  });
+
+  test('1ª captura depois do gesto só após max(animationMs + quietude, 2 s) '
+      '(I3); capturas na linha do tempo', () async {
+    c = TestCampaign([reader('a')]);
+    // animationMs 2.500 → 2.800 ms; o padrão do fixture (200) dá 2.000.
+    final books =
+        ((c.cal.json['readers']! as Map)['a']! as Map)['books']! as Map;
+    (books['large']! as Map)['animationMs'] = 2500.0;
+    await c.run(Scenario.c, repetitions: 1);
+    expect(
+      c.clock.delays.where((x) => x == const Duration(milliseconds: 2800)),
+      hasLength(greaterThanOrEqualTo(5)),
+    );
+    final d = _detail(c, runIds(c.runs, (_) => true).single);
+    expect(eventNames(d.events).where((n) => n == 'capture'), isNotEmpty);
+  });
+
+  test('d: janela do Perfetto vai até o DOWN do gesto seguinte (I1)', () async {
+    c = TestCampaign([reader('a')]);
+    await c.run(Scenario.d, repetitions: 1);
+    final id = runIds(c.runs, (_) => true).single;
+    expect(c.runs.every((r) => r.valid), isTrue);
+    final d = _detail(c, id);
+    final w = (d.extra['windowMs']! as List).cast<num>();
+    final downs = [
+      for (final e in d.events)
+        if (e.name.startsWith('gesture-')) e.deviceNs,
+    ];
+    // O DOWN injetado vem 60 ms depois de cada `gesture-<i>`: a janela é a
+    // distância entre os gestos, muito além do roteiro + animação.
+    for (var i = 0; i + 1 < downs.length; i++) {
+      expect(w[i], closeTo((downs[i + 1] - downs[i]) / 1e6, 1e-6));
+      expect(w[i], greaterThan(2000));
+    }
+  });
+
+  test('célula que sempre falha: para em maxAttemptsPerCell e vira falhou '
+      '(I2)', () async {
+    c = TestCampaign([reader('a')]);
+    var n = 0;
+    // Pid diferente a cada leitura: toda execução é pid-mudou.
+    c.device.pidOf = (_) => 100 + n++;
+    await c.run(
+      Scenario.a,
+      readers: {'a'},
+      books: {'small'},
+      repetitions: 2,
+      maxAttemptsPerCell: 3,
+    );
+    expect(runIds(c.runs, (_) => true), hasLength(3));
+    expect(c.said, contains(contains('falhou com 0 de 2 válidas em 3')));
+    final failed = jsonDecode(
+      File(p.join(c.dir, 'failed_cells.json')).readAsStringSync(),
+    ) as List;
+    expect((failed.single as Map)['reasons'], {'pid-mudou': 3});
+    // O analyze não manda completar com `run --resume` uma célula falhou.
+    final out = await analyzeCampaign(
+      campaignDir: c.dir,
+      cfg: c.cfg,
+      calibrationPath: c.calibrationPath,
+      media: c.media,
+      repetitions: 2,
+      maxAttemptsPerCell: 3,
+    );
+    expect(out.exitCode, 4);
+    expect(out.shortCells.single, contains('falhou'));
+    expect(out.shortCells.single, isNot(contains('--resume')));
+    // O padrão vem do campaign.yaml: 2 × repetições.
+    expect(c.cfg.thresholds.maxAttemptsPerCell, 20);
+  });
+
   test('trace sem eventos de entrada → sem-toque-no-trace', () async {
     c = TestCampaign([reader('a')]);
     c.media.noInput.add('c-a-large-1-1');
@@ -416,7 +536,10 @@ void main() {
           media: c.media,
         );
         expect(out.exitCode, 4);
-        expect(out.shortCells, ['a/b/small: 9 de 10 válidas']);
+        expect(out.shortCells, [
+          'a/b/small: 9 de 10 válidas (complete com '
+              '`run --scenario a --resume`)',
+        ]);
         final rs = c.runs;
         expect(runIds(rs, (r) => r.valid && r.reader == 'b'), hasLength(9));
         expect(runIds(rs, (r) => r.valid && r.reader == 'a'), hasLength(10));

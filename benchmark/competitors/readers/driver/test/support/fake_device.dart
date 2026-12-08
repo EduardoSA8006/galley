@@ -205,19 +205,35 @@ final class FakeDevice implements Device {
     String name, {
     String size = '540x1204',
     int bitRate = 8000000,
+    int timeLimitS = maxScreenrecordS,
   }) async {
     final ns = nextNs();
-    log.add('screenrecord --size $size --bit-rate $bitRate $name');
+    log.add(
+      'screenrecord --size $size --bit-rate $bitRate '
+      '--time-limit $timeLimitS $name',
+    );
+    _recording = name;
     return ns;
   }
 
+  String? _recording;
+
+  /// Gravações que o `screenrecord` "parou sozinho" (vídeo cortado).
+  final Set<String> screenrecordDied = {};
+
   @override
-  Future<({int deviceNs, String file})> stopScreenrecord(
+  Future<({int deviceNs, String file, bool wasRunning})> stopScreenrecord(
     String localDir,
   ) async {
     final ns = nextNs();
     log.add('kill -INT screenrecord');
-    return (deviceNs: ns, file: _pulled('$localDir/screenrecord.mp4'));
+    final name = _recording;
+    _recording = null;
+    return (
+      deviceNs: ns,
+      file: _pulled('$localDir/${name ?? 'screenrecord'}.mp4'),
+      wasRunning: !screenrecordDied.contains(name),
+    );
   }
 
   @override
@@ -294,12 +310,14 @@ final class FakeDevice implements Device {
   }
 
   @override
-  Future<String> roiHash(Rect roiPx) async {
+  Future<RoiCapture> roiHash(Rect roiPx) async {
+    final ns = nextNs();
     roiRequests.add(roiPx);
     log.add(
       'roiHash ${roiPx.left},${roiPx.top},${roiPx.width},${roiPx.height}',
     );
     final f = roiHashOf;
-    return _take(roiHashes, 'roiHash', f == null ? null : () => f(roiPx));
+    final h = _take(roiHashes, 'roiHash', f == null ? null : () => f(roiPx));
+    return (hash: h, deviceNs: ns);
   }
 }

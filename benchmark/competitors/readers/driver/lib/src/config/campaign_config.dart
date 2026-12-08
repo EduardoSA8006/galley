@@ -83,6 +83,7 @@ final class ReaderSpec {
     this.enabled = true,
     this.disabledReason,
     this.nativeDependencies = const [],
+    this.notes = const [],
   });
 
   final String id;
@@ -109,6 +110,11 @@ final class ReaderSpec {
   /// `org.readium.kotlin-toolkit`); o `build` grava as versões resolvidas
   /// pelo Gradle em `builds/<id>.json`. Vazio quando o leitor não declara.
   final List<String> nativeDependencies;
+
+  /// Observações sobre o comportamento do leitor no aparelho (achados que
+  /// não são medidas nem falhas; vão para o detalhe das execuções e o
+  /// relatório).
+  final List<String> notes;
 }
 
 final class HostSpec {
@@ -161,6 +167,7 @@ final class Thresholds {
     required this.inkChangeFraction,
     required this.maxLostGestureFraction,
     required this.droppedMarginPp,
+    this.maxAttemptsPerCell = 20,
   });
 
   final double iouStable;
@@ -200,6 +207,11 @@ final class Thresholds {
   /// importa e não tem razão).
   final double droppedMarginPp;
 
+  /// Tentativas (válidas + inválidas) por célula antes de ela ser dada como
+  /// `falhou` (I2): o `run` continua pedindo execuções até `repetitions`
+  /// válidas ou este teto. Padrão do `campaign.yaml`: 2 × `repetitions`.
+  final int maxAttemptsPerCell;
+
   Map<String, Object?> toJson() => {
     'iouStable': iouStable,
     'iouReference': iouReference,
@@ -220,6 +232,7 @@ final class Thresholds {
     'inkChangeFraction': inkChangeFraction,
     'maxLostGestureFraction': maxLostGestureFraction,
     'droppedMarginPp': droppedMarginPp,
+    'maxAttemptsPerCell': maxAttemptsPerCell,
   };
 }
 
@@ -390,6 +403,7 @@ final class CampaignConfig {
           nativeDependencies: List.unmodifiable(
             n.stringListOr('nativeDependencies', const []),
           ),
+          notes: List.unmodifiable(n.stringListOr('notes', const [])),
         ),
       );
     }
@@ -459,6 +473,10 @@ final class CampaignConfig {
       inkChangeFraction: t.dbl('inkChangeFraction'),
       maxLostGestureFraction: t.dbl('maxLostGestureFraction'),
       droppedMarginPp: t.dbl('droppedMarginPp'),
+      maxAttemptsPerCell: t.intOr(
+        'maxAttemptsPerCell',
+        2 * root.integer('repetitions'),
+      ),
     );
 
     final g = root.map('gestures');
@@ -651,6 +669,12 @@ final class _Node {
     final v = n.value;
     if (v is! int) throw FormatException('${n.path}: esperado inteiro');
     return v;
+  }
+
+  int intOr(String key, int fallback) {
+    final v = value;
+    if (v is! Map || !v.containsKey(key)) return fallback;
+    return integer(key);
   }
 
   double dbl(String key) {

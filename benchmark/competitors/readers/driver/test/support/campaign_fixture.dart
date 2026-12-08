@@ -267,6 +267,8 @@ final class TestCampaign {
     Set<String>? books,
     int? repetitions,
     CampaignConfig? config,
+    int maxSegmentS = 170,
+    int? maxAttemptsPerCell,
   }) => runCampaign(
     device,
     config ?? cfg,
@@ -284,6 +286,8 @@ final class TestCampaign {
     bookSha256: const {'small': 'sha-small', 'large': 'sha-large'},
     booksDir: p.join(root.path, '.books'),
     say: said.add,
+    maxSegmentS: maxSegmentS,
+    maxAttemptsPerCell: maxAttemptsPerCell,
   );
 
   void dispose() => root.deleteSync(recursive: true);

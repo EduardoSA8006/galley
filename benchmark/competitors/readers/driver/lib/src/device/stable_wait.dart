@@ -13,17 +13,23 @@ final class StableWait {
     required this.stable,
     required this.polls,
     required this.elapsedMs,
+    this.captureNs = const [],
   });
 
   factory StableWait.fromJson(Map<String, Object?> j) => StableWait(
     stable: j['stable']! as bool,
     polls: j['polls']! as int,
     elapsedMs: j['elapsedMs']! as int,
+    captureNs: [for (final x in (j['captureNs'] ?? const []) as List) x as int],
   );
 
   final bool stable;
   final int polls;
   final int elapsedMs;
+
+  /// Instante (REALTIME do aparelho, antes do `screencap`) de cada captura,
+  /// em ordem (carry 3: vão para a linha do tempo).
+  final List<int> captureNs;
 
   /// Motivo de invalidar a execução quando não estabilizou.
   String? get invalidReason => stable ? null : 'sem-pagina-estavel';
@@ -32,6 +38,7 @@ final class StableWait {
     'stable': stable,
     'polls': polls,
     'elapsedMs': elapsedMs,
+    'captureNs': captureNs,
   };
 }
 
@@ -61,21 +68,34 @@ Future<StableWait> waitStable(
   required Clock clock,
 }) async {
   final t0 = clock.nowMs();
+  final captures = <int>[];
+  Future<String> capture() async {
+    final c = await d.roiHash(roiPx);
+    captures.add(c.deviceNs);
+    return c.hash;
+  }
+
   await clock.delay(Duration(milliseconds: firstPollMs));
-  var prev = await d.roiHash(roiPx);
+  var prev = await capture();
   var polls = 1;
   while (clock.nowMs() - t0 + pollMs <= timeoutMs) {
     await clock.delay(Duration(milliseconds: pollMs));
-    final h = await d.roiHash(roiPx);
+    final h = await capture();
     polls++;
     if (h == prev) {
       return StableWait(
         stable: true,
         polls: polls,
         elapsedMs: clock.nowMs() - t0,
+        captureNs: captures,
       );
     }
     prev = h;
   }
-  return StableWait(stable: false, polls: polls, elapsedMs: clock.nowMs() - t0);
+  return StableWait(
+    stable: false,
+    polls: polls,
+    elapsedMs: clock.nowMs() - t0,
+    captureNs: captures,
+  );
 }

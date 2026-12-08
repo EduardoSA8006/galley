@@ -40,6 +40,8 @@ readers:
     scroll: false
     persistsPosition: true
     enabled: true
+    notes:
+      - "Na fumaça da Task 17 (A13), a primeira abertura depois do pm clear ficou em branco (ainda aos 20 s) e a segunda renderizou; por isso todo host faz uma abertura de aquecimento sem medida depois do pm clear (cold = processo novo com dados do app inicializados)."
 
 books:
   - id: small
@@ -104,6 +106,7 @@ thresholds:
   inkChangeFraction: 0.001 # fração da ROI com tinta trocada; ajustado na Task 18
   maxLostGestureFraction: 0.1 # gestos perdidos (sem entrada, sem apresentação ou sem resposta no vídeo) acima disto invalidam a execução
   droppedMarginPp: 1.0 # margem clara dos quadros perdidos: IC da diferença das taxas (concorrente − Galley, pontos percentuais) além disto
+  maxAttemptsPerCell: 20 # tentativas por célula (válidas + inválidas) antes de 'falhou'; 2 × repetitions
 
 gestures:
   turn:

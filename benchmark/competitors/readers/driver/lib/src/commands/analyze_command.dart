@@ -31,6 +31,12 @@ final class AnalyzeCommand extends Command<int> {
       ..addOption(
         'repetitions',
         help: 'Execuções válidas esperadas por célula (padrão: campaign.yaml).',
+      )
+      ..addOption(
+        'max-attempts',
+        help:
+            'Tentativas por célula antes de "falhou" (padrão: '
+            'thresholds.maxAttemptsPerCell).',
       );
   }
 
@@ -55,6 +61,10 @@ final class AnalyzeCommand extends Command<int> {
       readersDir: readers,
       reason: args['reason'] as String?,
       repetitions: reps == null ? null : int.parse(reps),
+      maxAttemptsPerCell: switch (args['max-attempts'] as String?) {
+        final String m => int.parse(m),
+        null => null,
+      },
       say: stdout.writeln,
     );
     return out.exitCode;

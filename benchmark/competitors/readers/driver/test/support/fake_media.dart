@@ -71,19 +71,59 @@ final class FakeMedia implements MediaSource {
   /// Vídeos lidos, em ordem.
   final List<String> videos = [];
 
-  static String _id(String path) =>
-      path.split('/').last.replaceAll(RegExp(r'\.(mp4|pftrace)$'), '');
+  static final RegExp _suffix = RegExp(r'(-s\d+)?\.(mp4|pftrace)$');
 
-  static RunOutcome _outcome(String path) => RunOutcome.load(
-    path.replaceAll(RegExp(r'\.(mp4|pftrace)$'), '.events.json'),
-  );
+  static String _id(String path) =>
+      path.split('/').last.replaceAll(_suffix, '');
+
+  static int _segmentOf(String path) {
+    final m = RegExp(r'-s(\d+)\.mp4$').firstMatch(path);
+    return m == null ? 0 : int.parse(m.group(1)!);
+  }
+
+  static RunOutcome _outcome(String path) =>
+      RunOutcome.load(path.replaceAll(_suffix, '.events.json'));
 
   static int _boot(TimelineEvent e) => e.deviceNs - realToBootNs;
 
-  /// Quadros do vídeo (tempo relativo ao `record`).
-  static List<FrameSummary> _frames(RunOutcome o) {
+  /// Atraso do 1º quadro de cada segmento depois do `record-<k>`.
+  static const double firstFrameLagMs = 300;
+
+  /// Segmento [k]: os quadros (tempo local, a partir do 1º quadro) e o
+  /// tempo global (ms desde o `record-0`) de cada um.
+  static ({List<FrameSummary> fs, List<double> global}) _segment(
+    RunOutcome o,
+    int k,
+  ) {
+    final origin = o.events.firstWhere((e) => e.name == 'record-0').deviceNs;
+    double g(String name) =>
+        (o.events.firstWhere((e) => e.name == name).deviceNs - origin) / 1e6;
+    final start = g('record-$k') + firstFrameLagMs;
+    final end = g('stop-$k');
+    final inSeg = [
+      for (final f in _frames(o, origin))
+        if (f.tMs > start && f.tMs < end) f,
+    ];
+    return (
+      fs: [
+        _f(0, text: o.gestureKind != null),
+        for (final f in inSeg)
+          FrameSummary(
+            tMs: f.tMs - start,
+            changed: f.changed,
+            changedOutsideBars: f.changedOutsideBars,
+            changedOutsideBand: f.changedOutsideBand,
+            ink: f.ink,
+            touchIn: f.touchIn,
+          ),
+      ],
+      global: [start, for (final f in inSeg) f.tMs],
+    );
+  }
+
+  /// Quadros do vídeo (tempo global, ms desde o REALTIME [origin]).
+  static List<FrameSummary> _frames(RunOutcome o, int origin) {
     final ev = o.events;
-    final origin = ev.firstWhere((e) => e.name == 'record').deviceNs;
     double? ms(String name) {
       for (final e in ev) {
         if (e.name == name) return (e.deviceNs - origin) / 1e6;
@@ -93,7 +133,7 @@ final class FakeMedia implements MediaSource {
 
     final text = o.host != baselineHostId;
     final gestures = o.gestureKind != null;
-    final out = <FrameSummary>[_f(0, text: gestures)];
+    final out = <FrameSummary>[];
     final am = ms('amStart');
     if (am != null && !gestures) {
       out
@@ -125,7 +165,7 @@ final class FakeMedia implements MediaSource {
     required int inkLuminance,
   }) async {
     videos.add(video);
-    return _frames(_outcome(video));
+    return _segment(_outcome(video), _segmentOf(video)).fs;
   }
 
   @override
@@ -134,10 +174,11 @@ final class FakeMedia implements MediaSource {
       throw const FormatException('$noWinscopeReason: sem assinatura');
     }
     final o = _outcome(video);
-    final origin = _boot(o.events.firstWhere((e) => e.name == 'record'));
+    final origin = _boot(o.events.firstWhere((e) => e.name == 'record-0'));
+    final seg = _segment(o, _segmentOf(video));
     return ScreenrecordMeta(
       realToBootOffsetNs: realToBootNs,
-      frameBootNs: [for (final f in _frames(o)) origin + (f.tMs * 1e6).round()],
+      frameBootNs: [for (final t in seg.global) origin + (t * 1e6).round()],
     );
   }
 

@@ -4,25 +4,25 @@
 #
 # 30 gestos, cada um depois da espera de página estável (Task 17: primeira
 # leitura 1,5 s depois do swipe e a segunda 1 s depois, ~0,85 s cada), ≈ 4 s
-# por gesto ≈ 2 min, + 5 s até o PSS; `duration_ms` dá folga (5 min) e o
-# driver para antes. O trace vai para o arquivo a cada 2,5 s
+# por gesto ≈ 2 min, + 5 s até o PSS; `duration_ms` (15 min) cobre até 30
+# esperas longas (o teto de cada uma é 60 s) e o driver para antes. O trace vai para o arquivo a cada 2,5 s
 # (`write_into_file`), então os buffers só precisam cobrir esse período;
-# DISCARD faz a perda (se houver) aparecer nas estatísticas do trace em vez
-# de sobrescrever o começo.
+# RING_BUFFER é o recomendado com `write_into_file` (o trace_processor avisa
+# contra DISCARD nesse modo; o buffer é esvaziado no arquivo a cada 2,5 s).
 
 buffers {
   size_kb: 65536
-  fill_policy: DISCARD
+  fill_policy: RING_BUFFER
 }
 buffers {
   size_kb: 8192
-  fill_policy: DISCARD
+  fill_policy: RING_BUFFER
 }
 
 write_into_file: true
 file_write_period_ms: 2500
 flush_period_ms: 5000
-duration_ms: 300000
+duration_ms: 900000
 
 # Apresentação de cada quadro por camada (layers.sql).
 data_sources {

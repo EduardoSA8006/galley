@@ -134,7 +134,10 @@ final class RunOutcome {
       for (final e in (j['stableWaits'] ?? const []) as List)
         LabeledWait.fromJson((e as Map).cast<String, Object?>()),
     ]);
-    o.video = j['video'] as String?;
+    o.videos.addAll([
+      for (final v in (j['videos'] ?? const []) as List) v as String,
+      if (j['video'] != null) j['video']! as String,
+    ]);
     o.trace = j['trace'] as String?;
     o.amStartTotalMs = j['amStartTotalMs'] as int?;
     o.pidsStart = ints(j['pidsStart']);
@@ -179,8 +182,9 @@ final class RunOutcome {
   final List<TimelineEvent> events = [];
   final List<LabeledWait> stableWaits = [];
 
-  /// Nomes dos brutos em `raw/` (vídeo, trace).
-  String? video;
+  /// Nomes dos brutos em `raw/`: os segmentos do vídeo, em ordem (eventos
+  /// `record-<k>`/`stop-<k>`), e o trace.
+  final List<String> videos = [];
   String? trace;
   int? amStartTotalMs;
   List<int> pidsStart = [];
@@ -224,7 +228,7 @@ final class RunOutcome {
     'meta': meta?.toJson(),
     'events': [for (final e in events) e.toJson()],
     'stableWaits': [for (final w in stableWaits) w.toJson()],
-    'video': video,
+    'videos': videos,
     'trace': trace,
     'amStartTotalMs': amStartTotalMs,
     'pidsStart': pidsStart,
@@ -270,7 +274,24 @@ final class RunContext {
     required this.pushBook,
     this.apk,
     this.say,
+    this.maxSegmentS = maxScreenrecordS,
   });
+
+  /// `--time-limit` de cada segmento do vídeo (s, < 180).
+  final int maxSegmentS;
+
+  /// Troca de segmento quando ele já passou disto: o limite menos o pior
+  /// caso de uma espera estável (`stableTimeoutMs`) e 10 s de folga, para o
+  /// segmento nunca acabar sozinho no meio do gesto seguinte.
+  int get segmentRestartAfterMs =>
+      maxSegmentS * 1000 - cfg.thresholds.stableTimeoutMs - 10000;
+
+  /// Primeira captura depois de um gesto (I3): `max(animationMs +
+  /// settleQuietMs, 2 s)`.
+  int get gestureFirstPollMs => math.max(
+    2000,
+    ((cal.animationMs(host, book) ?? 0) + cfg.thresholds.settleQuietMs).ceil(),
+  );
 
   final CampaignConfig cfg;
   final CalibrationFile cal;
@@ -344,20 +365,47 @@ Future<StableWait> _wait(
     clock: c.clock,
   );
   o.stableWaits.add(LabeledWait(label, start, w));
+  // Cada captura (`screencap`, ~0,85 s e ~1 s de CPU) entra na linha do
+  // tempo, para a análise marcar o gesto em cujo assentamento ela caiu.
+  for (final ns in w.captureNs) {
+    o.event('capture', ns);
+  }
   if (!w.stable) o.invalidate(w.invalidReason!);
   return w;
 }
 
-/// Nos leitores com `persistsPosition` (hoje só o `cosmos_epub`, I2):
-/// `pm clear` → empurra o livro → `force-stop`. Não vale para os hosts de
-/// WebView (puniria o cache de código do V8).
+/// Prelúdio uniforme de **todo** host, `baseline` inclusive (I2, I4):
+/// `pm clear` → empurra o livro → **uma abertura sem medida** (o mesmo
+/// `am start` da medida, até a página estável) → `force-stop`. A abertura
+/// medida é, então, "fria" = processo novo com os dados do app já
+/// inicializados (banco, preferências, cache de fontes), igual para todos.
+/// Sem ela, o `cosmos_epub` abre em branco na primeira vez depois do
+/// `pm clear` (fumaça da Task 17) — anotado em `extra['warmup']`, sem
+/// invalidar. O portão e o repouso vêm depois (o aquecimento esquenta o
+/// aparelho).
 Future<void> _prelude(Device d, RunContext c, RunOutcome o) async {
-  if (c.reader?.persistsPosition ?? false) {
-    await d.pmClear(c.pkg);
-    await c.pushBook();
-    await d.forceStop(c.pkg);
-    o.pmCleared = true;
-  }
+  await d.pmClear(c.pkg);
+  await c.pushBook();
+  await d.forceStop(c.pkg);
+  o.pmCleared = true;
+  final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
+  final w = await waitStable(
+    d,
+    c.stableRoi,
+    firstPollMs: c.openFirstPollMs,
+    pollMs: c.t.stablePollMs,
+    timeoutMs: c.t.stableTimeoutMs,
+    clock: c.clock,
+  );
+  o.extra['warmup'] = {'amStartNs': am.deviceNs, ...w.toJson()};
+  await d.forceStop(c.pkg);
+}
+
+/// Prelúdio, depois portão e repouso, depois `am kill-all` (A e B).
+Future<void> _preludeThenGate(Device d, RunContext c, RunOutcome o) async {
+  await _prelude(d, c, o);
+  o.thermalStart = await c.gateAndRest();
+  await d.shell('am kill-all');
 }
 
 /// Tela inicial do launcher (estática, conferida pelo `doctor`).
@@ -428,32 +476,76 @@ void _checkPids(RunOutcome o) {
   }
 }
 
+/// Gravação em segmentos (C1): cada `screenrecord` tem `--time-limit`
+/// explícito ([RunContext.maxSegmentS], < 180 s) e o orquestrador troca de
+/// segmento **entre** gestos — depois da espera estável (a tela parada
+/// confirma o fim do assentamento) e 1 s antes do gesto seguinte — quando o
+/// segmento já passou de [RunContext.segmentRestartAfterMs]. Os
+/// segmentos são costurados pelo BOOTTIME da trilha Winscope; a análise
+/// confere que nenhuma lacuna cai na parte medida de um gesto.
+final class _Recorder {
+  _Recorder(this.d, this.c, this.o);
+
+  final Device d;
+  final RunContext c;
+  final RunOutcome o;
+  int _segment = -1;
+  int _segmentStartMs = 0;
+  bool _recording = false;
+
+  Future<void> start() async {
+    _segment++;
+    o.event(
+      'record-$_segment',
+      await d.startScreenrecord(
+        '${c.runId}-s$_segment',
+        timeLimitS: c.maxSegmentS,
+      ),
+    );
+    _segmentStartMs = c.clock.nowMs();
+    _recording = true;
+    if (_segment == 0) o.event('record', o.events.last.deviceNs);
+  }
+
+  Future<void> stop() async {
+    if (!_recording) return;
+    _recording = false;
+    final r = await d.stopScreenrecord(c.rawDir);
+    o.event('stop-$_segment', r.deviceNs);
+    o.videos.add(_moveRaw(r.file, c.rawDir, '${c.runId}-s$_segment.mp4'));
+    if (!r.wasRunning) o.invalidate('video-cortado');
+  }
+
+  /// Troca de segmento se este já passou do limite (chamado entre gestos).
+  Future<void> ensureRoom() async {
+    if (c.clock.nowMs() - _segmentStartMs < c.segmentRestartAfterMs) return;
+    await stop();
+    await start();
+    // O 1º quadro do segmento novo sai ~0,3 s depois; o gesto seguinte vem
+    // bem depois do intervalo de contaminação (settleQuietMs).
+    await c.clock.delay(const Duration(milliseconds: 1000));
+  }
+}
+
 /// Espera antes de parar o Perfetto só-`input` (2 flushes periódicos).
 const Duration traceSettle = Duration(seconds: 2);
 
-/// Grava o vídeo ([RunOutcome.video]) com o Perfetto só-`input`
-/// ([RunOutcome.trace]) e garante os dois `stop` mesmo com erro. O Perfetto
-/// começa antes e para depois do vídeo, para cobrir todos os toques.
+/// Grava o vídeo ([RunOutcome.videos], em segmentos) com o Perfetto
+/// só-`input` ([RunOutcome.trace]) e garante os `stop` mesmo com erro. O
+/// Perfetto começa antes e para depois do vídeo, para cobrir todos os
+/// toques. O evento `stop` é o fim do último segmento.
 Future<void> _recording(
   Device d,
   RunContext c,
   RunOutcome o,
-  Future<void> Function() body,
+  Future<void> Function(_Recorder rec) body,
 ) async {
   o.event(
     'perfetto',
     await d.startPerfetto(p.join(c.perfettoDir, 'input_only.pbtxt'), c.runId),
   );
+  final rec = _Recorder(d, c, o);
   var traceStopped = false;
-  var videoStopped = false;
-  Future<void> stopVideo() async {
-    if (videoStopped) return;
-    videoStopped = true;
-    final r = await d.stopScreenrecord(c.rawDir);
-    o.event('stop', r.deviceNs);
-    o.video = _moveRaw(r.file, c.rawDir, '${c.runId}.mp4');
-  }
-
   Future<void> stopTrace() async {
     if (traceStopped) return;
     traceStopped = true;
@@ -463,16 +555,16 @@ Future<void> _recording(
 
   try {
     await c.clock.delay(const Duration(milliseconds: 500));
-    o.event('record', await d.startScreenrecord(c.runId));
+    await rec.start();
     try {
       await c.clock.delay(const Duration(milliseconds: 500));
-      await body();
+      await body(rec);
       final hold = o.extra['holdEndMs'] as int?;
       if (hold != null) await c.clock.delay(Duration(milliseconds: hold));
       o.pidsEnd = await _pid(d, c);
-      await stopVideo();
     } finally {
-      if (!videoStopped) await stopVideo();
+      await rec.stop();
+      o.event('stop', o.events.last.deviceNs);
     }
     // O SIGTERM não faz o flush final do Perfetto: o flush periódico (1 s,
     // `input_only.pbtxt`) precisa passar depois do último toque.
@@ -494,19 +586,21 @@ String _moveRaw(String pulled, String rawDir, String name) {
   return name;
 }
 
-/// **A (C2):** fria e quente na mesma gravação. `force-stop` → Perfetto
-/// só-`input` → `screenrecord` → 500 ms → `am start` (`amStart`) → página estável → 5 s → `meminfo` → `back` →
+/// **A (C2):** fria e quente na mesma gravação. Prelúdio (aquecimento) →
+/// portão e repouso → `am kill-all` → `force-stop` → Perfetto só-`input` →
+/// `screenrecord` → 500 ms → `am start` (`amStart`) → página estável → 5 s →
+/// `meminfo` → `back` →
 /// casca estável → "Abrir" (`warmPress`) → página estável → tela parada
 /// (`stableHoldMs` + 500 ms, no mínimo o `holdBeforeEnd`) → `stop`. O `pid`
 /// antes da memória e no fim tem de ser o mesmo. No `baseline`, o mesmo com
 /// `mode: blank`.
 Future<RunOutcome> runA(Device d, RunContext c) async {
   final o = c.newOutcome();
-  await _prelude(d, c, o);
+  await _preludeThenGate(d, c, o);
   await d.forceStop(c.pkg);
   await _home(d, c);
   final btn = c.cal.buttonPoint(c.host, c.book);
-  await _recording(d, c, o, () async {
+  await _recording(d, c, o, (_) async {
     final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
     o.event('amStart', am.deviceNs);
     o.amStartTotalMs = am.amStartTotalMs;
@@ -556,7 +650,7 @@ Future<RunOutcome> runA(Device d, RunContext c) async {
 /// fim confere a CPU.
 Future<RunOutcome> runB(Device d, RunContext c) async {
   final o = c.newOutcome();
-  await _prelude(d, c, o);
+  await _preludeThenGate(d, c, o);
   await d.forceStop(c.pkg);
   await _home(d, c);
   o.event(
@@ -605,6 +699,7 @@ Future<bool> _openAndNavigate(
   RunOutcome o, {
   required bool vertical,
 }) async {
+  await d.shell('am kill-all');
   await _prelude(d, c, o);
   await d.forceStop(c.pkg);
   final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
@@ -652,12 +747,16 @@ GestureScriptArgs _args(
 }
 
 /// A sequência medida: [gesturesPerSequence] gestos, cada um depois da
-/// página estável; um gesto por chamada do `gestures.sh`.
+/// página estável; um gesto por chamada do `gestures.sh`. A primeira captura
+/// depois de um gesto só vem depois de `max(animationMs + settleQuietMs,
+/// 2 s)` (I3), e a troca de segmento do vídeo ([rec]) acontece depois da
+/// espera, com a tela parada.
 Future<void> _sequence(
   Device d,
   RunContext c,
   RunOutcome o, {
   required bool vertical,
+  _Recorder? rec,
 }) async {
   for (var i = 0; i < c.cfg.gesturesPerSequence; i++) {
     if (!(await _wait(
@@ -665,10 +764,13 @@ Future<void> _sequence(
       c,
       o,
       'gesture-$i',
-      firstPollMs: c.cfg.cadenceMs,
+      firstPollMs: c.gestureFirstPollMs,
     )).stable) {
       return;
     }
+    // Troca de segmento só com a tela confirmada parada (o assentamento do
+    // gesto anterior acabou) e longe do DOWN seguinte.
+    if (i > 0) await rec?.ensureRoom();
     o.events.addAll(
       await d.runGestureScript(_args(c, vertical: vertical, firstIndex: i)),
     );
@@ -688,10 +790,16 @@ Future<RunOutcome> _gesturesVideo(
   // M12: repouso e portão só agora, depois da navegação.
   o.thermalStart = await c.gateAndRest();
   o.pidsStart = await _pid(d, c);
-  await _recording(d, c, o, () async {
-    await _sequence(d, c, o, vertical: vertical);
+  await _recording(d, c, o, (rec) async {
+    await _sequence(d, c, o, vertical: vertical, rec: rec);
     if (o.invalidReason != null) return;
-    if (!(await _wait(d, c, o, 'end', firstPollMs: c.cfg.cadenceMs)).stable) {
+    if (!(await _wait(
+      d,
+      c,
+      o,
+      'end',
+      firstPollMs: c.gestureFirstPollMs,
+    )).stable) {
       return;
     }
     o.extra['holdEndMs'] = holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;

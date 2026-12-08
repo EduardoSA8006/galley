@@ -46,6 +46,12 @@ final class RunCommand extends Command<int> {
       ..addOption(
         'repetitions',
         help: 'Execuções válidas por célula (padrão: campaign.yaml).',
+      )
+      ..addOption(
+        'max-attempts',
+        help:
+            'Tentativas por célula antes de "falhou" (padrão: '
+            'thresholds.maxAttemptsPerCell do campaign.yaml).',
       );
     addSerialOption(argParser);
   }
@@ -95,6 +101,10 @@ final class RunCommand extends Command<int> {
         readers: list('readers'),
         books: list('books'),
         repetitions: reps == null ? null : int.parse(reps),
+        maxAttemptsPerCell: switch (args['max-attempts'] as String?) {
+          final String m => int.parse(m),
+          null => null,
+        },
         readersDir: readers,
         campaignDir: dir,
         clock: _clock,

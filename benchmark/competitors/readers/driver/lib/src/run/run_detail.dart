@@ -214,6 +214,7 @@ GestureTiming gestureTimingFromJson(Map<String, Object?> j) => GestureTiming(
   windowEndMs: _dbl(j['windowEndMs'])!,
   windowEndFromNextDown: j['windowEndFromNextDown']! as bool,
   scrollPx: j['scrollPx'] as int?,
+  captureDuringSettle: (j['captureDuringSettle'] as bool?) ?? false,
 );
 
 Map<String, Object?> gestureJankToJson(GestureJank g) => g.toJson();
