@@ -28,6 +28,7 @@ export 'src/features/container/domain/models/epub_date.dart'
     show EpubDate, EpubDatePrecision;
 export 'src/features/container/domain/models/epub_identifier.dart'
     show EpubIdentifier, EpubIdentifierScheme;
+export 'src/features/container/domain/models/epub_info.dart' show EpubInfo;
 export 'src/features/container/domain/models/epub_meta_entry.dart'
     show EpubMetaEntry, EpubMetaKind;
 export 'src/features/container/domain/models/epub_metadata.dart'

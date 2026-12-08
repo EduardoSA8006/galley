@@ -106,6 +106,10 @@ abstract final class DiagnosticCodes {
   /// (info).
   static const String coverPageLimit = 'cover.pageLimit';
 
+  /// O livro tem DRM: `readInfo` devolve os metadados, mas não procura a
+  /// capa (info).
+  static const String coverDrm = 'cover.drm';
+
   /// Documento de navegação (`nav.xhtml`) malformado; navegação ignorada
   /// (warning).
   static const String navInvalid = 'nav.invalid';

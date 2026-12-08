@@ -4,6 +4,7 @@
 // ida e volta da posição por JSON.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
@@ -520,6 +521,67 @@ void main() {
     expect(
       DiagnosticCodes.coverNone,
       isNot(isIn(book.diagnostics.map((d) => d.code))),
+    );
+  });
+
+  test('leitura barata e JSON só pela API pública', () async {
+    final dir = await Directory.systemTemp.createTemp('galley_usage');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/livro.epub';
+    await File(path).writeAsBytes(gutenbergEpub());
+
+    final EpubInfo info = await EpubBook.readInfo(path, withCover: true);
+    final EpubCoverImage? image = info.coverImage;
+    expect(image?.cover, info.cover);
+    expect(info.drmProtected, isFalse);
+    final List<Diagnostic> diagnostics = info.diagnostics;
+    expect(diagnostics, isA<List<Diagnostic>>());
+
+    final drm = await EpubBook.readInfoFromBytes(drmEpub());
+    expect(drm.drmProtected, isTrue);
+    expect(drm.cover, isNull);
+    expect(
+      drm.diagnostics.map((d) => d.code),
+      contains(DiagnosticCodes.coverDrm),
+    );
+
+    final book = await EpubBook.open(path);
+    addTearDown(book.close);
+    final EpubInfo opened = book.info;
+    expect(opened.coverImage, isNull);
+    expect((await book.readCover())?.cover, info.cover);
+
+    final Map<String, Object?> json = info.toJson();
+    final restored = EpubInfo.fromJson(
+      jsonDecode(jsonEncode(json)) as Map<String, Object?>,
+    );
+    expect(restored, info);
+    expect(restored.coverImage, isNull);
+    final EpubCover? cover = restored.cover;
+    expect(EpubCover.fromJson(cover!.toJson()), cover);
+
+    final EpubMetadata metadata = EpubMetadata.fromJson(
+      jsonDecode(jsonEncode(book.metadata.toJson())) as Map<String, Object?>,
+    );
+    expect(metadata, book.metadata);
+    expect(
+      () => EpubInfo.fromJson({...json, 'v': 2}),
+      throwsA(isA<FormatException>()),
+    );
+
+    final EpubRendition rendition = book.rendition;
+    expect(EpubRendition.fromJson(rendition.toJson()), rendition);
+    expect(rendition, const EpubRendition());
+    final ManifestItem item = book.manifest.values.first;
+    expect(
+      ManifestItem(
+        id: item.id,
+        path: item.path,
+        mediaType: item.mediaType,
+        fallbackId: item.fallbackId,
+        properties: item.properties,
+      ),
+      item,
     );
   });
 }

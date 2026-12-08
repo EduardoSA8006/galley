@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
 
+import '../json/info_json.dart';
+
 /// De onde veio a capa (passos da cascata, §9 do spec).
 enum EpubCoverSource {
   /// Item do manifest com o token `cover-image` em `properties`.
@@ -66,6 +68,13 @@ final class EpubCover {
 
   /// Página de capa XHTML de onde a imagem saiu, se houver.
   final String? pagePath;
+
+  /// Lê o JSON de [toJson] (spec §10); dado inválido lança
+  /// [FormatException].
+  factory EpubCover.fromJson(Map<String, Object?> json) => decodeCover(json);
+
+  /// Forma JSON da referência, sem `v` e sem bytes.
+  Map<String, Object?> toJson() => encodeCover(this);
 
   @override
   bool operator ==(Object other) =>
