@@ -437,6 +437,46 @@ void main() {
       expect(openEndNs(ps, startNs: start), t0 + 1200 * ms);
     });
 
+    test('página estável dentro de uma parada: a parada encerra, porque a '
+        'apresentação seguinte vem depois dela (Task 18)', () {
+      final ps = parsePresentations(
+        layersCsv({
+          galleyLayer: [
+            ...every60Hz(400, delayMs: 300), // texto até ~0,7 s
+            t0 + 2500 * ms, // 1,8 s depois: fora
+          ],
+        }),
+        source: JankSource.frameTimeline,
+      );
+      // A página estável foi vista no meio da parada (1,2 s).
+      expect(
+        openEndNs(ps, startNs: t0, stableAtNs: t0 + 1200 * ms),
+        lessThan(t0 + 800 * ms),
+      );
+    });
+
+    test('trace que acaba antes de 1 s parado → sem-fim-quieto (Task 18)', () {
+      final ps = parsePresentations(
+        layersCsv({
+          galleyLayer: [for (var k = 0; k < 40; k++) t0 + (300 + k * 150) * ms],
+        }),
+        source: JankSource.frameTimeline,
+      );
+      final last = t0 + (300 + 39 * 150) * ms;
+      expect(
+        () => openEndNs(ps, startNs: t0, traceEndNs: last + 600 * ms),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'sem-fim-quieto',
+          ),
+        ),
+      );
+      // Com 1 s parado dentro do trace, o fim é a última apresentação.
+      expect(openEndNs(ps, startNs: t0, traceEndNs: last + 1500 * ms), last);
+    });
+
     test('sem apresentação depois do início → StateError', () {
       expect(() => openEndNs(const [], startNs: t0), throwsStateError);
     });

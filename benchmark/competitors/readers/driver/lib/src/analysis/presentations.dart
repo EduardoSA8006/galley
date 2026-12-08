@@ -490,6 +490,9 @@ List<GestureInput> firstInputPerGesture(
   ];
 }
 
+/// Motivo de invalidação da B quando o trace acaba antes de 1 s parado.
+const String noQuietEndReason = 'sem-fim-quieto';
+
 /// Fim da abertura tirado do próprio trace (CPU do cenário B): a última
 /// apresentação da camada de conteúdo (a de mais apresentações depois de
 /// [startNs]) antes de [quietMs] sem apresentação dela.
@@ -500,12 +503,19 @@ List<GestureInput> firstInputPerGesture(
 /// [quietMs] sem pintar nada (epub_view e cosmos_epub no A13, Task 18) e o
 /// texto só aparece depois.
 ///
+/// [traceEndNs]: o fim dos dados do trace. O fim da abertura exige
+/// [quietMs] parado **dentro** do trace: se a camada apresenta até menos de
+/// [quietMs] do fim dos dados, o trace foi cortado antes de a abertura
+/// acabar e a CPU dela não se mede → `StateError('sem-fim-quieto')` (Task
+/// 18: no A13 o galley segue apresentando a cada ~150 ms depois do texto).
+///
 /// Nenhuma apresentação depois de [startNs] → [StateError].
 int openEndNs(
   List<Presentation> ps, {
   required int startNs,
   int quietMs = 1000,
   int? stableAtNs,
+  int? traceEndNs,
 }) {
   final after = ps.where((x) => x.presentTsNs >= startNs).toList()
     ..sort((a, b) => a.presentTsNs.compareTo(b.presentTsNs));
@@ -519,12 +529,17 @@ int openEndNs(
   final layer = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
   final content = after.where((x) => x.layer == layer);
   var last = content.first.presentTsNs;
+  var quiet = false;
   for (final x in content.skip(1)) {
     if (x.presentTsNs - last >= quietMs * 1000000 &&
         (stableAtNs == null || x.presentTsNs > stableAtNs)) {
+      quiet = true;
       break;
     }
     last = x.presentTsNs;
+  }
+  if (!quiet && traceEndNs != null && traceEndNs - last < quietMs * 1000000) {
+    throw StateError(noQuietEndReason);
   }
   return last;
 }

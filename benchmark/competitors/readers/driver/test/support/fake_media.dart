@@ -86,6 +86,11 @@ final class FakeMedia implements MediaSource {
 
   static int _boot(TimelineEvent e) => e.deviceNs - realToBootNs;
 
+  /// Fim dos dados do trace da B depois da última apresentação (ms); abaixo
+  /// de 1.000 = trace cortado antes do fim quieto da abertura. Os testes que
+  /// mudam isto restauram o padrão.
+  static double traceEndAfterLastMs = 3000;
+
   /// Atraso do 1º quadro de cada segmento depois do `record-<k>` (no A13,
   /// 430–620 ms; os testes que mudam isto restauram o padrão).
   static double firstFrameLagMs = defaultFirstFrameLagMs;
@@ -250,6 +255,12 @@ final class FakeMedia implements MediaSource {
       }
       return '${ft ? 'present_ts,layer_name,present_type,jank_type' : 'present_ts,layer_name'}\n'
           '${rows.join('\n')}\n';
+    }
+    if (sql.contains('max(t) AS end_ts')) {
+      // Fim dos dados: [traceEndAfterLastMs] depois da última apresentação.
+      final am = _boot(o.events.firstWhere((e) => e.name == 'amStart'));
+      final last = am + 300 * _ms + (13 * _vsync * _ms).round();
+      return 'end_ts\n${last + (traceEndAfterLastMs * _ms).round()}\n';
     }
     if (sql.contains('cpu_ms')) {
       return 'kind,key,value\ncpu_ms,4242,250.5\nfreq_ms,2002000,250.5\n';

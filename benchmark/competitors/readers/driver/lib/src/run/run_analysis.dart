@@ -523,7 +523,20 @@ final class _Analysis {
     final stableAtNs = open != null && open.wait.stable && caps.length >= 2
         ? caps[caps.length - 2] + offset
         : null;
-    final endNs = openEndNs(ps, startNs: startNs, stableAtNs: stableAtNs);
+    final traceEnd = await a.media.query(
+      a.raw(o.trace!),
+      tp.loadPerfettoSql('trace_end.sql'),
+    );
+    final endLines = traceEnd.trim().split('\n');
+    final traceEndNs = endLines.length < 2
+        ? null
+        : int.tryParse(endLines[1].replaceAll('"', '').trim());
+    final endNs = openEndNs(
+      ps,
+      startNs: startNs,
+      stableAtNs: stableAtNs,
+      traceEndNs: traceEndNs,
+    );
     final openMs = (endNs - startNs) / 1e6;
     extra['openEndMs'] = openMs;
     add('open-cpu-ms', await _cpuMs(startNs, endNs), 'ms');

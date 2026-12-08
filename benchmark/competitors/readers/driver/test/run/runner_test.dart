@@ -7,6 +7,7 @@ import 'package:galley_bench_readers/src/data/campaign_info.dart';
 import 'package:galley_bench_readers/src/device/device.dart';
 import 'package:galley_bench_readers/src/run/run_detail.dart';
 import 'package:galley_bench_readers/src/run/runner.dart';
+import 'package:galley_bench_readers/src/data/run_record.dart';
 import 'package:galley_bench_readers/src/run/scenarios.dart';
 import 'package:galley_bench_readers/src/run/schedule.dart';
 import 'package:path/path.dart' as p;
@@ -18,6 +19,46 @@ import '../support/fake_media.dart';
 void main() {
   late TestCampaign c;
   tearDown(() => c.dispose());
+
+  group('cenário B (Task 18)', () {
+    Future<List<RunRecord>> runB() async {
+      c = TestCampaign([reader('a')]);
+      await c.run(
+        Scenario.b,
+        readers: {'a'},
+        books: {'small'},
+        repetitions: 1,
+        maxAttemptsPerCell: 1,
+      );
+      return c.runs.where((r) => r.reader == 'a').toList();
+    }
+
+    test('cauda de 10 s depois da página estável e flush antes do stop; '
+        'mede a CPU da abertura', () async {
+      final rs = await runB();
+      expect(rs.map((r) => r.metric), contains('open-cpu-ms'));
+      final run = rs.first.runId;
+      final o = RunOutcome.load(p.join(c.dir, 'raw', '$run.events.json'));
+      final lastCapture = o.events
+          .where((e) => e.name == 'capture')
+          .map((e) => e.deviceNs)
+          .reduce((x, y) => x > y ? x : y);
+      final stop = o.events.firstWhere((e) => e.name == 'stop').deviceNs;
+      expect(
+        (stop - lastCapture) / 1e6,
+        greaterThanOrEqualTo(
+          (openQuietTail + traceSettle).inMilliseconds.toDouble(),
+        ),
+      );
+    });
+
+    test('trace que acaba antes de 1 s parado → sem-fim-quieto', () async {
+      FakeMedia.traceEndAfterLastMs = 500;
+      addTearDown(() => FakeMedia.traceEndAfterLastMs = 3000);
+      final rs = await runB();
+      expect(rs.map((r) => r.invalidReason).toSet(), {'sem-fim-quieto'});
+    });
+  });
 
   group('cenário A', () {
     test('vídeo cujo 1º quadro vem depois do amStart → video-tardio '

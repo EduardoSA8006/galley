@@ -573,6 +573,13 @@ Future<int> _startTrace(Device d, RunContext c, String name) async {
   }
 }
 
+/// Cauda do trace da B depois da página estável (Task 18): no A13 o galley
+/// segue apresentando a cada ~150 ms por ~5 s depois do texto (o pior caso
+/// visto, na abertura e depois das viradas), e o fim da abertura precisa de
+/// 1 s parado dentro do trace; 10 s cobrem isso com folga. Sem a parada
+/// mesmo assim, a execução sai `sem-fim-quieto`.
+const Duration openQuietTail = Duration(seconds: 10);
+
 /// Espera entre o início do `screenrecord` e a primeira ação gravada.
 const Duration recordWarmup = Duration(milliseconds: 1500);
 
@@ -719,9 +726,10 @@ Future<RunOutcome> runB(Device d, RunContext c) async {
       'open-cold',
       firstPollMs: c.openFirstPollMs,
     )).stable) {
-      // O fim da abertura é a última apresentação antes de 1 s parada: o
-      // trace precisa passar desse 1 s.
-      await c.clock.delay(const Duration(seconds: 2));
+      // O fim da abertura é a última apresentação antes de 1 s parada, e
+      // esse 1 s tem de estar dentro do trace (`sem-fim-quieto`): cauda de
+      // [openQuietTail] depois da página estável.
+      await c.clock.delay(openQuietTail);
       o.pidsStart = await _pid(d, c);
       await _processes(d, c, o);
       if (o.pidsStart.isNotEmpty) {
@@ -729,6 +737,9 @@ Future<RunOutcome> runB(Device d, RunContext c) async {
       }
       o.pidsEnd = await _pid(d, c);
     }
+    // O SIGTERM não faz o flush final: o flush periódico (1 s, open.pbtxt)
+    // tem de passar depois da cauda.
+    await c.clock.delay(traceSettle);
     stopped = true;
     final r = await d.stopPerfetto(c.rawDir);
     o.event('stop', r.deviceNs);
@@ -893,6 +904,9 @@ Future<RunOutcome> _gesturesPerfetto(
       }
       o.pidsEnd = await _pid(d, c);
     }
+    // O SIGTERM não faz o flush final: o flush periódico (1 s, open.pbtxt)
+    // tem de passar depois da cauda.
+    await c.clock.delay(traceSettle);
     stopped = true;
     final r = await d.stopPerfetto(c.rawDir);
     o.event('stop', r.deviceNs);
