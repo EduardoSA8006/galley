@@ -48,6 +48,15 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
+- **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
+  aceita com `perf-regression-accepted` em 2026-12-08): no gate de
+  instruções, `open-epub2-ncx` +32,3%, `open-notes-epub2` +46,7%,
+  `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2` +40,7%,
+  pelo passo da página de capa (lê um XHTML ≤ 64 KiB na abertura). Opções a
+  avaliar: resolver a capa heurística só sob demanda (`readCover`/`readInfo`
+  com `withCover`) e deixar a abertura com a capa declarada apenas; ou ler só
+  o começo da página; ou cachear o resultado por livro. Medir também em
+  livros de tamanho real, onde o peso relativo é menor.
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
