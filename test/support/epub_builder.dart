@@ -51,6 +51,9 @@ Uint8List buildEpub(
 /// [manifest] são os `<item>` do manifest; [spine] os `<itemref>`;
 /// [extraMetadata] é inserido ao fim de `<metadata>`; [spineAttrs] são
 /// atributos extras do `<spine>` (ex.: `page-progression-direction="rtl"`).
+/// [language] vai em `dc:language` (`null` omite o elemento);
+/// [packageAttrs] são atributos extras do `<package>` (ex.: `xml:lang`,
+/// `prefix`) e [identifierAttrs] os do `dc:identifier` (ex.: `opf:scheme`).
 String opf3({
   String title = 'T',
   String identifier = 'urn:uuid:12345678-1234-1234-1234-123456789abc',
@@ -58,6 +61,9 @@ String opf3({
   String spine = '',
   String extraMetadata = '',
   String spineAttrs = '',
+  String? language = 'pt-BR',
+  String packageAttrs = '',
+  String identifierAttrs = '',
 }) => _opf(
   '3.0',
   title,
@@ -66,6 +72,9 @@ String opf3({
   spine,
   extraMetadata,
   spineAttrs,
+  language,
+  packageAttrs,
+  identifierAttrs,
   '<meta property="dcterms:modified">2024-01-01T00:00:00Z</meta>',
 );
 
@@ -77,6 +86,9 @@ String opf2({
   String spine = '',
   String extraMetadata = '',
   String spineAttrs = '',
+  String? language = 'pt-BR',
+  String packageAttrs = '',
+  String identifierAttrs = '',
 }) => _opf(
   '2.0',
   title,
@@ -85,6 +97,9 @@ String opf2({
   spine,
   extraMetadata,
   spineAttrs,
+  language,
+  packageAttrs,
+  identifierAttrs,
   '',
 );
 
@@ -96,18 +111,24 @@ String _opf(
   String spine,
   String extraMetadata,
   String spineAttrs,
+  String? language,
+  String packageAttrs,
+  String identifierAttrs,
   String versionMetadata,
 ) =>
     '<?xml version="1.0" encoding="UTF-8"?>'
     '<package xmlns="http://www.idpf.org/2007/opf" '
     'xmlns:dc="http://purl.org/dc/elements/1.1/" version="$version" '
-    'unique-identifier="bookid">'
+    'unique-identifier="bookid"${_attrs(packageAttrs)}>'
     '<metadata>'
     '<dc:title>$title</dc:title>'
-    '<dc:identifier id="bookid">$identifier</dc:identifier>'
-    '<dc:language>pt-BR</dc:language>'
+    '<dc:identifier id="bookid"${_attrs(identifierAttrs)}>$identifier'
+    '</dc:identifier>'
+    '${language == null ? '' : '<dc:language>$language</dc:language>'}'
     '$versionMetadata$extraMetadata'
     '</metadata>'
     '<manifest>$manifest</manifest>'
     '<spine $spineAttrs>$spine</spine>'
     '</package>';
+
+String _attrs(String attrs) => attrs.isEmpty ? '' : ' $attrs';
