@@ -307,8 +307,8 @@
             "p1": "screens/flutter_epub_viewer-small-p1.jpg",
             "p31": "screens/flutter_epub_viewer-small-p31.jpg"
           },
-          "manualCheck": "Step 8 (Task 18): 3 × A no small (fontSize 18); text-stable frio e quente = 1º quadro com o texto; na A-2 o vídeo começou 25 ms depois do am start e o início frio caiu no launcher (+~260 ms): corrigido no driver (recordWarmup 1,5 s, 1º quadro não é mudança, video-tardio). Referências p1/p31 refeitas com fontSize 17 (rodada 2).",
-          "textStableMedianMs": 1948.0,
+          "manualCheck": "Step 8 (Task 18): 3 × A no small (fontSize 18); text-stable frio e quente = 1º quadro com o texto; na A-2 o vídeo começou 25 ms depois do am start e o início frio caiu no launcher (+~260 ms): corrigido no driver (recordWarmup 1,5 s, 1º quadro não é mudança, video-tardio). Referências p1/p31 refeitas com fontSize 17 (rodada 2). Rodada 3: 3 × A com fontSize 17, início frio, text-stable frio e quente conferidos quadro a quadro (1º quadro do app depois do launcher / 1º quadro com o texto, ±0); text-stable frio 1.979, 1.963, 1.965 ms (mediana 1.965), quente 767, 699, 738 ms.",
+          "textStableMedianMs": 1965.0,
           "charsPerScreen": 1076
         },
         "large": {
@@ -1031,7 +1031,7 @@
     "luminanceThreshold = Otsu na referência p1 (ROI na escala do vídeo); cosmos_epub/ar usa 150 (a página de título abre em branco).",
     "sem-quadro-estavel por ruído de codec: 0 nas execuções válidas da calibração (A, C, E-video); captura-durante-assentamento: 0 nas C/E-video.",
     "BufferTX × dumpsys SurfaceFlinger --latency (rodada 2, 3 gestos, a mesma camada SurfaceView): galley 126 de 127 quadros do SF casados com descidas do BufferTX, epub_view 126 de 126 (127 descidas), atraso trava → apresentação ~15 ms (1 vsync); cosmos_epub 7 × 7 (5 casados até 40 ms; atraso ~31 ms). Confirma o BufferTX nos leitores de superfície Flutter sem depender do vídeo.",
-    "B por leitor (open.pbtxt, small, rodada 2): todas válidas, trace_marker aceito. O fim da abertura (última apresentação antes de 1 s parada) não pode vir antes da página estável vista pelo driver: epub_view e cosmos_epub leem o livro mais de 1 s sem pintar e a regra antiga parava no indicador de carregamento (677 e 723 ms). Fim da abertura: galley 6.102 ms (segue apresentando depois do texto), flutter_epub_viewer 2.069, flutter_readium 2.928 (a SurfaceView do Flutter segue ~0,7 s depois do texto da WebView), epub_view 2.279, cosmos_epub 2.092. open.pbtxt em RING_BUFFER.",
+    "B por leitor (open.pbtxt, small): o fim da abertura (última apresentação antes de 1 s parada) não vem antes da página estável vista pelo driver (epub_view e cosmos_epub leem o livro mais de 1 s sem pintar) e exige o 1 s parado dentro dos dados do trace (senão sem-fim-quieto). Na rodada 2 o fim de 6,1 s do galley era corte do trace (dados só 652 ms além da última apresentação). Rodada 3 (cauda de 10 s + flush, todas válidas, ≥ 10,8 s de dados depois da última apresentação): galley 7.116 ms (segue apresentando ~6 s depois do texto, depois para), flutter_epub_viewer 2.023, flutter_readium 2.261, epub_view 2.384, cosmos_epub 2.057. open.pbtxt em RING_BUFFER com flush de 1 s.",
     "A calibração rodou com a economia de energia LIGADA (low_power=1, restricted_device_performance \"1, 1\"): animationMs, textStableMedianMs e cpuFreqAtRest saíram nesse estado (igual para todos); as sessões de medição exigem a economia desligada."
   ],
   "cpuFreqAtRest": {
