@@ -5,6 +5,7 @@ import 'package:args/command_runner.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../build/build_host.dart';
 import '../config/campaign_config.dart';
 import '../data/campaign_info.dart';
 import '../paths.dart';
@@ -90,6 +91,8 @@ final class _InitCommand extends _CampaignSub {
       seed: cfg.stats.seed,
       thresholds: cfg.thresholdsJson(),
       readerVersions: {for (final r in cfg.readers) r.id: r.version},
+      targetPlatform: cfg.targetPlatform,
+      targetAbi: cfg.targetAbi,
     );
     info.save(infoPath);
     stdout.writeln('Criado $infoPath');
@@ -162,6 +165,12 @@ final class _FreezeCommand extends _CampaignSub {
       );
     }
 
+    final toolchain = readToolchain(buildsPath);
+    if (toolchain != null) {
+      final stale = buildTargetMismatch(toolchain, cfg, 'toolchain.json');
+      if (stale != null) throw CommandFailure(stale);
+    }
+
     final apk = <String, String>{};
     final failures = <BuildFailure>[];
     final files =
@@ -179,6 +188,8 @@ final class _FreezeCommand extends _CampaignSub {
       final j = (jsonDecode(f.readAsStringSync()) as Map)
           .cast<String, Object?>();
       final host = (j['host'] as String?) ?? p.basenameWithoutExtension(f.path);
+      final stale = buildTargetMismatch(j, cfg, p.basename(f.path));
+      if (stale != null) throw CommandFailure(stale);
       if (j['ok'] == true) {
         final sha = j['apkSha256'] as String?;
         if (sha == null) {
@@ -223,7 +234,9 @@ final class _FreezeCommand extends _CampaignSub {
       ..apkSha256.addAll(apk)
       ..buildFailures.clear()
       ..buildFailures.addAll(failures);
-    final toolchain = readToolchain(buildsPath);
+    info
+      ..targetPlatform = cfg.targetPlatform
+      ..targetAbi = cfg.targetAbi;
     if (toolchain != null) info.toolchain = toolchain;
     info.save(infoPath);
     stdout.writeln(

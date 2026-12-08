@@ -23,7 +23,11 @@ void main() {
 
   /// APKs e `<host>.json` de fixture para a ABI [abi] (o aparelho é 32 bits:
   /// `armeabi-v7a`).
-  void writeHosts(String abi) {
+  void writeHosts(
+    String abi, {
+    String? platform = 'android-arm',
+    String? jsonAbi,
+  }) {
     for (final id in [
       'baseline',
       'galley',
@@ -40,6 +44,8 @@ void main() {
       File(p.join(builds, '$id.json')).writeAsStringSync(
         jsonEncode({
           'host': id,
+          'targetPlatform': ?platform,
+          if (platform != null) 'abi': jsonAbi ?? abi,
           'ok': true,
           'apk': rel,
           'apkSha256': sha(bytes),
@@ -159,7 +165,7 @@ void main() {
   test(
     'APK arm64 num aparelho 32 bits → recusa antes de qualquer install',
     () async {
-      writeHosts('arm64-v8a');
+      writeHosts('arm64-v8a', jsonAbi: 'armeabi-v7a');
       final d = device();
       await expectLater(
         install(d),
@@ -174,6 +180,39 @@ void main() {
       expect(d.log.where((c) => c.startsWith('install')), isEmpty);
     },
   );
+
+  test(
+    'builds sem targetPlatform/abi ou de outra plataforma → recusa',
+    () async {
+      for (final (platform, abi) in [
+        (null, 'armeabi-v7a'),
+        ('android-arm64', 'arm64-v8a'),
+      ]) {
+        writeHosts(abi, platform: platform);
+        final d = device();
+        await expectLater(
+          install(d),
+          throwsA(
+            isA<CommandFailure>().having(
+              (e) => e.message,
+              'message',
+              contains('recompile'),
+            ),
+          ),
+        );
+        expect(d.log.where((c) => c.startsWith('install')), isEmpty);
+      }
+    },
+  );
+
+  test('toolchain.json de outra plataforma → recusa', () async {
+    File(p.join(builds, 'toolchain.json')).writeAsStringSync(
+      jsonEncode({'targetPlatform': 'android-arm64', 'abi': 'arm64-v8a'}),
+    );
+    final d = device();
+    await expectLater(install(d), throwsA(isA<CommandFailure>()));
+    expect(d.log.where((c) => c.startsWith('install')), isEmpty);
+  });
 
   test('sha256 do livro no aparelho diferente → falha', () async {
     final d = device()..shellReplies['sha256sum'] = 'deadbeef  x\n';

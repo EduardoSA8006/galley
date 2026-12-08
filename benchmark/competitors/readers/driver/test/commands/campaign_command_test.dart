@@ -19,10 +19,17 @@ void main() {
 
   String infoPath() => p.join(root.path, 'results', campaign, 'campaign.json');
 
-  void writeBuild(String host, {required bool ok}) {
+  void writeBuild(
+    String host, {
+    required bool ok,
+    String? platform = 'android-arm',
+    String? abi = 'armeabi-v7a',
+  }) {
     File(p.join(builds.path, '$host.json')).writeAsStringSync(
       jsonEncode({
         'host': host,
+        'targetPlatform': ?platform,
+        'abi': ?abi,
         'ok': ok,
         'reason': ok ? null : 'dart-aot-64917',
         'apkSha256': ok ? 'sha-$host' : null,
@@ -74,8 +81,13 @@ void main() {
     writeBuild('galley', ok: true);
     writeBuild('baseline', ok: true);
     writeBuild('cosmos_epub', ok: false);
-    File(p.join(builds.path, 'toolchain.json'))
-        .writeAsStringSync(jsonEncode({'flutter': '3.50.1'}));
+    File(p.join(builds.path, 'toolchain.json')).writeAsStringSync(
+      jsonEncode({
+        'flutter': '3.50.1',
+        'targetPlatform': 'android-arm',
+        'abi': 'armeabi-v7a',
+      }),
+    );
     final calibration = File(p.join(root.path, 'calibration.json'))
       ..writeAsStringSync('{"ok":true}');
 
@@ -94,6 +106,12 @@ void main() {
     expect(info.galleyCommit, isNull);
     expect(info.galleyTag, isNull);
     expect(info.toolchain['flutter'], '3.50.1');
+    expect(info.targetPlatform, 'android-arm');
+    expect(info.targetAbi, 'armeabi-v7a');
+    expect(
+      jsonDecode(File(infoPath()).readAsStringSync()),
+      containsPair('targetPlatform', 'android-arm'),
+    );
     expect(info.frozen!.commit, 'abc123');
     expect(info.frozen!.thresholdsSha256, cfg.thresholdsSha256());
     expect(info.frozen!.campaignYamlSha256, hasLength(64));
@@ -120,13 +138,67 @@ void main() {
     );
     // APK diferente depois de congelado: recusa.
     File(p.join(builds.path, 'galley.json')).writeAsStringSync(
-      jsonEncode({'host': 'galley', 'ok': true, 'apkSha256': 'trocado'}),
+      jsonEncode({
+        'host': 'galley',
+        'targetPlatform': 'android-arm',
+        'abi': 'armeabi-v7a',
+        'ok': true,
+        'apkSha256': 'trocado',
+      }),
     );
     await expectLater(freeze('abc123'), throwsA(isA<CommandFailure>()));
     writeBuild('galley', ok: true);
     // Outro commit: recusa.
     await expectLater(freeze('def456'), throwsA(isA<CommandFailure>()));
     expect(CampaignInfo.load(infoPath()).frozen!.commit, 'abc123');
+  });
+
+  group('freeze confere a plataforma dos builds', () {
+    Future<void> expectRefused(String text) async {
+      File(p.join(root.path, 'calibration.json')).writeAsStringSync('{}');
+      await expectLater(
+        freeze('abc123'),
+        throwsA(
+          isA<CommandFailure>().having(
+            (e) => e.message,
+            'message',
+            contains(text),
+          ),
+        ),
+      );
+      expect(CampaignInfo.load(infoPath()).frozen, isNull);
+    }
+
+    test('build arm64 antigo', () async {
+      await init();
+      writeBuild(
+        'galley',
+        ok: true,
+        platform: 'android-arm64',
+        abi: 'arm64-v8a',
+      );
+      await expectRefused('galley.json');
+    });
+
+    test('campos ausentes', () async {
+      await init();
+      writeBuild('galley', ok: true, platform: null, abi: null);
+      await expectRefused('ausente');
+    });
+
+    test('abi divergente com a plataforma certa', () async {
+      await init();
+      writeBuild('galley', ok: true, abi: 'arm64-v8a');
+      await expectRefused('arm64-v8a');
+    });
+
+    test('toolchain.json antigo', () async {
+      await init();
+      writeBuild('galley', ok: true);
+      File(p.join(builds.path, 'toolchain.json'))
+          .writeAsStringSync(jsonEncode({'flutter': '3.50.1'}));
+      await expectRefused('toolchain.json');
+    });
   });
 
   test('freeze sem calibration.json recusa', () async {

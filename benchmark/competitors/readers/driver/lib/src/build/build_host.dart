@@ -44,10 +44,7 @@ const String dartAotBugReason = 'dart-aot-64917';
 /// Caminho do APK do split de [targetPlatform] (ex.: `android-arm` →
 /// `app-armeabi-v7a-release.apk`) relativo ao host.
 String apkPathFor(String targetPlatform) {
-  final abi = targetPlatformAbis[targetPlatform];
-  if (abi == null) {
-    throw FormatException('targetPlatform desconhecido: "$targetPlatform"');
-  }
+  final abi = abiForTargetPlatform(targetPlatform);
   return 'build/app/outputs/flutter-apk/app-$abi-release.apk';
 }
 
@@ -108,7 +105,7 @@ final class BuildResult {
       'toolchain': toolchain?.toJson(),
       'config': config,
       'targetPlatform': targetPlatform,
-      'abi': targetPlatformAbis[targetPlatform],
+      'abi': abiForTargetPlatform(targetPlatform),
       'ok': ok,
       'reason': reason,
       'apk': apk,
@@ -338,4 +335,22 @@ String _jsonPart(String s) {
   } on FormatException {
     return (null, 'unknown');
   }
+}
+
+/// Confere `targetPlatform`/`abi` de um `builds/*.json` (ou do
+/// `toolchain.json`) contra a campanha; devolve o motivo da divergência ou
+/// `null` se batem. Campo ausente conta como divergência (build antigo).
+String? buildTargetMismatch(
+  Map<String, Object?> json,
+  CampaignConfig cfg,
+  String name,
+) {
+  final platform = json['targetPlatform'];
+  final abi = json['abi'];
+  if (platform != cfg.targetPlatform || abi != cfg.targetAbi) {
+    return '$name: targetPlatform/abi ${platform ?? 'ausente'}/'
+        '${abi ?? 'ausente'}, mas a campanha pede '
+        '${cfg.targetPlatform}/${cfg.targetAbi}; recompile (build --all).';
+  }
+  return null;
 }

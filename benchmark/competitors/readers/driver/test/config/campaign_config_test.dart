@@ -27,22 +27,29 @@ void main() {
     expect(cfg.thermal.minBatteryPct, 80);
   });
 
-  test('targetPlatform: android-arm no campaign.yaml, padrão arm64, inválido falha', () {
-    expect(cfg.targetPlatform, 'android-arm');
-    expect(cfg.targetAbi, 'armeabi-v7a');
-    final semChave = yaml.replaceFirst(
-      RegExp(r'^targetPlatform:.*\n', multiLine: true),
-      '',
-    );
-    expect(semChave, isNot(equals(yaml)));
-    expect(CampaignConfig.parse(semChave).targetPlatform, 'android-arm64');
-    expect(
-      () => CampaignConfig.parse(
-        yaml.replaceFirst('targetPlatform: android-arm', 'targetPlatform: ios'),
-      ),
-      throwsFormatException,
-    );
-  });
+  test(
+    'targetPlatform: android-arm no campaign.yaml, obrigatório, inválido falha',
+    () {
+      expect(cfg.targetPlatform, 'android-arm');
+      expect(cfg.targetAbi, 'armeabi-v7a');
+      final semChave = yaml.replaceFirst(
+        RegExp(r'^targetPlatform:.*\n', multiLine: true),
+        '',
+      );
+      expect(semChave, isNot(equals(yaml)));
+      // Obrigatório: sem a chave não há ABI implícita.
+      expect(() => CampaignConfig.parse(semChave), throwsFormatException);
+      expect(
+        () => CampaignConfig.parse(
+          yaml.replaceFirst(
+            'targetPlatform: android-arm',
+            'targetPlatform: ios',
+          ),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
 
   test('5 leitores; baseline é host, não leitor', () {
     expect(cfg.readers, hasLength(5));

@@ -27,8 +27,17 @@ const Map<String, String> targetPlatformAbis = {
   'android-x64': 'x86_64',
 };
 
-/// Plataforma de build quando o `campaign.yaml` não declara `targetPlatform`.
-const String defaultTargetPlatform = 'android-arm64';
+/// ABI do split-per-abi de [targetPlatform]; [FormatException] se desconhecida.
+String abiForTargetPlatform(String targetPlatform) {
+  final abi = targetPlatformAbis[targetPlatform];
+  if (abi == null) {
+    throw FormatException(
+      'targetPlatform: "$targetPlatform" inválido '
+      '(esperado ${targetPlatformAbis.keys.join(', ')})',
+    );
+  }
+  return abi;
+}
 
 /// Id do host sem leitor (delta de APK, PSS de base, calibração).
 const String baselineHostId = 'baseline';
@@ -317,7 +326,7 @@ final class CampaignConfig {
   final String targetPlatform;
 
   /// ABI do split-per-abi de [targetPlatform] (ex.: `armeabi-v7a`).
-  String get targetAbi => targetPlatformAbis[targetPlatform]!;
+  String get targetAbi => abiForTargetPlatform(targetPlatform);
 
   final List<ReaderSpec> readers;
 
@@ -349,14 +358,9 @@ final class CampaignConfig {
       throw FormatException('YAML inválido: ${e.message}');
     }
     final root = _Node('', doc);
-    final targetPlatform =
-        root.stringOrNull('targetPlatform') ?? defaultTargetPlatform;
-    if (!targetPlatformAbis.containsKey(targetPlatform)) {
-      throw FormatException(
-        'targetPlatform: "$targetPlatform" inválido '
-        '(esperado ${targetPlatformAbis.keys.join(', ')})',
-      );
-    }
+    // Obrigatório: sem padrão, uma chave perdida não troca a ABI em silêncio.
+    final targetPlatform = root.string('targetPlatform');
+    abiForTargetPlatform(targetPlatform);
     final readers = <ReaderSpec>[];
     for (final n in root.list('readers')) {
       final id = n.string('id');

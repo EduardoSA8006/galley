@@ -168,6 +168,8 @@ final class CampaignInfo {
     Map<String, String>? readerVersions,
     this.galleyCommit,
     this.galleyTag,
+    this.targetPlatform,
+    this.targetAbi,
     Map<String, String>? bookSha256,
     Map<String, String>? apkSha256,
     List<SessionInfo>? sessions,
@@ -200,6 +202,8 @@ final class CampaignInfo {
       readerVersions: strMap('readerVersions'),
       galleyCommit: j['galleyCommit'] as String?,
       galleyTag: j['galleyTag'] as String?,
+      targetPlatform: j['targetPlatform'] as String?,
+      targetAbi: j['targetAbi'] as String?,
       bookSha256: strMap('bookSha256'),
       apkSha256: strMap('apkSha256'),
       sessions: list('sessions', SessionInfo.fromJson),
@@ -237,6 +241,11 @@ final class CampaignInfo {
   String? galleyCommit;
   String? galleyTag;
 
+  /// `--target-platform` e ABI dos APKs (de `campaign.yaml`, conferidos contra
+  /// `builds/*.json` no `freeze` e no `install`).
+  String? targetPlatform;
+  String? targetAbi;
+
   /// Livro → `sha256` da edição de benchmark.
   final Map<String, String> bookSha256;
 
@@ -272,6 +281,8 @@ final class CampaignInfo {
     'readerVersions': readerVersions,
     if (galleyCommit != null) 'galleyCommit': galleyCommit,
     if (galleyTag != null) 'galleyTag': galleyTag,
+    if (targetPlatform != null) 'targetPlatform': targetPlatform,
+    if (targetAbi != null) 'targetAbi': targetAbi,
     'bookSha256': bookSha256,
     'apkSha256': apkSha256,
     'sessions': [for (final s in sessions) s.toJson()],

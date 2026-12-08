@@ -5,6 +5,7 @@ import 'package:args/command_runner.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../build/build_host.dart';
 import '../config/campaign_config.dart';
 import '../data/campaign_info.dart';
 import '../device/adb.dart' show requireToken, shQuote;
@@ -129,6 +130,15 @@ Future<void> installHosts({
   void Function(String) say = _quiet,
 }) async {
   final apks = <HostSpec, String>{};
+  final tc = File(p.join(buildsDir, 'toolchain.json'));
+  if (tc.existsSync()) {
+    final stale = buildTargetMismatch(
+      (jsonDecode(tc.readAsStringSync()) as Map).cast<String, Object?>(),
+      cfg,
+      'toolchain.json',
+    );
+    if (stale != null) throw CommandFailure(stale);
+  }
   for (final h in enabledHosts(cfg)) {
     final jf = File(p.join(buildsDir, '${h.id}.json'));
     if (!jf.existsSync()) throw CommandFailure('${jf.path} não existe.');
@@ -137,6 +147,8 @@ Future<void> installHosts({
     if (j['ok'] != true || j['apk'] == null) {
       throw CommandFailure('${h.id}: build sem APK (${j['reason']}).');
     }
+    final stale = buildTargetMismatch(j, cfg, '${h.id}.json');
+    if (stale != null) throw CommandFailure(stale);
     final apk = File(p.join(hostsDir, h.id, j['apk']! as String));
     if (!apk.existsSync()) throw CommandFailure('${apk.path} não existe.');
     final sha = _sha256(apk);
