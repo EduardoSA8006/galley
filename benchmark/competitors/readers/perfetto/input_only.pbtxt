@@ -4,14 +4,24 @@
 # (`interceptMotionBeforeQueueing` e o contador `iq` do InputDispatcher, no
 # system_server, fora do app e igual para todos os leitores). O trace
 # completo (`reading.pbtxt`) somava ~8–10 ms por resposta no A13; este pesa
-# ~180 KB por 30 s. Sem `write_into_file`: o buffer de 4 MB cobre os ~2,5
-# min de uma sequência de gestos e o trace é gravado no fim.
+# ~200 KB por 30 s.
+#
+# Flush periódico (fumaça da Task 17 no A13, Perfetto v34): o driver para a
+# sessão com SIGTERM, que não faz o flush final; com esta taxa baixa de
+# eventos, o que não passou por um flush se perde (sumiram toques de até 8 s
+# antes do fim). Com `flush_period_ms` de 1 s e o arquivo gravado a cada 1 s
+# (`write_into_file`, buffer `RING_BUFFER`, o recomendado nesse modo), só o
+# último ~1 s fica de fora, e o driver espera 2 s depois do último toque
+# antes de parar.
 
 buffers {
   size_kb: 4096
-  fill_policy: DISCARD
+  fill_policy: RING_BUFFER
 }
 
+write_into_file: true
+file_write_period_ms: 1000
+flush_period_ms: 1000
 duration_ms: 300000
 
 data_sources {
@@ -21,7 +31,7 @@ data_sources {
       atrace_categories: "input"
       ftrace_events: "ftrace/print"
       buffer_size_kb: 512
-      drain_period_ms: 1000
+      drain_period_ms: 250
     }
   }
 }

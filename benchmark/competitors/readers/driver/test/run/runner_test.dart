@@ -161,6 +161,13 @@ void main() {
           endsWith('input_only.pbtxt a-a-small-1-1'),
         );
         expect(File(p.join(c.dir, 'raw', '$id.pftrace')).existsSync(), isTrue);
+        // O trace só-input para depois do vídeo e de 2 flushes periódicos.
+        final log = c.device.log;
+        expect(
+          log.indexOf('kill -TERM perfetto'),
+          greaterThan(log.indexOf('kill -INT screenrecord')),
+        );
+        expect(c.clock.delays, contains(traceSettle));
         // A quente começa no UP injetado (+150 ms do `date`); o texto vem a
         // +250: 100 ms.
         expect(

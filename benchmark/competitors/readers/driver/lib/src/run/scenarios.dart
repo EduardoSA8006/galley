@@ -428,6 +428,9 @@ void _checkPids(RunOutcome o) {
   }
 }
 
+/// Espera antes de parar o Perfetto só-`input` (2 flushes periódicos).
+const Duration traceSettle = Duration(seconds: 2);
+
 /// Grava o vídeo ([RunOutcome.video]) com o Perfetto só-`input`
 /// ([RunOutcome.trace]) e garante os dois `stop` mesmo com erro. O Perfetto
 /// começa antes e para depois do vídeo, para cobrir todos os toques.
@@ -471,6 +474,9 @@ Future<void> _recording(
     } finally {
       if (!videoStopped) await stopVideo();
     }
+    // O SIGTERM não faz o flush final do Perfetto: o flush periódico (1 s,
+    // `input_only.pbtxt`) precisa passar depois do último toque.
+    await c.clock.delay(traceSettle);
     await stopTrace();
   } finally {
     if (!traceStopped) await stopTrace();

@@ -15,6 +15,7 @@ import '../analysis/trace_processor.dart' show loadPerfettoSql;
 import '../paths.dart';
 import '../run/run_analysis.dart' show MediaSource;
 import '../run/runner.dart' show defaultMedia;
+import '../run/scenarios.dart' show traceSettle;
 import 'campaign_command.dart' show expectedDevice;
 import 'command_failure.dart';
 import 'device_options.dart';
@@ -558,8 +559,8 @@ Future<DoctorOutcome> _afterApply({
 
 void _quiet(String _) {}
 
-/// Grava 2 s de vídeo com o Perfetto só-`input` e um `KEYCODE_HOME` (já na
-/// tela inicial: não muda nada) e confere as pré-condições do método: o MP4
+/// Grava 2 s de vídeo com o Perfetto só-`input`, um `KEYCODE_HOME` (já na
+/// tela inicial) e uma pressão curta na tela inicial, e confere as pré-condições do método: o MP4
 /// tem a trilha Winscope e o trace tem eventos de entrada. Devolve as falhas.
 Future<List<String>> probeVideoAndInput(
   Device d, {
@@ -577,9 +578,14 @@ Future<List<String>> probeVideoAndInput(
     await clock.delay(const Duration(milliseconds: 500));
     await d.startScreenrecord('doctor-probe');
     await clock.delay(const Duration(milliseconds: 800));
+    // Pressão curta num ponto da tela inicial (o papel de parede, que o
+    // `doctor` já confere parado): gera DOWN/UP no InputDispatcher sem abrir
+    // nada.
     await d.shell('input keyevent KEYCODE_HOME');
+    await d.press(240, 2000, ms: 80);
     await clock.delay(const Duration(milliseconds: 800));
     final video = (await d.stopScreenrecord(tmp.path)).file;
+    await clock.delay(traceSettle);
     final trace = (await d.stopPerfetto(tmp.path)).file;
     try {
       await media.screenrecordMeta(video);
@@ -589,7 +595,7 @@ Future<List<String>> probeVideoAndInput(
     final rows = parseInjections(
       await media.query(trace, loadPerfettoSql('input_inject.sql')),
     );
-    if (rows.isEmpty) {
+    if (!rows.any((r) => r.kind == 'motion')) {
       out.add('trace só-input sem eventos de entrada (atrace input)');
     }
   } finally {
