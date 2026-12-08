@@ -1,0 +1,907 @@
+{
+  "videoScale": 0.5,
+  "baseline": {
+    "stableRoi": {
+      "left": 0,
+      "top": 72,
+      "width": 1080,
+      "height": 2292
+    },
+    "buttonPoint": {
+      "x": 540,
+      "y": 2004
+    },
+    "geometry": {
+      "roi": {
+        "left": 0,
+        "top": 36,
+        "width": 540,
+        "height": 1146
+      },
+      "bars": [
+        {
+          "left": 0,
+          "top": 0,
+          "width": 540,
+          "height": 36
+        },
+        {
+          "left": 0,
+          "top": 1182,
+          "width": 540,
+          "height": 22
+        }
+      ],
+      "band": {
+        "left": 0,
+        "top": 569,
+        "width": 540,
+        "height": 81
+      },
+      "touchBoxes": {}
+    },
+    "luminanceThreshold": 128
+  },
+  "readers": {
+    "galley": {
+      "jankSource": "bufferTx",
+      "fontScale": 1.0,
+      "books": {
+        "small": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 151,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 3,
+          "animationMs": 1042.4,
+          "referenceFrames": {
+            "p1": "screens/galley-small-p1.jpg",
+            "p31": "screens/galley-small-p31.jpg"
+          },
+          "manualCheck": "Step 8 (Task 18): 3 × A no small; início frio, text-stable frio e quente conferidos quadro a quadro: o detectado é o 1º quadro do app / o 1º com o texto.",
+          "textStableMedianMs": 1112.0
+        },
+        "large": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 153,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 15,
+          "animationMs": 1042.4,
+          "referenceFrames": {
+            "p1": "screens/galley-large-p1.jpg",
+            "p31": "screens/galley-large-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ja": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 154,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 2,
+          "animationMs": 1042.4,
+          "referenceFrames": {
+            "p1": "screens/galley-ja-p1.jpg",
+            "p31": "screens/galley-ja-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ar": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 138,
+          "advanceSwipe": "ltr",
+          "turnsToFirstChapter": 1,
+          "animationMs": 1042.4,
+          "referenceFrames": {
+            "p1": "screens/galley-ar-p1.jpg",
+            "p31": "screens/galley-ar-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        }
+      }
+    },
+    "flutter_epub_viewer": {
+      "jankSource": "bufferTx",
+      "fontScale": 1.2,
+      "books": {
+        "small": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 147,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 5,
+          "animationMs": 0.0,
+          "referenceFrames": {
+            "p1": "screens/flutter_epub_viewer-small-p1.jpg",
+            "p31": "screens/flutter_epub_viewer-small-p31.jpg"
+          },
+          "manualCheck": "Step 8 (Task 18): 3 × A no small; text-stable frio e quente = 1º quadro com o texto; na A-2 o vídeo começou 25 ms depois do am start e o início frio caiu no launcher (+~260 ms): corrigido no driver (recordWarmup 1,5 s, 1º quadro não é mudança, video-tardio).",
+          "textStableMedianMs": 1948.0
+        },
+        "large": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 147,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 16,
+          "animationMs": 0.0,
+          "referenceFrames": {
+            "p1": "screens/flutter_epub_viewer-large-p1.jpg",
+            "p31": "screens/flutter_epub_viewer-large-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ja": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 148,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 2,
+          "animationMs": 0.0,
+          "referenceFrames": {
+            "p1": "screens/flutter_epub_viewer-ja-p1.jpg",
+            "p31": "screens/flutter_epub_viewer-ja-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ar": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 137,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 1,
+          "animationMs": 0.0,
+          "referenceFrames": {
+            "p1": "screens/flutter_epub_viewer-ar-p1.jpg",
+            "p31": "screens/flutter_epub_viewer-ar-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        }
+      }
+    },
+    "flutter_readium": {
+      "jankSource": "bufferTx",
+      "fontScale": 1.0,
+      "books": {
+        "small": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 152,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 5,
+          "animationMs": 590.7,
+          "referenceFrames": {
+            "p1": "screens/flutter_readium-small-p1.jpg",
+            "p31": "screens/flutter_readium-small-p31.jpg"
+          },
+          "manualCheck": "Step 8 (Task 18): 3 × A no small, conferidos quadro a quadro; um quadro antes do text-stable há página parcial (o detector espera a página assentada).",
+          "textStableMedianMs": 2213.0
+        },
+        "large": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 152,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 32,
+          "animationMs": 590.7,
+          "referenceFrames": {
+            "p1": "screens/flutter_readium-large-p1.jpg",
+            "p31": "screens/flutter_readium-large-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ja": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 152,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 1,
+          "animationMs": 590.7,
+          "referenceFrames": {
+            "p1": "screens/flutter_readium-ja-p1.jpg",
+            "p31": "screens/flutter_readium-ja-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ar": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 137,
+          "advanceSwipe": "ltr",
+          "turnsToFirstChapter": 1,
+          "animationMs": 590.7,
+          "referenceFrames": {
+            "p1": "screens/flutter_readium-ar-p1.jpg",
+            "p31": "screens/flutter_readium-ar-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        }
+      }
+    },
+    "cosmos_epub": {
+      "jankSource": "bufferTx",
+      "fontScale": 1.0,
+      "books": {
+        "small": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 105,
+              "width": 540,
+              "height": 1020
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 575,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 149,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 5,
+          "animationMs": 34.2,
+          "referenceFrames": {
+            "p1": "screens/cosmos_epub-small-p1.jpg",
+            "p31": "screens/cosmos_epub-small-p31.jpg"
+          },
+          "manualCheck": "Step 8 (Task 18): 3 × A no small (host corrigido), conferidos quadro a quadro: início = 1º quadro do app, text-stable = 1º quadro com o texto depois do spinner.",
+          "textStableMedianMs": 1964.0
+        },
+        "large": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 105,
+              "width": 540,
+              "height": 1020
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 575,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 150,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 8,
+          "animationMs": 34.2,
+          "referenceFrames": {
+            "p1": "screens/cosmos_epub-large-p1.jpg",
+            "p31": "screens/cosmos_epub-large-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ja": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 105,
+              "width": 540,
+              "height": 1020
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 575,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 150,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 2,
+          "animationMs": 34.2,
+          "referenceFrames": {
+            "p1": "screens/cosmos_epub-ja-p1.jpg",
+            "p31": "screens/cosmos_epub-ja-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ar": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 105,
+              "width": 540,
+              "height": 1020
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 575,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 150,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 2,
+          "animationMs": 34.2,
+          "referenceFrames": {
+            "p1": "screens/cosmos_epub-ar-p1.jpg",
+            "p31": "screens/cosmos_epub-ar-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        }
+      }
+    },
+    "epub_view": {
+      "jankSource": "bufferTx",
+      "fontScale": 1.0,
+      "books": {
+        "small": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 158,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 0,
+          "animationMs": 1019.0,
+          "referenceFrames": {
+            "p1": "screens/epub_view-small-p1.jpg",
+            "p31": "screens/epub_view-small-p31.jpg"
+          },
+          "manualCheck": "Step 8 (Task 18): 3 × A no small, conferidos quadro a quadro; o pacote faz fade-in de 1 s e o detectado é o quadro com o texto em contraste pleno.",
+          "textStableMedianMs": 2229.0
+        },
+        "large": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 158,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 0,
+          "animationMs": 1019.0,
+          "referenceFrames": {
+            "p1": "screens/epub_view-large-p1.jpg",
+            "p31": "screens/epub_view-large-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ja": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 158,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 0,
+          "animationMs": 1019.0,
+          "referenceFrames": {
+            "p1": "screens/epub_view-ja-p1.jpg",
+            "p31": "screens/epub_view-ja-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        },
+        "ar": {
+          "geometry": {
+            "roi": {
+              "left": 0,
+              "top": 36,
+              "width": 540,
+              "height": 1146
+            },
+            "bars": [
+              {
+                "left": 0,
+                "top": 0,
+                "width": 540,
+                "height": 36
+              },
+              {
+                "left": 0,
+                "top": 1182,
+                "width": 540,
+                "height": 22
+              }
+            ],
+            "band": {
+              "left": 0,
+              "top": 569,
+              "width": 540,
+              "height": 81
+            },
+            "touchBoxes": {}
+          },
+          "luminanceThreshold": 146,
+          "advanceSwipe": "rtl",
+          "turnsToFirstChapter": 0,
+          "animationMs": 1019.0,
+          "referenceFrames": {
+            "p1": "screens/epub_view-ar-p1.jpg",
+            "p31": "screens/epub_view-ar-p31.jpg"
+          },
+          "manualCheck": "Referências p1/p31 conferidas a olho (Task 18)."
+        }
+      }
+    }
+  },
+  "diffThreshold": 2.0,
+  "bars": {
+    "statusPx": {
+      "left": 0,
+      "top": 0,
+      "width": 1080,
+      "height": 70
+    },
+    "navigationPx": {
+      "left": 0,
+      "top": 2366,
+      "width": 1080,
+      "height": 42
+    }
+  },
+  "calibratedAt": "2026-12-08",
+  "device": "SM-A135M, Android 14 (UP1A.231005.007), userland 32 bits",
+  "notes": [
+    "Método do toque validado (baseline, 10 toques): trilha Winscope 74/74 quadros; |offset MP4 − clock_snapshot| ≤ 1,08 µs; 1º quadro mudado = quadro seguinte ao DOWN (2,1–3,2 vsync); interceptMotionBeforeQueueing para DOWN e UP de todos os toques.",
+    "jankSource bufferTx em todos: a SurfaceView do Flutter (galley, cosmos_epub, epub_view) não tem nome de camada no FrameTimeline do A13; onde as duas fontes existem (janela da activity do flutter_epub_viewer e do flutter_readium) casam 1 a 1 (68/68 e 1.037/1.037, cada par a < 1 vsync).",
+    "BufferTX × vídeo (mesma janela, mediana por gesto): ok no flutter_epub_viewer (1/1) e no cosmos_epub (1/2); BufferTX > vídeo no galley (44,5/36), flutter_readium (31/27,5) e epub_view (60/52): o screenrecord do A13 pula composições em animação pesada, então quadros perdidos medidos no vídeo são superestimados para todos; a fonte dos perdidos é o BufferTX.",
+    "animationMs medido no vídeo do large (C ou E-video), da resposta à última mudança; usado também no small/ja/ar. textStableMedianMs = mediana da fria do small (3 × A).",
+    "luminanceThreshold = Otsu na referência p1 (ROI na escala do vídeo); cosmos_epub/ar usa 150 (a página de título abre em branco).",
+    "sem-quadro-estavel por ruído de codec: 0 nas execuções válidas da calibração (A, C, E-video); captura-durante-assentamento: 0 nas C/E-video."
+  ]
+}

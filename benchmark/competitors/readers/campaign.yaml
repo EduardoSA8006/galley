@@ -1,5 +1,5 @@
 # Configuração da campanha do comparativo de leitores (spec §§7.1, 8, 9, 10.9, 11).
-# Os limiares ficam congelados no fim da Task 18 (commit junto com o
+# Limiares congelados na Task 18 (2026-12-08, commit junto com o
 # calibration.json); mudar depois disso exige `analyze --reason`.
 
 # ABI de build dos hosts (`flutter build apk --target-platform`): o A13 de
@@ -26,6 +26,11 @@ readers:
     persistsPosition: false
     # Renderer de WebView isolado (u0_i*): a memória sem ele é inválida ('sem-renderer').
     webviewRenderer: true
+    # Diferenças de condição que a calibração (Task 18) não igualou.
+    conditionDifferences:
+      - "fontSize só aceita inteiro: kFontScale 1,2 → 18 (padrão 15); na primeira página de texto do small, 915 caracteres contra 1.015 do Galley (−10%)."
+      - "Fonte sem serifa (Roboto, a da WebView) contra a serifada do Galley: o leitor não usa a fonte do livro com a configuração padrão."
+      - "Virada sem animação (o epub.js troca a página num salto, 2 apresentações por gesto): a janela de animação tem ~220 ms e os quadros perdidos medem o salto."
   - id: flutter_readium
     version: 0.10.2
     conditionDifferences: []
@@ -33,6 +38,8 @@ readers:
     scroll: true
     persistsPosition: false
     webviewRenderer: true # WebView dentro do navigator
+    conditionDifferences:
+      - "O índice do large (uma linha por capítulo) ocupa ~32 páginas: turnsToFirstChapter 32 contra 15 do Galley; o leitor às vezes ignora um swipe (visto na calibração), o que pode deixar a sequência começar uma página antes."
     # Grupos Maven cujas versões resolvidas o `build` grava em builds/<id>.json.
     nativeDependencies: [org.readium.kotlin-toolkit]
   - id: epub_view
@@ -41,16 +48,24 @@ readers:
     paginated: false
     scroll: true
     persistsPosition: false
+    conditionDifferences:
+      - "Só rolagem contínua; sem preferência de fonte (kFontScale 1,0): em rolagem, a densidade do texto no small é a do Galley (+1%)."
+      - "O swipe de rolagem lança (fling) bem mais longe que no Galley: a mesma distância de dedo avança mais texto."
   - id: cosmos_epub
     version: 1.0.1
-    conditionDifferences: []
     paginated: true
     scroll: false
     persistsPosition: true
     enabled: true
     notes:
       - "Na fumaça da Task 17 (A13), a primeira abertura depois do pm clear ficou em branco (ainda aos 20 s) e a segunda renderizou; por isso todo host faz uma abertura de aquecimento sem medida depois do pm clear (cold = processo novo com dados do app inicializados)."
-      - "A transição de rota própria do leitor (abrir o livro por uma nova rota) está incluída no tempo de abertura e de virada: não há como separá-la do leitor."
+      - "O tempo de abertura inclui a transição da rota própria do pacote (MaterialPageRoute interna empurrada pelo openLocalBook), que o host não controla."
+      - "Task 18: a abertura automática num processo frio não chegava ao leitor (o pacote empurra a rota num addPostFrameCallback e nada pedia quadro depois da leitura do livro); o host pede o quadro (scheduleFrame) depois do openLocalBook, sem mudar o uso do pacote."
+    conditionDifferences:
+      - "Pagina por seções do índice: cada entrada do NCX vira um capítulo, e o documento inicial do small/large reaparece sob várias entradas; os parágrafos quebram em linhas curtas (texto por tela ~−12% no small, menos no large)."
+      - "ja: só uma página do conto aparece antes da licença do Project Gutenberg (o resto do capítulo não é paginado)."
+      - "ar: a página de título fica em branco; avança com o swipe da direita para a esquerda."
+      - "O primeiro swipe depois da abertura às vezes não vira a página (visto na calibração)."
 
 books:
   - id: small
@@ -111,8 +126,8 @@ thresholds:
   stableMinFirstPollMs: 2000
   stableFirstPollFactor: 1.5
   stableTimeoutMs: 60000
-  diffThreshold: 2.0 # níveis de cinza; ajustado na Task 18
-  inkChangeFraction: 0.001 # fração da ROI com tinta trocada; ajustado na Task 18
+  diffThreshold: 2.0 # níveis de cinza; Task 18: 0 sem-quadro-estavel por ruído de codec na calibração
+  inkChangeFraction: 0.001 # fração da ROI com tinta trocada; Task 18: mantido (detector × olho ok nos 6 hosts)
   maxLostGestureFraction: 0.1 # gestos perdidos (sem entrada, sem apresentação ou sem resposta no vídeo) acima disto invalidam a execução
   droppedMarginPp: 1.0 # margem clara dos quadros perdidos: IC da diferença das taxas (concorrente − Galley, pontos percentuais) além disto
   maxAttemptsPerCell: 20 # tentativas por célula (válidas + inválidas) antes de 'falhou'; 2 × repetitions
