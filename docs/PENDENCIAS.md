@@ -732,6 +732,14 @@ aqui se explica sozinho).
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
   leitura primeiro (`epub_pro`/`flutter_html` onde ainda precisar) ou tudo de
   uma vez. Decidir antes de começar.
+- **Medir o ganho do readlivra com o Galley** (decisão do usuário,
+  2026-12-08): o readlivra lê EPUB com `epub_pro` 5.6.0 + `flutter_html`
+  3.0.0 e uma tela de leitura própria. Ele não entrou no comparativo contra
+  concorrentes (a arquitetura já está representada pelo `epub_view`, e o
+  readlivra vai ser refeito). Depois da migração do readlivra para o Galley,
+  medir o antes e o depois no próprio app, no mesmo aparelho e com o mesmo
+  harness de `benchmark/competitors/readers/` (abertura fria e quente, virada,
+  memória e tamanho do APK).
 - **Formatos do readlivra** (decisão de 2026-12-01): o lançamento traz só
   EPUB (Galley) e PDF (motor nativo no app). Recomendação: interface
   `ReaderEngine` no app (feature reader, domain) com adaptadores
