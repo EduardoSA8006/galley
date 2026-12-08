@@ -10,7 +10,9 @@ import '../data/run_record.dart';
 import '../data/runs_csv.dart';
 import '../paths.dart';
 import '../report/report.dart';
+import '../run/calibration_file.dart';
 import '../run/run_detail.dart';
+import '../run/runner.dart' show calibrationPathFor;
 import 'command_failure.dart';
 
 /// Gera o `report.md` e o `claims.json` de uma campanha (Task 15).
@@ -86,6 +88,11 @@ final class ReportCommand extends Command<int> {
       }
     }
 
+    final calPath = calibrationPathFor(dir, readers);
+    final calibration = File(calPath).existsSync()
+        ? CalibrationFile.load(calPath)
+        : null;
+
     CampaignInfo? day2Info;
     List<RunRecord>? day2Runs;
     final day2 = args['day2'] as String?;
@@ -105,6 +112,7 @@ final class ReportCommand extends Command<int> {
       runs: runs,
       details: details,
       builds: builds,
+      calibration: calibration,
       day2Info: day2Info,
       day2Runs: day2Runs,
     );

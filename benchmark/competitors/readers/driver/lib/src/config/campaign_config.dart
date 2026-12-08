@@ -84,6 +84,7 @@ final class ReaderSpec {
     this.disabledReason,
     this.nativeDependencies = const [],
     this.notes = const [],
+    this.conditionDifferences = const [],
   });
 
   final String id;
@@ -115,6 +116,12 @@ final class ReaderSpec {
   /// não são medidas nem falhas; vão para o detalhe das execuções e o
   /// relatório).
   final List<String> notes;
+
+  /// Diferenças de condição de leitura deste leitor em relação aos outros
+  /// (ex.: `fontScale` não igualável porque o leitor só aceita fontSize
+  /// inteiro); a Task 18 preenche na calibração e o relatório as lista na
+  /// seção "Diferenças de condição". Vazio = nenhuma.
+  final List<String> conditionDifferences;
 }
 
 final class HostSpec {
@@ -404,6 +411,9 @@ final class CampaignConfig {
             n.stringListOr('nativeDependencies', const []),
           ),
           notes: List.unmodifiable(n.stringListOr('notes', const [])),
+          conditionDifferences: List.unmodifiable(
+            n.stringListOr('conditionDifferences', const []),
+          ),
         ),
       );
     }

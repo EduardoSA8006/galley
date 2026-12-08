@@ -8,14 +8,19 @@
 targetPlatform: android-arm
 
 # `package` de cada host = online.eduardoalves.galleybench.<id>.
+# Por leitor, `conditionDifferences` (lista de textos; vazia = nenhuma) traz as
+# diferenças de condição de leitura em relação aos outros (ex.: fontScale não
+# igualável); a calibração (Task 18) preenche e o relatório as lista.
 readers:
   - id: galley
     version: workspace # commit marcado (campaign.json.frozen.commit)
+    conditionDifferences: []
     paginated: true
     scroll: true
     persistsPosition: false
   - id: flutter_epub_viewer
     version: 2.2.1
+    conditionDifferences: []
     paginated: true
     scroll: true
     persistsPosition: false
@@ -23,6 +28,7 @@ readers:
     webviewRenderer: true
   - id: flutter_readium
     version: 0.10.2
+    conditionDifferences: []
     paginated: true
     scroll: true
     persistsPosition: false
@@ -31,17 +37,20 @@ readers:
     nativeDependencies: [org.readium.kotlin-toolkit]
   - id: epub_view
     version: 3.3.0
+    conditionDifferences: []
     paginated: false
     scroll: true
     persistsPosition: false
   - id: cosmos_epub
     version: 1.0.1
+    conditionDifferences: []
     paginated: true
     scroll: false
     persistsPosition: true
     enabled: true
     notes:
       - "Na fumaça da Task 17 (A13), a primeira abertura depois do pm clear ficou em branco (ainda aos 20 s) e a segunda renderizou; por isso todo host faz uma abertura de aquecimento sem medida depois do pm clear (cold = processo novo com dados do app inicializados)."
+      - "A transição de rota própria do leitor (abrir o livro por uma nova rota) está incluída no tempo de abertura e de virada: não há como separá-la do leitor."
 
 books:
   - id: small

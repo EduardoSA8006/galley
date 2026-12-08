@@ -12,6 +12,7 @@ import 'package:galley_bench_readers/src/data/campaign_info.dart';
 import 'package:galley_bench_readers/src/data/run_record.dart';
 import 'package:galley_bench_readers/src/data/runs_csv.dart';
 import 'package:galley_bench_readers/src/device/device.dart';
+import 'package:galley_bench_readers/src/run/calibration_file.dart';
 import 'package:galley_bench_readers/src/run/run_detail.dart';
 import 'package:path/path.dart' as p;
 
@@ -37,7 +38,14 @@ String fixtureYaml() =>
         )
         .replaceFirst(
           '  - id: $other\n',
-          '  - id: $other\n    webviewRenderer: true\n',
+          '  - id: $other\n    webviewRenderer: true\n'
+              '    conditionDifferences:\n'
+              '      - "fontScale não igualável: só aceita fontSize inteiro"\n',
+        )
+        .replaceFirst(
+          '  - id: cosmos_epub\n',
+          '  - id: cosmos_epub\n    notes:\n'
+              '      - "transição de rota própria incluída no tempo"\n',
         )
         .replaceFirst(
           '  c: {books: [large], readers: paginated',
@@ -149,6 +157,7 @@ RunDetail detail(
   bool pmCleared = true,
   String responseSource = 'video',
   Map<String, Object?> extra = const {},
+  String? invalidReason,
 }) => RunDetail(
   runId: runIdOf(reader, sc, book, i),
   scenario: sc,
@@ -166,6 +175,7 @@ RunDetail detail(
   thermalStart: _thermal,
   thermalEnd: _thermal,
   pmCleared: pmCleared,
+  invalidReason: invalidReason,
   extra: extra,
 );
 
@@ -360,8 +370,8 @@ final class Fixture {
             'large',
             i,
             jank: [
-              jankGesture(dropped: 2),
-              jankGesture(dropped: 2),
+              jankGesture(dropped: 4),
+              jankGesture(dropped: 4),
               const GestureJank.lost(GestureLoss.noInput),
             ],
             jankSource: JankSource.bufferTx,
@@ -375,6 +385,23 @@ final class Fixture {
           d.runId: d,
       });
     }
+
+    // Execução inválida com gestos (para a contagem separada).
+    details['inv'] = detail(
+      other,
+      Scenario.c,
+      'ar',
+      100,
+      gestures: [gesture(1, lost: true), gesture(2, lost: true)],
+      invalidReason: 'respostas-limpas-insuficientes: 0 de 2',
+    );
+
+    calibration = CalibrationFile({
+      'readers': {
+        'galley': {'jankSource': 'frameTimeline', 'fontScale': 1.0},
+        other: {'jankSource': 'bufferTx', 'fontScale': 1.0},
+      },
+    });
 
     info = CampaignInfo(
       device: {'model': 'SM-A135M', 'android': '14'},
@@ -402,9 +429,6 @@ final class Fixture {
           conditions: const {'fontScale': 1.0},
         ),
       ],
-      conditionDifferences: [
-        'flutter_epub_viewer só aceita fontSize inteiro (fontScale não igualável)',
-      ],
       buildFailures: [
         const BuildFailure(
           host: 'cosmos_epub',
@@ -422,7 +446,7 @@ final class Fixture {
         ThresholdOverride(
           reason: 'diffThreshold ajustado após a calibração',
           timestamp: DateTime.utc(2026, 12, 8),
-          thresholdsSha256: 'ov123',
+          thresholdsSha256: cfg.thresholdsSha256(),
         ),
       ],
     );
@@ -484,6 +508,7 @@ final class Fixture {
   late final List<RunRecord> runs;
   final Map<String, RunDetail> details = {};
   late final Map<String, Map<String, Object?>> builds;
+  late final CalibrationFile calibration;
   CampaignInfo? day2Info;
   List<RunRecord>? day2Runs;
 
@@ -494,6 +519,8 @@ final class Fixture {
     final dir = p.join(root.path, 'results', 'c1');
     info.save(p.join(dir, 'campaign.json'));
     appendRuns(File(p.join(dir, 'runs.csv')), runs);
+    File(p.join(dir, 'calibration.json'))
+        .writeAsStringSync(jsonEncode(calibration.json));
     Directory(p.join(dir, 'runs')).createSync(recursive: true);
     for (final d in details.values) {
       File(p.join(dir, 'runs', '${d.runId}.json'))

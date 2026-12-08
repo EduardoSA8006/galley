@@ -17,6 +17,7 @@ import '../analysis/presentations.dart'
 import '../config/campaign_config.dart';
 import '../data/campaign_info.dart';
 import '../data/run_record.dart';
+import '../run/calibration_file.dart';
 import '../run/run_detail.dart';
 import '../stats/claims.dart';
 import '../stats/comparison.dart';
@@ -35,15 +36,6 @@ const String reportWarning =
 /// inválida, entre dois leitores, a partir da qual o relatório avisa de
 /// assimetria (I11).
 const double asymmetryPp = 20;
-
-/// Notas conhecidas por leitor que não vêm do `campaign.yaml` nem dos
-/// `builds/<id>.json`.
-const Map<String, List<String>> _knownReaderNotes = {
-  'cosmos_epub': [
-    'transição de rota própria do leitor incluída no tempo de abertura e de '
-        'virada (não há como separá-la do leitor)',
-  ],
-};
 
 /// Métricas que existem só como coluna ao lado de outras (ou em seção
 /// própria) e não ganham tabela.
@@ -115,6 +107,7 @@ String renderReport({
   required List<RunRecord> runs,
   required Map<String, RunDetail> details,
   Map<String, Map<String, Object?>> builds = const {},
+  CalibrationFile? calibration,
   CampaignInfo? day2Info,
   List<RunRecord>? day2Runs,
 }) => buildReport(
@@ -123,6 +116,7 @@ String renderReport({
   runs: runs,
   details: details,
   builds: builds,
+  calibration: calibration,
   day2Info: day2Info,
   day2Runs: day2Runs,
 ).markdown;
@@ -140,6 +134,7 @@ ReportOutput buildReport({
   required List<RunRecord> runs,
   required Map<String, RunDetail> details,
   Map<String, Map<String, Object?>> builds = const {},
+  CalibrationFile? calibration,
   CampaignInfo? day2Info,
   List<RunRecord>? day2Runs,
 }) => _Report(
@@ -148,6 +143,7 @@ ReportOutput buildReport({
   idx: _Index(runs),
   details: details,
   builds: builds,
+  calibration: calibration,
   day2Info: day2Info,
   day2Idx: day2Runs == null ? null : _Index(day2Runs),
 ).build();
@@ -229,6 +225,7 @@ final class _Report {
     required this.idx,
     required this.details,
     required this.builds,
+    required this.calibration,
     required this.day2Info,
     required this.day2Idx,
   });
@@ -238,6 +235,7 @@ final class _Report {
   final _Index idx;
   final Map<String, RunDetail> details;
   final Map<String, Map<String, Object?>> builds;
+  final CalibrationFile? calibration;
   final CampaignInfo? day2Info;
   final _Index? day2Idx;
 
@@ -336,7 +334,8 @@ final class _Report {
       '`${info.galleyTag ?? dash}`',
     );
     b.writeln(
-      '- **Método do toque:** Perfetto `input` (injeção do DOWN/UP) e trilha '
+      '- **Método do toque:** toque injetado por `adb shell input`, com o instante do '
+      'DOWN/UP lido do trace do Perfetto (atrace `input`) e a trilha '
       'Winscope do vídeo (mapa exato vídeo ↔ aparelho)',
     );
     b.writeln(
@@ -355,10 +354,17 @@ final class _Report {
       '`${fz?.thresholdsSha256 ?? 'não congelado'}`'
       '${fz == null ? '' : ' (commit `${fz.commit}`)'}',
     );
-    if (fz != null && fz.thresholdsSha256 != cfg.thresholdsSha256()) {
+    // Vale o último sha gravado: a troca legítima (`analyze --reason`) grava
+    // o do `campaign.yaml` novo em `thresholdOverrides`.
+    final expectedSha = info.thresholdOverrides.isNotEmpty
+        ? info.thresholdOverrides.last.thresholdsSha256
+        : fz?.thresholdsSha256;
+    if (expectedSha != null && expectedSha != cfg.thresholdsSha256()) {
       b.writeln(
         '- **Atenção:** os limiares do `campaign.yaml` atual '
-        '(`${cfg.thresholdsSha256()}`) divergem dos congelados',
+        '(`${cfg.thresholdsSha256()}`) divergem dos '
+        '${info.thresholdOverrides.isNotEmpty ? 'da última troca registrada' : 'congelados'} '
+        '(`$expectedSha`)',
       );
     }
     if (info.thresholdOverrides.isEmpty) {
@@ -784,7 +790,7 @@ final class _Report {
     final m = censoredMedian(items);
     return '${m.lowerBound ? 'mediana é limite inferior; ' : ''}'
         '$runs de ${items.length} execuções censuradas '
-        '(${fmtNum(gesturePct)}% dos gestos)';
+        '(${fmtNum(gesturePct)}% dos gestos, média por execução)';
   }
 
   // Textos de razão e veredito ----------------------------------------------
@@ -846,7 +852,12 @@ final class _Report {
     final b = StringBuffer()
       ..writeln('## 3. Diferenças de condição')
       ..writeln();
-    final items = <String>[...info.conditionDifferences];
+    final items = <String>[
+      ...info.conditionDifferences,
+      for (final r in cfg.readers)
+        for (final c in r.conditionDifferences) '`${r.id}`: $c',
+      ..._calibrationDifferences(),
+    ];
 
     // pm clear (I2): o prelúdio de todo host; persistsPosition torna-o
     // obrigatório.
@@ -933,6 +944,29 @@ final class _Report {
     return b.toString();
   }
 
+  /// Diferenças que o `calibration.json` mostra sozinho: `jankSource` e
+  /// `fontScale` por leitor.
+  List<String> _calibrationDifferences() {
+    final readers = (calibration?.json['readers'] as Map?)
+        ?.cast<String, Object?>();
+    if (readers == null) return const [];
+    final out = <String>[];
+    for (final key in ['jankSource', 'fontScale']) {
+      final values = <String, String>{
+        for (final r in cfg.readers)
+          if ((readers[r.id] as Map?)?[key] case final v?) r.id: '$v',
+      };
+      if (values.values.toSet().length > 1) {
+        out.add(
+          '`$key` difere por leitor (calibration.json): '
+          '${[for (final e in values.entries) '`${e.key}` ${e.value}'].join(', ')}'
+          '${key == 'jankSource' ? '; a contagem de quadros perdidos não é do mesmo instrumento' : '; a escala da fonte não é igual entre os leitores'}.',
+        );
+      }
+    }
+    return out;
+  }
+
   List<String> _readerNotes(ReaderSpec r) {
     final notes = <String>[];
     if (r.webviewRenderer) {
@@ -971,8 +1005,7 @@ final class _Report {
         '${v ?? 'versão desconhecida (o Gradle não resolveu)'}',
       );
     }
-    notes.addAll(r.notes.map((n) => 'achado: $n'));
-    notes.addAll(_knownReaderNotes[r.id] ?? const []);
+    notes.addAll(r.notes);
     return notes;
   }
 
@@ -1088,64 +1121,11 @@ final class _Report {
     }
     b.writeln();
 
-    // Taxa por motivo por leitor + assimetria (I11).
-    final allReasons = {for (final m in reasons.values) ...m.keys}.toList()
-      ..sort();
-    final measured = [
-      for (final r in readers)
-        if (r != baselineHostId && (attempts[r] ?? 0) > 0) r,
-    ];
-    if (allReasons.isNotEmpty && measured.isNotEmpty) {
-      b
-        ..writeln(
-          'Taxa por motivo e por leitor (inválidas com o motivo ÷ '
-          'tentativas do leitor):',
-        )
-        ..writeln();
-      double rate(String reader, String reason) =>
-          100 * (reasons[reader]?[reason] ?? 0) / attempts[reader]!;
-      b.write(
-        mdTable(
-          ['motivo', ...measured],
-          [
-            for (final reason in allReasons)
-              [
-                reason,
-                for (final r in measured)
-                  '${fmtNum(rate(r, reason))}% '
-                      '(${reasons[r]?[reason] ?? 0} de ${attempts[r]})',
-              ],
-          ],
-        ),
-      );
-      b.writeln();
-      final warns = <String>[];
-      for (final reason in allReasons) {
-        for (var i = 0; i < measured.length; i++) {
-          for (var j = i + 1; j < measured.length; j++) {
-            final x = rate(measured[i], reason), y = rate(measured[j], reason);
-            if ((x - y).abs() >= asymmetryPp - 1e-9) {
-              warns.add(
-                '- **Aviso de assimetria:** o motivo `$reason` difere em '
-                '${fmtNum((x - y).abs())} pontos percentuais entre '
-                '`${measured[i]}` (${fmtNum(x)}%) e `${measured[j]}` '
-                '(${fmtNum(y)}%); a seleção das execuções válidas pode '
-                'favorecer um dos leitores.',
-              );
-            }
-          }
-        }
-      }
-      if (warns.isEmpty) {
-        b.writeln(
-          'Sem assimetria: nenhum motivo difere em '
-          '${fmtNum(asymmetryPp, decimals: 0)} pontos percentuais ou mais '
-          'entre dois leitores.',
-        );
-      } else {
-        warns.forEach(b.writeln);
-      }
-      b.writeln();
+    // Taxa por motivo por leitor: no total e por cenário (I11).
+    b.write(_rates(null));
+    for (final sc in Scenario.values) {
+      if (sc == Scenario.f) continue;
+      if (idx.invalid.keys.any((k) => k.$2 == sc)) b.write(_rates(sc));
     }
 
     // Células que esgotaram as tentativas.
@@ -1172,7 +1152,87 @@ final class _Report {
       b.writeln();
     }
 
-    b.write(_gestureLedger());
+    b.write(_gestureLedger(valid: true));
+    b.write(_gestureLedger(valid: false));
+    return b.toString();
+  }
+
+  /// Taxa de cada motivo por leitor (inválidas com o motivo ÷ tentativas do
+  /// leitor), no total ([sc] nulo) ou num cenário, e o aviso de assimetria.
+  String _rates(Scenario? sc) {
+    final attempts = <String, int>{};
+    final reasons = <String, Map<String, int>>{};
+    for (final c in idx.cells) {
+      if (sc != null && c.$2 != sc) continue;
+      final reader = c.$1;
+      final inv = idx.invalid[c] ?? const <String, String>{};
+      attempts[reader] =
+          (attempts[reader] ?? 0) + (idx.validIds[c]?.length ?? 0) + inv.length;
+      for (final reason in inv.values) {
+        final m = reasons.putIfAbsent(reader, () => {});
+        m[reason] = (m[reason] ?? 0) + 1;
+      }
+    }
+    final allReasons = {for (final m in reasons.values) ...m.keys}.toList()
+      ..sort();
+    final measured = [
+      for (final r in attempts.keys)
+        if (r != baselineHostId && attempts[r]! > 0) r,
+    ]..sort((a, c) => _readerOrder(a).compareTo(_readerOrder(c)));
+    final b = StringBuffer();
+    if (allReasons.isEmpty || measured.isEmpty) return '';
+    final where = sc == null ? 'no total' : 'no cenário ${sc.cliName}';
+    b
+      ..writeln(
+        'Taxa por motivo e por leitor $where (inválidas com o motivo ÷ '
+        'tentativas do leitor):',
+      )
+      ..writeln();
+    double rate(String reader, String reason) =>
+        100 * (reasons[reader]?[reason] ?? 0) / attempts[reader]!;
+    b
+      ..write(
+        mdTable(
+          ['motivo', ...measured],
+          [
+            for (final reason in allReasons)
+              [
+                reason,
+                for (final r in measured)
+                  '${fmtNum(rate(r, reason))}% '
+                      '(${reasons[r]?[reason] ?? 0} de ${attempts[r]})',
+              ],
+          ],
+        ),
+      )
+      ..writeln();
+    final warns = <String>[];
+    for (final reason in allReasons) {
+      for (var i = 0; i < measured.length; i++) {
+        for (var j = i + 1; j < measured.length; j++) {
+          final x = rate(measured[i], reason), y = rate(measured[j], reason);
+          if ((x - y).abs() >= asymmetryPp - 1e-9) {
+            warns.add(
+              '- **Aviso de assimetria ($where):** o motivo `$reason` difere '
+              'em ${fmtNum((x - y).abs())} pontos percentuais entre '
+              '`${measured[i]}` (${fmtNum(x)}%) e `${measured[j]}` '
+              '(${fmtNum(y)}%); a seleção das execuções válidas pode '
+              'favorecer um dos leitores.',
+            );
+          }
+        }
+      }
+    }
+    if (warns.isEmpty) {
+      b.writeln(
+        'Sem assimetria $where: nenhum motivo difere em '
+        '${fmtNum(asymmetryPp, decimals: 0)} pontos percentuais ou mais '
+        'entre dois leitores.',
+      );
+    } else {
+      warns.forEach(b.writeln);
+    }
+    b.writeln();
     return b.toString();
   }
 
@@ -1183,7 +1243,7 @@ final class _Report {
     return i < 0 ? 999 : i + 1;
   }
 
-  String _gestureLedger() {
+  String _gestureLedger({required bool valid}) {
     final tally = <String, Map<String, int>>{};
     var any = false;
     void add(String reader, String key, int n) {
@@ -1194,7 +1254,7 @@ final class _Report {
     final ids = details.keys.toList()..sort();
     for (final id in ids) {
       final d = details[id]!;
-      if (d.invalidReason != null) continue;
+      if ((d.invalidReason == null) != valid) continue;
       final gs = d.gestures;
       final js = d.jank;
       if (gs != null && gs.isNotEmpty) {
@@ -1245,11 +1305,15 @@ final class _Report {
       }
     }
     final b = StringBuffer()
-      ..writeln('### Gestos perdidos, contaminados e censurados')
+      ..writeln(
+        '### Gestos perdidos, contaminados e censurados '
+        '(execuções ${valid ? 'válidas' : 'inválidas'})',
+      )
       ..writeln();
     if (!any) {
       b.writeln(
-        'Sem detalhes de gestos (`runs/<run_id>.json`) nas execuções válidas.',
+        'Sem detalhes de gestos (`runs/<run_id>.json`) nas execuções '
+        '${valid ? 'válidas' : 'inválidas'}.',
       );
       b.writeln();
       return b.toString();
@@ -1259,7 +1323,7 @@ final class _Report {
     String n(String r, String k) => '${tally[r]![k] ?? 0}';
     b
       ..writeln(
-        'Contados nas execuções válidas, por leitor (um gesto conta num '
+        'Contados nas execuções ${valid ? 'válidas' : 'inválidas'}, por leitor (um gesto conta num '
         'motivo só; "perdido" sai de todas as medidas, "contaminado" só da '
         'resposta e, se vier de gesto perdido, do assentamento). Efeito de '
         'seleção: leitores com mais gestos fora das estatísticas medem '

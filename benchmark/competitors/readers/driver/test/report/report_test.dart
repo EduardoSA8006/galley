@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:galley_bench_readers/src/commands/report_command.dart';
+import 'package:galley_bench_readers/src/data/campaign_info.dart';
 import 'package:galley_bench_readers/src/report/report.dart';
 import 'package:galley_bench_readers/src/stats/claims.dart';
 import 'package:path/path.dart' as p;
@@ -16,6 +17,7 @@ String render(Fixture f) => renderReport(
   runs: f.runs,
   details: f.details,
   builds: f.builds,
+  calibration: f.calibration,
   day2Info: f.day2Info,
   day2Runs: f.day2Runs,
 );
@@ -110,7 +112,11 @@ void main() {
     expect(s, contains('`temperatura`'));
     // 6 de 28 tentativas do `other`... com sem-texto/quadro-estavel: ver
     // a taxa exata no texto.
-    expect(s, matches(RegExp(r'temperatura[^\n]*entre `[^`]+` \(')));
+    // other: 30 de 123 tentativas no total; 30 de 40 no cenário b.
+    expect(s, contains('| temperatura | 0,0% (0 de 81) | 24,4% (30 de 123)'));
+    expect(s, contains('no cenário b'));
+    expect(s, contains('75,0% (30 de 40)'));
+    expect(s, contains('Aviso de assimetria (no cenário b)'));
   });
 
   test('falhas de build: cosmos_epub e o leitor desabilitado', () {
@@ -227,17 +233,36 @@ void main() {
     expect(s, contains('execuções com mediana censurada'));
   });
 
+  test('gestos das execuções inválidas contados à parte das válidas', () {
+    final s = section(md, '5. Execuções inválidas');
+    expect(s, contains('(execuções válidas)'));
+    expect(s, contains('(execuções inválidas)'));
+    final inv = s.substring(s.indexOf('(execuções inválidas)'));
+    // 1 execução inválida, 2 gestos, ambos perdidos.
+    expect(row(inv, other), startsWith('| $other | 1 | 2 | 2 |'));
+  });
+
   test('camada de conteúdo e jankSource por leitor', () {
     final s = section(md, '6. Camada de conteúdo');
     expect(row(s, 'galley'), contains('frameTimeline'));
     expect(row(s, other), contains('bufferTx'));
     expect(row(s, other), contains('SurfaceView[other] (10)'));
-    expect(row(s, other), contains('App Deadline Missed: 40'));
+    expect(row(s, other), contains('App Deadline Missed: 80'));
   });
 
   test('diferenças de condição: pm clear, jankSource e notas por leitor', () {
     final s = section(md, '3. Diferenças de condição');
-    expect(s, contains('fontScale não igualável'));
+    // Vem do campaign.yaml (conditionDifferences do leitor), não do campaign.json.
+    expect(f.info.conditionDifferences, isEmpty);
+    expect(
+      s,
+      contains('`$other`: fontScale não igualável: só aceita fontSize inteiro'),
+    );
+    // jankSource por leitor, do calibration.json.
+    expect(s, contains('`jankSource` difere por leitor (calibration.json): '));
+    expect(s, contains('`galley` frameTimeline, `$other` bufferTx'));
+    // fontScale igual nos dois: sem frase de diferença.
+    expect(s, isNot(contains('`fontScale` difere')));
     expect(s, contains('`pm clear`'));
     expect(s, contains('`persistsPosition`): cosmos_epub'));
     expect(s, contains('Fonte dos quadros perdidos de `$other`: bufferTx'));
@@ -250,16 +275,57 @@ void main() {
     expect(s, contains('versão desconhecida'));
     // webview e rota própria do cosmos.
     expect(s, contains('WebView do sistema'));
-    expect(s, contains('transição de rota própria'));
+    expect(s, contains('transição de rota própria incluída no tempo'));
+    expect(s, isNot(contains('achado:')));
   });
 
   test('conferência vídeo × Perfetto aponta o leitor que diverge', () {
     final s = section(md, '7. Conferência vídeo');
-    // galley: vídeo 1 por gesto x Perfetto 0 -> mediana difere em 1: confere;
-    // other: vídeo 1 (gestos medidos) x Perfetto 2: confere; ajusta abaixo.
-    expect(s, contains('| $other |'));
-    expect(s, anyOf(contains('confere'), contains('diverge')));
+    // other: vídeo 1 por gesto x Perfetto 4 (diferença > 1) -> diverge;
+    // galley: vídeo 1 x Perfetto 0 (diferença 1) -> confere.
+    expect(row(s, other), contains('| c × d | large | 1,0 | 4,0 | diverge |'));
+    expect(row(s, 'galley'), contains('| 1,0 | 0,0 | confere |'));
+    expect(s, contains('Leitores que divergem: $other.'));
+    expect(s, isNot(contains('Nenhum leitor diverge')));
   });
+
+  test(
+    'limiares: sem alarme depois de override legítimo; com alarme se diverge',
+    () {
+      // Override com o sha do campaign.yaml atual (padrão da fixture).
+      expect(section(md, '1. Cabeçalho'), isNot(contains('Atenção')));
+      // Override com sha diferente do atual: alarme.
+      final bad = Fixture();
+      bad.info.thresholdOverrides
+        ..clear()
+        ..add(
+          ThresholdOverride(
+            reason: 'x',
+            timestamp: DateTime.utc(2026, 12, 8),
+            thresholdsSha256: 'outro',
+          ),
+        );
+      final h = section(render(bad), '1. Cabeçalho');
+      expect(h, contains('Atenção'));
+      expect(h, contains('da última troca registrada'));
+      // Sem override: compara com o congelado (que casa; depois não casa).
+      final frozen = Fixture();
+      frozen.info.thresholdOverrides.clear();
+      expect(
+        section(render(frozen), '1. Cabeçalho'),
+        isNot(contains('Atenção')),
+      );
+      frozen.info.frozen = FrozenInputs(
+        commit: 'c',
+        campaignYamlSha256: 'y',
+        calibrationSha256: 'c',
+        thresholdsSha256: 'antigo',
+      );
+      final hf = section(render(frozen), '1. Cabeçalho');
+      expect(hf, contains('Atenção'));
+      expect(hf, contains('congelados'));
+    },
+  );
 
   test('sem segundo dia: margem base declarada', () {
     final s = section(md, '8. Reprodutibilidade');
@@ -326,6 +392,7 @@ void main() {
       runs: f.runs,
       details: f.details,
       builds: f.builds,
+      calibration: f.calibration,
     );
     final j = jsonDecode(out.claimsJsonText) as List;
     expect(j, isNotEmpty);
