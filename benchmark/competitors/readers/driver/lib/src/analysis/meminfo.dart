@@ -47,9 +47,16 @@ MemInfo parseMeminfo(String dumpsys) {
       r'TOTAL SWAP PSS:\s*(\d+)',
     ),
     graphicsKb: _field(dumpsys, 'Graphics', r'^\s*Graphics:\s*(\d+)'),
-    glMtrackKb: _field(dumpsys, 'GL mtrack', r'^\s*GL mtrack\s+(\d+)'),
+    // O One UI 6 (A13, Android 14) não imprime a linha `GL mtrack` (só a
+    // `EGL mtrack`): ausente = 0. É só informativa.
+    glMtrackKb: _optionalField(dumpsys, r'^\s*GL mtrack\s+(\d+)'),
     nativeHeapKb: _field(dumpsys, 'Native Heap', r'^\s*Native Heap:\s*(\d+)'),
   );
+}
+
+int _optionalField(String text, String pattern) {
+  final m = RegExp(pattern, multiLine: true).firstMatch(text);
+  return m == null ? 0 : int.parse(m.group(1)!);
 }
 
 int _field(String text, String name, String pattern) {

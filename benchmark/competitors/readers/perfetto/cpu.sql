@@ -4,6 +4,11 @@
 -- vazio → -1); $startNs e $endNs (janela no relógio do trace: a sequência
 -- de gestos, um gesto ou a abertura até o `openEndNs`).
 --
+-- Pid reaproveitado (Task 17): um pid extra só vale para a encarnação do
+-- processo viva no fim da janela (`start_ts`/`end_ts` do `process`, quando o
+-- trace os tem), a mesma que o driver leu no aparelho; os do pacote são
+-- reconhecidos pelo nome, que um pid reaproveitado por outro app não tem.
+--
 -- Saída `kind, key, value`:
 --   cpu_ms  | pid | ms das fatias de `sched` das threads do processo,
 --                   cortadas na janela;
@@ -16,7 +21,11 @@ WITH app AS (
   FROM process
   WHERE name = $pkg
     OR substr(name, 1, length($pkg) + 1) = $pkg || ':'
-    OR pid IN ($pids)
+    OR (
+      pid IN ($pids)
+      AND (start_ts IS NULL OR start_ts <= $endNs)
+      AND (end_ts IS NULL OR end_ts >= $endNs)
+    )
 ),
 s AS (
   SELECT

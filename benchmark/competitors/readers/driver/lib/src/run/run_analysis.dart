@@ -1,0 +1,710 @@
+// ignore_for_file: implementation_imports
+
+// Análise de uma execução: dos brutos (linha do tempo e dados lidos no
+// aparelho em `raw/<run_id>.events.json`, vídeo, trace) às medidas do
+// `runs.csv` e ao `RunDetail`. O `run` chama logo depois de capturar; o
+// `analyze` chama de novo sobre os mesmos brutos (Task 17, F18c/F18d).
+
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:galley_benchmark/src/modes/stats.dart' show median;
+import 'package:path/path.dart' as p;
+
+import '../analysis/app_processes.dart';
+import '../analysis/cpu.dart';
+import '../analysis/gestures_video.dart';
+import '../analysis/meminfo.dart';
+import '../analysis/presentations.dart';
+import '../analysis/time_to_text.dart';
+import '../analysis/timeline.dart';
+import '../analysis/trace_processor.dart' as tp;
+import '../analysis/video_frames.dart';
+import '../build/build_host.dart' show runProcess, startProcess;
+import '../config/campaign_config.dart';
+import '../data/run_record.dart';
+import '../device/device.dart' show ThermalReading;
+import '../stats/gestures.dart';
+import 'calibration_file.dart';
+import 'run_detail.dart';
+import 'scenarios.dart';
+
+/// De onde a análise tira quadros e consultas (o `ffmpeg` e o
+/// `trace_processor_shell` de verdade, ou um dublê nos testes).
+abstract interface class MediaSource {
+  /// Quadros resumidos do vídeo [video] (Task 8).
+  Future<List<FrameSummary>> frames(
+    String video,
+    AnalysisGeometry g,
+    Thresholds t, {
+    required int inkLuminance,
+    required TouchSignature touch,
+  });
+
+  /// Máscara de tinta do quadro de referência [image] (calibração).
+  Future<InkMask?> referenceMask(
+    String image,
+    AnalysisGeometry g, {
+    required int inkLuminance,
+  });
+
+  /// CSV de [sql] sobre o trace [trace].
+  Future<String> query(String trace, String sql);
+}
+
+/// [MediaSource] de verdade: `ffprobe`/`ffmpeg` e o `trace_processor_shell`
+/// fixado (baixado na primeira consulta).
+final class ToolMedia implements MediaSource {
+  ToolMedia({
+    required Future<File> Function() traceProcessor,
+    this._run = runProcess,
+    this._start = startProcess,
+  }) : _tp = traceProcessor;
+
+  final Future<File> Function() _tp;
+  final ProcessRunner _run;
+  final ProcessStarter _start;
+  File? _tpFile;
+
+  @override
+  Future<List<FrameSummary>> frames(
+    String video,
+    AnalysisGeometry g,
+    Thresholds t, {
+    required int inkLuminance,
+    required TouchSignature touch,
+  }) => summarizeFrames(
+    extractFrames(video, run: _run, start: _start),
+    g,
+    t,
+    inkLuminance: inkLuminance,
+    touch: touch,
+  );
+
+  @override
+  Future<InkMask?> referenceMask(
+    String image,
+    AnalysisGeometry g, {
+    required int inkLuminance,
+  }) async {
+    await for (final f in extractFrames(image, run: _run, start: _start)) {
+      return inkMask(
+        f,
+        g.roi,
+        luminanceThreshold: inkLuminance,
+        exclude: g.bars,
+      );
+    }
+    return null;
+  }
+
+  @override
+  Future<String> query(String trace, String sql) async =>
+      tp.query(_tpFile ??= await _tp(), File(trace), sql, run: _run);
+}
+
+/// Uma medida de uma execução válida.
+typedef Measure = ({String metric, double value, String unit});
+
+/// Resultado da análise de uma execução.
+final class RunAnalysis {
+  const RunAnalysis({
+    required this.measures,
+    required this.invalidReason,
+    required this.detail,
+    this.framesCsv,
+  });
+
+  final List<Measure> measures;
+
+  /// Motivo curto (o que vai para `invalid_reason`); `null` = válida.
+  final String? invalidReason;
+  final RunDetail detail;
+
+  /// `frames/<run_id>.csv` das execuções com vídeo.
+  final String? framesCsv;
+
+  bool get valid => invalidReason == null;
+
+  /// Linhas do `runs.csv`: uma por medida, ou a linha de inválida.
+  List<RunRecord> records(RunOutcome o) {
+    final m = o.meta;
+    if (m == null) throw StateError('${o.runId}: sem meta');
+    RunRecord row(String metric, double? value, String unit) => RunRecord(
+      session: m.session,
+      round: m.round,
+      orderPos: m.orderPos,
+      reader: o.host,
+      readerVersion: m.readerVersion,
+      book: o.book,
+      scenario: o.scenario,
+      metric: metric,
+      value: value,
+      unit: unit,
+      runId: o.runId,
+      valid: invalidReason == null,
+      invalidReason: invalidReason,
+      cpuTempStart: o.thermalStart?.cpuC,
+      cpuTempEnd: o.thermalEnd?.cpuC,
+      battTempStart: o.thermalStart?.battC,
+      battLevel: m.battLevel,
+      charging: m.charging,
+      timestamp: m.timestamp,
+    );
+    if (invalidReason != null) return [row('run', null, '')];
+    return [for (final x in measures) row(x.metric, x.value, x.unit)];
+  }
+}
+
+/// Motivo curto de uma mensagem (`toque-nao-visto: 3` → `toque-nao-visto`).
+String reasonKey(String message) {
+  final s = message.startsWith('Bad state: ')
+      ? message.substring('Bad state: '.length)
+      : message;
+  return s.split(':').first.trim();
+}
+
+/// Tudo o que a análise precisa além da execução.
+final class AnalysisInputs {
+  const AnalysisInputs({
+    required this.cfg,
+    required this.cal,
+    required this.media,
+    required this.campaignDir,
+    this.priorRuns = const [],
+  });
+
+  final CampaignConfig cfg;
+  final CalibrationFile cal;
+  final MediaSource media;
+
+  /// `results/<c>` (os brutos ficam em `raw/`, as referências em `screens/`).
+  final String campaignDir;
+
+  /// Linhas já medidas (o `text-stable` mediano da célula A para o B, M5).
+  final List<RunRecord> priorRuns;
+
+  String raw(String name) => p.join(campaignDir, 'raw', name);
+}
+
+/// Analisa [o] (os brutos de uma execução).
+Future<RunAnalysis> analyzeOutcome(RunOutcome o, AnalysisInputs a) async {
+  final ctx = _Analysis(o, a);
+  try {
+    await ctx.run();
+  } on StateError catch (e) {
+    ctx.invalidate(e.message);
+  } on FormatException catch (e) {
+    ctx.invalidate('formato: ${e.message}');
+  } on ArgumentError catch (e) {
+    ctx.invalidate('argumento: ${e.message}');
+  }
+  return ctx.result();
+}
+
+final class _Analysis {
+  _Analysis(this.o, this.a);
+
+  final RunOutcome o;
+  final AnalysisInputs a;
+  final List<Measure> measures = [];
+  final Map<String, Object?> extra = {};
+  String? invalid;
+  String? invalidFull;
+  double? offsetMs;
+  double? offsetMaxMs;
+  List<GestureTiming>? gestures;
+  List<GestureJank>? jank;
+  JankSource? jankSource;
+  String? contentLayer;
+  Map<int, MemInfo>? pss;
+  double? scrollPx;
+  double? cpuOpenEndOffsetMs;
+  String? framesCsvText;
+  String responseSource = 'video';
+
+  Thresholds get t => a.cfg.thresholds;
+  bool get baseline => o.host == baselineHostId;
+  String get pkg => '$hostPackagePrefix.${o.host}';
+
+  void add(String metric, num? value, String unit) {
+    if (value == null) return;
+    final v = value.toDouble();
+    if (!v.isFinite) {
+      throw ArgumentError.value(v, metric, 'medida não finita');
+    }
+    measures.add((metric: metric, value: v, unit: unit));
+  }
+
+  void invalidate(String message) {
+    if (invalid != null) return;
+    invalidFull = message;
+    invalid = reasonKey(message);
+  }
+
+  Future<void> run() async {
+    if (o.invalidReason != null) {
+      invalidate(o.invalidReason!);
+      return;
+    }
+    switch (o.scenario) {
+      case Scenario.a:
+        await _openVideo();
+      case Scenario.b:
+        await _openCpu();
+      case Scenario.c || Scenario.eVideo:
+        await _gesturesVideo();
+      case Scenario.d || Scenario.ePerfetto:
+        await _gesturesPerfetto();
+      case Scenario.f:
+        _apk();
+    }
+  }
+
+  // --- memória -------------------------------------------------------------
+
+  /// PSS do app (soma dos processos de `appPids`); `TOTAL PSS` sem somar o
+  /// swap (`meminfo.dart`).
+  int? _memory() {
+    final err = o.appPidsError;
+    if (err != null) {
+      invalidate(baseline ? 'memoria: $err' : 'sem-renderer: $err');
+      return null;
+    }
+    final pids = o.appPids;
+    if (pids == null) {
+      invalidate('sem-memoria');
+      return null;
+    }
+    final expects =
+        !baseline &&
+        a.cfg.readers.firstWhere((r) => r.id == o.host).webviewRenderer;
+    final why = memoryInvalidReason(
+      expectsRenderer: expects,
+      pids: AppPids(own: pids.own.toSet(), isolated: pids.isolated.toSet()),
+    );
+    if (why != null) {
+      invalidate(why);
+      return null;
+    }
+    final byPid = <int, MemInfo>{};
+    for (final e in o.meminfo.entries) {
+      if (!e.value.contains('** MEMINFO in pid')) {
+        // Processo sumiu entre o `ps` e o `dumpsys`: não soma (o `sumApp`
+        // acusa `pid-mudou`).
+        continue;
+      }
+      try {
+        byPid[e.key] = parseMeminfo(e.value);
+      } on FormatException catch (x) {
+        invalidate('meminfo-ilegivel: ${x.message}');
+        return null;
+      }
+    }
+    pss = byPid;
+    final mem = sumApp(byPid, expectedPids: {...pids.own, ...pids.isolated});
+    extra['totalSwapPssKb'] = mem.totalSwapPssKb;
+    return mem.totalPssKb;
+  }
+
+  // --- A: abertura fria e quente (vídeo) -----------------------------------
+
+  Future<void> _openVideo() async {
+    final pssKb = _memory();
+    if (pssKb == null && !baseline) return;
+    add('pss-after-open', pssKb, 'kB');
+    if (baseline && invalid != null) return;
+
+    final g = a.cal.geometryFor(o.host, o.book);
+    final fs = await a.media.frames(
+      a.raw(o.video!),
+      g,
+      t,
+      inkLuminance: a.cal.inkLuminance(o.host, o.book),
+      touch: a.cal.touchSignature,
+    );
+    try {
+      final tl = alignTimeline(o.events, fs);
+      offsetMs = tl.offsetMinMs;
+      offsetMaxMs = tl.offsetMaxMs;
+      final ref = await _reference('p1', g);
+      final cold = measureOpen(
+        fs,
+        kind: OpenKind.cold,
+        segment: segmentBetween(tl, 'amStart', 'back'),
+        t: t,
+        reference: ref,
+      );
+      final warm = measureOpen(
+        fs,
+        kind: OpenKind.warm,
+        segment: segmentBetween(tl, 'warmPress', 'stop'),
+        t: t,
+        reference: ref,
+      );
+      extra['cold'] = cold.toJson();
+      extra['warm'] = warm.toJson();
+      final last = cold.finalMask ?? fs.lastOrNull?.ink;
+      if (last != null) framesCsvText = framesCsv(fs, last);
+      if (baseline) {
+        // Fora das comparações: os tempos ficam como referência quando
+        // existem (a tela `blank` não tem texto).
+        if (cold.valid) add('open-cold-text-stable', cold.textStableMs, 'ms');
+        if (warm.valid) add('open-warm-text-stable', warm.textStableMs, 'ms');
+        add('am-start-total', o.amStartTotalMs, 'ms');
+        return;
+      }
+      if (!cold.valid) throw StateError(cold.invalidReason!);
+      if (!warm.valid) throw StateError(warm.invalidReason!);
+      add('open-cold-text-stable', cold.textStableMs, 'ms');
+      add('open-cold-first-ink', cold.firstInkMs, 'ms');
+      add('open-warm-text-stable', warm.textStableMs, 'ms');
+      add('open-warm-first-ink', warm.firstInkMs, 'ms');
+      add('am-start-total', o.amStartTotalMs, 'ms');
+    } on StateError catch (e) {
+      // O baseline vale pela memória; o resto é referência.
+      if (!baseline) rethrow;
+      extra['openInvalid'] = e.message;
+      add('am-start-total', o.amStartTotalMs, 'ms');
+    }
+  }
+
+  Future<InkMask?> _reference(String page, AnalysisGeometry g) async {
+    final rel = a.cal.referenceFrame(o.host, o.book, page);
+    if (rel == null) return null;
+    return a.media.referenceMask(
+      p.join(a.campaignDir, rel),
+      g,
+      inkLuminance: a.cal.inkLuminance(o.host, o.book),
+    );
+  }
+
+  // --- B: CPU da abertura (Perfetto) ---------------------------------------
+
+  Future<int> _offsetNs() async =>
+      realtimeToTraceOffsetNs(await _query(tp.loadPerfettoSql('clock.sql')));
+
+  Future<String> _query(String sql, [Map<String, Object> params = const {}]) =>
+      a.media.query(a.raw(o.trace!), tp.renderSql(sql, params));
+
+  Future<double> _cpuMs(int startNs, int endNs) async {
+    final csv = await _query(tp.loadPerfettoSql('cpu.sql'), {
+      'pkg': pkg,
+      'pids': o.appPids?.isolated ?? const <int>[],
+      'startNs': startNs,
+      'endNs': endNs,
+    });
+    final byPid = parseCpuMs(csv);
+    extra['cpuMsByPid'] = {for (final e in byPid.entries) '${e.key}': e.value};
+    return byPid.values.fold<double>(0, (s, x) => s + x);
+  }
+
+  Future<void> _openCpu() async {
+    jankSource = JankSource.bufferTx;
+    final offset = await _offsetNs();
+    final amStart = o.events.firstWhere((e) => e.name == 'amStart').deviceNs;
+    final startNs = amStart + offset;
+    final ps = parsePresentations(
+      await a.media.query(
+        a.raw(o.trace!),
+        presentationSql(JankSource.bufferTx, pkg: pkg, t: t),
+      ),
+      source: JankSource.bufferTx,
+    );
+    final endNs = openEndNs(ps, startNs: startNs);
+    final openMs = (endNs - startNs) / 1e6;
+    extra['openEndMs'] = openMs;
+    add('open-cpu-ms', await _cpuMs(startNs, endNs), 'ms');
+    final a0 = [
+      for (final r in a.priorRuns)
+        if (r.valid &&
+            r.scenario == Scenario.a &&
+            r.reader == o.host &&
+            r.book == o.book &&
+            r.metric == 'open-cold-text-stable')
+          r.value!,
+    ];
+    if (a0.isNotEmpty) cpuOpenEndOffsetMs = openMs - median(a0);
+    final stat = o.procStat['end'];
+    if (stat != null) {
+      // CLK_TCK = 100 no Android: 1 tick = 10 ms.
+      extra['procStatCpuMs'] = parseProcStat(stat).totalTicks * 10;
+    }
+  }
+
+  // --- C / E-video: gestos no vídeo ----------------------------------------
+
+  bool get vertical => o.gestureKind == 'scroll';
+
+  List<TimelineEvent> get _gestureEvents {
+    final gs = [
+      for (final e in o.events)
+        if (RegExp(r'^gesture-\d+$').hasMatch(e.name)) e,
+    ];
+    gs.sort(
+      (x, y) =>
+          int.parse(x.name.substring(8))
+              .compareTo(int.parse(y.name.substring(8))),
+    );
+    return gs;
+  }
+
+  Future<void> _gesturesVideo() async {
+    final g = a.cal.geometryFor(o.host, o.book);
+    final fs = await a.media.frames(
+      a.raw(o.video!),
+      g,
+      t,
+      inkLuminance: a.cal.inkLuminance(o.host, o.book),
+      touch: a.cal.touchSignature,
+    );
+    if (fs.isNotEmpty) framesCsvText = framesCsv(fs, fs.last.ink);
+    final tl = alignTimeline(o.events, fs);
+    offsetMs = tl.offsetMinMs;
+    offsetMaxMs = tl.offsetMaxMs;
+    final touchOverText = a.cal.touchOverText;
+    responseSource = touchOverText ? 'video' : 'perfetto';
+    final gs = measureGestures(
+      fs,
+      gestureEventsMs: [for (final e in _gestureEvents) tl.toVideoMs(e.name)],
+      expectedGestures: a.cfg.gesturesPerSequence,
+      t: t,
+      vertical: vertical,
+      scriptedDurationMs: o.scriptedDurationMs!.toDouble(),
+      touchOverText: touchOverText,
+      stopMs: tl.toVideoMs('stop'),
+    );
+    gestures = gs;
+    final s = summarizeGestures(gs, t);
+    extra['gestureSummary'] = s.toJson();
+    // Validade da execução pela fração (carry 4): perdidos e contaminados
+    // contam contra o mínimo de respostas limpas.
+    final resp = s.responseInvalidReason;
+    if (resp != null && resp != 'resposta-no-perfetto') throw StateError(resp);
+    final settleWhy = s.settleInvalidReason;
+    if (settleWhy != null) throw StateError(settleWhy);
+
+    final ref = await _reference('p31', g);
+    if (ref != null &&
+        fs.isNotEmpty &&
+        !finalPageMatches(fs.last.ink, ref, t)) {
+      throw StateError('pagina-errada');
+    }
+
+    final kind = vertical ? 'scroll' : 'turn';
+    add('$kind-response', s.responseMedian, 'ms');
+    final settle = s.settleMedian!;
+    add('$kind-settle', settle.value, 'ms');
+    extra['settleLowerBound'] = settle.lowerBound;
+    extra['settleCensoredFraction'] = settle.censoredFraction;
+    final dropped = [
+      for (final x in gs)
+        if (!x.responseLost && x.videoDropped != null)
+          x.videoDropped!.toDouble(),
+    ];
+    if (dropped.isNotEmpty) {
+      add('video-dropped-per-gesture', median(dropped), 'frames');
+    }
+    if (vertical) {
+      final px = [
+        for (final x in gs)
+          if (!x.responseLost && x.scrollPx != null) x.scrollPx!.toDouble(),
+      ];
+      if (px.isNotEmpty) {
+        scrollPx = median(px);
+        add('scroll-px', scrollPx, 'px');
+      }
+    }
+  }
+
+  // --- D / E-perfetto: gestos no Perfetto ----------------------------------
+
+  Future<void> _gesturesPerfetto() async {
+    responseSource = 'perfetto';
+    final source = a.cal.jankSource(o.host);
+    jankSource = source;
+    final events = _gestureEvents;
+    final n = a.cfg.gesturesPerSequence;
+    if (events.length != n) {
+      throw StateError('gestos: ${events.length} de $n');
+    }
+
+    // Início de cada gesto no relógio do trace: marcadores do `trace_marker`
+    // ou, negados, a linha do tempo convertida pelo `clock_snapshot`.
+    List<int>? starts;
+    if (!o.traceMarkerDenied) {
+      final markers = parseMarkers(
+        await _query(tp.loadPerfettoSql('markers.sql')),
+      );
+      if (markers.isNotEmpty) starts = gestureStartsFromMarkers(markers);
+    }
+    extra['gestureStartsFrom'] = starts == null ? 'clock' : 'markers';
+    if (starts == null) {
+      final off = await _offsetNs();
+      starts = [for (final e in events) e.deviceNs + off];
+    }
+    if (starts.length != n) {
+      throw StateError('marcadores: ${starts.length} de $n');
+    }
+
+    final inputs = parseInputs(
+      await _query(tp.loadPerfettoSql('input.sql'), {'pkg': pkg}),
+    );
+    final per = firstInputPerGesture(starts, inputs);
+    final ps = parsePresentations(
+      await a.media.query(
+        a.raw(o.trace!),
+        presentationSql(source, pkg: pkg, t: t),
+      ),
+      source: source,
+    );
+
+    // Fim da janela (carry 4): o fim do assentamento medido no vídeo. Sem
+    // vídeo neste cenário, o limite tardio dele: o fim do roteiro + a
+    // animação da calibração + um intervalo de quietude (nunca passa da
+    // entrada do gesto seguinte).
+    final animMs = a.cal.animationMs(o.host, o.book) ?? 500;
+    final budgetNs = ((o.scriptedDurationMs! + animMs + t.settleQuietMs) * 1e6)
+        .round();
+    final js = <GestureJank>[];
+    final ends = <int>[];
+    for (var i = 0; i < n; i++) {
+      final g = per[i];
+      final end = (g.inputTsNs ?? starts[i]) + budgetNs;
+      ends.add(end);
+      js.add(
+        analyzeGesture(
+          ps,
+          inputTsNs: g.inputTsNs,
+          nextInputTsNs: g.nextInputTsNs,
+          windowEndNs: end,
+          t: t,
+        ),
+      );
+    }
+    jank = js;
+    final seq = summarizeJank(js, t);
+    extra['sequence'] = seq.toJson();
+    extra['windowBudgetMs'] = budgetNs / 1e6;
+    if (seq.contentLayers.isNotEmpty) {
+      contentLayer = seq.contentLayers.entries
+          .reduce((x, y) => y.value > x.value ? y : x)
+          .key;
+    }
+    if (!seq.valid) throw StateError('gestos-perdidos: ${seq.lost} de $n');
+
+    final measured = [
+      for (final j in js)
+        if (j.lost == null) j,
+    ];
+    add('dropped-per-gesture', seq.droppedMedian, 'frames');
+    add('dropped-sum', seq.droppedSum, 'frames');
+    add('fraction-with-drop', seq.fractionWithDrop, 'fraction');
+    final expectedSum = measured.fold<int>(0, (s, j) => s + j.expected!);
+    if (expectedSum > 0) {
+      add('dropped-rate', 100 * seq.droppedSum / expectedSum, 'pp');
+    }
+    add('frame-interval-p50', seq.p50, 'ms');
+    add('frame-interval-p90', seq.p90, 'ms');
+    add('frame-interval-p99', seq.p99, 'ms');
+    add('frame-interval-max', seq.max, 'ms');
+    add('presented', seq.presentedMedian, 'frames');
+    add('expected', seq.expectedMedian, 'frames');
+    add('animation-ms', seq.animationMsMedian, 'ms');
+    add(
+      vertical ? 'scroll-response' : 'turn-response',
+      seq.responseMsMedian,
+      'ms',
+    );
+    final jankTypes = <String, int>{};
+    for (final j in measured) {
+      for (final e in j.jankTypes!.entries) {
+        jankTypes[e.key] = (jankTypes[e.key] ?? 0) + e.value;
+      }
+    }
+    for (final e in jankTypes.entries) {
+      add('jank-type-${_slug(e.key)}', e.value, 'count');
+    }
+
+    final cpu = await _cpuMs(starts.first, ends.reduce(math.max));
+    add('cpu-ms-sequence', cpu, 'ms');
+    add('cpu-ms-per-gesture', cpu / n, 'ms');
+    final start = o.procStat['start'];
+    final end = o.procStat['end'];
+    if (start != null && end != null) {
+      extra['procStatCpuMs'] =
+          (parseProcStat(end).totalTicks - parseProcStat(start).totalTicks) *
+          10;
+    }
+
+    final pssKb = _memory();
+    if (pssKb == null) return;
+    add('pss-after-turns', pssKb, 'kB');
+  }
+
+  // --- F: APK ----------------------------------------------------------------
+
+  void _apk() {
+    final apk = (o.extra['apk'] as Map?)?.cast<String, Object?>();
+    if (apk == null) throw StateError('sem-apk');
+    for (final e in apk.entries) {
+      add(e.key, e.value as num?, 'bytes');
+    }
+  }
+
+  RunAnalysis result() {
+    final thermal = o.thermalStart;
+    final detail = RunDetail(
+      runId: o.runId,
+      scenario: o.scenario,
+      reader: o.host,
+      book: o.book,
+      events: o.events,
+      offsetMs: offsetMs,
+      offsetMaxMs: offsetMaxMs,
+      stableWaits: [for (final w in o.stableWaits) w.wait],
+      gestures: gestures,
+      jank: jank,
+      responseSource: responseSource,
+      jankSource: jankSource,
+      contentLayer: contentLayer,
+      pssByPid: pss,
+      pidsStart: o.pidsStart,
+      pidsEnd: o.pidsEnd,
+      scrollPx: scrollPx,
+      thermalStart: thermal ?? o.thermalEnd ?? _noThermal,
+      thermalEnd: o.thermalEnd ?? thermal ?? _noThermal,
+      pmCleared: o.pmCleared,
+      cpuOpenEndOffsetMs: cpuOpenEndOffsetMs,
+      invalidReason: invalidFull,
+      extra: {
+        ...extra,
+        'amStartTotalMs': ?o.amStartTotalMs,
+        'traceMarkerDenied': o.traceMarkerDenied,
+        'stableWaitLog': [for (final w in o.stableWaits) w.toJson()],
+        if (o.appPids != null)
+          'appPids': {'own': o.appPids!.own, 'isolated': o.appPids!.isolated},
+        ...o.extra,
+      },
+    );
+    return RunAnalysis(
+      measures: invalid == null ? measures : const [],
+      invalidReason: invalid,
+      detail: detail,
+      framesCsv: framesCsvText,
+    );
+  }
+}
+
+const _noThermal = ThermalReading(
+  cpuC: 0,
+  battC: 0,
+  thermalStatus: -1,
+  scalingMaxFreqKhz: 0,
+  cpuinfoMaxFreqKhz: 0,
+);
+
+String _slug(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+    .replaceAll(RegExp(r'^-|-$'), '');

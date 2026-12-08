@@ -2,7 +2,11 @@
 # Sequência de gestos do comparativo, rodada no aparelho (empurrada para
 # /data/local/tmp/bench/ pelo driver):
 #
-#   gestures.sh <tipo> <n> <cadência_ms> <x1> <y1> <x2> <y2> <dur_ms> <log>
+#   gestures.sh <tipo> <n> <cadência_ms> <x1> <y1> <x2> <y2> <dur_ms> <log> [primeiro]
+#
+# [primeiro] (padrão 0) é o índice do primeiro gesto: o orquestrador roda um
+# gesto por chamada, com a espera de página estável entre eles, e os nomes
+# (`gesture-<i>` no log e no trace_marker) seguem únicos na sequência.
 #
 # Para cada gesto i: grava "gesture-<i> <date +%s%N>" no <log> (antes da
 # ação), escreve "B|$$|gesture-<i>" no trace_marker, faz o `input swipe`,
@@ -22,6 +26,7 @@ x2=$6
 y2=$7
 dur=$8
 log=$9
+first=${10:-0}
 
 tm=/sys/kernel/tracing/trace_marker
 [ -e $tm ] || tm=/sys/kernel/debug/tracing/trace_marker
@@ -39,9 +44,10 @@ marker=1
 i=0
 t0=$(us)
 while [ $i -lt "$n" ]; do
-  echo "gesture-$i $(date +%s%N)" >>"$log"
+  g=$((first + i))
+  echo "gesture-$g $(date +%s%N)" >>"$log"
   if [ $marker = 1 ]; then
-    if ! echo "B|$$|gesture-$i" 2>/dev/null >$tm; then
+    if ! echo "B|$$|gesture-$g" 2>/dev/null >$tm; then
       marker=0
       echo "marker-denied" >>"$log"
     fi

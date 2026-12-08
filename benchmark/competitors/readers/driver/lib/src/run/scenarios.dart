@@ -1,0 +1,786 @@
+// Cenários da §10.9 no aparelho (C2): cada função roda uma execução e devolve
+// os brutos ([RunOutcome]); a medida sai do `run_analysis.dart`, igual no
+// `run` e no `analyze`.
+//
+// Toda ação grava o instante do relógio do aparelho (`TimelineEvent`). Os
+// tempos de espera seguem as primitivas da Task 16: pausa depois do toque de
+// sincronia (`SyncStamp.pauseAfter`), tela parada antes de `back`/`stop`
+// (`SyncStamp.holdBeforeEnd`) e espera de página estável antes de cada gesto
+// (`waitStable`, registrada em `stableWaits`, nunca durante a janela medida de
+// um gesto: a primeira leitura só vem `cadenceMs` depois do swipe).
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:path/path.dart' as p;
+
+import '../analysis/apk_size.dart';
+import '../analysis/app_processes.dart';
+import '../analysis/ink.dart' show Rect;
+import '../analysis/timeline.dart';
+import '../build/build_host.dart' show ProcessRunner;
+import '../config/campaign_config.dart';
+import '../device/device.dart';
+import '../device/stable_wait.dart';
+import 'calibration_file.dart';
+
+/// Sessão pausada (portão fechado além de `maxWaitS`, bateria abaixo do
+/// mínimo): o `run` sai com [exitCode] 3 e a mensagem "sessão pausada".
+final class SessionPaused implements Exception {
+  const SessionPaused(this.reason);
+
+  final String reason;
+
+  int get exitCode => 3;
+
+  @override
+  String toString() => 'sessão pausada: $reason';
+}
+
+/// Dados da execução para o `runs.csv` (sessão, rodada, posição…).
+final class RunMeta {
+  const RunMeta({
+    required this.session,
+    required this.round,
+    required this.orderPos,
+    required this.readerVersion,
+    required this.timestamp,
+    this.battLevel,
+    this.charging,
+  });
+
+  factory RunMeta.fromJson(Map<String, Object?> j) => RunMeta(
+    session: j['session']! as int,
+    round: j['round']! as int,
+    orderPos: j['orderPos']! as int,
+    readerVersion: j['readerVersion']! as String,
+    timestamp: DateTime.parse(j['timestamp']! as String),
+    battLevel: j['battLevel'] as int?,
+    charging: j['charging'] as bool?,
+  );
+
+  final int session;
+  final int round;
+  final int orderPos;
+  final String readerVersion;
+  final DateTime timestamp;
+  final int? battLevel;
+  final bool? charging;
+
+  Map<String, Object?> toJson() => {
+    'session': session,
+    'round': round,
+    'orderPos': orderPos,
+    'readerVersion': readerVersion,
+    'timestamp': timestamp.toUtc().toIso8601String(),
+    'battLevel': battLevel,
+    'charging': charging,
+  };
+}
+
+/// Uma espera de página estável, com o rótulo e o instante (relógio do PC)
+/// em que começou (carry 3: registrar quando a `roiHash` roda).
+final class LabeledWait {
+  const LabeledWait(this.label, this.startMs, this.wait);
+
+  factory LabeledWait.fromJson(Map<String, Object?> j) => LabeledWait(
+    j['label']! as String,
+    j['startMs']! as int,
+    StableWait.fromJson(j),
+  );
+
+  final String label;
+  final int startMs;
+  final StableWait wait;
+
+  Map<String, Object?> toJson() => {
+    'label': label,
+    'startMs': startMs,
+    ...wait.toJson(),
+  };
+}
+
+/// Brutos de uma execução (`raw/<run_id>.events.json`): a linha do tempo e
+/// tudo o que foi lido no aparelho e não sai do vídeo nem do trace.
+final class RunOutcome {
+  RunOutcome({
+    required this.runId,
+    required this.scenario,
+    required this.host,
+    required this.book,
+  });
+
+  factory RunOutcome.fromJson(Map<String, Object?> j) {
+    List<int> ints(Object? v) => [
+      for (final x in (v ?? const []) as List) x as int,
+    ];
+    final o = RunOutcome(
+      runId: j['runId']! as String,
+      scenario: Scenario.parse(j['scenario']! as String),
+      host: j['host']! as String,
+      book: j['book']! as String,
+    );
+    o.meta = j['meta'] == null
+        ? null
+        : RunMeta.fromJson((j['meta']! as Map).cast<String, Object?>());
+    o.events.addAll([
+      for (final e in j['events']! as List)
+        TimelineEvent.fromJson((e as Map).cast<String, Object?>()),
+    ]);
+    o.stableWaits.addAll([
+      for (final e in (j['stableWaits'] ?? const []) as List)
+        LabeledWait.fromJson((e as Map).cast<String, Object?>()),
+    ]);
+    o.video = j['video'] as String?;
+    o.trace = j['trace'] as String?;
+    o.amStartTotalMs = j['amStartTotalMs'] as int?;
+    o.pidsStart = ints(j['pidsStart']);
+    o.pidsEnd = ints(j['pidsEnd']);
+    final ap = j['appPids'] as Map?;
+    o.appPids = ap == null
+        ? null
+        : (own: ints(ap['own']), isolated: ints(ap['isolated']));
+    o.appPidsError = j['appPidsError'] as String?;
+    o.meminfo = {
+      for (final e in ((j['meminfo'] ?? const {}) as Map).entries)
+        int.parse(e.key as String): e.value as String,
+    };
+    o.procStat = ((j['procStat'] ?? const {}) as Map).cast<String, String>();
+    o.thermalStart = j['thermalStart'] == null
+        ? null
+        : ThermalReading.fromJson((j['thermalStart']! as Map).cast());
+    o.thermalEnd = j['thermalEnd'] == null
+        ? null
+        : ThermalReading.fromJson((j['thermalEnd']! as Map).cast());
+    o.pmCleared = (j['pmCleared'] as bool?) ?? false;
+    o.traceMarkerDenied = (j['traceMarkerDenied'] as bool?) ?? false;
+    o.invalidReason = j['invalidReason'] as String?;
+    o.gestureKind = j['gestureKind'] as String?;
+    o.scriptedDurationMs = j['scriptedDurationMs'] as int?;
+    o.extra = ((j['extra'] ?? const {}) as Map).cast<String, Object?>();
+    return o;
+  }
+
+  static RunOutcome load(String path) => RunOutcome.fromJson(
+    (jsonDecode(File(path).readAsStringSync()) as Map).cast<String, Object?>(),
+  );
+
+  final String runId;
+  final Scenario scenario;
+
+  /// Leitor ou `baseline`.
+  final String host;
+  final String book;
+  RunMeta? meta;
+
+  final List<TimelineEvent> events = [];
+  final List<LabeledWait> stableWaits = [];
+
+  /// Nomes dos brutos em `raw/` (vídeo, trace).
+  String? video;
+  String? trace;
+  int? amStartTotalMs;
+  List<int> pidsStart = [];
+  List<int> pidsEnd = [];
+
+  /// Processos do app na leitura de memória/CPU (próprios e isolados).
+  ({List<int> own, List<int> isolated})? appPids;
+
+  /// Falha ao ligar o renderer ao app (`appPidsDetailed`).
+  String? appPidsError;
+
+  /// `dumpsys meminfo <pid>` crus (o `analyze` relê).
+  Map<int, String> meminfo = {};
+
+  /// `/proc/<pid>/stat` por rótulo (`start`, `end`).
+  Map<String, String> procStat = {};
+  ThermalReading? thermalStart;
+  ThermalReading? thermalEnd;
+  bool pmCleared = false;
+  bool traceMarkerDenied = false;
+
+  /// Inválida já na captura (`pid-mudou`, `sem-pagina-estavel`,
+  /// `temperatura`, `erro-driver: …`).
+  String? invalidReason;
+
+  /// `turn` ou `scroll` (C, D, E).
+  String? gestureKind;
+  int? scriptedDurationMs;
+  Map<String, Object?> extra = {};
+
+  void event(String name, int deviceNs) =>
+      events.add(TimelineEvent(name, deviceNs));
+
+  void invalidate(String reason) => invalidReason ??= reason;
+
+  Map<String, Object?> toJson() => {
+    'runId': runId,
+    'scenario': scenario.cliName,
+    'host': host,
+    'book': book,
+    'meta': meta?.toJson(),
+    'events': [for (final e in events) e.toJson()],
+    'stableWaits': [for (final w in stableWaits) w.toJson()],
+    'video': video,
+    'trace': trace,
+    'amStartTotalMs': amStartTotalMs,
+    'pidsStart': pidsStart,
+    'pidsEnd': pidsEnd,
+    'appPids': appPids == null
+        ? null
+        : {'own': appPids!.own, 'isolated': appPids!.isolated},
+    'appPidsError': appPidsError,
+    'meminfo': {for (final e in meminfo.entries) '${e.key}': e.value},
+    'procStat': procStat,
+    'thermalStart': thermalStart?.toJson(),
+    'thermalEnd': thermalEnd?.toJson(),
+    'pmCleared': pmCleared,
+    'traceMarkerDenied': traceMarkerDenied,
+    'invalidReason': invalidReason,
+    'gestureKind': gestureKind,
+    'scriptedDurationMs': scriptedDurationMs,
+    'extra': extra,
+  };
+
+  void save(String path) {
+    File(path).parent.createSync(recursive: true);
+    File(path).writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(toJson())}\n',
+    );
+  }
+}
+
+/// Contexto de uma execução.
+final class RunContext {
+  RunContext({
+    required this.cfg,
+    required this.cal,
+    required this.scenario,
+    required this.host,
+    required this.reader,
+    required this.book,
+    required this.runId,
+    required this.clock,
+    required this.rawDir,
+    required this.perfettoDir,
+    required this.gateAndRest,
+    required this.pushBook,
+    this.apk,
+    this.say,
+  });
+
+  final CampaignConfig cfg;
+  final CalibrationFile cal;
+  final Scenario scenario;
+
+  /// Leitor ou `baseline`.
+  final String host;
+
+  /// `null` no `baseline`.
+  final ReaderSpec? reader;
+  final String book;
+  final String runId;
+  final Clock clock;
+
+  /// `results/<c>/raw` (vídeos, traces e linhas do tempo).
+  final String rawDir;
+
+  /// `readers/perfetto` (configurações `*.pbtxt`).
+  final String perfettoDir;
+
+  /// Portão de temperatura + repouso mínimo; devolve a leitura do começo.
+  /// Lança [SessionPaused].
+  final Future<ThermalReading> Function() gateAndRest;
+
+  /// Empurra de novo o livro (depois do `pm clear`, I2).
+  final Future<void> Function() pushBook;
+
+  /// Cenário F: mede o APK do host.
+  final Future<Map<String, int>> Function()? apk;
+  final void Function(String)? say;
+
+  bool get isBaseline => host == baselineHostId;
+  String get pkg => '$hostPackagePrefix.$host';
+  Thresholds get t => cfg.thresholds;
+
+  /// Modo do host: `blank` no baseline; `scroll` nos cenários de rolagem e
+  /// nos leitores sem paginação; senão `paginated`.
+  String get mode {
+    if (isBaseline) return 'blank';
+    if (scenario == Scenario.eVideo || scenario == Scenario.ePerfetto) {
+      return 'scroll';
+    }
+    return reader!.paginated ? 'paginated' : 'scroll';
+  }
+
+  /// ROI da espera de página estável.
+  Rect get stableRoi => cal.stableRoi(host, book);
+
+  /// Primeira sondagem da abertura (`firstPollMsFor`, Task 16).
+  int get openFirstPollMs =>
+      firstPollMsFor(t, medianMs: cal.textStableMedianMs(host, book));
+
+  RunOutcome newOutcome() =>
+      RunOutcome(runId: runId, scenario: scenario, host: host, book: book);
+}
+
+Future<StableWait> _wait(
+  Device d,
+  RunContext c,
+  RunOutcome o,
+  String label, {
+  required int firstPollMs,
+}) async {
+  final start = c.clock.nowMs();
+  final w = await waitStable(
+    d,
+    c.stableRoi,
+    firstPollMs: firstPollMs,
+    pollMs: c.t.stablePollMs,
+    timeoutMs: c.t.stableTimeoutMs,
+    clock: c.clock,
+  );
+  o.stableWaits.add(LabeledWait(label, start, w));
+  if (!w.stable) o.invalidate(w.invalidReason!);
+  return w;
+}
+
+/// Nos leitores com `persistsPosition` (hoje só o `cosmos_epub`, I2):
+/// `pm clear` → empurra o livro → `force-stop`. Não vale para os hosts de
+/// WebView (puniria o cache de código do V8).
+Future<void> _prelude(Device d, RunContext c, RunOutcome o) async {
+  if (c.reader?.persistsPosition ?? false) {
+    await d.pmClear(c.pkg);
+    await c.pushBook();
+    await d.forceStop(c.pkg);
+    o.pmCleared = true;
+  }
+}
+
+/// Tela inicial do launcher (estática, conferida pelo `doctor`).
+Future<void> _home(Device d, RunContext c) async {
+  await d.shell('input keyevent KEYCODE_HOME');
+  await c.clock.delay(const Duration(milliseconds: 1500));
+}
+
+/// Processos e `dumpsys meminfo` do app → `meminfo` (instante do primeiro).
+Future<void> _memory(Device d, RunContext c, RunOutcome o) async {
+  final dump = await d.appProcesses(c.pkg);
+  AppPids pids;
+  try {
+    pids = appPidsDetailed(
+      package: c.pkg,
+      ps: dump.ps,
+      activityProcesses: dump.activityProcesses,
+      services: dump.services,
+      expectRenderer: c.reader?.webviewRenderer ?? false,
+    );
+  } on FormatException catch (e) {
+    o.appPidsError = e.message;
+    return;
+  }
+  o.appPids = (
+    own: pids.own.toList()..sort(),
+    isolated: pids.isolated.toList()..sort(),
+  );
+  var first = true;
+  for (final pid in [...o.appPids!.own, ...o.appPids!.isolated]) {
+    final m = await d.meminfo(pid);
+    if (first) o.event('meminfo', m.deviceNs);
+    first = false;
+    o.meminfo[pid] = m.dump;
+  }
+}
+
+/// Processos do app (sem memória), para os pids extras do `cpu.sql`.
+Future<void> _processes(Device d, RunContext c, RunOutcome o) async {
+  final dump = await d.appProcesses(c.pkg);
+  try {
+    final pids = appPidsDetailed(
+      package: c.pkg,
+      ps: dump.ps,
+      activityProcesses: dump.activityProcesses,
+      services: dump.services,
+      expectRenderer: c.reader?.webviewRenderer ?? false,
+    );
+    o.appPids = (
+      own: pids.own.toList()..sort(),
+      isolated: pids.isolated.toList()..sort(),
+    );
+  } on FormatException catch (e) {
+    o.appPidsError = e.message;
+  }
+}
+
+Future<List<int>> _pid(Device d, RunContext c) async {
+  final pid = await d.pid(c.pkg);
+  return pid == null ? const [] : [pid];
+}
+
+void _checkPids(RunOutcome o) {
+  if (o.pidsStart.isEmpty ||
+      o.pidsEnd.isEmpty ||
+      o.pidsStart.first != o.pidsEnd.first) {
+    o.invalidate('pid-mudou');
+  }
+}
+
+/// Grava em [RunOutcome.video] e garante o `stopScreenrecord` mesmo com erro.
+Future<void> _recording(
+  Device d,
+  RunContext c,
+  RunOutcome o,
+  Future<void> Function() body,
+) async {
+  o.event('record', await d.startScreenrecord(c.runId));
+  var stopped = false;
+  Future<void> stop() async {
+    if (stopped) return;
+    stopped = true;
+    final r = await d.stopScreenrecord(c.rawDir);
+    o.event('stop', r.deviceNs);
+    o.video = _moveRaw(r.file, c.rawDir, '${c.runId}.mp4');
+  }
+
+  try {
+    await body();
+    final hold = o.extra['holdEndMs'] as int?;
+    if (hold != null) await c.clock.delay(Duration(milliseconds: hold));
+    o.pidsEnd = await _pid(d, c);
+    await stop();
+  } finally {
+    if (!stopped) await stop();
+  }
+}
+
+/// Move o arquivo puxado para `raw/<nome>` (devolve o nome).
+String _moveRaw(String pulled, String rawDir, String name) {
+  final f = File(pulled);
+  final target = p.join(rawDir, name);
+  if (f.existsSync() && p.normalize(f.path) != p.normalize(target)) {
+    Directory(rawDir).createSync(recursive: true);
+    f.renameSync(target);
+  }
+  return name;
+}
+
+/// **A (C2):** fria e quente na mesma gravação. `force-stop` →
+/// `screenrecord` → 500 ms → toque de sincronia (`sync`/`syncAfter`) → pausa
+/// → `am start` (`amStart`) → página estável → 5 s → `meminfo` → `back` →
+/// casca estável → "Abrir" (`warmPress`) → página estável → tela parada
+/// (`stableHoldMs` + 500 ms, no mínimo o `holdBeforeEnd`) → `stop`. O `pid`
+/// antes da memória e no fim tem de ser o mesmo. No `baseline`, o mesmo com
+/// `mode: blank`.
+Future<RunOutcome> runA(Device d, RunContext c) async {
+  final o = c.newOutcome();
+  await _prelude(d, c, o);
+  await d.forceStop(c.pkg);
+  await _home(d, c);
+  final sp = c.cal.syncPoint;
+  final btn = c.cal.buttonPoint(c.host, c.book);
+  await _recording(d, c, o, () async {
+    await c.clock.delay(const Duration(milliseconds: 500));
+    final sync = await d.syncPress(sp.x, sp.y, ms: c.t.pressMs);
+    o.events.addAll(sync.events);
+    await c.clock.delay(sync.pauseAfter());
+    final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
+    o.event('amStart', am.deviceNs);
+    o.amStartTotalMs = am.amStartTotalMs;
+    if (!(await _wait(
+      d,
+      c,
+      o,
+      'open-cold',
+      firstPollMs: c.openFirstPollMs,
+    )).stable) {
+      return;
+    }
+    // Memória 5 s depois da página estável (§10.6), que também cobre a tela
+    // parada antes do `back`.
+    final holdMs = sync.holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;
+    await c.clock.delay(Duration(milliseconds: math.max(5000, holdMs)));
+    o.pidsStart = await _pid(d, c);
+    await _memory(d, c, o);
+    o.event('back', await d.back());
+    if (!(await _wait(
+      d,
+      c,
+      o,
+      'shell',
+      firstPollMs: c.t.stableMinFirstPollMs,
+    )).stable) {
+      return;
+    }
+    o.event('warmPress', await d.press(btn.x, btn.y, ms: c.t.pressMs));
+    if (!(await _wait(
+      d,
+      c,
+      o,
+      'open-warm',
+      firstPollMs: c.openFirstPollMs,
+    )).stable) {
+      return;
+    }
+    o.extra['holdEndMs'] = math.max(c.t.stableHoldMs + 500, holdMs);
+  });
+  _checkPids(o);
+  return o;
+}
+
+/// **B:** a abertura fria do A com o Perfetto (`open.pbtxt`) e sem vídeo.
+/// O fim da abertura sai do próprio trace (análise); `/proc/<pid>/stat` no
+/// fim confere a CPU.
+Future<RunOutcome> runB(Device d, RunContext c) async {
+  final o = c.newOutcome();
+  await _prelude(d, c, o);
+  await d.forceStop(c.pkg);
+  await _home(d, c);
+  o.event(
+    'perfetto',
+    await d.startPerfetto(p.join(c.perfettoDir, 'open.pbtxt'), c.runId),
+  );
+  var stopped = false;
+  try {
+    await c.clock.delay(const Duration(seconds: 1));
+    final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
+    o.event('amStart', am.deviceNs);
+    o.amStartTotalMs = am.amStartTotalMs;
+    if ((await _wait(
+      d,
+      c,
+      o,
+      'open-cold',
+      firstPollMs: c.openFirstPollMs,
+    )).stable) {
+      // O fim da abertura é a última apresentação antes de 1 s parada: o
+      // trace precisa passar desse 1 s.
+      await c.clock.delay(const Duration(seconds: 2));
+      o.pidsStart = await _pid(d, c);
+      await _processes(d, c, o);
+      if (o.pidsStart.isNotEmpty) {
+        o.procStat['end'] = await d.procStat(o.pidsStart.first);
+      }
+      o.pidsEnd = await _pid(d, c);
+    }
+    stopped = true;
+    final r = await d.stopPerfetto(c.rawDir);
+    o.event('stop', r.deviceNs);
+    o.trace = _moveRaw(r.file, c.rawDir, '${c.runId}.pftrace');
+  } finally {
+    if (!stopped) await d.stopPerfetto(c.rawDir);
+  }
+  if (o.invalidReason == null) _checkPids(o);
+  return o;
+}
+
+/// Abre o livro, espera estável e vai ao começo do primeiro capítulo de
+/// texto (`turnsToFirstChapter`); devolve `false` se a execução já caiu.
+Future<bool> _openAndNavigate(
+  Device d,
+  RunContext c,
+  RunOutcome o, {
+  required bool vertical,
+}) async {
+  await _prelude(d, c, o);
+  await d.forceStop(c.pkg);
+  final am = await d.start(c.pkg, book: c.book, mode: c.mode, autoOpen: true);
+  o.event('amStart', am.deviceNs);
+  if (!(await _wait(d, c, o, 'open', firstPollMs: c.openFirstPollMs)).stable) {
+    return false;
+  }
+  final n = c.cal.turnsToFirstChapter(c.host, c.book);
+  if (n > 0) {
+    // Fora da medida: os eventos desta navegação não entram na linha do
+    // tempo.
+    await d.runGestureScript(
+      _args(c, vertical: vertical, count: n, log: 'nav.log'),
+    );
+    if (!(await _wait(d, c, o, 'nav', firstPollMs: c.cfg.cadenceMs)).stable) {
+      return false;
+    }
+  }
+  return true;
+}
+
+GestureScriptArgs _args(
+  RunContext c, {
+  required bool vertical,
+  int count = 1,
+  int firstIndex = 0,
+  String log = 'gestures.log',
+}) {
+  final spec = vertical ? c.cfg.scroll : c.cfg.turn;
+  final s = vertical
+      ? c.cal.scrollSwipe(c.host, c.book, distancePx: spec.distancePx)
+      : c.cal.turnSwipe(c.host, c.book, distancePx: spec.distancePx);
+  return GestureScriptArgs(
+    kind: vertical ? 'scroll' : 'turn',
+    count: count,
+    cadenceMs: c.cfg.cadenceMs,
+    x1: s.x1,
+    y1: s.y1,
+    x2: s.x2,
+    y2: s.y2,
+    durationMs: spec.durationMs,
+    log: '$deviceBenchDir/$log',
+    firstIndex: firstIndex,
+  );
+}
+
+/// A sequência medida: [gesturesPerSequence] gestos, cada um depois da
+/// página estável; um gesto por chamada do `gestures.sh`.
+Future<void> _sequence(
+  Device d,
+  RunContext c,
+  RunOutcome o, {
+  required bool vertical,
+}) async {
+  for (var i = 0; i < c.cfg.gesturesPerSequence; i++) {
+    if (!(await _wait(
+      d,
+      c,
+      o,
+      'gesture-$i',
+      firstPollMs: c.cfg.cadenceMs,
+    )).stable) {
+      return;
+    }
+    o.events.addAll(
+      await d.runGestureScript(_args(c, vertical: vertical, firstIndex: i)),
+    );
+    if (d.traceMarkerDenied) o.traceMarkerDenied = true;
+  }
+}
+
+Future<RunOutcome> _gesturesVideo(
+  Device d,
+  RunContext c, {
+  required bool vertical,
+}) async {
+  final o = c.newOutcome()
+    ..gestureKind = vertical ? 'scroll' : 'turn'
+    ..scriptedDurationMs = (vertical ? c.cfg.scroll : c.cfg.turn).durationMs;
+  if (!await _openAndNavigate(d, c, o, vertical: vertical)) return o;
+  // M12: repouso e portão só agora, depois da navegação.
+  o.thermalStart = await c.gateAndRest();
+  o.pidsStart = await _pid(d, c);
+  final sp = c.cal.syncPoint;
+  await _recording(d, c, o, () async {
+    await c.clock.delay(const Duration(milliseconds: 500));
+    final sync = await d.syncPress(sp.x, sp.y, ms: c.t.pressMs);
+    o.events.addAll(sync.events);
+    await c.clock.delay(sync.pauseAfter());
+    await _sequence(d, c, o, vertical: vertical);
+    if (o.invalidReason != null) return;
+    if (!(await _wait(d, c, o, 'end', firstPollMs: c.cfg.cadenceMs)).stable) {
+      return;
+    }
+    o.extra['holdEndMs'] = sync.holdBeforeEnd(c.t.stableHoldMs).inMilliseconds;
+  });
+  _checkPids(o);
+  return o;
+}
+
+/// **C:** viradas no vídeo (`turn-response`, `turn-settle`).
+Future<RunOutcome> runC(Device d, RunContext c) =>
+    _gesturesVideo(d, c, vertical: false);
+
+/// **E-video:** rolagem no vídeo (`scroll-response`, `scroll-settle`).
+Future<RunOutcome> runEVideo(Device d, RunContext c) =>
+    _gesturesVideo(d, c, vertical: true);
+
+Future<RunOutcome> _gesturesPerfetto(
+  Device d,
+  RunContext c, {
+  required bool vertical,
+}) async {
+  final o = c.newOutcome()
+    ..gestureKind = vertical ? 'scroll' : 'turn'
+    ..scriptedDurationMs = (vertical ? c.cfg.scroll : c.cfg.turn).durationMs;
+  if (!await _openAndNavigate(d, c, o, vertical: vertical)) return o;
+  o.thermalStart = await c.gateAndRest();
+  o.pidsStart = await _pid(d, c);
+  o.event(
+    'perfetto',
+    await d.startPerfetto(p.join(c.perfettoDir, 'reading.pbtxt'), c.runId),
+  );
+  var stopped = false;
+  try {
+    await c.clock.delay(const Duration(seconds: 1));
+    if (o.pidsStart.isNotEmpty) {
+      o.procStat['start'] = await d.procStat(o.pidsStart.first);
+    }
+    await _sequence(d, c, o, vertical: vertical);
+    if (o.invalidReason == null) {
+      // PSS 5 s depois do último gesto (§10.6).
+      await c.clock.delay(const Duration(seconds: 5));
+      await _memory(d, c, o);
+      if (o.pidsStart.isNotEmpty) {
+        o.procStat['end'] = await d.procStat(o.pidsStart.first);
+      }
+      o.pidsEnd = await _pid(d, c);
+    }
+    stopped = true;
+    final r = await d.stopPerfetto(c.rawDir);
+    o.event('stop', r.deviceNs);
+    o.trace = _moveRaw(r.file, c.rawDir, '${c.runId}.pftrace');
+  } finally {
+    if (!stopped) await d.stopPerfetto(c.rawDir);
+  }
+  if (o.invalidReason == null) _checkPids(o);
+  return o;
+}
+
+/// **D:** viradas no Perfetto (quadros perdidos, CPU, PSS depois).
+Future<RunOutcome> runD(Device d, RunContext c) =>
+    _gesturesPerfetto(d, c, vertical: false);
+
+/// **E-perfetto:** rolagem no Perfetto.
+Future<RunOutcome> runEPerfetto(Device d, RunContext c) =>
+    _gesturesPerfetto(d, c, vertical: true);
+
+/// **F:** sem aparelho; o tamanho do APK do host (um valor por host).
+Future<RunOutcome> runF(Device d, RunContext c) async {
+  final o = c.newOutcome();
+  final apk = c.apk;
+  if (apk == null) throw StateError('cenário F sem APK');
+  o.extra['apk'] = await apk();
+  return o;
+}
+
+/// Função do cenário [s].
+Future<RunOutcome> Function(Device, RunContext) scenarioRunner(Scenario s) =>
+    switch (s) {
+      Scenario.a => runA,
+      Scenario.b => runB,
+      Scenario.c => runC,
+      Scenario.d => runD,
+      Scenario.eVideo => runEVideo,
+      Scenario.ePerfetto => runEPerfetto,
+      Scenario.f => runF,
+    };
+
+/// Tamanhos do APK de [apkPath] (F): `apk-file-bytes`, `apk-lib-bytes`,
+/// `apk-dex-bytes`, `apk-assets-bytes` e `apk-download-bytes` (pelo
+/// `apkanalyzer`; sem número na saída → [StateError], nunca zero).
+Future<Map<String, int>> measureApkFile(
+  String apkPath, {
+  required String abi,
+  required String apkanalyzer,
+  required ProcessRunner run,
+}) async {
+  final s = measureApk(File(apkPath), abi: abi);
+  final r = await run(apkanalyzer, ['apk', 'download-size', apkPath]);
+  final dl = r.exitCode == 0 ? parseDownloadSize('${r.stdout}') : null;
+  if (dl == null) {
+    throw StateError('apkanalyzer sem tamanho de download: ${r.stderr}');
+  }
+  return {
+    'apk-file-bytes': s.fileBytes,
+    'apk-lib-bytes': s.libBytes,
+    'apk-dex-bytes': s.dexBytes,
+    'apk-assets-bytes': s.assetsBytes,
+    'apk-download-bytes': dl,
+  };
+}

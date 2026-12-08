@@ -161,6 +161,7 @@ final class GestureScriptArgs {
     required this.y2,
     required this.durationMs,
     this.log = '$deviceBenchDir/gestures.log',
+    this.firstIndex = 0,
   });
 
   /// `turn` ou `scroll` (só vai para o log).
@@ -176,7 +177,12 @@ final class GestureScriptArgs {
   /// Arquivo do log no aparelho.
   final String log;
 
-  /// Argumentos já conferidos e prontos para o shell do aparelho.
+  /// Índice do primeiro gesto (`gesture-<firstIndex + i>`): o orquestrador
+  /// roda um gesto por chamada, com a espera de página estável entre eles.
+  final int firstIndex;
+
+  /// Argumentos já conferidos e prontos para o shell do aparelho (o
+  /// [firstIndex] só entra quando ≠ 0).
   List<String> get argv => [
     shQuote(requireToken(kind, 'kind')),
     '$count',
@@ -187,6 +193,7 @@ final class GestureScriptArgs {
     '$y2',
     '$durationMs',
     shQuote(requireDeviceLog(log)),
+    if (firstIndex != 0) '$firstIndex',
   ];
 }
 
@@ -629,7 +636,7 @@ final class AdbDevice implements Device {
   Future<List<TimelineEvent>> runGestureScript(GestureScriptArgs a) async {
     await _pushScripts();
     final argv = a.argv;
-    final log = argv.last;
+    final log = shQuote(requireDeviceLog(a.log));
     final out = await adb.shell(
       'rm -f $log; sh $deviceBenchDir/gestures.sh ${argv.join(' ')}; '
       'cat $log',

@@ -267,6 +267,35 @@ void main() {
     expect(d.traceMarkerDenied, isTrue);
   });
 
+  test(
+    'runGestureScript com firstIndex: índice no fim e log separado',
+    () async {
+      final r = FakeRunner(['', 'kind turn\ngesture-7 $ns\n']);
+      final d = device(r);
+      const a = GestureScriptArgs(
+        kind: 'turn',
+        count: 1,
+        cadenceMs: 1500,
+        x1: 900,
+        y1: 1200,
+        x2: 180,
+        y2: 1200,
+        durationMs: 150,
+        firstIndex: 7,
+      );
+      expect(a.argv.last, '7');
+      expect(a.argv[a.argv.length - 2], '/data/local/tmp/bench/gestures.log');
+      final ev = await d.runGestureScript(a);
+      expect(ev.single.name, 'gesture-7');
+      final cmd = r.shellCommands.last;
+      expect(cmd, startsWith('rm -f /data/local/tmp/bench/gestures.log; '));
+      expect(
+        cmd,
+        contains('gestures.log 7; cat /data/local/tmp/bench/gestures.log'),
+      );
+    },
+  );
+
   test('isWifi reconhece host:porta e o mDNS da depuração sem fio', () {
     expect(Adb(serial: '192.168.28.142:36215').isWifi, isTrue);
     expect(Adb(serial: 'adb-RX-HQ._adb-tls-connect._tcp').isWifi, isTrue);

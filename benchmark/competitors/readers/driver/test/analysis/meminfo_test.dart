@@ -17,6 +17,16 @@ void main() {
     expect(mainPssKb(m), 123456);
   });
 
+  test('sem a linha GL mtrack (One UI 6 no A13) → 0, o resto lido', () {
+    final sem = fixture('meminfo_android14.txt')
+        .split('\n')
+        .where((l) => !l.trimLeft().startsWith('GL mtrack'))
+        .join('\n');
+    final m = parseMeminfo(sem);
+    expect(m.glMtrackKb, 0);
+    expect(m.totalPssKb, 123456);
+  });
+
   test('campo ausente → FormatException com o nome', () {
     final sem = fixture('meminfo_android14.txt')
         .replaceAll('TOTAL SWAP PSS:', 'OUTRA COISA:');

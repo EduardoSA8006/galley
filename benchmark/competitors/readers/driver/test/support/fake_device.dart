@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:io';
 
 import 'package:galley_bench_readers/src/analysis/ink.dart';
 import 'package:galley_bench_readers/src/analysis/timeline.dart';
@@ -35,6 +36,34 @@ final class FakeDevice implements Device {
   final Queue<String> procStats = Queue();
   final Queue<int> amStartTotals = Queue();
 
+  // Fontes da Task 17: usadas só quando a fila correspondente está vazia
+  // (sem elas, fila vazia continua lançando).
+
+  /// Pid de cada chamada de [pid].
+  int? Function(String pkg)? pidOf;
+
+  /// Saída de cada [meminfo].
+  String Function(int pid)? meminfoOf;
+
+  /// Saídas de cada [appProcesses].
+  AppProcessesDump Function(String pkg)? appProcessesOf;
+
+  /// Leitura de cada [thermals].
+  ThermalReading Function()? thermalsOf;
+
+  /// Leitura de cada [battery].
+  Battery Function()? batteryOf;
+
+  /// Hash de cada [roiHash].
+  String Function(Rect roi)? roiHashOf;
+
+  /// Saída de cada [procStat].
+  String Function(int pid)? procStatOf;
+
+  /// `true` = `stopScreenrecord`/`stopPerfetto` criam o arquivo "puxado"
+  /// (vazio) em `localDir`.
+  bool writePulledFiles = false;
+
   /// Respostas do [shell] pelo prefixo do comando (o primeiro que casa):
   /// `String` ou `String Function(String comando)`.
   final Map<String, Object> shellReplies = {};
@@ -54,9 +83,20 @@ final class FakeDevice implements Device {
     return _lastNs;
   }
 
-  T _take<T>(Queue<T> q, String what) {
-    if (q.isEmpty) throw StateError('FakeDevice: fila "$what" acabou');
+  T _take<T>(Queue<T> q, String what, [T Function()? source]) {
+    if (q.isEmpty) {
+      if (source != null) return source();
+      throw StateError('FakeDevice: fila "$what" acabou');
+    }
     return q.removeFirst();
+  }
+
+  String _pulled(String path) {
+    if (writePulledFiles) {
+      // Como o `adb pull`: a pasta de destino tem de existir.
+      File(path).writeAsBytesSync(const []);
+    }
+    return path;
   }
 
   static String _unquote(String q) => q.startsWith("'")
@@ -163,7 +203,8 @@ final class FakeDevice implements Device {
   @override
   Future<int?> pid(String pkg) async {
     log.add('pidof $pkg');
-    return _take(pids, 'pid');
+    final f = pidOf;
+    return _take(pids, 'pid', f == null ? null : () => f(pkg));
   }
 
   @override
@@ -183,7 +224,7 @@ final class FakeDevice implements Device {
   ) async {
     final ns = nextNs();
     log.add('kill -INT screenrecord');
-    return (deviceNs: ns, file: '$localDir/screenrecord.mp4');
+    return (deviceNs: ns, file: _pulled('$localDir/screenrecord.mp4'));
   }
 
   @override
@@ -197,46 +238,60 @@ final class FakeDevice implements Device {
   Future<({int deviceNs, String file})> stopPerfetto(String localDir) async {
     final ns = nextNs();
     log.add('kill -TERM perfetto');
-    return (deviceNs: ns, file: '$localDir/trace.pftrace');
+    return (deviceNs: ns, file: _pulled('$localDir/trace.pftrace'));
   }
 
   @override
   Future<List<TimelineEvent>> runGestureScript(GestureScriptArgs a) async {
     log.add('sh $deviceBenchDir/gestures.sh ${a.argv.join(' ')}');
-    return [
-      for (var i = 0; i < a.count; i++) TimelineEvent('gesture-$i', nextNs()),
-    ];
+    final out = <TimelineEvent>[];
+    for (var i = 0; i < a.count; i++) {
+      out.add(TimelineEvent('gesture-${a.firstIndex + i}', nextNs()));
+      // Com relógio, o gesto leva a duração do roteiro.
+      clock?.advance(Duration(milliseconds: a.durationMs));
+    }
+    return out;
   }
 
   @override
   Future<({int deviceNs, String dump})> meminfo(int pid) async {
     final ns = nextNs();
     log.add('dumpsys meminfo $pid');
-    return (deviceNs: ns, dump: _take(meminfos, 'meminfo'));
+    final f = meminfoOf;
+    return (
+      deviceNs: ns,
+      dump: _take(meminfos, 'meminfo', f == null ? null : () => f(pid)),
+    );
   }
 
   @override
   Future<AppProcessesDump> appProcesses(String pkg) async {
     log.add('appProcesses $pkg');
-    return _take(appProcessDumps, 'appProcesses');
+    final f = appProcessesOf;
+    return _take(
+      appProcessDumps,
+      'appProcesses',
+      f == null ? null : () => f(pkg),
+    );
   }
 
   @override
   Future<String> procStat(int pid) async {
     log.add('cat /proc/$pid/stat');
-    return _take(procStats, 'procStat');
+    final f = procStatOf;
+    return _take(procStats, 'procStat', f == null ? null : () => f(pid));
   }
 
   @override
   Future<ThermalReading> thermals() async {
     log.add('thermals');
-    return _take(thermalReadings, 'thermals');
+    return _take(thermalReadings, 'thermals', thermalsOf);
   }
 
   @override
   Future<Battery> battery() async {
     log.add('dumpsys battery');
-    return _take(batteries, 'battery');
+    return _take(batteries, 'battery', batteryOf);
   }
 
   @override
@@ -251,6 +306,7 @@ final class FakeDevice implements Device {
     log.add(
       'roiHash ${roiPx.left},${roiPx.top},${roiPx.width},${roiPx.height}',
     );
-    return _take(roiHashes, 'roiHash');
+    final f = roiHashOf;
+    return _take(roiHashes, 'roiHash', f == null ? null : () => f(roiPx));
   }
 }
