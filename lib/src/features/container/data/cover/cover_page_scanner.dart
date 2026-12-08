@@ -40,7 +40,7 @@ CoverPageImage? scanCoverPage(
   try {
     doc = XmlDocument.parse(
       xhtml,
-      entityMapping: XmlDefaultEntityMapping.html5(),
+      entityMapping: const XmlDefaultEntityMapping.html5(),
     );
   } on XmlException {
     doc = null;
