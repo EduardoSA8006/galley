@@ -4,6 +4,18 @@ Itens que ficaram de fora de propósito: não valiam o custo no momento, depende
 outro subprojeto ou esperam algo externo. Cada um diz de onde veio e quando
 retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
+## URGENTE — logo após o lançamento
+
+- **Galley continua desenhando ~6 s depois de abrir o livro** (calibração do
+  comparativo no Galaxy A13, 2026-12-08): o texto aparece em ~1,1 s, mas há
+  apresentações de quadro a cada ~150 ms até ~7,1 s. Com isso a CPU gasta na
+  abertura (7,8 s de CPU) fica pior que a de todos os concorrentes medidos
+  (5,1–6,9 s) e o aparelho gasta bateria à toa. Suspeita: a paginação do resto
+  do livro em quadros ociosos pede quadros novos sem mudar a tela. Investigar
+  e corrigir na primeira rodada depois da beta; os números oficiais do
+  comparativo (cenário de abertura) serão publicados como estão e refeitos
+  depois da correção (harness em benchmark/competitors/readers/).
+
 ## Dependem de upstream
 
 - **Migrar `xml` 6.6.1 → 7.x:** a 7.2.0 (2026-12-04) traz os PRs
