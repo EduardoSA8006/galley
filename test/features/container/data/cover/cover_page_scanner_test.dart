@@ -189,5 +189,78 @@ void main() {
       )!;
       expect(r.marked, isTrue);
     });
+
+    test('comentário sem fechar engole o resto, como no HTML', () {
+      expect(
+        scanCoverPage(
+          '<body><img src="a.jpg"><!-- nota <p>Título</p>',
+          pagePath: _page,
+        ),
+        isNotNull,
+      );
+      expect(
+        scanCoverPage(
+          '<body><!-- nota <img src="a.jpg"></body>',
+          pagePath: _page,
+        ),
+        isNull,
+      );
+    });
+
+    // Cada malformação abaixo fazia o fallback varrer até o fim do texto a
+    // partir de cada ocorrência (de 0,3 s a 29 s em 64 KiB); a página cabe
+    // no teto de leitura do passo 5 da capa, que roda na abertura.
+    const malformed = {
+      'comentário sem fechar': '<p>a<!-- b ',
+      'script sem fechar': '<p>a<script>b ',
+      'script sem >': '<p>a<script b ',
+      'section sem >': '<section a ',
+      'img sem >': '<p>a<img b ',
+      'aspas duplas sem fechar': '<img a="b ',
+      'aspas simples sem fechar': "<img a='b c=\"d ",
+    };
+    for (final entry in malformed.entries) {
+      test('64 KiB malformado (${entry.key}) em tempo linear', () {
+        final unit = entry.value;
+        final page = '<html><body>${unit * (64 * 1024 ~/ unit.length)}';
+        expect(
+          _medianMs(() => scanCoverPage(page, pagePath: _page)),
+          lessThan(300),
+        );
+      });
+    }
+
+    test('64 KiB malformado (body sem >) em tempo linear', () {
+      final page = '<html>${'<body a ' * (64 * 1024 ~/ 8)}';
+      expect(
+        _medianMs(() => scanCoverPage(page, pagePath: _page)),
+        lessThan(300),
+      );
+    });
+
+    test('64 KiB de nome de tag e de atributo em tempo linear', () {
+      final name = 'a' * (64 * 1024);
+      expect(
+        _medianMs(() => scanCoverPage('<body><img $name>', pagePath: _page)),
+        lessThan(300),
+      );
+      expect(
+        _medianMs(() => scanCoverPage('<body><a$name x', pagePath: _page)),
+        lessThan(300),
+      );
+    });
   });
+}
+
+/// Mediana, em ms, de [runs] execuções de [body]: menos sensível a uma
+/// execução isolada atrasada pela CPU carregada.
+int _medianMs(void Function() body, {int runs = 5}) {
+  final times = <int>[];
+  for (var i = 0; i < runs; i++) {
+    final watch = Stopwatch()..start();
+    body();
+    times.add(watch.elapsedMilliseconds);
+  }
+  times.sort();
+  return times[runs ~/ 2];
 }

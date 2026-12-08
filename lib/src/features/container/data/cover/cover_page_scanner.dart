@@ -241,20 +241,30 @@ void _scanDocument(XmlDocument doc, _Scan scan) {
 
 const XmlEntityMapping _entities = linearHtml5Entities;
 
+// Todas lineares no tamanho da página, mesmo com marcação quebrada (antes,
+// um `<!--`, `<script>`, `<section`, `<body` ou aspas sem fechamento faziam
+// cada ocorrência varrer até o fim do texto: segundos em 64 KiB):
+// - comentário e `script`/`style`/`title`/`desc` sem fechamento engolem o
+//   resto da página (`(?:…|$)`), como no HTML;
+// - uma tag termina no `>` e é descartada se outro `<` vier antes dele
+//   (`[^<>]*`), então nenhuma busca atravessa a tag seguinte;
+// - o nome da tag e o do atributo não devolvem caracteres no retrocesso
+//   (`(?![\w:.-])`, `(?<![\w:.-])`);
+// - aspas sem fechamento vão até o fim do trecho.
 final RegExp _bodyContent = RegExp(
-  r'<body\b([^>]*)>(.*?)(?:</body\s*>|$)',
+  r'<body\b([^<>]*)>(.*?)(?:</body\s*>|$)',
   caseSensitive: false,
   dotAll: true,
 );
-final RegExp _htmlTag = RegExp(r'<html\b([^>]*)>', caseSensitive: false);
+final RegExp _htmlTag = RegExp(r'<html\b([^<>]*)>', caseSensitive: false);
 final RegExp _skipped = RegExp(
-  r'<!--.*?-->|<(script|style|title|desc)\b[^>]*>.*?</\1\s*>',
+  r'<!--.*?(?:-->|$)|<(script|style|title|desc)\b[^<>]*>.*?(?:</\1\s*>|$)',
   caseSensitive: false,
   dotAll: true,
 );
-final RegExp _tag = RegExp(r'<(/?)([a-zA-Z][\w:.-]*)([^>]*)>');
+final RegExp _tag = RegExp(r'<(/?)([a-zA-Z][\w:.-]*)(?![\w:.-])([^<>]*)>');
 final RegExp _attribute = RegExp(
-  r'''([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))''',
+  r'''(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s"'>]+))''',
 );
 
 Map<String, String> _attrs(String source) => {
