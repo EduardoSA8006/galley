@@ -207,7 +207,7 @@ Livros malformados abrem sempre que possível; problemas recuperáveis aparecem 
 
 ```dart
 final m = book.metadata;
-print(m.title); // primeiro título, sem repetir o subtítulo
+print(m.title); // texto do primeiro título; `m.subtitle` é o subtítulo
 print(m.authors.map((a) => a.name).join(', '));
 final serie = m.series; // EpubSeries? (EPUB 3 e Calibre reconciliados)
 if (serie != null) print('${serie.name} #${serie.positionLabel ?? serie.position}');
@@ -232,7 +232,7 @@ import 'dart:isolate';
 final info = await Isolate.run(
   () => EpubBook.readInfo(caminho, withCover: true),
 );
-print('${info.metadata.title} (EPUB ${info.version.name}, drm: ${info.drmProtected})');
+print('${info.metadata.title} (${info.version.name}, drm: ${info.drmProtected})'); // "Título (epub3, drm: false)"
 
 // Persistência: o JSON leva `v: 1`, só campos crus e a referência da capa.
 final json = info.toJson();
