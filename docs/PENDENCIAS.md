@@ -1445,3 +1445,33 @@ branco e comentários).
     constar também no `NOTICE`.
   - es, fr e de-1996 (MIT): o aviso de copyright e a permissão "incluídos em
     todas as cópias" — entram no mesmo `NOTICE`.
+
+## Ideias pós-beta (2026-12-08)
+
+Recursos levantados olhando o que o Galley já tem. Ordem sugerida: 1, 2, 7,
+9, depois 4 e 6.
+
+1. **Leitor de tela (TalkBack/VoiceOver):** o texto é desenhado pelo Galley,
+   então só fica acessível se o pacote expuser `Semantics`. Os leitores em
+   WebView têm isso de graça; é lacuna real. Conferir o estado atual e
+   resolver antes da 1.0.
+2. **Cache de layout em disco** (ver SP6): reabrir um livro já lido quase
+   instantâneo. Amplia o argumento de velocidade.
+3. **Miniaturas de página e barra de rolagem com prévia:** como o layout é
+   nosso, dá para desenhar qualquer página sem WebView.
+4. **Mais idiomas de hifenização** (hoje pt, en-us, es, fr, de-1996): padrões
+   do TeX com licença compatível, como pacotes opcionais.
+5. **Knuth-Plass e kinsoku estrito** (ver SP5): qualidade de justificação e
+   do japonês.
+6. **Texto vertical (SP8):** mangá, light novel, chinês; nenhum concorrente
+   Flutter faz bem fora da WebView.
+7. **Nota de rodapé em pop-up** (`epub:type="noteref"`): abre a nota num
+   balão sem pular de página.
+8. **Media Overlays do EPUB 3** (áudio sincronizado ao texto), aproveitando o
+   realce de frase falada da 7b.
+9. **Pontos de extensão na seleção** para dicionário, tradução e busca: o
+   Galley entrega palavra, frase e idioma do trecho; o app decide o resto.
+10. **Números de página da edição impressa** (`page-list` do EPUB 3).
+11. **Exportar/importar posições e marcações** em formato aberto (Locator do
+    Readium ou W3C Web Annotation): sincronização entre aparelhos e migração
+    de outros leitores (ex.: readlivra).
