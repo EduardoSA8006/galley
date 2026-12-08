@@ -4,6 +4,7 @@ import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/errors/galley_exception.dart';
+import '../../domain/models/epub_metadata.dart';
 import '../../domain/models/manifest.dart';
 import '../../domain/models/opf_document.dart';
 import '../../domain/models/rendition.dart';
@@ -42,6 +43,8 @@ OpfDocument parseOpf(
     metadataElement ?? XmlElement(XmlName('metadata')),
     version: version,
     uniqueIdentifierId: package.getAttribute('unique-identifier'),
+    packageLanguage: xmlLang(package),
+    opfPath: opfPath,
     sink: sink,
   );
 
@@ -154,7 +157,7 @@ OpfDocument parseOpf(
   ManifestItem? cover = items
       .where((i) => i.properties.contains('cover-image'))
       .firstOrNull;
-  final metaCover = metadata.otherMeta['cover'];
+  final metaCover = metadata.metaValue('cover');
   if (cover == null && metaCover != null) cover = manifest[metaCover];
   if (cover == null) {
     final guide = package.childElements
@@ -185,7 +188,7 @@ OpfDocument parseOpf(
     metadata: metadata,
     manifest: manifest,
     spine: EpubSpine(items: spineItems, direction: direction),
-    rendition: _parseRendition(metadata.otherMeta, warn),
+    rendition: _parseRendition(metadata, warn),
     cover: cover,
     navItem: navItem,
     ncxItem: ncxItem,
@@ -193,12 +196,12 @@ OpfDocument parseOpf(
 }
 
 EpubRendition _parseRendition(
-  Map<String, String> meta,
+  EpubMetadata metadata,
   void Function(String code, String message) warn,
 ) {
   T pick<T>(String key, T fallback, Map<String, T> values) {
-    final raw = meta[key]?.trim();
-    if (raw == null) return fallback;
+    final raw = metadata.metaValue(key)?.trim();
+    if (raw == null || raw.isEmpty) return fallback;
     final v = values[raw];
     if (v == null) {
       warn(

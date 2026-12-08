@@ -32,3 +32,11 @@ Set<String> splitProperties(String? value) => {
   for (final t in (value ?? '').split(RegExp(r'\s+')))
     if (t.isNotEmpty) t,
 };
+
+/// `xml:lang` de [e], cru, ou `null` se ausente.
+String? xmlLang(XmlElement e) {
+  for (final a in e.attributes) {
+    if (a.name.qualified == 'xml:lang') return a.value;
+  }
+  return null;
+}

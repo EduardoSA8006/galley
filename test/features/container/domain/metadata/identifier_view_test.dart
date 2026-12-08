@@ -72,6 +72,17 @@ void main() {
       }
     });
 
+    test('onix:codelist5:15 (D5) rotula ISBN mesmo sem valor ISBN', () {
+      final v = identifierView(uuid, 'onix:codelist5:15');
+      expect(v.labeledIsbn, isTrue);
+      expect(v.scheme, EpubIdentifierScheme.uuid);
+      expect(
+        identifierView('10.1000/182', 'onix:codelist5:06').scheme,
+        EpubIdentifierScheme.doi,
+      );
+      expect(identifierView(uuid, 'x:codelist5:15').labeledIsbn, isFalse);
+    });
+
     test('código 06 é DOI', () {
       final v = identifierView('10.1000/182', '06');
       expect(v.scheme, EpubIdentifierScheme.doi);

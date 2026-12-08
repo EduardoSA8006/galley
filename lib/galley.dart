@@ -20,8 +20,22 @@ export 'src/core/errors/galley_exception.dart'
 export 'src/core/diagnostics/diagnostic_codes.dart' show DiagnosticCodes;
 export 'src/features/container/data/zip/zip_limits.dart' show ZipLimits;
 export 'src/features/container/domain/epub_book.dart' show EpubBook;
+export 'src/features/container/domain/models/epub_contributor.dart'
+    show EpubContributor;
+export 'src/features/container/domain/models/epub_date.dart'
+    show EpubDate, EpubDatePrecision;
+export 'src/features/container/domain/models/epub_identifier.dart'
+    show EpubIdentifier, EpubIdentifierScheme;
+export 'src/features/container/domain/models/epub_meta_entry.dart'
+    show EpubMetaEntry, EpubMetaKind;
 export 'src/features/container/domain/models/epub_metadata.dart'
-    show EpubContributor, EpubIdentifier, EpubMetadata, EpubVersion;
+    show EpubMetadata, EpubVersion;
+export 'src/features/container/domain/models/epub_series.dart'
+    show EpubCollectionType, EpubRawSeries, EpubSeries, EpubSeriesSource;
+export 'src/features/container/domain/models/epub_subject.dart'
+    show EpubSubject;
+export 'src/features/container/domain/models/epub_title.dart'
+    show EpubAlternateScript, EpubTitle, EpubTitleType;
 export 'src/features/container/domain/models/manifest.dart' show ManifestItem;
 export 'src/features/container/domain/models/navigation.dart'
     show EpubNavigation, NavPoint;

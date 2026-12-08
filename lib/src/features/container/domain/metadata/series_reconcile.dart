@@ -26,11 +26,17 @@ EpubCollectionType _typeOf(String? raw) {
 String _formatPosition(double p) =>
     p == p.truncateToDouble() && p.abs() < 1e15 ? p.toInt().toString() : '$p';
 
+/// Posição numérica de [raw]; `NaN` e infinitos não valem (quebrariam `==`).
+double? _position(String? raw) {
+  final p = double.tryParse(raw?.trim() ?? '');
+  return p != null && p.isFinite ? p : null;
+}
+
 EpubSeries _fromEpub3(EpubRawSeries r) {
   final label = r.rawPosition?.trim();
   return EpubSeries(
     name: r.name,
-    position: label == null ? null : double.tryParse(label),
+    position: _position(label),
     positionLabel: label == null || label.isEmpty ? null : label,
     type: _typeOf(r.rawType),
     source: EpubSeriesSource.epub3,
@@ -40,7 +46,7 @@ EpubSeries _fromEpub3(EpubRawSeries r) {
 }
 
 EpubSeries _fromCalibre(EpubRawSeries r) {
-  final position = double.tryParse(r.rawPosition?.trim() ?? '');
+  final position = _position(r.rawPosition);
   return EpubSeries(
     name: r.name,
     position: position,
@@ -56,9 +62,12 @@ EpubSeries _fromCalibre(EpubRawSeries r) {
 /// 6).
 ///
 /// Coleções EPUB 3 vêm primeiro; um `calibre:series` de mesmo nome (sem caixa,
-/// com espaço colapsado e sem pontuação final) funde-se a uma delas, com o nome
-/// e a posição do EPUB 3 (ou a do Calibre, se faltar). Nomes diferentes ficam
-/// os dois. Título `collection` só vale sem nenhuma das duas fontes.
+/// com espaço colapsado e sem pontuação final) funde-se a uma delas (`series`
+/// antes de `unspecified`; nunca a um `set`, que o faria herdar `set`), com o
+/// nome e a posição do EPUB 3 (ou a do Calibre, se faltar). Dois
+/// `calibre:series` de mesmo nome viram um. Nomes diferentes ficam os dois.
+/// Título `collection` só vale sem nenhuma das duas fontes. Posições `NaN` ou
+/// infinitas são descartadas (o rótulo do EPUB 3 fica).
 ///
 /// `conflict` indica posições divergentes ou nomes diferentes entre EPUB 3 e
 /// Calibre.
@@ -93,14 +102,45 @@ EpubSeries _fromCalibre(EpubRawSeries r) {
 
   var conflict = false;
   final merged = List<EpubSeries>.of(epub3);
+  bool fromEpub3(EpubSeries e) =>
+      e.source == EpubSeriesSource.epub3 ||
+      e.source == EpubSeriesSource.epub3AndCalibre;
+  int find(bool Function(EpubSeries e) test) => merged.indexWhere(test);
+
   for (final c in calibre) {
     final key = _nameKey(c.name);
-    final i = merged.indexWhere(
-      (e) => e.source == EpubSeriesSource.epub3 && _nameKey(e.name) == key,
+    bool sameName(EpubSeries e) => _nameKey(e.name) == key;
+    // Um `set` não recebe o Calibre: herdaria `set` e sumiria de `series`.
+    var i = find(
+      (e) => fromEpub3(e) && sameName(e) && e.type == EpubCollectionType.series,
     );
     if (i < 0) {
+      i = find(
+        (e) =>
+            fromEpub3(e) &&
+            sameName(e) &&
+            e.type == EpubCollectionType.unspecified,
+      );
+    }
+    if (i < 0) {
+      // Calibre repetido com o mesmo nome: funde com o anterior.
+      final j = find(
+        (e) => e.source == EpubSeriesSource.calibre && sameName(e),
+      );
+      if (j >= 0) {
+        final e = merged[j];
+        if (e.positionLabel == null) {
+          merged[j] = c;
+        } else if (c.position != null && e.position != c.position) {
+          conflict = true;
+        }
+        continue;
+      }
       merged.add(c);
-      if (epub3.isNotEmpty) conflict = true;
+      final homonymSet = epub3.any(
+        (e) => e.type == EpubCollectionType.set && sameName(e),
+      );
+      if (epub3.isNotEmpty && !homonymSet) conflict = true;
       continue;
     }
     final e = merged[i];

@@ -26,6 +26,11 @@ const _required = <String>{
   // Container (SP1)
   'EpubBook', 'EpubMetadata', 'EpubNavigation', 'NavPoint', 'EpubSpine',
   'SpineItem', 'ManifestItem', 'ZipLimits',
+  // Metadados
+  'EpubVersion', 'EpubTitle', 'EpubTitleType', 'EpubAlternateScript',
+  'EpubContributor', 'EpubIdentifier', 'EpubIdentifierScheme', 'EpubDate',
+  'EpubDatePrecision', 'EpubSeries', 'EpubRawSeries', 'EpubCollectionType',
+  'EpubSeriesSource', 'EpubSubject', 'EpubMetaEntry', 'EpubMetaKind',
   // Diagnósticos
   'Diagnostic', 'DiagnosticSeverity', 'DiagnosticSink',
   'CollectingDiagnosticSink', 'NullDiagnosticSink', 'DiagnosticCodes',

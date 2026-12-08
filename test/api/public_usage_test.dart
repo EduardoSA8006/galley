@@ -455,4 +455,47 @@ void main() {
     expect(theme.speechHighlight, 0x2000FF00);
     expect(PageChangeOrigin.speech, isA<PageChangeOrigin>());
   });
+
+  test('metadados tipados só pela API pública', () async {
+    final book = await EpubBook.fromBytes(
+      buildEpub({
+        'OEBPS/ch0.xhtml': _chapter(0),
+        'OEBPS/content.opf': opf3(
+          manifest:
+              '<item id="c0" href="ch0.xhtml" '
+              'media-type="application/xhtml+xml"/>',
+          spine: '<itemref idref="c0"/>',
+          extraMetadata:
+              '<dc:creator id="a">Autora</dc:creator>'
+              '<meta refines="#a" property="role">aut</meta>'
+              '<dc:identifier id="i">978-85-359-0277-8</dc:identifier>'
+              '<dc:description>&lt;p&gt;Sinopse.&lt;/p&gt;</dc:description>'
+              '<meta id="s" property="belongs-to-collection">Saga</meta>'
+              '<meta refines="#s" property="collection-type">series</meta>'
+              '<meta refines="#s" property="group-position">2</meta>'
+              '<meta property="schema:accessMode">textual</meta>',
+        ),
+      }),
+    );
+    addTearDown(book.close);
+    final EpubMetadata metadata = book.metadata;
+    final List<EpubContributor> authors = metadata.authors;
+    expect(authors.single.name, 'Autora');
+    expect(authors.single.roles, ['aut']);
+    final EpubSeries? series = metadata.series;
+    expect(series?.positionLabel, '2');
+    expect(series?.type, EpubCollectionType.series);
+    expect(metadata.isbn, '9788535902778');
+    expect(metadata.descriptionText, 'Sinopse.');
+    expect(metadata.metaValues('schema:accessMode'), ['textual']);
+    final EpubTitle title = metadata.titles.first;
+    expect(title.type, EpubTitleType.unspecified);
+    final EpubDate? modified = metadata.modified;
+    expect(modified?.precision, EpubDatePrecision.dateTime);
+    expect(
+      metadata.identifiers.map((i) => i.scheme),
+      contains(EpubIdentifierScheme.isbn),
+    );
+    expect(metadata.meta.map((e) => e.kind), contains(EpubMetaKind.property));
+  });
 }

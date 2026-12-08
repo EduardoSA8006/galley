@@ -154,6 +154,62 @@ void main() {
       expect(r.collections.single.name, 'Saga');
     });
 
+    test('dois calibre:series de mesmo nome fundem com o EPUB 3', () {
+      final r = reconcileSeries([
+        _e3('Saga', pos: '2'),
+        _cal('Saga', '2'),
+        _cal('saga', '2.0'),
+      ]);
+      final s = r.collections.single;
+      expect(s.source, EpubSeriesSource.epub3AndCalibre);
+      expect(s.positionLabel, '2');
+      expect(r.conflict, isFalse);
+    });
+
+    test('dois calibre:series de mesmo nome sem EPUB 3: uma série', () {
+      final r = reconcileSeries([_cal('Saga', '1'), _cal('Saga.', '1.0')]);
+      final s = r.collections.single;
+      expect(s.source, EpubSeriesSource.calibre);
+      expect(s.positionLabel, '1');
+      expect(r.conflict, isFalse);
+    });
+
+    test('Calibre homônimo de um set não herda set: fica série à parte', () {
+      final r = reconcileSeries([_e3('Saga', type: 'set'), _cal('Saga', '3')]);
+      expect(r.collections.map((c) => c.type), [
+        EpubCollectionType.set,
+        EpubCollectionType.series,
+      ]);
+      expect(r.collections.last.source, EpubSeriesSource.calibre);
+      expect(pickSeries(r.collections)?.positionLabel, '3');
+      expect(r.conflict, isFalse);
+    });
+
+    test('Calibre funde com a series homônima, não com o set', () {
+      final r = reconcileSeries([
+        _e3('Saga', type: 'set'),
+        _e3('Saga', type: 'series'),
+        _cal('Saga', '3'),
+      ]);
+      expect(r.collections, hasLength(2));
+      expect(r.collections.last.source, EpubSeriesSource.epub3AndCalibre);
+      expect(r.collections.last.type, EpubCollectionType.series);
+    });
+
+    test('posição NaN ou Infinity é descartada e == segue reflexivo', () {
+      for (final raw in ['NaN', 'Infinity', '-Infinity']) {
+        final e = reconcileSeries([_e3('a', pos: raw)]).collections.single;
+        expect(e.position, isNull, reason: raw);
+        expect(e.positionLabel, raw);
+        expect(e, reconcileSeries([_e3('a', pos: raw)]).collections.single);
+        final c = reconcileSeries([_cal('a', raw)]).collections.single;
+        expect(c.position, isNull, reason: raw);
+        expect(c.positionLabel, isNull);
+      }
+      final r = reconcileSeries([_e3('a', pos: '1'), _cal('a', 'NaN')]);
+      expect(r.conflict, isFalse);
+    });
+
     test('o resultado não é modificável', () {
       final r = reconcileSeries([_e3('a')]);
       expect(

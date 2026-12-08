@@ -19,7 +19,9 @@ typedef IdentifierView = ({
 final RegExp _uuidForm = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
-final RegExp _onixCode = RegExp(r'^(?:[^:]*onix[^:]*:)*(\d{2})$');
+// Código puro (`15`) ou depois de um prefixo cujo primeiro segmento cita ONIX
+// (`onix:codelist5:15`, D5).
+final RegExp _onixCode = RegExp(r'^(?:[^:]*onix[^:]*:(?:[^:]*:)*)?(\d{2})$');
 final RegExp _isbnPrefix = RegExp(r'^(?:urn:)?isbn:', caseSensitive: false);
 
 /// ISBN-13 normalizado (13 dígitos, prefixo 978/979) de [raw], ou `null`.

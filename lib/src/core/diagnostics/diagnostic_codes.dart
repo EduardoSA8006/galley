@@ -52,6 +52,29 @@ abstract final class DiagnosticCodes {
   /// Spine sem nenhum item legível (error, não fatal).
   static const String opfSpineEmpty = 'opf.spineEmpty';
 
+  /// `refines` aponta para um `id` inexistente no documento de pacote; o
+  /// refinamento fica só em `meta`; uma vez por alvo (info).
+  static const String opfRefinesTargetMissing = 'opf.refinesTargetMissing';
+
+  /// `dc:date` ou `dcterms:modified` inválida ou sentinela do Calibre
+  /// (`0101-01-01`); fica só o texto, sem `value` (info).
+  static const String opfDateInvalid = 'opf.dateInvalid';
+
+  /// Identificador rotulado como ISBN cujo valor não é um ISBN válido; o
+  /// esquema é deduzido do valor (info).
+  static const String opfIsbnInvalid = 'opf.isbnInvalid';
+
+  /// `dc:language` inválido; sai de `languages`, o valor original vai na
+  /// mensagem (warning: afeta hifenização e fala).
+  static const String opfLanguageInvalid = 'opf.languageInvalid';
+
+  /// Nenhum `dc:language` válido; vale o `xml:lang` do `<package>` (info).
+  static const String opfLanguageFromPackage = 'opf.languageFromPackage';
+
+  /// Série do EPUB 3 e do Calibre com nomes ou posições divergentes; vale a
+  /// do EPUB 3 (info).
+  static const String opfSeriesConflict = 'opf.seriesConflict';
+
   /// Documento de navegação (`nav.xhtml`) malformado; navegação ignorada
   /// (warning).
   static const String navInvalid = 'nav.invalid';
