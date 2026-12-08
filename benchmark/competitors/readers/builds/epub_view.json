@@ -12,11 +12,13 @@
     "fragmentActivity": true
   },
   "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
   "ok": true,
   "reason": null,
-  "apk": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
-  "apkSha256": "f822ddc0b596ad01d656d7a0eedac6115334e8e24b44eab68f6ccc6f9c2cae50",
-  "durationS": 36.8,
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "3f98267dda184fd0a96614d3e0bf38fdd48ac09f794ab244c510d047fcaf443a",
+  "durationS": 43.0,
   "outOfTheBox": {
     "ok": false,
     "error": "flutter_html-3.0.0/lib/src/tree/styled_element.dart:31:17: Error: Method not found: 'matches'. (html 0.15.7 resolvido)",

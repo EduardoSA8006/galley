@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../config/campaign_config.dart';
 import '../paths.dart';
 import 'gradle_versions.dart';
 import 'native_dependencies.dart';
@@ -40,9 +41,15 @@ Future<Process> startProcess(
 /// (dart-lang/sdk#64917, `linearscan.cc UNREACHABLE`).
 const String dartAotBugReason = 'dart-aot-64917';
 
-/// Caminho do APK arm64 relativo ao host.
-const String arm64ApkPath =
-    'build/app/outputs/flutter-apk/app-arm64-v8a-release.apk';
+/// Caminho do APK do split de [targetPlatform] (ex.: `android-arm` →
+/// `app-armeabi-v7a-release.apk`) relativo ao host.
+String apkPathFor(String targetPlatform) {
+  final abi = targetPlatformAbis[targetPlatform];
+  if (abi == null) {
+    throw FormatException('targetPlatform desconhecido: "$targetPlatform"');
+  }
+  return 'build/app/outputs/flutter-apk/app-$abi-release.apk';
+}
 
 /// Resultado do build de um host (o que vai para `builds/<id>.json`).
 final class BuildResult {
@@ -52,6 +59,7 @@ final class BuildResult {
     required this.dart,
     required this.toolchain,
     required this.config,
+    required this.targetPlatform,
     required this.ok,
     required this.reason,
     required this.apk,
@@ -71,6 +79,9 @@ final class BuildResult {
   /// `unified` (configuração Android única da §7.2), `template` (outra) ou
   /// `unknown` (não deu para ler).
   final String config;
+
+  /// `--target-platform` do build (ex.: `android-arm`).
+  final String targetPlatform;
   final bool ok;
   final String? reason;
 
@@ -96,6 +107,8 @@ final class BuildResult {
       'dart': dart,
       'toolchain': toolchain?.toJson(),
       'config': config,
+      'targetPlatform': targetPlatform,
+      'abi': targetPlatformAbis[targetPlatform],
       'ok': ok,
       'reason': reason,
       'apk': apk,
@@ -112,7 +125,7 @@ final class BuildResult {
 }
 
 /// Compila o host em release (`flutter build apk --release --split-per-abi
-/// --target-platform android-arm64`) e grava o JSON do resultado em
+/// --target-platform` da campanha) e grava o JSON do resultado em
 /// `outDir` (e, só em falha, o `.log` com a saída inteira).
 ///
 /// [outDir] é `builds/` por padrão (o versionado); [hostPath] é a pasta do
@@ -128,9 +141,11 @@ Future<BuildResult> buildHost(
   required ProcessRunner run,
   String? outDir,
   String? hostPath,
+  required String targetPlatform,
   String flutterExe = 'flutter',
   List<String> nativeDependencies = const [],
 }) async {
+  final apkRel = apkPathFor(targetPlatform);
   final host = hostPath ?? hostDir(id);
   final out = outDir ?? buildsDir();
   Directory(out).createSync(recursive: true);
@@ -172,13 +187,13 @@ Future<BuildResult> buildHost(
   }
 
   if (reason == null) {
-    final build = await step('build', const [
+    final build = await step('build', [
       'build',
       'apk',
       '--release',
       '--split-per-abi',
       '--target-platform',
-      'android-arm64',
+      targetPlatform,
     ]);
     if (build.exitCode != 0) {
       reason = '${build.stdout}\n${build.stderr}'.contains('linearscan.cc')
@@ -191,12 +206,12 @@ Future<BuildResult> buildHost(
   String? apk;
   String? apkSha;
   if (reason == null) {
-    final f = File(p.join(host, arm64ApkPath));
+    final f = File(p.join(host, apkRel));
     if (f.existsSync()) {
-      apk = arm64ApkPath;
+      apk = apkRel;
       apkSha = sha256.convert(f.readAsBytesSync()).toString();
     } else {
-      reason = 'apk-ausente: $arm64ApkPath não foi gerado';
+      reason = 'apk-ausente: $apkRel não foi gerado';
     }
   }
 
@@ -226,6 +241,7 @@ Future<BuildResult> buildHost(
     dart: dartVersion,
     toolchain: toolchain,
     config: config,
+    targetPlatform: targetPlatform,
     ok: reason == null,
     reason: reason,
     apk: apk,

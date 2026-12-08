@@ -28,16 +28,22 @@ void main() {
       'assets/x': 50,
       'AndroidManifest.xml': 9,
     });
-    final s = measureApk(f);
+    final s = measureApk(f, abi: 'arm64-v8a');
     expect(s.libBytes, 1000);
     expect(s.dexBytes, 500);
     expect(s.assetsBytes, 50);
     expect(s.fileBytes, f.lengthSync());
   });
 
+  test('measureApk: lib é da ABI pedida (split armeabi-v7a)', () {
+    final f = zip({'lib/armeabi-v7a/libapp.so': 777, 'classes.dex': 1});
+    expect(measureApk(f, abi: 'armeabi-v7a').libBytes, 777);
+    expect(measureApk(f, abi: 'arm64-v8a').libBytes, 0);
+  });
+
   test('zip inválido → FormatException', () {
     final f = File('${tmp.path}/b.apk')..writeAsBytesSync([1, 2, 3]);
-    expect(() => measureApk(f), throwsFormatException);
+    expect(() => measureApk(f, abi: 'armeabi-v7a'), throwsFormatException);
   });
 
   test('parseDownloadSize', () {

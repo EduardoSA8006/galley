@@ -15,7 +15,7 @@ final class ApkSize {
 
   final int fileBytes;
 
-  /// `lib/arm64-v8a/`.
+  /// `lib/<abi>/` da ABI medida.
   final int libBytes;
 
   /// `classes*.dex`.
@@ -27,8 +27,8 @@ final class ApkSize {
 
 final _dexName = RegExp(r'^classes\d*\.dex$');
 
-/// Mede [apk] pelo diretório central. Zip inválido ou zip64 → [FormatException].
-ApkSize measureApk(File apk) {
+/// Mede [apk] (split da ABI [abi], ex.: `armeabi-v7a`) pelo diretório central. Zip inválido ou zip64 → [FormatException].
+ApkSize measureApk(File apk, {required String abi}) {
   final bytes = apk.readAsBytesSync();
   final data = ByteData.sublistView(bytes);
 
@@ -68,7 +68,7 @@ ApkSize measureApk(File apk) {
     final name = String.fromCharCodes(
       bytes.sublist(pos + 46, pos + 46 + nameLen),
     );
-    if (name.startsWith('lib/arm64-v8a/')) {
+    if (name.startsWith('lib/$abi/')) {
       lib += compressed;
     } else if (_dexName.hasMatch(name)) {
       dex += compressed;

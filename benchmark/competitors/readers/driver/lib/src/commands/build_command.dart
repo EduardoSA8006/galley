@@ -62,6 +62,7 @@ final class BuildCommand extends Command<int> {
         id,
         run: _runner,
         outDir: out,
+        targetPlatform: cfg.targetPlatform,
         nativeDependencies: native ?? const [],
       );
       if (r.ok) {

@@ -2,6 +2,11 @@
 # Os limiares ficam congelados no fim da Task 18 (commit junto com o
 # calibration.json); mudar depois disso exige `analyze --reason`.
 
+# ABI de build dos hosts (`flutter build apk --target-platform`): o A13 de
+# medição é userland 32 bits (abilist armeabi-v7a,armeabi), então os APKs são
+# arm32. Ausente = android-arm64. O cenário F compara estes APKs.
+targetPlatform: android-arm
+
 # `package` de cada host = online.eduardoalves.galleybench.<id>.
 readers:
   - id: galley

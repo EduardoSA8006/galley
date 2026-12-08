@@ -19,6 +19,17 @@ final RegExp readerIdPattern = RegExp(r'^[a-z][a-z0-9_]*$');
 /// Id válido de livro (vira nome de arquivo no aparelho).
 final RegExp bookIdPattern = RegExp(r'^[a-z0-9_-]+$');
 
+/// Plataformas de `flutter build apk --target-platform` aceitas e a ABI do
+/// split-per-abi correspondente.
+const Map<String, String> targetPlatformAbis = {
+  'android-arm': 'armeabi-v7a',
+  'android-arm64': 'arm64-v8a',
+  'android-x64': 'x86_64',
+};
+
+/// Plataforma de build quando o `campaign.yaml` não declara `targetPlatform`.
+const String defaultTargetPlatform = 'android-arm64';
+
 /// Id do host sem leitor (delta de APK, PSS de base, calibração).
 const String baselineHostId = 'baseline';
 
@@ -299,7 +310,14 @@ final class CampaignConfig {
     required this.thermal,
     required this.stats,
     required this.tools,
+    required this.targetPlatform,
   });
+
+  /// `--target-platform` do `build` (ex.: `android-arm` no A13 de 32 bits).
+  final String targetPlatform;
+
+  /// ABI do split-per-abi de [targetPlatform] (ex.: `armeabi-v7a`).
+  String get targetAbi => targetPlatformAbis[targetPlatform]!;
 
   final List<ReaderSpec> readers;
 
@@ -331,6 +349,14 @@ final class CampaignConfig {
       throw FormatException('YAML inválido: ${e.message}');
     }
     final root = _Node('', doc);
+    final targetPlatform =
+        root.stringOrNull('targetPlatform') ?? defaultTargetPlatform;
+    if (!targetPlatformAbis.containsKey(targetPlatform)) {
+      throw FormatException(
+        'targetPlatform: "$targetPlatform" inválido '
+        '(esperado ${targetPlatformAbis.keys.join(', ')})',
+      );
+    }
     final readers = <ReaderSpec>[];
     for (final n in root.list('readers')) {
       final id = n.string('id');
@@ -445,6 +471,7 @@ final class CampaignConfig {
     final tl = root.map('tools');
 
     return CampaignConfig._(
+      targetPlatform: targetPlatform,
       readers: List.unmodifiable(readers),
       hosts: Map.unmodifiable(hosts),
       books: List.unmodifiable(books),

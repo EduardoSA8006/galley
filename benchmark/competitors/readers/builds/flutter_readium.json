@@ -12,11 +12,13 @@
     "fragmentActivity": true
   },
   "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
   "ok": true,
   "reason": null,
-  "apk": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
-  "apkSha256": "1f5df874a11662da3437cc4334d485caf1e8d5d7f3e5c7249456f9d323d7b852",
-  "durationS": 103.7,
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "01a7771aed21341c5412ee675603545d46be12cbb8411e335fdf1f4a1355fc9a",
+  "durationS": 119.3,
   "nativeDependencies": {
     "org.readium.kotlin-toolkit": "3.4.0"
   }

@@ -67,7 +67,13 @@ void main() {
           ? Directory(builds).listSync().map((e) => e.path).toList()
           : <String>[];
 
-      final r = await buildHost('demo', run: fake, outDir: out, hostPath: host);
+      final r = await buildHost(
+        'demo',
+        run: fake,
+        outDir: out,
+        hostPath: host,
+        targetPlatform: 'android-arm',
+      );
 
       expect(r.ok, isFalse);
       expect(r.reason, 'dart-aot-64917');
@@ -79,7 +85,7 @@ void main() {
       ]);
       expect(
         calls.last,
-        containsAll(['--release', '--split-per-abi', 'android-arm64']),
+        containsAll(['--release', '--split-per-abi', 'android-arm']),
       );
 
       final json =
@@ -113,7 +119,7 @@ void main() {
       String? workingDirectory,
     }) async {
       if (args.first == 'build') {
-        final apk = File(p.join(host, arm64ApkPath))
+        final apk = File(p.join(host, apkPathFor('android-arm')))
           ..createSync(recursive: true);
         apk.writeAsBytesSync([1, 2, 3]);
       }
@@ -121,9 +127,15 @@ void main() {
     }
 
     File(p.join(out, 'demo.log')).createSync(recursive: true); // log velho
-    final r = await buildHost('demo', run: fake, outDir: out, hostPath: host);
+    final r = await buildHost(
+      'demo',
+      run: fake,
+      outDir: out,
+      hostPath: host,
+      targetPlatform: 'android-arm',
+    );
     expect(r.ok, isTrue);
-    expect(r.apk, arm64ApkPath);
+    expect(r.apk, apkPathFor('android-arm'));
     expect(r.apkSha256, hasLength(64));
     expect(File(p.join(out, 'demo.log')).existsSync(), isFalse);
     final json =
@@ -156,7 +168,7 @@ void main() {
             );
           }
           if (args.first == 'build') {
-            File(p.join(host, arm64ApkPath))
+            File(p.join(host, apkPathFor('android-arm')))
               ..createSync(recursive: true)
               ..writeAsBytesSync([1, 2, 3]);
           }
@@ -174,6 +186,7 @@ void main() {
         run: fake(calls),
         outDir: out,
         hostPath: host,
+        targetPlatform: 'android-arm',
         nativeDependencies: const [readium],
       );
       expect(r.ok, isTrue);
@@ -194,6 +207,7 @@ void main() {
         run: fake([], gradleExit: 1),
         outDir: out,
         hostPath: host,
+        targetPlatform: 'android-arm',
         nativeDependencies: const [readium],
       );
       expect(r.ok, isTrue);
@@ -204,7 +218,13 @@ void main() {
       'sem grupos declarados: Gradle não roda e o campo não aparece',
       () async {
         final calls = <List<String>>[];
-        await buildHost('demo', run: fake(calls), outDir: out, hostPath: host);
+        await buildHost(
+          'demo',
+          run: fake(calls),
+          outDir: out,
+          hostPath: host,
+          targetPlatform: 'android-arm',
+        );
         expect(calls.where((c) => c.first.endsWith('gradlew')), isEmpty);
         expect(json().containsKey('nativeDependencies'), isFalse);
       },
@@ -229,11 +249,52 @@ void main() {
         run: falha,
         outDir: out,
         hostPath: host,
+        targetPlatform: 'android-arm',
         nativeDependencies: const [readium],
       );
       expect(r.ok, isFalse);
       expect(calls.where((c) => c.first.endsWith('gradlew')), isEmpty);
     });
+  });
+
+  test('android-arm64: flags e APK do split arm64 e JSON com a ABI', () async {
+    final calls = <List<String>>[];
+    Future<ProcessResult> fake(
+      String exe,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      calls.add([exe, ...args]);
+      if (args.first == 'build') {
+        File(p.join(host, apkPathFor('android-arm64')))
+          ..createSync(recursive: true)
+          ..writeAsBytesSync([1]);
+      }
+      return ok();
+    }
+
+    final r = await buildHost(
+      'demo',
+      run: fake,
+      outDir: out,
+      hostPath: host,
+      targetPlatform: 'android-arm64',
+    );
+    expect(r.ok, isTrue);
+    expect(calls.last, containsAll(['--target-platform', 'android-arm64']));
+    expect(r.apk, endsWith('app-arm64-v8a-release.apk'));
+    final json =
+        jsonDecode(File(p.join(out, 'demo.json')).readAsStringSync()) as Map;
+    expect(json['targetPlatform'], 'android-arm64');
+    expect(json['abi'], 'arm64-v8a');
+  });
+
+  test('android-arm: split armeabi-v7a', () {
+    expect(
+      apkPathFor('android-arm'),
+      'build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk',
+    );
+    expect(() => apkPathFor('ios'), throwsFormatException);
   });
 
   test('falha comum de build ganha reason build:', () async {
@@ -248,7 +309,13 @@ void main() {
       return ok();
     }
 
-    final r = await buildHost('demo', run: fake, outDir: out, hostPath: host);
+    final r = await buildHost(
+      'demo',
+      run: fake,
+      outDir: out,
+      hostPath: host,
+      targetPlatform: 'android-arm',
+    );
     expect(r.ok, isFalse);
     expect(r.reason, startsWith('build: exit 1'));
   });
@@ -260,7 +327,7 @@ void main() {
       String? workingDirectory,
     }) async {
       if (args.first == 'build') {
-        File(p.join(host, arm64ApkPath))
+        File(p.join(host, apkPathFor('android-arm')))
           ..createSync(recursive: true)
           ..writeAsBytesSync([1]);
       }
@@ -275,7 +342,13 @@ void main() {
           'ok': false,
         }),
       );
-      await buildHost('demo', run: fake, outDir: out, hostPath: host);
+      await buildHost(
+        'demo',
+        run: fake,
+        outDir: out,
+        hostPath: host,
+        targetPlatform: 'android-arm',
+      );
       final j = jsonDecode(
         File(p.join(out, 'demo.json')).readAsStringSync(),
       ) as Map<String, Object?>;
@@ -285,7 +358,13 @@ void main() {
     });
 
     test('sem notas o JSON não ganha chaves extras', () async {
-      await buildHost('demo', run: fake, outDir: out, hostPath: host);
+      await buildHost(
+        'demo',
+        run: fake,
+        outDir: out,
+        hostPath: host,
+        targetPlatform: 'android-arm',
+      );
       final j = jsonDecode(
         File(p.join(out, 'demo.json')).readAsStringSync(),
       ) as Map<String, Object?>;

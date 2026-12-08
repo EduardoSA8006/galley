@@ -12,9 +12,11 @@
     "fragmentActivity": true
   },
   "config": "unified",
+  "targetPlatform": "android-arm",
+  "abi": "armeabi-v7a",
   "ok": true,
   "reason": null,
-  "apk": "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk",
-  "apkSha256": "da48bdcec36657a27baa79b5dca26e4298ca223ee0230b96c7f5656d6b095b8a",
-  "durationS": 33.3
+  "apk": "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk",
+  "apkSha256": "fc34390a239e2786464ba894ae4ca5e7f1308a332067120a23f2420601727bd9",
+  "durationS": 52.6
 }
