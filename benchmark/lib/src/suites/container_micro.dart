@@ -116,7 +116,8 @@ String _coverPage() =>
     '${'<!-- ${'x' * 60} -->\n' * 8}'
     '</body></html>\n';
 
-/// Página de ~64 KiB: texto longo e uma imagem com marca de capa no fim.
+/// Página de ~64 KiB: texto longo e uma imagem com marca de capa antes do texto
+/// (a regra 3b exige a marca e nenhum texto antes dela).
 String _bigCoverPage() {
   final text = StringBuffer();
   var i = 0;

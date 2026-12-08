@@ -15,6 +15,7 @@ import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/container/data/zip/zip_archive.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/container/domain/models/epub_cover.dart';
+import 'package:galley/src/features/container/domain/models/epub_info.dart';
 import 'package:galley/src/features/container/domain/models/manifest.dart';
 import 'package:galley/src/features/container/domain/models/opf_document.dart';
 
@@ -30,8 +31,14 @@ const String _userEpubsVariable = 'GALLEY_USER_EPUBS';
 /// têm nenhuma imagem (a capa deve ser `null`).
 const String _noCoverVariable = 'GALLEY_USER_EPUBS_NO_COVER';
 
-/// Corpus público baixado (na raiz do repositório, fora do git).
-const String _publicCorpusDirectory = '.corpus-cache';
+/// Liga o corpus público: o diretório com os EPUBs baixados (recursivo), ou
+/// `1` para usar `.corpus-cache/` na raiz do repositório (fora do git).
+/// Sem a variável o grupo é pulado, mesmo que o cache exista, para o
+/// `flutter test` não depender do estado local.
+const String _publicCorpusVariable = 'GALLEY_PUBLIC_CORPUS';
+
+/// Diretório padrão do corpus público.
+const String _defaultPublicCorpus = '.corpus-cache';
 
 List<File> _epubsUnder(String path) =>
     Directory(path)
@@ -45,14 +52,17 @@ void main() {
   final userDir = Platform.environment[_userEpubsVariable];
   final hasUserDir =
       userDir != null && userDir.isNotEmpty && Directory(userDir).existsSync();
-  final hasPublicCorpus = Directory(_publicCorpusDirectory).existsSync();
+  final publicValue = Platform.environment[_publicCorpusVariable] ?? '';
+  final publicDir = publicValue == '1' ? _defaultPublicCorpus : publicValue;
+  final hasPublicCorpus =
+      publicDir.isNotEmpty && Directory(publicDir).existsSync();
 
   group(
     'acervo do usuário',
     skip: hasUserDir ? false : '$_userEpubsVariable ausente',
     () {
       test(
-        '26/26 capas nos livros que têm capa, null nos sem imagem',
+        'todas as capas nos livros que têm capa, null nos sem imagem',
         () async {
           final noCover = (Platform.environment[_noCoverVariable] ?? '')
               .split(',')
@@ -90,10 +100,10 @@ void main() {
 
   group(
     'corpus público',
-    skip: hasPublicCorpus ? false : '$_publicCorpusDirectory ausente',
+    skip: hasPublicCorpus ? false : '$_publicCorpusVariable ausente',
     () {
       test('capa declarada não muda; heurística só em agregados', () async {
-        final books = _epubsUnder(_publicCorpusDirectory);
+        final books = _epubsUnder(publicDir);
         var withCoverImage = 0;
         var withDeclared = 0;
         var declaredKept = 0;
@@ -105,13 +115,14 @@ void main() {
         for (final file in books) {
           final bytes = await file.readAsBytes();
           final _Probe probe;
+          final EpubInfo info;
           try {
             probe = await _probe(bytes);
+            info = await EpubBook.readInfoFromBytes(bytes);
           } on Object {
             unreadable++;
             continue;
           }
-          final info = await EpubBook.readInfoFromBytes(bytes);
           final item = probe.declaredCoverImage;
           if (item != null) {
             withCoverImage++;
