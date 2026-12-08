@@ -1331,8 +1331,21 @@ Refatoração dos metadados EPUB (`feat/metadados`; spec em
   compara os bytes.
 - **D3. `EpubDate.precision` anulável:** `null` se e só se `value == null`.
 - **D4. JSON:** chaves e nomes de enum de fio escritos à mão (nunca
-  `.name`); `v` obrigatório na raiz e proibido no aninhado; enum desconhecido
-  lança `FormatException`; `EpubCoverImage` não tem JSON.
+  `.name`); `v` obrigatório na raiz; o `metadata` aninhado no `EpubInfo` não
+  o escreve e, se vier, o decodificador o ignora (não confere nem recusa);
+  enum desconhecido lança `FormatException`; `EpubCoverImage` não tem JSON.
+  Um leitor único (`domain/json/json_reader.dart`) aplica essas regras aos
+  dois documentos, e os erros saem com o caminho a partir da raiz
+  (`$.metadata.titles[0].text`).
+
+### Decisões fixadas na implementação
+
+- **`description` (Task 7):** vale o primeiro `dc:description` **não vazio**;
+  os demais vão para as metas cruas.
+- **`<meta>` sem `property` nem `name` (Task 7):** descartado, não entra nas
+  metas cruas.
+- **`v: 0` (Task 8):** recusado com `FormatException`; só `v` de 1 até a
+  versão atual do esquema é aceito.
 - **D5. `rawScheme`:** o `opf:scheme` como escrito; senão o valor do
   refinamento `identifier-type`, prefixado pelo `scheme` dele (ex.:
   `onix:codelist5:15`).
@@ -1376,16 +1389,12 @@ Refatoração dos metadados EPUB (`feat/metadados`; spec em
   ano isolado `0101` vira `null` (sentinela); faltam testes de ISBN-10
   inválido, prefixo 979 e `rawScheme` desconhecido; código morto em
   `identifier_view.dart`; teste de ISBN-10 com `X` circular.
-- **Sinopse:** PUA escapado em `description_text.dart`; o `catch` cobre só
-  `XmlException`.
-- **Série:** `calibre:series` repetido com o mesmo nome não funde; posição
-  `NaN`/`Infinity` quebra `==` (filtrar `isFinite`); Calibre homônimo de
-  coleção `set` vira série separada, sem `seriesConflict` (desvio da leitura
-  literal do §8.5-3, aceito para a série não sumir da página do livro).
-- **JSON:** `_Reader` de `info_json.dart` duplica o `_Obj` de
-  `metadata_json.dart` (regras do formato congelado em dois lugares); `v`
-  ignorado no metadata aninhado vs D4; o teste da cópia dos diagnósticos de
-  `book.info` não prova nada.
+- **Sinopse:** PUA literal em `description_text.dart` (usar `'\uE000'`/
+  `'\uE001'`). O `catch` amplo já existe (`_safeDescriptionText`).
+- **Série:** Calibre homônimo de coleção `set` vira série separada, sem
+  `seriesConflict` (desvio da leitura literal do §8.5-3, aceito para a série
+  não sumir da página do livro). `calibre:series` repetido e posição
+  `NaN`/`Infinity` foram corrigidos na Task 7.
 - **Capa:** o gate de abertura carrega o custo do passo 5 nos EPUB 2 sem capa
   declarada (acima); `shelf-300` roda ~113 ms por execução em tempo real (300
   aberturas por definição).
