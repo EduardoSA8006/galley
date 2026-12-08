@@ -920,10 +920,7 @@ final class ChapterPipeline {
   /// Idiomas de [spine] e o do livro.
   Future<Set<String>> languages(int spine) async {
     final c = await _load(spine, retain: false);
-    return documentLanguages(
-      c.document,
-      bookLanguage: _book.metadata.languages.firstOrNull,
-    );
+    return documentLanguages(c.document, bookLanguage: _book.metadata.language);
   }
 
   /// O elemento com `id` [id] em [spine], ou `null`.

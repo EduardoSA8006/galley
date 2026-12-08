@@ -610,7 +610,7 @@ class GalleyController extends ChangeNotifier
       paintFactory: _deps.paintFactory ?? const FlutterPaintParagraphFactory(),
       clock: clock,
       sink: _sink,
-      bookLanguage: book.metadata.languages.firstOrNull,
+      bookLanguage: book.metadata.language,
       colorGeneration: () => store.colorGeneration,
       config: () => _engine.shownLayoutConfig ?? paginator.config,
       paginatorFor: (fragment, noteConfig) => BookPaginator(
@@ -629,7 +629,7 @@ class GalleyController extends ChangeNotifier
         resources: source.resource,
         imageSizes: (paths, _) => source.imageSizes(paths.toList()),
         hyphenators: pool.lookup,
-        bookLanguage: book.metadata.languages.firstOrNull,
+        bookLanguage: book.metadata.language,
         direction: book.spine.direction,
         sink: _sink,
         clock: clock,
@@ -655,7 +655,7 @@ class GalleyController extends ChangeNotifier
         config: () => paginator.config,
         configOf: (g) => b.configs[g],
         direction: book.spine.direction,
-        bookLanguage: book.metadata.languages.firstOrNull,
+        bookLanguage: book.metadata.language,
         paginator: paginator,
         layoutChanges: scheduler.changes,
       ),
@@ -927,7 +927,7 @@ class GalleyController extends ChangeNotifier
       spine: spine,
       from: speechStartOffset(text.text, text.offsetOf(start)),
       options: options,
-      bookLanguage: b.book.metadata.languages.firstOrNull,
+      bookLanguage: b.book.metadata.language,
       closed: b.closed.future,
     );
   }
