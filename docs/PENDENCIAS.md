@@ -722,6 +722,9 @@ aqui se explica sozinho).
   pesa, se dá para baixar, se compensa; suspeita: catálogo de
   hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
   passa dele). **Até lá o job `size` noturno fica vermelho.**
+- Medida da beta 0.1.0 (2026-12-09, AGP 9.1.0 → 9.1.1 no exemplo e nos dois
+  apps de `benchmark/size/`): +3,06 MiB (3.211.572 bytes), igual antes e
+  depois da troca de AGP; continua acima do teto.
 
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
@@ -1412,138 +1415,159 @@ Refatoração dos metadados EPUB (`feat/metadados`; spec em
   declarada (acima); `shelf-300` roda ~113 ms por execução em tempo real (300
   aberturas por definição).
 - **Controller:** o teste de pt_br não afirma o idioma da frase do TTS.
-- **Exemplo (`example/`):** `Image.memory` sem `errorBuilder` (capa
-  corrompida lança no desenho); falta o teste do botão Ler desabilitado com
-  DRM.
 - **Fixtures:** os detalhes Standard Ebooks/Gutenberg só são testados com
   "abre sem erro".
-- **`tool/api_surface`:** falha local por `ChangeNotifier`/`ValueListenable`
-  com Flutter 3.50.1, também na base; a CI roda o passo só no 3.47.5.
-  Conferir no CI do PR.
 - **Quebra de API (§12):** `EpubMetadata` ganha o modelo tipado
   (`otherMeta` e `role` removidos); citar nos commits `!` e no PR.
 
+## Beta 0.1.0 — preparação para o pub.dev
+
+Pendências da branch `chore/beta-0.1.0` (spec
+`docs/superpowers/specs/2026-12-08-galley-beta-0-1-0-design.md`).
+
+### Medidas (verificação final, 2026-12-09)
+
+- **`flutter pub publish --dry-run`:** 0 avisos, 1 MB compactado (era 2 MB
+  antes de tirar `test/` do pacote).
+- **pana 0.23.19:** 150/160 (cheio em convenções, documentação, plataformas
+  e análise). Perda: 10 pontos em "Support up-to-date dependencies"
+  (`xml ^6.5.0` não aceita a 7.x), igual ao limiar do `publish-check`
+  (`--exit-code-threshold 10`).
+- **`dart doc --dry-run .`:** 0 avisos, 0 erros.
+- **`flutter pub downgrade` + `flutter analyze --fatal-infos`:** limpo
+  (`xml` 6.5.0).
+- **Âncoras:** os 146 títulos dos guias (`doc/en`, `doc/pt-BR`) têm no site o
+  mesmo `id` que o GitHub gera (conferido contra `gh api markdown` com
+  `context`); também "What's new?" → `whats-new` e "Example 1" + "Example"
+  repetido (`example-1`, `example`, `example-2`).
+
+### Limiar do pana e CI
+
+- **pana fixado em 0.23.19:** ao atualizar, remedir e ajustar o limiar e o
+  comentário no `ci.yml`.
+- **Limiar 10 = perda do `xml`:** baixar para 0 quando a migração para o
+  `xml` 7.x acontecer.
+- **A regra "dependências atualizadas" depende do tempo:** se uma dependência
+  ganhar versão maior, ou se o Flutter estável (não fixado no
+  `publish-check`) mudar o que o pana compara, o job fica vermelho sem
+  mudança nossa. Remedir e ajustar o limiar com comentário.
+- **`homepage` fora do ar** não custa pontos no pana 0.23.19 (só avisa); se
+  uma versão futura cobrar, entra no limiar com comentário.
+- **Testes de tempo frágeis sob CPU disputada:** `highlight_index` "5.000
+  marcações… < 50 ms" e `block_layout` "3.000 listas" falham com carga alta e
+  passam isolados (mesma família do `description_text` "200 KiB", acima).
+  Afrouxar os tetos ou levar as medidas para o benchmark.
+- **`tool/api_surface`:** `public_surface_test` só passa no Flutter 3.47.5
+  (`ChangeNotifier`/`ValueListenable` no 3.50.1); a CI roda o passo só no
+  3.47.5. Unificar a resolução de `lib/galley.dart` entre
+  `public_surface_test.dart` e `support/public_docs.dart` (duplicada de
+  propósito na beta, ruling A6).
+- **Guarda de português do dartdoc:** pega ~87% (a varredura manual cobriu o
+  resto na beta). Reforçar a lista de palavras portuguesas; "EPUB spec"
+  legítimo pode ser acusado e `dos`/`ela` colidem de leve com o inglês.
+
+### Documentação e site
+
+- **Mensagens das exceções em português:** o `message` das `GalleyException`
+  (e o `toString()`) segue em português para quem usa o pacote em inglês
+  (ex.: `opf_parser.dart`, "OPF não é um XML válido"). Traduzir as mensagens
+  públicas numa versão seguinte, com cuidado com testes que casam texto.
+- **Spec da beta §7.4 desatualizado:** diz "`ReaderEvent` e `ReaderState` são
+  `sealed`" e "`case _` sempre"; o código e o guia `stability` dizem
+  `ReaderStatus`, `ReaderEvent` e `GalleyException` `sealed`, `ReaderState`
+  `final class`, e `case _` só em `switch` que liste todos os subtipos
+  (ruling A4 e revisão da Task 16).
+- **Hifenização:** se os `.tex` mudarem (novo commit do hyph-utf8),
+  regenerar os literais de `third_party_notices.dart` e o `NOTICE`; o teste
+  de igualdade acusa a divergência.
+- **Gerador do site:** imagens de guia fora de `doc/logo/` viram link para
+  `blob/` no GitHub; copiá-las se aparecerem.
+- **Paridade de títulos:** só títulos ATX; aceitar setext se algum guia vier
+  a usá-los.
+- **Links depois do merge e com o site no ar:** conferir os links absolutos
+  do README, do README.pt-BR, do `example/README.md` e do CHANGELOG (hoje
+  404 até o merge: `CONTRIBUTING.md`, `NOTICE`, `README.pt-BR.md`,
+  `doc/en/README.md`, `doc/en/stability.md`, `doc/pt-BR/README.md` na
+  `main`; o site e o `pub.dev/packages/galley` ainda não respondem).
+
+### Exemplo
+
+- "Voltar" da barra superior do leitor (`reader_bars.dart`) usa
+  `context.pop()`; usar o mesmo `leaveReader` da tela de falha (pop ou
+  `go('/')`).
+- Sem teste de página do `ReaderFailed` sobre o leitor; `bookInfoProvider`
+  com o retry padrão do Riverpod.
+- `bookProvider` sem `autoDispose`; dois setters em sequência no listener de
+  settings (Task 23 do SP6).
+- O exemplo descarta o `ValueNotifier` da nota no `whenComplete` do pop,
+  antes de a folha terminar a animação de saída (hoje não quebra; padrão
+  frágil para um exemplo de referência).
+- O toque de nota é assíncrono (worker) e o exemplo não dá retorno entre o
+  toque e a folha (53 a 91 ms em `render/note-open*`, ver "SP7 — Recursos de
+  leitura").
+- `book.close()` no `dispose` pode lançar `CorruptArchiveException` sem
+  tratamento (padrão dos guias e do exemplo).
+
 ## Antes da primeira publicação no pub.dev
 
-- **Requisitos do pub.dev** (levantados em 2026-12-02; o nome `galley` estava
-  livre nessa data):
-  - **Dependências hospedadas:** `flutter pub publish` recusa dependência
-    normal por `git` ou `path`. Se a migração do `xml` 7.x for feita
-    dependendo de um commit git do dart-xml (porque a release ainda não saiu),
-    a publicação fica bloqueada até a versão com os PRs #222/#224/#225 sair no
-    pub.dev (a 7.2.0 saiu em 2026-12-04, então basta depender dela).
-  - **`description`:** entre 60 e 180 caracteres conta pontos. A atual tem 52
-    e está em português. Reescrever, de preferência em inglês, que é a língua
-    da busca do pub.dev. A identidade pública continua "EPUB" até o segundo
-    formato existir.
-  - **`topics`** no `pubspec.yaml` (ex.: `epub`, `ebook`, `reader`), para
-    aparecer nas buscas por tema.
-  - **Conferir antes:** `flutter pub publish --dry-run`, para ver o tamanho do
-    pacote (o `.pubignore` deve tirar corpus, caches do benchmark e fixtures
-    grandes; limite de 100 MB compactado) e os avisos.
-  - **Pub points (até 160):** API pública com dartdoc (mínimo de 20%, o ideal
-    é toda), `example/`, zero avisos de análise e formatação, dependências
-    atualizadas.
-  - **Editor:** decidir entre publicar pela conta pessoal ou por um *verified
-    publisher*, que exige um domínio verificado no Google Search Console.
-  - **Publicar é quase permanente:** não dá para apagar uma versão, só
-    retirá-la em até 7 dias ou marcar o pacote como descontinuado.
-  - **Opcional:** publicação automática pelo GitHub Actions com OIDC,
-    disparada por tag, sem token guardado.
+O que segue é do mantenedor ou ficou para depois da 0.1.0.
+
+- **Fica com o mantenedor** (ordem do spec da beta, §10):
+  - **DNS:** `CNAME galley` → `eduardosa8006.github.io` no domínio
+    `eduardoalves.online`.
+  - **GitHub Pages:** Settings → Pages, fonte "GitHub Actions", domínio
+    `galley.eduardoalves.online` com HTTPS obrigatório (e a regra de branch
+    do ambiente `github-pages`); conferir o primeiro deploy do `site.yml`.
+  - **`DOCS_SITE_LIVE=true`** quando
+    `https://galley.eduardoalves.online/docs/manifest.json` responder pelo
+    domínio próprio, com HTTPS.
+  - **Publisher:** verificação do domínio no Google Search Console e criação
+    do *verified publisher* no pub.dev.
+  - **Contato do código de conduta** (hoje o `CODE_OF_CONDUCT.md` aponta
+    para o GitHub do mantenedor).
+  - **Publicar**, com o site no ar (o pana confere o `homepage`): merge do
+    PR; `flutter pub publish` pela conta pessoal; transferir para o
+    publisher (aba Admin); tag `v0.1.0` e release no GitHub. Publicar é quase
+    permanente: não dá para apagar uma versão, só retirá-la em até 7 dias ou
+    marcar o pacote como descontinuado.
+  - **Repositório no GitHub:** descrição, topics e social preview
+    (`doc/logo/galley-social-preview.png`).
+- **Adiado para 0.2+ (aditivos):**
+  - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
+    corrente no sumário exige comparar `href` à mão);
+  - não há API para achar a chamada de nota nem os links de uma página (o
+    teste do exemplo varre `positionAt`/`rectsFor` por pixels; sugestão:
+    `controller.linksIn(page)` ou um auxiliar de teste);
+  - criar um destaque a partir da seleção exige montar o `Highlight` à mão
+    (sugestão: `ReaderSelection.toHighlight(id, style)`);
+  - o `GalleyNoteView` consome o toque fora de link, e o app não sabe do
+    "toque fora" para fechar o balão (sugestão: `onTapOutside`/`onDismiss`
+    ou um evento);
+  - `HighlightTapped` entrega só os `ids`: o app refaz a busca no próprio
+    estado e trata sobreposição e ids obsoletos;
+  - `fontFamily` genérica (`'serif'`) não verificada visualmente.
+- **Adiado (metadados do pacote e publicação):**
+  - **`xml` 7.x:** ver "Dependem de upstream". Ao migrar, depender da versão
+    hospedada (a 7.2.0 já tem os PRs #222/#224/#225): o pub.dev recusa
+    dependência por `git` ou `path`. Tira a perda de 10 pontos do pana.
+  - **`documentation:`** no `pubspec`
+    (`https://galley.eduardoalves.online/docs/en/`), numa versão seguinte,
+    com o site no ar.
+  - **`screenshots:`** quando houver captura do exemplo (PNG/WebP,
+    < 4 MB) com `description`.
+  - **Publicação automática** pelo GitHub Actions com OIDC, disparada por
+    tag, sem token guardado.
 - **Plano de publicação** (decisão do usuário, 2026-12-01):
   1. SP7 (concluído: 7a e 7b).
-  2. Publicar 0.x no pub.dev (ex.: 0.9.0) com a API marcada como pré-1.0,
-     dartdoc e guia de primeiros passos prontos.
+  2. Publicar a 0.1.0 no pub.dev, com a política de estabilidade 0.x
+     (guia `stability`), dartdoc e guias prontos (preparada na branch
+     `chore/beta-0.1.0`).
   3. Migrar o readlivra para validar a API em uso real, corrigindo os
      atritos com liberdade de quebrar compatibilidade.
   4. Fechamento da 1.0: comparação de render (FPS, abertura, memória)
      contra os concorrentes, de preferência em aparelho físico; decisão do
-     tamanho do APK; ajustes de API.
+     tamanho do APK; ajustes de API; o que congela na 1.0 e o que segue
+     `@experimental` (`PageOverlay`, `PageGeometry`).
   5. 1.0 com a API congelada e o gate contra concorrentes ligado (spec de
      arquitetura §6 e §8: 1.0 = SP1–7 com os benchmarks verdes para texto
      corrido).
-
-  Motivo: a 1.0 congela a API e liga o gate, e o único uso real até agora
-  (o app de exemplo) achou 5 atritos (mais 3 na revisão final, abaixo).
-  Falta definir semver e changelog.
-- **Política de estabilidade da API:** o que congela na 1.0 e o que segue
-  `@experimental`. Desde a 7a, `GalleyController.positionAt` e `rectsFor`
-  são estáveis (a seleção do próprio Galley os usa, com a geometria pelo
-  `SourceMap` testada). `PageOverlay` e `PageGeometry` seguem
-  `@experimental` até o readlivra provar a forma deles (passo 3 do plano
-  acima): com seleção e marcações pintadas pelo Galley, a camada virou ponto
-  de extensão para casos raros. Decidir também os eventos: `ReaderEvent` é
-  `sealed`, então um evento novo depois da 1.0 quebra os `switch`
-  exaustivos dos apps (só em versão major, ou documentar o uso de `_`).
-- **Atritos achados pelo app de exemplo (Task 23)**, resolver documentando ou
-  mudando a API:
-  - unidades das preferências confusas: `paragraphSpacing` e `letterSpacing`
-    em em; `fontSize` é fator em "ajustar" e px em "forçar";
-  - testar com o worker real sob o relógio falso do `testWidgets` trava o
-    `pump` (o `SchedulerFrameDriver` reagenda timers de duração zero e espera
-    o worker): expor relógio/driver injetável ou documentar o uso do
-    `LiveTestWidgetsFlutterBinding`;
-  - `next()`/`goToSpine()` só completam com quadros (aguardar dentro de
-    `runAsync` trava): documentar ou rever;
-  - `NavPoint` sem identidade de "entrada atual" (destacar o capítulo
-    corrente no sumário exige comparar `href` à mão);
-  - `fontFamily` genérica (`'serif'`) não verificada visualmente;
-  - `open` completa logo se o `GalleyReader` ainda não mediu a área: um
-    `await controller.open(...)` antes de montar o widget não quer dizer
-    "pronto", e as falhas chegam só por `ReaderFailed` (está no dartdoc, não
-    no README);
-  - `GalleyLayout` não tem `copyWith` (o README do exemplo contorna), e
-    `ReaderPreferences` tem;
-  - o app de exemplo não trata `ReaderOpening` nem `ReaderFailed`: um EPUB
-    inválido deixa a tela vazia, e a referência do readlivra não mostra o
-    caminho de erro (uma faixa simples em `reader_page.dart` basta).
-- **Atritos para a 1.0** (app de exemplo da 7a, revisão da Task 18),
-  resolver documentando ou mudando a API:
-  - não há API para achar a chamada de nota nem os links de uma página: o
-    teste do exemplo varre `positionAt`/`rectsFor` por pixels e escolhe a
-    menor caixa (sugestão: `controller.linksIn(page)` ou um auxiliar de
-    teste);
-  - o `GalleyNoteView` consome o toque fora de link, então o app não sabe
-    do "toque fora" para fechar o balão; só funciona com rota modal
-    (sugestão: `onTapOutside`/`onDismiss` no widget, ou um evento);
-  - criar um destaque a partir da seleção exige montar o `Highlight` à mão
-    (id, início, fim, estilo) e guardar o texto à parte (sugestão:
-    `ReaderSelection.toHighlight(id, style)`);
-  - `HighlightTapped` entrega só os `ids`: o app refaz a busca no próprio
-    estado e trata sobreposição e ids obsoletos;
-  - `controller.highlights` só aceita a lista inteira, então o app
-    reconstrói a lista a cada mudança; o padrão merece estar documentado;
-  - o espaço de coordenadas do `anchorRect` (o mesmo `Stack` do
-    `GalleyReader`) só está dito no exemplo, não no dartdoc da API;
-  - o toque de nota é assíncrono (worker) e o exemplo não dá retorno entre
-    o toque e a folha (latência em `render/note-open` e
-    `render/note-open-other-file`: 53 a 91 ms, ver "SP7 — Recursos de
-    leitura");
-  - o exemplo descarta o `ValueNotifier` da nota no `whenComplete` do pop,
-    antes de a folha terminar a animação de saída (hoje não quebra; padrão
-    frágil para um exemplo de referência).
-- **Documentação:** dartdoc completo da API pública, guia de primeiros passos
-  e seção de limitações conhecidas.
-- **Contribuição:** `CONTRIBUTING`, código de conduta e templates de issue e
-  de PR.
-- `goToSpine` e `goToTocEntry` sem teste no `public_usage_test`.
-- App de exemplo (Task 23): `bookProvider` sem `autoDispose`; dois setters em
-  sequência no listener de settings.
-- Forma da API pública: sealed, códigos de diagnóstico,
-  `DrmProtectedException.algorithms`, nome `diagnostics`.
-- Idioma do README (adiado).
-- Atualizar o Flutter local (3.47.5) e conferir a versão mínima no `pubspec`.
-- Avisos dos padrões de hifenização embutidos
-  (`lib/src/features/layout/data/hyphenation/`, origem e textos em
-  `ORIGEM.md`):
-  - **pt (BSD 3-clause):** a redistribuição em binário exige reproduzir o
-    aviso de copyright, a lista de condições e o aviso de isenção "na
-    documentação e/ou outros materiais da distribuição". Incluir no pacote
-    um `NOTICE` (ou seção do README/LICENSE) com o texto completo, e dizer
-    aos apps que o repassem na tela de licenças (ou registrá-lo no
-    `LicenseRegistry` do Flutter).
-  - **en-us:** a licença pede que o aviso de copyright e o próprio aviso
-    sejam preservados; já viajam intactos na string embutida, mas devem
-    constar também no `NOTICE`.
-  - es, fr e de-1996 (MIT): o aviso de copyright e a permissão "incluídos em
-    todas as cópias" — entram no mesmo `NOTICE`.
