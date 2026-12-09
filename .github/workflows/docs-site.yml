@@ -1,0 +1,89 @@
+name: docs-site
+
+# Confere se o site publicado (manifesto em
+# https://galley.eduardoalves.online/docs/manifest.json) é igual ao `doc/`.
+# Liga/desliga pela variável de repositório `DOCS_SITE_LIVE`:
+#   - ausente ou `false` (antes do primeiro deploy ou do DNS): códigos 1 e 2
+#     só avisam e o job passa;
+#   - `true`: no agendado e no manual, códigos 1 e 2 falham o job (o GitHub
+#     notifica a falha do agendado).
+# Em `pull_request` os códigos 1 e 2 sempre só avisam: um PR que muda `doc/`
+# diverge do site por definição. O gatilho de PR existe para validar o próprio
+# workflow e o `docs_check` antes do merge.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/docs-site.yml
+      - tool/docs_check/**
+
+permissions:
+  contents: read
+
+jobs:
+  remote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Histórico completo: o `docs_check --remote` usa `git merge-base` para
+      # saber se o commit publicado é ancestral do HEAD.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - name: Dependências do docs_check
+        working-directory: tool/docs_check
+        run: dart pub get
+      # Saída do `docs_check --remote`: 0 = igual; 1 = divergente;
+      # 2 = site ou manifesto indisponível. Outro código (uso errado, erro
+      # da ferramenta) sempre falha.
+      - name: Conferir o site publicado
+        working-directory: tool/docs_check
+        shell: bash
+        env:
+          DOCS_SITE_LIVE: ${{ vars.DOCS_SITE_LIVE }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          rc=0
+          dart run docs_check --remote > "$RUNNER_TEMP/remote.txt" 2>&1 || rc=$?
+          # A saída repete dados vindos do site: no log, sem interpretar
+          # comandos de workflow.
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          cat "$RUNNER_TEMP/remote.txt"
+          echo "::$token::"
+          if [ "$rc" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$rc" -ne 1 ] && [ "$rc" -ne 2 ]; then
+            echo "::error::docs_check --remote saiu com $rc"
+            exit "$rc"
+          fi
+          # Saída na anotação, com quebras de linha codificadas e sem as
+          # linhas de compilação do `dart run`.
+          detail=$({ grep -v -E '^(Building package executable|Built )' "$RUNNER_TEMP/remote.txt" || true; } \
+            | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}')
+          strict=false
+          if [ "$DOCS_SITE_LIVE" = 'true' ] && [ "$EVENT_NAME" != 'pull_request' ]; then
+            strict=true
+          fi
+          if [ "$rc" -eq 2 ]; then
+            if [ "$strict" = true ]; then
+              echo "::error::site ou manifesto indisponível%0A$detail"
+              exit 2
+            fi
+            echo "::warning::site ainda não publicado%0A$detail"
+            exit 0
+          fi
+          if [ "$strict" = true ]; then
+            echo "::error::o site diverge de doc/%0A$detail"
+            exit 1
+          fi
+          echo "::warning::o site diverge de doc/%0A$detail"
+          exit 0

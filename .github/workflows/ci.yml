@@ -81,6 +81,71 @@ jobs:
           dart analyze --fatal-infos
           dart test
 
+  # Prontidão para o pub.dev: o `dry-run` do publish e a pontuação do pana.
+  publish-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter pub publish --dry-run
+      # Versão fixa: um pana novo pode mudar a pontuação e deixar o CI
+      # vermelho sem mudança nossa. Atualizar de propósito, remedindo a perda.
+      - run: dart pub global activate pana 0.23.19
+      # Limiar = perda aceita, em pontos (pana 0.23.19, medida em 150/160):
+      #   - 10: "Support up-to-date dependencies" — `xml ^6.5.0` não aceita a
+      #     7.x (migração adiada até o Flutter estável trazer o Dart que a
+      #     7.2.0 exige).
+      # O `homepage` ainda fora do ar (site antes do DNS) só gera aviso no
+      # item do pubspec, sem custar pontos. Qualquer perda nova acima de 10
+      # falha o job (o pana sai com 127).
+      - name: pana (relatório no resumo do job)
+        shell: bash
+        run: |
+          rc=0
+          dart pub global run pana --no-warning --exit-code-threshold 10 . \
+            > "$RUNNER_TEMP/pana.md" || rc=$?
+          cat "$RUNNER_TEMP/pana.md"
+          { echo '# pana'; cat "$RUNNER_TEMP/pana.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+  # Documentação: paridade en × pt-BR, trechos, análise de `doc/snippets/`,
+  # ferramentas `docs_check` e `site`. O site só é gerado, para pegar quebra
+  # do gerador antes do merge; quem publica é o `site.yml`.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos doc/snippets
+      - name: docs_check (modo local)
+        working-directory: tool/docs_check
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+          dart run docs_check
+      - name: Gerar o site (sem publicar)
+        working-directory: tool/site
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+          dart run site --commit "$GITHUB_SHA" --out ../../build/site
+
   # Testes pesados (tag `heavy`), isolados dos jobs comuns: livro sintético
   # de 300 MiB, fuzz de estilos extremos (1.000 documentos, ~13 min numa
   # máquina local livre) e fuzz da revisão da Task 11 (4 sementes × 150,
