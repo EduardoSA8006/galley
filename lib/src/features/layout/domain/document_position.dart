@@ -65,7 +65,9 @@ final class DocumentPosition implements Comparable<DocumentPosition> {
   DocumentPosition withHref(String? href) =>
       DocumentPosition(spineIndex, node, offset, href: href);
 
-  /// Stable, versioned JSON form (`v: 1`).
+  /// Versioned JSON form (`v: 1`). Later versions of Galley still read it and
+  /// keep the chapter; the exact place within the chapter may shift if a
+  /// version changes how documents are read, which the changelog announces.
   Map<String, Object?> toJson() => {
     'v': jsonVersion,
     'spine': spineIndex,
