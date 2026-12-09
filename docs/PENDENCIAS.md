@@ -74,6 +74,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
+- **Repouso adaptativo no comparativo de leitores**
+  (`benchmark/competitors/readers/`, `doctor --rest-minutes`): hoje a
+  temperatura de repouso de cada sessão é medida em 10 min fixos. Trocar por
+  espera até estabilizar (ex.: variação < 0,3 °C em 2 min), com mínimo curto
+  e teto de 10 min — com o aparelho já frio a espera cai para 2–3 min. O
+  parâmetro entra no `thresholdsSha256`, então só vale para uma campanha nova
+  (congelamento novo), não no meio de uma.
 - **Comparativo de leitores sem nada fixo do Galaxy A13**
   (`benchmark/competitors/readers/`), para colaboradores medirem com o
   aparelho Android que tiverem: ler do aparelho conectado o modelo, a
