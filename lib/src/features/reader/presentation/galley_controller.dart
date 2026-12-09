@@ -48,6 +48,7 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reader/presentation/speech/sentence_reader.dart';
+import 'package:galley/src/features/reader/presentation/third_party_licenses.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
 import 'package:galley/src/features/reading/domain/highlight_colors.dart';
@@ -300,6 +301,9 @@ class GalleyController extends ChangeNotifier
   }) : _sink = LimitedDiagnosticSink(
          _SafeSink(diagnostics ?? const NullDiagnosticSink()),
        ) {
+    // Avisos de terceiros na tela de licenças: só a partir do primeiro
+    // controller, uma vez por isolate (guarda estática).
+    registerThirdPartyLicenses();
     _preferences = sanitizePreferences(preferences, _sink);
     _engine = ReaderEngine(
       onViewport: _attachViewport,
