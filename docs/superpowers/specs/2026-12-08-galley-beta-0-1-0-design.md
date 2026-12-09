@@ -1,7 +1,7 @@
 # Galley — Preparação da beta 0.1.0 para o pub.dev
 
 - **Data:** 2026-12-08
-- **Status:** rascunho para aprovação
+- **Status:** aprovado em 2026-12-09
 - **Documento pai:** `2026-11-24-galley-arquitetura-design.md`; segue `2026-12-08-galley-metadados-design.md` (PR #12).
 - **Insumos:** `docs/PENDENCIAS.md` §"Antes da primeira publicação no pub.dev" e §"Beta 0.1.0 — metadados do livro"; levantamento do repositório nesta data (números abaixo).
 - **Entrega:** uma branch `chore/beta-0.1.0`, empilhada sobre `feat/metadados` (PR #12) e rebaseada na `main` quando o #12 entrar **[R]**; um PR único **[U]**, executado por subagentes em ondas paralelas **[U]**.
