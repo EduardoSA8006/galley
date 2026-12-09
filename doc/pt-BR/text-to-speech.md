@@ -43,7 +43,7 @@ Se o usuário virar a página durante a fala, o leitor não o puxa de volta; o p
 
 - `sentencesFrom` lança `BookClosedException` sem livro aberto (ou depois do `dispose` do controller) e `InvalidPositionException` para uma posição fora do spine.
 - `next` lança `BookClosedException` se o livro fechar durante a leitura.
-- Se um capítulo não carregar, `next` lança esse erro e fica no capítulo; chamar de novo tenta outra vez. Para pular o capítulo, crie um leitor novo a partir de uma posição depois dele.
+- Se um capítulo não carregar, o erro é lançado pelo `sentencesFrom` (no capítulo de partida) ou pelo `next`. O `next` fica no capítulo, e chamar de novo tenta outra vez; para pular o capítulo, crie um leitor novo a partir de uma posição depois dele.
 
 ## O que é lido
 

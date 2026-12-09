@@ -79,7 +79,7 @@ EpubInfo? decodeInfo(String saved) {
 
 - The JSON has `v: 1` at the root. This format is stable: later versions of Galley read it (see [API stability](stability.md)). `fromJson(toJson(info))` equals `info`.
 - `toJson` leaves out the cover bytes (`coverImage`) and the `diagnostics`; keep the cover image in your app's own storage.
-- `fromJson` throws `FormatException` for invalid data, a missing or unknown version, or an unknown enum value. It is the only exception in the package that is not a `GalleyException` (see [Diagnostics and errors](diagnostics-and-errors.md)).
+- `fromJson` throws `FormatException` for invalid data, a missing or unknown version, or an unknown enum value. It is the only documented exception in the package that is not a `GalleyException` (see [Diagnostics and errors](diagnostics-and-errors.md)).
 - `EpubMetadata` has the same `toJson` and `fromJson`.
 
 ## The book's key

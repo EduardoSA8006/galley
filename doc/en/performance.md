@@ -8,7 +8,7 @@ Galley aims to spend at most 4 ms of work per frame on the UI isolate. Layout an
 
 ## The worker
 
-Each open book has its own long-lived worker isolate. It reads the chapter files, matches the CSS, computes the styles and builds the layout boxes; the UI isolate receives them and lays out and paints the pages, in slices.
+Each book open in a `GalleyController` has its own long-lived worker isolate. It reads the chapter files, matches the CSS, computes the styles and builds the layout boxes; the UI isolate receives them and lays out and paints the pages, in slices.
 
 - Prefer `EpubBook.open(path)` for large books: the worker reopens the file by its path. With `EpubBook.fromBytes`, the worker gets its own copy of the bytes, sent in 4 MiB pieces.
 - The hyphenation patterns of a language are built once per process, off the UI isolate, the first time a book needs them.

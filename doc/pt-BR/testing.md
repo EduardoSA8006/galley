@@ -6,7 +6,7 @@
 
 O `testWidgets` roda num relógio falso: timers e futures só andam quando o teste bombeia quadros (`pump`). O leitor do Galley depende de coisas fora desse relógio, como o isolate do worker e a leitura de arquivos. Um teste que só espera `controller.open` ou `controller.next` fica aguardando uma resposta que nunca chega, e trava.
 
-São precisas duas coisas:
+São necessárias duas coisas:
 
 - rodar o que mexe com arquivos ou com o worker dentro de `tester.runAsync`, que usa o relógio real;
 - bombear quadros enquanto espera: `next` e `goToSpine`, por exemplo, só completam com quadros bombeados.

@@ -43,7 +43,7 @@ If the user turns the page during speech, the reader does not pull them back; th
 
 - `sentencesFrom` throws `BookClosedException` without an open book (or after `dispose` of the controller) and `InvalidPositionException` for a position outside the spine.
 - `next` throws `BookClosedException` if the book closes during reading.
-- If a chapter fails to load, `next` throws that error and stays on the chapter; calling it again retries. To skip the chapter, create a new reader from a position after it.
+- If a chapter fails to load, the error is thrown by `sentencesFrom` (for the starting chapter) or by `next`. `next` stays on the chapter, and calling it again retries; to skip the chapter, create a new reader from a position after it.
 
 ## What is read
 

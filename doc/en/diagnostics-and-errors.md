@@ -20,7 +20,7 @@ Galley tells apart two kinds of problems:
 | `CorruptArchiveException` | Any other failure reading the file. |
 | `ResourceNotFoundException` | `book.resource` was asked for a path that is not in the book. |
 | `BookClosedException` | The book was used after `close`. |
-| `WorkerFailedException` | The layout worker failed; `fatal` says whether the reader is lost or only one chapter. |
+| `WorkerFailedException` | The layout worker failed; `fatal` says whether the reader became unusable or only one chapter was lost. |
 | `InvalidPositionException` | The position does not exist in the book. |
 
 `EpubBook.open`, `EpubBook.fromBytes` and `EpubBook.readInfo` throw:
@@ -44,7 +44,9 @@ Future<EpubBook?> openOrExplain(
 }
 ```
 
-Once the book is in a `GalleyController`, failures no longer throw:
+`GalleyException` is `sealed` and may gain subtypes in a minor version; the `_` branch above covers them (see [API stability](stability.md)).
+
+Once the book is in a `GalleyController`, most failures no longer throw:
 
 - `controller.open` never throws; a failure arrives in the state as `ReaderFailed` (see [Reading](reading.md)).
 - A search reports its errors to `onError` of `results` and to `done` (see [Search](search.md)).

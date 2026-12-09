@@ -8,7 +8,7 @@ O Galley procura gastar no máximo 4 ms de trabalho por quadro no isolate da int
 
 ## O worker
 
-Cada livro aberto tem o seu próprio isolate de longa duração, o worker. Ele lê os arquivos dos capítulos, casa o CSS, calcula os estilos e monta as caixas de layout; o isolate da interface as recebe e pagina e pinta as páginas, em fatias.
+Cada livro aberto num `GalleyController` tem o seu próprio isolate de longa duração, o worker. Ele lê os arquivos dos capítulos, casa o CSS, calcula os estilos e monta as caixas de layout; o isolate da interface as recebe e pagina e pinta as páginas, em fatias.
 
 - Prefira `EpubBook.open(path)` para livros grandes: o worker reabre o arquivo pelo caminho. Com `EpubBook.fromBytes`, o worker recebe uma cópia própria dos bytes, enviada em pedaços de 4 MiB.
 - Os padrões de hifenização de um idioma são montados uma vez por processo, fora do isolate da interface, na primeira vez que um livro precisa deles.
@@ -16,7 +16,7 @@ Cada livro aberto tem o seu próprio isolate de longa duração, o worker. Ele l
 
 ## Apps Linux
 
-Por padrão, o embedder GTK do Flutter roda a interface na thread da plataforma, e o desenho da janela custa de 8 a 95 ms por quadro. Isso aparece como travadas em qualquer app, não só no Galley. No `linux/runner/my_application.cc` do app, logo depois do `fl_dart_project_new()`, peça uma thread própria para a interface:
+Por padrão, o embedder GTK do Flutter roda a interface na thread da plataforma, e o desenho da janela custa de 8 a 95 ms por quadro. Isso aparece como engasgos em qualquer app, não só no Galley. No `linux/runner/my_application.cc` do app, logo depois do `fl_dart_project_new()`, peça uma thread própria para a interface:
 
 ```c
 fl_dart_project_set_ui_thread_policy(
