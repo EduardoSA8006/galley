@@ -1,37 +1,38 @@
-/// Transições de página plugáveis do modo paginado (SP6 §8.4; Task 18): a
-/// vista entrega a página que sai, a que entra, a direção e o progresso; a
-/// transição devolve os widgets compostos. De fábrica: [PageTransitions.slide]
-/// (padrão), [PageTransitions.fade] e [PageTransitions.none]; o curl do app
-/// é uma [PageTransition] própria.
+/// Pluggable page transitions for the paged mode: the view hands over the
+/// outgoing page, the incoming page, the direction and the progress, and the
+/// transition returns the composed widgets. Built in: [PageTransitions.slide]
+/// (the default), [PageTransitions.fade] and [PageTransitions.none]; an
+/// app-specific effect is a custom [PageTransition].
 library;
 
 import 'package:flutter/widgets.dart';
 
-/// Direção **na tela** de uma virada: [forward] é a de um livro `ltr` indo
-/// para a página seguinte (o conteúdo anda para a esquerda; a página nova
-/// vem da direita); [backward], a oposta. Num livro `rtl` a direção já
-/// chega trocada: a página seguinte é [backward].
+/// The **on-screen** direction of a page turn: [forward] is that of an `ltr`
+/// book going to the next page (the content moves left and the new page
+/// comes from the right); [backward] is the opposite. In an `rtl` book the
+/// direction arrives already swapped: the next page is [backward].
 enum PageTurnDirection {
-  /// O conteúdo anda para a esquerda (a nova vem da direita).
+  /// The content moves left (the new page comes from the right).
   forward,
 
-  /// O conteúdo anda para a direita (a nova vem da esquerda).
+  /// The content moves right (the new page comes from the left).
   backward,
 }
 
-/// Uma transição de página: compõe a página que sai ([outgoing]) e a que
-/// entra ([incoming]) num [progress] de 0 (só a que sai) a 1 (só a que
-/// entra).
+/// A page transition: composes the outgoing page ([outgoing]) and the
+/// incoming page ([incoming]) at a [progress] from 0 (only the outgoing
+/// page) to 1 (only the incoming page).
 ///
-/// As duas ocupam a área inteira do leitor (no lado a lado, o par). O
-/// [build] é chamado a cada quadro do arraste e da animação: deve ser
-/// barato (as páginas já são `Picture` gravados) e não lançar.
+/// Both fill the whole reader area (in a side-by-side spread, the pair).
+/// [build] is called on every frame of the drag and of the animation: it
+/// must be cheap (the pages are already recorded `Picture`s) and must not
+/// throw.
 abstract class PageTransition {
-  /// Transição constante.
+  /// Creates a transition (constant constructor for subclasses).
   const PageTransition();
 
-  /// Compõe a virada em [progress] (em `[0, 1]`) na [direction] (já
-  /// trocada em `rtl`).
+  /// Composes the turn at [progress] (in `[0, 1]`) in the given [direction]
+  /// (already swapped for `rtl`).
   Widget build(
     BuildContext context, {
     required Widget outgoing,
@@ -41,16 +42,17 @@ abstract class PageTransition {
   });
 }
 
-/// As transições de fábrica.
+/// The built-in page transitions.
 abstract final class PageTransitions {
-  /// A página acompanha o dedo e a nova entra pelo lado (padrão).
+  /// The page follows the finger and the new page slides in from the side
+  /// (the default).
   static const PageTransition slide = _SlideTransition();
 
-  /// A nova aparece por cima da antiga, opacidade = progresso.
+  /// The new page fades in over the old one; opacity equals progress.
   static const PageTransition fade = _FadeTransition();
 
-  /// Troca seca: a nova só aparece com a virada completa (a vista não
-  /// anima: troca num quadro).
+  /// A hard cut: the new page appears only once the turn is complete (the
+  /// view does not animate and swaps in a single frame).
   static const PageTransition none = _NoTransition();
 }
 
@@ -117,17 +119,18 @@ final class _NoTransition extends PageTransition {
 /// [v] em `[0, 1]` (não finito → 0).
 double _unit(double v) => v.isFinite ? v.clamp(0.0, 1.0) : 0.0;
 
-/// As zonas de toque nas bordas do modo paginado: uma faixa de [fraction]
-/// da largura em cada lado vira a página (a da esquerda volta e a da
-/// direita avança; em `rtl`, o contrário); o centro e tudo fora das faixas
-/// chegam ao `onTap` do app.
+/// The edge tap zones of the paged mode: a strip of [fraction] of the width
+/// on each side turns the page (the left one goes back and the right one
+/// goes forward; in `rtl`, the opposite); the center and everything outside
+/// the strips reaches the app's `onTap`.
 @immutable
 final class EdgeTapZones {
-  /// Zonas com [fraction] da largura de cada lado (em `[0, 0,5]`).
+  /// Creates zones taking [fraction] of the width on each side, in
+  /// `[0, 0.5]`.
   const EdgeTapZones({this.fraction = 0.28})
     : assert(fraction >= 0 && fraction <= 0.5, 'fraction fora de [0, 0,5]');
 
-  /// Fração da largura de cada faixa.
+  /// The fraction of the width taken by each strip.
   final double fraction;
 
   @override

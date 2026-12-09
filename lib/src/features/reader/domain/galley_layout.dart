@@ -1,7 +1,5 @@
-/// O layout que o app escolhe para o leitor (spec §8.2): modo, margens,
-/// espaço entre as páginas do lado a lado e fontes de reserva. A conversão
-/// para a configuração interna do paginador ([layoutConfigOf]) não faz
-/// parte da API pública (preflight A1).
+/// The layout the app chooses for the reader: mode, margins, the gap between
+/// the two pages of a spread, and fallback fonts.
 library;
 
 import 'package:galley/src/features/layout/domain/geometry.dart';
@@ -9,10 +7,13 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:meta/meta.dart';
 
-/// Layout do leitor.
+/// The reader's layout: reading mode, page margins, spread gap and fallback
+/// fonts.
+///
+/// Immutable; use [copyWith] to derive a variant.
 @immutable
 final class GalleyLayout {
-  /// Cria o layout.
+  /// Creates the layout.
   const GalleyLayout({
     this.mode = ReadingMode.singlePage,
     this.margins = const PageInsets.all(24),
@@ -20,16 +21,16 @@ final class GalleyLayout {
     this.fallbackFamilies = const [],
   });
 
-  /// Modo de leitura.
+  /// The reading mode.
   final ReadingMode mode;
 
-  /// Margens de cada página.
+  /// The margins of each page.
   final PageInsets margins;
 
-  /// Espaço entre as duas páginas do lado a lado.
+  /// The gap between the two pages of a side-by-side spread.
   final double spreadGap;
 
-  /// Famílias de fonte de reserva, acrescentadas ao fim de toda lista.
+  /// Fallback font families, appended to the end of every font list.
   final List<String> fallbackFamilies;
 
   /// Returns a copy of this layout with the given fields replaced; the

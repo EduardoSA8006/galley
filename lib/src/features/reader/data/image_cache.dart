@@ -1,4 +1,4 @@
-/// Imagens decodificadas no tamanho de destino, com gancho do app e cache.
+/// Images decoded at their target size, with an app hook and a cache.
 library;
 
 import 'dart:async';
@@ -24,15 +24,21 @@ const int kMaxDecodeSide = 4096;
 /// Flutter tenta e o resultado tardio do gancho é descartado.
 const Duration kImageDecoderTimeout = Duration(seconds: 10);
 
-/// Gancho do app para formatos que o Flutter não decodifica (ex.: AVIF).
+/// An app-provided hook for image formats that Flutter cannot decode (for
+/// example AVIF).
+///
+/// Pass an implementation as `GalleyController(imageDecoder: ...)`. It is
+/// consulted before Flutter's own decoder and gets at most 10 seconds per
+/// image.
 abstract interface class GalleyImageDecoder {
-  /// Se este gancho trata [mediaType]; só esses tipos chegam a [decode].
+  /// Whether this hook handles [mediaType]; only those types reach [decode].
   bool handles(String? mediaType);
 
-  /// Decodifica [bytes] em [targetWidth] × [targetHeight] px, ou devolve
-  /// `null` (o Flutter tenta). A imagem devolvida passa a ser do cache: ele a
-  /// guarda e dá `dispose` ao despejá-la; o gancho não a usa nem a libera
-  /// depois de devolvê-la.
+  /// Decodes [bytes] at [targetWidth] x [targetHeight] physical pixels, or
+  /// returns `null` to let Flutter try.
+  ///
+  /// The returned image becomes the cache's: it keeps it and disposes it on
+  /// eviction, so the hook must not use or dispose it after returning it.
   Future<ui.Image?> decode(
     Uint8List bytes, {
     required String path,
