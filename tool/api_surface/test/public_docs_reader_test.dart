@@ -11,6 +11,5 @@ void main() {
     () async {
       expect(await publicDocProblems('reader'), isEmpty);
     },
-    skip: 'tradução da área reader pendente (Task 9)',
   );
 }
