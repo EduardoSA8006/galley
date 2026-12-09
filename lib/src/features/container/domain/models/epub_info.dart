@@ -34,9 +34,9 @@ final class EpubInfo {
     List<Diagnostic> diagnostics = const [],
   }) : diagnostics = List.unmodifiable(diagnostics);
 
-  /// Reads the JSON produced by [toJson]. The format is the stable v1 format:
-  /// the `v` key must be between 1 and the current version. The cover comes
-  /// back as a reference only, so [coverImage] is `null`.
+  /// Reads the JSON produced by [toJson]. It accepts any format version from
+  /// 1 (the stable v1 format) up to the current one. The cover comes back as
+  /// a reference only, so [coverImage] is `null`.
   ///
   /// Throws a [FormatException] on invalid data (the documented exception to
   /// the rule that only `GalleyException` escapes the package).

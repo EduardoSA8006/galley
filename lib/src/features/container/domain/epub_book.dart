@@ -78,7 +78,8 @@ final class EpubBook {
   /// Throws [NotAnEpubException] if the data is not a zip,
   /// [DrmProtectedException] if the book is DRM-protected,
   /// [MissingPackageDocumentException] if there is no readable OPF,
-  /// [ArchiveLimitExceededException] if a limit in [limits] is exceeded, and
+  /// [ArchiveLimitExceededException] if a limit in [limits] is exceeded while
+  /// opening (limits are also checked when a resource is read later), and
   /// [CorruptArchiveException] for any other failure.
   static Future<EpubBook> fromBytes(
     Uint8List bytes, {
@@ -425,8 +426,11 @@ final class EpubBook {
   /// If the resource only exists with different letter case, it is returned
   /// and a `resource.caseMismatch` diagnostic is reported. Obfuscated fonts
   /// (IDPF/Adobe) listed in `encryption.xml` are returned deobfuscated.
-  /// Throws [ResourceNotFoundException] if the resource does not exist and
-  /// [BookClosedException] after [close].
+  /// Throws [ResourceNotFoundException] if the resource does not exist,
+  /// [BookClosedException] after [close],
+  /// [ArchiveLimitExceededException] if the entry exceeds the book's
+  /// [ZipLimits], [DrmProtectedException] if the entry is encrypted, and
+  /// [CorruptArchiveException] if it cannot be read.
   Future<Uint8List> resource(String path) async {
     if (_closed) throw const BookClosedException();
     try {

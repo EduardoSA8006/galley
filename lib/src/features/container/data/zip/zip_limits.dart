@@ -1,6 +1,7 @@
 /// Safety limits applied when reading a zip archive.
 ///
-/// Exceeding one makes opening the book throw `ArchiveLimitExceededException`.
+/// Exceeding one throws `ArchiveLimitExceededException`, either while opening
+/// the book or when reading the offending entry later.
 final class ZipLimits {
   /// Creates the limits; the defaults guard against zip bombs.
   const ZipLimits({

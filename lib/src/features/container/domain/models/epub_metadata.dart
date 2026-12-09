@@ -68,9 +68,9 @@ final class EpubMetadata {
        collections = reconcileSeries(rawSeries).collections,
        meta = List.unmodifiable(meta);
 
-  /// Reads the JSON produced by [toJson]. The format is the stable v1 format:
-  /// the `v` key must be between 1 and the current version, and the views are
-  /// recomputed from the raw data.
+  /// Reads the JSON produced by [toJson]. It accepts any format version from
+  /// 1 (the stable v1 format) up to the current one, and recomputes the views
+  /// from the raw data.
   ///
   /// Throws a [FormatException] on invalid data (the documented exception to
   /// the rule that only `GalleyException` escapes the package).
