@@ -1,0 +1,108 @@
+/* CSS provisório da landing: legível no claro e no escuro. O visual final
+   vem da direção escolhida (impeccable). */
+:root {
+  color-scheme: light dark;
+  --fg: #1d1d1f;
+  --bg: #fff;
+  --muted: #5c5c62;
+  --line: #e3e3e6;
+  --code: #f4f4f6;
+  --link: #02569b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e8e8ea;
+    --bg: #151517;
+    --muted: #a4a4aa;
+    --line: #2c2c30;
+    --code: #1f1f23;
+    --link: #13b9fd;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--fg);
+  background: var(--bg);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.site-header, main, .site-footer {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.25rem;
+  justify-content: flex-end;
+  padding: 1rem 0 .75rem;
+  border-bottom: 1px solid var(--line);
+}
+a { color: var(--link); }
+a:focus-visible, button:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+h1, h2 { line-height: 1.25; margin: 2rem 0 .75rem; }
+.hero h1 { margin-top: .5rem; }
+.tagline { font-size: 1.25rem; }
+.logo { display: block; margin-top: 2rem; }
+.meta { color: var(--muted); }
+code {
+  font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--code);
+  padding: .1em .3em;
+  border-radius: 4px;
+}
+pre {
+  background: var(--code);
+  padding: 1rem;
+  overflow-x: auto;
+  border-radius: 6px;
+}
+pre code { padding: 0; background: none; }
+#install {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+#install code { padding: .4em .6em; user-select: all; }
+.copy {
+  font: inherit;
+  padding: .3em .8em;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.copy[hidden] { display: none; }
+.copy-status { color: var(--muted); }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.site-footer {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  padding-bottom: 2rem;
+  border-top: 1px solid var(--line);
+  font-size: .9rem;
+}
+.site-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

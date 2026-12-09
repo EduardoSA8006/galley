@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{canonical_url}}">
+<link rel="alternate" hreflang="en" href="{{alternate_en_url}}">
+<link rel="alternate" hreflang="pt-BR" href="{{alternate_pt_url}}">
+<link rel="alternate" hreflang="x-default" href="{{alternate_en_url}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Galley">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{canonical_url}}">
+<meta property="og:image" content="https://galley.eduardoalves.online/logo/galley-social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:locale" content="{{og_locale}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://galley.eduardoalves.online/logo/galley-social-preview.png">
+<link rel="icon" href="/logo/galley-logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/landing-assets/landing.css">
+<script src="/landing-assets/copy.js" defer></script>
+</head>
+<body>
+<header class="site-header">
+<nav aria-label="{{nav_label}}">
+<a href="{{docs_href}}">{{docs_label}}</a>
+<a href="https://github.com/EduardoSA8006/galley">GitHub</a>
+<a href="https://pub.dev/packages/galley">pub.dev</a>
+<a href="{{switch_href}}" hreflang="{{other_lang}}" lang="{{other_lang}}">{{switch_label}}</a>
+</nav>
+</header>
+<main>
+<section class="hero">
+<img class="logo" src="/logo/galley-logo.svg" alt="{{logo_alt}}" width="96" height="96">
+<h1>Galley</h1>
+<p class="tagline">{{tagline}}</p>
+<p>{{intro}}</p>
+<div id="install">
+<h2 class="visually-hidden">{{install_heading}}</h2>
+<code id="install-command">flutter pub add galley</code>
+<button type="button" class="copy" hidden data-copy-target="install-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<span class="copy-status" role="status" aria-live="polite"></span>
+</div>
+<p class="meta">{{version_label}}: <strong>{{version}}</strong> · <a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a></p>
+</section>
+
+{{benchmarks}}
+
+{{video}}
+
+<section id="scripts">
+<h2>{{scripts_heading}}</h2>
+<p>{{scripts_line}}</p>
+</section>
+
+<section id="features">
+<h2>{{features_heading}}</h2>
+<ul>
+<li>{{feature_1}}</li>
+<li>{{feature_2}}</li>
+<li>{{feature_3}}</li>
+<li>{{feature_4}}</li>
+<li>{{feature_5}}</li>
+<li>{{feature_6}}</li>
+<li>{{feature_7}}</li>
+<li>{{feature_8}}</li>
+</ul>
+</section>
+
+<section id="quick-start">
+<h2>{{quick_start_heading}}</h2>
+<p>{{quick_start_intro}}</p>
+<pre><code class="language-dart">{{quick_start}}</code></pre>
+</section>
+
+<section id="platforms">
+<h2>{{platforms_heading}}</h2>
+<p>{{platforms}}</p>
+<p>{{status}} <a href="{{stability_href}}">{{stability_label}}</a></p>
+<p>{{license_text}}</p>
+</section>
+</main>
+<footer class="site-footer">
+<ul>
+<li><a href="{{docs_href}}">{{docs_label}}</a></li>
+<li><a href="/docs/{{other_lang}}/" hreflang="{{other_lang}}" lang="{{other_lang}}">{{other_docs_label}}</a></li>
+<li><a href="https://pub.dev/packages/galley">pub.dev</a></li>
+<li><a href="https://github.com/EduardoSA8006/galley">GitHub</a></li>
+<li><a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a></li>
+<li><a href="https://github.com/EduardoSA8006/galley/blob/main/LICENSE">{{license_label}}</a></li>
+<li><a href="https://github.com/EduardoSA8006/galley/blob/main/NOTICE">{{notice_label}}</a></li>
+</ul>
+</footer>
+</body>
+</html>

@@ -5,83 +5,7 @@ import 'package:docs_check/docs_check.dart';
 import 'package:site/site.dart';
 import 'package:test/test.dart';
 
-/// Guia `en` com os casos do Review Focus: acento, código, pontuação,
-/// repetidos, link no título e links de todos os tipos.
-const _enGuide = '''
-[Português](../pt-BR/getting-started.md)
-
-# Getting started
-
-## Seleção, destaques e notas
-
-See [pages](reading.md#pages), the [index](README.md), the
-[benchmarks](../../benchmark/README.md), the
-[same guide in Portuguese](../pt-BR/getting-started.md#seleção-destaques-e-notas),
-[pub.dev](https://pub.dev/packages/galley) and [below](#example-1).
-
-![logo](../logo/logo.png)
-
-<p align="center"><img src="../logo/logo.png" alt="Galley"></p>
-
-## `GalleyLayout` units
-
-```dart
-final a = 1 < 2 && 3 > 2;
-```
-
-## Example
-
-## Example
-
-## What's new?
-
-### [Linked](reading.md) *title* & more
-''';
-
-const _ptGuide = '''
-[English](../en/getting-started.md)
-
-# Primeiros passos
-
-## Seleção, destaques e notas
-
-Veja [páginas](reading.md#páginas) e o [índice](README.md).
-''';
-
-Map<String, String> _docTree() => {
-  'en/README.md': '''
-[Português](../pt-BR/README.md)
-
-# Galley documentation
-
-- [Getting started](getting-started.md)
-- [Reading](reading.md)
-''',
-  'en/getting-started.md': _enGuide,
-  'en/reading.md': '''
-[Português](../pt-BR/reading.md)
-
-# Reading
-
-## Pages
-''',
-  'pt-BR/README.md': '''
-[English](../en/README.md)
-
-# Documentação do Galley
-
-- [Primeiros passos](getting-started.md)
-- [Leitura](reading.md)
-''',
-  'pt-BR/getting-started.md': _ptGuide,
-  'pt-BR/reading.md': '''
-[English](../en/reading.md)
-
-# Leitura
-
-## Páginas
-''',
-};
+import 'support/fixture_repo.dart';
 
 void main() {
   late Directory tmp;
@@ -89,24 +13,7 @@ void main() {
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('site_build_');
-    repo = Directory('${tmp.path}/repo');
-    for (final MapEntry(key: path, value: text) in _docTree().entries) {
-      File('${repo.path}/doc/$path')
-        ..createSync(recursive: true)
-        ..writeAsStringSync(text);
-    }
-    File('${repo.path}/doc/logo/logo.png')
-      ..createSync(recursive: true)
-      ..writeAsBytesSync([0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
-    File('${repo.path}/doc/logo/gen.py')
-      ..createSync(recursive: true)
-      ..writeAsStringSync('print("gera o logo")\n');
-    // Os testes rodam em tool/site: o template e a landing reais.
-    for (final path in ['template.html', 'landing/index.html']) {
-      File('${repo.path}/tool/site/$path')
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(File(path).readAsBytesSync());
-    }
+    repo = createFixtureRepo(tmp);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
@@ -128,20 +35,61 @@ void main() {
   test(
     'as páginas e os arquivos do site existem nos caminhos da saída',
     () async {
+      // Material da impeccable na pasta da landing e dentro de assets/:
+      // nada disso vai para a saída.
+      for (final path in [
+        'PRODUCT.md',
+        'DESIGN.md',
+        '.impeccable/config.json',
+        'assets/.impeccable/x.json',
+      ]) {
+        File('${repo.path}/tool/site/landing/$path')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{}');
+      }
       final out = await build('out');
-      expect(files(out), [
-        '404.html',
-        'CNAME',
-        'docs/en/getting-started/index.html',
-        'docs/en/index.html',
-        'docs/en/reading/index.html',
-        'docs/manifest.json',
-        'docs/pt-BR/getting-started/index.html',
-        'docs/pt-BR/index.html',
-        'docs/pt-BR/reading/index.html',
-        'index.html',
-        'logo/logo.png',
-      ]);
+      // assets/ listado do repositório de teste (nunca lista fixa), sem os
+      // caminhos com segmento oculto.
+      final assets = Directory('${repo.path}/tool/site/landing/assets');
+      expect(
+        files(out),
+        [
+          '404.html',
+          'CNAME',
+          'docs/en/getting-started/index.html',
+          'docs/en/index.html',
+          'docs/en/reading/index.html',
+          'docs/manifest.json',
+          'docs/pt-BR/getting-started/index.html',
+          'docs/pt-BR/index.html',
+          'docs/pt-BR/reading/index.html',
+          'index.html',
+          for (final path in files(assets))
+            if (!path.split('/').any((s) => s.startsWith('.')))
+              'landing-assets/$path',
+          'logo/logo.png',
+          'pt-BR/index.html',
+        ]..sort(),
+      );
+      expect(
+        files(out),
+        containsAll(['landing-assets/copy.js', 'landing-assets/landing.css']),
+      );
+      for (final path in files(out)) {
+        expect(
+          path,
+          isNot(matches(r'(^|/)(PRODUCT\.md|DESIGN\.md|\.impeccable)(/|$)')),
+          reason: path,
+        );
+      }
+      for (final path in files(assets)) {
+        if (path.split('/').any((s) => s.startsWith('.'))) continue;
+        expect(
+          File('${out.path}/landing-assets/$path').readAsBytesSync(),
+          File('${assets.path}/$path').readAsBytesSync(),
+          reason: path,
+        );
+      }
       expect(File('${out.path}/logo/logo.png').readAsBytesSync(), [
         0x89,
         0x50,
@@ -260,23 +208,6 @@ void main() {
     expect(html, isNot(contains('<script')));
   });
 
-  test('landing provisória com os links e sem script', () async {
-    final out = await build('out');
-    final landing = read(out, 'index.html');
-    expect(landing, contains('<html lang="en">'));
-    for (final href in [
-      '/docs/en/',
-      '/docs/pt-BR/',
-      'https://pub.dev/packages/galley',
-      'https://github.com/EduardoSA8006/galley',
-    ]) {
-      expect(landing, contains('href="$href"'), reason: href);
-    }
-    expect(landing, isNot(contains('<script')));
-    expect(landing, isNot(contains('{{')));
-    expect(read(out, '404.html'), contains('href="/docs/en/"'));
-  });
-
   test('determinismo: o mesmo commit dá os mesmos bytes', () async {
     final a = await build('a');
     final b = await build('b');
@@ -315,5 +246,17 @@ void main() {
       throwsA(isA<StateError>()),
     );
     expect(File('${out.path}/important.txt').existsSync(), isTrue);
+  });
+
+  test('erro na landing não apaga nem escreve a saída anterior', () async {
+    final out = await build('out');
+    final before = files(out);
+    File('${repo.path}/tool/site/landing/strings.json').writeAsStringSync('{');
+    await expectLater(
+      buildSite(repoRoot: repo, out: out, commit: 'outro'),
+      throwsA(isA<StateError>()),
+    );
+    expect(files(out), before);
+    expect(read(out, 'docs/manifest.json'), contains('"abc"'));
   });
 }
