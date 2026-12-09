@@ -11,6 +11,5 @@ void main() {
     () async {
       expect(await publicDocProblems('container'), isEmpty);
     },
-    skip: 'tradução da área container pendente (Task 8)',
   );
 }
