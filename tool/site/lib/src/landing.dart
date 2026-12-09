@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:docs_check/docs_check.dart' show regionsOf;
 
+import 'results.dart';
 import 'template_fill.dart';
 
 /// Página gerada: caminho relativo à saída e HTML.
@@ -37,6 +38,15 @@ const Set<String> _computedKeys = {
   'quick_start',
   'benchmarks',
   'video',
+  'claims',
+  'claim_text',
+  'measured_on',
+  'measured_date',
+  'methodology_url',
+  'video_poster',
+  'video_webm',
+  'video_mp4',
+  'video_caption',
 };
 
 final RegExp _keyPattern = RegExp(r'^[a-z0-9_]+$');
@@ -52,19 +62,29 @@ const HtmlEscape _codeEscape = HtmlEscape(HtmlEscapeMode.element);
 /// As páginas da landing de [repoRoot]: `index.html` (en),
 /// `pt-BR/index.html` e `404.html`, nessa ordem.
 ///
-/// Lê tudo antes de devolver: erro de entrada → [StateError] (D4), sem
+/// Lê tudo (inclusive o `results.json`, se existir) antes de devolver: erro de entrada → [StateError] (D4), sem
 /// página nenhuma.
 List<LandingFile> renderLanding(Directory repoRoot) {
   final strings = readLandingStrings(repoRoot);
   final version = readPackageVersion(repoRoot);
   final quickStart = _codeEscape.convert(quickStartCode(repoRoot));
   final page = _readLanding(repoRoot, 'page.html');
+  final results = readResults(repoRoot);
   final benchmarksPending = _readLanding(
     repoRoot,
     'partials/benchmarks-pending.html',
   );
   final videoPending = _readLanding(repoRoot, 'partials/video-pending.html');
   final notFound = _readLanding(repoRoot, 'not-found.html');
+  final benchmarksPartial = results == null
+      ? null
+      : _readLanding(repoRoot, 'partials/benchmarks.html');
+  final claimPartial = results == null
+      ? null
+      : _readLanding(repoRoot, 'partials/claim.html');
+  final videoPartial = results?.video == null
+      ? null
+      : _readLanding(repoRoot, 'partials/video.html');
 
   LandingFile render(String lang, String path) {
     final values = <String, String>{
@@ -74,16 +94,45 @@ List<LandingFile> renderLanding(Directory repoRoot) {
       'version': _textEscape.convert(version),
       'quick_start': quickStart,
     };
-    values['benchmarks'] = fillTemplate(
-      benchmarksPending,
-      values,
-      name: '$landingDir/partials/benchmarks-pending.html',
-    ).trimRight();
-    values['video'] = fillTemplate(
-      videoPending,
-      values,
-      name: '$landingDir/partials/video-pending.html',
-    ).trimRight();
+    if (results == null) {
+      values['benchmarks'] = fillTemplate(
+        benchmarksPending,
+        values,
+        name: '$landingDir/partials/benchmarks-pending.html',
+      ).trimRight();
+    } else {
+      final claims = [
+        for (final claim in results.claims)
+          fillTemplate(claimPartial!, {
+            'claim_text': _textEscape.convert(claim.text(lang)),
+          }, name: '$landingDir/partials/claim.html').trimRight(),
+      ].join('\n');
+      values['benchmarks'] = fillTemplate(benchmarksPartial!, {
+        ...values,
+        'claims': claims,
+        'measured_on': _textEscape.convert(results.measuredOn),
+        'measured_date': _textEscape.convert(results.date),
+        'methodology_url': _textEscape.convert(
+          results.methodologyUrl.toString(),
+        ),
+      }, name: '$landingDir/partials/benchmarks.html').trimRight();
+    }
+    final video = results?.video;
+    if (video == null) {
+      values['video'] = fillTemplate(
+        videoPending,
+        values,
+        name: '$landingDir/partials/video-pending.html',
+      ).trimRight();
+    } else {
+      values['video'] = fillTemplate(videoPartial!, {
+        ...values,
+        'video_poster': _textEscape.convert(video.poster.localPath),
+        'video_webm': _textEscape.convert(video.webm.localPath),
+        'video_mp4': _textEscape.convert(video.mp4.localPath),
+        'video_caption': _textEscape.convert(video.caption(lang)),
+      }, name: '$landingDir/partials/video.html').trimRight();
+    }
     return (
       path: path,
       html: fillTemplate(page, values, name: '$landingDir/page.html'),
