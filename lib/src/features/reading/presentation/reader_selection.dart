@@ -27,8 +27,12 @@ final class ReaderSelection {
   /// The selected text.
   final String text;
 
-  /// Rectangle of the selection, in the coordinate space of the `Stack` that holds
-  /// the `GalleyReader`, for anchoring a menu.
+  /// Rectangle of the selection, in the local coordinates of the
+  /// `GalleyReader`, for anchoring a menu.
+  ///
+  /// These coincide with the coordinates of a `Stack` only when the reader
+  /// fills it (for example with `Positioned.fill`); if the reader is offset
+  /// within the `Stack`, convert the rectangle before positioning the menu.
   final Rect anchorRect;
 
   /// Whether the user is still dragging a selection handle.

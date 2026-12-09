@@ -23,10 +23,10 @@ import 'package:galley/src/features/reading/domain/sentence.dart';
 /// - A chapter without sentences (only images, or only skipped notes) is
 ///   skipped.
 /// - When the first sentence of a chapter is returned, the next chapter's text
-///   is requested from the worker in the background, so speech does not pause at
-///   a chapter boundary.
-/// - Each call scans a bounded amount of text: in a long chapter with nothing to
-///   read, the reader yields to the event loop and carries on.
+///   is requested from the worker in the background, so speech does not pause
+///   at a chapter boundary.
+/// - Each call scans a bounded amount of text: in a long chapter with nothing
+///   to read, the reader yields to the event loop and carries on.
 /// - [next] returns `null` at the end of the book and after [dispose].
 /// - A closed book or disposed controller makes [next] throw
 ///   [BookClosedException], including for a pending [next].
@@ -63,8 +63,8 @@ final class SentenceReader {
 
   int _scannedUnits = 0;
 
-  /// Units of reading text scanned in the last scan slice (between two yields to
-  /// the event loop). For tests only.
+  /// Units of reading text scanned in the last scan slice (between two yields
+  /// to the event loop). For tests only.
   @visibleForTesting
   int get debugScannedUnits => _scannedUnits;
 
@@ -72,8 +72,8 @@ final class SentenceReader {
   /// Consecutive calls without awaiting yield consecutive sentences.
   ///
   /// If a chapter's text fails to load (for example, the worker failed while
-  /// building it), the error is thrown by this call and the reader stays at that
-  /// chapter: the next call tries to load it again and fails again if the
+  /// building it), the error is thrown by this call and the reader stays at
+  /// that chapter: the next call tries to load it again and fails again if the
   /// failure persists. To move on, create another reader with
   /// `GalleyController.sentencesFrom` from a position after that chapter.
   Future<Sentence?> next() {

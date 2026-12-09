@@ -33,8 +33,12 @@ final class ReaderNote {
   /// Where the note content is.
   final DocumentPosition target;
 
-  /// Rectangle of the call, in the coordinate space of the `Stack` that holds the
-  /// `GalleyReader`, for anchoring a popup.
+  /// Rectangle of the call, in the local coordinates of the `GalleyReader`, for
+  /// anchoring a popup.
+  ///
+  /// These coincide with the coordinates of a `Stack` only when the reader
+  /// fills it (for example with `Positioned.fill`); if the reader is offset
+  /// within the `Stack`, convert the rectangle before positioning the popup.
   final Rect anchorRect;
 
   /// How the note was recognized.

@@ -38,13 +38,13 @@ import 'package:galley/src/features/reading/presentation/marks_painter.dart'
     show drawnRangeOf;
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 
-/// The content of footnote [note] from the book open in [controller].
+/// The content of [note] from the book open in [controller].
 ///
 /// The widget shows the note fragment (without its marker and back links) with
 /// the book's formatting, at the width the app gives it. The app chooses the
 /// container (a bubble, a bottom sheet).
 ///
-/// - **Width:** that of the incoming constraints (unbounded: the book page
+/// - **Width:** that of the incoming constraints (if unbounded, the book page
 ///   width). The height is that of the content, so the widget sizes itself to
 ///   it; put it in a scrollable container if needed.
 /// - **Layout:** the fragment is paginated in scroll mode (zero margins, the
