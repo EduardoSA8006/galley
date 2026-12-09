@@ -28,4 +28,4 @@ Códigos novos em `DiagnosticCodes` podem surgir em qualquer versão. Os existen
 ## JSON salvo
 
 - O formato JSON v1 de `EpubInfo` e `EpubMetadata` é estável: as próximas versões do Galley leem o v1, então o que o app salva hoje continua legível depois de uma atualização (veja [Metadados e estante](metadata-and-shelf.md)).
-- O JSON de `DocumentPosition` (`v: 1`) também é estável: uma posição salva hoje pode ser restaurada depois de uma atualização, no mesmo arquivo do livro (veja [Posição de leitura](reading-position.md)).
+- O JSON de `DocumentPosition` (`v: 1`) continua legível depois de uma atualização, e a posição mantém o capítulo. O ponto exato dentro do capítulo pode mudar se uma versão alterar o modo de ler os documentos; o changelog avisa (veja [Posição de leitura](reading-position.md)).
