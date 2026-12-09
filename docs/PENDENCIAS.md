@@ -1490,6 +1490,27 @@ Pendências da branch `chore/beta-0.1.0` (spec
   `doc/en/README.md`, `doc/en/stability.md`, `doc/pt-BR/README.md` na
   `main`; o site e o `pub.dev/packages/galley` ainda não respondem).
 
+### Revisão final da branch (Minor sem efeito hoje)
+
+- **`docs_check --remote`:** com erro local (não de rede), sai com 1 em vez
+  de 2; alinhar os códigos de saída.
+- **Robustez do `docs_check` e do gerador do site:** Minor das revisões das
+  Tasks 7 e 12 (entradas malformadas, casos de borda de links e âncoras)
+  seguem sem tratamento; endurecer quando algum guia expuser o caso.
+- **Avisos de terceiros:** polir o texto dos avisos. Sem `.gitattributes`, o
+  CRLF do Windows (`core.autocrlf`) quebra a igualdade NOTICE × constante
+  em `third_party_notices.dart`; fixar `eol=lf` para esses arquivos.
+- **Guarda de jargão:** vale só para os dois READMEs da raiz; estender aos
+  guias e ao `example/README.md`.
+- **Mensagens e `toString()` das exceções:** em português (ver "Documentação
+  e site"); somar ao mesmo trabalho de tradução.
+- **`.pubignore`:** tem linhas redundantes (já cobertas por outras regras ou
+  pelo padrão do pub), e o `dart_test.yaml` é publicado sem necessidade.
+- **`site.yml`:** declarar permissões por job (hoje no nível do workflow) e
+  restringir o deploy à `main`.
+- **`listen` transitiva:** falta no `benchmark/pubspec.lock` (deriva do
+  Flutter local); regenerar o lock com o Flutter fixado da CI.
+
 ### Exemplo
 
 - "Voltar" da barra superior do leitor (`reader_bars.dart`) usa
