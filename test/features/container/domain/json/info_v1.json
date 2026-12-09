@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "metadata": {
+    "titles": [{ "text": "Título B", "rawType": "main", "lang": "pt-BR" }],
+    "creators": [{ "name": "Autor A", "fileAs": "A, Autor", "rawRoles": ["aut"] }],
+    "packageLanguage": "pt-BR",
+    "identifiers": [{ "value": "urn:isbn:9788535902778", "id": "pub-id" }],
+    "uniqueIdentifier": "pub-id",
+    "rawSeries": [
+      { "source": "calibre", "name": "Shadow Slave", "rawPosition": "2" }
+    ]
+  },
+  "version": "epub3",
+  "rendition": {
+    "layout": "prePaginated",
+    "orientation": "landscape",
+    "spread": "none"
+  },
+  "direction": "rtl",
+  "drmProtected": false,
+  "cover": {
+    "path": "OEBPS/images/cover.jpg",
+    "mediaType": "image/jpeg",
+    "source": "coverPage",
+    "confidence": "derived",
+    "pagePath": "OEBPS/Text/cover.xhtml"
+  }
+}

@@ -939,6 +939,44 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       faixas de idioma por nó que o spec exige); registrar o delta de
       tamanho (+3,00 MiB), o resultado no maior livro e o desvio do
       `token`.
+- [x] **Metadados do livro (beta 0.1.0):** 17 ids novos em `container/*`.
+      **11 `container/read-info-<livro>`** (`readInfo` sobre cada livro
+      `hm/*`, mesmas repetições do `open`; checksum = títulos + diagnósticos +
+      capa), **`container/shelf-300`** e **`container/shelf-300-with-cover`**
+      (300 `readInfoFromBytes` em rodízio, sem e com `withCover`),
+      **`container/cover-page-scan`** (~1 KiB) e
+      **`container/cover-page-scan-64k`** (página de capa no teto de 64 KiB),
+      **`container/description-text-large`** (sinopse escapada de ~16 KiB) e
+      **`container/metadata-json-roundtrip`** (metadados do OPF de 6.000
+      itens, 1.500 voltas `toJson`/`fromJson` por execução).
+      **Mistura D10 da estante:** os 11 livros `hm/*` (sem capa declarada), um
+      livro com `cover-image` (JPEG de cabeçalho 600x900) e um com
+      `META-INF/rights.xml` (DRM), em rodízio até 300 leituras; os dois
+      livros extras são montados no `setUp`. Checksum da estante = livros com
+      `drmProtected` + livros com capa (46).
+      **Corpus de capas** (`test/features/container/cover_corpus_test.dart`,
+      só agregados): acervo do usuário (`GALLEY_USER_EPUBS=<dir>`) 26/26 com
+      capa (os 3 sem imagem dão `null`); corpus público
+      (`GALLEY_PUBLIC_CORPUS=1`, `.corpus-cache/`) 18/18 `cover-image`
+      mantidas e, com `skipDeclared` nos 333 livros com capa declarada,
+      327 iguais, 0 diferentes e 6 sem resultado (3 páginas de miolo com
+      retrato e texto, sem marca de capa, e 3 letreiros recusados pelo filtro
+      de tamanho/proporção; nenhuma capa real perdida).
+      **Medidas** (gate de instruções contra a `main`): `read-info` custa
+      menos que `open` nos 11 livros; `shelf-300-with-cover` +0,2% sobre
+      `shelf-300`. Os livros EPUB 3 melhoram (de -9% a -28%, pelo ganho do
+      `_load`, do parser e do `const` no `nav_parser`); os EPUB 2 regridem
+      pelo passo 5 da capa, que lê uma página XHTML na abertura:
+      `open-epub2-ncx` +32,4%, `open-notes-epub2` +46,8%,
+      `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2`
+      +40,7% (A/B: +35,9% e +57,6%). Os `open-*` e `open-read-spine-*` também
+      divergem no checksum: +1 diagnóstico `cover.none` (info) por abertura de
+      livro sem capa; o baseline precisa ser atualizado no merge.
+      **Checklist do PR:** gates de instruções e `ab` verdes, ou a regressão
+      aceita **só pelo usuário** (rótulo `perf-regression-accepted`, com a
+      causa por commit e os números acima no PR; nunca aplicado pelo
+      implementador); atualizar o baseline de checksum dos `open-*` pelo
+      `cover.none`; registrar o placar de capas e os deltas.
 
 ## Futuro: máquina dedicada
 

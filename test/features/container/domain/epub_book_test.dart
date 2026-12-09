@@ -135,7 +135,8 @@ void main() {
     test('metadados, versão, pacote e rendition', () {
       expect(book.version, EpubVersion.epub3);
       expect(book.packagePath, 'OEBPS/content.opf');
-      expect(book.metadata.titles, ['Livro de Teste']);
+      expect(book.metadata.titles.map((t) => t.text), ['Livro de Teste']);
+      expect(book.metadata.title, 'Livro de Teste');
       expect(book.metadata.uniqueIdentifier, _identifier);
       expect(book.rendition.layout, RenditionLayout.reflowable);
       expect(book.manifest.keys, containsAll(['c1', 'c2', 'nav', 'cover']));
@@ -156,7 +157,7 @@ void main() {
     });
 
     test('capa', () async {
-      expect(book.cover?.id, 'cover');
+      expect(book.cover?.path, 'OEBPS/Images/cover.png');
       expect(await book.resource(book.cover!.path), _coverBytes);
     });
 
@@ -314,6 +315,7 @@ void main() {
       expect(sink.diagnostics.map((d) => d.code), [
         DiagnosticCodes.mimetypeMissing,
         DiagnosticCodes.navMissing,
+        DiagnosticCodes.coverNone,
         DiagnosticCodes.resourceCaseMismatch,
       ]);
       expect(book.diagnostics, sink.diagnostics);
@@ -494,6 +496,7 @@ void main() {
       final fromMemory = await EpubBook.fromBytes(_fullEpub3());
       expect(fromFile.packagePath, fromMemory.packagePath);
       expect(fromFile.metadata.titles, fromMemory.metadata.titles);
+      expect(fromFile.metadata, fromMemory.metadata);
       expect(
         fromFile.spine.items.map((s) => s.item.path),
         fromMemory.spine.items.map((s) => s.item.path),

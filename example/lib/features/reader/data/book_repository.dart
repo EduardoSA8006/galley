@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:flutter/services.dart';
 import 'package:galley/galley.dart';
 
@@ -13,6 +15,18 @@ class BookRepository {
 
   /// Caminho do EPUB embutido.
   static const String samplePath = 'assets/sample.epub';
+
+  /// Lê o resumo do livro embutido (metadados e capa) fora do isolate raiz.
+  Future<EpubInfo> readSampleInfo() async {
+    final data = await (_bundle ?? rootBundle).load(samplePath);
+    final bytes = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    return Isolate.run(
+      () => EpubBook.readInfoFromBytes(bytes, withCover: true),
+    );
+  }
 
   /// Abre o livro embutido. Quem recebe o livro é quem o fecha.
   Future<EpubBook> openSample() async {

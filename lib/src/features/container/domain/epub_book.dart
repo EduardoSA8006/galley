@@ -7,6 +7,7 @@ import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../core/errors/galley_exception.dart';
+import '../data/cover/cover_resolver.dart';
 import '../data/fonts/font_deobfuscator.dart';
 import '../data/parsers/container_xml_parser.dart';
 import '../data/parsers/encryption_parser.dart';
@@ -19,6 +20,8 @@ import '../data/zip/zip_archive.dart';
 import '../data/zip/zip_entry.dart';
 import '../data/zip/zip_limits.dart';
 import '../data/epub_origin.dart';
+import 'models/epub_cover.dart';
+import 'models/epub_info.dart';
 import 'models/epub_metadata.dart';
 import 'models/manifest.dart';
 import 'models/navigation.dart';
@@ -61,22 +64,12 @@ final class EpubBook {
     String path, {
     DiagnosticSink? diagnostics,
     ZipLimits limits = const ZipLimits(),
-  }) async {
-    final ByteSource source;
-    try {
-      source = await FileByteSource.open(path);
-    } on GalleyException {
-      rethrow;
-    } catch (e) {
-      throw NotAnEpubException('Não foi possível abrir o arquivo "$path": $e');
-    }
-    return _openSource(
-      source,
-      diagnostics,
-      limits,
-      EpubFileOrigin(path, limits: limits),
-    );
-  }
+  }) async => _openSource(
+    await _openFile(path),
+    diagnostics,
+    limits,
+    EpubFileOrigin(path, limits: limits),
+  );
 
   /// Abre o EPUB contido em [bytes] (sem copiá-los: não os altere enquanto o
   /// livro estiver aberto).
@@ -132,23 +125,193 @@ final class EpubBook {
     _BookSink sink,
     EpubOrigin? origin,
   ) async {
-    await _checkMimetype(archive, sink);
-    final obfuscated = await _checkEncryption(archive, sink);
-    final opfEntry = await _locatePackage(archive, sink);
-    final opf = parseOpf(
-      decodeText(await archive.read(opfEntry)),
-      opfPath: opfEntry.name,
-      sink: sink,
-    );
-    final navigation = await _loadNavigation(archive, opf, sink);
-    return EpubBook._(
+    final package = await _readPackage(archive, sink, tolerateDrm: false);
+    final navigation = await _loadNavigation(archive, package.opf, sink);
+    final book = EpubBook._(
       archive,
-      opf,
-      opfEntry.name,
+      package.opf,
+      package.opfPath,
       navigation,
-      obfuscated,
+      package.obfuscated,
       sink,
       origin,
+    );
+    book._cover = await book._coverResolver.resolveAtOpen();
+    return book;
+  }
+
+  /// Lê o resumo do EPUB em [path] sem montar o livro: metadados, versão,
+  /// rendition, direção e capa, sem sumário. Abre e fecha o arquivo, mesmo
+  /// em erro.
+  ///
+  /// Barato: não lê a navegação e, sem [withCover], lê no máximo uma página
+  /// de capa XHTML pequena (como a abertura). Com [withCover], lê e valida
+  /// os bytes da capa na mesma abertura (o mesmo que [readCover], com o teto
+  /// de três páginas XHTML), e [EpubInfo.cover] passa a ser o candidato de
+  /// fato usado.
+  ///
+  /// Tolera DRM: em vez de lançar [DrmProtectedException], devolve
+  /// [EpubInfo.drmProtected] `true` com os metadados do OPF, sem capa e com
+  /// `cover.drm`. Lança [NotAnEpubException] (arquivo inexistente, ilegível
+  /// ou que não é zip), [MissingPackageDocumentException] (sem OPF legível,
+  /// inclusive cifrado), [ArchiveLimitExceededException] e
+  /// [CorruptArchiveException].
+  ///
+  /// Dart puro e com resultado enviável, serve para ler a estante fora do
+  /// isolate raiz:
+  ///
+  /// ```dart
+  /// final info = await Isolate.run(
+  ///   () => EpubBook.readInfo(path, withCover: true),
+  /// );
+  /// ```
+  static Future<EpubInfo> readInfo(
+    String path, {
+    bool withCover = false,
+    ZipLimits limits = const ZipLimits(),
+    DiagnosticSink? diagnostics,
+  }) async => _readInfo(await _openFile(path), withCover, limits, diagnostics);
+
+  /// Como [readInfo], sobre o EPUB contido em [bytes] (sem copiá-los).
+  static Future<EpubInfo> readInfoFromBytes(
+    Uint8List bytes, {
+    bool withCover = false,
+    ZipLimits limits = const ZipLimits(),
+    DiagnosticSink? diagnostics,
+  }) => _readInfo(MemoryByteSource(bytes), withCover, limits, diagnostics);
+
+  /// Como [readInfo], sobre uma [ByteSource] arbitrária (injeção em testes).
+  @visibleForTesting
+  static Future<EpubInfo> readInfoFromSource(
+    ByteSource source, {
+    bool withCover = false,
+    ZipLimits limits = const ZipLimits(),
+    DiagnosticSink? diagnostics,
+  }) => _readInfo(source, withCover, limits, diagnostics);
+
+  static Future<EpubInfo> _readInfo(
+    ByteSource source,
+    bool withCover,
+    ZipLimits limits,
+    DiagnosticSink? diagnostics,
+  ) async {
+    final sink = _BookSink(diagnostics);
+    ZipArchive? archive;
+    try {
+      final zip = archive = await ZipArchive.open(
+        source,
+        limits: limits,
+        sink: sink,
+      );
+      final package = await _readPackage(zip, sink, tolerateDrm: true);
+      EpubCover? cover;
+      EpubCoverImage? coverImage;
+      if (package.drm) {
+        sink.report(
+          Diagnostic(
+            severity: DiagnosticSeverity.info,
+            code: DiagnosticCodes.coverDrm,
+            message: 'Livro com DRM: a capa não é procurada.',
+            location: package.opfPath,
+          ),
+        );
+      } else {
+        final resolver = _newCoverResolver(
+          zip,
+          package.opf,
+          package.opfPath,
+          package.obfuscated,
+          sink,
+          read: (path) => zip.read(
+            _findEntry(zip, path, sink) ??
+                (throw ResourceNotFoundException(path)),
+          ),
+        );
+        if (withCover) {
+          coverImage = await resolver.readCover();
+          cover = coverImage?.cover;
+        } else {
+          cover = await resolver.resolveAtOpen();
+        }
+      }
+      final opf = package.opf;
+      return EpubInfo(
+        metadata: opf.metadata,
+        version: opf.version,
+        rendition: opf.rendition,
+        direction: opf.spine.direction,
+        cover: cover,
+        coverImage: coverImage,
+        drmProtected: package.drm,
+        diagnostics: sink.collector.diagnostics,
+      );
+    } on GalleyException {
+      rethrow;
+    } catch (e) {
+      throw CorruptArchiveException('Falha ao interpretar o EPUB: $e');
+    } finally {
+      try {
+        await (archive?.close() ?? source.close());
+      } catch (_) {
+        // O resumo já foi lido (ou a falha original é a que interessa).
+      }
+    }
+  }
+
+  /// Fonte do arquivo em [path]; inexistente ou ilegível lança
+  /// [NotAnEpubException].
+  static Future<ByteSource> _openFile(String path) async {
+    try {
+      return await FileByteSource.open(path);
+    } on GalleyException {
+      rethrow;
+    } catch (e) {
+      throw NotAnEpubException('Não foi possível abrir o arquivo "$path": $e');
+    }
+  }
+
+  /// A sequência comum a [_load] e [_readInfo]: mimetype → encryption → OPF.
+  ///
+  /// Com [tolerateDrm], DRM vira `drm: true` em vez de
+  /// [DrmProtectedException], e uma entrada cifrada no zip ao ler o
+  /// mimetype, o container ou o OPF vira [MissingPackageDocumentException]:
+  /// assim a exceção de DRM nunca escapa do resumo.
+  static Future<_Package> _readPackage(
+    ZipArchive archive,
+    _BookSink sink, {
+    required bool tolerateDrm,
+  }) async {
+    Future<T> step<T>(String what, Future<T> Function() read) async {
+      try {
+        return await read();
+      } on DrmProtectedException {
+        if (!tolerateDrm) rethrow;
+        throw MissingPackageDocumentException(
+          'Documento de pacote ilegível: $what cifrado.',
+        );
+      }
+    }
+
+    await step('mimetype', () => _checkMimetype(archive, sink));
+    final encryption = await _checkEncryption(
+      archive,
+      sink,
+      tolerateDrm: tolerateDrm,
+    );
+    final opfEntry = await step(
+      'container.xml',
+      () => _locatePackage(archive, sink),
+    );
+    final opfText = await step(
+      'OPF',
+      () async => decodeText(await archive.read(opfEntry)),
+    );
+    final opf = parseOpf(opfText, opfPath: opfEntry.name, sink: sink);
+    return (
+      opf: opf,
+      opfPath: opfEntry.name,
+      obfuscated: encryption.obfuscated,
+      drm: encryption.drm,
     );
   }
 
@@ -162,6 +325,16 @@ final class EpubBook {
   final Map<String, String> _obfuscated;
   Map<String, ManifestItem>? _byPath;
   bool _closed = false;
+  EpubCover? _cover;
+
+  late final CoverResolver _coverResolver = _newCoverResolver(
+    _archive,
+    _opf,
+    packagePath,
+    _obfuscated,
+    _sink,
+    read: resource,
+  );
 
   /// Caminho do documento de pacote (OPF) no zip.
   final String packagePath;
@@ -190,8 +363,40 @@ final class EpubBook {
   /// Propriedades de rendition.
   EpubRendition get rendition => _opf.rendition;
 
-  /// Imagem de capa, se houver.
-  ManifestItem? get cover => _opf.cover;
+  /// Referência à imagem de capa, resolvida na abertura sem ler bytes de
+  /// imagem (no máximo uma página de capa XHTML pequena); `null` se nenhum
+  /// candidato coube nessa leitura.
+  ///
+  /// É o primeiro candidato antes da validação: a fonte de verdade é
+  /// [readCover], que pode acabar usando um candidato posterior.
+  EpubCover? get cover => _cover;
+
+  /// Bytes da capa, validados pelo formato (e, nas capas heurísticas, pela
+  /// proporção), passando ao candidato seguinte quando um falha; lê até três
+  /// páginas de capa XHTML no total.
+  ///
+  /// Capa ruim ou ausente dá `null` com diagnóstico (`cover.*`), nunca
+  /// exceção. Lança [BookClosedException] após [close], inclusive se o livro
+  /// for fechado durante a leitura.
+  Future<EpubCoverImage?> readCover() async {
+    if (_closed) throw const BookClosedException();
+    final image = await _coverResolver.readCover();
+    if (_closed) throw const BookClosedException();
+    return image;
+  }
+
+  /// Resumo do livro aberto, como o de [readInfo] sem `withCover`:
+  /// `drmProtected` `false` (com DRM a abertura lança), sem `coverImage` e
+  /// com uma cópia dos [diagnostics] atuais.
+  EpubInfo get info => EpubInfo(
+    metadata: metadata,
+    version: version,
+    rendition: rendition,
+    direction: spine.direction,
+    cover: cover,
+    drmProtected: false,
+    diagnostics: diagnostics,
+  );
 
   /// Todos os diagnósticos da abertura e dos acessos a recursos posteriores
   /// (visão viva e não modificável).
@@ -305,6 +510,39 @@ final class EpubBook {
   }
 }
 
+/// Resultado de [EpubBook._readPackage]: o OPF, o caminho dele, o algoritmo
+/// de ofuscação por caminho das fontes e se o livro tem DRM (só no modo
+/// tolerante; no outro, DRM lança).
+typedef _Package = ({
+  OpfDocument opf,
+  String opfPath,
+  Map<String, String> obfuscated,
+  bool drm,
+});
+
+/// Resolvedor de capa sobre [archive]; [read] lê o recurso pelo caminho.
+CoverResolver _newCoverResolver(
+  ZipArchive archive,
+  OpfDocument opf,
+  String opfPath,
+  Map<String, String> obfuscated,
+  DiagnosticSink sink, {
+  required Future<Uint8List> Function(String path) read,
+}) => CoverResolver(
+  opf,
+  opfPath: opfPath,
+  entrySize: (path) => (archive.entry(path) ?? archive.entryIgnoringCase(path))
+      ?.uncompressedSize,
+  read: read,
+  unreadable: (path) {
+    final entry = archive.entry(path) ?? archive.entryIgnoringCase(path);
+    return obfuscated.containsKey(path) ||
+        (entry != null &&
+            (entry.isEncrypted || obfuscated.containsKey(entry.name)));
+  },
+  sink: sink,
+);
+
 /// Repassa ao coletor interno e ao sink do chamador, se houver.
 final class _BookSink implements DiagnosticSink {
   _BookSink(this._external);
@@ -389,29 +627,43 @@ Future<void> _checkMimetype(ZipArchive archive, DiagnosticSink sink) async {
   }
 }
 
-/// Recusa DRM e devolve o algoritmo de ofuscação por caminho das fontes.
+/// Detecta DRM e devolve o algoritmo de ofuscação por caminho das fontes.
 ///
+/// Sem [tolerateDrm], DRM lança [DrmProtectedException], cujo
 /// [DrmProtectedException.algorithms] traz os algoritmos não suportados de
 /// `encryption.xml` seguidos dos arquivos-marcadores de DRM encontrados
-/// (`META-INF/rights.xml`, `META-INF/license.lcpl`).
-Future<Map<String, String>> _checkEncryption(
+/// (`META-INF/rights.xml`, `META-INF/license.lcpl`). Com [tolerateDrm],
+/// devolve `drm: true` (inclusive se o próprio `encryption.xml` estiver
+/// cifrado no zip).
+Future<({Map<String, String> obfuscated, bool drm})> _checkEncryption(
   ZipArchive archive,
-  DiagnosticSink sink,
-) async {
+  DiagnosticSink sink, {
+  required bool tolerateDrm,
+}) async {
   final entry = archive.entry(_encryptionPath);
-  final resources = entry == null
-      ? const <EncryptedResource>[]
-      : parseEncryptionXml(decodeText(await archive.read(entry)), sink);
+  final List<EncryptedResource> resources;
+  try {
+    resources = entry == null
+        ? const <EncryptedResource>[]
+        : parseEncryptionXml(decodeText(await archive.read(entry)), sink);
+  } on DrmProtectedException {
+    if (!tolerateDrm) rethrow;
+    return (obfuscated: const <String, String>{}, drm: true);
+  }
   final unsupported = <String>{
     for (final r in resources)
       if (r.algorithm != idpfObfuscation && r.algorithm != adobeObfuscation)
         r.algorithm,
   };
   final markers = _drmMarkers.where((m) => archive.entry(m) != null);
-  if (unsupported.isNotEmpty || markers.isNotEmpty) {
+  final drm = unsupported.isNotEmpty || markers.isNotEmpty;
+  if (drm && !tolerateDrm) {
     throw DrmProtectedException([...unsupported, ...markers]);
   }
-  return {for (final r in resources) r.path: r.algorithm};
+  return (
+    obfuscated: {for (final r in resources) r.path: r.algorithm},
+    drm: drm,
+  );
 }
 
 /// Entrada do OPF: primeiro rootfile do `container.xml`, ou o primeiro

@@ -52,6 +52,64 @@ abstract final class DiagnosticCodes {
   /// Spine sem nenhum item legível (error, não fatal).
   static const String opfSpineEmpty = 'opf.spineEmpty';
 
+  /// `refines` aponta para um `id` inexistente no documento de pacote; o
+  /// refinamento fica só em `meta`; uma vez por alvo (info).
+  static const String opfRefinesTargetMissing = 'opf.refinesTargetMissing';
+
+  /// `dc:date` ou `dcterms:modified` inválida ou sentinela do Calibre
+  /// (`0101-01-01`); fica só o texto, sem `value` (info).
+  static const String opfDateInvalid = 'opf.dateInvalid';
+
+  /// Identificador rotulado como ISBN cujo valor não é um ISBN válido; o
+  /// esquema é deduzido do valor (info).
+  static const String opfIsbnInvalid = 'opf.isbnInvalid';
+
+  /// `dc:language` inválido; sai de `languages`, o valor original vai na
+  /// mensagem (warning: afeta hifenização e fala).
+  static const String opfLanguageInvalid = 'opf.languageInvalid';
+
+  /// Nenhum `dc:language` válido; vale o `xml:lang` do `<package>` (info).
+  static const String opfLanguageFromPackage = 'opf.languageFromPackage';
+
+  /// Série do EPUB 3 e do Calibre com nomes ou posições divergentes; vale a
+  /// do EPUB 3 (info).
+  static const String opfSeriesConflict = 'opf.seriesConflict';
+
+  /// Mais de um item com `cover-image`; vale o primeiro (info).
+  static const String coverMultiple = 'cover.multiple';
+
+  /// `<meta name="cover">` não aponta para nenhum item do manifest nem
+  /// entrada do zip; a cascata segue (info).
+  static const String coverMetaUnresolved = 'cover.metaUnresolved';
+
+  /// `<meta name="cover">` aponta para um documento: ele é tratado como
+  /// página de capa, nunca como a capa (info).
+  static const String coverMetaPointsToDocument = 'cover.metaPointsToDocument';
+
+  /// Capa achada só por heurística (spine, página do spine ou nome do
+  /// arquivo), sem declaração do livro (info).
+  static const String coverHeuristic = 'cover.heuristic';
+
+  /// O formato farejado nos bytes da capa difere do media type declarado;
+  /// vale o farejado (info).
+  static const String coverMediaTypeMismatch = 'cover.mediaTypeMismatch';
+
+  /// Candidato a capa inexistente, cifrado, grande demais, ilegível, que não
+  /// é imagem ou reprovado pelo filtro da heurística; o motivo vai na
+  /// mensagem e a cascata passa ao seguinte (info).
+  static const String coverUnreadable = 'cover.unreadable';
+
+  /// Nenhum candidato a capa (info).
+  static const String coverNone = 'cover.none';
+
+  /// O teto de páginas de capa XHTML lidas foi atingido sem achar a capa
+  /// (info).
+  static const String coverPageLimit = 'cover.pageLimit';
+
+  /// O livro tem DRM: `readInfo` devolve os metadados, mas não procura a
+  /// capa (info).
+  static const String coverDrm = 'cover.drm';
+
   /// Documento de navegação (`nav.xhtml`) malformado; navegação ignorada
   /// (warning).
   static const String navInvalid = 'nav.invalid';

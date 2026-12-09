@@ -16,6 +16,15 @@ const _micro = <String>[
   'container/ncx-parse-large',
   'container/deobfuscate-idpf',
   'container/decode-text-utf16',
+  'container/cover-page-scan',
+  'container/cover-page-scan-64k',
+  'container/description-text-large',
+  'container/metadata-json-roundtrip',
+];
+
+const _shelf = <String>[
+  'container/shelf-300',
+  'container/shelf-300-with-cover',
 ];
 
 const _books = <String>[
@@ -67,7 +76,9 @@ void main() {
   test('o catálogo contém todos os ids esperados', () {
     final ids = {for (final b in all) b.id};
     expect(ids, containsAll(_micro));
+    expect(ids, containsAll(_shelf));
     for (final b in _books) {
+      expect(ids, contains('container/read-info-$b'));
       expect(ids, contains('container/open-$b'));
       expect(ids, contains('container/open-read-spine-$b'));
     }

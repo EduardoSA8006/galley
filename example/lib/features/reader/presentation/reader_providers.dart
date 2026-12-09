@@ -33,6 +33,12 @@ final bookProvider = FutureProvider<EpubBook>((ref) async {
   return book;
 });
 
+/// Resumo do livro embutido (metadados e capa), para a biblioteca e a página
+/// de detalhes.
+final bookInfoProvider = FutureProvider<EpubInfo>(
+  (ref) => ref.watch(bookRepositoryProvider).readSampleInfo(),
+);
+
 /// Configurações de leitura (tema, fonte, margens, modo).
 final readerSettingsProvider =
     NotifierProvider<ReaderSettingsNotifier, ReaderSettings>(
