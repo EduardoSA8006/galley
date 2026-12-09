@@ -14,8 +14,9 @@ const Duration kRepaginatingDelay = Duration(milliseconds: 300);
 
 /// The reader's status.
 ///
-/// This type is `sealed`: subtypes may be added in a minor release, so
-/// include a `case _` in exhaustive `switch` statements.
+/// This type is `sealed`, and subtypes may be added in a minor release. A
+/// `switch` that lists every subtype stops compiling when one is added:
+/// handle the subtypes you need and end with `case _`.
 @immutable
 sealed class ReaderStatus {
   const ReaderStatus();

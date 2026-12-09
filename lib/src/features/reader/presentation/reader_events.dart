@@ -13,8 +13,9 @@ import 'package:meta/meta.dart';
 /// An event emitted by the reader: a page change, an interaction, or a tap on
 /// a highlight, note or link.
 ///
-/// This type is `sealed`: subtypes may be added in a minor release, so
-/// include a `case _` in exhaustive `switch` statements.
+/// This type is `sealed`, and subtypes may be added in a minor release. A
+/// `switch` that lists every subtype stops compiling when one is added:
+/// handle the subtypes you need and end with `case _`.
 @immutable
 sealed class ReaderEvent {
   const ReaderEvent();

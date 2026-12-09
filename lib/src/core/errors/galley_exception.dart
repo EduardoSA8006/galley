@@ -2,6 +2,10 @@
 ///
 /// This is the only exception type that escapes the public API; recoverable
 /// problems are reported as `Diagnostic`s instead.
+///
+/// This type is `sealed`, and subtypes may be added in a minor release: catch
+/// `GalleyException`, or handle the subtypes you need and end with a general
+/// case (`case _`).
 sealed class GalleyException implements Exception {
   const GalleyException();
 
