@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:galley/galley.dart';
 import 'package:galley_example/app/app.dart';
+import 'package:galley_example/app/router.dart';
+import 'package:galley_example/features/reader/data/book_repository.dart';
 import 'package:galley_example/features/reader/domain/reader_settings.dart';
 import 'package:galley_example/features/reader/domain/speech_engine.dart';
 import 'package:galley_example/features/reader/presentation/read_aloud_controller.dart';
@@ -45,6 +49,54 @@ class FakeSpeechEngine implements SpeechEngine {
   @override
   Stream<void> get completed => _completed.stream;
 }
+
+/// Repositório cujo livro não é EPUB: `openSample` falha com
+/// `NotAnEpubException` antes de existir controller.
+class _NotAnEpubRepository implements BookRepository {
+  @override
+  Future<EpubInfo> readSampleInfo() async => EpubInfo(
+    metadata: EpubMetadata(titles: [EpubTitle(text: 'Quebrado')]),
+    version: EpubVersion.epub3,
+    rendition: const EpubRendition(),
+    direction: PageProgressionDirection.ltr,
+    drmProtected: false,
+  );
+
+  @override
+  Future<EpubBook> openSample() =>
+      EpubBook.fromBytes(Uint8List.fromList([1, 2, 3]));
+}
+
+/// Abre o app com [_NotAnEpubRepository] e devolve o roteador.
+Future<GoRouter> _pumpBroken(WidgetTester tester) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        bookRepositoryProvider.overrideWithValue(_NotAnEpubRepository()),
+      ],
+      child: const GalleyExampleApp(),
+    ),
+  );
+  addTearDown(() => tester.pumpWidget(const SizedBox()));
+  await _until(tester, () => _shows('library-book'));
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(GalleyExampleApp)),
+  );
+  return container.read(routerProvider);
+}
+
+/// Deixa o laço de eventos real andar até [done] valer.
+Future<void> _until(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(done(), isTrue);
+}
+
+bool _shows(String key) => find.byKey(Key(key)).evaluate().isNotEmpty;
 
 /// Abre o app com o livro de exemplo e devolve o que os testes precisam.
 class _Harness {
@@ -489,5 +541,31 @@ void main() {
     expect(engine.stopCount, greaterThan(stops));
     expect(h.container.read(readAloudProvider).status, ReadAloudStatus.idle);
     expect(tester.takeException(), isNull);
+  });
+
+  group('bytes que não são EPUB', () {
+    testWidgets('vindo da biblioteca: erro visível e "Voltar" volta', (
+      tester,
+    ) async {
+      final router = await _pumpBroken(tester);
+      unawaited(router.push(readerPath));
+      await _until(tester, () => _shows('reader-failed'));
+      expect(find.textContaining('NotAnEpubException'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('reader-back')));
+      await _until(tester, () => !_shows('reader-failed'));
+      expect(find.byKey(const Key('library-book')), findsOneWidget);
+    });
+
+    testWidgets('aberto direto em /reader (sem pilha): "Voltar" vai à '
+        'biblioteca', (tester) async {
+      final router = await _pumpBroken(tester);
+      router.go(readerPath);
+      await _until(tester, () => _shows('reader-failed'));
+      expect(router.canPop(), isFalse);
+      expect(find.textContaining('NotAnEpubException'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('reader-back')));
+      await _until(tester, () => !_shows('reader-failed'));
+      expect(find.byKey(const Key('library-book')), findsOneWidget);
+    });
   });
 }

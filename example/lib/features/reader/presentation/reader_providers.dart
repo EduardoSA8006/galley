@@ -26,12 +26,17 @@ final speechAvailableProvider = FutureProvider<bool>(
   (ref) => ref.watch(speechEngineProvider).available,
 );
 
+/// Sem novas tentativas (o Riverpod 3 tenta de novo por padrão): bytes que
+/// não são EPUB falham igual na próxima, e o leitor precisa mostrar o erro
+/// logo, não um indicador de progresso por dezenas de segundos.
+Duration? _noRetry(int _, Object _) => null;
+
 /// O livro embutido, aberto uma vez e fechado quando o provedor morre.
 final bookProvider = FutureProvider<EpubBook>((ref) async {
   final book = await ref.watch(bookRepositoryProvider).openSample();
   ref.onDispose(() => unawaited(book.close()));
   return book;
-});
+}, retry: _noRetry);
 
 /// Resumo do livro embutido (metadados e capa), para a biblioteca e a página
 /// de detalhes.
@@ -124,7 +129,8 @@ class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
   ];
 }
 
-/// O controller do leitor: criado ao entrar em `/reader`, descartado ao sair.
+/// O controller do leitor: criado ao entrar em `/reader`, descartado ao sair;
+/// a falha do [bookProvider] chega aqui sem novas tentativas.
 ///
 /// Abre o livro na posição salva, repassa as configurações (preferências e
 /// layout novos a cada mudança) e salva a posição em cada `PageChanged`.
@@ -174,7 +180,7 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
         ),
   );
   return controller;
-});
+}, retry: _noRetry);
 
 /// Barras do leitor (topo e rodapé): visíveis ao abrir, somem após 3 s.
 final barsVisibleProvider = NotifierProvider.autoDispose<BarsNotifier, bool>(

@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../../app/router.dart';
 
 import 'note_sheet.dart';
 import 'preferences_sheet.dart';
 import 'reader_bars.dart';
 import 'reader_providers.dart';
+import 'reader_status_view.dart';
 import 'search_sheet.dart';
 import 'selection_menu.dart';
 import 'toc_sheet.dart';
@@ -27,11 +31,17 @@ class ReaderPage extends ConsumerWidget {
       body: controller.when(
         data: (c) => _ReaderBody(controller: c),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Erro ao abrir: $error')),
+        error: (error, _) =>
+            ReaderErrorView(error: error, onBack: () => leaveReader(context)),
       ),
     );
   }
 }
+
+/// Sai do leitor: volta pela pilha ou, aberto direto em `/reader` (sem
+/// pilha), vai para a biblioteca.
+void leaveReader(BuildContext context) =>
+    context.canPop() ? context.pop() : context.go(libraryPath);
 
 class _ReaderBody extends ConsumerStatefulWidget {
   const _ReaderBody({required this.controller});
@@ -155,6 +165,20 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                   ),
                 ),
                 SelectionMenu(controller: controller),
+                // Progresso e falha por cima do leitor; só a falha (com o
+                // "Voltar") recebe toques, o resto passa para o GalleyReader.
+                Positioned.fill(
+                  child: ValueListenableBuilder<ReaderState>(
+                    valueListenable: controller,
+                    builder: (context, state, _) => IgnorePointer(
+                      ignoring: state.status is! ReaderFailed,
+                      child: ReaderStatusView(
+                        status: state.status,
+                        onBack: () => leaveReader(context),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

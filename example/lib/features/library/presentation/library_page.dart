@@ -39,7 +39,8 @@ class LibraryPage extends ConsumerWidget {
   }
 }
 
-/// Miniatura da capa; um ícone quando não há capa ou ela é vetorial.
+/// Miniatura da capa; um ícone quando não há capa, ela é vetorial ou os
+/// bytes não decodificam.
 class _Cover extends StatelessWidget {
   const _Cover({required this.cover});
 
@@ -51,7 +52,14 @@ class _Cover extends StatelessWidget {
     return SizedBox(
       width: 40,
       child: image != null && image.isRaster
-          ? Image.memory(image.bytes, cacheWidth: 120, fit: BoxFit.cover)
+          ? Image.memory(
+              image.bytes,
+              cacheWidth: 120,
+              fit: BoxFit.cover,
+              // Bytes que não decodificam: o mesmo ícone de livro.
+              errorBuilder: (_, _, _) =>
+                  const Icon(Icons.menu_book, key: Key('cover-error')),
+            )
           : const Icon(Icons.menu_book),
     );
   }
