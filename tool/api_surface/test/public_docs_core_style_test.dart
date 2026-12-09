@@ -12,6 +12,5 @@ void main() {
     () async {
       expect(await publicDocProblems('core_style'), isEmpty);
     },
-    skip: 'tradução da área core_style pendente (Task 11)',
   );
 }
