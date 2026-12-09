@@ -1,0 +1,64 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: input
+    id: galley_version
+    attributes:
+      label: Galley version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: flutter_version
+    attributes:
+      label: Flutter version
+      description: Output of `flutter --version` (first line is enough).
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - Linux
+        - macOS
+        - Windows
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Go to ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Output of book.diagnostics
+      description: Paste what `book.diagnostics` prints for the affected book, if it opens.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: epub
+    attributes:
+      label: EPUB file
+      description: >-
+        Attach the EPUB or paste a link to it, only if you may share the file.
+        Otherwise, a minimal EPUB that reproduces the problem works just as well.
+    validations:
+      required: false
