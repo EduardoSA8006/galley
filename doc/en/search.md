@@ -1,0 +1,105 @@
+[Português](../pt-BR/search.md)
+
+# Search
+
+`controller.search` searches the whole book, from the first chapter to the last, in the background: a page turn waits for at most one chapter of the search.
+
+## Start a search
+
+<!-- snippet: search.dart#start -->
+```dart
+final search = controller.search(
+  query,
+  options: const SearchOptions(maxResults: 200, highlightAll: true),
+);
+search.results.listen(hits.add, onError: showError);
+```
+
+`SearchOptions`:
+
+- `matchCase` and `matchDiacritics`, both `false` by default: "acao" finds "ação" and "ABC" finds "abc";
+- `maxResults` (1000 by default): only the first results in book order are kept;
+- `highlightAll`: paints every result on the visible pages, more faintly than the chosen one.
+
+A new search cancels the previous one from the same controller.
+
+## Results
+
+`results` is a single-subscription stream with a buffer: listening after starting the search loses nothing. Results arrive in book order. Each `SearchHit` has the matched range (`start`, `end`), the `chapter` and an `excerpt` of about 120 characters, with the match at `matchStart`..`matchEnd`:
+
+<!-- snippet: search.dart#hit -->
+```dart
+Widget hitTile(SearchHit hit) {
+  final excerpt = hit.excerpt;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(hit.chapter.tocEntry?.label ?? ''),
+      Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: excerpt.substring(0, hit.matchStart)),
+            TextSpan(
+              text: excerpt.substring(hit.matchStart, hit.matchEnd),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            TextSpan(text: excerpt.substring(hit.matchEnd)),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+```
+
+If the user leaves the reader mid-search, `results` closes without an error. Only a failure of the background worker reaches `onError`.
+
+## Progress
+
+`progress` updates once per chapter scanned:
+
+<!-- snippet: search.dart#progress -->
+```dart
+Widget progressLine(GalleySearch search) {
+  return ValueListenableBuilder<SearchProgress>(
+    valueListenable: search.progress,
+    builder: (context, progress, _) => Text(
+      '${progress.chaptersDone}/${progress.chaptersTotal} · ${progress.found}',
+    ),
+  );
+}
+```
+
+`done` completes with a `SearchSummary` when the search ends: `total` results, `truncated` when there were more than `maxResults`, `cancelled` when it was stopped. If the book closes first, `done` fails with `BookClosedException`:
+
+<!-- snippet: search.dart#done -->
+```dart
+final SearchSummary summary;
+try {
+  summary = await search.done;
+} on BookClosedException {
+  return;
+}
+report(summary.total, summary.truncated);
+```
+
+Nobody has to listen to `done`; its error is never reported as unhandled.
+
+## Showing a result
+
+`showSearchHit` highlights the result and goes to its page if it is not in view; it completes when the page is on screen:
+
+<!-- snippet: search.dart#show -->
+```dart
+await controller.showSearchHit(hit);
+```
+
+When the user closes the search:
+
+<!-- snippet: search.dart#close -->
+```dart
+search.cancel();
+controller.clearSearchHighlight();
+```
+
+The highlight colors are derived from the theme; `ReaderTheme.searchHighlight` overrides them (see [Themes and preferences](themes-and-preferences.md)).

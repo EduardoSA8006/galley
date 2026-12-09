@@ -1,0 +1,130 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:galley/galley.dart';
+
+GalleyController createController() {
+  // #docregion layout
+  final controller = GalleyController(
+    layout: const GalleyLayout(
+      mode: ReadingMode.spread,
+      margins: PageInsets.all(24),
+      spreadGap: 32,
+    ),
+  );
+  // #enddocregion layout
+  return controller;
+}
+
+void switchToScroll(GalleyController controller) {
+  // #docregion switch-mode
+  controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
+  // #enddocregion switch-mode
+}
+
+Future<void> navigate(
+  GalleyController controller,
+  EpubBook book,
+  DocumentPosition position,
+) async {
+  // #docregion navigation
+  await controller.next();
+  await controller.previous();
+  await controller.goTo(position);
+  await controller.goToSpine(2);
+  await controller.goToTocEntry(book.navigation.toc.first);
+  // #enddocregion navigation
+}
+
+// #docregion page-number
+Widget pageNumber(GalleyController controller) {
+  return ValueListenableBuilder<ReaderState>(
+    valueListenable: controller,
+    builder: (context, state, _) {
+      final page = state.page;
+      if (page == null) return const SizedBox.shrink();
+      final total = state.pageIsEstimate
+          ? '~${state.estimatedTotalPages}'
+          : '${state.estimatedTotalPages}';
+      return Text('$page / $total');
+    },
+  );
+}
+// #enddocregion page-number
+
+// #docregion reader-widget
+Widget readerWidget(GalleyController controller, VoidCallback toggleBars) {
+  return GalleyReader(
+    controller: controller,
+    transition: PageTransitions.fade,
+    edgeTaps: const EdgeTapZones(fraction: 0.2),
+    turnDuration: const Duration(milliseconds: 200),
+    onTap: (localPosition) => toggleBars(),
+  );
+}
+// #enddocregion reader-widget
+
+// #docregion custom-transition
+class ZoomTransition extends PageTransition {
+  const ZoomTransition();
+
+  @override
+  Widget build(
+    BuildContext context, {
+    required Widget outgoing,
+    required Widget incoming,
+    required PageTurnDirection direction,
+    required double progress,
+  }) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Opacity(opacity: 1 - progress, child: outgoing),
+        Opacity(
+          opacity: progress,
+          child: Transform.scale(scale: 0.9 + 0.1 * progress, child: incoming),
+        ),
+      ],
+    );
+  }
+}
+// #enddocregion custom-transition
+
+// #docregion status
+Widget statusView(
+  GalleyController controller,
+  Widget reader,
+  Widget spinner,
+  Widget Function(GalleyException error) errorView,
+) {
+  return ValueListenableBuilder<ReaderState>(
+    valueListenable: controller,
+    builder: (context, state, _) {
+      if (state.status case ReaderFailed(:final error)) {
+        return errorView(error);
+      }
+      return Stack(
+        fit: StackFit.expand,
+        children: [reader, if (state.status is ReaderOpening) spinner],
+      );
+    },
+  );
+}
+// #enddocregion status
+
+StreamSubscription<ReaderEvent> listenToPages(
+  GalleyController controller,
+  void Function(int page) onUserTurn,
+) {
+  // #docregion page-events
+  final subscription = controller.events.listen((event) {
+    switch (event) {
+      case PageChanged(:final origin, :final page)
+          when origin == PageChangeOrigin.gesture:
+        onUserTurn(page);
+      case _:
+    }
+  });
+  // #enddocregion page-events
+  return subscription;
+}
