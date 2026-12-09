@@ -16,6 +16,18 @@ void main() {
       'Task 12 ruling.': 'internal reference',
       'See §8.2.': 'internal reference',
       'Found by readlivra.': 'internal reference',
+      // Referências internas sem caixa.
+      'Spec 7.6 requires it.': 'internal reference',
+      'Added in task 3.': 'internal reference',
+      'Per the RULING.': 'internal reference',
+      // Palavras e letras acentuadas acrescentadas à lista do brief.
+      'Gravidade de um [Diagnostic].': 'portuguese',
+      'Cria um diagnóstico.': 'portuguese',
+      'Registra um [diagnostic].': 'portuguese',
+      'Nenhum candidato a capa (info).': 'portuguese',
+      'Parágrafo.': 'portuguese',
+      'Itens dos capítulos.': 'portuguese',
+      'Sempre depois da abertura.': 'portuguese',
     };
     for (final MapEntry(key: text, value: kind) in flagged.entries) {
       test(text, () {
@@ -32,12 +44,26 @@ void main() {
       'Specifies the font.',
       'A 2D offset.',
       'Returns null when the book is closed.',
+      // Palavras inglesas que colidem com português ficaram fora da lista.
+      'Does nothing when no book is open.',
+      'Returns the value as a string.',
+      'Uses the OS font; size in em.',
+      'A Specified value.',
+      'The task queue (see `Task 3` in code).',
     ];
     for (final text in clean) {
       test(text, () {
         expect(docProblem('/// $text'), isNull);
       });
     }
+  });
+
+  test('crase solta não apaga o resto do comentário', () {
+    const doc =
+        '/// The ` marker.\n'
+        '/// Cria um item.\n'
+        '/// Uses `x`.';
+    expect(docProblem(doc), startsWith('portuguese: '));
   });
 
   test('ignora blocos cercados', () {

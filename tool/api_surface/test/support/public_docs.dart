@@ -42,36 +42,51 @@ const Map<String, List<String>> kDocAreas = {
   ],
 };
 
-/// Trechos aceitos mesmo casando a heurística; são retirados do comentário
-/// antes da conferência. Cada entrada leva um comentário com a justificativa.
+/// Trechos aceitos mesmo casando a heurística de português; são retirados do
+/// comentário só antes dessa conferência (as referências internas são
+/// conferidas antes, sobre o texto inteiro). Cada entrada leva um comentário
+/// com a justificativa.
 const Set<String> kPortugueseAllowlist = {};
 
-/// Referências internas (D3): bordas de palavra evitam "specified" e "2D".
-final _internal = RegExp(
-  r'\bSP\d|\bTask \d|\bspec\b|\bruling\b|PENDENCIAS|§\s?\d|\b7a/7b\b'
-  r'|\bD\d+\b|fix round|readlivra|subprojeto|\.superpowers|\bdocs/',
+/// Referências internas com caixa fixa (D3): bordas de palavra evitam "2D".
+/// `SP\d` e `D\d+` sem caixa pegariam "sp3"/"d3" de outros contextos.
+final _internalCased = RegExp(r'\bSP\d|\b7a/7b\b|\bD\d+\b');
+
+/// Referências internas sem caixa ("Spec", "task 3"): bordas de palavra
+/// evitam "specified".
+final _internalAnyCase = RegExp(
+  r'\bTask \d|\bspec\b|\bruling\b|PENDENCIAS|§\s?\d|fix round|readlivra'
+  r'|subprojeto|\.superpowers|\bdocs/',
+  caseSensitive: false,
 );
 
 /// Palavras portuguesas inteiras. O `\b` do RegExp do Dart só reconhece
 /// letras ASCII (deixaria passar "é", "está", "você"), então a borda é por
-/// lookaround Unicode (A15).
+/// lookaround Unicode (A15). Ficam de fora palavras que colidem com inglês:
+/// `do`, `no`, `as`, `os` ("OS"), `em` (unidade CSS), `a` e `e`.
 final _portugueseWords = RegExp(
   r'(?<!\p{L})(?:não|é|são|está|estão|também|então|você|uma|pelo|pela'
-  r'|quando|cada|para|com|sem|que|ou)(?!\p{L})',
+  r'|quando|cada|para|com|sem|que|ou'
+  r'|um|uns|umas|de|da|das|dos|ao|aos|na|nas|nos|se|seu|sua|seus|suas|mais'
+  r'|como|mas|pelos|pelas|ele|ela|isso|este|esta|esse|essa|nenhum|nenhuma'
+  r'|vale|sobre|entre|depois|antes|sempre|nunca|ainda)(?!\p{L})',
   caseSensitive: false,
   unicode: true,
 );
 
-/// Marcas portuguesas dentro de palavra.
+/// Marcas portuguesas dentro de palavra: terminações e letras acentuadas que
+/// o inglês técnico quase nunca usa (exceções vão para
+/// [kPortugueseAllowlist]).
 final _portugueseMarks = RegExp(
-  'ção|ções|ões|ã|õ',
+  'ção|ções|ões|[ãõáàâéêíóôúçÃÕÁÀÂÉÊÍÓÔÚÇ]',
   caseSensitive: false,
   unicode: true,
 );
 
-/// Blocos cercados (```), trechos entre crases e URLs: não contam (D3).
+/// Blocos cercados (```), trechos entre crases (numa linha só: uma crase
+/// solta não apaga o resto do comentário) e URLs: não contam (D3).
 final _fenced = RegExp(r'```.*?```', dotAll: true);
-final _inlineCode = RegExp('`[^`]*`');
+final _inlineCode = RegExp('`[^`\n]*`');
 final _url = RegExp(r'https?://\S+');
 
 /// Devolve `null` se [comment] está limpo; senão, o motivo
@@ -81,11 +96,12 @@ String? docProblem(String comment) {
       .replaceAll(_fenced, ' ')
       .replaceAll(_inlineCode, ' ')
       .replaceAll(_url, ' ');
+  final internal =
+      _internalCased.firstMatch(text) ?? _internalAnyCase.firstMatch(text);
+  if (internal != null) return 'internal reference: ${internal[0]}';
   for (final allowed in kPortugueseAllowlist) {
     text = text.replaceAll(allowed, ' ');
   }
-  final internal = _internal.firstMatch(text);
-  if (internal != null) return 'internal reference: ${internal[0]}';
   final word =
       _portugueseWords.firstMatch(text) ?? _portugueseMarks.firstMatch(text);
   if (word != null) return 'portuguese: ${word[0]}';
