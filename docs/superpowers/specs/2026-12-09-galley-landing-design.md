@@ -1,6 +1,6 @@
 # Landing page do Galley — design
 
-Data: 2026-12-09. Branch `feat/landing` (worktree `.worktrees/landing`), a partir da `main` publicada (16bd04e, galley 0.1.0 no pub.dev).
+Data: 2026-12-09. **Aprovado pelo usuário em 2026-12-09.** Branch `feat/landing` (worktree `.worktrees/landing`), a partir da `main` publicada (16bd04e, galley 0.1.0 no pub.dev).
 
 ## Intenção
 
