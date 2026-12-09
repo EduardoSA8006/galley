@@ -1,3 +1,14 @@
-## 0.0.1
+## 0.1.0
 
-* Scaffolding do pacote, hierarquia de erros e núcleo de diagnósticos.
+First public beta.
+
+* Opens EPUB 2 and EPUB 3 books, with diagnostics for malformed content.
+* Own CSS engine, layout and pagination, with page, two-page and scroll modes.
+* Reader preferences (theme, font, units, layout).
+* Selection, highlights, notes and link handling.
+* Full-text search.
+* Sentences for text-to-speech.
+* Typed metadata, cover extraction and `readInfo` with JSON v1.
+* Built-in hyphenation for pt, en-us, es, fr and de.
+
+API stability: see https://github.com/EduardoSA8006/galley/blob/main/doc/en/stability.md
