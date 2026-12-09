@@ -52,7 +52,7 @@ Widget hitTile(SearchHit hit) {
 }
 ```
 
-If the user leaves the reader mid-search, `results` closes without an error. Only a failure of the background worker reaches `onError`.
+If the user leaves the reader mid-search, `results` closes without an error. Only a failure of the background worker or of the reader reaches `onError`.
 
 ## Progress
 
@@ -70,14 +70,14 @@ Widget progressLine(GalleySearch search) {
 }
 ```
 
-`done` completes with a `SearchSummary` when the search ends: `total` results, `truncated` when there were more than `maxResults`, `cancelled` when it was stopped. If the book closes first, `done` fails with `BookClosedException`:
+`done` completes with a `SearchSummary` when the search ends: `total` results, `truncated` when there were more than `maxResults`, `cancelled` when it was stopped. If the book closes first, `done` fails with `BookClosedException`; after a failure, with the same error that `results` delivered to `onError`:
 
 <!-- snippet: search.dart#done -->
 ```dart
 final SearchSummary summary;
 try {
   summary = await search.done;
-} on BookClosedException {
+} on GalleyException {
   return;
 }
 report(summary.total, summary.truncated);

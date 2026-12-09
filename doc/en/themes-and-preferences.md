@@ -2,7 +2,7 @@
 
 # Themes and preferences
 
-Two objects shape the look of the book: `ReaderPreferences` (colors and text settings, on top of the book's own CSS) and `GalleyLayout` (mode, margins, fallback fonts). Both are immutable; assign a new one to `controller.preferences` or `controller.layout` and the reader repaginates, keeping the position.
+Two objects shape the look of the book: `ReaderPreferences` (colors and text settings, on top of the book's own CSS) and `GalleyLayout` (mode, margins, fallback fonts). Both are immutable; assign a new one to `controller.preferences` or `controller.layout` and the change applies while keeping the position.
 
 ## Theme
 
@@ -101,7 +101,7 @@ final controller = GalleyController(
 );
 ```
 
-- `fontFamily`: the family for running text; with `preserveHeadingFonts`, headings keep the book's font.
+- `fontFamily`: the font family chosen by the user; with `preserveHeadingFonts`, headings keep the book's font.
 - `genericFamilies`: what the book's generic families (`serif`, `sans-serif`, `monospace`...) map to.
 - `GalleyLayout.fallbackFamilies`: appended to every font list, for scripts the other fonts do not cover.
 

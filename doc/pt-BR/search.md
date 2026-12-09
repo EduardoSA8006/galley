@@ -52,7 +52,7 @@ Widget hitTile(SearchHit hit) {
 }
 ```
 
-Se o usuário sai do leitor no meio da busca, `results` fecha sem erro. Só uma falha do processamento em segundo plano chega ao `onError`.
+Se o usuário sai do leitor no meio da busca, `results` fecha sem erro. Só uma falha do processamento em segundo plano ou do leitor chega ao `onError`.
 
 ## Progresso
 
@@ -70,14 +70,14 @@ Widget progressLine(GalleySearch search) {
 }
 ```
 
-`done` completa com um `SearchSummary` quando a busca termina: `total` de resultados, `truncated` quando havia mais que `maxResults`, `cancelled` quando ela foi interrompida. Se o livro fecha antes, `done` falha com `BookClosedException`:
+`done` completa com um `SearchSummary` quando a busca termina: `total` de resultados, `truncated` quando havia mais que `maxResults`, `cancelled` quando ela foi interrompida. Se o livro fecha antes, `done` falha com `BookClosedException`; depois de uma falha, com o mesmo erro que `results` entregou ao `onError`:
 
 <!-- snippet: search.dart#done -->
 ```dart
 final SearchSummary summary;
 try {
   summary = await search.done;
-} on BookClosedException {
+} on GalleyException {
   return;
 }
 report(summary.total, summary.truncated);

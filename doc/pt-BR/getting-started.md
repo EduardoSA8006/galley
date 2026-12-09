@@ -19,26 +19,26 @@ No `State` da tela de leitura, crie o controller, abra o arquivo e entregue o li
 <!-- snippet: getting_started.dart#open -->
 ```dart
 final _controller = GalleyController();
-EpubBook? _book;
+late final Future<EpubBook> _book;
+GalleyException? _error;
 
 @override
 void initState() {
   super.initState();
+  _book = EpubBook.open(widget.path);
   unawaited(_open());
 }
 
 Future<void> _open() async {
-  final book = await EpubBook.open(widget.path);
-  if (!mounted) {
-    await book.close();
-    return;
+  try {
+    await _controller.open(await _book);
+  } on GalleyException catch (error) {
+    if (mounted) setState(() => _error = error);
   }
-  _book = book;
-  await _controller.open(book);
 }
 ```
 
-`EpubBook.open` lança uma `GalleyException` quando o arquivo não é um EPUB legível (`NotAnEpubException`, `DrmProtectedException`, ...). Para bytes que já estão na memória, use `EpubBook.fromBytes`. Depois que o livro está no controller, as falhas não lançam mais: chegam pelo estado, como explica o guia de [Leitura](reading.md).
+`EpubBook.open` lança uma `GalleyException` quando o arquivo não é um EPUB legível (`NotAnEpubException`, `DrmProtectedException`, ...); a tela guarda o erro em `_error` e o mostra no lugar do leitor. Para bytes que já estão na memória, use `EpubBook.fromBytes`. Depois que o livro está no controller, as falhas não lançam mais: chegam pelo estado, como explica o guia de [Leitura](reading.md).
 
 ## Mostrar
 
@@ -46,6 +46,8 @@ Future<void> _open() async {
 ```dart
 @override
 Widget build(BuildContext context) {
+  final error = _error;
+  if (error != null) return Center(child: Text('$error'));
   return GalleyReader(controller: _controller);
 }
 ```
@@ -59,13 +61,12 @@ O `GalleyReader` ocupa o espaço que recebe, mede esse espaço e o informa ao co
 @override
 void dispose() {
   _controller.dispose();
-  final book = _book;
-  if (book != null) unawaited(book.close());
+  unawaited(_book.then((book) => book.close(), onError: (_) {}));
   super.dispose();
 }
 ```
 
-O controller libera o leitor; o livro é do app, então feche-o depois de descartar o controller.
+O controller libera o leitor; o livro é do app, então feche-o depois de descartar o controller. Se o livro nem chegou a abrir, não há o que fechar e o erro é ignorado.
 
 ## Próximos passos
 

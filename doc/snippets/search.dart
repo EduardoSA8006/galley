@@ -62,7 +62,7 @@ Future<void> summarize(
   final SearchSummary summary;
   try {
     summary = await search.done;
-  } on BookClosedException {
+  } on GalleyException {
     return;
   }
   report(summary.total, summary.truncated);

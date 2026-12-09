@@ -19,26 +19,26 @@ In the `State` of your reader screen, create the controller, open the file and p
 <!-- snippet: getting_started.dart#open -->
 ```dart
 final _controller = GalleyController();
-EpubBook? _book;
+late final Future<EpubBook> _book;
+GalleyException? _error;
 
 @override
 void initState() {
   super.initState();
+  _book = EpubBook.open(widget.path);
   unawaited(_open());
 }
 
 Future<void> _open() async {
-  final book = await EpubBook.open(widget.path);
-  if (!mounted) {
-    await book.close();
-    return;
+  try {
+    await _controller.open(await _book);
+  } on GalleyException catch (error) {
+    if (mounted) setState(() => _error = error);
   }
-  _book = book;
-  await _controller.open(book);
 }
 ```
 
-`EpubBook.open` throws a `GalleyException` when the file is not a readable EPUB (`NotAnEpubException`, `DrmProtectedException`, ...). For bytes already in memory, use `EpubBook.fromBytes`. Once the book is in the controller, failures no longer throw: they arrive in the state, as described in [Reading](reading.md).
+`EpubBook.open` throws a `GalleyException` when the file is not a readable EPUB (`NotAnEpubException`, `DrmProtectedException`, ...); the screen keeps it in `_error` and shows it instead of the reader. For bytes already in memory, use `EpubBook.fromBytes`. Once the book is in the controller, failures no longer throw: they arrive in the state, as described in [Reading](reading.md).
 
 ## Show it
 
@@ -46,6 +46,8 @@ Future<void> _open() async {
 ```dart
 @override
 Widget build(BuildContext context) {
+  final error = _error;
+  if (error != null) return Center(child: Text('$error'));
   return GalleyReader(controller: _controller);
 }
 ```
@@ -59,13 +61,12 @@ Widget build(BuildContext context) {
 @override
 void dispose() {
   _controller.dispose();
-  final book = _book;
-  if (book != null) unawaited(book.close());
+  unawaited(_book.then((book) => book.close(), onError: (_) {}));
   super.dispose();
 }
 ```
 
-The controller releases the reader; the book belongs to your app, so close it after disposing the controller.
+The controller releases the reader; the book belongs to your app, so close it after disposing the controller. If the book never opened, there is nothing to close and the error is ignored.
 
 ## Next
 

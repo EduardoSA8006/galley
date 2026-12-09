@@ -52,7 +52,7 @@ Widget readerWithMenu(
 
 O `anchorRect` é a união das caixas visíveis da seleção, ou `Rect.zero` quando nada dela está na tela. Se o leitor não ocupa o `Stack` inteiro, desloque o retângulo pela posição do leitor. O mesmo vale para `HighlightTapped.anchorRect` e `ReaderNote.anchorRect`.
 
-Para outras camadas, `controller.positionAt(ponto)` dá a posição do livro sob um ponto e `controller.rectsFor(início, fim)` as caixas de um intervalo, ambos nas mesmas coordenadas.
+Para outras camadas, `controller.positionAt(point)` dá a posição do livro sob um ponto e `controller.rectsFor(start, end)` as caixas de um intervalo, ambos nas mesmas coordenadas.
 
 ## Destaques
 
@@ -144,6 +144,6 @@ Widget noteContent(GalleyController controller, ReaderNote note) {
 }
 ```
 
-A view assume a altura do conteúdo, então dê a ela um pai com rolagem para notas longas. Um toque fora de um link é consumido pela view; para fechar um balão, use uma barreira atrás dele. Para ir até a nota no texto, chame `controller.goTo(note.target)`.
+O widget assume a altura do conteúdo, então dê a ela um pai com rolagem para notas longas. Um toque fora de um link é consumido pelo widget; para fechar um balão, use uma barreira atrás dele. Para ir até a nota no texto, chame `controller.goTo(note.target)`.
 
 As notas são reconhecidas pela marcação (`epub:type="noteref"`, `role="doc-noteref"` e parecidas) ou, em livros sem ela, por uma heurística (uma chamada curta em sobrescrito ou um link de volta); `note.detection` diz qual. Uma nota de rodapé marcada e referida no mesmo arquivo sai do fluxo do texto e só aparece no `GalleyNoteView`.

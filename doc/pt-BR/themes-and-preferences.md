@@ -2,7 +2,7 @@
 
 # Temas e preferências
 
-Dois objetos definem a aparência do livro: `ReaderPreferences` (cores e ajustes de texto, por cima do CSS do próprio livro) e `GalleyLayout` (modo, margens, fontes de reserva). Os dois são imutáveis; atribua um novo a `controller.preferences` ou `controller.layout` e o leitor repagina, mantendo a posição.
+Dois objetos definem a aparência do livro: `ReaderPreferences` (cores e ajustes de texto, por cima do CSS do próprio livro) e `GalleyLayout` (modo, margens, fontes de reserva). Os dois são imutáveis; atribua um novo a `controller.preferences` ou `controller.layout` e a mudança entra mantendo a posição.
 
 ## Tema
 
@@ -67,7 +67,7 @@ Números não finitos e tamanho de fonte ou altura de linha menor ou igual a 0 s
 | `lineHeight` | fator sobre a altura de linha do livro | altura de linha sem unidade (× tamanho da fonte) |
 | `paragraphSpacing`, `textIndent`, `wordSpacing`, `letterSpacing` | em | em |
 
-Os campos em em são relativos ao tamanho da fonte. Para oferecer um espaçamento em pixels, divida pelo tamanho da fonte:
+Os campos medidos em em são relativos ao tamanho da fonte. Para oferecer um espaçamento em pixels, divida pelo tamanho da fonte:
 
 <!-- snippet: themes_and_preferences.dart#units -->
 ```dart
@@ -101,7 +101,7 @@ final controller = GalleyController(
 );
 ```
 
-- `fontFamily`: a família do texto corrido; com `preserveHeadingFonts`, os títulos mantêm a fonte do livro.
+- `fontFamily`: a família de fonte escolhida pelo usuário; com `preserveHeadingFonts`, os títulos mantêm a fonte do livro.
 - `genericFamilies`: para onde vão as famílias genéricas do livro (`serif`, `sans-serif`, `monospace`...).
 - `GalleyLayout.fallbackFamilies`: entram no fim de toda lista de fontes, para escritas que as outras fontes não cobrem.
 
