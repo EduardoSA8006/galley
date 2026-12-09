@@ -16,10 +16,24 @@ List<String> markdownPathsIn(Directory dir) {
   ]..sort();
 }
 
+/// READMEs com blocos ```` ```dart ```` vindos de `doc/snippets/`, relativos
+/// à raiz. Ficam fora do manifesto e da paridade (A7): só os trechos os
+/// conferem.
+const List<String> readmePaths = [
+  'README.md',
+  'README.pt-BR.md',
+  'example/README.md',
+];
+
 /// Todos os `.md` de `doc/en/` e `doc/pt-BR/` de [repoRoot], em ordem
-/// (primeiro `en`, depois `pt-BR`).
+/// (primeiro `en`, depois `pt-BR`), seguidos dos [readmePaths] que existem.
+/// É a lista dos trechos (`checkSnippets`, `sync_snippets`); o manifesto e a
+/// paridade listam só as pastas de língua.
 List<File> docsMarkdownFiles(Directory repoRoot) => [
   for (final lang in docLanguages)
     for (final path in markdownPathsIn(Directory('${repoRoot.path}/doc/$lang')))
       File('${repoRoot.path}/doc/$lang/$path'),
+  for (final path in readmePaths)
+    if (File('${repoRoot.path}/$path').existsSync())
+      File('${repoRoot.path}/$path'),
 ];
