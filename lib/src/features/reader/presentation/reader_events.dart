@@ -86,8 +86,12 @@ final class HighlightTapped extends ReaderEvent {
   /// The event carries only ids: look the highlights up in your own data.
   final List<String> ids;
 
-  /// The rectangle, in the coordinate space of the `GalleyReader`'s `Stack`,
-  /// where to anchor a menu.
+  /// Rectangle of the tapped highlight, in the local coordinates of the
+  /// `GalleyReader`, for anchoring a menu.
+  ///
+  /// These coincide with the coordinates of a `Stack` only when the reader
+  /// fills it (for example with `Positioned.fill`); if the reader is offset
+  /// within the `Stack`, convert the rectangle before positioning the menu.
   final Rect anchorRect;
 
   @override
