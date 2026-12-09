@@ -1,7 +1,11 @@
 /// An unrecoverable error while opening or using an EPUB.
 ///
-/// This is the only exception type that escapes the public API; recoverable
-/// problems are reported as `Diagnostic`s instead.
+/// This is the only exception type that escapes the public API for problems
+/// with a book; recoverable problems are reported as `Diagnostic`s instead.
+/// The exceptions are `fromJson` constructors, which throw `FormatException`
+/// on malformed input, and programming errors (such as `ArgumentError`,
+/// `RangeError` or `StateError` from invalid arguments or use after dispose),
+/// which are not `GalleyException`s.
 ///
 /// This type is `sealed`, and subtypes may be added in a minor release: catch
 /// `GalleyException`, or handle the subtypes you need and end with a general

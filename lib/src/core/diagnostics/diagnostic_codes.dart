@@ -1,7 +1,7 @@
 /// Stable codes for `Diagnostic`.
 ///
 /// New codes may appear in any release; existing codes keep their names
-/// throughout 0.1.x, so it is safe to match on them.
+/// and values throughout 0.1.x, so it is safe to match on them.
 abstract final class DiagnosticCodes {
   /// ZIP entry name that is not UTF-8, read as CP437 (info).
   static const String zipNameNotUtf8 = 'zip.nameNotUtf8';
