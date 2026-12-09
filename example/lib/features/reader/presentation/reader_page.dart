@@ -165,8 +165,9 @@ class _ReaderBodyState extends ConsumerState<_ReaderBody> {
                   ),
                 ),
                 SelectionMenu(controller: controller),
-                // Progresso e falha por cima do leitor; só a falha (com o
-                // "Voltar") recebe toques, o resto passa para o GalleyReader.
+                // Progresso e falha por cima do leitor. O indicador de
+                // abertura não pode engolir toques: só a falha, com o
+                // "Voltar", os recebe; o resto vai para o GalleyReader.
                 Positioned.fill(
                   child: ValueListenableBuilder<ReaderState>(
                     valueListenable: controller,

@@ -85,11 +85,16 @@ Future<GoRouter> _pumpBroken(WidgetTester tester) async {
   return container.read(routerProvider);
 }
 
-/// Deixa o laço de eventos real andar até [done] valer.
-Future<void> _until(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; i < 200 && !done(); i++) {
+/// Deixa o worker (isolate), o laço de eventos real e os quadros andarem até
+/// [done] valer.
+Future<void> _until(
+  WidgetTester tester,
+  bool Function() done, {
+  int tries = 500,
+}) async {
+  for (var i = 0; i < tries && !done(); i++) {
     await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
     await tester.pump(const Duration(milliseconds: 16));
   }
@@ -137,15 +142,8 @@ class _Harness {
   ReaderState get state => controller.value;
 
   /// Deixa o worker (isolate) e os quadros andarem até [done] valer.
-  Future<void> until(bool Function() done, {int tries = 500}) async {
-    for (var i = 0; i < tries && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(done(), isTrue);
-  }
+  Future<void> until(bool Function() done, {int tries = 500}) =>
+      _until(tester, done, tries: tries);
 
   Future<void> openReader() async {
     // Da biblioteca passa pelos detalhes; depois de sair do leitor já se está
@@ -161,6 +159,9 @@ class _Harness {
           container.read(readerControllerProvider).hasValue &&
           state.status is ReaderReady,
     );
+    // O `until` decide pelo controller; um quadro a mais tira da árvore o
+    // indicador de abertura antes do próximo gesto.
+    await tester.pump();
   }
 
   /// Deixa a folha inferior (rota nova) montar e terminar de subir.
@@ -180,6 +181,8 @@ class _Harness {
         .update((s) => s.copyWith(mode: mode));
     await until(() => controller.layout.mode == mode);
     await until(() => state.status is ReaderReady && !state.isRepaginating);
+    // Idem `openReader`: a árvore alcança o estado do controller.
+    await tester.pump();
   }
 
   /// Long-press no centro do texto e espera o menu de seleção.
