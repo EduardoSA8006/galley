@@ -39,6 +39,35 @@ String? _internalReference(String md) {
       ?.group(0);
 }
 
+/// Atributos `src`/`href` de HTML cru (`<img>`, `<a>`, `<source>`…), que o
+/// `relativeLinksOf` não vê (só lê a sintaxe Markdown).
+final _htmlUrlAttribute = RegExp(
+  r'''\b(?:src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+  caseSensitive: false,
+);
+final _scheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.\-]*:');
+
+/// Destinos relativos em `src`/`href` de HTML cru de [md], fora de blocos
+/// cercados e de trechos entre crases (sem esquema, sem `//`, não só `#…`).
+List<String> _relativeHtmlUrls(String md) {
+  final text = md.replaceAll(_fenced, ' ').replaceAll(_inlineCode, ' ');
+  return [
+    for (final m in _htmlUrlAttribute.allMatches(text))
+      if ((m[1] ?? m[2]!).trim() case final url
+          when url.isNotEmpty &&
+              !url.startsWith('#') &&
+              !url.startsWith('//') &&
+              !_scheme.hasMatch(url))
+        url,
+  ];
+}
+
+/// Links e imagens relativos de [md], em Markdown e em HTML cru.
+List<String> _relativeUrls(String md) => [
+  ...relativeLinksOf(md),
+  ..._relativeHtmlUrls(md),
+];
+
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
@@ -50,9 +79,29 @@ void main() {
       'CHANGELOG.md',
     ]) {
       test('$path sem link ou imagem relativa', () {
-        expect(relativeLinksOf(_read(path)), isEmpty);
+        expect(_relativeUrls(_read(path)), isEmpty);
       });
     }
+
+    test('pega link e imagem relativos em Markdown e em HTML', () {
+      expect(_relativeUrls('[x](doc/en/README.md)'), ['doc/en/README.md']);
+      expect(_relativeUrls('![logo](doc/logo/galley-logo.svg)'), [
+        'doc/logo/galley-logo.svg',
+      ]);
+      expect(_relativeUrls('<img src="doc/logo/galley-logo.svg" alt="">'), [
+        'doc/logo/galley-logo.svg',
+      ]);
+      expect(_relativeUrls("<a href='README.pt-BR.md'>Português</a>"), [
+        'README.pt-BR.md',
+      ]);
+      expect(
+        _relativeUrls(
+          '<p><img src="https://example.com/a.svg"><a href="#top">x</a>'
+          '<a href="//example.com/b">y</a></p>\n`<img src="code.svg">`',
+        ),
+        isEmpty,
+      );
+    });
   });
 
   test('README.md com no máximo 90 linhas', () {

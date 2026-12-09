@@ -45,13 +45,14 @@ class _BookReaderState extends State<BookReader> {
   @override
   void initState() {
     super.initState();
+    // Opening can throw a GalleyException: see the getting-started guide.
     _book.then(_controller.open);
   }
 
   @override
   void dispose() {
     _controller.dispose();
-    _book.then((book) => book.close());
+    _book.then((book) => book.close(), onError: (_) {});
     super.dispose();
   }
 
