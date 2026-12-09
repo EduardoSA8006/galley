@@ -75,3 +75,5 @@ O controller libera o leitor; o livro é do app, então feche-o depois de descar
 - [Temas e preferências](themes-and-preferences.md): cores, fontes e ajustes de texto.
 - [Seleção, destaques e notas](selection-highlights-notes.md).
 - [Busca](search.md).
+- [Diagnósticos e erros](diagnostics-and-errors.md): o que pode falhar e como saber.
+- [Testes](testing.md): testes de widget com o leitor.

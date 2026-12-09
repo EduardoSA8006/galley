@@ -75,3 +75,5 @@ The controller releases the reader; the book belongs to your app, so close it af
 - [Themes and preferences](themes-and-preferences.md): colors, fonts and text settings.
 - [Selection, highlights and notes](selection-highlights-notes.md).
 - [Search](search.md).
+- [Diagnostics and errors](diagnostics-and-errors.md): what can fail and how to tell.
+- [Testing](testing.md): widget tests with the reader.

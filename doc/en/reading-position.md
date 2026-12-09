@@ -44,7 +44,7 @@ await controller.open(book, at: position);
 
 `DocumentPosition.fromJson` throws `InvalidPositionException` if the JSON is not a valid position; `jsonDecode` throws `FormatException` on broken text. In both cases the snippet opens at the start.
 
-`open` checks the position against the book by the chapter's `href`. If the chapter is no longer in the spine (another edition of the book, for instance), the reader opens at the start of the nearest chapter and reports a `reader.positionMismatch` diagnostic.
+`open` checks the position against the book by the chapter's `href`. If the chapter is no longer in the spine (another edition of the book, for instance), the reader opens at the start of the nearest chapter and reports a `reader.positionMismatch` diagnostic (see [Diagnostics and errors](diagnostics-and-errors.md)).
 
 ## The format
 

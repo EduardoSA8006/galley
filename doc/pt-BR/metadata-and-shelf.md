@@ -1,0 +1,87 @@
+[English](../en/metadata-and-shelf.md)
+
+# Metadados e estante
+
+## Metadados do livro
+
+`book.metadata` é um `EpubMetadata`: os metadados do pacote do livro, tipados, com as diferenças entre EPUB 2 e EPUB 3 já resolvidas.
+
+<!-- snippet: metadata_and_shelf.dart#metadata -->
+```dart
+String describe(EpubBook book) {
+  final metadata = book.metadata;
+  final authors = metadata.authors.map((author) => author.name).join(', ');
+  final series = metadata.series;
+  final number = series?.positionLabel ?? series?.position?.toString();
+  return [
+    metadata.title ?? '',
+    authors,
+    if (series != null) '${series.name} #${number ?? '?'}',
+  ].join(' · ');
+}
+```
+
+- `title`, `subtitle` e `sortTitle`; todos os títulos estão em `titles`.
+- `authors` e `primaryAuthor`, como `EpubContributor` (`name`, `fileAs`, `roles`).
+- `series`: a série principal, com as coleções do EPUB 3 e o `calibre:series` do Calibre reconciliados; `collections` traz todas.
+- `language`, `publisher`, `date` e `isbn`.
+- `descriptionText` é a sinopse em texto puro; `description` a guarda como foi escrita, com a marcação.
+- O que não tem campo próprio fica em `meta`; `metaValue` o lê pelo nome da propriedade.
+
+O que o pacote pode repetir é lista, nunca `null`; o que é único pode ser `null`.
+
+## Capa
+
+`book.cover` é só a referência da imagem da capa, resolvida na abertura do livro, sem ler a imagem. `readCover` lê os bytes e os confere pelo formato real da imagem:
+
+<!-- snippet: metadata_and_shelf.dart#cover -->
+```dart
+Future<Widget?> coverOf(EpubBook book) async {
+  final cover = await book.readCover();
+  if (cover == null || !cover.isRaster) return null;
+  return Image.memory(cover.bytes, fit: BoxFit.cover);
+}
+```
+
+Capa ausente ou quebrada dá `null` e um diagnóstico `cover.*`, nunca uma exceção (salvo `BookClosedException` depois do `close`). `mediaType` vem dos bytes, `width` e `height` do cabeçalho da imagem (`null` em SVG), e `isRaster` é `false` em SVG, que o `Image.memory` não desenha.
+
+## Estante
+
+Para listar muitos livros, `EpubBook.readInfo` lê só o que a estante precisa (metadados, versão, renderização, direção e capa), sem o sumário e sem abrir o livro para leitura. Ele abre e fecha o arquivo, mesmo com erro. É Dart puro e o resultado pode ser enviado entre isolates, então dá para rodá-lo fora do isolate da interface:
+
+<!-- snippet: metadata_and_shelf.dart#read-info -->
+```dart
+Future<EpubInfo> scan(String path) {
+  return Isolate.run(() => EpubBook.readInfo(path, withCover: true));
+}
+```
+
+- Com `withCover: true`, `coverImage` traz os bytes da capa; sem ele, só a referência `cover`.
+- Um livro com DRM não lança: `drmProtected` é `true`, os metadados vêm e a capa não é lida.
+- As outras falhas lançam as mesmas `GalleyException` do `EpubBook.open`.
+- `EpubBook.readInfoFromBytes` faz o mesmo para um livro já em memória.
+
+## Salvar em JSON
+
+<!-- snippet: metadata_and_shelf.dart#json -->
+```dart
+String encodeInfo(EpubInfo info) => jsonEncode(info.toJson());
+
+EpubInfo? decodeInfo(String saved) {
+  try {
+    final json = jsonDecode(saved);
+    return json is Map<String, Object?> ? EpubInfo.fromJson(json) : null;
+  } on FormatException {
+    return null;
+  }
+}
+```
+
+- O JSON tem `v: 1` na raiz. Esse formato é estável: as próximas versões do Galley o leem (veja [Estabilidade da API](stability.md)). `fromJson(toJson(info))` é igual a `info`.
+- `toJson` deixa de fora os bytes da capa (`coverImage`) e os `diagnostics`; guarde a imagem da capa no armazenamento do próprio app.
+- `fromJson` lança `FormatException` para dados inválidos, versão ausente ou desconhecida e valor de enum desconhecido. É a única exceção do pacote que não é uma `GalleyException` (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
+- `EpubMetadata` tem os mesmos `toJson` e `fromJson`.
+
+## A chave do livro
+
+Para identificar um livro no banco de dados, use um hash do arquivo `.epub` calculado pelo app (por exemplo, o SHA-256 dos bytes). Não use o `uniqueIdentifier` nem o ISBN: os identificadores do Calibre mudam quando o livro é convertido, o mesmo identificador aparece em edições diferentes e alguns livros não têm nenhum.

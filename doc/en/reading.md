@@ -144,9 +144,9 @@ Widget statusView(
 }
 ```
 
-`ReaderFailed.error` is a `GalleyException`. Problems Galley can work around (an unreadable image, an unsupported CSS property) do not fail the reader; they go to the `DiagnosticSink` passed to the controller.
+`ReaderFailed.error` is a `GalleyException`. Problems Galley can work around (an unreadable image, an unsupported CSS property) do not fail the reader; they go to the `DiagnosticSink` passed to the controller (see [Diagnostics and errors](diagnostics-and-errors.md)).
 
-`ReaderStatus` is `sealed` and may gain new subtypes in a minor release, so a `switch` over it needs a `case _`. The same holds for `ReaderEvent`.
+`ReaderStatus` is `sealed` and may gain new subtypes in a minor release, so a `switch` over it needs a `case _`. The same holds for `ReaderEvent`. See [API stability](stability.md).
 
 ## Page events
 
