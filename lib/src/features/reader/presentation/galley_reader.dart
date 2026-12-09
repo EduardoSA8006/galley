@@ -1,7 +1,6 @@
-/// O widget público do leitor (SP6 §8.2, §8.4; Task 18): mede a área
-/// disponível, informa o controller e mostra o livro no modo do layout —
-/// paginado (uma página ou lado a lado) pela vista paginada e rolagem
-/// contínua pela vista de rolagem (Task 19).
+/// The reader widget: measures the available area, reports it to the
+/// controller, and shows the book in the layout's mode, either paged (single
+/// page or side by side) or continuous scroll.
 library;
 
 import 'package:flutter/scheduler.dart';
@@ -16,28 +15,31 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
 
-/// O leitor de EPUB: mostra o livro aberto em [controller].
+/// The EPUB reader widget: shows the book opened in [controller].
 ///
-/// Mede o espaço que recebe (`LayoutBuilder`) e o informa ao controller
-/// (o `open` espera o primeiro tamanho; rotação e mudança de tamanho
-/// repaginam mantendo a posição). No modo paginado, arrastar com o dedo
-/// vira a página com a [transition]; [edgeTaps] liga o toque nas bordas
-/// (`null`: desligado) e [onTap] recebe os toques fora delas, na posição
-/// local (na rolagem contínua, todo toque vai ao [onTap]). [overlays]
-/// pinta as camadas do SP7 em cada página; [turnDuration] é a duração de
-/// uma virada por toque ou pelo app. Livros `rtl` invertem gestos,
-/// transições, bordas e o par do lado a lado.
+/// It measures the space it receives (with a `LayoutBuilder`) and reports it
+/// to the controller; `GalleyController.open` may complete before this first
+/// measurement, and the opening then continues once the size arrives.
+/// Rotation and size changes repaginate while keeping the reading position.
+/// In paged mode, dragging turns the page with the [transition]; [edgeTaps] enables taps on
+/// the edges (`null` disables them) and [onTap] receives the taps outside
+/// them, at the local position (in continuous scroll every tap goes to
+/// [onTap]). [overlays] paints the app's layers on each page, and
+/// [turnDuration] is the duration of a turn triggered by a tap or by the app.
+/// `rtl` books reverse the gestures, transitions, edges and the side-by-side
+/// pair.
 ///
-/// A seleção (`GalleyController.selection`) é desenhada por cima do texto
-/// na [selectionColor] (padrão: a do `DefaultSelectionStyle`, ou um azul
-/// translúcido); [enableSelection] liga os gestos de seleção (desligados,
-/// `GalleyController.select` continua valendo, sem alças): segurar o dedo
-/// seleciona a palavra (arrastando sem soltar, estende), e as alças, num
-/// `Stack` sobre as páginas, ajustam as pontas — a alça parada na borda
-/// vira a página (ou rola), sem sair do capítulo. Um toque com seleção
-/// ativa só a limpa: não chega às marcações, às bordas nem ao [onTap].
+/// The selection (`GalleyController.selection`) is drawn over the text in
+/// [selectionColor] (default: the one from `DefaultSelectionStyle`, or a
+/// translucent blue). [enableSelection] turns the selection gestures on; when
+/// it is off, `GalleyController.select` still works, without handles.
+/// Pressing and holding selects the word (dragging without releasing extends
+/// it), and the handles, in a `Stack` over the pages, adjust the ends; a
+/// handle held at the edge turns the page (or scrolls) without leaving the
+/// chapter. A tap while a selection is active only clears it: it does not
+/// reach the highlights, the edges or [onTap].
 class GalleyReader extends StatefulWidget {
-  /// Leitor de [controller].
+  /// Creates a reader that shows the book opened in [controller].
   const GalleyReader({
     super.key,
     required this.controller,
@@ -50,29 +52,29 @@ class GalleyReader extends StatefulWidget {
     this.enableSelection = true,
   });
 
-  /// O controller do leitor.
+  /// The controller that owns the book and the reading state.
   final GalleyController controller;
 
-  /// A transição das viradas de página.
+  /// The transition used for page turns in paged mode.
   final PageTransition transition;
 
-  /// As zonas de toque nas bordas (`null`: desligadas).
+  /// The edge tap zones, or `null` to disable them.
   final EdgeTapZones? edgeTaps;
 
-  /// Toque fora das zonas das bordas, na posição local.
+  /// Called with the local position of a tap outside the edge zones.
   final ValueChanged<Offset>? onTap;
 
-  /// Camadas pintadas em cada página.
+  /// Layers painted on each page.
   final List<PageOverlay> overlays;
 
-  /// Duração de uma virada por toque ou pelo app.
+  /// The duration of a page turn triggered by a tap or by the app.
   final Duration turnDuration;
 
-  /// Cor da seleção (`null`: a do `DefaultSelectionStyle`, ou
-  /// `Color(0x662196F3)`).
+  /// The selection color, or `null` for the one from `DefaultSelectionStyle`
+  /// (falling back to `Color(0x662196F3)`).
   final Color? selectionColor;
 
-  /// Liga os gestos de seleção (long-press e alças).
+  /// Whether the selection gestures (long press and handles) are enabled.
   final bool enableSelection;
 
   @override

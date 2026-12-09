@@ -7,10 +7,10 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 import 'package:meta/meta.dart';
 
-/// Uma nota: a chamada no texto e o lugar onde está o conteúdo.
+/// A note: the call in the text and where its content is.
 @immutable
 final class ReaderNote {
-  /// Cria a nota.
+  /// Creates the note.
   const ReaderNote({
     required this.id,
     required this.referenceStart,
@@ -20,23 +20,28 @@ final class ReaderNote {
     required this.detection,
   });
 
-  /// Identificador estável e opaco: serve para comparar e guardar, não para
-  /// ser interpretado.
+  /// Stable, opaque identifier: use it to compare and store notes, not to
+  /// interpret.
   final String id;
 
-  /// Início da chamada no texto.
+  /// Start of the call in the text.
   final DocumentPosition referenceStart;
 
-  /// Fim da chamada no texto.
+  /// End of the call in the text (exclusive).
   final DocumentPosition referenceEnd;
 
-  /// Onde está o conteúdo da nota.
+  /// Where the note content is.
   final DocumentPosition target;
 
-  /// Retângulo (coordenadas do leitor) da chamada, para ancorar um popup.
+  /// Rectangle of the call, in the local coordinates of the `GalleyReader`, for
+  /// anchoring a popup.
+  ///
+  /// These coincide with the coordinates of a `Stack` only when the reader
+  /// fills it (for example with `Positioned.fill`); if the reader is offset
+  /// within the `Stack`, convert the rectangle before positioning the popup.
   final Rect anchorRect;
 
-  /// Como a nota foi reconhecida.
+  /// How the note was recognized.
   final NoteDetection detection;
 
   @override

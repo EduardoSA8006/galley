@@ -58,9 +58,10 @@ final class LayoutRect {
   String toString() => 'LayoutRect($left, $top, $width, $height)';
 }
 
-/// Recuos dos quatro lados (margens da página, por exemplo).
+/// Insets for the four sides (page margins, for example), in logical
+/// pixels.
 final class PageInsets {
-  /// Recuos lado a lado; o padrão de cada um é 0.
+  /// Creates insets side by side; each defaults to 0.
   const PageInsets({
     this.top = 0,
     this.right = 0,
@@ -68,19 +69,19 @@ final class PageInsets {
     this.left = 0,
   });
 
-  /// O mesmo recuo [v] nos quatro lados.
+  /// Creates the same inset [v] on all four sides.
   const PageInsets.all(double v) : top = v, right = v, bottom = v, left = v;
 
-  /// Recuo superior.
+  /// Top inset.
   final double top;
 
-  /// Recuo direito.
+  /// Right inset.
   final double right;
 
-  /// Recuo inferior.
+  /// Bottom inset.
   final double bottom;
 
-  /// Recuo esquerdo.
+  /// Left inset.
   final double left;
 
   @override

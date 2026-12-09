@@ -1,0 +1,12 @@
+name: docs_check
+description: Paridade en × pt-BR dos guias de doc/, trechos de doc/snippets/ e manifesto do site (local e remoto).
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  crypto: ^3.0.6
+
+dev_dependencies:
+  test: ^1.25.0

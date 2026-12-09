@@ -1,9 +1,6 @@
-/// O view model público do leitor (SP6 §8.2, §8.6, §8.7, §8.14; Task 17):
-/// abre o livro, publica o estado e os eventos, navega e troca
-/// preferências e layout. O motor fica atrás dele, em tipos internos:
-/// paginador, agendador e estimativa ligados ao worker, a [ReaderSession]
-/// (o que se lê) e a [PageStore] (o que se guarda e se monta), reunidos
-/// para os widgets no [ReaderEngine] (`readerEngineOf`).
+/// The reader's public controller: opens the book, publishes the state and
+/// the events, navigates, and changes preferences and layout. The engine
+/// sits behind it, in internal types.
 library;
 
 import 'dart:async';
@@ -48,6 +45,7 @@ import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
 import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reader/presentation/speech/sentence_reader.dart';
+import 'package:galley/src/features/reader/presentation/third_party_licenses.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
 import 'package:galley/src/features/reading/domain/highlight_colors.dart';
@@ -255,29 +253,46 @@ const int kMaxChangeAttempts = 3;
 @internal
 const Duration kChangeRetryDelay = Duration(milliseconds: 100);
 
-/// O controller do leitor: um livro aberto por vez, estado imutável
-/// ([value], [ReaderState]) e eventos ([events]).
+/// The reader's controller: one open book at a time, an immutable state
+/// ([value], a [ReaderState]) and a stream of events ([events]).
 ///
-/// - [open]: o estado vai a `opening`; a posição salva é conferida com o
-///   spine (`href`; item ausente → início do capítulo mais próximo com
-///   `reader.positionMismatch`). Sem o tamanho da área do leitor (o
-///   `GalleyReader` o informa), a abertura espera por ele. Com a página
-///   pedida e os parágrafos de pintura dela prontos → `ready` e um
-///   `PageChanged` (`restore` com posição salva, senão `program`).
-/// - Navegação ([next], [previous], [goTo], [goToSpine], [goToTocEntry]):
-///   a página atual fica na tela até a pedida estar pronta; depois de
-///   cerca de 300 ms, `isRepaginating`. Pedidos antes de a página
-///   ficar pronta se fundem (vale o último). Na borda do livro, nada.
-/// - [preferences] e [layout]: inválidas viram `reader.invalidPreference`;
-///   só cor → o layout fica e as cores trocam por fatias (o `Picture`
-///   antigo fica na tela até o novo); o resto repagina mantendo a posição.
-/// - Falhas: só `GalleyException` chega ao estado (`ReaderFailed`); o
-///   recuperável vira diagnóstico (no máximo 20 por código, mais um
-///   resumo no [dispose] ou no próximo [open]).
+/// Create one, pass it to a `GalleyReader`, and call [open]. Call [dispose]
+/// when done; the `EpubBook` stays yours to close afterwards.
+///
+/// - [open]: the state goes to `opening`. A saved position is checked against
+///   the spine (by `href`; a missing item falls back to the start of the
+///   nearest chapter with a `reader.positionMismatch` diagnostic). Without the
+///   reader's size (the `GalleyReader` reports it), the opening waits for it.
+///   Once the requested page and its painting paragraphs are ready, the state
+///   becomes `ready` and a `PageChanged` is emitted (`restore` with a saved
+///   position, otherwise `program`).
+/// - Navigation ([next], [previous], [goTo], [goToSpine], [goToTocEntry]):
+///   the current page stays on screen until the requested one is ready; after
+///   about 300 ms the state reports `isRepaginating`. Requests made before the
+///   page is ready are merged (the last one wins). At the edge of the book,
+///   nothing happens.
+/// - [preferences] and [layout]: invalid values are reported as
+///   `reader.invalidPreference`. A color-only change keeps the layout and
+///   swaps the colors in slices (the old `Picture` stays on screen until the
+///   new one is ready); anything else repaginates while keeping the position.
+/// - Failures: only a `GalleyException` reaches the state (as `ReaderFailed`);
+///   anything recoverable becomes a diagnostic (at most 20 per code, plus a
+///   summary on [dispose] or on the next [open]).
+/// - Licenses: creating a controller registers the notices of the bundled
+///   third-party components with Flutter's `LicenseRegistry`, once per
+///   isolate, so they appear on the app's licenses page.
+///
+/// Testing: in `testWidgets` the fake clock hangs against the real worker
+/// isolate, so tests that open a book must run on the live binding
+/// (`LiveTestWidgetsFlutterBinding`) or inside `tester.runAsync`. Likewise
+/// [next] and [goToSpine] only complete as frames are pumped.
 class GalleyController extends ChangeNotifier
     implements ValueListenable<ReaderState> {
-  /// Controller com [layout], [preferences], os diagnósticos em
-  /// [diagnostics] e o gancho de decodificação de imagens [imageDecoder].
+  /// Creates a controller with the given [layout] and [preferences].
+  ///
+  /// Recoverable problems are reported to [diagnostics]; a sink that throws
+  /// does not bring the reader down. [imageDecoder] is an optional hook for
+  /// image formats Flutter cannot decode.
   GalleyController({
     GalleyLayout layout = const GalleyLayout(),
     ReaderPreferences preferences = ReaderPreferences.none,
@@ -300,6 +315,9 @@ class GalleyController extends ChangeNotifier
   }) : _sink = LimitedDiagnosticSink(
          _SafeSink(diagnostics ?? const NullDiagnosticSink()),
        ) {
+    // Avisos de terceiros na tela de licenças: só a partir do primeiro
+    // controller, uma vez por isolate (guarda estática).
+    registerThirdPartyLicenses();
     _preferences = sanitizePreferences(preferences, _sink);
     _engine = ReaderEngine(
       onViewport: _attachViewport,
@@ -366,19 +384,19 @@ class GalleyController extends ChangeNotifier
   Timer? _changeRetry;
   bool _disposed = false;
 
-  /// O estado atual.
+  /// The current state.
   @override
   ReaderState get value => _value;
 
-  /// Trocas de página e interações (assíncronos).
+  /// Page changes, interactions and taps, delivered asynchronously.
   Stream<ReaderEvent> get events => _events.stream;
 
-  /// As preferências em vigor (já validadas).
+  /// The preferences in effect (already validated).
   ReaderPreferences get preferences => _preferences;
 
-  /// Troca as preferências: valores inválidos (não finitos, tamanho ≤ 0)
-  /// são descartados com `reader.invalidPreference`; trocas seguidas se
-  /// fundem (vale a última).
+  /// Replaces the preferences. Invalid values (non-finite, size <= 0) are
+  /// discarded with a `reader.invalidPreference` diagnostic; consecutive
+  /// changes are merged (the last one wins).
   set preferences(ReaderPreferences value) {
     if (_disposed) return;
     final sanitized = sanitizePreferences(value, _sink);
@@ -388,10 +406,11 @@ class GalleyController extends ChangeNotifier
     _requestChanges();
   }
 
-  /// O layout em vigor.
+  /// The layout in effect.
   GalleyLayout get layout => _layout;
 
-  /// Troca o layout (modo, margens, …): repagina mantendo a posição.
+  /// Replaces the layout (mode, margins, ...); repaginates while keeping the
+  /// position.
   set layout(GalleyLayout value) {
     if (_disposed || value == _layout) return;
     _layout = value;
@@ -401,11 +420,14 @@ class GalleyController extends ChangeNotifier
 
   // --------------------------------------------------------------- abrir
 
-  /// Abre [book] na posição [at] (salva por `DocumentPosition.toJson`), ou
-  /// no início. Descarta o livro anterior (o [book] continua do app: não é
-  /// fechado aqui). Completa quando o leitor fica pronto ou falha — ou
-  /// logo, se a área do leitor ainda não tem tamanho (a abertura continua
-  /// quando o `GalleyReader` o informar).
+  /// Opens [book] at position [at] (as saved with `DocumentPosition.toJson`),
+  /// or at the start.
+  ///
+  /// Discards the previous book; [book] stays the app's and is not closed
+  /// here. The future completes when the reader is ready or has failed, or
+  /// right away if the reader area has no size yet (the opening then
+  /// continues once the `GalleyReader` reports it). Failures never throw from
+  /// here: they arrive only through `ReaderFailed` in [value].
   Future<void> open(EpubBook book, {DocumentPosition? at}) {
     if (_disposed) return Future.value();
     _closeBook();
@@ -751,10 +773,10 @@ class GalleyController extends ChangeNotifier
 
   // ------------------------------------------------------------ navegação
 
-  /// A vista seguinte.
+  /// Goes to the next view (page, or spread in side-by-side mode).
   Future<void> next() => _turn(1);
 
-  /// A vista anterior.
+  /// Goes to the previous view.
   Future<void> previous() => _turn(-1);
 
   Future<void> _turn(int delta) {
@@ -762,18 +784,21 @@ class GalleyController extends ChangeNotifier
     return _withBook((b) => b.session.turn(delta, PageChangeOrigin.program));
   }
 
-  /// A posição do documento sob [viewportPoint], em coordenadas da área do
-  /// `GalleyReader`, pela última geometria que as vistas registraram. `null`
-  /// se o ponto não cai em página alguma (entre as páginas do lado a lado,
-  /// fora da área) ou a página não tem texto. Com o livro fechado ou o
-  /// controller descartado, devolve `null` (não lança).
+  /// The document position under [viewportPoint], in the coordinate space of
+  /// the `GalleyReader` area, using the last geometry the views registered.
+  ///
+  /// Returns `null` if the point falls on no page (between the pages of a
+  /// spread, outside the area) or the page has no text. With the book closed
+  /// or the controller disposed, returns `null` (it does not throw).
   DocumentPosition? positionAt(Offset viewportPoint) =>
       _book?.session.positionAt(viewportPoint);
 
-  /// As caixas do intervalo `[start, end)` nas páginas visíveis, em
-  /// coordenadas da área do `GalleyReader` (no lado a lado, as da página da
-  /// direita vêm deslocadas por `pageWidth + spreadGap`). Intervalo fora das
-  /// páginas visíveis, livro fechado ou controller descartado: lista vazia.
+  /// The boxes of the range `[start, end)` on the visible pages, in the
+  /// coordinate space of the `GalleyReader` area (in side-by-side mode, those
+  /// on the right page are offset by `pageWidth + spreadGap`).
+  ///
+  /// Returns an empty list for a range outside the visible pages, a closed
+  /// book or a disposed controller.
   List<Rect> rectsFor(DocumentPosition start, DocumentPosition end) =>
       _book?.session.rectsFor(start, end) ?? const [];
 
@@ -781,15 +806,18 @@ class GalleyController extends ChangeNotifier
 
   List<Highlight> _highlights = const [];
 
-  /// As marcações desenhadas pelo Galley (spec §8.4), na ordem dada (a
-  /// última fica por cima e é a primeira de um `HighlightTapped`).
+  /// The highlights drawn by Galley, in the given order (the last one is on
+  /// top and is the first one reported in a `HighlightTapped`).
   List<Highlight> get highlights => _highlights;
 
-  /// Troca a lista inteira de marcações (o único jeito de mudá-las). Cada
-  /// uma fica no capítulo do início: um fim em outro capítulo é cortado
-  /// no fim do capítulo, e uma posição fora do texto vai ao ponto visível
-  /// mais próximo — os dois com `reading.positionOutOfText`, uma vez por
-  /// marcação, quando o capítulo é carregado. Só as camadas repintam.
+  /// Replaces the whole list of highlights; this is the only way to change
+  /// them, so to add or remove one, assign the updated list.
+  ///
+  /// Each highlight lives in the chapter of its start: an end in another
+  /// chapter is cut at the end of the chapter, and a position outside the
+  /// text moves to the nearest visible point. Both cases report
+  /// `reading.positionOutOfText`, once per highlight, when the chapter is
+  /// loaded. Only the layers repaint.
   set highlights(List<Highlight> value) {
     if (_disposed) return;
     _highlights = List.unmodifiable(value);
@@ -802,20 +830,25 @@ class GalleyController extends ChangeNotifier
   /// controller.
   final ValueNotifier<ReaderSelection?> _selection = ValueNotifier(null);
 
-  /// A seleção de texto corrente (spec §8.3), ou `null`: as pontas, o texto
-  /// de leitura entre elas, o retângulo âncora (a união das caixas
-  /// visíveis da seleção, em coordenadas do `GalleyReader`; [Rect.zero] se
-  /// nada dela está na tela, recalculado quando as páginas na tela mudam)
-  /// e se o usuário ainda a ajusta. A seleção nunca atravessa capítulos e
-  /// sobrevive a repaginação, tema e rotação; fechar o livro a limpa.
+  /// The current text selection, or `null`: its two ends, the reading text
+  /// between them, the anchor rectangle (the union of the visible boxes of the
+  /// selection, in the coordinate space of the `GalleyReader`; [Rect.zero] if
+  /// none of it is on screen, recomputed when the pages on screen change), and
+  /// whether the user is still adjusting it.
+  ///
+  /// A selection never crosses chapters and survives repagination, theme and
+  /// rotation changes; closing the book clears it.
   ValueListenable<ReaderSelection?> get selection => _selection;
 
-  /// Seleciona de [start] a [end] (em qualquer ordem), no capítulo do
-  /// início: um fim em outro capítulo para no fim do capítulo, e uma
-  /// posição fora do texto vai ao ponto visível mais próximo — os dois com
-  /// `reading.positionOutOfText`. Se o texto do capítulo não está no raiz,
-  /// [selection] muda quando ele chega do worker. Sem livro aberto, nada
-  /// acontece; [start] num capítulo fora do spine → [ArgumentError].
+  /// Selects from [start] to [end] (in either order), in the chapter of the
+  /// first one.
+  ///
+  /// An end in another chapter stops at the end of the chapter, and a position
+  /// outside the text moves to the nearest visible point; both report
+  /// `reading.positionOutOfText`. If the chapter text is not yet in the main
+  /// isolate, [selection] changes when it arrives from the worker. Does
+  /// nothing without an open book. Throws [ArgumentError] if [start] is in a
+  /// chapter outside the spine.
   void select(DocumentPosition start, DocumentPosition end) {
     final b = _book;
     if (_disposed || b == null) return;
@@ -826,17 +859,17 @@ class GalleyController extends ChangeNotifier
     b.session.select(start, end);
   }
 
-  /// Limpa a seleção.
+  /// Clears the selection.
   void clearSelection() => _book?.session.clearSelection();
 
-  /// O texto de leitura entre [start] e [end] (em qualquer ordem), para o
-  /// app conferir o trecho de uma marcação salva. Pede o texto do capítulo
-  /// ao worker se ele não está no raiz.
+  /// The reading text between [start] and [end] (in either order), so the app
+  /// can check the passage of a saved highlight. Asks the worker for the
+  /// chapter text if it is not yet in the main isolate.
   ///
-  /// - [start] e [end] em capítulos diferentes → [ArgumentError], já na
-  ///   chamada (um intervalo nunca atravessa capítulos).
-  /// - Controller descartado ou livro fechado, antes ou durante →
-  ///   [BookClosedException].
+  /// - [start] and [end] in different chapters: throws [ArgumentError] right
+  ///   at the call (a range never crosses chapters).
+  /// - Controller disposed or book closed, before or during the call: fails
+  ///   with [BookClosedException].
   Future<String> textBetween(DocumentPosition start, DocumentPosition end) {
     if (start.spineIndex != end.spineIndex) {
       throw ArgumentError(
@@ -884,16 +917,20 @@ class GalleyController extends ChangeNotifier
 
   // ------------------------------------------------------------ fala
 
-  /// As frases do livro em ordem de leitura a partir de [position], para o
-  /// app falar (TTS): a primeira começa no início da palavra de
-  /// [position] (em CJK, no próprio caractere), e o leitor atravessa os
-  /// capítulos até o fim do livro. [options] diz o que pular (por padrão,
-  /// chamadas e corpos de nota e anotações de ruby; links de volta nunca
-  /// são lidos).
+  /// The sentences of the book in reading order from [position], for the app
+  /// to speak (text to speech). The app supplies the speech engine; Galley
+  /// only provides the sentences.
   ///
-  /// - [position] num capítulo fora do spine → [InvalidPositionException].
-  /// - Sem livro aberto, controller descartado ou livro fechado antes da
-  ///   resposta → [BookClosedException].
+  /// The first sentence starts at the beginning of the word at [position] (in
+  /// CJK text, at the character itself), and the reader continues across
+  /// chapters to the end of the book. [options] says what to skip (by default,
+  /// note calls and note bodies and ruby annotations; back links are never
+  /// read).
+  ///
+  /// - [position] in a chapter outside the spine: fails with
+  ///   [InvalidPositionException].
+  /// - No open book, a disposed controller, or a book closed before the
+  ///   answer: fails with [BookClosedException].
   Future<SentenceReader> sentencesFrom(
     DocumentPosition position, {
     SpeechOptions options = const SpeechOptions(),
@@ -932,18 +969,18 @@ class GalleyController extends ChangeNotifier
     );
   }
 
-  /// Desenha a faixa falada `[start, end)` (estilo próprio, por baixo do
-  /// texto e acima do resultado de busca; só as camadas repintam, a página
-  /// não é regravada). A faixa fica no capítulo de [start]: um [end] em
-  /// outro capítulo é cortado no fim dele, como nas marcações.
+  /// Draws the spoken range `[start, end)` with its own style, under the text
+  /// and above the search result; only the layers repaint, the page is not
+  /// re-recorded. The range lives in the chapter of [start]: an [end] in
+  /// another chapter is cut at the end of that chapter, as with highlights.
   ///
-  /// Com [follow], se o **início** da faixa não está na vista, vira a
-  /// página (paginada) ou rola (rolagem: vale a linha do início, não a
-  /// faixa inteira) até ele, com `PageChanged` de origem
-  /// [PageChangeOrigin.speech]; completa quando a página está na tela.
-  /// Não há estado de "seguir": uma virada manual do usuário não é
-  /// desfeita — só a próxima chamada fora da vista volta (pausar ou
-  /// continuar a fala é decisão do app). Sem livro aberto, nada.
+  /// With [follow], if the **start** of the range is not in view, turns the
+  /// page (paged mode) or scrolls (scroll mode: the line of the start counts,
+  /// not the whole range) to it, emitting a `PageChanged` with origin
+  /// [PageChangeOrigin.speech]; completes when the page is on screen. There
+  /// is no "following" state: a manual turn by the user is not undone, and
+  /// only the next call outside the view brings it back (pausing or resuming
+  /// speech is the app's decision). Does nothing without an open book.
   Future<void> showSpoken(
     DocumentPosition start,
     DocumentPosition end, {
@@ -962,26 +999,28 @@ class GalleyController extends ChangeNotifier
     await b.session.request(start, PageChangeOrigin.speech);
   }
 
-  /// Apaga a faixa falada (só as camadas repintam).
+  /// Clears the spoken range (only the layers repaint).
   void clearSpoken() => _book?.session.marks.spoken = null;
 
   // ------------------------------------------------------------ busca
 
-  /// A busca em andamento (a última criada por [search]).
+  /// The search in progress (the last one created by [search]).
   SearchRun? _search;
 
-  /// Busca [query] no livro, do primeiro capítulo ao último (sem dar a
-  /// volta a partir da posição atual), em segundo plano no worker: a
-  /// virada de página não espera mais que a busca de um capítulo. Por
-  /// padrão ignora caixa e acentos ("acao" acha "ação"); valem os primeiros
-  /// `options.maxResults` resultados do livro (`truncated` avisa que há
-  /// mais). Com `options.highlightAll`, os resultados são pintados, mais
-  /// fracos, à medida que chegam.
+  /// Searches the book for [query], from the first chapter to the last (it
+  /// does not wrap around from the current position), in the background on
+  /// the worker; a page turn never waits for more than one chapter's search.
   ///
-  /// Cancela a busca anterior deste controller (`done` dela com
-  /// `cancelled: true`) e limpa o destaque dela. Sem livro aberto, ou com
-  /// o controller descartado, devolve uma busca já terminada com
-  /// [BookClosedException].
+  /// By default the match folds case and accents (Unicode 16), so "acao"
+  /// finds "ação". Only the first `options.maxResults` results in the book
+  /// count (`truncated` reports that there are more), and the returned search
+  /// reports its progress. With `options.highlightAll`, the results are
+  /// painted, more faintly, as they arrive.
+  ///
+  /// Cancels this controller's previous search (its `done` completes with
+  /// `cancelled: true`) and clears its highlight. Without an open book, or
+  /// with a disposed controller, returns a search that has already finished
+  /// with a [BookClosedException].
   GalleySearch search(
     String query, {
     SearchOptions options = const SearchOptions(),
@@ -1015,11 +1054,11 @@ class GalleyController extends ChangeNotifier
     return run.search;
   }
 
-  /// Destaca [hit] (o resultado escolhido, com estilo próprio, por baixo do
-  /// texto) e, se o início dele não está na vista, vai até ele
-  /// (`PageChanged` com origem `program`). Completa quando a página dele
-  /// está na tela. Só as camadas repintam: a página não é regravada.
-  /// Sem livro aberto, nada.
+  /// Highlights [hit] (the chosen result, with its own style, under the
+  /// text) and, if its start is not in view, goes to it (a `PageChanged`
+  /// with origin `program`). Completes when its page is on screen. Only the
+  /// layers repaint: the page is not re-recorded. Does nothing without an
+  /// open book.
   Future<void> showSearchHit(SearchHit hit) async {
     final b = _book;
     if (_disposed || b == null || b.failed) return;
@@ -1031,7 +1070,7 @@ class GalleyController extends ChangeNotifier
     await b.session.request(hit.start, PageChangeOrigin.program);
   }
 
-  /// Apaga o destaque da busca: o resultado escolhido e os demais
+  /// Clears the search highlight: the chosen result and all the others
   /// (`highlightAll`).
   void clearSearchHighlight() {
     final marks = _book?.session.marks;
@@ -1041,7 +1080,7 @@ class GalleyController extends ChangeNotifier
       ..searchHits = const [];
   }
 
-  /// Vai para [position] (conferida com o spine como no [open]).
+  /// Goes to [position], checked against the spine as in [open].
   Future<void> goTo(DocumentPosition position) {
     _navigation++;
     return _withBook((b) async {
@@ -1051,7 +1090,8 @@ class GalleyController extends ChangeNotifier
     });
   }
 
-  /// Vai para o início do item [index] do spine (limitado ao spine).
+  /// Goes to the start of spine item [index]; the index is clamped to the
+  /// spine.
   Future<void> goToSpine(int index) {
     _navigation++;
     return _withBook((b) async {
@@ -1065,10 +1105,13 @@ class GalleyController extends ChangeNotifier
     });
   }
 
-  /// Vai para a entrada [entry] do sumário: o item do `path` dela e, com
-  /// `fragment`, o elemento com aquele `id` (ausente → início do item).
-  /// Um `path` que não está no spine não faz nada. Enquanto o `id` é
-  /// procurado no worker, outro pedido de navegação supera este.
+  /// Goes to the table-of-contents [entry]: the item of its `path` and, if it
+  /// has a `fragment`, the element with that `id` (when missing, the start
+  /// of the item).
+  ///
+  /// An entry whose `path` is not in the spine does nothing. While the `id`
+  /// is looked up in the worker, another navigation request supersedes this
+  /// one.
   Future<void> goToTocEntry(NavPoint entry) {
     final token = ++_navigation;
     return _withBook((b) async {
@@ -1377,10 +1420,10 @@ class GalleyController extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Libera o estado do leitor: o livro aberto no leitor, worker, caches e
-  /// parágrafos. O [EpubBook] continua do app, que o fecha
-  /// (`await book.close()`) depois deste `dispose`. Os pedidos pendentes
-  /// completam; nada lança.
+  /// Releases the reader's state: the open book in the reader, the worker,
+  /// caches and paragraphs. The [EpubBook] stays the app's, which closes it
+  /// (`await book.close()`) after this `dispose`. Pending requests complete;
+  /// nothing throws.
   @override
   void dispose() {
     if (_disposed) return;

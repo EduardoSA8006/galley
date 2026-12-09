@@ -1,6 +1,9 @@
-/// Limites de segurança aplicados na leitura de um zip.
+/// Safety limits applied when reading a zip archive.
+///
+/// Exceeding one throws `ArchiveLimitExceededException`, either while opening
+/// the book or when reading the offending entry later.
 final class ZipLimits {
-  /// Cria os limites; os padrões protegem contra zip bombs.
+  /// Creates the limits; the defaults guard against zip bombs.
   const ZipLimits({
     this.maxEntries = 100000,
     this.maxEntrySize = 512 * 1024 * 1024,
@@ -8,15 +11,15 @@ final class ZipLimits {
     this.ratioCheckThreshold = 1024 * 1024,
   });
 
-  /// Número máximo de entradas no diretório central.
+  /// The maximum number of entries in the central directory.
   final int maxEntries;
 
-  /// Tamanho máximo descomprimido de uma entrada, em bytes.
+  /// The maximum uncompressed size of one entry, in bytes.
   final int maxEntrySize;
 
-  /// Razão máxima entre tamanho descomprimido e comprimido.
+  /// The maximum ratio of uncompressed to compressed size.
   final int maxCompressionRatio;
 
-  /// Tamanho descomprimido (em bytes) a partir do qual a razão é verificada.
+  /// The uncompressed size, in bytes, from which the ratio is checked.
   final int ratioCheckThreshold;
 }

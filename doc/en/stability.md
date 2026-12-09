@@ -1,0 +1,31 @@
+[Português](../pt-BR/stability.md)
+
+# API stability
+
+Galley is in beta (0.x). This page says what can change between versions and what your code can rely on.
+
+## Versions
+
+- Breaking changes come only in a minor version (0.1 → 0.2) and are always listed in the [changelog](../../CHANGELOG.md).
+- Patch versions (0.1.0 → 0.1.1) only bring fixes.
+
+A dependency on `galley: ^0.1.0` accepts only 0.1.x versions, so it never picks up a breaking change by itself.
+
+## Experimental APIs
+
+`PageOverlay` and `PageGeometry` are marked `@experimental` and can change in any version, patches included.
+
+## Sealed types
+
+`ReaderStatus` (the `status` of `ReaderState`), `ReaderEvent` and `GalleyException` are `sealed`, and new subtypes can arrive in a minor version, listed in the changelog. A `switch` that lists every subtype stops compiling when one is added: handle the subtypes you need and end with `case _` (see [Reading](reading.md)). For exceptions, catching `GalleyException` covers any new subtype (see [Diagnostics and errors](diagnostics-and-errors.md)).
+
+`ReaderState` itself is a regular `final class`.
+
+## Diagnostic codes
+
+New codes in `DiagnosticCodes` can appear in any version. Existing codes keep their names and values throughout 0.1.x, so it is safe to match on them (see [Diagnostics and errors](diagnostics-and-errors.md)).
+
+## Saved JSON
+
+- The JSON format v1 of `EpubInfo` and `EpubMetadata` is stable: later versions of Galley read v1, so what your app saves today can be read back after an update (see [Metadata and shelf](metadata-and-shelf.md)).
+- The JSON of `DocumentPosition` (`v: 1`) stays readable after an update, and the position keeps its chapter. The exact place within the chapter can shift if a version changes how documents are read; the changelog will say so (see [Reading position](reading-position.md)).

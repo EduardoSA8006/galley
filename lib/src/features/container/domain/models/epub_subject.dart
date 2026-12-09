@@ -2,27 +2,32 @@ import 'package:meta/meta.dart';
 
 import '../json/metadata_json.dart';
 
-/// Um `dc:subject`.
+/// A `dc:subject` entry.
 @immutable
 final class EpubSubject {
-  /// Cria um assunto.
+  /// Creates a subject.
   const EpubSubject({required this.label, this.authority, this.code});
 
-  /// Texto do assunto.
+  /// The subject text.
   final String label;
 
-  /// Autoridade (BISAC, THEMA, LCSH…), do refinamento `authority` ou de
+  /// The authority (BISAC, THEMA, LCSH...), from the `authority` refinement or
   /// `opf:authority`.
   final String? authority;
 
-  /// Código, do refinamento `term`.
+  /// The code, from the `term` refinement.
   final String? code;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubSubject.fromJson(Map<String, Object?> json) =>
       decodeSubject(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeSubject(this);
 
   @override

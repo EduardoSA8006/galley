@@ -3,47 +3,53 @@ import 'package:meta/meta.dart';
 import '../json/metadata_json.dart';
 import '../metadata/w3cdtf.dart';
 
-/// Precisão de uma data de publicação declarada no OPF (W3CDTF).
+/// The precision of a date declared in the OPF (W3CDTF).
 enum EpubDatePrecision {
-  /// Só o ano (`2001`).
+  /// Year only (`2001`).
   year,
 
-  /// Ano e mês (`2001-05`).
+  /// Year and month (`2001-05`).
   month,
 
-  /// Ano, mês e dia (`2001-05-03`).
+  /// Year, month and day (`2001-05-03`).
   day,
 
-  /// Data e hora (`2001-05-03T10:20:30Z`).
+  /// Date and time (`2001-05-03T10:20:30Z`).
   dateTime,
 }
 
-/// Um `dc:date` (ou `dcterms:modified`).
+/// A `dc:date` (or `dcterms:modified`) entry.
 @immutable
 final class EpubDate {
-  /// Cria uma data; [value] e [precision] saem de [raw].
+  /// Creates a date; [value] and [precision] are derived from [raw].
   EpubDate({required this.raw, String? event})
     : event = event?.trim(),
       _parsed = parseW3cdtf(raw);
 
-  /// Texto como escrito.
+  /// The text as written.
   final String raw;
 
-  /// `opf:event` (EPUB 2): publication, creation, modification…
+  /// The `opf:event` (EPUB 2): publication, creation, modification...
   final String? event;
 
   final W3cdtf? _parsed;
 
-  /// Instante em UTC; `null` se a data é inválida ou sentinela do Calibre.
+  /// The instant in UTC; `null` if the date is invalid or a Calibre
+  /// placeholder.
   DateTime? get value => _parsed?.value;
 
-  /// Precisão declarada; `null` quando [value] é `null`.
+  /// The declared precision; `null` when [value] is `null`.
   EpubDatePrecision? get precision => _parsed?.precision;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubDate.fromJson(Map<String, Object?> json) => decodeDate(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeDate(this);
 
   @override

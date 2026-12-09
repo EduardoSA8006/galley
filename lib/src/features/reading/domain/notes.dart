@@ -10,14 +10,14 @@ library;
 import '../../document/domain/document_tree.dart';
 import '../../document/domain/names.dart';
 
-/// Como uma chamada foi reconhecida como nota.
+/// How a note call was recognized.
 enum NoteDetection {
-  /// Pela marcação (`noteref`/`footnote`/`endnote`/… em `epub:type` ou
-  /// `role`).
+  /// Recognized by markup (`noteref`, `footnote`, `endnote` and similar in
+  /// `epub:type` or `role`).
   semantic,
 
-  /// Pela heurística, sem marcação (EPUB 2 com `<sup><a>` e link de
-  /// volta).
+  /// Recognized by a heuristic, without markup (for example EPUB 2 with a
+  /// `<sup><a>` call and a back link).
   heuristic,
 }
 

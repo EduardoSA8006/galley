@@ -2,19 +2,19 @@ import 'package:meta/meta.dart';
 
 import '../json/metadata_json.dart';
 
-/// Tipo de uma coleção (`collection-type`).
+/// The type of a collection (`collection-type`).
 enum EpubCollectionType {
-  /// Série.
+  /// A series.
   series,
 
-  /// Conjunto (box, antologia).
+  /// A set (box set, anthology).
   set,
 
-  /// Sem tipo, ou tipo desconhecido.
+  /// No type, or an unknown type.
   unspecified,
 }
 
-/// De onde veio uma série.
+/// Where a series came from.
 enum EpubSeriesSource {
   /// `belongs-to-collection` (EPUB 3).
   epub3,
@@ -22,17 +22,17 @@ enum EpubSeriesSource {
   /// `calibre:series`.
   calibre,
 
-  /// As duas fontes, reconciliadas.
+  /// Both sources, reconciled.
   epub3AndCalibre,
 
-  /// Título `title-type=collection` (último recurso).
+  /// A `title-type=collection` title (last resort).
   titleCollection,
 }
 
-/// Série ou coleção reconciliada a partir das fontes cruas ([EpubRawSeries]).
+/// A series or collection reconciled from the raw sources ([EpubRawSeries]).
 @immutable
 final class EpubSeries {
-  /// Cria uma série.
+  /// Creates a series.
   const EpubSeries({
     required this.name,
     this.position,
@@ -43,31 +43,34 @@ final class EpubSeries {
     this.parentId,
   });
 
-  /// Nome da série.
+  /// The series name.
   final String name;
 
-  /// Posição numérica (`group-position` ou `calibre:series_index`).
+  /// The numeric position (`group-position` or `calibre:series_index`).
   final double? position;
 
-  /// Posição como escrita ("1", "1.5", "11"), para exibir sem "1.0".
+  /// The position as written ("1", "1.5", "11"), to display without a "1.0".
   final String? positionLabel;
 
-  /// Tipo da coleção.
+  /// The collection type.
   final EpubCollectionType type;
 
-  /// Fonte da série.
+  /// The series source.
   final EpubSeriesSource source;
 
-  /// `id` da coleção.
+  /// The collection `id`.
   final String? id;
 
-  /// `id` da coleção que esta refina (aninhada).
+  /// The `id` of the collection this one refines (nested).
   final String? parentId;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads a series from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubSeries.fromJson(Map<String, Object?> json) => decodeSeries(json);
 
-  /// Forma JSON da vista, sem `v`; nunca entra no JSON de `EpubMetadata`.
+  /// The JSON form of this view, without a `v` key. It is never part of the
+  /// `EpubMetadata` JSON, which stores [EpubRawSeries] instead.
   Map<String, Object?> toJson() => encodeSeries(this);
 
   @override
@@ -92,10 +95,12 @@ final class EpubSeries {
       'id: $id, parentId: $parentId)';
 }
 
-/// Fonte crua de série, guardada no JSON; [EpubSeries] é a vista reconciliada.
+/// A raw series source, stored in the JSON; [EpubSeries] is the reconciled
+/// view.
 @immutable
 final class EpubRawSeries {
-  /// Cria uma fonte crua; [source] é `epub3`, `calibre` ou `titleCollection`.
+  /// Creates a raw source; [source] is `epub3`, `calibre` or
+  /// `titleCollection`.
   const EpubRawSeries({
     required this.source,
     required this.name,
@@ -105,29 +110,34 @@ final class EpubRawSeries {
     this.parentId,
   });
 
-  /// Origem (`epub3`, `calibre` ou `titleCollection`).
+  /// The origin (`epub3`, `calibre` or `titleCollection`).
   final EpubSeriesSource source;
 
-  /// Nome como escrito.
+  /// The name as written.
   final String name;
 
-  /// `collection-type` como escrito.
+  /// The `collection-type` as written.
   final String? rawType;
 
-  /// `group-position` ou `calibre:series_index` como escritos.
+  /// The `group-position` or `calibre:series_index` as written.
   final String? rawPosition;
 
-  /// `id` da coleção.
+  /// The collection `id`.
   final String? id;
 
-  /// `id` da coleção que esta refina.
+  /// The `id` of the collection this one refines.
   final String? parentId;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubRawSeries.fromJson(Map<String, Object?> json) =>
       decodeRawSeries(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeRawSeries(this);
 
   @override

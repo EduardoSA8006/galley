@@ -175,6 +175,12 @@ void main() {
     }
   });
 
+  test('GalleyLayout.copyWith público e estável', () {
+    final layout = exported['GalleyLayout']! as InterfaceElement;
+    final m = layout.methods.firstWhere((m) => m.name == 'copyWith');
+    expect(m.metadata.hasExperimental, isFalse);
+  });
+
   test('marcações no controller (7a): highlights (get/set) e textBetween '
       'estáveis', () {
     final controller = exported['GalleyController']! as InterfaceElement;

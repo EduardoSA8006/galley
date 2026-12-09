@@ -1,0 +1,83 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/EduardoSA8006/galley/main/doc/logo/galley-logo.svg" alt="Galley" width="160">
+  <br><a href="https://github.com/EduardoSA8006/galley/blob/main/README.md">English</a>
+</p>
+
+# Galley
+
+Leitor de EPUB nativo para Flutter, sem WebView.
+
+O Galley faz o layout e pinta os livros por conta própria, em Dart puro, direto no canvas do Flutter. É rápido e leve, e lida com muitos idiomas e escritas: hifenização embutida, texto e páginas da direita para a esquerda, CJK e ruby.
+
+## Recursos
+
+- EPUB 2 e EPUB 3: livros malformados abrem sempre que possível, com os problemas relatados como diagnósticos.
+- Motor de CSS, layout e paginação próprios: página única, página dupla e rolagem contínua.
+- Preferências do leitor: temas, fontes do app, tamanho, espaçamento, alinhamento e margens, aplicados sem perder a posição.
+- Seleção, destaques, notas de rodapé no estilo do próprio livro e tratamento de links.
+- Busca no livro inteiro em segundo plano, ignorando caixa e acentos.
+- Frases em ordem de leitura para leitura em voz alta, com a página acompanhando a voz.
+- Metadados tipados e capas, além de um `readInfo` rápido para estantes, com formato JSON estável.
+- Posições de leitura que se salvam em JSON e se restauram depois.
+
+## Começo rápido
+
+```sh
+flutter pub add galley
+```
+
+<!-- snippet: quick_start.dart#quick-start -->
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:galley/galley.dart';
+
+class BookReader extends StatefulWidget {
+  const BookReader({super.key, required this.path});
+  final String path;
+
+  @override
+  State<BookReader> createState() => _BookReaderState();
+}
+
+class _BookReaderState extends State<BookReader> {
+  final _controller = GalleyController();
+  late final Future<EpubBook> _book = EpubBook.open(widget.path);
+
+  @override
+  void initState() {
+    super.initState();
+    // Opening can throw a GalleyException: see the getting-started guide.
+    _book.then(_controller.open);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _book.then((book) => book.close(), onError: (_) {});
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => GalleyReader(controller: _controller);
+}
+```
+
+## Plataformas
+
+Android, iOS, Linux, macOS e Windows. Web não é suportada.
+
+## Estado
+
+Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.1 → 0.2), sempre listadas no changelog. Veja a [política de estabilidade](https://galley.eduardoalves.online/docs/pt-BR/stability/).
+
+## Links
+
+- Documentação: [guias](https://galley.eduardoalves.online/docs/pt-BR/) (também [no GitHub](https://github.com/EduardoSA8006/galley/blob/main/doc/pt-BR/README.md))
+- [Referência da API](https://pub.dev/documentation/galley/latest/)
+- [Site](https://galley.eduardoalves.online)
+- [App de exemplo](https://github.com/EduardoSA8006/galley/tree/main/example)
+- [Como contribuir](https://github.com/EduardoSA8006/galley/blob/main/CONTRIBUTING.md)
+
+## Licença
+
+BSD-3-Clause, veja a [LICENSE](https://github.com/EduardoSA8006/galley/blob/main/LICENSE). O Galley inclui material de terceiros (padrões de hifenização, dados do Unicode, regras de renderização do WHATWG) sob as licenças deles, listadas no [NOTICE](https://github.com/EduardoSA8006/galley/blob/main/NOTICE). Assim que o app cria um `GalleyController`, esses avisos também aparecem no `showLicensePage` do Flutter.

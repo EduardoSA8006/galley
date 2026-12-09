@@ -3,24 +3,27 @@ import 'dart:collection';
 
 import 'diagnostic.dart';
 
-/// Destino dos diagnósticos emitidos durante o processamento.
+/// Destination for the diagnostics emitted while processing a book.
 abstract interface class DiagnosticSink {
-  /// Registra um [diagnostic].
+  /// Records a [diagnostic].
   void report(Diagnostic diagnostic);
 }
 
-/// [DiagnosticSink] que acumula os diagnósticos e os emite em um stream.
+/// A [DiagnosticSink] that collects diagnostics and also emits them on a
+/// stream.
 final class CollectingDiagnosticSink implements DiagnosticSink {
   final List<Diagnostic> _diagnostics = [];
   late final List<Diagnostic> _view = UnmodifiableListView(_diagnostics);
   final StreamController<Diagnostic> _controller =
       StreamController<Diagnostic>.broadcast(sync: true);
 
-  /// Diagnósticos acumulados (visão viva e não modificável, sempre a mesma
-  /// instância; reflete os diagnósticos reportados depois da leitura).
+  /// The collected diagnostics, as a live unmodifiable view.
+  ///
+  /// It is always the same instance and reflects diagnostics reported after
+  /// it was read.
   List<Diagnostic> get diagnostics => _view;
 
-  /// Stream broadcast dos diagnósticos reportados após a assinatura.
+  /// Broadcast stream of the diagnostics reported after listening starts.
   Stream<Diagnostic> get stream => _controller.stream;
 
   @override
@@ -30,9 +33,9 @@ final class CollectingDiagnosticSink implements DiagnosticSink {
   }
 }
 
-/// [DiagnosticSink] que descarta tudo; valor padrão `const`.
+/// A [DiagnosticSink] that discards everything.
 final class NullDiagnosticSink implements DiagnosticSink {
-  /// Cria o sink descartável.
+  /// Creates a sink that discards every diagnostic.
   const NullDiagnosticSink();
 
   @override

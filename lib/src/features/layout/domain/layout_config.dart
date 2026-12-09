@@ -10,20 +10,21 @@ import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/stylesheet.dart';
 
-/// Modo de leitura (decisão do usuário: os três na 1.0).
+/// How the book is laid out and navigated.
 enum ReadingMode {
-  /// Uma página por vista.
+  /// One page per view.
   singlePage,
 
-  /// Duas páginas comuns lado a lado.
+  /// Two regular pages side by side.
   spread,
 
-  /// Rolagem contínua (spec §8.12 item 5): o capítulo é posto numa faixa
-  /// contínua (sem regras de fragmentação: quebra forçada vira espaço de
-  /// 2em da fonte da raiz — F-24 —, floats não são adiados) e cortado, só
-  /// para virtualização, em faixas da altura da tela com bordas
-  /// invisíveis; capítulos seguidos ficam separados por um espaço de
-  /// 48 px.
+  /// Continuous scrolling.
+  ///
+  /// A chapter is laid out as one continuous strip, with no fragmentation
+  /// rules: a forced break becomes a 2em gap (of the root font) and floats
+  /// are not deferred. The strip is cut into screen-height slices with
+  /// invisible edges, only for virtualization, and consecutive chapters are
+  /// separated by a 48 px gap.
   scroll,
 }
 

@@ -4,10 +4,10 @@ import '../../../../core/equality/deep_equality.dart';
 import '../json/metadata_json.dart';
 import 'epub_title.dart';
 
-/// Um `dc:creator` ou `dc:contributor` com seus refinamentos.
+/// A `dc:creator` or `dc:contributor` entry with its refinements.
 @immutable
 final class EpubContributor {
-  /// Cria um colaborador; [roles] é deduzido de [rawRoles].
+  /// Creates a contributor; [roles] is derived from [rawRoles].
   EpubContributor({
     required this.name,
     this.fileAs,
@@ -18,26 +18,27 @@ final class EpubContributor {
        roles = List.unmodifiable(_normalizeRoles(rawRoles)),
        alternateScripts = List.unmodifiable(alternateScripts);
 
-  /// Nome como escrito.
+  /// The name as written.
   final String name;
 
-  /// `file-as`: forma de ordenação ("Sobrenome, Nome").
+  /// The `file-as` sort form ("Surname, Name").
   final String? fileAs;
 
-  /// Papéis como escritos (um por refinamento ou `opf:role`).
+  /// The roles as written, one per refinement or `opf:role`.
   final List<String> rawRoles;
 
-  /// Códigos MARC em minúsculas, sem espaço nas pontas, sem vazios nem
-  /// repetidos.
+  /// The MARC role codes, lowercased and trimmed, without empty or duplicate
+  /// entries.
   final List<String> roles;
 
   /// `display-seq`.
   final int? displaySeq;
 
-  /// Nome em outros sistemas de escrita (ex.: kanji).
+  /// The name in other writing systems, such as kanji.
   final List<EpubAlternateScript> alternateScripts;
 
-  /// Se é autor: sem papel declarado, ou com o papel `aut`.
+  /// Whether this contributor is an author: no role declared, or the `aut`
+  /// role.
   bool get isAuthor => roles.isEmpty || roles.contains('aut');
 
   static List<String> _normalizeRoles(List<String> raw) {
@@ -49,11 +50,16 @@ final class EpubContributor {
     return seen.toList();
   }
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubContributor.fromJson(Map<String, Object?> json) =>
       decodeContributor(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeContributor(this);
 
   @override

@@ -6,10 +6,10 @@ import 'dart:ui' show Rect;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:meta/meta.dart';
 
-/// Uma seleção de texto.
+/// A text selection.
 @immutable
 final class ReaderSelection {
-  /// Cria a seleção.
+  /// Creates the selection.
   const ReaderSelection({
     required this.start,
     required this.end,
@@ -18,19 +18,24 @@ final class ReaderSelection {
     required this.isAdjusting,
   });
 
-  /// Início.
+  /// Start of the selection.
   final DocumentPosition start;
 
-  /// Fim.
+  /// End of the selection (exclusive).
   final DocumentPosition end;
 
-  /// O texto selecionado.
+  /// The selected text.
   final String text;
 
-  /// Retângulo (coordenadas do leitor) onde ancorar um menu.
+  /// Rectangle of the selection, in the local coordinates of the
+  /// `GalleyReader`, for anchoring a menu.
+  ///
+  /// These coincide with the coordinates of a `Stack` only when the reader
+  /// fills it (for example with `Positioned.fill`); if the reader is offset
+  /// within the `Stack`, convert the rectangle before positioning the menu.
   final Rect anchorRect;
 
-  /// `true` enquanto o usuário ainda arrasta uma alça.
+  /// Whether the user is still dragging a selection handle.
   final bool isAdjusting;
 
   @override

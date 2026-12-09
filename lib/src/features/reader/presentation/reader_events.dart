@@ -1,6 +1,5 @@
-/// Os eventos do leitor (spec §8.2): troca de página, interação, toque em
-/// marcação, em nota e em link. Ficam na `presentation` porque alguns
-/// carregam `Rect` (`dart:ui`), proibido no `domain`.
+/// The reader's events: page changes, interactions, and taps on highlights,
+/// notes and links.
 library;
 
 import 'dart:ui' show Rect;
@@ -11,30 +10,34 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 import 'package:meta/meta.dart';
 
-/// Evento do leitor: página trocada, interação, toque em marcação, nota ou
-/// link.
+/// An event emitted by the reader: a page change, an interaction, or a tap on
+/// a highlight, note or link.
+///
+/// This type is `sealed`, and subtypes may be added in a minor release. A
+/// `switch` that lists every subtype stops compiling when one is added:
+/// handle the subtypes you need and end with `case _`.
 @immutable
 sealed class ReaderEvent {
   const ReaderEvent();
 }
 
-/// A página (ou vista) na tela mudou.
+/// The page (or view) on screen changed.
 final class PageChanged extends ReaderEvent {
-  /// Cria o evento.
+  /// Creates the event.
   const PageChanged({
     required this.origin,
     required this.page,
     required this.position,
   });
 
-  /// De onde veio a troca.
+  /// Where the change came from.
   final PageChangeOrigin origin;
 
-  /// Número da página para exibir (base 1; provisório até o layout
-  /// completo — ver [ReaderState.pageIsEstimate]).
+  /// The page number to display (1-based; provisional until the layout is
+  /// complete, see [ReaderState.pageIsEstimate]).
   final int page;
 
-  /// O início da página (ou vista) nova, com `href`.
+  /// The start of the new page (or view), with an `href`.
   final DocumentPosition position;
 
   @override
@@ -51,13 +54,13 @@ final class PageChanged extends ReaderEvent {
   String toString() => 'PageChanged(${origin.name}, $page, $position)';
 }
 
-/// Interação do usuário (toque, arraste, rolagem, acessibilidade, seleção):
-/// o app a usa para marcar atividade da sessão.
+/// A user interaction (tap, drag, scroll, accessibility, selection); an app
+/// can use it to mark session activity.
 final class ReaderInteraction extends ReaderEvent {
-  /// Cria o evento.
+  /// Creates the event.
   const ReaderInteraction({required this.kind});
 
-  /// O tipo da interação.
+  /// The kind of interaction.
   final InteractionKind kind;
 
   @override
@@ -71,17 +74,24 @@ final class ReaderInteraction extends ReaderEvent {
   String toString() => 'ReaderInteraction(${kind.name})';
 }
 
-/// Toque numa ou mais marcações (as que se sobrepõem no ponto tocado).
+/// A tap on one or more highlights (those that overlap at the tapped point).
 final class HighlightTapped extends ReaderEvent {
-  /// Cria o evento.
+  /// Creates the event.
   HighlightTapped({required List<String> ids, required this.anchorRect})
     : ids = List.unmodifiable(ids);
 
-  /// Ids das marcações tocadas, não modificável, na ordem inversa de
-  /// `controller.highlights` (a marcação mais recente primeiro).
+  /// The ids of the tapped highlights, unmodifiable, in the reverse order of
+  /// `controller.highlights` (the most recent highlight first).
+  ///
+  /// The event carries only ids: look the highlights up in your own data.
   final List<String> ids;
 
-  /// Retângulo (coordenadas do leitor) onde ancorar um menu.
+  /// Rectangle of the tapped highlight, in the local coordinates of the
+  /// `GalleyReader`, for anchoring a menu.
+  ///
+  /// These coincide with the coordinates of a `Stack` only when the reader
+  /// fills it (for example with `Positioned.fill`); if the reader is offset
+  /// within the `Stack`, convert the rectangle before positioning the menu.
   final Rect anchorRect;
 
   @override
@@ -97,16 +107,16 @@ final class HighlightTapped extends ReaderEvent {
   String toString() => 'HighlightTapped($ids, $anchorRect)';
 }
 
-/// Toque numa chamada de nota.
+/// A tap on a note call.
 final class NoteTapped extends ReaderEvent {
-  /// Cria o evento. [fromNote] é `true` quando o toque veio de dentro de uma
-  /// nota já aberta.
+  /// Creates the event. [fromNote] is `true` when the tap came from inside an
+  /// already open note.
   const NoteTapped({required this.note, this.fromNote = false});
 
-  /// A nota tocada.
+  /// The tapped note.
   final ReaderNote note;
 
-  /// Se o toque veio de dentro de uma nota.
+  /// Whether the tap came from inside an open note.
   final bool fromNote;
 
   @override
@@ -120,15 +130,15 @@ final class NoteTapped extends ReaderEvent {
   String toString() => 'NoteTapped($note, fromNote: $fromNote)';
 }
 
-/// Toque num link interno que não é nota.
+/// A tap on an internal link that is not a note.
 final class InternalLinkTapped extends ReaderEvent {
-  /// Cria o evento.
+  /// Creates the event.
   const InternalLinkTapped({required this.target, this.fromNote = false});
 
-  /// O destino no livro.
+  /// The target in the book.
   final DocumentPosition target;
 
-  /// Se o toque veio de dentro de uma nota.
+  /// Whether the tap came from inside an open note.
   final bool fromNote;
 
   @override
@@ -144,15 +154,15 @@ final class InternalLinkTapped extends ReaderEvent {
   String toString() => 'InternalLinkTapped($target, fromNote: $fromNote)';
 }
 
-/// Toque num link externo (o app decide se abre).
+/// A tap on an external link (the app decides whether to open it).
 final class ExternalLinkTapped extends ReaderEvent {
-  /// Cria o evento.
+  /// Creates the event.
   const ExternalLinkTapped({required this.uri, this.fromNote = false});
 
-  /// O endereço.
+  /// The address.
   final Uri uri;
 
-  /// Se o toque veio de dentro de uma nota.
+  /// Whether the tap came from inside an open note.
   final bool fromNote;
 
   @override

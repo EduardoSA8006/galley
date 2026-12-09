@@ -16,9 +16,9 @@ import 'sentences.dart';
 /// um capítulo só de notas puladas não prende o isolate raiz.
 const int kSpeechScanBudget = 64 * 1024;
 
-/// Uma frase a falar: o texto dela e o lugar no documento.
+/// A sentence to speak: its text and its place in the document.
 ///
-/// Vem do `SentenceReader`; não tem construtor público.
+/// Comes from a `SentenceReader`; it has no public constructor.
 final class Sentence {
   Sentence._(this._reading, this._view, this._start, this._end, this.language)
     : text = _view.text.substring(_start, _end);
@@ -28,28 +28,28 @@ final class Sentence {
   final int _start;
   final int _end;
 
-  /// O texto a falar: sem as chamadas, os corpos de nota, as anotações de
-  /// ruby e os links de volta pulados, com os brancos colapsados e o
-  /// texto alternativo das imagens, conforme as [SpeechOptions].
+  /// The text to speak: with note calls, note bodies, ruby annotations and back
+  /// links skipped, whitespace collapsed, and image alternative text included,
+  /// according to the [SpeechOptions].
   final String text;
 
-  /// O idioma da frase: o `xml:lang`/`lang` do nó em que ela começa, senão
-  /// o do livro (`null` se nenhum).
+  /// The sentence's language: the `xml:lang` or `lang` of the node where it
+  /// starts, otherwise the book's language (`null` if neither is set).
   final String? language;
 
-  /// A posição do primeiro caractere da frase.
+  /// The position of the first character of the sentence.
   late final DocumentPosition start = _reading.positionAt(
     _view.toOriginal[_start],
   );
 
-  /// A posição logo depois do último caractere da frase (fim exclusivo).
+  /// The position just after the last character of the sentence (exclusive).
   late final DocumentPosition end = _reading.endPositionAt(
     _view.toOriginal[_end - 1] + 1,
   );
 
-  /// A posição do caractere [textOffset] de [text] (o deslocamento que o
-  /// motor de fala informa, para o destaque por palavra); `text.length`
-  /// → [end]. Fora de `[0, text.length]` → [RangeError].
+  /// The position of the character at [textOffset] in [text], for example the
+  /// offset a speech engine reports for word highlighting. `text.length` gives
+  /// [end]. Throws a [RangeError] outside `[0, text.length]`.
   DocumentPosition positionAt(int textOffset) {
     RangeError.checkValueInInterval(textOffset, 0, text.length, 'textOffset');
     if (textOffset == text.length) return end;

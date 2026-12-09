@@ -38,6 +38,9 @@ migrate_working_dir/
 # docs/ guarda notas internas (specs, planos, PENDENCIAS): fica no
 # repositório, fora do pacote (o README aponta para lá pelo repositório).
 /docs/
+# Os testes referenciam o que fica de fora (fontes, tool/): não rodariam.
+/test/
+/.worktrees/
 doc/logo/gen.py
 example/build/
 /benchmark/

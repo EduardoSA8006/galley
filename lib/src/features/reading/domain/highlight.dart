@@ -6,19 +6,19 @@ import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:meta/meta.dart';
 
-/// Como uma marcação é pintada: fundo ou sublinhado, numa cor ARGB.
+/// How a highlight is painted: a background or an underline, in an ARGB color.
 @immutable
 final class HighlightStyle {
-  /// Pinta o fundo do texto com [argb].
+  /// Paints the text background with [argb].
   const HighlightStyle.background(int argb) : color = argb, isBackground = true;
 
-  /// Sublinha o texto com [argb].
+  /// Underlines the text with [argb].
   const HighlightStyle.underline(int argb) : color = argb, isBackground = false;
 
-  /// `true` para fundo, `false` para sublinhado.
+  /// `true` for a background, `false` for an underline.
   final bool isBackground;
 
-  /// A cor, em ARGB (`0xAARRGGBB`).
+  /// The color as ARGB (`0xAARRGGBB`).
   final int color;
 
   @override
@@ -36,10 +36,10 @@ final class HighlightStyle {
       '(0x${color.toRadixString(16).padLeft(8, '0')})';
 }
 
-/// Uma marcação entre duas posições do livro.
+/// A highlight between two positions in the book.
 @immutable
 final class Highlight {
-  /// Cria a marcação.
+  /// Creates the highlight.
   const Highlight({
     required this.id,
     required this.start,
@@ -47,16 +47,16 @@ final class Highlight {
     required this.style,
   });
 
-  /// Identificador dado pelo app.
+  /// Identifier chosen by the app.
   final String id;
 
-  /// Início.
+  /// Start of the highlighted range.
   final DocumentPosition start;
 
-  /// Fim.
+  /// End of the highlighted range (exclusive).
   final DocumentPosition end;
 
-  /// Como pintar.
+  /// How the highlight is painted.
   final HighlightStyle style;
 
   @override

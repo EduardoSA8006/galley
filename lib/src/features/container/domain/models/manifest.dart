@@ -1,9 +1,9 @@
 import 'package:meta/meta.dart';
 
-/// Item do manifest do OPF.
+/// An item of the OPF manifest.
 @immutable
 final class ManifestItem {
-  /// Cria um item do manifest.
+  /// Creates a manifest item.
   ManifestItem({
     required this.id,
     required this.path,
@@ -12,23 +12,23 @@ final class ManifestItem {
     this.fallbackId,
   }) : properties = Set.unmodifiable(properties);
 
-  /// Identificador único no manifest.
+  /// The unique identifier within the manifest.
   final String id;
 
-  /// Caminho do recurso no zip, já resolvido.
+  /// The resolved path of the resource inside the zip.
   final String path;
 
-  /// Tipo de mídia declarado.
+  /// The declared media type.
   final String mediaType;
 
-  /// Propriedades (`properties`), como `nav`, `cover-image`, `scripted`.
+  /// The `properties`, such as `nav`, `cover-image` or `scripted`.
   final Set<String> properties;
 
-  /// Id do item de fallback, se houver.
+  /// The id of the fallback item, if any.
   final String? fallbackId;
 
-  /// Igual quando todos os campos são iguais; [properties] comparado como
-  /// conjunto (a ordem não conta).
+  /// Equal when all fields are equal; [properties] is compared as a set, so
+  /// order does not matter.
   @override
   bool operator ==(Object other) =>
       other is ManifestItem &&

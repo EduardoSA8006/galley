@@ -1,7 +1,18 @@
 name: galley
-description: Leitor de EPUB nativo em Dart/Flutter, sem WebView.
-version: 0.0.1
+version: 0.1.0
+description: >-
+  Native EPUB reader for Flutter in pure Dart, no WebView: fast, lightweight
+  pagination with typography, hyphenation, search and TTS across many languages.
+homepage: https://galley.eduardoalves.online
 repository: https://github.com/EduardoSA8006/galley
+issue_tracker: https://github.com/EduardoSA8006/galley/issues
+topics: [epub, ebook, reader, typography, pagination]
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  windows:
 
 environment:
   sdk: ">=3.13.0 <4.0.0"

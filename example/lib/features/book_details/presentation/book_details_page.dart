@@ -50,7 +50,16 @@ class _Details extends StatelessWidget {
                 child: SizedBox(
                   height: 240,
                   child: cover != null && cover.isRaster
-                      ? Image.memory(cover.bytes, cacheWidth: 600)
+                      ? Image.memory(
+                          cover.bytes,
+                          cacheWidth: 600,
+                          // Bytes que não decodificam: o mesmo ícone de livro.
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.menu_book,
+                            key: Key('cover-error'),
+                            size: 120,
+                          ),
+                        )
                       : const Icon(
                           Icons.menu_book,
                           key: Key('cover-placeholder'),
