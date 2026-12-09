@@ -46,7 +46,11 @@ const Map<String, List<String>> kDocAreas = {
 /// comentário só antes dessa conferência (as referências internas são
 /// conferidas antes, sobre o texto inteiro). Cada entrada leva um comentário
 /// com a justificativa.
-const Set<String> kPortugueseAllowlist = {};
+const Set<String> kPortugueseAllowlist = {
+  // Exemplo de busca que dobra acentos ("acao" acha "ação"): a palavra
+  // portuguesa é o dado do exemplo.
+  'ação',
+};
 
 /// Referências internas com caixa fixa (D3): bordas de palavra evitam "2D".
 /// `SP\d` e `D\d+` sem caixa pegariam "sp3"/"d3" de outros contextos.
