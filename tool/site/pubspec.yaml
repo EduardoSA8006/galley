@@ -1,0 +1,14 @@
+name: site
+description: Gera o site estático da documentação (doc/ → build/site) com o manifesto, a landing provisória e o CNAME.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  docs_check:
+    path: ../docs_check
+  markdown: ^7.3.0
+
+dev_dependencies:
+  test: ^1.25.0
