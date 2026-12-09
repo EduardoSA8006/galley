@@ -110,8 +110,8 @@ void main() {
 
     // Preferências e layout: reconfiguram sem fechar o livro.
     controller.preferences = const ReaderPreferences(fontSize: Preference(1.5));
-    controller.layout = const GalleyLayout(
-      margins: PageInsets.all(40),
+    controller.layout = controller.layout.copyWith(
+      margins: const PageInsets.all(40),
       fallbackFamilies: ['serif'],
     );
     expect(controller.preferences.fontSize, const Preference<double>(1.5));
@@ -122,6 +122,119 @@ void main() {
       sink.diagnostics.where((d) => d.severity == DiagnosticSeverity.error),
       isEmpty,
     );
+  });
+
+  testWidgets('navega pelo spine e pelo sumário só com a API pública', (
+    tester,
+  ) async {
+    String chapter(int i, {bool alvo = false}) =>
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c$i</title>'
+        '</head><body><h1>Capítulo $i</h1>'
+        '${alvo ? [for (var k = 0; k < 3; k++) '<p>${List.filled(400, 'palavra').join(' ')}</p>'].join() : ''}'
+        '<p id="alvo">Alvo $i</p></body></html>';
+    final book = (await tester.runAsync(
+      () => EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/ch0.xhtml': chapter(0),
+          'OEBPS/ch1.xhtml': chapter(1),
+          'OEBPS/ch2.xhtml': chapter(2, alvo: true),
+          'OEBPS/content.opf': opf3(
+            manifest: [
+              for (var i = 0; i < 3; i++)
+                '<item id="c$i" href="ch$i.xhtml" '
+                    'media-type="application/xhtml+xml"/>',
+            ].join(),
+            spine: [for (var i = 0; i < 3; i++) '<itemref idref="c$i"/>']
+                .join(),
+          ),
+        }),
+      ),
+    ))!;
+    final controller = GalleyController(
+      layout: const GalleyLayout(margins: PageInsets.all(24)),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(book.close);
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 600)),
+          child: GalleyReader(controller: controller),
+        ),
+      ),
+    );
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 400 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(done(), isTrue);
+    }
+
+    final opening = controller.open(book);
+    await until(() => controller.value.status is ReaderReady);
+    await tester.runAsync(() => opening);
+
+    Future<void> go(
+      Future<void> Function() action,
+      bool Function() done,
+    ) async {
+      unawaited(action());
+      await until(done);
+    }
+
+    int spine() => controller.value.chapter!.spineIndex;
+
+    // O início do capítulo: a posição da página é a do primeiro texto
+    // (depois de html/head/title/body/h1 na pré-ordem), não o nó 0.
+    await go(() => controller.goToSpine(1), () => spine() == 1);
+    final start = controller.value.position!;
+    expect(start.offset, 0);
+
+    await go(() => controller.goToSpine(999), () => spine() == 2);
+    expect(spine(), 2);
+
+    await go(() => controller.goToSpine(-1), () => spine() == 0);
+    expect(spine(), 0);
+
+    await go(
+      () => controller.goToTocEntry(
+        NavPoint(label: 'c1', path: book.spine.items[1].item.path),
+      ),
+      () => spine() == 1,
+    );
+    expect(controller.value.position!.node, start.node);
+
+    await go(
+      () => controller.goToTocEntry(
+        NavPoint(
+          label: 'alvo',
+          path: book.spine.items[2].item.path,
+          fragment: 'alvo',
+        ),
+      ),
+      () => spine() == 2 && controller.value.position!.node > start.node,
+    );
+    expect(controller.value.position!.node, greaterThan(start.node));
+
+    // path fora do spine: nada muda.
+    final before = controller.value.position;
+    await tester.runAsync(
+      () => controller.goToTocEntry(NavPoint(label: 'x', path: 'fora.xhtml')),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controller.value.position, before);
+
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 
   test('tipos e eventos da 7a se constroem só pela API pública', () {

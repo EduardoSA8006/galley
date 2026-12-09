@@ -32,6 +32,20 @@ final class GalleyLayout {
   /// Famílias de fonte de reserva, acrescentadas ao fim de toda lista.
   final List<String> fallbackFamilies;
 
+  /// Returns a copy of this layout with the given fields replaced; the
+  /// omitted fields keep their current values.
+  GalleyLayout copyWith({
+    ReadingMode? mode,
+    PageInsets? margins,
+    double? spreadGap,
+    List<String>? fallbackFamilies,
+  }) => GalleyLayout(
+    mode: mode ?? this.mode,
+    margins: margins ?? this.margins,
+    spreadGap: spreadGap ?? this.spreadGap,
+    fallbackFamilies: fallbackFamilies ?? this.fallbackFamilies,
+  );
+
   @override
   bool operator ==(Object other) {
     if (other is! GalleyLayout ||
