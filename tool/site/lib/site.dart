@@ -1,11 +1,14 @@
 /// Gerador do site estático da documentação: guias de `doc/` em HTML com
 /// âncoras iguais às do GitHub, manifesto, landing provisória e CNAME, mais o
-/// modelo e a validação do `results.json` da landing.
+/// modelo e a validação do `results.json` da landing e o download da mídia do
+/// vídeo (`site media`).
 library;
 
 export 'src/cli.dart' show runSite;
 export 'src/build.dart' show RenderedGuide, buildSite, renderGuide, siteDomain;
 export 'src/links.dart' show githubRepoUrl, pageUrl, rewriteHref;
+export 'src/media.dart'
+    show Downloader, defaultMaxMediaBytes, fetchMedia, httpDownloader;
 export 'src/results.dart'
     show
         LandingClaim,

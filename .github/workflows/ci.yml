@@ -145,6 +145,11 @@ jobs:
           dart analyze --fatal-infos
           dart test
           dart run site --commit "$GITHUB_SHA" --out ../../build/site
+      # D5: mesmo download do `site.yml`, para que URL quebrada ou sha256
+      # divergente no results.json falhe já no PR.
+      - name: Baixar o vídeo do comparativo (se houver)
+        working-directory: tool/site
+        run: dart run site media --out ../../build/site
 
   # Testes pesados (tag `heavy`), isolados dos jobs comuns: livro sintético
   # de 300 MiB, fuzz de estilos extremos (1.000 documentos, ~13 min numa

@@ -6,6 +6,7 @@ environment:
   sdk: ">=3.13.0 <4.0.0"
 
 dependencies:
+  crypto: ^3.0.6
   docs_check:
     path: ../docs_check
   markdown: ^7.3.0

@@ -37,6 +37,11 @@ jobs:
         run: |
           dart pub get
           dart run site --commit "$GITHUB_SHA" --out ../../build/site
+      # D5: a mídia do vídeo do comparativo (se o results.json tiver `video`)
+      # é baixada pelo próprio gerador, com sha256 conferido; sem vídeo, nada.
+      - name: Baixar o vídeo do comparativo (se houver)
+        working-directory: tool/site
+        run: dart run site media --out ../../build/site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: build/site
