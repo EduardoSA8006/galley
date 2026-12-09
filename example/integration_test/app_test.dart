@@ -25,6 +25,8 @@ Future<GalleyController> _openReader(WidgetTester tester) async {
     if (find.byKey(const Key('book-read')).evaluate().isNotEmpty) break;
   }
   expect(find.byKey(const Key('book-read')), findsOneWidget);
+  await tester.ensureVisible(find.byKey(const Key('book-read')));
+  await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('book-read')));
   final container = ProviderScope.containerOf(
     tester.element(find.byType(GalleyExampleApp)),

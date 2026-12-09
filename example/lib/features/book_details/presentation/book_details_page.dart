@@ -38,45 +38,65 @@ class _Details extends StatelessWidget {
     final series = m.series;
     final cover = info.coverImage;
     final facts = [m.publisher, m.language, m.isbn].nonNulls.join(' · ');
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    // O "Ler" fica numa barra fixa embaixo: sempre visível, mesmo em telas
+    // pequenas, e a ficha do livro rola por cima.
+    return Column(
       children: [
-        Center(
-          child: SizedBox(
-            height: 240,
-            child: cover != null && cover.isRaster
-                ? Image.memory(cover.bytes, cacheWidth: 600)
-                : const Icon(
-                    Icons.menu_book,
-                    key: Key('cover-placeholder'),
-                    size: 120,
-                  ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Center(
+                child: SizedBox(
+                  height: 240,
+                  child: cover != null && cover.isRaster
+                      ? Image.memory(cover.bytes, cacheWidth: 600)
+                      : const Icon(
+                          Icons.menu_book,
+                          key: Key('cover-placeholder'),
+                          size: 120,
+                        ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(m.title ?? 'Sem título', style: text.headlineSmall),
+              if (m.subtitle case final s?) Text(s, style: text.titleMedium),
+              if (m.authors.isNotEmpty)
+                Text(m.authors.map((a) => a.name).join(', ')),
+              if (series != null)
+                Text(
+                  '${series.name}'
+                  '${series.positionLabel == null ? '' : ' #${series.positionLabel}'}',
+                ),
+              if (facts.isNotEmpty) Text(facts, style: text.bodySmall),
+              if (info.drmProtected)
+                const Text('Protegido por DRM: a leitura não está disponível.'),
+              const SizedBox(height: 16),
+              if (m.descriptionText case final d?) Text(d),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final s in m.subjects) Chip(label: Text(s.label)),
+                ],
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 16),
-        Text(m.title ?? 'Sem título', style: text.headlineSmall),
-        if (m.subtitle case final s?) Text(s, style: text.titleMedium),
-        if (m.authors.isNotEmpty) Text(m.authors.map((a) => a.name).join(', ')),
-        if (series != null)
-          Text(
-            '${series.name}'
-            '${series.positionLabel == null ? '' : ' #${series.positionLabel}'}',
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('book-read'),
+                onPressed: info.drmProtected
+                    ? null
+                    : () => context.push(readerPath),
+                child: const Text('Ler'),
+              ),
+            ),
           ),
-        if (facts.isNotEmpty) Text(facts, style: text.bodySmall),
-        if (info.drmProtected)
-          const Text('Protegido por DRM: a leitura não está disponível.'),
-        const SizedBox(height: 16),
-        if (m.descriptionText case final d?) Text(d),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          children: [for (final s in m.subjects) Chip(label: Text(s.label))],
-        ),
-        const SizedBox(height: 24),
-        FilledButton(
-          key: const Key('book-read'),
-          onPressed: info.drmProtected ? null : () => context.push(readerPath),
-          child: const Text('Ler'),
         ),
       ],
     );
