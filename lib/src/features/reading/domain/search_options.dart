@@ -4,10 +4,13 @@ library;
 
 import 'package:meta/meta.dart';
 
-/// Opções de uma busca no livro.
+/// Options for a book search.
+///
+/// Matching folds case and accents with Unicode 16 data, so by default `"acao"`
+/// finds `"ação"` and `"ABC"` finds `"abc"`.
 @immutable
 final class SearchOptions {
-  /// Cria as opções; [maxResults] é pelo menos 1.
+  /// Creates the options; [maxResults] must be at least 1.
   const SearchOptions({
     this.matchCase = false,
     this.matchDiacritics = false,
@@ -15,16 +18,17 @@ final class SearchOptions {
     this.highlightAll = false,
   }) : assert(maxResults >= 1, 'maxResults deve ser pelo menos 1');
 
-  /// Diferencia maiúsculas de minúsculas.
+  /// Whether the search distinguishes upper case from lower case.
   final bool matchCase;
 
-  /// Diferencia letras com e sem acento ("acao" não acha "ação").
+  /// Whether the search distinguishes letters with and without accents (when
+  /// `false`, `"acao"` finds `"ação"`).
   final bool matchDiacritics;
 
-  /// Teto de resultados: valem os primeiros do livro.
+  /// Cap on the number of results: the first ones in book order are kept.
   final int maxResults;
 
-  /// Pinta também, mais fraco, os resultados das páginas visíveis.
+  /// Whether to also paint the results on the visible pages, more faintly.
   final bool highlightAll;
 
   @override
@@ -45,10 +49,10 @@ final class SearchOptions {
       'maxResults: $maxResults, highlightAll: $highlightAll)';
 }
 
-/// Andamento de uma busca.
+/// The progress of a search.
 @immutable
 final class SearchProgress {
-  /// Cria o andamento.
+  /// Creates the progress.
   const SearchProgress({
     required this.chaptersDone,
     required this.chaptersTotal,
@@ -56,16 +60,16 @@ final class SearchProgress {
     required this.truncated,
   });
 
-  /// Capítulos já varridos.
+  /// Chapters scanned so far.
   final int chaptersDone;
 
-  /// Capítulos a varrer.
+  /// Chapters to scan in total.
   final int chaptersTotal;
 
-  /// Resultados achados até agora.
+  /// Results found so far.
   final int found;
 
-  /// `true` se o teto de resultados já foi atingido.
+  /// Whether the results cap has been reached.
   final bool truncated;
 
   @override
@@ -86,28 +90,28 @@ final class SearchProgress {
       'chaptersTotal: $chaptersTotal, found: $found, truncated: $truncated)';
 }
 
-/// Resumo final de uma busca.
+/// The final summary of a search.
 ///
-/// Se o worker caiu e foi reiniciado no meio da busca (uma queda **não
-/// fatal**, anunciada como `reader.workerRestarted`), os resultados do
-/// capítulo que estava sendo varrido podem ter se perdido: o resumo sai
-/// sem erro, mas [total] pode ficar abaixo do que o livro tem.
+/// If the worker crashed and was restarted mid-search (a **non-fatal** crash,
+/// reported as `reader.workerRestarted`), the results of the chapter being
+/// scanned may be lost: the summary arrives without an error, but [total] may
+/// be lower than what the book contains.
 @immutable
 final class SearchSummary {
-  /// Cria o resumo.
+  /// Creates the summary.
   const SearchSummary({
     required this.total,
     required this.truncated,
     required this.cancelled,
   });
 
-  /// Total de resultados entregues.
+  /// Total number of results delivered.
   final int total;
 
-  /// `true` se há mais resultados além do teto.
+  /// Whether there are more results beyond the cap.
   final bool truncated;
 
-  /// `true` se a busca foi cancelada antes de varrer o livro.
+  /// Whether the search was cancelled before scanning the whole book.
   final bool cancelled;
 
   @override
@@ -126,23 +130,23 @@ final class SearchSummary {
       'cancelled: $cancelled)';
 }
 
-/// Opções da leitura em voz alta.
+/// Options for reading the book aloud.
 @immutable
 final class SpeechOptions {
-  /// Cria as opções.
+  /// Creates the options.
   const SpeechOptions({
     this.skipNotes = true,
     this.skipRubyAnnotations = true,
     this.readImageAlt = false,
   });
 
-  /// Pula chamadas e corpos de nota.
+  /// Whether to skip note calls and note bodies.
   final bool skipNotes;
 
-  /// Pula as anotações de ruby (lê só o texto base).
+  /// Whether to skip ruby annotations (reading only the base text).
   final bool skipRubyAnnotations;
 
-  /// Lê o texto alternativo das imagens.
+  /// Whether to read the alternative text of images.
   final bool readImageAlt;
 
   @override

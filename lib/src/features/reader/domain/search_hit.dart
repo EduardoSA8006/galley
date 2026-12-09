@@ -5,10 +5,10 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:meta/meta.dart';
 
-/// Um resultado de busca: a faixa achada, o capítulo e um trecho de contexto.
+/// A search result: the matched range, its chapter and a context excerpt.
 @immutable
 final class SearchHit {
-  /// Cria o resultado.
+  /// Creates a search result.
   const SearchHit({
     required this.start,
     required this.end,
@@ -19,25 +19,25 @@ final class SearchHit {
     required this.matchEnd,
   });
 
-  /// Início da faixa achada.
+  /// Start of the matched range.
   final DocumentPosition start;
 
-  /// Fim da faixa achada (exclusivo).
+  /// End of the matched range (exclusive).
   final DocumentPosition end;
 
-  /// Índice do capítulo no spine.
+  /// Index of the chapter in the spine.
   final int spineIndex;
 
-  /// O capítulo, com a entrada do sumário.
+  /// The chapter, with its table-of-contents entry.
   final ReaderChapter chapter;
 
-  /// Trecho de contexto (cerca de 40 caracteres antes e 80 depois).
+  /// Context excerpt (about 40 characters before the match and 80 after).
   final String excerpt;
 
-  /// Início do achado dentro de [excerpt].
+  /// Start of the match within [excerpt].
   final int matchStart;
 
-  /// Fim do achado dentro de [excerpt] (exclusivo).
+  /// End of the match within [excerpt] (exclusive).
   final int matchEnd;
 
   @override

@@ -15,27 +15,32 @@ import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 
-/// Uma busca no livro, do primeiro capítulo ao último (sem dar a volta a
-/// partir da posição atual).
+/// A search through the book, from the first chapter to the last (without
+/// wrapping around from the current position).
 ///
-/// - [results]: os resultados em ordem do livro, no máximo
-///   `SearchOptions.maxResults` (os **primeiros**). Assinatura única, com
-///   buffer: quem assina depois de criar a busca não perde resultado.
-/// - [progress]: um andamento por capítulo varrido.
-/// - [done]: o resumo, quando a busca acaba, é cancelada ([cancel], uma
-///   busca nova do mesmo controller) ou atinge o teto (`truncated`).
-/// - Livro fechado ou controller descartado: [done] falha com
-///   [BookClosedException] e [results] fecha **sem** erro (é o caso comum
-///   de sair da tela do leitor no meio da busca).
-/// - Falha fatal do worker (ou do leitor): [done] falha com a
-///   [WorkerFailedException] (ou o erro do leitor) e [results] fecha com o
-///   mesmo erro. Quem assina [results] passa um `onError` para esse caso;
-///   sem ninguém assinando, o erro fica guardado e não escapa.
-/// - Ninguém precisa ouvir [done]: o erro dele não vira erro não tratado.
-/// - Uma queda **não fatal** do worker (`reader.workerRestarted`) pode
-///   perder os resultados do capítulo que estava sendo varrido naquele
-///   momento: a busca segue nos capítulos seguintes e o [SearchSummary]
-///   sai sem erro, mas pode estar incompleto.
+/// Case and accent folding follows Unicode 16 and is controlled by
+/// [SearchOptions]. Create one with `GalleyController.search`.
+///
+/// - [results]: the results in book order, at most `SearchOptions.maxResults`
+///   (the **first** ones). It is a single-subscription stream with a buffer, so
+///   listening after creating the search loses nothing.
+/// - [progress]: one update per chapter scanned.
+/// - [done]: the final summary, when the search ends, is cancelled
+///   ([cancel], or a new search from the same controller) or reaches the cap
+///   (`truncated`).
+/// - Book closed or controller disposed: [done] fails with
+///   [BookClosedException] and [results] closes **without** an error (the
+///   common case of leaving the reader screen mid-search).
+/// - Fatal worker failure (or reader failure): [done] fails with
+///   [WorkerFailedException] (or the reader error) and [results] closes with the
+///   same error. Pass an `onError` when listening to [results] to handle it;
+///   with no listener the error is kept and does not escape.
+/// - Nobody has to listen to [done]: its error does not become an unhandled
+///   error.
+/// - A **non-fatal** worker crash (`reader.workerRestarted`) may lose the
+///   results of the chapter being scanned at that moment: the search carries on
+///   with the next chapters and the [SearchSummary] arrives without an error,
+///   but it may be incomplete.
 final class GalleySearch {
   GalleySearch._(int chaptersTotal)
     : _progress = ValueNotifier(
@@ -58,18 +63,18 @@ final class GalleySearch {
   bool _finished = false;
   int _found = 0;
 
-  /// Os resultados, em ordem do livro (assinatura única, com buffer).
+  /// The results in book order (single-subscription, buffered).
   Stream<SearchHit> get results => _results.stream;
 
-  /// O andamento: capítulos varridos, total do spine, achados e teto.
+  /// The progress: chapters scanned, total in the spine, hits found and the cap.
   ValueListenable<SearchProgress> get progress => _progress;
 
-  /// O resumo final (ver [GalleySearch]).
+  /// The final summary (see [GalleySearch] for the failure cases).
   Future<SearchSummary> get done => _done.future;
 
-  /// Cancela a busca: os pedidos ainda na fila do worker saem dela, [done]
-  /// completa com `cancelled: true` e [results] fecha sem erro. Depois do
-  /// fim, nada.
+  /// Cancels the search: pending chapter requests leave the worker queue, [done]
+  /// completes with `cancelled: true` and [results] closes without an error.
+  /// Does nothing after the search has ended.
   void cancel() {
     if (_finished) return;
     _complete(SearchSummary(total: _found, truncated: false, cancelled: true));

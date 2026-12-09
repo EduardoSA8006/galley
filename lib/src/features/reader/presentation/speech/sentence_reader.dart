@@ -13,19 +13,24 @@ import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/sentence.dart';
 
-/// Lê as frases do livro, uma por [next], a partir da posição dada a
-/// `GalleyController.sentencesFrom`.
+/// Reads the book's sentences one at a time, in reading order, for the app to
+/// speak.
 ///
-/// - Capítulo sem frase (só imagens, só notas puladas) é pulado.
-/// - Ao dar a primeira frase de um capítulo, o texto do seguinte é pedido
-///   ao worker em segundo plano: a fala não para na virada de capítulo.
-/// - A varredura de cada chamada tem teto: num capítulo comprido sem nada a
-///   ler, o leitor cede ao laço de eventos e continua (o isolate raiz não
-///   trava).
-/// - [next] devolve `null` no fim do livro e depois do [dispose].
-/// - Livro fechado ou controller descartado → [BookClosedException],
-///   inclusive para o [next] pendente.
-/// - Capítulo que não carrega: o erro sai no [next] (ver lá).
+/// Galley only supplies the text and its position; the app provides the speech
+/// engine. Create one with `GalleyController.sentencesFrom`, which sets the
+/// starting position.
+///
+/// - A chapter without sentences (only images, or only skipped notes) is
+///   skipped.
+/// - When the first sentence of a chapter is returned, the next chapter's text
+///   is requested from the worker in the background, so speech does not pause at
+///   a chapter boundary.
+/// - Each call scans a bounded amount of text: in a long chapter with nothing to
+///   read, the reader yields to the event loop and carries on.
+/// - [next] returns `null` at the end of the book and after [dispose].
+/// - A closed book or disposed controller makes [next] throw
+///   [BookClosedException], including for a pending [next].
+/// - A chapter that fails to load: the error is thrown by [next] (see there).
 final class SentenceReader {
   SentenceReader._({
     required this._readings,
@@ -58,20 +63,19 @@ final class SentenceReader {
 
   int _scannedUnits = 0;
 
-  /// Unidades do texto de leitura varridas na última fatia de varredura
-  /// (entre duas cessões ao laço de eventos).
+  /// Units of reading text scanned in the last scan slice (between two yields to
+  /// the event loop). For tests only.
   @visibleForTesting
   int get debugScannedUnits => _scannedUnits;
 
-  /// A próxima frase, ou `null` no fim do livro (ou depois do [dispose]).
-  /// Chamadas seguidas sem esperar dão frases seguidas.
+  /// The next sentence, or `null` at the end of the book (or after [dispose]).
+  /// Consecutive calls without awaiting yield consecutive sentences.
   ///
-  /// Se o texto de um capítulo não carrega (por exemplo, o worker falhou
-  /// ao montá-lo), o erro sai neste [next] e o leitor fica parado nesse
-  /// capítulo: a chamada seguinte tenta carregá-lo de novo e, se a falha
-  /// persistir, falha outra vez. Para seguir adiante, crie outro leitor
-  /// (`GalleyController.sentencesFrom`) a partir de uma posição depois do
-  /// capítulo.
+  /// If a chapter's text fails to load (for example, the worker failed while
+  /// building it), the error is thrown by this call and the reader stays at that
+  /// chapter: the next call tries to load it again and fails again if the
+  /// failure persists. To move on, create another reader with
+  /// `GalleyController.sentencesFrom` from a position after that chapter.
   Future<Sentence?> next() {
     if (_disposed) return Future<Sentence?>.value();
     if (_closed) return Future<Sentence?>.error(const BookClosedException());
@@ -91,7 +95,7 @@ final class SentenceReader {
     return c.future;
   }
 
-  /// Solta o leitor: o [next] pendente e os seguintes dão `null`.
+  /// Releases the reader: the pending [next] and later calls return `null`.
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;

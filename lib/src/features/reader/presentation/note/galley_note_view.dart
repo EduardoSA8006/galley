@@ -38,36 +38,36 @@ import 'package:galley/src/features/reading/presentation/marks_painter.dart'
     show drawnRangeOf;
 import 'package:galley/src/features/reading/presentation/reader_note.dart';
 
-/// O conteúdo da nota [note] do livro aberto em [controller].
+/// The content of footnote [note] from the book open in [controller].
 ///
-/// - **Largura:** a das restrições que recebe (sem limite, a da página do
-///   livro); a altura é a do conteúdo — o widget se dimensiona por ela e o
-///   app o põe num contêiner com rolagem, se precisar.
-/// - **Layout:** o fragmento é paginado em modo rolagem (margens 0, a
-///   largura dada, a altura da página do livro para `vh` e o corte das
-///   faixas), num paginador de um capítulo só e **pelo agendador do
-///   livro** (fatias por quadro, como as páginas). Pinta com o mesmo
-///   `GalleyPage` das páginas, no tema atual.
-/// - **[placeholder]** (padrão `SizedBox.shrink`) até o fragmento ficar
-///   pronto, sem livro aberto ou com o controller descartado. Uma troca de
-///   tema, de estilo ou de largura mantém o conteúdo antigo até o novo
-///   ficar pronto, e todas as faixas trocam juntas.
-/// - **Links** dentro da nota (uma nota que cita outra, um link externo)
-///   geram os mesmos eventos do leitor, com `fromNote: true` (o Galley não
-///   salta: o app decide). Um toque fora de link é **consumido** pela
-///   vista e não chega ao app: um `GestureDetector(onTap: …)` em volta do
-///   balão não dispara. Para fechar o balão, o contêiner do app usa uma
-///   barreira fora dele (o padrão de popup) ou um `Listener` de ponteiro
-///   cru.
-/// - **Semântica:** um nó com o texto da nota como rótulo, no idioma do
-///   livro, e um filho por link (ação de toque = o mesmo evento).
-/// - Sair da árvore ou trocar de [note] (ou de [controller]) libera o
-///   fragmento da nota anterior no worker (`releaseNote`), no controller
-///   dela.
-/// - Um [controller] já descartado é aceito sem erro: a vista não o ouve e
-///   mostra só o [placeholder].
+/// The widget shows the note fragment (without its marker and back links) with
+/// the book's formatting, at the width the app gives it. The app chooses the
+/// container (a bubble, a bottom sheet).
+///
+/// - **Width:** that of the incoming constraints (unbounded: the book page
+///   width). The height is that of the content, so the widget sizes itself to
+///   it; put it in a scrollable container if needed.
+/// - **Layout:** the fragment is paginated in scroll mode (zero margins, the
+///   given width, the book page height for `vh`) by a single-chapter paginator
+///   that runs on the book's scheduler, in slices per frame like the pages. It
+///   paints with the same page widget as the book pages, in the current theme.
+/// - **[placeholder]** (default `SizedBox.shrink`) shows until the fragment is
+///   ready, when no book is open, or when [controller] is disposed. A change of
+///   theme, style or width keeps the old content until the new one is ready.
+/// - **Links** inside the note (a note citing another, an external link) emit
+///   the same events as the reader, with `fromNote: true`. Galley does not
+///   navigate: the app decides. A tap outside a link is **consumed** by this
+///   view and does not reach the app, so a `GestureDetector(onTap: ...)` around
+///   the bubble does not fire. To dismiss the bubble, use a barrier behind it
+///   (the usual popup pattern) or a raw pointer `Listener`.
+/// - **Semantics:** one node labelled with the note text, in the book's
+///   language, and one child per link (its tap action emits the same event).
+/// - Leaving the tree, or changing [note] or [controller], releases the
+///   previous note fragment in the worker.
+/// - A [controller] that is already disposed is accepted without error: the
+///   view does not listen to it and shows only the [placeholder].
 class GalleyNoteView extends StatefulWidget {
-  /// Mostra a nota [note] (de um `NoteTapped`) do livro de [controller].
+  /// Shows [note] (from a `NoteTapped` event) from the book in [controller].
   const GalleyNoteView({
     super.key,
     required this.controller,
@@ -75,13 +75,13 @@ class GalleyNoteView extends StatefulWidget {
     this.placeholder,
   });
 
-  /// O controller do livro em que a nota foi tocada.
+  /// The controller of the book in which the note was tapped.
   final GalleyController controller;
 
-  /// A nota.
+  /// The note to show.
   final ReaderNote note;
 
-  /// O que aparece enquanto o conteúdo não está pronto.
+  /// What to show while the content is not ready.
   final Widget? placeholder;
 
   @override
