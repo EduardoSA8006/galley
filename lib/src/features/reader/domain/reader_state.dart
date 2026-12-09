@@ -23,7 +23,7 @@ sealed class ReaderStatus {
 
 /// No book is open.
 final class ReaderIdle extends ReaderStatus {
-  /// Cria o status.
+  /// Creates the status.
   const ReaderIdle();
 
   @override
@@ -38,7 +38,7 @@ final class ReaderIdle extends ReaderStatus {
 
 /// A book is opening and the first page is not ready yet.
 final class ReaderOpening extends ReaderStatus {
-  /// Cria o status.
+  /// Creates the status.
   const ReaderOpening();
 
   @override
@@ -53,7 +53,7 @@ final class ReaderOpening extends ReaderStatus {
 
 /// The current page is on screen.
 final class ReaderReady extends ReaderStatus {
-  /// Cria o status.
+  /// Creates the status.
   const ReaderReady();
 
   @override

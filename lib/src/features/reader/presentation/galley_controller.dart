@@ -1011,10 +1011,9 @@ class GalleyController extends ChangeNotifier
   /// does not wrap around from the current position), in the background on
   /// the worker; a page turn never waits for more than one chapter's search.
   ///
-  /// By default the match folds case and accents (Unicode 16), so a query
-  /// typed in lowercase without accents still finds accented, capitalized
-  /// text. Only the first `options.maxResults` results in the book count
-  /// (`truncated` reports that there are more), and the returned search
+  /// By default the match folds case and accents (Unicode 16), so "acao"
+  /// finds "ação". Only the first `options.maxResults` results in the book
+  /// count (`truncated` reports that there are more), and the returned search
   /// reports its progress. With `options.highlightAll`, the results are
   /// painted, more faintly, as they arrive.
   ///
