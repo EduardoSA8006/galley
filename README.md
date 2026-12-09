@@ -28,6 +28,7 @@ flutter pub add galley
 
 <!-- snippet: quick_start.dart#quick-start -->
 ```dart
+import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
 
 class BookReader extends StatefulWidget {
@@ -67,7 +68,7 @@ Android, iOS, Linux, macOS and Windows. Web is not supported.
 
 ## Status
 
-Beta (0.x): breaking changes only in minor versions, always listed in the changelog. See the [stability policy](https://galley.eduardoalves.online/docs/en/stability/).
+Beta (0.x): breaking changes only when the minor version changes (0.1 → 0.2), always listed in the changelog. See the [stability policy](https://galley.eduardoalves.online/docs/en/stability/).
 
 ## Links
 

@@ -23,7 +23,7 @@ O `ReaderState` em si é uma `final class` comum.
 
 ## Códigos de diagnóstico
 
-Códigos novos em `DiagnosticCodes` podem surgir em qualquer versão. Os existentes mantêm o nome em toda a série 0.1.x, então é seguro compará-los (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
+Códigos novos em `DiagnosticCodes` podem surgir em qualquer versão. Os existentes mantêm o nome e o valor em toda a série 0.1.x, então é seguro compará-los (veja [Diagnósticos e erros](diagnostics-and-errors.md)).
 
 ## JSON salvo
 

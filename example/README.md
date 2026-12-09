@@ -7,6 +7,7 @@ A reference EPUB reader built only on Galley's public API
 
 <!-- snippet: quick_start.dart#quick-start -->
 ```dart
+import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
 
 class BookReader extends StatefulWidget {

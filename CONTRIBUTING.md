@@ -44,8 +44,8 @@ for how to run them locally. A regression can be accepted only by the maintainer
 - Check the docs and refresh the pasted samples:
 
   ```sh
-  cd tool/docs_check && dart run docs_check
   dart run tool/docs/sync_snippets.dart
+  (cd tool/docs_check && dart run docs_check)
   ```
 
 - Build the documentation site locally:

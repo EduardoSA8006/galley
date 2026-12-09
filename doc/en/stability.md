@@ -23,7 +23,7 @@ A dependency on `galley: ^0.1.0` accepts only 0.1.x versions, so it never picks 
 
 ## Diagnostic codes
 
-New codes in `DiagnosticCodes` can appear in any version. Existing codes keep their names throughout 0.1.x, so it is safe to match on them (see [Diagnostics and errors](diagnostics-and-errors.md)).
+New codes in `DiagnosticCodes` can appear in any version. Existing codes keep their names and values throughout 0.1.x, so it is safe to match on them (see [Diagnostics and errors](diagnostics-and-errors.md)).
 
 ## Saved JSON
 

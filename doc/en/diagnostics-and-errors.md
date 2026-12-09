@@ -108,7 +108,7 @@ class PositionMismatchSink implements DiagnosticSink {
 }
 ```
 
-New codes may appear in any release; existing codes keep their names (see [API stability](stability.md)).
+New codes may appear in any release; existing codes keep their names and values (see [API stability](stability.md)).
 
 ## Third-party notices
 

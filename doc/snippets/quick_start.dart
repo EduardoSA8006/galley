@@ -1,7 +1,7 @@
 // Quick start shown in README.md, README.pt-BR.md and example/README.md.
 // ignore_for_file: public_member_api_docs
-import 'package:flutter/widgets.dart';
 // #docregion quick-start
+import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
 
 class BookReader extends StatefulWidget {
