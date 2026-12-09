@@ -1,9 +1,9 @@
 import 'package:meta/meta.dart';
 
-/// Entrada de navegação (sumário, lista de páginas ou marcos).
+/// A navigation entry (table of contents, page list or landmarks).
 @immutable
 final class NavPoint {
-  /// Cria uma entrada; [children] vira uma lista não modificável.
+  /// Creates an entry; [children] becomes an unmodifiable list.
   NavPoint({
     required this.label,
     this.path,
@@ -12,29 +12,30 @@ final class NavPoint {
     List<NavPoint> children = const [],
   }) : children = List.unmodifiable(children);
 
-  /// Rótulo exibido (pode ser vazio quando o EPUB não fornece texto).
+  /// The displayed label; may be empty when the EPUB provides no text.
   final String label;
 
-  /// Caminho resolvido no zip; `null` para entradas sem link ou externas.
+  /// The resolved path inside the zip; `null` for entries with no link or an
+  /// external one.
   final String? path;
 
-  /// Fragmento (sem `#`) do destino, se houver.
+  /// The target fragment (without `#`), if any.
   final String? fragment;
 
-  /// Valor de `epub:type` (marcos de `landmarks`).
+  /// The `epub:type` value (for `landmarks` entries).
   final String? type;
 
-  /// Entradas filhas.
+  /// The child entries.
   final List<NavPoint> children;
 
   @override
   String toString() => 'NavPoint($label, $path#$fragment)';
 }
 
-/// Navegação do livro: sumário, lista de páginas e marcos.
+/// The book navigation: table of contents, page list and landmarks.
 @immutable
 final class EpubNavigation {
-  /// Cria a navegação; as listas viram não modificáveis.
+  /// Creates the navigation; the lists become unmodifiable.
   EpubNavigation({
     List<NavPoint> toc = const [],
     List<NavPoint> pageList = const [],
@@ -48,15 +49,15 @@ final class EpubNavigation {
       pageList = const [],
       landmarks = const [];
 
-  /// Navegação vazia.
+  /// An empty navigation.
   static const EpubNavigation empty = EpubNavigation._empty();
 
-  /// Sumário.
+  /// The table of contents.
   final List<NavPoint> toc;
 
-  /// Lista de páginas.
+  /// The page list.
   final List<NavPoint> pageList;
 
-  /// Marcos (`landmarks`).
+  /// The landmarks.
   final List<NavPoint> landmarks;
 }

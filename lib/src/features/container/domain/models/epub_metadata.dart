@@ -13,7 +13,7 @@ import 'epub_series.dart';
 import 'epub_subject.dart';
 import 'epub_title.dart';
 
-/// Versão do formato EPUB declarada (ou deduzida) pelo pacote.
+/// The EPUB format version declared (or inferred) by the package.
 enum EpubVersion {
   /// EPUB 2.x (NCX).
   epub2,
@@ -22,19 +22,20 @@ enum EpubVersion {
   epub3,
 }
 
-/// Metadados da publicação, extraídos do `<metadata>` do OPF.
+/// The publication metadata, extracted from the OPF `<metadata>`.
 ///
-/// Guarda os dados crus (o que vai para o JSON) e expõe vistas recalculadas
-/// deles na construção ([languages], [collections] e os getters de
-/// conveniência). O que o OPF pode repetir é lista, nunca nula; o que é único
-/// é escalar anulável. `==` e `hashCode` comparam só os dados crus.
+/// It stores the raw data (what goes into the JSON) and exposes views
+/// recomputed from it ([languages], [collections] and the convenience
+/// getters). Whatever the OPF can repeat is a list, never null; whatever is
+/// unique is a nullable scalar. `==` and `hashCode` compare only the raw
+/// data.
 @immutable
 final class EpubMetadata {
-  /// Cria os metadados; as listas são copiadas como não modificáveis.
+  /// Creates the metadata; the lists are copied as unmodifiable.
   ///
-  /// [titles] fica ordenado de forma estável (o `main` primeiro, depois
-  /// `displaySeq`, depois a ordem recebida); [creators] e [contributors], por
-  /// `displaySeq` e depois a ordem recebida. A ordenação é idempotente.
+  /// [titles] is stably sorted (`main` first, then `displaySeq`, then the
+  /// order received); [creators] and [contributors] by `displaySeq` and then
+  /// the order received. Sorting is idempotent.
   EpubMetadata({
     List<EpubTitle> titles = const [],
     List<EpubContributor> creators = const [],
@@ -67,86 +68,93 @@ final class EpubMetadata {
        collections = reconcileSeries(rawSeries).collections,
        meta = List.unmodifiable(meta);
 
-  /// Lê o JSON de [toJson] (spec §10): exige `v` entre 1 e a versão atual e
-  /// recalcula as vistas a partir dos dados crus. Dado inválido lança
-  /// [FormatException] (a exceção documentada à regra "só
-  /// `GalleyException`").
+  /// Reads the JSON produced by [toJson]. The format is the stable v1 format:
+  /// the `v` key must be between 1 and the current version, and the views are
+  /// recomputed from the raw data.
+  ///
+  /// Throws a [FormatException] on invalid data (the documented exception to
+  /// the rule that only `GalleyException` escapes the package).
   factory EpubMetadata.fromJson(Map<String, Object?> json) =>
       decodeMetadata(json, root: true);
 
-  /// Títulos: o `main` primeiro, depois por `display-seq`, depois na ordem do
-  /// documento.
+  /// The titles: `main` first, then by `display-seq`, then in document
+  /// order.
   final List<EpubTitle> titles;
 
-  /// Criadores (`dc:creator`), por `display-seq` e depois na ordem do
-  /// documento.
+  /// The creators (`dc:creator`), by `display-seq` and then in document
+  /// order.
   final List<EpubContributor> creators;
 
-  /// Colaboradores (`dc:contributor`), na mesma ordem de [creators].
+  /// The contributors (`dc:contributor`), in the same order as [creators].
   final List<EpubContributor> contributors;
 
-  /// `dc:language` como vieram (com trim), inclusive os inválidos.
+  /// The `dc:language` values as found (trimmed), invalid ones included.
   final List<String> rawLanguages;
 
-  /// `xml:lang` do `<package>`, cru.
+  /// The raw `xml:lang` of the `<package>`.
   final String? packageLanguage;
 
-  /// Vista: tags BCP 47 normalizadas e válidas de [rawLanguages], sem
-  /// repetidos; sem nenhuma válida, a de [packageLanguage] (se válida).
+  /// A view: the normalized, valid BCP 47 tags of [rawLanguages], without
+  /// duplicates; if none is valid, the one from [packageLanguage] (if
+  /// valid).
   final List<String> languages;
 
-  /// Identificadores (`dc:identifier`).
+  /// The identifiers (`dc:identifier`).
   final List<EpubIdentifier> identifiers;
 
-  /// Valor do identificador apontado por `unique-identifier`.
+  /// The value of the identifier that `unique-identifier` points to.
+  ///
+  /// Do not use it as the key of a book in your storage: different books can
+  /// share it and some omit it. Key books by a hash of the `.epub` file
+  /// instead (for example SHA-256 of its bytes).
   final String? uniqueIdentifier;
 
-  /// Editoras (`dc:publisher`).
+  /// The publishers (`dc:publisher`).
   final List<String> publishers;
 
-  /// Assuntos (`dc:subject`), sem quebrar por vírgula nem deduplicar.
+  /// The subjects (`dc:subject`), neither split on commas nor deduplicated.
   final List<EpubSubject> subjects;
 
-  /// Todas as `dc:date`, com evento.
+  /// Every `dc:date`, with its event.
   final List<EpubDate> dates;
 
-  /// `dcterms:modified` (EPUB 3).
+  /// The `dcterms:modified` date (EPUB 3).
   final EpubDate? modified;
 
-  /// Direitos (`dc:rights`).
+  /// The rights statements (`dc:rights`).
   final List<String> rights;
 
-  /// Primeira `dc:description` como escrita: só com trim, espaço e marcação
-  /// preservados.
+  /// The first `dc:description` as written: only trimmed, with whitespace and
+  /// markup preserved.
   final String? description;
 
-  /// Fontes cruas de série: coleções EPUB 3, `calibre:series` e títulos
-  /// `collection`.
+  /// The raw series sources: EPUB 3 collections, `calibre:series` and
+  /// `collection` titles.
   final List<EpubRawSeries> rawSeries;
 
-  /// Vista: todas as coleções (séries e conjuntos) reconciliadas de
+  /// A view: every collection (series and sets) reconciled from
   /// [rawSeries].
   final List<EpubSeries> collections;
 
-  /// Escape cru: todo `<meta>` (inclusive os refinadores), `<link>` e
-  /// elemento Dublin Core sem campo próprio, na ordem do documento.
+  /// The raw escape hatch: every `<meta>` (refinements included), `<link>`
+  /// and Dublin Core element without a dedicated field, in document order.
   final List<EpubMetaEntry> meta;
 
-  /// Texto do título `main`, ou do primeiro título.
+  /// The text of the `main` title, or of the first title.
   String? get title => titles.firstOrNull?.text;
 
-  /// Primeiro título `subtitle`.
+  /// The first `subtitle` title.
   String? get subtitle =>
       titles.where((t) => t.type == EpubTitleType.subtitle).firstOrNull?.text;
 
-  /// Forma de ordenação do título: `file-as` do principal (o primeiro de
-  /// [titles]), senão o `calibre:title_sort`.
+  /// The sort form of the title: the `file-as` of the main title (the first
+  /// of [titles]), otherwise `calibre:title_sort`.
   late final String? sortTitle =
       titles.firstOrNull?.fileAs ?? metaValue('calibre:title_sort');
 
-  /// Autores: os [creators] que são autores; se nenhum, todos os
-  /// [creators]; sem criadores, os [contributors] com `aut` explícito; senão
-  /// vazio.
+  /// The authors: the [creators] that are authors; if none, all [creators];
+  /// with no creators, the [contributors] with an explicit `aut` role;
+  /// otherwise empty.
   late final List<EpubContributor> authors = List.unmodifiable(() {
     if (creators.isNotEmpty) {
       final explicit = [
@@ -161,18 +169,19 @@ final class EpubMetadata {
     ];
   }());
 
-  /// Primeiro de [authors].
+  /// The first of [authors].
   EpubContributor? get primaryAuthor => authors.firstOrNull;
 
-  /// Primeira editora.
+  /// The first publisher.
   String? get publisher => publishers.firstOrNull;
 
-  /// Primeiro de [languages].
+  /// The first of [languages].
   String? get language => languages.firstOrNull;
 
-  /// Data de publicação: a primeira com evento `publication`; senão a primeira
-  /// sem evento; senão a primeira que não seja `modification` nem
-  /// `conversion`; senão `null`. Eventos comparados sem caixa.
+  /// The publication date: the first with a `publication` event; otherwise
+  /// the first without an event; otherwise the first that is neither
+  /// `modification` nor `conversion`; otherwise `null`. Events are compared
+  /// case-insensitively.
   late final EpubDate? date = () {
     String? event(EpubDate d) => d.event?.toLowerCase();
     return dates.where((d) => event(d) == 'publication').firstOrNull ??
@@ -183,31 +192,32 @@ final class EpubMetadata {
         }).firstOrNull;
   }();
 
-  /// Série principal (spec §8.5): a primeira coleção `series`; senão a
-  /// primeira sem tipo e de topo. Nunca um `set`.
+  /// The main series: the first `series` collection; otherwise the first
+  /// untyped top-level one. Never a `set`.
   late final EpubSeries? series = pickSeries(collections);
 
-  /// Primeiro ISBN-13 com dígito verificador válido.
+  /// The first ISBN-13 with a valid check digit.
   late final String? isbn = identifiers
       .where((i) => i.isValidIsbn)
       .firstOrNull
       ?.normalized;
 
-  /// Sinopse em texto simples, sem marcação; calculada na primeira leitura.
+  /// The synopsis as plain text, without markup; computed on first access.
   ///
-  /// Uma falha inesperada da conversão dá `null` (o [description] cru segue
-  /// disponível): nenhum erro além de `GalleyException` escapa do pacote.
+  /// An unexpected conversion failure yields `null` (the raw [description]
+  /// remains available): nothing other than `GalleyException` escapes the
+  /// package.
   late final String? descriptionText = _safeDescriptionText(description);
 
-  /// Valores das entradas de [meta] não refinadoras e que não são `<link>`,
-  /// com `property` igual a [key], na ordem do documento.
+  /// The values of the [meta] entries that are not refinements and not
+  /// `<link>`s, whose `property` equals [key], in document order.
   List<String> metaValues(String key) => [
     for (final m in meta)
       if (m.refines == null && m.kind != EpubMetaKind.link && m.property == key)
         m.value,
   ];
 
-  /// Primeiro de [metaValues].
+  /// The first of [metaValues].
   String? metaValue(String key) {
     for (final m in meta) {
       if (m.refines == null &&
@@ -219,9 +229,10 @@ final class EpubMetadata {
     return null;
   }
 
-  /// Forma JSON versionada (`v` na raiz), só com os dados crus: as vistas
-  /// ([languages], [collections], [descriptionText] e as conveniências) ficam
-  /// de fora e são recalculadas no [EpubMetadata.fromJson].
+  /// The versioned JSON form, with `v` at the root, holding only the raw
+  /// data. The format is stable (v1). The views ([languages], [collections],
+  /// [descriptionText] and the convenience getters) are left out and
+  /// recomputed by [EpubMetadata.fromJson].
   Map<String, Object?> toJson() => encodeMetadata(this, root: true);
 
   static String? _safeDescriptionText(String? description) {

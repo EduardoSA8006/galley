@@ -2,50 +2,50 @@ import 'package:meta/meta.dart';
 
 import 'manifest.dart';
 
-/// Direção de progressão de páginas declarada no spine.
+/// The page progression direction declared in the spine.
 enum PageProgressionDirection {
-  /// Esquerda para a direita.
+  /// Left to right.
   ltr,
 
-  /// Direita para a esquerda.
+  /// Right to left.
   rtl,
 
-  /// Não declarada.
+  /// Not declared.
   unspecified,
 }
 
-/// Item da ordem de leitura.
+/// An item of the reading order.
 @immutable
 final class SpineItem {
-  /// Cria um item do spine.
+  /// Creates a spine item.
   SpineItem({
     required this.item,
     this.linear = true,
     Set<String> properties = const {},
   }) : properties = Set.unmodifiable(properties);
 
-  /// Item do manifest referenciado.
+  /// The referenced manifest item.
   final ManifestItem item;
 
-  /// `false` quando `linear="no"`.
+  /// `false` when `linear="no"`.
   final bool linear;
 
-  /// Propriedades do `itemref` (ex.: `page-spread-left`).
+  /// The `itemref` properties, such as `page-spread-left`.
   final Set<String> properties;
 }
 
-/// Ordem de leitura do livro.
+/// The reading order of the book.
 @immutable
 final class EpubSpine {
-  /// Cria o spine.
+  /// Creates the spine.
   EpubSpine({
     required List<SpineItem> items,
     this.direction = PageProgressionDirection.unspecified,
   }) : items = List.unmodifiable(items);
 
-  /// Itens em ordem de leitura.
+  /// The items, in reading order.
   final List<SpineItem> items;
 
-  /// Direção de progressão de páginas.
+  /// The page progression direction.
   final PageProgressionDirection direction;
 }

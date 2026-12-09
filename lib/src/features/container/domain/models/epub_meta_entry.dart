@@ -3,7 +3,7 @@ import 'package:meta/meta.dart';
 import '../../../../core/equality/deep_equality.dart';
 import '../json/metadata_json.dart';
 
-/// Origem de uma [EpubMetaEntry].
+/// The origin of an [EpubMetaEntry].
 enum EpubMetaKind {
   /// `<meta property>` (EPUB 3).
   property,
@@ -14,14 +14,15 @@ enum EpubMetaKind {
   /// `<link>`.
   link,
 
-  /// Elemento Dublin Core sem campo próprio.
+  /// A Dublin Core element without a dedicated field.
   dublinCore,
 }
 
-/// Escape cru: um `<meta>`, `<link>` ou elemento DC sem campo próprio.
+/// A raw escape hatch: a `<meta>`, `<link>` or DC element without a dedicated
+/// field.
 @immutable
 final class EpubMetaEntry {
-  /// Cria uma entrada.
+  /// Creates an entry.
   EpubMetaEntry({
     required this.kind,
     required this.property,
@@ -33,35 +34,41 @@ final class EpubMetaEntry {
     Map<String, String> attributes = const {},
   }) : attributes = Map.unmodifiable(attributes);
 
-  /// Origem da entrada.
+  /// The origin of the entry.
   final EpubMetaKind kind;
 
-  /// `property`, `name`, `rel` do link ou nome do elemento (`dc:source`).
+  /// The `property`, `name`, the link `rel`, or the element name
+  /// (`dc:source`).
   final String property;
 
-  /// Conteúdo, `content` ou `href` do link.
+  /// The content, the `content` attribute, or the link `href`.
   final String value;
 
-  /// `id` do elemento.
+  /// The element `id`.
   final String? id;
 
-  /// Id alvo (sem `#`) quando a entrada refina outra.
+  /// The target id (without `#`) when the entry refines another one.
   final String? refines;
 
-  /// `scheme` do elemento.
+  /// The element `scheme`.
   final String? scheme;
 
-  /// `xml:lang` do elemento.
+  /// The element `xml:lang`.
   final String? lang;
 
-  /// Demais atributos (`media-type` do link etc.).
+  /// The remaining attributes (the link `media-type` and so on).
   final Map<String, String> attributes;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubMetaEntry.fromJson(Map<String, Object?> json) =>
       decodeMetaEntry(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeMetaEntry(this);
 
   @override

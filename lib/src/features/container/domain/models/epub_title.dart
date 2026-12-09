@@ -3,48 +3,53 @@ import 'package:meta/meta.dart';
 import '../../../../core/equality/deep_equality.dart';
 import '../json/metadata_json.dart';
 
-/// Tipo de um título (`title-type`).
+/// The type of a title (`title-type`).
 enum EpubTitleType {
-  /// Título principal.
+  /// The main title.
   main,
 
-  /// Subtítulo.
+  /// A subtitle.
   subtitle,
 
-  /// Título curto.
+  /// A short title.
   short,
 
-  /// Nome da coleção (EPUB 3.0 antigo).
+  /// A collection name (early EPUB 3.0).
   collection,
 
-  /// Edição.
+  /// An edition title.
   edition,
 
-  /// Título expandido.
+  /// An expanded title.
   expanded,
 
-  /// Sem tipo, ou tipo desconhecido.
+  /// No type, or an unknown type.
   unspecified,
 }
 
-/// Grafia alternativa de um texto em outro sistema de escrita
+/// An alternate rendering of a text in another writing system
 /// (`alternate-script`).
 @immutable
 final class EpubAlternateScript {
-  /// Cria uma grafia alternativa.
+  /// Creates an alternate script.
   const EpubAlternateScript({required this.text, this.lang});
 
-  /// O texto na outra escrita.
+  /// The text in the other script.
   final String text;
 
-  /// `xml:lang` da grafia.
+  /// The `xml:lang` of the alternate script.
   final String? lang;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubAlternateScript.fromJson(Map<String, Object?> json) =>
       decodeAlternateScript(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeAlternateScript(this);
 
   @override
@@ -58,10 +63,10 @@ final class EpubAlternateScript {
   String toString() => 'EpubAlternateScript(text: $text, lang: $lang)';
 }
 
-/// Um `dc:title` com seus refinamentos.
+/// A `dc:title` entry with its refinements.
 @immutable
 final class EpubTitle {
-  /// Cria um título; [type] é deduzido de [rawType].
+  /// Creates a title; [type] is derived from [rawType].
   EpubTitle({
     required this.text,
     this.rawType,
@@ -72,26 +77,26 @@ final class EpubTitle {
   }) : alternateScripts = List.unmodifiable(alternateScripts),
        type = _typeOf(rawType);
 
-  /// Texto do título.
+  /// The title text.
   final String text;
 
-  /// `title-type` como escrito.
+  /// The `title-type` as written.
   final String? rawType;
 
-  /// Tipo deduzido de [rawType] (com trim e sem caixa); desconhecido vira
-  /// [EpubTitleType.unspecified].
+  /// The type inferred from [rawType] (trimmed, case-insensitive); an unknown
+  /// value becomes [EpubTitleType.unspecified].
   final EpubTitleType type;
 
-  /// `file-as`: forma de ordenação.
+  /// The `file-as` sort form.
   final String? fileAs;
 
   /// `display-seq`.
   final int? displaySeq;
 
-  /// `xml:lang` do elemento.
+  /// The element `xml:lang`.
   final String? lang;
 
-  /// Grafias em outros sistemas de escrita.
+  /// The renderings in other writing systems.
   final List<EpubAlternateScript> alternateScripts;
 
   static EpubTitleType _typeOf(String? raw) {
@@ -103,10 +108,15 @@ final class EpubTitle {
     return EpubTitleType.unspecified;
   }
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubTitle.fromJson(Map<String, Object?> json) => decodeTitle(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeTitle(this);
 
   @override

@@ -2,67 +2,69 @@ import 'package:meta/meta.dart';
 
 import '../json/metadata_json.dart';
 
-/// Layout da rendition.
+/// The rendition layout.
 enum RenditionLayout {
-  /// Texto fluido.
+  /// Reflowable text.
   reflowable,
 
-  /// Páginas de layout fixo.
+  /// Fixed-layout pages.
   prePaginated,
 }
 
-/// Orientação da rendition.
+/// The rendition orientation.
 enum RenditionOrientation {
-  /// Sem preferência.
+  /// No preference.
   auto,
 
-  /// Retrato.
+  /// Portrait.
   portrait,
 
-  /// Paisagem.
+  /// Landscape.
   landscape,
 }
 
-/// Comportamento de spreads (páginas duplas).
+/// The spread behavior (double-page layouts).
 enum RenditionSpread {
-  /// Sem preferência.
+  /// No preference.
   auto,
 
-  /// Nunca usar spread.
+  /// Never use a spread.
   none,
 
-  /// Spread em paisagem.
+  /// A spread in landscape.
   landscape,
 
-  /// Spread em qualquer orientação.
+  /// A spread in any orientation.
   both,
 }
 
-/// Propriedades `rendition:*` do livro.
+/// The `rendition:*` properties of the book.
 @immutable
 final class EpubRendition {
-  /// Cria a rendition; os padrões são reflowable/auto/auto.
+  /// Creates the rendition; the defaults are reflowable, auto and auto.
   const EpubRendition({
     this.layout = RenditionLayout.reflowable,
     this.orientation = RenditionOrientation.auto,
     this.spread = RenditionSpread.auto,
   });
 
-  /// Layout.
+  /// The layout.
   final RenditionLayout layout;
 
-  /// Orientação.
+  /// The orientation.
   final RenditionOrientation orientation;
 
-  /// Spread.
+  /// The spread behavior.
   final RenditionSpread spread;
 
-  /// Lê de [json] (spec §10); campo ausente vale o padrão e dado inválido
-  /// lança [FormatException].
+  /// Reads a rendition from [json], as produced by [toJson]; a missing field
+  /// takes its default.
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubRendition.fromJson(Map<String, Object?> json) =>
       decodeRendition(json);
 
-  /// Forma JSON, sem `v`, com os três campos.
+  /// The JSON form, without a `v` key, with all three fields.
   Map<String, Object?> toJson() => encodeRendition(this);
 
   @override

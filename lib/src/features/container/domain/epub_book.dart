@@ -39,12 +39,12 @@ const List<String> _drmMarkers = [
   'META-INF/license.lcpl',
 ];
 
-/// Livro EPUB aberto: metadados, manifest, spine, navegação e acesso aos
-/// recursos.
+/// An open EPUB book: metadata, manifest, spine, navigation and access to its
+/// resources.
 ///
-/// Os recursos são lidos sob demanda do zip e não ficam em cache (memória
-/// mínima). Feche com [close] ao terminar. Só [GalleyException] escapa desta
-/// API; problemas recuperáveis viram [Diagnostic] em [diagnostics].
+/// Resources are read from the zip on demand and are not cached, which keeps
+/// memory use low. Call [close] when done. Only [GalleyException] escapes this
+/// API; recoverable problems become a [Diagnostic] in [diagnostics].
 final class EpubBook {
   EpubBook._(
     this._archive,
@@ -56,10 +56,11 @@ final class EpubBook {
     this._origin,
   );
 
-  /// Abre o EPUB do arquivo em [path], lendo-o sob demanda.
+  /// Opens the EPUB file at [path], reading it on demand.
   ///
-  /// Arquivo inexistente ou ilegível lança [NotAnEpubException]. Os demais
-  /// erros são os de [fromBytes]. Se a abertura falhar, o arquivo é fechado.
+  /// Throws [NotAnEpubException] if the file does not exist or cannot be read.
+  /// The other errors are those of [fromBytes]. If opening fails, the file is
+  /// closed.
   static Future<EpubBook> open(
     String path, {
     DiagnosticSink? diagnostics,
@@ -71,14 +72,14 @@ final class EpubBook {
     EpubFileOrigin(path, limits: limits),
   );
 
-  /// Abre o EPUB contido em [bytes] (sem copiá-los: não os altere enquanto o
-  /// livro estiver aberto).
+  /// Opens the EPUB held in [bytes], without copying them: do not modify them
+  /// while the book is open.
   ///
-  /// Lança [NotAnEpubException] se não for um zip,
-  /// [DrmProtectedException] se houver DRM,
-  /// [MissingPackageDocumentException] se não houver OPF legível,
-  /// [ArchiveLimitExceededException] se um limite de [limits] for excedido e
-  /// [CorruptArchiveException] para qualquer outra falha.
+  /// Throws [NotAnEpubException] if the data is not a zip,
+  /// [DrmProtectedException] if the book is DRM-protected,
+  /// [MissingPackageDocumentException] if there is no readable OPF,
+  /// [ArchiveLimitExceededException] if a limit in [limits] is exceeded, and
+  /// [CorruptArchiveException] for any other failure.
   static Future<EpubBook> fromBytes(
     Uint8List bytes, {
     DiagnosticSink? diagnostics,
@@ -90,7 +91,9 @@ final class EpubBook {
     EpubBytesOrigin(bytes, limits: limits),
   );
 
-  /// Abre o EPUB sobre uma [ByteSource] arbitrária (injeção em testes).
+  /// Opens an EPUB over an arbitrary [ByteSource], for injection in tests.
+  ///
+  /// Throws the same exceptions as [fromBytes].
   @visibleForTesting
   static Future<EpubBook> fromSource(
     ByteSource source, {
@@ -140,25 +143,26 @@ final class EpubBook {
     return book;
   }
 
-  /// Lê o resumo do EPUB em [path] sem montar o livro: metadados, versão,
-  /// rendition, direção e capa, sem sumário. Abre e fecha o arquivo, mesmo
-  /// em erro.
+  /// Reads a summary of the EPUB at [path] without building the book:
+  /// metadata, version, rendition, direction and cover, but no table of
+  /// contents. The file is opened and closed, even on error.
   ///
-  /// Barato: não lê a navegação e, sem [withCover], lê no máximo uma página
-  /// de capa XHTML pequena (como a abertura). Com [withCover], lê e valida
-  /// os bytes da capa na mesma abertura (o mesmo que [readCover], com o teto
-  /// de três páginas XHTML), e [EpubInfo.cover] passa a ser o candidato de
-  /// fato usado.
+  /// Cheap: it does not read the navigation and, without [withCover], reads at
+  /// most one small XHTML cover page, as [open] does. With [withCover], it
+  /// also reads and validates the cover bytes in the same pass, as
+  /// [readCover] does (at most three XHTML pages), and [EpubInfo.cover]
+  /// becomes the candidate actually used.
   ///
-  /// Tolera DRM: em vez de lançar [DrmProtectedException], devolve
-  /// [EpubInfo.drmProtected] `true` com os metadados do OPF, sem capa e com
-  /// `cover.drm`. Lança [NotAnEpubException] (arquivo inexistente, ilegível
-  /// ou que não é zip), [MissingPackageDocumentException] (sem OPF legível,
-  /// inclusive cifrado), [ArchiveLimitExceededException] e
+  /// Tolerates DRM: instead of throwing [DrmProtectedException], it returns an
+  /// [EpubInfo] with [EpubInfo.drmProtected] `true`, the OPF metadata and no
+  /// cover (reported as a `cover.drm` diagnostic). Throws
+  /// [NotAnEpubException] (missing, unreadable or non-zip file),
+  /// [MissingPackageDocumentException] (no readable OPF, including an
+  /// encrypted one), [ArchiveLimitExceededException] and
   /// [CorruptArchiveException].
   ///
-  /// Dart puro e com resultado enviável, serve para ler a estante fora do
-  /// isolate raiz:
+  /// Pure Dart with a sendable result, so it can run off the root isolate,
+  /// for example to scan a library:
   ///
   /// ```dart
   /// final info = await Isolate.run(
@@ -172,7 +176,7 @@ final class EpubBook {
     DiagnosticSink? diagnostics,
   }) async => _readInfo(await _openFile(path), withCover, limits, diagnostics);
 
-  /// Como [readInfo], sobre o EPUB contido em [bytes] (sem copiá-los).
+  /// Like [readInfo], over the EPUB held in [bytes], without copying them.
   static Future<EpubInfo> readInfoFromBytes(
     Uint8List bytes, {
     bool withCover = false,
@@ -180,7 +184,7 @@ final class EpubBook {
     DiagnosticSink? diagnostics,
   }) => _readInfo(MemoryByteSource(bytes), withCover, limits, diagnostics);
 
-  /// Como [readInfo], sobre uma [ByteSource] arbitrária (injeção em testes).
+  /// Like [readInfo], over an arbitrary [ByteSource], for injection in tests.
   @visibleForTesting
   static Future<EpubInfo> readInfoFromSource(
     ByteSource source, {
@@ -336,48 +340,48 @@ final class EpubBook {
     read: resource,
   );
 
-  /// Caminho do documento de pacote (OPF) no zip.
+  /// Path of the package document (OPF) inside the zip.
   final String packagePath;
 
-  /// Navegação (sumário, lista de páginas e marcos).
+  /// The navigation: table of contents, page list and landmarks.
   final EpubNavigation navigation;
 
-  /// De onde o livro foi aberto (caminho ou bytes, com os limites da
-  /// abertura), para o worker reabri-lo; `null` se aberto por `fromSource`.
+  /// Where the book was opened from (a path or bytes, with the limits used),
+  /// so a worker can reopen it; `null` if opened through [fromSource].
   @internal
   EpubOrigin? get origin => _origin;
 
-  /// Versão do EPUB.
+  /// The EPUB version.
   EpubVersion get version => _opf.version;
 
-  /// Metadados da publicação.
+  /// The publication metadata.
   EpubMetadata get metadata => _opf.metadata;
 
-  /// Itens do manifest por id.
+  /// The manifest items, keyed by id.
   Map<String, ManifestItem> get manifest => _opf.manifest;
 
-  /// Ordem de leitura. Itens cujo arquivo falta no zip continuam aqui; o
-  /// erro só aparece ao acessar o recurso.
+  /// The reading order. Items whose file is missing from the zip stay in the
+  /// spine; the error only surfaces when the resource is accessed.
   EpubSpine get spine => _opf.spine;
 
-  /// Propriedades de rendition.
+  /// The rendition properties.
   EpubRendition get rendition => _opf.rendition;
 
-  /// Referência à imagem de capa, resolvida na abertura sem ler bytes de
-  /// imagem (no máximo uma página de capa XHTML pequena); `null` se nenhum
-  /// candidato coube nessa leitura.
+  /// A reference to the cover image, resolved when the book is opened without
+  /// reading any image bytes (at most one small XHTML cover page); `null` if
+  /// no candidate was found within that read.
   ///
-  /// É o primeiro candidato antes da validação: a fonte de verdade é
-  /// [readCover], que pode acabar usando um candidato posterior.
+  /// This is the first candidate, before validation. [readCover] is the
+  /// authority and may end up using a later candidate.
   EpubCover? get cover => _cover;
 
-  /// Bytes da capa, validados pelo formato (e, nas capas heurísticas, pela
-  /// proporção), passando ao candidato seguinte quando um falha; lê até três
-  /// páginas de capa XHTML no total.
+  /// The cover bytes, validated by image format (and, for heuristically found
+  /// covers, by aspect ratio). When a candidate fails validation the next one
+  /// is tried; at most three XHTML cover pages are read in total.
   ///
-  /// Capa ruim ou ausente dá `null` com diagnóstico (`cover.*`), nunca
-  /// exceção. Lança [BookClosedException] após [close], inclusive se o livro
-  /// for fechado durante a leitura.
+  /// A bad or missing cover yields `null` plus a `cover.*` diagnostic, never
+  /// an exception. Throws [BookClosedException] after [close], including when
+  /// the book is closed while the read is in progress.
   Future<EpubCoverImage?> readCover() async {
     if (_closed) throw const BookClosedException();
     final image = await _coverResolver.readCover();
@@ -385,9 +389,10 @@ final class EpubBook {
     return image;
   }
 
-  /// Resumo do livro aberto, como o de [readInfo] sem `withCover`:
-  /// `drmProtected` `false` (com DRM a abertura lança), sem `coverImage` e
-  /// com uma cópia dos [diagnostics] atuais.
+  /// A summary of the open book, like the one [readInfo] returns without
+  /// `withCover`: `drmProtected` is `false` (opening a DRM-protected book
+  /// throws), `coverImage` is `null`, and [EpubInfo.diagnostics] is a copy of
+  /// the current [diagnostics].
   EpubInfo get info => EpubInfo(
     metadata: metadata,
     version: version,
@@ -398,11 +403,11 @@ final class EpubBook {
     diagnostics: diagnostics,
   );
 
-  /// Todos os diagnósticos da abertura e dos acessos a recursos posteriores
-  /// (visão viva e não modificável).
+  /// All diagnostics from opening and from later resource accesses, as a live
+  /// unmodifiable view.
   List<Diagnostic> get diagnostics => _sink.collector.diagnostics;
 
-  /// Item do manifest cujo caminho é exatamente [path], ou `null`.
+  /// The manifest item whose path is exactly [path], or `null`.
   ManifestItem? manifestItemByPath(String path) {
     final index = _byPath ??= () {
       final map = <String, ManifestItem>{};
@@ -414,13 +419,14 @@ final class EpubBook {
     return index[path];
   }
 
-  /// Bytes do recurso em [path] (caminho na raiz do zip, já decodificado).
+  /// The bytes of the resource at [path], a decoded path relative to the zip
+  /// root.
   ///
-  /// Se só existir com outra caixa, devolve-o e reporta
-  /// `resource.caseMismatch`. Fontes ofuscadas (IDPF/Adobe) listadas em
-  /// `encryption.xml` são devolvidas desofuscadas. Lança
-  /// [ResourceNotFoundException] se não existir e [BookClosedException] após
-  /// [close].
+  /// If the resource only exists with different letter case, it is returned
+  /// and a `resource.caseMismatch` diagnostic is reported. Obfuscated fonts
+  /// (IDPF/Adobe) listed in `encryption.xml` are returned deobfuscated.
+  /// Throws [ResourceNotFoundException] if the resource does not exist and
+  /// [BookClosedException] after [close].
   Future<Uint8List> resource(String path) async {
     if (_closed) throw const BookClosedException();
     try {
@@ -440,9 +446,10 @@ final class EpubBook {
     }
   }
 
-  /// Lê a fonte inteira (o `.epub` completo) sem passar pelo zip.
+  /// Reads the whole source (the complete `.epub`) without going through the
+  /// zip.
   ///
-  /// Lança [BookClosedException] após [close].
+  /// Throws [BookClosedException] after [close].
   @internal
   Future<Uint8List> readAllBytes() async {
     if (_closed) throw const BookClosedException();
@@ -457,15 +464,17 @@ final class EpubBook {
     }
   }
 
-  /// Texto do recurso em [path], decodificado (BOM/UTF-16/latin1/UTF-8).
+  /// The text of the resource at [path], decoded (BOM, UTF-16, Latin-1 or
+  /// UTF-8).
+  ///
+  /// Throws the same exceptions as [resource].
   Future<String> resourceText(String path) async =>
       decodeText(await resource(path));
 
-  /// Fecha o livro e o arquivo subjacente. Chamadas repetidas são
-  /// inofensivas.
+  /// Closes the book and the underlying file. Calling it again is harmless.
   ///
-  /// O livro fica fechado mesmo se a liberação do arquivo falhar; nesse caso
-  /// lança [CorruptArchiveException].
+  /// The book ends up closed even if releasing the file fails, in which case
+  /// this throws [CorruptArchiveException].
   Future<void> close() async {
     if (_closed) return;
     _closed = true;

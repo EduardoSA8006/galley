@@ -4,47 +4,47 @@ import 'package:meta/meta.dart';
 
 import '../json/info_json.dart';
 
-/// De onde veio a capa (passos da cascata, §9 do spec).
+/// Where the cover came from: the step of the cover lookup that found it.
 enum EpubCoverSource {
-  /// Item do manifest com o token `cover-image` em `properties`.
+  /// A manifest item with the `cover-image` token in `properties`.
   coverImage,
 
   /// `<meta name="cover">`.
   metaCover,
 
-  /// Referência `cover` (ou variante da Microsoft) do `guide`.
+  /// A `cover` reference (or the Microsoft variant) in the `guide`.
   guide,
 
-  /// Primeiro item linear do spine é uma imagem.
+  /// The first linear spine item is an image.
   spineImage,
 
-  /// Imagem extraída de uma página de capa XHTML (declarada ou o primeiro
-  /// item linear do spine); a página fica em [EpubCover.pagePath].
+  /// An image extracted from an XHTML cover page (declared, or the first
+  /// linear spine item); the page is in [EpubCover.pagePath].
   coverPage,
 
-  /// Nome do arquivo ou id do item no manifest (`cover.jpg`, `capa.png`...).
+  /// The file name or manifest item id (`cover.jpg`, `capa.png`...).
   manifestName,
 }
 
-/// Quanto a capa é confiável.
+/// How far the cover can be trusted.
 enum EpubCoverConfidence {
-  /// Imagem declarada como capa pelo próprio livro.
+  /// An image the book itself declares as its cover.
   declared,
 
-  /// Imagem tirada de uma página de capa declarada pelo livro.
+  /// An image taken from a cover page the book declares.
   derived,
 
-  /// Achada por heurística (spine, página do spine ou nome do arquivo).
+  /// Found heuristically (spine, spine page or file name).
   heuristic,
 }
 
-/// Referência à imagem de capa no pacote, sem os bytes.
+/// A reference to the cover image in the package, without its bytes.
 ///
-/// [path] é sempre uma imagem (nunca XHTML). Para obter os bytes validados,
-/// use `EpubBook.readCover()`.
+/// [path] is always an image, never XHTML. To get the validated bytes, use
+/// `EpubBook.readCover()`.
 @immutable
 final class EpubCover {
-  /// Cria a referência.
+  /// Creates the reference.
   const EpubCover({
     required this.path,
     required this.mediaType,
@@ -53,27 +53,28 @@ final class EpubCover {
     this.pagePath,
   });
 
-  /// Caminho da imagem no zip, já resolvido.
+  /// The resolved path of the image inside the zip.
   final String path;
 
-  /// Media type declarado no manifest; fora do manifest, deduzido pela
-  /// extensão (ou `application/octet-stream`).
+  /// The media type declared in the manifest; for an image outside the
+  /// manifest, inferred from the extension (or `application/octet-stream`).
   final String mediaType;
 
-  /// Passo da cascata que achou a capa.
+  /// The lookup step that found the cover.
   final EpubCoverSource source;
 
-  /// Confiança na capa.
+  /// How far the cover can be trusted.
   final EpubCoverConfidence confidence;
 
-  /// Página de capa XHTML de onde a imagem saiu, se houver.
+  /// The XHTML cover page the image came from, if any.
   final String? pagePath;
 
-  /// Lê o JSON de [toJson] (spec §10); dado inválido lança
-  /// [FormatException].
+  /// Reads a reference from the JSON produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubCover.fromJson(Map<String, Object?> json) => decodeCover(json);
 
-  /// Forma JSON da referência, sem `v` e sem bytes.
+  /// The JSON form of the reference, without a `v` key and without bytes.
   Map<String, Object?> toJson() => encodeCover(this);
 
   @override
@@ -95,11 +96,11 @@ final class EpubCover {
       'confidence: $confidence, pagePath: $pagePath)';
 }
 
-/// Bytes da capa, validados pelo farejo do formato.
+/// The cover bytes, validated by sniffing the image format.
 @immutable
 final class EpubCoverImage {
-  /// Cria a imagem; [bytes] não é copiado, só embrulhado numa vista não
-  /// modificável.
+  /// Creates the image; [bytes] is not copied, only wrapped in an
+  /// unmodifiable view.
   EpubCoverImage({
     required Uint8List bytes,
     required this.mediaType,
@@ -110,27 +111,26 @@ final class EpubCoverImage {
     required this.cover,
   }) : bytes = bytes.asUnmodifiableView();
 
-  /// Bytes da imagem, como estão no pacote (vista não modificável: escrever
-  /// nela lança [UnsupportedError]).
+  /// The image bytes as stored in the package, as an unmodifiable view:
+  /// writing to it throws [UnsupportedError].
   final Uint8List bytes;
 
-  /// Media type farejado pelos bytes; vence o declarado.
+  /// The media type sniffed from the bytes; it wins over the declared one.
   final String mediaType;
 
-  /// Media type declarado ([EpubCover.mediaType]).
+  /// The declared media type ([EpubCover.mediaType]).
   final String declaredMediaType;
 
-  /// Largura em pixels, do cabeçalho; `null` se desconhecida (SVG, AVIF).
+  /// The width in pixels, from the header; `null` if unknown (SVG, AVIF).
   final int? width;
 
-  /// Altura em pixels, do cabeçalho; `null` se desconhecida.
+  /// The height in pixels, from the header; `null` if unknown.
   final int? height;
 
-  /// `false` para SVG.
+  /// `false` for SVG.
   final bool isRaster;
 
-  /// O candidato que de fato foi usado; pode ser posterior a
-  /// `EpubBook.cover`.
+  /// The candidate actually used, which may come after `EpubBook.cover`.
   final EpubCover cover;
 
   @override

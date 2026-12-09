@@ -3,9 +3,9 @@ import 'package:meta/meta.dart';
 import '../json/metadata_json.dart';
 import '../metadata/identifier_view.dart';
 
-/// Esquema de um identificador da publicação (`dc:identifier`).
+/// The scheme of a publication identifier (`dc:identifier`).
 enum EpubIdentifierScheme {
-  /// ISBN (normalizado em ISBN-13 quando válido).
+  /// ISBN (normalized to ISBN-13 when valid).
   isbn,
 
   /// UUID.
@@ -14,52 +14,58 @@ enum EpubIdentifierScheme {
   /// DOI.
   doi,
 
-  /// URI ou URL.
+  /// A URI or URL.
   uri,
 
-  /// Identificador interno do Calibre.
+  /// An internal Calibre identifier.
   calibre,
 
-  /// ASIN da Amazon (inclui `MOBI-ASIN`).
+  /// An Amazon ASIN (including `MOBI-ASIN`).
   amazon,
 
-  /// Qualquer outro esquema, ou nenhum reconhecido.
+  /// Any other scheme, or none recognized.
   other,
 }
 
-/// Um `dc:identifier`.
+/// A `dc:identifier` entry.
 @immutable
 final class EpubIdentifier {
-  /// Cria um identificador; [scheme], [normalized] e [isValidIsbn] saem de
-  /// [value] e [rawScheme].
+  /// Creates an identifier; [scheme], [normalized] and [isValidIsbn] are
+  /// derived from [value] and [rawScheme].
   EpubIdentifier({required this.value, this.id, this.rawScheme})
     : _view = identifierView(value, rawScheme);
 
-  /// Valor como veio.
+  /// The value as found.
   final String value;
 
-  /// `id` do elemento.
+  /// The element `id`.
   final String? id;
 
-  /// `opf:scheme`, ou `identifier-type` do refinamento.
+  /// The `opf:scheme`, or the `identifier-type` of the refinement.
   final String? rawScheme;
 
   final IdentifierView _view;
 
-  /// Esquema deduzido.
+  /// The scheme inferred from [value] and [rawScheme].
   EpubIdentifierScheme get scheme => _view.scheme;
 
-  /// Valor sem prefixo (`urn:isbn:`, `urn:uuid:`, `doi:`); ISBN só com dígitos.
+  /// The value without its prefix (`urn:isbn:`, `urn:uuid:`, `doi:`); an ISBN
+  /// keeps digits only.
   String get normalized => _view.normalized;
 
-  /// Se o valor é um ISBN com dígito verificador correto.
+  /// Whether the value is an ISBN with a correct check digit.
   bool get isValidIsbn => _view.isValidIsbn;
 
-  /// Lê de [json] (spec §10); dado inválido lança [FormatException].
+  /// Reads an instance from [json], as produced by [toJson].
+  ///
+  /// Throws a [FormatException] on invalid data.
   factory EpubIdentifier.fromJson(Map<String, Object?> json) =>
       decodeIdentifier(json);
 
-  /// Forma JSON só com os dados crus, sem `v` (spec §10).
+  /// The JSON form, holding only the raw data and no `v` version key.
+  ///
+  /// It is the nested part of the stable v1 format used by
+  /// [EpubMetadata.toJson].
   Map<String, Object?> toJson() => encodeIdentifier(this);
 
   @override
