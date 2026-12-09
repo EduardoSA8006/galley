@@ -192,57 +192,48 @@ void main() {
     });
   });
 
-  group('capa', () {
-    const img =
-        '<item id="img" href="cover.jpg" media-type="image/jpeg" '
-        'properties="cover-image"/>';
+  group('guide', () {
+    String withGuide(String refs) => opf2(
+      manifest: '$_ch1<item id="cv" href="c.png" media-type="image/png"/>',
+      spine: '<itemref idref="c1"/>',
+    ).replaceFirst('</package>', '<guide>$refs</guide></package>');
 
-    test('por property cover-image', () {
+    test('referências em ordem, type sem caixa e href resolvido sem #', () {
       final doc = _parse(
-        opf3(manifest: '$_ch1$img', spine: '<itemref idref="c1"/>'),
-        sink,
-      );
-      expect(doc.cover!.path, 'OEBPS/cover.jpg');
-    });
-
-    test('por meta name=cover (EPUB 2)', () {
-      final doc = _parse(
-        opf2(
-          manifest: '$_ch1<item id="cv" href="c.png" media-type="image/png"/>',
-          spine: '<itemref idref="c1"/>',
-          extraMetadata: '<meta name="cover" content="cv"/>',
+        withGuide(
+          '<reference type=" Cover " href="c.png"/>'
+          '<reference type="other.ms-coverimage-standard" href="img/a%20b.jpg"/>'
+          '<reference type="title-page" href="ch1.xhtml#x"/>',
         ),
         sink,
       );
-      expect(doc.version, EpubVersion.epub2);
-      expect(doc.cover!.id, 'cv');
+      expect(doc.guide, [
+        (type: 'cover', path: 'OEBPS/c.png'),
+        (type: 'other.ms-coverimage-standard', path: 'OEBPS/img/a b.jpg'),
+        (type: 'title-page', path: 'OEBPS/ch1.xhtml'),
+      ]);
+      expect(sink.diagnostics, isEmpty);
     });
 
-    test('por guide apontando para imagem; XHTML é ignorado', () {
-      String withGuide(String href) =>
-          opf2(
-            manifest:
-                '$_ch1<item id="cv" href="c.png" media-type="image/png"/>',
-            spine: '<itemref idref="c1"/>',
-          ).replaceFirst(
-            '</package>',
-            '<guide><reference type="cover" href="$href"/></guide></package>',
-          );
-      expect(_parse(withGuide('c.png'), sink).cover!.id, 'cv');
-      expect(_parse(withGuide('ch1.xhtml#x'), sink).cover, isNull);
-    });
-
-    test('cover-image tem prioridade sobre meta cover', () {
+    test('sem type, sem href ou fora da raiz: ignorada', () {
       final doc = _parse(
-        opf3(
-          manifest:
-              '$_ch1$img<item id="o" href="o.png" media-type="image/png"/>',
-          spine: '<itemref idref="c1"/>',
-          extraMetadata: '<meta name="cover" content="o"/>',
+        withGuide(
+          '<reference href="c.png"/>'
+          '<reference type="cover"/>'
+          '<reference type="cover" href="../../fora.png"/>'
+          '<reference type="cover" href="https://x.org/c.png"/>',
         ),
         sink,
       );
-      expect(doc.cover!.id, 'img');
+      expect(doc.guide, isEmpty);
+    });
+
+    test('sem guide: lista vazia', () {
+      final doc = _parse(
+        opf3(manifest: _ch1, spine: '<itemref idref="c1"/>'),
+        sink,
+      );
+      expect(doc.guide, isEmpty);
     });
   });
 

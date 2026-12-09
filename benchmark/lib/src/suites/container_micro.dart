@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
+import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart';
 import 'package:galley/src/features/container/data/fonts/font_deobfuscator.dart';
 import 'package:galley/src/features/container/data/parsers/nav_parser.dart';
 import 'package:galley/src/features/container/data/parsers/ncx_parser.dart';
@@ -14,6 +15,8 @@ import 'package:galley/src/features/container/data/text/decode_text.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/container/data/zip/crc32.dart';
 import 'package:galley/src/features/container/data/zip/zip_archive.dart';
+import 'package:galley/src/features/container/domain/json/metadata_json.dart';
+import 'package:galley/src/features/container/domain/metadata/description_text.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
 
 import '../bench.dart';
@@ -85,6 +88,72 @@ int _countPoints(List<NavPoint> points) {
   return n;
 }
 
+/// OPF com [count] itens e spine do mesmo tamanho (o do `opf-parse-large`).
+String _largeOpf(int count) => buildOpf(
+  version: '3.0',
+  title: 'Livro grande',
+  identifier: 'urn:uuid:6c1f0a52-3d4e-4b8a-9f27-0a1b2c3d4e5f',
+  language: 'pt-BR',
+  items: [
+    for (var i = 0; i < count; i++)
+      OpfItem('c$i', 'text/ch$i.xhtml', 'application/xhtml+xml'),
+  ],
+  spineIds: [for (var i = 0; i < count; i++) 'c$i'],
+);
+
+/// Página de capa XHTML com uma imagem, de ~1 KiB.
+String _coverPage() =>
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="pt-BR">\n'
+    '<head><title>Capa</title><meta charset="utf-8"/>\n'
+    '<link rel="stylesheet" type="text/css" href="../css/cover.css"/>\n'
+    '<style>body { margin: 0; padding: 0; text-align: center; }\n'
+    'img { max-width: 100%; max-height: 100%; }</style>\n'
+    '</head>\n<body epub:type="cover">\n'
+    '<div class="capa"><img src="../images/cover.jpg" alt="Capa" '
+    'class="cover" width="600" height="900"/></div>\n'
+    '${'<!-- ${'x' * 60} -->\n' * 8}'
+    '</body></html>\n';
+
+/// Página de ~64 KiB: texto longo e uma imagem com marca de capa antes do texto
+/// (a regra 3b exige a marca e nenhum texto antes dela).
+String _bigCoverPage() {
+  final text = StringBuffer();
+  var i = 0;
+  while (text.length < 64 * 1024 - 1024) {
+    text.write(
+      '<p class="linha">Parágrafo ${i++} do prefácio do livro, '
+      'com texto suficiente para encher a página de capa.</p>\n',
+    );
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'
+      '<html xmlns="http://www.w3.org/1999/xhtml" '
+      'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Capa</title>'
+      '</head>\n<body>\n'
+      '<img id="cover" src="../images/cover.jpg" alt="Capa"/>\n'
+      '$text</body></html>\n';
+}
+
+/// Sinopse como o Calibre grava: HTML escapado em entidades, ~16 KiB.
+String _escapedDescription() {
+  final b = StringBuffer();
+  var i = 0;
+  while (b.length < 16 * 1024) {
+    b.write(
+      '&lt;p class="x"&gt;Ele disse &amp;quot;ol&amp;aacute;&amp;quot; '
+      '&amp;mdash; parte ${i++} &amp;amp; fim&amp;hellip; '
+      '&lt;em&gt;&amp;nbsp;t&amp;iacute;tulo&lt;/em&gt;&lt;/p&gt;\n',
+    );
+  }
+  return b.toString();
+}
+
+const int _jsonRepeats = 1500;
+const int _scanRepeats = 200;
+const int _scanBigRepeats = 10;
+const int _descriptionRepeats = 10;
+
 /// Todos os benchmarks micro da etapa container.
 List<Bench> containerMicroBenches() => <Bench>[
   _MicroBench('container/crc32-1mib', () async {
@@ -135,17 +204,7 @@ List<Bench> containerMicroBenches() => <Bench>[
   }),
   _MicroBench('container/opf-parse-large', () async {
     const count = 6000;
-    final xml = buildOpf(
-      version: '3.0',
-      title: 'Livro grande',
-      identifier: 'urn:uuid:6c1f0a52-3d4e-4b8a-9f27-0a1b2c3d4e5f',
-      language: 'pt-BR',
-      items: [
-        for (var i = 0; i < count; i++)
-          OpfItem('c$i', 'text/ch$i.xhtml', 'application/xhtml+xml'),
-      ],
-      spineIds: [for (var i = 0; i < count; i++) 'c$i'],
-    );
+    final xml = _largeOpf(count);
     return () {
       final doc = parseOpf(
         xml,
@@ -153,6 +212,58 @@ List<Bench> containerMicroBenches() => <Bench>[
         sink: const NullDiagnosticSink(),
       );
       return doc.manifest.length + doc.spine.items.length * 3;
+    };
+  }),
+  _MicroBench('container/metadata-json-roundtrip', () async {
+    final metadata = parseOpf(
+      _largeOpf(6000),
+      opfPath: 'OEBPS/content.opf',
+      sink: const NullDiagnosticSink(),
+    ).metadata;
+    return () {
+      var sum = 0;
+      for (var i = 0; i < _jsonRepeats; i++) {
+        final back = decodeMetadata(
+          encodeMetadata(metadata, root: true),
+          root: true,
+        );
+        sum += back.titles.length + back.identifiers.length;
+      }
+      return sum;
+    };
+  }),
+  _MicroBench('container/cover-page-scan', () async {
+    final page = _coverPage();
+    return () {
+      var sum = 0;
+      for (var i = 0; i < _scanRepeats; i++) {
+        sum += scanCoverPage(
+          page,
+          pagePath: 'OEBPS/text/cover.xhtml',
+        )!.paths.length;
+      }
+      return sum;
+    };
+  }),
+  _MicroBench('container/cover-page-scan-64k', () async {
+    final page = _bigCoverPage();
+    return () {
+      var sum = 0;
+      for (var i = 0; i < _scanBigRepeats; i++) {
+        final found = scanCoverPage(page, pagePath: 'OEBPS/text/cover.xhtml')!;
+        sum += found.paths.length + (found.marked ? 1 : 0);
+      }
+      return sum;
+    };
+  }),
+  _MicroBench('container/description-text-large', () async {
+    final description = _escapedDescription();
+    return () {
+      var sum = 0;
+      for (var i = 0; i < _descriptionRepeats; i++) {
+        sum += descriptionToText(description)!.length;
+      }
+      return sum;
     };
   }),
   _MicroBench('container/nav-parse-large', () async {

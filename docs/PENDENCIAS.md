@@ -85,6 +85,15 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   `doctor` fora da Samsung; documentar no README o roteiro "aparelho novo":
   calibração (Task 18) antes de medir, números comparáveis só dentro do mesmo
   aparelho.
+- **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
+  aceita com `perf-regression-accepted` em 2026-12-08): no gate de
+  instruções, `open-epub2-ncx` +32,3%, `open-notes-epub2` +46,7%,
+  `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2` +40,7%,
+  pelo passo da página de capa (lê um XHTML ≤ 64 KiB na abertura). Opções a
+  avaliar: resolver a capa heurística só sob demanda (`readCover`/`readInfo`
+  com `withCover`) e deixar a abertura com a capa declarada apenas; ou ler só
+  o começo da página; ou cachear o resultado por livro. Medir também em
+  livros de tamanho real, onde o peso relativo é menor.
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
@@ -1343,6 +1352,121 @@ branco e comentários).
   tem ~36,8 mil):** avaliar guardá-las como dados compactados e carregar sob
   demanda, só no idioma do livro. Medir o efeito no APK (já acima do teto),
   no tempo de compilação e na primeira hifenização.
+
+## Beta 0.1.0 — metadados do livro
+
+Refatoração dos metadados EPUB (`feat/metadados`; spec em
+`docs/superpowers/specs/2026-12-08-galley-metadados-design.md`).
+
+### Fora da beta
+
+- **Layout fixo do EPUB 2:** `meta name="fixed-layout"` e
+  `com.apple.ibooks.display-options.xml` (spec §3, §17). A `rendition` só lê
+  as propriedades do EPUB 3.
+- **Acessibilidade tipada:** fica pela lista crua de metas; modelo tipado
+  depois da beta.
+- **Landmarks do nav na cascata da capa:** a cascata não consulta
+  `epub:type="landmarks"`/`cover` do nav.
+- **`se:long-description` como campo** (Standard Ebooks): hoje só aparece
+  nas metas cruas.
+- **Modelo multiformato:** os metadados são do EPUB; outros formatos vêm
+  como imports opcionais (ver a decisão de produto multiformato).
+- **Lista de candidatos de capa pública:** só `readCover()` (primeiro
+  candidato válido); expor os candidatos fica para depois.
+
+### Decisões do plano (D1–D10)
+
+- **D1. Camadas:** normalizações (`language_tag`, `w3cdtf`, ISBN, HTML para
+  texto) em `domain/metadata/` e JSON em `domain/json/`, porque o
+  `layering_test` proíbe `domain/` → `data/` e as vistas são recalculadas no
+  construtor e no `fromJson`.
+- **D2. `==`/`hashCode`** só nos campos crus; `EpubInfo` ignora `diagnostics`
+  e `coverImage`, garantindo `fromJson(toJson(x)) == x`; `EpubCoverImage`
+  compara os bytes.
+- **D3. `EpubDate.precision` anulável:** `null` se e só se `value == null`.
+- **D4. JSON:** chaves e nomes de enum de fio escritos à mão (nunca
+  `.name`); `v` obrigatório na raiz; o `metadata` aninhado no `EpubInfo` não
+  o escreve e, se vier, o decodificador o ignora (não confere nem recusa);
+  enum desconhecido lança `FormatException`; `EpubCoverImage` não tem JSON.
+  Um leitor único (`domain/json/json_reader.dart`) aplica essas regras aos
+  dois documentos, e os erros saem com o caminho a partir da raiz
+  (`$.metadata.titles[0].text`).
+- **D5. `rawScheme`:** o `opf:scheme` como escrito; senão o valor do
+  refinamento `identifier-type`, prefixado pelo `scheme` dele (ex.:
+  `onix:codelist5:15`).
+- **D6. Idiomas:** tabelas ISO escritas à mão e `const`; sem repetidos depois
+  de normalizar; `und` é inválido.
+- **D7. Sentinela de data:** parte de data `0101-01-01…` vira `value: null`
+  com `opf.dateInvalid`.
+- **D8. Alvo de `refines`:** qualquer `id` do documento de pacote inteiro.
+- **D9. OPF cifrado no `readInfo`:** vira `MissingPackageDocumentException`;
+  `DrmProtectedException` nunca escapa do `readInfo`.
+- **D10. Mistura do `container/shelf-300`:** os 11 `hm/*`, um livro com
+  `cover-image` e um com `rights.xml`, em rodízio.
+
+### Decisões fixadas na implementação
+
+- **`description` (Task 7):** vale o primeiro `dc:description` **não vazio**;
+  os demais vão para as metas cruas.
+- **`<meta>` sem `property` nem `name` (Task 7):** descartado, não entra nas
+  metas cruas.
+- **`v: 0` (Task 8):** recusado com `FormatException`; só `v` de 1 até a
+  versão atual do esquema é aceito.
+- **`<` literal em atributo no fallback da capa (pendência):** o fallback
+  por regex do `scanCoverPage` termina a tag no próximo `<` (`[^<>]*`, para
+  ficar linear), então `<img alt="1 < 2" src="c.jpg">` em XHTML malformado
+  perde a imagem. É XHTML inválido e raro; tratar se aparecer no corpus.
+
+### Medidas (Task 13)
+
+- **Placar de capas:** acervo do usuário 26/26 (3 sem imagem dão `null`);
+  corpus público, 18/18 `cover-image` mantidas; heurística com `skipDeclared`
+  nos 333 livros com capa declarada: 327 iguais, 0 diferentes, 6 sem
+  resultado (3 páginas de miolo com retrato e texto, sem marca; 3 letreiros
+  recusados pelo filtro de tamanho/proporção). Meta da pesquisa: 321/330.
+- **Gate de instruções contra a `main`:** EPUB 3 melhoram (`open-cjk` -23,0%,
+  `open-fonts-adobe` -28,2%, `open-fonts-idpf` -26,4%, `open-images` -19,5%,
+  `open-notes` -17,6%, `open-publisher-css` -21,7%, `open-rtl-bidi` -21,1%,
+  `open-tables` -8,9%, `open-typography` -14,1%); EPUB 2 regridem pelo passo
+  5 da capa: `open-epub2-ncx` +32,4%, `open-notes-epub2` +46,8%, os dois
+  `open-read-spine-*` de EPUB 2 +29,3% e +40,7%. `opf-parse-large` -0,18%.
+  A/B: `open-epub2-ncx` +35,9%, `open-notes-epub2` +57,6%, `open-images`
+  -18,3%, `open-typography` -15,4%. A regressão EPUB 2 e o baseline de
+  checksum (+1 `cover.none` por abertura) dependem da decisão do usuário no
+  PR (`perf-regression-accepted`).
+- **Estante e leitura:** `read-info` < `open` nos 11 livros; `shelf-300` e
+  `shelf-300-with-cover` (+0,2%) em ~360 milhões de instruções.
+
+### Pendências das tasks
+
+- **Teste de tempo frágil:** `description_text` "200 KiB converte rápido"
+  (< 200 ms) falha sob CPU disputada; afrouxar o teto ou levar a medida para o
+  benchmark.
+- **Idiomas e datas:** faltam testes de variante/singleton repetidos, mais de
+  3 extlangs e `en-u`; `debugSetLanguageTables` é global e pede `tearDown`;
+  ano isolado `0101` vira `null` (sentinela); faltam testes de ISBN-10
+  inválido, prefixo 979 e `rawScheme` desconhecido; código morto em
+  `identifier_view.dart`; teste de ISBN-10 com `X` circular.
+- **Sinopse:** PUA literal em `description_text.dart` (usar `'\uE000'`/
+  `'\uE001'`). O `catch` amplo já existe (`_safeDescriptionText`).
+- **Série:** Calibre homônimo de coleção `set` vira série separada, sem
+  `seriesConflict` (desvio da leitura literal do §8.5-3, aceito para a série
+  não sumir da página do livro). `calibre:series` repetido e posição
+  `NaN`/`Infinity` foram corrigidos na Task 7.
+- **Capa:** o gate de abertura carrega o custo do passo 5 nos EPUB 2 sem capa
+  declarada (acima); `shelf-300` roda ~113 ms por execução em tempo real (300
+  aberturas por definição).
+- **Controller:** o teste de pt_br não afirma o idioma da frase do TTS.
+- **Exemplo (`example/`):** `Image.memory` sem `errorBuilder` (capa
+  corrompida lança no desenho); falta o teste do botão Ler desabilitado com
+  DRM.
+- **Fixtures:** os detalhes Standard Ebooks/Gutenberg só são testados com
+  "abre sem erro".
+- **`tool/api_surface`:** falha local por `ChangeNotifier`/`ValueListenable`
+  com Flutter 3.50.1, também na base; a CI roda o passo só no 3.47.5.
+  Conferir no CI do PR.
+- **Quebra de API (§12):** `EpubMetadata` ganha o modelo tipado
+  (`otherMeta` e `role` removidos); citar nos commits `!` e no PR.
 
 ## Antes da primeira publicação no pub.dev
 

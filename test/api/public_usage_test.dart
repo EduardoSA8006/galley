@@ -4,6 +4,7 @@
 // ida e volta da posição por JSON.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 
 import '../support/epub_builder.dart';
+import '../support/metadata_fixtures.dart';
 
 String _chapter(int i) =>
     '<?xml version="1.0" encoding="UTF-8"?>'
@@ -454,5 +456,132 @@ void main() {
     expect(theme.searchHighlight, 0x80FF0000);
     expect(theme.speechHighlight, 0x2000FF00);
     expect(PageChangeOrigin.speech, isA<PageChangeOrigin>());
+  });
+
+  test('metadados tipados só pela API pública', () async {
+    final book = await EpubBook.fromBytes(
+      buildEpub({
+        'OEBPS/ch0.xhtml': _chapter(0),
+        'OEBPS/content.opf': opf3(
+          manifest:
+              '<item id="c0" href="ch0.xhtml" '
+              'media-type="application/xhtml+xml"/>',
+          spine: '<itemref idref="c0"/>',
+          extraMetadata:
+              '<dc:creator id="a">Autora</dc:creator>'
+              '<meta refines="#a" property="role">aut</meta>'
+              '<dc:identifier id="i">978-85-359-0277-8</dc:identifier>'
+              '<dc:description>&lt;p&gt;Sinopse.&lt;/p&gt;</dc:description>'
+              '<meta id="s" property="belongs-to-collection">Saga</meta>'
+              '<meta refines="#s" property="collection-type">series</meta>'
+              '<meta refines="#s" property="group-position">2</meta>'
+              '<meta property="schema:accessMode">textual</meta>',
+        ),
+      }),
+    );
+    addTearDown(book.close);
+    final EpubMetadata metadata = book.metadata;
+    final List<EpubContributor> authors = metadata.authors;
+    expect(authors.single.name, 'Autora');
+    expect(authors.single.roles, ['aut']);
+    final EpubSeries? series = metadata.series;
+    expect(series?.positionLabel, '2');
+    expect(series?.type, EpubCollectionType.series);
+    expect(metadata.isbn, '9788535902778');
+    expect(metadata.descriptionText, 'Sinopse.');
+    expect(metadata.metaValues('schema:accessMode'), ['textual']);
+    final EpubTitle title = metadata.titles.first;
+    expect(title.type, EpubTitleType.unspecified);
+    final EpubDate? modified = metadata.modified;
+    expect(modified?.precision, EpubDatePrecision.dateTime);
+    expect(
+      metadata.identifiers.map((i) => i.scheme),
+      contains(EpubIdentifierScheme.isbn),
+    );
+    expect(metadata.meta.map((e) => e.kind), contains(EpubMetaKind.property));
+  });
+
+  test('capa só pela API pública', () async {
+    final book = await EpubBook.fromBytes(gutenbergEpub());
+    addTearDown(book.close);
+    final EpubCover? cover = book.cover;
+    expect(cover?.path, 'OEBPS/images/cover.jpg');
+    final EpubCoverSource? source = cover?.source;
+    expect(source, EpubCoverSource.coverPage);
+    final EpubCoverConfidence? confidence = cover?.confidence;
+    expect(confidence, EpubCoverConfidence.derived);
+    expect(cover?.pagePath, 'OEBPS/wrap0000.xhtml');
+    final EpubCoverImage? image = await book.readCover();
+    expect(image?.mediaType, 'image/jpeg');
+    expect(image?.declaredMediaType, 'image/jpeg');
+    expect((image?.width, image?.height), (600, 900));
+    expect(image?.isRaster, isTrue);
+    expect(image?.cover, cover);
+    expect(image?.bytes, isNotEmpty);
+    expect(
+      DiagnosticCodes.coverNone,
+      isNot(isIn(book.diagnostics.map((d) => d.code))),
+    );
+  });
+
+  test('leitura barata e JSON só pela API pública', () async {
+    final dir = await Directory.systemTemp.createTemp('galley_usage');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/livro.epub';
+    await File(path).writeAsBytes(gutenbergEpub());
+
+    final EpubInfo info = await EpubBook.readInfo(path, withCover: true);
+    final EpubCoverImage? image = info.coverImage;
+    expect(image?.cover, info.cover);
+    expect(info.drmProtected, isFalse);
+    final List<Diagnostic> diagnostics = info.diagnostics;
+    expect(diagnostics, isA<List<Diagnostic>>());
+
+    final drm = await EpubBook.readInfoFromBytes(drmEpub());
+    expect(drm.drmProtected, isTrue);
+    expect(drm.cover, isNull);
+    expect(
+      drm.diagnostics.map((d) => d.code),
+      contains(DiagnosticCodes.coverDrm),
+    );
+
+    final book = await EpubBook.open(path);
+    addTearDown(book.close);
+    final EpubInfo opened = book.info;
+    expect(opened.coverImage, isNull);
+    expect((await book.readCover())?.cover, info.cover);
+
+    final Map<String, Object?> json = info.toJson();
+    final restored = EpubInfo.fromJson(
+      jsonDecode(jsonEncode(json)) as Map<String, Object?>,
+    );
+    expect(restored, info);
+    expect(restored.coverImage, isNull);
+    final EpubCover? cover = restored.cover;
+    expect(EpubCover.fromJson(cover!.toJson()), cover);
+
+    final EpubMetadata metadata = EpubMetadata.fromJson(
+      jsonDecode(jsonEncode(book.metadata.toJson())) as Map<String, Object?>,
+    );
+    expect(metadata, book.metadata);
+    expect(
+      () => EpubInfo.fromJson({...json, 'v': 2}),
+      throwsA(isA<FormatException>()),
+    );
+
+    final EpubRendition rendition = book.rendition;
+    expect(EpubRendition.fromJson(rendition.toJson()), rendition);
+    expect(rendition, const EpubRendition());
+    final ManifestItem item = book.manifest.values.first;
+    expect(
+      ManifestItem(
+        id: item.id,
+        path: item.path,
+        mediaType: item.mediaType,
+        fallbackId: item.fallbackId,
+        properties: item.properties,
+      ),
+      item,
+    );
   });
 }

@@ -166,7 +166,7 @@ BookPaginator buildPaginator({
     imageSizes: (paths, _) => source.imageSizes(paths.toList()),
     summaries: source.summary,
     hyphenators: pool.lookup,
-    bookLanguage: book.metadata.languages.firstOrNull,
+    bookLanguage: book.metadata.language,
     direction: book.spine.direction,
     sink: sink,
     clock: clock,

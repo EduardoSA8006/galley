@@ -3,6 +3,7 @@ import 'package:xml/xml.dart';
 import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/navigation.dart';
 import '../../../../core/path/epub_path.dart';
 
@@ -31,10 +32,7 @@ EpubNavigation? parseNavDocument(
 }) {
   final XmlDocument doc;
   try {
-    doc = XmlDocument.parse(
-      xhtml,
-      entityMapping: XmlDefaultEntityMapping.html5(),
-    );
+    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
   } on XmlException catch (e) {
     sink.report(
       Diagnostic(

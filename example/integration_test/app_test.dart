@@ -6,18 +6,28 @@ import 'package:galley_example/app/app.dart';
 import 'package:galley_example/features/reader/presentation/reader_providers.dart';
 import 'package:integration_test/integration_test.dart';
 
-/// Abre o app, toca no livro embutido e devolve o controller já pronto.
+/// Abre o app, passa da biblioteca aos detalhes do livro, toca em "Ler" e
+/// devolve o controller já pronto.
 Future<GalleyController> _openReader(WidgetTester tester) async {
   await tester.pumpWidget(const ProviderScope(child: GalleyExampleApp()));
-  // A biblioteca mostra o EPUB embutido.
+  // A biblioteca lista o EPUB embutido (título vindo de EpubBook.readInfo).
   for (var i = 0; i < 100; i++) {
     await tester.pump(const Duration(milliseconds: 50));
-    if (find.text('3 capítulos').evaluate().isNotEmpty) break;
+    if (find.byKey(const Key('library-book')).evaluate().isNotEmpty) break;
   }
-  expect(find.textContaining('Livro de Exemplo do Galley'), findsOneWidget);
-  expect(find.text('3 capítulos'), findsOneWidget);
+  expect(find.byKey(const Key('library-book')), findsOneWidget);
+  expect(find.textContaining('Livro de Exemplo do Galley'), findsWidgets);
 
+  // Biblioteca -> detalhes -> "Ler" -> leitor.
   await tester.tap(find.byKey(const Key('library-book')));
+  for (var i = 0; i < 100; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (find.byKey(const Key('book-read')).evaluate().isNotEmpty) break;
+  }
+  expect(find.byKey(const Key('book-read')), findsOneWidget);
+  await tester.ensureVisible(find.byKey(const Key('book-read')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('book-read')));
   final container = ProviderScope.containerOf(
     tester.element(find.byType(GalleyExampleApp)),
   );
