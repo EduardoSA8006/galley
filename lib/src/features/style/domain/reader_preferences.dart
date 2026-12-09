@@ -1,28 +1,28 @@
 import 'package:meta/meta.dart';
 
-/// Política de uma preferência do leitor (spec §8.7).
+/// How a reader preference is applied against the book's own styling.
 enum PreferencePolicy {
-  /// "Editora": a preferência não age; vale o livro.
+  /// The preference has no effect; the book's own value applies.
   publisher,
 
-  /// "Ajustar" (padrão): opera sobre o valor da editora, em geral só no
-  /// texto corrido.
+  /// The default. The preference adjusts the book's value, generally only in
+  /// running text.
   adjust,
 
-  /// "Forçar": substitui o valor da editora em tudo.
+  /// The preference replaces the book's value everywhere.
   force,
 }
 
-/// Valor escolhido pelo leitor com a sua [policy].
+/// A value chosen by the reader, together with its [policy].
 @immutable
 final class Preference<T> {
-  /// Cria a preferência.
+  /// Creates a preference.
   const Preference(this.value, {this.policy = PreferencePolicy.adjust});
 
-  /// O valor (o significado depende da preferência e da política).
+  /// The value; its meaning depends on the preference and on the [policy].
   final T value;
 
-  /// Como o valor é aplicado.
+  /// How the value is applied.
   final PreferencePolicy policy;
 
   @override
@@ -36,10 +36,10 @@ final class Preference<T> {
   String toString() => 'Preference($value, $policy)';
 }
 
-/// Tema do leitor: cores ARGB (`0xAARRGGBB`) de fundo, texto e links.
+/// Reader theme: ARGB colors (`0xAARRGGBB`) for background, text and links.
 @immutable
 final class ReaderTheme {
-  /// Cria o tema.
+  /// Creates a theme.
   const ReaderTheme({
     required this.background,
     required this.text,
@@ -48,19 +48,21 @@ final class ReaderTheme {
     this.speechHighlight,
   });
 
-  /// Cor do fundo da página.
+  /// Page background color.
   final int background;
 
-  /// Cor do texto.
+  /// Text color.
   final int text;
 
-  /// Cor dos links.
+  /// Link color.
   final int link;
 
-  /// Cor ARGB do resultado de busca escolhido; `null` = derivada.
+  /// ARGB color of the current search result; `null` derives it from the
+  /// theme.
   final int? searchHighlight;
 
-  /// Cor ARGB da frase falada; `null` = derivada.
+  /// ARGB color of the sentence being spoken; `null` derives it from the
+  /// theme.
   final int? speechHighlight;
 
   @override
@@ -77,28 +79,28 @@ final class ReaderTheme {
       Object.hash(background, text, link, searchHighlight, speechHighlight);
 }
 
-/// Alinhamento escolhido pelo leitor.
+/// Text alignment chosen by the reader.
 enum ReaderTextAlign {
-  /// Início da linha.
+  /// Start of the line.
   start,
 
-  /// Fim da linha.
+  /// End of the line.
   end,
 
-  /// À esquerda.
+  /// Left.
   left,
 
-  /// À direita.
+  /// Right.
   right,
 
-  /// Centralizado.
+  /// Centered.
   center,
 
-  /// Justificado.
+  /// Justified.
   justify,
 }
 
-/// Campos de [ReaderPreferences] que `copyWith(clear: ...)` pode limpar.
+/// Fields of [ReaderPreferences] that `copyWith(clear: ...)` can clear.
 enum ReaderPreferenceField {
   /// [ReaderPreferences.fontFamily].
   fontFamily,
@@ -131,16 +133,15 @@ enum ReaderPreferenceField {
   theme,
 }
 
-/// Preferências do leitor (spec §8.7). Cada uma é opcional: `null` = vale a
-/// editora. Sem preferência alguma ([none]), o resultado é idêntico ao do
-/// livro.
+/// The reader's text and theme preferences.
 ///
-/// Só o modelo: a passada que aplica as preferências é feita no `restyle`.
-/// Ela ignora valores numéricos não finitos (NaN, ±∞), fator de fonte e
-/// entrelinha ≤ 0, e limita os demais a ±1e9 (ver `PreferencePass`).
+/// Each preference is optional: `null` means the book's own value applies, so
+/// with none set ([none]) the result is identical to the book. Non-finite
+/// numbers (NaN, infinities) and a font size or line height <= 0 are
+/// ignored, and other numeric values are clamped to ±1e9.
 @immutable
 final class ReaderPreferences {
-  /// Cria as preferências.
+  /// Creates a set of preferences.
   const ReaderPreferences({
     this.fontFamily,
     this.preserveHeadingFonts = false,
@@ -156,48 +157,52 @@ final class ReaderPreferences {
     this.genericFamilies = const {},
   });
 
-  /// Nenhuma preferência: vale o livro.
+  /// No preferences: the book's own styling applies.
   static const ReaderPreferences none = ReaderPreferences();
 
-  /// Família da fonte (nome já registrado no Flutter).
+  /// Font family, by a name already registered with Flutter.
   final Preference<String>? fontFamily;
 
-  /// Se os títulos mantêm a fonte da editora quando [fontFamily] age.
+  /// Whether headings keep the book's font when [fontFamily] applies.
   final bool preserveHeadingFonts;
 
-  /// Tamanho da fonte: fator em "ajustar", px do texto corrido em "forçar".
+  /// Font size: a scale factor when adjusting, and the running-text size in
+  /// logical pixels when forcing.
   final Preference<double>? fontSize;
 
-  /// Espaçamento entre linhas (multiplicador em "ajustar").
+  /// Line spacing: a multiplier when adjusting, and a unitless line height
+  /// when forcing.
   final Preference<double>? lineHeight;
 
-  /// Espaçamento entre parágrafos, em `em`.
+  /// Spacing between paragraphs, in em.
   final Preference<double>? paragraphSpacing;
 
-  /// Recuo da primeira linha, em `em`.
+  /// First-line indent, in em.
   final Preference<double>? textIndent;
 
-  /// Alinhamento.
+  /// Text alignment.
   final Preference<ReaderTextAlign>? textAlign;
 
-  /// Hifenização ligada ou desligada.
+  /// Whether hyphenation is on or off.
   final Preference<bool>? hyphenation;
 
-  /// Acréscimo relativo de espaço entre palavras.
+  /// Extra space between words, in em.
   final Preference<double>? wordSpacing;
 
-  /// Acréscimo relativo de espaço entre letras.
+  /// Extra space between letters, in em.
   final Preference<double>? letterSpacing;
 
-  /// Tema de cores.
+  /// Color theme.
   final Preference<ReaderTheme>? theme;
 
-  /// Mapeamento das famílias genéricas (`serif`, `monospace`...) para
-  /// famílias registradas no app.
+  /// Mapping from generic families (`serif`, `monospace`...) to families
+  /// registered in the app.
   final Map<String, String> genericFamilies;
 
-  /// Cópia com os campos dados trocados; os de [clear] voltam a `null`
-  /// (vale a editora). [clear] vence um valor novo do mesmo campo.
+  /// A copy with the given fields replaced.
+  ///
+  /// The fields in [clear] go back to `null` (the book's value applies); a
+  /// field in [clear] wins over a new value for the same field.
   ReaderPreferences copyWith({
     Preference<String>? fontFamily,
     bool? preserveHeadingFonts,
@@ -248,8 +253,8 @@ final class ReaderPreferences {
     );
   }
 
-  /// `true` se a única diferença para [other] é o [theme] (só as cores
-  /// mudam; a geometria não precisa ser refeita).
+  /// Whether [theme] is the only difference from [other], so only colors
+  /// change and the layout does not need to be redone.
   bool onlyColorsDiffer(ReaderPreferences other) =>
       theme != other.theme &&
       copyWith(clear: {ReaderPreferenceField.theme}) ==

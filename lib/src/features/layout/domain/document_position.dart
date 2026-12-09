@@ -1,32 +1,34 @@
-/// Ponto do documento: onde uma página começa e para onde a leitura volta
-/// depois de repaginar (spec §8.6).
+/// Document point: where a page starts and where reading returns to after
+/// repagination.
 library;
 
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:meta/meta.dart';
 
-/// Posição no livro: item do spine, nó da `DocumentTree` e deslocamento.
+/// A position in the book: spine item, document-tree node and offset.
 ///
-/// [node] é o índice do nó em pré-ordem na árvore — estável para os mesmos
-/// bytes do documento; o caminho por índices de filhos (para o SP7) sai de
-/// [pathOf]. [offset] é em unidades UTF-16 no texto de um nó de texto (0 num
-/// elemento). A ordem é (spine, nó, deslocamento), que segue a ordem de
-/// leitura porque o nó está em pré-ordem.
+/// [node] is the node's pre-order index in the tree, which is stable for the
+/// same document bytes. [offset] is in UTF-16 code units within a text
+/// node's text (0 on an element). Positions are ordered by (spine, node,
+/// offset), which follows reading order because nodes are numbered in
+/// pre-order.
 @immutable
 final class DocumentPosition implements Comparable<DocumentPosition> {
-  /// Posição [offset] no nó [node] do item [spineIndex] do spine. [href] é o
-  /// href do item no manifesto, para conferir que o livro é o mesmo; fica fora
-  /// de `==`, `hashCode` e `compareTo`.
+  /// Creates the position at [offset] in [node] of spine item [spineIndex].
+  ///
+  /// [href] is the item's manifest href, used to check that the book is the
+  /// same; it is ignored by `==`, `hashCode` and `compareTo`.
   const DocumentPosition(this.spineIndex, this.node, this.offset, {this.href});
 
-  /// Versão do formato JSON de [toJson] e [fromJson].
+  /// Version of the JSON format used by [toJson] and [fromJson].
   static const int jsonVersion = 1;
 
-  /// Lê a posição de [json] (o resultado de `jsonDecode` de [toJson]).
+  /// Reads a position from [json] (the `jsonDecode` result of [toJson]).
   ///
-  /// Exige um mapa com `v == 1`, inteiros >= 0 em `spine`, `node` e `offset`
-  /// e `href` `String` ou ausente/nulo; senão lança [InvalidPositionException].
+  /// Requires a map with `v == 1`, integers >= 0 in `spine`, `node` and
+  /// `offset`, and an `href` that is a `String` or absent/null. Throws
+  /// [InvalidPositionException] otherwise.
   static DocumentPosition fromJson(Object? json) {
     if (json is! Map) {
       throw const InvalidPositionException('posição salva não é um objeto');
@@ -56,14 +58,14 @@ final class DocumentPosition implements Comparable<DocumentPosition> {
     );
   }
 
-  /// Item do spine no manifesto (`null` se desconhecido).
+  /// Manifest href of the spine item (`null` if unknown).
   final String? href;
 
-  /// Cópia desta posição com [href] trocado.
+  /// A copy of this position with [href] replaced.
   DocumentPosition withHref(String? href) =>
       DocumentPosition(spineIndex, node, offset, href: href);
 
-  /// Forma JSON estável e versionada (`v: 1`).
+  /// Stable, versioned JSON form (`v: 1`).
   Map<String, Object?> toJson() => {
     'v': jsonVersion,
     'spine': spineIndex,
@@ -72,13 +74,13 @@ final class DocumentPosition implements Comparable<DocumentPosition> {
     'offset': offset,
   };
 
-  /// Item do spine.
+  /// Index of the spine item.
   final int spineIndex;
 
-  /// Nó da `DocumentTree` (pré-ordem).
+  /// Pre-order index of the document-tree node.
   final int node;
 
-  /// Deslocamento UTF-16 no texto do nó (0 num elemento).
+  /// UTF-16 offset in the node's text (0 on an element).
   final int offset;
 
   @override
@@ -90,16 +92,16 @@ final class DocumentPosition implements Comparable<DocumentPosition> {
     return offset.compareTo(other.offset);
   }
 
-  /// `true` se esta posição vem antes de [other].
+  /// Whether this position comes before [other].
   bool operator <(DocumentPosition other) => compareTo(other) < 0;
 
-  /// `true` se esta posição vem antes de [other] ou é igual a ela.
+  /// Whether this position comes before [other] or equals it.
   bool operator <=(DocumentPosition other) => compareTo(other) <= 0;
 
-  /// `true` se esta posição vem depois de [other].
+  /// Whether this position comes after [other].
   bool operator >(DocumentPosition other) => compareTo(other) > 0;
 
-  /// `true` se esta posição vem depois de [other] ou é igual a ela.
+  /// Whether this position comes after [other] or equals it.
   bool operator >=(DocumentPosition other) => compareTo(other) >= 0;
 
   @override

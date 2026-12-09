@@ -1,4 +1,7 @@
-/// Leitor de EPUB nativo em Dart/Flutter, sem WebView.
+/// A native Dart/Flutter EPUB reader that lays out and paints books itself,
+/// with no WebView.
+///
+/// See the documentation at <https://galley.eduardoalves.online/docs/en/>.
 library;
 
 export 'src/core/diagnostics/diagnostic.dart'

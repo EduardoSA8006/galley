@@ -1,333 +1,342 @@
-/// Códigos estáveis de `Diagnostic`.
+/// Stable codes for `Diagnostic`.
 ///
-/// Este arquivo é a fonte única dos códigos; cada task acrescenta os seus.
+/// New codes may appear in any release; existing codes keep their names
+/// throughout 0.1.x, so it is safe to match on them.
 abstract final class DiagnosticCodes {
-  /// Nome de entrada do zip fora de UTF-8, lido como CP437 (info).
+  /// ZIP entry name that is not UTF-8, read as CP437 (info).
   static const String zipNameNotUtf8 = 'zip.nameNotUtf8';
 
-  /// Entrada do zip com caminho absoluto ou `..`, ignorada (warning).
+  /// ZIP entry with an absolute path or `..`, skipped (warning).
   static const String zipUnsafePath = 'zip.unsafePath';
 
-  /// Entrada duplicada no zip; vale a primeira (warning).
+  /// Duplicate ZIP entry; the first one wins (warning).
   static const String zipDuplicateEntry = 'zip.duplicateEntry';
 
-  /// CRC-32 do conteúdo diverge do diretório central; bytes devolvidos
-  /// mesmo assim (error).
+  /// Content CRC-32 differs from the central directory; the bytes
+  /// are returned anyway (error).
   static const String zipCrcMismatch = 'zip.crcMismatch';
 
-  /// `META-INF/container.xml` malformado; nenhum rootfile lido (error).
+  /// Malformed `META-INF/container.xml`; no rootfile read (error).
   static const String containerXmlInvalid = 'container.xmlInvalid';
 
-  /// `container.xml` declara mais de um rootfile (múltiplas renditions);
-  /// todos são devolvidos em ordem (info).
+  /// `container.xml` declares more than one rootfile (multiple
+  /// renditions); all are returned in order (info).
   static const String containerMultipleRenditions =
       'container.multipleRenditions';
 
-  /// Atributo `version` do `<package>` ausente ou inválido; versão deduzida
-  /// pela presença do item `nav` (warning).
+  /// The `version` attribute of `<package>` is missing or invalid; the
+  /// version is inferred from the presence of the `nav` item (warning).
   static const String opfVersionInvalid = 'opf.versionInvalid';
 
-  /// Nenhum `dc:identifier` corresponde a `unique-identifier`; vale o
-  /// primeiro identificador (warning).
+  /// No `dc:identifier` matches `unique-identifier`; the first
+  /// identifier is used (warning).
   static const String opfUniqueIdentifierMissing =
       'opf.uniqueIdentifierMissing';
 
-  /// OPF sem `dc:title` (warning).
+  /// OPF without `dc:title` (warning).
   static const String opfTitleMissing = 'opf.titleMissing';
 
-  /// Item do manifest sem `id`/`href`/`media-type` ou com `href` não
-  /// resolvível; ignorado (warning).
+  /// Manifest item without `id`, `href` or `media-type`, or with an
+  /// unresolvable `href`; skipped (warning).
   static const String opfManifestItemInvalid = 'opf.manifestItemInvalid';
 
-  /// `id` duplicado no manifest; vale o primeiro item (warning).
+  /// Duplicate manifest `id`; the first item wins (warning).
   static const String opfDuplicateId = 'opf.duplicateId';
 
-  /// `itemref` do spine com `idref` inexistente no manifest; ignorado
+  /// Spine `itemref` whose `idref` is not in the manifest; skipped
   /// (warning).
   static const String opfSpineRefMissing = 'opf.spineRefMissing';
 
-  /// Valor desconhecido em `rendition:*`; vale o padrão (warning).
+  /// Unknown value in `rendition:*`; the default applies (warning).
   static const String opfRenditionValueInvalid = 'opf.renditionValueInvalid';
 
-  /// Spine sem nenhum item legível (error, não fatal).
+  /// Spine with no readable item (error, not fatal).
   static const String opfSpineEmpty = 'opf.spineEmpty';
 
-  /// `refines` aponta para um `id` inexistente no documento de pacote; o
-  /// refinamento fica só em `meta`; uma vez por alvo (info).
+  /// `refines` points to an `id` that is not in the package document;
+  /// the refinement is kept only in `meta`; reported once per target (info).
   static const String opfRefinesTargetMissing = 'opf.refinesTargetMissing';
 
-  /// `dc:date` ou `dcterms:modified` inválida ou sentinela do Calibre
-  /// (`0101-01-01`); fica só o texto, sem `value` (info).
+  /// Invalid `dc:date` or `dcterms:modified`, or a Calibre sentinel
+  /// (`0101-01-01`); only the text is kept, with no `value` (info).
   static const String opfDateInvalid = 'opf.dateInvalid';
 
-  /// Identificador rotulado como ISBN cujo valor não é um ISBN válido; o
-  /// esquema é deduzido do valor (info).
+  /// Identifier labelled as an ISBN whose value is not a valid ISBN;
+  /// the scheme is inferred from the value (info).
   static const String opfIsbnInvalid = 'opf.isbnInvalid';
 
-  /// `dc:language` inválido; sai de `languages`, o valor original vai na
-  /// mensagem (warning: afeta hifenização e fala).
+  /// Invalid `dc:language`; it is left out of `languages` and the
+  /// original value goes in the message (warning: affects hyphenation and
+  /// speech).
   static const String opfLanguageInvalid = 'opf.languageInvalid';
 
-  /// Nenhum `dc:language` válido; vale o `xml:lang` do `<package>` (info).
+  /// No valid `dc:language`; the `xml:lang` of `<package>` is used
+  /// (info).
   static const String opfLanguageFromPackage = 'opf.languageFromPackage';
 
-  /// Série do EPUB 3 e do Calibre com nomes ou posições divergentes; vale a
-  /// do EPUB 3 (info).
+  /// EPUB 3 and Calibre series with differing names or positions; the
+  /// EPUB 3 one wins (info).
   static const String opfSeriesConflict = 'opf.seriesConflict';
 
-  /// Mais de um item com `cover-image`; vale o primeiro (info).
+  /// More than one item with `cover-image`; the first wins (info).
   static const String coverMultiple = 'cover.multiple';
 
-  /// `<meta name="cover">` não aponta para nenhum item do manifest nem
-  /// entrada do zip; a cascata segue (info).
+  /// `<meta name="cover">` points to no manifest item or ZIP entry;
+  /// the cascade continues (info).
   static const String coverMetaUnresolved = 'cover.metaUnresolved';
 
-  /// `<meta name="cover">` aponta para um documento: ele é tratado como
-  /// página de capa, nunca como a capa (info).
+  /// `<meta name="cover">` points to a document: it is treated as
+  /// a cover page, never as the cover itself (info).
   static const String coverMetaPointsToDocument = 'cover.metaPointsToDocument';
 
-  /// Capa achada só por heurística (spine, página do spine ou nome do
-  /// arquivo), sem declaração do livro (info).
+  /// Cover found only by heuristics (spine, a spine page or the file
+  /// name), with no declaration in the book (info).
   static const String coverHeuristic = 'cover.heuristic';
 
-  /// O formato farejado nos bytes da capa difere do media type declarado;
-  /// vale o farejado (info).
+  /// The format sniffed from the cover bytes differs from the
+  /// declared media type; the sniffed one wins (info).
   static const String coverMediaTypeMismatch = 'cover.mediaTypeMismatch';
 
-  /// Candidato a capa inexistente, cifrado, grande demais, ilegível, que não
-  /// é imagem ou reprovado pelo filtro da heurística; o motivo vai na
-  /// mensagem e a cascata passa ao seguinte (info).
+  /// Cover candidate that is missing, encrypted, too large,
+  /// unreadable, not an image, or rejected by the heuristic filter; the
+  /// reason goes in the message and the cascade moves to the next one
+  /// (info).
   static const String coverUnreadable = 'cover.unreadable';
 
-  /// Nenhum candidato a capa (info).
+  /// No cover candidate (info).
   static const String coverNone = 'cover.none';
 
-  /// O teto de páginas de capa XHTML lidas foi atingido sem achar a capa
-  /// (info).
+  /// The cap on XHTML cover pages read was reached without finding a
+  /// cover (info).
   static const String coverPageLimit = 'cover.pageLimit';
 
-  /// O livro tem DRM: `readInfo` devolve os metadados, mas não procura a
-  /// capa (info).
+  /// The book has DRM: `readInfo` returns the metadata but does not look
+  /// for the cover (info).
   static const String coverDrm = 'cover.drm';
 
-  /// Documento de navegação (`nav.xhtml`) malformado; navegação ignorada
+  /// Malformed navigation document (`nav.xhtml`); navigation ignored
   /// (warning).
   static const String navInvalid = 'nav.invalid';
 
-  /// NCX malformado; navegação ignorada (warning).
+  /// Malformed NCX; navigation ignored (warning).
   static const String ncxInvalid = 'ncx.invalid';
 
-  /// Navegação aninhada além do limite de profundidade; ramo truncado
+  /// Navigation nested past the depth limit; branch truncated
   /// (warning).
   static const String navTooDeep = 'nav.tooDeep';
 
-  /// `encryption.xml` malformado ou entrada sem `Algorithm`/`URI`; entrada
-  /// ignorada (warning).
+  /// Malformed `encryption.xml`, or an entry without `Algorithm` or
+  /// `URI`; entry ignored (warning).
   static const String encryptionInvalid = 'encryption.invalid';
 
-  /// Arquivo `mimetype` ausente no zip (warning).
+  /// `mimetype` file missing from the ZIP (warning).
   static const String mimetypeMissing = 'container.mimetypeMissing';
 
-  /// Conteúdo de `mimetype` (aparado) diferente de `application/epub+zip`
+  /// `mimetype` content (trimmed) differs from `application/epub+zip`
   /// (warning).
   static const String mimetypeInvalid = 'container.mimetypeInvalid';
 
-  /// `mimetype` não é a primeira entrada do zip (info).
+  /// `mimetype` is not the first ZIP entry (info).
   static const String mimetypeNotFirst = 'container.mimetypeNotFirst';
 
-  /// `META-INF/container.xml` ausente, sem rootfile ou apontando para um
-  /// arquivo inexistente; usado o primeiro `.opf` do zip (warning).
+  /// `META-INF/container.xml` missing, without a rootfile, or pointing
+  /// to a file that does not exist; the first `.opf` in the ZIP is used
+  /// (warning).
   static const String containerMissing = 'container.containerMissing';
 
-  /// Recurso encontrado só ignorando a caixa do caminho (warning).
+  /// Resource found only by ignoring the case of its path (warning).
   static const String resourceCaseMismatch = 'resource.caseMismatch';
 
-  /// Fonte ofuscada que não pôde ser desofuscada; bytes crus devolvidos
-  /// (error).
+  /// Obfuscated font that could not be deobfuscated; the raw bytes
+  /// are returned (error).
   static const String fontDeobfuscationFailed = 'font.deobfuscationFailed';
 
-  /// Documento de navegação EPUB 3 ausente ou inválido; sumário lido do NCX
-  /// (info).
+  /// EPUB 3 navigation document missing or invalid; the table of
+  /// contents is read from the NCX (info).
   static const String navFallbackToNcx = 'nav.fallbackToNcx';
 
-  /// Nenhuma navegação utilizável; navegação vazia (warning).
+  /// No usable navigation; the navigation is empty (warning).
   static const String navMissing = 'nav.missing';
 
-  /// Comentários, instruções de processamento e doctype descartados do
-  /// documento; a mensagem traz a contagem de cada tipo (info).
+  /// Comments, processing instructions and doctype dropped from the
+  /// document; the message carries the count of each kind (info).
   static const String droppedNodes = 'document.droppedNodes';
 
-  /// Prefixo de namespace usado sem declaração; `epub:` cai no namespace
-  /// OPS, os demais num namespace "desconhecido" (info).
+  /// Namespace prefix used without a declaration; `epub:` falls back
+  /// to the OPS namespace and the others to an "unknown" namespace (info).
   static const String undeclaredPrefix = 'document.undeclaredPrefix';
 
-  /// Raiz sem declaração `xmlns` padrão: os elementos sem prefixo são
-  /// lidos no namespace XHTML (ou SVG, numa raiz `svg`), como se ele
-  /// estivesse declarado (info).
+  /// Root without a default `xmlns` declaration: unprefixed elements
+  /// are read in the XHTML namespace (or SVG, on an `svg` root), as if it
+  /// were declared (info).
   static const String impliedNamespace = 'document.impliedNamespace';
 
-  /// Declaração de namespace ilegal (`xmlns:p=""` ou `xmlns:="…"`),
-  /// ignorada (info).
+  /// Illegal namespace declaration (`xmlns:p=""` or `xmlns:="…"`),
+  /// ignored (info).
   static const String invalidNamespaceDeclaration =
       'document.invalidNamespaceDeclaration';
 
-  /// Documento malformado lido pelo modo tolerante (warning).
+  /// Malformed document read in lenient mode (warning).
   static const String recovered = 'document.recovered';
 
-  /// Fechamento sem abertura correspondente, descartado (warning).
+  /// End tag with no matching start tag, dropped (warning).
   static const String strayEndTag = 'document.strayEndTag';
 
-  /// Elemento sem fechamento, fechado implicitamente (warning).
+  /// Element with no end tag, closed implicitly (warning).
   static const String unclosedElement = 'document.unclosedElement';
 
-  /// Caractere que não inicia marcação válida (por exemplo um `<` solto no
-  /// texto), mantido como texto pelo modo tolerante (warning).
+  /// Character that does not start valid markup (for example a stray `<`
+  /// in text), kept as text by lenient mode (warning).
   static const String markupAsText = 'document.markupAsText';
 
-  /// Atributo repetido no mesmo elemento; vale o primeiro (info).
+  /// Attribute repeated on the same element; the first wins (info).
   static const String duplicateAttribute = 'document.duplicateAttribute';
 
-  /// Documento irrecuperável; vira um `<body>` vazio (error).
+  /// Unrecoverable document; it becomes an empty `<body>` (error).
   static const String unparseable = 'document.unparseable';
 
-  /// `<link>` ou `<style>` fora do `<head>`, coletado mesmo assim (info).
+  /// `<link>` or `<style>` outside `<head>`, collected anyway (info).
   static const String headInBody = 'document.headInBody';
 
-  /// `<link rel="stylesheet">` com href externo ou que escapa do zip;
-  /// ignorado (info).
+  /// `<link rel="stylesheet">` with an external href or one that
+  /// escapes the ZIP; ignored (info).
   static const String externalStyleSheet = 'document.externalStyleSheet';
 
-  /// Ponto de recuperação de erro na sintaxe CSS (declaração inválida, bloco
-  /// sem fechamento, aninhamento excessivo); o trecho é descartado (warning).
+  /// Error-recovery point in the CSS syntax (invalid declaration,
+  /// unclosed block, excessive nesting); the fragment is dropped (warning).
   static const String cssParseError = 'css.parseError';
 
-  /// Seletor fora do suportado (pseudo desconhecido, `:has`, `:is`,
-  /// `:nth-child(… of S)`...) ou malformado; a regra inteira é descartada
+  /// Unsupported selector (unknown pseudo-class, `:has`, `:is`,
+  /// `:nth-child(… of S)`...) or malformed; the whole rule is dropped
   /// (info).
   static const String cssUnsupportedSelector = 'css.unsupportedSelector';
 
-  /// Propriedade fora do escopo do motor; declaração ignorada (info).
+  /// Property outside the engine's scope; declaration ignored
+  /// (info).
   static const String cssUnsupportedProperty = 'css.unsupportedProperty';
 
-  /// Valor inválido para uma propriedade do escopo; declaração ignorada
+  /// Invalid value for an in-scope property; declaration ignored
   /// (info).
   static const String cssInvalidValue = 'css.invalidValue';
 
-  /// At-rule não suportada (`@keyframes`, `@layer`, `@page :first`...);
-  /// ignorada (info).
+  /// Unsupported at-rule (`@keyframes`, `@layer`, `@page :first`...);
+  /// ignored (info).
   static const String cssUnsupportedAtRule = 'css.unsupportedAtRule';
 
-  /// `@font-face` sem família ou sem fonte utilizável; regra descartada
+  /// `@font-face` with no family or no usable source; rule dropped
   /// (warning).
   static const String cssFontFaceInvalid = 'css.fontFaceInvalid';
 
-  /// `@import` que fecha um ciclo (a folha já está na cadeia de
-  /// importação); pulado (warning).
+  /// `@import` that closes a cycle (the style sheet is already in the
+  /// import chain); skipped (warning).
   static const String cssImportCycle = 'css.importCycle';
 
-  /// `@import` além do limite de profundidade (8) ou de quantidade por folha
-  /// raiz (64); pulado (warning).
+  /// `@import` beyond the depth limit (8) or the per-root-sheet count
+  /// limit (64); skipped (warning).
   static const String cssImportLimit = 'css.importLimit';
 
-  /// Folha de estilo (ligada ou importada) ausente do livro (warning).
+  /// Style sheet (linked or imported) missing from the book (warning).
   static const String cssMissingStyleSheet = 'css.missingStyleSheet';
 
-  /// Defeito interno (exceção inesperada) no casamento ou no `restyle`; o
-  /// documento cai para os estilos da folha padrão (error). Sinal de bug do
-  /// Galley.
+  /// Internal defect (unexpected exception) in matching or in
+  /// `restyle`; the document falls back to the default style sheet's
+  /// styles (error). Indicates a Galley bug.
   static const String cssInternalError = 'css.internalError';
 
-  /// Construção de layout fora do suportado (por exemplo `position`,
-  /// colunas, escrita vertical); o conteúdo segue no fluxo normal (info).
+  /// Unsupported layout construct (for example `position`, columns,
+  /// vertical writing); the content stays in normal flow (info).
   static const String layoutUnsupported = 'layout.unsupported';
 
-  /// Imagem ausente ou ilegível (tamanho desconhecido); vira uma caixa
-  /// substituta (warning).
+  /// Missing or unreadable image (unknown size); it becomes a
+  /// placeholder box (warning).
   static const String layoutImageUnreadable = 'layout.imageUnreadable';
 
-  /// Idioma sem padrões de hifenização disponíveis (ausentes ou com licença
-  /// que não permite redistribuir); texto sem hifenização (info).
+  /// Language with no hyphenation patterns available (missing, or
+  /// with a license that does not allow redistribution); text is not
+  /// hyphenated (info).
   static const String layoutHyphenationUnavailable =
       'layout.hyphenationUnavailable';
 
-  /// Conteúdo maior que a página que não pode ser fragmentado (imagem,
-  /// linha de tabela, bloco indivisível); cortado ou reduzido (info).
+  /// Content larger than the page that cannot be fragmented (image, table
+  /// row, indivisible block); clipped or scaled down (info).
   ///
-  /// Sempre `info`, como o `layout.contentLimited`: é o corte de último
-  /// recurso quando a página é menor que algo indivisível — depende do
-  /// tamanho da tela, não de defeito do livro (`warning` fica para recurso
-  /// ausente ou ilegível) — e a faixa cortada vai na `location`.
+  /// Always `info`, like `layout.contentLimited`: it is the last-resort cut
+  /// when the page is smaller than something indivisible. It depends on the
+  /// screen size, not on a defect in the book (`warning` is for missing or
+  /// unreadable resources), and the clipped range goes in the `location`.
   static const String layoutOversizedContent = 'layout.oversizedContent';
 
-  /// Margem, padding ou `border-spacing` que poriam conteúdo fora da área
-  /// foram limitados para ele caber; nada foi cortado (info). A `location`
-  /// aponta o nó.
+  /// Margin, padding or `border-spacing` that would put content
+  /// outside the area was clamped so it fits; nothing was clipped (info).
+  /// The `location` points to the node.
   static const String layoutContentLimited = 'layout.contentLimited';
 
-  /// Defeito interno (exceção inesperada) no layout de um capítulo; o
-  /// capítulo cai para o layout simples (blocos de texto sem estilo), como
-  /// no SP3/SP4 (spec §8.10); só fica com 0 páginas se nem o documento
-  /// puder ser obtido do provedor (error). Sinal de bug do Galley.
+  /// Internal defect (unexpected exception) in a chapter's layout; the
+  /// chapter falls back to the simple layout (unstyled text blocks) and has
+  /// 0 pages only if even the document cannot be obtained from the provider
+  /// (error). Indicates a Galley bug.
   static const String layoutInternalError = 'layout.internalError';
 
-  /// Fonte do livro que não pôde ser usada; vale o fallback (info).
+  /// Book font that could not be used; the fallback applies (info).
   static const String layoutFontUnusable = 'layout.fontUnusable';
 
-  /// Capítulo que o provedor não conseguiu entregar (ou item do spine sem
-  /// documento paginável); fica com 0 páginas (warning).
+  /// Chapter the provider could not deliver (or a spine item with no
+  /// paginable document); it has 0 pages (warning).
   static const String layoutChapterUnavailable = 'layout.chapterUnavailable';
 
-  /// Preferência de leitura inválida ou fora da faixa; vale o valor padrão
-  /// ou o limite mais próximo (warning).
+  /// Invalid or out-of-range reading preference; the default value or
+  /// the nearest limit applies (warning).
   static const String readerInvalidPreference = 'reader.invalidPreference';
 
-  /// A posição salva não corresponde ao conteúdo do capítulo (livro
-  /// alterado); o leitor reposiciona o mais perto possível (warning).
+  /// The saved position does not match the chapter content (the book
+  /// changed); the reader repositions as close as possible (warning).
   static const String readerPositionMismatch = 'reader.positionMismatch';
 
-  /// O worker de layout caiu e foi reiniciado; o trabalho em andamento é
-  /// refeito (warning).
+  /// The layout worker crashed and was restarted; the work in progress
+  /// is redone (warning).
   static const String readerWorkerRestarted = 'reader.workerRestarted';
 
-  /// O worker de layout caiu e não pôde ser recuperado (error).
+  /// The layout worker crashed and could not be recovered (error).
   static const String readerWorkerFailed = 'reader.workerFailed';
 
-  /// Falha ao pintar uma página; a página fica em branco (error). Sinal de
-  /// bug do Galley.
+  /// Painting a page failed; the page stays blank (error). Indicates a
+  /// Galley bug.
   static const String readerPaintFailed = 'reader.paintFailed';
 
-  /// Parágrafo justificado pintado alinhado ao início porque as quebras do
-  /// parágrafo de pintura divergiram das do layout (info).
+  /// Justified paragraph painted start-aligned because the line
+  /// breaks of the paint paragraph diverged from the layout's (info).
   static const String readerJustifyFallback = 'reader.justifyFallback';
 
-  /// Os hifenizadores de um idioma não puderam ser montados (por exemplo,
-  /// falta de memória no isolate); o capítulo sai sem hifenização
-  /// automática nesse idioma (warning).
+  /// A language's hyphenators could not be built (for example, the
+  /// isolate ran out of memory); the chapter is shown without automatic
+  /// hyphenation in that language (warning).
   static const String readerHyphenationUnavailable =
       'reader.hyphenationUnavailable';
 
-  /// Um trabalho do agendador do leitor (montagem dos parágrafos de
-  /// pintura, estimativa) lançou; ele sai da fila e o dono o agenda de novo
-  /// no próximo pedido (error). Sinal de bug do Galley.
+  /// A reader scheduler job (building paint paragraphs, estimating)
+  /// threw; it leaves the queue and its owner schedules it again on the next
+  /// request (error). Indicates a Galley bug.
   static const String readerLayoutFailed = 'reader.layoutFailed';
 
-  /// Link interno para um arquivo ou `id` inexistente; uma vez por alvo
-  /// (warning).
+  /// Internal link to a file or `id` that does not exist; reported
+  /// once per target (warning).
   static const String readingLinkTargetMissing = 'reading.linkTargetMissing';
 
-  /// Chamada semântica de nota sem alvo ou com extração vazia (warning).
+  /// Semantic note reference with no target or with empty extraction
+  /// (warning).
   static const String readingNoteUnresolved = 'reading.noteUnresolved';
 
-  /// Notas detectadas só pela heurística; uma vez por livro (info).
+  /// Notes detected only by heuristics; reported once per book (info).
   static const String readingNoteHeuristic = 'reading.noteHeuristic';
 
-  /// Posição de marcação ou de seleção que não cai em texto do capítulo,
-  /// ajustada ao próximo ponto visível; uma vez por marcação ou por
-  /// seleção (warning).
+  /// Highlight or selection position that does not fall in chapter
+  /// text, adjusted to the next visible point; reported once per highlight
+  /// or selection (warning).
   static const String readingPositionOutOfText = 'reading.positionOutOfText';
 
-  /// O cache de texto do livro no worker (busca) passou do teto: um
-  /// capítulo ficou fora e é refeito sob demanda; uma vez por livro, com o
-  /// `location` da raiz do primeiro capítulo que não coube (info).
+  /// The book's text cache in the worker (search) went over its cap:
+  /// a chapter was left out and is rebuilt on demand; reported once per
+  /// book, with the `location` of the root of the first chapter that did
+  /// not fit (info).
   static const String readingTextCacheLimited = 'reading.textCacheLimited';
 }

@@ -390,19 +390,21 @@ void requestPageImages(
   }
 }
 
-/// Geometria de uma página para as camadas do SP7 (coordenadas da página).
+/// Geometry of a page, in page coordinates, for [PageOverlay]s.
+///
+/// Experimental: this API may change in any release.
 @experimental
 abstract interface class PageGeometry {
-  /// Área de conteúdo (o recorte da pintura).
+  /// The content area (the painting clip).
   Rect get contentRect;
 
-  /// Onde a página começa no documento.
+  /// Where the page starts in the document.
   DocumentPosition get start;
 
-  /// A posição do documento sob [pagePoint], ou `null` (página sem texto).
+  /// The document position under [pagePoint], or `null` (page with no text).
   DocumentPosition? positionAt(Offset pagePoint);
 
-  /// As caixas do intervalo `[start, end)` do documento nesta página.
+  /// The boxes of the document range `[start, end)` on this page.
   List<Rect> rectsFor(DocumentPosition start, DocumentPosition end);
 }
 
@@ -434,22 +436,23 @@ final class _PageGeometry implements PageGeometry {
   ];
 }
 
-/// Camada pintada por baixo ou por cima do texto da página (destaques,
-/// seleção — SP7), nas coordenadas da página, sem refazer o layout nem
-/// regravar o `Picture`.
+/// A layer painted below or above the page text (highlights, selection), in
+/// page coordinates, without redoing the layout or re-recording the page.
+///
+/// Experimental: this API may change in any release.
 @experimental
 abstract class PageOverlay {
-  /// Cria a camada; [aboveText] põe por cima do `Picture` da página.
+  /// Creates the layer; [aboveText] paints it above the page text.
   const PageOverlay({this.aboveText = true});
 
-  /// Por cima (`true`) ou por baixo do texto.
+  /// Whether the layer is painted above (`true`) or below the text.
   final bool aboveText;
 
-  /// Pinta em [canvas] (origem no canto da página).
+  /// Paints on [canvas], whose origin is the page's top-left corner.
   void paint(Canvas canvas, Size pageSize, PageGeometry geometry);
 
-  /// Quando notifica, a página repinta (só as camadas e o `Picture`
-  /// guardado).
+  /// When it notifies, the page repaints (only the layers, not the recorded
+  /// page).
   Listenable? get repaint => null;
 }
 

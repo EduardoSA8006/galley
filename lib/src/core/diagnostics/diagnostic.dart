@@ -1,21 +1,21 @@
 import 'package:meta/meta.dart';
 
-/// Gravidade de um [Diagnostic].
+/// Severity of a [Diagnostic].
 enum DiagnosticSeverity {
-  /// Informação sem impacto na leitura.
+  /// Information with no impact on reading.
   info,
 
-  /// Problema recuperável; o conteúdo segue utilizável.
+  /// Recoverable problem; the content remains usable.
   warning,
 
-  /// Problema que degrada ou impede parte do conteúdo.
+  /// Problem that degrades or blocks part of the content.
   error,
 }
 
-/// Problema recuperável encontrado ao processar um EPUB.
+/// A recoverable problem found while processing an EPUB.
 @immutable
 final class Diagnostic {
-  /// Cria um diagnóstico.
+  /// Creates a diagnostic.
   const Diagnostic({
     required this.severity,
     required this.code,
@@ -23,16 +23,17 @@ final class Diagnostic {
     this.location,
   });
 
-  /// Gravidade do problema.
+  /// Severity of the problem.
   final DiagnosticSeverity severity;
 
-  /// Código estável (ver `DiagnosticCodes`).
+  /// Stable code (see `DiagnosticCodes`).
   final String code;
 
-  /// Descrição legível.
+  /// Human-readable description.
   final String message;
 
-  /// Onde ocorreu (caminho no EPUB, opcionalmente com detalhe).
+  /// Where it happened (a path inside the EPUB, optionally with detail);
+  /// `null` when there is no specific location.
   final String? location;
 
   @override
