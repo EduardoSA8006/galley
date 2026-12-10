@@ -224,10 +224,14 @@ pre:focus-visible {
    (a segunda escondida do leitor de tela) e anda metade da própria
    largura, então a emenda não salta. Cada lista fecha com um respiro
    igual ao vão entre páginas, para as metades terem a mesma largura. */
+/* Cobertura do loop: uma lista mede 4 × 14,5 + 16,25 + 5 × 1,5 = 81,75rem
+   e precisa ser mais larga que a janela, senão abre um vão no fim do ciclo.
+   A janela vai até 76rem (folga de 5,75rem); no celular, lista de
+   5 × 9,5 + 5 × 0,75 = 51,25rem para janela de até 45rem. */
 .pages {
   --pages-gap: 1.5rem;
   margin: 0 auto;
-  max-width: 80rem;
+  max-width: 76rem;
   height: 27rem;
   overflow: hidden;
   mask-image:
@@ -244,9 +248,49 @@ pre:focus-visible {
 @keyframes pages-run {
   to { transform: translateX(-50%); }
 }
-/* Pausa com foco dentro e, onde há ponteiro, sob ele (a página apontada
-   sobe parada). No toque não pausa: o toque deixaria o hover preso. */
-.pages:focus-within .pages-track { animation-play-state: paused; }
+/* Pausar e retomar: caixa de seleção (escondida, focável) antes da
+   fileira e rótulo visível depois dela, sobre o esmaecimento. Só CSS.
+   Onde há ponteiro, a fileira também pausa sob ele (ver o bloco de
+   hover); no toque, o controle é a pausa. */
+.pages-pause:checked ~ .pages .pages-track { animation-play-state: paused; }
+.pages-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: max-content;
+  min-height: 2.25rem;
+  margin: -2.75rem auto .5rem;
+  padding: .5rem .875rem .5rem .75rem;
+  color: var(--ink-soft);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: 600 .8125rem/1 var(--sans);
+  cursor: pointer;
+  transition: color .2s var(--ease-out), border-color .2s var(--ease-out);
+}
+.pages-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
+/* Ícone desenhado: duas barras (pausar) ou triângulo (retomar). */
+.pages-toggle::before {
+  content: "";
+  width: .625rem;
+  height: .75rem;
+  box-sizing: border-box;
+  border-inline: 3px solid currentColor;
+}
+.pages-pause:checked ~ .pages-toggle::before {
+  border: 0;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.pages-toggle-play,
+.pages-pause:checked ~ .pages-toggle .pages-toggle-pause { display: none; }
+.pages-pause:checked ~ .pages-toggle .pages-toggle-play { display: inline; }
+.pages-pause:focus-visible ~ .pages-toggle {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 .pages ul {
   list-style: none;
   margin: 0;
@@ -277,7 +321,7 @@ pre:focus-visible {
   .pages ul { padding-top: .875rem; }
   .meta { margin-bottom: 2.125rem; }
   .pages:hover .pages-track { animation-play-state: paused; }
-  .pages li:hover img {
+  .pages:not(.pages-still) li:hover img {
     transform: translateY(-.75rem);
     box-shadow: var(--page-shadow-up);
   }
@@ -560,6 +604,9 @@ pre:focus-visible {
   margin: 0 0 1rem;
   text-wrap: balance;
 }
+/* Títulos encostados embaixo: com um deles em duas linhas, o texto e as
+   ações das duas colunas seguem na mesma altura e colados ao título. */
+.not-found-langs :is(h1, h2) { align-self: end; }
 .not-found-langs p {
   margin: 0 0 1.75rem;
   color: var(--ink-soft);
@@ -569,6 +616,7 @@ pre:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  align-content: flex-start;
   gap: .75rem 1.5rem;
 }
 .not-found .pages { margin-top: 4.5rem; }
@@ -594,6 +642,7 @@ code { font: .9em/1.5 var(--mono); }
   /* No celular a fileira vira uma tira cortada pela borda da tela. */
   .pages {
     --pages-gap: .75rem;
+    max-width: 45rem;
     height: 19rem;
     margin: 0 -1rem;
   }
@@ -657,4 +706,6 @@ code { font: .9em/1.5 var(--mono); }
   .pages-track { width: auto; justify-content: center; }
   .pages ul { padding-right: 0; }
   .pages ul[aria-hidden] { display: none; }
+  /* Nada se move: sem controle de pausa (nem parada de foco invisível). */
+  .pages-pause, .pages-toggle { display: none; }
 }

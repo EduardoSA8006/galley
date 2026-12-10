@@ -12,7 +12,7 @@ import 'template_fill.dart';
 /// Página gerada: caminho relativo à saída e HTML.
 typedef LandingFile = ({String path, String html});
 
-/// Caminho, no site, da cópia de `tool/site/landing/assets/`.
+/// Caminho, no site, da cópia de `tool/site/landing/landing-assets/`.
 const String landingAssetsPrefix = '/landing-assets/';
 
 /// Pasta da landing, relativa à raiz do repositório.
@@ -257,10 +257,10 @@ String quickStartCode(Directory repoRoot) {
   return code;
 }
 
-/// Os arquivos de `tool/site/landing/assets/`, relativos a ela, em ordem;
+/// Os arquivos de `tool/site/landing/landing-assets/`, relativos a ela, em ordem;
 /// caminhos com segmento oculto (`.algo`) ficam de fora.
 List<String> landingAssets(Directory repoRoot) {
-  final dir = Directory('${repoRoot.path}/$landingDir/assets');
+  final dir = Directory('${repoRoot.path}/$landingDir/landing-assets');
   if (!dir.existsSync()) return const [];
   return [
       for (final entity in dir.listSync(recursive: true, followLinks: false))

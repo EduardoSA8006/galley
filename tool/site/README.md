@@ -95,7 +95,7 @@ implementado na Task 5 do plano da landing.)
 
 ## Imagens da vitrine
 
-As capturas de tela (WebP) em `assets/showcase/` são geradas por
+As capturas de tela (WebP) em `landing-assets/showcase/` são geradas por
 `tool/showcase` a partir do próprio leitor; ver o README daquela pasta. As
 fontes usadas na captura não são commitadas.
 

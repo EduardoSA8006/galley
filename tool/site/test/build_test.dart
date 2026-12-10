@@ -35,22 +35,22 @@ void main() {
   test(
     'as páginas e os arquivos do site existem nos caminhos da saída',
     () async {
-      // Material da impeccable na pasta da landing e dentro de assets/:
+      // Material da impeccable na pasta da landing e dentro de landing-assets/:
       // nada disso vai para a saída.
       for (final path in [
         'PRODUCT.md',
         'DESIGN.md',
         '.impeccable/config.json',
-        'assets/.impeccable/x.json',
+        'landing-assets/.impeccable/x.json',
       ]) {
         File('${repo.path}/tool/site/landing/$path')
           ..createSync(recursive: true)
           ..writeAsStringSync('{}');
       }
       final out = await build('out');
-      // assets/ listado do repositório de teste (nunca lista fixa), sem os
+      // landing-assets/ listado do repositório de teste (nunca lista fixa), sem os
       // caminhos com segmento oculto.
-      final assets = Directory('${repo.path}/tool/site/landing/assets');
+      final assets = Directory('${repo.path}/tool/site/landing/landing-assets');
       expect(
         files(out),
         [

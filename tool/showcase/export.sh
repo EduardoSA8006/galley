@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Renderiza as cenas de vitrine com o motor real do Galley e exporta cada
-# PNG como WebP para a landing (tool/site/landing/assets/showcase/), em
+# PNG como WebP para a landing (tool/site/landing/landing-assets/showcase/), em
 # tamanho cheio (800 px) e na metade (<nome>-400.webp, para o srcset).
 #
 # Uso: cd tool/showcase && ./export.sh
@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 out="${SHOWCASE_OUT:-build/showcase}"
-dest="../site/landing/assets/showcase"
+dest="../site/landing/landing-assets/showcase"
 # Teto de cada WebP: 150 KiB.
 max=$((150 * 1024))
 

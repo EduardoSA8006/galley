@@ -11,7 +11,7 @@ Scope: the package landing page, one template for both languages. Mode: Persuade
 Audience: Flutter developers evaluating EPUB reader packages, mostly on a desktop browser during
 development, some on a phone. Job: understand what Galley is and why it differs in seconds.
 Action: `flutter pub add galley` (copy) or open the documentation. Proof: real pages rendered by
-Galley (`assets/showcase`), the real quick start, the honest status line. Constraints: no
+Galley (`landing-assets/showcase`), the real quick start, the honest status line. Constraints: no
 performance claims or figures until `results.json` exists; works without JS (only `copy.js`);
 light and dark from `prefers-color-scheme`; no heavy mandatory web font.
 

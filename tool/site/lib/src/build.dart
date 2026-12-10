@@ -47,7 +47,7 @@ final md.ExtensionSet _extensions = md.ExtensionSet([
 /// (docs) e `tool/site/landing/` (ver [renderLanding]). Saída:
 /// `docs/<língua>/<guia>/index.html`, `docs/<língua>/index.html`,
 /// `docs/manifest.json`, `index.html`, `pt-BR/index.html`, `404.html`,
-/// `landing-assets/` (cópia de `tool/site/landing/assets/`), `CNAME` e
+/// `landing-assets/` (cópia de `tool/site/landing/landing-assets/`), `CNAME` e
 /// `logo/`.
 ///
 /// A landing é montada antes de tocar em [out]: erro nela → [StateError] e
@@ -100,7 +100,7 @@ Future<void> buildSite({
   for (final page in landing) {
     _write(out, page.path, page.html);
   }
-  final assetsDir = '${repoRoot.path}/$landingDir/assets';
+  final assetsDir = '${repoRoot.path}/$landingDir/landing-assets';
   for (final path in assets) {
     final target = File('${out.path}$landingAssetsPrefix$path')
       ..parent.createSync(recursive: true);

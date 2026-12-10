@@ -501,6 +501,60 @@ void main() {
     }
   });
 
+  test('carrossel com controle de pausa só em CSS, nas duas línguas', () {
+    final strings = readLandingStrings(_realRepo);
+    final out = pages(_realRepo);
+    for (final (path, lang) in [
+      ('index.html', 'en'),
+      ('pt-BR/index.html', 'pt-BR'),
+    ]) {
+      final html = out[path]!;
+      final pause = strings[lang]!['pause_label']!;
+      final resume = strings[lang]!['resume_label']!;
+      expect(pause, isNotEmpty);
+      expect(resume, isNotEmpty);
+      // A caixa vem antes da fileira (seletor de irmão `~`) e se nomeia
+      // pelo texto fixo de pausar.
+      const input =
+          '<input type="checkbox" id="pages-pause" '
+          'class="pages-pause visually-hidden" '
+          'aria-labelledby="pages-pause-name">';
+      expect(input.allMatches(html), hasLength(1), reason: path);
+      expect(
+        html.indexOf(input),
+        lessThan(html.indexOf('<div class="pages">')),
+        reason: path,
+      );
+      expect(
+        html,
+        contains(
+          '<label for="pages-pause" class="pages-toggle">'
+          '<span id="pages-pause-name" class="pages-toggle-pause">'
+          '$pause</span>'
+          '<span class="pages-toggle-play" aria-hidden="true">$resume</span>'
+          '</label>',
+        ),
+        reason: path,
+      );
+    }
+    expect(
+      strings['en']!['pause_label'],
+      isNot(strings['pt-BR']!['pause_label']),
+    );
+  });
+
+  test('404: imagens sem alt só na fileira decorativa ou ao lado do nome', () {
+    final html = pages(_realRepo)['404.html']!;
+    final still = RegExp(
+      r'<div class="pages pages-still" aria-hidden="true">[\s\S]*?</div>',
+    ).firstMatch(html)![0]!;
+    final rest = html.replaceFirst(still, '');
+    for (final m in RegExp(r'<img\b[^>]*>\n?(.*)').allMatches(rest)) {
+      if (!m[0]!.contains('alt=""')) continue;
+      expect(m[1], contains('>Galley</span>'), reason: m[0]);
+    }
+  });
+
   test('marca leva à página da língua; código rolável focável', () {
     final out = pages(repo);
     expect(out['index.html'], contains('<a class="brand" href="/">'));

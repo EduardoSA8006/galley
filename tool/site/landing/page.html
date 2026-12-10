@@ -54,6 +54,7 @@
 <a class="button" href="{{docs_href}}">{{docs_label}}</a>
 </div>
 <p class="meta">{{version_label}}: <strong>{{version}}</strong> · <a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a> · {{status_short_html}}</p>
+<input type="checkbox" id="pages-pause" class="pages-pause visually-hidden" aria-labelledby="pages-pause-name">
 <div class="pages">
 <div class="pages-track">
 <ul aria-label="{{showcase_label}}">
@@ -72,6 +73,7 @@
 </ul>
 </div>
 </div>
+<label for="pages-pause" class="pages-toggle"><span id="pages-pause-name" class="pages-toggle-pause">{{pause_label}}</span><span class="pages-toggle-play" aria-hidden="true">{{resume_label}}</span></label>
 </section>
 
 {{benchmarks}}
