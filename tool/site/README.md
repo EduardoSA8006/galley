@@ -22,9 +22,11 @@ Ficam em `tool/site/landing/`:
 - `not-found.html`: página 404.
 - `strings.json`: textos por língua, `{"en": {...}, "pt-BR": {...}}`. Chaves
   `^[a-z0-9_]+$`; o valor entra escapado, exceto chave terminada em `_html`.
-- `partials/*.html`: trechos reutilizados (afirmações, vídeo, avisos de
-  "em andamento") e o cabeçalho e o rodapé do site (`site-header.html`,
-  `site-footer.html`), comuns à landing e às docs.
+- `partials/*.html`: trechos reutilizados (`benchmarks`, `claim`, `video` e
+  seus avisos de "em andamento" `benchmarks-pending`, `video-pending`) e o
+  cabeçalho e o rodapé do site (`site-header.html`, `site-footer.html`),
+  comuns à landing e às docs.
+- `results.json`: resultados medidos (abaixo). Opcional.
 - `landing-assets/`: copiado para `/landing-assets/`: `site.css` (fontes,
   cores, cabeçalho, rodapé e botão de copiar, comuns à landing e às docs),
   `landing.css`, `docs.css`, `copy.js`, fontes e capturas. Só isso vai para a
@@ -34,7 +36,6 @@ As docs usam `tool/site/template.html`: o mesmo cabeçalho e rodapé da landing
 (a troca de língua leva ao mesmo guia na outra língua), `site.css` +
 `docs.css` e `copy.js`, que acrescenta o botão de copiar aos blocos de código.
 O `<main>` é o Markdown renderizado, sem nada do molde.
-- `results.json`: resultados medidos (abaixo). Opcional.
 
 A landing não faz requisição a terceiros: sem fonte web, CDN, badge ou
 analytics.
@@ -98,14 +99,15 @@ Baixa `mp4`, `webm` e `poster` do `results.json`, confere o `sha256` e grava
 em caminhos fixos no site: `/media/side-by-side.mp4`,
 `/media/side-by-side.webm` e `/media/poster.<ext>` (`ext` tirada da URL do
 poster). Sha divergente é erro. Roda no `site.yml` antes do upload e no job
-`docs` do `ci.yml`, para um hash errado quebrar já no PR. (Subcomando
-implementado na Task 5 do plano da landing.)
+`docs` do `ci.yml`, para um hash errado quebrar já no PR. `--repo <raiz>`
+indica a raiz do repositório (padrão: `../..`).
 
 ## Imagens da vitrine
 
 As capturas de tela (WebP) em `landing-assets/showcase/` são geradas por
-`tool/showcase` a partir do próprio leitor; ver o README daquela pasta. As
-fontes usadas na captura não são commitadas.
+`tool/showcase` (`./export.sh`, que precisa de Flutter e `cwebp`) a partir do
+próprio leitor. As fontes usadas na captura não são commitadas. Os defeitos do
+motor que a vitrine contorna estão em `docs/PENDENCIAS.md`.
 
 ## Testes
 
