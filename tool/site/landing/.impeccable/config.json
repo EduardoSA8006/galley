@@ -1,21 +1,3 @@
 {
-  "buildPath": "code",
-  "detector": {
-    "ignoreRules": [],
-    "ignoreFiles": [],
-    "ignoreValues": [
-      {
-        "rule": "overused-font",
-        "value": "geist",
-        "createdAt": "2026-12-10T01:03:30.758Z",
-        "reason": "user chose direction D (Geist + Geist Mono) on 2026-12-09"
-      },
-      {
-        "rule": "overused-font",
-        "value": "geist mono",
-        "createdAt": "2026-12-10T01:03:30.768Z",
-        "reason": "user chose direction D (Geist + Geist Mono) on 2026-12-09"
-      }
-    ]
-  }
+  "buildPath": "code"
 }
