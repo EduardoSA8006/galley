@@ -4,33 +4,17 @@
 // leitor cai sob o `LayoutBuilder` dele, que adia a reconstrução com um
 // callback de quadro; com a ociosa seguinte na fila de tarefas do Flutter,
 // a fila girava a tempo zero até o quadro, e `pump` não voltava.
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 
 import '../../../support/reader_fixture.dart';
-
-/// Recusas de tarefa a partir das quais a estratégia cede (o teste falha
-/// pela contagem em vez de travar).
-const int _kSpinCap = 1000;
+import '../../../support/spin_guard.dart';
 
 void main() {
   testWidgets('abrir, buscar e pump no tempo falso: sem laço na fila de '
       'tarefas', (tester) async {
-    final binding = SchedulerBinding.instance;
-    var refusals = 0;
-    binding.schedulingStrategy =
-        ({required int priority, required SchedulerBinding scheduler}) {
-          if (defaultSchedulingStrategy(
-            priority: priority,
-            scheduler: scheduler,
-          )) {
-            return true;
-          }
-          return ++refusals >= _kSpinCap;
-        };
-    addTearDown(() => binding.schedulingStrategy = defaultSchedulingStrategy);
+    final spin = SpinGuard();
     tester.view
       ..physicalSize = const Size(400, 640)
       ..devicePixelRatio = 1;
@@ -71,7 +55,11 @@ void main() {
     }
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
-    expect(refusals, lessThan(_kSpinCap), reason: 'laço na fila de tarefas');
+    expect(
+      spin.refusals,
+      lessThan(kSpinCap),
+      reason: 'laço na fila de tarefas',
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();

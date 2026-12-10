@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/reader/data/scheduler_frame_driver.dart';
 import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
+import '../../../support/spin_guard.dart';
+
 void main() {
   testWidgets('urgente: uma fatia por quadro, até completar com false', (
     tester,
@@ -157,7 +159,7 @@ void main() {
       'setState sob LayoutBuilder numa fatia ociosa: sem laço, uma fatia '
       'por quadro até acabar',
       (tester) async {
-        final spin = _SpinGuard();
+        final spin = SpinGuard();
         final counter = GlobalKey<_CounterState>();
         await tester.pumpWidget(
           LayoutBuilder(builder: (_, _) => _Counter(key: counter)),
@@ -171,7 +173,7 @@ void main() {
           return runs < 3;
         });
         await tester.pump(const Duration(milliseconds: 16));
-        expect(spin.refusals, lessThan(_kSpinCap), reason: 'laço na fila');
+        expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
         expect(runs, 1, reason: 'a fatia pediu quadro: a seguinte espera');
         await tester.pump(const Duration(milliseconds: 16));
         await tester.pump(const Duration(milliseconds: 16));
@@ -182,29 +184,29 @@ void main() {
           1 + 3,
           reason: 'a inicial e uma por fatia',
         );
-        expect(spin.refusals, lessThan(_kSpinCap));
+        expect(spin.refusals, lessThan(kSpinCap));
       },
     );
 
     testWidgets('callback de quadro pendente: espera o quadro e segue', (
       tester,
     ) async {
-      final spin = _SpinGuard();
+      final spin = SpinGuard();
       final driver = SchedulerFrameDriver();
       addTearDown(driver.cancel);
       var runs = 0;
       SchedulerBinding.instance.scheduleFrameCallback((_) {});
       driver.idle((_) async => ++runs < 2);
       await tester.pump(const Duration(milliseconds: 16));
-      expect(spin.refusals, lessThan(_kSpinCap), reason: 'laço na fila');
+      expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
       await tester.idle();
       expect(runs, 2, reason: 'depois do quadro, a ociosa volta');
-      expect(spin.refusals, lessThan(_kSpinCap));
+      expect(spin.refusals, lessThan(kSpinCap));
     });
 
     testWidgets('animação em curso: nenhuma fatia ociosa nem laço; volta '
         'depois dela', (tester) async {
-      final spin = _SpinGuard();
+      final spin = SpinGuard();
       final ticker = Ticker((_) {});
       addTearDown(ticker.dispose);
       unawaited(ticker.start());
@@ -216,7 +218,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(runs, 0, reason: 'a animação tem a vez');
-      expect(spin.refusals, lessThan(_kSpinCap), reason: 'laço na fila');
+      expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
       ticker.stop();
       await tester.pump(const Duration(milliseconds: 16));
       await tester.idle();
@@ -234,7 +236,7 @@ void main() {
             ({required int priority, required SchedulerBinding scheduler}) {
               if (priority >= Priority.animation.value || allow) return true;
               // Corta o laço de hoje (senão `pump` não volta).
-              return ++asked >= _kSpinCap;
+              return ++asked >= kSpinCap;
             };
         addTearDown(
           () => binding.schedulingStrategy = defaultSchedulingStrategy,
@@ -256,7 +258,7 @@ void main() {
     testWidgets('cancel durante a espera do quadro: nada roda depois', (
       tester,
     ) async {
-      final spin = _SpinGuard();
+      final spin = SpinGuard();
       final driver = SchedulerFrameDriver();
       var runs = 0;
       SchedulerBinding.instance.scheduleFrameCallback((_) {});
@@ -266,7 +268,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await tester.idle();
       expect(runs, 0);
-      expect(spin.refusals, lessThan(_kSpinCap));
+      expect(spin.refusals, lessThan(kSpinCap));
     });
 
     testWidgets('cancel durante a espera por estratégia: nenhum timer fica', (
@@ -277,7 +279,7 @@ void main() {
       binding.schedulingStrategy = ({
         required int priority,
         required SchedulerBinding scheduler,
-      }) => priority >= Priority.animation.value || ++asked >= _kSpinCap;
+      }) => priority >= Priority.animation.value || ++asked >= kSpinCap;
       addTearDown(() => binding.schedulingStrategy = defaultSchedulingStrategy);
       final driver = SchedulerFrameDriver();
       var runs = 0;
@@ -292,7 +294,7 @@ void main() {
 
     testWidgets('urgente chega enquanto a ociosa espera o quadro: a urgente '
         'roda no quadro e a ociosa depois', (tester) async {
-      final spin = _SpinGuard();
+      final spin = SpinGuard();
       final driver = SchedulerFrameDriver();
       addTearDown(driver.cancel);
       final order = <String>[];
@@ -309,12 +311,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await tester.idle();
       expect(order, ['urgente', 'ociosa']);
-      expect(spin.refusals, lessThan(_kSpinCap));
+      expect(spin.refusals, lessThan(kSpinCap));
     });
 
     testWidgets('fatia que espera um Future (o worker) enquanto um quadro '
         'é pedido: a seguinte espera o quadro, sem laço', (tester) async {
-      final spin = _SpinGuard();
+      final spin = SpinGuard();
       final driver = SchedulerFrameDriver();
       addTearDown(driver.cancel);
       final gate = Completer<void>();
@@ -329,11 +331,58 @@ void main() {
       SchedulerBinding.instance.scheduleFrameCallback((_) {});
       gate.complete();
       await tester.idle();
-      expect(spin.refusals, lessThan(_kSpinCap), reason: 'laço na fila');
+      expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
       expect(runs, 1, reason: 'quadro pendente: a seguinte espera');
       await tester.pump(const Duration(milliseconds: 16));
       await tester.idle();
       expect(runs, 3);
+    });
+
+    testWidgets('binding travado (aquecimento, reassemble): a ociosa espera '
+        'o destravamento', (tester) async {
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      final release = Completer<void>();
+      // O `lockEvents` do `scheduleWarmUpFrame` e do `reassemble`.
+      // ignore: invalid_use_of_protected_member
+      final locked = tester.binding.lockEvents(() => release.future);
+      var runs = 0;
+      driver.idle((_) async => ++runs < 2);
+      await tester.idle();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(runs, 0, reason: 'binding travado: nenhuma fatia');
+      release.complete();
+      await locked;
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.idle();
+      expect(runs, 2);
+    });
+
+    testWidgets('app oculto com Ticker vivo (estratégia padrão): a ociosa '
+        'espera os quadros voltarem, sem tentar a cada 16 ms', (tester) async {
+      final spin = SpinGuard();
+      final binding = tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      expect(binding.framesEnabled, isFalse);
+      final ticker = Ticker((_) {});
+      addTearDown(ticker.dispose);
+      unawaited(ticker.start());
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      var runs = 0;
+      driver.idle((_) async => ++runs < 2);
+      await tester.idle();
+      await tester.binding.delayed(const Duration(seconds: 1));
+      expect(runs, 0, reason: 'Ticker vivo: a ociosa não roda');
+      expect(spin.refusals, lessThan(5), reason: 'sem sondar a 60 Hz');
+      ticker.stop();
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.idle();
+      expect(runs, 2, reason: 'quadros de volta: a ociosa retoma');
     });
 
     testWidgets('terminada a ociosa, nada fica agendado', (tester) async {
@@ -348,32 +397,6 @@ void main() {
       expect(runs, 2);
     });
   });
-}
-
-/// Tentativas recusadas a partir das quais o [_SpinGuard] cede (corta o
-/// laço da fila de tarefas, que no relógio falso não acaba).
-const int _kSpinCap = 1000;
-
-/// Troca a estratégia de agendamento pela padrão contando as recusas de
-/// tarefas; com [_kSpinCap] recusas, passa a aceitar (o teste falha pela
-/// contagem em vez de travar).
-final class _SpinGuard {
-  _SpinGuard() {
-    final binding = SchedulerBinding.instance;
-    binding.schedulingStrategy =
-        ({required int priority, required SchedulerBinding scheduler}) {
-          if (defaultSchedulingStrategy(
-            priority: priority,
-            scheduler: scheduler,
-          )) {
-            return true;
-          }
-          return ++refusals >= _kSpinCap;
-        };
-    addTearDown(() => binding.schedulingStrategy = defaultSchedulingStrategy);
-  }
-
-  int refusals = 0;
 }
 
 /// Conta as próprias construções; [bump] pede outra.

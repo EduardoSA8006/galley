@@ -11,15 +11,16 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
 /// Fatias urgentes depois de cada quadro (`addPostFrameCallback` +
 /// `scheduleFrame`, uma por quadro) e ociosas por um `Timer.run` próprio,
-/// sem pedir quadro, só quando a `schedulingStrategy` do binding aceita
-/// `Priority.idle` e não há quadro pedido.
+/// sem pedir quadro, só com o binding destravado, sem quadro pedido e com a
+/// `schedulingStrategy` dele aceitando `Priority.idle`.
 ///
 /// Não usa `scheduleTask`: com um callback de quadro pendente (um `Ticker`,
 /// ou o `LayoutBuilder` que adia a reconstrução pedida fora do quadro) a
 /// estratégia padrão recusa tarefas ociosas, e a fila do `SchedulerBinding`
 /// tenta de novo com `Timer.run` até o próximo quadro — um laço ocupado (no
 /// relógio falso dos testes, `pump` não volta). Aqui a ociosa recusada
-/// espera o quadro (`addPostFrameCallback`) ou, sem quadro pedido,
+/// espera o quadro (`addPostFrameCallback`; com os quadros desligados, a
+/// volta deles) ou, com o binding travado ou sem quadro a esperar,
 /// [kIdleRetry].
 ///
 /// Uma fatia por vez: a próxima só é agendada quando o `Future` da anterior
@@ -41,11 +42,12 @@ final class SchedulerFrameDriver implements FrameDriver {
   bool _frameRequested = false;
   bool _taskRequested = false;
 
-  /// A nova tentativa de uma ociosa recusada sem quadro pedido.
+  /// A nova tentativa de uma ociosa adiada por [kIdleRetry].
   Timer? _retry;
 
-  /// Espera de uma ociosa recusada pela `schedulingStrategy` sem quadro
-  /// pedido (estratégia do app, ou callback de quadro que não pede quadro).
+  /// Espera de uma ociosa com o binding travado, ou recusada pela
+  /// `schedulingStrategy` sem quadro a esperar (estratégia do app, ou
+  /// callback de quadro que não pede quadro).
   static const Duration kIdleRetry = Duration(milliseconds: 16);
 
   /// Conta os [cancel]: um callback agendado antes não roda nada.
@@ -123,33 +125,58 @@ final class SchedulerFrameDriver implements FrameDriver {
       _kick();
       return;
     }
+    // Binding travado (quadro de aquecimento, `reassemble`): a fila do
+    // Flutter também não roda tarefas; tenta de novo depois de uma espera.
+    // ignore: invalid_use_of_protected_member
+    if (_binding.locked) {
+      _retryLater(generation);
+      return;
+    }
     // Quadro a caminho (também o de um callback de quadro pendente, que faz
     // a estratégia recusar a ociosa): cede (nada de duas fatias no mesmo
     // quadro) e volta depois dele.
     if (_binding.hasScheduledFrame) {
-      _taskRequested = true;
-      _binding.addPostFrameCallback((_) {
-        if (generation != _generation) return;
-        _taskRequested = false;
-        _kick();
-      });
+      _afterFrame(generation);
       return;
     }
-    // Recusada sem quadro pedido: tenta de novo depois de uma espera.
     if (!_binding.schedulingStrategy(
       priority: Priority.idle.value,
       scheduler: _binding,
     )) {
-      _taskRequested = true;
-      _retry = Timer(kIdleRetry, () {
-        _retry = null;
-        if (generation != _generation) return;
-        _taskRequested = false;
-        _kick();
-      });
+      // Quadros desligados (app oculto ou pausado) com um callback de quadro
+      // pendente: espera os quadros voltarem (religá-los pede um quadro),
+      // sem sondar.
+      if (!_binding.framesEnabled) {
+        _afterFrame(generation);
+      } else {
+        // Recusada sem quadro pedido (estratégia do app, ou callback que não
+        // pede quadro): tenta de novo depois de uma espera.
+        _retryLater(generation);
+      }
       return;
     }
     _start(urgent: false);
+  }
+
+  /// Volta a [_kick] depois do próximo quadro.
+  void _afterFrame(int generation) {
+    _taskRequested = true;
+    _binding.addPostFrameCallback((_) {
+      if (generation != _generation) return;
+      _taskRequested = false;
+      _kick();
+    });
+  }
+
+  /// Volta a [_kick] depois de [kIdleRetry].
+  void _retryLater(int generation) {
+    _taskRequested = true;
+    _retry = Timer(kIdleRetry, () {
+      _retry = null;
+      if (generation != _generation) return;
+      _taskRequested = false;
+      _kick();
+    });
   }
 
   void _start({required bool urgent}) {
