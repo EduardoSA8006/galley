@@ -6,16 +6,37 @@
 <title>Page not found · Galley</title>
 <meta name="robots" content="noindex">
 <link rel="icon" href="/logo/galley-logo.svg" type="image/svg+xml">
+<link rel="preload" href="/landing-assets/fonts/galley-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/landing-assets/landing.css">
 </head>
 <body>
+<header class="site-header">
+<a class="brand" href="/">
+<img src="/logo/galley-logo.svg" alt="" width="28" height="28">
+<span class="brand-name">Galley</span>
+</a>
+</header>
 <main class="not-found">
-<img class="logo" src="/logo/galley-logo.svg" alt="Galley logo" width="96" height="96">
+<div class="not-found-langs">
+<section>
 <h1>Page not found</h1>
-<p>This page does not exist. Go to the <a href="/">home page</a> or the <a href="/docs/en/">documentation</a>.</p>
-<div lang="pt-BR">
+<p>This page does not exist or has moved.</p>
+<p class="not-found-links"><a class="button" href="/">Go to the home page</a> <a class="more" href="/docs/en/">Read the documentation</a></p>
+</section>
+<section lang="pt-BR">
 <h2>Página não encontrada</h2>
-<p>Esta página não existe. Vá para a <a href="/pt-BR/">página inicial</a> ou a <a href="/docs/pt-BR/">documentação</a>.</p>
+<p>Esta página não existe ou mudou de endereço.</p>
+<p class="not-found-links"><a class="button" href="/pt-BR/">Ir para a página inicial</a> <a class="more" href="/docs/pt-BR/">Ler a documentação</a></p>
+</section>
+</div>
+<div class="pages pages-still" aria-hidden="true">
+<ul>
+<li><img src="/landing-assets/showcase/arabic-rtl.webp" srcset="/landing-assets/showcase/arabic-rtl-400.webp 400w, /landing-assets/showcase/arabic-rtl.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/latin-hyphenation.webp" srcset="/landing-assets/showcase/latin-hyphenation-400.webp 400w, /landing-assets/showcase/latin-hyphenation.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/cjk-ruby.webp" srcset="/landing-assets/showcase/cjk-ruby-400.webp 400w, /landing-assets/showcase/cjk-ruby.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/dark-theme.webp" srcset="/landing-assets/showcase/dark-theme-400.webp 400w, /landing-assets/showcase/dark-theme.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/hebrew-rtl.webp" srcset="/landing-assets/showcase/hebrew-rtl-400.webp 400w, /landing-assets/showcase/hebrew-rtl.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+</ul>
 </div>
 </main>
 </body>

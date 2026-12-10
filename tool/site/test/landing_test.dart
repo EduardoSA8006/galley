@@ -44,7 +44,7 @@ void main() {
   /// Conteúdo do bloco de código do quick start, ainda escapado.
   String quickStartBlock(String html) {
     final blocks = RegExp(
-      r'<pre><code class="language-dart">([\s\S]*?)</code></pre>',
+      r'<pre\b[^>]*><code class="language-dart">([\s\S]*?)</code></pre>',
     ).allMatches(html).toList();
     expect(blocks, hasLength(1));
     return blocks.single[1]!;
@@ -321,7 +321,7 @@ void main() {
         final html = File('${out.path}/$path').readAsStringSync();
         for (final m in RegExp(r'<img\b[^>]*>').allMatches(html)) {
           final tag = m[0]!;
-          expect(tag, matches(RegExp(r'\balt="[^"]+"')), reason: tag);
+          expect(tag, matches(RegExp(r'\balt="')), reason: tag);
           expect(tag, matches(RegExp(r'\bwidth="\d+"')), reason: tag);
           expect(tag, matches(RegExp(r'\bheight="\d+"')), reason: tag);
         }
@@ -330,6 +330,10 @@ void main() {
             r'\b(?:src|href)="(/landing-assets/[^"]*)"',
           ).allMatches(html))
             m[1]!,
+          // Candidatos do srcset (variantes de 400 px da vitrine).
+          for (final m in RegExp(r'\bsrcset="([^"]*)"').allMatches(html))
+            for (final candidate in m[1]!.split(','))
+              candidate.trim().split(' ').first,
         ];
         expect(refs, isNotEmpty, reason: path);
         for (final ref in refs) {
@@ -457,6 +461,61 @@ void main() {
     expect(html, isNot(contains('<a class="brand" href="/">Galley</a>')));
     expect(template, contains('<a class="brand" href="/">Galley</a>'));
     expect(html, isNot(contains('{{')));
+  });
+
+  test('fileira do hero em carrossel: a cópia é decorativa', () {
+    List<String> attr(String html, String name) => [
+      for (final m in RegExp(r'<img\b[^>]*>').allMatches(html))
+        RegExp('\\b$name="([^"]*)"').firstMatch(m[0]!)![1]!,
+    ];
+    for (final html in pages(_realRepo).entries.take(2).map((e) => e.value)) {
+      final track = RegExp(r'<div class="pages-track">([\s\S]*?)</div>')
+          .firstMatch(html)![1]!;
+      final lists = RegExp(r'<ul\b([^>]*)>([\s\S]*?)</ul>')
+          .allMatches(track)
+          .toList();
+      expect(lists, hasLength(2));
+      final (first, copy) = (lists[0], lists[1]);
+      expect(first[1], contains('aria-label="'));
+      expect(first[1], isNot(contains('aria-hidden')));
+      expect(copy[1], ' aria-hidden="true"');
+      // Mesmas páginas, na mesma ordem, para a emenda não saltar.
+      expect(attr(copy[2]!, 'src'), attr(first[2]!, 'src'));
+      final heroAlts = attr(first[2]!, 'alt');
+      expect(heroAlts, everyElement(isNotEmpty));
+      expect(heroAlts.toSet(), hasLength(heroAlts.length));
+      expect(attr(copy[2]!, 'alt'), everyElement(isEmpty));
+      // A galeria descreve as mesmas páginas com outro texto.
+      final gallery = RegExp(r'<ul class="gallery">([\s\S]*?)</ul>')
+          .firstMatch(html)![1]!;
+      final galleryAlts = attr(gallery, 'alt');
+      expect(galleryAlts, everyElement(isNotEmpty));
+      expect(galleryAlts.toSet().intersection(heroAlts.toSet()), isEmpty);
+      // Fora a cópia, alt vazio só no logo ao lado do nome "Galley".
+      final rest = html.replaceFirst(copy[0]!, '');
+      for (final m in RegExp(
+        r'<img\b[^>]*\balt=""[^>]*>\n(.*)',
+      ).allMatches(rest)) {
+        expect(m[1], contains('>Galley</span>'), reason: m[0]);
+      }
+    }
+  });
+
+  test('marca leva à página da língua; código rolável focável', () {
+    final out = pages(repo);
+    expect(out['index.html'], contains('<a class="brand" href="/">'));
+    expect(
+      out['pt-BR/index.html'],
+      contains('<a class="brand" href="/pt-BR/">'),
+    );
+    for (final html in [out['index.html']!, out['pt-BR/index.html']!]) {
+      expect(
+        html,
+        contains(
+          RegExp(r'<pre tabindex="0" role="region" aria-label="[^"]+">'),
+        ),
+      );
+    }
   });
 
   group('fillTemplate', () {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Renderiza as cenas de vitrine com o motor real do Galley e exporta cada
-# PNG como WebP para a landing (tool/site/landing/assets/showcase/).
+# PNG como WebP para a landing (tool/site/landing/assets/showcase/), em
+# tamanho cheio (800 px) e na metade (<nome>-400.webp, para o srcset).
 #
 # Uso: cd tool/showcase && ./export.sh
 # Ambiente: SHOWCASE_FONTS (padrão /usr/share/fonts), SHOWCASE_OUT (padrão
@@ -32,6 +33,8 @@ for png in "${pngs[@]}"; do
   name="$(basename "$png" .png)"
   webp="$dest/$name.webp"
   cwebp -quiet -q 82 -m 6 "$png" -o "$webp"
+  # Metade da largura, para o srcset da landing (celular e telas 1x).
+  cwebp -quiet -q 82 -m 6 -resize 400 0 "$png" -o "$dest/$name-400.webp"
   size=$(stat -c %s "$webp")
   printf '%-22s %7d bytes\n' "$name.webp" "$size"
   if [ "$size" -gt "$max" ]; then

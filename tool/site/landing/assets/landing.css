@@ -35,8 +35,8 @@
   --ribbon: #c62828;
   --selection: #cdeefe;
   --page-line: #dce7f0;
-  --page-shadow: 0 1.25rem 2.5rem rgb(2 86 155 / .12);
-  --page-shadow-up: 0 1.75rem 3.25rem rgb(2 86 155 / .2);
+  --page-shadow: 0 1.25rem 2.5rem rgb(15 27 42 / .1);
+  --page-shadow-up: 0 1.75rem 3.25rem rgb(15 27 42 / .16);
   --sans: "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Galley Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(.16, 1, .3, 1);
@@ -77,6 +77,11 @@ a:focus-visible, button:focus-visible {
   outline-offset: 3px;
   border-radius: 6px;
 }
+pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.nowrap { white-space: nowrap; }
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -98,6 +103,8 @@ a:focus-visible, button:focus-visible {
   gap: .75rem 2rem;
 }
 .brand {
+  color: inherit;
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   gap: .625rem;
@@ -213,22 +220,40 @@ a:focus-visible, button:focus-visible {
 .meta strong { color: var(--ink); }
 
 /* Fileira de páginas reais, escalonada, saindo pela dobra e cortada
-   pelas laterais. */
+   pelas laterais. Gira devagar, em loop: a faixa leva a lista duas vezes
+   (a segunda escondida do leitor de tela) e anda metade da própria
+   largura, então a emenda não salta. Cada lista fecha com um respiro
+   igual ao vão entre páginas, para as metades terem a mesma largura. */
 .pages {
-  list-style: none;
+  --pages-gap: 1.5rem;
   margin: 0 auto;
-  padding: 0 0 2.5rem;
-  max-width: 70rem;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  gap: 1.5rem;
+  max-width: 80rem;
   height: 27rem;
   overflow: hidden;
   mask-image:
     linear-gradient(#000 68%, transparent),
-    linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+    linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
   mask-composite: intersect;
+}
+.pages-track {
+  display: flex;
+  width: max-content;
+  animation: pages-run 90s linear infinite;
+  will-change: transform;
+}
+@keyframes pages-run {
+  to { transform: translateX(-50%); }
+}
+/* Pausa com foco dentro e, onde há ponteiro, sob ele (a página apontada
+   sobe parada). No toque não pausa: o toque deixaria o hover preso. */
+.pages:focus-within .pages-track { animation-play-state: paused; }
+.pages ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--pages-gap) 2.5rem 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pages-gap);
 }
 .pages li {
   flex: 0 0 14.5rem;
@@ -247,6 +272,11 @@ a:focus-visible, button:focus-visible {
 }
 /* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
 @media (hover: hover) and (pointer: fine) {
+  /* Folga no topo para a página erguida não ser cortada pela fileira; a
+     margem do status cede o mesmo tanto e as páginas não descem. */
+  .pages ul { padding-top: .875rem; }
+  .meta { margin-bottom: 2.125rem; }
+  .pages:hover .pages-track { animation-play-state: paused; }
   .pages li:hover img {
     transform: translateY(-.75rem);
     box-shadow: var(--page-shadow-up);
@@ -497,14 +527,52 @@ a:focus-visible, button:focus-visible {
   text-decoration: underline;
 }
 
-/* Página 404 (molde próprio, mesma identidade). */
+/* Página 404 (molde próprio, mesma identidade): a mensagem nas duas
+   línguas, lado a lado e com o mesmo peso, e a fileira de páginas parada. */
 .not-found {
-  max-width: 46rem;
-  margin: 0 auto;
-  padding: 0 1.25rem 4rem;
+  padding: 4.5rem 2rem 0;
+  overflow: hidden;
 }
-.not-found h2 { line-height: 1.25; margin: 2rem 0 .75rem; }
-.logo { display: block; margin-top: 2rem; }
+.not-found-langs {
+  max-width: 60rem;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem 4rem;
+}
+/* Subgrade: título, texto e ações alinhados entre as duas línguas. */
+.not-found-langs section {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  align-content: start;
+}
+.not-found-langs section + section {
+  border-left: 1px solid var(--line);
+  padding-left: 4rem;
+}
+.not-found h1, .not-found h2 {
+  font-size: clamp(2rem, 1.3rem + 2.4vw, 3rem);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -.025em;
+  margin: 0 0 1rem;
+  text-wrap: balance;
+}
+.not-found-langs p {
+  margin: 0 0 1.75rem;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+.not-found-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1.5rem;
+}
+.not-found .pages { margin-top: 4.5rem; }
+.pages-still ul { justify-content: center; padding-right: 0; }
 code { font: .9em/1.5 var(--mono); }
 
 @media (max-width: 64rem) {
@@ -525,12 +593,11 @@ code { font: .9em/1.5 var(--mono); }
   .meta { margin-bottom: 2rem; }
   /* No celular a fileira vira uma tira cortada pela borda da tela. */
   .pages {
-    justify-content: flex-start;
-    gap: .75rem;
+    --pages-gap: .75rem;
     height: 19rem;
     margin: 0 -1rem;
-    padding: 0 1rem 2rem;
   }
+  .pages ul { padding-bottom: 2rem; }
   .pages li, .pages li:nth-child(3) { flex-basis: 9.5rem; }
   .pages li:nth-child(2), .pages li:nth-child(4) { padding-top: 1.25rem; }
   .pages li:nth-child(odd) { padding-top: 2.25rem; }
@@ -538,7 +605,7 @@ code { font: .9em/1.5 var(--mono); }
   :root { --gutter: 1.25rem; }
   .section { padding-top: 4.5rem; }
   .benchmarks { padding-top: 3rem; }
-  .notice { width: auto; margin: 0 1rem; padding: 1.125rem 1.25rem; }
+  .notice { width: auto; margin: 0 var(--gutter); padding: 1.125rem 1.25rem; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
   .gallery figcaption { font-size: .875rem; margin-top: .625rem; }
   .features ul { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; margin-top: 1.5rem; }
@@ -547,6 +614,15 @@ code { font: .9em/1.5 var(--mono); }
   .platforms dl { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; margin-top: 1.5rem; }
   .site-footer { margin-top: 4.5rem; padding-block: 2.5rem 3rem; }
   .site-footer nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.5rem; }
+  .not-found { padding: 2.5rem 1rem 0; }
+  .not-found-langs { grid-template-columns: minmax(0, 1fr); padding-inline: .25rem; }
+  .not-found-langs section + section {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 2.5rem 0 0;
+  }
+  .not-found .pages { margin-top: 3rem; }
+  .pages-still ul { justify-content: flex-start; }
 }
 
 /* Celular estreito (320 px): o comando e o botão cabem numa linha. */
@@ -577,4 +653,8 @@ code { font: .9em/1.5 var(--mono); }
     transition: none !important;
   }
   .pages li:hover img { transform: none; }
+  /* Sem movimento: a fileira fica parada e centrada, só a primeira lista. */
+  .pages-track { width: auto; justify-content: center; }
+  .pages ul { padding-right: 0; }
+  .pages ul[aria-hidden] { display: none; }
 }

@@ -32,6 +32,7 @@ const Set<String> _computedKeys = {
   'alternate_en_url',
   'alternate_pt_url',
   'switch_href',
+  'home_href',
   'docs_href',
   'stability_href',
   'version',
@@ -163,6 +164,7 @@ Map<String, String> _computedValues(String lang) {
     'alternate_en_url': '$_siteUrl/',
     'alternate_pt_url': '$_siteUrl/pt-BR/',
     'switch_href': en ? '/pt-BR/' : '/',
+    'home_href': en ? '/' : '/pt-BR/',
     'docs_href': '/docs/$lang/',
     'stability_href': '/docs/$lang/stability/',
   };
