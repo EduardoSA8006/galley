@@ -67,48 +67,99 @@
 
 {{video}}
 
-<section id="scripts">
+<section id="scripts" class="section scripts">
+<div class="section-head">
 <h2>{{scripts_heading}}</h2>
-<p>{{scripts_line}}</p>
-</section>
-
-<section id="features">
-<h2>{{features_heading}}</h2>
-<ul>
-<li>{{feature_1}}</li>
-<li>{{feature_2}}</li>
-<li>{{feature_3}}</li>
-<li>{{feature_4}}</li>
-<li>{{feature_5}}</li>
-<li>{{feature_6}}</li>
-<li>{{feature_7}}</li>
-<li>{{feature_8}}</li>
+<p class="lead">{{scripts_line}}</p>
+<p>{{scripts_intro}}</p>
+</div>
+<ul class="gallery">
+<li><figure><img src="/landing-assets/showcase/latin-hyphenation.webp" alt="{{showcase_alt_latin}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_latin}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/cjk-ruby.webp" alt="{{showcase_alt_cjk}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_cjk}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/arabic-rtl.webp" alt="{{showcase_alt_arabic}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_arabic}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/hebrew-rtl.webp" alt="{{showcase_alt_hebrew}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_hebrew}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/dark-theme.webp" alt="{{showcase_alt_dark}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_dark}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/highlights.webp" alt="{{showcase_alt_highlights}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_highlights}}</figcaption></figure></li>
 </ul>
 </section>
 
-<section id="quick-start">
+<section id="features" class="section features">
+<h2>{{features_heading}}</h2>
+<ul>
+<li><strong>{{feature_1_title}}</strong>{{feature_1}}</li>
+<li><strong>{{feature_2_title}}</strong>{{feature_2}}</li>
+<li><strong>{{feature_3_title}}</strong>{{feature_3}}</li>
+<li><strong>{{feature_4_title}}</strong>{{feature_4}}</li>
+<li><strong>{{feature_5_title}}</strong>{{feature_5}}</li>
+<li><strong>{{feature_6_title}}</strong>{{feature_6}}</li>
+<li><strong>{{feature_7_title}}</strong>{{feature_7}}</li>
+<li><strong>{{feature_8_title}}</strong>{{feature_8}}</li>
+</ul>
+</section>
+
+<section id="quick-start" class="section quick-start">
+<div class="section-head">
 <h2>{{quick_start_heading}}</h2>
+<p>{{quick_start_add}}</p>
+<div class="command">
+<span class="prompt" aria-hidden="true">$</span>
+<code id="quick-start-command">flutter pub add galley</code>
+<button type="button" class="copy" hidden data-copy-target="quick-start-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
+</div>
 <p>{{quick_start_intro}}</p>
+<p><a class="more" href="/docs/{{lang}}/getting-started/">{{getting_started_label}}</a></p>
+</div>
 <pre><code class="language-dart">{{quick_start}}</code></pre>
 </section>
 
-<section id="platforms">
+<section id="platforms" class="section platforms">
 <h2>{{platforms_heading}}</h2>
-<p>{{platforms}}</p>
-<p>{{status}} <a href="{{stability_href}}">{{stability_label}}</a></p>
-<p>{{license_text}}</p>
+<dl>
+<div>
+<dt>{{platforms_label}}</dt>
+<dd>{{platforms}}</dd>
+</div>
+<div>
+<dt>{{status_label}}</dt>
+<dd>{{status}} <a href="{{stability_href}}">{{stability_label}}</a></dd>
+</div>
+<div>
+<dt>{{license_label}}</dt>
+<dd>{{license_text}}</dd>
+</div>
+</dl>
 </section>
 </main>
 <footer class="site-footer">
+<div class="footer-brand">
+<img src="/logo/galley-logo.svg" alt="{{logo_alt}}" width="28" height="28">
+<p><span class="footer-name">Galley</span> {{footer_tagline}}</p>
+</div>
+<nav aria-label="{{footer_nav_label}}">
+<div>
+<h2>{{docs_label}}</h2>
 <ul>
-<li><a href="{{docs_href}}">{{docs_label}}</a></li>
+<li><a href="{{docs_href}}">{{docs_own_label}}</a></li>
 <li><a href="/docs/{{other_lang}}/" hreflang="{{other_lang}}" lang="{{other_lang}}">{{other_docs_label}}</a></li>
+</ul>
+</div>
+<div>
+<h2>{{footer_package_heading}}</h2>
+<ul>
 <li><a href="https://pub.dev/packages/galley">pub.dev</a></li>
-<li><a href="https://github.com/EduardoSA8006/galley">GitHub</a></li>
 <li><a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a></li>
+</ul>
+</div>
+<div>
+<h2>{{footer_source_heading}}</h2>
+<ul>
+<li><a href="https://github.com/EduardoSA8006/galley">GitHub</a></li>
 <li><a href="https://github.com/EduardoSA8006/galley/blob/main/LICENSE">{{license_label}}</a></li>
 <li><a href="https://github.com/EduardoSA8006/galley/blob/main/NOTICE">{{notice_label}}</a></li>
 </ul>
+</div>
+</nav>
 </footer>
 </body>
 </html>
