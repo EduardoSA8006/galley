@@ -146,3 +146,8 @@ Substituir a landing provisória de `https://galley.eduardoalves.online` por uma
 4. Testes do gerador verdes; `dart analyze --fatal-infos` limpo; saída determinística.
 5. Revisão visual da impeccable sem achados materiais; Lighthouse (ou equivalente) de desempenho e acessibilidade ≥ 95 na raiz, medido localmente.
 6. Direção visual aprovada pelo usuário.
+
+## Emenda (2026-12-09, decisão do usuário)
+
+- A documentação (`/docs/…`, molde `tool/site/template.html`) passa a usar as mesmas fontes da landing ("Galley Sans" e "Galley Mono", derivadas da IBM Plex sob a OFL, renomeadas por causa do Reserved Font Name "Plex"). Só a fonte muda nas docs: conteúdo, estrutura, links, manifesto e o restante do visual ficam iguais.
+- O critério de aceite 1 passa a ser: `/docs/` igual ao gerado antes **exceto** pelas linhas do molde ligadas à fonte (`@font-face`, `font-family`/`font`, `preload`); o manifesto (`/docs/manifest.json`) continua byte a byte igual.
