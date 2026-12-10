@@ -1547,8 +1547,9 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" sem medição** (`README.md`
-  linha 14, e a tradução): alinhar com a regra do comparativo (nada de
+- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
+  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
+  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
   desempenho sem número) quando houver números; até lá, ou medir ou trocar
   por texto que não afirme desempenho.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
@@ -1556,32 +1557,27 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
   para a de 800; conferir a de 400 também.
 
-### Defeitos do motor achados pela vitrine (nenhum corrigido)
+### Defeitos do motor achados pela vitrine (corrigidos em branches, aguardam o gate)
 
 Os comentários de `tool/showcase/lib/scenes.dart` apontam para esta lista. A
-vitrine contorna os três primeiros e mostra renders reais. Decisão do usuário:
-corrigir bidi e destaque em linha justificada antes de divulgar a landing, ou
-publicar com a pendência. Cada um precisa de exemplo mínimo de reprodução
-(largura de página, fonte e trecho de `scenes.dart` antes do contorno).
+vitrine contorna os defeitos e mostra renders reais. Todas as branches abaixo
+aguardam o gate de desempenho com a máquina ociosa e a decisão do usuário
+(publicar a landing antes ou depois delas). Depois que entrarem, a vitrine
+pode voltar a usar `justify` e títulos latinos quebrados em RTL.
 
-- **Fatias ociosas reagendadas a tempo zero (prioridade):** enquanto
-  esperam o worker, as fatias ociosas do `SchedulerFrameDriver` se reagendam
-  com atraso zero. Em app real pode ser laço de tarefas no event loop (CPU e
-  bateria durante busca ou repaginação); no teste com binding de tempo falso
-  o `pump` às vezes não volta (~20 %). Medir em app real antes de decidir.
-- **Bidi:** trecho LTR partido entre duas linhas num parágrafo RTL: a linha
-  que começa na continuação sai inteira LTR (ordem espelhada, pontuação do
-  lado errado). Árabe e hebraico, justificado ou não. Linha que começa com o
-  trecho latino inteiro sai certa.
-- **Destaque em linha justificada:** o retângulo (fundo e sublinhado) de
-  várias palavras sai curto no fim; não conta o espaço que a justificação
-  acrescenta. O início fica certo.
-- **CJK justificado com ruby:** em linha esticada a base com ruby se desloca
-  e o espaçamento fica irregular; com `text-align: start` não acontece.
-- **Linhas com ruby bem mais espaçadas** (a conferir; pode ser escolha do
-  motor): a linha com ruby cresce cerca de 20 px lógicos, quando a
-  anotação quase caberia no meio-entrelinha; o ritmo vertical fica irregular
-  na cena `cjk-ruby`.
+- **Fatias ociosas reagendadas a tempo zero:** corrigido na branch
+  `fix/motor-fatias-ociosas` (+ PR upstream flutter/flutter#198291).
+- **Bidi:** o sintoma relatado (trecho LTR partido entre duas linhas num
+  parágrafo RTL) **não é defeito**: a ordem está correta pelo UAX #9
+  (confirmada com fribidi e em revisão). O defeito vizinho real (hífen e
+  pontuação de linha remontada sem contexto bidi) está corrigido na branch
+  `fix/motor-bidi-quebra-rtl`; PR após o gate de desempenho.
+- **Destaque em linha justificada:** corrigido na branch
+  `fix/motor-destaque-justificado`.
+- **CJK justificado com ruby:** corrigido na branch
+  `fix/motor-ruby-justificado`.
+- **Linhas com ruby mais espaçadas:** desvio dos navegadores, adiado (mudaria
+  a paginação).
 
 ### Docs do site
 
@@ -1619,26 +1615,13 @@ publicar com a pendência. Cada um precisa de exemplo mínimo de reprodução
   que esmaece a fileira não vale em todos os casos; só a barra aparece.
   Conferir no Firefox e com `prefers-reduced-motion` e achar o equivalente.
 - **Páginas repetidas hero × galeria:** cinco das seis páginas aparecem duas
-  vezes, com o mesmo `alt` (o leitor de tela as ouve duas vezes); dar ao hero
-  papel decorativo com rótulo único, ou variar as imagens.
-- **Carrossel:** `.pages { max-width: 80rem }` × largura de uma lista
-  (81,75 rem): o loop sem buraco depende dessa folga de 1,75 rem; anotar a
-  conta em comentário ou testar. `.pages li:hover img` também sobe as páginas
-  decorativas da 404; restringir a `.pages:not(.pages-still)`.
-- **Página 404:** as ações não alinham entre as colunas a 1440 (botão en
-  ~20 px abaixo do pt-BR): `align-content: flex-start` em `.not-found-links`;
-  link secundário pt-BR quebra na 404. A guarda de `alt` do teste aceita
+  vezes (os `alt` já são distintos); sobra só a repetição visual. Variar as
+  imagens se incomodar.
+- **404:** o link secundário pt-BR quebra; a guarda de `alt` do teste aceita
   `alt=""` em qualquer página, inclusive a 404.
-- **Texto e responsivo:** "BSD-3-Clause" quebra no hífen a 320 px;
-  "Every page below" ("Cada página abaixo") com a galeria à direita no
-  desktop; `.notice` no celular com margem 1 rem contra gutter 1,25 rem;
-  `quick_start_intro` termina em dois-pontos mas o link do guia vem antes do
-  código; `feature_N` em `strings.json` começam com ", " ou ": " (renomear
-  para `feature_N_rest`); fileira de páginas mal aparece em 320×640; marca do
-  cabeçalho não é link (precisa de `home_href` calculado por língua); fileira
-  do desktop não é cortada nas bordas como na referência D.
-- **Vídeo:** `<video>` sem fallback de texto nem `<track>`; link da
-  metodologia com a URL crua como texto; `video-pending.html` vazio como
+- **Texto e responsivo:** `feature_N` em `strings.json` começam com ", " ou
+  ": " (renomear para `feature_N_rest`).
+- **Vídeo:** `<video>` sem `<track>`; `video-pending.html` vazio como
   sentinela (tornar o partial opcional em `landing.dart`).
 
 ### Gerador e ferramentas
@@ -1651,12 +1634,10 @@ publicar com a pendência. Cada um precisa de exemplo mínimo de reprodução
 - **Pasta `/landing-assets/` serve também as docs:** o nome sugere só a
   landing, mas `site.css`, `docs.css`, `copy.js` e as fontes são comuns às
   docs. Renomear para algo neutro (ex.: `/site-assets/`) se incomodar.
-- **`results.json`:** UTF-8 inválido vira `FileSystemException` fora do
-  `catch` de `StateError` do `runSite` (stack trace em vez de mensagem); BOM
-  só testado por string (`parseResults`), não por `readResults` com bytes;
-  chave duplicada passa (limitação do `jsonDecode`); `"video": null` dá
-  "deve ser um objeto", sem documentar; testes de escape sem `measuredOn`,
-  legenda e URL com `"`.
+- **`results.json`:** BOM só testado por string (`parseResults`), não por
+  `readResults` com bytes; chave duplicada passa (limitação do `jsonDecode`);
+  `"video": null` dá "deve ser um objeto", sem documentar; testes de escape
+  sem `measuredOn`, legenda e URL com `"`.
 - **`landing.dart`:** `other_lang` (valor de rota) está em `strings.json`;
   mover para os valores calculados. Chaves `*_html` (HTML cru) só estão no
   README do gerador; `assets/` publica qualquer arquivo não oculto
@@ -1673,11 +1654,6 @@ publicar com a pendência. Cada um precisa de exemplo mínimo de reprodução
 - **`tool/showcase/export.sh`:** o `rm -rf "$out"` usa `SHOWCASE_OUT` do
   ambiente sem trava; recusar caminho fora de `build/` ou que não termine em
   `showcase`.
-- **`PRODUCT.md` da landing:** "Craft bar: riverpod.dev, flame-engine.org,
-  vitejs.dev" foi proposta do implementador, não confirmada pelo usuário
-  (confirmar ou marcar como suposição); "Lightweight" como adjetivo na seção
-  de restrições (trocar por "Small page", para não parecer afirmação de
-  desempenho).
 - **Contraste citado no relatório da Task 9b:** `#b3261e` sobre `#f3f8fc` é
   ~6,1:1 (não 9,8:1); continua AA. Só corrigir onde houver registro.
 - **Primeira publicação:** conferir o primeiro deploy do `site.yml`, `/` e

@@ -37,8 +37,8 @@ As docs usam `tool/site/template.html`: o mesmo cabeçalho e rodapé da landing
 `docs.css` e `copy.js`, que acrescenta o botão de copiar aos blocos de código.
 O `<main>` é o Markdown renderizado, sem nada do molde.
 
-A landing não faz requisição a terceiros: sem fonte web, CDN, badge ou
-analytics.
+A landing não faz requisição a terceiros: sem fonte web de terceiros (Galley
+Sans e Galley Mono vêm do próprio site), CDN, badge ou analytics.
 
 ## `results.json` (formato v1)
 
@@ -100,7 +100,10 @@ em caminhos fixos no site: `/media/side-by-side.mp4`,
 `/media/side-by-side.webm` e `/media/poster.<ext>` (`ext` tirada da URL do
 poster). Sha divergente é erro. Roda no `site.yml` antes do upload e no job
 `docs` do `ci.yml`, para um hash errado quebrar já no PR. `--repo <raiz>`
-indica a raiz do repositório (padrão: `../..`).
+indica a raiz do repositório (padrão: `../..`). A pasta de saída precisa já
+ter sido gerada e conter o `CNAME` (a mesma trava do gerador); a mídia vai
+para `<pasta>/media/`. Saída: 0 = baixado ou nada a baixar, 1 = erro,
+64 = uso errado.
 
 ## Imagens da vitrine
 

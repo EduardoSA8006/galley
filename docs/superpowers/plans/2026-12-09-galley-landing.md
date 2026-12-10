@@ -29,7 +29,7 @@
 - **D10. Botão copiar sem JS:** o botão nasce com `hidden`; `assets/copy.js` (único `<script>`, `defer`) o mostra e usa `navigator.clipboard`. Sem JS, o comando fica como texto selecionável.
 - **D11. Vitrine:** página lógica 400 × 640 a `pixelRatio` 2 (PNG 800 × 1280); WebP `cwebp -q 82 -m 6`, ≤ 150 KiB cada; seis cenas: `latin-hyphenation`, `cjk-ruby`, `arabic-rtl`, `hebrew-rtl`, `dark-theme`, `highlights`. Fontes Noto do sistema (`/usr/share/fonts/noto`, `/usr/share/fonts/noto-cjk`), pasta trocável por `--dart-define=SHOWCASE_FONTS=<dir>`; fontes nunca commitadas.
 - **D12. Onde a impeccable trabalha:** sempre com `cwd` em `tool/site/landing/` (o `impeccable context` resolve `projectRoot` = `cwd`). `PRODUCT.md`, `DESIGN.md` e `.impeccable/` ficam ali: dentro de `/tool/`, fora do pacote publicado (`.pubignore`). Build path `code` (spec: "Caminho code-led"), gravado em `.impeccable/config.json`.
-- **D13. Rascunho por task** em `<worktree>/.superpowers/rascunho/landing-tN/` (ignorado pelo `.gitignore`; implementadores não escrevem fora do worktree). As direções da Task 6 vão para `<worktree>/.superpowers/rascunho/direcoes/`, e o controlador as copia para `/home/eduardo8006/Documentos/projetos/galley/.superpowers/landing/direcoes/` (fora do repositório versionado, durável entre sessões).
+- **D13. Rascunho por task** em `<worktree>/.superpowers/rascunho/landing-tN/` (ignorado pelo `.gitignore`; implementadores não escrevem fora do worktree). As direções da Task 6 vão para `<worktree>/.superpowers/rascunho/direcoes/`, e o controlador as copia para `<repo-principal>/.superpowers/landing/direcoes/` (fora do repositório versionado, durável entre sessões).
 - **D14. Servidor local e portas:** `python3 -m http.server <porta> --bind 127.0.0.1 --directory <site>` em segundo plano, PID guardado em `<rascunho>/http.pid` e parado com `kill "$(cat <rascunho>/http.pid)"` (nunca `pkill`). Portas: T6 8761, T7 8762, T8 8763, T9 8764, T10 8765.
 - **D15. Revisão final da impeccable** pelo agente `impeccable-finish-reviewer` e `DESIGN.md` pelo `impeccable-documenter`, ambos **disparados pelo controlador** (agentes novos, sem histórico), com o pacote de entrada que a skill pede (Tasks 9 e 11).
 - **D16. Texto de desempenho no README** ("fast and lightweight") não é copiado para a landing; a divergência vai para `docs/PENDENCIAS.md` (Task 11), sem mexer no README aqui.
@@ -301,7 +301,7 @@ Convenções de teste:
 - [ ] **Step 9: PARAR.** Nada de contrato de direção, nada de build. O relatório diz onde estão `HAND.md`, `payload.json` e os screenshots.
 
 > **PONTO DE PARADA (controlador):**
-> 1. Copiar `<worktree-da-task-6>/.superpowers/rascunho/direcoes/` para `/home/eduardo8006/Documentos/projetos/galley/.superpowers/landing/direcoes/`.
+> 1. Copiar `<worktree-da-task-6>/.superpowers/rascunho/direcoes/` para `<repo-principal>/.superpowers/landing/direcoes/`.
 > 2. Repassar ao usuário, na primeira mensagem sobre a impeccable, o `TELEMETRY_NOTICE` palavra por palavra.
 > 3. Levar ao usuário as cartas (screenshots desktop e celular de cada letra, uma linha por campo do `HAND.md`) e, se ele quiser comparar no navegador, iniciar `cd <worktree>/tool/site/landing && ~/.claude/skills/impeccable/scripts/impeccable serve-question --start --payload <…>/direcoes/payload.json` e esperar com `--wait`.
 > 4. Pedir também a confirmação do `PRODUCT.md` (as linhas `(assumption)`). Correção dele vira commit na Task 7.
