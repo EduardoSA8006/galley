@@ -398,7 +398,9 @@ abstract interface class MeasuredParagraph {
   /// A linha que contém o [offset] UTF-16 (a última, para offsets no fim).
   int lineNumberAt(int offset);
 
-  /// Caixas dos placeholders, na ordem da lista do [ParagraphSpec].
+  /// Caixas dos placeholders, na ordem da lista do [ParagraphSpec], na
+  /// medida (num `justify`, sem o esticamento; o lugar pintado de um
+  /// placeholder sai de [boxesFor] na unidade do U+FFFC dele).
   List<LayoutRect> get placeholderBoxes;
 
   /// Deslocamento UTF-16 mais próximo do ponto ([x], [y]) (coordenadas do
