@@ -16,12 +16,6 @@ import 'template_fill.dart';
 /// Domínio do site, escrito no `CNAME`.
 const String siteDomain = 'galley.eduardoalves.online';
 
-/// Rótulo do link para a outra língua, pela língua de destino.
-const Map<String, String> _languageLabels = {
-  'en': 'English',
-  'pt-BR': 'Português',
-};
-
 /// Extensões copiadas de `doc/logo/` (o gerador do logo fica de fora).
 const List<String> _imageExtensions = [
   '.png',
@@ -44,7 +38,8 @@ final md.ExtensionSet _extensions = md.ExtensionSet([
 /// manifesto no [commit].
 ///
 /// Entrada: `doc/en/`, `doc/pt-BR/`, `doc/logo/`, `tool/site/template.html`
-/// (docs) e `tool/site/landing/` (ver [renderLanding]). Saída:
+/// (docs, com o cabeçalho, o rodapé e os textos comuns da landing) e
+/// `tool/site/landing/` (ver [renderLanding]). Saída:
 /// `docs/<língua>/<guia>/index.html`, `docs/<língua>/index.html`,
 /// `docs/manifest.json`, `index.html`, `pt-BR/index.html`, `404.html`,
 /// `landing-assets/` (cópia de `tool/site/landing/landing-assets/`), `CNAME` e
@@ -61,6 +56,9 @@ Future<void> buildSite({
 }) async {
   final landing = renderLanding(repoRoot);
   final assets = landingAssets(repoRoot);
+  final strings = readLandingStrings(repoRoot);
+  final version = readPackageVersion(repoRoot);
+  final chrome = readSiteChrome(repoRoot);
   _prepareOut(out);
   final template = File('${repoRoot.path}/tool/site/template.html')
       .readAsStringSync();
@@ -76,16 +74,19 @@ Future<void> buildSite({
         commit: commit,
       );
       final url = pageUrl(lang, file);
+      // Cabeçalho e rodapé da landing; a troca de língua leva ao mesmo guia.
+      final values = {
+        ...siteValues(strings, lang, version),
+        'switch_href': pageUrl(other, file),
+      };
       _write(
         out,
         '${url.substring(1)}index.html',
         fillTemplate(template, {
-          'lang': lang,
+          ...values,
+          ...fillSiteChrome(chrome, values),
           'title': _escape(page.title ?? file),
           'content': page.html,
-          'switch_href': pageUrl(other, file),
-          'switch_label': _languageLabels[other]!,
-          'index_href': '/docs/$lang/',
         }, name: 'template.html'),
       );
     }

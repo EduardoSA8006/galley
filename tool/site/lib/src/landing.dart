@@ -48,6 +48,8 @@ const Set<String> _computedKeys = {
   'video_webm',
   'video_mp4',
   'video_caption',
+  'site_header',
+  'site_footer',
 };
 
 final RegExp _keyPattern = RegExp(r'^[a-z0-9_]+$');
@@ -70,6 +72,7 @@ List<LandingFile> renderLanding(Directory repoRoot) {
   final version = readPackageVersion(repoRoot);
   final quickStart = _codeEscape.convert(quickStartCode(repoRoot));
   final page = _readLanding(repoRoot, 'page.html');
+  final chrome = readSiteChrome(repoRoot);
   final results = readResults(repoRoot);
   final benchmarksPending = _readLanding(
     repoRoot,
@@ -89,12 +92,10 @@ List<LandingFile> renderLanding(Directory repoRoot) {
 
   LandingFile render(String lang, String path) {
     final values = <String, String>{
-      for (final MapEntry(:key, :value) in strings[lang]!.entries)
-        key: key.endsWith('_html') ? value : _textEscape.convert(value),
-      ..._computedValues(lang),
-      'version': _textEscape.convert(version),
+      ...siteValues(strings, lang, version),
       'quick_start': quickStart,
     };
+    values.addAll(fillSiteChrome(chrome, values));
     if (results == null) {
       values['benchmarks'] = fillTemplate(
         benchmarksPending,
@@ -153,6 +154,49 @@ List<LandingFile> renderLanding(Directory repoRoot) {
     ),
   ];
 }
+
+/// Os textos de [lang] da tabela [strings] (escapados, exceto as chaves
+/// terminadas em `_html`), os valores calculados de [lang] e a [version]:
+/// o que a landing e as docs têm em comum para preencher moldes.
+Map<String, String> siteValues(
+  Map<String, Map<String, String>> strings,
+  String lang,
+  String version,
+) => {
+  for (final MapEntry(:key, :value) in strings[lang]!.entries)
+    key: key.endsWith('_html') ? value : _textEscape.convert(value),
+  ..._computedValues(lang),
+  'version': _textEscape.convert(version),
+};
+
+/// Moldes do cabeçalho e do rodapé comuns à landing e às docs
+/// (`landing/partials/site-header.html` e `site-footer.html`), crus.
+typedef SiteChrome = ({String header, String footer});
+
+/// Lê os moldes de [SiteChrome] de [repoRoot]; arquivo ausente →
+/// [StateError].
+SiteChrome readSiteChrome(Directory repoRoot) => (
+  header: _readLanding(repoRoot, 'partials/site-header.html'),
+  footer: _readLanding(repoRoot, 'partials/site-footer.html'),
+);
+
+/// `site_header` e `site_footer`: os moldes de [chrome] preenchidos com
+/// [values] (ver [siteValues]), sem a quebra de linha final.
+Map<String, String> fillSiteChrome(
+  SiteChrome chrome,
+  Map<String, String> values,
+) => {
+  'site_header': fillTemplate(
+    chrome.header,
+    values,
+    name: '$landingDir/partials/site-header.html',
+  ).trimRight(),
+  'site_footer': fillTemplate(
+    chrome.footer,
+    values,
+    name: '$landingDir/partials/site-footer.html',
+  ).trimRight(),
+};
 
 /// Valores calculados de [lang] que não dependem de arquivo (D3).
 Map<String, String> _computedValues(String lang) {

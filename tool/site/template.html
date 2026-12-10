@@ -6,43 +6,15 @@
 <title>{{title}}</title>
 <link rel="icon" href="/logo/galley-logo.svg" type="image/svg+xml">
 <link rel="preload" href="/landing-assets/fonts/galley-sans.woff2" as="font" type="font/woff2" crossorigin>
-<style>
-@font-face { font-family: "Galley Sans"; font-weight: 400 700; font-display: swap; src: url("/landing-assets/fonts/galley-sans.woff2") format("woff2"); }
-@font-face { font-family: "Galley Mono"; font-weight: 500; font-display: swap; src: url("/landing-assets/fonts/galley-mono.woff2") format("woff2"); }
-:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --muted: #6b6b70; --line: #e3e3e6; --code: #f4f4f6; --link: #0a58ca; }
-@media (prefers-color-scheme: dark) {
-  :root { --fg: #e8e8ea; --bg: #151517; --muted: #9a9aa0; --line: #2c2c30; --code: #1f1f23; --link: #7fb0ff; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; color: var(--fg); background: var(--bg); font: 17px/1.6 "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-header, main, footer { max-width: 46rem; margin: 0 auto; padding: 0 1.25rem; }
-header { display: flex; gap: 1.25rem; align-items: baseline; padding-top: 1rem; padding-bottom: .75rem; border-bottom: 1px solid var(--line); }
-header .brand { font-weight: 700; margin-right: auto; color: var(--fg); }
-a { color: var(--link); }
-header a { text-decoration: none; }
-h1, h2, h3, h4 { line-height: 1.25; margin: 2rem 0 .75rem; }
-code { font: 500 .9em/1.5 "Galley Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); padding: .1em .3em; border-radius: 4px; }
-pre { background: var(--code); padding: 1rem; overflow-x: auto; border-radius: 6px; }
-pre code { padding: 0; background: none; }
-img { max-width: 100%; height: auto; }
-table { border-collapse: collapse; display: block; overflow-x: auto; }
-th, td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: left; }
-blockquote, .markdown-alert { margin: 1rem 0; padding: .1rem 1rem; border-left: 4px solid var(--line); color: var(--muted); }
-.markdown-alert-title { font-weight: 600; }
-footer { margin-top: 3rem; padding-top: 1rem; padding-bottom: 2rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
-</style>
+<link rel="stylesheet" href="/landing-assets/site.css">
+<link rel="stylesheet" href="/landing-assets/docs.css">
+<script src="/landing-assets/copy.js" defer></script>
 </head>
-<body>
-<header>
-<a class="brand" href="/">Galley</a>
-<a href="{{index_href}}">Docs</a>
-<a href="{{switch_href}}">{{switch_label}}</a>
-</header>
+<body class="docs" data-copy-label="{{copy_label}}" data-copied-label="{{copied_label}}">
+{{site_header}}
 <main>
 {{content}}
 </main>
-<footer>
-<a href="https://github.com/EduardoSA8006/galley">GitHub</a> · <a href="https://pub.dev/packages/galley">pub.dev</a>
-</footer>
+{{site_footer}}
 </body>
 </html>

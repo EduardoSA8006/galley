@@ -450,16 +450,26 @@ void main() {
   });
 
   test('404 com a identidade nova', () {
+    // A base comum (site.css) antes do CSS da landing, nas três páginas.
+    for (final MapEntry(:key, :value) in pages(repo).entries) {
+      expect(
+        value,
+        contains(
+          '<link rel="stylesheet" href="/landing-assets/site.css">\n'
+          '<link rel="stylesheet" href="/landing-assets/landing.css">',
+        ),
+        reason: key,
+      );
+    }
     final html = pages(repo)['404.html']!;
-    expect(html, contains('href="/landing-assets/landing.css"'));
     for (final href in ['/docs/en/', '/docs/pt-BR/', '/', '/pt-BR/']) {
       expect(html, contains('href="$href"'), reason: href);
     }
     // Não é o template das docs.
     final template = File('${repo.path}/tool/site/template.html')
         .readAsStringSync();
-    expect(html, isNot(contains('<a class="brand" href="/">Galley</a>')));
-    expect(template, contains('<a class="brand" href="/">Galley</a>'));
+    expect(html, isNot(contains('<body class="docs"')));
+    expect(template, contains('<body class="docs"'));
     expect(html, isNot(contains('{{')));
   });
 
@@ -605,15 +615,19 @@ void main() {
       fromFile: 'getting-started.md',
       commit: 'abc',
     );
+    // Cabeçalho e rodapé comuns à landing; a troca de língua leva ao mesmo
+    // guia em português.
+    final values = {
+      ...siteValues(readLandingStrings(repo), 'en', readPackageVersion(repo)),
+      'switch_href': '/docs/pt-BR/getting-started/',
+    };
     expect(
       File('${out.path}/docs/en/getting-started/index.html').readAsStringSync(),
       fillTemplate(template, {
-        'lang': 'en',
+        ...values,
+        ...fillSiteChrome(readSiteChrome(repo), values),
         'title': const HtmlEscape().convert(page.title!),
         'content': page.html,
-        'switch_href': '/docs/pt-BR/getting-started/',
-        'switch_label': 'Português',
-        'index_href': '/docs/en/',
       }, name: 'template.html'),
     );
   });

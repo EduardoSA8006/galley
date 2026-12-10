@@ -22,23 +22,12 @@
 <meta name="twitter:image" content="https://galley.eduardoalves.online/logo/galley-social-preview.png">
 <link rel="icon" href="/logo/galley-logo.svg" type="image/svg+xml">
 <link rel="preload" href="/landing-assets/fonts/galley-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/landing-assets/site.css">
 <link rel="stylesheet" href="/landing-assets/landing.css">
 <script src="/landing-assets/copy.js" defer></script>
 </head>
 <body>
-<header class="site-header">
-<a class="brand" href="{{home_href}}">
-<img src="/logo/galley-logo.svg" alt="" width="28" height="28">
-<span class="brand-name">Galley</span>
-<span class="brand-version" aria-hidden="true">{{version}}</span>
-</a>
-<nav aria-label="{{nav_label}}">
-<a href="{{docs_href}}">{{docs_label}}</a>
-<a href="https://pub.dev/packages/galley">pub.dev</a>
-<a href="https://github.com/EduardoSA8006/galley">GitHub</a>
-<a href="{{switch_href}}" hreflang="{{other_lang}}" lang="{{other_lang}}">{{switch_label}}</a>
-</nav>
-</header>
+{{site_header}}
 <main>
 <section class="hero" data-thesis>
 <h1>{{headline}} <span>{{headline_accent}}</span></h1>
@@ -144,35 +133,6 @@
 </dl>
 </section>
 </main>
-<footer class="site-footer">
-<div class="footer-brand">
-<img src="/logo/galley-logo.svg" alt="" width="28" height="28">
-<p><span class="footer-name">Galley</span> {{footer_tagline}}</p>
-</div>
-<nav aria-label="{{footer_nav_label}}">
-<div>
-<h2>{{docs_label}}</h2>
-<ul>
-<li><a href="{{docs_href}}">{{docs_own_label}}</a></li>
-<li><a href="/docs/{{other_lang}}/" hreflang="{{other_lang}}" lang="{{other_lang}}">{{other_docs_label}}</a></li>
-</ul>
-</div>
-<div>
-<h2>{{footer_package_heading}}</h2>
-<ul>
-<li><a href="https://pub.dev/packages/galley">pub.dev</a></li>
-<li><a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a></li>
-</ul>
-</div>
-<div>
-<h2>{{footer_source_heading}}</h2>
-<ul>
-<li><a href="https://github.com/EduardoSA8006/galley">GitHub</a></li>
-<li><a href="https://github.com/EduardoSA8006/galley/blob/main/LICENSE">{{license_label}}</a></li>
-<li><a href="https://github.com/EduardoSA8006/galley/blob/main/NOTICE">{{notice_label}}</a></li>
-</ul>
-</div>
-</nav>
-</footer>
+{{site_footer}}
 </body>
 </html>

@@ -23,9 +23,17 @@ Ficam em `tool/site/landing/`:
 - `strings.json`: textos por língua, `{"en": {...}, "pt-BR": {...}}`. Chaves
   `^[a-z0-9_]+$`; o valor entra escapado, exceto chave terminada em `_html`.
 - `partials/*.html`: trechos reutilizados (afirmações, vídeo, avisos de
-  "em andamento").
-- `assets/`: copiado para `/landing-assets/`. Só isso vai para a saída;
-  `PRODUCT.md`, `DESIGN.md` e `.impeccable/` nunca são publicados.
+  "em andamento") e o cabeçalho e o rodapé do site (`site-header.html`,
+  `site-footer.html`), comuns à landing e às docs.
+- `landing-assets/`: copiado para `/landing-assets/`: `site.css` (fontes,
+  cores, cabeçalho, rodapé e botão de copiar, comuns à landing e às docs),
+  `landing.css`, `docs.css`, `copy.js`, fontes e capturas. Só isso vai para a
+  saída; `PRODUCT.md`, `DESIGN.md` e `.impeccable/` nunca são publicados.
+
+As docs usam `tool/site/template.html`: o mesmo cabeçalho e rodapé da landing
+(a troca de língua leva ao mesmo guia na outra língua), `site.css` +
+`docs.css` e `copy.js`, que acrescenta o botão de copiar aos blocos de código.
+O `<main>` é o Markdown renderizado, sem nada do molde.
 - `results.json`: resultados medidos (abaixo). Opcional.
 
 A landing não faz requisição a terceiros: sem fonte web, CDN, badge ou

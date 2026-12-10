@@ -1,0 +1,231 @@
+/* Base comum do site do Galley (direção D): fontes, tokens de cor, cabeçalho,
+   rodapé e o botão de copiar. A landing (landing.css) e as docs (docs.css)
+   carregam este arquivo antes do próprio. */
+
+/* IBM Plex em subconjunto latino, renomeada (o nome "Plex" é reservado
+   pela OFL): Galley Sans (pesos 400–700) e Galley Mono (500), esta só em
+   código, no comando e na versão. Origem e licença em fonts/OFL.txt. */
+@font-face {
+  font-family: "Galley Sans";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/galley-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Galley Mono";
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/galley-mono.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --bg-soft: #f3f8fc;
+  --line: #dce7f0;
+  --ink: #0f1b2a;
+  --ink-soft: #4a5b6e;
+  --link: #02569b;
+  --accent: #0175c2;
+  --action: #0175c2;
+  --action-hover: #02569b;
+  --command: #0f1b2a;
+  --command-line: #0f1b2a;
+  --command-key: #24364b;
+  --prompt: #13b9fd;
+  --ribbon: #c62828;
+  --selection: #cdeefe;
+  --page-line: #dce7f0;
+  --page-shadow: 0 1.25rem 2.5rem rgb(15 27 42 / .1);
+  --page-shadow-up: 0 1.75rem 3.25rem rgb(15 27 42 / .16);
+  --sans: "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Galley Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --wrap: 72rem;
+  --gutter: 2rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a1420;
+    --bg-soft: #0f1d2c;
+    --line: #1d3044;
+    --ink: #e8f0f7;
+    --ink-soft: #a3b5c7;
+    --link: #6cd0fd;
+    --accent: #13b9fd;
+    --action: #0175c2;
+    --action-hover: #02569b;
+    --command: #12243a;
+    --command-line: #24405e;
+    --command-key: #23405f;
+    --selection: #0e4a73;
+    --page-line: #24405e;
+    --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
+    --page-shadow-up: 0 1.75rem 3.25rem rgb(0 0 0 / .6);
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--bg);
+  font: 17px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--selection); }
+a { color: var(--link); text-underline-offset: .2em; }
+a:focus-visible, button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+pre:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+code { font: .9em/1.5 var(--mono); }
+.nowrap { white-space: nowrap; }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Cabeçalho */
+.site-header {
+  max-width: 75rem;
+  margin: 0 auto;
+  padding: 1.125rem 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 2rem;
+}
+.brand {
+  color: inherit;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .625rem;
+  font-weight: 700;
+  font-size: 1.1875rem;
+  letter-spacing: -.01em;
+}
+.brand img { display: block; }
+.brand-version {
+  font: 500 .75rem/1 var(--mono);
+  color: var(--link);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  padding: .25rem .45rem;
+  border-radius: 999px;
+}
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.75rem;
+  font-size: .9375rem;
+  font-weight: 500;
+}
+.site-header nav a {
+  color: var(--ink-soft);
+  text-decoration: none;
+  padding: .25rem 0;
+}
+.site-header nav a:hover { color: var(--ink); }
+
+/* Botão de copiar: escondido sem JS (copy.js o mostra). */
+.copy {
+  min-width: 4.5rem;
+  font: 600 .875rem/1 var(--sans);
+  padding: .75rem .875rem;
+  color: #fff;
+  background: var(--command-key);
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color .2s var(--ease-out);
+}
+.copy:hover { background: var(--ribbon); }
+.copy[hidden] { display: none; }
+
+/* Rodapé */
+.site-footer {
+  margin-top: 7rem;
+  padding: 3.5rem max(var(--gutter), (100% - var(--wrap)) / 2) 4rem;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2.5rem 4rem;
+  font-size: .9375rem;
+}
+.footer-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+}
+.footer-brand img { flex: none; }
+.footer-brand p {
+  margin: 0;
+  max-width: 18rem;
+  color: var(--ink-soft);
+}
+.footer-name {
+  display: block;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 1.0625rem;
+}
+.site-footer nav {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 2rem 4rem;
+}
+.site-footer h2 {
+  font-size: .9375rem;
+  line-height: 1.4;
+  font-weight: 600;
+  margin: 0 0 .75rem;
+}
+.site-footer ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.site-footer li + li { margin-top: .5rem; }
+.site-footer a {
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+.site-footer a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+@media (max-width: 64rem) {
+  .site-footer { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 47.5rem) {
+  :root { --gutter: 1.25rem; }
+  .site-header { padding: .875rem 1rem; }
+  .site-header nav { gap: .25rem 1.25rem; font-size: .875rem; width: 100%; }
+  .site-footer { margin-top: 4.5rem; padding-block: 2.5rem 3rem; }
+  .site-footer nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.5rem; }
+}
+
+@media (max-width: 23rem) {
+  .site-header nav { gap: .25rem .875rem; font-size: .8125rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

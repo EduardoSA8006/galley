@@ -73,7 +73,12 @@ void main() {
       );
       expect(
         files(out),
-        containsAll(['landing-assets/copy.js', 'landing-assets/landing.css']),
+        containsAll([
+          'landing-assets/copy.js',
+          'landing-assets/landing.css',
+          'landing-assets/site.css',
+          'landing-assets/docs.css',
+        ]),
       );
       for (final path in files(out)) {
         expect(
@@ -117,19 +122,36 @@ void main() {
     );
   });
 
-  test('as páginas de docs usam as fontes da landing', () async {
+  /// Guias de docs gerados (en e pt-BR), relativos à saída.
+  const docPages = [
+    'docs/en/index.html',
+    'docs/en/getting-started/index.html',
+    'docs/en/reading/index.html',
+    'docs/pt-BR/index.html',
+    'docs/pt-BR/getting-started/index.html',
+    'docs/pt-BR/reading/index.html',
+  ];
+
+  /// O trecho de [html] que começa em [open] e vai até `</tag>`, inclusive.
+  String element(String html, String open, String tag) {
+    final start = html.indexOf(open);
+    expect(start, isNonNegative, reason: open);
+    final end = html.indexOf('</$tag>', start);
+    return html.substring(start, end + '</$tag>'.length);
+  }
+
+  test('as páginas de docs usam o CSS, as fontes e o script da landing', () async {
     final out = await build('out');
-    for (final path in [
-      'docs/en/index.html',
-      'docs/en/getting-started/index.html',
-      'docs/pt-BR/index.html',
-    ]) {
+    for (final path in docPages) {
       final html = read(out, path);
-      expect(html, contains('font-family: "Galley Sans"'), reason: path);
-      expect(html, contains('font-family: "Galley Mono"'), reason: path);
-      expect(html, contains('url("/landing-assets/fonts/galley-sans.woff2")'));
-      expect(html, contains('url("/landing-assets/fonts/galley-mono.woff2")'));
-      expect(html, contains('font-display: swap'), reason: path);
+      expect(
+        html,
+        contains(
+          '<link rel="stylesheet" href="/landing-assets/site.css">\n'
+          '<link rel="stylesheet" href="/landing-assets/docs.css">',
+        ),
+        reason: path,
+      );
       // Só a sans é pré-carregada (a mono aparece em trechos de código).
       expect(
         html,
@@ -143,41 +165,136 @@ void main() {
         html,
         isNot(contains('preload" href="/landing-assets/fonts/galley-mono')),
       );
-      // A pilha de sistema continua como reserva.
-      expect(html, contains('"Galley Sans", system-ui'), reason: path);
-      expect(html, contains('"Galley Mono", ui-monospace'), reason: path);
+      // O único script é o do botão de copiar, opcional (defer).
+      expect('<script'.allMatches(html), hasLength(1), reason: path);
+      expect(
+        html,
+        contains('<script src="/landing-assets/copy.js" defer></script>'),
+      );
+      expect(html, isNot(contains('<style')), reason: path);
+      expect(
+        html,
+        isNot(contains(RegExp(r'\son[a-z]+=', caseSensitive: false))),
+      );
     }
-    // Os arquivos servidos nessas URLs existem na saída.
+    // Os rótulos do botão de copiar vêm da tabela de textos, na língua.
     expect(
-      File('${out.path}/landing-assets/fonts/galley-sans.woff2').existsSync(),
-      isTrue,
+      read(out, 'docs/en/reading/index.html'),
+      contains(
+        '<body class="docs" data-copy-label="Copy" data-copied-label="Copied">',
+      ),
     );
     expect(
-      File('${out.path}/landing-assets/fonts/galley-mono.woff2').existsSync(),
-      isTrue,
+      read(out, 'docs/pt-BR/reading/index.html'),
+      contains(
+        '<body class="docs" data-copy-label="Copiar"'
+        ' data-copied-label="Copiado">',
+      ),
     );
+    // As fontes saem de site.css, comum às docs e à landing, com reserva de
+    // sistema.
+    final css = read(out, 'landing-assets/site.css');
+    expect(css, contains('font-family: "Galley Sans"'));
+    expect(css, contains('font-family: "Galley Mono"'));
+    expect(css, contains('url("fonts/galley-sans.woff2")'));
+    expect(css, contains('url("fonts/galley-mono.woff2")'));
+    expect(css, contains('font-display: swap'));
+    expect(css, contains('"Galley Sans", system-ui'));
+    expect(css, contains('"Galley Mono", ui-monospace'));
+    for (final file in [
+      'landing-assets/docs.css',
+      'landing-assets/fonts/galley-sans.woff2',
+      'landing-assets/fonts/galley-mono.woff2',
+      'landing-assets/fonts/OFL.txt',
+    ]) {
+      expect(File('${out.path}/$file').existsSync(), isTrue, reason: file);
+    }
+  });
+
+  test('cabeçalho e rodapé das docs são os da landing', () async {
+    final out = await build('out');
+    for (final (lang, home, other) in [
+      ('en', 'index.html', 'pt-BR'),
+      ('pt-BR', 'pt-BR/index.html', 'en'),
+    ]) {
+      final landing = read(out, home);
+      final docs = read(out, 'docs/$lang/getting-started/index.html');
+      // Rodapé idêntico ao da landing na mesma língua.
+      expect(
+        element(docs, '<footer class="site-footer">', 'footer'),
+        element(landing, '<footer class="site-footer">', 'footer'),
+        reason: lang,
+      );
+      // Cabeçalho idêntico, exceto a troca de língua, que leva ao mesmo
+      // guia na outra língua.
+      final landingHeader = element(
+        landing,
+        '<header class="site-header">',
+        'header',
+      );
+      final docsHeader = element(
+        docs,
+        '<header class="site-header">',
+        'header',
+      );
+      final landingSwitch = lang == 'en' ? '/pt-BR/' : '/';
+      expect(
+        docsHeader,
+        landingHeader.replaceFirst(
+          '<a href="$landingSwitch" hreflang="$other"',
+          '<a href="/docs/$other/getting-started/" hreflang="$other"',
+        ),
+        reason: lang,
+      );
+      expect(docsHeader, isNot(landingHeader), reason: lang);
+      // A marca leva à home da língua; a versão vem do pubspec.
+      final homeHref = lang == 'en' ? '/' : '/pt-BR/';
+      expect(docsHeader, contains('<a class="brand" href="$homeHref">'));
+      expect(docsHeader, contains('>$fixtureVersion</span>'));
+      expect(docsHeader, contains('<a href="/docs/$lang/">'));
+    }
+    // No índice das docs, a troca de língua leva ao índice da outra.
     expect(
-      File('${out.path}/landing-assets/fonts/OFL.txt').existsSync(),
-      isTrue,
+      read(out, 'docs/pt-BR/index.html'),
+      contains('<a href="/docs/en/" hreflang="en" lang="en">English</a>'),
     );
   });
 
-  test('o manifesto não depende do molde (só do Markdown)', () async {
-    final com = read(await build('com'), 'docs/manifest.json');
-    final molde = File('${repo.path}/tool/site/template.html');
-    // Molde sem nenhuma referência de fonte: o manifesto sai igual.
-    molde.writeAsStringSync(
-      molde
-          .readAsStringSync()
-          .split('\n')
-          .where((l) => !l.contains('@font-face') && !l.contains('preload'))
-          .join('\n')
-          .replaceAll('"Galley Sans", ', '')
-          .replaceAll('"Galley Mono", ', ''),
-    );
-    final sem = read(await build('sem'), 'docs/manifest.json');
-    expect(sem, com);
-  });
+  test(
+    'o <main> das docs é o Markdown renderizado, com qualquer molde',
+    () async {
+      // O conteúdo de cada guia é exatamente o de renderGuide: o molde só
+      // envolve o <main>.
+      String mainOf(String html) => element(html, '<main>\n', 'main');
+      String expected(String path) {
+        final [_, lang, ...rest] = path.split('/');
+        final file = rest.length == 1 ? 'README.md' : '${rest.first}.md';
+        final page = renderGuide(
+          File('${repo.path}/doc/$lang/$file').readAsStringSync(),
+          lang: lang,
+          fromFile: file,
+          commit: 'abc',
+        );
+        return '<main>\n${page.html}\n</main>';
+      }
+
+      final com = await build('com');
+      for (final path in docPages) {
+        expect(mainOf(read(com, path)), expected(path), reason: path);
+      }
+      // Com um molde mínimo (sem cabeçalho, rodapé, CSS nem script), o <main>
+      // e o manifesto saem iguais.
+      File('${repo.path}/tool/site/template.html').writeAsStringSync(
+        '<!DOCTYPE html>\n<title>{{title}}</title>\n'
+        '<main>\n{{content}}\n</main>\n',
+      );
+      final sem = await build('sem');
+      for (final path in docPages) {
+        expect(mainOf(read(sem, path)), mainOf(read(com, path)), reason: path);
+      }
+      expect(read(sem, 'docs/manifest.json'), read(com, 'docs/manifest.json'));
+    },
+  );
 
   test('os href e src foram reescritos', () async {
     final html = read(await build('out'), 'docs/en/getting-started/index.html');
@@ -267,7 +384,10 @@ void main() {
   test('código sem realce e com o texto escapado', () async {
     final html = read(await build('out'), 'docs/en/getting-started/index.html');
     expect(html, contains('final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;'));
-    expect(html, isNot(contains('<script')));
+    // Nenhum realce: o único script é o do botão de copiar.
+    expect(html, contains('<pre><code class="language-dart">final a'));
+    expect('<script'.allMatches(html), hasLength(1));
+    expect(html, contains('<script src="/landing-assets/copy.js" defer>'));
   });
 
   test('determinismo: o mesmo commit dá os mesmos bytes', () async {
