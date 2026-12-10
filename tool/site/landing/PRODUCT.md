@@ -2,9 +2,9 @@
 
 <!-- impeccable:product-schema 1 -->
 
-> Written without a live interview (run by a subagent with no question tool). Facts come from the
-> approved spec `docs/superpowers/specs/2026-12-09-galley-landing-design.md` and the repository.
-> Everything beyond the spec is marked `(assumption)` and awaits the user's confirmation.
+> Facts come from the approved spec `docs/superpowers/specs/2026-12-09-galley-landing-design.md`
+> and the repository. The facts beyond the spec (arrival channels, usage situation, evaluation
+> ritual, voice) were confirmed by the user, 2026-12-09.
 
 ## Platform
 
@@ -22,8 +22,8 @@ GitHub Pages (`site.yml`) at `https://galley.eduardoalves.online`, HTTPS. Chosen
 
 Flutter developers deciding whether to adopt Galley, or switch to it from another EPUB reader
 package, for an app that shows books. They arrive from pub.dev (the package `homepage` points
-here), GitHub, or a search (assumption: arrival channels). Typical situation: evaluating packages
-in a desktop browser during development, with some opening the link on a phone (assumption).
+here), GitHub, or a search. Typical situation: evaluating packages
+in a desktop browser during development, with some opening the link on a phone.
 
 ## Product Purpose
 
@@ -43,7 +43,7 @@ technical "why" but must not quantify it until real benchmark results exist.
 ## Operating Context
 
 - The evaluation ritual of a Flutter developer: pub.dev page (publisher, score), README, API
-  docs, example app, GitHub activity, the `pubspec.yaml` one-liner (assumption: ritual as listed).
+  docs, example app, GitHub activity, the `pubspec.yaml` one-liner.
 - Docs live under `/docs/` (en and pt-BR) on the same domain and stay unchanged by the landing.
 - Benchmarks against other Flutter EPUB readers are being measured on a Samsung Galaxy A13. A
   data file (`results.json`, absent today) switches the benchmark and video sections from "in
@@ -71,8 +71,7 @@ technical "why" but must not quantify it until real benchmark results exist.
   (user decision in the spec).
 - Social preview `doc/logo/galley-social-preview.png` (1280×640) is the Open Graph image.
 - Publisher on pub.dev: `eduardoalves.online`.
-- Voice: plain, factual, developer to developer; says what the code does (assumption).
-- Code-led build, no generated or paid imagery (user decision in the spec).
+- Voice: plain, factual, developer to developer; says what the code does- Code-led build, no generated or paid imagery (user decision in the spec).
 
 ## Evidence on Hand
 
