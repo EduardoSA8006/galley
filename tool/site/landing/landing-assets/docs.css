@@ -90,6 +90,7 @@
 .docs main .code-block-wide pre { padding-top: 3rem; padding-right: 1.5rem; }
 .code-block .copy {
   position: absolute;
+  z-index: 1;
   top: .5rem;
   right: .5rem;
   min-width: 0;

@@ -93,14 +93,10 @@
     linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
   mask-composite: intersect;
 }
-/* No escuro, o esmaecimento longo lava as páginas brancas de cinza: fade
-   vertical curto, só na base, e laterais estreitas. */
+/* No escuro, o esmaecimento longo lava as páginas brancas de cinza: só um
+   fade curto na base; nas laterais a fileira é cortada pela borda. */
 @media (prefers-color-scheme: dark) {
-  .pages {
-    mask-image:
-      linear-gradient(#000 84%, transparent 97%),
-      linear-gradient(90deg, transparent, #000 2.5%, #000 97.5%, transparent);
-  }
+  .pages { mask-image: linear-gradient(#000 84%, transparent 97%); }
 }
 .pages-track {
   display: flex;

@@ -15,7 +15,7 @@
       var button = document.createElement('button');
       var status = document.createElement('span');
       code.id = code.id || 'copy-code-' + (i + 1);
-      block.className = 'code-block';
+      block.className = 'code-block code-scroll';
       button.type = 'button';
       button.className = 'copy';
       button.hidden = true;
