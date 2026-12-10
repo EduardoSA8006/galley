@@ -140,6 +140,7 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   List<LineInfo?>? _lines;
   Int32List? _starts;
   List<LayoutRect>? _boxes;
+  List<LayoutRect>? _paintedBoxes;
 
   /// O parágrafo justificado da geometria ([offsetAt], [boxesFor]): montado
   /// na primeira consulta de um `justify` em largura finita, como o da
@@ -148,11 +149,17 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   ui.Paragraph? _justified;
   bool _justifiedChecked = false;
 
+  /// Montagens do parágrafo justificado da geometria (todas as
+  /// instâncias): o custo que a paginação não deve pagar sem precisar.
+  @visibleForTesting
+  static int justifiedBuilds = 0;
+
   /// O `ui.Paragraph` das consultas de geometria: o que a pintura desenha.
   ui.Paragraph get _geometry {
     if (!_justifiedChecked) {
       _justifiedChecked = true;
       if (spec.align == TextAlignSpec.justify && _width.isFinite) {
+        justifiedBuilds++;
         final p = buildParagraph(spec, ui.TextAlign.justify);
         try {
           p.layout(ui.ParagraphConstraints(width: _width));
@@ -238,21 +245,36 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   @override
   List<LayoutRect> get placeholderBoxes {
     _checkValid();
-    return _boxes ??= () {
-      final boxes = _paragraph.getBoxesForPlaceholders();
-      return List<LayoutRect>.unmodifiable([
-        for (var i = 0; i < spec.placeholders.length; i++)
-          if (i < boxes.length)
-            LayoutRect(
-              boxes[i].left,
-              boxes[i].top,
-              boxes[i].right - boxes[i].left,
-              boxes[i].bottom - boxes[i].top,
-            )
-          else
-            const LayoutRect(0, 0, 0, 0),
-      ]);
-    }();
+    return _boxes ??= _placeholderBoxesOf(_paragraph);
+  }
+
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes {
+    _checkValid();
+    if (_paintedBoxes case final boxes?) return boxes;
+    final g = _geometry;
+    return _paintedBoxes = identical(g, _engine)
+        ? placeholderBoxes
+        : mergePaintedPlaceholderBoxes(
+            _rawPlaceholderBoxes(g),
+            placeholderBoxes,
+          );
+  }
+
+  /// As caixas que [p] devolve, na ordem dele (podem ser menos que os
+  /// placeholders do [spec]).
+  List<LayoutRect> _rawPlaceholderBoxes(ui.Paragraph p) => [
+    for (final b in p.getBoxesForPlaceholders())
+      LayoutRect(b.left, b.top, b.right - b.left, b.bottom - b.top),
+  ];
+
+  /// As caixas dos placeholders de [p], uma por placeholder do [spec].
+  List<LayoutRect> _placeholderBoxesOf(ui.Paragraph p) {
+    final boxes = _rawPlaceholderBoxes(p);
+    return List<LayoutRect>.unmodifiable([
+      for (var i = 0; i < spec.placeholders.length; i++)
+        if (i < boxes.length) boxes[i] else const LayoutRect(0, 0, 0, 0),
+    ]);
   }
 
   @override
@@ -683,3 +705,15 @@ bool _isDigits(String s) {
   }
   return true;
 }
+
+/// Caixas pintadas de [measured].length placeholders: a [painted] de mesmo
+/// índice e, onde o parágrafo justificado devolveu menos caixas, a de
+/// [measured] (o lugar da medida, não a origem).
+@visibleForTesting
+List<LayoutRect> mergePaintedPlaceholderBoxes(
+  List<LayoutRect> painted,
+  List<LayoutRect> measured,
+) => List<LayoutRect>.unmodifiable([
+  for (var i = 0; i < measured.length; i++)
+    if (i < painted.length) painted[i] else measured[i],
+]);

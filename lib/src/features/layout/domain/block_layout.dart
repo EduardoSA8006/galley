@@ -4415,7 +4415,18 @@ final class FlowLayouter {
           gDelta = textOffset;
         }
       }
-      _placeholders(f, line, m, info, ox, oy, extras, subSpans, indexOf);
+      _placeholders(
+        f,
+        line,
+        m,
+        info,
+        ox,
+        oy,
+        extras,
+        subSpans,
+        indexOf,
+        stretched: _stretched(m, info, line.lineInPiece, remounted == null),
+      );
       if (remounted != null) flush();
       _lineSpans(
         ctx.out.positions,
@@ -4533,7 +4544,11 @@ final class FlowLayouter {
   /// e, dentro destes, os placeholders deles (imagem num `sup`, ruby num
   /// `sub`...), numa fila sem recursão. O texto da base do ruby e dos
   /// trechos deslocados ganha as suas [PositionSpan] em [spans] (F1: o SP7
-  /// mapeia e seleciona esse texto).
+  /// mapeia e seleciona esse texto). Numa linha [stretched] (esticada pela
+  /// pintura: [_stretched]), os placeholders da linha vão para onde o
+  /// parágrafo justificado os pinta
+  /// ([MeasuredParagraph.paintedPlaceholderBoxes]), não para a medida
+  /// alinhada ao início.
   void _placeholders(
     _ParagraphFrame f,
     LaidLine line,
@@ -4543,8 +4558,9 @@ final class FlowLayouter {
     double oy,
     List<Object> extras,
     List<PositionSpan> spans,
-    int Function(MeasuredParagraph, SourceMap?) indexOf,
-  ) {
+    int Function(MeasuredParagraph, SourceMap?) indexOf, {
+    required bool stretched,
+  }) {
     final objects = f.objects;
     var g = _lowerBound(objects, line.sourceStart);
     if (g >= objects.length || objects[g] >= line.sourceEnd) return;
@@ -4641,7 +4657,34 @@ final class FlowLayouter {
       final local = g - base;
       if (local < 0 || local >= boxes.length) continue;
       if (g >= p.spec.placeholders.length) break;
-      paint(p.spec.placeholders[g], boxes[local].translate(ox, oy));
+      final spec = p.spec.placeholders[g];
+      var rect = boxes[local].translate(ox, oy);
+      if (stretched && spec.kind != PlaceholderKind.indent) {
+        // Numa linha que a pintura estica, o placeholder sai do lugar da
+        // medida (alinhada ao início): o espaço reservado é o do parágrafo
+        // pintado ([MeasuredParagraph.paintedPlaceholderBoxes]). Custo: o
+        // medidor real monta o parágrafo justificado (uma vez por
+        // parágrafo) já na paginação, mas só num parágrafo com placeholder
+        // pintado (ruby, imagem, inline-block, vertical-align) numa linha
+        // esticada; o recuo não pinta nada e fica de fora. A distribuição
+        // do espaço extra é a do motor de texto (não reproduzível sem ele)
+        // e os itens da página têm posição fixa, por isso o lugar não é
+        // calculado só na pintura. Não usar aqui as consultas de geometria
+        // ([MeasuredParagraph.boxesFor], da seleção e do toque): com elas
+        // na paginação, o medidor falso retém a grade de avanços de cada
+        // parágrafo e o gate de instruções sobe (+3,2% em
+        // `layout/table-large`).
+        final painted = m.paintedPlaceholderBoxes;
+        if (local < painted.length) {
+          rect = LayoutRect(
+            painted[local].left + ox,
+            rect.top,
+            rect.width,
+            rect.height,
+          );
+        }
+      }
+      paint(spec, rect);
     }
     for (var k = 0; k < pending.length; k++) {
       final (spec, sub, dx, dy) = pending[k];
@@ -4706,17 +4749,29 @@ final class FlowLayouter {
     double width,
     double height,
   ) {
-    final stretched =
-        inPiece &&
-        m.spec.align == TextAlignSpec.justify &&
-        m.width.isFinite &&
-        !info.hardBreak &&
-        index < m.lineCount - 1;
-    if (!stretched) return LayoutRect(left, top, width, height);
+    if (!_stretched(m, info, index, inPiece)) {
+      return LayoutRect(left, top, width, height);
+    }
     final l = math.min(left, ox);
     final r = math.max(left + width, ox + m.width);
     return LayoutRect(l, top, r - l, height);
   }
+
+  /// A pintura estica a linha [info] (a [index] do pedaço [m]; [inPiece]:
+  /// pintada do pedaço, não remontada): `justify` em largura finita, nem a
+  /// última do pedaço nem terminada em quebra forçada — as regras do
+  /// `TextAlign.justify`.
+  static bool _stretched(
+    MeasuredParagraph m,
+    LineInfo info,
+    int index,
+    bool inPiece,
+  ) =>
+      inPiece &&
+      m.spec.align == TextAlignSpec.justify &&
+      m.width.isFinite &&
+      !info.hardBreak &&
+      index < m.lineCount - 1;
 
   /// Mede [spec] numa linha, alinhado à esquerda (largura = a do texto).
   MeasuredParagraph _oneLine(ParagraphSpec spec) {

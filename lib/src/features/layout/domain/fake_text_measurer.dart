@@ -432,6 +432,10 @@ final class _FakeParagraph implements MeasuredParagraph {
     return _placeholderBoxes;
   }
 
+  /// As de [placeholderBoxes]: o falso não estica o `justify`.
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes => placeholderBoxes;
+
   @override
   double get minIntrinsicWidth {
     _checkValid();

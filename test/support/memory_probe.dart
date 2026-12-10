@@ -75,6 +75,9 @@ final class _Tracked implements MeasuredParagraph {
 
   @override
   List<LayoutRect> get placeholderBoxes => _inner.placeholderBoxes;
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes =>
+      _inner.paintedPlaceholderBoxes;
 
   @override
   int offsetAt(double x, double y) => _inner.offsetAt(x, y);

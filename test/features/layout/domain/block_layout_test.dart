@@ -12,6 +12,7 @@ import 'package:galley/src/features/layout/domain/hyphenation.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
 import '../../../support/layout_fixture.dart';
 
@@ -43,7 +44,7 @@ _Run _layout(
   Map<String, ImageSize?> sizes = const {},
   double width = kTestContentWidth,
   double height = double.infinity,
-  FakeTextMeasurer? measurer,
+  TextMeasurer? measurer,
   FakeClock? clock,
   int? budget,
   int chunkChars = 6000,
@@ -511,6 +512,34 @@ void main() {
     expect(annotation.dy, lessThan(base.dy));
   });
 
+  test('custo: a paginação de ruby e inline-block em linha justificada '
+      'esticada não usa as consultas de geometria (boxesFor, offsetAt)', () {
+    // As consultas de geometria são da seleção e do toque. Se a paginação
+    // as usa, o programa que só pagina passa a precisar da grade de avanços
+    // do medidor falso (que o AOT descartava): cada parágrafo a retém e o
+    // GC copia mais (+3,2% de instruções em `layout/table-large`, sem
+    // justificado nenhum).
+    final m = _QueryCounting();
+    final r = _layout(
+      '<p style="text-align:justify">aaaa <ruby>漢字<rt>かんじ</rt></ruby> '
+      '<span style="display:inline-block;width:30px">b</span> '
+      '${wordsForLines(3)}</p>',
+      measurer: m,
+    );
+    final outer = r.items<TextLinesItem>().first;
+    final p = r.page.paragraphs[outer.paragraph];
+    expect(p.lineCount, greaterThan(1), reason: 'a 1ª linha é esticada');
+    expect(p.spec.placeholders.map((s) => s.kind), [
+      PlaceholderKind.ruby,
+      PlaceholderKind.inlineBlock,
+    ]);
+    expect(p.lineNumberAt(p.spec.text.indexOf('\u{FFFC}')), 0);
+    // O lugar pintado vem das caixas de placeholder da pintura.
+    expect(m.painted, greaterThan(0));
+    expect(m.boxesFor, 0);
+    expect(m.offsetAt, 0);
+  });
+
   test('tabela: células lado a lado e o fluxo continua abaixo', () {
     final r = _layout(
       '<table><tr><td>a</td><td>b</td></tr></table><p>c</p>',
@@ -728,4 +757,70 @@ void main() {
       lessThan(0),
     );
   });
+}
+
+/// [FakeTextMeasurer] que conta as consultas de geometria dos parágrafos
+/// e as de [MeasuredParagraph.paintedPlaceholderBoxes].
+final class _QueryCounting implements TextMeasurer {
+  final FakeTextMeasurer _inner = FakeTextMeasurer();
+  int boxesFor = 0;
+  int offsetAt = 0;
+  int painted = 0;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) =>
+      _Counted(this, _inner.layout(spec, width));
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      _Counted(this, _inner.relayout((previous as _Counted).inner, width));
+}
+
+final class _Counted implements MeasuredParagraph {
+  _Counted(this.owner, this.inner);
+
+  final _QueryCounting owner;
+  final MeasuredParagraph inner;
+
+  @override
+  ParagraphSpec get spec => inner.spec;
+  @override
+  int offsetAt(double x, double y) {
+    owner.offsetAt++;
+    return inner.offsetAt(x, y);
+  }
+
+  @override
+  List<LayoutRect> boxesFor(int start, int end) {
+    owner.boxesFor++;
+    return inner.boxesFor(start, end);
+  }
+
+  @override
+  ({int start, int end}) wordBoundaryAt(int offset) =>
+      inner.wordBoundaryAt(offset);
+  @override
+  double get width => inner.width;
+  @override
+  double get height => inner.height;
+  @override
+  int get lineCount => inner.lineCount;
+  @override
+  LineInfo lineAt(int index) => inner.lineAt(index);
+  @override
+  int lineNumberAt(int offset) => inner.lineNumberAt(offset);
+  @override
+  List<LayoutRect> get placeholderBoxes => inner.placeholderBoxes;
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes {
+    owner.painted++;
+    return inner.paintedPlaceholderBoxes;
+  }
+
+  @override
+  double get minIntrinsicWidth => inner.minIntrinsicWidth;
+  @override
+  double get maxIntrinsicWidth => inner.maxIntrinsicWidth;
+  @override
+  void dispose() => inner.dispose();
 }
