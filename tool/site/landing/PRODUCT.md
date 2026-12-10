@@ -62,7 +62,11 @@ technical "why" but must not quantify it until real benchmark results exist.
 - Status: beta 0.x (current 0.1.0) with a stability policy in the docs; BSD-3-Clause license.
 - Page in English at `/` and Portuguese at `/pt-BR/`, from the same template.
 - Must work without JavaScript; the only script is the copy button.
-- Lightweight: no heavy mandatory web fonts, sized images, nothing render-blocking.
+- Page build constraints: no heavy mandatory web fonts, images with declared sizes, nothing
+  render-blocking. These are build rules, not claims to make on the page.
+- No performance claims (fast, lightweight, N× faster) until the official benchmark results exist.
+  The page may explain the technical why (no WebView, its own layout engine in Dart) without
+  qualifying or quantifying speed or weight.
 
 ## Brand Commitments
 
@@ -71,11 +75,13 @@ technical "why" but must not quantify it until real benchmark results exist.
   (user decision in the spec).
 - Social preview `doc/logo/galley-social-preview.png` (1280×640) is the Open Graph image.
 - Publisher on pub.dev: `eduardoalves.online`.
-- Voice: plain, factual, developer to developer; says what the code does- Code-led build, no generated or paid imagery (user decision in the spec).
+- Voice: plain, factual, developer to developer; says what the code does.
+- Code-led build, no generated or paid imagery (user decision in the spec).
 - Landing direction: the category standard for a package site, played straight and at full craft
   (user choice in the direction round, 2026-12-09, after rejecting themed metaphors). Craft bar:
-  riverpod.dev, flame-engine.org, vitejs.dev. The product itself (real rendered pages and code)
-  carries the page; no physical-object metaphor dominates it.
+  riverpod.dev, flame-engine.org, vitejs.dev (references accepted by the user with direction D).
+  The product itself (real rendered pages and code) carries the page; no physical-object
+  metaphor dominates it.
 
 ## Evidence on Hand
 
@@ -93,7 +99,7 @@ technical "why" but must not quantify it until real benchmark results exist.
 1. Show, don't claim: real pages rendered by Galley carry the argument; numbers only when measured.
 2. One action: get the developer to `flutter pub add galley` and the docs.
 3. Honest status: beta, no web, the exact supported scripts.
-4. The page is as light as the argument it makes: no framework, no dependency on JavaScript.
+4. The page is built the way the product is described: no framework, no dependency on JavaScript.
 
 ## Accessibility & Inclusion
 
