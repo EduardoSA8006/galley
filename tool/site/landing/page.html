@@ -21,31 +21,46 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://galley.eduardoalves.online/logo/galley-social-preview.png">
 <link rel="icon" href="/logo/galley-logo.svg" type="image/svg+xml">
+<link rel="preload" href="/landing-assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/landing-assets/landing.css">
 <script src="/landing-assets/copy.js" defer></script>
 </head>
 <body>
 <header class="site-header">
+<div class="brand">
+<img src="/logo/galley-logo.svg" alt="{{logo_alt}}" width="28" height="28">
+<span class="brand-name" aria-hidden="true">Galley</span>
+<span class="brand-version" aria-hidden="true">{{version}}</span>
+</div>
 <nav aria-label="{{nav_label}}">
 <a href="{{docs_href}}">{{docs_label}}</a>
-<a href="https://github.com/EduardoSA8006/galley">GitHub</a>
 <a href="https://pub.dev/packages/galley">pub.dev</a>
+<a href="https://github.com/EduardoSA8006/galley">GitHub</a>
 <a href="{{switch_href}}" hreflang="{{other_lang}}" lang="{{other_lang}}">{{switch_label}}</a>
 </nav>
 </header>
 <main>
-<section class="hero">
-<img class="logo" src="/logo/galley-logo.svg" alt="{{logo_alt}}" width="96" height="96">
-<h1>Galley</h1>
-<p class="tagline">{{tagline}}</p>
-<p>{{intro}}</p>
+<section class="hero" data-thesis>
+<h1>{{headline}} <span>{{headline_accent}}</span></h1>
+<p class="intro">{{intro}}</p>
+<div class="actions">
 <div id="install">
 <h2 class="visually-hidden">{{install_heading}}</h2>
+<span class="prompt" aria-hidden="true">$</span>
 <code id="install-command">flutter pub add galley</code>
-<button type="button" class="copy" hidden data-copy-target="install-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
-<span class="copy-status" role="status" aria-live="polite"></span>
+<button type="button" class="copy" hidden data-install data-copy-target="install-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
 </div>
-<p class="meta">{{version_label}}: <strong>{{version}}</strong> · <a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a></p>
+<a class="button" href="{{docs_href}}">{{docs_label}}</a>
+</div>
+<p class="meta">{{version_label}}: <strong>{{version}}</strong> · <a href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a> · {{status_short}}</p>
+<ul class="pages" aria-label="{{showcase_label}}">
+<li><img src="/landing-assets/showcase/arabic-rtl.webp" alt="{{showcase_alt_arabic}}" width="400" height="640"></li>
+<li><img src="/landing-assets/showcase/latin-hyphenation.webp" alt="{{showcase_alt_latin}}" width="400" height="640"></li>
+<li><img src="/landing-assets/showcase/cjk-ruby.webp" alt="{{showcase_alt_cjk}}" width="400" height="640" fetchpriority="high"></li>
+<li><img src="/landing-assets/showcase/dark-theme.webp" alt="{{showcase_alt_dark}}" width="400" height="640"></li>
+<li><img src="/landing-assets/showcase/hebrew-rtl.webp" alt="{{showcase_alt_hebrew}}" width="400" height="640"></li>
+</ul>
 </section>
 
 {{benchmarks}}

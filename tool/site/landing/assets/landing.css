@@ -1,97 +1,275 @@
-/* CSS provisório da landing: legível no claro e no escuro. O visual final
-   vem da direção escolhida (impeccable). */
+/* Landing do Galley: o padrão da categoria, bem executado (direção D).
+   Cabeçalho e primeira dobra definitivos; as seções abaixo da dobra ainda
+   usam o estilo de leitura provisório (Task 8). */
+
+/* Geist em subconjunto latino (pesos 400–700) e Geist Mono só no comando
+   e na versão; licença em fonts/OFL.txt. */
+@font-face {
+  font-family: "Geist";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("fonts/geist.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/geist-mono.woff2") format("woff2");
+}
+
 :root {
   color-scheme: light dark;
-  --fg: #1d1d1f;
   --bg: #fff;
-  --muted: #5c5c62;
-  --line: #e3e3e6;
-  --code: #f4f4f6;
+  --bg-soft: #f3f8fc;
+  --line: #dce7f0;
+  --ink: #0f1b2a;
+  --ink-soft: #4a5b6e;
   --link: #02569b;
+  --accent: #0175c2;
+  --action: #0175c2;
+  --action-hover: #02569b;
+  --command: #0f1b2a;
+  --command-line: #0f1b2a;
+  --command-key: #24364b;
+  --prompt: #13b9fd;
+  --ribbon: #e53935;
+  --selection: #cdeefe;
+  --page-line: #dce7f0;
+  --page-shadow: 0 1.25rem 2.5rem rgb(2 86 155 / .12);
+  --page-shadow-up: 0 1.75rem 3.25rem rgb(2 86 155 / .2);
+  --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg: #e8e8ea;
-    --bg: #151517;
-    --muted: #a4a4aa;
-    --line: #2c2c30;
-    --code: #1f1f23;
-    --link: #13b9fd;
+    --bg: #0a1420;
+    --bg-soft: #0f1d2c;
+    --line: #1d3044;
+    --ink: #e8f0f7;
+    --ink-soft: #a3b5c7;
+    --link: #6cd0fd;
+    --accent: #13b9fd;
+    --action: #0175c2;
+    --action-hover: #0a86d6;
+    --command: #12243a;
+    --command-line: #24405e;
+    --command-key: #23405f;
+    --selection: #0e4a73;
+    --page-line: #24405e;
+    --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
+    --page-shadow-up: 0 1.75rem 3.25rem rgb(0 0 0 / .6);
   }
 }
+
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  color: var(--fg);
+  color: var(--ink);
   background: var(--bg);
-  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 17px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
 }
-.site-header, main, .site-footer {
-  max-width: 46rem;
-  margin: 0 auto;
-  padding: 0 1.25rem;
-}
-.site-header nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem 1.25rem;
-  justify-content: flex-end;
-  padding: 1rem 0 .75rem;
-  border-bottom: 1px solid var(--line);
-}
-a { color: var(--link); }
+::selection { background: var(--selection); }
+a { color: var(--link); text-underline-offset: .2em; }
 a:focus-visible, button:focus-visible {
-  outline: 3px solid var(--link);
-  outline-offset: 2px;
-}
-h1, h2 { line-height: 1.25; margin: 2rem 0 .75rem; }
-.hero h1 { margin-top: .5rem; }
-.tagline { font-size: 1.25rem; }
-.logo { display: block; margin-top: 2rem; }
-.meta { color: var(--muted); }
-code {
-  font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  background: var(--code);
-  padding: .1em .3em;
-  border-radius: 4px;
-}
-pre {
-  background: var(--code);
-  padding: 1rem;
-  overflow-x: auto;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
   border-radius: 6px;
 }
-pre code { padding: 0; background: none; }
-#install {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .5rem;
-}
-#install code { padding: .4em .6em; user-select: all; }
-.copy {
-  font: inherit;
-  padding: .3em .8em;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.copy[hidden] { display: none; }
-.copy-status { color: var(--muted); }
 .visually-hidden {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
-  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Cabeçalho */
+.site-header {
+  max-width: 75rem;
+  margin: 0 auto;
+  padding: 1.125rem 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 2rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .625rem;
+  font-weight: 700;
+  font-size: 1.1875rem;
+  letter-spacing: -.01em;
+}
+.brand img { display: block; }
+.brand-version {
+  font: 500 .75rem/1 var(--mono);
+  color: var(--link);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  padding: .25rem .45rem;
+  border-radius: 999px;
+}
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.75rem;
+  font-size: .9375rem;
+  font-weight: 500;
+}
+.site-header nav a {
+  color: var(--ink-soft);
+  text-decoration: none;
+  padding: .25rem 0;
+}
+.site-header nav a:hover { color: var(--ink); }
+
+/* Primeira dobra */
+.hero {
+  padding: 3.5rem 2rem 0;
+  text-align: center;
+  overflow: hidden;
+}
+.hero h1 {
+  font-size: clamp(2.375rem, 1.2rem + 4.2vw, 3.75rem);
+  line-height: 1.06;
+  font-weight: 700;
+  letter-spacing: -.035em;
+  margin: 0 auto 1.25rem;
+  max-width: 18em;
+  text-wrap: balance;
+}
+.hero h1 span { display: block; color: var(--accent); }
+.intro {
+  font-size: clamp(1.0625rem, .95rem + .45vw, 1.25rem);
+  color: var(--ink-soft);
+  margin: 0 auto 2rem;
+  max-width: 34em;
+  text-wrap: pretty;
+}
+.actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+#install {
+  display: inline-flex;
+  align-items: center;
+  gap: .625rem;
+  min-height: 3.375rem;
+  padding: .375rem .375rem .375rem 1.125rem;
+  color: #fff;
+  background: var(--command);
+  border: 1px solid var(--command-line);
+  border-radius: 10px;
+  font: 500 1.0625rem/1 var(--mono);
+}
+.prompt { color: var(--prompt); }
+#install code {
+  font: inherit;
+  padding: .625rem .25rem .625rem 0;
+  user-select: all;
+}
+/* Sem JS o botão fica escondido e a barra fecha no próprio comando. */
+#install:has(.copy[hidden]) { padding-right: 1rem; }
+.copy {
+  min-width: 4.5rem;
+  font: 600 .875rem/1 var(--sans);
+  padding: .75rem .875rem;
+  color: #fff;
+  background: var(--command-key);
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color .2s var(--ease-out);
+}
+.copy:hover { background: var(--ribbon); }
+.copy[hidden] { display: none; }
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3.375rem;
+  padding: 0 1.375rem;
+  color: #fff;
+  background: var(--action);
+  border-radius: 10px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color .2s var(--ease-out);
+}
+.button:hover { background: var(--action-hover); }
+.meta {
+  font-size: .875rem;
+  color: var(--ink-soft);
+  margin: 1.125rem auto 3rem;
+  max-width: 40rem;
+}
+.meta strong { color: var(--ink); }
+
+/* Fileira de páginas reais, escalonada, saindo pela dobra. */
+.pages {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0 0 2.5rem;
+  max-width: 82rem;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 1.5rem;
+  height: 27rem;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 68%, transparent);
+}
+.pages li {
+  flex: 0 0 14.5rem;
+  padding-top: 2.5rem;
+}
+.pages li:nth-child(2), .pages li:nth-child(4) { padding-top: 1.25rem; }
+.pages li:nth-child(3) { flex-basis: 16.25rem; padding-top: 0; }
+.pages img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--page-line);
+  border-radius: 10px;
+  box-shadow: var(--page-shadow);
+  transition: transform .5s var(--ease-out), box-shadow .5s var(--ease-out);
+}
+/* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
+@media (hover: hover) and (pointer: fine) {
+  .pages li:hover img {
+    transform: translateY(-.75rem);
+    box-shadow: var(--page-shadow-up);
+  }
+}
+
+/* Seções abaixo da dobra: estilo de leitura provisório (Task 8). */
+main > section:not(.hero), .not-found {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+h2 { line-height: 1.25; margin: 2rem 0 .75rem; }
+code {
+  font: .9em/1.5 var(--mono);
+}
+pre {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  padding: 1rem;
+  overflow-x: auto;
+  border-radius: 8px;
+}
+.logo { display: block; margin-top: 2rem; }
 .site-footer {
-  margin-top: 3rem;
-  padding-top: 1rem;
-  padding-bottom: 2rem;
+  max-width: 46rem;
+  margin: 3rem auto 0;
+  padding: 1rem 1.25rem 2rem;
   border-top: 1px solid var(--line);
   font-size: .9rem;
 }
@@ -103,6 +281,45 @@ pre code { padding: 0; background: none; }
   padding: 0;
   list-style: none;
 }
+
+@media (max-width: 47.5rem) {
+  .site-header { padding: .875rem 1rem; }
+  .site-header nav { gap: .25rem 1.25rem; font-size: .875rem; width: 100%; }
+  .hero { padding: 2rem 1rem 0; }
+  .intro { margin-bottom: 1.5rem; }
+  #install { font-size: .9375rem; }
+  .button { min-height: 3.125rem; }
+  .meta { margin-bottom: 2rem; }
+  /* No celular a fileira vira uma tira cortada pela borda da tela. */
+  .pages {
+    justify-content: flex-start;
+    gap: .75rem;
+    height: 19rem;
+    margin: 0 -1rem;
+    padding: 0 1rem 2rem;
+  }
+  .pages li, .pages li:nth-child(3) { flex-basis: 9.5rem; }
+  .pages li:nth-child(2), .pages li:nth-child(4) { padding-top: 1.25rem; }
+  .pages li:nth-child(odd) { padding-top: 2.25rem; }
+  .pages li:nth-child(3) { padding-top: 0; }
+}
+
+/* Celular estreito (320 px): o comando e o botão cabem numa linha. */
+@media (max-width: 23rem) {
+  .site-header nav { gap: .25rem .875rem; font-size: .8125rem; }
+  .hero h1 { font-size: 2.125rem; }
+  #install {
+    gap: .5rem;
+    padding-left: .75rem;
+    font-size: .8125rem;
+  }
+  .copy { min-width: 0; padding: .75rem .625rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  * { animation: none !important; transition: none !important; }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .pages li:hover img { transform: none; }
 }

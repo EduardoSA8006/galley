@@ -77,7 +77,7 @@ void main() {
 
     test('chave faltando em uma língua é erro com o nome da chave', () {
       final strings = rawStrings(repo);
-      strings['pt-BR']!.remove('tagline');
+      strings['pt-BR']!.remove('headline');
       writeStrings(strings);
       expect(
         () => readLandingStrings(repo),
@@ -88,7 +88,7 @@ void main() {
             allOf(
               contains('tool/site/landing/strings.json'),
               contains('pt-BR'),
-              contains('tagline'),
+              contains('headline'),
             ),
           ),
         ),
@@ -143,7 +143,7 @@ void main() {
 
     test('valor é escapado, exceto chave terminada em _html', () {
       final strings = rawStrings(repo);
-      strings['en']!['tagline'] = 'a <b> & "c"';
+      strings['en']!['headline'] = 'a <b> & "c"';
       strings['en']!['extra_html'] = '<em>ok</em>';
       strings['pt-BR']!['extra_html'] = '<em>ok</em>';
       writeStrings(strings);
@@ -408,8 +408,9 @@ void main() {
 
   test('textos literais exigidos', () {
     final strings = readLandingStrings(_realRepo);
+    // A frase de posicionamento sai em duas chaves (a segunda em destaque).
     expect(
-      strings['en']!['tagline'],
+      '${strings['en']!['headline']} ${strings['en']!['headline_accent']}',
       'A native EPUB reader for Flutter. Pure Dart, no WebView.',
     );
     expect(strings['en']!['switch_label'], 'Português');
