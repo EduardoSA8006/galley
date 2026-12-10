@@ -193,29 +193,6 @@ void main() {
       expect(hyphenated, greaterThan(0), reason: 'nenhuma linha hifenizada');
     });
 
-    test('justify: a linha remontada tem a ordem visual do pedaço base', () {
-      final p = _paragraph(
-        _arabicLatin,
-        style: ' dir="rtl" lang="ar" style="text-align:justify"',
-      );
-      var remounted = 0;
-      for (var w = 200.0; w <= 360; w += 4) {
-        final l = _lay(p, w);
-        addTearDown(l.dispose);
-        for (final line in l.lines) {
-          if (line.remountedPiece == null) continue;
-          remounted++;
-          expect(
-            _visualOrder(l, p, line, painted: true),
-            _visualOrder(l, p, line, painted: false),
-            reason:
-                'w $w: "${p.spec.text.substring(line.sourceStart, line.sourceEnd)}"',
-          );
-        }
-      }
-      expect(remounted, greaterThan(0), reason: 'nenhuma linha remontada');
-    });
-
     test('justify: pontuação no fim de uma linha refeita fica com o trecho '
         'latino que continua', () {
       final p = _paragraph(
@@ -259,6 +236,29 @@ void main() {
   });
 
   group('regressão: bidi das linhas', () {
+    test('justify: a linha remontada tem a ordem visual do pedaço base', () {
+      final p = _paragraph(
+        _arabicLatin,
+        style: ' dir="rtl" lang="ar" style="text-align:justify"',
+      );
+      var remounted = 0;
+      for (var w = 200.0; w <= 360; w += 4) {
+        final l = _lay(p, w);
+        addTearDown(l.dispose);
+        for (final line in l.lines) {
+          if (line.remountedPiece == null) continue;
+          remounted++;
+          expect(
+            _visualOrder(l, p, line, painted: true),
+            _visualOrder(l, p, line, painted: false),
+            reason:
+                'w $w: "${p.spec.text.substring(line.sourceStart, line.sourceEnd)}"',
+          );
+        }
+      }
+      expect(remounted, greaterThan(0), reason: 'nenhuma linha remontada');
+    });
+
     test('RTL com trecho latino que continua na linha seguinte (o relato '
         'original): a continuação abre a linha pela direita (UAX #9)', () {
       final p = _paragraph(
@@ -294,8 +294,8 @@ void main() {
         expect(line.left + line.width, closeTo(220, 1));
       }
       for (final m in l.pieces) {
-        expect(m.spec.text, isNot(contains('‎')));
-        expect(m.spec.text, isNot(contains('‏')));
+        expect(m.spec.text, isNot(contains('\u200E')));
+        expect(m.spec.text, isNot(contains('\u200F')));
       }
     });
 
@@ -337,7 +337,7 @@ void main() {
         addTearDown(l.dispose);
         hyphenated += _expectHyphensAttached(l, p);
         for (final line in l.lines.where((x) => x.hyphenated)) {
-          expect(l.pieces[line.remountedPiece!].spec.text, endsWith('-‏'));
+          expect(l.pieces[line.remountedPiece!].spec.text, endsWith('-\u200F'));
         }
       }
       expect(hyphenated, greaterThan(0), reason: 'nenhuma linha hifenizada');
@@ -359,8 +359,8 @@ void main() {
           final r = line.remountedPiece;
           if (r == null) continue;
           final t = l.pieces[r].spec.text;
-          expect(t, isNot(contains('‎')));
-          expect(t, isNot(contains('‏')));
+          expect(t, isNot(contains('\u200E')));
+          expect(t, isNot(contains('\u200F')));
         }
       }
       expect(hyphenated, greaterThan(0), reason: 'nenhuma linha hifenizada');

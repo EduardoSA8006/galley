@@ -55,7 +55,7 @@ void main() {
 
     test('marcas de direção (U+200E, U+200F) não têm largura, como no '
         'medidor real', () {
-      const text = 'aaaa-‎ bb‏';
+      const text = 'aaaa-\u200E bb\u200F';
       final p = measurer.layout(plainParagraph(text), double.infinity);
       final plain = measurer.layout(plainParagraph('aaaa- bb'), 400);
       expect(p.lineAt(0).width, plain.lineAt(0).width);

@@ -4180,6 +4180,7 @@ final class FlowLayouter {
       SourceMap? map, [
       int delta = 0,
       bool hyphen = false,
+      int? textEnd,
     ]) {
       final out = ctx.out;
       if (!identical(f.indexOut, out)) {
@@ -4189,7 +4190,9 @@ final class FlowLayouter {
       }
       return f.index[m] ??= out.paragraph(
         m,
-        map == null ? null : ParagraphSource(map, delta, hyphen: hyphen),
+        map == null
+            ? null
+            : ParagraphSource(map, delta, hyphen: hyphen, textEnd: textEnd),
       );
     }
 
@@ -4379,7 +4382,14 @@ final class FlowLayouter {
         used[remounted] = true;
         ctx.out.entries.add(
           TextLinesItem(
-            indexOf(m, p.source, textOffset, line.hyphenated),
+            indexOf(
+              m,
+              p.source,
+              textOffset,
+              line.hyphenated,
+              // A marca de direção do fim não vale caractere do livro.
+              insertedHyphenIndex(m.spec.text) + 1,
+            ),
             0,
             1,
             ox,

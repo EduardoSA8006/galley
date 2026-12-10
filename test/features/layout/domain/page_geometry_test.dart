@@ -678,7 +678,183 @@ void main() {
       expect(checked, greaterThan(3));
     });
   });
+
+  group('linha remontada com marca de direção (defeito 1, fix round 1)', () {
+    // Parágrafos cuja linha partida em U+00AD (do livro) é remontada com
+    // `-` + marca: RTL com palavra latina; LTR justificado com palavra
+    // árabe. Uma palavra partida só (um U+00AD).
+    const cases = [
+      (
+        'rtl com hífen',
+        '<p dir="rtl">אבג דהו זחט extra\u00ADordinário כלמ נסע פצק</p>',
+        'p{margin:0; hyphens:manual}',
+      ),
+      (
+        'ltr com justify',
+        '<p>aaa bbb ccc مرحبا\u00ADبالعالم ddd eee fff ggg</p>',
+        'p{margin:0; hyphens:manual; text-align:justify}',
+      ),
+    ];
+
+    /// Para cada largura, cada parágrafo de [body] cuja linha remontada
+    /// termina numa marca: o índice, o texto medido, o mapa e a linha.
+    void eachMarked(
+      String body,
+      String css,
+      void Function(
+        PageContent page,
+        int i,
+        String text,
+        ParagraphSource source,
+        double y,
+        int width,
+      )
+      visit,
+    ) {
+      var seen = 0;
+      for (var w = 60; w <= 240; w += 2) {
+        final r = _layout(
+          body,
+          css: 'body{margin:0} ${css.replaceFirst('}', '; width:${w}px}')}',
+        );
+        for (final page in r.pages) {
+          for (var i = 0; i < page.paragraphs.length; i++) {
+            final text = page.paragraphs[i].spec.text;
+            if (!isDirectionMark(text.codeUnitAt(text.length - 1))) continue;
+            final source = page.sourceOf(i)!;
+            final c = _charCenter(page, i, 0);
+            visit(page, i, text, source, c.y, w);
+            seen++;
+          }
+        }
+      }
+      expect(seen, greaterThan(0), reason: 'nenhuma linha com marca');
+    }
+
+    for (final (name, body, css) in cases) {
+      test('$name: tocar além do fim lógico da linha dá o fim dela (o '
+          'caractere que continua a palavra), não um dentro da seguinte', () {
+        eachMarked(body, css, (page, i, text, source, y, w) {
+          // O último caractere fora a marca: o `-` (no lugar do U+00AD) ou,
+          // numa linha refeita do justify, o último do conteúdo.
+          final dash = insertedHyphenIndex(text);
+          final shy = source.map.nodeOffsetAt(dash - source.delta);
+          final node = source.map.nodeAt(dash - source.delta);
+          // Além do fim lógico: do lado do `-`.
+          final p = positionAtPoint(page, _endX(page, i, dash), y);
+          expect(
+            p,
+            DocumentPosition(_spine, node, shy + 1),
+            reason: 'largura $w, "$text"',
+          );
+        });
+      });
+
+      test('$name: seleção arrastada até além do fim da linha não pinta a '
+          'linha seguinte', () {
+        eachMarked(body, css, (page, i, text, source, y, w) {
+          final endX = _endX(page, i, insertedHyphenIndex(text));
+          final start = positionAtPoint(page, 4000 - endX, y)!;
+          final end = positionAtPoint(page, endX, y)!;
+          final rects = rectsForRange(page, start, end);
+          expect(rects, isNotEmpty, reason: 'largura $w');
+          for (final b in rects) {
+            expect(
+              b.top <= y && y <= b.bottom,
+              isTrue,
+              reason: 'largura $w, "$text": $b fora da linha (y $y)',
+            );
+          }
+        });
+      });
+
+      test('$name: rectsFor da última posição da linha (a letra antes do '
+          'U+00AD) fica na linha, colada ao "-"', () {
+        eachMarked(body, css, (page, i, text, source, y, w) {
+          final dash = insertedHyphenIndex(text);
+          if (text[dash] != '-') return;
+          final node = source.map.nodeAt(dash - 1 - source.delta);
+          final at = source.map.nodeOffsetAt(dash - 1 - source.delta);
+          final rects = rectsForRange(
+            page,
+            DocumentPosition(_spine, node, at),
+            DocumentPosition(_spine, node, at + 1),
+          );
+          expect(rects, hasLength(1), reason: 'largura $w');
+          final letter = rects.single;
+          final hyphen = _charCenter(page, i, dash).box;
+          expect(letter.top <= y && y <= letter.bottom, isTrue);
+          // O `-` encosta na letra, do lado dele.
+          final gap = _endX(page, i, dash) > 0
+              ? hyphen.left - letter.right
+              : letter.left - hyphen.right;
+          expect(gap.abs(), lessThan(1e-6), reason: 'largura $w, "$text"');
+        });
+      });
+
+      test('$name: wordRangeAtPoint na metade antes do U+00AD não passa do '
+          'fim da linha', () {
+        eachMarked(body, css, (page, i, text, source, y, w) {
+          final dash = insertedHyphenIndex(text);
+          if (text[dash] != '-') return;
+          final c = _charCenter(page, i, dash - 1);
+          final word = wordRangeAtPoint(page, c.x, c.y)!;
+          final shy = DocumentPosition(
+            _spine,
+            source.map.nodeAt(dash - source.delta),
+            source.map.nodeOffsetAt(dash - source.delta),
+          );
+          expect(word.end <= shy, isTrue, reason: 'largura $w: ${word.end}');
+          expect(word.start < word.end, isTrue);
+        });
+      });
+
+      test('$name: DocumentPosition ida e volta em cada caractere do livro '
+          'da linha', () {
+        eachMarked(body, css, (page, i, text, source, y, w) {
+          final dash = insertedHyphenIndex(text);
+          for (var t = 0; t < dash; t++) {
+            final o = t - source.delta;
+            if (!source.map.fromDocument(o)) continue;
+            if (text.codeUnitAt(t) == 0x20) continue;
+            final pos = DocumentPosition(
+              _spine,
+              source.map.nodeAt(o),
+              source.map.nodeOffsetAt(o),
+            );
+            final c = _charCenter(page, i, t);
+            expect(
+              positionAtPoint(page, c.x, c.y),
+              pos,
+              reason: 'largura $w, t $t, "$text"',
+            );
+            final next = DocumentPosition(_spine, pos.node, pos.offset + 1);
+            final rects = rectsForRange(page, pos, next);
+            expect(
+              rects.any(
+                (b) =>
+                    b.left <= c.x &&
+                    c.x <= b.right &&
+                    b.top <= c.y &&
+                    c.y <= b.bottom,
+              ),
+              isTrue,
+              reason: 'largura $w, t $t: $rects',
+            );
+          }
+        });
+      });
+    }
+  });
 }
+
+/// Um x (da página) além do fim lógico da linha remontada do parágrafo
+/// [paragraph]: do lado do `-` [dash] em relação ao 1º caractere — 5000 à
+/// direita, −1000 à esquerda.
+double _endX(PageContent page, int paragraph, int dash) =>
+    _charCenter(page, paragraph, dash).x > _charCenter(page, paragraph, 0).x
+    ? 5000
+    : -1000;
 
 /// O primeiro elemento [name] da árvore.
 int _element(DocumentTree tree, String name) => [

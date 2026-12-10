@@ -55,8 +55,11 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
   final spine = page.start.spineIndex;
   final m = _paragraphOf(page, best);
   if (m == null) return DocumentPosition(spine, best.node, best.start);
-  final t = _charUnder(page, best, m, x);
+  var t = _charUnder(page, best, m, x);
   final source = page.sourceOf(best.paragraph);
+  // Além do fim do que vem do livro (a marca de direção de uma linha
+  // remontada): o fim dele.
+  if (source != null) t = source.clamp(t);
   if (source == null) {
     // Sem mapa: o texto de cada trecho é o do nó, caractere a caractere; o
     // trecho é o da linha que contém o deslocamento lógico.
@@ -126,15 +129,18 @@ DocumentPosition? positionAtPoint(PageContent page, double x, double y) {
   }
   final text = m.spec.text;
   final line = m.lineAt(m.lineNumberAt(best.textStart));
+  final source = page.sourceOf(best.paragraph);
+  // Até o fim do que vem do livro (sem a marca de direção do fim).
+  final lineEnd = source == null ? line.end : source.clamp(line.end);
   var t = _charUnder(page, best, m, x);
   // Na borda direita da linha: o último caractere dela.
-  if (t >= line.end) t = line.end - 1;
+  if (t >= lineEnd) t = lineEnd - 1;
   if (t < line.start) t = line.start;
   if (t < 0 || t >= text.length) return null;
   final w = m.wordBoundaryAt(t);
   var ws = math.max(0, math.min(w.start, t));
   var we = math.min(text.length, math.max(w.end, t + 1));
-  final source = page.sourceOf(best.paragraph);
+  if (source != null) we = source.clamp(we);
   if (source == null) {
     // Sem mapa: identidade com o texto do trecho do deslocamento.
     final s = _spanOfOffset(page, best, m, t);
@@ -351,8 +357,8 @@ List<LayoutRect> rectsForRange(
         from = s.textStart;
         to = s.textStart + 1;
       } else {
-        from = map.offsetOf(lo.node, lo.offset) + d;
-        to = map.offsetOf(hi.node, hi.offset) + d;
+        from = source.clamp(map.offsetOf(lo.node, lo.offset) + d);
+        to = source.clamp(map.offsetOf(hi.node, hi.offset) + d);
         while (to > from && !map.fromDocument(to - 1 - d)) {
           to--;
         }

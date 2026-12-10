@@ -150,6 +150,19 @@ void main() {
       expect(l.height, closeTo(5 * 19.2, 1e-6));
     });
 
+    test('rtl: um emoji (par substituto) depois do U+00AD não conta como '
+        'forte; o árabe que segue tem a direção da base, então sem marca', () {
+      final spy = SpyMeasurer();
+      final p = paragraphOf(
+        '<p style="direction:rtl">${'aaaa ' * 8}'
+        'bbbbbb\u00AD\u{1F600}دهو ${wordsForLines(1)}</p>',
+      );
+      final l = lay(p, measurer: spy);
+      expect(l.lines[0].hyphenated, isTrue);
+      final remount = spy.specs.singleWhere(isRemount);
+      expect(remount.text, endsWith('bbbbbb-'));
+    });
+
     test('rtl: a linha remontada mantém direction rtl', () {
       final spy = SpyMeasurer();
       final p = paragraphOf(

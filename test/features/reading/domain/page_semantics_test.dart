@@ -185,7 +185,7 @@ void main() {
 
   test('rtl com palavra latina partida em U+00AD: a marca de direção da '
       'linha remontada não entra no rótulo, e a palavra fica inteira', () {
-    const body = 'אבג דהו extra­ordinário זחט';
+    const body = 'אבג דהו extra\u00ADordinário זחט';
     var remounted = 0;
     for (var w = 60; w <= 200; w += 4) {
       final pages = _layout(
@@ -194,14 +194,14 @@ void main() {
       );
       for (final page in pages) {
         for (final m in page.paragraphs) {
-          if (m.spec.text.contains('‎')) remounted++;
+          if (m.spec.text.contains('\u200E')) remounted++;
         }
       }
       final text = semanticsText([
         for (final page in pages) ...pageSemanticsParts(page),
       ]);
-      expect(text, isNot(contains('‎')), reason: 'largura $w');
-      expect(text, isNot(contains('‏')), reason: 'largura $w');
+      expect(text, isNot(contains('\u200E')), reason: 'largura $w');
+      expect(text, isNot(contains('\u200F')), reason: 'largura $w');
       expect(text, contains('extraordinário'), reason: 'largura $w');
       expect(text, isNot(contains('-')), reason: 'largura $w');
     }

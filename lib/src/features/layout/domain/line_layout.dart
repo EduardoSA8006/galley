@@ -909,17 +909,19 @@ final class _LineLayouter {
   /// número vem antes (W2/W7 dependem do que o precede; fica como estava).
   String _contextMark(int from) {
     for (var k = from; k < n; k++) {
-      final c = text.codeUnitAt(k);
-      final strong = _strongClass(
-        c >= 0xD800 && c <= 0xDBFF && k + 1 < n
-            ? 0x10000 + ((c - 0xD800) << 10) + (text.codeUnitAt(k + 1) - 0xDC00)
-            : c,
-      );
+      var cp = text.codeUnitAt(k);
+      if (cp >= 0xD800 && cp <= 0xDBFF && k + 1 < n) {
+        // Par substituto: um ponto de código só (o baixo não é lido sozinho).
+        cp =
+            0x10000 + ((cp - 0xD800) << 10) + (text.codeUnitAt(k + 1) - 0xDC00);
+        k++;
+      }
+      final strong = _strongClass(cp);
       if (strong == _Strong.neutral) continue;
       if (strong == _Strong.number) return '';
       final rtl = strong == _Strong.rtl;
       if (rtl == !_ltr) return '';
-      return rtl ? '‏' : '‎';
+      return rtl ? '\u200F' : '\u200E';
     }
     return '';
   }
