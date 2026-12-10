@@ -2,8 +2,9 @@
 /// (SP6 §8.10): as partes na ordem dos itens de pintura, sem Flutter.
 ///
 /// O rótulo é o texto pintado das linhas que a página mostra, sem o que não
-/// se vê: U+00AD (o da hifenização e o do livro, `hyphens: manual`) e
-/// U+FFFC (recuo, caixas em linha). A linha partida num hífen suave é
+/// se vê: U+00AD (o da hifenização e o do livro, `hyphens: manual`),
+/// U+FFFC (recuo, caixas em linha) e a marca de direção que o layout põe no
+/// fim de uma linha remontada. A linha partida num hífen suave é
 /// remontada pelo layout como um parágrafo à parte com um `-` no lugar do
 /// U+00AD ([ParagraphSource.hyphen]): o `-` sai, e a linha seguinte
 /// continua a mesma parte sem espaço — a palavra fica inteira. Um hífen de
@@ -363,7 +364,12 @@ final class _Pending {
     final b = end.clamp(a, text.length);
     var hyphen = false;
     var space = false;
+    // As marcas de direção no fim do texto medido (a da linha remontada)
+    // não se veem nem são do livro; o `-` inserido vem logo antes delas.
+    final last = insertedHyphenIndex(text);
+    final inserted = source != null && source.hyphen ? last : -1;
     for (var k = a; k < b; k++) {
+      if (k > last) break;
       final u = text.codeUnitAt(k);
       if (u == _softHyphen) {
         hyphen = true;
@@ -375,7 +381,7 @@ final class _Pending {
         hyphen = false;
         continue;
       }
-      if (source != null && source.hyphen && k == text.length - 1) {
+      if (k == inserted) {
         // O `-` no lugar do U+00AD: a palavra continua.
         hyphen = true;
         continue;

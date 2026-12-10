@@ -3,7 +3,8 @@
 ///
 /// Convenções:
 /// - cada unidade UTF-16 avança `0,5 × fontSize + letterSpacing` (o espaço
-///   U+0020 soma ainda `wordSpacing`); U+00AD e `\n` avançam 0; U+FFFC
+///   U+0020 soma ainda `wordSpacing`); U+00AD, `\n` e as marcas de direção
+///   U+200E/U+200F avançam 0; U+FFFC
 ///   avança a largura do seu placeholder;
 /// - `line-height: normal` = `1,2 × fontSize`; `ascent = 0,8·fs + (lh − fs)/2`
 ///   e `descent = lh − ascent`; numa linha, vale o maior ascent e o maior
@@ -114,6 +115,8 @@ final class FakeTextMeasurer implements TextMeasurer {
 const int _space = 0x20;
 const int _newline = 0x0A;
 const int _softHyphen = 0xAD;
+const int _leftToRightMark = 0x200E;
+const int _rightToLeftMark = 0x200F;
 const int _objectReplacement = 0xFFFC;
 const double _epsilon = 1e-6;
 
@@ -217,7 +220,10 @@ final class _FakeLayout {
     for (var k = 0; k < n; k++) {
       final c = text.codeUnitAt(k);
       placeholderAt[k] = -1;
-      if (c == _softHyphen || c == _newline) {
+      if (c == _softHyphen ||
+          c == _newline ||
+          c == _leftToRightMark ||
+          c == _rightToLeftMark) {
         advance[k] = 0;
       } else if (c == _objectReplacement) {
         if (nextPlaceholder < spec.placeholders.length) {

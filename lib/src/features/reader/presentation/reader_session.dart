@@ -702,9 +702,11 @@ final class ReaderSession {
       final source = page.sourceOf(i);
       if (source == null || !source.hyphen) continue;
       final map = source.map;
-      // O `-` é o último caractere medido; o último antes dele que vem do
-      // documento fecha a primeira metade.
-      for (var k = page.paragraphs[i].spec.text.length - 2; k >= 0; k--) {
+      // O `-` é o último caractere medido (fora a marca de direção que pode
+      // vir depois dele); o último antes dele que vem do documento fecha a
+      // primeira metade.
+      final dash = insertedHyphenIndex(page.paragraphs[i].spec.text);
+      for (var k = dash - 1; k >= 0; k--) {
         final o = k - source.delta;
         if (o < 0 || o >= map.length) break;
         if (!map.fromDocument(o)) continue;

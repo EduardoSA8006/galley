@@ -183,6 +183,31 @@ void main() {
     }
   });
 
+  test('rtl com palavra latina partida em U+00AD: a marca de direção da '
+      'linha remontada não entra no rótulo, e a palavra fica inteira', () {
+    const body = 'אבג דהו extra­ordinário זחט';
+    var remounted = 0;
+    for (var w = 60; w <= 200; w += 4) {
+      final pages = _layout(
+        '<p dir="rtl">$body</p>',
+        css: 'body{margin:0} p{margin:0; width:${w}px; hyphens:manual}',
+      );
+      for (final page in pages) {
+        for (final m in page.paragraphs) {
+          if (m.spec.text.contains('‎')) remounted++;
+        }
+      }
+      final text = semanticsText([
+        for (final page in pages) ...pageSemanticsParts(page),
+      ]);
+      expect(text, isNot(contains('‎')), reason: 'largura $w');
+      expect(text, isNot(contains('‏')), reason: 'largura $w');
+      expect(text, contains('extraordinário'), reason: 'largura $w');
+      expect(text, isNot(contains('-')), reason: 'largura $w');
+    }
+    expect(remounted, greaterThan(0), reason: 'nenhuma linha com a marca');
+  });
+
   test('text-transform:uppercase: "straße" → rótulo "STRASSE" (o texto '
       'pintado), do documento', () {
     final pages = _layout(
