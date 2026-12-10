@@ -67,6 +67,8 @@ final class _Wide implements MeasuredParagraph {
 
   @override
   List<LayoutRect> get placeholderBoxes => inner.placeholderBoxes;
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes => inner.paintedPlaceholderBoxes;
 
   @override
   double get minIntrinsicWidth => inner.minIntrinsicWidth;

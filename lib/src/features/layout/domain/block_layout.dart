@@ -4536,7 +4536,9 @@ final class FlowLayouter {
   /// trechos deslocados ganha as suas [PositionSpan] em [spans] (F1: o SP7
   /// mapeia e seleciona esse texto). Numa linha [stretched] (esticada pela
   /// pintura: [_stretched]), os placeholders da linha vão para onde o
-  /// parágrafo justificado os pinta, não para a medida alinhada ao início.
+  /// parágrafo justificado os pinta
+  /// ([MeasuredParagraph.paintedPlaceholderBoxes]), não para a medida
+  /// alinhada ao início.
   void _placeholders(
     _ParagraphFrame f,
     LaidLine line,
@@ -4650,19 +4652,22 @@ final class FlowLayouter {
       if (stretched && spec.kind != PlaceholderKind.indent) {
         // Numa linha que a pintura estica, o placeholder sai do lugar da
         // medida (alinhada ao início): o espaço reservado é o do parágrafo
-        // pintado, que a geometria do medidor dá ([boxesFor] na unidade do
-        // U+FFFC). Custo: o medidor real monta o parágrafo justificado
-        // (uma vez por parágrafo) já na paginação, mas só num parágrafo
-        // com placeholder pintado (ruby, imagem, inline-block,
-        // vertical-align) numa linha esticada; o recuo não pinta nada e
-        // fica de fora. A distribuição do espaço extra é a do motor de
-        // texto (não reproduzível sem ele) e os itens da página têm
-        // posição fixa, por isso o lugar não é calculado só na pintura.
-        final t = objects[g] - line.sourceStart + info.start;
-        final painted = m.boxesFor(t, t + 1);
-        if (painted.length == 1) {
+        // pintado ([MeasuredParagraph.paintedPlaceholderBoxes]). Custo: o
+        // medidor real monta o parágrafo justificado (uma vez por
+        // parágrafo) já na paginação, mas só num parágrafo com placeholder
+        // pintado (ruby, imagem, inline-block, vertical-align) numa linha
+        // esticada; o recuo não pinta nada e fica de fora. A distribuição
+        // do espaço extra é a do motor de texto (não reproduzível sem ele)
+        // e os itens da página têm posição fixa, por isso o lugar não é
+        // calculado só na pintura. Não usar aqui as consultas de geometria
+        // ([MeasuredParagraph.boxesFor], da seleção e do toque): com elas
+        // na paginação, o medidor falso retém a grade de avanços de cada
+        // parágrafo e o gate de instruções sobe (+3,2% em
+        // `layout/table-large`).
+        final painted = m.paintedPlaceholderBoxes;
+        if (local < painted.length) {
           rect = LayoutRect(
-            painted.single.left + ox,
+            painted[local].left + ox,
             rect.top,
             rect.width,
             rect.height,

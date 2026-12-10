@@ -458,6 +458,39 @@ void main() {
     expect(img.rect.left, closeTo(item.dx + box.left, 0.5));
   });
 
+  // ------------------------------- paintedPlaceholderBoxes (medidor real)
+
+  test('paintedPlaceholderBoxes num justify: as caixas do parágrafo '
+      'pintado (esticado); placeholderBoxes fica na medida', () async {
+    final c = chapter('<p lang="ja">$_rubyText</p>', css: _justify);
+    final page = (await realPages(c)).first;
+    final owner = page.items.whereType<TextLinesItem>().first;
+    final m = page.paragraphs[owner.paragraph];
+    final p = _painted(c, m);
+    addTearDown(p.dispose);
+    final want = p.getBoxesForPlaceholders();
+    final got = m.paintedPlaceholderBoxes;
+    expect(got, hasLength(want.length));
+    var moved = 0;
+    for (var i = 0; i < want.length; i++) {
+      expect(got[i].left, closeTo(want[i].left, 1e-6), reason: 'caixa $i');
+      expect(got[i].width, closeTo(want[i].right - want[i].left, 1e-6));
+      if ((got[i].left - m.placeholderBoxes[i].left).abs() > 0.5) moved++;
+    }
+    expect(moved, greaterThan(0), reason: 'alguma linha com ruby esticada');
+  });
+
+  test('regressão: paintedPlaceholderBoxes fora do justify são as de '
+      'placeholderBoxes, sem montar o parágrafo justificado', () async {
+    final c = chapter('<p lang="ja">$_rubyText</p>', css: _base);
+    final page = (await realPages(c)).first;
+    final owner = page.items.whereType<TextLinesItem>().first;
+    final m = page.paragraphs[owner.paragraph];
+    final before = FlutterMeasuredParagraph.justifiedBuilds;
+    expect(m.paintedPlaceholderBoxes, same(m.placeholderBoxes));
+    expect(FlutterMeasuredParagraph.justifiedBuilds - before, 0);
+  });
+
   // ------------------------------------------------- custo na paginação
 
   test('custo: parágrafos justificados com recuo e sem outros placeholders '

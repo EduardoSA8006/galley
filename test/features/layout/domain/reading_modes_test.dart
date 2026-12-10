@@ -192,6 +192,9 @@ final class _Tracked implements MeasuredParagraph {
   List<LayoutRect> get placeholderBoxes =>
       (this..check()).inner.placeholderBoxes;
   @override
+  List<LayoutRect> get paintedPlaceholderBoxes =>
+      (this..check()).inner.paintedPlaceholderBoxes;
+  @override
   double get minIntrinsicWidth => (this..check()).inner.minIntrinsicWidth;
   @override
   double get maxIntrinsicWidth => (this..check()).inner.maxIntrinsicWidth;
@@ -1336,6 +1339,10 @@ final class _Frozen implements MeasuredParagraph {
 
   @override
   List<LayoutRect> boxesFor(int start, int end) =>
+      throw UnsupportedError('parágrafo congelado');
+
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes =>
       throw UnsupportedError('parágrafo congelado');
 
   @override

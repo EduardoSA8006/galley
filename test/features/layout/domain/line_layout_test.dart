@@ -510,6 +510,8 @@ final class _Tracked implements MeasuredParagraph {
   @override
   List<LayoutRect> get placeholderBoxes => inner.placeholderBoxes;
   @override
+  List<LayoutRect> get paintedPlaceholderBoxes => inner.paintedPlaceholderBoxes;
+  @override
   double get minIntrinsicWidth => inner.minIntrinsicWidth;
   @override
   double get maxIntrinsicWidth => inner.maxIntrinsicWidth;

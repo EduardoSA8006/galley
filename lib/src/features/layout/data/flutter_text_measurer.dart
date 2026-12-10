@@ -140,6 +140,7 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   List<LineInfo?>? _lines;
   Int32List? _starts;
   List<LayoutRect>? _boxes;
+  List<LayoutRect>? _paintedBoxes;
 
   /// O parágrafo justificado da geometria ([offsetAt], [boxesFor]): montado
   /// na primeira consulta de um `justify` em largura finita, como o da
@@ -244,21 +245,34 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   @override
   List<LayoutRect> get placeholderBoxes {
     _checkValid();
-    return _boxes ??= () {
-      final boxes = _paragraph.getBoxesForPlaceholders();
-      return List<LayoutRect>.unmodifiable([
-        for (var i = 0; i < spec.placeholders.length; i++)
-          if (i < boxes.length)
-            LayoutRect(
-              boxes[i].left,
-              boxes[i].top,
-              boxes[i].right - boxes[i].left,
-              boxes[i].bottom - boxes[i].top,
-            )
-          else
-            const LayoutRect(0, 0, 0, 0),
-      ]);
-    }();
+    return _boxes ??= _placeholderBoxesOf(_paragraph);
+  }
+
+  @override
+  List<LayoutRect> get paintedPlaceholderBoxes {
+    _checkValid();
+    if (_paintedBoxes case final boxes?) return boxes;
+    final g = _geometry;
+    return _paintedBoxes = identical(g, _engine)
+        ? placeholderBoxes
+        : _placeholderBoxesOf(g);
+  }
+
+  /// As caixas dos placeholders de [p], uma por placeholder do [spec].
+  List<LayoutRect> _placeholderBoxesOf(ui.Paragraph p) {
+    final boxes = p.getBoxesForPlaceholders();
+    return List<LayoutRect>.unmodifiable([
+      for (var i = 0; i < spec.placeholders.length; i++)
+        if (i < boxes.length)
+          LayoutRect(
+            boxes[i].left,
+            boxes[i].top,
+            boxes[i].right - boxes[i].left,
+            boxes[i].bottom - boxes[i].top,
+          )
+        else
+          const LayoutRect(0, 0, 0, 0),
+    ]);
   }
 
   @override

@@ -399,9 +399,17 @@ abstract interface class MeasuredParagraph {
   int lineNumberAt(int offset);
 
   /// Caixas dos placeholders, na ordem da lista do [ParagraphSpec], na
-  /// medida (num `justify`, sem o esticamento; o lugar pintado de um
-  /// placeholder sai de [boxesFor] na unidade do U+FFFC dele).
+  /// medida (num `justify`, sem o esticamento; o lugar pintado sai de
+  /// [paintedPlaceholderBoxes]).
   List<LayoutRect> get placeholderBoxes;
+
+  /// Caixas dos placeholders onde a pintura os põe, na ordem de
+  /// [placeholderBoxes]: num `justify` em largura finita, com o esticamento
+  /// (ver [TextMeasurer]); fora dele, as mesmas de [placeholderBoxes].
+  ///
+  /// É a consulta da paginação para o lugar pintado de um placeholder: as
+  /// de geometria ([boxesFor], [offsetAt]) ficam para a seleção e o toque.
+  List<LayoutRect> get paintedPlaceholderBoxes;
 
   /// Deslocamento UTF-16 mais próximo do ponto ([x], [y]) (coordenadas do
   /// parágrafo; como `getPositionForOffset`): o ponto acima da primeira
