@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -478,6 +479,15 @@ void main() {
       if ((got[i].left - m.placeholderBoxes[i].left).abs() > 0.5) moved++;
     }
     expect(moved, greaterThan(0), reason: 'alguma linha com ruby esticada');
+  });
+
+  test('mergePaintedPlaceholderBoxes: sem caixa pintada, cai na da medida', () {
+    const m = [LayoutRect(1, 2, 3, 4), LayoutRect(10, 2, 3, 4)];
+    const p = [LayoutRect(5, 6, 3, 4)];
+    final got = mergePaintedPlaceholderBoxes(p, m);
+    expect(got, [p[0], m[1]]);
+    expect(mergePaintedPlaceholderBoxes(const [], m), m);
+    expect(() => got.add(m[0]), throwsUnsupportedError);
   });
 
   test('regressão: paintedPlaceholderBoxes fora do justify são as de '

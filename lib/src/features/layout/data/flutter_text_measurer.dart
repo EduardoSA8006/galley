@@ -255,23 +255,25 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
     final g = _geometry;
     return _paintedBoxes = identical(g, _engine)
         ? placeholderBoxes
-        : _placeholderBoxesOf(g);
+        : mergePaintedPlaceholderBoxes(
+            _rawPlaceholderBoxes(g),
+            placeholderBoxes,
+          );
   }
+
+  /// As caixas que [p] devolve, na ordem dele (podem ser menos que os
+  /// placeholders do [spec]).
+  List<LayoutRect> _rawPlaceholderBoxes(ui.Paragraph p) => [
+    for (final b in p.getBoxesForPlaceholders())
+      LayoutRect(b.left, b.top, b.right - b.left, b.bottom - b.top),
+  ];
 
   /// As caixas dos placeholders de [p], uma por placeholder do [spec].
   List<LayoutRect> _placeholderBoxesOf(ui.Paragraph p) {
-    final boxes = p.getBoxesForPlaceholders();
+    final boxes = _rawPlaceholderBoxes(p);
     return List<LayoutRect>.unmodifiable([
       for (var i = 0; i < spec.placeholders.length; i++)
-        if (i < boxes.length)
-          LayoutRect(
-            boxes[i].left,
-            boxes[i].top,
-            boxes[i].right - boxes[i].left,
-            boxes[i].bottom - boxes[i].top,
-          )
-        else
-          const LayoutRect(0, 0, 0, 0),
+        if (i < boxes.length) boxes[i] else const LayoutRect(0, 0, 0, 0),
     ]);
   }
 
@@ -703,3 +705,15 @@ bool _isDigits(String s) {
   }
   return true;
 }
+
+/// Caixas pintadas de [measured].length placeholders: a [painted] de mesmo
+/// índice e, onde o parágrafo justificado devolveu menos caixas, a de
+/// [measured] (o lugar da medida, não a origem).
+@visibleForTesting
+List<LayoutRect> mergePaintedPlaceholderBoxes(
+  List<LayoutRect> painted,
+  List<LayoutRect> measured,
+) => List<LayoutRect>.unmodifiable([
+  for (var i = 0; i < measured.length; i++)
+    if (i < painted.length) painted[i] else measured[i],
+]);

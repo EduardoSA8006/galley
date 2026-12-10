@@ -462,6 +462,12 @@ Ruby (defeitos do motor achados na vitrine, 2026-12-09; branch
   confirmado** na fonte do Skia nem medido em números, só visto a olho no
   render. Retomar com uma medida (gaps entre caixas pintadas da linha) e,
   se for do Skia, decidir entre aceitar ou distribuir o espaço no Galley.
+- **Ordem das caixas de placeholder em rtl/bidi (Flutter 3.47–3.49).** Sem
+  o fix 62ca6919c3 do Skia ("Fix bidirectional placeholder layout"), as
+  caixas de `getBoxesForPlaceholders` vêm na ordem visual por linha, não na
+  do texto. Numa linha rtl/bidi esticada com 2+ placeholders, o x pintado
+  pode então trocar com o do vizinho. Opções: subir o mínimo do Flutter
+  para 3.50 ou casar a caixa ao placeholder por offset.
 - **Linha com ruby muito mais alta que as outras (defeito 5).** O `_ruby`
   (`inline_paragraph.dart`) dá ao placeholder `height: base + anotação` e
   `baselineOffset: anotação + ascent da base`. Ele empilha a caixa de

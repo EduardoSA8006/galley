@@ -405,7 +405,10 @@ abstract interface class MeasuredParagraph {
 
   /// Caixas dos placeholders onde a pintura os põe, na ordem de
   /// [placeholderBoxes]: num `justify` em largura finita, com o esticamento
-  /// (ver [TextMeasurer]); fora dele, as mesmas de [placeholderBoxes].
+  /// (ver [TextMeasurer]); fora dele, as mesmas de [placeholderBoxes]. A
+  /// ordem segue o texto (a dos placeholders do [ParagraphSpec]). Se o
+  /// parágrafo pintado devolver menos caixas que placeholders, os índices
+  /// sem caixa caem na de [placeholderBoxes] (o lugar da medida).
   ///
   /// É a consulta da paginação para o lugar pintado de um placeholder: as
   /// de geometria ([boxesFor], [offsetAt]) ficam para a seleção e o toque.
