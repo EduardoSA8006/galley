@@ -49,7 +49,7 @@
 .docs main p, .docs main ul, .docs main ol { margin: 0 0 1.125rem; }
 /* Medida do texto corrido (até ~78 caracteres); código e tabelas usam a
    coluna inteira. */
-.docs main p, .docs main li { max-width: 36rem; }
+.docs main p, .docs main li { max-width: 36rem; text-wrap: pretty; }
 .docs main ul, .docs main ol { padding-left: 1.5rem; }
 .docs main li + li { margin-top: .375rem; }
 .docs main li > ul, .docs main li > ol { margin: .375rem 0 0; }
