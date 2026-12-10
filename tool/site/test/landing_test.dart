@@ -520,15 +520,12 @@ void main() {
     ]) {
       final html = out[path]!;
       final pause = strings[lang]!['pause_label']!;
-      final resume = strings[lang]!['resume_label']!;
       expect(pause, isNotEmpty);
-      expect(resume, isNotEmpty);
       // A caixa vem antes da fileira (seletor de irmão `~`) e se nomeia
-      // pelo texto fixo de pausar.
+      // pelo `label` de texto fixo (nome acessível = texto visível).
       const input =
           '<input type="checkbox" id="pages-pause" '
-          'class="pages-pause visually-hidden" '
-          'aria-labelledby="pages-pause-name">';
+          'class="pages-pause visually-hidden">';
       expect(input.allMatches(html), hasLength(1), reason: path);
       expect(
         html.indexOf(input),
@@ -538,11 +535,7 @@ void main() {
       expect(
         html,
         contains(
-          '<label for="pages-pause" class="pages-toggle">'
-          '<span id="pages-pause-name" class="pages-toggle-pause">'
-          '$pause</span>'
-          '<span class="pages-toggle-play" aria-hidden="true">$resume</span>'
-          '</label>',
+          '<label for="pages-pause" class="pages-toggle">$pause</label>',
         ),
         reason: path,
       );

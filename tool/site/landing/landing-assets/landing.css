@@ -130,7 +130,9 @@
   transition: color .2s var(--ease-out), border-color .2s var(--ease-out);
 }
 .pages-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
-/* Ícone desenhado: duas barras (pausar) ou triângulo (retomar). */
+/* Texto visível fixo (nome acessível = texto visível, WCAG 2.5.3); o estado
+   vai no ícone desenhado, duas barras (rodando) ou triângulo (pausado), e na
+   caixa marcada, que o leitor de tela anuncia. */
 .pages-toggle::before {
   content: "";
   width: .625rem;
@@ -143,9 +145,6 @@
   background: currentColor;
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
-.pages-toggle-play,
-.pages-pause:checked ~ .pages-toggle .pages-toggle-pause { display: none; }
-.pages-pause:checked ~ .pages-toggle .pages-toggle-play { display: inline; }
 .pages-pause:focus-visible ~ .pages-toggle {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
