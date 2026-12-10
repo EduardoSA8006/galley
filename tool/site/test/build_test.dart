@@ -117,6 +117,68 @@ void main() {
     );
   });
 
+  test('as páginas de docs usam as fontes da landing', () async {
+    final out = await build('out');
+    for (final path in [
+      'docs/en/index.html',
+      'docs/en/getting-started/index.html',
+      'docs/pt-BR/index.html',
+    ]) {
+      final html = read(out, path);
+      expect(html, contains('font-family: "Galley Sans"'), reason: path);
+      expect(html, contains('font-family: "Galley Mono"'), reason: path);
+      expect(html, contains('url("/landing-assets/fonts/galley-sans.woff2")'));
+      expect(html, contains('url("/landing-assets/fonts/galley-mono.woff2")'));
+      expect(html, contains('font-display: swap'), reason: path);
+      // Só a sans é pré-carregada (a mono aparece em trechos de código).
+      expect(
+        html,
+        contains(
+          '<link rel="preload" href="/landing-assets/fonts/galley-sans.woff2"'
+          ' as="font" type="font/woff2" crossorigin>',
+        ),
+        reason: path,
+      );
+      expect(
+        html,
+        isNot(contains('preload" href="/landing-assets/fonts/galley-mono')),
+      );
+      // A pilha de sistema continua como reserva.
+      expect(html, contains('"Galley Sans", system-ui'), reason: path);
+      expect(html, contains('"Galley Mono", ui-monospace'), reason: path);
+    }
+    // Os arquivos servidos nessas URLs existem na saída.
+    expect(
+      File('${out.path}/landing-assets/fonts/galley-sans.woff2').existsSync(),
+      isTrue,
+    );
+    expect(
+      File('${out.path}/landing-assets/fonts/galley-mono.woff2').existsSync(),
+      isTrue,
+    );
+    expect(
+      File('${out.path}/landing-assets/fonts/OFL.txt').existsSync(),
+      isTrue,
+    );
+  });
+
+  test('o manifesto não depende do molde (só do Markdown)', () async {
+    final com = read(await build('com'), 'docs/manifest.json');
+    final molde = File('${repo.path}/tool/site/template.html');
+    // Molde sem nenhuma referência de fonte: o manifesto sai igual.
+    molde.writeAsStringSync(
+      molde
+          .readAsStringSync()
+          .split('\n')
+          .where((l) => !l.contains('@font-face') && !l.contains('preload'))
+          .join('\n')
+          .replaceAll('"Galley Sans", ', '')
+          .replaceAll('"Galley Mono", ', ''),
+    );
+    final sem = read(await build('sem'), 'docs/manifest.json');
+    expect(sem, com);
+  });
+
   test('os href e src foram reescritos', () async {
     final html = read(await build('out'), 'docs/en/getting-started/index.html');
     expect(html, contains('href="/docs/en/reading/#pages"'));
