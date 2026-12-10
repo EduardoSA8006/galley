@@ -4645,12 +4645,19 @@ final class FlowLayouter {
       final local = g - base;
       if (local < 0 || local >= boxes.length) continue;
       if (g >= p.spec.placeholders.length) break;
+      final spec = p.spec.placeholders[g];
       var rect = boxes[local].translate(ox, oy);
-      if (stretched) {
+      if (stretched && spec.kind != PlaceholderKind.indent) {
         // Numa linha que a pintura estica, o placeholder sai do lugar da
         // medida (alinhada ao início): o espaço reservado é o do parágrafo
         // pintado, que a geometria do medidor dá ([boxesFor] na unidade do
-        // U+FFFC).
+        // U+FFFC). Custo: o medidor real monta o parágrafo justificado
+        // (uma vez por parágrafo) já na paginação, mas só num parágrafo
+        // com placeholder pintado (ruby, imagem, inline-block,
+        // vertical-align) numa linha esticada; o recuo não pinta nada e
+        // fica de fora. A distribuição do espaço extra é a do motor de
+        // texto (não reproduzível sem ele) e os itens da página têm
+        // posição fixa, por isso o lugar não é calculado só na pintura.
         final t = objects[g] - line.sourceStart + info.start;
         final painted = m.boxesFor(t, t + 1);
         if (painted.length == 1) {
@@ -4662,7 +4669,7 @@ final class FlowLayouter {
           );
         }
       }
-      paint(p.spec.placeholders[g], rect);
+      paint(spec, rect);
     }
     for (var k = 0; k < pending.length; k++) {
       final (spec, sub, dx, dy) = pending[k];

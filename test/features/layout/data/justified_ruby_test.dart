@@ -6,6 +6,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
@@ -13,6 +14,7 @@ import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 
 import '../../../support/layout_fixture.dart';
+import '../../../support/memory_probe.dart' show pngHeader;
 import '../../../support/paint_fixture.dart';
 import '../../../support/real_fonts.dart';
 
@@ -365,5 +367,131 @@ void main() {
         reason: '"${m.spec.text[t]}": $rects',
       );
     }
+  });
+
+  // --------------------------------------------- RTL, sup e imagem em linha
+
+  test('regressão: árabe (RTL) justificado com inline-block — a caixa fica '
+      'no placeholder pintado', () async {
+    const block =
+        '<span style="display:inline-block;width:20px;height:10px;'
+        'background-color:#f00"></span>';
+    final c = chapter(
+      '<p dir="rtl">ذهب الولد إلى $block المدرسة في الصباح الباكر وقرأ '
+      'كتابا جميلا عن البحر والسفن والنجوم ثم عاد إلى البيت مع أصدقائه '
+      'الكثيرين</p>',
+      css:
+          'body{margin:0; font-family:"ArabicF"; font-size:18px} '
+          'p{margin:0; text-align:justify}',
+    );
+    final page = (await realPages(c)).first;
+    final item = page.items.whereType<TextLinesItem>().single;
+    final m = page.paragraphs[item.paragraph];
+    final at = _objects(m.spec.text).single;
+    expect(m.lineNumberAt(at), lessThan(m.lineCount - 1));
+    final p = _painted(c, m);
+    addTearDown(p.dispose);
+    final box = p.getBoxesForPlaceholders().single;
+    final deco = page.items.whereType<BoxDecorationItem>().single;
+    expect(deco.rect.left, closeTo(item.dx + box.left, 0.5));
+  });
+
+  test('regressão: <sup> (vertical-align) em linha justificada fica no '
+      'placeholder pintado, e a seleção dele também', () async {
+    final c = chapter(
+      '<p lang="en">Call me Ishmael. Some years<sup>12</sup> ago, never '
+      'mind how long precisely, having little or no money in my purse, and '
+      'nothing particular to interest me on shore.</p>',
+      css:
+          'body{margin:0; font-family:"Serif"; font-size:18px} '
+          'p{margin:0; text-align:justify}',
+    );
+    final page = (await realPages(c)).first;
+    final items = page.items.whereType<TextLinesItem>().toList();
+    final owner = items.first;
+    final m = page.paragraphs[owner.paragraph];
+    expect(m.spec.placeholders.single.kind, PlaceholderKind.verticalAlign);
+    final at = _objects(m.spec.text).single;
+    expect(m.lineNumberAt(at), lessThan(m.lineCount - 1));
+    final p = _painted(c, m);
+    addTearDown(p.dispose);
+    final box = p.getBoxesForPlaceholders().single;
+    final sup = items.firstWhere(
+      (it) => page.paragraphs[it.paragraph].spec.text == '12',
+    );
+    expect(sup.dx, closeTo(owner.dx + box.left, 0.5));
+    final s = page.positions.firstWhere(
+      (s) => s.paragraph == sup.paragraph && s.start < s.end,
+    );
+    final rects = rectsForRange(
+      page,
+      DocumentPosition(0, s.node, s.start),
+      DocumentPosition(0, s.node, s.end),
+    );
+    expect(rects.first.left, closeTo(owner.dx + box.left, 0.5));
+  });
+
+  test('regressão: imagem em linha justificada fica no placeholder '
+      'pintado', () async {
+    final c = chapter(
+      '<p lang="en">Call me Ishmael. Some <img src="../images/a.png" '
+      'style="width:16px;height:12px"/> years ago, never mind how long '
+      'precisely, having little or no money in my purse, and nothing '
+      'particular to interest me on shore.</p>',
+      css:
+          'body{margin:0; font-family:"Serif"; font-size:18px} '
+          'p{margin:0; text-align:justify}',
+    );
+    final page = (await realPages(
+      c,
+      resources: {'OEBPS/images/a.png': pngHeader(16, 12)},
+    )).first;
+    final item = page.items.whereType<TextLinesItem>().single;
+    final m = page.paragraphs[item.paragraph];
+    final at = _objects(m.spec.text).single;
+    expect(m.spec.placeholders.single.kind, PlaceholderKind.image);
+    expect(m.lineNumberAt(at), lessThan(m.lineCount - 1));
+    final p = _painted(c, m);
+    addTearDown(p.dispose);
+    final box = p.getBoxesForPlaceholders().single;
+    final img = page.items.whereType<ImageItem>().single;
+    expect(img.rect.left, closeTo(item.dx + box.left, 0.5));
+  });
+
+  // ------------------------------------------------- custo na paginação
+
+  test('custo: parágrafos justificados com recuo e sem outros placeholders '
+      'não montam o parágrafo justificado na paginação', () async {
+    final c = chapter(
+      '<p lang="en">${'Call me Ishmael. Some years ago, never mind how '
+              'long precisely, having little or no money in my purse. ' * 3}</p>'
+      '<p lang="ja">$_plainText</p>',
+      css:
+          'body{margin:0; font-family:"Serif","CJKF"; font-size:18px} '
+          'p{margin:0; text-indent:1em; text-align:justify}',
+    );
+    final before = FlutterMeasuredParagraph.justifiedBuilds;
+    final page = (await realPages(c)).first;
+    expect(FlutterMeasuredParagraph.justifiedBuilds - before, 0);
+    // Os dois têm o recuo como placeholder e linhas esticadas.
+    final items = page.items.whereType<TextLinesItem>().toList();
+    expect(items, hasLength(2));
+    for (final it in items) {
+      final m = page.paragraphs[it.paragraph];
+      expect(m.spec.placeholders.map((p) => p.kind), [PlaceholderKind.indent]);
+      expect(m.lineCount, greaterThan(1));
+    }
+  });
+
+  test('custo: só o parágrafo com ruby em linha esticada monta o '
+      'justificado na paginação (uma vez)', () async {
+    final c = chapter(
+      '<p lang="ja">$_plainText</p><p lang="ja">$_rubyText</p>'
+      '<p lang="ja">$_plainText</p>',
+      css: '$_justify p{text-indent:1em}',
+    );
+    final before = FlutterMeasuredParagraph.justifiedBuilds;
+    await realPages(c);
+    expect(FlutterMeasuredParagraph.justifiedBuilds - before, 1);
   });
 }

@@ -451,6 +451,30 @@ Margem negativa interna (onda A2 da área A):
   linha sem posição de texto (só imagem ou átomo) cortada no teto do avanço
   de `_lineCut` sai sem diagnóstico.
 
+Ruby (defeitos do motor achados na vitrine, 2026-12-09; branch
+`fix/motor-ruby-justificado`):
+- **Espaço extra concentrado antes do ruby em CJK justificado.** Depois da
+  correção do defeito 2 (base no lugar pintado), uma linha esticada com
+  ruby pode pôr todo o espaço extra numa fronteira do placeholder (visto em
+  "…我々を 捕", Noto Serif CJK JP, 19 px, `line-height: 2`), em vez de
+  reparti-lo entre os ideogramas. Atribuído ao `TextLine::justify` do
+  SkParagraph (placeholder não é cluster ideográfico). Isso **não foi
+  confirmado** na fonte do Skia nem medido em números, só visto a olho no
+  render. Retomar com uma medida (gaps entre caixas pintadas da linha) e,
+  se for do Skia, decidir entre aceitar ou distribuir o espaço no Galley.
+- **Linha com ruby muito mais alta que as outras (defeito 5).** O `_ruby`
+  (`inline_paragraph.dart`) dá ao placeholder `height: base + anotação` e
+  `baselineOffset: anotação + ascent da base`. Ele empilha a caixa de
+  linha inteira da anotação (com o `line-height` numérico herdado: o `rt`
+  só ganha `font-size: 50%` na folha padrão) sobre a caixa de linha
+  inteira da base, que já tem o meio-entrelinha. Medido com o medidor
+  real e Noto Serif CJK 19 px: em `line-height: 2`, a linha vai de 38 para
+  57 px (+19, anotação de 19 px); em `normal`, de 27 para 41 px (+14).
+  Pelo CSS Ruby e nos navegadores, a anotação pode ocupar o meio-entrelinha
+  da base (9,5 px aqui) e a linha só cresce o que excede (uns 4,5 px
+  aqui). Falta confirmar se o UA do Chromium dá `line-height: normal` ao
+  `rt`. Adiado porque a correção muda a paginação de todo livro com ruby.
+
 ## SP6 — Render e API
 
 Cada grupo diz o que ficou e o que fazer. Os itens vêm das revisões das

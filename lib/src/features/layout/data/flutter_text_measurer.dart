@@ -148,11 +148,17 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   ui.Paragraph? _justified;
   bool _justifiedChecked = false;
 
+  /// Montagens do parágrafo justificado da geometria (todas as
+  /// instâncias): o custo que a paginação não deve pagar sem precisar.
+  @visibleForTesting
+  static int justifiedBuilds = 0;
+
   /// O `ui.Paragraph` das consultas de geometria: o que a pintura desenha.
   ui.Paragraph get _geometry {
     if (!_justifiedChecked) {
       _justifiedChecked = true;
       if (spec.align == TextAlignSpec.justify && _width.isFinite) {
+        justifiedBuilds++;
         final p = buildParagraph(spec, ui.TextAlign.justify);
         try {
           p.layout(ui.ParagraphConstraints(width: _width));
