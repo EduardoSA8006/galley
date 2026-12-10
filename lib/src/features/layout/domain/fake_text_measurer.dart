@@ -17,7 +17,8 @@
 ///   quebra por caractere; `\n` força a quebra e fica no fim da linha;
 /// - alinhamento só desloca `left`; `justify` vale como `start` e a
 ///   largura das linhas é a natural (contrato de [TextMeasurer]); `rtl` só
-///   espelha `start`/`end`;
+///   espelha `start`/`end`; diferente do real, `boxesFor` e `offsetAt` de
+///   um `justify` também ficam sem o esticamento da pintura;
 /// - sem reordenação bidi, salvo no modo `bidi` ([FakeTextMeasurer.bidi]):
 ///   nele, cada faixa máxima de U+0590–U+08FF (hebraico, árabe...) de uma
 ///   linha é disposta da direita para a esquerda dentro do espaço que

@@ -4412,7 +4412,17 @@ final class FlowLayouter {
         p.source,
         line.sourceStart,
         line.sourceEnd,
-        LayoutRect(cl + line.left, top, line.width, line.height),
+        _paintedLineRect(
+          m,
+          info,
+          line.lineInPiece,
+          remounted == null,
+          ox,
+          cl + line.left,
+          top,
+          line.width,
+          line.height,
+        ),
         paragraph: m,
         textOffset: textOffset,
       );
@@ -4666,6 +4676,36 @@ final class FlowLayouter {
     if (at >= _tree.textEndOf(node)) return false;
     final c = _tree.text.codeUnitAt(at);
     return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C;
+  }
+
+  /// Caixa da linha [info] (a [index] do pedaço [m]) como a pintura a desenha: a
+  /// natural (`[left, left + width)`) e, numa linha que a pintura estica
+  /// (`justify` em largura finita, não remontada, nem a última do pedaço
+  /// nem terminada em quebra forçada: as regras do `TextAlign.justify`),
+  /// também a largura inteira do pedaço a partir da origem [ox] — o espaço
+  /// extra entre as palavras leva o fim da linha até a borda, e as caixas
+  /// da geometria (`rectsForRange`) são limitadas a esta.
+  static LayoutRect _paintedLineRect(
+    MeasuredParagraph m,
+    LineInfo info,
+    int index,
+    bool inPiece,
+    double ox,
+    double left,
+    double top,
+    double width,
+    double height,
+  ) {
+    final stretched =
+        inPiece &&
+        m.spec.align == TextAlignSpec.justify &&
+        m.width.isFinite &&
+        !info.hardBreak &&
+        index < m.lineCount - 1;
+    if (!stretched) return LayoutRect(left, top, width, height);
+    final l = math.min(left, ox);
+    final r = math.max(left + width, ox + m.width);
+    return LayoutRect(l, top, r - l, height);
   }
 
   /// Mede [spec] numa linha, alinhado à esquerda (largura = a do texto).
