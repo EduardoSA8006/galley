@@ -131,6 +131,10 @@ typedef RenderedGuide = ({String? title, String html});
 /// Renderiza o Markdown [markdown] do guia [fromFile] de `doc/[lang]/`:
 /// títulos com `id` = [githubSlug] do texto renderizado e `href`/`src`
 /// reescritos por [rewriteHref].
+///
+/// O link de troca de língua que abre cada guia no Markdown (para quem lê no
+/// GitHub) fica de fora: no site a troca está no cabeçalho. Ver
+/// [_isLanguageSwitch].
 RenderedGuide renderGuide(
   String markdown, {
   required String lang,
@@ -139,6 +143,9 @@ RenderedGuide renderGuide(
 }) {
   final document = md.Document(extensionSet: _extensions, encodeHtml: true);
   final nodes = document.parseLines(LineSplitter.split(markdown).toList());
+  if (nodes.isNotEmpty && _isLanguageSwitch(nodes.first, lang, fromFile)) {
+    nodes.removeAt(0);
+  }
   final seen = <String, int>{};
   String? title;
   String rewrite(String href) =>
@@ -178,6 +185,21 @@ RenderedGuide renderGuide(
 
   visitAll(nodes);
   return (title: title, html: md.renderToHtml(nodes).trimRight());
+}
+
+/// Se [node] é o link de troca de língua do topo do guia: um parágrafo
+/// com um link só, sem mais texto, para o mesmo guia ([fromFile]) noutra
+/// língua de [docLanguages] (`../<outra>/<fromFile>`, sem âncora).
+bool _isLanguageSwitch(md.Node node, String lang, String fromFile) {
+  if (node is! md.Element || node.tag != 'p') return false;
+  final children = node.children;
+  if (children == null || children.length != 1) return false;
+  final link = children.single;
+  if (link is! md.Element || link.tag != 'a') return false;
+  final href = link.attributes['href'];
+  return docLanguages.any(
+    (other) => other != lang && href == '../$other/$fromFile',
+  );
 }
 
 const Set<String> _headingTags = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};

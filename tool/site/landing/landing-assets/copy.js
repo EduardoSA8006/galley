@@ -31,8 +31,9 @@
   }
 
   // Docs: o código que rola na horizontal desce para abaixo do botão, e o
-  // que rola (código ou tabela) recebe foco de teclado. Refeito ao mudar a
-  // largura da janela.
+  // que rola (código ou tabela) recebe foco de teclado; o código vira uma
+  // região rotulada, para o leitor de tela anunciar o que ganhou foco.
+  // Refeito ao mudar a largura da janela.
   function overflows(box) {
     return box.scrollWidth > box.clientWidth;
   }
@@ -42,8 +43,20 @@
       block.classList.toggle('code-block-wide', overflows(block.firstElementChild));
     });
     document.querySelectorAll('.docs main pre, .docs main table').forEach(function (box) {
-      if (overflows(box)) box.tabIndex = 0;
-      else box.removeAttribute('tabindex');
+      var region = box.tagName === 'PRE';
+      if (overflows(box)) {
+        box.tabIndex = 0;
+        if (region) {
+          box.setAttribute('role', 'region');
+          box.setAttribute('aria-label', labels.codeLabel);
+        }
+      } else {
+        box.removeAttribute('tabindex');
+        if (region) {
+          box.removeAttribute('role');
+          box.removeAttribute('aria-label');
+        }
+      }
     });
   }
   if (document.body.classList.contains('docs')) {

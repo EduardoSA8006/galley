@@ -36,6 +36,7 @@
   --ribbon: #c62828;
   --selection: #cdeefe;
   --page-line: #dce7f0;
+  --code-scroll: #5b7894;
   --page-shadow: 0 1.25rem 2.5rem rgb(15 27 42 / .1);
   --page-shadow-up: 0 1.75rem 3.25rem rgb(15 27 42 / .16);
   --sans: "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -60,6 +61,7 @@
     --command-key: #23405f;
     --selection: #0e4a73;
     --page-line: #24405e;
+    --page-dark-line: #4d7196;
     --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
     --page-shadow-up: 0 1.75rem 3.25rem rgb(0 0 0 / .6);
   }
@@ -85,6 +87,20 @@ pre:focus-visible {
   outline-offset: 3px;
 }
 code { font: .9em/1.5 var(--mono); }
+/* Código que rola na horizontal (painel escuro da landing e das docs): fio
+   claro na borda direita enquanto há mais à direita; no fim da rolagem, a
+   camada presa ao conteúdo (local) cobre o fio. Barra de rolagem visível. */
+pre {
+  background-image:
+    linear-gradient(var(--command), var(--command)),
+    linear-gradient(var(--code-scroll), var(--code-scroll));
+  background-position: right, right;
+  background-size: .375rem 100%, .1875rem 100%;
+  background-repeat: no-repeat;
+  background-attachment: local, scroll;
+  scrollbar-width: thin;
+  scrollbar-color: var(--code-scroll) transparent;
+}
 .nowrap { white-space: nowrap; }
 .visually-hidden {
   position: absolute;

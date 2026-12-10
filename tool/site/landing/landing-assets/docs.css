@@ -8,12 +8,6 @@
   padding: 2.5rem 1.25rem 0;
 }
 
-/* O link para a outra língua que abre cada guia: discreto, acima do título. */
-.docs main > p:first-child:has(> a:only-child) {
-  margin: 0;
-  font-size: .875rem;
-}
-
 /* Títulos: escala fixa, mais ar acima que abaixo; a âncora para no título
    com uma folga. */
 .docs h1, .docs h2, .docs h3, .docs h4, .docs h5, .docs h6 {
@@ -27,7 +21,7 @@
   font-size: 2.375rem;
   line-height: 1.12;
   letter-spacing: -.025em;
-  margin: .75rem 0 1.5rem;
+  margin: 0 0 1.5rem;
 }
 .docs main h2 {
   font-size: 1.625rem;
@@ -79,12 +73,11 @@
   padding: 1.25rem 1.5rem;
   overflow-x: auto;
   color: #e8f0f7;
-  background: var(--command);
+  background-color: var(--command);
   border: 1px solid var(--command-line);
   border-radius: 12px;
   font: 500 .875rem/1.7 var(--mono);
   tab-size: 2;
-  scrollbar-color: var(--command-key) transparent;
 }
 .docs main pre code { font: inherit; }
 .docs main pre ::selection { background: #0e4a73; }

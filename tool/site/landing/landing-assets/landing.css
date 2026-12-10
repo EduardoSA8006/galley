@@ -4,7 +4,7 @@
 
 /* Primeira dobra */
 .hero {
-  padding: 3.5rem 2rem 0;
+  padding: 3.5rem 2rem 2.5rem;
   text-align: center;
   overflow: hidden;
 }
@@ -93,6 +93,15 @@
     linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
   mask-composite: intersect;
 }
+/* No escuro, o esmaecimento longo lava as páginas brancas de cinza: fade
+   vertical curto, só na base, e laterais estreitas. */
+@media (prefers-color-scheme: dark) {
+  .pages {
+    mask-image:
+      linear-gradient(#000 84%, transparent 97%),
+      linear-gradient(90deg, transparent, #000 2.5%, #000 97.5%, transparent);
+  }
+}
 .pages-track {
   display: flex;
   width: max-content;
@@ -103,7 +112,7 @@
   to { transform: translateX(-50%); }
 }
 /* Pausar e retomar: caixa de seleção (escondida, focável) antes da
-   fileira e rótulo visível depois dela, sobre o esmaecimento. Só CSS.
+   fileira e rótulo visível logo abaixo dela, com espaço próprio. Só CSS.
    Onde há ponteiro, a fileira também pausa sob ele (ver o bloco de
    hover); no toque, o controle é a pausa. */
 .pages-pause:checked ~ .pages .pages-track { animation-play-state: paused; }
@@ -114,7 +123,7 @@
   gap: .5rem;
   width: max-content;
   min-height: 2.25rem;
-  margin: -2.75rem auto .5rem;
+  margin: 1rem auto 0;
   padding: .5rem .875rem .5rem .75rem;
   color: var(--ink-soft);
   background: var(--bg);
@@ -167,6 +176,10 @@
   border-radius: 10px;
   box-shadow: var(--page-shadow);
   transition: transform .5s var(--ease-out), box-shadow .5s var(--ease-out);
+}
+/* A página de tema escuro some no fundo marinho: fio mais claro no escuro. */
+@media (prefers-color-scheme: dark) {
+  .pages .page-dark, .gallery .page-dark { border-color: var(--page-dark-line); }
 }
 /* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
 @media (hover: hover) and (pointer: fine) {
@@ -337,12 +350,11 @@
   padding: 1.5rem 1.75rem;
   overflow-x: auto;
   color: #e8f0f7;
-  background: var(--command);
+  background-color: var(--command);
   border: 1px solid var(--command-line);
   border-radius: 12px;
   font: 500 .875rem/1.7 var(--mono);
   tab-size: 2;
-  scrollbar-color: var(--command-key) transparent;
 }
 .quick-start pre code { font: inherit; }
 .quick-start pre ::selection { background: #0e4a73; }
@@ -427,7 +439,7 @@
 }
 
 @media (max-width: 47.5rem) {
-  .hero { padding: 2rem 1rem 0; }
+  .hero { padding: 2rem 1rem 2.5rem; }
   .intro { margin-bottom: 1.5rem; }
   #install { font-size: .9375rem; }
   .button { min-height: 3.125rem; }
