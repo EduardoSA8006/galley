@@ -404,10 +404,12 @@ abstract interface class MeasuredParagraph {
   /// Deslocamento UTF-16 mais próximo do ponto ([x], [y]) (coordenadas do
   /// parágrafo; como `getPositionForOffset`): o ponto acima da primeira
   /// linha vale a primeira, abaixo da última, a última.
+  /// Como em [boxesFor], o ponto é o da pintura.
   int offsetAt(double x, double y);
 
   /// Caixas do intervalo `[start, end)` (coordenadas do parágrafo; como
-  /// `getBoxesForRange`); vazio sem caracteres.
+  /// `getBoxesForRange`), onde a pintura põe os glifos (num `justify`, com
+  /// o esticamento; ver [TextMeasurer]); vazio sem caracteres.
   List<LayoutRect> boxesFor(int start, int end);
 
   /// A palavra que contém o [offset] UTF-16, `[start, end)` no texto do
@@ -434,7 +436,11 @@ abstract interface class MeasuredParagraph {
 ///   [TextAlignSpec.justify] é **medido com alinhamento `start`** (as quebras
 ///   gulosas são as mesmas) e o parágrafo de pintura justificado é montado à
 ///   parte; assim a regra "largura + hífen ≤ largura disponível" vale igual
-///   no medidor falso e no real;
+///   no medidor falso e no real. A geometria ([MeasuredParagraph.boxesFor],
+///   [MeasuredParagraph.offsetAt]) é a do que se pinta: no real, a do
+///   parágrafo justificado (com o espaço extra entre as palavras) quando a
+///   pintura o usa — `justify` em largura finita e as mesmas quebras; o
+///   falso segue sem esticar;
 /// - o entrelinhamento é distribuído por igual acima e abaixo (CSS; no real,
 ///   `TextLeadingDistribution.even`).
 abstract interface class TextMeasurer {

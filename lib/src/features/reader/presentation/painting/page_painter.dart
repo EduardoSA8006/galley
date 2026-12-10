@@ -19,7 +19,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart'
-    show buildParagraph, effectiveAlign;
+    show buildParagraph, effectiveAlign, sameBreaks;
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -307,7 +307,7 @@ final class PagePaintParagraphsBuilder {
     if (!justify) return built;
     bool same;
     try {
-      same = _sameBreaks(built, m);
+      same = sameBreaks(built, m);
     } catch (_) {
       built.dispose();
       rethrow;
@@ -348,23 +348,6 @@ final class PagePaintParagraphsBuilder {
       fallbackText: _fallbackText,
     );
   }
-}
-
-/// As linhas de [p] começam nos mesmos offsets que as de [m] (o critério
-/// do medidor: o início da linha `i` é o menor offset `o` com
-/// `getLineNumberAt(o) ≥ i`).
-bool _sameBreaks(ui.Paragraph p, MeasuredParagraph m) {
-  final count = p.computeLineMetrics().length;
-  final n = m.lineCount;
-  if (count != n) return count == 0 && n == 1;
-  for (var i = 1; i < n; i++) {
-    final start = m.lineAt(i).start;
-    if ((p.getLineNumberAt(start) ?? count) < i) return false;
-    if (start > 0 && (p.getLineNumberAt(start - 1) ?? count) >= i) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /// O que o [paintPage] precisa de fora: as cores do tema (quando o

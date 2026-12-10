@@ -14,7 +14,10 @@
 /// Normalizações sobre o que o motor devolve (contrato de [TextMeasurer] e
 /// paridade com o medidor falso):
 /// - `justify` é medido como `start` ([LineInfo.width] natural); o parágrafo
-///   de pintura justificado é montado à parte por quem pinta;
+///   de pintura justificado é montado à parte por quem pinta. A geometria
+///   (`boxesFor`, `offsetAt`) usa um parágrafo justificado próprio, montado
+///   na primeira consulta e aceito pelo mesmo [sameBreaks] da pintura: as
+///   caixas e os toques batem com os glifos esticados;
 /// - em largura infinita, o parágrafo é montado alinhado à esquerda (com
 ///   `start` em `rtl`, `center` ou `right`, o motor não devolve linha
 ///   nenhuma) e [LineInfo.left] = 0, como no falso;
@@ -91,6 +94,7 @@ final class FlutterTextMeasurer implements TextMeasurer {
     // (o `dispose` dele pula quando inválido): aceito, o motor só lança
     // aqui sem memória.
     previous._valid = false;
+    previous._disposeGeometry();
     final spec = previous.spec;
     final w = _sanitizeWidth(width);
     final align = effectiveAlign(spec, w);
@@ -136,6 +140,40 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   List<LineInfo?>? _lines;
   Int32List? _starts;
   List<LayoutRect>? _boxes;
+
+  /// O parágrafo justificado da geometria ([offsetAt], [boxesFor]): montado
+  /// na primeira consulta de um `justify` em largura finita, como o da
+  /// pintura; `null` se não se aplica ou se as quebras dele divergem das
+  /// medidas (a pintura cai no `start`, e a geometria também).
+  ui.Paragraph? _justified;
+  bool _justifiedChecked = false;
+
+  /// O `ui.Paragraph` das consultas de geometria: o que a pintura desenha.
+  ui.Paragraph get _geometry {
+    if (!_justifiedChecked) {
+      _justifiedChecked = true;
+      if (spec.align == TextAlignSpec.justify && _width.isFinite) {
+        final p = buildParagraph(spec, ui.TextAlign.justify);
+        try {
+          p.layout(ui.ParagraphConstraints(width: _width));
+          if (sameBreaks(p, this)) {
+            _justified = p;
+          } else {
+            p.dispose();
+          }
+        } catch (_) {
+          p.dispose();
+          rethrow;
+        }
+      }
+    }
+    return _justified ?? _paragraph;
+  }
+
+  void _disposeGeometry() {
+    _justified?.dispose();
+    _justified = null;
+  }
 
   /// O `ui.Paragraph` medido, para a pintura (alinhado como o [spec], com
   /// `justify` como `start`).
@@ -220,14 +258,14 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
   @override
   int offsetAt(double x, double y) {
     _checkValid();
-    return _paragraph.getPositionForOffset(ui.Offset(x, y)).offset;
+    return _geometry.getPositionForOffset(ui.Offset(x, y)).offset;
   }
 
   @override
   List<LayoutRect> boxesFor(int start, int end) {
     _checkValid();
     return [
-      for (final b in _paragraph.getBoxesForRange(start, end))
+      for (final b in _geometry.getBoxesForRange(start, end))
         LayoutRect(b.left, b.top, b.right - b.left, b.bottom - b.top),
     ];
   }
@@ -258,6 +296,7 @@ final class FlutterMeasuredParagraph implements MeasuredParagraph {
     if (_disposed) return;
     assert(_valid, 'MeasuredParagraph descartado depois de relayout');
     _disposed = true;
+    _disposeGeometry();
     if (_valid) _paragraph.dispose();
   }
 
@@ -353,6 +392,25 @@ ui.TextAlign effectiveAlign(ParagraphSpec spec, double width) {
     TextAlignSpec.justify || TextAlignSpec.start => ui.TextAlign.start,
     TextAlignSpec.end => ui.TextAlign.end,
   };
+}
+
+/// As linhas de [p] começam nos mesmos offsets que as de [m] (o critério
+/// do medidor: o início da linha `i` é o menor offset `o` com
+/// `getLineNumberAt(o) ≥ i`). É o teste com que a pintura e a geometria
+/// aceitam o parágrafo justificado de um `justify` medido como `start`.
+@internal
+bool sameBreaks(ui.Paragraph p, MeasuredParagraph m) {
+  final count = p.computeLineMetrics().length;
+  final n = m.lineCount;
+  if (count != n) return count == 0 && n == 1;
+  for (var i = 1; i < n; i++) {
+    final start = m.lineAt(i).start;
+    if ((p.getLineNumberAt(start) ?? count) < i) return false;
+    if (start > 0 && (p.getLineNumberAt(start - 1) ?? count) >= i) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const ui.TextHeightBehavior _evenLeading = ui.TextHeightBehavior(
