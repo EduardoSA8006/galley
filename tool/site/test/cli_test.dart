@@ -42,4 +42,36 @@ void main() {
     expect(File('$out/CNAME').readAsStringSync(), '$siteDomain\n');
     expect(File('$out/docs/en/index.html').existsSync(), isTrue);
   });
+
+  group('media', () {
+    test('sem --out ou com opção errada: 64', () async {
+      expect((await run(['media'])).$1, 64);
+      expect((await run(['media', '--out'])).$1, 64);
+      expect((await run(['media', '--out', tmp.path, '-x'])).$1, 64);
+      expect((await run(['media', '--out', tmp.path, '--commit', 'a'])).$1, 64);
+    });
+
+    test('site sem results.json: 0 e "nada a baixar"', () async {
+      final site = Directory('${tmp.path}/site')..createSync();
+      File('${site.path}/CNAME').writeAsStringSync('$siteDomain\n');
+      Directory('${tmp.path}/repo').createSync();
+      final (code, text) = await run([
+        'media',
+        '--out',
+        site.path,
+        '--repo',
+        '${tmp.path}/repo',
+      ]);
+      expect(code, 0);
+      expect(text, contains('nada a baixar'));
+      expect(Directory('${site.path}/media').existsSync(), isFalse);
+    });
+
+    test('pasta que não é site (sem CNAME): 1 sem escrever', () async {
+      final (code, text) = await run(['media', '--out', tmp.path]);
+      expect(code, 1);
+      expect(text, contains('CNAME'));
+      expect(tmp.listSync(), isEmpty);
+    });
+  });
 }

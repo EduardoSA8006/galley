@@ -3,6 +3,10 @@
   <br><a href="https://github.com/EduardoSA8006/galley/blob/main/README.pt-BR.md">Português</a>
 </p>
 
+<p align="center">
+  <a href="https://pub.dev/packages/galley"><img alt="pub.dev version" src="https://img.shields.io/pub/v/galley.svg"></a> <a href="https://pub.dev/packages/galley/score"><img alt="pub points" src="https://img.shields.io/pub/points/galley"></a> <a href="https://github.com/EduardoSA8006/galley/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/EduardoSA8006/galley/actions/workflows/ci.yml/badge.svg?branch=main"></a> <a href="https://github.com/EduardoSA8006/galley/blob/main/LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-blue.svg"></a> <a href="https://pub.dev/packages/galley"><img alt="Supported platforms" src="https://img.shields.io/badge/platforms-android%20%7C%20ios%20%7C%20linux%20%7C%20macos%20%7C%20windows-informational"></a>
+</p>
+
 # Galley
 
 A native EPUB reader for Flutter, with no WebView.

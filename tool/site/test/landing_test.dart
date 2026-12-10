@@ -1,0 +1,627 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:docs_check/docs_check.dart' show regionsOf;
+import 'package:site/site.dart';
+import 'package:site/src/landing.dart';
+import 'package:site/src/template_fill.dart';
+import 'package:test/test.dart';
+
+import 'support/fixture_repo.dart';
+
+/// O repositório real (os testes rodam em `tool/site`).
+final Directory _realRepo = Directory('../..');
+
+const String _site = 'https://galley.eduardoalves.online';
+
+void main() {
+  late Directory tmp;
+  late Directory repo;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('site_landing_');
+    repo = createFixtureRepo(tmp);
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  File stringsFile(Directory root) =>
+      File('${root.path}/tool/site/landing/strings.json');
+
+  Map<String, Map<String, Object?>> rawStrings(Directory root) => {
+    for (final MapEntry(:key, :value) in (jsonDecode(
+      stringsFile(root).readAsStringSync(),
+    ) as Map<String, Object?>).entries)
+      key: value! as Map<String, Object?>,
+  };
+
+  void writeStrings(Map<String, Map<String, Object?>> strings) =>
+      stringsFile(repo).writeAsStringSync(jsonEncode(strings));
+
+  Map<String, String> pages(Directory root) => {
+    for (final file in renderLanding(root)) file.path: file.html,
+  };
+
+  /// Conteúdo do bloco de código do quick start, ainda escapado.
+  String quickStartBlock(String html) {
+    final blocks = RegExp(
+      r'<pre\b[^>]*><code class="language-dart">([\s\S]*?)</code></pre>',
+    ).allMatches(html).toList();
+    expect(blocks, hasLength(1));
+    return blocks.single[1]!;
+  }
+
+  /// As tags `<a …>` e `<link …>` de [html] com `href`.
+  List<String> tagsWithHref(String html) => [
+    for (final m in RegExp(r'<(?:a|link)\b[^>]*>').allMatches(html))
+      if (m[0]!.contains('href="')) m[0]!,
+  ];
+
+  String hrefOf(String tag) => RegExp(r'\bhref="([^"]*)"').firstMatch(tag)![1]!;
+
+  String? hreflangOf(String tag) =>
+      RegExp(r'\bhreflang="([^"]*)"').firstMatch(tag)?[1];
+
+  test('renderLanding devolve en, pt-BR e 404, nessa ordem', () {
+    expect(
+      [for (final f in renderLanding(repo)) f.path],
+      ['index.html', 'pt-BR/index.html', '404.html'],
+    );
+  });
+
+  group('textos', () {
+    test('as duas línguas têm as mesmas chaves', () {
+      final strings = readLandingStrings(_realRepo);
+      expect(strings.keys, unorderedEquals(['en', 'pt-BR']));
+      expect(strings['en']!.keys.toSet(), strings['pt-BR']!.keys.toSet());
+    });
+
+    test('chave faltando em uma língua é erro com o nome da chave', () {
+      final strings = rawStrings(repo);
+      strings['pt-BR']!.remove('headline');
+      writeStrings(strings);
+      expect(
+        () => readLandingStrings(repo),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('tool/site/landing/strings.json'),
+              contains('pt-BR'),
+              contains('headline'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('chave igual a valor calculado é erro', () {
+      final strings = rawStrings(repo);
+      for (final lang in strings.values) {
+        lang['version'] = '1.0.0';
+      }
+      writeStrings(strings);
+      expect(
+        () => readLandingStrings(repo),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('strings.json'), contains('version')),
+          ),
+        ),
+      );
+    });
+
+    test('chave fora do padrão, valor não-string e língua a mais são erro', () {
+      final original = stringsFile(repo).readAsStringSync();
+      for (final change in <void Function(Map<String, Map<String, Object?>>)>[
+        (s) => s.values.forEach((l) => l['Tagline'] = 'x'),
+        (s) => s.values.forEach((l) => l['tag-line'] = 'x'),
+        (s) => s.values.forEach((l) => l['count'] = 3),
+        (s) => s['fr'] = {...s['en']!},
+        (s) => s.remove('pt-BR'),
+      ]) {
+        stringsFile(repo).writeAsStringSync(original);
+        final strings = rawStrings(repo);
+        change(strings);
+        writeStrings(strings);
+        expect(
+          () => readLandingStrings(repo),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('tool/site/landing/strings.json:'),
+            ),
+          ),
+        );
+      }
+      stringsFile(repo).writeAsStringSync('[');
+      expect(() => readLandingStrings(repo), throwsStateError);
+    });
+
+    test('valor é escapado, exceto chave terminada em _html', () {
+      final strings = rawStrings(repo);
+      strings['en']!['headline'] = 'a <b> & "c"';
+      strings['en']!['extra_html'] = '<em>ok</em>';
+      strings['pt-BR']!['extra_html'] = '<em>ok</em>';
+      writeStrings(strings);
+      final en = pages(repo)['index.html']!;
+      expect(en, contains('a &lt;b&gt; &amp; &quot;c&quot;'));
+      expect(en, isNot(contains('<b>')));
+    });
+  });
+
+  test('rotas e língua', () {
+    final out = pages(repo);
+    final en = out['index.html']!;
+    final pt = out['pt-BR/index.html']!;
+    expect(en, contains('<html lang="en">'));
+    expect(pt, contains('<html lang="pt-BR">'));
+    for (final (html, canonical, locale) in [
+      (en, '$_site/', 'en_US'),
+      (pt, '$_site/pt-BR/', 'pt_BR'),
+    ]) {
+      expect(
+        html,
+        contains('<link rel="alternate" hreflang="en" href="$_site/">'),
+      );
+      expect(
+        html,
+        contains(
+          '<link rel="alternate" hreflang="pt-BR" href="$_site/pt-BR/">',
+        ),
+      );
+      expect(
+        html,
+        contains('<link rel="alternate" hreflang="x-default" href="$_site/">'),
+      );
+      expect(html, contains('<link rel="canonical" href="$canonical">'));
+      expect(html, contains('<meta property="og:url" content="$canonical">'));
+      expect(
+        html,
+        contains(
+          '<meta property="og:image" '
+          'content="$_site/logo/galley-social-preview.png">',
+        ),
+      );
+      expect(html, contains('<meta property="og:locale" content="$locale">'));
+      expect(
+        html,
+        contains('<meta name="twitter:card" content="summary_large_image">'),
+      );
+      expect(
+        html,
+        contains(
+          '<meta name="twitter:image" '
+          'content="$_site/logo/galley-social-preview.png">',
+        ),
+      );
+      expect(html, contains('<meta name="description" content="'));
+      expect(html, contains('<title>'));
+      expect(html, isNot(contains('{{')));
+    }
+  });
+
+  test('links na língua certa (Review Focus 3)', () {
+    final out = pages(repo);
+    for (final (path, lang, other, otherHome) in [
+      ('index.html', 'en', 'pt-BR', '/pt-BR/'),
+      ('pt-BR/index.html', 'pt-BR', 'en', '/'),
+    ]) {
+      final tags = tagsWithHref(out[path]!);
+      for (final tag in tags) {
+        final href = hrefOf(tag);
+        if (!href.startsWith('/docs/')) continue;
+        // A outra língua das docs só num <a hreflang> dela (ruling P3).
+        final ok =
+            href.startsWith('/docs/$lang/') ||
+            (tag.startsWith('<a ') &&
+                hreflangOf(tag) == other &&
+                href.startsWith('/docs/$other/'));
+        expect(ok, isTrue, reason: '$path: $tag');
+      }
+      // A única ida para a página da outra língua é a troca de idioma.
+      final toOther = [
+        for (final tag in tags)
+          if (hrefOf(tag) == otherHome ||
+              (otherHome != '/' && hrefOf(tag).startsWith(otherHome)))
+            tag,
+      ];
+      expect(toOther, hasLength(1), reason: path);
+      expect(toOther.single, startsWith('<a '));
+      expect(hreflangOf(toOther.single), other);
+    }
+    // Na en, nenhum link interno para /pt-BR/ fora a troca (já contado); na
+    // pt-BR, os links para a própria página ficam em /pt-BR/.
+    expect(out['pt-BR/index.html'], contains('href="/docs/pt-BR/"'));
+    expect(out['index.html'], contains('href="/docs/en/"'));
+    expect(out['pt-BR/index.html'], contains('href="/docs/pt-BR/stability/"'));
+    expect(out['index.html'], contains('href="/docs/en/stability/"'));
+  });
+
+  group('quick start igual ao trecho (Review Focus 1)', () {
+    test('repositório de teste', () {
+      for (final html in pages(repo).entries.take(2).map((e) => e.value)) {
+        final block = quickStartBlock(html);
+        expect(block, contains('&lt;int&gt;'));
+        expect(block, contains('&amp;&amp;'));
+        expect(block, isNot(contains('<int>')));
+        expect(block, isNot(contains('<')));
+        expect(
+          decodeEntities(block),
+          regionsOf(fixtureQuickStart)['quick-start'],
+        );
+      }
+    });
+
+    test('repositório real', () {
+      final region = regionsOf(
+        File('${_realRepo.path}/doc/snippets/quick_start.dart')
+            .readAsStringSync(),
+      )['quick-start'];
+      expect(region, isNotNull);
+      for (final html in pages(_realRepo).entries.take(2).map((e) => e.value)) {
+        final block = quickStartBlock(html);
+        expect(block, contains('State&lt;BookReader&gt;'));
+        expect(decodeEntities(block), region);
+      }
+      expect(quickStartCode(_realRepo), region);
+    });
+
+    test('sem a região quick-start é erro', () {
+      File('${repo.path}/doc/snippets/quick_start.dart')
+          .writeAsStringSync('// nada\n');
+      expect(() => quickStartCode(repo), throwsStateError);
+    });
+  });
+
+  test('versão do pubspec', () {
+    expect(readPackageVersion(repo), fixtureVersion);
+    for (final html in pages(repo).entries.take(2).map((e) => e.value)) {
+      expect(html, contains(fixtureVersion));
+    }
+    File('${repo.path}/pubspec.yaml')
+        .writeAsStringSync('name: galley\n# version: 1.0.0\n');
+    expect(() => readPackageVersion(repo), throwsStateError);
+    expect(() => renderLanding(repo), throwsStateError);
+  });
+
+  test('funciona sem JS', () {
+    for (final html in pages(repo).entries.take(2).map((e) => e.value)) {
+      expect('<script'.allMatches(html), hasLength(1));
+      expect(
+        html,
+        contains('<script src="/landing-assets/copy.js" defer></script>'),
+      );
+      expect(
+        html,
+        isNot(contains(RegExp(r'\son[a-z]+=', caseSensitive: false))),
+      );
+      final buttons = RegExp(r'<button\b[^>]*>').allMatches(html).toList();
+      expect(buttons, isNotEmpty);
+      for (final button in buttons) {
+        expect(button[0], contains(' hidden'));
+      }
+      final withoutScripts = html.replaceAll(
+        RegExp(r'<script\b[\s\S]*?</script>'),
+        '',
+      );
+      expect(withoutScripts, contains('flutter pub add galley'));
+    }
+  });
+
+  test(
+    'imagens com alt e tamanho; assets da landing existem na saída',
+    () async {
+      final out = Directory('${tmp.path}/out');
+      await buildSite(repoRoot: repo, out: out, commit: 'abc');
+      for (final path in ['index.html', 'pt-BR/index.html', '404.html']) {
+        final html = File('${out.path}/$path').readAsStringSync();
+        for (final m in RegExp(r'<img\b[^>]*>').allMatches(html)) {
+          final tag = m[0]!;
+          expect(tag, matches(RegExp(r'\balt="')), reason: tag);
+          expect(tag, matches(RegExp(r'\bwidth="\d+"')), reason: tag);
+          expect(tag, matches(RegExp(r'\bheight="\d+"')), reason: tag);
+        }
+        final refs = [
+          for (final m in RegExp(
+            r'\b(?:src|href)="(/landing-assets/[^"]*)"',
+          ).allMatches(html))
+            m[1]!,
+          // Candidatos do srcset (variantes de 400 px da vitrine).
+          for (final m in RegExp(r'\bsrcset="([^"]*)"').allMatches(html))
+            for (final candidate in m[1]!.split(','))
+              candidate.trim().split(' ').first,
+        ];
+        expect(refs, isNotEmpty, reason: path);
+        for (final ref in refs) {
+          expect(
+            File('${out.path}$ref').existsSync(),
+            isTrue,
+            reason: '$path: $ref',
+          );
+        }
+      }
+    },
+  );
+
+  group('sem números sem dados', () {
+    test('a guarda acha números de desempenho', () {
+      expect(performanceFigures('<p>3× faster, 20 % less, 120 ms</p>'), [
+        '3×',
+        '20 %',
+        '120 ms',
+      ]);
+      expect(performanceFigures('<meta name="d" content="2.5 MB smaller">'), [
+        '2.5 MB',
+      ]);
+      expect(
+        performanceFigures(
+          '<p>beta 0.x, version 0.1.0, 5 languages</p>'
+          '<pre><code>60 fps</code></pre><code>3x</code>',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('nas páginas', () {
+      for (final root in [repo, _realRepo]) {
+        final out = pages(root);
+        for (final path in ['index.html', 'pt-BR/index.html', '404.html']) {
+          expect(performanceFigures(out[path]!), isEmpty, reason: path);
+        }
+      }
+    });
+
+    test('nos textos reais', () {
+      final forbidden = [
+        for (final p in [
+          r'\bfast(er|est)?\b',
+          r'\blightweight\b',
+          r'\bblazing\b',
+          r'\brápid[oa]s?\b',
+          r'\bveloz\b',
+          r'\bleves?\b',
+          r'\bcyrillic\b',
+          r'\bgreek\b',
+          r'\bcirílico\b',
+          r'\bgrego\b',
+          'several times',
+          'várias vezes',
+        ])
+          RegExp(p, caseSensitive: false, unicode: true),
+      ];
+      for (final MapEntry(key: lang, value: strings) in readLandingStrings(
+        _realRepo,
+      ).entries) {
+        for (final MapEntry(:key, :value) in strings.entries) {
+          for (final pattern in forbidden) {
+            expect(
+              pattern.hasMatch(value),
+              isFalse,
+              reason: '$lang.$key: ${pattern.pattern}',
+            );
+          }
+          expect(performanceFigures(value), isEmpty, reason: '$lang.$key');
+        }
+      }
+    });
+  });
+
+  test('textos literais exigidos', () {
+    final strings = readLandingStrings(_realRepo);
+    // A frase de posicionamento sai em duas chaves (a segunda em destaque).
+    expect(
+      '${strings['en']!['headline']} ${strings['en']!['headline_accent']}',
+      'A native EPUB reader for Flutter. Pure Dart, no WebView.',
+    );
+    expect(strings['en']!['switch_label'], 'Português');
+    expect(strings['pt-BR']!['switch_label'], 'English');
+    expect(
+      strings['en']!['scripts_line'],
+      'Latin, horizontal CJK with ruby, Arabic and Hebrew (RTL/bidi), '
+      'hyphenation in 5 languages',
+    );
+    expect(
+      strings['pt-BR']!['scripts_line'],
+      'Escrita latina, CJK horizontal com ruby, árabe e hebraico (RTL/bidi), '
+      'hifenização em 5 idiomas',
+    );
+    expect(
+      strings['en']!['benchmarks_pending'],
+      'Benchmarks against other Flutter EPUB readers are being measured on '
+      'a real device. Results will be published here.',
+    );
+    expect(
+      strings['pt-BR']!['benchmarks_pending'],
+      'Os benchmarks contra outros leitores de EPUB para Flutter estão sendo '
+      'medidos em um aparelho real. Os resultados serão publicados aqui.',
+    );
+    for (final lang in ['en', 'pt-BR']) {
+      for (var i = 1; i <= 8; i++) {
+        expect(strings[lang]!['feature_$i'], isNotEmpty, reason: '$lang $i');
+      }
+    }
+    final en = pages(_realRepo)['index.html']!;
+    expect(en, contains('<p>${strings['en']!['benchmarks_pending']}</p>'));
+    expect(en, isNot(contains('<video')));
+  });
+
+  test('404 com a identidade nova', () {
+    // A base comum (site.css) antes do CSS da landing, nas três páginas.
+    for (final MapEntry(:key, :value) in pages(repo).entries) {
+      expect(
+        value,
+        contains(
+          '<link rel="stylesheet" href="/landing-assets/site.css">\n'
+          '<link rel="stylesheet" href="/landing-assets/landing.css">',
+        ),
+        reason: key,
+      );
+    }
+    final html = pages(repo)['404.html']!;
+    for (final href in ['/docs/en/', '/docs/pt-BR/', '/', '/pt-BR/']) {
+      expect(html, contains('href="$href"'), reason: href);
+    }
+    // Não é o template das docs.
+    final template = File('${repo.path}/tool/site/template.html')
+        .readAsStringSync();
+    expect(html, isNot(contains('<body class="docs"')));
+    expect(template, contains('<body class="docs"'));
+    expect(html, isNot(contains('{{')));
+  });
+
+  test('fileira do hero em carrossel: a cópia é decorativa', () {
+    List<String> attr(String html, String name) => [
+      for (final m in RegExp(r'<img\b[^>]*>').allMatches(html))
+        RegExp('\\b$name="([^"]*)"').firstMatch(m[0]!)![1]!,
+    ];
+    for (final html in pages(_realRepo).entries.take(2).map((e) => e.value)) {
+      final track = RegExp(r'<div class="pages-track">([\s\S]*?)</div>')
+          .firstMatch(html)![1]!;
+      final lists = RegExp(r'<ul\b([^>]*)>([\s\S]*?)</ul>')
+          .allMatches(track)
+          .toList();
+      expect(lists, hasLength(2));
+      final (first, copy) = (lists[0], lists[1]);
+      expect(first[1], contains('aria-label="'));
+      expect(first[1], isNot(contains('aria-hidden')));
+      expect(copy[1], ' aria-hidden="true"');
+      // Mesmas páginas, na mesma ordem, para a emenda não saltar.
+      expect(attr(copy[2]!, 'src'), attr(first[2]!, 'src'));
+      final heroAlts = attr(first[2]!, 'alt');
+      expect(heroAlts, everyElement(isNotEmpty));
+      expect(heroAlts.toSet(), hasLength(heroAlts.length));
+      expect(attr(copy[2]!, 'alt'), everyElement(isEmpty));
+      // A galeria descreve as mesmas páginas com outro texto.
+      final gallery = RegExp(r'<ul class="gallery">([\s\S]*?)</ul>')
+          .firstMatch(html)![1]!;
+      final galleryAlts = attr(gallery, 'alt');
+      expect(galleryAlts, everyElement(isNotEmpty));
+      expect(galleryAlts.toSet().intersection(heroAlts.toSet()), isEmpty);
+      // Fora a cópia, alt vazio só no logo ao lado do nome "Galley".
+      final rest = html.replaceFirst(copy[0]!, '');
+      for (final m in RegExp(
+        r'<img\b[^>]*\balt=""[^>]*>\n(.*)',
+      ).allMatches(rest)) {
+        expect(m[1], contains('>Galley</span>'), reason: m[0]);
+      }
+    }
+  });
+
+  test('carrossel com controle de pausa só em CSS, nas duas línguas', () {
+    final strings = readLandingStrings(_realRepo);
+    final out = pages(_realRepo);
+    for (final (path, lang) in [
+      ('index.html', 'en'),
+      ('pt-BR/index.html', 'pt-BR'),
+    ]) {
+      final html = out[path]!;
+      final pause = strings[lang]!['pause_label']!;
+      expect(pause, isNotEmpty);
+      // A caixa vem antes da fileira (seletor de irmão `~`) e se nomeia
+      // pelo `label` de texto fixo (nome acessível = texto visível).
+      const input =
+          '<input type="checkbox" id="pages-pause" '
+          'class="pages-pause visually-hidden">';
+      expect(input.allMatches(html), hasLength(1), reason: path);
+      expect(
+        html.indexOf(input),
+        lessThan(html.indexOf('<div class="pages">')),
+        reason: path,
+      );
+      expect(
+        html,
+        contains(
+          '<label for="pages-pause" class="pages-toggle">$pause</label>',
+        ),
+        reason: path,
+      );
+    }
+    expect(
+      strings['en']!['pause_label'],
+      isNot(strings['pt-BR']!['pause_label']),
+    );
+  });
+
+  test('404: imagens sem alt só na fileira decorativa ou ao lado do nome', () {
+    final html = pages(_realRepo)['404.html']!;
+    final still = RegExp(
+      r'<div class="pages pages-still" aria-hidden="true">[\s\S]*?</div>',
+    ).firstMatch(html)![0]!;
+    final rest = html.replaceFirst(still, '');
+    for (final m in RegExp(r'<img\b[^>]*>\n?(.*)').allMatches(rest)) {
+      if (!m[0]!.contains('alt=""')) continue;
+      expect(m[1], contains('>Galley</span>'), reason: m[0]);
+    }
+  });
+
+  test('marca leva à página da língua; código rolável focável', () {
+    final out = pages(repo);
+    expect(out['index.html'], contains('<a class="brand" href="/">'));
+    expect(
+      out['pt-BR/index.html'],
+      contains('<a class="brand" href="/pt-BR/">'),
+    );
+    for (final html in [out['index.html']!, out['pt-BR/index.html']!]) {
+      expect(
+        html,
+        contains(
+          RegExp(r'<pre tabindex="0" role="region" aria-label="[^"]+">'),
+        ),
+      );
+    }
+  });
+
+  group('fillTemplate', () {
+    test('preenche numa passada só', () {
+      expect(
+        fillTemplate('{{a}}-{{b}}', {'a': '{{b}}', 'b': 'x'}, name: 'm.html'),
+        '{{b}}-x',
+      );
+    });
+
+    test('marcador sem valor nomeia o molde', () {
+      expect(
+        () => fillTemplate('{{a}}', {}, name: 'molde.html'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'molde.html: marcador sem valor: {{a}}',
+          ),
+        ),
+      );
+    });
+  });
+
+  test('docs inalteradas: a página de guia sai do template.html', () async {
+    final out = Directory('${tmp.path}/out');
+    await buildSite(repoRoot: repo, out: out, commit: 'abc');
+    final template = File('${repo.path}/tool/site/template.html')
+        .readAsStringSync();
+    final page = renderGuide(
+      File('${repo.path}/doc/en/getting-started.md').readAsStringSync(),
+      lang: 'en',
+      fromFile: 'getting-started.md',
+      commit: 'abc',
+    );
+    // Cabeçalho e rodapé comuns à landing; a troca de língua leva ao mesmo
+    // guia em português.
+    final values = {
+      ...siteValues(readLandingStrings(repo), 'en', readPackageVersion(repo)),
+      'switch_href': '/docs/pt-BR/getting-started/',
+    };
+    expect(
+      File('${out.path}/docs/en/getting-started/index.html').readAsStringSync(),
+      fillTemplate(template, {
+        ...values,
+        ...fillSiteChrome(readSiteChrome(repo), values),
+        'title': const HtmlEscape().convert(page.title!),
+        'content': page.html,
+      }, name: 'template.html'),
+    );
+  });
+}

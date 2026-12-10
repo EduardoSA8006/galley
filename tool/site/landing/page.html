@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{canonical_url}}">
+<link rel="alternate" hreflang="en" href="{{alternate_en_url}}">
+<link rel="alternate" hreflang="pt-BR" href="{{alternate_pt_url}}">
+<link rel="alternate" hreflang="x-default" href="{{alternate_en_url}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Galley">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{canonical_url}}">
+<meta property="og:image" content="https://galley.eduardoalves.online/logo/galley-social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:locale" content="{{og_locale}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://galley.eduardoalves.online/logo/galley-social-preview.png">
+<link rel="icon" href="/logo/galley-logo.svg" type="image/svg+xml">
+<link rel="preload" href="/landing-assets/fonts/galley-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/landing-assets/site.css">
+<link rel="stylesheet" href="/landing-assets/landing.css">
+<script src="/landing-assets/copy.js" defer></script>
+</head>
+<body>
+{{site_header}}
+<main>
+<section class="hero" data-thesis>
+<h1>{{headline}} <span>{{headline_accent}}</span></h1>
+<p class="intro">{{intro}}</p>
+<div class="actions">
+<div id="install">
+<h2 class="visually-hidden">{{install_heading}}</h2>
+<span class="prompt" aria-hidden="true">$</span>
+<code id="install-command">flutter pub add galley</code>
+<button type="button" class="copy" hidden data-install data-copy-target="install-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
+</div>
+<a class="button" href="{{docs_href}}">{{docs_label}}</a>
+</div>
+<p class="meta">{{version_label}}: <strong>{{version}}</strong> · <a class="nowrap" href="https://pub.dev/publishers/eduardoalves.online">{{publisher_label}}</a> · {{status_short_html}}</p>
+<input type="checkbox" id="pages-pause" class="pages-pause visually-hidden">
+<div class="pages">
+<div class="pages-track">
+<ul aria-label="{{showcase_label}}">
+<li><img src="/landing-assets/showcase/arabic-rtl.webp" srcset="/landing-assets/showcase/arabic-rtl-400.webp 400w, /landing-assets/showcase/arabic-rtl.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="{{showcase_alt_arabic}}" width="400" height="640"></li>
+<li><img src="/landing-assets/showcase/latin-hyphenation.webp" srcset="/landing-assets/showcase/latin-hyphenation-400.webp 400w, /landing-assets/showcase/latin-hyphenation.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="{{showcase_alt_latin}}" width="400" height="640" fetchpriority="high"></li>
+<li><img src="/landing-assets/showcase/cjk-ruby.webp" srcset="/landing-assets/showcase/cjk-ruby-400.webp 400w, /landing-assets/showcase/cjk-ruby.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="{{showcase_alt_cjk}}" width="400" height="640" fetchpriority="high"></li>
+<li><img class="page-dark" src="/landing-assets/showcase/dark-theme.webp" srcset="/landing-assets/showcase/dark-theme-400.webp 400w, /landing-assets/showcase/dark-theme.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="{{showcase_alt_dark}}" width="400" height="640"></li>
+<li><img src="/landing-assets/showcase/hebrew-rtl.webp" srcset="/landing-assets/showcase/hebrew-rtl-400.webp 400w, /landing-assets/showcase/hebrew-rtl.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="{{showcase_alt_hebrew}}" width="400" height="640"></li>
+</ul>
+<ul aria-hidden="true">
+<li><img src="/landing-assets/showcase/arabic-rtl.webp" srcset="/landing-assets/showcase/arabic-rtl-400.webp 400w, /landing-assets/showcase/arabic-rtl.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/latin-hyphenation.webp" srcset="/landing-assets/showcase/latin-hyphenation-400.webp 400w, /landing-assets/showcase/latin-hyphenation.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/cjk-ruby.webp" srcset="/landing-assets/showcase/cjk-ruby-400.webp 400w, /landing-assets/showcase/cjk-ruby.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img class="page-dark" src="/landing-assets/showcase/dark-theme.webp" srcset="/landing-assets/showcase/dark-theme-400.webp 400w, /landing-assets/showcase/dark-theme.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+<li><img src="/landing-assets/showcase/hebrew-rtl.webp" srcset="/landing-assets/showcase/hebrew-rtl-400.webp 400w, /landing-assets/showcase/hebrew-rtl.webp 800w" sizes="(max-width: 47.5rem) 9.5rem, 16.25rem" alt="" width="400" height="640" decoding="async"></li>
+</ul>
+</div>
+</div>
+<label for="pages-pause" class="pages-toggle">{{pause_label}}</label>
+</section>
+
+{{benchmarks}}
+
+{{video}}
+
+<section id="scripts" class="section scripts">
+<div class="section-head">
+<h2>{{scripts_heading}}</h2>
+<p class="lead">{{scripts_line}}</p>
+<p>{{scripts_intro}}</p>
+</div>
+<ul class="gallery">
+<li><figure><img src="/landing-assets/showcase/latin-hyphenation.webp" srcset="/landing-assets/showcase/latin-hyphenation-400.webp 400w, /landing-assets/showcase/latin-hyphenation.webp 800w" sizes="(max-width: 47.5rem) calc(50vw - 1.75rem), (max-width: 64rem) calc(33vw - 2rem), 16rem" alt="{{gallery_alt_latin}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_latin}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/cjk-ruby.webp" srcset="/landing-assets/showcase/cjk-ruby-400.webp 400w, /landing-assets/showcase/cjk-ruby.webp 800w" sizes="(max-width: 47.5rem) calc(50vw - 1.75rem), (max-width: 64rem) calc(33vw - 2rem), 16rem" alt="{{gallery_alt_cjk}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_cjk}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/arabic-rtl.webp" srcset="/landing-assets/showcase/arabic-rtl-400.webp 400w, /landing-assets/showcase/arabic-rtl.webp 800w" sizes="(max-width: 47.5rem) calc(50vw - 1.75rem), (max-width: 64rem) calc(33vw - 2rem), 16rem" alt="{{gallery_alt_arabic}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_arabic}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/hebrew-rtl.webp" srcset="/landing-assets/showcase/hebrew-rtl-400.webp 400w, /landing-assets/showcase/hebrew-rtl.webp 800w" sizes="(max-width: 47.5rem) calc(50vw - 1.75rem), (max-width: 64rem) calc(33vw - 2rem), 16rem" alt="{{gallery_alt_hebrew}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_hebrew}}</figcaption></figure></li>
+<li><figure><img class="page-dark" src="/landing-assets/showcase/dark-theme.webp" srcset="/landing-assets/showcase/dark-theme-400.webp 400w, /landing-assets/showcase/dark-theme.webp 800w" sizes="(max-width: 47.5rem) calc(50vw - 1.75rem), (max-width: 64rem) calc(33vw - 2rem), 16rem" alt="{{gallery_alt_dark}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_dark}}</figcaption></figure></li>
+<li><figure><img src="/landing-assets/showcase/highlights.webp" srcset="/landing-assets/showcase/highlights-400.webp 400w, /landing-assets/showcase/highlights.webp 800w" sizes="(max-width: 47.5rem) calc(50vw - 1.75rem), (max-width: 64rem) calc(33vw - 2rem), 16rem" alt="{{gallery_alt_highlights}}" width="400" height="640" loading="lazy" decoding="async"><figcaption>{{showcase_caption_highlights}}</figcaption></figure></li>
+</ul>
+</section>
+
+<section id="features" class="section features">
+<h2>{{features_heading}}</h2>
+<ul>
+<li><strong>{{feature_1_title}}</strong>{{feature_1}}</li>
+<li><strong>{{feature_2_title}}</strong>{{feature_2}}</li>
+<li><strong>{{feature_3_title}}</strong>{{feature_3}}</li>
+<li><strong>{{feature_4_title}}</strong>{{feature_4}}</li>
+<li><strong>{{feature_5_title}}</strong>{{feature_5}}</li>
+<li><strong>{{feature_6_title}}</strong>{{feature_6}}</li>
+<li><strong>{{feature_7_title}}</strong>{{feature_7}}</li>
+<li><strong>{{feature_8_title}}</strong>{{feature_8}}</li>
+</ul>
+</section>
+
+<section id="quick-start" class="section quick-start">
+<div class="section-head">
+<h2>{{quick_start_heading}}</h2>
+<p>{{quick_start_add}}</p>
+<div class="command">
+<span class="prompt" aria-hidden="true">$</span>
+<code id="quick-start-command">flutter pub add galley</code>
+<button type="button" class="copy" hidden data-copy-target="quick-start-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
+</div>
+<p>{{quick_start_intro}}</p>
+<p><a class="more" href="/docs/{{lang}}/getting-started/">{{getting_started_label}}</a></p>
+</div>
+<div class="code-scroll"><pre tabindex="0" role="region" aria-label="{{quick_start_code_label}}"><code class="language-dart">{{quick_start}}</code></pre></div>
+</section>
+
+<section id="platforms" class="section platforms">
+<h2>{{platforms_heading}}</h2>
+<dl>
+<div>
+<dt>{{platforms_label}}</dt>
+<dd>{{platforms}}</dd>
+</div>
+<div>
+<dt>{{status_label}}</dt>
+<dd>{{status}} <a href="{{stability_href}}">{{stability_label}}</a></dd>
+</div>
+<div>
+<dt>{{license_label}}</dt>
+<dd>{{license_text_html}}</dd>
+</div>
+</dl>
+</section>
+</main>
+{{site_footer}}
+</body>
+</html>

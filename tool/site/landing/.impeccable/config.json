@@ -1,0 +1,19 @@
+{
+  "buildPath": "code",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "not-found.html",
+          "page.html"
+        ],
+        "createdAt": "2026-12-10T02:17:15.167Z",
+        "reason": "user confirmed: keep the slow hero carousel (2026-12-09); the rule fires on .pages-track from the shared landing.css"
+      }
+    ]
+  }
+}

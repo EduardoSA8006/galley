@@ -1,0 +1,17 @@
+# Pacote de ferramenta, fora do pacote publicado (a raiz exclui `tool/**`):
+# análise própria, com o modo estrito e as regras extras da raiz.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    - prefer_final_locals
+    - always_declare_return_types
+    - unawaited_futures

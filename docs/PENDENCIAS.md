@@ -1529,6 +1529,136 @@ Pendências da branch `chore/beta-0.1.0` (spec
 - `book.close()` no `dispose` pode lançar `CorruptArchiveException` sem
   tratamento (padrão dos guias e do exemplo).
 
+## Landing page (2026-12-09)
+
+Itens da landing (`tool/site/landing/`, gerador em `tool/site/`) que ficaram de
+fora. Origem: ledger e revisões da branch `feat/landing`.
+
+### Dependem de dados ou de outra frente
+
+- **Comparativo → `results.json` e vídeo:** converter o `claims.json` do
+  comparativo em `tool/site/landing/results.json` (formato v1, ver
+  `tool/site/README.md`) e publicar o vídeo na release
+  `bench-competitors-<data>` (url + sha256 no `results.json`). Até lá a
+  landing sai em modo "em andamento", sem número nem vídeo. Retomar quando o
+  comparativo for mergeado (hoje pausado na Task 19). Ao publicar, conferir o
+  tempo do job `docs` do `ci.yml` com o vídeo real e dar ao `results.json` (ou
+  ao `<video>`) as dimensões reais: o partial fixa 1280×720.
+- **Vitrine com capturas do A13:** trocar ou complementar as imagens
+  geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
+  `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
+- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
+  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
+  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
+  desempenho sem número) quando houver números; até lá, ou medir ou trocar
+  por texto que não afirme desempenho.
+- **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
+  800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
+  quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
+  para a de 800; conferir a de 400 também.
+
+### Defeitos do motor achados pela vitrine (corrigidos em branches, aguardam o gate)
+
+Os comentários de `tool/showcase/lib/scenes.dart` apontam para esta lista. A
+vitrine contorna os defeitos e mostra renders reais. Todas as branches abaixo
+aguardam o gate de desempenho com a máquina ociosa e a decisão do usuário
+(publicar a landing antes ou depois delas). Depois que entrarem, a vitrine
+pode voltar a usar `justify` e títulos latinos quebrados em RTL.
+
+- **Fatias ociosas reagendadas a tempo zero:** corrigido na branch
+  `fix/motor-fatias-ociosas` (+ PR upstream flutter/flutter#198291).
+- **Bidi:** o sintoma relatado (trecho LTR partido entre duas linhas num
+  parágrafo RTL) **não é defeito**: a ordem está correta pelo UAX #9
+  (confirmada com fribidi e em revisão). O defeito vizinho real (hífen e
+  pontuação de linha remontada sem contexto bidi) está corrigido na branch
+  `fix/motor-bidi-quebra-rtl`; PR após o gate de desempenho.
+- **Destaque em linha justificada:** corrigido na branch
+  `fix/motor-destaque-justificado`.
+- **CJK justificado com ruby:** corrigido na branch
+  `fix/motor-ruby-justificado`.
+- **Linhas com ruby mais espaçadas:** desvio dos navegadores, adiado (mudaria
+  a paginação).
+
+### Docs do site
+
+- **Realce de sintaxe nos blocos de código** (landing e docs): hoje sem cor
+  de sintaxe. Dá para fazer no build, sem JS. Teto do acabamento, não bloqueou.
+  Retomar junto da navegação lateral.
+- **Navegação lateral / "nesta página" nas docs:** o template tem só o
+  cabeçalho e o conteúdo. Teto do acabamento; retomar quando houver mais guias.
+- **`<meta name="description">` nas docs:** `template.html` não tem; o SEO do
+  Lighthouse nas docs fica em 91 (a landing, em 100). Tirar a descrição do
+  primeiro parágrafo de cada guia.
+- **Tabela das docs a 390 px:** a primeira coluna (ex.:
+  `MissingPackageDocumentException`, ~260 px) deixa ~70 px da coluna seguinte
+  visíveis; cada linha exige rolagem lateral (`docs.css`, `min-width: 10rem`
+  em todas as células). Aplicar o `min-width` só de `td + td, th + th` e/ou
+  deixar o `code` quebrar.
+- **Blocos de código das docs sem JS:** o foco por teclado
+  (`tabindex=0`, `role=region`, rótulo) e o fio de rolagem vêm do `copy.js`;
+  sem JS os `pre` das docs que rolam não ganham foco (Chromium ≥ 130 e
+  Firefox focam sozinhos; Safari não). O `<main>` não pode mudar, mas o
+  `renderGuide` poderia emitir o atributo.
+- **Avisos note/tip/important** ficam visualmente idênticos (só o rótulo os
+  distingue); diferenciar por cor ou ícone.
+- **`aria-current="page"`** no link "Documentation" do cabeçalho nas docs;
+  botões "Copy" com o mesmo nome acessível (seis "Copiar" iguais): usar
+  `aria-label` com o título da seção.
+- **`copy.js`:** `writeText` sem tratamento de falha (a rejeição é engolida e
+  um segundo clique não reanuncia); `trim()` tira a indentação da primeira
+  linha de um bloco (usar `replace(/\n$/, '')`); `resize` sem
+  `requestAnimationFrame`.
+
+### Landing: visual e acessibilidade
+
+- **Esmaecimento do hero no Firefox e com `reduced-motion`:** a `mask-image`
+  que esmaece a fileira não vale em todos os casos; só a barra aparece.
+  Conferir no Firefox e com `prefers-reduced-motion` e achar o equivalente.
+- **Páginas repetidas hero × galeria:** cinco das seis páginas aparecem duas
+  vezes (os `alt` já são distintos); sobra só a repetição visual. Variar as
+  imagens se incomodar.
+- **404:** o link secundário pt-BR quebra; a guarda de `alt` do teste aceita
+  `alt=""` em qualquer página, inclusive a 404.
+- **Texto e responsivo:** `feature_N` em `strings.json` começam com ", " ou
+  ": " (renomear para `feature_N_rest`).
+- **Vídeo:** `<video>` sem `<track>`; `video-pending.html` vazio como
+  sentinela (tornar o partial opcional em `landing.dart`).
+
+### Gerador e ferramentas
+
+- **Detector da impeccable:** a exceção `marquee` (decisão do usuário, manter
+  o carrossel) vale por arquivo (`page.html` e `not-found.html`), não por
+  seletor; o detector não aceita valor específico. Se outra regra `marquee`
+  surgir nesses arquivos, passará em silêncio. Rever se a ferramenta passar a
+  aceitar seletor.
+- **Pasta `/landing-assets/` serve também as docs:** o nome sugere só a
+  landing, mas `site.css`, `docs.css`, `copy.js` e as fontes são comuns às
+  docs. Renomear para algo neutro (ex.: `/site-assets/`) se incomodar.
+- **`results.json`:** BOM só testado por string (`parseResults`), não por
+  `readResults` com bytes; chave duplicada passa (limitação do `jsonDecode`);
+  `"video": null` dá "deve ser um objeto", sem documentar; testes de escape
+  sem `measuredOn`, legenda e URL com `"`.
+- **`landing.dart`:** `other_lang` (valor de rota) está em `strings.json`;
+  mover para os valores calculados. Chaves `*_html` (HTML cru) só estão no
+  README do gerador; `assets/` publica qualquer arquivo não oculto
+  (um `PRODUCT.md` dentro dele sairia; o teste só cobre a raiz) e usa
+  `split('/')`; chave duplicada em `strings.json` passa em silêncio.
+- **`build.dart` e `landing.dart`** releem `strings.json`, a versão e o
+  cabeçalho/rodapé (I/O duplicado, sem efeito).
+- **`media.dart` / `cli.dart`:** o parâmetro `download` de `runSite` não é
+  usado em teste de CLI (usar para cobrir sha divergente → saída 1);
+  `downloaderForSchemes` público em `src/` só para teste; os dois tetos de
+  bytes coincidem só por usarem o mesmo padrão; `if` sem chaves em
+  `media.dart`; erro no 2º/3º item deixa o 1º em `media/` (coerente, só
+  registro).
+- **`tool/showcase/export.sh`:** o `rm -rf "$out"` usa `SHOWCASE_OUT` do
+  ambiente sem trava; recusar caminho fora de `build/` ou que não termine em
+  `showcase`.
+- **Contraste citado no relatório da Task 9b:** `#b3261e` sobre `#f3f8fc` é
+  ~6,1:1 (não 9,8:1); continua AA. Só corrigir onde houver registro.
+- **Primeira publicação:** conferir o primeiro deploy do `site.yml`, `/` e
+  `/pt-BR/` no domínio e o Lighthouse em produção.
+
 ## Antes da primeira publicação no pub.dev
 
 O que segue é do mantenedor ou ficou para depois da 0.1.0.

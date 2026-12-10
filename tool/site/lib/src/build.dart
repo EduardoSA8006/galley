@@ -1,5 +1,5 @@
 // Geração do site estático (§7.13): guias de `doc/` em HTML, manifesto,
-// landing provisória, 404, CNAME e logo. Mesma entrada e mesmo commit dão
+// landing en/pt-BR, 404, CNAME e logo. Mesma entrada e mesmo commit dão
 // os mesmos bytes: nada de data, ordem de listagem sempre ordenada.
 import 'dart:convert';
 import 'dart:io';
@@ -8,17 +8,13 @@ import 'package:docs_check/docs_check.dart'
     show buildManifest, docLanguages, encodeManifest, markdownPathsIn;
 import 'package:markdown/markdown.dart' as md;
 
+import 'landing.dart';
 import 'links.dart';
 import 'slug.dart';
+import 'template_fill.dart';
 
 /// Domínio do site, escrito no `CNAME`.
 const String siteDomain = 'galley.eduardoalves.online';
-
-/// Rótulo do link para a outra língua, pela língua de destino.
-const Map<String, String> _languageLabels = {
-  'en': 'English',
-  'pt-BR': 'Português',
-};
 
 /// Extensões copiadas de `doc/logo/` (o gerador do logo fica de fora).
 const List<String> _imageExtensions = [
@@ -31,12 +27,6 @@ const List<String> _imageExtensions = [
   '.ico',
 ];
 
-const String _notFound = '''
-<h1>Page not found</h1>
-<p>This page does not exist. See the <a href="/docs/en/">documentation</a>.</p>
-<p lang="pt-BR">Esta página não existe. Veja a <a href="/docs/pt-BR/">documentação</a>.</p>
-''';
-
 /// Markdown no sabor do GitHub, sem o gerador de `id` dos títulos do
 /// pacote (os `id` saem de [githubSlug]) e com os avisos `> [!NOTE]`.
 final md.ExtensionSet _extensions = md.ExtensionSet([
@@ -48,17 +38,27 @@ final md.ExtensionSet _extensions = md.ExtensionSet([
 /// manifesto no [commit].
 ///
 /// Entrada: `doc/en/`, `doc/pt-BR/`, `doc/logo/`, `tool/site/template.html`
-/// e `tool/site/landing/index.html`. Saída: `docs/<língua>/<guia>/index.html`,
-/// `docs/<língua>/index.html`, `docs/manifest.json`, `index.html`,
-/// `404.html`, `CNAME` e `logo/`.
+/// (docs, com o cabeçalho, o rodapé e os textos comuns da landing) e
+/// `tool/site/landing/` (ver [renderLanding]). Saída:
+/// `docs/<língua>/<guia>/index.html`, `docs/<língua>/index.html`,
+/// `docs/manifest.json`, `index.html`, `pt-BR/index.html`, `404.html`,
+/// `landing-assets/` (cópia de `tool/site/landing/landing-assets/`), `CNAME` e
+/// `logo/`.
 ///
-/// Uma [out] que já existe é apagada antes, se estiver vazia ou tiver um
-/// `CNAME` (saída anterior); senão, [StateError] e nada é apagado.
+/// A landing é montada antes de tocar em [out]: erro nela → [StateError] e
+/// a saída anterior fica como estava. Uma [out] que já existe é apagada
+/// antes, se estiver vazia ou tiver um `CNAME` (saída anterior); senão,
+/// [StateError] e nada é apagado.
 Future<void> buildSite({
   required Directory repoRoot,
   required Directory out,
   required String commit,
 }) async {
+  final landing = renderLanding(repoRoot);
+  final assets = landingAssets(repoRoot);
+  final strings = readLandingStrings(repoRoot);
+  final version = readPackageVersion(repoRoot);
+  final chrome = readSiteChrome(repoRoot);
   _prepareOut(out);
   final template = File('${repoRoot.path}/tool/site/template.html')
       .readAsStringSync();
@@ -74,17 +74,20 @@ Future<void> buildSite({
         commit: commit,
       );
       final url = pageUrl(lang, file);
+      // Cabeçalho e rodapé da landing; a troca de língua leva ao mesmo guia.
+      final values = {
+        ...siteValues(strings, lang, version),
+        'switch_href': pageUrl(other, file),
+      };
       _write(
         out,
         '${url.substring(1)}index.html',
-        _fill(template, {
-          'lang': lang,
+        fillTemplate(template, {
+          ...values,
+          ...fillSiteChrome(chrome, values),
           'title': _escape(page.title ?? file),
           'content': page.html,
-          'switch_href': pageUrl(other, file),
-          'switch_label': _languageLabels[other]!,
-          'index_href': '/docs/$lang/',
-        }),
+        }, name: 'template.html'),
       );
     }
   }
@@ -95,32 +98,15 @@ Future<void> buildSite({
     encodeManifest(buildManifest(docRoot, commit: commit)),
   );
 
-  final rootPage = <String, String>{
-    'lang': 'en',
-    'switch_href': '/docs/pt-BR/',
-    'switch_label': _languageLabels['pt-BR']!,
-    'index_href': '/docs/en/',
-  };
-  _write(
-    out,
-    'index.html',
-    _fill(template, {
-      ...rootPage,
-      'title': 'Galley',
-      'content': File('${repoRoot.path}/tool/site/landing/index.html')
-          .readAsStringSync()
-          .trimRight(),
-    }),
-  );
-  _write(
-    out,
-    '404.html',
-    _fill(template, {
-      ...rootPage,
-      'title': 'Page not found',
-      'content': _notFound.trimRight(),
-    }),
-  );
+  for (final page in landing) {
+    _write(out, page.path, page.html);
+  }
+  final assetsDir = '${repoRoot.path}/$landingDir/landing-assets';
+  for (final path in assets) {
+    final target = File('${out.path}$landingAssetsPrefix$path')
+      ..parent.createSync(recursive: true);
+    target.writeAsBytesSync(File('$assetsDir/$path').readAsBytesSync());
+  }
   _write(out, 'CNAME', '$siteDomain\n');
 
   final logo = Directory('${docRoot.path}/logo');
@@ -145,6 +131,10 @@ typedef RenderedGuide = ({String? title, String html});
 /// Renderiza o Markdown [markdown] do guia [fromFile] de `doc/[lang]/`:
 /// títulos com `id` = [githubSlug] do texto renderizado e `href`/`src`
 /// reescritos por [rewriteHref].
+///
+/// O link de troca de língua que abre cada guia no Markdown (para quem lê no
+/// GitHub) fica de fora: no site a troca está no cabeçalho. Ver
+/// [_isLanguageSwitch].
 RenderedGuide renderGuide(
   String markdown, {
   required String lang,
@@ -153,6 +143,9 @@ RenderedGuide renderGuide(
 }) {
   final document = md.Document(extensionSet: _extensions, encodeHtml: true);
   final nodes = document.parseLines(LineSplitter.split(markdown).toList());
+  if (nodes.isNotEmpty && _isLanguageSwitch(nodes.first, lang, fromFile)) {
+    nodes.removeAt(0);
+  }
   final seen = <String, int>{};
   String? title;
   String rewrite(String href) =>
@@ -194,6 +187,21 @@ RenderedGuide renderGuide(
   return (title: title, html: md.renderToHtml(nodes).trimRight());
 }
 
+/// Se [node] é o link de troca de língua do topo do guia: um parágrafo
+/// com um link só, sem mais texto, para o mesmo guia ([fromFile]) noutra
+/// língua de [docLanguages] (`../<outra>/<fromFile>`, sem âncora).
+bool _isLanguageSwitch(md.Node node, String lang, String fromFile) {
+  if (node is! md.Element || node.tag != 'p') return false;
+  final children = node.children;
+  if (children == null || children.length != 1) return false;
+  final link = children.single;
+  if (link is! md.Element || link.tag != 'a') return false;
+  final href = link.attributes['href'];
+  return docLanguages.any(
+    (other) => other != lang && href == '../$other/$fromFile',
+  );
+}
+
 const Set<String> _headingTags = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
 
 /// `href="…"`/`src="…"` dentro de HTML cru.
@@ -226,17 +234,6 @@ const Map<String, String> _namedEntities = {
 };
 
 String _escape(String text) => const HtmlEscape().convert(text);
-
-/// [template] com cada `{{chave}}` trocada pelo valor de [values], numa
-/// passada só (o conteúdo inserido não é reprocessado).
-String _fill(String template, Map<String, String> values) =>
-    template.replaceAllMapped(RegExp(r'\{\{(\w+)\}\}'), (m) {
-      final value = values[m[1]];
-      if (value == null) {
-        throw StateError('template.html: marcador sem valor: ${m[0]}');
-      }
-      return value;
-    });
 
 void _write(Directory out, String path, String text) {
   File('${out.path}/$path')

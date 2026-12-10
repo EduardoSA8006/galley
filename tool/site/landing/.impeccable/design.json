@@ -1,0 +1,554 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T03:10:05+00:00",
+  "title": "Design System: Galley",
+  "extensions": {
+    "colorMeta": {
+      "action-blue": {
+        "role": "primary",
+        "displayName": "Action Blue",
+        "canonical": "#0175c2",
+        "tonalRamp": [
+          "oklch(15% 0.062 248)",
+          "oklch(25% 0.083 248)",
+          "oklch(35% 0.105 248)",
+          "oklch(48% 0.132 248)",
+          "oklch(60% 0.137 248)",
+          "oklch(72% 0.111 248)",
+          "oklch(84% 0.085 248)",
+          "oklch(95% 0.062 248)"
+        ]
+      },
+      "action-blue-deep": {
+        "role": "primary",
+        "displayName": "Deep Flutter Blue",
+        "canonical": "#02569b",
+        "tonalRamp": [
+          "oklch(15% 0.055 252)",
+          "oklch(25% 0.074 252)",
+          "oklch(35% 0.094 252)",
+          "oklch(48% 0.119 252)",
+          "oklch(60% 0.122 252)",
+          "oklch(72% 0.099 252)",
+          "oklch(84% 0.076 252)",
+          "oklch(95% 0.055 252)"
+        ]
+      },
+      "prompt-cyan": {
+        "role": "secondary",
+        "displayName": "Prompt Cyan",
+        "canonical": "#13b9fd",
+        "tonalRamp": [
+          "oklch(15% 0.064 235)",
+          "oklch(25% 0.087 235)",
+          "oklch(35% 0.109 235)",
+          "oklch(48% 0.138 235)",
+          "oklch(60% 0.142 235)",
+          "oklch(72% 0.116 235)",
+          "oklch(84% 0.089 235)",
+          "oklch(95% 0.064 235)"
+        ]
+      },
+      "ribbon-red": {
+        "role": "tertiary",
+        "displayName": "Ribbon Red",
+        "canonical": "#c62828",
+        "tonalRamp": [
+          "oklch(15% 0.081 27)",
+          "oklch(25% 0.109 27)",
+          "oklch(35% 0.137 27)",
+          "oklch(48% 0.174 27)",
+          "oklch(60% 0.180 27)",
+          "oklch(72% 0.146 27)",
+          "oklch(84% 0.112 27)",
+          "oklch(95% 0.081 27)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(25% 0.000 90)",
+          "oklch(35% 0.000 90)",
+          "oklch(48% 0.000 90)",
+          "oklch(60% 0.000 90)",
+          "oklch(72% 0.000 90)",
+          "oklch(84% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "pale-blue-field": {
+        "role": "neutral",
+        "displayName": "Pale Blue Field",
+        "canonical": "#f3f8fc",
+        "tonalRamp": [
+          "oklch(15% 0.003 242)",
+          "oklch(25% 0.004 242)",
+          "oklch(35% 0.005 242)",
+          "oklch(48% 0.007 242)",
+          "oklch(60% 0.007 242)",
+          "oklch(72% 0.006 242)",
+          "oklch(84% 0.004 242)",
+          "oklch(95% 0.003 242)"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#dce7f0",
+        "tonalRamp": [
+          "oklch(15% 0.007 242)",
+          "oklch(25% 0.010 242)",
+          "oklch(35% 0.012 242)",
+          "oklch(48% 0.015 242)",
+          "oklch(60% 0.016 242)",
+          "oklch(72% 0.013 242)",
+          "oklch(84% 0.010 242)",
+          "oklch(95% 0.007 242)"
+        ]
+      },
+      "navy-ink": {
+        "role": "neutral",
+        "displayName": "Navy Ink",
+        "canonical": "#0f1b2a",
+        "tonalRamp": [
+          "oklch(15% 0.014 255)",
+          "oklch(25% 0.019 255)",
+          "oklch(35% 0.024 255)",
+          "oklch(48% 0.031 255)",
+          "oklch(60% 0.032 255)",
+          "oklch(72% 0.026 255)",
+          "oklch(84% 0.020 255)",
+          "oklch(95% 0.014 255)"
+        ]
+      },
+      "slate-ink": {
+        "role": "neutral",
+        "displayName": "Slate Ink",
+        "canonical": "#4a5b6e",
+        "tonalRamp": [
+          "oklch(15% 0.016 251)",
+          "oklch(25% 0.021 251)",
+          "oklch(35% 0.027 251)",
+          "oklch(48% 0.034 251)",
+          "oklch(60% 0.035 251)",
+          "oklch(72% 0.028 251)",
+          "oklch(84% 0.022 251)",
+          "oklch(95% 0.016 251)"
+        ]
+      },
+      "command-key": {
+        "role": "neutral",
+        "displayName": "Command Key",
+        "canonical": "#24364b",
+        "tonalRamp": [
+          "oklch(15% 0.019 253)",
+          "oklch(25% 0.025 253)",
+          "oklch(35% 0.031 253)",
+          "oklch(48% 0.040 253)",
+          "oklch(60% 0.041 253)",
+          "oklch(72% 0.033 253)",
+          "oklch(84% 0.026 253)",
+          "oklch(95% 0.019 253)"
+        ]
+      },
+      "code-scroll": {
+        "role": "neutral",
+        "displayName": "Code Scroll",
+        "canonical": "#5b7894",
+        "tonalRamp": [
+          "oklch(15% 0.023 248)",
+          "oklch(25% 0.031 248)",
+          "oklch(35% 0.039 248)",
+          "oklch(48% 0.049 248)",
+          "oklch(60% 0.051 248)",
+          "oklch(72% 0.041 248)",
+          "oklch(84% 0.032 248)",
+          "oklch(95% 0.023 248)"
+        ]
+      },
+      "selection": {
+        "role": "neutral",
+        "displayName": "Selection",
+        "canonical": "#cdeefe",
+        "tonalRamp": [
+          "oklch(15% 0.017 229)",
+          "oklch(25% 0.023 229)",
+          "oklch(35% 0.029 229)",
+          "oklch(48% 0.037 229)",
+          "oklch(60% 0.038 229)",
+          "oklch(72% 0.031 229)",
+          "oklch(84% 0.024 229)",
+          "oklch(95% 0.017 229)"
+        ]
+      },
+      "night-ground": {
+        "role": "neutral",
+        "displayName": "Night Ground",
+        "canonical": "#0a1420",
+        "tonalRamp": [
+          "oklch(15% 0.012 254)",
+          "oklch(25% 0.016 254)",
+          "oklch(35% 0.020 254)",
+          "oklch(48% 0.026 254)",
+          "oklch(60% 0.027 254)",
+          "oklch(72% 0.022 254)",
+          "oklch(84% 0.017 254)",
+          "oklch(95% 0.012 254)"
+        ]
+      },
+      "night-field": {
+        "role": "neutral",
+        "displayName": "Night Field",
+        "canonical": "#0f1d2c",
+        "tonalRamp": [
+          "oklch(15% 0.015 251)",
+          "oklch(25% 0.020 251)",
+          "oklch(35% 0.025 251)",
+          "oklch(48% 0.032 251)",
+          "oklch(60% 0.033 251)",
+          "oklch(72% 0.027 251)",
+          "oklch(84% 0.020 251)",
+          "oklch(95% 0.015 251)"
+        ]
+      },
+      "night-hairline": {
+        "role": "neutral",
+        "displayName": "Night Hairline",
+        "canonical": "#1d3044",
+        "tonalRamp": [
+          "oklch(15% 0.018 251)",
+          "oklch(25% 0.025 251)",
+          "oklch(35% 0.031 251)",
+          "oklch(48% 0.040 251)",
+          "oklch(60% 0.041 251)",
+          "oklch(72% 0.033 251)",
+          "oklch(84% 0.026 251)",
+          "oklch(95% 0.018 251)"
+        ]
+      },
+      "night-ink": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "#e8f0f7",
+        "tonalRamp": [
+          "oklch(15% 0.005 244)",
+          "oklch(25% 0.007 244)",
+          "oklch(35% 0.009 244)",
+          "oklch(48% 0.011 244)",
+          "oklch(60% 0.012 244)",
+          "oklch(72% 0.010 244)",
+          "oklch(84% 0.007 244)",
+          "oklch(95% 0.005 244)"
+        ]
+      },
+      "night-slate": {
+        "role": "neutral",
+        "displayName": "Night Slate",
+        "canonical": "#a3b5c7",
+        "tonalRamp": [
+          "oklch(15% 0.014 248)",
+          "oklch(25% 0.018 248)",
+          "oklch(35% 0.023 248)",
+          "oklch(48% 0.029 248)",
+          "oklch(60% 0.030 248)",
+          "oklch(72% 0.025 248)",
+          "oklch(84% 0.019 248)",
+          "oklch(95% 0.014 248)"
+        ]
+      },
+      "night-link": {
+        "role": "secondary",
+        "displayName": "Night Link",
+        "canonical": "#6cd0fd",
+        "tonalRamp": [
+          "oklch(15% 0.047 230)",
+          "oklch(25% 0.064 230)",
+          "oklch(35% 0.080 230)",
+          "oklch(48% 0.102 230)",
+          "oklch(60% 0.105 230)",
+          "oklch(72% 0.085 230)",
+          "oklch(84% 0.065 230)",
+          "oklch(95% 0.047 230)"
+        ]
+      },
+      "night-command": {
+        "role": "neutral",
+        "displayName": "Night Command",
+        "canonical": "#12243a",
+        "tonalRamp": [
+          "oklch(15% 0.020 254)",
+          "oklch(25% 0.027 254)",
+          "oklch(35% 0.034 254)",
+          "oklch(48% 0.043 254)",
+          "oklch(60% 0.045 254)",
+          "oklch(72% 0.036 254)",
+          "oklch(84% 0.028 254)",
+          "oklch(95% 0.020 254)"
+        ]
+      },
+      "night-command-line": {
+        "role": "neutral",
+        "displayName": "Night Command Line",
+        "canonical": "#24405e",
+        "tonalRamp": [
+          "oklch(15% 0.026 251)",
+          "oklch(25% 0.035 251)",
+          "oklch(35% 0.044 251)",
+          "oklch(48% 0.056 251)",
+          "oklch(60% 0.058 251)",
+          "oklch(72% 0.047 251)",
+          "oklch(84% 0.036 251)",
+          "oklch(95% 0.026 251)"
+        ]
+      },
+      "night-command-key": {
+        "role": "neutral",
+        "displayName": "Night Command Key",
+        "canonical": "#23405f",
+        "tonalRamp": [
+          "oklch(15% 0.027 251)",
+          "oklch(25% 0.036 251)",
+          "oklch(35% 0.046 251)",
+          "oklch(48% 0.058 251)",
+          "oklch(60% 0.060 251)",
+          "oklch(72% 0.048 251)",
+          "oklch(84% 0.037 251)",
+          "oklch(95% 0.027 251)"
+        ]
+      },
+      "night-selection": {
+        "role": "neutral",
+        "displayName": "Night Selection",
+        "canonical": "#0e4a73",
+        "tonalRamp": [
+          "oklch(15% 0.038 245)",
+          "oklch(25% 0.051 245)",
+          "oklch(35% 0.064 245)",
+          "oklch(48% 0.081 245)",
+          "oklch(60% 0.084 245)",
+          "oklch(72% 0.068 245)",
+          "oklch(84% 0.052 245)",
+          "oklch(95% 0.038 245)"
+        ]
+      },
+      "night-page-dark-line": {
+        "role": "neutral",
+        "displayName": "Night Page Dark Line",
+        "canonical": "#4d7196",
+        "tonalRamp": [
+          "oklch(15% 0.030 250)",
+          "oklch(25% 0.040 250)",
+          "oklch(35% 0.051 250)",
+          "oklch(48% 0.064 250)",
+          "oklch(60% 0.066 250)",
+          "oklch(72% 0.054 250)",
+          "oklch(84% 0.041 250)",
+          "oklch(95% 0.030 250)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero headline only; second sentence on its own line in the accent."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section titles, left-aligned on the 72rem grid; 404 and docs titles use the same build."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "One-line section statement and measured claim text."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Notice titles, footer headings, feature and platform labels."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running text; intro and docs paragraphs capped at 34em / 36rem."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Copy key, pause toggle, status line."
+      },
+      "mono-command": {
+        "displayName": "Mono, command",
+        "purpose": "The install command bar only."
+      },
+      "mono-code": {
+        "displayName": "Mono, code",
+        "purpose": "Code panels; inline code and the version pill use the same face."
+      }
+    },
+    "shadows": [
+      {
+        "name": "page-rest",
+        "value": "0 1.25rem 2.5rem rgb(15 27 42 / .1)",
+        "purpose": "Rendered page sheets and the video frame (dark: rgb(0 0 0 / .45))."
+      },
+      {
+        "name": "page-lifted",
+        "value": "0 1.75rem 3.25rem rgb(15 27 42 / .16)",
+        "purpose": "Hero page under a fine pointer, with translateY(-.75rem) (dark: rgb(0 0 0 / .6))."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "All state transitions."
+      },
+      {
+        "name": "state-change",
+        "value": ".2s",
+        "purpose": "Button, Copy key and toggle colour changes."
+      },
+      {
+        "name": "page-lift",
+        "value": ".5s",
+        "purpose": "Page sheet lift and shadow deepening."
+      },
+      {
+        "name": "pages-run",
+        "value": "90s linear infinite, translateX(-50%)",
+        "purpose": "Slow CSS-only drift of the hero page row; pauses on hover and via the toggle; removed under reduced motion."
+      },
+      {
+        "name": "code-more",
+        "value": "scroll-driven (scroll-timeline x), opacity 1 until 85% then 0",
+        "purpose": "Right-edge fade on horizontally scrolling code."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "tablet",
+        "value": "64rem"
+      },
+      {
+        "name": "phone",
+        "value": "47.5rem"
+      },
+      {
+        "name": "narrow-phone",
+        "value": "23rem"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Command Bar with Copy",
+      "kind": "custom",
+      "refersTo": "command-bar",
+      "description": "The install command on the navy bar; the Copy key turns ribbon red on hover.",
+      "html": "<div class=\"ds-command\"><span class=\"ds-prompt\" aria-hidden=\"true\">$</span><code>flutter pub add galley</code><button type=\"button\" class=\"ds-copy\">Copy</button></div>",
+      "css": ".ds-command{display:inline-flex;align-items:center;gap:.625rem;min-height:3.375rem;padding:.375rem .375rem .375rem 1.125rem;color:#fff;background:var(--command, #0f1b2a);border:1px solid var(--command-line, #0f1b2a);border-radius:10px;font:500 1.0625rem/1 \"Galley Mono\",ui-monospace,Menlo,monospace} .ds-prompt{color:var(--prompt, #13b9fd)} .ds-command code{font:inherit;white-space:nowrap;padding:.625rem .25rem .625rem 0} .ds-copy{min-width:4.5rem;font:600 .875rem/1 \"Galley Sans\",system-ui,sans-serif;padding:.75rem .875rem;color:#fff;background:var(--command-key, #24364b);border:0;border-radius:7px;cursor:pointer;transition:background-color .2s cubic-bezier(.16,1,.3,1)} .ds-copy:hover{background:var(--ribbon, #c62828)} .ds-copy:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Solid blue action (Documentation, Go to the home page), paired with the command bar.",
+      "html": "<a class=\"ds-button\" href=\"#\">Documentation</a>",
+      "css": ".ds-button{display:inline-flex;align-items:center;min-height:3.375rem;padding:0 1.375rem;color:#fff;background:var(--action, #0175c2);border-radius:10px;font:600 17px/1.6 \"Galley Sans\",system-ui,sans-serif;text-decoration:none;transition:background-color .2s cubic-bezier(.16,1,.3,1)} .ds-button:hover{background:var(--action-hover, #02569b)} .ds-button:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px}"
+    },
+    {
+      "name": "Header Navigation",
+      "kind": "nav",
+      "refersTo": "version-pill",
+      "description": "Logo, wordmark and version pill left; quiet text links right.",
+      "html": "<header class=\"ds-header\"><a class=\"ds-brand\" href=\"#\"><span class=\"ds-logo\"></span>Galley<span class=\"ds-pill\">0.1.0</span></a><nav class=\"ds-nav\"><a href=\"#\">Documentation</a><a href=\"#\">pub.dev</a><a href=\"#\">GitHub</a><a href=\"#\">Português</a></nav></header>",
+      "css": ".ds-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 2rem;padding:1.125rem 2rem;font-family:\"Galley Sans\",system-ui,sans-serif;color:var(--ink, #0f1b2a)} .ds-brand{display:inline-flex;align-items:center;gap:.625rem;font-weight:700;font-size:1.1875rem;letter-spacing:-.01em;color:inherit;text-decoration:none} .ds-logo{width:28px;height:28px;border-radius:6px;background:linear-gradient(135deg,#13b9fd,#0175c2 55%,#02569b)} .ds-pill{font:500 .75rem/1 \"Galley Mono\",ui-monospace,monospace;color:var(--link, #02569b);background:var(--bg-soft, #f3f8fc);border:1px solid var(--line, #dce7f0);padding:.25rem .45rem;border-radius:999px} .ds-nav{display:flex;flex-wrap:wrap;gap:.25rem 1.75rem;font-size:.9375rem;font-weight:500} .ds-nav a{color:var(--ink-soft, #4a5b6e);text-decoration:none;padding:.25rem 0} .ds-nav a:hover{color:var(--ink, #0f1b2a)} .ds-nav a:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px}"
+    },
+    {
+      "name": "Page Sheet",
+      "kind": "card",
+      "refersTo": "page-sheet",
+      "description": "A real page capture as a sheet; lifts with a deeper navy shadow under the pointer.",
+      "html": "<div class=\"ds-sheet\"><div class=\"ds-sheet-page\"><b>Loomings</b><p>Call me Ishmael. Some years ago, never mind how long precisely, having little or no money in my purse…</p></div></div>",
+      "css": ".ds-sheet{width:14.5rem;padding-top:1rem} .ds-sheet-page{aspect-ratio:5/8;padding:1.5rem 1.25rem;background:#fff;color:#222;font:11px/1.6 Georgia,serif;text-align:justify;border:1px solid var(--page-line, #dce7f0);border-radius:10px;box-shadow:0 1.25rem 2.5rem rgb(15 27 42 / .1);transition:transform .5s cubic-bezier(.16,1,.3,1),box-shadow .5s cubic-bezier(.16,1,.3,1)} .ds-sheet-page b{display:block;text-align:center;font-style:italic;margin-bottom:1rem} .ds-sheet:hover .ds-sheet-page{transform:translateY(-.75rem);box-shadow:0 1.75rem 3.25rem rgb(15 27 42 / .16)}"
+    },
+    {
+      "name": "Pause Toggle",
+      "kind": "chip",
+      "refersTo": "pause-toggle",
+      "description": "CSS-only pause control under the looping page row, with a drawn pause glyph.",
+      "html": "<label class=\"ds-toggle\"><span>Pause pages</span></label>",
+      "css": ".ds-toggle{display:inline-flex;align-items:center;gap:.5rem;min-height:2.25rem;padding:.5rem .875rem .5rem .75rem;color:var(--ink-soft, #4a5b6e);background:var(--bg, #fff);border:1px solid var(--line, #dce7f0);border-radius:999px;font:600 .8125rem/1 \"Galley Sans\",system-ui,sans-serif;cursor:pointer;transition:color .2s cubic-bezier(.16,1,.3,1),border-color .2s cubic-bezier(.16,1,.3,1)} .ds-toggle::before{content:\"\";width:.625rem;height:.75rem;box-sizing:border-box;border-inline:3px solid currentColor} .ds-toggle:hover{color:var(--ink, #0f1b2a);border-color:var(--ink-soft, #4a5b6e)}"
+    },
+    {
+      "name": "Benchmarks Notice (pending)",
+      "kind": "card",
+      "refersTo": "notice",
+      "description": "Shown until results.json exists: a short being-measured message, no numbers.",
+      "html": "<section class=\"ds-notice\"><h2>Benchmarks</h2><p>Benchmarks against other Flutter EPUB readers are being measured on a real device. Results will be published here.</p></section>",
+      "css": ".ds-notice{max-width:47.5rem;padding:1.375rem 1.75rem;background:var(--bg-soft, #f3f8fc);border:1px solid var(--line, #dce7f0);border-radius:12px;font:17px/1.6 \"Galley Sans\",system-ui,sans-serif} .ds-notice h2{font-size:1.0625rem;line-height:1.4;margin:0 0 .25rem;color:var(--ink, #0f1b2a)} .ds-notice p{margin:0;color:var(--ink-soft, #4a5b6e)}"
+    },
+    {
+      "name": "Feature Item",
+      "kind": "custom",
+      "description": "Feature under a 2px ink rule; bold title runs into the description.",
+      "html": "<ul class=\"ds-features\"><li><strong>Full-text search</strong> in the background, ignoring case and accents.</li><li><strong>Reading positions</strong> you can save as JSON and restore later.</li></ul>",
+      "css": ".ds-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2.75rem 2rem;font:17px/1.6 \"Galley Sans\",system-ui,sans-serif} .ds-features li{border-top:2px solid var(--ink, #0f1b2a);padding-top:1.125rem;color:var(--ink-soft, #4a5b6e)} .ds-features strong{color:var(--ink, #0f1b2a);font-weight:600}"
+    },
+    {
+      "name": "Code Panel with Scroll Fade",
+      "kind": "custom",
+      "refersTo": "code-panel",
+      "description": "Navy code block; the right edge fades while more code scrolls, via scroll-timeline.",
+      "html": "<div class=\"ds-code\"><pre tabindex=\"0\"><code>final _controller = GalleyController();\nlate final Future&lt;EpubBook&gt; _book = EpubBook.open(widget.path);  // long line keeps scrolling to the right</code></pre></div>",
+      "css": ".ds-code{position:relative;max-width:28rem;timeline-scope:--ds-scroll} .ds-code pre{margin:0;padding:1.5rem 1.75rem;overflow-x:auto;color:#e8f0f7;background:var(--command, #0f1b2a);border:1px solid var(--command-line, #0f1b2a);border-radius:12px;font:500 .875rem/1.7 \"Galley Mono\",ui-monospace,Menlo,monospace;tab-size:2;scrollbar-width:thin;scrollbar-color:var(--code-scroll, #5b7894) transparent;scroll-timeline:--ds-scroll x} .ds-code pre:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px} .ds-code::after{content:\"\";position:absolute;top:1px;right:1px;bottom:1px;width:3rem;border-radius:0 11px 11px 0;background:linear-gradient(90deg,transparent,var(--command, #0f1b2a) 85%);pointer-events:none;opacity:0;animation:ds-more linear both;animation-timeline:--ds-scroll} @keyframes ds-more{from,85%{opacity:1}to{opacity:0}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Proof Sheet",
+    "overview": "The Galley site is the category standard for a package site (the riverpod.dev, flame-engine.org, vitejs.dev bar), played straight and finished carefully. The one thing it owns is evidence: the pages in the hero and the scripts gallery are real captures of Galley's own engine, set like printed sheets on white paper. Everything around them stays quiet so the pages and the code carry the argument.\n\nThe palette starts from the logo: Flutter blues on white with a pale blue field and blue-grey hairlines, navy ink, and the logo's red ribbon kept for one moment only (the Copy key's hover). Density is generous on desktop (7rem between sections, a 72rem grid) and tightens on the phone without changing character. Light and dark follow `prefers-color-scheme`; the dark scheme is deep navy, never grey or black. The landing, the 404 and every `/docs/` guide share one stylesheet base (`site.css`), so the docs read as the same site.",
+    "keyCharacteristics": [
+      "Real rendered pages are the hero's evidence; no mockups, illustrations or device frames.",
+      "One dark element per screen region: the command bar and the code panel share the same navy surface.",
+      "Hairline rules, not cards, organize content (features, platforms, claims).",
+      "Static HTML and CSS; the only script is `copy.js`, and nothing depends on it."
+    ],
+    "rules": [
+      {
+        "name": "The One Ribbon Rule",
+        "body": "Ribbon red appears only as the Copy key's hover. It is never a fill, a text colour or a decoration at rest.",
+        "section": "colors"
+      },
+      {
+        "name": "The Navy Not Black Rule",
+        "body": "Dark surfaces and the dark scheme are navy (`navy-ink`, `night-ground`, `night-command`). Shadows on light ground are navy-tinted, not blue and not pure black.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mono Means Code Rule",
+        "body": "Galley Mono is used only for the install command, code blocks, inline code and the version number. Never for labels, headings or decoration.",
+        "section": "typography"
+      },
+      {
+        "name": "The Only Paper Floats Rule",
+        "body": "Shadows belong to rendered pages (and the video). Buttons, notices, code panels and cards never cast one.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** let real pages rendered by Galley be the imagery, shown as sheets with the page shadow; captures are 800×1280 WebP with 400w variants and declared sizes.",
+      "**Do** keep the navy command bar and the code panel as the only dark surfaces in light mode.",
+      "**Do** separate content with hairlines (`hairline`) and 2px top rules instead of boxes.",
+      "**Do** make every motion CSS-only, give it a visible pause where it loops, and remove it under `prefers-reduced-motion`.",
+      "**Do** keep every page working without JavaScript; Copy keys stay hidden until `copy.js` reveals them.",
+      "**Do** use the same `site.css` base (fonts, tokens, header, footer, Copy key) for landing, 404 and docs."
+    ],
+    "donts": [
+      "**Don't** state or imply performance (fast, lightweight, N× faster), numbers, charts or comparisons until the benchmark results exist; the benchmarks box stays in its pending mode.",
+      "**Don't** use mockups, device frames, illustrations, stock or generated imagery.",
+      "**Don't** add any script beyond `copy.js`, and never make content depend on it.",
+      "**Don't** use ribbon red anywhere but the Copy key's hover.",
+      "**Don't** cast shadows from anything but rendered pages and the video, and don't tint them blue.",
+      "**Don't** use feature-card heroes, stat rows, or Galley Mono outside code, command and version."
+    ]
+  }
+}
