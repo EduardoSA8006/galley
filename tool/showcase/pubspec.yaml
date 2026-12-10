@@ -1,0 +1,21 @@
+name: showcase
+description: Páginas de vitrine renderizadas pelo Galley (motor real) para a landing page.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+  flutter: ">=3.47.0"
+
+dependencies:
+  # `lib/epub.dart` monta o EPUB com o `archive`: import de `lib/` pede
+  # dependência normal (lint `depend_on_referenced_packages`), não de dev.
+  archive: ^4.0.0
+  flutter:
+    sdk: flutter
+  galley:
+    path: ../..
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
