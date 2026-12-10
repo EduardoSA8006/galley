@@ -24,9 +24,10 @@ rows and device mockups.
 
 OWN-WORLD: White ground with a pale blue field (#F3F8FC) and hairlines (#DCE7F0), navy ink
 (#0F1B2A); Flutter blues from the logo (#0175C2 action, #02569B links, #13B9FD prompt), the
-ribbon red #E53935 only as the Copy button's hover. Dark scheme: deep navy ground, same blues
-lifted for contrast. Geist (subset, 400–700) for all text, Geist Mono only for the command and
-the version. Components: dark command bar, solid blue button, pill version badge, rounded page
+ribbon red #C62828 only as the Copy button's hover. Dark scheme: deep navy ground, same blues
+lifted for contrast. IBM Plex Sans (user's choice over Geist; served renamed "Galley Sans",
+subset, 400–700) for all text, IBM Plex Mono ("Galley Mono") only for the command and the
+version. Components: dark command bar, solid blue button, pill version badge, rounded page
 sheets with a soft blue shadow.
 
 STORY: The visitor reads what Galley is (native EPUB reader for Flutter, pure Dart, no WebView),

@@ -2,19 +2,20 @@
    Cabeçalho e primeira dobra definitivos; as seções abaixo da dobra ainda
    usam o estilo de leitura provisório (Task 8). */
 
-/* Geist em subconjunto latino (pesos 400–700) e Geist Mono só no comando
-   e na versão; licença em fonts/OFL.txt. */
+/* IBM Plex em subconjunto latino, renomeada (o nome "Plex" é reservado
+   pela OFL): Galley Sans (pesos 400–700) e Galley Mono (500), esta só no
+   comando e na versão. Origem e licença em fonts/OFL.txt. */
 @font-face {
-  font-family: "Geist";
+  font-family: "Galley Sans";
   font-weight: 400 700;
   font-display: swap;
-  src: url("fonts/geist.woff2") format("woff2");
+  src: url("fonts/galley-sans.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "Galley Mono";
   font-weight: 500;
   font-display: swap;
-  src: url("fonts/geist-mono.woff2") format("woff2");
+  src: url("fonts/galley-mono.woff2") format("woff2");
 }
 
 :root {
@@ -32,13 +33,13 @@
   --command-line: #0f1b2a;
   --command-key: #24364b;
   --prompt: #13b9fd;
-  --ribbon: #e53935;
+  --ribbon: #c62828;
   --selection: #cdeefe;
   --page-line: #dce7f0;
   --page-shadow: 0 1.25rem 2.5rem rgb(2 86 155 / .12);
   --page-shadow-up: 0 1.75rem 3.25rem rgb(2 86 155 / .2);
-  --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Galley Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(.16, 1, .3, 1);
 }
 @media (prefers-color-scheme: dark) {
@@ -51,7 +52,7 @@
     --link: #6cd0fd;
     --accent: #13b9fd;
     --action: #0175c2;
-    --action-hover: #0a86d6;
+    --action-hover: #02569b;
     --command: #12243a;
     --command-line: #24405e;
     --command-key: #23405f;
@@ -138,7 +139,7 @@ a:focus-visible, button:focus-visible {
   font-size: clamp(2.375rem, 1.2rem + 4.2vw, 3.75rem);
   line-height: 1.06;
   font-weight: 700;
-  letter-spacing: -.035em;
+  letter-spacing: -.025em;
   margin: 0 auto 1.25rem;
   max-width: 18em;
   text-wrap: balance;
@@ -211,19 +212,23 @@ a:focus-visible, button:focus-visible {
 }
 .meta strong { color: var(--ink); }
 
-/* Fileira de páginas reais, escalonada, saindo pela dobra. */
+/* Fileira de páginas reais, escalonada, saindo pela dobra e cortada
+   pelas laterais. */
 .pages {
   list-style: none;
   margin: 0 auto;
   padding: 0 0 2.5rem;
-  max-width: 82rem;
+  max-width: 70rem;
   display: flex;
   justify-content: center;
   align-items: flex-start;
   gap: 1.5rem;
   height: 27rem;
   overflow: hidden;
-  mask-image: linear-gradient(#000 68%, transparent);
+  mask-image:
+    linear-gradient(#000 68%, transparent),
+    linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+  mask-composite: intersect;
 }
 .pages li {
   flex: 0 0 14.5rem;
@@ -307,7 +312,16 @@ pre {
 /* Celular estreito (320 px): o comando e o botão cabem numa linha. */
 @media (max-width: 23rem) {
   .site-header nav { gap: .25rem .875rem; font-size: .8125rem; }
-  .hero h1 { font-size: 2.125rem; }
+  /* A fileira precisa aparecer na primeira dobra também aqui. */
+  .hero { padding-top: 1.25rem; }
+  .hero h1 { font-size: 2.125rem; margin-bottom: .875rem; }
+  .intro { font-size: 1rem; margin-bottom: 1.25rem; }
+  .actions { gap: .5rem; }
+  .button { min-height: 2.875rem; }
+  .meta { margin: .75rem auto 1.25rem; font-size: .8125rem; }
+  .pages li, .pages li:nth-child(odd), .pages li:nth-child(2),
+  .pages li:nth-child(4) { padding-top: 1rem; }
+  .pages li:nth-child(3) { padding-top: 0; }
   #install {
     gap: .5rem;
     padding-left: .75rem;

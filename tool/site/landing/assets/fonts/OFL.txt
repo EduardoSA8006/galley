@@ -1,12 +1,21 @@
-Geist and Geist Mono
-Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+Galley Sans and Galley Mono
 
-The files in this folder are subsets of Geist 1.800 and Geist Mono 1.701:
-Latin glyphs only; Geist limited to weights 400-700, Geist Mono fixed at 500.
+These fonts are Modified Versions of IBM Plex, made for this site:
+- Galley Sans: from IBM Plex Sans Var 3.000 (release @ibm/plex-sans-variable@0.2.0),
+  roman, width fixed at 100, weight axis limited to 400-700.
+- Galley Mono: from IBM Plex Mono Medium 2.005 (release @ibm/plex-mono@2.5.0).
+Both were reduced to the Latin characters the page uses and had their hinting
+removed. Because "Plex" is a Reserved Font Name, the modified fonts are renamed
+and do not use it. Source: https://github.com/IBM/plex
+
+The original copyright and license follow, unchanged.
+
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-https://openfontlicense.org
+
+This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
