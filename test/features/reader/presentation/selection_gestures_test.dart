@@ -223,6 +223,21 @@ Future<EpubBook> _hyphenBook(
   ),
 ))!;
 
+/// Parágrafo `rtl` (árabe) com palavras latinas hifenizáveis: a linha que
+/// parte uma delas é remontada com o `-` e a marca de direção (U+200E).
+/// Com [manual], os U+00AD são do livro (`hyphens: manual`).
+Future<EpubBook> _rtlHyphenBook(
+  WidgetTester tester, {
+  bool manual = false,
+}) async => (await tester.runAsync(
+  () => readerBook(
+    chapters: 1,
+    css: 'body{margin:0} p{margin:0; hyphens:${manual ? 'manual' : 'auto'}}',
+    body: (_) =>
+        '<p dir="rtl" lang="ar">${List.generate(300, (i) => i.isEven ? (manual ? 'ex&#173;tra&#173;or&#173;di&#173;na&#173;ri&#173;a&#173;men&#173;te' : '<span lang="pt">extraordinariamente</span>') : 'دى').join(' ')}</p>',
+  ),
+))!;
+
 /// As quebras com hífen inserido de [page]: a posição que continua a
 /// palavra na linha seguinte.
 List<DocumentPosition> _breaks(PageContent page) {
@@ -230,7 +245,7 @@ List<DocumentPosition> _breaks(PageContent page) {
   for (var i = 0; i < page.paragraphs.length; i++) {
     final s = page.sourceOf(i);
     if (s == null || !s.hyphen) continue;
-    final dash = page.paragraphs[i].spec.text.length - 1;
+    final dash = insertedHyphenIndex(page.paragraphs[i].spec.text);
     final end = s.map.sourceEndAt(dash - 1 - s.delta);
     out.add(DocumentPosition(page.start.spineIndex, end.node, end.offset));
   }
@@ -419,6 +434,33 @@ void main() {
       expect(r.c.selection.value!.text, 'extraordinariamente');
       await r.close();
     });
+
+    for (final manual in [false, true]) {
+      testWidgets('rtl com palavra latina partida (linha remontada com marca '
+          'de direção, U+00AD ${manual ? 'do livro' : 'da hifenização'}): '
+          'segurar na primeira metade seleciona a palavra inteira', (
+        tester,
+      ) async {
+        final r = await _Rig.open(
+          tester,
+          book: await _rtlHyphenBook(tester, manual: manual),
+        );
+        final key = r.session.currentPage!;
+        final page = r.h.engine.pages!.snapshotOf(key)!.content;
+        final marked = page.paragraphs.where(
+          (m) => m.spec.text.endsWith('-\u200E'),
+        );
+        expect(marked, isNotEmpty, reason: 'sem linha remontada com a marca');
+        final breaks = _breaks(page);
+        expect(breaks.length, greaterThan(1), reason: 'sem hífen inserido');
+        final b = breaks[1];
+        await r.longPress(
+          r.centerOf(DocumentPosition(0, b.node, b.offset - 1), b),
+        );
+        expect(r.c.selection.value!.text, 'extraordinariamente');
+        await r.close();
+      });
+    }
 
     testWidgets('a outra metade na página seguinte: também a palavra inteira', (
       tester,

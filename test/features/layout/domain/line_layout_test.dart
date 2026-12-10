@@ -3,6 +3,7 @@ import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/line_layout.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
 import '../../../support/layout_fixture.dart';
@@ -59,8 +60,12 @@ void expectCoverage(ParagraphLayout l, int length) {
   expect(l.lines.last.sourceEnd, length);
 }
 
-/// Spec de uma linha remontada com hífen (não a medição do próprio `-`).
-bool isRemount(ParagraphSpec s) => s.text.length > 1 && s.text.endsWith('-');
+/// Spec de uma linha remontada com hífen (não a medição do próprio `-`): o
+/// `-` é o último caractere fora a marca de direção que pode vir depois.
+bool isRemount(ParagraphSpec s) {
+  final at = insertedHyphenIndex(s.text);
+  return at > 0 && s.text[at] == '-';
+}
 
 String textOf(InlineParagraph p, LaidLine line) =>
     p.spec.text.substring(line.sourceStart, line.sourceEnd);
@@ -145,6 +150,19 @@ void main() {
       expect(l.height, closeTo(5 * 19.2, 1e-6));
     });
 
+    test('rtl: um emoji (par substituto) depois do U+00AD não conta como '
+        'forte; o árabe que segue tem a direção da base, então sem marca', () {
+      final spy = SpyMeasurer();
+      final p = paragraphOf(
+        '<p style="direction:rtl">${'aaaa ' * 8}'
+        'bbbbbb\u00AD\u{1F600}دهو ${wordsForLines(1)}</p>',
+      );
+      final l = lay(p, measurer: spy);
+      expect(l.lines[0].hyphenated, isTrue);
+      final remount = spy.specs.singleWhere(isRemount);
+      expect(remount.text, endsWith('bbbbbb-'));
+    });
+
     test('rtl: a linha remontada mantém direction rtl', () {
       final spy = SpyMeasurer();
       final p = paragraphOf(
@@ -155,6 +173,9 @@ void main() {
       expect(l.lines[0].hyphenated, isTrue);
       final remount = spy.specs.singleWhere(isRemount);
       expect(remount.direction, TextDirectionSpec.rtl);
+      // A palavra continua latina ("cccccc"): o LRM depois do `-` o mantém
+      // colado a "bbbbbb", como no parágrafo inteiro (UAX #9, N1).
+      expect(remount.text, endsWith('bbbbbb-\u200E'));
       expect(l.lines[0].left, closeTo(0, 1e-6));
     });
   });

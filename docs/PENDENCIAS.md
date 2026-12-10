@@ -1722,3 +1722,30 @@ O que segue é do mantenedor ou ficou para depois da 0.1.0.
   5. 1.0 com a API congelada e o gate contra concorrentes ligado (spec de
      arquitetura §6 e §8: 1.0 = SP1–7 com os benchmarks verdes para texto
      corrido).
+
+## Motor — bidi das linhas remontadas (defeito 1, 2026-12-09)
+
+O "trecho latino partido num parágrafo RTL sai LTR" da vitrine não é defeito:
+a continuação abre a linha pela direita, como manda o UAX #9 (conferido com o
+`fribidi`; teste "o relato original" em
+`test/features/layout/data/line_layout_bidi_test.dart`). O defeito real era o
+`-` e a pontuação final da linha remontada, resolvidos contra o fim do
+parágrafo (corrigido com a marca de direção de `_LineLayouter._contextMark`).
+Ficaram de fora:
+
+- **Contexto do início da linha remontada:** um neutro no começo dela (`(`,
+  `“`) e o W2 (EN depois de AL vira AN) são resolvidos contra o sos, não contra
+  o texto de antes. Diverge do parágrafo inteiro só quando o forte de antes e o
+  de depois são iguais e opostos à base. Corrigir pede uma marca no começo, o
+  que desloca os índices da linha remontada (mapa fonte ↔ pedaço, `textOffset`,
+  `ParagraphSource.delta`). Retomar se aparecer num livro real.
+- **Classificação bidi aproximada** (`_strongClass`, por blocos): U+2100–U+218F
+  (letterlike, numerais romanos; classe L) caem como neutros, e outros blocos
+  com mistura de classes também são aproximados. O efeito se limita à
+  pontuação final de uma linha remontada.
+- **Varredura sem teto em `_contextMark`:** anda até o primeiro forte. Num
+  parágrafo longo só de neutros, com muitas linhas remontadas, o custo fica
+  quadrático. Desprezível hoje; um teto (o fim da próxima linha) custa pouco.
+- **Semântica numa largura menor que a palavra** (pré-existente, igual em
+  16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
+  extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.

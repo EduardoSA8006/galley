@@ -249,13 +249,25 @@ base class PositionSpan {
 /// [map] (o parágrafo medido pode ser um pedaço ou uma linha remontada do
 /// parágrafo de layout).
 ///
-/// [hyphen]: o último caractere do texto medido é o `-` que o layout
-/// desenha no lugar do U+00AD em que a linha parte (linha remontada) —
-/// não é texto do livro, nem quando o U+00AD é do livro.
+/// [hyphen]: o texto medido termina no `-` que o layout desenha no lugar do
+/// U+00AD em que a linha parte (linha remontada) — não é texto do livro,
+/// nem quando o U+00AD é do livro. Depois dele pode vir uma marca de
+/// direção ([isDirectionMark]); o índice do `-` é [insertedHyphenIndex].
+///
+/// Toda linha remontada (com hífen ou não) pode terminar numa marca de
+/// direção (U+200E/U+200F) fora do texto do livro: ela devolve à linha,
+/// medida como parágrafo bidi próprio, o contexto do texto que continua.
+/// [textEnd] diz onde acaba o que a ligação vale: depois dele, o índice da
+/// marca cairia num caractere da linha seguinte.
 @immutable
 final class ParagraphSource {
   /// Cria a ligação.
-  const ParagraphSource(this.map, this.delta, {this.hyphen = false});
+  const ParagraphSource(
+    this.map,
+    this.delta, {
+    this.hyphen = false,
+    this.textEnd,
+  });
 
   /// O mapa do parágrafo de layout.
   final SourceMap map;
@@ -265,6 +277,33 @@ final class ParagraphSource {
 
   /// O texto medido termina no `-` de uma linha hifenizada.
   final bool hyphen;
+
+  /// Fim (exclusivo), no texto medido, do trecho que a ligação vale; o
+  /// resto é a marca de direção de uma linha remontada. `null`: o texto
+  /// todo.
+  final int? textEnd;
+
+  /// [t] (deslocamento no texto medido) limitado a [textEnd].
+  int clamp(int t) {
+    final end = textEnd;
+    return end != null && t > end ? end : t;
+  }
+}
+
+/// [unit] é uma marca de direção (U+200E LRM, U+200F RLM): invisível, sem
+/// largura, nunca texto do livro numa linha remontada.
+bool isDirectionMark(int unit) => unit == 0x200E || unit == 0x200F;
+
+/// Índice do `-` inserido no texto medido [text] de uma linha remontada com
+/// hífen ([ParagraphSource.hyphen]): o último caractere que não é marca de
+/// direção ([isDirectionMark]); −1 se não houver. `+ 1`, é o fim do texto
+/// sem as marcas finais ([ParagraphSource.textEnd] de uma linha remontada).
+int insertedHyphenIndex(String text) {
+  var k = text.length - 1;
+  while (k >= 0 && isDirectionMark(text.codeUnitAt(k))) {
+    k--;
+  }
+  return k;
 }
 
 /// Conteúdo de uma página. Nenhum item carrega cor (N2): cada um aponta o

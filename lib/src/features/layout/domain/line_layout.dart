@@ -452,6 +452,65 @@ TextStyleSpec Function(TextStyleSpec) _firstLineMapper(
   );
 }
 
+/// Classe bidi aproximada de um ponto de código, só o que a marca de
+/// contexto da linha remontada precisa: forte da esquerda para a direita,
+/// forte da direita para a esquerda, número, ou o resto (neutros, marcas,
+/// controles), que se pula.
+enum _Strong { ltr, rtl, number, neutral }
+
+/// [_Strong] de [cp] (UAX #9, classes L, R/AL, EN/AN; aproximado por
+/// blocos — os fortes RTL pelos blocos hebraico, árabe, siríaco, thaana,
+/// n'ko e afins; os neutros pelos blocos de pontuação e símbolos).
+_Strong _strongClass(int cp) {
+  if (cp >= 0x30 && cp <= 0x39) return _Strong.number;
+  if ((cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A)) {
+    return _Strong.ltr;
+  }
+  if (cp < 0xC0) {
+    return cp == 0xAA || cp == 0xB5 || cp == 0xBA
+        ? _Strong.ltr
+        : _Strong.neutral;
+  }
+  if (cp == 0x200E) return _Strong.ltr;
+  if (cp == 0x200F) return _Strong.rtl;
+  if ((cp >= 0x0600 && cp <= 0x0605) ||
+      (cp >= 0x0660 && cp <= 0x066C) ||
+      (cp >= 0x06F0 && cp <= 0x06F9)) {
+    return _Strong.number;
+  }
+  if (cp == 0x060C) return _Strong.neutral;
+  if ((cp >= 0x0590 && cp <= 0x08FF) ||
+      (cp >= 0xFB1D && cp <= 0xFDFF) ||
+      (cp >= 0xFE70 && cp <= 0xFEFE) ||
+      (cp >= 0x10800 && cp <= 0x10FFF) ||
+      (cp >= 0x1E800 && cp <= 0x1EFFF)) {
+    // Os sinais combinantes desses blocos são NSM: pulados.
+    if ((cp >= 0x0591 &&
+            cp <= 0x05C7 &&
+            cp != 0x05BE &&
+            cp != 0x05C0 &&
+            cp != 0x05C3 &&
+            cp != 0x05C6) ||
+        (cp >= 0x064B && cp <= 0x065F) ||
+        cp == 0x0670) {
+      return _Strong.neutral;
+    }
+    return _Strong.rtl;
+  }
+  if (cp == 0xD7 || cp == 0xF7) return _Strong.neutral;
+  if ((cp >= 0x02B9 && cp <= 0x036F) ||
+      (cp >= 0x2000 && cp <= 0x2BFF) ||
+      (cp >= 0x2E00 && cp <= 0x2E7F) ||
+      (cp >= 0x3000 && cp <= 0x303F) ||
+      (cp >= 0xFE00 && cp <= 0xFE6F) ||
+      (cp >= 0xFF00 && cp <= 0xFF20) ||
+      (cp >= 0xFFF0 && cp <= 0xFFFF) ||
+      (cp >= 0x1F000 && cp <= 0x1FAFF)) {
+    return _Strong.neutral;
+  }
+  return _Strong.ltr;
+}
+
 /// Largura (ou altura) utilizável: NaN e negativos valem 0.
 double _sanitize(double width) => width.isNaN || width < 0 ? 0 : width;
 
@@ -808,10 +867,14 @@ final class _LineLayouter {
     if (p.spec.align == TextAlignSpec.justify && spaces > 0) {
       wordSpacing = math.max(0, (width - natural) / spaces);
     }
+    // A linha remontada é um parágrafo bidi próprio: sem a marca, o fim
+    // dela (o `-`, a pontuação final) seria resolvido contra o fim do
+    // parágrafo (UAX #9, N1/N2) e não contra o texto que continua.
+    final suffix = '${hyphenated ? '-' : ''}${_contextMark(contentEnd)}';
     final spec = src.sub(
       sourceStart,
       contentEnd,
-      suffix: hyphenated ? '-' : null,
+      suffix: suffix.isEmpty ? null : suffix,
       wordSpacing: wordSpacing,
       map: map,
       align: TextAlignSpec.left,
@@ -833,6 +896,34 @@ final class _LineLayouter {
         remountedPiece: remounted,
       ),
     );
+  }
+
+  /// Marca de direção que devolve a uma linha remontada o contexto que ela
+  /// tem no parágrafo depois de [from] (o fim do conteúdo dela): U+200E
+  /// (LRM) num parágrafo `rtl`, ou U+200F (RLM) num `ltr`, quando o
+  /// primeiro caractere forte depois de [from] tem a direção oposta à do
+  /// parágrafo — é o caso em que o `-` e a pontuação do fim da linha mudam
+  /// de lado (N1: entre dois fortes iguais, o neutro fica com eles). Vazia
+  /// quando o texto que segue tem a direção do parágrafo (o fim do
+  /// parágrafo já resolve igual), quando não há forte depois ou quando um
+  /// número vem antes (W2/W7 dependem do que o precede; fica como estava).
+  String _contextMark(int from) {
+    for (var k = from; k < n; k++) {
+      var cp = text.codeUnitAt(k);
+      if (cp >= 0xD800 && cp <= 0xDBFF && k + 1 < n) {
+        // Par substituto: um ponto de código só (o baixo não é lido sozinho).
+        cp =
+            0x10000 + ((cp - 0xD800) << 10) + (text.codeUnitAt(k + 1) - 0xDC00);
+        k++;
+      }
+      final strong = _strongClass(cp);
+      if (strong == _Strong.neutral) continue;
+      if (strong == _Strong.number) return '';
+      final rtl = strong == _Strong.rtl;
+      if (rtl == !_ltr) return '';
+      return rtl ? '\u200F' : '\u200E';
+    }
+    return '';
   }
 
   /// A linha `[lineStart, lineEnd)` termina em U+00AD mas não cabe com o

@@ -53,6 +53,15 @@ void main() {
       expect(p.lineAt(1).start, 5);
     });
 
+    test('marcas de direção (U+200E, U+200F) não têm largura, como no '
+        'medidor real', () {
+      const text = 'aaaa-\u200E bb\u200F';
+      final p = measurer.layout(plainParagraph(text), double.infinity);
+      final plain = measurer.layout(plainParagraph('aaaa- bb'), 400);
+      expect(p.lineAt(0).width, plain.lineAt(0).width);
+      expect(p.boxesFor(5, 6).single.width, 0);
+    });
+
     test('palavra maior que a largura quebra por caractere', () {
       final text = 'x' * 120;
       final p = measurer.layout(plainParagraph(text), 400);
