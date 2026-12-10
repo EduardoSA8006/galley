@@ -72,6 +72,10 @@ technical "why" but must not quantify it until real benchmark results exist.
 - Social preview `doc/logo/galley-social-preview.png` (1280×640) is the Open Graph image.
 - Publisher on pub.dev: `eduardoalves.online`.
 - Voice: plain, factual, developer to developer; says what the code does- Code-led build, no generated or paid imagery (user decision in the spec).
+- Landing direction: the category standard for a package site, played straight and at full craft
+  (user choice in the direction round, 2026-12-09, after rejecting themed metaphors). Craft bar:
+  riverpod.dev, flame-engine.org, vitejs.dev. The product itself (real rendered pages and code)
+  carries the page; no physical-object metaphor dominates it.
 
 ## Evidence on Hand
 
