@@ -42,7 +42,7 @@ Map<String, List<int>> _baseFiles({String? opf}) => {
 
 /// Monta o zip: `mimetype` armazenado primeiro, `container.xml` e [files]
 /// (na ordem de [order], se dado). Os nomes em [rawNames] vão em bytes crus.
-Uint8List pack(
+Uint8List _pack(
   Map<String, List<int>> files, {
   List<String>? order,
   bool deflate = true,
@@ -91,7 +91,7 @@ void main() {
   late String baseFp;
 
   setUp(() async {
-    baseBytes = pack(_baseFiles());
+    baseBytes = _pack(_baseFiles());
     baseFp = await _fp(baseBytes);
   });
 
@@ -103,18 +103,18 @@ void main() {
     test('outra ordem das entradas', () async {
       final files = _baseFiles();
       expect(
-        await _fp(pack(files, order: files.keys.toList().reversed.toList())),
+        await _fp(_pack(files, order: files.keys.toList().reversed.toList())),
         baseFp,
       );
     });
     test('tudo armazenado × deflate', () async {
-      expect(await _fp(pack(_baseFiles(), deflate: false)), baseFp);
+      expect(await _fp(_pack(_baseFiles(), deflate: false)), baseFp);
     });
     test('data descriptor', () async {
-      expect(await _fp(pack(_baseFiles(), dataDescriptor: true)), baseFp);
+      expect(await _fp(_pack(_baseFiles(), dataDescriptor: true)), baseFp);
     });
     test('zip64', () async {
-      expect(await _fp(pack(_baseFiles(), zip64: true)), baseFp);
+      expect(await _fp(_pack(_baseFiles(), zip64: true)), baseFp);
     });
   });
 
@@ -127,7 +127,7 @@ void main() {
       'OEBPS/': <int>[],
       'OEBPS/Text/': <int>[],
     };
-    expect(await _fp(pack(files)), baseFp);
+    expect(await _fp(_pack(files)), baseFp);
   });
 
   group('mudam a impressão', () {
@@ -136,22 +136,22 @@ void main() {
       files['OEBPS/Text/c1.xhtml'] = utf8.encode(
         '<html><body><p>Uma</p></body></html>',
       );
-      expect(await _fp(pack(files)), isNot(baseFp));
+      expect(await _fp(_pack(files)), isNot(baseFp));
     });
     test('só o dc:title no OPF', () async {
       final files = _baseFiles(opf: _opf(title: 'Outro'));
-      expect(await _fp(pack(files)), isNot(baseFp));
+      expect(await _fp(_pack(files)), isNot(baseFp));
     });
     test('um item novo no manifest', () async {
       final files = {
         ..._baseFiles(opf: _opf(extraItems: [_item('c3', 'Text/c3.xhtml')])),
         'OEBPS/Text/c3.xhtml': utf8.encode('<html/>'),
       };
-      expect(await _fp(pack(files)), isNot(baseFp));
+      expect(await _fp(_pack(files)), isNot(baseFp));
     });
     test('arquivo de um item apagado do zip × presente', () async {
       final files = _baseFiles()..remove('OEBPS/Images/i.png');
-      expect(await _fp(pack(files)), isNot(baseFp));
+      expect(await _fp(_pack(files)), isNot(baseFp));
     });
   });
 
@@ -179,8 +179,8 @@ void main() {
       ...without,
       'OEBPS/text/ch1.xhtml': utf8.encode('<html/>'),
     };
-    final absent = await _fp(pack(without));
-    final bytes = pack(withEntry);
+    final absent = await _fp(_pack(without));
+    final bytes = _pack(withEntry);
     final book = await EpubBook.fromBytes(bytes);
     addTearDown(book.close);
     final before = book.diagnostics.length;
@@ -192,7 +192,7 @@ void main() {
 
   test('href repetido: mesmo valor em open e readInfo, sem exceção', () async {
     final opf = _opf(extraItems: [_item('dup', 'Text/c1.xhtml')]);
-    final bytes = pack(_baseFiles(opf: opf));
+    final bytes = _pack(_baseFiles(opf: opf));
     final dir = Directory.systemTemp.createTempSync('galley_cf_dup');
     addTearDown(() => dir.deleteSync(recursive: true));
     final path = '${dir.path}/d.epub';
@@ -207,16 +207,16 @@ void main() {
     final remote = _opf(
       extraItems: [_item('x', 'http://example.com/x.css', 'text/css')],
     );
-    final book = await EpubBook.fromBytes(pack(_baseFiles(opf: remote)));
+    final book = await EpubBook.fromBytes(_pack(_baseFiles(opf: remote)));
     addTearDown(book.close);
     final before = book.diagnostics.length;
     expect(book.contentFingerprint, matches(RegExp(r'^[0-9a-f]{16}$')));
     expect(book.diagnostics.length, before);
 
     final missing = _opf(extraItems: [_item('m', 'Text/falta.xhtml')]);
-    final absent = await _fp(pack(_baseFiles(opf: missing)));
+    final absent = await _fp(_pack(_baseFiles(opf: missing)));
     final present = await _fp(
-      pack({
+      _pack({
         ..._baseFiles(opf: missing),
         'OEBPS/Text/falta.xhtml': utf8.encode('<html/>'),
       }),
@@ -226,12 +226,12 @@ void main() {
 
   test('caminho não ASCII: UTF-8 e CP437 iguais nos cinco caminhos', () async {
     final opf = _opf(extraItems: [_item('a', 'Imagens/ação.png', 'image/png')]);
-    final utf = pack({..._baseFiles(opf: opf), 'OEBPS/Imagens/ação.png': _png});
+    final utf = _pack({..._baseFiles(opf: opf), 'OEBPS/Imagens/ação.png': _png});
     // Nome sem flag UTF-8 e inválido em UTF-8: lido como CP437 (0x87 = ç).
     final cp437Opf = _opf(
       extraItems: [_item('a', 'Imagens/aço.png', 'image/png')],
     );
-    final raw = pack(
+    final raw = _pack(
       _baseFiles(opf: cp437Opf),
       rawNames: {
         [...ascii.encode('OEBPS/Imagens/a'), 0x87, ...ascii.encode('o.png')]:
@@ -259,7 +259,7 @@ void main() {
 
   test('DRM: impressão presente e drmProtected', () async {
     final info = await EpubBook.readInfoFromBytes(
-      pack({..._baseFiles(), 'META-INF/rights.xml': utf8.encode('<rights/>')}),
+      _pack({..._baseFiles(), 'META-INF/rights.xml': utf8.encode('<rights/>')}),
     );
     expect(info.drmProtected, isTrue);
     expect(info.contentFingerprint, matches(RegExp(r'^[0-9a-f]{16}$')));
@@ -287,7 +287,7 @@ void main() {
       ),
       'OEBPS/Images/big.bin': blob,
     }..remove('OEBPS/Images/i.png');
-    final bytes = pack(files, deflate: false);
+    final bytes = _pack(files, deflate: false);
     final source = CountingByteSource(MemoryByteSource(bytes));
     final info = await EpubBook.readInfoFromSource(source);
     expect(info.contentFingerprint, isNotNull);

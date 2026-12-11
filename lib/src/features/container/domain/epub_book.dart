@@ -412,8 +412,8 @@ final class EpubBook {
   /// computed on first read from the already loaded zip directory and the
   /// package document, so reading it does no file I/O and works after [close].
   /// It does not deduplicate a library and is not a required primary key:
-  /// two different books can share a fingerprint only by a hash collision, but
-  /// identical copies of one book always do.
+  /// two different books can share a fingerprint only by a checksum (CRC-32)
+  /// or hash collision, but identical copies of one book always do.
   late final String contentFingerprint = _fingerprintOf(
     _archive,
     _opfBytes,
@@ -554,9 +554,9 @@ final class EpubBook {
   }
 }
 
-/// Resultado de [EpubBook._readPackage]: o OPF, os bytes crus dele, o caminho, o algoritmo
-/// de ofuscação por caminho das fontes e se o livro tem DRM (só no modo
-/// tolerante; no outro, DRM lança).
+/// Resultado de [EpubBook._readPackage]: o OPF, os bytes crus dele, o caminho,
+/// o algoritmo de ofuscação por caminho das fontes e se o livro tem DRM (só no
+/// modo tolerante; no outro, DRM lança).
 typedef _Package = ({
   OpfDocument opf,
   Uint8List opfBytes,
