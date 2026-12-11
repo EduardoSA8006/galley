@@ -16,6 +16,7 @@ import '../data/parsers/ncx_parser.dart';
 import '../data/parsers/opf_parser.dart';
 import '../data/text/decode_text.dart';
 import '../data/zip/byte_source.dart';
+import '../data/zip/content_fingerprint.dart';
 import '../data/zip/zip_archive.dart';
 import '../data/zip/zip_entry.dart';
 import '../data/zip/zip_limits.dart';
@@ -54,6 +55,7 @@ final class EpubBook {
     this._obfuscated,
     this._sink,
     this._origin,
+    this._opfBytes,
   );
 
   /// Opens the EPUB file at [path], reading it on demand.
@@ -139,6 +141,7 @@ final class EpubBook {
       package.obfuscated,
       sink,
       origin,
+      package.opfBytes,
     );
     book._cover = await book._coverResolver.resolveAtOpen();
     return book;
@@ -248,6 +251,7 @@ final class EpubBook {
         cover: cover,
         coverImage: coverImage,
         drmProtected: package.drm,
+        contentFingerprint: _fingerprintOf(zip, package.opfBytes, opf),
         diagnostics: sink.collector.diagnostics,
       );
     } on GalleyException {
@@ -307,13 +311,15 @@ final class EpubBook {
       'container.xml',
       () => _locatePackage(archive, sink),
     );
-    final opfText = await step(
-      'OPF',
-      () async => decodeText(await archive.read(opfEntry)),
+    final opfBytes = await step('OPF', () => archive.read(opfEntry));
+    final opf = parseOpf(
+      decodeText(opfBytes),
+      opfPath: opfEntry.name,
+      sink: sink,
     );
-    final opf = parseOpf(opfText, opfPath: opfEntry.name, sink: sink);
     return (
       opf: opf,
+      opfBytes: opfBytes,
       opfPath: opfEntry.name,
       obfuscated: encryption.obfuscated,
       drm: encryption.drm,
@@ -324,6 +330,10 @@ final class EpubBook {
   final OpfDocument _opf;
   final _BookSink _sink;
   final EpubOrigin? _origin;
+
+  /// Bytes crus do OPF (alguns KB), guardados para a impressão do conteúdo
+  /// sem I/O depois da abertura.
+  final Uint8List _opfBytes;
 
   /// Algoritmo de ofuscação por caminho do recurso (normalizado como os
   /// caminhos do manifest).
@@ -390,6 +400,26 @@ final class EpubBook {
     return image;
   }
 
+  /// A fingerprint of this book's content, as 16 lowercase hex digits.
+  ///
+  /// It identifies the content (the package document plus every resource
+  /// listed in the manifest), not the file: repacking the zip (another entry
+  /// order, another compression, a zip64 container) keeps it, while changing
+  /// any manifest resource, or the package document (even only its metadata),
+  /// changes it. Files outside the manifest are ignored.
+  ///
+  /// It is not cryptographic and is stable across Galley versions. It is
+  /// computed on first read from the already loaded zip directory and the
+  /// package document, so reading it does no file I/O and works after [close].
+  /// It does not deduplicate a library and is not a required primary key:
+  /// two different books can share a fingerprint only by a hash collision, but
+  /// identical copies of one book always do.
+  late final String contentFingerprint = _fingerprintOf(
+    _archive,
+    _opfBytes,
+    _opf,
+  );
+
   /// A summary of the open book, like the one [readInfo] returns without
   /// `withCover`: `drmProtected` is `false` (opening a DRM-protected book
   /// throws), `coverImage` is `null`, and [EpubInfo.diagnostics] is a copy of
@@ -401,6 +431,7 @@ final class EpubBook {
     direction: spine.direction,
     cover: cover,
     drmProtected: false,
+    contentFingerprint: contentFingerprint,
     diagnostics: diagnostics,
   );
 
@@ -523,15 +554,27 @@ final class EpubBook {
   }
 }
 
-/// Resultado de [EpubBook._readPackage]: o OPF, o caminho dele, o algoritmo
+/// Resultado de [EpubBook._readPackage]: o OPF, os bytes crus dele, o caminho, o algoritmo
 /// de ofuscação por caminho das fontes e se o livro tem DRM (só no modo
 /// tolerante; no outro, DRM lança).
 typedef _Package = ({
   OpfDocument opf,
+  Uint8List opfBytes,
   String opfPath,
   Map<String, String> obfuscated,
   bool drm,
 });
+
+/// Impressão do conteúdo (`galley-cf1`): a única montagem, usada pelo livro
+/// aberto e pelo resumo, para os dois nunca divergirem. A entrada de cada
+/// item é a mesma que `resource()` acha, mas sem reportar diagnóstico de
+/// caixa: o getter preguiçoso não pode criar diagnóstico depois da abertura.
+String _fingerprintOf(ZipArchive zip, Uint8List opfBytes, OpfDocument opf) =>
+    computeContentFingerprint(
+      opfBytes: opfBytes,
+      manifestPaths: opf.manifest.values.map((item) => item.path),
+      entryOf: (path) => zip.entry(path) ?? zip.entryIgnoringCase(path),
+    );
 
 /// Resolvedor de capa sobre [archive]; [read] lê o recurso pelo caminho.
 CoverResolver _newCoverResolver(

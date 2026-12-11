@@ -28,6 +28,7 @@ Map<String, Object?> encodeInfo(EpubInfo info) => {
   'direction': _directionWire(info.direction),
   'drmProtected': info.drmProtected,
   if (info.cover case final cover?) 'cover': encodeCover(cover),
+  'contentFingerprint': ?info.contentFingerprint,
 };
 
 /// Decodifica [json]; exige `v` entre 1 e [kMetadataJsonVersion].
@@ -48,6 +49,7 @@ EpubInfo decodeInfo(Object? json) {
         PageProgressionDirection.unspecified,
     cover: cover == null ? null : _decodeCover(cover),
     drmProtected: r.boolean('drmProtected'),
+    contentFingerprint: r.optString('contentFingerprint'),
   );
 }
 
