@@ -474,6 +474,15 @@ abstract class SupervisedChapterSource implements ChapterSource {
       unawaited(out.close());
       return out.stream;
     }
+    if (_state == _State.disposed || _state == _State.failed) {
+      // Antes dos vazios de fora do spine: o erro vem sozinho.
+      forget();
+      out.addError(
+        _state == _State.disposed ? const BookClosedException() : _fatal(),
+      );
+      unawaited(out.close());
+      return out.stream;
+    }
     _liveQuotes.add(token);
     var remaining = spines.length;
     // Em ordem de chegada: cada resultado traz o seu capítulo.
@@ -486,18 +495,34 @@ abstract class SupervisedChapterSource implements ChapterSource {
       }
     }
 
+    // As consultas copiadas na chamada: o mapa do chamador pode mudar
+    // depois, e o resultado de reserva tem o tamanho do pedido.
+    final requests = [
+      for (final spine in spines)
+        QuoteRequest(spine, List.of(bySpine[spine]!), token),
+    ];
+    ChapterQuoteResult empty(QuoteRequest r) => ChapterQuoteResult(
+      spine: r.spine,
+      token: token,
+      matches: List.filled(r.queries.length, null),
+    );
+    // Capítulo fora do spine: sem pedido ao worker, sai vazio (não fatal).
+    final valid = [
+      for (final r in requests)
+        if (r.spine >= 0 && r.spine < _spineLength) r,
+    ];
     final futures = _submitAll(
-      [
-        for (final spine in spines)
-          QuoteRequest(spine, List.of(bySpine[spine]!), token),
-      ],
+      valid,
       ChapterPriority.background,
       // À frente das estatísticas da abertura ainda na fila, como a busca.
       aheadOf: (job) => job.request is StatsRequest,
       onQueued: jobs.add,
     );
+    for (final r in requests) {
+      if (r.spine < 0 || r.spine >= _spineLength) emit(empty(r));
+    }
     for (final (i, future) in futures.indexed) {
-      final spine = spines[i];
+      final request = valid[i];
       future.then<void>(
         (value) => emit(value! as ChapterQuoteResult),
         onError: (Object e) {
@@ -508,13 +533,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
             unawaited(out.close());
           } else {
             // Capítulo ilegível, ou pedido perdido numa queda não fatal.
-            emit(
-              ChapterQuoteResult(
-                spine: spine,
-                token: token,
-                matches: List.filled(bySpine[spine]!.length, null),
-              ),
-            );
+            emit(empty(request));
           }
         },
       );

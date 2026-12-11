@@ -329,6 +329,99 @@ void _textCacheTests() {
       expect(pipeline.debugTextBuilds, builds + 1);
     });
 
+    test('teto com citações (F9): o lote despeja o modo de busca de OUTROS '
+        'capítulos, do mais antigo ao mais novo; o do capítulo guardado '
+        'fica; sem nada a despejar, o novo não entra', () async {
+      const search = (true, true, false);
+      const quote = (false, false, true);
+      final q = [QuoteQuery(TextQuote('aaaa'))];
+      // Sem teto: o tamanho dos textos e o de um normalizado de cada modo.
+      await drainStats(pipeline, book);
+      final texts = pipeline.debugTextCacheBytes;
+      await searchAll(pipeline, 'acao');
+      final withSearch = pipeline.debugTextCacheBytes;
+      for (var i = 0; i < 5; i++) {
+        await pipeline.matchQuotes(i, q, token: 1);
+      }
+      final perSearch = (withSearch - texts) / 5;
+      final perQuote = (pipeline.debugTextCacheBytes - withSearch) / 5;
+      final unit = perSearch > perQuote ? perSearch : perQuote;
+      expect(unit, greaterThan(0));
+
+      // Cabem os textos e três normalizados e meio.
+      final cap = texts + (unit * 3.5).round();
+      final capped = await open(book, textCacheBytes: cap);
+      try {
+        await drainStats(capped, book);
+        Future<void> searchIn(int spine) => capped.search(
+          spine,
+          'acao',
+          const SearchOptions(),
+          limit: 10,
+          token: 1,
+        );
+        List<Set<(bool, bool, bool)>> modes() => [
+          for (var i = 0; i < 5; i++) capped.debugNormalizedModes(i),
+        ];
+        // Busca em 1, 0, 2: do mais antigo ao mais novo, (1, 0, 2).
+        await searchIn(1);
+        await searchIn(0);
+        await searchIn(2);
+        expect(modes(), [
+          {search},
+          {search},
+          {search},
+          <(bool, bool, bool)>{},
+          <(bool, bool, bool)>{},
+        ]);
+
+        // Citação no 1: sai a busca do 0 (a mais antiga de outro
+        // capítulo), não a do 1, que é mais antiga ainda.
+        await capped.matchQuotes(1, q, token: 2);
+        expect(modes(), [
+          <(bool, bool, bool)>{},
+          {search, quote},
+          {search},
+          <(bool, bool, bool)>{},
+          <(bool, bool, bool)>{},
+        ]);
+        // Citação no 2: sai a busca do 1; a do 2 fica.
+        await capped.matchQuotes(2, q, token: 2);
+        expect(modes(), [
+          <(bool, bool, bool)>{},
+          {quote},
+          {search, quote},
+          <(bool, bool, bool)>{},
+          <(bool, bool, bool)>{},
+        ]);
+        // Citação no 3: sai a busca do 2.
+        await capped.matchQuotes(3, q, token: 2);
+        expect(modes(), [
+          <(bool, bool, bool)>{},
+          {quote},
+          {quote},
+          {quote},
+          <(bool, bool, bool)>{},
+        ]);
+        // Citação no 4: só há normalizados do mesmo modo; o novo não entra
+        // e o resultado sai igual.
+        final before = capped.debugNormalizations;
+        final r = await capped.matchQuotes(4, q, token: 2);
+        expect(r.matches.single, isNotNull);
+        expect(capped.debugNormalizations, before + 1);
+        expect(modes(), [
+          <(bool, bool, bool)>{},
+          {quote},
+          {quote},
+          {quote},
+          <(bool, bool, bool)>{},
+        ]);
+        expect(capped.debugTextCacheBytes, lessThanOrEqualTo(cap));
+      } finally {
+        await capped.close();
+      }
+    });
+
     test('livro com chamadas entre arquivos: o segundo stats() (depois de um '
         'restyle de fonte) não monta texto', () async {
       // notas.xhtml chama cap1.xhtml de volta: o texto de cap1, guardado

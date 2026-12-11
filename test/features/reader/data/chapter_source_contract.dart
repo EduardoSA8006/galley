@@ -1525,6 +1525,81 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
+    test('o lote copia as consultas na chamada: mudar o mapa depois não '
+        'muda os resultados, nem o de reserva de uma queda', () async {
+      final b = await quoteBook();
+      try {
+        await start(from: b);
+        sup().onSendForTest = (request) {
+          if (request is QuoteRequest && request.spine == 0) {
+            sup().crashForTest(duringRequest: true);
+          }
+        };
+        final bySpine = {
+          0: [QuoteQuery(TextQuote('ação'))],
+          1: [QuoteQuery(TextQuote('Nada')), QuoteQuery(TextQuote('aqui'))],
+          2: [QuoteQuery(TextQuote('ação'))],
+        };
+        final batch = source.matchQuotes(bySpine).toList();
+        bySpine[1]!.add(QuoteQuery(TextQuote('mais uma')));
+        bySpine[2]!.clear();
+        bySpine[5] = [QuoteQuery(TextQuote('ação'))];
+        final results = await batch;
+        final got = {for (final r in results) r.spine: r};
+        expect(got.keys.toSet(), {0, 1, 2});
+        expect(got[1]!.matches, [null, null]);
+        expect(got[2]!.matches.single, isNotNull);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('capítulo fora do spine (−1, 3): resultado com nulls, sem pedido ao '
+        'worker; os outros chegam', () async {
+      final b = await quoteBook();
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final results = await source.matchQuotes({
+          -1: [QuoteQuery(TextQuote('ação'))],
+          0: [QuoteQuery(TextQuote('ação'))],
+          3: [QuoteQuery(TextQuote('ação')), QuoteQuery(TextQuote('Nada'))],
+        }).toList();
+        final got = {for (final r in results) r.spine: r};
+        expect(got.keys.toSet(), {-1, 0, 3});
+        expect(got[-1]!.matches, [null]);
+        expect(got[3]!.matches, [null, null]);
+        expect(got[0]!.matches.single, isNotNull);
+        expect(results.map((r) => r.token).toSet(), hasLength(1));
+        expect(sends.whereType<QuoteRequest>().map((r) => r.spine), [0]);
+        // Só fora do spine: fecha sem pedir nada.
+        final only = await source.matchQuotes({
+          7: [QuoteQuery(TextQuote('ação'))],
+        }).toList();
+        expect(only.single.matches, [null]);
+        expect(sends.whereType<QuoteRequest>(), hasLength(1));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('depois do dispose: só BookClosedException, mesmo com capítulo fora '
+        'do spine', () async {
+      await start();
+      await source.dispose();
+      final events = <Object>[];
+      final done = Completer<void>();
+      source
+          .matchQuotes({
+            0: [QuoteQuery(TextQuote('a'))],
+            9: [QuoteQuery(TextQuote('a'))],
+          })
+          .listen(events.add, onError: events.add, onDone: done.complete);
+      await done.future;
+      expect(events, [isA<BookClosedException>()]);
+    });
+
     test('queda fatal durante o lote: addError e fecha', () async {
       final b = await quoteBook(chapters: 5);
       try {

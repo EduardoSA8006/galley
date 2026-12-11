@@ -203,8 +203,10 @@ abstract interface class ChapterSource {
   ///
   /// Cada chamada tem um `token` próprio (o de cada resultado). Um capítulo
   /// ilegível, ou cujo pedido se perdeu numa queda não fatal do worker, dá
-  /// um resultado com `matches` todos `null`; uma falha fatal (ou o
-  /// [dispose]) sai como erro e fecha o fluxo. Cancelar a assinatura tira
+  /// um resultado com `matches` todos `null`, e um capítulo fora de
+  /// `[0, spine.length)` também (sem pedido ao worker); uma falha fatal (ou
+  /// o [dispose]) sai como erro e fecha o fluxo. As consultas são copiadas
+  /// na chamada: mudar [bySpine] depois não muda o lote. Cancelar a assinatura tira
   /// da fila os pedidos ainda pendentes, e a resposta do pedido em execução
   /// é descartada.
   Stream<ChapterQuoteResult> matchQuotes(Map<int, List<QuoteQuery>> bySpine);

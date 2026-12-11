@@ -405,6 +405,13 @@ final class ChapterPipeline {
   @visibleForTesting
   int get debugNormalizations => _normalizations;
 
+  /// Os modos `(caixa, acentos, citação)` com normalizado guardado em
+  /// [spine] (só para testes).
+  @visibleForTesting
+  Set<(bool, bool, bool)> debugNormalizedModes(int spine) => {
+    ...?_texts[spine]?.normalized.keys,
+  };
+
   /// Se a entrada de [spine] no cache de texto espera conferência, ou
   /// `null` sem entrada (só para testes).
   @visibleForTesting
