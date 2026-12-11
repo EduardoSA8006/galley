@@ -995,7 +995,7 @@ class GalleyController extends ChangeNotifier
   /// [InteractionKind.speech], even when the page does not turn, so speech
   /// counts as reading activity. When the call turns the page, the
   /// interaction comes before the `PageChanged`. A call with a position
-  /// outside the book, without an open book, when the book failed to open, or
+  /// outside the book, without an open book, with a failed reader, or
   /// after `dispose` emits nothing.
   ///
   /// With [follow], if the **start** of the range is not in view, turns the
