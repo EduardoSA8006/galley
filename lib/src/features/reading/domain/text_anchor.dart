@@ -65,7 +65,9 @@ final class TextAnchor {
   /// [start] and [end] must be in the same chapter, with [start] not after
   /// [end]. [spineIndex] defaults to the chapter of [start] and, if given,
   /// must equal it; [href] defaults to the href of [start]. [progression]
-  /// is the approximate place in the book, between 0 and 1.
+  /// is the approximate place of the text within its chapter, between 0
+  /// and 1 (like Readium's `locations.progression`, not a place in the
+  /// whole book).
   ///
   /// Throws [ArgumentError] if any of these rules is broken.
   TextAnchor({
@@ -100,7 +102,8 @@ final class TextAnchor {
   /// It is always searched for by its text, so looking it up gives
   /// [AnchorStatus.relocated], [AnchorStatus.ambiguous] or
   /// [AnchorStatus.notFound], never [AnchorStatus.exact]. [spineIndex] must
-  /// not be negative.
+  /// not be negative; [progression], if given, is the approximate place of
+  /// the text within its chapter, from 0 to 1.
   TextAnchor.fromQuote(
     this.quote, {
     this.spineIndex,
@@ -140,8 +143,9 @@ final class TextAnchor {
   /// Manifest href of the chapter where the text was (`null` if unknown).
   final String? href;
 
-  /// Approximate place of the text in the book, from 0 to 1 (`null` if
-  /// unknown).
+  /// Approximate place of the text within its chapter, from 0 to 1, like
+  /// Readium's `locations.progression` (not a place in the whole book;
+  /// `null` if unknown).
   final double? progression;
 
   /// Version of the JSON format used by [toJson] and [fromJson].

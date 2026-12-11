@@ -878,6 +878,40 @@ void _resolverTests() {
       await opening;
     });
 
+    test('queda fatal do worker com a etapa C na fila → '
+        'WorkerFailedException fatal e fecha', () async {
+      final h = await _openSix();
+      final inner = h.inners.single;
+      // A primeira queda (não fatal) recria o worker; a segunda, armada
+      // para o próximo pedido, é fatal.
+      inner.crashForTest();
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      inner.crashForTest(duringRequest: true);
+      final stream = h.controller.resolveAnchors([
+        for (var i = 0; i < 50; i++)
+          TextAnchor.fromQuote(TextQuote('inexistente $i')),
+      ]);
+      final expectation = expectLater(
+        stream,
+        emitsInOrder([
+          emitsError(
+            isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', true),
+          ),
+          emitsDone,
+        ]),
+      );
+      // A etapa C (6 capítulos) foi à fila na assinatura: o primeiro pedido
+      // derruba o worker com o resto ainda na fila.
+      expect(h.source.matchQuotesCalls.single.keys, hasLength(6));
+      expect(inner.queuedRequests, greaterThan(0));
+      await h.drain();
+      await expectation;
+      expect(h.state.status, isA<ReaderFailed>());
+      expect(h.source.matchQuotesActive, 0);
+      expect(inner.queuedRequests, 0);
+    });
+
     test('sem livro, descartado ou falho → erro no fluxo', () async {
       final fresh = ControllerHarness();
       addTearDown(fresh.close);

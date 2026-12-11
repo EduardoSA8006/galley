@@ -997,7 +997,7 @@ class GalleyController extends ChangeNotifier
   /// The anchor keeps the positions, the quoted text (the same as
   /// [textBetween]), up to 32 characters of context on each side (never
   /// from another chapter), the chapter's spine index and href, and the
-  /// approximate place of the start in the book. The returned positions
+  /// approximate place of the start within its chapter. The returned positions
   /// carry the chapter href.
   ///
   /// A range lives in one chapter: when the two positions are in different
@@ -1147,7 +1147,7 @@ class GalleyController extends ChangeNotifier
   /// - [AnchorStatus.ambiguous]: more than one place matches and the
   ///   context does not decide; the result is the place closest to the
   ///   hints.
-  /// - [AnchorStatus.notFound]: the text is nowhere in the book.
+  /// - [AnchorStatus.notFound]: the text was not found.
   ///
   /// The quote matches across paragraphs and over inline images, ignoring
   /// extra spaces, soft hyphens and the difference between composed and
@@ -1169,8 +1169,7 @@ class GalleyController extends ChangeNotifier
   /// to. The positions carry the chapter href. The stream closes after the
   /// last anchor, right away for an empty [anchors]. The work starts when
   /// the stream is listened to, and cancelling the subscription removes the
-  /// pending requests from the worker; a page turn never waits for more
-  /// than one chapter of this work.
+  /// pending requests from the worker.
   ///
   /// - No open book or a disposed controller: the stream fails with
   ///   [BookClosedException]; with a failed reader, with the reader's error.
