@@ -43,6 +43,10 @@ void main() {
     test('sem linha version: devolve null', () {
       expect(pubspecVersion('name: x\n'), isNull);
     });
+    test('remove aspas ao redor do valor', () {
+      expect(pubspecVersion('version: "0.2.0"\n'), '0.2.0');
+      expect(pubspecVersion("version: '0.2.0'\n"), '0.2.0');
+    });
     test('ignora linhas indentadas', () {
       expect(
         pubspecVersion('name: x\nenvironment:\n  version: 9.9.9\n'),

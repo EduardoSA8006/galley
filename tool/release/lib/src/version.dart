@@ -53,5 +53,8 @@ String? pubspecVersion(String pubspecText) {
     r'^version:\s*(\S+)',
     multiLine: true,
   ).firstMatch(pubspecText);
-  return m?[1];
+  final raw = m?[1];
+  if (raw == null) return null;
+  final quoted = RegExp(r'''^(["'])(.*)\1$''').firstMatch(raw);
+  return quoted == null ? raw : quoted[2];
 }

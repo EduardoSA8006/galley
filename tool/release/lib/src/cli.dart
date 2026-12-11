@@ -111,7 +111,12 @@ int _notes(
   if (output == null) {
     out.writeln(body);
   } else {
-    File(output).writeAsStringSync('$body\n');
+    try {
+      File(output).writeAsStringSync('$body\n');
+    } on FileSystemException catch (e) {
+      err.writeln('não consegui gravar $output: ${e.message}');
+      return 1;
+    }
     out.writeln('notas da versão $version gravadas em $output');
   }
   return 0;

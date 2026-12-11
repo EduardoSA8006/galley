@@ -102,6 +102,20 @@ void main() {
       },
     );
 
+    test('--output em diretório inexistente → 1, sem exceção', () async {
+      final r = await run([
+        'notes',
+        '--repo',
+        repo.path,
+        '--version',
+        '0.1.0',
+        '--output',
+        '${repo.path}/nao/existe/x.md',
+      ]);
+      expect(r.code, 1);
+      expect(r.err, contains('x.md'));
+    });
+
     test('seção ausente → 1', () async {
       final r = await run(['notes', '--repo', repo.path, '--version', '0.9.0']);
       expect(r.code, 1);
