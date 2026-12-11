@@ -44,3 +44,10 @@ EpubInfo? decodeInfo(String saved) {
   }
 }
 // #enddocregion json
+
+// #docregion edition-key
+Future<bool> isSameEdition(String path, String savedFingerprint) async {
+  final info = await EpubBook.readInfo(path);
+  return info.contentFingerprint == savedFingerprint;
+}
+// #enddocregion edition-key

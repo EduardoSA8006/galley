@@ -84,4 +84,21 @@ EpubInfo? decodeInfo(String saved) {
 
 ## A chave do livro
 
-Para identificar um livro no banco de dados, use um hash do arquivo `.epub` calculado pelo app (por exemplo, o SHA-256 dos bytes). Não use o `uniqueIdentifier` nem o ISBN: os identificadores do Calibre mudam quando o livro é convertido, o mesmo identificador aparece em edições diferentes e alguns livros não têm nenhum.
+Use `contentFingerprint` como chave da edição, por exemplo para uma posição de leitura salva ou um cache de layout. É uma string de 16 dígitos hexadecimais, disponível em `EpubInfo` (do `readInfo`) e em um `EpubBook` aberto.
+
+<!-- snippet: metadata_and_shelf.dart#edition-key -->
+```dart
+Future<bool> isSameEdition(String path, String savedFingerprint) async {
+  final info = await EpubBook.readInfo(path);
+  return info.contentFingerprint == savedFingerprint;
+}
+```
+
+- Compare a impressão salva com a do livro antes de restaurar uma posição. Se forem diferentes, o conteúdo mudou e a posição pode não apontar mais para o mesmo texto.
+- Ela identifica o conteúdo, não o arquivo. Reempacotar o `.epub` (outra ordem ou compressão do zip) a mantém. Mudar qualquer recurso listado no manifest, ou o documento do pacote (mesmo só os metadados), a muda. Arquivos fora do manifest são ignorados.
+- Ela é calculada a partir do diretório do zip e do documento do pacote, sem ler os recursos do livro, então é barata. É estável entre versões do Galley, mas não é criptográfica e não é chave primária: não deduplica a estante, e dois livros diferentes só compartilham uma por colisão de checksum ou de hash.
+- Em `EpubInfo` ela é opcional (`null`) apenas em resumos salvos como JSON antes de o campo existir; a chave é opcional no JSON v1, que não muda.
+- `metadata.releaseIdentifier` é o identificador mais a data de modificação (`uid@dcterms:modified`) que o editor declara. Use-o para mostrar ou comparar a versão declarada pelo editor. É `null` quando falta uma das partes, e não entra no JSON.
+- Se o app precisa de integridade do arquivo, calcule você mesmo um hash do `.epub` (por exemplo, o SHA-256 dos bytes).
+
+Não use o `uniqueIdentifier` nem o ISBN como chave: os identificadores do Calibre mudam quando o livro é convertido, o mesmo identificador aparece em edições diferentes e alguns livros não têm nenhum.

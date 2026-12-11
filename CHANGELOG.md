@@ -1,3 +1,9 @@
+## 0.2.0
+
+* New `contentFingerprint` on `EpubBook` and `EpubInfo`: a content fingerprint of the edition (16 hex digits) to key saved positions and caches. It survives repacking the `.epub`, is cheap to compute and is an optional key in the `readInfo` JSON v1.
+* New `EpubMetadata.releaseIdentifier`: the identifier plus modification date (`uid@dcterms:modified`) declared by the publisher.
+* Fixed: embedded fonts of different books that share an identifier (or have none) no longer collide.
+
 ## 0.1.0
 
 First public beta.
