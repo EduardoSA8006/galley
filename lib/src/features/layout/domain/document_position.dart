@@ -26,14 +26,14 @@ final class DocumentPosition implements Comparable<DocumentPosition> {
 
   /// Reads a position from [json] (the `jsonDecode` result of [toJson]).
   ///
-  /// Requires a map with `v == 1`, integers >= 0 in `spine`, `node` and
+  /// Requires a map with `v` the integer 1, integers >= 0 in `spine`, `node` and
   /// `offset`, and an `href` that is a `String` or absent/null. Throws
   /// [InvalidPositionException] otherwise.
   static DocumentPosition fromJson(Object? json) {
     if (json is! Map) {
       throw const InvalidPositionException('posição salva não é um objeto');
     }
-    if (json['v'] != jsonVersion) {
+    if (json['v'] is! int || json['v'] != jsonVersion) {
       throw InvalidPositionException(
         'versão de posição não suportada: ${json['v']}',
       );
