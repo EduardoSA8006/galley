@@ -150,7 +150,7 @@ Widget statusView(
 
 ## Page events
 
-`controller.events` delivers a `PageChanged` for each new page, with its `origin`: `gesture`, `program`, `accessibility`, `restore` or `speech`. User interactions arrive as `ReaderInteraction`.
+`controller.events` delivers a `PageChanged` for each new page, with its `origin`: `gesture`, `program`, `accessibility`, `restore` or `speech`. `ReaderInteraction` is a reading activity signal: its `kind` is `tap`, `drag`, `scroll`, `accessibility`, `select`, `speech` or `key`. An app can use it to know the reader is still active.
 
 <!-- snippet: reading.dart#page-events -->
 ```dart
@@ -163,3 +163,15 @@ final subscription = controller.events.listen((event) {
   }
 });
 ```
+
+### Keys and buttons
+
+The package does not listen to keys. The app maps the key to the action and reports it first, so the key counts as activity. A keyboard, volume key, remote or pedal is a `key`; a button on the app's own screen is a `tap`.
+
+<!-- snippet: reading.dart#key-turn -->
+```dart
+controller.reportInteraction(InteractionKind.key);
+await controller.next();
+```
+
+The turn then arrives as a `PageChanged` with origin `program`.

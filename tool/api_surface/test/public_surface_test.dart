@@ -210,6 +210,18 @@ void main() {
     }
   });
 
+  test('atividade: reportInteraction(InteractionKind) → void, sem '
+      '@experimental', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final m = controller.methods.firstWhere(
+      (m) => m.name == 'reportInteraction',
+    );
+    expect(m.returnType.getDisplayString(), 'void');
+    expect(m.formalParameters.map((p) => p.name), ['kind']);
+    expect(m.formalParameters.single.isRequiredPositional, isTrue);
+    expect(m.metadata.hasExperimental, isFalse);
+  });
+
   test('fala (7b): sentencesFrom no controller; Sentence e SentenceReader '
       'sem construtor público', () {
     final controller = exported['GalleyController']! as InterfaceElement;

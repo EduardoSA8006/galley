@@ -54,3 +54,9 @@ void onWord(
   );
   // #enddocregion word
 }
+
+void onSpeechProgress(GalleyController controller) {
+  // #docregion own-speech
+  controller.reportInteraction(InteractionKind.speech);
+  // #enddocregion own-speech
+}
