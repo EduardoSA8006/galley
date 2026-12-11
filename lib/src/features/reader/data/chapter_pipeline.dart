@@ -274,7 +274,7 @@ final class ChapterPipeline {
     }
     final context = BookStyleContext(
       resolve: (path) => css[path],
-      bookKey: '${book.metadata.uniqueIdentifier ?? ''}|${book.packagePath}',
+      bookKey: book.contentFingerprint,
     );
     return ChapterPipeline._(
       book,
@@ -312,6 +312,11 @@ final class ChapterPipeline {
   @visibleForTesting
   int get debugMatchCount => _matchCount;
   int _matchCount = 0;
+
+  /// O prefixo das famílias de fontes embutidas deste livro (só para
+  /// testes).
+  @visibleForTesting
+  String get debugFontPrefix => _context.fontPrefix;
 
   /// O item do spine do arquivo de notas guardado, ou `null` (só para
   /// testes).

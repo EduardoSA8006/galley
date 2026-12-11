@@ -51,8 +51,9 @@ final class SheetEntry {
 /// [kDiagnosticReportLimit] por código no livro inteiro, com um resumo do
 /// excedente ao fim de cada [sheetsFor].
 final class BookStyleContext {
-  /// Cria o contexto do livro [bookKey] (ex.: o identificador único), que
-  /// lê os recursos por [resolve].
+  /// Cria o contexto do livro [bookKey] (ex.: a impressão do conteúdo, que
+  /// distingue livros com o mesmo identificador), que lê os recursos por
+  /// [resolve].
   BookStyleContext({required this._resolve, required String bookKey})
     : fontPrefix = 'gf${fnv1a32Hex(utf8.encode(bookKey))}-';
 
