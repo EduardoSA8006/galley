@@ -922,7 +922,7 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       caracteres) 1,0 a 7,8 ms, `jank-frames` 0. Custos reproduzíveis com
       `dart compile exe tool/search_costs.dart -o /tmp/search_costs &&
       /tmp/search_costs [--term t] <epub|diretório>...` (corpus público: frio
-      p99 2,9 ms e máx 8,8 ms por capítulo). A tabela de dobra de caixa e
+      p99 2,9 ms e máx 8,8 ms por capítulo). Custo do `readInfo` por livro, base x head à mão: `dart compile exe tool/read_info_files.dart -o /tmp/ri && /tmp/ri <epub>...` (livros só pelo id anônimo). A tabela de dobra de caixa e
       acentos da busca é gerada por `tool/unicode_fold/` (raiz do repo;
       `dart analyze --fatal-infos tool/unicode_fold`, pois o
       `analysis_options.yaml` exclui `tool/**`). Números e pendências em
