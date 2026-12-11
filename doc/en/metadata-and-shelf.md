@@ -95,8 +95,8 @@ Future<bool> isSameEdition(String path, String savedFingerprint) async {
 ```
 
 - Compare the saved fingerprint with the book's before you restore a position. If they differ, the content changed and the position may no longer point to the same text.
-- It identifies the content, not the file. Repacking the `.epub` (another zip order or compression) keeps it. Changing any resource listed in the manifest, or the package document (even only its metadata), changes it. Files outside the manifest are ignored.
-- It is computed from the zip directory and the package document, without reading the book's resources, so it is cheap. It is stable across versions of Galley, but it is not cryptographic and it is not a primary key: it does not deduplicate your shelf, and two different books can share one only by a checksum or hash collision.
+- It identifies the content, not the file. Repacking the `.epub` (another zip order or compression) keeps it. Changing any resource listed in the manifest, or the package document (even only its metadata, the name of an item or the order of the manifest), changes it. Files outside the manifest are ignored.
+- It is computed only from the zip's central directory (the checksum and size of the package document and of each manifest resource, in manifest order), without reading any of the book's bytes, so it is cheap. It is stable across versions of Galley, but it is not cryptographic and it is not a primary key: it does not deduplicate your shelf, and two different books can share one only by a checksum or hash collision.
 - In `EpubInfo` it is optional (`null`) only for summaries saved as JSON before the field existed; the key is optional in JSON v1, which does not change.
 - `metadata.releaseIdentifier` is the identifier plus the modification date (`uid@dcterms:modified`) that the publisher declares. Use it to show or compare the version the publisher states. It is `null` when either part is missing, and it is not in the JSON.
 - If your app needs file integrity, compute a hash of the `.epub` (for example, SHA-256 of its bytes) yourself.

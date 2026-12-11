@@ -1,6 +1,8 @@
 // FNV-1a: hash não criptográfico, estável entre execuções e plataformas
 // nativas (o pacote não roda na web, onde `int` não tem 64 bits).
 
+import 'dart:typed_data';
+
 /// FNV-1a de 32 bits de [bytes], em 8 dígitos hex minúsculos.
 String fnv1a32Hex(List<int> bytes) {
   var hash = 0x811c9dc5;
@@ -32,25 +34,35 @@ final class Fnv1a64 {
     _hash = (_hash ^ (b & 0xFF)) * _prime;
   }
 
-  /// Mistura os [bytes] em ordem.
+  /// Mistura os [bytes] em ordem (só os 8 bits baixos de cada um contam).
   void addBytes(List<int> bytes) {
-    for (final b in bytes) {
-      addByte(b);
+    // Laço indexado sobre `Uint8List` com o estado num `int` local: sem
+    // iterador de `List<int>` nem chamada por byte (cerca de 3x mais rápido).
+    final view = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+    var hash = _hash;
+    for (var i = 0; i < view.length; i++) {
+      hash = (hash ^ view[i]) * _prime;
     }
+    _hash = hash;
   }
 
   /// Mistura os 32 bits baixos de [v] como 4 bytes little-endian.
   void addUint32(int v) {
-    for (var i = 0; i < 4; i++) {
-      addByte(v >>> (8 * i));
-    }
+    var hash = _hash;
+    hash = (hash ^ (v & 0xFF)) * _prime;
+    hash = (hash ^ ((v >>> 8) & 0xFF)) * _prime;
+    hash = (hash ^ ((v >>> 16) & 0xFF)) * _prime;
+    hash = (hash ^ ((v >>> 24) & 0xFF)) * _prime;
+    _hash = hash;
   }
 
   /// Mistura [v] como 8 bytes little-endian (aceita o bit 63 ligado).
   void addUint64(int v) {
-    for (var i = 0; i < 8; i++) {
-      addByte(v >>> (8 * i));
+    var hash = _hash;
+    for (var shift = 0; shift < 64; shift += 8) {
+      hash = (hash ^ ((v >>> shift) & 0xFF)) * _prime;
     }
+    _hash = hash;
   }
 
   /// O hash em 16 dígitos hex minúsculos, sem sinal.

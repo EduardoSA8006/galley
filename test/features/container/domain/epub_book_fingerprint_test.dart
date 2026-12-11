@@ -153,6 +153,49 @@ void main() {
       final files = _baseFiles()..remove('OEBPS/Images/i.png');
       expect(await _fp(_pack(files)), isNot(baseFp));
     });
+    test('mesmo conteúdo, outra ordem no manifest (o OPF muda)', () async {
+      final opf = opf3(
+        title: 'T',
+        manifest:
+            _item('c2', 'Text/c2.xhtml') +
+            _item('c1', 'Text/c1.xhtml') +
+            _item('css', 'Style/s.css', 'text/css') +
+            _item('img', 'Images/i.png', 'image/png'),
+        spine: '<itemref idref="c1"/><itemref idref="c2"/>',
+      );
+      expect(await _fp(_pack(_baseFiles(opf: opf))), isNot(baseFp));
+    });
+    test('item renomeado no OPF e no zip, mesmos bytes', () async {
+      final opf = _opf().replaceAll('Images/i.png', 'Images/j.png');
+      final files = _baseFiles(opf: opf)
+        ..remove('OEBPS/Images/i.png')
+        ..['OEBPS/Images/j.png'] = _png;
+      expect(await _fp(_pack(files)), isNot(baseFp));
+    });
+  });
+
+  test('href repetido: cada item do manifest conta, na ordem', () async {
+    // A contagem por item (sem dedup) está fixada no teste da função pura.
+    final dupFirst = _pack(
+      _baseFiles(
+        opf: opf3(
+          title: 'T',
+          manifest:
+              _item('d', 'Text/c1.xhtml') +
+              _item('c1', 'Text/c1.xhtml') +
+              _item('c2', 'Text/c2.xhtml') +
+              _item('css', 'Style/s.css', 'text/css') +
+              _item('img', 'Images/i.png', 'image/png'),
+          spine: '<itemref idref="c1"/><itemref idref="c2"/>',
+        ),
+      ),
+    );
+    final info = await EpubBook.readInfoFromBytes(dupFirst);
+    final book = await EpubBook.fromBytes(dupFirst);
+    addTearDown(book.close);
+    expect(book.manifest.length, 5);
+    expect(info.contentFingerprint, book.contentFingerprint);
+    expect(book.contentFingerprint, isNot(baseFp));
   });
 
   test('mesmo valor nos cinco caminhos', () async {
