@@ -102,6 +102,32 @@ void main() {
       expect(ciVerdict(json(runs), sha), isA<CiOk>());
     });
 
+    test('execução lixo de outro sha não invalida a verde do commit', () {
+      final runs = <Object?>[
+        'lixo',
+        {'head_sha': 'b' * 40, 'event': 'push'},
+        {'head_sha': 'b' * 40, 'event': 'push', 'run_number': 'x'},
+        run_(),
+      ];
+      expect(
+        ciVerdict({'total_count': 4, 'workflow_runs': runs}, sha),
+        isA<CiOk>(),
+      );
+    });
+
+    test('execução do commit com números inválidos → problema', () {
+      problem({
+        'workflow_runs': [
+          {'head_sha': sha, 'event': 'push', 'run_number': 'x'},
+        ],
+      });
+    });
+
+    test('sem html_url não imprime null', () {
+      final r = run_(conclusion: 'failure')..remove('html_url');
+      expect(problem(json([r])).message, isNot(contains('null')));
+    });
+
     test('JSON malformado → problema, sem lançar', () {
       for (final j in <Object?>[
         null,
@@ -120,6 +146,24 @@ void main() {
       ]) {
         expect(ciVerdict(j, sha), isA<CiProblem>(), reason: '$j');
       }
+    });
+  });
+
+  group('ciWarnings', () {
+    test('total_count maior que o array → aviso em português', () {
+      final w = ciWarnings({
+        'total_count': 150,
+        'workflow_runs': [run_()],
+      });
+      expect(w, hasLength(1));
+      expect(w.single, contains('150'));
+      expect(w.single, contains('per_page=100'));
+    });
+
+    test('total_count igual ou ausente → sem aviso', () {
+      expect(ciWarnings(json([run_()])), isEmpty);
+      expect(ciWarnings({'workflow_runs': <Object?>[]}), isEmpty);
+      expect(ciWarnings('x'), isEmpty);
     });
   });
 
@@ -156,6 +200,19 @@ void main() {
       expect(r.code, 1);
       expect(r.err, contains('failure'));
     });
+
+    test(
+      'total_count > array → aviso no stderr, veredito inalterado',
+      () async {
+        final f = write({
+          'total_count': 9,
+          'workflow_runs': [run_()],
+        });
+        final r = await go(['ci-status', '--runs', f, '--sha', sha]);
+        expect(r.code, 0);
+        expect(r.err, contains('aviso'));
+      },
+    );
 
     test('arquivo inexistente → 1', () async {
       final r = await go([

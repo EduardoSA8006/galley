@@ -244,6 +244,7 @@ int _ciStatus(String runsPath, String sha, {required StringSink err}) {
     err.writeln('$runsPath não é JSON válido: ${e.message}');
     return 1;
   }
+  ciWarnings(json).forEach(err.writeln);
   return switch (ciVerdict(json, sha)) {
     CiOk() => 0,
     CiProblem(:final message) => () {
