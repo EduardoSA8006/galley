@@ -712,4 +712,31 @@ void main() {
       item,
     );
   });
+
+  test('âncoras: tipos públicos', () {
+    final quote = TextQuote('alvo', prefix: 'antes ', suffix: ' depois');
+    final anchor = TextAnchor(
+      start: const DocumentPosition(1, 2, 3, href: 'c1.xhtml'),
+      end: const DocumentPosition(1, 2, 7),
+      quote: quote,
+      progression: 0.5,
+    );
+    final loose = TextAnchor.fromQuote(quote, spineIndex: 1);
+    for (final a in [anchor, loose]) {
+      expect(TextAnchor.fromJson(jsonDecode(jsonEncode(a.toJson()))), a);
+    }
+    expect(anchor.href, 'c1.xhtml');
+    final found = AnchorResolution(
+      anchor: anchor,
+      status: AnchorStatus.exact,
+      start: anchor.start,
+      end: anchor.end,
+    );
+    expect(found.status, AnchorStatus.exact);
+    expect(
+      AnchorResolution(anchor: loose, status: AnchorStatus.notFound).start,
+      isNull,
+    );
+    expect(AnchorStatus.values, hasLength(4));
+  });
 }

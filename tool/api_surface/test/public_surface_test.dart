@@ -59,6 +59,8 @@ const _required = <String>{
   'SearchHit', 'Sentence', 'SentenceReader', 'GalleySearch',
   // Layout
   'ReadingMode', 'PageInsets', 'DocumentPosition',
+  // Âncoras de texto
+  'TextQuote', 'TextAnchor', 'AnchorStatus', 'AnchorResolution',
   // Estilo
   'ReaderPreferences', 'ReaderPreferenceField', 'Preference',
   'PreferencePolicy', 'ReaderTheme', 'ReaderTextAlign',
