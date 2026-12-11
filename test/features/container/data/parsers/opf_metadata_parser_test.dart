@@ -805,6 +805,46 @@ void main() {
       expect(_codes(sink), [DiagnosticCodes.opfVersionInvalid]);
     });
   });
+
+  group('releaseIdentifier', () {
+    test('uid@modified do OPF 3', () {
+      final m = _parse(opf3(), CollectingDiagnosticSink());
+      expect(
+        m.releaseIdentifier,
+        'urn:uuid:12345678-1234-1234-1234-123456789abc@2024-01-01T00:00:00Z',
+      );
+    });
+
+    test('EPUB 2 sem dcterms:modified: null', () {
+      final m = _parse(
+        opf2(),
+        CollectingDiagnosticSink(),
+        version: EpubVersion.epub2,
+      );
+      expect(m.releaseIdentifier, isNull);
+    });
+
+    test('EPUB 2 com dcterms:modified: não nulo (sem checar versão)', () {
+      final m = _parse(
+        opf2(
+          extraMetadata:
+              '<meta property="dcterms:modified">2020-05-05T00:00:00Z</meta>',
+        ),
+        CollectingDiagnosticSink(),
+        version: EpubVersion.epub2,
+      );
+      expect(m.releaseIdentifier, endsWith('@2020-05-05T00:00:00Z'));
+    });
+
+    test('fora do JSON e recalculado no fromJson', () {
+      final m = _parse(opf3(), CollectingDiagnosticSink());
+      expect(m.toJson().containsKey('releaseIdentifier'), isFalse);
+      expect(
+        EpubMetadata.fromJson(m.toJson()).releaseIdentifier,
+        m.releaseIdentifier,
+      );
+    });
+  });
 }
 
 String _opfWith(String extra, {bool includeBaseTitle = true}) {

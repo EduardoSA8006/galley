@@ -265,4 +265,40 @@ void main() {
     expect(() => m.languages.add('x'), throwsUnsupportedError);
     expect(() => m.collections.clear(), throwsUnsupportedError);
   });
+
+  group('releaseIdentifier', () {
+    test('espaços nas pontas saem', () {
+      final m = EpubMetadata(
+        uniqueIdentifier: ' id ',
+        modified: EpubDate(raw: ' 2024-01-01T00:00:00Z '),
+      );
+      expect(m.releaseIdentifier, 'id@2024-01-01T00:00:00Z');
+    });
+
+    test('falta uid, falta modified ou raw em branco: null', () {
+      final d = EpubDate(raw: '2024-01-01T00:00:00Z');
+      expect(EpubMetadata(modified: d).releaseIdentifier, isNull);
+      expect(EpubMetadata(uniqueIdentifier: 'id').releaseIdentifier, isNull);
+      expect(
+        EpubMetadata(
+          uniqueIdentifier: 'id',
+          modified: EpubDate(raw: '  '),
+        ).releaseIdentifier,
+        isNull,
+      );
+      expect(
+        EpubMetadata(uniqueIdentifier: ' ', modified: d).releaseIdentifier,
+        isNull,
+      );
+    });
+
+    test('não entra no == nem no JSON', () {
+      final m = EpubMetadata(
+        uniqueIdentifier: 'id',
+        modified: EpubDate(raw: '2024'),
+      );
+      expect(m.toJson().containsKey('releaseIdentifier'), isFalse);
+      expect(EpubMetadata.fromJson(m.toJson()), m);
+    });
+  });
 }
