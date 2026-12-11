@@ -9,7 +9,8 @@ import 'package:galley/src/features/container/data/zip/zip_entry.dart';
 ZipEntry entry(String name, int crc, int size) => ZipEntry(
   name: name,
   method: 8,
-  compressedSize: size,
+  // Diferente do tamanho descomprimido: usar o campo errado quebra os testes.
+  compressedSize: size ~/ 2 + 1,
   uncompressedSize: size,
   crc32: crc,
   localHeaderOffset: 0,
@@ -18,6 +19,11 @@ ZipEntry entry(String name, int crc, int size) => ZipEntry(
 
 // Calculado por script Python independente (FNV-1a 64 sobre os bytes de D1).
 const _golden = '2bc516e6bca1c0fa';
+
+// Segundo golden, de outro script Python independente (caminho não ASCII e
+// tamanho descomprimido acima de 2^32): `Imagens/ação.jpg` presente (crc
+// 0xDEADBEEF, 5000000000 bytes) e `texto.xhtml` ausente, OPF `<package/>`.
+const _goldenNonAscii = 'd0ac12c3a8371216';
 
 final _opf = Uint8List.fromList(utf8.encode('<package/>'));
 
@@ -55,6 +61,18 @@ void main() {
     expect(
       fp(paths: ['a', 'b'], entries: {'a': entry('a', 0x01020304, 5)}),
       _golden,
+    );
+  });
+
+  test('golden 2: caminho não ASCII e tamanho acima de 2^32', () {
+    expect(
+      fp(
+        paths: ['texto.xhtml', 'Imagens/ação.jpg'],
+        entries: {
+          'Imagens/ação.jpg': entry('Imagens/ação.jpg', 0xDEADBEEF, 5000000000),
+        },
+      ),
+      _goldenNonAscii,
     );
   });
 
