@@ -130,16 +130,45 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
+      # Reexecução depois de uma publicação que deu certo ("Re-run all jobs"):
+      # a versão já está no pub.dev e não pode ser publicada de novo. Nesse
+      # caso os passos seguintes são pulados e o job passa, para o
+      # github-release e o site seguirem. 200 = já publicada; 404 = não;
+      # qualquer outra resposta (ou falha de rede) falha o job, sem adivinhar.
+      - name: A versão já está no pub.dev?
+        id: pubdev
+        env:
+          VERSAO: ${{ needs.verify.outputs.versao }}
+        run: |
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            "https://pub.dev/api/packages/galley/versions/$VERSAO") || status="erro de rede ($?)"
+          case "$status" in
+            200)
+              echo "::notice::galley $VERSAO já está no pub.dev; token e publicação pulados"
+              echo "publicada=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "publicada=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::pub.dev respondeu $status ao consultar galley $VERSAO; não dá para saber se já foi publicada"
+              exit 1
+              ;;
+          esac
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: steps.pubdev.outputs.publicada == 'false'
         with:
           channel: stable
           cache: true
       - name: flutter pub get
+        if: steps.pubdev.outputs.publicada == 'false'
         run: flutter pub get
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: steps.pubdev.outputs.publicada == 'false'
       # Sem PUB_TOKEN o `token add` só avisa e sai com 0; o erro apareceria
       # só no publish, sem a causa. Falha aqui, sem imprimir o token.
       - name: Registrar o token OIDC no pub do Flutter
+        if: steps.pubdev.outputs.publicada == 'false'
         run: |
           if [ -z "${PUB_TOKEN:-}" ]; then
             echo "::error::PUB_TOKEN ausente: o setup-dart não cunhou o token OIDC (falta id-token: write?)"
@@ -147,6 +176,7 @@ jobs:
           fi
           flutter pub token add https://pub.dev --env-var PUB_TOKEN
       - name: flutter pub publish
+        if: steps.pubdev.outputs.publicada == 'false'
         run: flutter pub publish --force
 
   # Ensaio do publish (só no disparo manual): os mesmos passos, sem ambiente

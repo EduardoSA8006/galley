@@ -289,10 +289,8 @@ void main() {
 
     test('publish: só em push, ambiente pub.dev, OIDC, passos em ordem', () {
       expect(needs('publish'), contains('verify'));
-      expect(
-        '${job('publish')['if']}',
-        contains("github.event_name == 'push'"),
-      );
+      // Igualdade exata: um `||` a mais abriria a publicação a outro evento.
+      expect(job('publish')['if'], "github.event_name == 'push'");
       expect(job('publish')['environment'], 'pub.dev');
       expect(perms('publish')['id-token'], 'write');
       expect(
@@ -331,9 +329,57 @@ void main() {
       );
     });
 
+    test('publish: checkout do commit conferido no verify', () {
+      final checkout = _steps(job('publish'))
+          .firstWhere((s) => '${s['uses']}'.startsWith('actions/checkout@'));
+      expect(
+        (checkout['with']! as Map)['ref'],
+        r'${{ needs.verify.outputs.commit }}',
+      );
+    });
+
+    test('publish: versão já no pub.dev pula token e publicação', () {
+      final passos = _steps(job('publish'));
+      final i = passos.indexWhere((s) => s['id'] == 'pubdev');
+      expect(i, isNot(-1));
+      final consulta = passos[i];
+      final r = '${consulta['run']}';
+      expect(
+        r,
+        contains(r'https://pub.dev/api/packages/galley/versions/$VERSAO'),
+      );
+      expect(r, contains('200)'));
+      expect(r, contains('404)'));
+      expect(r, contains('exit 1'));
+      expect(
+        (consulta['env']! as Map)['VERSAO'],
+        r'${{ needs.verify.outputs.versao }}',
+      );
+      final dart = passos.indexWhere(
+        (s) => '${s['uses']}'.startsWith('dart-lang/setup-dart@'),
+      );
+      expect(
+        i < dart,
+        isTrue,
+        reason: 'a consulta vem antes de cunhar o token',
+      );
+      final depois = passos.sublist(i + 1);
+      expect(depois, isNotEmpty);
+      for (final s in depois) {
+        expect(
+          s['if'],
+          "steps.pubdev.outputs.publicada == 'false'",
+          reason: '${s['name'] ?? s['uses']}',
+        );
+      }
+    });
+
     test('publish-ensaio: só no disparo manual, sem ambiente nem token', () {
       expect(needs('publish-ensaio'), contains('verify'));
-      expect('${job('publish-ensaio')['if']}', contains('workflow_dispatch'));
+      expect(
+        job('publish-ensaio')['if'],
+        "github.event_name == 'workflow_dispatch'",
+      );
       expect(job('publish-ensaio').containsKey('environment'), isFalse);
       expect(perms('publish-ensaio').containsKey('id-token'), isFalse);
       final ultimo = _steps(job('publish-ensaio')).last;
@@ -342,7 +388,7 @@ void main() {
     });
 
     test('github-release: depois do publish, só push, contents: write', () {
-      expect(needs('github-release'), contains('publish'));
+      expect(needs('github-release'), containsAll(['verify', 'publish']));
       expect(
         '${job('github-release')['if']}',
         contains("github.event_name == 'push'"),
