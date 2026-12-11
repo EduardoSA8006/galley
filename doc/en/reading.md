@@ -173,3 +173,5 @@ The package does not listen to keys. The app maps the key to the action and repo
 controller.reportInteraction(InteractionKind.key);
 await controller.next();
 ```
+
+The turn then arrives as a `PageChanged` with origin `program`.

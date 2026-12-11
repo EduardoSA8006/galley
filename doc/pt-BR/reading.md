@@ -173,3 +173,5 @@ O pacote não escuta teclas. O app liga a tecla à ação e a relata antes, para
 controller.reportInteraction(InteractionKind.key);
 await controller.next();
 ```
+
+A virada chega então como `PageChanged` com origem `program`.
