@@ -805,6 +805,7 @@ aqui se explica sozinho).
   + `progress` + `updatedAt`/`deviceId`;
   marcações do SP7 = par de posições + `contentFingerprint` + trecho de texto
   (revisto em 2026-12-10, #17: antes era `fileHash`).
+- A impressão `galley-cf1` depende das regras do parser do manifesto (id duplicado fica com o primeiro, href sem resolução sai, fallback sem caixa): mudar essas regras muda a impressão e exige um formato novo (`galley-cf2`).
 
 ## SP7 — Recursos de leitura (7a)
 
