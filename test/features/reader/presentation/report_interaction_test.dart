@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 
 import '../../../support/controller_harness.dart';
@@ -18,8 +21,18 @@ void main() {
       await h.drain();
       final antes = h.state;
       final pagesAntes = h.pageChanges.length;
+      final tree = readerPaginatorOf(h.controller)!.treeOf(0)!;
+      final n = [
+        for (var i = 0; i < tree.nodeCount; i++)
+          if (tree.kindOf(i) == NodeKind.text && tree.textOf(i).length > 4) i,
+      ].first;
+      h.controller.select(DocumentPosition(0, n, 0), DocumentPosition(0, n, 4));
+      await h.drain();
+      final selecao = h.controller.selection.value;
+      expect(selecao, isNotNull, reason: 'pré-condição: há seleção');
       h.controller.reportInteraction(InteractionKind.key);
       await h.drain();
+      expect(h.controller.selection.value, selecao);
       expect(_kinds(h), [InteractionKind.key]);
       expect(h.state, antes);
       expect(h.pageChanges, hasLength(pagesAntes));
@@ -67,18 +80,21 @@ void main() {
       expect(h.events, isEmpty);
     });
 
-    test('open em curso, antes da sessão existir: não lança e não emite',
-        () async {
-      final book = await readerBook(chapters: 3, linesPerChapter: 100);
-      final h = ControllerHarness();
-      addTearDown(h.close);
-      h.controller.engineAttach(448, 624);
-      final f = h.controller.open(book);
-      h.controller.reportInteraction(InteractionKind.key);
-      expect(_kinds(h), isEmpty);
-      await h.untilReady();
-      await f;
-    });
+    test(
+      'open em curso, antes da sessão existir: não lança e não emite',
+      () async {
+        final book = await readerBook(chapters: 3, linesPerChapter: 100);
+        final h = ControllerHarness();
+        addTearDown(h.close);
+        h.controller.engineAttach(448, 624);
+        final f = h.controller.open(book);
+        h.controller.reportInteraction(InteractionKind.key);
+        await h.untilReady();
+        await f;
+        await h.drain();
+        expect(_kinds(h), isEmpty);
+      },
+    );
 
     test('livro falho (ReaderFailed): não emite', () async {
       final book = await readerBook(chapters: 6, linesPerChapter: 100);

@@ -443,6 +443,7 @@ void main() {
     final sub = controller.events.listen(interactions.add);
     controller.reportInteraction(InteractionKind.key);
     await tester.pump();
+    // O future do cancel, na zona raiz, trava sob o tempo falso do testWidgets.
     unawaited(sub.cancel());
     expect(interactions, [
       isA<ReaderInteraction>().having(
