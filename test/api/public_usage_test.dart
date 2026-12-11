@@ -267,6 +267,8 @@ void main() {
     expect(selection.text, 'abc');
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');
+    expect(InteractionKind.speech.name, 'speech');
+    expect(InteractionKind.key.name, 'key');
   });
 
   testWidgets('GalleyNoteView só pela API pública: sem livro aberto, o '
@@ -437,6 +439,19 @@ void main() {
     );
     expect(controller.value.page, 1);
     controller.clearSpoken();
+    final interactions = <ReaderEvent>[];
+    final sub = controller.events.listen(interactions.add);
+    controller.reportInteraction(InteractionKind.key);
+    await tester.pump();
+    // O future do cancel, na zona raiz, trava sob o tempo falso do testWidgets.
+    unawaited(sub.cancel());
+    expect(interactions, [
+      isA<ReaderInteraction>().having(
+        (e) => e.kind,
+        'kind',
+        InteractionKind.key,
+      ),
+    ]);
     await tester.runAsync(reader.dispose);
     expect(await tester.runAsync(reader.next), isNull);
 
