@@ -403,6 +403,21 @@ void main() {
       'um\nci',
     );
     expect(_outOfText(r.h), hasLength(1));
+    // As duas pontas no aside oculto: um aviso só para a chamada.
+    expect(
+      await between(
+        DocumentPosition(0, oculto, 1),
+        DocumentPosition(0, oculto, 6),
+      ),
+      '',
+    );
+    expect(_outOfText(r.h), hasLength(2));
+    // Pontas invertidas e no texto: trocar não é corte, sem aviso.
+    expect(
+      await between(DocumentPosition(0, tres, 4), DocumentPosition(0, um, 0)),
+      'Um dois três',
+    );
+    expect(_outOfText(r.h), hasLength(2));
     await _close(tester, r.h);
   });
 

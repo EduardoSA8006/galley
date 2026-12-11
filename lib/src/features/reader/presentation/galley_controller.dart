@@ -884,10 +884,10 @@ class GalleyController extends ChangeNotifier
   /// can check the passage of a saved highlight. Asks the worker for the
   /// chapter text if it is not yet in the main isolate.
   ///
-  /// An end that does not fall on visible text (hidden content, a node past
-  /// the end of the chapter) is moved to the nearest visible point, and the
-  /// call reports a `reading.positionOutOfText` warning to the diagnostics
-  /// sink, once per call.
+  /// Either position, when it does not fall on visible text (hidden
+  /// content, a node past the end of the chapter), is moved to the nearest
+  /// visible point, and the call reports a `reading.positionOutOfText`
+  /// warning to the diagnostics sink, once per call.
   ///
   /// - [start] and [end] in different chapters: throws [ArgumentError] right
   ///   at the call (a range never crosses chapters).
@@ -999,10 +999,10 @@ class GalleyController extends ChangeNotifier
   /// approximate place of the start in the book. The returned positions
   /// carry the chapter href.
   ///
-  /// A range lives in one chapter: if [end] is in a later chapter than
-  /// [start], it is cut at the end of the chapter of [start], as with
-  /// highlights. Ends on hidden content are moved to the nearest visible
-  /// text, without a diagnostic.
+  /// A range lives in one chapter: when the two positions are in different
+  /// chapters, the later of the two positions is cut at the end of the
+  /// earlier one's chapter, as with highlights. Ends on hidden content are
+  /// moved to the nearest visible text, without a diagnostic.
   ///
   /// - [start] in a chapter outside the spine: throws [ArgumentError] right
   ///   at the call.
@@ -1063,6 +1063,10 @@ class GalleyController extends ChangeNotifier
   /// is the start of the next paragraph, and the text has `n - 1`. Stops at
   /// the end of the book. The result carries the chapter href.
   ///
+  /// The result never ends inside a character: when the count stops
+  /// between the two halves of a character outside the Basic Multilingual
+  /// Plane (an emoji, for example), the whole character is included.
+  ///
   /// - [length] negative, or [start] in a chapter outside the spine:
   ///   throws [ArgumentError] right at the call.
   /// - Controller disposed or book closed, before or during the call: fails
@@ -1099,7 +1103,16 @@ class GalleyController extends ChangeNotifier
         return text.positionAt(at).withHref(items[text.spine].item.path);
       }
       while (at < s.length) {
-        if (s.codeUnitAt(at++) != 0xFFFC && --left == 0) {
+        final c = s.codeUnitAt(at++);
+        if (c != 0xFFFC && --left == 0) {
+          // Não termina no meio de um par substituto: a metade baixa entra.
+          if (c >= 0xD800 &&
+              c <= 0xDBFF &&
+              at < s.length &&
+              s.codeUnitAt(at) >= 0xDC00 &&
+              s.codeUnitAt(at) <= 0xDFFF) {
+            at++;
+          }
           return text.endPositionAt(at).withHref(items[text.spine].item.path);
         }
       }

@@ -7,8 +7,13 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
+import 'package:galley/src/features/reading/data/fold_table_data.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
@@ -63,6 +68,41 @@ DocumentPosition _after(ReadingText t, String needle) {
   return t.endPositionAt(i + needle.length);
 }
 
+/// [anchor] casado de volta no texto do capítulo dele com `matchQuotes`:
+/// a conferência das posições salvas tem de dar `exact` nas mesmas
+/// posições.
+Future<void> _roundTrip(ControllerHarness h, TextAnchor anchor) async {
+  final t = await _text(h, anchor.spineIndex!);
+  final m = matchQuotes(
+    t,
+    (folded) => normalizeForQuote(
+      t.text,
+      kFoldTable,
+      foldCase: folded,
+      foldDiacritics: folded,
+    ),
+    [QuoteQuery(anchor.quote, start: anchor.start, end: anchor.end)],
+    table: kFoldTable,
+  ).single;
+  expect(m, isNotNull);
+  expect(m!.exact, isTrue, reason: '$anchor');
+  expect(m.start, anchor.start);
+  expect(m.end, anchor.end);
+}
+
+/// O leitor aberto e depois falho (`ReaderFailed`), como no teste do
+/// `reportInteraction`.
+Future<ControllerHarness> _failed() async {
+  final h = await _open();
+  h.inners.single.crashForTest();
+  await h.settle();
+  h.inners.single.crashForTest();
+  await h.settle();
+  await h.drain();
+  expect(h.state.status, isA<ReaderFailed>());
+  return h;
+}
+
 void main() {
   group('anchorBetween', () {
     test('anchorBetween.quote.exact == textBetween', () async {
@@ -102,7 +142,7 @@ void main() {
       );
       expect(zeta.quote.prefix, hasLength(32));
       expect(zeta.quote.prefix, endsWith('contexto.\nÉpsilon '));
-      expect(zeta.quote.prefix, isNot(contains('￼')));
+      expect(zeta.quote.prefix, isNot(contains('\uFFFC')));
       expect(zeta.quote.suffix, hasLength(32));
       expect(zeta.quote.suffix, startsWith(' eta.\nTeta'));
       final tau = await h.controller.anchorBetween(
@@ -161,7 +201,7 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
       // Só a imagem (U+FFFC) e o espaço antes dela: sem texto.
-      final img = t.text.indexOf('￼');
+      final img = t.text.indexOf('\uFFFC');
       await expectLater(
         h.controller.anchorBetween(
           t.positionAt(img - 1),
@@ -177,6 +217,52 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('ida e volta: anchorBetween casa exact com matchQuotes nas mesmas '
+        'posições', () async {
+      final h = await _open();
+      final t0 = await _text(h, 0);
+      final t1 = await _text(h, 1);
+      final tree = readerPaginatorOf(h.controller)!.treeOf(0)!;
+      var aside = -1;
+      for (var n = 0; n < tree.nodeCount; n++) {
+        if (tree.kindOf(n) == NodeKind.text &&
+            tree.textOf(n).startsWith('oculto')) {
+          aside = n;
+        }
+      }
+      expect(aside, isNot(-1));
+      final cases = <String, (DocumentPosition, DocumentPosition)>{
+        'simples': (_at(t0, 'beta'), _after(t0, 'delta')),
+        'fim cortado no capítulo (D2)': (_at(t0, 'Teta'), _at(t1, 'dois')),
+        'início oculto': (DocumentPosition(0, aside, 2), _after(t0, 'lambda')),
+        'sobre a imagem em linha': (_at(t0, 'Épsilon'), _after(t0, 'zeta')),
+        'fim logo depois de quebra de bloco': (
+          _at(t0, 'contexto'),
+          _at(t0, 'Épsilon'),
+        ),
+      };
+      for (final MapEntry(key: name, value: (a, b)) in cases.entries) {
+        final anchor = await h.controller.anchorBetween(a, b);
+        expect(anchor.quote.exact, isNotEmpty, reason: name);
+        await _roundTrip(h, anchor);
+      }
+    });
+
+    test(
+      'leitor falho: falha com o erro do ReaderFailed, como o search',
+      () async {
+        final h = await _failed();
+        final error = (h.state.status as ReaderFailed).error;
+        await expectLater(
+          h.controller.anchorBetween(
+            const DocumentPosition(0, 0, 0),
+            const DocumentPosition(0, 9, 0),
+          ),
+          throwsA(same(error)),
+        );
+      },
+    );
 
     test('livro fechado no meio → BookClosedException', () async {
       final h = await _open(chapters: 12);
@@ -295,6 +381,50 @@ void main() {
         await h.controller.positionAfter(DocumentPosition(0, aside, 2), 0),
         t.positionAt(hidden),
       );
+    });
+
+    test(
+      'nunca termina no meio de um caractere: par substituto inteiro',
+      () async {
+        final h = await _open();
+        final t2 = await _text(h, 2);
+        final start = _at(t2, '😀');
+        final end = await h.controller.positionAfter(start, 1);
+        expect(end, _after(t2, '😀'));
+        expect(await h.controller.textBetween(start, end), '😀');
+        // A unidade baixa conta: 2 também fecha o emoji, 3 pega um `a`.
+        expect(await h.controller.positionAfter(start, 2), end);
+        expect(
+          await h.controller.textBetween(
+            start,
+            await h.controller.positionAfter(start, 3),
+          ),
+          '😀a',
+        );
+      },
+    );
+
+    test(
+      'leitor falho: falha com o erro do ReaderFailed, como o search',
+      () async {
+        final h = await _failed();
+        final error = (h.state.status as ReaderFailed).error;
+        await expectLater(
+          h.controller.positionAfter(const DocumentPosition(0, 0, 0), 3),
+          throwsA(same(error)),
+        );
+      },
+    );
+
+    test('livro fechado durante a chamada → BookClosedException', () async {
+      final h = await _open(chapters: 12);
+      expect(h.engine.readings!.peek(3), isNull);
+      final pending = h.controller.positionAfter(
+        const DocumentPosition(3, 0, 0),
+        5,
+      );
+      h.controller.dispose();
+      await expectLater(pending, throwsA(isA<BookClosedException>()));
     });
 
     test('livro fechado → BookClosedException', () async {
