@@ -575,8 +575,9 @@ typedef _Package = ({
 
 /// Impressão do conteúdo (`galley-cf1`): a única montagem, usada pelo livro
 /// aberto e pelo resumo, para os dois nunca divergirem. Os itens vão na ordem
-/// do manifest; a entrada de cada um é a mesma que `resource()` acha, mas sem reportar diagnóstico de
-/// caixa: o getter preguiçoso não pode criar diagnóstico depois da abertura.
+/// do manifest; a entrada de cada um é a mesma que `resource()` acha, mas sem
+/// reportar diagnóstico de caixa: o getter preguiçoso não pode criar
+/// diagnóstico depois da abertura.
 String _fingerprintOf(ZipArchive zip, ZipEntry opfEntry, OpfDocument opf) =>
     computeContentFingerprint(
       opfEntry: opfEntry,

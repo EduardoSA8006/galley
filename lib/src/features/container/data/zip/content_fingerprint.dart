@@ -14,7 +14,9 @@
 // passa pelo hash. Os caminhos e a ordem continuam cobertos pelo OPF:
 // renomear um item ou reordenar o manifest muda os bytes do OPF e, com eles,
 // o CRC-32 dele. A identidade do OPF fica no nível do CRC-32 + tamanho, a
-// mesma dos itens. A ordem é a do documento (`OpfDocument.manifest`).
+// mesma dos itens. A ordem e a contagem dos itens são as dos itens que o
+// parser do OPF aceita (`OpfDocument.manifest`): id repetido mantém o
+// primeiro, e href que não resolve é descartado.
 //
 // O formato é estável: impressões gravadas pelos apps dependem dele. Mudar
 // qualquer coisa aqui exige um campo novo (`galley-cf2`), nunca editar este.

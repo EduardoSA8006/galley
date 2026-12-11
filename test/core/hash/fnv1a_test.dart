@@ -38,4 +38,12 @@ void main() {
     final b = Fnv1a64()..addBytes(List.filled(8, 0xFF));
     expect(a.toHex(), b.toHex());
   });
+
+  test('Fnv1a64: addBytes usa só os 8 bits baixos de cada valor', () {
+    final a = Fnv1a64()..addBytes([0x161, -1]);
+    final b = Fnv1a64()
+      ..addByte(0x61)
+      ..addByte(0xFF);
+    expect(a.toHex(), b.toHex());
+  });
 }
