@@ -46,6 +46,15 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   incorporados); falta o Commit-Queue. O contorno continua até o mínimo do
   Flutter incluir a correção.
 
+## Esteira de lançamento
+
+- **Pré-lançamentos automatizados** (`-dev`, `-beta.N`): não são objetivo da
+  esteira (o gatilho é só `vX.Y.Z`). Retomar se um pré-lançamento passar a ser
+  necessário.
+- **Trocar o job `publish` pelo workflow oficial** `dart-lang/setup-dart/.github/workflows/publish.yml`
+  caso ele passe a empacotar com o Flutter (hoje só cobre pacotes Dart; por isso
+  o `release.yml` usa `setup-dart` + `flutter-action`).
+
 ## Benchmark
 
 - **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
