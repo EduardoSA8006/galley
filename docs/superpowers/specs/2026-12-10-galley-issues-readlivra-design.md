@@ -125,6 +125,8 @@ O PR vai trazer a medição do `readInfo` antes e depois em três livros reais: 
 
 Anotado também que editar os metadados muda a impressão, e que o readlivra aceita isso porque passa pela re-ancoragem da #18.
 
+Revisto em 2026-12-11: `galley-cf1` usa só metadados do zip (CRC-32 + tamanho do OPF e de cada item do manifesto, na ordem do manifesto), por custo; ver o PR.
+
 ## #18 — Âncoras por texto (TextQuote) e re-ancoragem de posições/marcações, com import/export de Locator Readium e Web Annotation
 
 

@@ -141,7 +141,7 @@ Future<DirectChapter> directChapter(
   }
   final context = BookStyleContext(
     resolve: (p) => css[p],
-    bookKey: '${book.metadata.uniqueIdentifier}|${book.packagePath}',
+    bookKey: book.contentFingerprint,
   );
   final document = await parseDocument(book, book.spine.items[spine].item.path);
   final matched = matchDocument(context, document, environment);

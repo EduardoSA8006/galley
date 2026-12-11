@@ -208,6 +208,43 @@ void main() {
     },
   );
 
+  test('Isolate.run(readInfo) devolve contentFingerprint', () async {
+    final dir = await Directory.systemTemp.createTemp('galley_info_cf');
+    addTearDown(() => dir.delete(recursive: true));
+    final bytes = misfitEpub();
+    final path = '${dir.path}/misfit.epub';
+    await File(path).writeAsBytes(bytes);
+
+    final remote = await Isolate.run(() => EpubBook.readInfo(path));
+    final local = await EpubBook.readInfoFromBytes(bytes);
+    expect(remote.contentFingerprint, matches(RegExp(r'^[0-9a-f]{16}$')));
+    expect(remote.contentFingerprint, local.contentFingerprint);
+  });
+
+  test('== e hashCode consideram contentFingerprint; toString o mostra', () {
+    final base = EpubInfo(
+      metadata: EpubMetadata(titles: [EpubTitle(text: 'T')]),
+      version: EpubVersion.epub3,
+      rendition: const EpubRendition(),
+      direction: PageProgressionDirection.ltr,
+      drmProtected: false,
+      contentFingerprint: '0123456789abcdef',
+    );
+    EpubInfo with_(String? fp) => EpubInfo(
+      metadata: base.metadata,
+      version: base.version,
+      rendition: base.rendition,
+      direction: base.direction,
+      drmProtected: false,
+      contentFingerprint: fp,
+    );
+    expect(with_('0123456789abcdef'), base);
+    expect(with_('0123456789abcdef').hashCode, base.hashCode);
+    expect(with_('fedcba9876543210'), isNot(base));
+    expect(with_(null), isNot(base));
+    expect(base.toString(), contains('0123456789abcdef'));
+  });
+
   test('book.info: resumo do livro aberto', () async {
     final book = await _open(misfitEpub());
     final info = book.info;

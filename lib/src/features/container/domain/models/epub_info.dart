@@ -18,8 +18,10 @@ import 'spine.dart';
 ///
 /// The JSON form ([toJson]/[EpubInfo.fromJson]) is meant for caching the
 /// summary. Do not use `metadata.uniqueIdentifier` as the key of a book in
-/// your storage: books often share or omit it. Key books by a hash of the
-/// `.epub` file instead (for example SHA-256 of its bytes).
+/// your storage: books often share or omit it. Use [contentFingerprint] to
+/// recognize the same content across copies of the file; if you need file
+/// integrity instead, key books by a hash of the `.epub` file (for example
+/// SHA-256 of its bytes).
 @immutable
 final class EpubInfo {
   /// Creates the summary; [diagnostics] is copied into an unmodifiable list.
@@ -31,6 +33,7 @@ final class EpubInfo {
     this.cover,
     this.coverImage,
     required this.drmProtected,
+    this.contentFingerprint,
     List<Diagnostic> diagnostics = const [],
   }) : diagnostics = List.unmodifiable(diagnostics);
 
@@ -66,6 +69,15 @@ final class EpubInfo {
   /// but the cover is not read.
   final bool drmProtected;
 
+  /// The same value as `EpubBook.contentFingerprint`: 16 lowercase hex digits
+  /// that identify the content of the book (package document plus manifest
+  /// resources), not the file. Repacking keeps it; changing any manifest
+  /// resource or the package document changes it. Not cryptographic.
+  ///
+  /// `null` only when the summary was read from JSON written before this
+  /// field existed.
+  final String? contentFingerprint;
+
   /// The diagnostics collected at read time; excluded from the JSON and from
   /// `==`.
   final List<Diagnostic> diagnostics;
@@ -85,16 +97,25 @@ final class EpubInfo {
       other.rendition == rendition &&
       other.direction == direction &&
       other.cover == cover &&
-      other.drmProtected == drmProtected;
+      other.drmProtected == drmProtected &&
+      other.contentFingerprint == contentFingerprint;
 
   @override
-  int get hashCode =>
-      Object.hash(metadata, version, rendition, direction, cover, drmProtected);
+  int get hashCode => Object.hash(
+    metadata,
+    version,
+    rendition,
+    direction,
+    cover,
+    drmProtected,
+    contentFingerprint,
+  );
 
   @override
   String toString() =>
       'EpubInfo(title: ${metadata.title}, version: $version, '
       'rendition: $rendition, direction: $direction, cover: $cover, '
       'coverImage: $coverImage, drmProtected: $drmProtected, '
+      'contentFingerprint: $contentFingerprint, '
       '${diagnostics.length} diagnósticos)';
 }

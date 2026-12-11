@@ -105,8 +105,10 @@ final class EpubMetadata {
   /// The value of the identifier that `unique-identifier` points to.
   ///
   /// Do not use it as the key of a book in your storage: different books can
-  /// share it and some omit it. Key books by a hash of the `.epub` file
-  /// instead (for example SHA-256 of its bytes).
+  /// share it, some omit it, and it stays the same across editions. Key
+  /// books, and anything cached per edition, by `EpubBook.contentFingerprint`
+  /// instead. A hash of the `.epub` file (for example SHA-256 of its bytes)
+  /// remains a fine alternative when you need file integrity.
   final String? uniqueIdentifier;
 
   /// The publishers (`dc:publisher`).
@@ -201,6 +203,24 @@ final class EpubMetadata {
       .where((i) => i.isValidIsbn)
       .firstOrNull
       ?.normalized;
+
+  /// A view: the EPUB 3 Release Identifier, which names one published
+  /// version of a book: [uniqueIdentifier], an `@`, then the
+  /// `dcterms:modified` text of [modified], each trimmed.
+  ///
+  /// `null` when either part is missing or blank. It is derived, so it is
+  /// not part of the JSON or of `==`.
+  ///
+  /// EPUB 3.0.1 and 3.2 define this term (section 4.1.2); EPUB 3.3 dropped
+  /// it but still requires `dcterms:modified`, so Galley keeps the view.
+  /// Galley does not check the EPUB version: it is `null` only when the
+  /// parts are missing.
+  late final String? releaseIdentifier = () {
+    final uid = uniqueIdentifier?.trim();
+    final mod = modified?.raw.trim();
+    if (uid == null || uid.isEmpty || mod == null || mod.isEmpty) return null;
+    return '$uid@$mod';
+  }();
 
   /// The synopsis as plain text, without markup; computed on first access.
   ///

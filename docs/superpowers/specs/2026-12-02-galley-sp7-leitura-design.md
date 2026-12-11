@@ -139,6 +139,8 @@ Se o toque virar arraste, o usuário passa a controlar a página a partir de ond
 
 **Modelo [U]/[C]:** a marcação persistida pelo app é par de posições + `fileHash` + trecho de texto; o Galley não calcula `fileHash` (o app já tem o arquivo) **[A]**. O que o Galley recebe:
 
+> Revisto em 2026-12-10 (#17): o Galley passou a fornecer `contentFingerprint` (`EpubBook`/`EpubInfo`); o `fileHash` fica opcional, para quem precisa de integridade do arquivo.
+
 ```dart
 controller.highlights = [
   Highlight(id: 'h1', start: a, end: b, style: const HighlightStyle.background(0x66FFEB3B)),

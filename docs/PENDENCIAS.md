@@ -503,6 +503,8 @@ aqui se explica sozinho).
   app pode fornecer a sua pelo ponto de extensão de `transition`.
 - **Cache de layout em disco** fora do SP6 (chamada 6 do spec). Se vier:
   chave de 64 bits e versão do motor (ver SP5, "Texto e medidor").
+  Revisto em 2026-12-10 (#17): a parte "livro" da chave seria a
+  `contentFingerprint`.
 - **Itens `linear="no"` do spine** são lidos na ordem do spine, sem
   tratamento especial. Decidir com livro real (capítulos fora da ordem de
   leitura).
@@ -799,8 +801,11 @@ aqui se explica sozinho).
     o segundo formato existir; até lá continua "EPUB".
 - O Galley não persiste a posição: entrega `DocumentPosition` (JSON v1,
   independente do layout) e o app salva. Recomendação ao readlivra: `bookId`
-  + `fileHash`/edição + JSON da posição + `progress` + `updatedAt`/`deviceId`;
-  marcações do SP7 = par de posições + `fileHash` + trecho de texto.
+  + `contentFingerprint` (hash do arquivo opcional) + JSON da posição
+  + `progress` + `updatedAt`/`deviceId`;
+  marcações do SP7 = par de posições + `contentFingerprint` + trecho de texto
+  (revisto em 2026-12-10, #17: antes era `fileHash`).
+- A impressão `galley-cf1` depende das regras do parser do manifesto (id duplicado fica com o primeiro, href sem resolução sai, fallback sem caixa): mudar essas regras muda a impressão e exige um formato novo (`galley-cf2`).
 
 ## SP7 — Recursos de leitura (7a)
 

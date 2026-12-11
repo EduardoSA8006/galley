@@ -36,14 +36,16 @@ const _cover = EpubCover(
   pagePath: 'OEBPS/wrap0000.xhtml',
 );
 
-EpubInfo _info({EpubCover? cover = _cover}) => EpubInfo(
-  metadata: EpubMetadata(titles: [EpubTitle(text: 'Título B')]),
-  version: EpubVersion.epub2,
-  rendition: const EpubRendition(layout: RenditionLayout.prePaginated),
-  direction: PageProgressionDirection.rtl,
-  cover: cover,
-  drmProtected: true,
-);
+EpubInfo _info({EpubCover? cover = _cover, String? contentFingerprint}) =>
+    EpubInfo(
+      metadata: EpubMetadata(titles: [EpubTitle(text: 'Título B')]),
+      version: EpubVersion.epub2,
+      rendition: const EpubRendition(layout: RenditionLayout.prePaginated),
+      direction: PageProgressionDirection.rtl,
+      cover: cover,
+      drmProtected: true,
+      contentFingerprint: contentFingerprint,
+    );
 
 const _goldenPath = 'test/features/container/domain/json/info_v1.json';
 
@@ -227,6 +229,46 @@ void main() {
     expect(b, a);
     expect(b.hashCode, a.hashCode);
     expect(_info(cover: null), isNot(a));
+  });
+
+  group('contentFingerprint', () {
+    test('ida e volta', () {
+      final x = _info(contentFingerprint: '0123456789abcdef');
+      expect(EpubInfo.fromJson(_wire(x.toJson())), x);
+      expect(x.toJson()['contentFingerprint'], '0123456789abcdef');
+    });
+
+    test('sem o campo, toJson não tem a chave', () {
+      expect(_info().toJson().containsKey('contentFingerprint'), isFalse);
+    });
+
+    test('dourado v1 antigo sem a chave → null', () {
+      final info = EpubInfo.fromJson(
+        jsonDecode(File(_goldenPath).readAsStringSync())
+            as Map<String, Object?>,
+      );
+      expect(info.contentFingerprint, isNull);
+    });
+
+    test('não string → FormatException; null explícito → null', () {
+      final json = _info().toJson();
+      expect(
+        () => EpubInfo.fromJson({...json, 'contentFingerprint': 42}),
+        _formatError('contentFingerprint'),
+      );
+      expect(
+        () => EpubInfo.fromJson({
+          ...json,
+          'contentFingerprint': <String, Object?>{},
+        }),
+        _formatError('contentFingerprint'),
+      );
+      expect(
+        EpubInfo.fromJson({...json, 'contentFingerprint': null})
+            .contentFingerprint,
+        isNull,
+      );
+    });
   });
 
   group('erros', () {

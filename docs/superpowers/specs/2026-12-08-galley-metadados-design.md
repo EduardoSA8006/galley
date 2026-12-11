@@ -30,6 +30,7 @@ Os metadados precisam entrar na **superfície estável da beta 0.1.0** **[U]**. 
 - **Layout fixo do EPUB 2** (`meta name="fixed-layout"`, `com.apple.ibooks.display-options.xml`) **[R]**: detectá-lo muda o leitor, não só a página; vai para `PENDENCIAS.md`.
 - **Redimensionar ou decodificar a capa:** o Galley entrega bytes, tipo e dimensões do cabeçalho; miniatura e cache ficam no app (`ResizeImage`/`cacheWidth`; decisão do SP1, decodificação exige `dart:ui` no raiz).
 - **Chave de identidade do livro para o banco:** nem `uniqueIdentifier` nem ISBN servem (UUIDs do Calibre mudam, identificadores se repetem). A documentação recomenda o hash do arquivo, calculado pelo app.
+  Revisto em 2026-12-10 (#17): `contentFingerprint` é a identidade de conteúdo da edição; não deduplica a estante e não é chave primária obrigatória.
 - **Editar ou gravar metadados** no EPUB.
 - **Landmarks do nav na cascata da capa** **[R]** (§8.4).
 - `se:long-description` como campo próprio: fica em `meta`.
