@@ -23,7 +23,7 @@ Future<({int code, String out, String err})> verify(
   final code = await runRelease(
     [
       'verify',
-      if (withRepo) ...['--repo', repo.path, '--main', 'main'],
+      if (withRepo) ...['--repo', repo.path, '--main', 'refs/heads/main'],
       ...args,
     ],
     out: out,
@@ -88,7 +88,7 @@ void main() {
       git(repo, ['checkout', '-q', 'main']);
       final r = await verify(['--tag', 'v0.2.0']);
       expect(r.code, 1);
-      expect(r.err, contains('não está contido em main'));
+      expect(r.err, contains('não está contido em refs/heads/main'));
     });
 
     test('--main desconhecido → 1', () async {
@@ -103,13 +103,35 @@ void main() {
           '--tag',
           'v0.2.0',
           '--main',
-          'origin/main',
+          'refs/remotes/origin/main',
         ],
         out: out,
         err: err,
       );
       expect(code, 1);
-      expect(err.toString(), contains('origin/main'));
+      expect(err.toString(), contains('refs/remotes/origin/main'));
+    });
+
+    test('tag chamada origin/main fora da main não passa o portão', () async {
+      // Main real (remote-tracking) no commit inicial; a tag v0.2.0 e uma tag
+      // `origin/main` apontam para um commit lateral, fora da main.
+      git(repo, ['update-ref', 'refs/remotes/origin/main', head]);
+      git(repo, ['checkout', '-q', '-b', 'lateral']);
+      commitFiles();
+      gitCommitAll(repo, 'lateral');
+      git(repo, ['tag', 'v0.2.0']);
+      git(repo, ['tag', 'origin/main']);
+      git(repo, ['checkout', '-q', 'main']);
+      final out = StringBuffer();
+      final err = StringBuffer();
+      // Sem --main: vale o padrão, que não pode ser o nome curto.
+      final code = await runRelease(
+        ['verify', '--repo', repo.path, '--tag', 'v0.2.0'],
+        out: out,
+        err: err,
+      );
+      expect(code, 1, reason: out.toString());
+      expect(err.toString(), contains('refs/remotes/origin/main'));
     });
 
     test(
@@ -151,7 +173,7 @@ void main() {
       git(repo, ['checkout', '-q', 'main']);
       final r = await verify(['--tag', 'v0.3.0']);
       expect(r.code, 1);
-      expect(r.err, contains('não está contido em main'));
+      expect(r.err, contains('não está contido em refs/heads/main'));
       expect(r.err, contains('0.3.0'));
       expect(r.err, contains('CHANGELOG'));
     });

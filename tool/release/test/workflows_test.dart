@@ -212,7 +212,16 @@ void main() {
       );
       expect(conferir, greaterThan(checkout));
       final run = '${passos[conferir]['run']}';
-      expect(run, contains('origin/main'));
+      expect(
+        run,
+        contains(r'git fetch --no-tags origin "+refs/heads/main:$MAIN_REF"'),
+      );
+      expect(run, contains(r'merge-base --is-ancestor "$sha" "$MAIN_REF"'));
+      expect(
+        (passos[conferir]['env']! as Map)['MAIN_REF'],
+        'refs/remotes/origin/main',
+      );
+      expect(run, isNot(contains('origin/main')));
       expect(run, contains('::error::'));
       expect(run, contains('exit 1'));
       expect(run, isNot(contains(r'${{')));
@@ -317,6 +326,20 @@ void main() {
       );
       final saidas = job('verify')['outputs']! as Map;
       expect(saidas.keys, containsAll(['tag', 'versao', 'commit', 'ultima']));
+    });
+
+    test('verify: main por ref totalmente qualificada, buscada antes', () {
+      final passo = _steps(job('verify'))
+          .firstWhere((s) => '${s['run']}'.contains('release verify'));
+      final r = '${passo['run']}';
+      expect((passo['env']! as Map)['MAIN_REF'], 'refs/remotes/origin/main');
+      expect(
+        r,
+        contains(r'fetch --no-tags origin "+refs/heads/main:$MAIN_REF"'),
+      );
+      expect(r, contains(r'--main "$MAIN_REF"'));
+      expect(r.indexOf('fetch'), lessThan(r.indexOf('release verify')));
+      expect(r, isNot(contains(RegExp(r'(?<!remotes/)origin/main'))));
     });
 
     test('verify: saídas lidas do arquivo --output, não do stdout', () {

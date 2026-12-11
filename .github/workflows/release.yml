@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # `pacote/`: a tag, com histórico completo (tags e `origin/main`), para
+      # `pacote/`: a tag, com histórico completo (tags), para
       # o `verify` descascar a tag, comparar com a `main` e achar a última.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,9 +75,12 @@ jobs:
       - name: release verify
         id: verify
         working-directory: tool/release
+        env:
+          MAIN_REF: refs/remotes/origin/main
         run: |
+          git -C ../../pacote fetch --no-tags origin "+refs/heads/main:$MAIN_REF"
           dart run release verify --repo ../../pacote --tag "$TAG" \
-            --main origin/main --output "$RUNNER_TEMP/verify.txt"
+            --main "$MAIN_REF" --output "$RUNNER_TEMP/verify.txt"
           grep -E '^(versao|commit|ultima)=' "$RUNNER_TEMP/verify.txt" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       # O `ci.yml` do push na `main` desse commit tem de ter terminado com

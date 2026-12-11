@@ -23,7 +23,8 @@ uso: dart run release check [--repo <dir>]
   verify           confere tag, versão, CHANGELOG, ancestralidade e se é a
                    última versão; imprime versao=, commit=, ultima=
   --tag <tag>      tag de lançamento (vX.Y.Z)
-  --main <ref>     ref da main (padrão: origin/main)
+  --main <ref>     ref da main totalmente qualificada
+                   (padrão: refs/remotes/origin/main)
   ci-status        confere o CI do commit na resposta da API (--runs, --sha)
 
 Saída: 0 = ok, 1 = problemas, 64 = uso errado.''';
@@ -64,6 +65,15 @@ Future<int> runRelease(
       case '--main' when command == 'verify':
         mainRef = value();
         if (mainRef == null) return _badUsage(err, '--main pede uma ref');
+        // Nome curto (`origin/main`) é ambíguo: uma tag ou branch com esse
+        // nome o sobrepõe e burlaria a conferência de ancestralidade.
+        if (!mainRef.startsWith('refs/')) {
+          return _badUsage(
+            err,
+            '--main pede uma ref totalmente qualificada (refs/...), '
+            'não "$mainRef": nome curto é ambíguo com tags e branches',
+          );
+        }
       case '--runs' when command == 'ci-status':
         runs = value();
         if (runs == null) return _badUsage(err, '--runs pede um arquivo');
@@ -83,7 +93,7 @@ Future<int> runRelease(
     return _verify(
       Directory(repoPath),
       tag,
-      mainRef ?? 'origin/main',
+      mainRef ?? 'refs/remotes/origin/main',
       output,
       out: out,
       err: err,

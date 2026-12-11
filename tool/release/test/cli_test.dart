@@ -69,6 +69,25 @@ void main() {
     });
   });
 
+  group('verify --main', () {
+    test('ref curta (não qualificada) → 64 e mensagem em português', () async {
+      for (final curta in ['origin/main', 'main']) {
+        final r = await run([
+          'verify',
+          '--repo',
+          repo.path,
+          '--tag',
+          'v0.2.0',
+          '--main',
+          curta,
+        ]);
+        expect(r.code, 64, reason: curta);
+        expect(r.err, contains('refs/'));
+        expect(r.err, contains('--main'));
+      }
+    });
+  });
+
   group('notes', () {
     setUp(
       () => setUpRepo(

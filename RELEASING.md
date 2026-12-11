@@ -88,7 +88,7 @@ gh workflow run site.yml --ref main -f ref=<tag, branch ou sha>
 ```
 
 O `ref` é obrigatório e precisa estar na `main` (tag, branch ou commit já
-mergeado): o `build` confere que o commit está contido em `origin/main` antes
+mergeado): o `build` confere que o commit está contido em `refs/remotes/origin/main` (buscada explicitamente) antes
 de rodar qualquer código e recusa ref de PR, branch ou SHA não mergeado. Logo,
 a correção de texto precisa ser mergeada na `main` antes do disparo. Um ref de tag anterior ao subcomando `site media`
 falha antes do deploy: use um commit recente da `main` ou uma tag

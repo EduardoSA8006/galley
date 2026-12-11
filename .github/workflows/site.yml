@@ -45,20 +45,24 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-          # Histórico completo e `origin/main` para a conferência abaixo.
+          # Histórico completo para a conferência abaixo.
           fetch-depth: 0
       # Antes de rodar qualquer código do ref: só vale commit contido na `main`
       # (tags `v*` na main, a própria main e commits mergeados); recusa ref de
       # PR e branch ou SHA não mergeado.
+      # A main vem de um fetch explícito para a ref completa: o nome curto
+      # `origin/main` seria sobreposto por uma tag ou branch com esse nome.
       - name: Conferir que o commit está na main
         run: |
+          git fetch --no-tags origin "+refs/heads/main:$MAIN_REF"
           sha="$(git rev-parse HEAD)"
-          if ! git merge-base --is-ancestor "$sha" origin/main; then
+          if ! git merge-base --is-ancestor "$sha" "$MAIN_REF"; then
             echo "::error::O ref $REF (commit $sha) não está contido na main; só se publica o site de um commit já mergeado na main."
             exit 1
           fi
         env:
           REF: ${{ inputs.ref }}
+          MAIN_REF: refs/remotes/origin/main
       # O commit carimbado é o do ref gerado, não o do commit que disparou o
       # workflow (no disparo manual, esse é o da `main`).
       - name: Descobrir o commit do ref
