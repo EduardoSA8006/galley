@@ -113,19 +113,75 @@ void main() {
       expect(of('<p>a<img src="x.png" alt=""/>b</p>'), 'ab');
       expect(of('<p>a <img src="x.png" alt=""/> b</p>'), 'a b');
       expect(of('<p>x</p><img src="x.png" alt=""/><p>y</p>'), 'x y');
+      // O intervalo original de um casamento através da imagem a inclui.
+      const raw = 'a\uFFFCb';
+      final n = normalizeForQuote(
+        raw,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'ab');
+      expect(n.originalStart(0), 0);
+      final end = n.originalEnd(2);
+      expect(end, 3);
+      expect(raw.substring(n.originalStart(0), end), 'a\uFFFCb');
     });
 
-    test('NFC × NFD sem dobra', () {
-      final nfd = _rt('<p>a\u0063\u0327a\u0303o</p>').text;
-      final n = quoteNorm(nfd, foldCase: false, foldDiacritics: false);
-      // sem dobra, NFD e NFC são sequências diferentes; a citação precisa
-      // vir na mesma forma do texto.
-      expect(
-        n.text.contains(
-          q('a\u0063\u0327a\u0303o', foldCase: false, foldDiacritics: false),
-        ),
-        isTrue,
+    test('NFD no texto × NFC na citação: casa com e sem dobra', () {
+      const nfdText = 'cafe\u0301 quente';
+      const nfcQuery = 'caf\u00E9';
+      final folded = normalizeForQuote(
+        nfdText,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
       );
+      final foldedQuery = q(nfcQuery);
+      expect(foldedQuery, 'cafe');
+      final at = folded.text.indexOf(foldedQuery);
+      expect(at, 0);
+      expect(
+        nfdText.substring(
+          folded.originalStart(at),
+          folded.originalEnd(at + foldedQuery.length),
+        ),
+        'cafe\u0301',
+      );
+      final raw = normalizeForQuote(
+        nfdText,
+        kFoldTable,
+        foldCase: false,
+        foldDiacritics: false,
+      );
+      // Sem dobra a tabela ainda decompõe `é` em `e` + U+0301 nos dois lados,
+      // então NFD × NFC casa também (comportamento atual, desejável).
+      final rawQuery = q(nfcQuery, foldCase: false, foldDiacritics: false);
+      expect(rawQuery, 'cafe\u0301');
+      expect(raw.text.indexOf(rawQuery), 0);
+    });
+
+    test('mapa com expansão, marca e hífen finais e par substituto', () {
+      // ß → ss; 😀 é par substituto; U+0301 (marca) e U+00AD no fim do trecho.
+      const text = 'A\u00DF\u{1F600}e\u0301\u00AD!';
+      final n = normalizeForQuote(
+        text,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'ass\u{1F600}e!');
+      const query = 'ss\u{1F600}e';
+      final at = n.text.indexOf(query);
+      expect(at, 1);
+      expect(n.originalStart(at), 1);
+      final end = n.originalEnd(at + query.length);
+      expect(end, 7);
+      expect(text.substring(1, end), '\u00DF\u{1F600}e\u0301\u00AD');
+      // Fim no meio da expansão cobre o ß inteiro.
+      expect(n.originalEnd(2), 2);
+      // Início no segundo `s` da expansão volta ao ß.
+      expect(n.originalStart(2), 1);
     });
 
     test('U+00AD e controles na citação', () {

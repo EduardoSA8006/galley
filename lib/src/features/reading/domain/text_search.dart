@@ -119,6 +119,9 @@ bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 ///   ([isBlockBreak] dá o deslocamento no [text]) vira só U+0000, que
 ///   nenhuma consulta contém;
 /// - U+FFFC fica como está; pares substitutos passam inteiros.
+///
+/// Para casar citações, com outras regras de blocos e de U+FFFC, veja
+/// [normalizeForQuote].
 NormalizedText normalizeForSearch(
   String text,
   FoldTable table, {
