@@ -301,6 +301,32 @@ void main() {
     expect(s.methods.where((m) => m.name == 'cancel'), hasLength(1));
   });
 
+  test('âncoras (#18): anchorBetween e positionAfter no controller', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    final anchor = controller.methods.firstWhere(
+      (m) => m.name == 'anchorBetween',
+    );
+    expect(anchor.returnType.getDisplayString(), 'Future<TextAnchor>');
+    expect([for (final p in anchor.formalParameters) p.name], ['start', 'end']);
+    final after = controller.methods.firstWhere(
+      (m) => m.name == 'positionAfter',
+    );
+    expect(after.returnType.getDisplayString(), 'Future<DocumentPosition>');
+    expect(
+      [
+        for (final p in after.formalParameters)
+          '${p.type.getDisplayString()} ${p.name}',
+      ],
+      ['DocumentPosition start', 'int length'],
+    );
+    for (final e in [anchor, after]) {
+      expect(e.metadata.hasExperimental, isFalse, reason: e.name);
+      for (final p in e.formalParameters) {
+        expect(p.isRequiredPositional, isTrue, reason: '${e.name} ${p.name}');
+      }
+    }
+  });
+
   test('ReaderTheme.searchHighlight e speechHighlight são int?', () {
     final theme = exported['ReaderTheme']! as InterfaceElement;
     for (final name in ['searchHighlight', 'speechHighlight']) {

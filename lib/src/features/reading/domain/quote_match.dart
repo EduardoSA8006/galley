@@ -13,6 +13,69 @@ import 'text_search.dart';
 /// varredura para, e o melhor sai dos já vistos.
 const int kQuoteCandidateLimit = 64;
 
+/// Unidades de contexto de cada lado da citação de uma âncora nova (D3).
+const int kAnchorContext = 32;
+
+const int _objectReplacement = 0xFFFC;
+
+/// A citação do trecho `[start, end)` de [text] (índices no texto), para
+/// uma âncora nova: `exact` sem os U+FFFC das imagens; prefixo e sufixo com
+/// até [kAnchorContext] unidades do capítulo, sem U+FFFC e sem partir par
+/// substituto na borda da janela.
+///
+/// Trecho sem texto (vazio, só imagens ou só brancos) → [ArgumentError].
+TextQuote anchorQuote(ReadingText text, int start, int end) {
+  final s = text.text;
+  final exact = start < end
+      ? s.substring(start, end).replaceAll('\uFFFC', '')
+      : '';
+  if (exact.trim().isEmpty) {
+    throw ArgumentError('intervalo sem texto ($start..$end)');
+  }
+  return TextQuote(
+    exact,
+    prefix: _contextBefore(s, start),
+    suffix: _contextAfter(s, end),
+  );
+}
+
+String _contextBefore(String s, int at) {
+  final units = <int>[];
+  var i = at - 1;
+  while (i >= 0 && units.length < kAnchorContext) {
+    final c = s.codeUnitAt(i--);
+    if (c != _objectReplacement) units.add(c);
+  }
+  // A janela parou entre as duas metades de um par: a de baixo sai.
+  if (units.isNotEmpty &&
+      _isLowSurrogate(units.last) &&
+      i >= 0 &&
+      _isHighSurrogate(s.codeUnitAt(i))) {
+    units.removeLast();
+  }
+  return String.fromCharCodes(units.reversed);
+}
+
+String _contextAfter(String s, int at) {
+  final units = <int>[];
+  var i = at;
+  while (i < s.length && units.length < kAnchorContext) {
+    final c = s.codeUnitAt(i++);
+    if (c != _objectReplacement) units.add(c);
+  }
+  if (units.isNotEmpty &&
+      _isHighSurrogate(units.last) &&
+      i < s.length &&
+      _isLowSurrogate(s.codeUnitAt(i))) {
+    units.removeLast();
+  }
+  return String.fromCharCodes(units);
+}
+
+bool _isHighSurrogate(int c) => c >= 0xD800 && c <= 0xDBFF;
+
+bool _isLowSurrogate(int c) => c >= 0xDC00 && c <= 0xDFFF;
+
 /// Uma citação a casar num capítulo.
 final class QuoteQuery {
   /// Consulta de [quote]; [start] e [end] (os dois ou nenhum) só quando a

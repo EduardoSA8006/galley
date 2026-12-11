@@ -368,6 +368,24 @@ void main() {
     expect(excerpt, hasLength(3));
     expect('palavra', contains(excerpt!.trim()));
 
+    // Âncora do trecho e a posição n caracteres adiante.
+    final after = (await tester.runAsync(
+      () => controller.positionAfter(start, 3),
+    ))!;
+    expect(
+      await tester.runAsync(() => controller.textBetween(start, after)),
+      excerpt,
+    );
+    final anchor = (await tester.runAsync(
+      () => controller.anchorBetween(after, start),
+    ))!;
+    expect(anchor.quote.exact, excerpt);
+    expect(anchor.start, start);
+    expect(anchor.end, after);
+    expect(anchor.href, isNotNull);
+    expect(anchor.start!.href, anchor.href);
+    expect(anchor.progression, inInclusiveRange(0, 1));
+
     // Seleção pelo app (com os gestos desligados): texto e âncora.
     final selection = controller.selection;
     expect(selection, isA<ValueListenable<ReaderSelection?>>());

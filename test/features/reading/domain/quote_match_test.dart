@@ -497,4 +497,35 @@ void main() {
     expect(r.token, 7);
     expect(r.matches, hasLength(2));
   });
+
+  group('anchorQuote', () {
+    test('contexto de até 32 unidades sem U+FFFC; o sufixo não parte par '
+        'substituto', () {
+      final t = _rt('<p>${'b' * 40}ALVO${'c' * 31}😀 fim</p>');
+      final at = t.text.indexOf('ALVO');
+      final q = anchorQuote(t, at, at + 4);
+      expect(q.exact, 'ALVO');
+      expect(q.prefix, 'b' * 32);
+      expect(q.suffix, 'c' * 31);
+    });
+
+    test('imagens fora do exact e do contexto', () {
+      final t = _rt(
+        '<p>antes <img src="x.png"/>meio <img src="y.png"/>fim</p>',
+      );
+      final at = t.text.indexOf('meio');
+      final q = anchorQuote(t, at - 1, t.text.length);
+      expect(q.exact, 'meio fim');
+      expect(q.prefix, 'antes ');
+      expect(q.suffix, '');
+    });
+
+    test('trecho vazio, só imagem ou só brancos → ArgumentError', () {
+      final t = _rt('<p>um <img src="x.png"/> dois</p>');
+      final img = t.text.indexOf('\uFFFC');
+      expect(() => anchorQuote(t, 2, 2), throwsArgumentError);
+      expect(() => anchorQuote(t, img, img + 1), throwsArgumentError);
+      expect(() => anchorQuote(t, img - 1, img + 2), throwsArgumentError);
+    });
+  });
 }
