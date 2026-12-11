@@ -294,4 +294,35 @@ void main() {
       AnchorStatus.notFound,
     ]);
   });
+
+  test('AnchorResolution: start e end só juntos, e nulos só em notFound', () {
+    final anchor = TextAnchor.fromQuote(_q);
+    const p = DocumentPosition(0, 1, 2);
+    expect(
+      () => AnchorResolution(
+        anchor: anchor,
+        status: AnchorStatus.exact,
+        start: p,
+      ),
+      throwsA(isA<AssertionError>()),
+    );
+    expect(
+      () => AnchorResolution(anchor: anchor, status: AnchorStatus.exact),
+      throwsA(isA<AssertionError>()),
+    );
+    expect(
+      () => AnchorResolution(
+        anchor: anchor,
+        status: AnchorStatus.notFound,
+        start: p,
+        end: p,
+      ),
+      throwsA(isA<AssertionError>()),
+    );
+  });
+
+  test('spineIndex negativo lança ArgumentError', () {
+    expect(() => TextAnchor.fromQuote(_q, spineIndex: -1), throwsArgumentError);
+    expect(TextAnchor.fromQuote(_q, spineIndex: 0).spineIndex, 0);
+  });
 }

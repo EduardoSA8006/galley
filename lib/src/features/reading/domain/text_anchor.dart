@@ -52,8 +52,8 @@ final class TextQuote {
 String _clip(String s) =>
     s.length <= 40 ? '"$s"' : '"${s.substring(0, 40)}..."';
 
-/// A highlight's place in a book, kept as a [quote] plus optional positions
-/// and hints so it can be found again after the book changes.
+/// A place in a book's text, kept by its quoted text and, optionally, its
+/// positions, so it can be found again after the book changes.
 ///
 /// [start] and [end] are the positions where the text was when the anchor
 /// was made; [spineIndex], [href] and [progression] are hints that narrow
@@ -91,12 +91,16 @@ final class TextAnchor {
         'must equal start.spineIndex',
       );
     }
+    _checkSpine(this.spineIndex);
     _checkProgression(progression);
   }
 
   /// Creates an anchor with no positions, only the [quote] and hints.
   ///
-  /// It is always searched for by its text.
+  /// It is always searched for by its text, so looking it up gives
+  /// [AnchorStatus.relocated], [AnchorStatus.ambiguous] or
+  /// [AnchorStatus.notFound], never [AnchorStatus.exact]. [spineIndex] must
+  /// not be negative.
   TextAnchor.fromQuote(
     this.quote, {
     this.spineIndex,
@@ -104,7 +108,14 @@ final class TextAnchor {
     this.progression,
   }) : start = null,
        end = null {
+    _checkSpine(spineIndex);
     _checkProgression(progression);
+  }
+
+  static void _checkSpine(int? i) {
+    if (i != null && i < 0) {
+      throw ArgumentError.value(i, 'spineIndex', 'must not be negative');
+    }
   }
 
   static void _checkProgression(double? p) {
@@ -157,7 +168,8 @@ final class TextAnchor {
   /// a missing map, a `v` other than the integer 1, an empty or missing
   /// `exact`, only one of `start` and `end`, an invalid position, a
   /// `progression` outside 0 to 1, a negative `spine`, or values that
-  /// contradict each other.
+  /// contradict each other. A missing `prefix` or `suffix` reads as an empty
+  /// string.
   static TextAnchor fromJson(Object? json) {
     if (json is! Map) {
       throw const InvalidPositionException('âncora salva não é um objeto');
@@ -263,7 +275,8 @@ final class TextAnchor {
 
 /// How [AnchorResolution] found an anchor.
 enum AnchorStatus {
-  /// The saved positions still match the quoted text.
+  /// The saved positions still match the quoted text. Only for anchors
+  /// created with positions.
   exact,
 
   /// The text was found somewhere else; the hints and the quote's prefix
@@ -291,7 +304,9 @@ final class AnchorResolution {
     this.start,
     this.end,
   }) : assert(
-         (status == AnchorStatus.notFound) == (start == null && end == null),
+         status == AnchorStatus.notFound
+             ? (start == null && end == null)
+             : (start != null && end != null),
          'start and end are null if and only if notFound',
        );
 
