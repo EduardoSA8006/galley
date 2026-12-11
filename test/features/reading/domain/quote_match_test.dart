@@ -100,7 +100,7 @@ void main() {
       expect(calls, isEmpty);
     });
 
-    test('exact corta posições além do capítulo antes de conferir', () {
+    test('posições ajustadas pelo corte não são exact: caem na busca', () {
       final t = _rt('<p>o gato dorme</p>');
       final p = _at(t, 'dorme');
       final r = _match(t, [
@@ -117,10 +117,22 @@ void main() {
         ),
       ]);
       for (final m in r) {
-        expect(m!.exact, isTrue);
+        expect(m!.exact, isFalse);
         expect(m.start, p.start);
-        expect(m.end, t.end);
+        expect(m.end, p.end);
+        expect(m.ties, 1);
       }
+    });
+
+    test('fim em text.end não é ajuste: continua exact', () {
+      final t = _rt('<p>o gato dorme</p>');
+      final p = _at(t, 'dorme');
+      final r = _match(t, [
+        QuoteQuery(TextQuote('dorme'), start: p.start, end: t.end),
+      ]).single!;
+      expect(r.exact, isTrue);
+      expect(r.start, p.start);
+      expect(r.end, t.end);
     });
 
     test('não confere → busca', () {
@@ -140,6 +152,9 @@ void main() {
     });
 
     test('exceção na conferência conta como não confere', () {
+      // Não exercita o `catch`: o `clampToChapter` canonicaliza estas
+      // posições antes (nada lança); o teste fixa só que não lança e que a
+      // citação cai na busca.
       final t = _rt('<p>o gato dorme</p>');
       final r = _match(t, [
         QuoteQuery(
@@ -257,6 +272,51 @@ void main() {
       expect(t.textBetween(r[1]!.start, r[1]!.end), 'antes  depois');
       expect(r[2]!.start, r[1]!.start);
       expect(r[2]!.end, r[1]!.end);
+    });
+
+    test('teto atingido → ties no teto, mesmo com contexto melhor depois', () {
+      // O candidato certo (`o gato branco`) vem depois do teto; antes dele
+      // há um isca com contexto parcial (`o gato preto`, pontuação 1). A
+      // contagem para antes do certo, e o resultado não pode sair
+      // `relocated` na isca.
+      final t = _rt(
+        '<p>o gato preto ${List.filled(70, 'x gato').join(' ')} '
+        'o gato branco</p>',
+      );
+      final q = TextQuote('gato', prefix: 'o ', suffix: ' branco');
+      final r = _match(t, [QuoteQuery(q)]).single!;
+      expect(r.ties, kQuoteCandidateLimit);
+      final res = pickResolution(TextAnchor.fromQuote(q), [(0, r)]);
+      expect(res.status, AnchorStatus.ambiguous);
+    });
+
+    test('exatamente no teto, sem candidato além: o contexto decide', () {
+      final q = TextQuote('gato', prefix: 'o ', suffix: ' branco');
+      ReadingText of(int decoys) => _rt(
+        '<p>${List.filled(decoys, 'x gato').join(' ')} o gato branco</p>',
+      );
+      final at = _match(of(kQuoteCandidateLimit - 1), [QuoteQuery(q)]).single!;
+      expect(at.ties, 1);
+      expect(at.score, 1 + 6);
+      // Um a mais: o certo fica além do teto.
+      final over = _match(of(kQuoteCandidateLimit), [QuoteQuery(q)]).single!;
+      expect(over.ties, kQuoteCandidateLimit);
+    });
+
+    test('casamentos sobrepostos contam como candidatos', () {
+      final t = _rt('<p>banana</p>');
+      final r = _match(t, [QuoteQuery(TextQuote('ana'))]).single!;
+      expect(r.ties, 2);
+      final withPrefix = _match(t, [
+        QuoteQuery(TextQuote('ana', prefix: 'b'), progression: 1),
+      ]).single!;
+      expect(withPrefix.ties, 1);
+      expect(withPrefix.start, t.positionAt(t.text.indexOf('ana')));
+      final res = pickResolution(
+        TextAnchor.fromQuote(TextQuote('ana', prefix: 'b')),
+        [(0, withPrefix)],
+      );
+      expect(res.status, AnchorStatus.relocated);
     });
 
     test('teto de candidatos', () {

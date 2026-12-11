@@ -109,13 +109,24 @@ final class ChapterQuoteResult {
 /// Por consulta:
 /// 1. com posições salvas, cortadas ao capítulo ([clampToChapter]), o
 ///    texto entre elas é conferido com a citação (sem dobra); conferindo,
-///    o resultado é `exact`. Uma exceção na conferência conta como não
-///    confere;
-/// 2. senão, a citação é procurada sem dobra e, sem nenhum candidato, com
-///    dobra (`folded`);
-/// 3. cada candidato é pontuado pelo prefixo e sufixo casados;
-/// 4. vence a maior pontuação; entre empatados, o mais perto da dica de
-///    progression, ou o primeiro do texto sem dica.
+///    o resultado é `exact`. Se o corte ajustou as posições (nó oculto,
+///    além do capítulo, outro capítulo), não há `exact`: segue para a
+///    busca. Uma exceção na conferência conta como não confere;
+/// 2. senão, a citação é procurada sem dobra e, só sem nenhum candidato
+///    estrito, com dobra (`folded`). Dentro do capítulo, então, o estrito
+///    vence o dobrado mesmo que o dobrado case mais contexto; entre
+///    capítulos ([pickResolution]) a pontuação vem antes;
+/// 3. casamentos sobrepostos (`ana` duas vezes em `banana`) contam como
+///    candidatos distintos; um casamento que começa dentro de um caractere
+///    expandido pela dobra (o segundo `s` de `ß` → `ss`) ou que é seguido
+///    de marca combinante é descartado;
+/// 4. cada candidato é pontuado pelo prefixo e sufixo casados;
+/// 5. vence a maior pontuação; entre empatados, o mais perto da dica de
+///    progression, ou o primeiro do texto sem dica;
+/// 6. passando de [kQuoteCandidateLimit] candidatos, a varredura para e o
+///    escolhido sai dos já vistos, mas `ties` vale o teto: o contexto não
+///    chegou a decidir, então o resultado nunca é um `relocated` confiante
+///    (o candidato certo pode estar além do teto).
 List<QuoteMatch?> matchQuotes(
   ReadingText text,
   NormalizedText Function(bool folded) normalized,
@@ -140,6 +151,8 @@ QuoteMatch? _exactMatch(ReadingText text, QuoteQuery q, FoldTable table) {
   if (a == null || b == null) return null;
   try {
     final c = clampToChapter(a, b, text);
+    // Posições que o corte mudou não conferem mais com o que foi salvo.
+    if (c.adjusted) return null;
     final found = text.textBetween(c.start, c.end);
     final want = _norm(q.quote.exact, table, folded: false);
     if (want.isEmpty || _norm(found, table, folded: false) != want) {
@@ -154,8 +167,9 @@ QuoteMatch? _exactMatch(ReadingText text, QuoteQuery q, FoldTable table) {
       ties: 1,
       progression: _progression(text, text.offsetOf(c.start)),
     );
-  } catch (_) {
-    // Posição salva que não existe mais nesta edição: não confere.
+  } on ArgumentError {
+    // Posição salva que não existe mais nesta edição: não confere
+    // (`RangeError` é subtipo de `ArgumentError` e cai aqui também).
     return null;
   }
 }
@@ -190,18 +204,28 @@ QuoteMatch? _search(
   var bestDistance = double.infinity;
   var ties = 0;
   var from = 0;
-  while (count < kQuoteCandidateLimit) {
-    final at = hay.indexOf(needle, from);
-    if (at < 0) break;
-    from = at + 1;
-    final after = at + needle.length;
-    // Uma marca combinante logo depois é parte da última letra: não casa
-    // (como no `searchChapter`).
-    if (after < hay.length && isCombiningMark(hay.codeUnitAt(after))) {
-      continue;
+  // O próximo candidato válido a partir de `from`, ou −1.
+  int next() {
+    while (true) {
+      final at = hay.indexOf(needle, from);
+      if (at < 0) return -1;
+      from = at + 1;
+      final after = at + needle.length;
+      // Uma marca combinante logo depois é parte da última letra: não casa
+      // (como no `searchChapter`).
+      if (after < hay.length && isCombiningMark(hay.codeUnitAt(after))) {
+        continue;
+      }
+      // Começo no meio de uma expansão (o segundo `s` de `ß`): não casa.
+      if (at > 0 && map[at] == map[at - 1]) continue;
+      return at;
     }
-    // Começo no meio de uma expansão (o segundo `s` de `ß`): não casa.
-    if (at > 0 && map[at] == map[at - 1]) continue;
+  }
+
+  while (count < kQuoteCandidateLimit) {
+    final at = next();
+    if (at < 0) break;
+    final after = at + needle.length;
     count++;
     final score =
         _commonBackward(prefix, hay, at) + _commonForward(suffix, hay, after);
@@ -222,6 +246,10 @@ QuoteMatch? _search(
     }
   }
   if (bestAt < 0) return null;
+  // Teto atingido e há mais candidatos: o contexto não decidiu.
+  if (count == kQuoteCandidateLimit && next() >= 0) {
+    ties = kQuoteCandidateLimit;
+  }
   final start = normalized.originalStart(bestAt);
   final end = normalized.originalEnd(bestAt + needle.length);
   return QuoteMatch(
