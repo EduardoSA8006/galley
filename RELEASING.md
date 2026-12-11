@@ -44,7 +44,7 @@ As conferências do `verify` pegam engano, mas não substituem essas três.
 
 ## Se algo falhar
 
-- **CI do commit pendente ou falho** (`verify` falha, sem esperar): esperar o
+- **CI do commit pendente ou falho** (o `verify` falha): esperar o
   CI, ou reexecutar o job instável do `ci.yml`, e depois reexecutar o
   `release.yml` da tag. "Re-run all jobs" serve aqui: o `verify` roda de novo.
 - **Falha depois do `publish`** (`github-release` ou `site`): use
@@ -54,8 +54,9 @@ As conferências do `verify` pegam engano, mas não substituem essas três.
   publicação e passa, deixando o Release e o site seguirem.
 - **Tag errada, antes do `publish`**: apagar a tag (o ruleset exige admin;
   `git push origin :refs/tags/v0.2.0`), corrigir e refazer a tag. Depois do
-  `publish` a versão no pub.dev não volta: só dá para lançar uma nova (e
-  marcar a errada como "retracted" na página do pacote).
+  `publish` a versão no pub.dev não volta: só dá para lançar uma nova versão e,
+  em até 7 dias da publicação, marcar a errada como *retracted* na aba Admin do
+  pacote (impede novos consumidores de adotá-la; não apaga a versão).
 - **Execuções em fila**: o `concurrency` guarda uma execução por tag; só uma
   fica pendente por grupo. Não dispare o ensaio de uma tag enquanto a execução
   real dela está na fila: a pendente seria substituída.
@@ -85,8 +86,8 @@ gh workflow run site.yml --ref main -f ref=<tag ou sha>
 ```
 
 O `ref` é obrigatório e precisa estar enviado ao `origin` (um commit só local
-não existe para o runner). Um ref sem o subcomando `site media` (por exemplo
-`v0.1.0`) falha antes do deploy: use um commit recente da `main` ou uma tag
+não existe para o runner). Um ref de tag anterior ao subcomando `site media`
+falha antes do deploy: use um commit recente da `main` ou uma tag
 nova. O `docs-site.yml` compara o site com o `doc/` do commit publicado, então
 esse disparo não o deixa vermelho.
 
