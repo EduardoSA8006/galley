@@ -15,6 +15,7 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -192,6 +193,21 @@ abstract interface class ChapterSource {
   /// fecha o fluxo. Cancelar a assinatura tira da fila os pedidos ainda
   /// pendentes, e a resposta do pedido em execução é descartada.
   Stream<ChapterSearchResult> search(String query, SearchOptions options);
+
+  /// Casa as citações de [bySpine] (item do spine → consultas), em
+  /// `background`: um pedido por capítulo, com todas as consultas dele,
+  /// emitidos **em ordem de chegada** (cada resultado traz o `spine`); fecha
+  /// depois do último. Os pedidos entram na fila à frente das estatísticas
+  /// ainda pendentes, como os da [search]; um pedido `target` espera no
+  /// máximo o casamento de um capítulo.
+  ///
+  /// Cada chamada tem um `token` próprio (o de cada resultado). Um capítulo
+  /// ilegível, ou cujo pedido se perdeu numa queda não fatal do worker, dá
+  /// um resultado com `matches` todos `null`; uma falha fatal (ou o
+  /// [dispose]) sai como erro e fecha o fluxo. Cancelar a assinatura tira
+  /// da fila os pedidos ainda pendentes, e a resposta do pedido em execução
+  /// é descartada.
+  Stream<ChapterQuoteResult> matchQuotes(Map<int, List<QuoteQuery>> bySpine);
 
   /// Os idiomas declarados no capítulo [spine] e o do livro.
   Future<Set<String>> languages(int spine);

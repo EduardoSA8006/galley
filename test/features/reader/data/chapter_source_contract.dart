@@ -30,8 +30,10 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/document_languages.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -1313,6 +1315,290 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(sup().requestsSent, sentBefore);
       } finally {
         await notes.book.close();
+      }
+    });
+  });
+
+  group('citações', () {
+    SupervisedChapterSource sup() => source as SupervisedChapterSource;
+
+    /// Livro de [chapters] capítulos com `ação` nos de [withTerm].
+    Future<EpubBook> quoteBook({
+      int chapters = 3,
+      Set<int> withTerm = const {0, 2},
+    }) => readerBook(
+      chapters: chapters,
+      body: (i) => withTerm.contains(i)
+          ? '<p>A ação começa aqui.</p><p>Depois vem o resto.</p>'
+                '<p>${wordsForLines(2)}</p>'
+          : '<p>Nada por aqui.</p><p>${wordsForLines(2)}</p>',
+    );
+
+    test('{0: [q0], 2: [q2a, q2b]}: 2 resultados com 1 e 2 casamentos, '
+        'um token, e fecha', () async {
+      final b = await quoteBook();
+      try {
+        await start(from: b);
+        final results = await source.matchQuotes({
+          0: [QuoteQuery(TextQuote('ação'))],
+          2: [
+            QuoteQuery(TextQuote('começa')),
+            QuoteQuery(TextQuote('não existe no livro')),
+          ],
+        }).toList();
+        expect(results.map((r) => r.spine).toSet(), {0, 2});
+        final bySpine = {for (final r in results) r.spine: r};
+        expect(bySpine[0]!.matches, hasLength(1));
+        expect(bySpine[2]!.matches, hasLength(2));
+        expect(results.map((r) => r.token).toSet(), hasLength(1));
+        final m = bySpine[0]!.matches.single!;
+        expect(m.exact, isFalse);
+        expect(m.folded, isFalse);
+        final text = (await source.reading(0)).text;
+        expect(text.textBetween(m.start, m.end), 'ação');
+        expect(bySpine[2]!.matches.first, isNotNull);
+        expect(bySpine[2]!.matches.last, isNull);
+        // Mapa vazio: fecha sem emitir.
+        expect(await source.matchQuotes({}).toList(), isEmpty);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('citação que atravessa parágrafos é achada', () async {
+      final b = await quoteBook();
+      try {
+        await start(from: b);
+        final results = await source.matchQuotes({
+          0: [QuoteQuery(TextQuote('começa aqui. Depois vem'))],
+        }).toList();
+        final m = results.single.matches.single;
+        expect(m, isNotNull);
+        expect(m!.folded, isFalse);
+        final text = (await source.reading(0)).text;
+        final found = text.textBetween(m.start, m.end);
+        expect(found, startsWith('começa aqui.'));
+        expect(found, endsWith('Depois vem'));
+        expect(m.start.spineIndex, 0);
+        expect(m.end.spineIndex, 0);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('chapter(5) com 30 capítulos × 20 citações na fila: no máximo 1 '
+        'QuoteRequest entre o pedido e o envio; o ChapterTiming tem '
+        'priority target', () async {
+      final b = await quoteBook(
+        chapters: 30,
+        withTerm: {for (var i = 0; i < 30; i++) i},
+      );
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final timings = <ChapterTiming>[];
+        final t = sup().timings.listen(timings.add);
+        final batch = source.matchQuotes({
+          for (var s = 0; s < 30; s++)
+            s: [
+              for (var q = 0; q < 20; q++)
+                QuoteQuery(TextQuote(q.isEven ? 'ação' : 'Depois vem')),
+            ],
+        }).toList();
+        expect(sup().queuedRequests, greaterThanOrEqualTo(29));
+        final mark = sends.length;
+        final input = await source.chapter(5);
+        final at = sends.indexWhere((r) => r is ChapterRequest && r.spine == 5);
+        expect(at, greaterThanOrEqualTo(mark));
+        expect(
+          sends.sublist(mark, at).whereType<QuoteRequest>().length,
+          lessThanOrEqualTo(1),
+        );
+        final timing = timings.singleWhere(
+          (x) => x.styleEpoch == input.styleEpoch,
+        );
+        expect(timing.priority, ChapterPriority.target);
+        final results = await batch;
+        expect(results.map((r) => r.spine).toSet(), {
+          for (var i = 0; i < 30; i++) i,
+        });
+        expect(
+          results.every(
+            (r) => r.matches.length == 20 && !r.matches.contains(null),
+          ),
+          isTrue,
+        );
+        // Um pedido por capítulo, com todas as citações dele.
+        final quotes = sends.whereType<QuoteRequest>().toList();
+        expect(quotes, hasLength(30));
+        expect(quotes.every((r) => r.queries.length == 20), isTrue);
+        await t.cancel();
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('à frente das estatísticas: stats() e logo depois matchQuotes(): o '
+        'primeiro QuoteRequest sai antes do segundo StatsRequest', () async {
+      final b = await quoteBook(chapters: 5);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final stats = source.stats().drain<void>();
+        final batch = source.matchQuotes({
+          for (var s = 0; s < 5; s++) s: [QuoteQuery(TextQuote('ação'))],
+        }).toList();
+        await Future.wait([stats, batch]);
+        final firstQuote = sends.indexWhere((r) => r is QuoteRequest);
+        final secondStats = sends.indexed
+            .where((e) => e.$2 is StatsRequest)
+            .elementAt(1)
+            .$1;
+        expect(firstQuote, lessThan(secondStats));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('cancelar depois do primeiro resultado: fila sem pedidos, nenhum '
+        'evento depois, a resposta em voo descartada', () async {
+      final b = await quoteBook(
+        chapters: 30,
+        withTerm: {for (var i = 0; i < 30; i++) i},
+      );
+      try {
+        await start(from: b);
+        final events = <int>[];
+        final first = Completer<void>();
+        late StreamSubscription<ChapterQuoteResult> s;
+        s = source
+            .matchQuotes({
+              for (var i = 0; i < 30; i++) i: [QuoteQuery(TextQuote('ação'))],
+            })
+            .listen((r) {
+              events.add(r.spine);
+              if (!first.isCompleted) first.complete();
+            });
+        await first.future;
+        await s.cancel();
+        expect(sup().queuedRequests, 0);
+        // Um pedido depois do em voo: quando ele volta, o em voo já voltou.
+        expect((await source.chapter(0)).document.path, readerChapterPath(0));
+        await pumpEventQueue();
+        expect(events, hasLength(1));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('queda durante o QuoteRequest do spine 1: ele sai com nulls e os '
+        'outros chegam', () async {
+      final b = await quoteBook();
+      try {
+        await start(from: b);
+        sup().onSendForTest = (request) {
+          // A queda pega o pedido seguinte ao do spine 0: o do spine 1.
+          if (request is QuoteRequest && request.spine == 0) {
+            sup().crashForTest(duringRequest: true);
+          }
+        };
+        final results = await source.matchQuotes({
+          0: [QuoteQuery(TextQuote('ação'))],
+          1: [QuoteQuery(TextQuote('Nada')), QuoteQuery(TextQuote('aqui'))],
+          2: [QuoteQuery(TextQuote('ação'))],
+        }).toList();
+        final bySpine = {for (final r in results) r.spine: r};
+        expect(bySpine.keys.toSet(), {0, 1, 2});
+        expect(bySpine[1]!.matches, [null, null]);
+        expect(bySpine[0]!.matches.single, isNotNull);
+        expect(bySpine[2]!.matches.single, isNotNull);
+        expect(
+          diagnostics.where(
+            (d) => d.code == DiagnosticCodes.readerWorkerRestarted,
+          ),
+          hasLength(1),
+        );
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('queda fatal durante o lote: addError e fecha', () async {
+      final b = await quoteBook(chapters: 5);
+      try {
+        await start(from: b);
+        var sends = 0;
+        sup().onSendForTest = (request) {
+          if (request is QuoteRequest && sends++ < 2) {
+            sup().crashForTest(duringRequest: true);
+          }
+        };
+        final events = <Object>[];
+        final done = Completer<void>();
+        source
+            .matchQuotes({
+              for (var i = 0; i < 5; i++) i: [QuoteQuery(TextQuote('ação'))],
+            })
+            .listen(events.add, onError: events.add, onDone: done.complete);
+        await done.future;
+        expect(events.last, isA<WorkerFailedException>());
+        expect(events.whereType<WorkerFailedException>(), hasLength(1));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('dispose no meio do lote: BookClosedException, fecha e a fila fica '
+        'vazia', () async {
+      final b = await quoteBook(chapters: 10);
+      try {
+        await start(from: b);
+        final events = <Object>[];
+        final done = Completer<void>();
+        source
+            .matchQuotes({
+              for (var i = 0; i < 10; i++) i: [QuoteQuery(TextQuote('ação'))],
+            })
+            .listen(events.add, onError: events.add, onDone: done.complete);
+        await source.dispose();
+        await done.future;
+        expect(events.whereType<BookClosedException>(), hasLength(1));
+        expect(events.last, isA<BookClosedException>());
+        expect(sup().queuedRequests, 0);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('busca e lote ao mesmo tempo: a busca emite os mesmos casamentos que '
+        'sozinha, em ordem de spine', () async {
+      final b = await quoteBook(chapters: 8, withTerm: {0, 2, 3, 7});
+      try {
+        await start(from: b);
+        final alone = await source
+            .search('acao', const SearchOptions())
+            .toList();
+        final batch = source.matchQuotes({
+          for (var i = 0; i < 8; i++)
+            i: [QuoteQuery(TextQuote('ação')), QuoteQuery(TextQuote('Nada'))],
+        }).toList();
+        final search = source.search('acao', const SearchOptions()).toList();
+        final both = await search;
+        expect(both.map((r) => r.spine), [for (var i = 0; i < 8; i++) i]);
+        for (var i = 0; i < 8; i++) {
+          expect(both[i].matches, alone[i].matches);
+        }
+        final quotes = await batch;
+        expect(quotes, hasLength(8));
+        for (final r in quotes) {
+          final hasTerm = {0, 2, 3, 7}.contains(r.spine);
+          expect(r.matches[0] != null, hasTerm);
+          expect(r.matches[1] != null, !hasTerm);
+        }
+      } finally {
+        await b.close();
       }
     });
   });

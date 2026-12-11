@@ -11,7 +11,9 @@ import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show RestyleKind;
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
@@ -264,6 +266,67 @@ void _textCacheTests() {
       } finally {
         await capped.close();
       }
+    });
+
+    test('search → matchQuotes → search no mesmo capítulo: 2 normalizações, '
+        'não 3 (um normalizado por modo)', () async {
+      await drainStats(pipeline, book);
+      final before = pipeline.debugNormalizations;
+      final first = await pipeline.search(
+        0,
+        'acao',
+        const SearchOptions(),
+        limit: 10,
+        token: 1,
+      );
+      expect(pipeline.debugNormalizations - before, 1);
+      // Casamento estrito: o normalizado com dobra (preguiçoso) não é
+      // montado.
+      final quotes = await pipeline.matchQuotes(0, [
+        QuoteQuery(TextQuote('ação')),
+      ], token: 7);
+      expect(quotes.spine, 0);
+      expect(quotes.token, 7);
+      final m = quotes.matches.single!;
+      expect(m.folded, isFalse);
+      expect(
+        (await pipeline.reading(0)).reading!.text.textBetween(m.start, m.end),
+        'ação',
+      );
+      expect(pipeline.debugNormalizations - before, 2);
+      final again = await pipeline.search(
+        0,
+        'acao',
+        const SearchOptions(),
+        limit: 10,
+        token: 2,
+      );
+      expect(again.matches, first.matches);
+      expect(pipeline.debugNormalizations - before, 2);
+      // A citação de novo também reaproveita o seu.
+      await pipeline.matchQuotes(0, [QuoteQuery(TextQuote('ação'))], token: 8);
+      expect(pipeline.debugNormalizations - before, 2);
+    });
+
+    test('matchQuotes sem texto guardado monta o texto e oferece ao cache; '
+        'casamento dobrado só quando não há estrito', () async {
+      final builds = pipeline.debugTextBuilds;
+      final r = await pipeline.matchQuotes(2, [
+        QuoteQuery(TextQuote('ACAO COMECA')),
+        QuoteQuery(TextQuote('não existe')),
+      ], token: 3);
+      expect(pipeline.debugTextBuilds, builds + 1);
+      expect(r.matches.first!.folded, isTrue);
+      expect(r.matches.last, isNull);
+      // O texto ficou no cache: a busca não monta de novo.
+      await pipeline.search(
+        2,
+        'acao',
+        const SearchOptions(),
+        limit: 10,
+        token: 4,
+      );
+      expect(pipeline.debugTextBuilds, builds + 1);
     });
 
     test('livro com chamadas entre arquivos: o segundo stats() (depois de um '
