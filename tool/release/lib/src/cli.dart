@@ -1,19 +1,30 @@
 // Linha de comando `dart run release` (ver `bin/release.dart`).
+import 'dart:convert';
 import 'dart:io';
 
 import 'changelog.dart';
+import 'ci_status.dart';
+import 'git.dart';
 import 'version.dart';
 
 const String _usage = '''
 uso: dart run release check [--repo <dir>]
      dart run release notes [--repo <dir>] --version <x.y.z> [--output <arquivo>]
+     dart run release verify [--repo <dir>] --tag <vX.Y.Z> [--main <ref>] [--output <arquivo>]
+     dart run release ci-status --runs <arquivo.json> --sha <sha>
 
   check            confere a seção do CHANGELOG.md da versão do pubspec.yaml
   notes            imprime o corpo da seção da versão (notas do Release)
 
   --repo <dir>     raiz do repositório (padrão: ../..)
   --version <v>    versão (x.y.z) cujas notas serão extraídas
-  --output <arq>   grava as notas no arquivo (o stdout fica para humanos)
+  --output <arq>   grava a saída (notas, ou as linhas do verify) no arquivo,
+                   para o workflow não depender do stdout do `dart run`
+  verify           confere tag, versão, CHANGELOG, ancestralidade e se é a
+                   última versão; imprime versao=, commit=, ultima=
+  --tag <tag>      tag de lançamento (vX.Y.Z)
+  --main <ref>     ref da main (padrão: origin/main)
+  ci-status        confere o CI do commit na resposta da API (--runs, --sha)
 
 Saída: 0 = ok, 1 = problemas, 64 = uso errado.''';
 
@@ -25,13 +36,17 @@ Future<int> runRelease(
 }) async {
   if (args.isEmpty) return _badUsage(err, 'faltou o subcomando');
   final command = args.first;
-  if (command != 'check' && command != 'notes') {
+  if (!const {'check', 'notes', 'verify', 'ci-status'}.contains(command)) {
     return _badUsage(err, 'subcomando desconhecido: $command');
   }
 
   var repoPath = '../..';
   String? version;
   String? output;
+  String? tag;
+  String? mainRef;
+  String? runs;
+  String? sha;
   for (var i = 1; i < args.length; i++) {
     String? value() =>
         i + 1 < args.length && !args[i + 1].startsWith('--') ? args[++i] : null;
@@ -43,12 +58,42 @@ Future<int> runRelease(
       case '--version' when command == 'notes':
         version = value();
         if (version == null) return _badUsage(err, '--version pede uma versão');
-      case '--output' when command == 'notes':
+      case '--tag' when command == 'verify':
+        tag = value();
+        if (tag == null) return _badUsage(err, '--tag pede uma tag');
+      case '--main' when command == 'verify':
+        mainRef = value();
+        if (mainRef == null) return _badUsage(err, '--main pede uma ref');
+      case '--runs' when command == 'ci-status':
+        runs = value();
+        if (runs == null) return _badUsage(err, '--runs pede um arquivo');
+      case '--sha' when command == 'ci-status':
+        sha = value();
+        if (sha == null) return _badUsage(err, '--sha pede um commit');
+      case '--output' when command == 'notes' || command == 'verify':
         output = value();
         if (output == null) return _badUsage(err, '--output pede um arquivo');
       default:
         return _badUsage(err, 'opção desconhecida: ${args[i]}');
     }
+  }
+
+  if (command == 'verify') {
+    if (tag == null) return _badUsage(err, 'verify pede --tag');
+    return _verify(
+      Directory(repoPath),
+      tag,
+      mainRef ?? 'origin/main',
+      output,
+      out: out,
+      err: err,
+    );
+  }
+  if (command == 'ci-status') {
+    if (runs == null || sha == null) {
+      return _badUsage(err, 'ci-status pede --runs e --sha');
+    }
+    return _ciStatus(runs, sha, err: err);
   }
 
   final changelogFile = File('$repoPath/CHANGELOG.md');
@@ -120,6 +165,92 @@ int _notes(
     out.writeln('notas da versão $version gravadas em $output');
   }
   return 0;
+}
+
+int _verify(
+  Directory repo,
+  String tag,
+  String mainRef,
+  String? output, {
+  required StringSink out,
+  required StringSink err,
+}) {
+  final tagVersion = Version.fromTag(tag);
+  if (tagVersion == null) {
+    err.writeln('tag fora do formato vX.Y.Z: $tag');
+    return 1;
+  }
+  final commit = peelTag(repo, tag);
+  if (commit == null) {
+    err.writeln('a tag $tag não existe em ${repo.path}');
+    return 1;
+  }
+
+  final problems = <String>[];
+  final pubspecText = showFile(repo, commit, 'pubspec.yaml');
+  final pubspec = pubspecText == null ? null : pubspecVersion(pubspecText);
+  if (pubspec != '$tagVersion') {
+    problems.add(
+      'a tag $tag pede a versão $tagVersion, mas o pubspec.yaml do commit '
+      'tem ${pubspec ?? 'nenhuma'}',
+    );
+  }
+
+  final changelog = showFile(repo, commit, 'CHANGELOG.md');
+  if (changelog == null) {
+    problems.add('CHANGELOG.md não existe no commit da tag');
+  } else {
+    problems.addAll(checkChangelog(changelog, '$tagVersion'));
+  }
+
+  switch (isAncestor(repo, commit, mainRef)) {
+    case true:
+      break;
+    case false:
+      problems.add('o commit $commit da tag $tag não está contido em $mainRef');
+    case null:
+      problems.add('não consegui comparar com $mainRef (ref desconhecida)');
+  }
+
+  if (problems.isNotEmpty) {
+    problems.forEach(err.writeln);
+    return 1;
+  }
+  final lines =
+      'versao=$tagVersion\ncommit=$commit\n'
+      'ultima=${isLatest(tagVersion, tagList(repo))}\n';
+  if (output != null) {
+    try {
+      File(output).writeAsStringSync(lines);
+    } on FileSystemException catch (e) {
+      err.writeln('não consegui gravar $output: ${e.message}');
+      return 1;
+    }
+  }
+  out.write(lines);
+  return 0;
+}
+
+int _ciStatus(String runsPath, String sha, {required StringSink err}) {
+  final file = File(runsPath);
+  if (!file.existsSync()) {
+    err.writeln('$runsPath não encontrado');
+    return 1;
+  }
+  Object? json;
+  try {
+    json = jsonDecode(file.readAsStringSync());
+  } on FormatException catch (e) {
+    err.writeln('$runsPath não é JSON válido: ${e.message}');
+    return 1;
+  }
+  return switch (ciVerdict(json, sha)) {
+    CiOk() => 0,
+    CiProblem(:final message) => () {
+      err.writeln(message);
+      return 1;
+    }(),
+  };
 }
 
 int _badUsage(StringSink err, String message) {

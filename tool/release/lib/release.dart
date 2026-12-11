@@ -3,5 +3,7 @@
 library;
 
 export 'src/changelog.dart';
+export 'src/ci_status.dart';
 export 'src/cli.dart' show runRelease;
+export 'src/git.dart' show isLatest;
 export 'src/version.dart';
