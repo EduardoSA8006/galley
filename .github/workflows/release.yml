@@ -134,13 +134,18 @@ jobs:
       # a versão já está no pub.dev e não pode ser publicada de novo. Nesse
       # caso os passos seguintes são pulados e o job passa, para o
       # github-release e o site seguirem. 200 = já publicada; 404 = não;
-      # qualquer outra resposta (ou falha de rede) falha o job, sem adivinhar.
+      # qualquer outra resposta (falha de rede, 30 s sem resposta) falha o job,
+      # sem adivinhar.
       - name: A versão já está no pub.dev?
         id: pubdev
         env:
           VERSAO: ${{ needs.verify.outputs.versao }}
         run: |
-          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+          if [ -z "$VERSAO" ]; then
+            echo "::error::versão vazia vinda do verify; não dá para consultar o pub.dev"
+            exit 1
+          fi
+          status=$(curl --max-time 30 -sS -o /dev/null -w '%{http_code}' \
             "https://pub.dev/api/packages/galley/versions/$VERSAO") || status="erro de rede ($?)"
           case "$status" in
             200)

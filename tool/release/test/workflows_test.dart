@@ -351,6 +351,14 @@ void main() {
       expect(r, contains('200)'));
       expect(r, contains('404)'));
       expect(r, contains('exit 1'));
+      // Versão vazia falha antes de consultar; tempo limite; sem seguir
+      // redirecionamento e sem engolir falha do curl.
+      expect(r, contains(r'if [ -z "$VERSAO" ]; then'));
+      expect(r.indexOf(r'[ -z "$VERSAO" ]'), lessThan(r.indexOf('curl')));
+      expect(r, contains('curl --max-time 30'));
+      expect(r, isNot(contains(' -L')));
+      expect(r, isNot(contains('--location')));
+      expect(r, isNot(contains('|| true')));
       expect(
         (consulta['env']! as Map)['VERSAO'],
         r'${{ needs.verify.outputs.versao }}',
