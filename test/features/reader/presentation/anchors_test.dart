@@ -1,6 +1,7 @@
-// Âncoras de texto no controller (issue #18, Task 6): `anchorBetween`
-// (citação com contexto, corte no capítulo do início) e `positionAfter`
-// (contagem sem U+FFFC, fronteira de capítulo valendo 0).
+// Âncoras de texto no controller (issue #18, Tasks 6 e 7): `anchorBetween`
+// (citação com contexto, corte no capítulo do início), `positionAfter`
+// (contagem sem U+FFFC, fronteira de capítulo valendo 0) e a re-ancoragem
+// por etapas (`resolveAnchor`/`resolveAnchors`).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
@@ -104,6 +105,8 @@ Future<ControllerHarness> _failed() async {
 }
 
 void main() {
+  _resolverTests();
+
   group('anchorBetween', () {
     test('anchorBetween.quote.exact == textBetween', () async {
       final h = await _open();
@@ -434,6 +437,477 @@ void main() {
         h.controller.positionAfter(const DocumentPosition(0, 0, 0), 3),
         throwsA(isA<BookClosedException>()),
       );
+    });
+  });
+}
+
+// ------------------------------------------------- re-ancoragem (Task 7)
+
+const String _unique = 'O trecho único que vamos ancorar aqui mesmo.';
+const String _moon = 'lua cheia brilha sobre o rio';
+const String _song = 'Uma canção suave ecoa pela incrível sala.';
+
+/// Parágrafo [i] do capítulo 1, com exatamente 150 unidades.
+String _para150(int i) {
+  final s = StringBuffer('Parágrafo $i do capítulo um,');
+  for (var w = 0; s.length < 160; w++) {
+    s.write(' termo${i}x$w');
+  }
+  return '${s.toString().substring(0, 149)}.';
+}
+
+/// O livro de 6 capítulos. [edition] 1: o original; 2: um parágrafo
+/// inserido no começo do capítulo 2; 3: o parágrafo de [_unique] oculto
+/// (`display: none`) no lugar de antes, e uma cópia visível depois dele.
+Future<EpubBook> _sixBook({int edition = 1}) => readerBook(
+  chapters: 6,
+  body: (spine) => switch (spine) {
+    0 =>
+      '<p>No telhado mora um gato preto e calmo.</p>'
+          '<p>Zero termina aqui.</p>',
+    1 => [for (var i = 0; i < 5; i++) '<p>${_para150(i)}</p>'].join(),
+    2 => switch (edition) {
+      2 =>
+        '<p>Parágrafo novo inserido na segunda edição.</p>'
+            '<p>Abertura do capítulo dois.</p><p>$_unique</p>'
+            '<p>A $_moon.</p>',
+      3 =>
+        '<p>Abertura do capítulo dois.</p>'
+            '<p style="display: none">$_unique</p><p>$_unique</p>'
+            '<p>A $_moon.</p>',
+      _ =>
+        '<p>Abertura do capítulo dois.</p><p>$_unique</p>'
+            '<p>A $_moon.</p>',
+    },
+    3 => '<p>Pelo quintal passeia outro gato curioso.</p>',
+    4 => '<p>$_song</p>',
+    _ => '<p>Também aqui: a $_moon.</p><p>Fim do livro.</p>',
+  },
+);
+
+Future<ControllerHarness> _openSix({int edition = 1}) async {
+  final book = await _sixBook(edition: edition);
+  _book = book;
+  final h = ControllerHarness();
+  addTearDown(h.close);
+  await h.openReady(book);
+  await h.drain();
+  return h;
+}
+
+/// A âncora de [needle] no capítulo [spine], feita pelo controller.
+Future<TextAnchor> _anchorOf(
+  ControllerHarness h,
+  int spine,
+  String needle,
+) async {
+  final t = await _text(h, spine);
+  return h.controller.anchorBetween(_at(t, needle), _after(t, needle));
+}
+
+/// Todos os resultados de [stream] (com fatias até ele fechar).
+Future<List<AnchorResolution>> _collect(
+  ControllerHarness h,
+  Stream<AnchorResolution> stream,
+) async {
+  final out = <AnchorResolution>[];
+  Object? error;
+  var done = false;
+  stream.listen(
+    out.add,
+    onError: (Object e) => error = e,
+    onDone: () => done = true,
+  );
+  await h.until(() => done);
+  if (error != null) throw error!;
+  return out;
+}
+
+Future<AnchorResolution> _resolve(ControllerHarness h, TextAnchor a) async =>
+    (await _collect(h, h.controller.resolveAnchors([a]))).single;
+
+void _resolverTests() {
+  group('resolveAnchors', () {
+    test('mesma edição → exact', () async {
+      final h = await _openSix();
+      final anchor = await _anchorOf(h, 2, _unique);
+      final r = await _resolve(h, anchor);
+      expect(r.status, AnchorStatus.exact);
+      expect(r.anchor, anchor);
+      expect(r.start, anchor.start);
+      expect(r.end, anchor.end);
+      expect(r.start!.href, _href(2));
+      expect(r.end!.href, _href(2));
+      // Só a etapa A, só o capítulo da dica.
+      expect(h.source.matchQuotesCalls, hasLength(1));
+      expect(h.source.matchQuotesCalls.single.keys, [2]);
+      // resolveAnchor é o primeiro (e único) do fluxo.
+      var single = false;
+      final f = h.controller
+          .resolveAnchor(anchor)
+          .whenComplete(() => single = true);
+      await h.until(() => single);
+      expect(await f, r);
+    });
+
+    test(
+      'parágrafo inserido antes → relocated com as posições certas',
+      () async {
+        final h1 = await _openSix();
+        final anchor = await _anchorOf(h1, 2, _unique);
+        final h2 = await _openSix(edition: 2);
+        final r = await _resolve(h2, anchor);
+        expect(r.status, AnchorStatus.relocated);
+        expect(r.start, isNot(anchor.start));
+        expect(r.start!.href, _href(2));
+        expect(r.end!.href, _href(2));
+        expect(
+          await h2.controller.textBetween(r.start!, r.end!),
+          anchor.quote.exact,
+        );
+      },
+    );
+
+    test('{spineIndex ± 1, trecho} → relocated (etapa B)', () async {
+      final h = await _openSix();
+      final r = await _resolve(
+        h,
+        TextAnchor.fromQuote(TextQuote('canção suave'), spineIndex: 3),
+      );
+      expect(r.status, AnchorStatus.relocated);
+      expect(r.start!.spineIndex, 4);
+      expect(r.start!.href, _href(4));
+      expect(await h.controller.textBetween(r.start!, r.end!), 'canção suave');
+      final calls = h.source.matchQuotesCalls;
+      expect(calls, hasLength(2));
+      expect(calls[0].keys, [3]);
+      expect(calls[1].keys.toSet(), {1, 2, 4, 5});
+    });
+
+    test('trecho inexistente → notFound depois das três etapas', () async {
+      final h = await _openSix();
+      final r = await _resolve(
+        h,
+        TextAnchor.fromQuote(
+          TextQuote('frase que não existe em lugar nenhum'),
+          spineIndex: 2,
+        ),
+      );
+      expect(r.status, AnchorStatus.notFound);
+      expect(r.start, isNull);
+      expect(r.end, isNull);
+      final calls = h.source.matchQuotesCalls;
+      expect(
+        [for (final c in calls) c.keys.toSet()],
+        [
+          {2},
+          {0, 1, 3, 4},
+          {5},
+        ],
+      );
+    });
+
+    test('critério de aceite: fromQuote único → relocated', () async {
+      final h = await _openSix();
+      final r = await _resolve(
+        h,
+        TextAnchor.fromQuote(TextQuote(_unique), spineIndex: 2),
+      );
+      expect(r.status, AnchorStatus.relocated);
+      expect(r.start!.spineIndex, 2);
+      expect(await h.controller.textBetween(r.start!, r.end!), _unique);
+    });
+
+    test('critério de aceite: repetido sem contexto → ambiguous, o mais '
+        'perto da dica', () async {
+      final h = await _openSix();
+      // `gato` nos capítulos 0 e 3; a dica 2 fica mais perto do 3.
+      final near = await _resolve(
+        h,
+        TextAnchor.fromQuote(TextQuote('gato'), spineIndex: 2),
+      );
+      expect(near.status, AnchorStatus.ambiguous);
+      expect(near.start!.spineIndex, 3);
+      expect(near.start!.href, _href(3));
+      // Sem dica: ambiguous, o primeiro do livro.
+      final none = await _resolve(h, TextAnchor.fromQuote(TextQuote('gato')));
+      expect(none.status, AnchorStatus.ambiguous);
+      expect(none.start!.spineIndex, 0);
+    });
+
+    test('com dica, a primeira etapa com candidato decide (F13): único no '
+        'capítulo da dica → relocated, mesmo repetido em outro', () async {
+      final h = await _openSix();
+      final hinted = await _resolve(
+        h,
+        TextAnchor.fromQuote(TextQuote(_moon), spineIndex: 2),
+      );
+      expect(hinted.status, AnchorStatus.relocated);
+      expect(hinted.start!.spineIndex, 2);
+      // Sem dica, as duas ocorrências contam.
+      final none = await _resolve(h, TextAnchor.fromQuote(TextQuote(_moon)));
+      expect(none.status, AnchorStatus.ambiguous);
+    });
+
+    test('a dica pelo href vem antes do spineIndex', () async {
+      final h = await _openSix();
+      final r = await _resolve(
+        h,
+        TextAnchor.fromQuote(TextQuote(_unique), href: _href(2), spineIndex: 5),
+      );
+      expect(r.status, AnchorStatus.relocated);
+      expect(h.source.matchQuotesCalls.single.keys, [2]);
+    });
+
+    test('critério de aceite: prefixo de 160 + positionAfter(start, 400) '
+        'atravessa parágrafos', () async {
+      final h = await _openSix();
+      final texto = (await _text(h, 1)).text;
+      expect(texto.indexOf('\n'), 150);
+      final r = await _resolve(
+        h,
+        TextAnchor.fromQuote(TextQuote(texto.substring(0, 160)), spineIndex: 1),
+      );
+      expect(r.start, isNotNull);
+      expect(r.status, AnchorStatus.relocated);
+      final end = await h.controller.positionAfter(r.start!, 400);
+      final passage = await h.controller.textBetween(r.start!, end);
+      expect(passage, hasLength(400));
+      expect(passage, contains('\n'));
+      final anchor = await h.controller.anchorBetween(r.start!, end);
+      expect(anchor.quote.exact, hasLength(400));
+    });
+
+    test('tolerância: brancos, NFD, U+00AD, caixa e acentos', () async {
+      final h = await _openSix();
+      final saved = await _anchorOf(h, 4, 'canção suave ecoa pela incrível');
+      // (citação, status com as posições salvas, status sem posições)
+      const exact = AnchorStatus.exact;
+      const relocated = AnchorStatus.relocated;
+      final cases = <String, (String, AnchorStatus, AnchorStatus)>{
+        'brancos a mais': (
+          ' canção   suave \n\t ecoa pela  incrível ',
+          exact,
+          relocated,
+        ),
+        'NFD × NFC': ('canção suave ecoa pela incrível', exact, relocated),
+        'U+00AD': ('can­ção suave ecoa pela in­crível', exact, relocated),
+        'caixa e acentos (dobrado)': (
+          'CANCAO SUAVE ECOA PELA INCRIVEL',
+          relocated,
+          relocated,
+        ),
+      };
+      for (final MapEntry(key: name, value: (quote, withPositions, bare))
+          in cases.entries) {
+        final positioned = TextAnchor(
+          start: saved.start!,
+          end: saved.end!,
+          quote: TextQuote(quote),
+        );
+        final r1 = await _resolve(h, positioned);
+        expect(r1.status, withPositions, reason: name);
+        expect(r1.start, saved.start, reason: name);
+        expect(r1.end, saved.end, reason: name);
+        final r2 = await _resolve(
+          h,
+          TextAnchor.fromQuote(TextQuote(quote), spineIndex: 4),
+        );
+        expect(r2.status, bare, reason: name);
+        expect(r2.start, saved.start, reason: name);
+        expect(r2.end, saved.end, reason: name);
+      }
+    });
+
+    test('Review Focus 1: href renomeado e spineIndex 99 → livro todo, '
+        'relocated', () async {
+      final h = await _openSix();
+      final r = await _resolve(
+        h,
+        TextAnchor.fromQuote(
+          TextQuote(_unique),
+          href: 'OEBPS/renomeado.xhtml',
+          spineIndex: 99,
+        ),
+      );
+      expect(r.status, AnchorStatus.relocated);
+      expect(r.start!.spineIndex, 2);
+      expect(r.start!.href, _href(2));
+      // Só a etapa C, com os 6 capítulos.
+      expect(h.source.matchQuotesCalls.single.keys.toSet(), {0, 1, 2, 3, 4, 5});
+    });
+
+    test('Review Focus 5: nó salvo oculto na edição nova → relocated, sem '
+        'reading.positionOutOfText', () async {
+      final h1 = await _openSix();
+      final anchor = await _anchorOf(h1, 2, _unique);
+      final h3 = await _openSix(edition: 3);
+      final r = await _resolve(h3, anchor);
+      await h3.drain();
+      expect(r.status, AnchorStatus.relocated);
+      expect(r.start, isNot(anchor.start));
+      expect(await h3.controller.textBetween(r.start!, r.end!), _unique);
+      expect(h3.diagnostics(DiagnosticCodes.readingPositionOutOfText), isEmpty);
+    });
+
+    test('lote: 500 âncoras sobre 6 capítulos → no máximo 6 QuoteRequest por '
+        'etapa, cada âncora uma vez', () async {
+      final h = await _openSix();
+      final anchors = [
+        for (var i = 0; i < 500; i++)
+          switch (i % 4) {
+            0 => TextAnchor.fromQuote(TextQuote(_unique), spineIndex: 2),
+            1 => TextAnchor.fromQuote(TextQuote('canção suave'), spineIndex: 3),
+            2 => TextAnchor.fromQuote(TextQuote('gato')),
+            _ => TextAnchor.fromQuote(
+              TextQuote('inexistente $i'),
+              spineIndex: i % 6,
+            ),
+          },
+      ];
+      final results = await _collect(h, h.controller.resolveAnchors(anchors));
+      expect(results, hasLength(500));
+      final seen = Set<TextAnchor>.identity();
+      for (final r in results) {
+        expect(seen.add(r.anchor), isTrue);
+      }
+      expect(seen.containsAll(anchors), isTrue);
+      final calls = h.source.matchQuotesCalls;
+      expect(calls.length, lessThanOrEqualTo(3));
+      for (final c in calls) {
+        expect(c.length, lessThanOrEqualTo(6));
+      }
+      for (final r in results) {
+        final i = anchors.indexWhere((a) => identical(a, r.anchor));
+        expect(r.status, switch (i % 4) {
+          0 || 1 => AnchorStatus.relocated,
+          2 => AnchorStatus.ambiguous,
+          _ => AnchorStatus.notFound,
+        }, reason: '$i');
+      }
+    });
+
+    test('cancelar a assinatura tira os pedidos da fila', () async {
+      final h = await _openSix();
+      expect(h.inners.last.queuedRequests, 0);
+      final sub = h.controller
+          .resolveAnchors([TextAnchor.fromQuote(TextQuote('gato'))])
+          .listen((_) => fail('nada sai depois do cancelamento'));
+      // A etapa C (6 capítulos) foi à fila na assinatura.
+      expect(h.source.matchQuotesActive, 1);
+      expect(h.inners.last.queuedRequests, greaterThan(0));
+      await sub.cancel();
+      expect(h.source.matchQuotesActive, 0);
+      expect(h.source.matchQuotesCancelled, 1);
+      expect(h.inners.last.queuedRequests, 0);
+      await h.drain();
+      expect(h.source.matchQuotesCalls, hasLength(1));
+    });
+
+    test('Review Focus 3: dispose no meio de 200 âncoras → '
+        'BookClosedException e fecha, fila sem QuoteRequest', () async {
+      final h = await _openSix();
+      final probe = h.source;
+      final inner = h.inners.last;
+      // Metade sai na etapa A; a outra metade segue para a B.
+      final anchors = [
+        for (var i = 0; i < 200; i++)
+          i.isEven
+              ? TextAnchor.fromQuote(TextQuote(_unique), spineIndex: 2)
+              : TextAnchor.fromQuote(
+                  TextQuote('inexistente $i'),
+                  spineIndex: i % 6,
+                ),
+      ];
+      final errors = <Object>[];
+      var done = false;
+      final results = <AnchorResolution>[];
+      var queuedAtDispose = -1;
+      h.controller
+          .resolveAnchors(anchors)
+          .listen(
+            (r) {
+              // No primeiro resultado da etapa A, a B já está na fila.
+              if (results.isEmpty) {
+                expect(probe.matchQuotesCalls, hasLength(2));
+                expect(probe.matchQuotesActive, 1);
+                queuedAtDispose = inner.queuedRequests;
+                h.controller.dispose();
+              }
+              results.add(r);
+            },
+            onError: errors.add,
+            onDone: () => done = true,
+          );
+      await h.until(() => done);
+      expect(queuedAtDispose, greaterThan(0));
+      expect(errors, hasLength(1));
+      expect(errors.single, isA<BookClosedException>());
+      // Os da etapa A, emitidos antes do fechamento, chegam; nada mais.
+      expect(results, hasLength(100));
+      expect(results.every((r) => r.status == AnchorStatus.relocated), isTrue);
+      expect(inner.queuedRequests, 0);
+      expect(probe.matchQuotesActive, 0);
+      await h.settle();
+      expect(probe.matchQuotesCalls, hasLength(2));
+    });
+
+    test('livro trocado no meio → BookClosedException e fecha', () async {
+      final h = await _openSix();
+      final probe = h.source;
+      final inner = h.inners.last;
+      final other = await _sixBook(edition: 2);
+      final errors = <Object>[];
+      var done = false;
+      final results = <AnchorResolution>[];
+      h.controller
+          .resolveAnchors([
+            for (var i = 0; i < 50; i++)
+              TextAnchor.fromQuote(TextQuote('inexistente $i')),
+          ])
+          .listen(results.add, onError: errors.add, onDone: () => done = true);
+      // A etapa C está na fila quando o livro troca.
+      expect(probe.matchQuotesActive, 1);
+      expect(inner.queuedRequests, greaterThan(0));
+      final opening = h.controller.open(other);
+      await h.until(() => done);
+      expect(errors.single, isA<BookClosedException>());
+      expect(results, isEmpty);
+      expect(probe.matchQuotesActive, 0);
+      await h.untilReady();
+      await opening;
+    });
+
+    test('sem livro, descartado ou falho → erro no fluxo', () async {
+      final fresh = ControllerHarness();
+      addTearDown(fresh.close);
+      final a = TextAnchor.fromQuote(TextQuote('gato'));
+      await expectLater(
+        fresh.controller.resolveAnchors([a]),
+        emitsError(isA<BookClosedException>()),
+      );
+      await expectLater(
+        fresh.controller.resolveAnchor(a),
+        throwsA(isA<BookClosedException>()),
+      );
+      final failed = await _failed();
+      final error = (failed.state.status as ReaderFailed).error;
+      await expectLater(
+        failed.controller.resolveAnchors([a]),
+        emitsError(same(error)),
+      );
+      final h = await _openSix();
+      h.controller.dispose();
+      await expectLater(
+        h.controller.resolveAnchor(a),
+        throwsA(isA<BookClosedException>()),
+      );
+    });
+
+    test('lista vazia → fecha sem nada', () async {
+      final h = await _openSix();
+      expect(await _collect(h, h.controller.resolveAnchors(const [])), isEmpty);
+      expect(h.source.matchQuotesCalls, isEmpty);
     });
   });
 }

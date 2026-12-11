@@ -386,6 +386,25 @@ void main() {
     expect(anchor.start!.href, anchor.href);
     expect(anchor.progression, inInclusiveRange(0, 1));
 
+    // Re-ancoragem: a mesma edição confere as posições; o fluxo traz a
+    // âncora de cada resultado.
+    AnchorResolution? resolution;
+    unawaited(controller.resolveAnchor(anchor).then((r) => resolution = r));
+    await until(() => resolution != null);
+    expect(resolution!.status, AnchorStatus.exact);
+    expect(resolution!.anchor, anchor);
+    expect(resolution!.start, anchor.start);
+    final Stream<AnchorResolution> stream = controller.resolveAnchors([
+      anchor,
+      TextAnchor.fromQuote(TextQuote(excerpt), spineIndex: start.spineIndex),
+    ]);
+    final all = <AnchorResolution>[];
+    var finished = false;
+    stream.listen(all.add, onDone: () => finished = true);
+    await until(() => finished);
+    expect(all, hasLength(2));
+    expect(all.map((r) => r.status), contains(AnchorStatus.exact));
+
     // Seleção pelo app (com os gestos desligados): texto e âncora.
     final selection = controller.selection;
     expect(selection, isA<ValueListenable<ReaderSelection?>>());

@@ -43,6 +43,7 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reader/presentation/anchors/anchor_resolver.dart';
 import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reader/presentation/speech/sentence_reader.dart';
 import 'package:galley/src/features/reader/presentation/third_party_licenses.dart';
@@ -1123,6 +1124,70 @@ class GalleyController extends ChangeNotifier
       text = reading.text;
       at = 0;
     }
+  }
+
+  /// Finds [anchor] in the open book; the same as the first result of
+  /// [resolveAnchors] for `[anchor]` (see there for the rules and the
+  /// errors).
+  Future<AnchorResolution> resolveAnchor(TextAnchor anchor) =>
+      resolveAnchors([anchor]).first;
+
+  /// Finds each of [anchors] in the open book, in the background on the
+  /// worker, so saved highlights and notes can follow the text when the
+  /// book changes (another edition, a corrected file).
+  ///
+  /// Each result is an [AnchorResolution]:
+  ///
+  /// - [AnchorStatus.exact]: the saved positions still match the quoted
+  ///   text. An anchor made with [TextAnchor.fromQuote] has no positions and
+  ///   skips this check.
+  /// - [AnchorStatus.relocated]: the text was found somewhere else; the
+  ///   anchor's `href`, `spineIndex` and `progression` are hints, and the
+  ///   quote's prefix and suffix decide between places.
+  /// - [AnchorStatus.ambiguous]: more than one place matches and the
+  ///   context does not decide; the result is the place closest to the
+  ///   hints.
+  /// - [AnchorStatus.notFound]: the text is nowhere in the book.
+  ///
+  /// The quote matches across paragraphs and over inline images, ignoring
+  /// extra spaces, soft hyphens and the difference between composed and
+  /// decomposed accents; when it is not found as written, case and accents
+  /// are ignored too (that match counts less than one that keeps them).
+  ///
+  /// The search goes in steps. The hint chapter is the one whose href is
+  /// the anchor's `href` or, failing that, the anchor's `spineIndex` (an
+  /// index outside the book is no hint). First the hint chapter (where the
+  /// saved positions are checked), then the chapters up to two before and
+  /// after it, then the rest of the book; an anchor without a hint chapter
+  /// is searched in the whole book at once. The search for an anchor stops
+  /// at the first step that finds the text: a quote found only once in the
+  /// hint chapter is [AnchorStatus.relocated] there even if the same text
+  /// also appears in another chapter.
+  ///
+  /// Results arrive as each step ends, **not** in the order of [anchors]:
+  /// use [AnchorResolution.anchor] to tell which anchor each one belongs
+  /// to. The positions carry the chapter href. The stream closes after the
+  /// last anchor, right away for an empty [anchors]. The work starts when
+  /// the stream is listened to, and cancelling the subscription removes the
+  /// pending requests from the worker; a page turn never waits for more
+  /// than one chapter of this work.
+  ///
+  /// - No open book or a disposed controller: the stream fails with
+  ///   [BookClosedException]; with a failed reader, with the reader's error.
+  /// - Book closed or controller disposed while the stream runs: the stream
+  ///   fails with [BookClosedException] and closes.
+  /// - Fatal worker failure: the stream fails with the worker error and
+  ///   closes.
+  Stream<AnchorResolution> resolveAnchors(Iterable<TextAnchor> anchors) {
+    final b = _book;
+    final error = _unavailable(b);
+    if (error != null) return Stream.error(error);
+    return resolveAnchorsWith(
+      source: b!.source,
+      spineHrefs: [for (final item in b.book.spine.items) item.item.path],
+      anchors: anchors,
+      closed: b.closed.future,
+    );
   }
 
   // ------------------------------------------------------------ fala

@@ -327,6 +327,29 @@ void main() {
     }
   });
 
+  test('âncoras (#18): resolveAnchor e resolveAnchors no controller', () {
+    final controller = exported['GalleyController']! as InterfaceElement;
+    String signature(String name) {
+      final m = controller.methods.firstWhere((m) => m.name == name);
+      expect(m.metadata.hasExperimental, isFalse, reason: name);
+      final params = [
+        for (final p in m.formalParameters)
+          '${p.isRequiredPositional ? '' : '?'}'
+              '${p.type.getDisplayString()} ${p.name}',
+      ];
+      return '${m.returnType.getDisplayString()} $name(${params.join(', ')})';
+    }
+
+    expect(
+      signature('resolveAnchor'),
+      'Future<AnchorResolution> resolveAnchor(TextAnchor anchor)',
+    );
+    expect(
+      signature('resolveAnchors'),
+      'Stream<AnchorResolution> resolveAnchors(Iterable<TextAnchor> anchors)',
+    );
+  });
+
   test('ReaderTheme.searchHighlight e speechHighlight são int?', () {
     final theme = exported['ReaderTheme']! as InterfaceElement;
     for (final name in ['searchHighlight', 'speechHighlight']) {
