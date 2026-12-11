@@ -267,6 +267,8 @@ void main() {
     expect(selection.text, 'abc');
     expect(Highlight(id: 'h', start: a, end: b, style: style).style, style);
     expect(InteractionKind.select.name, 'select');
+    expect(InteractionKind.speech.name, 'speech');
+    expect(InteractionKind.key.name, 'key');
   });
 
   testWidgets('GalleyNoteView só pela API pública: sem livro aberto, o '

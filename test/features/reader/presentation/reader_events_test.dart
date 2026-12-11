@@ -32,8 +32,16 @@ void _equalPair(Object a, Object b, Object different) {
 }
 
 void main() {
-  test('InteractionKind tem select', () {
-    expect(InteractionKind.values.last, InteractionKind.select);
+  test('InteractionKind: select, speech e key no fim, nessa ordem', () {
+    expect(InteractionKind.values, [
+      InteractionKind.tap,
+      InteractionKind.drag,
+      InteractionKind.scroll,
+      InteractionKind.accessibility,
+      InteractionKind.select,
+      InteractionKind.speech,
+      InteractionKind.key,
+    ]);
   });
 
   test('igualdade por valor de estilo e marcação', () {

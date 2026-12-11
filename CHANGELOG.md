@@ -1,3 +1,7 @@
+## 0.2.0
+
+* **Breaking:** `InteractionKind` gains `speech` and `key`. A `switch` that lists every value needs a `case _`.
+
 ## 0.1.0
 
 First public beta.
