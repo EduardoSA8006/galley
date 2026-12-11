@@ -183,6 +183,47 @@ void main() {
       expect((deploy['environment']! as Map)['name'], 'github-pages');
     });
 
+    test(
+      'permissões: só contents: read no topo; pages e id-token só no deploy',
+      () {
+        expect(wf['permissions'], {'contents': 'read'});
+        final jobs = wf['jobs']! as Map;
+        final build = jobs['build']! as Map;
+        final perms = (build['permissions'] ?? const {}) as Map;
+        expect(perms.containsKey('pages'), isFalse);
+        expect(perms.containsKey('id-token'), isFalse);
+        expect((jobs['deploy']! as Map)['permissions'], {
+          'pages': 'write',
+          'id-token': 'write',
+        });
+      },
+    );
+
+    test('build confere que o commit está na main antes de rodar código', () {
+      final build = (wf['jobs']! as Map)['build']! as Map<String, Object?>;
+      final passos = _steps(build);
+      final checkout = passos.indexWhere(
+        (s) => '${s['uses']}'.startsWith('actions/checkout@'),
+      );
+      expect((passos[checkout]['with']! as Map)['fetch-depth'], 0);
+      final conferir = passos.indexWhere(
+        (s) => '${s['run']}'.contains('merge-base --is-ancestor'),
+      );
+      expect(conferir, greaterThan(checkout));
+      final run = '${passos[conferir]['run']}';
+      expect(run, contains('origin/main'));
+      expect(run, contains('::error::'));
+      expect(run, contains('exit 1'));
+      expect(run, isNot(contains(r'${{')));
+      final primeiroCodigo = passos.indexWhere((s) {
+        final r = '${s['run']}';
+        return r.contains('dart ') ||
+            r.contains('flutter ') ||
+            '${s['uses']}'.startsWith('subosito/flutter-action@');
+      });
+      expect(conferir, lessThan(primeiroCodigo));
+    });
+
     test('nenhuma expressão de interpolação dentro de run:, só via env', () {
       final jobs = (wf['jobs']! as Map).values.cast<Map<String, Object?>>();
       for (final job in jobs) {
