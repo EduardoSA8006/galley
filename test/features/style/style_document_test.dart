@@ -128,6 +128,11 @@ List<String> _families(ComputedStyle s) => [
 
 void main() {
   group('styleDocument num EPUB', () {
+    test('fontPrefix não mudou com a troca para core/hash', () {
+      final c = BookStyleContext(resolve: (_) => null, bookKey: 'livro-teste');
+      expect(c.fontPrefix, 'gf669533d5-');
+    });
+
     test('folha compartilhada, <style>, style= e @font-face: nomes internos '
         'e diagnósticos da folha uma vez só', () async {
       final f = await _fixture();

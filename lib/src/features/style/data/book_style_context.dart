@@ -8,6 +8,7 @@ import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../core/diagnostics/limited_diagnostic_sink.dart';
+import '../../../core/hash/fnv1a.dart';
 import '../../document/domain/document_head.dart';
 import '../domain/style_environment.dart';
 import '../domain/stylesheet.dart';
@@ -53,7 +54,7 @@ final class BookStyleContext {
   /// Cria o contexto do livro [bookKey] (ex.: o identificador único), que
   /// lê os recursos por [resolve].
   BookStyleContext({required this._resolve, required String bookKey})
-    : fontPrefix = 'gf${_fnv1a32Hex(bookKey)}-';
+    : fontPrefix = 'gf${fnv1a32Hex(utf8.encode(bookKey))}-';
 
   final ResourceResolver _resolve;
 
@@ -238,15 +239,6 @@ final class BookStyleContext {
     final slash = path.lastIndexOf('/');
     return slash < 0 ? '' : path.substring(0, slash);
   }
-}
-
-/// FNV-1a de 32 bits dos bytes UTF-8 de [text], em 8 dígitos hex.
-String _fnv1a32Hex(String text) {
-  var hash = 0x811c9dc5;
-  for (final byte in utf8.encode(text)) {
-    hash = ((hash ^ byte) * 0x01000193) & 0xFFFFFFFF;
-  }
-  return hash.toRadixString(16).padLeft(8, '0');
 }
 
 /// Limite de [kDiagnosticReportLimit] diagnósticos por código no livro
