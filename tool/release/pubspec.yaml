@@ -1,0 +1,10 @@
+name: release
+description: Conferências de lançamento do Galley (versão, CHANGELOG) e notas do GitHub Release.
+publish_to: none
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dev_dependencies:
+  test: ^1.25.0
+  yaml: ^3.1.0

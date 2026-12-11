@@ -446,8 +446,9 @@ final class ReaderSession {
   /// se outro pedido o superou, ou se a sessão acabou.
   Future<bool> turn(int deltaViews, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
-    // Virada pelo usuário (gesto, teclado, acessibilidade): a resposta de
-    // link pendente não sai sobre a página nova.
+    // Virada por gesto ou acessibilidade: a resposta de link pendente não
+    // sai sobre a página nova. A virada por teclado cancela pelo relato do
+    // app (`reportInteraction(key)` antes de `next()`), não pela origem.
     if (origin == PageChangeOrigin.gesture ||
         origin == PageChangeOrigin.accessibility) {
       cancelPendingLink();
@@ -478,12 +479,16 @@ final class ReaderSession {
     return completer.future;
   }
 
-  /// Uma interação do usuário: emite [ReaderInteraction].
+  /// Um sinal de atividade de leitura (gesto interno, teclado ou fala
+  /// relatados pelo app): emite [ReaderInteraction]. Todo [kind] exceto
+  /// [InteractionKind.speech] também descarta a resposta de link pendente.
   void reportInteraction(InteractionKind kind) {
     if (_disposed) return;
-    // Qualquer interação nova invalida a resposta de link pendente (o
-    // toque num link volta a pedir depois daqui).
-    cancelPendingLink();
+    // Uma interação nova invalida a resposta de link pendente (o toque num
+    // link volta a pedir depois daqui). A fala não: chega a cada frase e
+    // não é um gesto; se cancelasse, um toque em nota durante o TTS
+    // falharia em silêncio.
+    if (kind != InteractionKind.speech) cancelPendingLink();
     _events.add(ReaderInteraction(kind: kind));
   }
 

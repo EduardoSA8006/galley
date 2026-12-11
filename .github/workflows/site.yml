@@ -1,17 +1,35 @@
 name: site
 
-# Gera o site (galley.eduardoalves.online) a partir de `doc/` e publica no
-# GitHub Pages a cada push na `main`. O site nunca é editado à mão; nos PRs o
-# job `docs` do `ci.yml` só gera, sem publicar.
+# Gera o site (galley.eduardoalves.online) a partir de `doc/` do ref lançado e
+# publica no GitHub Pages. O site nunca é editado à mão e não sai mais a cada
+# push na `main`: o `release.yml` chama este workflow com a tag publicada, e o
+# disparo manual serve para corrigir texto do site. O `ref` é obrigatório e sem
+# padrão, para não publicar sem querer um ref antigo. O disparo manual é feito
+# a partir da `main` (o ambiente `github-pages` só aceita `main` e tags `v*`).
+# O ref precisa estar na `main` (tag, branch ou commit já mergeado): o job
+# `build` recusa, antes de rodar qualquer código, um commit fora da `main`
+# (ref de PR, branch ou SHA não mergeado), pois o deploy tem permissões que
+# código sem revisão não pode usar. `pages: write` e `id-token: write` ficam só
+# no job `deploy`; quem chama via `workflow_call` precisa concedê-los também;
+# o disparo manual de um ref anterior ao subcomando `site media` falha antes
+# do deploy.
+# Nos PRs o job `docs` do `ci.yml` só gera, sem publicar.
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref de onde o site é gerado (tag, branch ou commit já na main)
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Ref de onde o site é gerado (tag, branch ou commit já na main)
+        type: string
+        required: true
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Um deploy por vez; o que está em andamento termina antes do próximo.
 concurrency:
@@ -25,18 +43,42 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
+          # Histórico completo para a conferência abaixo.
+          fetch-depth: 0
+      # Antes de rodar qualquer código do ref: só vale commit contido na `main`
+      # (tags `v*` na main, a própria main e commits mergeados); recusa ref de
+      # PR e branch ou SHA não mergeado.
+      # A main vem de um fetch explícito para a ref completa: o nome curto
+      # `origin/main` seria sobreposto por uma tag ou branch com esse nome.
+      - name: Conferir que o commit está na main
+        run: |
+          git fetch --no-tags origin "+refs/heads/main:$MAIN_REF"
+          sha="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$sha" "$MAIN_REF"; then
+            echo "::error::O ref $REF (commit $sha) não está contido na main; só se publica o site de um commit já mergeado na main."
+            exit 1
+          fi
+        env:
+          REF: ${{ inputs.ref }}
+          MAIN_REF: refs/remotes/origin/main
+      # O commit carimbado é o do ref gerado, não o do commit que disparou o
+      # workflow (no disparo manual, esse é o da `main`).
+      - name: Descobrir o commit do ref
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
           cache: true
-      # Confere que o Pages está configurado para publicar por Actions.
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Gerar o site
         working-directory: tool/site
+        env:
+          COMMIT: ${{ steps.commit.outputs.sha }}
         run: |
           dart pub get
-          dart run site --commit "$GITHUB_SHA" --out ../../build/site
+          dart run site --commit "$COMMIT" --out ../../build/site
       # D5: a mídia do vídeo do comparativo (se o results.json tiver `video`)
       # é baixada pelo próprio gerador, com sha256 conferido; sem vídeo, nada.
       - name: Baixar o vídeo do comparativo (se houver)
@@ -50,9 +92,15 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Confere que o Pages está configurado para publicar por Actions (precisa
+      # de `pages`, que só este job tem).
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -21,6 +21,10 @@ Uma dependência `galley: ^0.1.0` aceita só versões 0.1.x, então nunca pega s
 
 O `ReaderState` em si é uma `final class` comum.
 
+## Enums que podem crescer
+
+`PageChangeOrigin` e `InteractionKind` podem ganhar valores numa versão menor, listados no changelog. Um `switch` sobre eles deve terminar com `case _`.
+
 ## Códigos de diagnóstico
 
 Códigos novos em `DiagnosticCodes` podem surgir em qualquer versão. Os existentes mantêm o nome e o valor em toda a série 0.1.x, então é seguro compará-los (veja [Diagnósticos e erros](diagnostics-and-errors.md)).

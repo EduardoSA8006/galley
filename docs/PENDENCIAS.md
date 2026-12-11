@@ -46,6 +46,15 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   incorporados); falta o Commit-Queue. O contorno continua até o mínimo do
   Flutter incluir a correção.
 
+## Esteira de lançamento
+
+- **Pré-lançamentos automatizados** (`-dev`, `-beta.N`): não são objetivo da
+  esteira (o gatilho é só `vX.Y.Z`). Retomar se um pré-lançamento passar a ser
+  necessário.
+- **Trocar o job `publish` pelo workflow oficial** `dart-lang/setup-dart/.github/workflows/publish.yml`
+  caso ele passe a empacotar com o Flutter (hoje só cobre pacotes Dart; por isso
+  o `release.yml` usa `setup-dart` + `flutter-action`).
+
 ## Benchmark
 
 - **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
@@ -1208,11 +1217,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   (`galley_controller.dart`): um campo novo do tema seria descartado sem
   aviso antes de ir ao worker. Um teste que falhe quando o `ReaderTheme`
   ganhar campo, ou um `copyWith` que limpe só as cores.
-- **`showSpoken` com `end` num capítulo anterior ao de `start`:** o `end` é
-  cortado para o fim do capítulo de `start`, que fica destacado até o fim
-  (`start > end` no mesmo capítulo não desenha nada). Entrada inválida; um
-  `assert(start <= end)` ou cortar só quando `end.spineIndex > spine`
-  deixaria o contrato explícito.
 - **Busca, casamento descartado:** depois de um casamento descartado,
   `from` avança o tamanho inteiro da consulta (`text_search.dart`) e pode
   pular um casamento válido que comece dentro dele (exige uma expansão no
@@ -1562,6 +1566,18 @@ Pendências da branch `chore/beta-0.1.0` (spec
   leitura").
 - `book.close()` no `dispose` pode lançar `CorruptArchiveException` sem
   tratamento (padrão dos guias e do exemplo).
+
+## Issues do readlivra (0.2.0)
+
+### #15
+
+- **Origem "usuário" em `next`/`previous`/`goTo` (descartada):** o item 3 da
+  issue pedia uma origem que marcasse a navegação do app como ação do
+  usuário. Foi descartado: a receita `reportInteraction(key)` seguida de
+  `next()` cobre o caso, e #16 e #19 não precisam dela.
+- **Leitor falho não emite:** `reportInteraction` com o livro em
+  `ReaderFailed` não emite, a mesma guarda de `showSpoken` (não há leitura a
+  marcar como ativa).
 
 ## Landing page (2026-12-09)
 

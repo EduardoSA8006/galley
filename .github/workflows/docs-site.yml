@@ -1,7 +1,9 @@
 name: docs-site
 
 # Confere se o site publicado (manifesto em
-# https://galley.eduardoalves.online/docs/manifest.json) é igual ao `doc/`.
+# https://galley.eduardoalves.online/docs/manifest.json) é igual ao `doc/` do
+# commit publicado (o commit que o próprio manifesto carimba), não ao da
+# árvore de trabalho.
 # Liga/desliga pela variável de repositório `DOCS_SITE_LIVE`:
 #   - ausente ou `false` (antes do primeiro deploy ou do DNS): códigos 1 e 2
 #     só avisam e o job passa;
@@ -27,8 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # Histórico completo: o `docs_check --remote` usa `git merge-base` para
-      # saber se o commit publicado é ancestral do HEAD.
+      # Histórico completo (com tags e branches): o `docs_check --remote` lê o
+      # `doc/` do commit publicado, que pode não ser o HEAD, e usa
+      # `git merge-base` para saber se ele é ancestral do HEAD.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -40,7 +43,8 @@ jobs:
       - name: Dependências do docs_check
         working-directory: tool/docs_check
         run: dart pub get
-      # Saída do `docs_check --remote`: 0 = igual; 1 = divergente;
+      # Saída do `docs_check --remote` (compara com o `doc/` do commit
+      # publicado): 0 = igual; 1 = divergente;
       # 2 = site ou manifesto indisponível. Outro código (uso errado, erro
       # da ferramenta) sempre falha.
       - name: Conferir o site publicado

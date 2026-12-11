@@ -862,6 +862,22 @@ class GalleyController extends ChangeNotifier
   /// Clears the selection.
   void clearSelection() => _book?.session.clearSelection();
 
+  /// Reports an interaction the app handled itself (a key, a button, its own
+  /// speech) as a [ReaderInteraction] on [events].
+  ///
+  /// It moves nothing: the position, the page and the selection stay as they
+  /// are. Every [kind] except [InteractionKind.speech] also drops the pending
+  /// answer to a link or note tap, as a tap does. Does nothing without an open
+  /// book, with a failed reader or after [dispose].
+  ///
+  /// To count a key press as activity, report it before turning the page:
+  /// `reportInteraction(InteractionKind.key)`, then [next].
+  void reportInteraction(InteractionKind kind) {
+    final b = _book;
+    if (_disposed || b == null || b.failed) return;
+    b.session.reportInteraction(kind);
+  }
+
   /// The reading text between [start] and [end] (in either order), so the app
   /// can check the passage of a saved highlight. Asks the worker for the
   /// chapter text if it is not yet in the main isolate.
@@ -971,8 +987,16 @@ class GalleyController extends ChangeNotifier
 
   /// Draws the spoken range `[start, end)` with its own style, under the text
   /// and above the search result; only the layers repaint, the page is not
-  /// re-recorded. The range lives in the chapter of [start]: an [end] in
-  /// another chapter is cut at the end of that chapter, as with highlights.
+  /// re-recorded. The range lives in the chapter of [start]: an [end] in a
+  /// later chapter is cut at the end of that chapter, as with highlights, and
+  /// an [end] before [start] draws nothing.
+  ///
+  /// Every valid call emits a [ReaderInteraction] with
+  /// [InteractionKind.speech], even when the page does not turn, so speech
+  /// counts as reading activity. When the call turns the page, the
+  /// interaction comes before the `PageChanged`. A call with a position
+  /// outside the book, without an open book, with a failed reader, or
+  /// after `dispose` emits nothing.
   ///
   /// With [follow], if the **start** of the range is not in view, turns the
   /// page (paged mode) or scrolls (scroll mode: the line of the start counts,
@@ -990,9 +1014,12 @@ class GalleyController extends ChangeNotifier
     if (_disposed || b == null || b.failed) return;
     final spine = start.spineIndex;
     if (spine < 0 || spine >= b.book.spine.items.length) return;
-    final clipped = end.spineIndex == spine
-        ? end
-        : DocumentPosition(spine, kUnknownChapterEnd, 0);
+    reportInteraction(InteractionKind.speech);
+    // Só um fim em capítulo posterior é cortado; um fim anterior ao início
+    // fica como veio (start > end) e não desenha nada.
+    final clipped = end.spineIndex > spine
+        ? DocumentPosition(spine, kUnknownChapterEnd, 0)
+        : end;
     b.session.marks.spoken = (start: start, end: clipped);
     if (!follow || b.session.isInView(start)) return;
     _navigation++;
