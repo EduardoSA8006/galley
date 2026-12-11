@@ -138,6 +138,12 @@ List<PageChanged> _speech(ControllerHarness h) => [
     if (e.origin == PageChangeOrigin.speech) e,
 ];
 
+/// Os tipos de `ReaderInteraction` emitidos até agora.
+List<InteractionKind> _kinds(ControllerHarness h) => [
+  for (final e in h.events)
+    if (e is ReaderInteraction) e.kind,
+];
+
 Future<EpubBook> _book(WidgetTester tester, {String spineAttrs = ''}) async =>
     (await tester.runAsync(
       () => readerBook(css: kRigCss, spineAttrs: spineAttrs),
@@ -163,8 +169,10 @@ void main() {
       final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
       final end = _plus(start, 8);
       final before = h.pageChanges.length;
+      final kinds = _kinds(h).length;
       final records = h.engine.pictures!.recordCount;
       await _speak(tester, h, start, end);
+      expect(_kinds(h).skip(kinds), [InteractionKind.speech]);
       expect(h.pageChanges.length, before);
       expect(h.state.page, 1);
       expect(h.engine.session!.marks.spoken, (start: start, end: end));
@@ -185,15 +193,59 @@ void main() {
       await _close(tester, h);
     });
 
+    testWidgets('faixa na página 2: ReaderInteraction(speech) antes de '
+        'PageChanged(speech)', (tester) async {
+      final h = await _openView(tester, await _book(tester));
+      final start = _pageStart(h, 1);
+      final before = h.events.length;
+      await _speak(tester, h, start, _plus(start, 8));
+      final seq = [
+        for (final e in h.events.skip(before))
+          if (e is ReaderInteraction || e is PageChanged) e,
+      ];
+      expect(seq, hasLength(2));
+      expect(seq[0], isA<ReaderInteraction>());
+      expect((seq[0] as ReaderInteraction).kind, InteractionKind.speech);
+      expect(seq[1], isA<PageChanged>());
+      expect((seq[1] as PageChanged).origin, PageChangeOrigin.speech);
+      await _close(tester, h);
+    });
+
     testWidgets('follow: false: desenha e fica na página 1', (tester) async {
       final h = await _openView(tester, await _book(tester));
       final start = _pageStart(h, 1);
       final end = _plus(start, 8);
       final before = h.pageChanges.length;
+      final kinds = _kinds(h).length;
       await _speak(tester, h, start, end, follow: false);
       expect(h.state.page, 1);
       expect(h.pageChanges.length, before);
+      expect(_kinds(h).skip(kinds), [InteractionKind.speech]);
       expect(h.engine.session!.marks.spoken, (start: start, end: end));
+      await _close(tester, h);
+    });
+
+    testWidgets('três chamadas follow: false: três ReaderInteraction(speech), '
+        'nenhum PageChanged', (tester) async {
+      final h = await _openView(tester, await _book(tester));
+      final start = _pageStart(h, 1);
+      final before = h.pageChanges.length;
+      final kinds = _kinds(h).length;
+      for (var i = 0; i < 3; i++) {
+        await _speak(
+          tester,
+          h,
+          _plus(start, i),
+          _plus(start, i + 4),
+          follow: false,
+        );
+      }
+      expect(_kinds(h).skip(kinds), [
+        InteractionKind.speech,
+        InteractionKind.speech,
+        InteractionKind.speech,
+      ]);
+      expect(h.pageChanges.length, before);
       await _close(tester, h);
     });
 
@@ -206,6 +258,45 @@ void main() {
         start: start,
         end: const DocumentPosition(0, 1 << 30, 0),
       ));
+      await _close(tester, h);
+    });
+
+    testWidgets('end num capítulo anterior: marks.spoken fica como veio e '
+        'nada é desenhado', (tester) async {
+      final h = await _openView(tester, await _book(tester));
+      await _wait(h, h.controller.goToSpine(1));
+      await _settle(tester, h);
+      expect(h.state.chapter!.spineIndex, 1);
+      final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
+      expect(start.spineIndex, 1);
+      const end = DocumentPosition(0, 0, 0);
+      final kinds = _kinds(h).length;
+      await _speak(tester, h, start, end);
+      final session = h.engine.session!;
+      final marks = session.marks;
+      expect(marks.spoken, (start: start, end: end));
+      expect(_kinds(h).skip(kinds), [InteractionKind.speech]);
+      final vp = session.visiblePages.single;
+      final content = h.engine.pages!.snapshotOf(vp.key)!.content;
+      final canvas = _RectCanvas();
+      marks.paint(canvas, content, vp.start, vp.end, below: true);
+      expect(canvas.rects.where((x) => x.$2 == marks.spokenColor), isEmpty);
+      await _close(tester, h);
+    });
+
+    testWidgets('start > end no mesmo capítulo: nada desenhado', (
+      tester,
+    ) async {
+      final h = await _openView(tester, await _book(tester));
+      final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
+      await _speak(tester, h, _plus(start, 8), start);
+      final session = h.engine.session!;
+      final marks = session.marks;
+      final vp = session.visiblePages.single;
+      final content = h.engine.pages!.snapshotOf(vp.key)!.content;
+      final canvas = _RectCanvas();
+      marks.paint(canvas, content, vp.start, vp.end, below: true);
+      expect(canvas.rects.where((x) => x.$2 == marks.spokenColor), isEmpty);
       await _close(tester, h);
     });
 
@@ -357,8 +448,10 @@ void main() {
     final right = pages.firstWhere((p) => p.rect.left >= width / 2);
     final start = h.controller.positionAt(right.rect.center)!;
     final before = h.pageChanges.length;
+    final kinds = _kinds(h).length;
     await _speak(tester, h, start, _plus(start, 8));
     expect(h.pageChanges.length, before);
+    expect(_kinds(h).skip(kinds), [InteractionKind.speech]);
     expect(h.engine.session!.marks.spoken, isNotNull);
     expect(h.controller.rectsFor(start, _plus(start, 8)), isNotEmpty);
     await _close(tester, h);
@@ -379,8 +472,10 @@ void main() {
       final pixels = position.pixels;
       final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
       final before = h.pageChanges.length;
+      final kinds = _kinds(h).length;
       await _speak(tester, h, start, _plus(start, 8));
       expect(position.pixels, pixels);
+      expect(_kinds(h).skip(kinds), [InteractionKind.speech]);
       expect(h.pageChanges.length, before);
       expect(h.engine.session!.marks.spoken, isNotNull);
       await _close(tester, h);
@@ -398,7 +493,10 @@ void main() {
       final session = h.engine.session!;
       expect(session.isInView(start), isFalse);
       final before = _speech(h).length;
+      final kinds = _kinds(h).length;
       await _speak(tester, h, start, end);
+      // A rolagem da fala não pode sair como gesto de rolagem.
+      expect(_kinds(h).skip(kinds), [InteractionKind.speech]);
       expect(_speech(h).length, greaterThan(before));
       expect(session.isInView(start), isTrue);
       expect(h.controller.rectsFor(start, end), isNotEmpty);
@@ -510,6 +608,10 @@ void main() {
       expect(h.showing(s.start), isTrue, reason: '${s.start}');
     }
     expect(starts, isNotEmpty);
+    expect(
+      _kinds(h).where((k) => k == InteractionKind.speech).length,
+      starts.length,
+    );
     expect(h.state.chapter!.spineIndex, 1);
     expect(h.state.isLastPage, isTrue);
     final paginator = readerPaginatorOf(h.controller)!;
@@ -568,6 +670,47 @@ void main() {
       );
       expect(h.engine.session!.marks.spokenColor, 0x24E0E0E0);
     });
+  });
+
+  group('chamadas ignoradas', () {
+    testWidgets('spine fora do intervalo: nenhum ReaderInteraction', (
+      tester,
+    ) async {
+      final h = await _openView(tester, await _book(tester));
+      final kinds = _kinds(h).length;
+      await _speak(
+        tester,
+        h,
+        const DocumentPosition(99, 0, 0),
+        const DocumentPosition(99, 0, 4),
+      );
+      expect(_kinds(h).skip(kinds), isEmpty);
+      expect(h.engine.session!.marks.spoken, isNull);
+      await _close(tester, h);
+    });
+
+    testWidgets('depois de dispose: não lança, nenhum evento', (tester) async {
+      final h = await _openView(tester, await _book(tester));
+      final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
+      await _close(tester, h);
+      final before = h.events.length;
+      await h.controller.showSpoken(start, _plus(start, 4));
+      await tester.pump();
+      expect(h.events.length, before);
+    });
+  });
+
+  testWidgets('SentenceReader.next() repetido não emite evento', (
+    tester,
+  ) async {
+    final h = await _openView(tester, await _book(tester));
+    final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
+    final before = h.events.length;
+    final sentences = await _sentences(h, start, count: 5);
+    expect(sentences, hasLength(5));
+    await _settle(tester, h);
+    expect(h.events.length, before);
+    await _close(tester, h);
   });
 
   test(

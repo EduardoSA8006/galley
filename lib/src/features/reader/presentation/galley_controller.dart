@@ -987,8 +987,15 @@ class GalleyController extends ChangeNotifier
 
   /// Draws the spoken range `[start, end)` with its own style, under the text
   /// and above the search result; only the layers repaint, the page is not
-  /// re-recorded. The range lives in the chapter of [start]: an [end] in
-  /// another chapter is cut at the end of that chapter, as with highlights.
+  /// re-recorded. The range lives in the chapter of [start]: an [end] in a
+  /// later chapter is cut at the end of that chapter, as with highlights, and
+  /// an [end] before [start] draws nothing.
+  ///
+  /// Every valid call emits a [ReaderInteraction] with
+  /// [InteractionKind.speech], even when the page does not turn, so speech
+  /// counts as reading activity. When the call turns the page, the
+  /// interaction comes before the `PageChanged`. A call with a position
+  /// outside the book, without an open book or after `dispose` emits nothing.
   ///
   /// With [follow], if the **start** of the range is not in view, turns the
   /// page (paged mode) or scrolls (scroll mode: the line of the start counts,
@@ -1006,9 +1013,12 @@ class GalleyController extends ChangeNotifier
     if (_disposed || b == null || b.failed) return;
     final spine = start.spineIndex;
     if (spine < 0 || spine >= b.book.spine.items.length) return;
-    final clipped = end.spineIndex == spine
-        ? end
-        : DocumentPosition(spine, kUnknownChapterEnd, 0);
+    reportInteraction(InteractionKind.speech);
+    // Só um fim em capítulo posterior é cortado; um fim anterior ao início
+    // fica como veio (start > end) e não desenha nada.
+    final clipped = end.spineIndex > spine
+        ? DocumentPosition(spine, kUnknownChapterEnd, 0)
+        : end;
     b.session.marks.spoken = (start: start, end: clipped);
     if (!follow || b.session.isInView(start)) return;
     _navigation++;

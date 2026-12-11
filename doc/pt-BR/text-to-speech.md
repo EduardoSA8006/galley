@@ -29,7 +29,7 @@ try {
 - `sentencesFrom(position)` devolve um `SentenceReader` que começa no início da palavra em `position` (em texto chinês, japonês e coreano, no próprio caractere). Aqui ele começa no topo da página na tela.
 - `next()` devolve a próxima `Sentence`, passando de um capítulo para o outro, e `null` no fim do livro.
 - `text` é o que falar. `language` é o idioma da frase (o `lang` do elemento, senão o idioma do livro), útil para escolher a voz.
-- `showSpoken` destaca a frase no leitor. Se ela não está na tela, o leitor vira a página (ou rola) até ela e emite um `PageChanged` com origem `speech`. `clearSpoken` tira o destaque.
+- `showSpoken` destaca a frase no leitor. Se ela não está na tela, o leitor vira a página (ou rola) até ela e emite um `PageChanged` com origem `speech`. `clearSpoken` tira o destaque. Cada chamada de `showSpoken` também emite um `ReaderInteraction` do tipo `speech`, mesmo sem virar a página (e também no modo palavra por palavra).
 
 `speak` deve completar quando o motor terminar de falar a frase, não quando começar.
 
@@ -38,6 +38,17 @@ try {
 O Galley não guarda estado de reprodução: pausar e retomar ficam com o app. Para parar, chame `dispose` no `SentenceReader`: um `next` pendente devolve `null` e o laço acima termina. Para retomar, crie um leitor novo a partir da frase em que a fala parou (o `start` dela).
 
 Se o usuário virar a página durante a fala, o leitor não o puxa de volta; o próximo `showSpoken` de uma frase fora da tela puxa.
+
+## Fala e ociosidade
+
+A fala conta como atividade de leitura: cada chamada de `showSpoken` emite `ReaderInteraction(speech)` (veja [Eventos de página](reading.md#eventos-de-página)), então um app que mede ociosidade não trata quem está ouvindo como ausente. Um app com fala própria que não chama `showSpoken` a relata por conta própria:
+
+<!-- snippet: text_to_speech.dart#own-speech -->
+```dart
+controller.reportInteraction(InteractionKind.speech);
+```
+
+Um toque numa nota durante a fala continua abrindo a nota.
 
 ## Erros
 

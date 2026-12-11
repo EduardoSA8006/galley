@@ -220,7 +220,7 @@ await reader.dispose();
 - Atravessa capítulos (pede o `ReadingText` do seguinte ao worker antes de acabar o atual). Pula chamadas e corpos de nota e anotações de ruby por padrão; `readImageAlt` opcional **[A]**.
 - `Sentence.positionAt` converte o deslocamento que o motor de TTS informa (o `onProgress` do `flutter_tts` dá início/fim da palavra) em posição, para destaque por palavra.
 
-**Destaque e acompanhamento [C]:** `controller.showSpoken(start, end, {follow = true})` desenha a faixa falada (estilo próprio) e, com `follow`, vira a página (paginada) ou rola (rolagem) quando o **início** da faixa sai da vista; origem nova `PageChangeOrigin.speech`. `clearSpoken()` apaga. Se o usuário virar a página à mão, o Galley não volta sozinho até a próxima `showSpoken` fora da vista — pausar ou continuar é decisão do app.
+**Destaque e acompanhamento [C]:** `controller.showSpoken(start, end, {follow = true})` desenha a faixa falada (estilo próprio) e, com `follow`, vira a página (paginada) ou rola (rolagem) quando o **início** da faixa sai da vista; origem nova `PageChangeOrigin.speech`. `clearSpoken()` apaga. Se o usuário virar a página à mão, o Galley não volta sozinho até a próxima `showSpoken` fora da vista — pausar ou continuar é decisão do app. Desde a 0.2.0, cada `showSpoken` válido emite `ReaderInteraction(speech)` (antes do `PageChanged`, se virar a página); isso não cria estado de "seguir".
 
 ### 8.8 Acessibilidade
 
