@@ -3,6 +3,7 @@
 /// biblioteca para escrever o manifesto com a mesma lógica do verificador.
 library;
 
+export 'src/at_commit.dart';
 export 'src/cli.dart' show runDocsCheck;
 export 'src/files.dart';
 export 'src/manifest.dart';
