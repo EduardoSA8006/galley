@@ -1,0 +1,44 @@
+name: publish-check
+description: Prontidão para o pub.dev - dry-run do publish e pontuação do pana.
+
+inputs:
+  directory:
+    description: Diretório do pacote (relativo à raiz do checkout).
+    required: false
+    default: .
+
+# Pressupõe checkout e flutter-action já feitos pelo job chamador.
+runs:
+  using: composite
+  steps:
+    - name: flutter pub get
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: flutter pub get
+    - name: flutter pub publish --dry-run
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: flutter pub publish --dry-run
+    # Versão fixa: um pana novo pode mudar a pontuação e deixar o CI
+    # vermelho sem mudança nossa. Atualizar de propósito, remedindo a perda.
+    - name: Instalar o pana
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: dart pub global activate pana 0.23.19
+    # Limiar = perda aceita, em pontos (pana 0.23.19, medida em 150/160):
+    #   - 10: "Support up-to-date dependencies" — `xml ^6.5.0` não aceita a
+    #     7.x (migração adiada até o Flutter estável trazer o Dart que a
+    #     7.2.0 exige).
+    # O `homepage` ainda fora do ar (site antes do DNS) só gera aviso no
+    # item do pubspec, sem custar pontos. Qualquer perda nova acima de 10
+    # falha o job (o pana sai com 127).
+    - name: pana (relatório no resumo do job)
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: |
+        rc=0
+        dart pub global run pana --no-warning --exit-code-threshold 10 . \
+          > "$RUNNER_TEMP/pana.md" || rc=$?
+        cat "$RUNNER_TEMP/pana.md"
+        { echo '# pana'; cat "$RUNNER_TEMP/pana.md"; } >> "$GITHUB_STEP_SUMMARY"
+        exit "$rc"

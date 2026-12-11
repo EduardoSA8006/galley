@@ -128,3 +128,10 @@ StreamSubscription<ReaderEvent> listenToPages(
   // #enddocregion page-events
   return subscription;
 }
+
+Future<void> onNextKey(GalleyController controller) async {
+  // #docregion key-turn
+  controller.reportInteraction(InteractionKind.key);
+  await controller.next();
+  // #enddocregion key-turn
+}

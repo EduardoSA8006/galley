@@ -29,7 +29,7 @@ try {
 - `sentencesFrom(position)` returns a `SentenceReader` that starts at the beginning of the word at `position` (in Chinese, Japanese and Korean text, at the character itself). Here it starts at the top of the page on screen.
 - `next()` returns the next `Sentence`, crossing chapters, and `null` at the end of the book.
 - `text` is what to speak. `language` is the sentence's language (the `lang` of its element, otherwise the book's language), useful to pick a voice.
-- `showSpoken` draws the sentence in the reader. If it is not on screen, the reader turns the page (or scrolls) to it and emits a `PageChanged` with origin `speech`. `clearSpoken` removes it.
+- `showSpoken` draws the sentence in the reader. If it is not on screen, the reader turns the page (or scrolls) to it and emits a `PageChanged` with origin `speech`. `clearSpoken` removes it. Every call to `showSpoken` also emits a `ReaderInteraction` with kind `speech`, even when the page does not turn (and also in word-by-word mode).
 
 `speak` must complete when the engine has finished the sentence, not when it starts it.
 
@@ -38,6 +38,17 @@ try {
 Galley keeps no playback state: pausing and resuming are up to your app. To stop, call `dispose` on the `SentenceReader`: a pending `next` returns `null` and the loop above ends. To resume, create a new reader from the sentence where speech stopped (its `start`).
 
 If the user turns the page during speech, the reader does not pull them back; the next `showSpoken` of a sentence outside the view does.
+
+## Speech and idle time
+
+Speech counts as reading activity: each `showSpoken` call emits `ReaderInteraction(speech)` (see [Page events](reading.md#page-events)), so an app that measures idle time does not treat a listener as absent. An app with its own speech that does not call `showSpoken` reports it itself:
+
+<!-- snippet: text_to_speech.dart#own-speech -->
+```dart
+controller.reportInteraction(InteractionKind.speech);
+```
+
+Tapping a note while speech is playing still opens the note.
 
 ## Errors
 

@@ -366,6 +366,58 @@ void main() {
     await r.close();
   });
 
+  testWidgets('fala não descarta a resposta de nota pendente', (tester) async {
+    final r = await _open(tester, notesSemanticAside);
+    final hold = r.h.source.holdNote = Completer<void>();
+    await tester.tapAt(r.linkCenter(0, 'r1'));
+    await tester.pump();
+    r.h.engine.session!.reportInteraction(InteractionKind.speech);
+    await r.settle();
+    hold.complete();
+    await r.settle();
+    expect(r.events<NoteTapped>(), hasLength(1));
+    expect(
+      r.events<ReaderInteraction>().map((e) => e.kind),
+      contains(InteractionKind.speech),
+    );
+    await r.close();
+  });
+
+  testWidgets('relato tap/key antes da resposta: nenhum NoteTapped', (
+    tester,
+  ) async {
+    for (final kind in [InteractionKind.key, InteractionKind.tap]) {
+      final r = await _open(tester, notesSemanticAside);
+      final hold = r.h.source.holdNote = Completer<void>();
+      await tester.tapAt(r.linkCenter(0, 'r1'));
+      await tester.pump();
+      r.h.engine.session!.reportInteraction(kind);
+      await r.settle();
+      hold.complete();
+      await r.settle();
+      expect(r.events<NoteTapped>(), isEmpty, reason: '$kind');
+      await r.close();
+    }
+  });
+
+  testWidgets('controller.reportInteraction(key) antes da resposta: nenhum '
+      'NoteTapped', (tester) async {
+    final r = await _open(tester, notesSemanticAside);
+    final hold = r.h.source.holdNote = Completer<void>();
+    await tester.tapAt(r.linkCenter(0, 'r1'));
+    await tester.pump();
+    r.c.reportInteraction(InteractionKind.key);
+    await r.settle();
+    hold.complete();
+    await r.settle();
+    expect(r.events<NoteTapped>(), isEmpty);
+    expect(r.events<ReaderInteraction>().map((e) => e.kind), [
+      InteractionKind.tap,
+      InteractionKind.key,
+    ]);
+    await r.close();
+  });
+
   testWidgets('I2: alvo fora do spine não consome o toque (vai ao onTap) e '
       'avisa reading.linkTargetMissing uma vez por href', (tester) async {
     final r = await _open(tester, _outsideSpine);

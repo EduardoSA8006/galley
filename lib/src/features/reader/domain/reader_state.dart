@@ -87,6 +87,8 @@ final class ReaderFailed extends ReaderStatus {
 }
 
 /// Where a page change came from.
+///
+/// New values can be added in a minor version: end a `switch` with `case _`.
 enum PageChangeOrigin {
   /// The user's drag, edge tap or scroll.
   gesture,
@@ -105,9 +107,11 @@ enum PageChangeOrigin {
   speech,
 }
 
-/// The kind of user interaction with the reader.
+/// The kind of reading activity in a [ReaderInteraction].
+///
+/// New values can be added in a minor version: end a `switch` with `case _`.
 enum InteractionKind {
-  /// A tap.
+  /// A tap. A button on the app's own screen counts as a tap.
   tap,
 
   /// A drag.
@@ -121,6 +125,13 @@ enum InteractionKind {
 
   /// A text selection (long press, handle adjustment).
   select,
+
+  /// Speech: a `showSpoken` call, or speech the app reports.
+  speech,
+
+  /// A key: keyboard, volume buttons, remote control or page-turn pedal,
+  /// reported by the app.
+  key,
 }
 
 /// The chapter of the current position.

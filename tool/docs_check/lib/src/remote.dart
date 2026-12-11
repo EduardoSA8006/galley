@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'at_commit.dart';
 import 'manifest.dart';
 
 /// URL do manifesto publicado.
@@ -12,19 +13,19 @@ const String defaultManifestUrl =
 /// Maior corpo aceito (o manifesto real tem poucos KiB).
 const int _maxBody = 4 * 1024 * 1024;
 
-final RegExp _sha = RegExp(r'^[0-9a-f]{7,64}$');
-
-/// Baixa o manifesto de [url] e compara com [expected], escrevendo o
-/// resultado em [out]. Devolve 0 se igual, 1 se divergente (páginas
-/// ausentes, sobrando ou com hash diferente) e 2 se o site ou o manifesto
-/// está indisponível (status HTTP ≠ 200, rede, JSON inválido, `v` ≠ 1 ou
-/// [timeout] esgotado). Nunca lança: o motivo vai para [out].
+/// Baixa o manifesto de [url] e compara com o `doc/` do commit que o site
+/// carimba, obtido por [expectedFor] (que devolve `null`, explicando em
+/// [out], se esse `doc/` não estiver disponível). Escreve o resultado em
+/// [out]. Devolve 0 se igual, 1 se divergente (páginas ausentes, sobrando
+/// ou com hash diferente) e 2 se o site ou o manifesto está indisponível
+/// (status HTTP ≠ 200, rede, JSON inválido, `v` ≠ 1, [timeout] esgotado) ou
+/// se o `doc/` do commit publicado está indisponível. Nunca lança: o motivo vai para [out].
 ///
 /// Informa também, sem mudar o código, se o `commit` publicado não é
 /// ancestral do `HEAD` de [repoRoot] ou está atrás dele.
 Future<int> checkRemote({
   required Uri url,
-  required Map<String, Object> expected,
+  required Future<Map<String, Object>?> Function(String commit) expectedFor,
   required Directory repoRoot,
   Duration timeout = const Duration(seconds: 10),
   required StringSink out,
@@ -48,6 +49,12 @@ Future<int> checkRemote({
   final commit = published['commit']! as String;
   out.writeln('commit publicado: $commit');
   out.writeln(await _commitNote(commit, repoRoot));
+
+  final expected = await expectedFor(commit);
+  if (expected == null) {
+    out.writeln('indisponível: doc/ do commit publicado indisponível');
+    return 2;
+  }
 
   final diff = diffManifest(expected, published);
   _writeList(out, 'ausentes no site', diff.missing);
@@ -163,7 +170,7 @@ _Download _validate(Object? json) {
 /// Situação do [commit] publicado em relação ao `HEAD` de [repoRoot].
 Future<String> _commitNote(String commit, Directory repoRoot) async {
   // O valor vem da rede: só um sha chega à linha de comando do git.
-  if (!_sha.hasMatch(commit)) {
+  if (!isCommitSha(commit)) {
     return 'aviso: o commit publicado não é um sha; ancestralidade não conferida';
   }
   try {

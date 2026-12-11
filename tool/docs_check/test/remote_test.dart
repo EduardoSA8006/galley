@@ -54,12 +54,14 @@ void main() {
   Future<(int, String)> check(
     Uri url, {
     Map<String, Object>? expected,
+    bool expectedUnavailable = false,
     Duration timeout = const Duration(seconds: 10),
   }) async {
     final out = StringBuffer();
     final code = await checkRemote(
       url: url,
-      expected: expected ?? manifest(head),
+      expectedFor: (_) async =>
+          expectedUnavailable ? null : (expected ?? manifest(head)),
       repoRoot: repo,
       timeout: timeout,
       out: out,
@@ -71,6 +73,29 @@ void main() {
     final url = await serveText(jsonEncode(manifest(head)));
     final (code, out) = await check(url);
     expect(code, 0, reason: out);
+  });
+
+  test('doc/ do commit publicado indisponível → 2', () async {
+    final url = await serveText(jsonEncode(manifest(head)));
+    final (code, out) = await check(url, expectedUnavailable: true);
+    expect(code, 2, reason: out);
+    expect(out, contains('doc/ do commit publicado indisponível'));
+  });
+
+  test('expectedFor recebe o commit publicado', () async {
+    final url = await serveText(jsonEncode(manifest('abc1234')));
+    String? received;
+    final code = await checkRemote(
+      url: url,
+      expectedFor: (c) async {
+        received = c;
+        return manifest(c);
+      },
+      repoRoot: repo,
+      out: StringBuffer(),
+    );
+    expect(code, 0);
+    expect(received, 'abc1234');
   });
 
   test('ausente, sobrando e hash diferente → 1, com as listas', () async {

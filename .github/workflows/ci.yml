@@ -93,27 +93,16 @@ jobs:
         with:
           channel: stable
           cache: true
-      - run: flutter pub get
-      - run: flutter pub publish --dry-run
-      # Versão fixa: um pana novo pode mudar a pontuação e deixar o CI
-      # vermelho sem mudança nossa. Atualizar de propósito, remedindo a perda.
-      - run: dart pub global activate pana 0.23.19
-      # Limiar = perda aceita, em pontos (pana 0.23.19, medida em 150/160):
-      #   - 10: "Support up-to-date dependencies" — `xml ^6.5.0` não aceita a
-      #     7.x (migração adiada até o Flutter estável trazer o Dart que a
-      #     7.2.0 exige).
-      # O `homepage` ainda fora do ar (site antes do DNS) só gera aviso no
-      # item do pubspec, sem custar pontos. Qualquer perda nova acima de 10
-      # falha o job (o pana sai com 127).
-      - name: pana (relatório no resumo do job)
-        shell: bash
+      - uses: ./.github/actions/publish-check
+      # Ferramenta de lançamento: testes e a seção do CHANGELOG da versão do
+      # pubspec (pega o PR de preparação incompleto antes do merge).
+      - name: tool/release (testes e CHANGELOG)
+        working-directory: tool/release
         run: |
-          rc=0
-          dart pub global run pana --no-warning --exit-code-threshold 10 . \
-            > "$RUNNER_TEMP/pana.md" || rc=$?
-          cat "$RUNNER_TEMP/pana.md"
-          { echo '# pana'; cat "$RUNNER_TEMP/pana.md"; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+          dart run release check
 
   # Documentação: paridade en × pt-BR, trechos, análise de `doc/snippets/`,
   # ferramentas `docs_check` e `site`. O site só é gerado, para pegar quebra

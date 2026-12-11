@@ -1,6 +1,7 @@
 // Linha de comando `dart run docs_check` (ver `bin/docs_check.dart`).
 import 'dart:io';
 
+import 'at_commit.dart';
 import 'files.dart';
 import 'manifest.dart';
 import 'parity.dart';
@@ -13,10 +14,12 @@ uso: dart run docs_check [--repo <dir>] [--commit <sha>]
                          [--write-manifest <arquivo>] [--remote [url]]
 
   --repo <dir>                raiz do repositório (padrão: ../..)
-  --commit <sha>              commit do manifesto (padrão: git rev-parse HEAD)
+  --commit <sha>              commit do manifesto (padrão: git rev-parse HEAD);
+                              não vale com --remote
   --write-manifest <arquivo>  grava o manifesto esperado
-  --remote [url]              confere o manifesto publicado (padrão:
-                              $defaultManifestUrl)
+  --remote [url]              confere o manifesto publicado com o doc/ do
+                              commit que o site carimba (esse commit precisa
+                              estar no clone; padrão: $defaultManifestUrl)
 
 Modo local: paridade en × pt-BR e trechos; imprime o manifesto esperado.
 Saída: 0 = ok, 1 = problemas. Com --remote: 0 = igual, 1 = divergente,
@@ -57,7 +60,21 @@ Future<int> runDocsCheck(
     }
   }
 
+  if (remote != null && commit != null) {
+    return _badUsage(err, '--commit não vale com --remote');
+  }
+
   final repo = Directory(repoPath);
+  if (remote != null) {
+    // O esperado é o `doc/` do commit que o site carimba, não o da árvore.
+    return checkRemote(
+      url: remote,
+      expectedFor: (c) => manifestAtCommit(repo, c, out),
+      repoRoot: repo,
+      out: out,
+    );
+  }
+
   final docRoot = Directory('${repo.path}/doc');
   if (!docRoot.existsSync()) {
     err.writeln('doc/ não encontrada em ${repo.absolute.path}');
@@ -66,15 +83,6 @@ Future<int> runDocsCheck(
   commit ??= _head(repo, err);
   if (commit == null) return 1;
   final expected = buildManifest(docRoot, commit: commit);
-
-  if (remote != null) {
-    return checkRemote(
-      url: remote,
-      expected: expected,
-      repoRoot: repo,
-      out: out,
-    );
-  }
 
   final problems = [
     ...checkParity(docRoot),
