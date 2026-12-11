@@ -56,7 +56,7 @@ final class PageChanged extends ReaderEvent {
 
 /// A reading activity signal: a user interaction (tap, drag, scroll,
 /// accessibility, selection, key) or speech. An app can use it to mark session
-/// activity.
+/// activity, and can report its own with [GalleyController.reportInteraction].
 final class ReaderInteraction extends ReaderEvent {
   /// Creates the event.
   const ReaderInteraction({required this.kind});

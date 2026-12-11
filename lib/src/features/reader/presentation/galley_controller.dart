@@ -862,6 +862,22 @@ class GalleyController extends ChangeNotifier
   /// Clears the selection.
   void clearSelection() => _book?.session.clearSelection();
 
+  /// Reports an interaction the app handled itself (a key, a button, its own
+  /// speech) as a [ReaderInteraction] on [events].
+  ///
+  /// It moves nothing: the position, the page and the selection stay as they
+  /// are. Every [kind] except [InteractionKind.speech] also drops the pending
+  /// answer to a link or note tap, as a tap does. Does nothing without an open
+  /// book, with a failed reader or after [dispose].
+  ///
+  /// To count a key press as activity, report it before turning the page:
+  /// `reportInteraction(InteractionKind.key)`, then [next].
+  void reportInteraction(InteractionKind kind) {
+    final b = _book;
+    if (_disposed || b == null || b.failed) return;
+    b.session.reportInteraction(kind);
+  }
+
   /// The reading text between [start] and [end] (in either order), so the app
   /// can check the passage of a saved highlight. Asks the worker for the
   /// chapter text if it is not yet in the main isolate.
