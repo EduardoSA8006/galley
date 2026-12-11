@@ -1,0 +1,14 @@
+# Pacote de ferramenta, fora do pacote publicado: sem o flutter_lints da raiz
+# (não é dependência daqui), com o modo estrito e as regras extras dela.
+analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    - prefer_final_locals
+    - always_declare_return_types
+    - avoid_relative_lib_imports
+    - unawaited_futures
