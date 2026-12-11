@@ -131,4 +131,68 @@ void main() {
       }
     });
   });
+
+  group('site.yml', () {
+    final wf = workflow('site');
+    final texto = _text('workflows/site.yml');
+    final on = wf['on']! as Map<String, Object?>;
+
+    test('não publica em push; só workflow_call e workflow_dispatch', () {
+      expect(on.containsKey('push'), isFalse);
+      expect(on.keys, containsAll(['workflow_call', 'workflow_dispatch']));
+    });
+
+    for (final gatilho in ['workflow_call', 'workflow_dispatch']) {
+      test('$gatilho.inputs.ref é obrigatório e sem default', () {
+        final inputs = (on[gatilho]! as Map)['inputs']! as Map;
+        final ref = inputs['ref']! as Map;
+        expect(ref['required'], isTrue);
+        expect(ref['type'], 'string');
+        expect(ref.containsKey('default'), isFalse);
+      });
+    }
+
+    test('o checkout do build usa o ref da entrada', () {
+      final build = (wf['jobs']! as Map)['build']! as Map<String, Object?>;
+      final checkout = _steps(build)
+          .firstWhere((s) => '${s['uses']}'.startsWith('actions/checkout@'));
+      expect((checkout['with']! as Map)['ref'], r'${{ inputs.ref }}');
+      expect((checkout['with']! as Map)['persist-credentials'], isFalse);
+    });
+
+    test('site.yml não usa GITHUB_SHA e carimba git rev-parse HEAD', () {
+      expect(texto, isNot(contains('GITHUB_SHA')));
+      expect(texto, isNot(contains('github.sha')));
+      final build = (wf['jobs']! as Map)['build']! as Map<String, Object?>;
+      final passos = _steps(build);
+      final commit = passos.firstWhere((s) => s['id'] == 'commit');
+      expect('${commit['run']}', contains('git rev-parse HEAD'));
+      final gerar = passos.firstWhere((s) => s['name'] == 'Gerar o site');
+      expect('${gerar['run']}', contains(r'--commit "$COMMIT"'));
+      expect(
+        (gerar['env']! as Map)['COMMIT'],
+        r'${{ steps.commit.outputs.sha }}',
+      );
+    });
+
+    test('concorrência única do Pages e ambiente github-pages no deploy', () {
+      final c = wf['concurrency']! as Map;
+      expect(c['group'], 'pages');
+      expect(c['cancel-in-progress'], isFalse);
+      final deploy = (wf['jobs']! as Map)['deploy']! as Map;
+      expect((deploy['environment']! as Map)['name'], 'github-pages');
+    });
+
+    test('nenhuma expressão de interpolação dentro de run:, só via env', () {
+      final jobs = (wf['jobs']! as Map).values.cast<Map<String, Object?>>();
+      for (final job in jobs) {
+        if (job['steps'] == null) continue;
+        for (final s in _steps(job)) {
+          if (s['run'] != null) {
+            expect('${s['run']}', isNot(contains(r'${{')));
+          }
+        }
+      }
+    });
+  });
 }

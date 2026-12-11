@@ -1,12 +1,25 @@
 name: site
 
-# Gera o site (galley.eduardoalves.online) a partir de `doc/` e publica no
-# GitHub Pages a cada push na `main`. O site nunca é editado à mão; nos PRs o
-# job `docs` do `ci.yml` só gera, sem publicar.
+# Gera o site (galley.eduardoalves.online) a partir de `doc/` do ref lançado e
+# publica no GitHub Pages. O site nunca é editado à mão e não sai mais a cada
+# push na `main`: o `release.yml` chama este workflow com a tag publicada, e o
+# disparo manual serve para corrigir texto do site. O `ref` é obrigatório e sem
+# padrão, para não publicar sem querer um ref antigo. O disparo manual é feito
+# a partir da `main` (o ambiente `github-pages` só aceita `main` e tags `v*`).
+# Nos PRs o job `docs` do `ci.yml` só gera, sem publicar.
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Ref (tag ou commit) de onde o site é gerado
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Ref (tag ou commit) de onde o site é gerado
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -25,7 +38,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
+      # O commit carimbado é o do ref gerado, não o do commit que disparou o
+      # workflow (no disparo manual, esse é o da `main`).
+      - name: Descobrir o commit do ref
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
@@ -34,9 +53,11 @@ jobs:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Gerar o site
         working-directory: tool/site
+        env:
+          COMMIT: ${{ steps.commit.outputs.sha }}
         run: |
           dart pub get
-          dart run site --commit "$GITHUB_SHA" --out ../../build/site
+          dart run site --commit "$COMMIT" --out ../../build/site
       # D5: a mídia do vídeo do comparativo (se o results.json tiver `video`)
       # é baixada pelo próprio gerador, com sha256 conferido; sem vídeo, nada.
       - name: Baixar o vídeo do comparativo (se houver)
