@@ -189,7 +189,8 @@ void main() {
         expect(wf['permissions'], {'contents': 'read'});
         final jobs = wf['jobs']! as Map;
         final build = jobs['build']! as Map;
-        final perms = (build['permissions'] ?? const {}) as Map;
+        final perms =
+            (build["permissions"] ?? const <String, Object?>{}) as Map;
         expect(perms.containsKey('pages'), isFalse);
         expect(perms.containsKey('id-token'), isFalse);
         expect((jobs['deploy']! as Map)['permissions'], {
