@@ -226,7 +226,10 @@ void main() {
 
   test('caminho não ASCII: UTF-8 e CP437 iguais nos cinco caminhos', () async {
     final opf = _opf(extraItems: [_item('a', 'Imagens/ação.png', 'image/png')]);
-    final utf = _pack({..._baseFiles(opf: opf), 'OEBPS/Imagens/ação.png': _png});
+    final utf = _pack({
+      ..._baseFiles(opf: opf),
+      'OEBPS/Imagens/ação.png': _png,
+    });
     // Nome sem flag UTF-8 e inválido em UTF-8: lido como CP437 (0x87 = ç).
     final cp437Opf = _opf(
       extraItems: [_item('a', 'Imagens/aço.png', 'image/png')],
