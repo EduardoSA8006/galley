@@ -1,0 +1,232 @@
+name: release
+
+# Lançamento por tag (ver RELEASING.md). A tag `vX.Y.Z` na `main`, depois do
+# PR de preparação (version + CHANGELOG), dispara, em ordem:
+#   verify → publish (ambiente `pub.dev`, aprovação, OIDC) → github-release →
+#   site (só se a tag for a maior versão semântica).
+# O disparo manual (`workflow_dispatch`) é um ensaio: confere uma tag já
+# existente e roda o publish com `--dry-run`; nunca publica, nunca cria
+# Release, nunca publica o site.
+#
+# A ferramenta `tool/release` vem sempre do commit do workflow (raiz do
+# checkout); o pacote conferido e publicado é a árvore do commit da tag
+# (`pacote/`). Num push de tag os dois são o mesmo commit; no ensaio a partir
+# da `main` dá para conferir uma tag antiga, anterior à ferramenta.
+#
+# A tag e as saídas dos jobs só entram nos `run:` por `env:`.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag já existente a ensaiar (confere e faz dry-run; não publica)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# Uma execução por tag; a que está em andamento termina (nunca cancelar um
+# publish no meio).
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Ler as execuções do `ci.yml` do commit da tag.
+      actions: read
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+      versao: ${{ steps.verify.outputs.versao }}
+      commit: ${{ steps.verify.outputs.commit }}
+      ultima: ${{ steps.verify.outputs.ultima }}
+    steps:
+      # Raiz: o repositório do workflow (de onde vem a ferramenta).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `pacote/`: a tag, com histórico completo (tags e `origin/main`), para
+      # o `verify` descascar a tag, comparar com a `main` e achar a última.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: pacote
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - name: Dependências da ferramenta
+        working-directory: tool/release
+        run: dart pub get
+      # Tag = v + version do pubspec do commit da tag, seção no CHANGELOG,
+      # commit contido na `main`, e se é a maior versão. As saídas vêm do
+      # arquivo `--output` (o stdout do `dart run` pode ter linhas de build).
+      # A tag só vai para as saídas depois que o `verify` aceitou o formato.
+      - name: release verify
+        id: verify
+        working-directory: tool/release
+        run: |
+          dart run release verify --repo ../../pacote --tag "$TAG" \
+            --main origin/main --output "$RUNNER_TEMP/verify.txt"
+          grep -E '^(versao|commit|ultima)=' "$RUNNER_TEMP/verify.txt" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      # O `ci.yml` do push na `main` desse commit tem de ter terminado com
+      # sucesso (todos os jobs). Em andamento ou falho: a ferramenta explica e
+      # o job falha sem esperar; espere o CI e reexecute este workflow.
+      - name: CI do commit (release ci-status)
+        working-directory: tool/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ steps.verify.outputs.commit }}
+        run: |
+          gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$COMMIT&event=push&per_page=100" \
+            > "$RUNNER_TEMP/runs.json"
+          dart run release ci-status --runs "$RUNNER_TEMP/runs.json" --sha "$COMMIT"
+      # Dry-run do publish e pana, com o mesmo limiar do CI.
+      - uses: ./.github/actions/publish-check
+        with:
+          directory: pacote
+      - name: Notas do Release no resumo do job
+        working-directory: tool/release
+        env:
+          VERSAO: ${{ steps.verify.outputs.versao }}
+        run: |
+          dart run release notes --repo ../../pacote --version "$VERSAO" \
+            --output "$RUNNER_TEMP/notas.md"
+          { echo "# Notas da versão $VERSAO"; echo; cat "$RUNNER_TEMP/notas.md"; } \
+            >> "$GITHUB_STEP_SUMMARY"
+
+  # Publicação no pub.dev por OIDC (sem token guardado). O ambiente `pub.dev`
+  # exige aprovação do mantenedor e o pub.dev só aceita a tag `v{{version}}`
+  # vinda deste repositório e deste ambiente.
+  # Sequência (D1, conferida na Task 6): o setup-dart só cunha o token OIDC
+  # (audiência https://pub.dev), exporta PUB_TOKEN e roda
+  # `dart pub token add`; ele roda por último, logo antes de publicar, porque
+  # o token dura pouco. O `flutter pub token add` repete o registro de
+  # propósito, no arquivo que o pub do Flutter lê.
+  publish:
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: pub.dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # O commit conferido no `verify`, não o que a tag apontar agora.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - name: flutter pub get
+        run: flutter pub get
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      # Sem PUB_TOKEN o `token add` só avisa e sai com 0; o erro apareceria
+      # só no publish, sem a causa. Falha aqui, sem imprimir o token.
+      - name: Registrar o token OIDC no pub do Flutter
+        run: |
+          if [ -z "${PUB_TOKEN:-}" ]; then
+            echo "::error::PUB_TOKEN ausente: o setup-dart não cunhou o token OIDC (falta id-token: write?)"
+            exit 1
+          fi
+          flutter pub token add https://pub.dev --env-var PUB_TOKEN
+      - name: flutter pub publish
+        run: flutter pub publish --force
+
+  # Ensaio do publish (só no disparo manual): os mesmos passos, sem ambiente
+  # e sem id-token, terminando em `--dry-run`. O setup-dart roda igual (sem
+  # id-token ele não cunha token) para ensaiar o PATH/PUB_CACHE que ele muda.
+  publish-ensaio:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - name: flutter pub get
+        run: flutter pub get
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - name: flutter pub publish --dry-run
+        run: flutter pub publish --dry-run
+
+  # GitHub Release da tag, com o corpo da seção do CHANGELOG. Idempotente
+  # (D7): se o Release já existe (reexecução), é editado. Só a maior versão
+  # vira "Latest".
+  github-release:
+    needs: [verify, publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          path: pacote
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - name: Criar ou editar o Release
+        working-directory: tool/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSAO: ${{ needs.verify.outputs.versao }}
+          ULTIMA: ${{ needs.verify.outputs.ultima }}
+        run: |
+          dart pub get
+          dart run release notes --repo ../../pacote --version "$VERSAO" \
+            --output "$RUNNER_TEMP/notas.md"
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$REPO" --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/notas.md" --latest="$ULTIMA"
+          else
+            gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
+              --notes-file "$RUNNER_TEMP/notas.md" --latest="$ULTIMA"
+          fi
+
+  # Site gerado do commit da tag (D6: só se for a maior versão; um 0.1.1
+  # depois da 0.2.0 não troca o site). O `site.yml` pede estas permissões no
+  # topo e o deploy usa o ambiente `github-pages`.
+  site:
+    needs: [verify, github-release]
+    if: github.event_name == 'push' && needs.verify.outputs.ultima == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/site.yml
+    with:
+      ref: refs/tags/${{ needs.verify.outputs.tag }}

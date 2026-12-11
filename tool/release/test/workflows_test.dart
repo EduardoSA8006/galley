@@ -195,4 +195,227 @@ void main() {
       }
     });
   });
+  group('release.yml', () {
+    late Map<String, Object?> wf;
+    late Map<String, Map<String, Object?>> jobs;
+    setUpAll(() {
+      wf = workflow('release');
+      jobs = {
+        for (final e in (wf['jobs']! as Map).entries)
+          e.key.toString(): e.value as Map<String, Object?>,
+      };
+    });
+
+    Map<String, Object?> job(String nome) => jobs[nome]!;
+    Map<String, Object?> perms(String nome) =>
+        (job(nome)['permissions'] as Map?)?.cast<String, Object?>() ?? {};
+    List<String> needs(String nome) => switch (job(nome)['needs']) {
+      final String s => [s],
+      final List<Object?> l => l.cast<String>(),
+      _ => const [],
+    };
+    String runs(String nome) => [
+      for (final s in _steps(job(nome)))
+        if (s['run'] != null) '${s['run']}',
+    ].join('\n');
+
+    /// Índice do primeiro passo que satisfaz [teste] (ou -1).
+    int indice(String nome, bool Function(Map<String, Object?>) teste) =>
+        _steps(job(nome)).indexWhere(teste);
+
+    test('gatilho: push só de tags vX.Y.Z; ensaio com tag obrigatória', () {
+      final on = wf['on']! as Map<String, Object?>;
+      final push = on['push']! as Map;
+      expect(push['tags'], ['v[0-9]+.[0-9]+.[0-9]+']);
+      expect(push.containsKey('branches'), isFalse);
+      final tag =
+          ((on['workflow_dispatch']! as Map)['inputs']! as Map)['tag']! as Map;
+      expect(tag['required'], isTrue);
+      expect(tag.containsKey('default'), isFalse);
+    });
+
+    test('permissões no topo só leitura; concorrência por tag', () {
+      expect(wf['permissions'], {'contents': 'read'});
+      final c = wf['concurrency']! as Map;
+      expect('${c['group']}', contains('github.ref_name'));
+      expect('${c['group']}', contains('inputs.tag'));
+      expect(c['cancel-in-progress'], isFalse);
+    });
+
+    test('verify: confere tag, CI e prontidão a partir do ref da tag', () {
+      expect(perms('verify'), {'contents': 'read', 'actions': 'read'});
+      final passos = _steps(job('verify'));
+      final pacote = passos.firstWhere(
+        (s) =>
+            '${s['uses']}'.startsWith('actions/checkout@') &&
+            (s['with']! as Map)['path'] == 'pacote',
+      );
+      final w = pacote['with']! as Map;
+      expect('${w['ref']}', startsWith('refs/tags/'));
+      expect(w['fetch-depth'], 0);
+      expect(
+        passos.any(
+          (s) =>
+              s['uses'] == './.github/actions/publish-check' &&
+              (s['with']! as Map)['directory'] == 'pacote',
+        ),
+        isTrue,
+      );
+      expect(
+        passos.any((s) => '${s['run']}'.contains('release verify')),
+        isTrue,
+      );
+      expect(
+        passos.any(
+          (s) =>
+              '${s['run']}'.contains('gh api') &&
+              '${s['run']}'.contains('release ci-status'),
+        ),
+        isTrue,
+      );
+      final saidas = job('verify')['outputs']! as Map;
+      expect(saidas.keys, containsAll(['tag', 'versao', 'commit', 'ultima']));
+    });
+
+    test('verify: saídas lidas do arquivo --output, não do stdout', () {
+      final r = runs('verify');
+      expect(r, contains('release verify'));
+      expect(r, contains('--output'));
+      expect(r, contains('release notes'));
+      expect(r, contains('actions/workflows/ci.yml/runs?head_sha='));
+      expect(r, contains('event=push'));
+      expect(r, contains('per_page=100'));
+    });
+
+    test('publish: só em push, ambiente pub.dev, OIDC, passos em ordem', () {
+      expect(needs('publish'), contains('verify'));
+      expect(
+        '${job('publish')['if']}',
+        contains("github.event_name == 'push'"),
+      );
+      expect(job('publish')['environment'], 'pub.dev');
+      expect(perms('publish')['id-token'], 'write');
+      expect(
+        perms('publish').containsKey('contents') &&
+            perms('publish')['contents'] == 'write',
+        isFalse,
+      );
+
+      final flutter = indice(
+        'publish',
+        (s) => '${s['uses']}'.startsWith('subosito/flutter-action@'),
+      );
+      final get = indice(
+        'publish',
+        (s) => '${s['run']}'.contains('flutter pub get'),
+      );
+      final dart = indice(
+        'publish',
+        (s) => '${s['uses']}'.startsWith('dart-lang/setup-dart@'),
+      );
+      final token = indice(
+        'publish',
+        (s) => '${s['run']}'.contains(
+          'flutter pub token add https://pub.dev --env-var PUB_TOKEN',
+        ),
+      );
+      final publica = indice(
+        'publish',
+        (s) => '${s['run']}'.contains('flutter pub publish --force'),
+      );
+      expect([flutter, get, dart, token, publica], everyElement(isNot(-1)));
+      expect(
+        flutter < get && get < dart && dart < token && token < publica,
+        isTrue,
+        reason: 'ordem: $flutter $get $dart $token $publica',
+      );
+    });
+
+    test('publish-ensaio: só no disparo manual, sem ambiente nem token', () {
+      expect(needs('publish-ensaio'), contains('verify'));
+      expect('${job('publish-ensaio')['if']}', contains('workflow_dispatch'));
+      expect(job('publish-ensaio').containsKey('environment'), isFalse);
+      expect(perms('publish-ensaio').containsKey('id-token'), isFalse);
+      final ultimo = _steps(job('publish-ensaio')).last;
+      expect('${ultimo['run']}', contains('flutter pub publish --dry-run'));
+      expect(runs('publish-ensaio'), isNot(contains('--force')));
+    });
+
+    test('github-release: depois do publish, só push, contents: write', () {
+      expect(needs('github-release'), contains('publish'));
+      expect(
+        '${job('github-release')['if']}',
+        contains("github.event_name == 'push'"),
+      );
+      expect(perms('github-release'), {'contents': 'write'});
+      final r = runs('github-release');
+      expect(r, contains('release notes'));
+      expect(r, contains('gh release view'));
+      expect(r, contains('--latest='));
+      expect(r, contains('--verify-tag'));
+      expect(r, contains('--notes-file'));
+    });
+
+    test('site: só na última versão, do ref da tag, pelo site.yml', () {
+      expect(needs('site'), containsAll(['verify', 'github-release']));
+      final cond = '${job('site')['if']}';
+      expect(cond, contains("github.event_name == 'push'"));
+      expect(cond, contains("needs.verify.outputs.ultima == 'true'"));
+      expect(job('site')['uses'], './.github/workflows/site.yml');
+      expect(
+        (job('site')['with']! as Map)['ref'],
+        r'refs/tags/${{ needs.verify.outputs.tag }}',
+      );
+      expect(perms('site'), {
+        'contents': 'read',
+        'pages': 'write',
+        'id-token': 'write',
+      });
+    });
+
+    test('só publish e site pedem id-token: write', () {
+      final comToken = [
+        for (final nome in jobs.keys)
+          if (perms(nome)['id-token'] == 'write') nome,
+      ];
+      expect(comToken..sort(), ['publish', 'site']);
+      expect(
+        [
+          for (final nome in jobs.keys)
+            if (perms(nome)['contents'] == 'write') nome,
+        ],
+        ['github-release'],
+      );
+    });
+
+    test('ambiente pub.dev só no publish', () {
+      final comAmbiente = [
+        for (final e in jobs.entries)
+          if (e.value.containsKey('environment')) e.key,
+      ];
+      expect(comAmbiente, ['publish']);
+    });
+
+    test('checkouts sem credenciais persistidas', () {
+      for (final nome in jobs.keys) {
+        if (job(nome)['steps'] == null) continue;
+        for (final s in _steps(job(nome))) {
+          if ('${s['uses']}'.startsWith('actions/checkout@')) {
+            expect(
+              (s['with']! as Map)['persist-credentials'],
+              isFalse,
+              reason: '$nome',
+            );
+          }
+        }
+      }
+    });
+
+    test('nenhuma expressão de interpolação dentro de run:, só via env', () {
+      for (final nome in jobs.keys) {
+        if (job(nome)['steps'] == null) continue;
+        expect(runs(nome), isNot(contains(r'${{')), reason: nome);
+      }
+    });
+  });
 }
