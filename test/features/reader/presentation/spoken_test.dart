@@ -698,6 +698,28 @@ void main() {
       await tester.pump();
       expect(h.events.length, before);
     });
+
+    test('livro falho (ReaderFailed): não emite nem desenha', () async {
+      final book = await readerBook(chapters: 6, linesPerChapter: 100);
+      final h = ControllerHarness();
+      addTearDown(h.close);
+      await h.openReady(book);
+      h.inners.single.crashForTest();
+      await h.settle();
+      h.inners.single.crashForTest();
+      await h.settle();
+      await h.drain();
+      expect(h.state.status, isA<ReaderFailed>());
+      final antes = h.events.length;
+      await h.controller.showSpoken(
+        const DocumentPosition(0, 0, 0),
+        const DocumentPosition(0, 0, 4),
+      );
+      await h.settle();
+      await h.drain();
+      expect(h.events.length, antes);
+      expect(h.engine.session?.marks.spoken, isNull);
+    });
   });
 
   testWidgets('SentenceReader.next() repetido não emite evento', (

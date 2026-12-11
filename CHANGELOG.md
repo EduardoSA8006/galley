@@ -2,7 +2,7 @@
 
 * **Breaking:** `InteractionKind` gains `speech` and `key`. A `switch` that lists every value needs a `case _`.
 * `GalleyController.reportInteraction` reports an interaction the app handled (a key, a button, its own speech) as a `ReaderInteraction`.
-* `showSpoken` emits `ReaderInteraction(speech)` on every call, so speech counts as reading activity.
+* `showSpoken` emits `ReaderInteraction(speech)` on every valid call, so speech counts as reading activity.
 * `showSpoken` with an `end` before `start` (also in an earlier chapter) draws nothing.
 
 ## 0.1.0
