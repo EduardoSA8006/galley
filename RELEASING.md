@@ -42,6 +42,8 @@ São a segurança do lançamento, não opcionais; conferir se continuam de pé:
 
 As conferências do `verify` pegam engano, mas não substituem essas três.
 
+O job `publish` roda a action de terceiros `subosito/flutter-action` (fixada por SHA) com `id-token: write`; o risco é aceito porque o job exige a aprovação do ambiente. Ao atualizar esse pin, revisar o diff da action.
+
 ## Se algo falhar
 
 - **CI do commit pendente ou falho** (o `verify` falha): esperar o
@@ -82,7 +84,7 @@ As conferências do `verify` pegam engano, mas não substituem essas três.
 Corrigir texto do site sem lançar:
 
 ```sh
-gh workflow run site.yml --ref main -f ref=<tag ou sha>
+gh workflow run site.yml --ref main -f ref=<tag, branch ou sha>
 ```
 
 O `ref` é obrigatório e precisa estar enviado ao `origin` (um commit só local

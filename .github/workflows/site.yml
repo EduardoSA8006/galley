@@ -6,18 +6,22 @@ name: site
 # disparo manual serve para corrigir texto do site. O `ref` é obrigatório e sem
 # padrão, para não publicar sem querer um ref antigo. O disparo manual é feito
 # a partir da `main` (o ambiente `github-pages` só aceita `main` e tags `v*`).
+# Quem chama via `workflow_call` precisa conceder `pages: write` e
+# `id-token: write`;
+# o disparo manual de um ref anterior ao subcomando `site media` falha antes
+# do deploy.
 # Nos PRs o job `docs` do `ci.yml` só gera, sem publicar.
 on:
   workflow_call:
     inputs:
       ref:
-        description: Ref (tag ou commit) de onde o site é gerado
+        description: Ref (tag, branch ou commit) de onde o site é gerado
         type: string
         required: true
   workflow_dispatch:
     inputs:
       ref:
-        description: Ref (tag ou commit) de onde o site é gerado
+        description: Ref (tag, branch ou commit) de onde o site é gerado
         type: string
         required: true
 
