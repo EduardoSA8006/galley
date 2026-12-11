@@ -1,0 +1,339 @@
+/// Casamento de citações (`TextQuote`) num capítulo e escolha entre os
+/// candidatos de vários capítulos: a re-ancoragem das âncoras de texto.
+library;
+
+import '../../layout/domain/document_position.dart';
+import 'chapter_reading.dart';
+import 'reading_text.dart';
+import 'text_anchor.dart';
+import 'text_fold.dart';
+import 'text_search.dart';
+
+/// Teto de candidatos contados por citação e capítulo: ao passar dele a
+/// varredura para, e o melhor sai dos já vistos.
+const int kQuoteCandidateLimit = 64;
+
+/// Uma citação a casar num capítulo.
+final class QuoteQuery {
+  /// Consulta de [quote]; [start] e [end] (os dois ou nenhum) só quando a
+  /// conferência `exact` deve rodar neste capítulo; [progression] é a dica
+  /// de lugar no capítulo, em `[0, 1]`.
+  const QuoteQuery(this.quote, {this.start, this.end, this.progression})
+    : assert(
+        (start == null) == (end == null),
+        'start e end vêm juntos ou não vêm',
+      );
+
+  /// A citação.
+  final TextQuote quote;
+
+  /// O início salvo, para a conferência `exact`.
+  final DocumentPosition? start;
+
+  /// O fim salvo, para a conferência `exact`.
+  final DocumentPosition? end;
+
+  /// A dica de lugar no capítulo, para desempatar candidatos.
+  final double? progression;
+}
+
+/// O melhor candidato de uma citação num capítulo.
+final class QuoteMatch {
+  /// Candidato de [start] a [end].
+  const QuoteMatch({
+    required this.start,
+    required this.end,
+    required this.exact,
+    required this.folded,
+    required this.score,
+    required this.ties,
+    required this.progression,
+  });
+
+  /// Início no documento.
+  final DocumentPosition start;
+
+  /// Fim (exclusivo) no documento.
+  final DocumentPosition end;
+
+  /// `true` se as posições salvas ainda conferem com o texto.
+  final bool exact;
+
+  /// `true` se só casou com caixa e acentos dobrados.
+  final bool folded;
+
+  /// O contexto casado (prefixo + sufixo), em unidades normalizadas.
+  final int score;
+
+  /// Quantos candidatos do capítulo têm a mesma pontuação do escolhido
+  /// (ele incluso), com teto em [kQuoteCandidateLimit].
+  final int ties;
+
+  /// O deslocamento do escolhido dividido pelo tamanho do texto do
+  /// capítulo.
+  final double progression;
+
+  @override
+  String toString() =>
+      'QuoteMatch($start, $end, exact: $exact, folded: $folded, '
+      'score: $score, ties: $ties, progression: $progression)';
+}
+
+/// Os casamentos de um pedido de citações no capítulo [spine].
+final class ChapterQuoteResult {
+  /// Resultado do pedido [token] no capítulo [spine].
+  const ChapterQuoteResult({
+    required this.spine,
+    required this.token,
+    required this.matches,
+  });
+
+  /// O item do spine.
+  final int spine;
+
+  /// O token do pedido (para descartar respostas de um lote cancelado).
+  final int token;
+
+  /// Um por consulta, na ordem do pedido; `null` sem candidato.
+  final List<QuoteMatch?> matches;
+}
+
+/// Casa cada consulta de [queries] no capítulo [text]; um resultado por
+/// consulta, `null` sem candidato.
+///
+/// [normalized] dá o capítulo em [normalizeForQuote], sem dobra (`false`)
+/// ou com caixa e acentos dobrados (`true`); é chamada só quando preciso,
+/// para quem chama usar um cache. [table] é a mesma dobra dela (o domínio
+/// não enxerga a tabela de `data/`).
+///
+/// Por consulta:
+/// 1. com posições salvas, cortadas ao capítulo ([clampToChapter]), o
+///    texto entre elas é conferido com a citação (sem dobra); conferindo,
+///    o resultado é `exact`. Uma exceção na conferência conta como não
+///    confere;
+/// 2. senão, a citação é procurada sem dobra e, sem nenhum candidato, com
+///    dobra (`folded`);
+/// 3. cada candidato é pontuado pelo prefixo e sufixo casados;
+/// 4. vence a maior pontuação; entre empatados, o mais perto da dica de
+///    progression, ou o primeiro do texto sem dica.
+List<QuoteMatch?> matchQuotes(
+  ReadingText text,
+  NormalizedText Function(bool folded) normalized,
+  List<QuoteQuery> queries, {
+  required FoldTable table,
+}) {
+  final cache = <bool, NormalizedText>{};
+  NormalizedText haystack(bool folded) =>
+      cache.putIfAbsent(folded, () => normalized(folded));
+  return [
+    for (final q in queries)
+      _exactMatch(text, q, table) ??
+          _search(text, q, table, haystack, folded: false) ??
+          _search(text, q, table, haystack, folded: true),
+  ];
+}
+
+/// A conferência das posições salvas de [q]; `null` se não conferem.
+QuoteMatch? _exactMatch(ReadingText text, QuoteQuery q, FoldTable table) {
+  final a = q.start;
+  final b = q.end;
+  if (a == null || b == null) return null;
+  try {
+    final c = clampToChapter(a, b, text);
+    final found = text.textBetween(c.start, c.end);
+    final want = _norm(q.quote.exact, table, folded: false);
+    if (want.isEmpty || _norm(found, table, folded: false) != want) {
+      return null;
+    }
+    return QuoteMatch(
+      start: c.start,
+      end: c.end,
+      exact: true,
+      folded: false,
+      score: 0,
+      ties: 1,
+      progression: _progression(text, text.offsetOf(c.start)),
+    );
+  } catch (_) {
+    // Posição salva que não existe mais nesta edição: não confere.
+    return null;
+  }
+}
+
+String _norm(String s, FoldTable table, {required bool folded}) =>
+    normalizeQuote(s, table, foldCase: folded, foldDiacritics: folded);
+
+double _progression(ReadingText text, int offset) =>
+    text.text.isEmpty ? 0 : offset / text.text.length;
+
+/// Procura [q] no capítulo normalizado com ou sem dobra e escolhe o melhor
+/// candidato; `null` sem nenhum.
+QuoteMatch? _search(
+  ReadingText text,
+  QuoteQuery q,
+  FoldTable table,
+  NormalizedText Function(bool folded) haystackOf, {
+  required bool folded,
+}) {
+  final needle = _norm(q.quote.exact, table, folded: folded);
+  if (needle.isEmpty) return null;
+  final normalized = haystackOf(folded);
+  final hay = normalized.text;
+  final map = normalized.toOriginal;
+  final prefix = _norm(q.quote.prefix, table, folded: folded);
+  final suffix = _norm(q.quote.suffix, table, folded: folded);
+  final hint = q.progression;
+
+  var count = 0;
+  var bestAt = -1;
+  var bestScore = -1;
+  var bestDistance = double.infinity;
+  var ties = 0;
+  var from = 0;
+  while (count < kQuoteCandidateLimit) {
+    final at = hay.indexOf(needle, from);
+    if (at < 0) break;
+    from = at + 1;
+    final after = at + needle.length;
+    // Uma marca combinante logo depois é parte da última letra: não casa
+    // (como no `searchChapter`).
+    if (after < hay.length && isCombiningMark(hay.codeUnitAt(after))) {
+      continue;
+    }
+    // Começo no meio de uma expansão (o segundo `s` de `ß`): não casa.
+    if (at > 0 && map[at] == map[at - 1]) continue;
+    count++;
+    final score =
+        _commonBackward(prefix, hay, at) + _commonForward(suffix, hay, after);
+    final distance = hint == null
+        ? 0.0
+        : (_progression(text, map[at]) - hint).abs();
+    if (score > bestScore) {
+      bestScore = score;
+      bestAt = at;
+      bestDistance = distance;
+      ties = 1;
+    } else if (score == bestScore) {
+      ties++;
+      if (distance < bestDistance) {
+        bestAt = at;
+        bestDistance = distance;
+      }
+    }
+  }
+  if (bestAt < 0) return null;
+  final start = normalized.originalStart(bestAt);
+  final end = normalized.originalEnd(bestAt + needle.length);
+  return QuoteMatch(
+    start: text.positionAt(start),
+    end: text.endPositionAt(end),
+    exact: false,
+    folded: folded,
+    score: bestScore,
+    ties: ties,
+    progression: _progression(text, start),
+  );
+}
+
+/// Quantas unidades do fim de [prefix] casam com [hay] antes de [at], de
+/// trás para frente; um `' '` de borda em [hay] (logo antes de [at]) é
+/// pulado, porque o prefixo normalizado vem aparado.
+int _commonBackward(String prefix, String hay, int at) {
+  var j = at - 1;
+  if (j >= 0 && hay.codeUnitAt(j) == 0x20) j--;
+  var i = prefix.length - 1;
+  var n = 0;
+  while (i >= 0 && j >= 0 && prefix.codeUnitAt(i) == hay.codeUnitAt(j)) {
+    i--;
+    j--;
+    n++;
+  }
+  return n;
+}
+
+/// Quantas unidades do começo de [suffix] casam com [hay] a partir de
+/// [after]; um `' '` de borda em [hay] é pulado, como em
+/// [_commonBackward].
+int _commonForward(String suffix, String hay, int after) {
+  var j = after;
+  if (j < hay.length && hay.codeUnitAt(j) == 0x20) j++;
+  var i = 0;
+  var n = 0;
+  while (i < suffix.length &&
+      j < hay.length &&
+      suffix.codeUnitAt(i) == hay.codeUnitAt(j)) {
+    i++;
+    j++;
+    n++;
+  }
+  return n;
+}
+
+/// A resolução de [anchor] a partir dos candidatos [found] (capítulo e
+/// melhor casamento de cada um), com [hintSpine] como dica de capítulo
+/// (regra D8):
+///
+/// - algum `exact` → [AnchorStatus.exact];
+/// - senão a chave de cada candidato é `(score, !folded)`, comparada em
+///   ordem, e a maior vence; os `ties` dos empatados na chave máxima
+///   somam: 1 → [AnchorStatus.relocated], mais → [AnchorStatus.ambiguous];
+/// - entre empatados fica o mais perto da dica por
+///   `(|spine − hintSpine|, |progression − anchor.progression|)`; sem dica
+///   nenhuma, o primeiro de [found];
+/// - vazio → [AnchorStatus.notFound].
+AnchorResolution pickResolution(
+  TextAnchor anchor,
+  List<(int spine, QuoteMatch match)> found, {
+  int? hintSpine,
+}) {
+  if (found.isEmpty) {
+    return AnchorResolution(anchor: anchor, status: AnchorStatus.notFound);
+  }
+  for (final (_, m) in found) {
+    if (m.exact) {
+      return AnchorResolution(
+        anchor: anchor,
+        status: AnchorStatus.exact,
+        start: m.start,
+        end: m.end,
+      );
+    }
+  }
+  // Chave máxima `(score, !folded)`.
+  var bestScore = -1;
+  var bestStrict = false;
+  for (final (_, m) in found) {
+    if (m.score > bestScore ||
+        (m.score == bestScore && !m.folded && !bestStrict)) {
+      bestScore = m.score;
+      bestStrict = !m.folded;
+    }
+  }
+  final hintProgression = anchor.progression;
+  QuoteMatch? best;
+  var bestSpineDistance = 0;
+  var bestProgressionDistance = 0.0;
+  var ties = 0;
+  for (final (spine, m) in found) {
+    if (m.score != bestScore || m.folded == bestStrict) continue;
+    ties += m.ties;
+    final spineDistance = hintSpine == null ? 0 : (spine - hintSpine).abs();
+    final progressionDistance = hintProgression == null
+        ? 0.0
+        : (m.progression - hintProgression).abs();
+    if (best == null ||
+        spineDistance < bestSpineDistance ||
+        (spineDistance == bestSpineDistance &&
+            progressionDistance < bestProgressionDistance)) {
+      best = m;
+      bestSpineDistance = spineDistance;
+      bestProgressionDistance = progressionDistance;
+    }
+  }
+  return AnchorResolution(
+    anchor: anchor,
+    status: ties > 1 ? AnchorStatus.ambiguous : AnchorStatus.relocated,
+    start: best!.start,
+    end: best.end,
+  );
+}
