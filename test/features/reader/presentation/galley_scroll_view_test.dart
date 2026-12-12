@@ -1113,5 +1113,30 @@ void main() {
       expect(h.settles.single.position, h.state.resumePosition);
       await _close(tester, h);
     });
+
+    testWidgets('ação de rolar da acessibilidade: depois da pausa, 1 '
+        'PositionSettled(accessibility), com a posição e o progresso do '
+        'estado', (tester) async {
+      final handle = tester.ensureSemantics();
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      tester.semantics.performAction(
+        find.semantics.scrollable(),
+        SemanticsAction.scrollUp,
+      );
+      await _frames(tester, h);
+      await tester.pumpAndSettle();
+      await h.settle();
+      expect(h.settles, isEmpty, reason: 'a pausa de 200 ms ainda não passou');
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.origin, PageChangeOrigin.accessibility);
+      expect(e.position, h.state.resumePosition);
+      expect(e.progress, h.state.progress);
+      expect(e.position, isNot(DocumentPosition(0, 0, 0)));
+      await _close(tester, h);
+      handle.dispose();
+    });
   });
 }
