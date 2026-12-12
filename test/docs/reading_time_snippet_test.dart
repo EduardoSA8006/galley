@@ -285,4 +285,27 @@ void main() {
     expect(time.total, const Duration(seconds: 20));
     time.dispose();
   });
+
+  testWidgets('total segue legível após fechar por ociosidade', (tester) async {
+    build();
+    await emit(tester, const ReaderInteraction(kind: InteractionKind.tap));
+    await advance(tester, const Duration(seconds: 90));
+    expect(time.isRunning, isFalse);
+    time.onLifecycleChanged(AppLifecycleState.paused);
+    expect(pauses, isEmpty);
+    expect(time.total, const Duration(seconds: 90));
+    time.dispose();
+  });
+
+  testWidgets('total lido antes de dispose reflete o trecho aberto', (
+    tester,
+  ) async {
+    build();
+    await emit(tester, const ReaderInteraction(kind: InteractionKind.tap));
+    await advance(tester, const Duration(seconds: 30));
+    final before = time.total;
+    time.dispose();
+    expect(before, const Duration(seconds: 30));
+    expect(time.total, before);
+  });
 }

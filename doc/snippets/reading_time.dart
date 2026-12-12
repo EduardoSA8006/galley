@@ -24,8 +24,10 @@ final class ActiveReadingTime {
 
   /// Called when the app goes to the background after a span was open, with
   /// the total so far and the position to resume from. It is not called when
-  /// no span was open, so keep saving the position unconditionally as in
-  /// reading-position.md#save.
+  /// no span was open (an idle close already ended it), so it cannot be the
+  /// only place the total is saved: also persist [total] wherever the app
+  /// saves the position unconditionally (see the reading position guide), and
+  /// read it before [dispose].
   final void Function(Duration total, DocumentPosition position)? onPause;
 
   final Duration Function() _now;

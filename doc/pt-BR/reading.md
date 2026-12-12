@@ -204,8 +204,10 @@ final class ActiveReadingTime {
 
   /// Called when the app goes to the background after a span was open, with
   /// the total so far and the position to resume from. It is not called when
-  /// no span was open, so keep saving the position unconditionally as in
-  /// reading-position.md#save.
+  /// no span was open (an idle close already ended it), so it cannot be the
+  /// only place the total is saved: also persist [total] wherever the app
+  /// saves the position unconditionally (see the reading position guide), and
+  /// read it before [dispose].
   final void Function(Duration total, DocumentPosition position)? onPause;
 
   final Duration Function() _now;
@@ -284,6 +286,6 @@ final lifecycle = AppLifecycleListener(
 // When the book changes: lifecycle.dispose(); time.dispose();
 ```
 
-Em `paused`, `hidden` ou `detached` o trecho aberto fecha e o `onPause` recebe o total e o `resumePosition`. Ele só é chamado se havia trecho aberto, então é o lugar de gravar o total junto com a posição, não o que salva a posição: continue salvando-a sempre, como em [Posição de leitura](reading-position.md#salvar). `inactive` e `resumed` são ignorados; só nova atividade abre um trecho de novo.
+Em `paused`, `hidden` ou `detached` o trecho aberto fecha e o `onPause` recebe o total e o `resumePosition`. Ele só é chamado se havia trecho aberto, então é uma conveniência para esse caso, não o lugar que grava algo sozinho: o tempo acumulado antes de um fechamento por ociosidade, ou antes do `dispose()` na troca de livro, nunca chega a ele. Grave `time.total` onde o app já salva a posição sempre (em `PositionSettled` e ao pausar, como em [Posição de leitura](reading-position.md#salvar)) e leia `total` antes de chamar `dispose()`. `inactive` e `resumed` são ignorados; só nova atividade abre um trecho de novo.
 
 O pacote não tem relógio de leitura de propósito: quanto tempo é ocioso, o que conta como leitura e onde o tempo fica guardado são decisões do app.

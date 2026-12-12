@@ -204,8 +204,10 @@ final class ActiveReadingTime {
 
   /// Called when the app goes to the background after a span was open, with
   /// the total so far and the position to resume from. It is not called when
-  /// no span was open, so keep saving the position unconditionally as in
-  /// reading-position.md#save.
+  /// no span was open (an idle close already ended it), so it cannot be the
+  /// only place the total is saved: also persist [total] wherever the app
+  /// saves the position unconditionally (see the reading position guide), and
+  /// read it before [dispose].
   final void Function(Duration total, DocumentPosition position)? onPause;
 
   final Duration Function() _now;
@@ -284,6 +286,6 @@ final lifecycle = AppLifecycleListener(
 // When the book changes: lifecycle.dispose(); time.dispose();
 ```
 
-On `paused`, `hidden` or `detached` the open span closes and `onPause` receives the total and `resumePosition`. It is called only when a span was open, so it is the place to store the total next to the position, not the place that saves the position: keep saving that unconditionally, as in [Reading position](reading-position.md#save). `inactive` and `resumed` are ignored; only new activity starts a span again.
+On `paused`, `hidden` or `detached` the open span closes and `onPause` receives the total and `resumePosition`. It is called only when a span was open, so it is a convenience for that case, not the place that saves anything on its own: time accumulated before an idle close, or before `dispose()` when the book changes, never reaches it. Persist `time.total` wherever the app already saves the position unconditionally (on `PositionSettled` and on pause, as in [Reading position](reading-position.md#save)), and read `total` before calling `dispose()`. `inactive` and `resumed` are ignored; only new activity starts a span again.
 
 The package has no reading clock on purpose: how long is idle, what counts as reading and where the time is kept are decisions of the app.
