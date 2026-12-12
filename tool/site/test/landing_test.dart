@@ -14,6 +14,15 @@ final Directory _realRepo = Directory('../..');
 
 const String _site = 'https://galley.eduardoalves.online';
 
+/// Se o `node` roda (`node --version`).
+bool _hasNode() {
+  try {
+    return Process.runSync('node', ['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}
+
 void main() {
   late Directory tmp;
   late Directory repo;
@@ -761,6 +770,23 @@ void main() {
       }
       // A dica do Documentation só existe onde o texto some (celular).
       expect(css, contains('.nav-docs[data-tip]::after'));
+      // No bloco do celular a dica é ancorada no link, alinhada à esquerda
+      // (sem isso cai fora da tela).
+      final mobile = RegExp(r'@media \(max-width: 47\.5rem\) \{([\s\S]*?)\n\}')
+          .firstMatch(css)![1]!;
+      expect(
+        mobile,
+        matches(RegExp(r'\.nav-docs\s*\{[^}]*position:\s*relative')),
+      );
+      expect(
+        mobile,
+        matches(
+          RegExp(
+            r'\.nav-docs\[data-tip\]::after\s*\{[^}]*left:\s*0;'
+            r'[^}]*transform:\s*none',
+          ),
+        ),
+      );
       expect(css, contains('[data-tip]'));
       expect(css, contains('attr(data-tip)'));
       expect(css, contains(':focus-visible'));
@@ -813,7 +839,8 @@ console.log(JSON.stringify(out));
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect((result.stdout as String).trim(), '[true,true,false]');
       },
-      skip: Process.runSync('which', ['node']).exitCode == 0
+      // Sem node, local: pula. No CI (CI definida) roda e falha, não pula.
+      skip: _hasNode() || Platform.environment.containsKey('CI')
           ? false
           : 'sem node',
     );
