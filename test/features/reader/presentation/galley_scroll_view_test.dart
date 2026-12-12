@@ -161,6 +161,17 @@ Map<PageKey, Rect> _geometry(ControllerHarness h) => {
   for (final (k, r) in h.engine.session!.viewGeometry) k: r,
 };
 
+/// A linha de [pos] é a do topo visível no deslocamento [px] (capítulo 0).
+void _expectTopLine(ControllerHarness h, DocumentPosition pos, double px) {
+  final local = (px / _h).floor();
+  final page = _content(h, PageKey(0, local, _gen(h)));
+  final y = px - local * _h + 1;
+  final line = _lineOf(page, pos);
+  expect(line, isNotNull, reason: '$pos fora da faixa $local em $px');
+  expect(line!.top, lessThanOrEqualTo(y), reason: 'em $px');
+  expect(line.bottom, greaterThan(y), reason: 'em $px');
+}
+
 Future<void> _jump(
   WidgetTester tester,
   ControllerHarness h,
@@ -632,6 +643,31 @@ void main() {
       line = _lineOf(_content(h, key), target)!;
       expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
       expect(tester.takeException(), isNull);
+      await _close(tester, h);
+    });
+  });
+
+  group('topo num parágrafo longo (várias faixas)', () {
+    testWidgets('rolar dentro do parágrafo: o topo acompanha a linha', (
+      tester,
+    ) async {
+      // Fixture padrão: um parágrafo de 100 linhas por capítulo, que
+      // atravessa várias faixas.
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      expect(p.index.pageCountOf(0), greaterThan(2));
+      var last = h.state.position!;
+      for (final px in [100.0, 700.0, 1560.0]) {
+        await _jump(tester, h, px);
+        final pos = h.state.position!;
+        expect(pos.spineIndex, 0, reason: 'em $px');
+        expect(pos.node, last.node, reason: 'mesmo parágrafo em $px');
+        expect(pos > last, isTrue, reason: '$pos não passou de $last em $px');
+        _expectTopLine(h, pos, px);
+        expect(h.state.resumePosition, pos);
+        last = pos;
+      }
       await _close(tester, h);
     });
   });

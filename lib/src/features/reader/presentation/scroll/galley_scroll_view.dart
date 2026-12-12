@@ -1152,7 +1152,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }
 
   /// As caixas de [p] em [page]: as do caractere em [p] ou, no fim do nó,
-  /// as do resto do nó.
+  /// as do resto do nó — só se [p] não vem antes da página: de uma página
+  /// anterior do mesmo nó, o resto dele cobriria cada linha desta.
   static List<LayoutRect> _lineRects(PageContent page, DocumentPosition p) {
     final spine = p.spineIndex;
     final rects = rectsForRange(
@@ -1160,7 +1161,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       p,
       DocumentPosition(spine, p.node, p.offset + 1),
     );
-    if (rects.isNotEmpty) return rects;
+    if (rects.isNotEmpty || p < page.start) return rects;
     return rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
   }
 
