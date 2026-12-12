@@ -868,6 +868,54 @@ console.log(JSON.stringify([run(false), run(true)]));
           : 'sem node',
     );
 
+    test(
+      'copy.js: com o escuro já aplicado pelo <head>, o botão aparece '
+      'pressionado e o clique volta ao claro',
+      () {
+        final js = File(
+          '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+        ).readAsStringSync();
+        const harness = r'''
+const handlers = {};
+const stored = {};
+const attrs = {};
+const toggle = {
+  hidden: true,
+  setAttribute: (k, v) => { attrs[k] = v; },
+  addEventListener: (t, f) => { handlers[t] = f; },
+};
+// O script do <head> já leu "dark" do storage e marcou o <html>.
+const root = { dataset: { theme: 'dark' }, classList: { add() {}, remove() {} } };
+global.localStorage = { setItem: (k, v) => { stored[k] = v; } };
+global.document = {
+  documentElement: root,
+  addEventListener() {},
+  querySelector: (q) => (q === '.theme-toggle' ? toggle : null),
+  activeElement: null,
+  body: { dataset: {}, classList: { contains: () => false } },
+  getElementById: () => null,
+  querySelectorAll: () => [],
+};
+global.window = { addEventListener() {} };
+global.navigator = {};
+(0, eval)(process.argv[1]);
+const out = [toggle.hidden, attrs['aria-pressed'], root.dataset.theme];
+handlers.click();
+out.push(root.dataset.theme, attrs['aria-pressed'], stored['galley-theme']);
+console.log(JSON.stringify(out));
+''';
+        final result = Process.runSync('node', ['-e', harness, js]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(
+          (result.stdout as String).trim(),
+          '[false,"true","dark",null,"false","light"]',
+        );
+      },
+      skip: _hasNode() || Platform.environment.containsKey('CI')
+          ? false
+          : 'sem node',
+    );
+
     test('alvo de toque do controle só com ícone', () {
       final css = File(
         '${_realRepo.path}/tool/site/landing/landing-assets/site.css',

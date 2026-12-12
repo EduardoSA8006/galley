@@ -67,20 +67,21 @@
   overflow-wrap: break-word;
 }
 
-/* Blocos de código: o painel escuro do comando de instalação. */
+/* Blocos de código: fundo de --code-bg (claro no tema claro, o painel do
+   comando no escuro), cores do Shiki (site.css). */
 .docs main pre {
   margin: 1.5rem 0;
   padding: 1.25rem 1.5rem;
   overflow-x: auto;
-  color: #e8f0f7;
-  background-color: var(--command);
-  border: 1px solid var(--command-line);
+  color: var(--ink);
+  background-color: var(--code-bg);
+  border: 1px solid var(--code-line);
   border-radius: 12px;
   font: 500 .875rem/1.7 var(--mono);
   tab-size: 2;
 }
 .docs main pre code { font: inherit; }
-.docs main pre ::selection { background: #0e4a73; }
+.docs main pre ::selection { background: var(--selection); }
 
 /* Com JS (copy.js), cada bloco ganha o botão Copiar no canto direito, numa
    margem reservada; se o código rola na horizontal, desce para abaixo do

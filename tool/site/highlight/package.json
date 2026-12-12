@@ -1,0 +1,13 @@
+{
+  "name": "galley-site-highlight",
+  "private": true,
+  "description": "Realce de código do site do Galley na geração (Shiki). Só ferramenta do site: o pacote galley não usa.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "shiki": "4.6.1"
+  }
+}

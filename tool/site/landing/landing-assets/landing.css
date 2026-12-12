@@ -331,15 +331,15 @@
   margin: 0;
   padding: 1.5rem 1.75rem;
   overflow-x: auto;
-  color: #e8f0f7;
-  background-color: var(--command);
-  border: 1px solid var(--command-line);
+  color: var(--ink);
+  background-color: var(--code-bg);
+  border: 1px solid var(--code-line);
   border-radius: 12px;
   font: 500 .875rem/1.7 var(--mono);
   tab-size: 2;
 }
 .quick-start pre code { font: inherit; }
-.quick-start pre ::selection { background: #0e4a73; }
+.quick-start pre ::selection { background: var(--selection); }
 
 /* Plataformas e estado: três fatos lado a lado. */
 .platforms dl {

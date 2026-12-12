@@ -8,6 +8,7 @@ import 'package:docs_check/docs_check.dart'
     show buildManifest, docLanguages, encodeManifest, markdownPathsIn;
 import 'package:markdown/markdown.dart' as md;
 
+import 'highlight.dart';
 import 'landing.dart';
 import 'links.dart';
 import 'slug.dart';
@@ -45,51 +46,80 @@ final md.ExtensionSet _extensions = md.ExtensionSet([
 /// `landing-assets/` (cópia de `tool/site/landing/landing-assets/`), `CNAME` e
 /// `logo/`.
 ///
-/// A landing é montada antes de tocar em [out]: erro nela → [StateError] e
-/// a saída anterior fica como estava. Uma [out] que já existe é apagada
+/// Os blocos de código dos guias e da landing passam por [highlighter] numa
+/// chamada só (ver `highlightPages`); `null` deixa o código sem cor (só nos
+/// testes: o CLI sempre passa o `nodeHighlighter`).
+///
+/// A landing, os guias e o realce são montados antes de tocar em [out]: erro
+/// neles → [StateError] e a saída anterior fica como estava. Uma [out] que já existe é apagada
 /// antes, se estiver vazia ou tiver um `CNAME` (saída anterior); senão,
 /// [StateError] e nada é apagado.
 Future<void> buildSite({
   required Directory repoRoot,
   required Directory out,
   required String commit,
+  Highlighter? highlighter,
 }) async {
-  final landing = renderLanding(repoRoot);
+  var landing = renderLanding(repoRoot);
   final assets = landingAssets(repoRoot);
   final strings = readLandingStrings(repoRoot);
   final version = readPackageVersion(repoRoot);
   final chrome = readSiteChrome(repoRoot);
-  _prepareOut(out);
   final template = File('${repoRoot.path}/tool/site/template.html')
       .readAsStringSync();
   final docRoot = Directory('${repoRoot.path}/doc');
 
-  for (final lang in docLanguages) {
-    final other = docLanguages.firstWhere((l) => l != lang);
-    for (final file in markdownPathsIn(Directory('${docRoot.path}/$lang'))) {
-      final page = renderGuide(
-        File('${docRoot.path}/$lang/$file').readAsStringSync(),
-        lang: lang,
-        fromFile: file,
-        commit: commit,
-      );
-      final url = pageUrl(lang, file);
-      // Cabeçalho e rodapé da landing; a troca de língua leva ao mesmo guia.
-      final values = {
-        ...siteValues(strings, lang, version),
-        'switch_href': pageUrl(other, file),
-      };
-      _write(
-        out,
-        '${url.substring(1)}index.html',
-        fillTemplate(template, {
-          ...values,
-          ...fillSiteChrome(chrome, values),
-          'title': _escape(page.title ?? file),
-          'content': page.html,
-        }, name: 'template.html'),
-      );
-    }
+  // Guias renderizados antes de escrever, para o realce numa chamada só.
+  final guides =
+      <({String lang, String other, String file, RenderedGuide page})>[
+        for (final lang in docLanguages)
+          for (final file in markdownPathsIn(
+            Directory('${docRoot.path}/$lang'),
+          ))
+            (
+              lang: lang,
+              other: docLanguages.firstWhere((l) => l != lang),
+              file: file,
+              page: renderGuide(
+                File('${docRoot.path}/$lang/$file').readAsStringSync(),
+                lang: lang,
+                fromFile: file,
+                commit: commit,
+              ),
+            ),
+      ];
+  var guideHtml = [for (final g in guides) g.page.html];
+  if (highlighter != null) {
+    final highlighted = await highlightPages([
+      ...guideHtml,
+      for (final page in landing) page.html,
+    ], highlighter);
+    guideHtml = highlighted.sublist(0, guides.length);
+    landing = [
+      for (var i = 0; i < landing.length; i++)
+        (path: landing[i].path, html: highlighted[guides.length + i]),
+    ];
+  }
+
+  _prepareOut(out);
+  for (var i = 0; i < guides.length; i++) {
+    final (:lang, :other, :file, :page) = guides[i];
+    final url = pageUrl(lang, file);
+    // Cabeçalho e rodapé da landing; a troca de língua leva ao mesmo guia.
+    final values = {
+      ...siteValues(strings, lang, version),
+      'switch_href': pageUrl(other, file),
+    };
+    _write(
+      out,
+      '${url.substring(1)}index.html',
+      fillTemplate(template, {
+        ...values,
+        ...fillSiteChrome(chrome, values),
+        'title': _escape(page.title ?? file),
+        'content': guideHtml[i],
+      }, name: 'template.html'),
+    );
   }
 
   _write(

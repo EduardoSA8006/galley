@@ -5,6 +5,16 @@
 library;
 
 export 'src/cli.dart' show runSite;
+export 'src/highlight.dart'
+    show
+        CodeBlock,
+        Highlighter,
+        applyHighlights,
+        extractBlocks,
+        highlightHtml,
+        highlightPages,
+        nodeHighlighter,
+        plainLanguages;
 export 'src/build.dart' show RenderedGuide, buildSite, renderGuide, siteDomain;
 export 'src/links.dart' show githubRepoUrl, pageUrl, rewriteHref;
 export 'src/media.dart'

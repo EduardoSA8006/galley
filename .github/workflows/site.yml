@@ -72,6 +72,14 @@ jobs:
         with:
           channel: stable
           cache: true
+      # Node só para o realce de código do site (Shiki, na geração), com a
+      # versão e o lockfile fixados; `--ignore-scripts`: nenhum script de
+      # instalação de pacote npm roda no CI.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+      - name: Instalar o Shiki (realce de código)
+        run: npm ci --ignore-scripts --prefix tool/site/highlight
       - name: Gerar o site
         working-directory: tool/site
         env:
