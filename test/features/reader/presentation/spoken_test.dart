@@ -211,6 +211,50 @@ void main() {
       await _close(tester, h);
     });
 
+    testWidgets('showSpoken(follow: true) que vira: ReaderInteraction(speech), '
+        'PageChanged(speech), PositionSettled(speech), nessa ordem', (
+      tester,
+    ) async {
+      final h = await _openView(tester, await _book(tester));
+      final start = _pageStart(h, 1);
+      final before = h.events.length;
+      await _speak(tester, h, start, _plus(start, 8));
+      await h.settle();
+      expect(h.state.page, 2);
+      final seq = [
+        for (final e in h.events.skip(before))
+          if (e is ReaderInteraction ||
+              e is PageChanged ||
+              e is PositionSettled)
+            e,
+      ];
+      expect(seq, hasLength(3));
+      expect((seq[0] as ReaderInteraction).kind, InteractionKind.speech);
+      expect((seq[1] as PageChanged).origin, PageChangeOrigin.speech);
+      final settled = seq[2] as PositionSettled;
+      expect(settled.origin, PageChangeOrigin.speech);
+      expect(settled.position, h.state.resumePosition);
+      expect(settled.progress, h.state.progress);
+      await _close(tester, h);
+    });
+
+    testWidgets('showSpoken sem virar: 0 PositionSettled', (tester) async {
+      final h = await _openView(tester, await _book(tester));
+      final start = h.controller.positionAt(const Offset(_w / 2, _h / 2))!;
+      await _speak(tester, h, start, _plus(start, 8));
+      await h.settle();
+      expect(h.state.page, 1);
+      expect(h.settles, isEmpty);
+      // Controle positivo: a frase da página seguinte vira e emite.
+      final next = _pageStart(h, 1);
+      await _speak(tester, h, next, _plus(next, 8));
+      await h.settle();
+      expect(h.state.page, 2);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.speech);
+      await _close(tester, h);
+    });
+
     testWidgets('follow: false: desenha e fica na página 1', (tester) async {
       final h = await _openView(tester, await _book(tester));
       final start = _pageStart(h, 1);

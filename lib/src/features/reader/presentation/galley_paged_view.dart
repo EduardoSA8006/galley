@@ -187,6 +187,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   bool _geometryQueued = false;
   bool _changeQueued = false;
 
+  /// Um aviso de repouso à sessão espera a microtarefa ([_notifySettled]).
+  bool _settleQueued = false;
+
   ReaderSession? get _session => _engine.session;
 
   bool get _rtl => _engine.direction == PageProgressionDirection.rtl;
@@ -311,10 +314,19 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     );
   }
 
+  /// Confere a vista ([_syncView]) e, se ela ficou em repouso, avisa a
+  /// sessão ([_notifySettled]). Todo caminho de [_syncView] passa aqui:
+  /// o fim de uma virada animada (`_settled`), a troca seca e a vista já
+  /// igual à da sessão.
+  void _sync() {
+    _syncView();
+    _notifySettled();
+  }
+
   /// Confere a vista parada com a página na tela da sessão: igual, nada;
   /// vizinha, anima a virada; outra (salto, repaginação), troca seco.
   /// Durante o arraste, nada troca (a página arrastada fica).
-  void _sync() {
+  void _syncView() {
     // Durante o arraste, nada troca nem anima por baixo do dedo (a página
     // arrastada é a `_dragOut`; uma virada do app é vista ao soltar).
     if (_dragging) return;
@@ -375,6 +387,23 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
           .animateTo(1, duration: widget.turnDuration, curve: Curves.easeOut)
           .then((_) => _settled(token)),
     );
+  }
+
+  bool get _atRest => !_dragging && _turn == null && _rest.isNotEmpty;
+
+  /// A vista em repouso (sem arraste, sem virada, com página) avisa a
+  /// sessão, que emite `PositionSettled` se a âncora mudou por um
+  /// movimento (o dedup é dela). Numa microtarefa: o `_sync` pode rodar
+  /// dentro do `_publish` da sessão (o aviso da geração nova vem antes do
+  /// estado novo), e o progresso do evento tem de ser o publicado. Na
+  /// microtarefa, confere de novo o repouso e a sessão do momento.
+  void _notifySettled() {
+    if (!_atRest || _settleQueued) return;
+    _settleQueued = true;
+    scheduleMicrotask(() {
+      _settleQueued = false;
+      if (mounted && _atRest) _session?.viewSettled();
+    });
   }
 
   /// Termina a virada em curso na hora (outra troca ou outro arraste).

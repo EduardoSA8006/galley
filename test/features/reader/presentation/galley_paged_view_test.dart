@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
@@ -1049,6 +1050,288 @@ void main() {
       final h = ControllerHarness();
       expect(h.controller.value.resumePosition, isNull);
       h.controller.dispose();
+    });
+  });
+
+  group('PositionSettled', () {
+    /// Confere o último `PositionSettled`: a origem, a âncora publicada e
+    /// o progresso publicado no estado.
+    void expectSettled(_Rig r, PageChangeOrigin origin) {
+      final s = r.h.settles.last;
+      expect(s.origin, origin);
+      expect(s.position, r.c.value.resumePosition);
+      expect(s.progress, r.c.value.progress);
+    }
+
+    /// Uma posição no meio da 1ª página do capítulo 1.
+    Future<DocumentPosition> midPage(WidgetTester tester) async {
+      final probe = await _Rig.open(tester);
+      final p = readerPaginatorOf(probe.c)!;
+      final first = p.index.firstPageOfChapter(1);
+      final s0 = p.positionOf(first);
+      final s1 = p.positionOf(first + 1);
+      expect(s1.node, s0.node);
+      await probe.close();
+      return DocumentPosition(
+        1,
+        s0.node,
+        (s0.offset + s1.offset) ~/ 2,
+        href: readerChapterPath(1),
+      );
+    }
+
+    testWidgets('arraste 60%: nenhum antes do fim da animação; 1 depois, '
+        'gesture, position == resumePosition', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.settle();
+      expect(r.h.settles, isEmpty, reason: 'a abertura não emite');
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      for (var i = 0; i < 8; i++) {
+        await g.moveBy(const Offset(-0.6 * _w / 8, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      await r.h.settle();
+      expect(r.h.settles, isEmpty, reason: 'arrastando');
+      await g.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      // A virada anima: a sessão já trocou, a vista ainda não assentou.
+      expect(r.shown, hasLength(2));
+      expect(r.h.currentPage, const PageKey(0, 1, 0));
+      await r.h.settle();
+      expect(r.h.pageChanges.last.origin, PageChangeOrigin.gesture);
+      expect(r.h.settles, isEmpty, reason: 'antes do fim da animação');
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.shown, [const PageKey(0, 1, 0)]);
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.gesture);
+      expect(r.h.settles.last.position, r.c.value.position);
+      await r.close();
+    });
+
+    testWidgets('pegar a virada e voltar: 2 PageChanged e 0 '
+        'PositionSettled; resumePosition == at', (tester) async {
+      final at = await midPage(tester);
+      final r = await _Rig.open(tester, at: at);
+      await r.h.settle();
+      final changes = r.changes.length;
+      // Toque na borda direita vira; outro toque no meio, logo no começo
+      // da virada, a pega e assenta na vista mais próxima (a de antes).
+      await tester.tapAt(const Offset(440, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(r.shown, hasLength(2));
+      await tester.tapAt(const Offset(_w / 2, 300));
+      await tester.pumpAndSettle();
+      await r.drain();
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.changes, hasLength(changes + 2));
+      expect(r.h.settles, isEmpty);
+      expect(r.c.value.resumePosition, at);
+      // Controle positivo: uma virada completa emite.
+      await r.h.run(r.c.next);
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      await r.close();
+    });
+
+    testWidgets('ir e voltar com duas viradas completas: 2', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.dragSlow(-0.6 * _w);
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.gesture);
+      await r.drain();
+      await r.dragSlow(0.6 * _w);
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 0, 0));
+      expect(r.h.settles, hasLength(2));
+      expectSettled(r, PageChangeOrigin.gesture);
+      await r.close();
+    });
+
+    testWidgets('PageTransitions.none: 1 por virada, progress == '
+        'value.progress', (tester) async {
+      final r = await _Rig.open(tester, transition: PageTransitions.none);
+      final p0 = r.c.value.progress;
+      await tester.tapAt(const Offset(440, 300));
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 1, 0));
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.gesture);
+      expect(r.h.settles.last.progress, isNot(p0));
+      await r.drain();
+      await r.h.run(r.c.next);
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 2, 0));
+      expect(r.h.settles, hasLength(2));
+      expectSettled(r, PageChangeOrigin.program);
+      await r.close();
+    });
+
+    testWidgets('goToSpine(2) (troca seca): 1 PositionSettled(program)', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(() => r.c.goToSpine(2));
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(2, 0, 0));
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      expect(r.h.settles.last.position.spineIndex, 2);
+      await r.close();
+    });
+
+    testWidgets('goToTocEntry: 1 PositionSettled(program)', (tester) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(
+        () => r.c.goToTocEntry(NavPoint(label: '', path: readerChapterPath(1))),
+      );
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(1, 0, 0));
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      expect(r.h.settles.last.position.spineIndex, 1);
+      await r.close();
+    });
+
+    testWidgets('lado a lado: 1 por virada', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        layout: const GalleyLayout(mode: ReadingMode.spread, spreadGap: 20),
+        chapters: 2,
+        lines: 30,
+      );
+      await r.dragSlow(-0.6 * _w);
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 2, 0));
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.gesture);
+      await r.drain();
+      await r.dragSlow(-0.6 * _w);
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(1, 0, 0));
+      expect(r.h.settles, hasLength(2));
+      expectSettled(r, PageChangeOrigin.gesture);
+      await r.close();
+    });
+
+    testWidgets('rtl: 1 por virada', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        spineAttrs: 'page-progression-direction="rtl"',
+      );
+      await tester.tapAt(const Offset(100, 300));
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 1, 0));
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.gesture);
+      await r.drain();
+      await r.dragSlow(0.6 * _w);
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 2, 0));
+      expect(r.h.settles, hasLength(2));
+      await r.close();
+    });
+
+    testWidgets('mudar preferências sem mover: 0 PositionSettled', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(1.4));
+      await r.until(() => r.h.currentPage?.generation == 1);
+      await r.drain();
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.settles, isEmpty);
+      // Controle positivo: virar depois emite.
+      await r.h.run(r.c.next);
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      await r.close();
+    });
+
+    testWidgets('redimensionar no meio de uma virada animada: 1, depois da '
+        'repaginação', (tester) async {
+      final r = await _Rig.open(tester);
+      unawaited(r.c.next());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(r.shown, hasLength(2), reason: 'virada em curso');
+      expect(r.h.currentPage, const PageKey(0, 1, 0));
+      tester.view.physicalSize = const Size(_h, _w);
+      r.area = const Size(_h, _w);
+      await r.mount();
+      // A animação termina antes das fatias da repaginação: nada sai.
+      await tester.pump(const Duration(seconds: 1));
+      await r.h.settle();
+      expect(r.h.currentPage!.generation, 0);
+      expect(r.h.settles, isEmpty);
+      await r.until(() => r.h.currentPage?.generation == 1);
+      await r.drain();
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      await r.close();
+    });
+
+    testWidgets('next() fundido numa repaginação: o progresso do evento é '
+        'o publicado depois da troca (a vista avisa depois do estado)', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      // Fonte menor: menos páginas; o next() espera a geração nova.
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(0.6));
+      await r.until(() => r.h.engine.session!.hasPendingRequest);
+      final old = r.c.value.progress;
+      unawaited(r.c.next());
+      await r.until(() => r.h.currentPage?.generation == 1);
+      await r.drain();
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.c.value.progress, isNot(old));
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      await r.close();
+    });
+
+    testWidgets('abrir outro livro com virada em curso: nenhum '
+        'PositionSettled do livro anterior', (tester) async {
+      final r = await _Rig.open(tester);
+      unawaited(r.c.next());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(r.shown, hasLength(2), reason: 'virada em curso');
+      final other = (await tester.runAsync(
+        () => readerBook(chapters: 2, linesPerChapter: 40, css: kRigCss),
+      ))!;
+      unawaited(r.c.open(other));
+      await r.untilReady();
+      await r.drain();
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.shown, [const PageKey(0, 0, 0)]);
+      expect(r.h.settles, isEmpty);
+      // Controle positivo: virar no livro novo emite, com a posição dele.
+      await r.h.run(r.c.next);
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expectSettled(r, PageChangeOrigin.program);
+      await r.close();
     });
   });
 }
