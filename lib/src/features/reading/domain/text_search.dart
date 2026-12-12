@@ -119,6 +119,9 @@ bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 ///   ([isBlockBreak] dá o deslocamento no [text]) vira só U+0000, que
 ///   nenhuma consulta contém;
 /// - U+FFFC fica como está; pares substitutos passam inteiros.
+///
+/// Para casar citações, com outras regras de blocos e de U+FFFC, veja
+/// [normalizeForQuote].
 NormalizedText normalizeForSearch(
   String text,
   FoldTable table, {
@@ -132,6 +135,54 @@ NormalizedText normalizeForSearch(
   foldDiacritics: foldDiacritics,
   isBlockBreak: isBlockBreak,
   dropControls: false,
+  quote: false,
+);
+
+/// Normaliza [text] (o capítulo) para casar citações (seletores
+/// `TextQuote`): como [normalizeForSearch], com estas diferenças.
+///
+/// - a quebra de bloco vira `' '`, não U+0000, para a citação casar entre
+///   parágrafos;
+/// - U+FFFC (imagem em linha) é descartado sem emitir nada e sem encerrar
+///   uma sequência de brancos;
+/// - um branco não é emitido se a última unidade emitida já é `' '`;
+/// - controles e U+00AD são descartados, como em [normalizeQuote].
+///
+/// O mapa [NormalizedText.toOriginal] continua não decrescente e exato
+/// para as unidades descartadas.
+NormalizedText normalizeForQuote(
+  String text,
+  FoldTable table, {
+  required bool foldCase,
+  required bool foldDiacritics,
+}) => _normalize(
+  text,
+  table,
+  foldCase: foldCase,
+  foldDiacritics: foldDiacritics,
+  isBlockBreak: null,
+  dropControls: true,
+  quote: true,
+);
+
+/// A citação [text] (`exact`, `prefix` ou `suffix`) no mesmo modo de
+/// [normalizeForQuote], com controles, U+00AD e U+FFFC descartados e as
+/// pontas aparadas.
+String normalizeQuote(
+  String text,
+  FoldTable table, {
+  required bool foldCase,
+  required bool foldDiacritics,
+}) => _trimSpaces(
+  _normalize(
+    text,
+    table,
+    foldCase: foldCase,
+    foldDiacritics: foldDiacritics,
+    isBlockBreak: null,
+    dropControls: true,
+    quote: true,
+  ).text,
 );
 
 /// A consulta [query] com a mesma dobra de [normalizeForSearch], os
@@ -149,7 +200,13 @@ String normalizeQuery(
     foldDiacritics: foldDiacritics,
     isBlockBreak: null,
     dropControls: true,
+    quote: false,
   ).text;
+  return _trimSpaces(text);
+}
+
+/// [text] sem os `' '` das pontas.
+String _trimSpaces(String text) {
   var start = 0;
   var end = text.length;
   while (start < end && text.codeUnitAt(start) == 0x20) {
@@ -168,6 +225,7 @@ NormalizedText _normalize(
   required bool foldDiacritics,
   required bool Function(int offset)? isBlockBreak,
   required bool dropControls,
+  required bool quote,
 }) {
   final n = text.length;
   final out = _UnitBuffer(n + 16);
@@ -181,7 +239,15 @@ NormalizedText _normalize(
         if (!block && isBlockBreak != null && isBlockBreak(i)) block = true;
         i++;
       }
-      out.add(block ? _blockSentinel : 0x20, start);
+      if (!quote) {
+        out.add(block ? _blockSentinel : 0x20, start);
+      } else if (out.lastUnit != 0x20) {
+        out.add(0x20, start);
+      }
+      continue;
+    }
+    if (quote && c == 0xFFFC) {
+      i++;
       continue;
     }
     if (dropControls && _isControl(c)) {
@@ -225,6 +291,9 @@ final class _UnitBuffer {
   Uint16List _units;
   Int32List _origin;
   int _length = 0;
+
+  /// A última unidade emitida, ou -1 se não há nenhuma.
+  int get lastUnit => _length == 0 ? -1 : _units[_length - 1];
 
   void add(int unit, int origin) {
     if (_length == _units.length) {

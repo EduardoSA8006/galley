@@ -9,6 +9,7 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -199,6 +200,52 @@ class ProbeChapterSource implements ChapterSource {
   Stream<ChapterSearchResult> search(String query, SearchOptions options) {
     searchCalls.add((query, options));
     return inner.search(query, options);
+  }
+
+  /// Lotes de citações pedidos, em ordem (o `bySpine` de cada).
+  final List<Map<int, List<QuoteQuery>>> matchQuotesCalls = [];
+
+  /// Assinaturas de `matchQuotes` ainda abertas (nem fechadas nem
+  /// canceladas).
+  int matchQuotesActive = 0;
+
+  /// Assinaturas de `matchQuotes` canceladas antes do fim.
+  int matchQuotesCancelled = 0;
+
+  @override
+  Stream<ChapterQuoteResult> matchQuotes(Map<int, List<QuoteQuery>> bySpine) {
+    matchQuotesCalls.add(bySpine);
+    // O lote vai à fila já na chamada, como no supervisor.
+    final stream = inner.matchQuotes(bySpine);
+    StreamSubscription<ChapterQuoteResult>? sub;
+    var finished = false;
+    late final StreamController<ChapterQuoteResult> out;
+    out = StreamController<ChapterQuoteResult>(
+      onListen: () {
+        matchQuotesActive++;
+        sub = stream.listen(
+          out.add,
+          onError: out.addError,
+          onDone: () {
+            if (!finished) {
+              finished = true;
+              matchQuotesActive--;
+            }
+            unawaited(out.close());
+          },
+        );
+      },
+      onPause: () => sub?.pause(),
+      onResume: () => sub?.resume(),
+      onCancel: () {
+        if (finished) return null;
+        finished = true;
+        matchQuotesActive--;
+        matchQuotesCancelled++;
+        return sub?.cancel();
+      },
+    );
+    return out.stream;
   }
 
   @override

@@ -63,5 +63,64 @@ void main() {
         );
       }
     });
+
+    test('v: 1.0 é rejeitado', () {
+      expect(
+        () => DocumentPosition.fromJson({
+          'v': 1.0,
+          'spine': 0,
+          'node': 0,
+          'offset': 0,
+        }),
+        throwsA(isA<InvalidPositionException>()),
+      );
+    });
+
+    test('spine 1.0 é rejeitado', () {
+      expect(
+        () => DocumentPosition.fromJson({
+          'v': 1,
+          'spine': 1.0,
+          'node': 0,
+          'offset': 0,
+        }),
+        throwsA(isA<InvalidPositionException>()),
+      );
+    });
+
+    test('inteiro enorme (1 << 62) é aceito e volta igual em toJson', () {
+      final json = {'v': 1, 'spine': 0, 'node': 0, 'offset': 1 << 62};
+      final p = DocumentPosition.fromJson(json);
+      expect(p.offset, 1 << 62);
+      expect(p.toJson()['offset'], 1 << 62);
+      expect(DocumentPosition.fromJson(p.toJson()), p);
+    });
+
+    test('NaN e infinito em offset são rejeitados', () {
+      for (final v in [double.nan, double.infinity, double.negativeInfinity]) {
+        expect(
+          () => DocumentPosition.fromJson({
+            'v': 1,
+            'spine': 0,
+            'node': 0,
+            'offset': v,
+          }),
+          throwsA(isA<InvalidPositionException>()),
+          reason: '$v',
+        );
+      }
+    });
+
+    test('href presente com spine 0 é aceito', () {
+      final p = DocumentPosition.fromJson({
+        'v': 1,
+        'spine': 0,
+        'node': 0,
+        'offset': 0,
+        'href': 'cap1.xhtml',
+      });
+      expect(p.href, 'cap1.xhtml');
+      expect(p.spineIndex, 0);
+    });
   });
 }

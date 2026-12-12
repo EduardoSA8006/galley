@@ -23,7 +23,7 @@ O `ReaderState` em si é uma `final class` comum.
 
 ## Enums que podem crescer
 
-`PageChangeOrigin` e `InteractionKind` podem ganhar valores numa versão menor, listados no changelog. Um `switch` sobre eles deve terminar com `case _`.
+`PageChangeOrigin`, `InteractionKind` e `AnchorStatus` podem ganhar valores numa versão menor, listados no changelog. Um `switch` sobre eles deve terminar com `case _`.
 
 ## Códigos de diagnóstico
 
@@ -33,3 +33,4 @@ Códigos novos em `DiagnosticCodes` podem surgir em qualquer versão. Os existen
 
 - O formato JSON v1 de `EpubInfo` e `EpubMetadata` é estável: as próximas versões do Galley leem o v1, então o que o app salva hoje continua legível depois de uma atualização (veja [Metadados e estante](metadata-and-shelf.md)).
 - O JSON de `DocumentPosition` (`v: 1`) continua legível depois de uma atualização, e a posição mantém o capítulo. O ponto exato dentro do capítulo pode mudar se uma versão alterar o modo de ler os documentos; o changelog avisa (veja [Posição de leitura](reading-position.md)).
+- O JSON de `TextAnchor` (`v: 1`) continua legível depois de uma atualização, então as âncoras salvas seguem funcionando (veja [Seleção, destaques e notas](selection-highlights-notes.md)).

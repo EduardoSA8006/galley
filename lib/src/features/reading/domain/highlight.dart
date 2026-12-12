@@ -47,13 +47,16 @@ final class Highlight {
     required this.style,
   });
 
-  /// Identifier chosen by the app.
+  /// Identifier chosen by the app. Must be unique among the highlights of
+  /// the list.
   final String id;
 
   /// Start of the highlighted range.
   final DocumentPosition start;
 
-  /// End of the highlighted range (exclusive).
+  /// End of the highlighted range (exclusive). A highlight lives in the
+  /// chapter (spine item) of [start]: an end in another chapter is cut at
+  /// the end of that chapter.
   final DocumentPosition end;
 
   /// How the highlight is painted.

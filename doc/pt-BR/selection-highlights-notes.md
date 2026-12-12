@@ -88,19 +88,89 @@ void removeHighlight(GalleyController controller, String id) {
 
 Atribuir a lista só repinta, sem repaginar.
 
-Guarde o texto destacado junto com as posições. Se o arquivo do livro pode ter mudado, compare com `textBetween`:
+Guarde o texto destacado junto com as posições: o `anchorBetween` faz isso por você, gravando o texto e um pouco do contexto num `TextAnchor`. As posições só valem para um arquivo de livro, enquanto o `TextAnchor` consegue achar o texto de novo depois que o arquivo muda.
 
-<!-- snippet: selection_highlights_notes.dart#check -->
+## Re-ancorar marcações
+
+As posições quebram quando o livro muda: uma edição nova, um arquivo corrigido, o mesmo livro de outra fonte, ou um destaque importado de outro app que só guardou o texto citado. O `TextAnchor` guarda o texto (um `TextQuote`, com alguns caracteres antes e depois) e, como dicas, as posições e o capítulo, para o Galley achá-lo de novo.
+
+Salve uma âncora em vez das posições soltas e resolva as âncoras salvas quando o livro abrir:
+
+<!-- snippet: selection_highlights_notes.dart#reanchor -->
 ```dart
-Future<bool> stillMatches(
+Future<String> saveAnchor(GalleyController controller, Highlight h) async {
+  final anchor = await controller.anchorBetween(h.start, h.end);
+  return jsonEncode(anchor.toJson());
+}
+
+Future<void> restoreHighlights(
   GalleyController controller,
-  Highlight saved,
-  String savedText,
+  Map<String, String> savedJsonById, // highlight id -> saved anchor JSON
+  Map<String, HighlightStyle> styleById, // the app's own data
 ) async {
-  final text = await controller.textBetween(saved.start, saved.end);
-  return text == savedText;
+  // Two highlights can share the same range, so one anchor can have
+  // several ids.
+  final idsByAnchor = <TextAnchor, List<String>>{};
+  for (final entry in savedJsonById.entries) {
+    final anchor = TextAnchor.fromJson(jsonDecode(entry.value));
+    (idsByAnchor[anchor] ??= []).add(entry.key);
+  }
+  final restored = <Highlight>[];
+  await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
+    final start = result.start;
+    final end = result.end;
+    // notFound: keep the saved anchor and ask the user what to do.
+    if (start == null || end == null) continue;
+    for (final id in idsByAnchor[result.anchor]!) {
+      restored.add(
+        Highlight(id: id, start: start, end: end, style: styleById[id]!),
+      );
+    }
+  }
+  controller.highlights = restored;
 }
 ```
+
+O `resolveAnchors` busca em segundo plano e entrega um `AnchorResolution` por âncora. Os resultados chegam conforme cada etapa da busca termina (primeiro o capítulo salvo, depois os vizinhos, depois o resto do livro), **não** na ordem da entrada: o `AnchorResolution.anchor` diz a que âncora cada resultado pertence. O `resolveAnchor` faz o mesmo para uma âncora só. O que fazer com cada `status`:
+
+- `exact`: as posições salvas ainda conferem com o texto. Use `start` e `end` como estão.
+- `relocated`: o texto foi achado em outro lugar, com um único melhor casamento (mesmo no mesmo capítulo, em outro ponto). Use `start` e `end` e salve a âncora nova (`anchorBetween(start, end)`), para a próxima resolução sair `exact`.
+- `ambiguous`: o texto aparece em mais de um lugar e o contexto não decide. `start` e `end` são o lugar mais próximo do salvo; mostre o destaque ou peça ao usuário que confirme.
+- `notFound`: o texto não está neste livro (`start` e `end` são `null`). Guarde a âncora e ofereça remover o destaque ou mostrar o texto citado.
+
+A citação ignora espaços extras e hifens opcionais, atravessa parágrafos e imagens em linha e, quando não é achada como foi escrita, ignora também maiúsculas e acentos. Uma citação muito curta e comum (uma palavra só, por exemplo) que aparece mais de 64 vezes num capítulo sai `ambiguous`. Se o meio da citação foi editado (um trecho longo com uma palavra corrigida), ela não é achada: o Galley casa a citação inteira.
+
+O `TextAnchor.toJson` é um formato estável, salvo com `"v": 1`; veja [Estabilidade da API](stability.md). O `TextAnchor` é só um valor de dados; apenas o controlador lê o livro.
+
+### Migrar destaques por deslocamento
+
+Se o app salvou destaques como posição inicial e tamanho (ou só o texto), monte uma âncora com o texto, resolva e transforme o resultado numa âncora completa:
+
+<!-- snippet: selection_highlights_notes.dart#migrate -->
+```dart
+Future<TextAnchor?> migrateOffsetHighlight(
+  GalleyController controller, {
+  required String savedText,
+  String before = '',
+  String after = '',
+  int? spineIndex,
+}) async {
+  final found = await controller.resolveAnchor(
+    TextAnchor.fromQuote(
+      TextQuote(savedText, prefix: before, suffix: after),
+      spineIndex: spineIndex,
+    ),
+  );
+  final start = found.start;
+  if (start == null) return null; // notFound
+  // Check `found.status` before saving: `ambiguous` is only the closest of
+  // several places.
+  final end = await controller.positionAfter(start, savedText.length);
+  return controller.anchorBetween(start, end);
+}
+```
+
+O `TextAnchor.fromQuote` não tem posições, então o primeiro passo pula a conferência `exact` e busca direto; `spineIndex`, `href` e `progression` (o ponto dentro do capítulo, de 0 a 1) são dicas opcionais. O `positionAfter` conta os caracteres do texto de leitura: imagens não contam, uma quebra de parágrafo conta um e a troca de capítulo não conta. Num trecho longo, a contagem do seu formato antigo pode divergir dessas, e o fim do destaque pode cair um pouco antes ou depois do original; confira os trechos longos se o fim exato importar.
 
 ## Toques em destaques, notas e links
 
