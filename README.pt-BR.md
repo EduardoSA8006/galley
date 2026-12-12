@@ -72,7 +72,7 @@ Android, iOS, Linux, macOS e Windows. Web não é suportada.
 
 ## Estado
 
-Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.1 → 0.2), sempre listadas no changelog. Veja a [política de estabilidade](https://galley.eduardoalves.online/docs/pt-BR/stability/).
+Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.2 → 0.3), sempre listadas no changelog. Veja a [política de estabilidade](https://galley.eduardoalves.online/docs/pt-BR/stability/).
 
 ## Links
 
