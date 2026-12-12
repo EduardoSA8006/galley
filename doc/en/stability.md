@@ -13,7 +13,7 @@ A dependency on `galley: ^0.1.0` accepts only 0.1.x versions, so it never picks 
 
 ## Experimental APIs
 
-`PageOverlay` and `PageGeometry` are marked `@experimental` and can change in any version, patches included.
+`PageOverlay` and `PageGeometry` are marked `@experimental` and can change in any version, patches included. So are the four anchor conversions `TextAnchor.toReadiumLocator`, `TextAnchor.fromReadiumLocator`, `TextAnchor.toWebAnnotationTarget` and `TextAnchor.fromWebAnnotationTarget`; the rest of `TextAnchor` is stable.
 
 ## Sealed types
 

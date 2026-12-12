@@ -127,6 +127,7 @@ TextAnchor _fromWebAnnotationTarget(Object? json) {
   final candidates = raw is List ? raw : [raw];
   Map<Object?, Object?>? selector;
   for (final c in candidates) {
+    // Um `type` que seja lista de tipos (JSON-LD) não é lido: o seletor é pulado.
     if (c is Map && c['type'] == 'TextQuoteSelector') {
       selector = c;
       break;

@@ -350,8 +350,7 @@ void main() {
     );
   });
 
-  test('âncoras (#18): conversões de Locator do Readium e Web Annotation são @experimental, o '
-      'resto do TextAnchor não', () {
+  test('âncoras (#18): conversões de interop são @experimental, o resto não', () {
     final anchor = exported['TextAnchor']! as InterfaceElement;
     expect(anchor.metadata.hasExperimental, isFalse);
     final to = anchor.methods.firstWhere((m) => m.name == 'toReadiumLocator');

@@ -314,7 +314,9 @@ final class TextAnchor {
   /// The map is `{source, selector}`, where `selector` is a
   /// `TextQuoteSelector` with `exact` and, when not empty, `prefix` and
   /// `suffix`. [source] is the address of the chapter in the other tool; the
-  /// anchor does not know it, so you pass it. The `type: SpecificResource`
+  /// anchor does not know it, so you pass it. The W3C model expects an
+  /// absolute IRI there, so a relative chapter href is not strictly
+  /// conformant: pass an absolute one if the other tool needs it. The `type: SpecificResource`
   /// member, which the model makes optional, is left out.
   ///
   /// No `TextPositionSelector` is written: the W3C model counts characters
@@ -335,9 +337,9 @@ final class TextAnchor {
   /// `selector` may be one selector or a list; the first
   /// `TextQuoteSelector` is used and other kinds (such as
   /// `TextPositionSelector`) are ignored. A `refinedBy` inside a selector is
-  /// not read. `source` is not used: it is the address of the resource in
-  /// the other tool, and mapping it to a chapter is up to your app, so the
-  /// anchor has no [href], [spineIndex] or [progression].
+  /// not read. `source` is not used, so a missing or odd one is tolerated: it
+  /// is the address of the resource in the other tool, and mapping it to a
+  /// chapter is up to your app, so the anchor has no [href], [spineIndex] or [progression].
   ///
   /// Pass the target, not the whole annotation.
   ///

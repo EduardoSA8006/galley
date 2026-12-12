@@ -555,9 +555,10 @@ aqui se explica sozinho).
   do spine não faz nada nem diagnostica; `isRepaginating` do `goToTocEntry`
   só conta depois do `nodeOfId`; `_withBook` não confere se o livro mudou
   durante a espera.
-- Conversor `DocumentPosition` ↔ EPUB CFI: **não agora**. Só se surgir leitor
-  fora do Flutter ou interoperabilidade (Kobo, Readium, Apple Books,
-  KOReader). Possível sem perda, porque a posição é exata.
+- Conversor `DocumentPosition` ↔ EPUB CFI: a interoperabilidade já sai pelo
+  TextQuote/Locator (#18); o conversor CFI continua **não agora**. Só se
+  surgir leitor fora do Flutter que exija CFI (Kobo, Apple Books, KOReader).
+  Possível sem perda, porque a posição é exata.
 
 **Vistas (paginada e rolagem)**
 - Paginada: solavanco quando o gesto completa com um pedido do app esperando
@@ -1576,9 +1577,13 @@ Pendências da branch `chore/beta-0.1.0` (spec
 
 ### #18
 
-PR 1 (âncoras por texto e re-ancoragem) feito; a interoperabilidade
-(Locator Readium e Web Annotation) fica para o PR 2.
+PR 1 (âncoras por texto e re-ancoragem) e PR 2 (Locator Readium e Web
+Annotation, `@experimental`) feitos.
 
+- **Provar as conversões contra um export real:** as conversões de Locator e
+  Web Annotation só foram testadas com JSON escrito à mão a partir das
+  especificações. Antes de tirar o `@experimental`, conferir com um export
+  real (Thorium/Readium) e com uma ferramenta de Web Annotation.
 - **Citação longa casada por início e fim:** se o meio de um trecho longo foi
   editado, a citação inteira não casa. Casar pelo início e pelo fim ficou
   fora do escopo.

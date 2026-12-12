@@ -13,7 +13,7 @@ Uma dependência `galley: ^0.1.0` aceita só versões 0.1.x, então nunca pega s
 
 ## APIs experimentais
 
-`PageOverlay` e `PageGeometry` estão marcadas como `@experimental` e podem mudar em qualquer versão, inclusive nas de correção.
+`PageOverlay` e `PageGeometry` estão marcadas como `@experimental` e podem mudar em qualquer versão, inclusive nas de correção. O mesmo vale para as quatro conversões de âncora `TextAnchor.toReadiumLocator`, `TextAnchor.fromReadiumLocator`, `TextAnchor.toWebAnnotationTarget` e `TextAnchor.fromWebAnnotationTarget`; o resto do `TextAnchor` é estável.
 
 ## Tipos sealed
 
