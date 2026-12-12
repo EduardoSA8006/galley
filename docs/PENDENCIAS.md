@@ -1603,7 +1603,6 @@ PR 1 (âncoras por texto e re-ancoragem) feito; a interoperabilidade
   preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
   e/ou usar formato de resposta compacto (cobre também o item de trava do
   laço de eventos acima).
-- **`ResolutionPicker.isEmpty`:** só os testes usam.
 
 ## Landing page (2026-12-09)
 

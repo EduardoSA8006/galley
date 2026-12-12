@@ -5,6 +5,9 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
+
+import "../../../support/quote_match_reference.dart";
+
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
@@ -236,7 +239,6 @@ void main() {
         picker.add(spine, m, order: spine);
       }
       final sorted = [...arrived]..sort((x, y) => x.$1.compareTo(y.$1));
-      expect(picker.isEmpty, sorted.isEmpty);
       expect(
         picker.resolution.toString(),
         pickResolutionReference(anchor, sorted, hintSpine: hint).toString(),

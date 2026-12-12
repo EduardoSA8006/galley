@@ -1009,8 +1009,9 @@ class GalleyController extends ChangeNotifier
   ///   at the call.
   /// - A range with no text (empty, or only images or spaces): fails with
   ///   [ArgumentError].
-  /// - Controller disposed or book closed, before or during the call: fails
-  ///   with [BookClosedException].
+  /// - Controller disposed or no book open, before or during the call: fails
+  ///   with [BookClosedException]; with a failed reader, with the reader's
+  ///   error.
   Future<TextAnchor> anchorBetween(
     DocumentPosition start,
     DocumentPosition end,
@@ -1071,8 +1072,9 @@ class GalleyController extends ChangeNotifier
   ///
   /// - [length] negative, or [start] in a chapter outside the spine:
   ///   throws [ArgumentError] right at the call.
-  /// - Controller disposed or book closed, before or during the call: fails
-  ///   with [BookClosedException].
+  /// - Controller disposed or no book open, before or during the call: fails
+  ///   with [BookClosedException]; with a failed reader, with the reader's
+  ///   error.
   Future<DocumentPosition> positionAfter(DocumentPosition start, int length) {
     if (length < 0) {
       throw ArgumentError.value(length, 'length', 'must not be negative');
@@ -1164,6 +1166,10 @@ class GalleyController extends ChangeNotifier
   /// at the first step that finds the text: a quote found only once in the
   /// hint chapter is [AnchorStatus.relocated] there even if the same text
   /// also appears in another chapter.
+  ///
+  /// A chapter that cannot be read, or a request lost in a non-fatal worker
+  /// crash, counts as not found for that chapter (the anchor can still be
+  /// found elsewhere; otherwise it is [AnchorStatus.notFound]).
   ///
   /// Results arrive as each step ends, **not** in the order of [anchors]:
   /// use [AnchorResolution.anchor] to tell which anchor each one belongs

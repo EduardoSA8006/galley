@@ -148,6 +148,26 @@ void main() {
     expect(TextAnchor.jsonVersion, 1);
   });
 
+  test(
+    'JSON v1 escrito à mão decodifica e volta idêntico (fixa o formato)',
+    () {
+      const literal =
+          '{"v":1,'
+          '"quote":{"exact":"alvo","prefix":"antes ","suffix":" depois"},'
+          '"start":{"v":1,"spine":2,"href":"c2.xhtml","node":5,"offset":3},'
+          '"end":{"v":1,"spine":2,"href":"c2.xhtml","node":5,"offset":7},'
+          '"spine":2,"href":"c2.xhtml","progression":0.25}';
+      final a = TextAnchor.fromJson(jsonDecode(literal));
+      expect(a.quote, TextQuote('alvo', prefix: 'antes ', suffix: ' depois'));
+      expect(a.start, const DocumentPosition(2, 5, 3, href: 'c2.xhtml'));
+      expect(a.end, const DocumentPosition(2, 5, 7, href: 'c2.xhtml'));
+      expect(a.spineIndex, 2);
+      expect(a.href, 'c2.xhtml');
+      expect(a.progression, 0.25);
+      expect(jsonDecode(jsonEncode(a.toJson())), jsonDecode(literal));
+    },
+  );
+
   test('fromJson rejeita', () {
     const pos = {'v': 1, 'spine': 1, 'node': 2, 'offset': 3};
     expect(() => TextAnchor.fromJson(null), _invalid);

@@ -331,7 +331,9 @@ abstract final class DiagnosticCodes {
 
   /// Highlight or selection position that does not fall in chapter
   /// text, adjusted to the next visible point; reported once per highlight
-  /// or selection (warning).
+  /// or selection (warning). `GalleyController.textBetween` also reports it
+  /// when it moves an end that falls on hidden content or past the end of
+  /// the chapter.
   static const String readingPositionOutOfText = 'reading.positionOutOfText';
 
   /// The book's text cache in the worker (search) went over its cap:
