@@ -1,4 +1,5 @@
-/// Conversão de `TextAnchor` de e para o Locator do Readium. Dart puro.
+/// Conversões de `TextAnchor` de e para o Locator do Readium e para o alvo
+/// (`TextQuoteSelector`) da Web Annotation do W3C. Dart puro.
 ///
 /// É um `part` de `text_anchor.dart` para ficar fora do arquivo da âncora
 /// sem criar um import circular.
@@ -14,7 +15,7 @@ Map<String, Object?> _toReadiumLocator(
     throw ArgumentError.value(type, 'type', 'must not be empty');
   }
   final href = anchor.href;
-  if (href == null) {
+  if (href == null || href.isEmpty) {
     throw StateError('a âncora não tem href; não há Locator sem ele');
   }
   if (totalProgression != null &&
@@ -127,7 +128,8 @@ TextAnchor _fromWebAnnotationTarget(Object? json) {
   final candidates = raw is List ? raw : [raw];
   Map<Object?, Object?>? selector;
   for (final c in candidates) {
-    // Um `type` que seja lista de tipos (JSON-LD) não é lido: o seletor é pulado.
+    // Um `type` que seja lista de tipos (JSON-LD) não é lido: o seletor é
+    // pulado.
     if (c is Map && c['type'] == 'TextQuoteSelector') {
       selector = c;
       break;

@@ -316,8 +316,9 @@ final class TextAnchor {
   /// `suffix`. [source] is the address of the chapter in the other tool; the
   /// anchor does not know it, so you pass it. The W3C model expects an
   /// absolute IRI there, so a relative chapter href is not strictly
-  /// conformant: pass an absolute one if the other tool needs it. The `type: SpecificResource`
-  /// member, which the model makes optional, is left out.
+  /// conformant: pass an absolute one if the other tool needs it. The
+  /// `type: SpecificResource` member, which the model makes optional, is left
+  /// out.
   ///
   /// No `TextPositionSelector` is written: the W3C model counts characters
   /// in the page's DOM text, and the reading-text offsets of this package
@@ -339,7 +340,8 @@ final class TextAnchor {
   /// `TextPositionSelector`) are ignored. A `refinedBy` inside a selector is
   /// not read. `source` is not used, so a missing or odd one is tolerated: it
   /// is the address of the resource in the other tool, and mapping it to a
-  /// chapter is up to your app, so the anchor has no [href], [spineIndex] or [progression].
+  /// chapter is up to your app, so the anchor has no [href], [spineIndex] or
+  /// [progression].
   ///
   /// Pass the target, not the whole annotation.
   ///

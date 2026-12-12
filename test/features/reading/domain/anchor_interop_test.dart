@@ -139,6 +139,13 @@ void main() {
       );
     });
 
+    test('href vazio lança StateError, como href nulo', () {
+      expect(
+        () => TextAnchor.fromQuote(TextQuote('a'), href: '').toReadiumLocator(),
+        throwsStateError,
+      );
+    });
+
     test(
       'totalProgression fora de [0, 1] ou type vazio lança ArgumentError',
       () {
