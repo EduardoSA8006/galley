@@ -2,17 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** O site (landing, guias de `/docs/` e 404) abre sempre no claro; o escuro é escolha do visitante por um botão no cabeçalho, guardada no `localStorage`.
+**Goal:** O site (landing, guias de `/docs/` e 404) abre sempre no claro; o escuro é escolha do visitante por um botão no cabeçalho, guardada no `localStorage`. Os blocos de código ganham realce Shiki na geração e moldura de aba de IDE com botão de copiar (adendo do spec).
 
 **Architecture:** O tema vive em `<html data-theme="dark">` (ausente = claro). Um script inline mínimo no `<head>` lê o `localStorage` e aplica o atributo antes da pintura; `theme.js` (deferido, como `copy.js`) mostra o botão e troca/grava. As três folhas de estilo trocam `@media (prefers-color-scheme: dark)` por `[data-theme="dark"]`, mesma paleta. O botão mora no `site-header.html` compartilhado (landing e guias) e no cabeçalho estático da 404.
 
-**Tech Stack:** Dart (gerador `tool/site`, `package:test`), HTML/CSS/JS puro. Sem dependência nova.
+**Tech Stack:** Dart (gerador `tool/site`, `package:test`), HTML/CSS/JS puro; Node + Shiki só nas ferramentas do site (Task 3), versões e lockfile fixados. Sem dependência nova no pacote `galley`.
 
-**Spec:** `docs/superpowers/specs/2026-12-11-galley-site-tema-claro-design.md` (aprovado; vale sobre este plano).
+**Spec:** `docs/superpowers/specs/2026-12-11-galley-site-tema-claro-design.md`, inclusive o "Adendo: blocos de código com Shiki e moldura de IDE" (aprovado; vale sobre este plano). Ordem: Tasks 1-2 (tema), 3 (Shiki, depende do `data-theme`), 4 (moldura), 5 (fechamento).
 
 ## Global Constraints
 
-- Nenhuma dependência nova (Dart, npm ou CSS externo).
+- Nenhuma dependência nova no pacote `galley` nem no `tool/site` Dart. A única adição permitida é Node + `shiki` em `tool/site/highlight/` (versão exata no `package.json`, `package-lock.json` commitado, `npm ci`), usada só na geração; zero JS de realce no navegador.
 - Lighthouse 100 em todas as categorias em `/` e `/pt-BR/` (mobile e desktop), nos dois temas.
 - Contraste WCAG AA nos dois temas, inclusive o ícone do botão e seu foco.
 - Paleta dos dois temas inalterada; sem terceira opção "seguir o sistema"; sem cookie, sem servidor.
@@ -20,6 +20,8 @@
 - `localStorage` indisponível: o botão troca o tema na página e não grava; nada quebra.
 - Strings EN e pt-BR em `tool/site/landing/strings.json` com as mesmas chaves (o teste existente confere).
 - Fluxo da impeccable: corrigir os achados do detector, nunca suprimir/adiar. Os hooks ficam desligados normalmente (`~/.claude/impeccable-hooks-desligados.json`; nota "Hooks da impeccable" na memória do projeto): religar só durante este trabalho de design e desligar de novo ao fim.
+- Cores do código: tema Shiki duplo (claro e escuro) por variáveis CSS amarradas a `[data-theme]`, contraste AA, combinando com a paleta azul/azul-marinho.
+- Workflows: `uses:` externo fixado por SHA com comentário de versão (`tool/release/test/workflows_test.dart` impõe, e impõe `run:` sem `${{ }}`, só via `env`); `actionlint` limpo.
 - Todo teste em `tool/site/test` é escrito antes e deve falhar antes da mudança.
 - Commits em português, sem `Co-Authored-By`/atribuição ao Claude. Sem push neste plano.
 
@@ -30,11 +32,14 @@
 - Escolher o claro também grava (`"light"`), para sobrepor um escuro anterior.
 - 404 e guias de `/docs/` têm o mesmo botão no mesmo lugar (a 404 é estática, fora do `site-header.html`).
 - `color-scheme` deve acompanhar o tema (barras de rolagem e campos nativos); sem `light dark` fixo.
+- Node ausente, `npm ci` falho ou Shiki com erro/linguagem desconhecida: o build falha com mensagem clara (nunca publica bloco sem realce em silêncio); linguagem sem gramática (`text`, vazio) vira bloco sem cor, mas com moldura.
+- Código com `<`, `&` e aspas, e blocos muito longos: o HTML sai escapado e o botão copia o texto exato, sem marcações.
 - Imagens/páginas de exemplo da landing que dependem do escuro (`.page-dark`, máscara de `.pages`) seguem o `data-theme`, não o sistema.
 
 ## Mapa de arquivos
 
 - Modificar: `tool/site/landing/landing-assets/{site,landing,docs}.css` (media query -> `[data-theme="dark"]`, estilo do botão em `site.css`).
+- Criar: `tool/site/highlight/{package.json,package-lock.json,highlight.mjs}`, `tool/site/lib/src/highlight.dart`.
 - Criar: `tool/site/landing/landing-assets/theme.js` (botão); `tool/site/landing/partials/theme-init.html` (snippet inline do `<head>`).
 - Modificar: `tool/site/landing/{page,not-found}.html`, `tool/site/template.html` (snippet + `theme.js`), `tool/site/landing/partials/site-header.html` (botão), `tool/site/landing/strings.json`, `tool/site/lib/src/landing.dart` (chave nova `site_theme_init`/`theme_label` nos valores do chrome), docs de design.
 - Testes: `tool/site/test/landing_test.dart`, `tool/site/test/build_test.dart`.
@@ -91,7 +96,63 @@
   Expected: tudo PASS.
 - [ ] **Step 5: Commit** — `git add tool/site && git commit -m "feat(site): botão de tema no cabeçalho e na 404"`
 
-### Task 3: Design docs, impeccable, Lighthouse e fechamento
+### Task 3: Realce Shiki na geração
+
+**Files:**
+- Create: `tool/site/highlight/package.json` (só `shiki`, versão exata), `package-lock.json`, `highlight.mjs`, `tool/site/lib/src/highlight.dart`
+- Modify: o ponto de `tool/site/lib/src/` que monta o HTML dos guias e da landing (ao lado de `fillSiteChrome`); `site.css`/`docs.css`/`landing.css` (cores); `.github/workflows/site.yml`, `.github/workflows/ci.yml` (job `docs`); `tool/release/test/workflows_test.dart` se a asserção de pins precisar do novo `uses:`
+- Test: `tool/site/test/highlight_test.dart`, `tool/release/test/workflows_test.dart`
+
+**Interfaces:**
+- Produces: `typedef Highlighter = List<String> Function(List<CodeBlock> blocks)` e `class CodeBlock { final String lang; final String code; }`; `Highlighter nodeHighlighter(String repoRoot)` (executa `node tool/site/highlight/highlight.mjs`, JSON de blocos no stdin, JSON de HTMLs no stdout, uma chamada por build com todos os blocos; saída != 0 ou tamanho diferente lança `StateError` com o stderr); `String highlightHtml(String html, Highlighter h)` (troca cada `<pre><code class="language-x">` do HTML por `<pre class="shiki"><code>` com spans coloridos).
+- Consumes: `data-theme` (Task 1).
+
+- [ ] **Step 1: Testes que falham** (`highlight_test.dart`, com um `Highlighter` falso `(bs) => [for (final b in bs) '<span class="tok">${b.code}</span>']`, para rodar sem Node):
+  - `test('troca cada bloco e chama o realçador uma vez só')`: HTML com 3 blocos (`dart`, `yaml`, sem linguagem) gera 3 trechos coloridos e o falso foi chamado 1 vez.
+  - `test('código com < & e aspas chega escapado')`: o bloco `a<b && "c"` é decodificado antes do realçador e o resultado não contém `<b` cru.
+  - `test('erro do realçador derruba o build')`: um falso que lança faz `highlightHtml` lançar; o mesmo para `nodeHighlighter` com `node` ausente (PATH vazio) e mensagem citando `npm ci`.
+  - `test('tema duplo por data-theme')`: `site.css` define as variáveis `--shiki-light-*`/`--shiki-dark-*` e `[data-theme="dark"] .shiki` usa as escuras.
+  - `test('integração', skip: Node ausente)`: com Node real, um bloco `dart` sai com spans e `--shiki-dark` nos estilos.
+  - workflows: `site.yml` e o job `docs` de `ci.yml` têm `actions/setup-node` fixado por SHA com comentário de versão e `node-version` exata, e um passo `npm ci` em `tool/site/highlight` sem `${{` no `run:`.
+- [ ] **Step 2: Rodar e ver falhar**
+
+  Run: `cd tool/site && dart test test/highlight_test.dart; cd ../release && dart test test/workflows_test.dart`
+  Expected: FAIL.
+- [ ] **Step 3: Implementar.** `highlight.mjs` usa `codeToHtml` do Shiki com `themes: {light, dark}` e `defaultColor: false` (cores como variáveis `--shiki-light`/`--shiki-dark`); escolher dois temas empacotados cujo contraste AA seja medido, ajustando as variáveis no CSS se faltar. Em `site.css`: `.shiki span { color: var(--shiki-light); }` e `[data-theme="dark"] .shiki span { color: var(--shiki-dark); }`. Chamar `highlightHtml` na geração dos guias e da landing. `site.yml`: `actions/setup-node` (SHA da release atual, `# vX.Y.Z`, `node-version` exata) e `npm ci --prefix tool/site/highlight` antes do `dart run site`; o mesmo no job `docs` do `ci.yml`, antes de `dart test` do `tool/site`. Pesquisar o SHA com `gh api` e alinhar o pin com qualquer outro uso existente.
+- [ ] **Step 4: Rodar e ver passar**
+
+  Run: `cd tool/site && dart test && dart analyze --fatal-infos; cd ../release && dart test; ~/go/bin/actionlint`
+  Expected: PASS, actionlint sem saída.
+- [ ] **Step 5: Commit** — `git add tool .github && git commit -m "feat(site): realce de código com Shiki na geração"`
+
+### Task 4: Moldura de aba de IDE e botão de copiar
+
+**Files:**
+- Modify: `tool/site/lib/src/highlight.dart` (ou o ponto que monta o bloco), `site.css`, `docs.css`, `landing.css`, `copy.js`, `strings.json`, o gerador dos guias/landing que passa `copy_label`/`copied_label`
+- Test: `tool/site/test/highlight_test.dart`, `tool/site/test/landing_test.dart`
+
+**Interfaces:**
+- Consumes: `highlightHtml` (Task 3); `copy.js` e os rótulos `data-copy-label`/`data-copied-label` já existentes.
+- Produces: `String codeFrame({required String lang, String? title, required String highlighted, required String id})` devolvendo `<figure class="code-frame">` com `<div class="code-bar"><span class="code-tab">…</span><button type="button" class="copy" hidden aria-label="{copy}">` (ícone de copiar e de confirmação em SVG inline) `<span class="sr-only" role="status" aria-live="polite">` e o `<pre>`. O nome da aba: `title` da cerca (`dart title="main.dart"`), senão o nome da linguagem (`dart` Dart, `yaml` YAML, `sh`/`bash`/`shell` Shell, desconhecida: a própria string capitalizada).
+
+- [ ] **Step 1: Testes que falham:**
+  - `test('aba mostra title da cerca, senão a linguagem')`: ` ```dart title="main.dart" ` -> `main.dart`; ` ```yaml ` -> `YAML`; ` ```sh ` -> `Shell`; sem linguagem -> `Texto`/`Text` conforme a língua.
+  - `test('o título malicioso é escapado')`: `title="<img onerror>"` não aparece cru.
+  - `test('botão de copiar: oculto sem JS, com rótulo nas duas línguas')`: em guia en e pt-BR há `class="copy"`, `hidden`, `aria-label` ("Copy code"/"Copiar código") e uma região `aria-live="polite"`; o texto de confirmação é "Copied"/"Copiado".
+  - `test('blocos da landing usam o mesmo componente')`: o comando/código da landing e de um guia têm `class="code-frame"`.
+  - `test('copy.js copia só o código')`: `copy.js` lê `textContent` do `<code>` (sem o texto da aba) e usa `navigator.clipboard`; sem `navigator.clipboard` o botão continua oculto.
+- [ ] **Step 2: Rodar e ver falhar**
+
+  Run: `cd tool/site && dart test test/highlight_test.dart test/landing_test.dart`
+  Expected: FAIL.
+- [ ] **Step 3: Implementar.** `codeFrame` e a leitura de `title="…"` da info string da cerca (Markdown dos guias). `copy.js` passa a ligar o botão do `.code-frame` (revela, copia, troca o ícone e o texto da região por dois segundos, como já faz com `.copy` hoje), substituindo o botão criado por JS para `.docs main pre > code` (um só caminho, sem duplicar). CSS: barra com aba à esquerda e botão à direita; fundo do bloco e da barra por variável, claro e escuro; foco visível; alvo >= 2.75rem; contraste AA. Remover o estilo antigo de `.code-block`/botão que ficar morto. Strings novas (`code_copy_label`, `code_copied_label`, `code_text_label`) nas duas línguas, só se as existentes não servirem.
+- [ ] **Step 4: Rodar e ver passar**
+
+  Run: `cd tool/site && dart test && dart analyze --fatal-infos`
+  Expected: PASS.
+- [ ] **Step 5: Commit** — `git add tool/site && git commit -m "feat(site): moldura de aba de IDE e botão de copiar nos blocos de código"`
+
+### Task 5: Design docs, impeccable, Lighthouse e fechamento
 
 **Files:**
 - Modify: `tool/site/landing/DESIGN.md:147`, `tool/site/landing/PRODUCT.md:107`, `tool/site/landing/.impeccable/design.json:508`, `tool/site/landing/.impeccable/surfaces/page-html.md:16`, `tool/site/README.md` (se descrever o tema)
@@ -109,5 +170,5 @@
 
 ## Self-review
 
-- Cobertura do spec: padrão claro e `data-theme` (T1), botão/a11y/strings/404 (T2), sem JS, sem piscar, storage indisponível (T1 snippet com `try`, T2 `hidden` e `theme.js`), docs de design, impeccable, Lighthouse e publicação (T3).
+- Cobertura do spec: padrão claro e `data-theme` (T1), botão/a11y/strings/404 (T2), Shiki com tema duplo, CI e falha de build (T3), moldura de aba e copiar (T4), docs de design, impeccable, Lighthouse e publicação (T5).
 - Nomes consistentes: `galley-theme`, `data-theme="dark"`, `theme_init`, `theme_label`, `.theme-toggle`.
