@@ -67,36 +67,8 @@
   overflow-wrap: break-word;
 }
 
-/* Blocos de código: fundo de --code-bg (claro no tema claro, o painel do
-   comando no escuro), cores do Shiki (site.css). */
-.docs main pre {
-  margin: 1.5rem 0;
-  padding: 1.25rem 1.5rem;
-  overflow-x: auto;
-  color: var(--ink);
-  background-color: var(--code-bg);
-  border: 1px solid var(--code-line);
-  border-radius: 12px;
-  font: 500 .875rem/1.7 var(--mono);
-  tab-size: 2;
-}
-.docs main pre code { font: inherit; }
-.docs main pre ::selection { background: var(--selection); }
-
-/* Com JS (copy.js), cada bloco ganha o botão Copiar no canto direito, numa
-   margem reservada; se o código rola na horizontal, desce para abaixo do
-   botão (copy.js marca o bloco com .code-block-wide). */
-.code-block { position: relative; margin: 1.5rem 0; }
-.docs main .code-block pre { margin: 0; padding-right: 3.75rem; }
-.docs main .code-block-wide pre { padding-top: 3rem; padding-right: 1.5rem; }
-.code-block .copy {
-  position: absolute;
-  z-index: 1;
-  top: .5rem;
-  right: .5rem;
-  min-width: 2.25rem;
-  min-height: 2.25rem;
-}
+/* Blocos de código: a moldura de IDE (site.css), com o ar dos guias. */
+.docs main .code-frame { margin: 1.5rem 0; }
 
 /* Tabelas: rolam na horizontal se não couberem. */
 .docs main table {
@@ -164,8 +136,6 @@
   .docs h1 { font-size: 1.875rem; }
   .docs main h2 { font-size: 1.4375rem; margin-top: 2.75rem; }
   .docs h3 { font-size: 1.1875rem; }
-  .docs main pre { padding: 1rem 1.125rem; font-size: .8125rem; }
-  .docs main .code-block-wide pre { padding-top: 2.875rem; padding-right: 1.125rem; }
   /* A tabela rola na horizontal em vez de espremer a coluna de texto. */
   .docs main th, .docs main td { min-width: 10rem; padding: .5rem .75rem; }
 }

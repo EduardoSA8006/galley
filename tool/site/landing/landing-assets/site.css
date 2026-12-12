@@ -41,6 +41,12 @@
      escuro (as cores do Shiki foram medidas sobre estes dois fundos). */
   --code-bg: var(--bg-soft);
   --code-line: var(--line);
+  /* Moldura de IDE: barra um tom abaixo, aba da cor do código (emendada
+     nele). AA medido em teste: aba >= 4,5:1, ícone e foco >= 3:1. */
+  --code-bar: var(--line);
+  --code-tab: var(--code-bg);
+  --code-tab-ink: var(--ink);
+  --code-icon: var(--ink-soft);
   --page-shadow: 0 1.25rem 2.5rem rgb(15 27 42 / .1);
   --page-shadow-up: 0 1.75rem 3.25rem rgb(15 27 42 / .16);
   --sans: "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -66,6 +72,7 @@
   --selection: #0e4a73;
   --code-bg: var(--command);
   --code-line: var(--command-line);
+  --code-bar: var(--bg-soft);
   --page-line: #24405e;
   --page-dark-line: #4d7196;
   --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
@@ -92,28 +99,88 @@ pre:focus-visible {
   outline-offset: 3px;
 }
 code { font: .9em/1.5 var(--mono); }
-/* Código que rola na horizontal (painel escuro da landing e das docs):
-   barra de rolagem fina e, no invólucro .code-scroll, o código esmaece na
-   borda direita enquanto há mais à direita. O esmaecimento segue a rolagem
-   (scroll-timeline): sem rolagem possível, a linha do tempo fica inativa e
-   ele não aparece; some ao chegar ao fim. */
+/* Moldura de aba de IDE dos blocos de código (guias e quick start; o HTML
+   sai do gerador, tool/site/lib/src/code_frame.dart): barra com a aba (nome
+   do arquivo ou da linguagem) e o botão de copiar no canto; só o <pre>
+   rola, a barra fica parada. */
+.code-frame {
+  --code-bar-h: 2.875rem;
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  timeline-scope: --code-scroll;
+}
+.code-bar {
+  display: flex;
+  align-items: flex-end;
+  height: var(--code-bar-h);
+  padding-block-start: .125rem;
+  padding-inline: .5rem .125rem;
+  background: var(--code-bar);
+  border: 1px solid var(--code-line);
+  border-bottom: 0;
+  border-start-start-radius: 12px;
+  border-start-end-radius: 12px;
+}
+.code-tab {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: .5rem .875rem;
+  color: var(--code-tab-ink);
+  background: var(--code-tab);
+  border-start-start-radius: 7px;
+  border-start-end-radius: 7px;
+  font: 500 .875rem/1.2 var(--mono);
+}
+.code-frame .copy {
+  align-self: center;
+  margin-inline-start: auto;
+  color: var(--code-icon);
+  background: transparent;
+}
+.code-frame .copy:hover { color: var(--ink); background: var(--code-tab); }
+.code-frame .copy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+}
+.code-frame .copy[data-tip]::after { inset-inline: auto 0; }
+.code-frame pre {
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+  overflow-x: auto;
+  /* Código é sempre da esquerda para a direita, mesmo numa página RTL. */
+  direction: ltr;
+  text-align: left;
+  color: var(--ink);
+  background-color: var(--code-bg);
+  border: 1px solid var(--code-line);
+  border-top: 0;
+  border-end-start-radius: 12px;
+  border-end-end-radius: 12px;
+  font: 500 .875rem/1.7 var(--mono);
+  tab-size: 2;
+}
+.code-frame pre code { font: inherit; }
+.code-frame pre ::selection { background: var(--selection); }
+/* Código que rola na horizontal: barra de rolagem fina e o código esmaece
+   na borda direita (o código é sempre LTR) enquanto há mais à direita. O
+   esmaecimento segue a rolagem (scroll-timeline): sem rolagem possível, a
+   linha do tempo fica inativa e ele não aparece; some ao chegar ao fim. */
 pre {
   scrollbar-width: thin;
   scrollbar-color: var(--code-scroll) transparent;
   scroll-timeline: --code-scroll x;
 }
-.code-scroll {
-  position: relative;
-  timeline-scope: --code-scroll;
-}
-.code-scroll::after {
+.code-frame::after {
   content: "";
   position: absolute;
-  top: 1px;
+  top: var(--code-bar-h);
   right: 1px;
   bottom: 1px;
   width: 3rem;
-  border-radius: 0 11px 11px 0;
+  border-bottom-right-radius: 11px;
   background: linear-gradient(90deg, transparent, var(--code-bg) 85%);
   pointer-events: none;
   opacity: 0;
@@ -377,6 +444,7 @@ pre {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  .code-frame pre { padding: 1rem 1.125rem; }
   .site-footer { margin-top: 4.5rem; padding-block: 2.5rem 3rem; }
   .site-footer nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.5rem; }
 }

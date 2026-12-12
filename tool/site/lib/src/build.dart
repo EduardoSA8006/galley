@@ -8,6 +8,7 @@ import 'package:docs_check/docs_check.dart'
     show buildManifest, docLanguages, encodeManifest, markdownPathsIn;
 import 'package:markdown/markdown.dart' as md;
 
+import 'code_frame.dart';
 import 'highlight.dart';
 import 'landing.dart';
 import 'links.dart';
@@ -88,7 +89,18 @@ Future<void> buildSite({
               ),
             ),
       ];
-  var guideHtml = [for (final g in guides) g.page.html];
+  // Moldura de IDE em cada bloco, na língua do guia (a landing já sai com
+  // ela de renderLanding); o realce depois troca só o conteúdo do <pre>.
+  final frameChrome = {
+    for (final lang in docLanguages)
+      lang: codeFrameChrome({
+        ...siteValues(strings, lang, version),
+        ...chrome.icons,
+      }),
+  };
+  var guideHtml = [
+    for (final g in guides) frameCodeBlocks(g.page.html, frameChrome[g.lang]!),
+  ];
   if (highlighter != null) {
     final highlighted = await highlightPages([
       ...guideHtml,

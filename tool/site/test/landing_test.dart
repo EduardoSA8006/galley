@@ -53,7 +53,7 @@ void main() {
   /// Conteúdo do bloco de código do quick start, ainda escapado.
   String quickStartBlock(String html) {
     final blocks = RegExp(
-      r'<pre\b[^>]*><code class="language-dart">([\s\S]*?)</code></pre>',
+      r'<pre\b[^>]*><code class="language-dart"[^>]*>([\s\S]*?)</code></pre>',
     ).allMatches(html).toList();
     expect(blocks, hasLength(1));
     return blocks.single[1]!;
@@ -634,6 +634,35 @@ void main() {
     }
   });
 
+  test('blocos da landing usam o mesmo componente', () {
+    final out = pages(_realRepo);
+    for (final (path, label) in [
+      ('index.html', 'Copy code'),
+      ('pt-BR/index.html', 'Copiar código'),
+    ]) {
+      final html = out[path]!;
+      final frame = RegExp(r'<figure class="code-frame">[\s\S]*?</figure>')
+          .allMatches(html)
+          .map((m) => m[0]!)
+          .toList();
+      expect(frame, hasLength(1), reason: path);
+      expect(frame.single, contains('<span class="code-tab">Dart</span>'));
+      expect(frame.single, contains('aria-label="$label"'), reason: path);
+      // O <pre> rolável continua focável e rotulado dentro do quadro.
+      expect(
+        frame.single,
+        contains(
+          RegExp(r'<pre tabindex="0" role="region" aria-label="[^"]+">'),
+        ),
+        reason: path,
+      );
+      expect(frame.single, contains('id="code-1"'), reason: path);
+      // Os comandos de uma linha (instalação) ficam sem moldura.
+      expect(html, contains('<code id="install-command">'), reason: path);
+      expect(html, isNot(contains('code-scroll')), reason: path);
+    }
+  });
+
   group('ícones', () {
     /// O HTML de [path] sem o `<head>`.
     String body(String html) => html.substring(html.indexOf('<body'));
@@ -690,7 +719,8 @@ void main() {
         final copies = RegExp(
           r'<button\b[^>]*class="copy[^>]*>[\s\S]*?</button>',
         ).allMatches(html).map((m) => m[0]!).toList();
-        expect(copies, hasLength(2), reason: path);
+        // Instalação, comando do início rápido e a moldura do código.
+        expect(copies, hasLength(3), reason: path);
         for (final copy in copies) {
           expect(hasIcon(copy, 'copy'), isTrue, reason: path);
           expect(hasIcon(copy, 'check'), isTrue, reason: path);
@@ -739,6 +769,7 @@ void main() {
           'pub.dev',
           'GitHub',
           strings[lang]!['copy_label'],
+          strings[lang]!['code_copy_label'],
           strings[lang]!['theme_label'],
         };
         final controls = RegExp(r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>')
@@ -758,7 +789,7 @@ void main() {
           expect(known, contains(label), reason: '$path: ${m[0]}');
           expect(tip, label, reason: '$path: ${m[0]}');
         }
-        if (path != '404.html') expect(iconOnly, 5, reason: path);
+        if (path != '404.html') expect(iconOnly, 6, reason: path);
       }
     });
 
@@ -1050,7 +1081,11 @@ console.log(JSON.stringify(out));
         ...values,
         ...fillSiteChrome(readSiteChrome(repo), values),
         'title': const HtmlEscape().convert(page.title!),
-        'content': page.html,
+        // Cada bloco na moldura de IDE, na língua do guia.
+        'content': frameCodeBlocks(
+          page.html,
+          codeFrameChrome({...values, ...readSiteChrome(repo).icons}),
+        ),
       }, name: 'template.html'),
     );
   });

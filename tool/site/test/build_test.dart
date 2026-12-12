@@ -3,7 +3,13 @@ import 'dart:io';
 
 import 'package:docs_check/docs_check.dart';
 import 'package:site/site.dart';
-import 'package:site/src/landing.dart' show readLandingStrings;
+import 'package:site/src/landing.dart'
+    show
+        codeFrameChrome,
+        readLandingStrings,
+        readPackageVersion,
+        readSiteChrome,
+        siteValues;
 import 'package:test/test.dart';
 
 import 'support/fixture_repo.dart';
@@ -196,21 +202,15 @@ void main() {
           isNot(contains(RegExp(r'\son[a-z]+=', caseSensitive: false))),
         );
       }
-      // Os rótulos do botão de copiar e da região de código que rola vêm da
-      // tabela de textos, na língua.
+      // O rótulo da região de código que rola vem da tabela de textos, na
+      // língua (os do botão de copiar já vêm na moldura de cada bloco).
       expect(
         read(out, 'docs/en/reading/index.html'),
-        contains(
-          '<body class="docs" data-copy-label="Copy" data-copied-label="Copied"'
-          ' data-code-label="Code">',
-        ),
+        contains('<body class="docs" data-code-label="Code">'),
       );
       expect(
         read(out, 'docs/pt-BR/reading/index.html'),
-        contains(
-          '<body class="docs" data-copy-label="Copiar"'
-          ' data-copied-label="Copiado" data-code-label="Código">',
-        ),
+        contains('<body class="docs" data-code-label="Código">'),
       );
       // As fontes saem de site.css, comum às docs e à landing, com reserva de
       // sistema.
@@ -238,7 +238,12 @@ void main() {
     final strings = readLandingStrings(repo);
     for (final lang in ['en', 'pt-BR']) {
       final html = read(out, 'docs/$lang/getting-started/index.html');
-      final known = {'pub.dev', 'GitHub', strings[lang]!['theme_label']};
+      final known = {
+        'pub.dev',
+        'GitHub',
+        strings[lang]!['theme_label'],
+        strings[lang]!['code_copy_label'],
+      };
       var iconOnly = 0;
       for (final m in RegExp(
         r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>',
@@ -253,7 +258,8 @@ void main() {
         expect(known, contains(label), reason: '$lang: ${m[0]}');
         expect(m[2], contains('data-tip="$label"'), reason: '$lang: ${m[0]}');
       }
-      expect(iconOnly, 3, reason: lang);
+      // pub.dev, GitHub, tema e o copiar do único bloco do guia.
+      expect(iconOnly, lang == 'en' ? 4 : 3, reason: lang);
       final header = RegExp(r'<header class="site-header">[\s\S]*?</header>')
           .firstMatch(html)![0]!;
       expect('class="theme-toggle'.allMatches(header), hasLength(1));
@@ -273,13 +279,15 @@ void main() {
         contains(RegExp('<a class="nav-docs"[^>]*data-tip="$docsLabel"')),
         reason: lang,
       );
-      // O copy.js monta o botão de cada bloco com os ícones deste molde.
-      final template = RegExp(
-        r'<template id="copy-icons">([\s\S]*?)</template>',
-      ).firstMatch(html)![1]!;
-      expect(template, contains('icon-copy'));
-      expect(template, contains('icon-check'));
-      expect(strings[lang]!['copy_label'], isNotEmpty);
+      // O botão de copiar de cada bloco já vem no HTML, com os dois ícones.
+      expect(html, isNot(contains('<template id="copy-icons">')));
+      if (lang == 'en') {
+        final copy = RegExp(
+          r'<button\b[^>]*class="copy icon-btn"[^>]*>[\s\S]*?</button>',
+        ).firstMatch(html)![0]!;
+        expect(copy, contains('icon-copy'));
+        expect(copy, contains('icon-check'));
+      }
     }
   });
 
@@ -360,7 +368,16 @@ void main() {
           fromFile: file,
           commit: 'abc',
         );
-        return '<main>\n${page.html}\n</main>';
+        final values = siteValues(
+          readLandingStrings(repo),
+          lang,
+          readPackageVersion(repo),
+        );
+        final framed = frameCodeBlocks(
+          page.html,
+          codeFrameChrome({...values, ...readSiteChrome(repo).icons}),
+        );
+        return '<main>\n$framed\n</main>';
       }
 
       final com = await build('com');
@@ -507,7 +524,10 @@ void main() {
     final html = read(await build('out'), 'docs/en/getting-started/index.html');
     expect(html, contains('final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;'));
     // Nenhum realce: o único script externo é o do botão de copiar.
-    expect(html, contains('<pre><code class="language-dart">final a'));
+    expect(
+      html,
+      contains('<pre><code class="language-dart" id="code-1">final a'),
+    );
     expectOnlyThemeAndCopyScripts(html);
     expect(html, contains('<script src="/landing-assets/copy.js" defer>'));
   });

@@ -4,7 +4,9 @@ import 'dart:math' as math;
 
 import 'package:docs_check/docs_check.dart' show docLanguages, markdownPathsIn;
 import 'package:site/site.dart';
-import 'package:site/src/landing.dart' show renderLanding;
+import 'package:site/src/icons.dart' show iconValues;
+import 'package:site/src/landing.dart'
+    show codeFrameChrome, readLandingStrings, renderLanding, siteValues;
 import 'package:test/test.dart';
 
 import 'support/fixture_repo.dart';
@@ -333,8 +335,8 @@ void main() {
       expect(
         guide,
         contains(
-          '<pre class="shiki"><code class="language-dart"><span class="tok">'
-          'final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;',
+          '<pre class="shiki"><code class="language-dart" id="code-1">'
+          '<span class="tok">final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;',
         ),
       );
       for (final path in ['index.html', 'pt-BR/index.html']) {
@@ -405,17 +407,339 @@ void main() {
           .firstMatch(css)![1]!;
       expect(light, contains('--code-bg: var(--bg-soft)'));
       expect(dark, contains('--code-bg: var(--command)'));
+      // Um estilo só para o bloco (a moldura), comum a guias e landing.
+      expect(css, contains('background-color: var(--code-bg)'));
       for (final sheet in ['docs.css', 'landing.css']) {
         final text = File(
           '${_realRepo.path}/tool/site/landing/landing-assets/$sheet',
         ).readAsStringSync();
-        expect(
-          text,
-          contains('background-color: var(--code-bg)'),
-          reason: sheet,
-        );
         expect(text, isNot(contains('color: #e8f0f7')), reason: sheet);
       }
     });
+  });
+
+  group('moldura de IDE', () {
+    final strings = readLandingStrings(_realRepo);
+    final icons = iconValues(_realRepo);
+    CodeFrameChrome chromeOf(String lang) =>
+        codeFrameChrome({...siteValues(strings, lang, '0'), ...icons});
+
+    /// O texto da aba de cada moldura de [html], em ordem.
+    List<String> tabs(String html) => [
+      for (final m in RegExp(
+        r'<span class="code-tab">([^<]*)</span>',
+      ).allMatches(html))
+        m[1]!,
+    ];
+
+    String guide(String markdown) =>
+        renderGuide(markdown, lang: 'en', fromFile: 'a.md', commit: 'abc').html;
+
+    test('aba mostra title da cerca, senão a linguagem', () {
+      const markdown = '''
+```dart title="main.dart"
+void main() {}
+```
+
+```yaml
+name: x
+```
+
+```sh
+flutter pub add galley
+```
+
+```json
+{}
+```
+
+```
+texto puro
+```
+''';
+      expect(tabs(frameCodeBlocks(guide(markdown), chromeOf('en'))), [
+        'main.dart',
+        'YAML',
+        'Shell',
+        'JSON',
+        'Text',
+      ]);
+      expect(
+        tabs(frameCodeBlocks(guide(markdown), chromeOf('pt-BR'))).last,
+        'Texto',
+      );
+      expect(languageName('bash', textLabel: 'Text'), 'Shell');
+      expect(languageName('shell', textLabel: 'Text'), 'Shell');
+      expect(languageName('dart', textLabel: 'Text'), 'Dart');
+      expect(languageName('txt', textLabel: 'Texto'), 'Texto');
+      expect(languageName('kotlin', textLabel: 'Text'), 'Kotlin');
+    });
+
+    test('o título malicioso é escapado', () {
+      final html = frameCodeBlocks(
+        guide('```dart title="<img src=x onerror=alert(1)>"\nx\n```\n'),
+        chromeOf('en'),
+      );
+      expect(html, isNot(contains('<img')));
+      expect(tabs(html).single, '&lt;img src=x onerror=alert(1)&gt;');
+      // O metadado cru da cerca não vai para a página.
+      expect(html, isNot(contains('data-metadata')));
+    });
+
+    test('quadro: aba, botão no canto e o <pre> com o id no <code>', () {
+      final frame = codeFrame(
+        lang: 'dart',
+        highlighted:
+            '<pre class="shiki"><code class="language-dart">x</code></pre>',
+        id: 'code-7',
+        chrome: chromeOf('en'),
+      );
+      expect(
+        frame,
+        startsWith(
+          '<figure class="code-frame"><div class="code-bar">'
+          '<span class="code-tab">Dart</span>'
+          '<button type="button" class="copy icon-btn" hidden '
+          'data-copy-target="code-7" data-copied-label="Copied" '
+          'aria-label="Copy code" data-tip="Copy code">',
+        ),
+      );
+      expect(frame, contains('icon-copy'));
+      expect(frame, contains('icon-check'));
+      expect(
+        frame,
+        endsWith(
+          '</button><span class="copy-status visually-hidden" role="status" '
+          'aria-live="polite"></span></div>'
+          '<pre class="shiki"><code class="language-dart" id="code-7">x'
+          '</code></pre></figure>',
+        ),
+      );
+    });
+
+    test('ids em sequência por página, um quadro por bloco', () {
+      final html = frameCodeBlocks(
+        guide('```dart\na\n```\n\n```dart\nb\n```\n'),
+        chromeOf('en'),
+      );
+      expect('class="code-frame"'.allMatches(html), hasLength(2));
+      expect(html, contains('id="code-1"'));
+      expect(html, contains('id="code-2"'));
+      expect(html, contains('data-copy-target="code-2"'));
+    });
+  });
+
+  group('moldura no build', () {
+    late Directory tmp;
+    late Directory repo;
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('site_frame_');
+      repo = createFixtureRepo(tmp);
+    });
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    test(
+      'botão de copiar: oculto sem JS, com rótulo nas duas línguas',
+      () async {
+        final out = Directory('${tmp.path}/out');
+        File('${repo.path}/doc/pt-BR/reading.md').writeAsStringSync(
+          '[English](../en/reading.md)\n\n# Leitura\n\n'
+          '```dart\nfinal b = 2;\n```\n',
+        );
+        await buildSite(
+          repoRoot: repo,
+          out: out,
+          commit: 'abc',
+          highlighter: _fake([]),
+        );
+        for (final (path, label, copied) in [
+          ('docs/en/getting-started/index.html', 'Copy code', 'Copied'),
+          ('docs/pt-BR/reading/index.html', 'Copiar código', 'Copiado'),
+        ]) {
+          final html = File('${out.path}/$path').readAsStringSync();
+          final button = RegExp(r'<button\b[^>]*class="copy icon-btn"[^>]*>')
+              .firstMatch(html)?[0];
+          expect(button, isNotNull, reason: path);
+          expect(button, matches(RegExp(r'\shidden[\s>]')), reason: path);
+          expect(button, contains('aria-label="$label"'), reason: path);
+          expect(button, contains('data-tip="$label"'), reason: path);
+          expect(button, contains('data-copied-label="$copied"'), reason: path);
+          expect(html, contains('aria-live="polite"'), reason: path);
+          expect(html, contains('class="code-frame"'), reason: path);
+          // Realce e moldura juntos: o <pre class="shiki"> dentro do quadro.
+          expect(
+            html,
+            contains(
+              '</div><pre class="shiki"><code class="language-dart" '
+              'id="code-1"><span class="tok">',
+            ),
+            reason: path,
+          );
+          // Um botão por bloco, já no HTML (sem o molde de ícones do JS).
+          expect(html, isNot(contains('copy-icons')), reason: path);
+          expect(html, isNot(contains('data-copy-label=')), reason: path);
+        }
+      },
+    );
+
+    test('sem realçador (testes) a moldura sai igual', () async {
+      final out = Directory('${tmp.path}/out');
+      await buildSite(repoRoot: repo, out: out, commit: 'abc');
+      final html = File('${out.path}/docs/en/getting-started/index.html')
+          .readAsStringSync();
+      expect(html, contains('<span class="code-tab">Dart</span>'));
+      for (final path in ['index.html', 'pt-BR/index.html']) {
+        final landing = File('${out.path}/$path').readAsStringSync();
+        expect('class="code-frame"'.allMatches(landing), hasLength(1));
+      }
+    });
+  });
+
+  group('copy.js', () {
+    final js = File(
+      '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+    ).readAsStringSync();
+
+    test('um caminho só: o botão vem do HTML, sem .code-block', () {
+      expect(js, isNot(contains('createElement')));
+      expect(js, isNot(contains('copy-icons')));
+      expect(js, isNot(contains('code-block')));
+      expect(js, contains('navigator.clipboard'));
+    });
+
+    test(
+      'copy.js copia só o código',
+      () {
+        const harness = r'''
+function run(withClipboard) {
+  const copied = [];
+  const handlers = {};
+  const status = { textContent: '' };
+  const code = { textContent: 'final a = 1;\nprint(a);\n' };
+  const bar = { querySelector: (q) => (q === '.copy-status' ? status : null) };
+  const button = {
+    hidden: true,
+    dataset: { copyTarget: 'code-1', copiedLabel: 'Copied', tip: 'Copy code' },
+    parentElement: bar,
+    addEventListener: (t, f) => { handlers[t] = f; },
+  };
+  global.document = {
+    documentElement: { classList: { add() {}, remove() {} } },
+    addEventListener() {},
+    querySelector: () => null,
+    activeElement: null,
+    body: { dataset: { codeLabel: 'Code' }, classList: { contains: () => false } },
+    getElementById: (id) => (id === 'code-1' ? code : null),
+    querySelectorAll: (q) => (q === 'button[data-copy-target]' ? [button] : []),
+  };
+  global.window = { addEventListener() {} };
+  // O Node tem um navigator global só de leitura: troca pela definição.
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: withClipboard
+      ? { clipboard: { writeText: (t) => { copied.push(t); return { then: (f) => f() }; } } }
+      : {},
+  });
+  global.setTimeout = () => 0;
+  global.clearTimeout = () => {};
+  (0, eval)(process.argv[1]);
+  if (handlers.click) handlers.click();
+  return [button.hidden, copied, button.dataset.copied || null, status.textContent];
+}
+console.log(JSON.stringify([run(true), run(false)]));
+''';
+        final result = Process.runSync('node', ['-e', harness, js]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(
+          (result.stdout as String).trim(),
+          r'[[false,["final a = 1;\nprint(a);"],"true","Copied"],'
+          '[true,[],null,""]]',
+        );
+      },
+      skip: _hasNode() || Platform.environment.containsKey('CI')
+          ? false
+          : 'sem node',
+    );
+  });
+
+  group('CSS da moldura', () {
+    String sheet(String name) =>
+        File('${_realRepo.path}/tool/site/landing/landing-assets/$name')
+            .readAsStringSync();
+    final site = sheet('site.css');
+
+    /// As variáveis `--x: valor;` de um bloco de [css].
+    Map<String, String> vars(String block) => {
+      for (final m in RegExp(r'(--[\w-]+):\s*([^;]+);').allMatches(block))
+        m[1]!: m[2]!.trim(),
+    };
+
+    /// Cor `#rrggbb` de [name] no tema, seguindo `var(--…)`.
+    String resolve(String name, Map<String, String> theme) {
+      var value = theme[name]!;
+      while (value.startsWith('var(')) {
+        value = theme[RegExp(r'var\((--[\w-]+)\)').firstMatch(value)![1]!]!;
+      }
+      if (value.length == 4) {
+        value =
+            '#${[for (final c in value.substring(1).split('')) '$c$c'].join()}';
+      }
+      return value.toLowerCase();
+    }
+
+    test('aba e ícone com contraste AA nos dois temas', () {
+      final light = vars(RegExp(r':root \{([^}]*)\}').firstMatch(site)![1]!);
+      final dark = {
+        ...light,
+        ...vars(
+          RegExp(r':root\[data-theme="dark"\] \{([^}]*)\}')
+              .firstMatch(site)![1]!,
+        ),
+      };
+      for (final (theme, values) in [('light', light), ('dark', dark)]) {
+        final bar = resolve('--code-bar', values);
+        final tab = resolve('--code-tab', values);
+        final tabInk = resolve('--code-tab-ink', values);
+        final iconInk = resolve('--code-icon', values);
+        final focus = resolve('--accent', values);
+        expect(
+          _contrast(tabInk, tab),
+          greaterThanOrEqualTo(4.5),
+          reason: theme,
+        );
+        expect(_contrast(iconInk, bar), greaterThanOrEqualTo(3), reason: theme);
+        expect(_contrast(focus, bar), greaterThanOrEqualTo(3), reason: theme);
+      }
+    });
+
+    test(
+      'barra, aba e botão; rolagem só no código; estilo antigo removido',
+      () {
+        expect(site, contains('.code-frame'));
+        expect(site, matches(RegExp(r'\.code-bar\s*\{[^}]*display:\s*flex')));
+        expect(
+          site,
+          matches(RegExp(r'\.code-frame pre\s*\{[^}]*overflow-x:\s*auto')),
+        );
+        expect(
+          site,
+          matches(
+            RegExp(
+              r'\.code-frame pre\s*\{[^}]*background-color:\s*var\(--code-bg\)',
+            ),
+          ),
+        );
+        expect(site, contains('.code-frame .copy:focus-visible'));
+        // Lados lógicos (RTL).
+        expect(site, contains('margin-inline-start: auto'));
+        for (final name in ['site.css', 'docs.css', 'landing.css']) {
+          final css = sheet(name);
+          expect(css, isNot(contains('.code-block')), reason: name);
+          expect(css, isNot(contains('.code-scroll')), reason: name);
+        }
+      },
+    );
   });
 }

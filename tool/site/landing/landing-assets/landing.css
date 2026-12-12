@@ -308,8 +308,8 @@
 }
 .features strong { color: var(--ink); font-weight: 600; }
 
-/* Quick start: faixa azul-clara de borda a borda; código no painel escuro
-   do comando. */
+/* Quick start: faixa azul-clara de borda a borda; código na moldura de
+   IDE (site.css). */
 .quick-start {
   margin-top: 7rem;
   padding-block: 5.5rem;
@@ -327,19 +327,6 @@
 }
 .quick-start .section-head p:last-child { margin: 1.5rem 0 0; }
 .more { font-weight: 600; }
-.quick-start pre {
-  margin: 0;
-  padding: 1.5rem 1.75rem;
-  overflow-x: auto;
-  color: var(--ink);
-  background-color: var(--code-bg);
-  border: 1px solid var(--code-line);
-  border-radius: 12px;
-  font: 500 .875rem/1.7 var(--mono);
-  tab-size: 2;
-}
-.quick-start pre code { font: inherit; }
-.quick-start pre ::selection { background: var(--selection); }
 
 /* Plataformas e estado: três fatos lado a lado. */
 .platforms dl {
@@ -445,7 +432,6 @@
   .gallery figcaption { font-size: .875rem; margin-top: .625rem; }
   .features ul { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; margin-top: 1.5rem; }
   .quick-start { margin-top: 4.5rem; padding-block: 3.5rem; }
-  .quick-start pre { padding: 1.125rem 1.25rem; font-size: .8125rem; }
   .platforms dl { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; margin-top: 1.5rem; }
   .not-found { padding: 2.5rem 1rem 0; }
   .not-found-langs { grid-template-columns: minmax(0, 1fr); padding-inline: .25rem; }

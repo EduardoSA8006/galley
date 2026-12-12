@@ -1,6 +1,9 @@
 // Botão de copiar (D10), botão de tema e dica dos controles só com ícone, o
 // único script externo do site. Sem JS, nada muda: o comando e o código continuam como
 // texto selecionável, nenhum botão aparece e a dica (só CSS) segue valendo.
+// Os botões de copiar já vêm no HTML, escondidos (comandos da landing e a
+// barra da moldura de cada bloco de código); com a área de transferência,
+// aparecem e copiam só o texto do alvo (o <code>, sem a aba).
 // Os textos vêm do HTML, na língua da página: o botão troca o ícone de copiar
 // pelo de certo (data-copied) e a dica pelo rótulo de copiado por dois
 // segundos, e a região de status o anuncia. O nome do botão (aria-label) não
@@ -56,45 +59,14 @@
   var clipboard = !!navigator.clipboard;
   var labels = document.body.dataset;
 
-  // Docs: um botão por bloco de código, com os rótulos do <body> e os ícones
-  // do <template id="copy-icons"> (o HTML do guia sai do Markdown sem botão).
-  var icons = document.getElementById('copy-icons');
-  if (clipboard && labels.copyLabel && icons) {
-    document.querySelectorAll('.docs main pre > code').forEach(function (code, i) {
-      var pre = code.parentElement;
-      var block = document.createElement('div');
-      var button = document.createElement('button');
-      var status = document.createElement('span');
-      code.id = code.id || 'copy-code-' + (i + 1);
-      block.className = 'code-block code-scroll';
-      button.type = 'button';
-      button.className = 'copy icon-btn';
-      button.hidden = true;
-      button.setAttribute('aria-label', labels.copyLabel);
-      button.dataset.tip = labels.copyLabel;
-      button.append(icons.content.cloneNode(true));
-      button.dataset.copyTarget = code.id;
-      button.dataset.copiedLabel = labels.copiedLabel;
-      status.className = 'copy-status visually-hidden';
-      status.setAttribute('role', 'status');
-      status.setAttribute('aria-live', 'polite');
-      pre.parentNode.insertBefore(block, pre);
-      block.append(pre, button, status);
-    });
-  }
-
-  // Docs: o código que rola na horizontal desce para abaixo do botão, e o
-  // que rola (código ou tabela) recebe foco de teclado; o código vira uma
-  // região rotulada, para o leitor de tela anunciar o que ganhou foco.
-  // Refeito ao mudar a largura da janela.
+  // Docs: o que rola na horizontal (o <pre> da moldura ou uma tabela)
+  // recebe foco de teclado; o código vira uma região rotulada, para o leitor
+  // de tela anunciar o que ganhou foco. A barra da moldura fica fora do
+  // <pre> e não rola. Refeito ao mudar a largura da janela.
   function overflows(box) {
     return box.scrollWidth > box.clientWidth;
   }
   function fit() {
-    document.querySelectorAll('.docs main .code-block').forEach(function (block) {
-      block.classList.remove('code-block-wide');
-      block.classList.toggle('code-block-wide', overflows(block.firstElementChild));
-    });
     document.querySelectorAll('.docs main pre, .docs main table').forEach(function (box) {
       var region = box.tagName === 'PRE';
       if (overflows(box)) {

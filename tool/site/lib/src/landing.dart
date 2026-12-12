@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:docs_check/docs_check.dart' show regionsOf;
 
+import 'code_frame.dart';
 import 'icons.dart';
 import 'results.dart';
 import 'template_fill.dart';
@@ -142,7 +143,10 @@ List<LandingFile> renderLanding(Directory repoRoot) {
     }
     return (
       path: path,
-      html: fillTemplate(page, values, name: '$landingDir/page.html'),
+      html: frameCodeBlocks(
+        fillTemplate(page, values, name: '$landingDir/page.html'),
+        codeFrameChrome(values),
+      ),
     );
   }
 
@@ -210,6 +214,20 @@ Map<String, String> fillSiteChrome(
     ...chrome.icons,
   }, name: '$landingDir/partials/site-footer.html').trimRight(),
 };
+
+/// Textos e ícones da moldura dos blocos de código a partir dos [values] de
+/// uma língua (ver [siteValues] e [fillSiteChrome]): `code_copy_label`,
+/// `copied_label`, `code_text_label`, `icon_copy` e `icon_check`.
+CodeFrameChrome codeFrameChrome(Map<String, String> values) {
+  String value(String key) =>
+      values[key] ?? (throw StateError('moldura do código: falta "$key"'));
+  return (
+    copyLabel: value('code_copy_label'),
+    copiedLabel: value('copied_label'),
+    textLabel: value('code_text_label'),
+    icons: '${value('icon_copy')}${value('icon_check')}',
+  );
+}
 
 /// Valores calculados de [lang] que não dependem de arquivo (D3).
 Map<String, String> _computedValues(String lang) {
