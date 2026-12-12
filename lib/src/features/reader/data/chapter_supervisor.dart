@@ -496,10 +496,21 @@ abstract class SupervisedChapterSource implements ChapterSource {
     }
 
     // As consultas copiadas na chamada: o mapa do chamador pode mudar
-    // depois, e o resultado de reserva tem o tamanho do pedido.
+    // depois, e o resultado de reserva tem o tamanho do pedido. Uma lista
+    // repetida em vários capítulos (a etapa C da re-ancoragem) é copiada
+    // uma vez só: o custo cresce com as consultas distintas, não com
+    // consultas × capítulos.
+    final copies = Map<List<QuoteQuery>, List<QuoteQuery>>.identity();
     final requests = [
       for (final spine in spines)
-        QuoteRequest(spine, List.of(bySpine[spine]!), token),
+        QuoteRequest(
+          spine,
+          copies.putIfAbsent(
+            bySpine[spine]!,
+            () => List.unmodifiable(bySpine[spine]!),
+          ),
+          token,
+        ),
     ];
     ChapterQuoteResult empty(QuoteRequest r) => ChapterQuoteResult(
       spine: r.spine,

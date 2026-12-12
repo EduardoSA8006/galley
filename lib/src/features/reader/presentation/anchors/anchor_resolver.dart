@@ -37,28 +37,65 @@ int? _hintOf(TextAnchor anchor, List<String> spineHrefs) {
   return null;
 }
 
-/// Os capítulos da etapa [stage] (0 = A, 1 = B, 2 = C) de uma âncora com
-/// dica [hint] num livro de [count] capítulos. Sem dica, só a etapa C, com
-/// o livro todo.
+/// Os capítulos da etapa [stage] (0 = A, 1 = B) de uma âncora com dica
+/// [hint] num livro de [count] capítulos; sem dica, nenhum (só a etapa C,
+/// com o livro todo: `_stageC`). Na C, a âncora com dica pede os capítulos
+/// que não são `_near` da dica.
 List<int> _chaptersOf(int stage, int? hint, int count) {
-  if (hint == null) {
-    return stage == 2 ? [for (var i = 0; i < count; i++) i] : const [];
+  if (hint == null) return const [];
+  if (stage == 0) return [hint];
+  return [
+    for (
+      var i = hint - kAnchorNeighborRadius;
+      i <= hint + kAnchorNeighborRadius;
+      i++
+    )
+      if (i != hint && i >= 0 && i < count) i,
+  ];
+}
+
+/// `true` se [spine] está a até [kAnchorNeighborRadius] capítulos de
+/// [hint] (as etapas A e B); `false` sem dica.
+bool _near(int? hint, int spine) =>
+    hint != null && (spine - hint).abs() <= kAnchorNeighborRadius;
+
+/// Os pedidos da etapa C para [pending] num livro de [count] capítulos:
+/// os capítulos pedidos por alguma pendente (sem dica, o livro todo; com
+/// dica, os que não são `_near` dela), em ordem, todos com **a mesma**
+/// lista de consultas (uma por pendente, na ordem dela, sem posições
+/// salvas), montada uma vez. Assim o trecho síncrono cresce
+/// com âncoras + capítulos, não com âncoras × capítulos, e o supervisor
+/// copia a lista uma vez só.
+///
+/// Um capítulo perto da dica de uma pendente (já pedido em A ou B) recebe
+/// também a consulta dela; o resultado dali é descartado na chegada, e a
+/// resolução é a mesma de pedir só os capítulos de cada uma. O custo no
+/// worker é desprezível: o casamento varre o capítulo uma vez para todas
+/// as citações.
+Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
+  final queries = List<QuoteQuery>.unmodifiable([
+    for (final p in pending)
+      QuoteQuery(p.anchor.quote, progression: p.anchor.progression),
+  ]);
+  var anyHintless = false;
+  var minHint = count;
+  var maxHint = -1;
+  for (final p in pending) {
+    final hint = p.hint;
+    if (hint == null) {
+      anyHintless = true;
+    } else {
+      if (hint < minHint) minHint = hint;
+      if (hint > maxHint) maxHint = hint;
+    }
   }
-  bool near(int i) => (i - hint).abs() <= kAnchorNeighborRadius;
-  return switch (stage) {
-    0 => [hint],
-    1 => [
-      for (
-        var i = hint - kAnchorNeighborRadius;
-        i <= hint + kAnchorNeighborRadius;
-        i++
-      )
-        if (i != hint && i >= 0 && i < count) i,
-    ],
-    _ => [
-      for (var i = 0; i < count; i++)
-        if (!near(i)) i,
-    ],
+  return {
+    for (var s = 0; s < count; s++)
+      // Alguma pendente pede `s`: sem dica, ou com dica longe de `s`.
+      if (anyHintless ||
+          s - minHint > kAnchorNeighborRadius ||
+          maxHint - s > kAnchorNeighborRadius)
+        s: queries,
   };
 }
 
@@ -131,23 +168,31 @@ Stream<AnchorResolution> resolveAnchorsWith({
       finish();
       return;
     }
-    // Capítulo → as âncoras pedidas nele, na ordem das consultas.
-    final bySpine = <int, List<QuoteQuery>>{};
-    final asked = <int, List<int>>{};
-    for (final (i, p) in pending.indexed) {
-      for (final spine in _chaptersOf(stage, p.hint, count)) {
-        final a = p.anchor;
-        // A conferência `exact` só no capítulo do início salvo, na etapa A.
-        final check = stage == 0 && a.start?.spineIndex == spine;
-        (bySpine[spine] ??= []).add(
-          QuoteQuery(
-            a.quote,
-            start: check ? a.start : null,
-            end: check ? a.end : null,
-            progression: a.progression,
-          ),
-        );
-        (asked[spine] ??= []).add(i);
+    // Capítulo → as consultas pedidas nele e, para cada uma, a âncora
+    // (índice em `pending`); `null` na etapa C (ver `_stageC`).
+    final Map<int, List<QuoteQuery>> bySpine;
+    Map<int, List<int>>? asked;
+    if (stage == 2) {
+      bySpine = _stageC(pending, count);
+    } else {
+      bySpine = {};
+      asked = {};
+      for (final (i, p) in pending.indexed) {
+        for (final spine in _chaptersOf(stage, p.hint, count)) {
+          final a = p.anchor;
+          // A conferência `exact` só no capítulo do início salvo, na
+          // etapa A.
+          final check = stage == 0 && a.start?.spineIndex == spine;
+          (bySpine[spine] ??= []).add(
+            QuoteQuery(
+              a.quote,
+              start: check ? a.start : null,
+              end: check ? a.end : null,
+              progression: a.progression,
+            ),
+          );
+          (asked[spine] ??= []).add(i);
+        }
       }
     }
     if (bySpine.isEmpty) {
@@ -159,9 +204,17 @@ Stream<AnchorResolution> resolveAnchorsWith({
         .matchQuotes(bySpine)
         .listen(
           (result) {
-            final who = asked[result.spine]!;
+            final spine = result.spine;
+            final who = asked?[spine];
             for (final (k, m) in result.matches.indexed) {
-              if (m != null) found[who[k]].add((result.spine, m));
+              if (m == null) continue;
+              if (who != null) {
+                found[who[k]].add((spine, m));
+              } else if (!_near(pending[k].hint, spine)) {
+                // Etapa C: a lista é a de todas as pendentes, e o capítulo
+                // perto da dica (já visto em A ou B) não conta.
+                found[k].add((spine, m));
+              }
             }
           },
           onError: (Object e) => finish(e),
