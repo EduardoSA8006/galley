@@ -6,6 +6,8 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:meta/meta.dart';
 
+part 'anchor_interop.dart';
+
 /// A passage of text identified by its content, so it can be found again
 /// even if the book is a different edition.
 ///
@@ -246,6 +248,54 @@ final class TextAnchor {
       throw InvalidPositionException('âncora inconsistente: ${e.message}');
     }
   }
+
+  /// Experimental: this API may change in any release.
+  ///
+  /// Builds a Readium Locator (a JSON-ready map) for this anchor, to share
+  /// it with other readers that use the Readium model.
+  ///
+  /// The map has `href` (this anchor's [href], unchanged), [type],
+  /// `title` (if given), `locations` with [progression] and
+  /// [totalProgression] (omitted when empty), and `text` with the quote's
+  /// `before`, `highlight` and `after` (empty `before` and `after` are
+  /// left out). Positions are not exported.
+  ///
+  /// [totalProgression] is the place in the whole book, from 0 to 1; the
+  /// anchor does not know it, so pass it if you want it in the Locator.
+  /// Other apps may build `href` from a different base (for example a
+  /// path relative to the book root), so it may not match as-is.
+  ///
+  /// Throws [StateError] if [href] is `null`, and [ArgumentError] if
+  /// [totalProgression] is outside 0 to 1.
+  @experimental
+  Map<String, Object?> toReadiumLocator({
+    String type = 'application/xhtml+xml',
+    String? title,
+    double? totalProgression,
+  }) => _toReadiumLocator(
+    this,
+    type: type,
+    title: title,
+    totalProgression: totalProgression,
+  );
+
+  /// Experimental: this API may change in any release.
+  ///
+  /// Reads a Readium Locator (the `jsonDecode` result) as an anchor with no
+  /// positions, as made by [TextAnchor.fromQuote].
+  ///
+  /// It uses `href` (without any `#fragment`; kept as given, so it may need
+  /// mapping if the other app uses a different base), `locations.progression`
+  /// and `text.before`, `text.highlight` and `text.after`. Everything else
+  /// (`type`, `title`, `position`, `totalProgression`, `fragments`, CSS
+  /// selectors and unknown fields) is ignored.
+  ///
+  /// Throws [InvalidPositionException] if [json] is not a valid Locator: not
+  /// a map, no `href`, no or empty `text.highlight`, a value of the wrong
+  /// type, or a `progression` outside 0 to 1.
+  @experimental
+  static TextAnchor fromReadiumLocator(Object? json) =>
+      _fromReadiumLocator(json);
 
   @override
   bool operator ==(Object other) =>
