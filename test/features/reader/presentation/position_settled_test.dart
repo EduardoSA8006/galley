@@ -4,6 +4,7 @@
 // contagem espera `settle()`, e os casos de 0 eventos têm um controle
 // positivo no mesmo cenário.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
@@ -263,6 +264,71 @@ void main() {
     await h.close();
     expect(session.viewSettled, returnsNormally);
     await h.settle();
+    expect(h.settles, isEmpty);
+  });
+
+  test('pedido pendente depois de mover: viewSettled não emite; ao chegar, '
+      '1 evento com o destino', () async {
+    final h = _harness();
+    await h.openReady(await _book());
+    await h.drain();
+    final session = _session(h);
+    // Moveu (a virada assentou na sessão), sem viewSettled.
+    await h.run(h.controller.next);
+    expect(session.hasPendingRequest, isFalse);
+    // Um goTo para um capítulo ainda não montado fica pendente: só a
+    // guarda do pedido segura o evento (nem pausa nem abertura).
+    final far = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+    final f = h.controller.goTo(far);
+    expect(session.hasPendingRequest, isTrue);
+    expect(session.layoutPending, isFalse);
+    expect(h.state.status, isA<ReaderReady>());
+    await _settle(h);
+    expect(h.settles, isEmpty);
+    // Controle: o goTo chega e assenta no destino.
+    await h.run(() => f);
+    await _settle(h);
+    expect(h.settles.single.position, far);
+    expect(h.settles.single.origin, PageChangeOrigin.program);
+  });
+
+  test('mover, assentar e repaginar em segundo plano: viewSettled não '
+      'reemite com a origem antiga', () async {
+    final book = await _book();
+    final h = _harness();
+    await h.openReady(book);
+    await h.drain();
+    await h.run(h.controller.next);
+    await _settle(h);
+    expect(h.settles, hasLength(1), reason: 'controle: a virada assentou');
+    h.controller.preferences = const ReaderPreferences(
+      fontSize: Preference(1.2),
+    );
+    await h.until(() => h.currentPage?.generation == 1);
+    await h.drain();
+    await _settle(h);
+    await _settle(h);
+    expect(h.settles, hasLength(1));
+    expect(h.state.resumePosition, h.settles.single.position);
+  });
+
+  test('leitor falhou: viewSettled não emite', () async {
+    final book = await _book();
+    // Controle: o mesmo cenário sem falha emite.
+    final control = _harness();
+    await control.openReady(book);
+    await control.drain();
+    await control.run(control.controller.next);
+    await _settle(control);
+    expect(control.settles, hasLength(1));
+
+    final h = _harness();
+    await h.openReady(book);
+    await h.drain();
+    await h.run(h.controller.next);
+    _session(h).fail(WorkerFailedException('caiu'));
+    expect(h.engine.session!.state.status, isA<ReaderFailed>());
+    await _settle(h);
     expect(h.settles, isEmpty);
   });
 }
