@@ -1731,7 +1731,10 @@ final class ReaderSession {
           if (request.origin == PageChangeOrigin.speech) {
             // A fala na mesma página (uma frase adiante) não emite: só o fim
             // de uma virada conta, senão sairia um evento por frase. Com
-            // nada pendente, a âncora nova já conta como assentada.
+            // nada pendente, a âncora nova já conta como assentada. Caso
+            // aceito: um `goTo` na mesma página ainda pendente seguido de fala
+            // na mesma página emite uma vez, com a origem do `goTo` e a
+            // posição falada.
             if (_anchor == _lastSettled) _lastSettled = anchor;
           } else {
             _moveOrigin = request.origin;

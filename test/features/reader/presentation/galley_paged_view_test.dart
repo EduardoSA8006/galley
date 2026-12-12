@@ -1241,6 +1241,7 @@ void main() {
       await r.h.settle();
       expect(r.h.currentPage, const PageKey(0, 2, 0));
       expect(r.h.settles, hasLength(2));
+      expectSettled(r, PageChangeOrigin.gesture);
       await r.close();
     });
 
