@@ -1,6 +1,6 @@
 # Estado do Galley
 
-> Beta 0.x: a versão 0.1.0 está publicada no [pub.dev](https://pub.dev/packages/galley). A API pode mudar entre versões 0.x até a 1.0.
+> Beta 0.x, publicado no [pub.dev](https://pub.dev/packages/galley): a versão atual é a de lá, e o [CHANGELOG](../CHANGELOG.md) diz o que mudou em cada uma. A API pode mudar entre versões 0.x até a 1.0.
 
 | Subprojeto | Estado |
 |---|---|

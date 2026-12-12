@@ -6,10 +6,10 @@ Galley is in beta (0.x). This page says what can change between versions and wha
 
 ## Versions
 
-- Breaking changes come only in a minor version (0.1 → 0.2) and are always listed in the [changelog](../../CHANGELOG.md).
-- Patch versions (0.1.0 → 0.1.1) only bring fixes.
+- Breaking changes come only in a minor version (0.2 → 0.3) and are always listed in the [changelog](../../CHANGELOG.md).
+- Patch versions (0.2.0 → 0.2.1) only bring fixes.
 
-A dependency on `galley: ^0.1.0` accepts only 0.1.x versions, so it never picks up a breaking change by itself.
+A dependency on `galley: ^0.2.0` accepts only 0.2.x versions, so it never picks up a breaking change by itself.
 
 ## Experimental APIs
 
@@ -27,7 +27,7 @@ A dependency on `galley: ^0.1.0` accepts only 0.1.x versions, so it never picks 
 
 ## Diagnostic codes
 
-New codes in `DiagnosticCodes` can appear in any version. Existing codes keep their names and values throughout 0.1.x, so it is safe to match on them (see [Diagnostics and errors](diagnostics-and-errors.md)).
+New codes in `DiagnosticCodes` can appear in any version. Existing codes keep their names and values throughout a minor series (all of 0.2.x, for example), so it is safe to match on them (see [Diagnostics and errors](diagnostics-and-errors.md)).
 
 ## Saved JSON
 
