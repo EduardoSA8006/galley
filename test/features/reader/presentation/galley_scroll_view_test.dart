@@ -4,6 +4,7 @@
 // restauração na mesma linha, correção acima da viewport sem pulo, camadas
 // do SP7 por faixa, capítulo vazio, rolagem mais rápida que o layout e
 // tamanho mudando ou degenerado.
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,6 +128,13 @@ Future<void> _frames(
     }
   }
   await tester.pump();
+}
+
+/// Espera o repouso da rolagem: o aviso sai depois de uma pausa sem
+/// rolagem nova.
+Future<void> _rest(WidgetTester tester, ControllerHarness h) async {
+  await tester.pump(const Duration(milliseconds: 300));
+  await _frames(tester, h);
 }
 
 Future<void> _close(WidgetTester tester, ControllerHarness h) async {
@@ -849,7 +857,7 @@ void main() {
       );
       expect(h.settles, isEmpty);
       await tester.pumpAndSettle();
-      await _frames(tester, h);
+      await _rest(tester, h);
       final gestures = h.pageChanges
           .skip(changes)
           .where((e) => e.origin == PageChangeOrigin.gesture);
@@ -880,7 +888,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await g.up();
       await tester.pumpAndSettle();
-      await _frames(tester, h);
+      await _rest(tester, h);
       expect(h.settles, hasLength(1));
       final e = h.settles.single;
       expect(e.origin, PageChangeOrigin.gesture);
@@ -926,6 +934,7 @@ void main() {
       expect(h.settles, isEmpty);
       // Controle: rolar emite.
       await _jump(tester, h, _position(tester).pixels + 300);
+      await _rest(tester, h);
       expect(h.settles, hasLength(1));
       await _close(tester, h);
     });
@@ -950,6 +959,7 @@ void main() {
       expect(h.settles, isEmpty);
       // Controle: rolar emite.
       await _jump(tester, h, _position(tester).pixels + 300);
+      await _rest(tester, h);
       expect(h.settles, hasLength(1));
       await _close(tester, h);
     });
@@ -960,6 +970,7 @@ void main() {
       final h = await _open(tester, book);
       // Controle: a rolagem emite (e a origem herdada passa a ser gesto).
       await _jump(tester, h, _h - 550);
+      await _rest(tester, h);
       expect(h.settles, hasLength(1));
       final gestures = h.pageChanges
           .where((e) => e.origin == PageChangeOrigin.gesture)
@@ -982,6 +993,7 @@ void main() {
       final book = await _book(tester);
       final h = await _open(tester, book);
       await _jump(tester, h, 900);
+      await _rest(tester, h);
       expect(h.settles, hasLength(1), reason: 'controle');
       final gestures = h.pageChanges
           .where((e) => e.origin == PageChangeOrigin.gesture)
@@ -1002,7 +1014,103 @@ void main() {
       expect(h.settles, hasLength(1));
       // Controle: rolar depois da repaginação emite.
       await _jump(tester, h, _position(tester).pixels + 300);
+      await _rest(tester, h);
       expect(h.settles, hasLength(2));
+      await _close(tester, h);
+    });
+
+    testWidgets('roda do mouse: 10 passos a 30 ms → 1 PositionSettled', (
+      tester,
+    ) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final at = tester.getCenter(find.byType(GalleyScrollView));
+      for (var i = 0; i < 10; i++) {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(position: at, scrollDelta: const Offset(0, 60)),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      await h.settle();
+      expect(_position(tester).pixels, greaterThan(300));
+      expect(h.settles, isEmpty, reason: 'a roda ainda gira');
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.gesture);
+      expect(h.settles.single.position, h.state.resumePosition);
+      await _close(tester, h);
+    });
+
+    testWidgets('teclas seguidas (rolagem animada de 100 ms, como a '
+        'ScrollAction, a cada 120 ms): 1 PositionSettled', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final position = _position(tester);
+      for (var i = 0; i < 10; i++) {
+        // ignore: discarded_futures
+        position.moveTo(
+          position.pixels + 50,
+          duration: const Duration(milliseconds: 100),
+          curve: Curves.easeInOut,
+        );
+        // Cada animação acaba antes da tecla seguinte (um início e um fim
+        // por tecla; a repetição mais rápida emenda as animações).
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      await tester.pumpAndSettle();
+      await h.settle();
+      expect(h.settles, isEmpty, reason: 'a última tecla acabou de soltar');
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.position, h.state.resumePosition);
+      await _close(tester, h);
+    });
+
+    testWidgets('repouso com a faixa do topo sem conteúdo: espera; o '
+        'conteúdo chegando assenta a linha exata', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final view = tester.state<State<GalleyScrollView>>(
+        find.byType(GalleyScrollView),
+      );
+      debugHideStripContent(view, true);
+      await _jump(tester, h, 1000);
+      await _rest(tester, h);
+      // O topo é só o início da faixa: nada assentado ainda.
+      final p = _paginator(h);
+      expect(h.state.resumePosition, p.positionOf(1));
+      expect(h.settles, isEmpty);
+      debugHideStripContent(view, false);
+      debugPagesChanged(view);
+      await _frames(tester, h);
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.position, isNot(p.positionOf(1)));
+      expect(e.position, h.state.resumePosition);
+      _expectTopLine(h, e.position, _position(tester).pixels);
+      await _close(tester, h);
+    });
+
+    testWidgets('repouso pendente (topo sem conteúdo) é descartado por uma '
+        'rolagem nova: o aviso espera a pausa dela', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final view = tester.state<State<GalleyScrollView>>(
+        find.byType(GalleyScrollView),
+      );
+      debugHideStripContent(view, true);
+      await _jump(tester, h, 1000);
+      await _rest(tester, h);
+      expect(h.settles, isEmpty, reason: 'pendente');
+      debugHideStripContent(view, false);
+      // Rola de novo: o relatório logo depois do fim (topo exato) não
+      // assenta pela pendência antiga; só a pausa desta rolagem assenta.
+      await _jump(tester, h, 1300);
+      expect(h.settles, isEmpty);
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.position, h.state.resumePosition);
       await _close(tester, h);
     });
   });

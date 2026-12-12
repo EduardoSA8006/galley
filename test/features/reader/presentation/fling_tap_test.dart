@@ -208,6 +208,9 @@ void main() {
       expect(r.h.settles, isEmpty, reason: 'o arremesso ainda corre');
       await tester.tapAt(_center);
       await tester.pumpAndSettle();
+      // O repouso sai depois da pausa sem rolagem nova.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
       await r.h.settle();
       expect(r.taps, isEmpty);
       expect(position.activity, isA<IdleScrollActivity>());

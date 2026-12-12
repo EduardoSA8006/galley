@@ -311,7 +311,7 @@ void main() {
       ]) {
         final key = PageKey(0, i, session.generation);
         final top = paginator.positionOf(i);
-        session.focusScroll(top, [key], origin: origin);
+        session.focusScroll(top, [key], origin: origin, moved: true);
         await h.settle();
         expect(h.pageChanges, hasLength(++n));
         expect(h.pageChanges.last.origin, origin);
@@ -320,9 +320,12 @@ void main() {
         expect(h.state.position!.href, readerChapterPath(0));
       }
       // A mesma faixa no topo: sem evento.
-      session.focusScroll(paginator.positionOf(3), [
-        PageKey(0, 3, session.generation),
-      ], origin: PageChangeOrigin.gesture);
+      session.focusScroll(
+        paginator.positionOf(3),
+        [PageKey(0, 3, session.generation)],
+        origin: PageChangeOrigin.gesture,
+        moved: true,
+      );
       await h.settle();
       expect(h.pageChanges, hasLength(n));
     });

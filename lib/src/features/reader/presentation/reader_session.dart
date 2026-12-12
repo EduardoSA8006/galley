@@ -538,7 +538,7 @@ final class ReaderSession {
     DocumentPosition top,
     List<PageKey> visible, {
     required PageChangeOrigin origin,
-    bool moved = true,
+    required bool moved,
   }) {
     if (_disposed || _paused || _status is! ReaderReady) return;
     final keys = [

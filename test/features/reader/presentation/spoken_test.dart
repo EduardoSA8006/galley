@@ -561,6 +561,9 @@ void main() {
       final start = h.controller.positionAt(const Offset(_w / 2, 40))!;
       position.jumpTo(300);
       await _settle(tester, h);
+      // O repouso da rolagem sai depois da pausa sem rolagem nova.
+      await tester.pump(const Duration(milliseconds: 300));
+      await _settle(tester, h);
       await h.settle();
       expect(h.settles, hasLength(1), reason: 'controle: a rolagem emite');
       final session = h.engine.session!;
