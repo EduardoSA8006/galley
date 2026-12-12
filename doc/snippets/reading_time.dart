@@ -23,7 +23,9 @@ final class ActiveReadingTime {
   final Duration idleAfter;
 
   /// Called when the app goes to the background after a span was open, with
-  /// the total so far and the position to resume from.
+  /// the total so far and the position to resume from. It is not called when
+  /// no span was open, so keep saving the position unconditionally as in
+  /// reading-position.md#save.
   final void Function(Duration total, DocumentPosition position)? onPause;
 
   final Duration Function() _now;
@@ -70,6 +72,8 @@ final class ActiveReadingTime {
 
   /// Forward the state from your `AppLifecycleListener(onStateChange: ...)`.
   void onLifecycleChanged(AppLifecycleState state) {
+    // `inactive` is transient (a dialog, a call, a mid-gesture app switch):
+    // the reader may still be looking at the page, so it keeps counting.
     if (state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive) {
       return;
@@ -84,7 +88,7 @@ final class ActiveReadingTime {
 
   void dispose() {
     _subscription.cancel();
-    _idle?.cancel();
+    _stop();
   }
 }
 // #enddocregion reading-time

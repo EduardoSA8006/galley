@@ -13,9 +13,13 @@ const _position = DocumentPosition(0, 0, 0, href: 'a.xhtml');
 
 /// Controller mínimo: só `events` e `value`; o resto lança.
 class _FakeController implements GalleyController {
-  _FakeController({this.status = const ReaderReady()});
+  _FakeController({
+    this.status = const ReaderReady(),
+    this.resumePosition = _position,
+  });
 
   final ReaderStatus status;
+  final DocumentPosition? resumePosition;
   final StreamController<ReaderEvent> _events = StreamController.broadcast();
 
   @override
@@ -23,7 +27,7 @@ class _FakeController implements GalleyController {
 
   @override
   ReaderState get value =>
-      ReaderState(status: status, resumePosition: _position);
+      ReaderState(status: status, resumePosition: resumePosition);
 
   Future<void> close() => _events.close();
 
@@ -53,8 +57,12 @@ void main() {
   void build({
     Duration idleAfter = const Duration(seconds: 90),
     ReaderStatus status = const ReaderReady(),
+    DocumentPosition? resumePosition = _position,
   }) {
-    controller = _FakeController(status: status);
+    controller = _FakeController(
+      status: status,
+      resumePosition: resumePosition,
+    );
     now = Duration.zero;
     pauses = [];
     time = ActiveReadingTime(
@@ -222,15 +230,52 @@ void main() {
     expect(time.total, Duration.zero);
   });
 
-  testWidgets('dispose com trecho aberto cancela o timer de ociosidade', (
+  testWidgets('dispose fecha o trecho aberto e cancela o timer', (
     tester,
   ) async {
     build();
     await emit(tester, const ReaderInteraction(kind: InteractionKind.tap));
+    await advance(tester, const Duration(seconds: 20));
     time.dispose();
+    expect(time.isRunning, isFalse);
+    expect(time.total, const Duration(seconds: 20));
     await advance(tester, const Duration(hours: 1));
-    expect(time.isRunning, isTrue);
-    expect(time.total, const Duration(hours: 1));
+    expect(time.total, const Duration(seconds: 20));
+  });
+
+  testWidgets('eventos que não são atividade não iniciam o trecho', (
+    tester,
+  ) async {
+    build();
+    await emit(
+      tester,
+      const PositionSettled(
+        origin: PageChangeOrigin.program,
+        position: _position,
+        progress: 0.5,
+      ),
+    );
+    await emit(
+      tester,
+      const PositionSettled(
+        origin: PageChangeOrigin.gesture,
+        position: _position,
+        progress: 0.5,
+      ),
+    );
+    await emit(tester, InternalLinkTapped(target: _position, fromNote: false));
+    expect(time.isRunning, isFalse);
+    expect(time.total, Duration.zero);
+  });
+
+  testWidgets('paused com resumePosition nulo não chama onPause', (
+    tester,
+  ) async {
+    build(resumePosition: null);
+    await emit(tester, const ReaderInteraction(kind: InteractionKind.tap));
+    time.onLifecycleChanged(AppLifecycleState.paused);
+    expect(pauses, isEmpty);
+    expect(time.isRunning, isFalse);
   });
 
   testWidgets('total inclui o trecho em andamento', (tester) async {
