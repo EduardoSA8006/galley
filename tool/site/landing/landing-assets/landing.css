@@ -95,9 +95,7 @@
 }
 /* No escuro, o esmaecimento longo lava as páginas brancas de cinza: só um
    fade curto na base; nas laterais a fileira é cortada pela borda. */
-@media (prefers-color-scheme: dark) {
-  .pages { mask-image: linear-gradient(#000 84%, transparent 97%); }
-}
+[data-theme="dark"] .pages { mask-image: linear-gradient(#000 84%, transparent 97%); }
 .pages-track {
   display: flex;
   width: max-content;
@@ -173,9 +171,7 @@
   transition: transform .5s var(--ease-out), box-shadow .5s var(--ease-out);
 }
 /* A página de tema escuro some no fundo marinho: fio mais claro no escuro. */
-@media (prefers-color-scheme: dark) {
-  .pages .page-dark, .gallery .page-dark { border-color: var(--page-dark-line); }
-}
+[data-theme="dark"] .pages .page-dark, [data-theme="dark"] .gallery .page-dark { border-color: var(--page-dark-line); }
 /* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
 @media (hover: hover) and (pointer: fine) {
   /* Folga no topo para a página erguida não ser cortada pela fileira; a

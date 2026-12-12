@@ -290,7 +290,7 @@ void main() {
 
   test('funciona sem JS', () {
     for (final html in pages(repo).entries.take(2).map((e) => e.value)) {
-      expect('<script'.allMatches(html), hasLength(1));
+      expect('<script src'.allMatches(html), hasLength(1));
       expect(
         html,
         contains('<script src="/landing-assets/copy.js" defer></script>'),
@@ -447,6 +447,48 @@ void main() {
     final en = pages(_realRepo)['index.html']!;
     expect(en, contains('<p>${strings['en']!['benchmarks_pending']}</p>'));
     expect(en, isNot(contains('<video')));
+  });
+
+  test('todas as páginas aplicam o tema antes da pintura', () {
+    for (final MapEntry(:key, :value) in pages(repo).entries) {
+      for (final needle in [
+        "localStorage.getItem('galley-theme')",
+        'try',
+        'catch',
+      ]) {
+        expect(value, contains(needle), reason: '$key: $needle');
+      }
+      expect(
+        value.indexOf("localStorage.getItem('galley-theme')"),
+        lessThan(value.indexOf('rel="stylesheet"')),
+        reason: key,
+      );
+    }
+  });
+
+  test('as folhas de estilo não seguem o sistema', () {
+    final dir = Directory('${_realRepo.path}/tool/site/landing/landing-assets');
+    final sheets = [
+      for (final f in dir.listSync())
+        if (f is File && f.path.endsWith('.css')) f,
+    ];
+    expect(sheets, isNotEmpty);
+    for (final sheet in sheets) {
+      final css = sheet.readAsStringSync();
+      expect(css, isNot(contains('prefers-color-scheme')), reason: sheet.path);
+      expect(
+        css,
+        isNot(contains('color-scheme: light dark')),
+        reason: sheet.path,
+      );
+    }
+    final site = File('${dir.path}/site.css').readAsStringSync();
+    expect(site, contains('[data-theme="dark"]'));
+    expect(site, contains('color-scheme: light'));
+    final dark = RegExp(r':root\[data-theme="dark"\]\s*\{([^}]*)\}')
+        .firstMatch(site);
+    expect(dark, isNotNull);
+    expect(dark![1], contains('color-scheme: dark'));
   });
 
   test('404 com a identidade nova', () {

@@ -50,6 +50,7 @@ const Set<String> _computedKeys = {
   'video_caption',
   'site_header',
   'site_footer',
+  'theme_init',
 };
 
 final RegExp _keyPattern = RegExp(r'^[a-z0-9_]+$');
@@ -146,11 +147,9 @@ List<LandingFile> renderLanding(Directory repoRoot) {
     render('pt-BR', 'pt-BR/index.html'),
     (
       path: '404.html',
-      html: fillTemplate(
-        notFound,
-        const {},
-        name: '$landingDir/not-found.html',
-      ),
+      html: fillTemplate(notFound, {
+        'theme_init': chrome.themeInit,
+      }, name: '$landingDir/not-found.html'),
     ),
   ];
 }
@@ -171,21 +170,24 @@ Map<String, String> siteValues(
 
 /// Moldes do cabeçalho e do rodapé comuns à landing e às docs
 /// (`landing/partials/site-header.html` e `site-footer.html`), crus.
-typedef SiteChrome = ({String header, String footer});
+typedef SiteChrome = ({String header, String footer, String themeInit});
 
 /// Lê os moldes de [SiteChrome] de [repoRoot]; arquivo ausente →
 /// [StateError].
 SiteChrome readSiteChrome(Directory repoRoot) => (
   header: _readLanding(repoRoot, 'partials/site-header.html'),
   footer: _readLanding(repoRoot, 'partials/site-footer.html'),
+  themeInit: _readLanding(repoRoot, 'partials/theme-init.html').trimRight(),
 );
 
-/// `site_header` e `site_footer`: os moldes de [chrome] preenchidos com
+/// `site_header`, `site_footer` e `theme_init` (o script do `<head>` que
+/// aplica o tema escolhido, já pronto): os moldes de [chrome] preenchidos com
 /// [values] (ver [siteValues]), sem a quebra de linha final.
 Map<String, String> fillSiteChrome(
   SiteChrome chrome,
   Map<String, String> values,
 ) => {
+  'theme_init': chrome.themeInit,
   'site_header': fillTemplate(
     chrome.header,
     values,

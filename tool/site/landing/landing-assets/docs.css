@@ -156,9 +156,8 @@
   color: var(--alert);
   font-weight: 600;
 }
-@media (prefers-color-scheme: dark) {
-  .markdown-alert-warning, .markdown-alert-caution { --alert: #ff9a8f; }
-}
+[data-theme="dark"] .markdown-alert-warning,
+[data-theme="dark"] .markdown-alert-caution { --alert: #ff9a8f; }
 
 @media (max-width: 47.5rem) {
   .docs main { padding: 1.5rem var(--gutter) 0; }

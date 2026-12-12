@@ -107,6 +107,22 @@ void main() {
     },
   );
 
+  test('os guias aplicam o tema antes da pintura', () async {
+    final out = await build('tema');
+    final html = read(out, 'docs/en/getting-started/index.html');
+    for (final needle in [
+      "localStorage.getItem('galley-theme')",
+      'try',
+      'catch',
+    ]) {
+      expect(html, contains(needle), reason: needle);
+    }
+    expect(
+      html.indexOf("localStorage.getItem('galley-theme')"),
+      lessThan(html.indexOf('rel="stylesheet"')),
+    );
+  });
+
   test('CNAME com o domínio do site', () async {
     final out = await build('out');
     expect(read(out, 'CNAME'), 'galley.eduardoalves.online\n');
@@ -167,8 +183,8 @@ void main() {
           html,
           isNot(contains('preload" href="/landing-assets/fonts/galley-mono')),
         );
-        // O único script é o do botão de copiar, opcional (defer).
-        expect('<script'.allMatches(html), hasLength(1), reason: path);
+        // Só um script externo, o do botão de copiar, opcional (defer); o outro é o do tema, inline.
+        expect('<script src'.allMatches(html), hasLength(1), reason: path);
         expect(
           html,
           contains('<script src="/landing-assets/copy.js" defer></script>'),
@@ -434,9 +450,9 @@ void main() {
   test('código sem realce e com o texto escapado', () async {
     final html = read(await build('out'), 'docs/en/getting-started/index.html');
     expect(html, contains('final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;'));
-    // Nenhum realce: o único script é o do botão de copiar.
+    // Nenhum realce: o único script externo é o do botão de copiar.
     expect(html, contains('<pre><code class="language-dart">final a'));
-    expect('<script'.allMatches(html), hasLength(1));
+    expect('<script src'.allMatches(html), hasLength(1));
     expect(html, contains('<script src="/landing-assets/copy.js" defer>'));
   });
 
