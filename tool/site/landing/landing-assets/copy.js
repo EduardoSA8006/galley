@@ -7,13 +7,23 @@
 // muda.
 (function () {
   // Esc fecha a dica sem mexer o ponteiro nem o foco (WCAG 1.4.13); ela
-  // volta quando o ponteiro ou o foco vão para outro controle.
+  // volta quando o ponteiro ou o foco vão para outro controle (mexer dentro
+  // do mesmo, por cima do svg, por exemplo, não a reabre).
   var root = document.documentElement;
+  var dismissed = null;
+  function tipOf(node) {
+    return (node && node.closest && node.closest('[data-tip]')) || node;
+  }
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') root.classList.add('tips-off');
+    if (event.key !== 'Escape') return;
+    dismissed = tipOf(document.querySelector('[data-tip]:hover')) ||
+      tipOf(document.activeElement);
+    root.classList.add('tips-off');
   });
   ['pointerover', 'focusin'].forEach(function (type) {
-    document.addEventListener(type, function () {
+    document.addEventListener(type, function (event) {
+      if (tipOf(event.target) === dismissed) return;
+      dismissed = null;
       root.classList.remove('tips-off');
     });
   });

@@ -6,7 +6,7 @@ Só os SVGs usados estão aqui, copiados sem alteração dos pacotes oficiais em
 
 - Pacote: `lucide-static@1.90.0`
 - Origem: https://cdn.jsdelivr.net/npm/lucide-static@1.90.0/icons/<nome>.svg (espelho do pacote npm `lucide-static`; fonte: https://github.com/lucide-icons/lucide)
-- Ícones usados: `lucide/book-open.svg`, `lucide/check.svg`, `lucide/copy.svg`, `lucide/download.svg`, `lucide/external-link.svg`, `lucide/languages.svg`, `lucide/moon.svg`, `lucide/pause.svg`, `lucide/play.svg`, `lucide/sun.svg`.
+- Ícones usados: `lucide/book-open.svg`, `lucide/check.svg`, `lucide/copy.svg`, `lucide/download.svg`, `lucide/external-link.svg`, `lucide/file-text.svg`, `lucide/languages.svg`, `lucide/moon.svg`, `lucide/pause.svg`, `lucide/play.svg`, `lucide/scale.svg`, `lucide/sun.svg`.
 - Entre eles, `check`, `download`, `external-link` e `moon` vêm do projeto Feather (MIT, abaixo).
 
 Texto da licença, como distribuído em `lucide-static@1.90.0/LICENSE`:

@@ -653,6 +653,8 @@ void main() {
         // Barra do topo: livro + texto, Dart, GitHub, idioma + sigla.
         final docs = links(header, 'href="/docs/$lang/"').single;
         expect(hasIcon(docs, 'book-open'), isTrue, reason: path);
+        // Sem o texto (celular, zoom), o ícone continua com dica.
+        expect(docs, contains('data-tip="${s['docs_label']}"'), reason: path);
         expect(docs, contains('>${s['docs_label']}</span>'), reason: path);
         expect(
           hasIcon(links(header, 'pub.dev/packages/galley').single, 'dart'),
@@ -699,8 +701,17 @@ void main() {
           reason: path,
         );
         final license = links(footer, '/blob/main/LICENSE').single;
-        expect(hasIcon(license, 'external-link'), isTrue, reason: path);
+        expect(hasIcon(license, 'scale'), isTrue, reason: path);
         expect(license, contains('${s['license_label']}'), reason: path);
+        final notice = links(footer, '/blob/main/NOTICE').single;
+        expect(hasIcon(notice, 'file-text'), isTrue, reason: path);
+        expect(notice, isNot(contains('icon-external-link')), reason: path);
+        // O ícone vem antes do texto.
+        expect(
+          license.indexOf('<svg'),
+          lessThan(license.indexOf('${s['license_label']}')),
+          reason: path,
+        );
         // O tema (sol e lua) é da tarefa seguinte; aqui nenhum ícone vazio.
         expect(html, isNot(contains('{{icon_')), reason: path);
       }
@@ -748,6 +759,8 @@ void main() {
         expect(value, isNotNull, reason: prop);
         expect(double.parse(value![1]!), greaterThanOrEqualTo(1.5));
       }
+      // A dica do Documentation só existe onde o texto some (celular).
+      expect(css, contains('.nav-docs[data-tip]::after'));
       expect(css, contains('[data-tip]'));
       expect(css, contains('attr(data-tip)'));
       expect(css, contains(':focus-visible'));
@@ -761,6 +774,49 @@ void main() {
       expect(js, contains('dataset.copied'));
       expect(js, contains("'Escape'"));
     });
+
+    test(
+      'Esc: a dica só volta quando o controle muda, não ao mexer dentro dele',
+      () {
+        final js = File(
+          '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+        ).readAsStringSync();
+        const harness = r'''
+const handlers = {};
+const classes = new Set();
+const control = { id: 'control', closest() { return control; } };
+const inner = { id: 'svg', closest() { return control; } };
+const other = { id: 'other', closest() { return null; } };
+global.document = {
+  documentElement: { classList: {
+    add: (c) => classes.add(c), remove: (c) => classes.delete(c) } },
+  addEventListener: (t, f) => { handlers[t] = f; },
+  querySelector: () => control,
+  activeElement: other,
+  body: { dataset: {}, classList: { contains: () => false } },
+  getElementById: () => null,
+  querySelectorAll: () => [],
+};
+global.window = { addEventListener() {} };
+global.navigator = {};
+eval(process.argv[1]);
+const out = [];
+handlers.keydown({ key: 'Escape' });
+out.push(classes.has('tips-off'));
+handlers.pointerover({ target: inner });
+out.push(classes.has('tips-off'));
+handlers.pointerover({ target: other });
+out.push(classes.has('tips-off'));
+console.log(JSON.stringify(out));
+''';
+        final result = Process.runSync('node', ['-e', harness, js]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect((result.stdout as String).trim(), '[true,true,false]');
+      },
+      skip: Process.runSync('which', ['node']).exitCode == 0
+          ? false
+          : 'sem node',
+    );
   });
 
   group('fillTemplate', () {

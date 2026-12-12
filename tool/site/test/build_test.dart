@@ -256,6 +256,12 @@ void main() {
           expect(m[2], contains('data-tip="$label"'), reason: '$lang: ${m[0]}');
         }
         expect(iconOnly, 2, reason: lang);
+        final docsLabel = strings[lang]!['docs_label'];
+        expect(
+          html,
+          contains(RegExp('<a class="nav-docs"[^>]*data-tip="$docsLabel"')),
+          reason: lang,
+        );
         // O copy.js monta o botão de cada bloco com os ícones deste molde.
         final template = RegExp(
           r'<template id="copy-icons">([\s\S]*?)</template>',
@@ -307,7 +313,10 @@ void main() {
       final homeHref = lang == 'en' ? '/' : '/pt-BR/';
       expect(docsHeader, contains('<a class="brand" href="$homeHref">'));
       expect(docsHeader, contains('>$fixtureVersion</span>'));
-      expect(docsHeader, contains('<a class="nav-docs" href="/docs/$lang/">'));
+      expect(
+        docsHeader,
+        contains('<a class="nav-docs" href="/docs/$lang/" data-tip='),
+      );
     }
     // No índice das docs, a troca de língua leva ao índice da outra.
     expect(

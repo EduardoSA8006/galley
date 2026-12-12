@@ -175,6 +175,8 @@ pre {
   [data-tip]:hover::after { opacity: 1; visibility: visible; }
 }
 .tips-off [data-tip]::after { display: none; }
+/* Documentation mostra o texto; a dica só entra onde ele some (celular). */
+.nav-docs[data-tip]::after { content: none; }
 .with-icon {
   display: inline-flex;
   align-items: center;
@@ -325,6 +327,7 @@ pre {
   /* No celular a barra fica mais enxuta: Documentation vira só o ícone (o
      texto segue para o leitor de tela). */
   .nav-docs { min-width: 2rem; justify-content: center; }
+  .nav-docs[data-tip]::after { content: attr(data-tip); }
   .nav-docs .label {
     position: absolute;
     width: 1px;
