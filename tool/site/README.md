@@ -5,10 +5,25 @@ do repositório. Dart puro, sem dependência de Flutter.
 
 ## Gerar
 
+Pré-requisito: Node (o CI usa 26.13.1) com as dependências do realce
+instaladas uma vez, a partir da raiz do repositório:
+
+```sh
+npm ci --ignore-scripts --prefix tool/site/highlight
+```
+
 ```sh
 cd tool/site
 dart run site --commit <sha> --out <pasta> [--repo <raiz>]
 ```
+
+O código dos guias e da landing é colorido na geração pelo Shiki
+(`highlight/highlight.mjs`, uma chamada de Node por build; temas e contraste
+no cabeçalho do script). Sem Node, sem o `npm ci`, com linguagem sem gramática
+no Shiki ou se o Node passar de 60 s, a geração falha (saída 1) com a
+mensagem; bloco sem linguagem ou `text` sai sem cor. Os testes do gerador
+rodam sem Node, exceto os de integração do `highlight_test.dart`, que pulam
+sem Node localmente e falham no CI (`CI` definida).
 
 `--out` é apagada antes se estiver vazia ou se for um site gerado antes. Saída:
 0 = ok, 1 = erro na geração (dado de entrada inválido, com o caminho do

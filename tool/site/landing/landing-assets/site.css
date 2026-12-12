@@ -126,8 +126,10 @@ pre {
 }
 /* Realce do Shiki, feito na geração (tool/site/highlight): cada token traz
    as duas cores em variáveis e o tema escolhe. Temas GitHub Light Default e
-   GitHub Dark Default, AA medido sobre --code-bg (menor razão 4,72:1 no
-   claro, 6,22:1 no escuro). */
+   GitHub Dark Default; três cores do claro escurecidas no highlight.mjs.
+   AA (>= 4,5:1) medido em teste sobre --code-bg nos dois temas e sobre a
+   seleção clara: menor razão 5,38:1 no claro (4,73:1 na seleção) e
+   5,10:1 no escuro. */
 .shiki span {
   color: var(--shiki-light);
   font-style: var(--shiki-light-font-style);

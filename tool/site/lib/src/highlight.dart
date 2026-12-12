@@ -30,8 +30,13 @@ const Set<String> plainLanguages = {'', 'text', 'txt', 'plaintext'};
 ///
 /// [StateError] (com o stderr e a dica do `npm ci`) se o [nodeExecutable]
 /// não rodar, se o script sair com código != 0 ou se a resposta não tiver
-/// um HTML por bloco. Lote vazio não chama o Node.
-Highlighter nodeHighlighter(String repoRoot, {String nodeExecutable = 'node'}) {
+/// um HTML por bloco, ou se não terminar em [timeout] (o processo é
+/// encerrado). Lote vazio não chama o Node.
+Highlighter nodeHighlighter(
+  String repoRoot, {
+  String nodeExecutable = 'node',
+  Duration timeout = const Duration(seconds: 60),
+}) {
   const dir = 'tool/site/highlight';
   const hint =
       'instale as dependências com '
@@ -50,20 +55,45 @@ Highlighter nodeHighlighter(String repoRoot, {String nodeExecutable = 'node'}) {
     }
     final stdout = process.stdout.transform(utf8.decoder).join();
     final stderr = process.stderr.transform(utf8.decoder).join();
-    process.stdin.add(
-      utf8.encode(
-        jsonEncode([
-          for (final b in blocks) {'lang': b.lang, 'code': b.code},
-        ]),
-      ),
-    );
-    await process.stdin.close();
-    final code = await process.exitCode;
+    // Se o processo sai sem ler a entrada (Node quebrado, script ausente),
+    // a escrita falha com "Broken pipe": quem decide é o código de saída e o
+    // stderr, sempre com a dica.
+    IOException? writeError;
+    Future<int> run() async {
+      try {
+        process.stdin.add(
+          utf8.encode(
+            jsonEncode([
+              for (final b in blocks) {'lang': b.lang, 'code': b.code},
+            ]),
+          ),
+        );
+        await process.stdin.close();
+      } on IOException catch (e) {
+        writeError = e;
+      }
+      return process.exitCode;
+    }
+
+    final int code;
+    try {
+      code = await run().timeout(timeout);
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      throw StateError(
+        'realce de código: $dir/highlight.mjs não terminou no tempo '
+        '(${timeout.inSeconds} s) e foi encerrado; $hint',
+      );
+    }
     final (out, err) = (await stdout, await stderr);
-    if (code != 0) {
+    if (code != 0 || writeError != null) {
+      final detail = [
+        err.trim(),
+        if (writeError != null) 'escrita no stdin: $writeError',
+      ].where((t) => t.isNotEmpty).join('; ');
       throw StateError(
         'realce de código: $dir/highlight.mjs saiu com $code: '
-        '${err.trim()}\n$hint',
+        '$detail\n$hint',
       );
     }
     final Object? decoded;

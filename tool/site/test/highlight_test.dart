@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:docs_check/docs_check.dart' show docLanguages, markdownPathsIn;
 import 'package:site/site.dart';
+import 'package:site/src/landing.dart' show renderLanding;
 import 'package:test/test.dart';
 
 import 'support/fixture_repo.dart';
@@ -16,6 +19,34 @@ bool _hasNode() {
   } on ProcessException {
     return false;
   }
+}
+
+/// Pula o teste com Node real se faltar `node` ou o `npm ci`, só fora do CI
+/// (com `CI` definida roda e falha).
+final Object _nodeSkip =
+    (_hasNode() &&
+            Directory('${_realRepo.path}/tool/site/highlight/node_modules')
+                .existsSync()) ||
+        Platform.environment.containsKey('CI')
+    ? false
+    : 'sem node ou sem npm ci em tool/site/highlight';
+
+/// Luminância relativa (WCAG 2) de `#rrggbb`.
+double _luminance(String hex) {
+  double channel(int i) {
+    final c = int.parse(hex.substring(1 + 2 * i, 3 + 2 * i), radix: 16) / 255;
+    return c <= 0.04045
+        ? c / 12.92
+        : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+  }
+
+  return 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
+}
+
+/// Razão de contraste WCAG entre duas cores `#rrggbb`.
+double _contrast(String a, String b) {
+  final (x, y) = (_luminance(a), _luminance(b));
+  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
 }
 
 /// Realçador falso: cada bloco vira um `<span class="tok">` com o código
@@ -140,6 +171,48 @@ void main() {
       );
     });
 
+    test('script que sai sem ler o stdin: StateError com a dica, não '
+        'Broken pipe', () async {
+      // `false` ignora os argumentos e sai com 1 sem ler a entrada; o lote
+      // passa do buffer do pipe.
+      final h = nodeHighlighter(_realRepo.path, nodeExecutable: 'false');
+      await expectLater(
+        h([CodeBlock(lang: 'dart', code: 'x' * (8 << 20))]),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('npm ci'),
+          ),
+        ),
+      );
+    });
+
+    test('processo que não termina: StateError por tempo esgotado', () async {
+      final tmp = Directory.systemTemp.createTempSync('site_hl_timeout_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final slow = File('${tmp.path}/slow.sh')
+        ..writeAsStringSync('#!/bin/sh\nexec sleep 30\n');
+      Process.runSync('chmod', ['+x', slow.path]);
+      final h = nodeHighlighter(
+        _realRepo.path,
+        nodeExecutable: slow.path,
+        timeout: const Duration(milliseconds: 500),
+      );
+      final watch = Stopwatch()..start();
+      await expectLater(
+        h(const [CodeBlock(lang: 'dart', code: 'x')]),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('tempo'),
+          ),
+        ),
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+    });
+
     test('lote vazio não chama o node', () async {
       final h = nodeHighlighter(
         _realRepo.path,
@@ -148,49 +221,88 @@ void main() {
       expect(await h(const []), isEmpty);
     });
 
-    test(
-      'integração: Shiki real colore dart com as duas cores e falha em '
-      'linguagem desconhecida',
-      () async {
-        final h = nodeHighlighter(_realRepo.path);
-        final out = await h(const [
-          CodeBlock(lang: 'dart', code: 'final a = 1 < 2 && "x" == \'y\';\n'),
-          CodeBlock(lang: 'sh', code: 'flutter pub add galley'),
-        ]);
-        expect(out, hasLength(2));
-        expect(out[0], contains('<span'));
-        expect(out[0], contains('--shiki-light:'));
-        expect(out[0], contains('--shiki-dark:'));
-        expect(out[0], isNot(contains('<pre')));
-        expect(out[0], isNot(contains('< 2')));
-        expect(out[0], endsWith('\n'));
-        expect(out[1], isNot(endsWith('\n')));
-        // Texto visível idêntico ao código.
-        expect(
-          decodeEntities(out[0].replaceAll(RegExp('<[^>]*>'), '')),
-          'final a = 1 < 2 && "x" == \'y\';\n',
-        );
-        await expectLater(
-          h(const [CodeBlock(lang: 'linguagem-inventada', code: 'x')]),
-          throwsA(
-            isA<StateError>().having(
-              (e) => e.message,
-              'message',
-              contains('linguagem-inventada'),
-            ),
+    test('integração: Shiki real colore dart com as duas cores e falha em '
+        'linguagem desconhecida', () async {
+      final h = nodeHighlighter(_realRepo.path);
+      final out = await h(const [
+        CodeBlock(lang: 'dart', code: 'final a = 1 < 2 && "x" == \'y\';\n'),
+        CodeBlock(lang: 'sh', code: 'flutter pub add galley'),
+      ]);
+      expect(out, hasLength(2));
+      expect(out[0], contains('<span'));
+      expect(out[0], contains('--shiki-light:'));
+      expect(out[0], contains('--shiki-dark:'));
+      expect(out[0], isNot(contains('<pre')));
+      expect(out[0], isNot(contains('< 2')));
+      expect(out[0], endsWith('\n'));
+      expect(out[1], isNot(endsWith('\n')));
+      // Texto visível idêntico ao código.
+      expect(
+        decodeEntities(out[0].replaceAll(RegExp('<[^>]*>'), '')),
+        'final a = 1 < 2 && "x" == \'y\';\n',
+      );
+      await expectLater(
+        h(const [CodeBlock(lang: 'linguagem-inventada', code: 'x')]),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('linguagem-inventada'),
           ),
-        );
+        ),
+      );
+    }, skip: _nodeSkip);
+
+    test(
+      'integração: contraste AA de todo token dos guias e da landing',
+      () async {
+        // Todos os blocos reais: guias en/pt-BR e as páginas da landing.
+        final blocks = <CodeBlock>[
+          for (final lang in docLanguages)
+            for (final file in markdownPathsIn(
+              Directory('${_realRepo.path}/doc/$lang'),
+            ))
+              ...extractBlocks(
+                renderGuide(
+                  File('${_realRepo.path}/doc/$lang/$file').readAsStringSync(),
+                  lang: lang,
+                  fromFile: file,
+                  commit: 'abc',
+                ).html,
+              ),
+          for (final page in renderLanding(_realRepo))
+            ...extractBlocks(page.html),
+        ];
+        expect(blocks.length, greaterThan(50));
+        final html = (await nodeHighlighter(_realRepo.path)(blocks)).join();
+        // Fundos do código (site.css: --code-bg) e da seleção, por tema.
+        const backgrounds = {
+          'light': ['#f3f8fc', '#cdeefe'],
+          'dark': ['#12243a'],
+        };
+        final problems = <String>[];
+        for (final MapEntry(key: theme, value: bgs) in backgrounds.entries) {
+          final colors = {
+            for (final m in RegExp(
+              '--shiki-$theme:(#[0-9A-Fa-f]{6})\\b',
+            ).allMatches(html))
+              m[1]!.toLowerCase(),
+          };
+          expect(colors, isNotEmpty, reason: theme);
+          for (final color in colors) {
+            for (final bg in bgs) {
+              final ratio = _contrast(color, bg);
+              if (ratio < 4.5) {
+                problems.add(
+                  '$theme $color sobre $bg: ${ratio.toStringAsFixed(2)}',
+                );
+              }
+            }
+          }
+        }
+        expect(problems, isEmpty);
       },
-      // Sem node ou sem `npm ci`, local: pula. No CI (CI definida) roda e
-      // falha, não pula.
-      skip:
-          (_hasNode() &&
-                  Directory(
-                    '${_realRepo.path}/tool/site/highlight/node_modules',
-                  ).existsSync()) ||
-              Platform.environment.containsKey('CI')
-          ? false
-          : 'sem node ou sem npm ci em tool/site/highlight',
+      skip: _nodeSkip,
     );
   });
 
