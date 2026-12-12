@@ -1660,6 +1660,16 @@ pode voltar a usar `justify` e títulos latinos quebrados em RTL.
   linha de um bloco (usar `replace(/\n$/, '')`); `resize` sem
   `requestAnimationFrame`.
 
+### Tema claro (final da branch)
+
+- **Guias sem `meta description`:** as páginas dos guias não têm a meta
+  descrição, e o Lighthouse dá SEO 91 nelas (já era assim antes do tema
+  claro). Gerar a descrição a partir do primeiro parágrafo ou de um campo do
+  guia.
+- **Texto selecionado em bloco de código no tema escuro abaixo de AA:** a cor
+  do comentário sobre `--selection` (`#0e4a73`) dá cerca de 3,04:1. Decisão de
+  paleta pendente: clarear o comentário ou escurecer a seleção.
+
 ### Landing: visual e acessibilidade
 
 - **Esmaecimento do hero no Firefox e com `reduced-motion`:** a `mask-image`
