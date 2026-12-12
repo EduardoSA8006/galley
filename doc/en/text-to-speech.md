@@ -41,7 +41,7 @@ If the user turns the page during speech, the reader does not pull them back; th
 
 ## Speech and idle time
 
-Speech counts as reading activity: each `showSpoken` call emits `ReaderInteraction(speech)` (see [Page events](reading.md#page-events)), so an app that measures idle time does not treat a listener as absent. An app with its own speech that does not call `showSpoken` reports it itself:
+Speech counts as reading activity: each `showSpoken` call emits `ReaderInteraction(speech)` (see [Page events](reading.md#page-events)), so an app that measures idle time does not treat a listener as absent (see [Active reading time](reading.md#active-reading-time)). An app with its own speech that does not call `showSpoken` reports it itself:
 
 <!-- snippet: text_to_speech.dart#own-speech -->
 ```dart

@@ -92,3 +92,17 @@ final class ActiveReadingTime {
   }
 }
 // #enddocregion reading-time
+
+AppLifecycleListener trackReadingTime(
+  GalleyController controller,
+  void Function(Duration total, DocumentPosition position) saveTotal,
+) {
+  // #docregion reading-time-use
+  final time = ActiveReadingTime(controller, onPause: saveTotal);
+  final lifecycle = AppLifecycleListener(
+    onStateChange: time.onLifecycleChanged,
+  );
+  // When the book changes: lifecycle.dispose(); time.dispose();
+  // #enddocregion reading-time-use
+  return lifecycle;
+}

@@ -21,7 +21,7 @@ final subscription = controller.events.listen((event) {
 
 Do not save on `PageChanged`. It reports the page on screen, so it also fires when the book opens (with the position the app passed in) and for every page a scroll passes through, and a position saved from it can lead the reader back to the start of the page instead of where they were. `PositionSettled` is not emitted on open, on background repagination (a font or size change), for a page turn that is undone before it finishes, or twice in a row for the same position. If the app writes to disk or to a server, debounce the writes in the app.
 
-Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:
+Also save when the app goes to the background, because the reader may be in the middle of a gesture. Read `resumePosition` at that moment. Keep the `AppLifecycleListener` and call its `dispose()` when you no longer need it. To add up reading time along with the position, see [Active reading time](reading.md#active-reading-time). On desktop the app is hidden rather than paused, so handle both `onPause` and `onHide`:
 
 <!-- snippet: reading_position.dart#flush -->
 ```dart
