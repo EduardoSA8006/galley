@@ -863,6 +863,27 @@ process.stdout.write(JSON.stringify(copied));
       }
     });
 
+    test('barra destacada do fundo da página e da faixa do quick start', () {
+      final light = vars(RegExp(r':root \{([^}]*)\}').firstMatch(site)![1]!);
+      final dark = {
+        ...light,
+        ...vars(
+          RegExp(r':root\[data-theme="dark"\] \{([^}]*)\}')
+              .firstMatch(site)![1]!,
+        ),
+      };
+      for (final (theme, values) in [('light', light), ('dark', dark)]) {
+        final bar = resolve('--code-bar', values);
+        for (final behind in ['--bg', '--bg-soft', '--code-tab']) {
+          expect(
+            _contrast(bar, resolve(behind, values)),
+            greaterThan(1.1),
+            reason: '$theme: barra sobre $behind',
+          );
+        }
+      }
+    });
+
     test(
       'barra, aba e botão; rolagem só no código; estilo antigo removido',
       () {

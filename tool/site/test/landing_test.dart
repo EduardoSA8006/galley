@@ -500,6 +500,53 @@ void main() {
     expect(dark![1], contains('color-scheme: dark'));
   });
 
+  test('no escuro as folhas brancas ficam só com a sombra (impeccable)', () {
+    // Fio de 1 px + sombra larga em toda a fileira é assinatura de UI
+    // genérica: no fundo marinho a folha branca já se destaca, então o fio
+    // fica só na página de tema escuro, que sumiria sem ele.
+    final css = File(
+      '${_realRepo.path}/tool/site/landing/landing-assets/landing.css',
+    ).readAsStringSync();
+    expect(
+      css,
+      matches(
+        RegExp(
+          r'\[data-theme="dark"\] \.pages img,\s*\[data-theme="dark"\] '
+          r'\.gallery img\s*\{\s*border-width:\s*0;',
+        ),
+      ),
+    );
+    expect(
+      css,
+      matches(
+        RegExp(
+          r'\[data-theme="dark"\] \.gallery \.page-dark\s*\{[^}]*'
+          r'border-width:\s*1px',
+        ),
+      ),
+    );
+  });
+
+  test(
+    'no celular o botão de tema da 404 fica na linha da marca (impeccable)',
+    () {
+      // A 404 só tem o botão de tema na navegação; a regra do celular que põe
+      // a navegação numa linha inteira o deixava órfão embaixo da marca.
+      final notFound = File(
+        '${_realRepo.path}/tool/site/landing/not-found.html',
+      ).readAsStringSync();
+      expect(notFound, contains('<nav class="nav-solo" aria-label="Main">'));
+      final site = File(
+        '${_realRepo.path}/tool/site/landing/landing-assets/site.css',
+      ).readAsStringSync();
+      final phone = site.substring(site.indexOf('@media (max-width: 47.5rem)'));
+      expect(
+        phone,
+        matches(RegExp(r'\.site-header \.nav-solo\s*\{\s*width:\s*auto;')),
+      );
+    },
+  );
+
   test('404 com a identidade nova', () {
     // A base comum (site.css) antes do CSS da landing, nas três páginas.
     for (final MapEntry(:key, :value) in pages(repo).entries) {

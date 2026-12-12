@@ -161,8 +161,14 @@
   box-shadow: var(--page-shadow);
   transition: transform .5s var(--ease-out), box-shadow .5s var(--ease-out);
 }
-/* A página de tema escuro some no fundo marinho: fio mais claro no escuro. */
-[data-theme="dark"] .pages .page-dark, [data-theme="dark"] .gallery .page-dark { border-color: var(--page-dark-line); }
+/* No escuro a folha branca já se destaca do fundo marinho: só a sombra,
+   sem o fio. A página de tema escuro sumiria nele, então só ela leva um
+   fio mais claro. */
+[data-theme="dark"] .pages img, [data-theme="dark"] .gallery img { border-width: 0; }
+[data-theme="dark"] .pages .page-dark, [data-theme="dark"] .gallery .page-dark {
+  border-width: 1px;
+  border-color: var(--page-dark-line);
+}
 /* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
 @media (hover: hover) and (pointer: fine) {
   /* Folga no topo para a página erguida não ser cortada pela fileira; a

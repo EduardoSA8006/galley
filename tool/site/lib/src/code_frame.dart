@@ -160,9 +160,16 @@ String codeFrame({
 /// sai do `<pre>` (o título vai para a aba).
 String frameCodeBlocks(String html, CodeFrameChrome chrome) {
   var n = 0;
-  final framed = html.replaceAllMapped(codeBlockPattern, (m) {
-    final pre = withoutFenceMetadata(m[1]!);
-    return '${n == 0 ? codeFrameSprite(chrome) : ''}${codeFrame(lang: languageOf(m[2]!), title: fenceTitleOf(m[1]!), highlighted: '<pre$pre><code${m[2]}>${m[3]}</code></pre>', id: 'code-${++n}', chrome: chrome)}';
+  return html.replaceAllMapped(codeBlockPattern, (m) {
+    final sprite = n == 0 ? codeFrameSprite(chrome) : '';
+    final frame = codeFrame(
+      lang: languageOf(m[2]!),
+      title: fenceTitleOf(m[1]!),
+      highlighted:
+          '<pre${withoutFenceMetadata(m[1]!)}><code${m[2]}>${m[3]}</code></pre>',
+      id: 'code-${++n}',
+      chrome: chrome,
+    );
+    return '$sprite$frame';
   });
-  return framed;
 }

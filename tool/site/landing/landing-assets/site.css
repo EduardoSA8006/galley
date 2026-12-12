@@ -41,8 +41,10 @@
      escuro (as cores do Shiki foram medidas sobre estes dois fundos). */
   --code-bg: var(--bg-soft);
   --code-line: var(--line);
-  /* Moldura de IDE: barra um tom abaixo, aba da cor do código (emendada
-     nele). AA medido em teste: aba >= 4,5:1, ícone e foco >= 3:1. */
+  /* Moldura de IDE: barra na cor do fio (--line), que se destaca do fundo
+     da página e da faixa azul do quick start nos dois temas; aba da cor do
+     código (emendada nele). AA medido em teste: aba >= 4,5:1, ícone e foco
+     >= 3:1. */
   --code-bar: var(--line);
   --code-tab: var(--code-bg);
   --code-tab-ink: var(--ink);
@@ -72,7 +74,6 @@
   --selection: #0e4a73;
   --code-bg: var(--command);
   --code-line: var(--command-line);
-  --code-bar: var(--bg-soft);
   --page-line: #24405e;
   --page-dark-line: #4d7196;
   --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
@@ -367,7 +368,7 @@ pre {
 .copy .icon-check, .copy[data-copied] .icon-copy { display: none; }
 .copy[data-copied] .icon-check { display: block; }
 /* A dica do botão sai alinhada à direita dele (fica perto da borda). */
-.copy[data-tip]::after { left: auto; right: 0; transform: none; }
+.copy[data-tip]::after { inset-inline: auto 0; transform: none; }
 .copy[hidden] { display: none; }
 
 /* Rodapé */
@@ -436,6 +437,8 @@ pre {
   :root { --gutter: 1.25rem; }
   .site-header { padding: .875rem 1rem; }
   .site-header nav { gap: .25rem 1.25rem; font-size: .875rem; width: 100%; }
+  /* Na 404 a navegação é só o botão de tema: fica na linha da marca. */
+  .site-header .nav-solo { width: auto; }
   /* No celular a barra fica mais enxuta: Documentation vira só o ícone (o
      texto segue para o leitor de tela). */
   .nav-docs { position: relative; min-width: 2rem; justify-content: center; }
