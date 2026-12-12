@@ -33,6 +33,9 @@ import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart'
+    as quote_match;
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
@@ -194,9 +197,14 @@ final class _Chapter {
   int readingIncoming = 0;
 }
 
+/// O modo de um texto normalizado: a dobra `(caixa, acentos)` e se é o da
+/// busca (`false`, `normalizeForSearch`) ou o das citações (`true`,
+/// `normalizeForQuote`).
+typedef _NormKey = (bool foldCase, bool foldDiacritics, bool quote);
+
 /// Uma entrada do cache de texto do livro: o texto de leitura (com a versão
-/// e o estilo de que saiu), o normalizado da última dobra buscada e o que
-/// diz se ainda vale.
+/// e o estilo de que saiu), os normalizados por modo e o que diz se ainda
+/// vale.
 final class _TextEntry {
   _TextEntry(
     this.reading,
@@ -223,9 +231,8 @@ final class _TextEntry {
   /// conferir o estilo novo antes de usar.
   bool unchecked = false;
 
-  /// O texto normalizado e a dobra `(caixa, acentos)` dele.
-  NormalizedText? normalized;
-  (bool, bool)? foldKey;
+  /// Os textos normalizados guardados, um por modo.
+  final Map<_NormKey, NormalizedText> normalized = {};
 
   /// Bytes de [reading] e de [styled] (sem [normalized]).
   int bytes;
@@ -355,10 +362,10 @@ final class ChapterPipeline {
   /// quente, sem a inundação de um LRU.
   final Map<int, _TextEntry> _texts = {};
 
-  /// Capítulos com texto normalizado guardado, do mais antigo ao mais
+  /// Normalizados guardados, por (capítulo, modo), do mais antigo ao mais
   /// novo (o primeiro a sair quando um texto novo precisa do espaço, ou
-  /// quando o normalizado é de outra dobra).
-  final LinkedHashSet<int> _normalizedOrder = LinkedHashSet();
+  /// quando o normalizado é de outro modo).
+  final LinkedHashSet<(int, _NormKey)> _normalizedOrder = LinkedHashSet();
 
   /// Bytes do cache (textos, estilos e normalizados) e só dos normalizados.
   int _textBytes = 0;
@@ -393,9 +400,17 @@ final class ChapterPipeline {
   @visibleForTesting
   int get debugTextCacheBytes => _textBytes;
 
-  /// Quantos textos normalizados a busca montou (só para testes).
+  /// Quantos textos normalizados a busca e as citações montaram (só para
+  /// testes).
   @visibleForTesting
   int get debugNormalizations => _normalizations;
+
+  /// Os modos `(caixa, acentos, citação)` com normalizado guardado em
+  /// [spine] (só para testes).
+  @visibleForTesting
+  Set<(bool, bool, bool)> debugNormalizedModes(int spine) => {
+    ...?_texts[spine]?.normalized.keys,
+  };
 
   /// Se a entrada de [spine] no cache de texto espera conferência, ou
   /// `null` sem entrada (só para testes).
@@ -724,60 +739,59 @@ final class ChapterPipeline {
   void _dropText(int spine) {
     final e = _texts.remove(spine);
     if (e == null) return;
-    _clearNormalized(spine, e);
+    for (final key in e.normalized.keys.toList()) {
+      _clearNormalized(spine, e, key);
+    }
     _textBytes -= e.bytes;
   }
 
-  /// Guarda [normalized] (da dobra [key]) na entrada [e] de [spine], pela
-  /// política do teto: saem antes os normalizados de outra dobra (do mais
-  /// antigo ao mais novo); se ainda não cabe, o novo não entra. Expulsar
-  /// os da mesma dobra esvaziaria o prefixo quente: numa segunda busca em
-  /// ordem do spine, cada capítulo expulsaria justamente o próximo.
+  /// Guarda [normalized] (do modo [key]) na entrada [e] de [spine], pela
+  /// política do teto: saem antes os normalizados de outro modo de outros
+  /// capítulos (do mais antigo ao mais novo); se ainda não cabe, o novo
+  /// não entra. Expulsar os do mesmo modo esvaziaria o prefixo quente: numa
+  /// segunda busca em ordem do spine, cada capítulo expulsaria justamente o
+  /// próximo. Os outros modos do próprio capítulo ficam: uma busca e um
+  /// lote de citações no mesmo capítulo não se expulsam.
   void _setNormalized(
     int spine,
     _TextEntry e,
+    _NormKey key,
     NormalizedText normalized,
-    (bool, bool) key,
   ) {
-    _clearNormalized(spine, e);
+    _clearNormalized(spine, e, key);
     final bytes = normalized.retainedBytes;
     if (_textBytes + bytes > _textCacheBytes) {
       final stale = [
-        for (final s in _normalizedOrder)
-          if (_texts[s]!.foldKey != key) s,
+        for (final pair in _normalizedOrder)
+          if (pair.$2 != key && pair.$1 != spine) pair,
       ];
-      for (final s in stale) {
+      for (final (s, k) in stale) {
         if (_textBytes + bytes <= _textCacheBytes) break;
-        _clearNormalized(s, _texts[s]!);
+        _clearNormalized(s, _texts[s]!, k);
       }
       if (_textBytes + bytes > _textCacheBytes) return;
     }
-    e
-      ..normalized = normalized
-      ..foldKey = key;
+    e.normalized[key] = normalized;
     _textBytes += bytes;
     _normalizedBytes += bytes;
-    _normalizedOrder.add(spine);
+    _normalizedOrder.add((spine, key));
   }
 
-  void _clearNormalized(int spine, _TextEntry e) {
-    final n = e.normalized;
+  void _clearNormalized(int spine, _TextEntry e, _NormKey key) {
+    final n = e.normalized.remove(key);
     if (n == null) return;
     final bytes = n.retainedBytes;
     _textBytes -= bytes;
     _normalizedBytes -= bytes;
-    e
-      ..normalized = null
-      ..foldKey = null;
-    _normalizedOrder.remove(spine);
+    _normalizedOrder.remove((spine, key));
   }
 
   /// Tira normalizados, do mais antigo ao mais novo, até caber no teto
   /// (um texto novo tem prioridade sobre eles).
   void _evictNormalized() {
     while (_textBytes > _textCacheBytes && _normalizedOrder.isNotEmpty) {
-      final spine = _normalizedOrder.first;
-      _clearNormalized(spine, _texts[spine]!);
+      final (spine, key) = _normalizedOrder.first;
+      _clearNormalized(spine, _texts[spine]!, key);
     }
   }
 
@@ -796,10 +810,53 @@ final class ChapterPipeline {
     );
   }
 
+  /// O texto de leitura de [spine]: o do cache (sem montar), ou montado e
+  /// oferecido a ele (entra se couber no teto).
+  Future<ChapterReading> _readingFor(int spine) async {
+    final e = _texts[spine];
+    if (e != null && !e.unchecked && e.validity.isValidFor(_environment)) {
+      return e.reading;
+    }
+    // Sem entrada, ou à espera de conferência: monta o estilo atual e
+    // confere (ou refaz) o texto.
+    final c = await _load(spine, retain: false);
+    final reading = _readingOf(c, spine);
+    _storeText(spine, c, reading);
+    return reading;
+  }
+
+  /// O texto de [r] (o de [spine]) normalizado no modo [key]: o guardado,
+  /// ou montado e oferecido ao cache se [r] é o texto da entrada.
+  NormalizedText _normalizedFor(int spine, ChapterReading r, _NormKey key) {
+    final e = _texts[spine];
+    final entry = e != null && identical(e.reading, r) ? e : null;
+    final cached = entry?.normalized[key];
+    if (cached != null) return cached;
+    _normalizations++;
+    final (foldCase, foldDiacritics, quote) = key;
+    final text = r.text;
+    final normalized = quote
+        ? normalizeForQuote(
+            text.text,
+            kFoldTable,
+            foldCase: foldCase,
+            foldDiacritics: foldDiacritics,
+          )
+        : normalizeForSearch(
+            text.text,
+            kFoldTable,
+            foldCase: foldCase,
+            foldDiacritics: foldDiacritics,
+            isBlockBreak: text.isBlockBreak,
+          );
+    if (entry != null) _setNormalized(spine, entry, key, normalized);
+    return normalized;
+  }
+
   /// Busca [query] no capítulo [spine] com [options]: até [limit]
   /// resultados, com o [token] ecoado. O texto vem do cache (sem montar),
   /// ou é montado e tenta entrar nele; o normalizado da dobra pedida fica
-  /// guardado (só o da última dobra por capítulo).
+  /// guardado (um por modo e capítulo).
   Future<ChapterSearchResult> search(
     int spine,
     String query,
@@ -807,36 +864,12 @@ final class ChapterPipeline {
     required int limit,
     required int token,
   }) async {
-    var e = _texts[spine];
-    final ChapterReading reading;
-    if (e != null && !e.unchecked && e.validity.isValidFor(_environment)) {
-      reading = e.reading;
-    } else {
-      // Sem entrada, ou à espera de conferência: monta o estilo atual e
-      // confere (ou refaz) o texto.
-      final c = await _load(spine, retain: false);
-      reading = _readingOf(c, spine);
-      e = _storeText(spine, c, reading);
-    }
+    final reading = await _readingFor(spine);
     final foldCase = !options.matchCase;
     final foldDiacritics = !options.matchDiacritics;
-    final key = (foldCase, foldDiacritics);
-    final text = reading.text;
-    var normalized = e != null && e.foldKey == key ? e.normalized : null;
-    if (normalized == null) {
-      _normalizations++;
-      normalized = normalizeForSearch(
-        text.text,
-        kFoldTable,
-        foldCase: foldCase,
-        foldDiacritics: foldDiacritics,
-        isBlockBreak: text.isBlockBreak,
-      );
-      if (e != null) _setNormalized(spine, e, normalized, key);
-    }
     return searchChapter(
-      text,
-      normalized,
+      reading.text,
+      _normalizedFor(spine, reading, (foldCase, foldDiacritics, false)),
       normalizeQuery(
         query,
         kFoldTable,
@@ -845,6 +878,28 @@ final class ChapterPipeline {
       ),
       limit: limit,
       token: token,
+    );
+  }
+
+  /// Casa as citações [queries] no capítulo [spine], com o [token] ecoado
+  /// (ver `matchQuotes` de `quote_match.dart`). O texto e os normalizados
+  /// vêm do cache como na [search]; o dobrado só é montado se alguma
+  /// citação não tem casamento estrito.
+  Future<ChapterQuoteResult> matchQuotes(
+    int spine,
+    List<QuoteQuery> queries, {
+    required int token,
+  }) async {
+    final reading = await _readingFor(spine);
+    return ChapterQuoteResult(
+      spine: spine,
+      token: token,
+      matches: quote_match.matchQuotes(
+        reading.text,
+        (folded) => _normalizedFor(spine, reading, (folded, folded, true)),
+        queries,
+        table: kFoldTable,
+      ),
     );
   }
 

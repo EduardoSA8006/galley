@@ -408,6 +408,17 @@ O livro `hm/notes-epub2` (EPUB 2 com as notas num arquivo separado, sem
 marcação semântica) entra nas suítes de container, documento, estilo e
 layout (`*/spine-hm-notes-epub2`) e na conservação do texto.
 
+**Custos da re-ancoragem em lote** (issue #18; `dart compile exe
+tool/anchor_costs.dart -o /tmp/anchor_costs && /tmp/anchor_costs
+[--repeats n]`, dentro de `benchmark/`): não é suíte (um lote de 500
+citações passa do ciclo de 50 ms). Imprime o `matchQuotes` de 500 citações
+de 80 unidades num capítulo de 16 KiB a 1 MiB (por tipo: com contexto, sem
+contexto, inexistentes, mistura) e, sobre o `IsolateChapterSource` real,
+lotes com e sem dica: o maior trecho síncrono do orquestrador no raiz, o
+maior atraso do laço de eventos do raiz (sonda de `Timer` de 1 ms), o
+tempo total, o tempo de worker por `QuoteRequest` e a latência de um
+`chapter` `target` pedido durante o lote, contra a mesma sem lote.
+
 **Calibração das notas** (`dart run tool/calibrate_notes.dart`, dentro de
 `benchmark/`): mede a heurística de notas numa grade de limiares (texto da
 chamada × tamanho do alvo) e imprime **só agregados** (contagens, precisão e

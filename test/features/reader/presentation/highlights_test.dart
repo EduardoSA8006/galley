@@ -373,6 +373,54 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('textBetween: início no aside oculto → texto cortado e um '
+      'aviso reading.positionOutOfText por chamada; sem corte, sem aviso', (
+    tester,
+  ) async {
+    final r = await _open(tester, await _book(tester));
+    final tree = _tree(r.h, 0);
+    final oculto = _textNode(tree, 'oculto');
+    final um = _textNode(tree, 'Um');
+    final tres = _textNode(tree, 'três');
+    final cinco = _textNode(tree, 'cinco');
+    Future<String> between(DocumentPosition a, DocumentPosition b) async {
+      final text = (await tester.runAsync(() => r.c.textBetween(a, b)))!;
+      await _settle(tester, r.h);
+      return text;
+    }
+
+    expect(_outOfText(r.h), isEmpty);
+    expect(
+      await between(DocumentPosition(0, um, 0), DocumentPosition(0, tres, 4)),
+      'Um dois três',
+    );
+    expect(_outOfText(r.h), isEmpty);
+    expect(
+      await between(
+        DocumentPosition(0, oculto, 3),
+        DocumentPosition(0, cinco, 2),
+      ),
+      'um\nci',
+    );
+    expect(_outOfText(r.h), hasLength(1));
+    // As duas pontas no aside oculto: um aviso só para a chamada.
+    expect(
+      await between(
+        DocumentPosition(0, oculto, 1),
+        DocumentPosition(0, oculto, 6),
+      ),
+      '',
+    );
+    expect(_outOfText(r.h), hasLength(2));
+    // Pontas invertidas e no texto: trocar não é corte, sem aviso.
+    expect(
+      await between(DocumentPosition(0, tres, 4), DocumentPosition(0, um, 0)),
+      'Um dois três',
+    );
+    expect(_outOfText(r.h), hasLength(2));
+    await _close(tester, r.h);
+  });
+
   testWidgets('paginado: trocar highlights não regrava o Picture e o '
       'sublinhado aparece', (tester) async {
     final r = await _open(tester, await _book(tester));

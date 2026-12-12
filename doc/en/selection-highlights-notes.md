@@ -88,19 +88,89 @@ void removeHighlight(GalleyController controller, String id) {
 
 Assigning the list only repaints, without repagination.
 
-Store the highlighted text alongside the positions. When the book file may have changed, compare it with `textBetween`:
+Store the highlighted text alongside the positions: `anchorBetween` does it for you, saving the text and some of its context in a `TextAnchor`. Positions are exact for one book file only, while a `TextAnchor` can find the text again after the file changes.
 
-<!-- snippet: selection_highlights_notes.dart#check -->
+## Re-anchoring highlights
+
+Positions break when the book changes: a new edition, a corrected file, the same book from another source, or a highlight imported from another app that only kept the quoted text. A `TextAnchor` keeps the text (a `TextQuote` with a few characters before and after it) plus the positions and the chapter as hints, so Galley can find it again.
+
+Save an anchor instead of the bare positions, and resolve the saved anchors when the book opens:
+
+<!-- snippet: selection_highlights_notes.dart#reanchor -->
 ```dart
-Future<bool> stillMatches(
+Future<String> saveAnchor(GalleyController controller, Highlight h) async {
+  final anchor = await controller.anchorBetween(h.start, h.end);
+  return jsonEncode(anchor.toJson());
+}
+
+Future<void> restoreHighlights(
   GalleyController controller,
-  Highlight saved,
-  String savedText,
+  Map<String, String> savedJsonById, // highlight id -> saved anchor JSON
+  Map<String, HighlightStyle> styleById, // the app's own data
 ) async {
-  final text = await controller.textBetween(saved.start, saved.end);
-  return text == savedText;
+  // Two highlights can share the same range, so one anchor can have
+  // several ids.
+  final idsByAnchor = <TextAnchor, List<String>>{};
+  for (final entry in savedJsonById.entries) {
+    final anchor = TextAnchor.fromJson(jsonDecode(entry.value));
+    (idsByAnchor[anchor] ??= []).add(entry.key);
+  }
+  final restored = <Highlight>[];
+  await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
+    final start = result.start;
+    final end = result.end;
+    // notFound: keep the saved anchor and ask the user what to do.
+    if (start == null || end == null) continue;
+    for (final id in idsByAnchor[result.anchor]!) {
+      restored.add(
+        Highlight(id: id, start: start, end: end, style: styleById[id]!),
+      );
+    }
+  }
+  controller.highlights = restored;
 }
 ```
+
+`resolveAnchors` searches in the background and gives one `AnchorResolution` per anchor. Results arrive as each step of the search ends (the saved chapter first, then its neighbors, then the rest of the book), **not** in the order of the input: `AnchorResolution.anchor` tells which anchor a result belongs to. `resolveAnchor` is the same for a single anchor. What to do with each `status`:
+
+- `exact`: the saved positions still match the text. Use `start` and `end` as they are.
+- `relocated`: the text was found at a different place, with a single best match (even in the same chapter, at another offset). Use `start` and `end`, and save the new anchor (`anchorBetween(start, end)`) so the next resolution is `exact`.
+- `ambiguous`: the text appears in more than one place and the context does not decide. `start` and `end` are the place closest to the saved one; show the highlight, or ask the user to confirm.
+- `notFound`: the text is not in this book (`start` and `end` are `null`). Keep the anchor, and offer to remove it or to show its quoted text.
+
+The quote ignores extra spaces and soft hyphens, crosses paragraphs and inline images, and, when it is not found as written, ignores case and accents too. A very short and common quote (a single word, say) that occurs more than 64 times in a chapter is reported as `ambiguous`. If a quote is edited in the middle (a long passage with a corrected word), it is not found: Galley matches the whole quote.
+
+`TextAnchor.toJson` is a stable format, saved with `"v": 1`; see [API stability](stability.md). A `TextAnchor` is a plain data value; only the controller reads the book.
+
+### Migrating offset-based highlights
+
+If your app saved highlights as a start position and a length (or just the text), build an anchor from the text, resolve it, and turn the result into a full anchor:
+
+<!-- snippet: selection_highlights_notes.dart#migrate -->
+```dart
+Future<TextAnchor?> migrateOffsetHighlight(
+  GalleyController controller, {
+  required String savedText,
+  String before = '',
+  String after = '',
+  int? spineIndex,
+}) async {
+  final found = await controller.resolveAnchor(
+    TextAnchor.fromQuote(
+      TextQuote(savedText, prefix: before, suffix: after),
+      spineIndex: spineIndex,
+    ),
+  );
+  final start = found.start;
+  if (start == null) return null; // notFound
+  // Check `found.status` before saving: `ambiguous` is only the closest of
+  // several places.
+  final end = await controller.positionAfter(start, savedText.length);
+  return controller.anchorBetween(start, end);
+}
+```
+
+`TextAnchor.fromQuote` has no positions, so the first step skips the `exact` check and searches directly; `spineIndex`, `href` and `progression` (the place within the chapter, 0 to 1) are optional hints. `positionAfter` counts the characters of the reading text: images do not count, a paragraph break counts as one and a chapter change as none. For a long passage, the counts of your old format may drift from these, and the end of the highlight can land a little before or after the original; check long passages if the exact end matters.
 
 ## Taps on highlights, notes and links
 

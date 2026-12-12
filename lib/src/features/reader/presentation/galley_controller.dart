@@ -43,14 +43,17 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/reading_cache.dart';
+import 'package:galley/src/features/reader/presentation/anchors/anchor_resolver.dart';
 import 'package:galley/src/features/reader/presentation/search/galley_search.dart';
 import 'package:galley/src/features/reader/presentation/speech/sentence_reader.dart';
 import 'package:galley/src/features/reader/presentation/third_party_licenses.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/highlight.dart';
 import 'package:galley/src/features/reading/domain/highlight_colors.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/sentence.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/presentation/reader_selection.dart';
 import 'package:galley/src/features/style/domain/preference_validation.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -882,6 +885,11 @@ class GalleyController extends ChangeNotifier
   /// can check the passage of a saved highlight. Asks the worker for the
   /// chapter text if it is not yet in the main isolate.
   ///
+  /// Either position, when it does not fall on visible text (hidden
+  /// content, a node past the end of the chapter), is moved to the nearest
+  /// visible point, and the call reports a `reading.positionOutOfText`
+  /// warning to the diagnostics sink, once per call.
+  ///
   /// - [start] and [end] in different chapters: throws [ArgumentError] right
   ///   at the call (a range never crosses chapters).
   /// - Controller disposed or book closed, before or during the call: fails
@@ -908,7 +916,21 @@ class GalleyController extends ChangeNotifier
     DocumentPosition start,
     DocumentPosition end,
   ) async {
-    final spine = start.spineIndex;
+    final reading = await _readingOf(b, start.spineIndex);
+    final range = _clampRange(b, reading, start, end);
+    if (range.adjusted) {
+      _warn(
+        DiagnosticCodes.readingPositionOutOfText,
+        'textBetween($start, $end) não cabe no texto do capítulo '
+        '${reading.spine}; cortado em ${range.start}..${range.end}.',
+      );
+    }
+    return reading.text.textBetween(range.start, range.end);
+  }
+
+  /// O texto de [spine] pedido ao [ReadingCache]; livro fechado ou trocado
+  /// durante a espera → [BookClosedException].
+  Future<ChapterReading> _readingOf(_Book b, int spine) async {
     final ChapterReading reading;
     try {
       reading = await b.readings.get(spine);
@@ -919,16 +941,259 @@ class GalleyController extends ChangeNotifier
       rethrow;
     }
     if (_disposed || !identical(_book, b)) throw const BookClosedException();
-    // Posições salvas antes da 7a (`(br, 1)`): `(elemento, 0)` (regra [A]).
+    return reading;
+  }
+
+  /// [a]..[b] cortado ao capítulo de [reading] (`clampToChapter`), com as
+  /// posições salvas antes da 7a (`(br, 1)`) normalizadas para
+  /// `(elemento, 0)` (regra [A]); uma ponta de outro capítulo não é
+  /// normalizada (a árvore é a deste).
+  ({DocumentPosition start, DocumentPosition end, bool adjusted}) _clampRange(
+    _Book b,
+    ChapterReading reading,
+    DocumentPosition a,
+    DocumentPosition z,
+  ) {
+    final spine = reading.spine;
     final tree = b.paginator.treeOf(spine);
-    var a = start;
-    var z = end;
     if (tree != null) {
-      a = normalizeElementOffset(a, tree);
-      z = normalizeElementOffset(z, tree);
+      if (a.spineIndex == spine) a = normalizeElementOffset(a, tree);
+      if (z.spineIndex == spine) z = normalizeElementOffset(z, tree);
     }
-    final clamped = clampToChapter(a, z, reading.text);
-    return reading.text.textBetween(clamped.start, clamped.end);
+    return clampToChapter(a, z, reading.text);
+  }
+
+  void _warn(String code, String message) {
+    try {
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: code,
+          message: message,
+        ),
+      );
+    } on Object {
+      // Um sink defeituoso não derruba a leitura.
+    }
+  }
+
+  /// Error for a call that needs the book: `null` while a book is open and
+  /// working.
+  Object? _unavailable(_Book? b) {
+    if (_disposed || b == null) return const BookClosedException();
+    if (b.failed) {
+      final status = _value.status;
+      return status is ReaderFailed
+          ? status.error
+          : const BookClosedException();
+    }
+    return null;
+  }
+
+  /// A [TextAnchor] for the text between [start] and [end] (in either
+  /// order), to save a passage so it can be found again later, even in
+  /// another edition of the book.
+  ///
+  /// The anchor keeps the positions, the quoted text (the same as
+  /// [textBetween]), up to 32 characters of context on each side (never
+  /// from another chapter), the chapter's spine index and href, and the
+  /// approximate place of the start within its chapter. The returned positions
+  /// carry the chapter href.
+  ///
+  /// A range lives in one chapter: when the two positions are in different
+  /// chapters, the later of the two positions is cut at the end of the
+  /// earlier one's chapter, as with highlights. Ends on hidden content are
+  /// moved to the nearest visible text, without a diagnostic.
+  ///
+  /// - [start] in a chapter outside the spine: throws [ArgumentError] right
+  ///   at the call.
+  /// - A range with no text (empty, or only images or spaces): fails with
+  ///   [ArgumentError].
+  /// - Controller disposed or no book open, before or during the call: fails
+  ///   with [BookClosedException]; with a failed reader, with the reader's
+  ///   error.
+  Future<TextAnchor> anchorBetween(
+    DocumentPosition start,
+    DocumentPosition end,
+  ) {
+    // A menor ponta é o início; a maior é cortada no capítulo dela (D2).
+    if (start > end) (start, end) = (end, start);
+    final b = _book;
+    final error = _unavailable(b);
+    if (error != null) return Future.error(error);
+    final spine = start.spineIndex;
+    if (spine < 0 || spine >= b!.book.spine.items.length) {
+      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+    }
+    return _anchorBetween(b, start, end);
+  }
+
+  Future<TextAnchor> _anchorBetween(
+    _Book b,
+    DocumentPosition start,
+    DocumentPosition end,
+  ) async {
+    final reading = await _readingOf(b, start.spineIndex);
+    // O corte é esperado aqui (D2): sem aviso (ruling F8).
+    final range = _clampRange(b, reading, start, end);
+    final text = reading.text;
+    final from = text.offsetOf(range.start);
+    final to = text.endOffsetOf(range.end);
+    final quote = anchorQuote(text, from, to);
+    final href = b.book.spine.items[reading.spine].item.path;
+    return TextAnchor(
+      start: range.start.withHref(href),
+      end: range.end.withHref(href),
+      quote: quote,
+      spineIndex: reading.spine,
+      href: href,
+      progression: from / text.text.length,
+    );
+  }
+
+  /// The position [length] characters after [start] in the reading text,
+  /// crossing paragraphs and chapters, so the app can turn a saved
+  /// "position plus length" into a range for [anchorBetween].
+  ///
+  /// Counting starts at the visible point of [start] (a position on hidden
+  /// content counts from the next visible text). Characters are UTF-16
+  /// units of the reading text, as in [textBetween]: images do not count,
+  /// a paragraph break counts as one, and moving to the next chapter counts
+  /// as zero. So, within a chapter,
+  /// `textBetween(start, positionAfter(start, n))` has `n` characters,
+  /// except in two cases: when the result falls right after a paragraph
+  /// break, it is the start of the next paragraph and the text has `n - 1`;
+  /// and when the count stops between the two halves of a character outside
+  /// the Basic Multilingual Plane (an emoji, for example), the whole
+  /// character is included and the text has `n + 1` UTF-16 units. Stops at
+  /// the end of the book. The result carries the chapter href.
+  ///
+  /// The result never ends inside a character.
+  ///
+  /// - [length] negative, or [start] in a chapter outside the spine:
+  ///   throws [ArgumentError] right at the call.
+  /// - Controller disposed or no book open, before or during the call: fails
+  ///   with [BookClosedException]; with a failed reader, with the reader's
+  ///   error.
+  Future<DocumentPosition> positionAfter(DocumentPosition start, int length) {
+    if (length < 0) {
+      throw ArgumentError.value(length, 'length', 'must not be negative');
+    }
+    final b = _book;
+    final error = _unavailable(b);
+    if (error != null) return Future.error(error);
+    final spine = start.spineIndex;
+    if (spine < 0 || spine >= b!.book.spine.items.length) {
+      throw ArgumentError.value(start, 'start', 'capítulo fora do spine');
+    }
+    return _positionAfter(b, start, length);
+  }
+
+  Future<DocumentPosition> _positionAfter(
+    _Book b,
+    DocumentPosition start,
+    int length,
+  ) async {
+    final items = b.book.spine.items;
+    var reading = await _readingOf(b, start.spineIndex);
+    var text = reading.text;
+    var at = text.offsetOf(_clampRange(b, reading, start, start).start);
+    var left = length;
+    // Conta as unidades do texto sem os U+FFFC (D6); a troca de capítulo
+    // vale 0.
+    while (true) {
+      final s = text.text;
+      if (left == 0) {
+        return text.positionAt(at).withHref(items[text.spine].item.path);
+      }
+      while (at < s.length) {
+        final c = s.codeUnitAt(at++);
+        if (c != 0xFFFC && --left == 0) {
+          // Não termina no meio de um par substituto: a metade baixa entra.
+          if (c >= 0xD800 &&
+              c <= 0xDBFF &&
+              at < s.length &&
+              s.codeUnitAt(at) >= 0xDC00 &&
+              s.codeUnitAt(at) <= 0xDFFF) {
+            at++;
+          }
+          return text.endPositionAt(at).withHref(items[text.spine].item.path);
+        }
+      }
+      if (text.spine + 1 >= items.length) {
+        return text.end.withHref(items[text.spine].item.path);
+      }
+      reading = await _readingOf(b, text.spine + 1);
+      text = reading.text;
+      at = 0;
+    }
+  }
+
+  /// Finds [anchor] in the open book; the same as the first result of
+  /// [resolveAnchors] for `[anchor]` (see there for the rules and the
+  /// errors).
+  Future<AnchorResolution> resolveAnchor(TextAnchor anchor) =>
+      resolveAnchors([anchor]).first;
+
+  /// Finds each of [anchors] in the open book, in the background on the
+  /// worker, so saved highlights and notes can follow the text when the
+  /// book changes (another edition, a corrected file).
+  ///
+  /// Each result is an [AnchorResolution]:
+  ///
+  /// - [AnchorStatus.exact]: the saved positions still match the quoted
+  ///   text. An anchor made with [TextAnchor.fromQuote] has no positions and
+  ///   skips this check.
+  /// - [AnchorStatus.relocated]: the text was found somewhere else; the
+  ///   anchor's `href`, `spineIndex` and `progression` are hints, and the
+  ///   quote's prefix and suffix decide between places.
+  /// - [AnchorStatus.ambiguous]: more than one place matches and the
+  ///   context does not decide; the result is the place closest to the
+  ///   hints.
+  /// - [AnchorStatus.notFound]: the text was not found.
+  ///
+  /// The quote matches across paragraphs and over inline images, ignoring
+  /// extra spaces, soft hyphens and the difference between composed and
+  /// decomposed accents; when it is not found as written, case and accents
+  /// are ignored too (that match counts less than one that keeps them).
+  ///
+  /// The search goes in steps. The hint chapter is the one whose href is
+  /// the anchor's `href` or, failing that, the anchor's `spineIndex` (an
+  /// index outside the book is no hint). First the hint chapter (where the
+  /// saved positions are checked), then the chapters up to two before and
+  /// after it, then the rest of the book; an anchor without a hint chapter
+  /// is searched in the whole book at once. The search for an anchor stops
+  /// at the first step that finds the text: a quote found only once in the
+  /// hint chapter is [AnchorStatus.relocated] there even if the same text
+  /// also appears in another chapter.
+  ///
+  /// A chapter that cannot be read, or a request lost in a non-fatal worker
+  /// crash, counts as not found for that chapter (the anchor can still be
+  /// found elsewhere; otherwise it is [AnchorStatus.notFound]).
+  ///
+  /// Results arrive as each step ends, **not** in the order of [anchors]:
+  /// use [AnchorResolution.anchor] to tell which anchor each one belongs
+  /// to. The positions carry the chapter href. The stream closes after the
+  /// last anchor, right away for an empty [anchors]. The work starts when
+  /// the stream is listened to, and cancelling the subscription removes the
+  /// pending requests from the worker.
+  ///
+  /// - No open book or a disposed controller: the stream fails with
+  ///   [BookClosedException]; with a failed reader, with the reader's error.
+  /// - Book closed or controller disposed while the stream runs: the stream
+  ///   fails with [BookClosedException] and closes.
+  /// - Fatal worker failure: the stream fails with the worker error and
+  ///   closes.
+  Stream<AnchorResolution> resolveAnchors(Iterable<TextAnchor> anchors) {
+    final b = _book;
+    final error = _unavailable(b);
+    if (error != null) return Stream.error(error);
+    return resolveAnchorsWith(
+      source: b!.source,
+      spineHrefs: [for (final item in b.book.spine.items) item.item.path],
+      anchors: anchors,
+      closed: b.closed.future,
+    );
   }
 
   // ------------------------------------------------------------ fala

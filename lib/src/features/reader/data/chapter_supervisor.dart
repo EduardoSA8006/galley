@@ -21,6 +21,7 @@ import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -136,6 +137,11 @@ abstract class SupervisedChapterSource implements ChapterSource {
   /// é descartada.
   final Set<int> _liveSearches = {};
   int _nextSearchToken = 1;
+
+  /// Lotes de citações vivos (o `token` de cada): a resposta de um lote
+  /// cancelado é descartada.
+  final Set<int> _liveQuotes = {};
+  int _nextQuoteToken = 1;
 
   int _nextEpoch = 1;
 
@@ -441,6 +447,112 @@ abstract class SupervisedChapterSource implements ChapterSource {
   }
 
   @override
+  Stream<ChapterQuoteResult> matchQuotes(Map<int, List<QuoteQuery>> bySpine) {
+    final token = _nextQuoteToken++;
+    final jobs = <_Job>[];
+    var closed = false;
+    void forget() {
+      closed = true;
+      _liveQuotes.remove(token);
+    }
+
+    final out = StreamController<ChapterQuoteResult>(
+      onCancel: () {
+        // O assinante desistiu: os pedidos ainda na fila saem dela, e a
+        // resposta do em execução é descartada pelo `token`.
+        forget();
+        for (final job in jobs) {
+          if (_queues[job.priority.index].remove(job)) {
+            job.fail(const BookClosedException());
+          }
+        }
+      },
+    );
+    final spines = bySpine.keys.toList();
+    if (spines.isEmpty) {
+      forget();
+      unawaited(out.close());
+      return out.stream;
+    }
+    if (_state == _State.disposed || _state == _State.failed) {
+      // Antes dos vazios de fora do spine: o erro vem sozinho.
+      forget();
+      out.addError(
+        _state == _State.disposed ? const BookClosedException() : _fatal(),
+      );
+      unawaited(out.close());
+      return out.stream;
+    }
+    _liveQuotes.add(token);
+    var remaining = spines.length;
+    // Em ordem de chegada: cada resultado traz o seu capítulo.
+    void emit(ChapterQuoteResult result) {
+      if (closed) return;
+      out.add(result);
+      if (--remaining == 0) {
+        forget();
+        unawaited(out.close());
+      }
+    }
+
+    // As consultas copiadas na chamada: o mapa do chamador pode mudar
+    // depois, e o resultado de reserva tem o tamanho do pedido. Uma lista
+    // repetida em vários capítulos (a etapa C da re-ancoragem) é copiada
+    // uma vez só: o custo cresce com as consultas distintas, não com
+    // consultas × capítulos.
+    final copies = Map<List<QuoteQuery>, List<QuoteQuery>>.identity();
+    final requests = [
+      for (final spine in spines)
+        QuoteRequest(
+          spine,
+          copies.putIfAbsent(
+            bySpine[spine]!,
+            () => List.unmodifiable(bySpine[spine]!),
+          ),
+          token,
+        ),
+    ];
+    ChapterQuoteResult empty(QuoteRequest r) => ChapterQuoteResult(
+      spine: r.spine,
+      token: token,
+      matches: List.filled(r.queries.length, null),
+    );
+    // Capítulo fora do spine: sem pedido ao worker, sai vazio (não fatal).
+    final valid = [
+      for (final r in requests)
+        if (r.spine >= 0 && r.spine < _spineLength) r,
+    ];
+    final futures = _submitAll(
+      valid,
+      ChapterPriority.background,
+      // À frente das estatísticas da abertura ainda na fila, como a busca.
+      aheadOf: (job) => job.request is StatsRequest,
+      onQueued: jobs.add,
+    );
+    for (final r in requests) {
+      if (r.spine < 0 || r.spine >= _spineLength) emit(empty(r));
+    }
+    for (final (i, future) in futures.indexed) {
+      final request = valid[i];
+      future.then<void>(
+        (value) => emit(value! as ChapterQuoteResult),
+        onError: (Object e) {
+          if (closed) return;
+          if (_endsBook(e)) {
+            forget();
+            out.addError(e);
+            unawaited(out.close());
+          } else {
+            // Capítulo ilegível, ou pedido perdido numa queda não fatal.
+            emit(empty(request));
+          }
+        },
+      );
+    }
+    return out.stream;
+  }
+
+  @override
   Future<Set<String>> languages(int spine) async =>
       (await _submit(LanguagesRequest(spine), ChapterPriority.target))!
           as Set<String>;
@@ -492,6 +604,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _epochs.clear();
     _readingCache.clear();
     _liveSearches.clear();
+    _liveQuotes.clear();
     try {
       await _channel.close();
     } finally {
@@ -714,6 +827,12 @@ abstract class SupervisedChapterSource implements ChapterSource {
       case SearchRequest(:final token):
         if (!_liveSearches.contains(token)) {
           // Busca cancelada: a resposta em voo é descartada.
+          job.fail(const BookClosedException());
+          return;
+        }
+      case QuoteRequest(:final token):
+        if (!_liveQuotes.contains(token)) {
+          // Lote cancelado: a resposta em voo é descartada.
           job.fail(const BookClosedException());
           return;
         }

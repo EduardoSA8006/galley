@@ -54,4 +54,6 @@ O `open` confere a posição com o livro pelo `href` do capítulo. Se o capítul
 
 `v` é a versão do formato, `spine` o índice do capítulo no spine, `node` um nó da árvore do documento do capítulo e `offset` um deslocamento no texto desse nó, em unidades UTF-16. A posição continua valendo para o mesmo arquivo do livro, qualquer que seja o tamanho da página, a fonte ou o tema. Depois de uma atualização do Galley, veja [Estabilidade da API](stability.md).
 
+Uma posição é exata para um arquivo de livro. Para guardar um destaque ou um lugar que precisa sobreviver a uma edição nova do livro, salve um `TextAnchor` (o texto citado com contexto), que o Galley consegue achar de novo: veja [Re-ancorar marcações](selection-highlights-notes.md#re-ancorar-marcações).
+
 O mesmo tipo serve ao `goTo`, ao `InternalLinkTapped.target` e às pontas de seleções e destaques.

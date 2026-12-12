@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
@@ -65,16 +66,62 @@ void removeHighlight(GalleyController controller, String id) {
 }
 // #enddocregion highlights
 
-// #docregion check
-Future<bool> stillMatches(
-  GalleyController controller,
-  Highlight saved,
-  String savedText,
-) async {
-  final text = await controller.textBetween(saved.start, saved.end);
-  return text == savedText;
+// #docregion reanchor
+Future<String> saveAnchor(GalleyController controller, Highlight h) async {
+  final anchor = await controller.anchorBetween(h.start, h.end);
+  return jsonEncode(anchor.toJson());
 }
-// #enddocregion check
+
+Future<void> restoreHighlights(
+  GalleyController controller,
+  Map<String, String> savedJsonById, // highlight id -> saved anchor JSON
+  Map<String, HighlightStyle> styleById, // the app's own data
+) async {
+  // Two highlights can share the same range, so one anchor can have
+  // several ids.
+  final idsByAnchor = <TextAnchor, List<String>>{};
+  for (final entry in savedJsonById.entries) {
+    final anchor = TextAnchor.fromJson(jsonDecode(entry.value));
+    (idsByAnchor[anchor] ??= []).add(entry.key);
+  }
+  final restored = <Highlight>[];
+  await for (final result in controller.resolveAnchors(idsByAnchor.keys)) {
+    final start = result.start;
+    final end = result.end;
+    // notFound: keep the saved anchor and ask the user what to do.
+    if (start == null || end == null) continue;
+    for (final id in idsByAnchor[result.anchor]!) {
+      restored.add(
+        Highlight(id: id, start: start, end: end, style: styleById[id]!),
+      );
+    }
+  }
+  controller.highlights = restored;
+}
+// #enddocregion reanchor
+
+// #docregion migrate
+Future<TextAnchor?> migrateOffsetHighlight(
+  GalleyController controller, {
+  required String savedText,
+  String before = '',
+  String after = '',
+  int? spineIndex,
+}) async {
+  final found = await controller.resolveAnchor(
+    TextAnchor.fromQuote(
+      TextQuote(savedText, prefix: before, suffix: after),
+      spineIndex: spineIndex,
+    ),
+  );
+  final start = found.start;
+  if (start == null) return null; // notFound
+  // Check `found.status` before saving: `ambiguous` is only the closest of
+  // several places.
+  final end = await controller.positionAfter(start, savedText.length);
+  return controller.anchorBetween(start, end);
+}
+// #enddocregion migrate
 
 StreamSubscription<ReaderEvent> listenToTaps(
   GalleyController controller, {

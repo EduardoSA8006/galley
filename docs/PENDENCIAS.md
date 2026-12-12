@@ -555,8 +555,6 @@ aqui se explica sozinho).
   do spine não faz nada nem diagnostica; `isRepaginating` do `goToTocEntry`
   só conta depois do `nodeOfId`; `_withBook` não confere se o livro mudou
   durante a espera.
-- `DocumentPosition.fromJson` aceita `v: 1.0`; faltam testes de inteiro
-  enorme, `NaN` e spine vazio com `href`.
 - Conversor `DocumentPosition` ↔ EPUB CFI: **não agora**. Só se surgir leitor
   fora do Flutter ou interoperabilidade (Kobo, Readium, Apple Books,
   KOReader). Possível sem perda, porque a posição é exata.
@@ -1018,16 +1016,12 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   paginado ↔ rolagem sem desmontar e `ReadingCache` descartado no `close`.
 - T10: offset além do texto de um nó visível é canonicalizado sem
   diagnóstico.
-- T11: a doc de `Highlight` não diz que início e fim ficam no mesmo item
-  do spine (o fim é cortado) nem que os `id` são únicos.
 - T11: a cobertura de desigualdade muda um campo só por tipo.
 - T12: trocar a lista de marcações com `peek` nulo (logo depois de um
   restyle de métricas) faz as marcações do capítulo piscarem.
 - T12: qualquer `arrived` com marcações repinta todas as páginas visíveis,
   mesmo de capítulo fora da tela.
 - T12: `crossing` roda duas vezes por pintura (baixo e cima).
-- T12: `textBetween` corta ao texto em silêncio (documentar ou
-  diagnosticar).
 - T13: a seleção não é reajustada quando chega um `ReadingText` novo.
 - T13: `engine.selectionColor` notifica durante o `build`.
 - T13: falta teste de troca de tema na sobrevivência da seleção.
@@ -1579,6 +1573,36 @@ Pendências da branch `chore/beta-0.1.0` (spec
 - **Leitor falho não emite:** `reportInteraction` com o livro em
   `ReaderFailed` não emite, a mesma guarda de `showSpoken` (não há leitura a
   marcar como ativa).
+
+### #18
+
+PR 1 (âncoras por texto e re-ancoragem) feito; a interoperabilidade
+(Locator Readium e Web Annotation) fica para o PR 2.
+
+- **Citação longa casada por início e fim:** se o meio de um trecho longo foi
+  editado, a citação inteira não casa. Casar pelo início e pelo fim ficou
+  fora do escopo.
+- **`kana` em NFD × NFC:** a tabela de dobra não trata U+3099/U+309A (sinais
+  combinantes de dakuten e handakuten); `kana` decomposto não casa com o
+  composto.
+- **Fim colado em imagem, U+00AD ou controle:** um casamento que termina logo
+  antes de uma imagem em linha, de um U+00AD ou de um caractere de controle
+  absorve esse item no fim do intervalo.
+- **Teste `timings` do `in_process` sozinho:** falha quando rodado isolado: o
+  `tearDown` do contrato usa `source` antes de ele ser atribuído.
+- **Resposta por capítulo em lotes enormes sem dica:** com cerca de 5000
+  âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
+  de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
+  mudar o protocolo do worker.
+- **Custo por pedido do worker nas âncoras:** um pedido com capítulo de 1 MiB
+  e 500 citações leva ~12–21 ms, contra o limite de 16 ms (context e missing
+  no limite, mix acima; medido com carga 2–10). Capítulo de 16 KiB leva
+  2,5–4,4 ms. O turno visível durante um lote de 500 âncoras fica em 4–11 ms;
+  o lote de 5000 sem dica leva ~11 s, com pico de virada de página de 57–146
+  ms. Próximos passos: medir de novo numa máquina realmente ociosa; se
+  preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
+  e/ou usar formato de resposta compacto (cobre também o item de trava do
+  laço de eventos acima).
 
 ## Landing page (2026-12-09)
 

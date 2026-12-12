@@ -74,6 +74,178 @@ List<(int, int)> _offsets(List<ChapterMatch> ms) => [
 ];
 
 void main() {
+  group('modo citação', () {
+    NormalizedText quoteNorm(
+      ReadingText t, {
+      bool foldCase = true,
+      bool foldDiacritics = true,
+    }) => normalizeForQuote(
+      t.text,
+      kFoldTable,
+      foldCase: foldCase,
+      foldDiacritics: foldDiacritics,
+    );
+
+    String q(String s, {bool foldCase = true, bool foldDiacritics = true}) =>
+        normalizeQuote(
+          s,
+          kFoldTable,
+          foldCase: foldCase,
+          foldDiacritics: foldDiacritics,
+        );
+
+    test('casa através de parágrafos', () {
+      final t = _rt('<p>fim do um.</p><p>Começo do dois</p>').text;
+      final n = quoteNorm(t);
+      final query = q('um.\nComeço');
+      expect(query, 'um. comeco');
+      final at = n.text.indexOf(query);
+      expect(at, greaterThanOrEqualTo(0));
+      final start = n.originalStart(at);
+      final end = n.originalEnd(at + query.length);
+      expect(t.text.substring(start, end), 'um.\nComeço');
+      // Contraprova: o modo de busca separa os blocos com U+0000.
+      expect(_norm(t).text.contains(query), isFalse);
+    });
+
+    test('imagem em linha some', () {
+      String of(String body) => quoteNorm(_rt(body).text).text.trim();
+      expect(of('<p>a<img src="x.png" alt=""/>b</p>'), 'ab');
+      expect(of('<p>a <img src="x.png" alt=""/> b</p>'), 'a b');
+      expect(of('<p>x</p><img src="x.png" alt=""/><p>y</p>'), 'x y');
+      // O intervalo original de um casamento através da imagem a inclui.
+      const raw = 'a\uFFFCb';
+      final n = normalizeForQuote(
+        raw,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'ab');
+      expect(n.originalStart(0), 0);
+      final end = n.originalEnd(2);
+      expect(end, 3);
+      expect(raw.substring(n.originalStart(0), end), 'a\uFFFCb');
+    });
+
+    test('NFD no texto × NFC na citação: casa com e sem dobra', () {
+      const nfdText = 'cafe\u0301 quente';
+      const nfcQuery = 'caf\u00E9';
+      final folded = normalizeForQuote(
+        nfdText,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      final foldedQuery = q(nfcQuery);
+      expect(foldedQuery, 'cafe');
+      final at = folded.text.indexOf(foldedQuery);
+      expect(at, 0);
+      expect(
+        nfdText.substring(
+          folded.originalStart(at),
+          folded.originalEnd(at + foldedQuery.length),
+        ),
+        'cafe\u0301',
+      );
+      final raw = normalizeForQuote(
+        nfdText,
+        kFoldTable,
+        foldCase: false,
+        foldDiacritics: false,
+      );
+      // Sem dobra a tabela ainda decompõe `é` em `e` + U+0301 nos dois lados,
+      // então NFD × NFC casa também (comportamento atual, desejável).
+      final rawQuery = q(nfcQuery, foldCase: false, foldDiacritics: false);
+      expect(rawQuery, 'cafe\u0301');
+      expect(raw.text.indexOf(rawQuery), 0);
+    });
+
+    test('mapa com expansão, marca e hífen finais e par substituto', () {
+      // ß → ss; 😀 é par substituto; U+0301 (marca) e U+00AD no fim do trecho.
+      const text = 'A\u00DF\u{1F600}e\u0301\u00AD!';
+      final n = normalizeForQuote(
+        text,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      expect(n.text, 'ass\u{1F600}e!');
+      const query = 'ss\u{1F600}e';
+      final at = n.text.indexOf(query);
+      expect(at, 1);
+      expect(n.originalStart(at), 1);
+      final end = n.originalEnd(at + query.length);
+      expect(end, 7);
+      expect(text.substring(1, end), '\u00DF\u{1F600}e\u0301\u00AD');
+      // Fim no meio da expansão cobre o ß inteiro.
+      expect(n.originalEnd(2), 2);
+      // Início no segundo `s` da expansão volta ao ß.
+      expect(n.originalStart(2), 1);
+    });
+
+    test('U+00AD e controles na citação', () {
+      for (final fold in [false, true]) {
+        expect(
+          q('in\u00ADcrível\u0007', foldDiacritics: fold),
+          q('incrível', foldDiacritics: fold),
+        );
+      }
+      expect(q('in\u00ADcrível\u0007'), 'incrivel');
+    });
+
+    test('U+00AD e controle no capítulo casam a citação limpa', () {
+      final t = _rt('<p>in\u00ADcrível\u0080 sim</p>').text;
+      final n = quoteNorm(t);
+      expect(n.text.contains(q('incrível sim')), isTrue);
+      expect(n.toOriginal.last, t.text.length);
+    });
+
+    test('mapa continua não decrescente nos descartados', () {
+      const raw = 'a\u00AD\u0007 \n \uFFFCb';
+      final n = normalizeForQuote(
+        raw,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      for (var i = 1; i < n.toOriginal.length; i++) {
+        expect(n.toOriginal[i], greaterThanOrEqualTo(n.toOriginal[i - 1]));
+      }
+      expect(n.text, 'a b');
+      expect(n.toOriginal.last, raw.length);
+      expect(raw.substring(n.originalStart(2)), 'b');
+      expect(raw.substring(n.originalStart(0), n.originalEnd(3)), raw);
+    });
+
+    test('brancos colapsam', () {
+      expect(q('a \n\t b'), 'a b');
+      expect(q('  a b  '), 'a b');
+    });
+
+    test('kana NFD × NFC: limite da tabela de dobra', () {
+      // A tabela não decompõe が nem remove U+3099: NFD e NFC do kana só
+      // casam se a citação vier na mesma forma do texto, com ou sem dobra.
+      final t = _rt('<p>\u304B\u3099</p>').text; // か + dakuten (NFD)
+      for (final fold in [false, true]) {
+        final n = quoteNorm(t, foldDiacritics: fold);
+        expect(n.text.contains(q('\u304C', foldDiacritics: fold)), isFalse);
+        expect(
+          n.text.contains(q('\u304B\u3099', foldDiacritics: fold)),
+          isTrue,
+        );
+      }
+    });
+
+    test('vizinhos: busca mantém U+0000 no bloco e U+FFFC', () {
+      final t = _rt('<p>um.</p><p>Começo</p>').text;
+      expect(_norm(t).text, contains('\u0000'));
+      final img = _rt('<p>a<img src="x.png" alt=""/>b</p>').text;
+      expect(_norm(img).text, contains('\uFFFC'));
+      expect(_search('<p>um.</p><p>Começo</p>', 'um. Começo'), isEmpty);
+    });
+  });
+
   group('mapa', () {
     test('straße expande e o mapa repete a origem do ß', () {
       final n = normalizeForSearch(

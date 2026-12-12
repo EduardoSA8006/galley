@@ -9,6 +9,7 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
@@ -191,6 +192,23 @@ final class SearchRequest extends WorkerRequest {
   final int limit;
 }
 
+/// `quotes`: o casamento das citações [queries] no capítulo [spine]. A
+/// resposta é um `ChapterQuoteResult` com o [token] ecoado (a supervisão
+/// descarta a de um lote cancelado).
+final class QuoteRequest extends WorkerRequest {
+  /// Cria o pedido.
+  const QuoteRequest(this.spine, this.queries, this.token);
+
+  /// Item do spine.
+  final int spine;
+
+  /// As consultas do capítulo, na ordem do resultado.
+  final List<QuoteQuery> queries;
+
+  /// O lote do raiz a que o pedido pertence.
+  final int token;
+}
+
 /// `restyle`.
 final class RestyleRequest extends WorkerRequest {
   /// Cria o pedido.
@@ -368,6 +386,8 @@ final class ChapterWorkerCore {
       :final limit,
     ) =>
       _pipeline.search(spine, query, options, limit: limit, token: token),
+    QuoteRequest(:final spine, :final queries, :final token) =>
+      _pipeline.matchQuotes(spine, queries, token: token),
   };
 
   /// Fecha o livro, se é do worker.

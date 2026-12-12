@@ -6,6 +6,11 @@
 * `showSpoken` with an `end` before `start` (also in an earlier chapter) draws nothing.
 * New `contentFingerprint` on `EpubBook` and `EpubInfo`: a content fingerprint of the edition (16 hex digits) to key saved positions and caches. It survives repacking the `.epub`, is cheap to compute and is an optional key in the `readInfo` JSON v1.
 * New `EpubMetadata.releaseIdentifier`: the identifier plus modification date (`uid@dcterms:modified`) declared by the publisher.
+* New text anchors, so saved highlights and notes can follow the text when the book changes (another edition, a corrected file): `TextQuote`, `TextAnchor` (JSON v1 with `toJson`/`fromJson` and `TextAnchor.fromQuote`), `AnchorStatus` and `AnchorResolution`.
+* New `GalleyController.anchorBetween` (builds an anchor from two positions), `resolveAnchor` and `resolveAnchors` (find anchors again in the open book, in the background, with `exact`, `relocated`, `ambiguous` and `notFound` results). A whitespace-only range throws `ArgumentError`.
+* New `GalleyController.positionAfter(start, length)`: the position a number of characters after another, to turn "position plus length" into a range.
+* `textBetween` now reports a `reading.positionOutOfText` warning when it moves an end that falls on hidden content or past the end of the chapter, instead of moving it silently.
+* `DocumentPosition.fromJson` now rejects a non-integer `v` (such as `1.0`).
 * Fixed: embedded fonts of different books that share an identifier (or have none) no longer collide.
 
 ## 0.1.0

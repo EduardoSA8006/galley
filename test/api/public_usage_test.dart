@@ -368,6 +368,43 @@ void main() {
     expect(excerpt, hasLength(3));
     expect('palavra', contains(excerpt!.trim()));
 
+    // Âncora do trecho e a posição n caracteres adiante.
+    final after = (await tester.runAsync(
+      () => controller.positionAfter(start, 3),
+    ))!;
+    expect(
+      await tester.runAsync(() => controller.textBetween(start, after)),
+      excerpt,
+    );
+    final anchor = (await tester.runAsync(
+      () => controller.anchorBetween(after, start),
+    ))!;
+    expect(anchor.quote.exact, excerpt);
+    expect(anchor.start, start);
+    expect(anchor.end, after);
+    expect(anchor.href, isNotNull);
+    expect(anchor.start!.href, anchor.href);
+    expect(anchor.progression, inInclusiveRange(0, 1));
+
+    // Re-ancoragem: a mesma edição confere as posições; o fluxo traz a
+    // âncora de cada resultado.
+    AnchorResolution? resolution;
+    unawaited(controller.resolveAnchor(anchor).then((r) => resolution = r));
+    await until(() => resolution != null);
+    expect(resolution!.status, AnchorStatus.exact);
+    expect(resolution!.anchor, anchor);
+    expect(resolution!.start, anchor.start);
+    final Stream<AnchorResolution> stream = controller.resolveAnchors([
+      anchor,
+      TextAnchor.fromQuote(TextQuote(excerpt), spineIndex: start.spineIndex),
+    ]);
+    final all = <AnchorResolution>[];
+    var finished = false;
+    stream.listen(all.add, onDone: () => finished = true);
+    await until(() => finished);
+    expect(all, hasLength(2));
+    expect(all.map((r) => r.status), contains(AnchorStatus.exact));
+
     // Seleção pelo app (com os gestos desligados): texto e âncora.
     final selection = controller.selection;
     expect(selection, isA<ValueListenable<ReaderSelection?>>());
@@ -711,5 +748,32 @@ void main() {
       ),
       item,
     );
+  });
+
+  test('âncoras: tipos públicos', () {
+    final quote = TextQuote('alvo', prefix: 'antes ', suffix: ' depois');
+    final anchor = TextAnchor(
+      start: const DocumentPosition(1, 2, 3, href: 'c1.xhtml'),
+      end: const DocumentPosition(1, 2, 7),
+      quote: quote,
+      progression: 0.5,
+    );
+    final loose = TextAnchor.fromQuote(quote, spineIndex: 1);
+    for (final a in [anchor, loose]) {
+      expect(TextAnchor.fromJson(jsonDecode(jsonEncode(a.toJson()))), a);
+    }
+    expect(anchor.href, 'c1.xhtml');
+    final found = AnchorResolution(
+      anchor: anchor,
+      status: AnchorStatus.exact,
+      start: anchor.start,
+      end: anchor.end,
+    );
+    expect(found.status, AnchorStatus.exact);
+    expect(
+      AnchorResolution(anchor: loose, status: AnchorStatus.notFound).start,
+      isNull,
+    );
+    expect(AnchorStatus.values, hasLength(4));
   });
 }
