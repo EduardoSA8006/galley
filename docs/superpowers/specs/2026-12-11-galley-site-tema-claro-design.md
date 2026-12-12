@@ -23,3 +23,14 @@ O site (landing, guias de `/docs/` e 404) abre sempre no tema claro, que combina
 
 ## Publicação
 Com a esteira, o site só vai ao ar no lançamento ou por disparo manual do `site.yml` com ref já na `main`.
+
+## Adendo (2026-12-11): blocos de código com Shiki e moldura de IDE
+
+Pedido do usuário: melhorar a aparência dos blocos de código da documentação.
+
+- **Realce com Shiki na geração** (decisão do usuário, entre Shiki na geração, pacote Dart `highlighting` e realce no navegador). O gerador `tool/site` chama o Shiki por Node e grava o HTML já colorido: zero JS de realce no navegador, sem piscar. Node entra só nas ferramentas do site (local e CI do `site.yml`/job `docs`), com versão e lockfile fixados; o pacote `galley` não muda.
+- **Tema duplo do Shiki** (um tema claro e um escuro, por variáveis CSS) amarrado ao `data-theme` do site: o código troca de cores junto com o botão de tema. Temas escolhidos para combinar com a paleta (azuis do Flutter / azul-marinho) e com contraste AA.
+- **Moldura de aba de IDE**: cada bloco ganha uma barra superior com uma aba. A aba mostra o nome do arquivo quando a cerca informar (` ```dart title="main.dart" `) e, se não, o nome da linguagem (Dart, YAML, Shell…). Fundo do bloco e da barra coerentes com cada tema.
+- **Copiar no canto**: ícone de copiar no canto direito da barra, reaproveitando o `copy.js` existente; troca para um ícone de confirmação e anuncia "Copiado"/"Copied" por região `aria-live`; acessível por teclado; sem JS o botão não aparece. Copia o código sem a numeração ou marcações.
+- Vale para os guias de `/docs/` e para os blocos de código da landing que usam o mesmo componente.
+- Lighthouse 100 e contraste AA continuam obrigatórios; detector e crítica da impeccable sobre o resultado.
