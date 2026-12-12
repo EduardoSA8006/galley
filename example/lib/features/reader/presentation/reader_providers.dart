@@ -133,7 +133,8 @@ class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
 /// a falha do [bookProvider] chega aqui sem novas tentativas.
 ///
 /// Abre o livro na posição salva, repassa as configurações (preferências e
-/// layout novos a cada mudança) e salva a posição em cada `PageChanged`.
+/// layout novos a cada mudança) e salva a posição em cada `PositionSettled`
+/// (nunca no `PageChanged`, que também sai na abertura).
 final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref,
 ) async {
@@ -147,7 +148,7 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
     preferences: settings.toPreferences(),
   );
   final events = controller.events.listen((event) {
-    if (event is PageChanged) {
+    if (event is PositionSettled) {
       ref
           .read(savedPositionProvider.notifier)
           .save(BookRepository.sampleId, event.position);

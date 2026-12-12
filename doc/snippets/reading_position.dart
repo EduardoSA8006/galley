@@ -1,16 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:galley/galley.dart';
 
 StreamSubscription<ReaderEvent> savePosition(
   GalleyController controller,
-  void Function(String json) store,
+  EpubBook book,
+  void Function(String fingerprint, String positionJson, double progress) store,
 ) {
   // #docregion save
   final subscription = controller.events.listen((event) {
-    if (event case PageChanged(:final position)) {
-      store(jsonEncode(position.toJson()));
+    if (event case PositionSettled(:final position, :final progress)) {
+      store(book.contentFingerprint, jsonEncode(position.toJson()), progress);
     }
   });
   // #enddocregion save
@@ -19,19 +21,42 @@ StreamSubscription<ReaderEvent> savePosition(
 
 String? currentPosition(GalleyController controller) {
   // #docregion current
-  final position = controller.value.position;
+  final position = controller.value.resumePosition;
   return position == null ? null : jsonEncode(position.toJson());
   // #enddocregion current
+}
+
+AppLifecycleListener savePositionOnPause(
+  GalleyController controller,
+  EpubBook book,
+  void Function(String fingerprint, String positionJson, double progress) store,
+) {
+  // #docregion flush
+  void save() {
+    final state = controller.value;
+    final position = state.resumePosition;
+    if (position != null) {
+      store(
+        book.contentFingerprint,
+        jsonEncode(position.toJson()),
+        state.progress,
+      );
+    }
+  }
+
+  return AppLifecycleListener(onPause: save, onHide: save);
+  // #enddocregion flush
 }
 
 Future<void> restorePosition(
   GalleyController controller,
   EpubBook book,
   String? saved,
+  String? savedFingerprint,
 ) async {
   // #docregion restore
   DocumentPosition? position;
-  if (saved != null) {
+  if (saved != null && savedFingerprint == book.contentFingerprint) {
     try {
       position = DocumentPosition.fromJson(jsonDecode(saved));
     } on FormatException {

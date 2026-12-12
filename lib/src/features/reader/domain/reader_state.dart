@@ -178,8 +178,12 @@ final class ReaderChapter {
 /// `ReaderEvent`.
 ///
 /// - [position]: the start of the page (or view) on screen, always with an
-///   `href` (in scroll mode, the top of the viewport).
-/// - [resumePosition]: the position to save to resume reading here.
+///   `href` (in scroll mode, the top of the viewport). It is for display.
+/// - [resumePosition]: the place to resume reading: the requested position until
+///   the user moves, then the start of the page (scroll: the top of the
+///   screen); it stays put across repagination. Save `resumePosition` to
+///   resume reading (when `PositionSettled` is emitted, and on pause);
+///   `position` is for display.
 /// - [page]: the page number to display, 1-based ("page X of Y");
 ///   [pageIsEstimate] is `!layoutComplete`.
 /// - [pagesLeftInChapter]: exact once the chapter is fully laid out;

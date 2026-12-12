@@ -795,9 +795,10 @@ aqui se explica sozinho).
   - A descrição pública (README e `description` do `pubspec`) só muda quando
     o segundo formato existir; até lá continua "EPUB".
 - O Galley não persiste a posição: entrega `DocumentPosition` (JSON v1,
-  independente do layout) e o app salva. Recomendação ao readlivra: `bookId`
-  + `contentFingerprint` (hash do arquivo opcional) + JSON da posição
-  + `progress` + `updatedAt`/`deviceId`;
+  independente do layout) e o app salva. Recomendação ao readlivra: gravar no
+  `PositionSettled` e no `paused` do ciclo de vida, com `resumePosition` (não
+  `position`, que é para exibir); `bookId` + `contentFingerprint` (hash do
+  arquivo opcional) + JSON da posição + `progress` + `updatedAt`/`deviceId`;
   marcações do SP7 = par de posições + `contentFingerprint` + trecho de texto
   (revisto em 2026-12-10, #17: antes era `fileHash`).
 - A impressão `galley-cf1` depende das regras do parser do manifesto (id duplicado fica com o primeiro, href sem resolução sai, fallback sem caixa): mudar essas regras muda a impressão e exige um formato novo (`galley-cf2`).
@@ -1604,6 +1605,18 @@ Annotation, `@experimental`) feitos.
   preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
   e/ou usar formato de resposta compacto (cobre também o item de trava do
   laço de eventos acima).
+
+### #16
+
+- **Salto no meio de uma rolagem do usuário:** um `goTo`/sumário que pousa
+  durante uma rolagem ativa pula a pausa de 200 ms (ainda sai um só
+  `PositionSettled`).
+- **Sem teste na rolagem para `PositionSettled(accessibility)`:** a origem
+  `accessibility` só é testada no modo paginado.
+- **Decisões de não fazer:** sem `ReadingSnapshot`/`snapshot()`, sem
+  `progressIsStale`, sem `settleDelay` configurável, sem `open(book, from:)` e
+  sem reemitir o `PositionSettled` quando só o progresso muda (a repaginação
+  em segundo plano não emite).
 
 ## Landing page (2026-12-09)
 

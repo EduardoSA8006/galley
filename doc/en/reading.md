@@ -150,7 +150,7 @@ Widget statusView(
 
 ## Page events
 
-`controller.events` delivers a `PageChanged` for each new page, with its `origin`: `gesture`, `program`, `accessibility`, `restore` or `speech`. `ReaderInteraction` is a reading activity signal: its `kind` is `tap`, `drag`, `scroll`, `accessibility`, `select`, `speech` or `key`. An app can use it to know the reader is still active.
+`controller.events` delivers a `PageChanged` for each new page, with its `origin`: `gesture`, `program`, `accessibility`, `restore` or `speech`. `PositionSettled` arrives when the reading position comes to rest, and is the event to save the position on (see [Reading position](reading-position.md#save)). `ReaderInteraction` is a reading activity signal: its `kind` is `tap`, `drag`, `scroll`, `accessibility`, `select`, `speech` or `key`. An app can use it to know the reader is still active.
 
 <!-- snippet: reading.dart#page-events -->
 ```dart
