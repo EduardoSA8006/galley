@@ -1328,13 +1328,11 @@ Tamanho na entrada da 7a: ~185 mil linhas de Dart, das quais ~47 mil de
 código escrito à mão em `lib/` (fora tabelas de hifenização, linhas em
 branco e comentários).
 
-- **`layout/domain/block_layout.dart` (~7 mil linhas):** separar as
-  responsabilidades (blocos, floats, margens, listas, fragmentação). É o
-  caminho quente onde está o custo de instruções da 7a.
-- **Dividir `block_layout.dart` em `part` files (depois da 0.2.0):**
-  `lib/src/features/layout/domain/block_layout.dart` tem ~254 KB e 7.133
-  linhas; só a classe `FlowLayouter` tem ~6,3 mil. Separar por assunto
-  (floats, tabelas, parágrafos, quebras...) em arquivos `part` com extensões
+- **Dividir `layout/domain/block_layout.dart` (depois da 0.2.0):** o arquivo
+  tem ~254 KB e 7.133 linhas (só a classe `FlowLayouter` tem ~6,3 mil) e é o
+  caminho quente onde está o custo de instruções da 7a. Separar as
+  responsabilidades por assunto (blocos, floats, margens, listas, tabelas,
+  parágrafos, fragmentação, quebras) em arquivos `part` com extensões
   privadas. Reorganização pura, sem mudança de comportamento, validada pelo
   gate de instruções do benchmark. Decidido pelo mantenedor: fazer depois da
   0.2.0.
@@ -1618,8 +1616,11 @@ Annotation, `@experimental`) feitos.
 - **Salto no meio de uma rolagem do usuário:** um `goTo`/sumário que pousa
   durante uma rolagem ativa pula a pausa de 200 ms (ainda sai um só
   `PositionSettled`).
-- **Sem teste na rolagem para `PositionSettled(accessibility)`:** a origem
-  `accessibility` só é testada no modo paginado.
+- **Janela de um quadro no modo paginado:** depois de um `goTo` na mesma
+  página (âncora Y, ainda não assentada), `next()` e `previous()` antes de a
+  vista assentar (ela chama `viewSettled` no quadro seguinte) devolvem a
+  âncora a X (a posição assentada), não a Y. Documentada em
+  `reader_session.dart`; aceita por ser de um quadro.
 - **Decisões de não fazer:** sem `ReadingSnapshot`/`snapshot()`, sem
   `progressIsStale`, sem `settleDelay` configurável, sem `open(book, from:)` e
   sem reemitir o `PositionSettled` quando só o progresso muda (a repaginação
