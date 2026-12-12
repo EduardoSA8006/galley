@@ -6,7 +6,12 @@ library;
 
 export 'src/cli.dart' show runSite;
 export 'src/code_frame.dart'
-    show CodeFrameChrome, codeFrame, frameCodeBlocks, languageName;
+    show
+        CodeFrameChrome,
+        codeFrame,
+        codeFrameSprite,
+        frameCodeBlocks,
+        languageName;
 export 'src/highlight.dart'
     show
         CodeBlock,

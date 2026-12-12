@@ -3,7 +3,8 @@
 // texto selecionável, nenhum botão aparece e a dica (só CSS) segue valendo.
 // Os botões de copiar já vêm no HTML, escondidos (comandos da landing e a
 // barra da moldura de cada bloco de código); com a área de transferência,
-// aparecem e copiam só o texto do alvo (o <code>, sem a aba).
+// aparecem e copiam só o texto do alvo (o <code>, sem a aba), tirando só a
+// quebra de linha final (a indentação da primeira linha fica).
 // Os textos vêm do HTML, na língua da página: o botão troca o ícone de copiar
 // pelo de certo (data-copied) e a dica pelo rótulo de copiado por dois
 // segundos, e a região de status o anuncia. O nome do botão (aria-label) não
@@ -100,7 +101,7 @@
     if (!source) return;
     button.hidden = false;
     button.addEventListener('click', function () {
-      navigator.clipboard.writeText(source.textContent.trim()).then(function () {
+      navigator.clipboard.writeText(source.textContent.replace(/\n$/, '')).then(function () {
         button.dataset.copied = 'true';
         button.dataset.tip = button.dataset.copiedLabel;
         if (status) status.textContent = button.dataset.copiedLabel;

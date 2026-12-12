@@ -80,8 +80,6 @@ void main() {
       // O bloco sem linguagem não vai ao realçador (F17).
       expect([for (final b in calls.single) b.lang], ['dart', 'yaml']);
       expect(calls.single[0].code, 'final a = 1;\n');
-      expect(calls.single[0].title, isNull);
-      expect(calls.single[1].title, 'pubspec.yaml');
       expect(
         html,
         contains(
@@ -468,11 +466,85 @@ texto puro
         tabs(frameCodeBlocks(guide(markdown), chromeOf('pt-BR'))).last,
         'Texto',
       );
-      expect(languageName('bash', textLabel: 'Text'), 'Shell');
+      expect(languageName('zsh', textLabel: 'Text'), 'Shell');
       expect(languageName('shell', textLabel: 'Text'), 'Shell');
       expect(languageName('dart', textLabel: 'Text'), 'Dart');
       expect(languageName('txt', textLabel: 'Texto'), 'Texto');
       expect(languageName('kotlin', textLabel: 'Text'), 'Kotlin');
+      expect(languageName('inventada', textLabel: 'Text'), 'Inventada');
+    });
+
+    test('nomes de exibição das linguagens comuns do Shiki', () {
+      const names = {
+        'toml': 'TOML',
+        'sql': 'SQL',
+        'php': 'PHP',
+        'jsx': 'JSX',
+        'tsx': 'TSX',
+        'rust': 'Rust',
+        'rs': 'Rust',
+        'kotlin': 'Kotlin',
+        'kt': 'Kotlin',
+        'swift': 'Swift',
+        'java': 'Java',
+        'c': 'C',
+        'cpp': 'C++',
+        'csharp': 'C#',
+        'cs': 'C#',
+        'go': 'Go',
+        'python': 'Python',
+        'py': 'Python',
+        'ruby': 'Ruby',
+        'rb': 'Ruby',
+        'html': 'HTML',
+        'css': 'CSS',
+        'xml': 'XML',
+        'bash': 'Bash',
+        'powershell': 'PowerShell',
+        'ps1': 'PowerShell',
+        'markdown': 'Markdown',
+        'md': 'Markdown',
+        'gradle': 'Gradle',
+        'groovy': 'Groovy',
+      };
+      for (final MapEntry(:key, :value) in names.entries) {
+        expect(languageName(key, textLabel: 'Text'), value, reason: key);
+      }
+    });
+
+    test('ícones uma vez por página: sprite e <use> em cada quadro', () {
+      final html = frameCodeBlocks(
+        guide('```dart\na\n```\n\n```dart\nb\n```\n\n```sh\nc\n```\n'),
+        chromeOf('en'),
+      );
+      expect('class="code-frame"'.allMatches(html), hasLength(3));
+      for (final name in ['copy', 'check']) {
+        expect('<symbol id="i-$name"'.allMatches(html), hasLength(1));
+        expect('<use href="#i-$name"/>'.allMatches(html), hasLength(3));
+        // O desenho só no símbolo, não em cada botão.
+        expect('class="icon icon-$name"'.allMatches(html), hasLength(3));
+      }
+      expect(
+        '<path'.allMatches(html),
+        hasLength(
+          '<path'.allMatches(icons['icon_copy']! + icons['icon_check']!).length,
+        ),
+      );
+      final sprite = RegExp(r'<svg class="icon-sprite"[^>]*>[\s\S]*?</svg>')
+          .firstMatch(html)![0]!;
+      expect(sprite, contains('aria-hidden="true"'));
+      // Sem ocupar espaço: o atributo hidden não esconde <svg> no Chrome.
+      expect(sprite, contains('width="0" height="0"'));
+      expect(html.indexOf(sprite), lessThan(html.indexOf('code-frame')));
+      for (final m in RegExp(
+        r'<svg class="icon icon-[^>]*>',
+      ).allMatches(html)) {
+        expect(m[0], contains('aria-hidden="true"'));
+        expect(m[0], contains('focusable="false"'));
+        expect(m[0], contains('stroke="currentColor"'));
+      }
+      // Página sem bloco: sem sprite.
+      expect(frameCodeBlocks('<p>x</p>', chromeOf('en')), '<p>x</p>');
     });
 
     test('o título malicioso é escapado', () {
@@ -504,8 +576,8 @@ texto puro
           'aria-label="Copy code" data-tip="Copy code">',
         ),
       );
-      expect(frame, contains('icon-copy'));
-      expect(frame, contains('icon-check'));
+      expect(frame, contains('<use href="#i-copy"/>'));
+      expect(frame, contains('<use href="#i-check"/>'));
       expect(
         frame,
         endsWith(
@@ -596,6 +668,16 @@ texto puro
     });
   });
 
+  test('um parser só de bloco de código para realce e moldura', () {
+    for (final name in ['highlight.dart', 'code_frame.dart']) {
+      final source = File('${_realRepo.path}/tool/site/lib/src/$name')
+          .readAsStringSync();
+      expect(source, isNot(contains('<pre((?:')), reason: name);
+      expect(source, isNot(contains('data-metadata="')), reason: name);
+      expect(source, isNot(contains('&quot;')), reason: name);
+    }
+  });
+
   group('copy.js', () {
     final js = File(
       '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
@@ -616,7 +698,7 @@ function run(withClipboard) {
   const copied = [];
   const handlers = {};
   const status = { textContent: '' };
-  const code = { textContent: 'final a = 1;\nprint(a);\n' };
+  const code = { textContent: '  final a = 1;\nprint(a);\n\n' };
   const bar = { querySelector: (q) => (q === '.copy-status' ? status : null) };
   const button = {
     hidden: true,
@@ -654,7 +736,8 @@ console.log(JSON.stringify([run(true), run(false)]));
         expect(result.exitCode, 0, reason: '${result.stderr}');
         expect(
           (result.stdout as String).trim(),
-          r'[[false,["final a = 1;\nprint(a);"],"true","Copied"],'
+          // Só uma quebra de linha final sai; a indentação da 1ª linha fica.
+          r'[[false,["  final a = 1;\nprint(a);\n"],"true","Copied"],'
           '[true,[],null,""]]',
         );
       },
@@ -663,6 +746,72 @@ console.log(JSON.stringify([run(true), run(false)]));
           : 'sem node',
     );
   });
+
+  test(
+    'integração: o copy.js copia do HTML real do Shiki o código exato',
+    () async {
+      const source =
+          '  // indentado na 1ª linha\n'
+          'final a = 1 < 2 && "x" == \'y\';\n'
+          '\tprint(a);';
+      final strings = readLandingStrings(_realRepo);
+      final framed = frameCodeBlocks(
+        '<pre><code class="language-dart">'
+        '${const HtmlEscape(HtmlEscapeMode.element).convert('$source\n')}'
+        '</code></pre>',
+        codeFrameChrome({
+          ...siteValues(strings, 'en', '0'),
+          ...iconValues(_realRepo),
+        }),
+      );
+      final html = await highlightHtml(framed, nodeHighlighter(_realRepo.path));
+      final inner = RegExp(r'<code [^>]*id="code-1">([\s\S]*?)</code>')
+          .firstMatch(html)![1]!;
+      expect(inner, contains('--shiki-light:'));
+      final js = File(
+        '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+      ).readAsStringSync();
+      // textContent do <code>: o texto dos nós (tags fora, entidades
+      // decodificadas), como o navegador o dá.
+      const harness = r'''
+const inner = process.argv[2];
+const text = inner.replace(/<[^>]*>/g, '')
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#([0-9]+);/g, (_, d) => String.fromCodePoint(+d))
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const copied = [];
+const handlers = {};
+const button = {
+  hidden: true,
+  dataset: { copyTarget: 'code-1', copiedLabel: 'Copied', tip: 'Copy code' },
+  parentElement: { querySelector: () => null },
+  addEventListener: (t, f) => { handlers[t] = f; },
+};
+global.document = {
+  documentElement: { classList: { add() {}, remove() {} } },
+  addEventListener() {},
+  querySelector: () => null,
+  activeElement: null,
+  body: { dataset: {}, classList: { contains: () => false } },
+  getElementById: (id) => (id === 'code-1' ? { textContent: text } : null),
+  querySelectorAll: (q) => (q === 'button[data-copy-target]' ? [button] : []),
+};
+global.window = { addEventListener() {} };
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { clipboard: { writeText: (t) => { copied.push(t); return { then: () => {} }; } } },
+});
+(0, eval)(process.argv[1]);
+handlers.click();
+process.stdout.write(JSON.stringify(copied));
+''';
+      final result = Process.runSync('node', ['-e', harness, js, inner]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(jsonDecode(result.stdout as String), [source]);
+    },
+    skip: _nodeSkip,
+  );
 
   group('CSS da moldura', () {
     String sheet(String name) =>
@@ -732,6 +881,25 @@ console.log(JSON.stringify([run(true), run(false)]));
           ),
         );
         expect(site, contains('.code-frame .copy:focus-visible'));
+        expect(
+          site,
+          matches(
+            RegExp(
+              r'\.icon-sprite\s*\{[^}]*position:\s*absolute;[^}]*'
+              r'width:\s*0;[^}]*height:\s*0',
+            ),
+          ),
+        );
+        // Dica alinhada à borda final do botão, sem o deslocamento central.
+        expect(
+          site,
+          matches(
+            RegExp(
+              r'\.code-frame \.copy\[data-tip\]::after\s*\{[^}]*'
+              r'inset-inline:\s*auto 0;[^}]*transform:\s*none',
+            ),
+          ),
+        );
         // Lados lógicos (RTL).
         expect(site, contains('margin-inline-start: auto'));
         for (final name in ['site.css', 'docs.css', 'landing.css']) {

@@ -1,45 +1,82 @@
 // Moldura de aba de IDE dos blocos de código (guias e quick start da
 // landing): barra com uma aba (o `title="…"` da cerca ou o nome da
 // linguagem) e o botão de copiar no canto, já no HTML e `hidden` até o
-// `copy.js` o revelar. O mesmo componente nos dois lugares.
+// `copy.js` o revelar. O mesmo componente nos dois lugares. Os ícones vão
+// uma vez por página, num sprite (`<symbol>`), e cada botão os usa por
+// `<use>`.
 import 'dart:convert';
+
+import 'code_blocks.dart';
 
 /// Textos e ícones da moldura numa língua, já prontos para o HTML
 /// (escapados): rótulo do botão, confirmação ("Copied"), nome da aba de
-/// texto puro e os SVG de copiar e de certo, nessa ordem.
+/// texto puro e os SVG (de `icon()`) de copiar e de certo.
 typedef CodeFrameChrome = ({
   String copyLabel,
   String copiedLabel,
   String textLabel,
-  String icons,
+  String copyIcon,
+  String checkIcon,
 });
 
 const HtmlEscape _escape = HtmlEscape(HtmlEscapeMode.element);
 
-/// Nomes de exibição das linguagens das cercas; as de texto puro usam o
-/// rótulo da língua da página.
+/// Nomes de exibição das linguagens das cercas (nomes e apelidos do Shiki);
+/// as de texto puro usam o rótulo da língua da página.
 const Map<String, String> _languageNames = {
   'dart': 'Dart',
   'yaml': 'YAML',
   'yml': 'YAML',
-  'sh': 'Shell',
-  'bash': 'Shell',
-  'shell': 'Shell',
-  'zsh': 'Shell',
+  'toml': 'TOML',
   'json': 'JSON',
-  'c': 'C',
-  'cpp': 'C++',
-  'html': 'HTML',
+  'jsonc': 'JSON',
   'xml': 'XML',
+  'html': 'HTML',
   'css': 'CSS',
-  'js': 'JavaScript',
-  'javascript': 'JavaScript',
-  'ts': 'TypeScript',
-  'typescript': 'TypeScript',
-  'kotlin': 'Kotlin',
-  'swift': 'Swift',
+  'scss': 'SCSS',
   'markdown': 'Markdown',
   'md': 'Markdown',
+  'sql': 'SQL',
+  'sh': 'Shell',
+  'shell': 'Shell',
+  'shellscript': 'Shell',
+  'zsh': 'Shell',
+  'bash': 'Bash',
+  'powershell': 'PowerShell',
+  'ps1': 'PowerShell',
+  'ps': 'PowerShell',
+  'js': 'JavaScript',
+  'javascript': 'JavaScript',
+  'jsx': 'JSX',
+  'ts': 'TypeScript',
+  'typescript': 'TypeScript',
+  'tsx': 'TSX',
+  'php': 'PHP',
+  'python': 'Python',
+  'py': 'Python',
+  'ruby': 'Ruby',
+  'rb': 'Ruby',
+  'go': 'Go',
+  'rust': 'Rust',
+  'rs': 'Rust',
+  'java': 'Java',
+  'kotlin': 'Kotlin',
+  'kt': 'Kotlin',
+  'kts': 'Kotlin',
+  'swift': 'Swift',
+  'objective-c': 'Objective-C',
+  'objc': 'Objective-C',
+  'c': 'C',
+  'cpp': 'C++',
+  'c++': 'C++',
+  'csharp': 'C#',
+  'cs': 'C#',
+  'c#': 'C#',
+  'gradle': 'Gradle',
+  'groovy': 'Groovy',
+  'diff': 'Diff',
+  'dockerfile': 'Dockerfile',
+  'docker': 'Dockerfile',
 };
 
 const Set<String> _plain = {'', 'text', 'txt', 'plaintext'};
@@ -53,10 +90,45 @@ String languageName(String lang, {required String textLabel}) {
   return _languageNames[key] ?? '${lang[0].toUpperCase()}${lang.substring(1)}';
 }
 
+/// `<svg atributos>desenho</svg>` de `icon()`.
+final RegExp _svg = RegExp(r'^<svg\b([^>]*)>([\s\S]*)</svg>$');
+final RegExp _viewBox = RegExp(r'\sviewBox="[^"]*"');
+
+/// Partes de um SVG de `icon()`: atributos e desenho.
+(String attributes, String body) _svgParts(String svg) {
+  final m = _svg.firstMatch(svg.trim());
+  if (m == null) throw StateError('moldura do código: ícone sem <svg>');
+  return (m[1]!, m[2]!);
+}
+
+/// O SVG [svg] apontando para o símbolo `#i-[name]` do sprite: os mesmos
+/// atributos (classe, `currentColor`, `aria-hidden`, `focusable`), sem o
+/// desenho.
+String _useIcon(String name, String svg) {
+  final (attributes, _) = _svgParts(svg);
+  return '<svg$attributes><use href="#i-$name"/></svg>';
+}
+
+/// O sprite oculto da página com os ícones de [chrome] (`#i-copy`,
+/// `#i-check`).
+String codeFrameSprite(CodeFrameChrome chrome) {
+  String symbol(String name, String svg) {
+    final (attributes, body) = _svgParts(svg);
+    final viewBox = _viewBox.firstMatch(attributes)?[0] ?? '';
+    return '<symbol id="i-$name"$viewBox>$body</symbol>';
+  }
+
+  return '<svg class="icon-sprite" width="0" height="0" aria-hidden="true" '
+      'focusable="false">'
+      '${symbol('copy', chrome.copyIcon)}${symbol('check', chrome.checkIcon)}'
+      '</svg>';
+}
+
 /// O bloco [highlighted] (`<pre …><code …>…</code></pre>`, realçado ou não)
 /// dentro da moldura: aba com o [title] da cerca (escapado) ou o nome de
 /// [lang], botão de copiar que aponta para o `<code>` (que recebe o [id]) e a
-/// região `aria-live` que anuncia a cópia.
+/// região `aria-live` que anuncia a cópia. Os ícones usam o sprite de
+/// [codeFrameSprite], que precisa estar na página.
 String codeFrame({
   required String lang,
   String? title,
@@ -76,46 +148,21 @@ String codeFrame({
       '<button type="button" class="copy icon-btn" hidden '
       'data-copy-target="$id" data-copied-label="${chrome.copiedLabel}" '
       'aria-label="${chrome.copyLabel}" data-tip="${chrome.copyLabel}">'
-      '${chrome.icons}</button>'
+      '${_useIcon('copy', chrome.copyIcon)}'
+      '${_useIcon('check', chrome.checkIcon)}</button>'
       '<span class="copy-status visually-hidden" role="status" '
       'aria-live="polite"></span></div>$pre</figure>';
 }
 
-/// `<pre …><code …>…</code></pre>` como o pacote `markdown` e a landing o
-/// escrevem (1 = atributos do `<pre>`, 2 = do `<code>`, 3 = código).
-final RegExp _block = RegExp(
-  r'<pre((?:\s[^>]*)?)><code((?:\s[^>]*)?)>([\s\S]*?)</code></pre>',
-);
-final RegExp _languageClass = RegExp(r'\bclass="[^"]*\blanguage-([^\s"]+)');
-final RegExp _metadata = RegExp(r'\sdata-metadata="([^"]*)"');
-final RegExp _title = RegExp(r'\btitle="([^"]*)"');
-
 /// [html] com cada bloco de código numa [codeFrame], com ids `code-1`,
-/// `code-2`… na ordem da página. O `data-metadata` da cerca sai do `<pre>`
-/// (o título vai para a aba).
+/// `code-2`… na ordem da página, e o sprite dos ícones uma vez, antes do
+/// primeiro quadro (página sem bloco fica igual). O `data-metadata` da cerca
+/// sai do `<pre>` (o título vai para a aba).
 String frameCodeBlocks(String html, CodeFrameChrome chrome) {
   var n = 0;
-  return html.replaceAllMapped(_block, (m) {
-    final metadata = _metadata.firstMatch(m[1]!)?[1];
-    final title = metadata == null
-        ? null
-        : _title.firstMatch(_unescape(metadata))?[1];
-    final pre = m[1]!.replaceFirst(_metadata, '');
-    return codeFrame(
-      lang: _languageClass.firstMatch(m[2]!)?[1] ?? '',
-      title: title,
-      highlighted: '<pre$pre><code${m[2]}>${m[3]}</code></pre>',
-      id: 'code-${++n}',
-      chrome: chrome,
-    );
+  final framed = html.replaceAllMapped(codeBlockPattern, (m) {
+    final pre = withoutFenceMetadata(m[1]!);
+    return '${n == 0 ? codeFrameSprite(chrome) : ''}${codeFrame(lang: languageOf(m[2]!), title: fenceTitleOf(m[1]!), highlighted: '<pre$pre><code${m[2]}>${m[3]}</code></pre>', id: 'code-${++n}', chrome: chrome)}';
   });
+  return framed;
 }
-
-/// Desfaz o escape de atributo do pacote `markdown` (o título volta cru e é
-/// escapado de novo na aba).
-String _unescape(String text) => text
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&');

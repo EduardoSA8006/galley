@@ -225,7 +225,8 @@ CodeFrameChrome codeFrameChrome(Map<String, String> values) {
     copyLabel: value('code_copy_label'),
     copiedLabel: value('copied_label'),
     textLabel: value('code_text_label'),
-    icons: '${value('icon_copy')}${value('icon_check')}',
+    copyIcon: value('icon_copy'),
+    checkIcon: value('icon_check'),
   );
 }
 

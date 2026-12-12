@@ -145,7 +145,7 @@ code { font: .9em/1.5 var(--mono); }
   outline: 2px solid var(--accent);
   outline-offset: -4px;
 }
-.code-frame .copy[data-tip]::after { inset-inline: auto 0; }
+.code-frame .copy[data-tip]::after { inset-inline: auto 0; transform: none; }
 .code-frame pre {
   margin: 0;
   padding: 1.25rem 1.5rem;
@@ -217,6 +217,14 @@ pre {
   white-space: nowrap;
 }
 
+/* Sprite dos ícones da moldura de código (um por página, usado por <use>):
+   fora do fluxo, sem ocupar espaço. */
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
 /* Ícones SVG inline (tool/site/icons): herdam a cor do texto. */
 .icon {
   flex: none;

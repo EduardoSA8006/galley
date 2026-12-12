@@ -7,14 +7,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// Bloco de código a realçar: linguagem da cerca, código cru (sem escape de
-/// HTML) e o `title="…"` da cerca, se houver.
+import 'code_blocks.dart';
+
+/// Bloco de código a realçar: linguagem da cerca e código cru (sem escape
+/// de HTML). O `title="…"` da cerca é da moldura (`code_frame.dart`), não do
+/// realce.
 class CodeBlock {
-  const CodeBlock({required this.lang, required this.code, this.title});
+  const CodeBlock({required this.lang, required this.code});
 
   final String lang;
   final String code;
-  final String? title;
 }
 
 /// Realça os [CodeBlock]s numa chamada só e devolve, na mesma ordem, o HTML
@@ -113,30 +115,17 @@ Highlighter nodeHighlighter(
   };
 }
 
-/// `<pre …><code …>código</code></pre>` como o pacote `markdown` e a landing
-/// o escrevem: grupos 1 = atributos do `<pre>`, 2 = do `<code>`, 3 = código.
-final RegExp _block = RegExp(
-  r'<pre((?:\s[^>]*)?)><code((?:\s[^>]*)?)>([\s\S]*?)</code></pre>',
-);
-final RegExp _languageClass = RegExp(r'\bclass="[^"]*\blanguage-([^\s"]+)');
-final RegExp _metadata = RegExp(r'\sdata-metadata="([^"]*)"');
-final RegExp _title = RegExp(r'\btitle="([^"]*)"');
-
 /// Os blocos de [html] que vão ao realçador, em ordem (os de
 /// [plainLanguages] ficam de fora).
 List<CodeBlock> extractBlocks(String html) => [
-  for (final m in _block.allMatches(html))
+  for (final m in codeBlockPattern.allMatches(html))
     if (_blockOf(m) case final block?) block,
 ];
 
 CodeBlock? _blockOf(Match m) {
-  final lang = _languageClass.firstMatch(m[2]!)?[1] ?? '';
+  final lang = languageOf(m[2]!);
   if (plainLanguages.contains(lang)) return null;
-  final metadata = _metadata.firstMatch(m[1]!)?[1];
-  final title = metadata == null
-      ? null
-      : _title.firstMatch(_decode(metadata))?[1];
-  return CodeBlock(lang: lang, code: _decode(m[3]!), title: title);
+  return CodeBlock(lang: lang, code: decodeHtmlEntities(m[3]!));
 }
 
 /// [html] com cada bloco de [extractBlocks] trocado, em ordem, pelo HTML
@@ -144,7 +133,7 @@ CodeBlock? _blockOf(Match m) {
 /// do `<pre>` e do `<code>` ficam). [StateError] se faltar ou sobrar HTML.
 String applyHighlights(String html, List<String> highlighted) {
   var i = 0;
-  final result = html.replaceAllMapped(_block, (m) {
+  final result = html.replaceAllMapped(codeBlockPattern, (m) {
     if (_blockOf(m) == null) return m[0]!;
     if (i >= highlighted.length) {
       throw StateError('realce de código: faltam blocos realçados');
@@ -192,28 +181,3 @@ Future<List<String>> highlightPages(
 /// Atalho de [highlightPages] para uma página só.
 Future<String> highlightHtml(String html, Highlighter highlighter) async =>
     (await highlightPages([html], highlighter)).single;
-
-/// Desfaz o escape de HTML do pacote `markdown` e da landing (`&lt;`,
-/// `&amp;`, `&quot;`, `&#39;`, numéricas…), numa passada só.
-String _decode(String text) => text.replaceAllMapped(
-  RegExp(r'&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);'),
-  (m) {
-    final entity = m[1]!;
-    if (entity.startsWith('#')) {
-      final code = entity[1] == 'x' || entity[1] == 'X'
-          ? int.tryParse(entity.substring(2), radix: 16)
-          : int.tryParse(entity.substring(1));
-      return code == null || code > 0x10FFFF
-          ? m[0]!
-          : String.fromCharCode(code);
-    }
-    return const {
-          'amp': '&',
-          'lt': '<',
-          'gt': '>',
-          'quot': '"',
-          'apos': "'",
-        }[entity] ??
-        m[0]!;
-  },
-);
