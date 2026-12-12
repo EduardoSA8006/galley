@@ -249,24 +249,30 @@ final class TextAnchor {
     }
   }
 
-  /// Experimental: this API may change in any release.
-  ///
   /// Builds a Readium Locator (a JSON-ready map) for this anchor, to share
   /// it with other readers that use the Readium model.
   ///
-  /// The map has `href` (this anchor's [href], unchanged), [type],
+  /// Experimental: this API may change in any release.
+  ///
+  /// The map has `href` (this anchor's [href], unchanged), `type`,
   /// `title` (if given), `locations` with [progression] and
   /// [totalProgression] (omitted when empty), and `text` with the quote's
   /// `before`, `highlight` and `after` (empty `before` and `after` are
-  /// left out). Positions are not exported.
+  /// left out).
   ///
+  /// Positions are not exported. When an anchor imported from a Locator is
+  /// looked up again, the quote finds the text, and `href` and `progression`
+  /// are only hints.
+  ///
+  /// [type] is the media type of the chapter. Readium requires it, and it
+  /// defaults to XHTML because the anchor does not know the real type.
   /// [totalProgression] is the place in the whole book, from 0 to 1; the
   /// anchor does not know it, so pass it if you want it in the Locator.
   /// Other apps may build `href` from a different base (for example a
   /// path relative to the book root), so it may not match as-is.
   ///
   /// Throws [StateError] if [href] is `null`, and [ArgumentError] if
-  /// [totalProgression] is outside 0 to 1.
+  /// [type] is empty or [totalProgression] is outside 0 to 1.
   @experimental
   Map<String, Object?> toReadiumLocator({
     String type = 'application/xhtml+xml',
@@ -279,16 +285,19 @@ final class TextAnchor {
     totalProgression: totalProgression,
   );
 
-  /// Experimental: this API may change in any release.
-  ///
   /// Reads a Readium Locator (the `jsonDecode` result) as an anchor with no
   /// positions, as made by [TextAnchor.fromQuote].
+  ///
+  /// Experimental: this API may change in any release.
   ///
   /// It uses `href` (without any `#fragment`; kept as given, so it may need
   /// mapping if the other app uses a different base), `locations.progression`
   /// and `text.before`, `text.highlight` and `text.after`. Everything else
   /// (`type`, `title`, `position`, `totalProgression`, `fragments`, CSS
   /// selectors and unknown fields) is ignored.
+  ///
+  /// A Locator without `text.highlight`, such as a bookmark or a reading
+  /// progress Locator, is rejected: an anchor needs quoted text.
   ///
   /// Throws [InvalidPositionException] if [json] is not a valid Locator: not
   /// a map, no `href`, no or empty `text.highlight`, a value of the wrong

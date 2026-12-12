@@ -139,23 +139,27 @@ void main() {
       );
     });
 
-    test('totalProgression fora de [0, 1] lança ArgumentError', () {
-      for (final v in [-0.1, 1.5, double.nan, double.infinity]) {
+    test(
+      'totalProgression fora de [0, 1] ou type vazio lança ArgumentError',
+      () {
+        for (final v in [-0.1, 1.5, double.nan, double.infinity]) {
+          expect(
+            () => anchor.toReadiumLocator(totalProgression: v),
+            throwsArgumentError,
+            reason: '$v',
+          );
+        }
+        expect(() => anchor.toReadiumLocator(type: ''), throwsArgumentError);
         expect(
-          () => anchor.toReadiumLocator(totalProgression: v),
-          throwsArgumentError,
-          reason: '$v',
+          anchor.toReadiumLocator(totalProgression: 0),
+          isA<Map<String, Object?>>(),
         );
-      }
-      expect(
-        anchor.toReadiumLocator(totalProgression: 0),
-        isA<Map<String, Object?>>(),
-      );
-      expect(
-        anchor.toReadiumLocator(totalProgression: 1),
-        isA<Map<String, Object?>>(),
-      );
-    });
+        expect(
+          anchor.toReadiumLocator(totalProgression: 1),
+          isA<Map<String, Object?>>(),
+        );
+      },
+    );
 
     test('ida e volta', () {
       final withPos = TextAnchor(
