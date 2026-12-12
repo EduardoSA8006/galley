@@ -1331,6 +1331,13 @@ branco e comentários).
 - **`layout/domain/block_layout.dart` (~7 mil linhas):** separar as
   responsabilidades (blocos, floats, margens, listas, fragmentação). É o
   caminho quente onde está o custo de instruções da 7a.
+- **Dividir `block_layout.dart` em `part` files (depois da 0.2.0):**
+  `lib/src/features/layout/domain/block_layout.dart` tem ~254 KB e 7.133
+  linhas; só a classe `FlowLayouter` tem ~6,3 mil. Separar por assunto
+  (floats, tabelas, parágrafos, quebras...) em arquivos `part` com extensões
+  privadas. Reorganização pura, sem mudança de comportamento, validada pelo
+  gate de instruções do benchmark. Decidido pelo mantenedor: fazer depois da
+  0.2.0.
 - **`reader/presentation/reader_session.dart` (~2,1 mil linhas) e
   `galley_paged_view.dart`:** cresceram com a seleção, os links, as notas e
   as regras de toque. Extrair o roteamento de toques para um componente com a
