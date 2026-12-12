@@ -1594,6 +1594,15 @@ PR 1 (âncoras por texto e re-ancoragem) feito; a interoperabilidade
   âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
   de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
   mudar o protocolo do worker.
+- **Custo por pedido do worker nas âncoras:** um pedido com capítulo de 1 MiB
+  e 500 citações leva ~12–21 ms, contra o limite de 16 ms (context e missing
+  no limite, mix acima; medido com carga 2–10). Capítulo de 16 KiB leva
+  2,5–4,4 ms. O turno visível durante um lote de 500 âncoras fica em 4–11 ms;
+  o lote de 5000 sem dica leva ~11 s, com pico de virada de página de 57–146
+  ms. Próximos passos: medir de novo numa máquina realmente ociosa; se
+  preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
+  e/ou usar formato de resposta compacto (cobre também o item de trava do
+  laço de eventos acima).
 - **`ResolutionPicker.isEmpty`:** só os testes usam.
 
 ## Landing page (2026-12-09)
