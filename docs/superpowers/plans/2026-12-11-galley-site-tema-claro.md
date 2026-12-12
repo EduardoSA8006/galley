@@ -109,7 +109,7 @@
 - Test: `tool/site/test/landing_test.dart`, `tool/site/test/build_test.dart`
 
 **Interfaces:**
-- Consumes: `icon(), `.icon-btn`, `[data-tip]` (Task 2); `data-theme` e `galley-theme` (Task 1).
+- Consumes: `icon()`, `.icon-btn`, `[data-tip]` (Task 2); `data-theme` e `galley-theme` (Task 1).
 - Produces: chave de string `theme_label` ("Dark theme" / "Tema escuro"), exposta como valor do cabeçalho; botão `<button type="button" class="theme-toggle" aria-pressed="false" aria-label="{{theme_label}}" hidden>` com `icon('moon')` e `icon('sun')` da Task 2 (sem SVG escrito à mão), `class="icon-btn" data-tip="{{theme_label}}"`; `theme.js` revela o botão, sincroniza `aria-pressed` com `data-theme`, alterna e grava `"dark"`/`"light"` em `try`/`catch`.
 
 - [ ] **Step 1: Testes que falham:**
@@ -163,7 +163,7 @@
 - Test: `tool/site/test/highlight_test.dart`, `tool/site/test/landing_test.dart`
 
 **Interfaces:**
-- Consumes: `highlightHtml` (Task 3); `copy.js` e os rótulos `data-copy-label`/`data-copied-label` já existentes.
+- Consumes: `highlightHtml` (Task 4), `icon()` (Task 2); `copy.js` e os rótulos `data-copy-label`/`data-copied-label` já existentes.
 - Produces: `String codeFrame({required String lang, String? title, required String highlighted, required String id})` devolvendo `<figure class="code-frame">` com `<div class="code-bar"><span class="code-tab">…</span><button type="button" class="copy" hidden aria-label="{copy}">` (`icon('copy')` e `icon('check')` da Task 2, `class="copy icon-btn"`) `<span class="sr-only" role="status" aria-live="polite">` e o `<pre>`. O nome da aba: `title` da cerca (`dart title="main.dart"`), senão o nome da linguagem (`dart` Dart, `yaml` YAML, `sh`/`bash`/`shell` Shell, desconhecida: a própria string capitalizada).
 
 - [ ] **Step 1: Testes que falham:**
