@@ -321,7 +321,8 @@ QuoteMatch _best(
 const int _kWindow = 8;
 
 /// Base do hash rolante: as contas ficam abaixo de 2^53 (exatas também na
-/// web) com o hash em 32 bits.
+/// web) com o hash em 32 bits, e os bits baixos (a casa na tabela)
+/// dependem de todas as unidades da janela.
 const int _kBase = 65599;
 
 const int _kMask32 = 0xFFFFFFFF;
@@ -360,7 +361,7 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
     for (final (e, id) in members.indexed) {
       final h = _hashOf(needles[id], w);
       hashes[e] = h;
-      final slot = _slot(h) & mask;
+      final slot = h & mask;
       chain[e] = heads[slot];
       heads[slot] = e;
     }
@@ -372,7 +373,7 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
     var live = members.length;
     var h = _hashOf(hay, w);
     for (var at = 0; ; at++) {
-      for (var e = heads[_slot(h) & mask]; e >= 0; e = chain[e]) {
+      for (var e = heads[h & mask]; e >= 0; e = chain[e]) {
         if (hashes[e] != h) continue;
         final id = members[e];
         final found = hits[id];
@@ -403,10 +404,6 @@ int _hashOf(String s, int w) {
   }
   return h;
 }
-
-/// Espalha o hash rolante pelas casas da tabela (sem multiplicação: as
-/// contas ficam exatas na web).
-int _slot(int h) => h ^ (h >> 11) ^ (h >> 22);
 
 /// O algoritmo anterior ao [matchQuotes] (uma busca por `indexOf` por
 /// citação e por passe), mantido como referência para o teste
@@ -594,7 +591,134 @@ int _commonForward(String suffix, String hay, int after) {
 ///   `(|spine − hintSpine|, |progression − anchor.progression|)`; sem dica
 ///   nenhuma, o primeiro de [found];
 /// - vazio → [AnchorStatus.notFound].
+///
+/// É o [ResolutionPicker] com os candidatos na ordem de [found].
 AnchorResolution pickResolution(
+  TextAnchor anchor,
+  List<(int spine, QuoteMatch match)> found, {
+  int? hintSpine,
+}) {
+  final picker = ResolutionPicker(anchor, hintSpine: hintSpine);
+  for (final (i, (spine, m)) in found.indexed) {
+    picker.add(spine, m, order: i);
+  }
+  return picker.resolution;
+}
+
+/// A escolha do [pickResolution] feita aos poucos: cada candidato entra
+/// com [add], em qualquer ordem, e [resolution] dá o mesmo resultado que
+/// o [pickResolution] com os candidatos em ordem crescente de `order`.
+/// Guarda só o melhor até aqui, não a lista: a re-ancoragem a usa por
+/// resultado de capítulo, sem um trecho final que cresça com âncoras ×
+/// capítulos.
+final class ResolutionPicker {
+  /// Escolha para [anchor] com [hintSpine] como dica de capítulo.
+  ResolutionPicker(this.anchor, {this.hintSpine});
+
+  /// A âncora.
+  final TextAnchor anchor;
+
+  /// A dica de capítulo.
+  final int? hintSpine;
+
+  QuoteMatch? _exact;
+  var _exactOrder = 0;
+  QuoteMatch? _best;
+  var _bestScore = -1;
+  var _bestStrict = false;
+  var _bestOrder = 0;
+  var _bestSpineDistance = 0;
+  var _bestProgressionDistance = 0.0;
+  var _ties = 0;
+
+  /// `true` se nenhum candidato entrou.
+  bool get isEmpty => _exact == null && _best == null;
+
+  /// O candidato [m] do capítulo [spine]; [order] desempata como a posição
+  /// na lista do [pickResolution] (o menor vence).
+  void add(int spine, QuoteMatch m, {required int order}) {
+    if (m.exact) {
+      if (_exact == null || order < _exactOrder) {
+        _exact = m;
+        _exactOrder = order;
+      }
+      return;
+    }
+    final strict = !m.folded;
+    final hint = hintSpine;
+    final hintProgression = anchor.progression;
+    final spineDistance = hint == null ? 0 : (spine - hint).abs();
+    final progressionDistance = hintProgression == null
+        ? 0.0
+        : (m.progression - hintProgression).abs();
+    if (_best == null ||
+        m.score > _bestScore ||
+        (m.score == _bestScore && strict && !_bestStrict)) {
+      // Chave `(score, !folded)` nova e maior: recomeça.
+      _bestScore = m.score;
+      _bestStrict = strict;
+      _ties = 0;
+      _best = null;
+    } else if (m.score != _bestScore || strict != _bestStrict) {
+      return;
+    }
+    _ties += m.ties;
+    final best = _best;
+    if (best == null ||
+        spineDistance < _bestSpineDistance ||
+        (spineDistance == _bestSpineDistance &&
+            (progressionDistance < _bestProgressionDistance ||
+                (progressionDistance == _bestProgressionDistance &&
+                    order < _bestOrder)))) {
+      _best = m;
+      _bestOrder = order;
+      _bestSpineDistance = spineDistance;
+      _bestProgressionDistance = progressionDistance;
+    }
+  }
+
+  /// A resolução com os candidatos que entraram ([AnchorStatus.notFound]
+  /// sem nenhum).
+  AnchorResolution get resolution {
+    final exact = _exact;
+    if (exact != null) {
+      return AnchorResolution(
+        anchor: anchor,
+        status: AnchorStatus.exact,
+        start: exact.start,
+        end: exact.end,
+      );
+    }
+    final best = _best;
+    if (best == null) {
+      return AnchorResolution(anchor: anchor, status: AnchorStatus.notFound);
+    }
+    return AnchorResolution(
+      anchor: anchor,
+      status: _ties > 1 ? AnchorStatus.ambiguous : AnchorStatus.relocated,
+      start: best.start,
+      end: best.end,
+    );
+  }
+}
+
+/// O [pickResolution] anterior ao [ResolutionPicker] (a lista inteira de
+/// uma vez), mantido como referência para o teste diferencial.
+///
+/// A resolução de [anchor] a partir dos candidatos [found] (capítulo e
+/// melhor casamento de cada um), com [hintSpine] como dica de capítulo
+/// (regra D8):
+///
+/// - algum `exact` → [AnchorStatus.exact];
+/// - senão a chave de cada candidato é `(score, !folded)`, comparada em
+///   ordem, e a maior vence; os `ties` dos empatados na chave máxima
+///   somam: 1 → [AnchorStatus.relocated], mais → [AnchorStatus.ambiguous];
+/// - entre empatados fica o mais perto da dica por
+///   `(|spine − hintSpine|, |progression − anchor.progression|)`; sem dica
+///   nenhuma, o primeiro de [found];
+/// - vazio → [AnchorStatus.notFound].
+@visibleForTesting
+AnchorResolution pickResolutionReference(
   TextAnchor anchor,
   List<(int spine, QuoteMatch match)> found, {
   int? hintSpine,

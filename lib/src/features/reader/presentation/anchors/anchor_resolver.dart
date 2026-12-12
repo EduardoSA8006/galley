@@ -109,7 +109,7 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
 ///
 /// Cada etapa é **um** `matchQuotes` com as âncoras ainda pendentes; uma
 /// âncora sai ao fim da primeira etapa que lhe dá algum candidato
-/// ([pickResolution]), ou `notFound` depois da C. As posições saem com o
+/// ([pickResolution], feito aos poucos pelo [ResolutionPicker]), ou `notFound` depois da C. As posições saem com o
 /// `href` do item. O fluxo começa na assinatura e fecha depois da última
 /// âncora.
 ///
@@ -199,7 +199,18 @@ Stream<AnchorResolution> resolveAnchorsWith({
       runStage(stage + 1);
       return;
     }
-    final found = [for (final _ in pending) <(int, QuoteMatch)>[]];
+    // A escolha de cada pendente feita a cada resultado, em ordem de
+    // spine (a chegada não decide o desempate): o `onDone` não cresce com
+    // âncoras × capítulos.
+    final picks = List<ResolutionPicker?>.filled(pending.length, null);
+    void add(int i, int spine, QuoteMatch m) {
+      final p = pending[i];
+      (picks[i] ??= ResolutionPicker(
+        p.anchor,
+        hintSpine: p.hint,
+      )).add(spine, m, order: spine);
+    }
+
     current = source
         .matchQuotes(bySpine)
         .listen(
@@ -209,11 +220,11 @@ Stream<AnchorResolution> resolveAnchorsWith({
             for (final (k, m) in result.matches.indexed) {
               if (m == null) continue;
               if (who != null) {
-                found[who[k]].add((spine, m));
+                add(who[k], spine, m);
               } else if (!_near(pending[k].hint, spine)) {
                 // Etapa C: a lista é a de todas as pendentes, e o capítulo
                 // perto da dica (já visto em A ou B) não conta.
-                found[k].add((spine, m));
+                add(k, spine, m);
               }
             }
           },
@@ -223,18 +234,12 @@ Stream<AnchorResolution> resolveAnchorsWith({
             current = null;
             final next = <_Pending>[];
             for (final (i, p) in pending.indexed) {
-              final candidates = found[i];
-              if (candidates.isEmpty) {
+              final pick = picks[i];
+              if (pick == null) {
                 next.add(p);
-                continue;
+              } else {
+                out.add(withHrefs(pick.resolution));
               }
-              // Em ordem de spine: a chegada não decide o desempate.
-              candidates.sort((x, y) => x.$1.compareTo(y.$1));
-              out.add(
-                withHrefs(
-                  pickResolution(p.anchor, candidates, hintSpine: p.hint),
-                ),
-              );
             }
             pending = next;
             if (pending.isEmpty) {

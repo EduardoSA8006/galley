@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
@@ -186,6 +187,61 @@ void main() {
         QuoteQuery(TextQuote('zz')),
       ];
       _expectSame(t, queries, reason: '"$text"');
+    }
+  });
+
+  test('diferencial: pickResolution e ResolutionPicker (em qualquer ordem '
+      'de chegada) dão o mesmo que a escolha de referência', () {
+    final r = Random(8);
+    for (var round = 0; round < 5000; round++) {
+      final anchor = TextAnchor.fromQuote(
+        TextQuote('x'),
+        progression: r.nextBool() ? r.nextInt(5) / 4 : null,
+      );
+      final hint = r.nextBool() ? r.nextInt(8) : null;
+      QuoteMatch match(int spine) {
+        final at = r.nextInt(4);
+        return QuoteMatch(
+          start: DocumentPosition(spine, 0, at),
+          end: DocumentPosition(spine, 0, at + 1),
+          exact: r.nextInt(12) == 0,
+          folded: r.nextBool(),
+          score: r.nextInt(3),
+          ties: r.nextInt(5) == 0 ? kQuoteCandidateLimit : 1 + r.nextInt(2),
+          progression: r.nextInt(5) / 4,
+        );
+      }
+
+      // Uma lista qualquer (spines repetidos, fora de ordem).
+      final any = [
+        for (var k = r.nextInt(6); k > 0; k--)
+          () {
+            final spine = r.nextInt(8);
+            return (spine, match(spine));
+          }(),
+      ];
+      expect(
+        pickResolution(anchor, any, hintSpine: hint).toString(),
+        pickResolutionReference(anchor, any, hintSpine: hint).toString(),
+        reason: 'rodada $round',
+      );
+      // Como na re-ancoragem: um por capítulo, chegando fora de ordem, e a
+      // referência com a lista em ordem de spine.
+      final spines = [for (var i = 0; i < 8; i++) i]..shuffle(r);
+      final arrived = [
+        for (final spine in spines.take(r.nextInt(8))) (spine, match(spine)),
+      ];
+      final picker = ResolutionPicker(anchor, hintSpine: hint);
+      for (final (spine, m) in arrived) {
+        picker.add(spine, m, order: spine);
+      }
+      final sorted = [...arrived]..sort((x, y) => x.$1.compareTo(y.$1));
+      expect(picker.isEmpty, sorted.isEmpty);
+      expect(
+        picker.resolution.toString(),
+        pickResolutionReference(anchor, sorted, hintSpine: hint).toString(),
+        reason: 'rodada $round (chegada)',
+      );
     }
   });
 }
