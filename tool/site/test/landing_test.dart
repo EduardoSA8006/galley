@@ -636,7 +636,8 @@ void main() {
         contains(
           RegExp(
             '<label for="pages-pause" class="pages-toggle" '
-            'data-tip="${RegExp.escape(pause)}">'
+            'data-tip="${RegExp.escape(pause)}" '
+            'data-tip-checked="${RegExp.escape(strings[lang]!['play_label']!)}">'
             r'<svg [^>]*icon-pause[\s\S]*?</svg>'
             r'<svg [^>]*icon-play[\s\S]*?</svg>'
             '<span class="visually-hidden">${RegExp.escape(pause)}</span>'
@@ -703,7 +704,7 @@ void main() {
         ),
         reason: path,
       );
-      expect(frame.single, contains('id="code-1"'), reason: path);
+      expect(frame.single, contains('id="CodeBlock-1"'), reason: path);
       // Os comandos de uma linha (instalação) ficam sem moldura.
       expect(html, contains('<code id="install-command">'), reason: path);
       expect(html, isNot(contains('code-scroll')), reason: path);
@@ -879,6 +880,109 @@ void main() {
       expect(strings['pt-BR']!['theme_label'], 'Tema escuro');
     });
 
+    test('strings: dica do tema e da pausa descrevem a ação do clique', () {
+      final strings = readLandingStrings(_realRepo);
+      expect(strings['en']!['theme_light_label'], 'Light theme');
+      expect(strings['pt-BR']!['theme_light_label'], 'Tema claro');
+      expect(strings['en']!['play_label'], 'Play pages');
+      expect(strings['pt-BR']!['play_label'], 'Tocar páginas');
+    });
+
+    test(
+      'botão de tema: aria-label fixo, dica inicial e a do estado escuro',
+      () {
+        final strings = readLandingStrings(_realRepo);
+        final out = pages(_realRepo);
+        for (final (path, lang) in [
+          ('index.html', 'en'),
+          ('pt-BR/index.html', 'pt-BR'),
+          ('404.html', 'en'),
+        ]) {
+          final button = RegExp(
+            r'<button type="button" class="theme-toggle[^>]*>',
+          ).firstMatch(out[path]!)![0]!;
+          final s = strings[lang]!;
+          expect(
+            button,
+            contains('aria-label="${s['theme_label']}"'),
+            reason: path,
+          );
+          expect(
+            button,
+            contains('data-tip="${s['theme_label']}"'),
+            reason: path,
+          );
+          expect(
+            button,
+            contains('data-tip-pressed="${s['theme_light_label']}"'),
+            reason: path,
+          );
+        }
+      },
+    );
+
+    test(
+      'copy.js troca a dica do tema ao alternar',
+      () {
+        final js = File(
+          '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+        ).readAsStringSync();
+        const harness = r'''
+const handlers = {};
+const attrs = {};
+const button = {
+  hidden: true,
+  dataset: { tip: 'Dark theme', tipPressed: 'Light theme' },
+  setAttribute: (k, v) => { attrs[k] = v; },
+  addEventListener: (t, f) => { handlers[t] = f; },
+};
+const html = { classList: { add() {}, remove() {} }, dataset: {} };
+global.document = {
+  documentElement: html,
+  addEventListener() {},
+  querySelector: (q) => (q === '.theme-toggle' ? button : null),
+  activeElement: null,
+  body: { dataset: {}, classList: { contains: () => false } },
+  querySelectorAll: () => [],
+};
+global.window = { addEventListener() {} };
+global.localStorage = { setItem() {} };
+Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {} });
+(0, eval)(process.argv[1]);
+const seen = [[attrs['aria-pressed'], button.dataset.tip]];
+handlers.click();
+seen.push([attrs['aria-pressed'], button.dataset.tip]);
+handlers.click();
+seen.push([attrs['aria-pressed'], button.dataset.tip]);
+console.log(JSON.stringify(seen));
+''';
+        final result = Process.runSync('node', ['-e', harness, js]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(
+          (result.stdout as String).trim(),
+          '[["false","Dark theme"],["true","Light theme"],["false","Dark theme"]]',
+        );
+      },
+      skip: Process.runSync('node', ['--version']).exitCode == 0
+          ? false
+          : 'sem node',
+    );
+
+    test('dica da pausa troca por CSS quando a caixa está marcada', () {
+      final css = File(
+        '${_realRepo.path}/tool/site/landing/landing-assets/site.css',
+      ).readAsStringSync();
+      expect(
+        css,
+        matches(
+          RegExp(
+            r'\.pages-pause:checked ~ \.pages-toggle\[data-tip-checked\]::after'
+            r'\s*\{[^}]*content:\s*attr\(data-tip-checked\)',
+          ),
+        ),
+      );
+    });
+
     test('estilo do botão de tema', () {
       final css = File(
         '${_realRepo.path}/tool/site/landing/landing-assets/site.css',
@@ -902,6 +1006,7 @@ function run(throwing) {
   const attrs = {};
   const toggle = {
     hidden: true,
+    dataset: { tip: 'Dark theme', tipPressed: 'Light theme' },
     setAttribute: (k, v) => { attrs[k] = v; },
     addEventListener: (t, f) => { handlers[t] = f; },
   };
@@ -959,6 +1064,7 @@ const stored = {};
 const attrs = {};
 const toggle = {
   hidden: true,
+  dataset: { tip: 'Dark theme', tipPressed: 'Light theme' },
   setAttribute: (k, v) => { attrs[k] = v; },
   addEventListener: (t, f) => { handlers[t] = f; },
 };

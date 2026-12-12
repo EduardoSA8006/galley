@@ -36,13 +36,15 @@
   // data-theme no <html> (ausente = claro; o CSS cuida de color-scheme), e
   // grava "dark" ou "light" na chave que o script do <head> lê. Storage
   // que lança (bloqueado, modo privado) não impede a troca na página.
+  // O nome (aria-label) não muda; a dica descreve o que o clique faz: no
+  // claro, "tema escuro"; no escuro, "tema claro" (data-tip-pressed).
   var themeToggle = document.querySelector('.theme-toggle');
   if (themeToggle) {
+    var tipLight = themeToggle.dataset.tip;
     var syncTheme = function () {
-      themeToggle.setAttribute(
-        'aria-pressed',
-        root.dataset.theme === 'dark' ? 'true' : 'false'
-      );
+      var dark = root.dataset.theme === 'dark';
+      themeToggle.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      themeToggle.dataset.tip = dark ? themeToggle.dataset.tipPressed : tipLight;
     };
     themeToggle.hidden = false;
     syncTheme();

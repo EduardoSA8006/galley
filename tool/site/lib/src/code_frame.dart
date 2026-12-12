@@ -154,8 +154,8 @@ String codeFrame({
       'aria-live="polite"></span></div>$pre</figure>';
 }
 
-/// [html] com cada bloco de código numa [codeFrame], com ids `code-1`,
-/// `code-2`… na ordem da página, e o sprite dos ícones uma vez, antes do
+/// [html] com cada bloco de código numa [codeFrame], com ids `CodeBlock-1`,
+/// `CodeBlock-2`… na ordem da página, e o sprite dos ícones uma vez, antes do
 /// primeiro quadro (página sem bloco fica igual). O `data-metadata` da cerca
 /// sai do `<pre>` (o título vai para a aba).
 String frameCodeBlocks(String html, CodeFrameChrome chrome) {
@@ -167,7 +167,7 @@ String frameCodeBlocks(String html, CodeFrameChrome chrome) {
       title: fenceTitleOf(m[1]!),
       highlighted:
           '<pre${withoutFenceMetadata(m[1]!)}><code${m[2]}>${m[3]}</code></pre>',
-      id: 'code-${++n}',
+      id: 'CodeBlock-${++n}',
       chrome: chrome,
     );
     return '$sprite$frame';

@@ -333,7 +333,7 @@ void main() {
       expect(
         guide,
         contains(
-          '<pre class="shiki"><code class="language-dart" id="code-1">'
+          '<pre class="shiki"><code class="language-dart" id="CodeBlock-1">'
           '<span class="tok">final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;',
         ),
       );
@@ -563,7 +563,7 @@ texto puro
         lang: 'dart',
         highlighted:
             '<pre class="shiki"><code class="language-dart">x</code></pre>',
-        id: 'code-7',
+        id: 'CodeBlock-7',
         chrome: chromeOf('en'),
       );
       expect(
@@ -572,7 +572,7 @@ texto puro
           '<figure class="code-frame"><div class="code-bar">'
           '<span class="code-tab">Dart</span>'
           '<button type="button" class="copy icon-btn" hidden '
-          'data-copy-target="code-7" data-copied-label="Copied" '
+          'data-copy-target="CodeBlock-7" data-copied-label="Copied" '
           'aria-label="Copy code" data-tip="Copy code">',
         ),
       );
@@ -583,7 +583,7 @@ texto puro
         endsWith(
           '</button><span class="copy-status visually-hidden" role="status" '
           'aria-live="polite"></span></div>'
-          '<pre class="shiki"><code class="language-dart" id="code-7">x'
+          '<pre class="shiki"><code class="language-dart" id="CodeBlock-7">x'
           '</code></pre></figure>',
         ),
       );
@@ -595,9 +595,9 @@ texto puro
         chromeOf('en'),
       );
       expect('class="code-frame"'.allMatches(html), hasLength(2));
-      expect(html, contains('id="code-1"'));
-      expect(html, contains('id="code-2"'));
-      expect(html, contains('data-copy-target="code-2"'));
+      expect(html, contains('id="CodeBlock-1"'));
+      expect(html, contains('id="CodeBlock-2"'));
+      expect(html, contains('data-copy-target="CodeBlock-2"'));
     });
   });
 
@@ -644,7 +644,7 @@ texto puro
             html,
             contains(
               '</div><pre class="shiki"><code class="language-dart" '
-              'id="code-1"><span class="tok">',
+              'id="CodeBlock-1"><span class="tok">',
             ),
             reason: path,
           );
@@ -702,7 +702,7 @@ function run(withClipboard) {
   const bar = { querySelector: (q) => (q === '.copy-status' ? status : null) };
   const button = {
     hidden: true,
-    dataset: { copyTarget: 'code-1', copiedLabel: 'Copied', tip: 'Copy code' },
+    dataset: { copyTarget: 'CodeBlock-1', copiedLabel: 'Copied', tip: 'Copy code' },
     parentElement: bar,
     addEventListener: (t, f) => { handlers[t] = f; },
   };
@@ -712,7 +712,7 @@ function run(withClipboard) {
     querySelector: () => null,
     activeElement: null,
     body: { dataset: { codeLabel: 'Code' }, classList: { contains: () => false } },
-    getElementById: (id) => (id === 'code-1' ? code : null),
+    getElementById: (id) => (id === 'CodeBlock-1' ? code : null),
     querySelectorAll: (q) => (q === 'button[data-copy-target]' ? [button] : []),
   };
   global.window = { addEventListener() {} };
@@ -765,7 +765,7 @@ console.log(JSON.stringify([run(true), run(false)]));
         }),
       );
       final html = await highlightHtml(framed, nodeHighlighter(_realRepo.path));
-      final inner = RegExp(r'<code [^>]*id="code-1">([\s\S]*?)</code>')
+      final inner = RegExp(r'<code [^>]*id="CodeBlock-1">([\s\S]*?)</code>')
           .firstMatch(html)![1]!;
       expect(inner, contains('--shiki-light:'));
       final js = File(
@@ -784,7 +784,7 @@ const copied = [];
 const handlers = {};
 const button = {
   hidden: true,
-  dataset: { copyTarget: 'code-1', copiedLabel: 'Copied', tip: 'Copy code' },
+  dataset: { copyTarget: 'CodeBlock-1', copiedLabel: 'Copied', tip: 'Copy code' },
   parentElement: { querySelector: () => null },
   addEventListener: (t, f) => { handlers[t] = f; },
 };
@@ -794,7 +794,7 @@ global.document = {
   querySelector: () => null,
   activeElement: null,
   body: { dataset: {}, classList: { contains: () => false } },
-  getElementById: (id) => (id === 'code-1' ? { textContent: text } : null),
+  getElementById: (id) => (id === 'CodeBlock-1' ? { textContent: text } : null),
   querySelectorAll: (q) => (q === 'button[data-copy-target]' ? [button] : []),
 };
 global.window = { addEventListener() {} };

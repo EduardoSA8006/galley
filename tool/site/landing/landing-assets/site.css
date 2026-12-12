@@ -272,6 +272,10 @@ pre {
 @media (hover: hover) {
   [data-tip]:hover::after { opacity: 1; visibility: visible; }
 }
+/* A dica da pausa descreve o clique: com a caixa marcada, tocar. */
+.pages-pause:checked ~ .pages-toggle[data-tip-checked]::after {
+  content: attr(data-tip-checked);
+}
 .tips-off [data-tip]::after { display: none; }
 /* Documentation mostra o texto; a dica só entra onde ele some (celular). */
 .nav-docs[data-tip]::after { content: none; }

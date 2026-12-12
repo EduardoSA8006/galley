@@ -526,10 +526,24 @@ void main() {
     // Nenhum realce: o único script externo é o do botão de copiar.
     expect(
       html,
-      contains('<pre><code class="language-dart" id="code-1">final a'),
+      contains('<pre><code class="language-dart" id="CodeBlock-1">final a'),
     );
     expectOnlyThemeAndCopyScripts(html);
     expect(html, contains('<script src="/landing-assets/copy.js" defer>'));
+  });
+
+  test('id do bloco de código não colide com a âncora de um título', () async {
+    final guide = File('${repo.path}/doc/en/getting-started.md');
+    guide.writeAsStringSync('${guide.readAsStringSync()}\n## Code 1\n');
+    final html = read(await build('out'), 'docs/en/getting-started/index.html');
+    expect(html, contains('id="code-1"')); // a âncora do título
+    final ids = RegExp(r' id="([^"]+)"')
+        .allMatches(html)
+        .map((m) => m[1])
+        .toList();
+    expect(ids.where((id) => id == 'code-1'), hasLength(1));
+    expect(ids, contains('CodeBlock-1'));
+    expect(ids.toSet(), hasLength(ids.length));
   });
 
   test('determinismo: o mesmo commit dá os mesmos bytes', () async {
