@@ -1151,9 +1151,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     return rects.map((r) => r.top).reduce(math.min);
   }
 
-  /// As caixas de [p] em [page]: as do caractere em [p] ou, no fim do nó,
-  /// as do resto do nó — só se [p] não vem antes da página: de uma página
-  /// anterior do mesmo nó, o resto dele cobriria cada linha desta.
+  /// As caixas de [p] em [page]: as do caractere em [p] ou, sem caixa
+  /// própria (fim do nó, espaço colapsado), as da primeira linha do resto
+  /// do nó — só se [p] não vem antes da página: de uma página anterior do
+  /// mesmo nó, o resto dele cobriria cada linha desta.
   static List<LayoutRect> _lineRects(PageContent page, DocumentPosition p) {
     final spine = p.spineIndex;
     final rects = rectsForRange(
@@ -1162,7 +1163,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       DocumentPosition(spine, p.node, p.offset + 1),
     );
     if (rects.isNotEmpty || p < page.start) return rects;
-    return rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    final rest = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    if (rest.isEmpty) return rest;
+    // Só a linha de cima: o resto inteiro casaria com qualquer linha dele.
+    final first = rest.reduce((a, b) => b.top < a.top ? b : a);
+    return [
+      for (final r in rest)
+        if (r.top < first.bottom && r.bottom > first.top) r,
+    ];
   }
 
   PageContent? _pageOf(PageKey key) {

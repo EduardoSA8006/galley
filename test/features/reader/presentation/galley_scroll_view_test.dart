@@ -24,6 +24,7 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 
 import '../../../support/controller_harness.dart';
 import '../../../support/paint_fixture.dart' show Pixels;
+import '../../../support/memory_probe.dart' show pngHeader;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -69,12 +70,14 @@ Future<EpubBook> _book(
   int chapters = 3,
   int lines = 100,
   String Function(int spine)? body,
+  Map<String, Object> extra = const {},
 }) async => (await tester.runAsync(
   () => readerBook(
     chapters: chapters,
     linesPerChapter: lines,
     css: kRigCss,
     body: body,
+    extra: extra,
   ),
 ))!;
 
@@ -161,11 +164,18 @@ Map<PageKey, Rect> _geometry(ControllerHarness h) => {
   for (final (k, r) in h.engine.session!.viewGeometry) k: r,
 };
 
-/// A linha de [pos] é a do topo visível no deslocamento [px] (capítulo 0).
-void _expectTopLine(ControllerHarness h, DocumentPosition pos, double px) {
-  final local = (px / _h).floor();
-  final page = _content(h, PageKey(0, local, _gen(h)));
-  final y = px - local * _h + 1;
+/// A linha de [pos] é a do topo visível no deslocamento [px], no capítulo
+/// [spine] que começa em [chapterTop].
+void _expectTopLine(
+  ControllerHarness h,
+  DocumentPosition pos,
+  double px, {
+  int spine = 0,
+  double chapterTop = 0,
+}) {
+  final local = ((px - chapterTop) / _h).floor();
+  final page = _content(h, PageKey(spine, local, _gen(h)));
+  final y = px - chapterTop - local * _h + 1;
   final line = _lineOf(page, pos);
   expect(line, isNotNull, reason: '$pos fora da faixa $local em $px');
   expect(line!.top, lessThanOrEqualTo(y), reason: 'em $px');
@@ -668,6 +678,120 @@ void main() {
         expect(h.state.resumePosition, pos);
         last = pos;
       }
+      await _close(tester, h);
+    });
+
+    testWidgets('âncora num caractere sem caixa (espaço colapsado): o topo '
+        'acompanha a linha ao rolar na mesma faixa', (tester) async {
+      final book = await _book(
+        tester,
+        body: (_) => '<p>bbbb  ${wordsForLines(100)}</p>',
+      );
+      final h = await _open(tester, book);
+      final n = h.state.position!.node;
+      // Offset 5: o segundo espaço, colapsado (sem caixa própria).
+      final target = DocumentPosition(0, n, 5, href: readerChapterPath(0));
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(h.state.position, target);
+      var last = target;
+      for (final px in [100.0, 300.0]) {
+        await _jump(tester, h, px);
+        final pos = h.state.position!;
+        expect(pos > last, isTrue, reason: '$pos não passou de $last em $px');
+        _expectTopLine(h, pos, px);
+        last = pos;
+      }
+      await _close(tester, h);
+    });
+
+    testWidgets('rolar para cima dentro do parágrafo: o topo recua com a '
+        'linha', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      await _jump(tester, h, 1560);
+      var last = h.state.position!;
+      _expectTopLine(h, last, 1560);
+      for (final px in [700.0, 100.0]) {
+        await _jump(tester, h, px);
+        final pos = h.state.position!;
+        expect(pos < last, isTrue, reason: '$pos não recuou de $last em $px');
+        _expectTopLine(h, pos, px);
+        last = pos;
+      }
+      await _close(tester, h);
+    });
+
+    testWidgets('parágrafos curtos: o topo segue a linha em cada faixa', (
+      tester,
+    ) async {
+      final book = await _book(
+        tester,
+        body: (_) =>
+            [for (var i = 0; i < 50; i++) '<p>${wordsForLines(2)}</p>'].join(),
+      );
+      final h = await _open(tester, book);
+      var last = h.state.position!;
+      for (final px in [100.0, 700.0, 1560.0]) {
+        await _jump(tester, h, px);
+        final pos = h.state.position!;
+        expect(pos > last, isTrue, reason: '$pos não passou de $last em $px');
+        _expectTopLine(h, pos, px);
+        last = pos;
+      }
+      await _close(tester, h);
+    });
+
+    testWidgets('fronteira de capítulo: do parágrafo longo do 0 ao 1 e de '
+        'volta à última faixa do 0', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final extent0 = _paginator(h).scrollExtentOf(0)!;
+      final into1 = extent0 + 100;
+      await _jump(tester, h, into1);
+      final in1 = h.state.position!;
+      expect(in1.spineIndex, 1);
+      _expectTopLine(h, in1, into1, spine: 1, chapterTop: extent0);
+      // A âncora agora é do 1; de volta ao 0, na última faixa dele.
+      final back = extent0 - 120;
+      await _jump(tester, h, back);
+      final in0 = h.state.position!;
+      expect(in0.spineIndex, 0);
+      _expectTopLine(h, in0, back);
+      // E dentro da última faixa do 0, a linha seguinte.
+      await _jump(tester, h, back + 20);
+      final next = h.state.position!;
+      expect(next > in0, isTrue, reason: '$next não passou de $in0');
+      _expectTopLine(h, next, back + 20);
+      await _close(tester, h);
+    });
+
+    testWidgets('imagem em bloco entre parágrafos longos: o topo passa '
+        'pelo texto, pela imagem e volta ao texto', (tester) async {
+      final book = await _book(
+        tester,
+        body: (_) =>
+            '<p>${wordsForLines(30)}</p>'
+            '<div><img src="m.png" alt="m"/></div>'
+            '<p>${wordsForLines(60)}</p>',
+        extra: {'OEBPS/m.png': pngHeader(400, 300)},
+      );
+      final h = await _open(tester, book);
+      final extent0 = _paginator(h).scrollExtentOf(0)!;
+      var last = h.state.position!;
+      final nodes = <int>{last.node};
+      for (var px = 100.0; px < extent0 - _h; px += 100) {
+        await _jump(tester, h, px);
+        expect(tester.takeException(), isNull);
+        final pos = h.state.position!;
+        expect(pos.spineIndex, 0);
+        expect(pos >= last, isTrue, reason: '$pos < $last em $px');
+        _expectTopLine(h, pos, px);
+        nodes.add(pos.node);
+        last = pos;
+      }
+      // Passou pelos dois parágrafos (e a imagem não prendeu o topo).
+      expect(nodes.length, greaterThanOrEqualTo(2));
       await _close(tester, h);
     });
   });
