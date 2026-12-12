@@ -73,6 +73,7 @@ export 'src/features/reader/presentation/reader_events.dart'
         InternalLinkTapped,
         NoteTapped,
         PageChanged,
+        PositionSettled,
         ReaderEvent,
         ReaderInteraction;
 // `ChapterSourceFactory` (typedef interno do mesmo arquivo) fica de fora.

@@ -178,20 +178,25 @@ final class ReaderChapter {
 /// `ReaderEvent`.
 ///
 /// - [position]: the start of the page (or view) on screen, always with an
-///   `href` (in scroll mode, the top of the viewport). The position
-///   requested on open or in a `goTo` stays the anchor for repaginations
-///   until the user turns the page, so the page on screen keeps showing it.
+///   `href` (in scroll mode, the top of the viewport). It is for display.
+/// - [resumePosition]: the place to resume reading: the requested position until
+///   the user moves, then the start of the page (scroll: the top of the
+///   screen); it stays put across repagination. Save `resumePosition` to
+///   resume reading (when `PositionSettled` is emitted, and on pause);
+///   `position` is for display.
 /// - [page]: the page number to display, 1-based ("page X of Y");
 ///   [pageIsEstimate] is `!layoutComplete`.
 /// - [pagesLeftInChapter]: exact once the chapter is fully laid out;
 ///   otherwise `null`.
-/// - [progress]: from 0 to 1 across the book.
+/// - [progress]: from 0 to 1 across the book; an estimate while
+///   [pageIsEstimate].
 @immutable
 final class ReaderState {
   /// Creates the state.
   const ReaderState({
     this.status = const ReaderIdle(),
     this.position,
+    this.resumePosition,
     this.chapter,
     this.page,
     this.estimatedTotalPages = 0,
@@ -210,8 +215,15 @@ final class ReaderState {
   /// The reader's status.
   final ReaderStatus status;
 
-  /// The reading position (with an `href`), or `null` without a book.
+  /// The start of the page (or view) on screen, with an `href`; in scroll
+  /// mode, the top of the viewport. `null` without a book.
   final DocumentPosition? position;
+
+  /// The position to save to resume reading here (with an `href`): the
+  /// position requested on open or `goTo` until the user moves, then the
+  /// start of the page (scroll: the top of the viewport). Stays put across
+  /// repaginations. `null` without a book.
+  final DocumentPosition? resumePosition;
 
   /// The chapter of [position].
   final ReaderChapter? chapter;
@@ -253,6 +265,8 @@ final class ReaderState {
     ReaderStatus? status,
     DocumentPosition? position,
     bool clearPosition = false,
+    DocumentPosition? resumePosition,
+    bool clearResumePosition = false,
     ReaderChapter? chapter,
     bool clearChapter = false,
     int? page,
@@ -269,6 +283,9 @@ final class ReaderState {
   }) => ReaderState(
     status: status ?? this.status,
     position: clearPosition ? null : (position ?? this.position),
+    resumePosition: clearResumePosition
+        ? null
+        : (resumePosition ?? this.resumePosition),
     chapter: clearChapter ? null : (chapter ?? this.chapter),
     page: clearPage ? null : (page ?? this.page),
     estimatedTotalPages: estimatedTotalPages ?? this.estimatedTotalPages,
@@ -289,6 +306,8 @@ final class ReaderState {
       other.status == status &&
       other.position == position &&
       other.position?.href == position?.href &&
+      other.resumePosition == resumePosition &&
+      other.resumePosition?.href == resumePosition?.href &&
       other.chapter == chapter &&
       other.page == page &&
       other.estimatedTotalPages == estimatedTotalPages &&
@@ -304,6 +323,7 @@ final class ReaderState {
   int get hashCode => Object.hash(
     status,
     position,
+    resumePosition,
     chapter,
     page,
     estimatedTotalPages,
@@ -318,7 +338,8 @@ final class ReaderState {
 
   @override
   String toString() =>
-      'ReaderState($status, posição $position, página $page de '
+      'ReaderState($status, posição $position, retomar $resumePosition, '
+      'página $page de '
       '$estimatedTotalPages${pageIsEstimate ? ' (estimado)' : ''}, '
       'progresso ${progress.toStringAsFixed(3)}, '
       'primeira $isFirstPage, última $isLastPage'

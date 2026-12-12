@@ -120,6 +120,7 @@ controller.preferences = prefs; controller.layout = layout;   // reconfigura
 - `position` (`DocumentPosition` do início da página/vista visível), `chapter` (item do spine e entrada do sumário), `page` e `estimatedTotalPages` do livro, `progress` (0–1, global), `pagesLeftInChapter`, `isFirstPage`, `isLastPage`, `layoutComplete`.
 - **Eventos** (`Stream<ReaderEvent>`): `pageChanged(origem)` com origem `gesture`, `program`, `accessibility` ou `restore`; `interaction` (qualquer toque, arraste ou ação de acessibilidade). O readlivra usa os dois para marcar atividade da sessão.
 - Diagnósticos continuam pelo `DiagnosticSink` do SP1.
+- Nota (0.2.0): o evento `PositionSettled` e `ReaderState.resumePosition` (o lugar a salvar) foram acrescentados; `position` segue sendo o que está na tela.
 
 O que fica **interno**: `BookPaginator`, `PageContent`, `PaintItem`, `MeasuredParagraph`, `TextMeasurer`.
 

@@ -794,8 +794,8 @@ final class _RenderScrollAccessibility extends RenderProxyBox {
   }
 }
 
-/// Testes: o salto de [state] (de uma [GalleyScrollView]) passa a não
-/// achar (ou volta a achar) o conteúdo da faixa.
+/// Testes: o salto e o topo de [state] (de uma [GalleyScrollView]) passam
+/// a não achar (ou voltam a achar) o conteúdo da faixa.
 @visibleForTesting
 void debugHideStripContent(State<GalleyScrollView> state, bool hide) {
   (state as _GalleyScrollViewState)._debugHideContent = hide;
@@ -905,6 +905,12 @@ class GalleyScrollView extends StatefulWidget {
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
 }
 
+/// A pausa sem rolagem nova depois do fim de uma rolagem do usuário até a
+/// posição assentar: a roda do mouse, a repetição de tecla e a
+/// autorrolagem da alça notificam um início e um fim por passo, e cada
+/// passo não pode virar um `PositionSettled`.
+const Duration _kScrollSettleDelay = Duration(milliseconds: 200);
+
 class _GalleyScrollViewState extends State<GalleyScrollView> {
   late ReaderEngine _engine;
   ReaderSession? _session;
@@ -950,13 +956,24 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// rolagem notificado dentro dela é de acessibilidade).
   bool _semanticsScroll = false;
 
+  /// Um repouso a assentar (a pausa depois de uma rolagem do usuário, ou
+  /// um salto): o próximo relatório fora de rolagem e com o topo exato (a
+  /// faixa do topo com conteúdo) assenta a posição.
+  bool _settleDue = false;
+
+  /// A pausa depois da última rolagem do usuário ([_kScrollSettleDelay]).
+  Timer? _settleTimer;
+
+  /// A pausa acabou com a alça da seleção segura: o repouso sai ao soltar.
+  bool _settleHeld = false;
+
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
   List<PageKey> _reportedKeys = const [];
   bool _reportScheduled = false;
 
-  /// Testes: o salto não acha o conteúdo da faixa (como um capítulo que
-  /// voltou do cache sem página pronta).
+  /// Testes: o salto e o topo não acham o conteúdo da faixa (como um
+  /// capítulo que voltou do cache sem página pronta).
   bool _debugHideContent = false;
 
   /// A posição de rolagem do `Scrollable` (a que os gestos de seleção
@@ -971,6 +988,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   void initState() {
     super.initState();
     _attach();
+    widget.selection?.addListener(_onSelection);
   }
 
   @override
@@ -979,6 +997,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (!identical(oldWidget.controller, widget.controller)) {
       _detach();
       _attach();
+    }
+    if (!identical(oldWidget.selection, widget.selection)) {
+      oldWidget.selection?.removeListener(_onSelection);
+      widget.selection?.addListener(_onSelection);
+      _onSelection();
     }
   }
 
@@ -990,6 +1013,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (selection != null && identical(selection.scrollPosition, _position)) {
       selection.scrollPosition = null;
     }
+    selection?.removeListener(_onSelection);
     _detach();
     super.dispose();
   }
@@ -1014,6 +1038,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _session = null;
     _strips = null;
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
+    _cancelSettle();
     _lastOrigin = PageChangeOrigin.program;
     _reported = null;
     _reportedKeys = const [];
@@ -1151,8 +1176,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     return rects.map((r) => r.top).reduce(math.min);
   }
 
-  /// As caixas de [p] em [page]: as do caractere em [p] ou, no fim do nó,
-  /// as do resto do nó.
+  /// As caixas de [p] em [page]: as do caractere em [p] ou, sem caixa
+  /// própria (fim do nó, espaço colapsado), as da primeira linha do resto
+  /// do nó — só se [p] não vem antes da página: de uma página anterior do
+  /// mesmo nó, o resto dele cobriria cada linha desta.
   static List<LayoutRect> _lineRects(PageContent page, DocumentPosition p) {
     final spine = p.spineIndex;
     final rects = rectsForRange(
@@ -1160,8 +1187,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       p,
       DocumentPosition(spine, p.node, p.offset + 1),
     );
-    if (rects.isNotEmpty) return rects;
-    return rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    if (rects.isNotEmpty || p < page.start) return rects;
+    final rest = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    if (rest.isEmpty) return rest;
+    // Só a linha de cima: o resto inteiro casaria com qualquer linha dele.
+    final first = rest.reduce((a, b) => b.top < a.top ? b : a);
+    return [
+      for (final r in rest)
+        if (r.top < first.bottom && r.bottom > first.top) r,
+    ];
   }
 
   PageContent? _pageOf(PageKey key) {
@@ -1222,7 +1256,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
-    final top = _topAt(strips, offset, keep: session.anchor);
+    final (top, exact) = _topAt(strips, offset, keep: session.anchor);
     var keys = render.visibleStrips;
     if (keys.isEmpty) {
       // Só capítulos ainda estimados na tela (rolagem mais rápida que o
@@ -1244,23 +1278,77 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         : interaction
         ? PageChangeOrigin.gesture
         : _lastOrigin;
+    // Só a rolagem do usuário move a leitura: o salto já foi contado pelo
+    // pedido que o causou (ou, de propósito, não: a fala na mesma faixa, a
+    // repaginação), e um relayout sem gesto só refina o topo.
+    final moved = !_program && (_userMoved || _scrolling);
+    // O salto assenta já (não há notificação de rolagem); a rolagem do
+    // usuário assenta depois da pausa ([_settleAfterScroll]). Um relayout
+    // sem interação nunca assenta por si: `_settleDue` só nasce de uma
+    // interação. É defesa em profundidade sobre a regra da sessão (que
+    // não arma no relayout): sem ela, um relayout tardio soltaria um
+    // repouso recusado com uma origem velha.
+    if (_program) _settleDue = true;
+    final settled = !_scrolling && _settleDue;
     _program = false;
     if (!_scrolling) {
       // A rolagem terminou: o topo dela já foi informado.
       _accessibility = false;
       _userMoved = false;
     }
-    if (top == _reported && listEquals(keys, _reportedKeys)) return;
-    _reported = top;
-    _reportedKeys = keys;
-    _lastOrigin = origin;
-    session.focusScroll(top, keys, origin: origin);
+    if (top != _reported || !listEquals(keys, _reportedKeys)) {
+      _reported = top;
+      _reportedKeys = keys;
+      _lastOrigin = origin;
+      // `focusScroll` publica antes: o evento leva o progresso novo.
+      session.focusScroll(top, keys, origin: origin, moved: moved);
+    }
+    if (!settled) return;
+    // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
+    // repouso espera o relatório com a linha exata (o conteúdo chegando
+    // refaz o layout), senão a posição assentada recuaria até uma tela.
+    if (!exact) return;
+    _settleDue = false;
+    session.viewSettled();
+  }
+
+  /// A pausa depois da última rolagem do usuário acabou: assenta, ou
+  /// espera a alça da seleção ser solta (a autorrolagem dela é um gesto
+  /// só).
+  void _settleAfterScroll() {
+    _settleTimer = null;
+    if (!mounted) return;
+    if (widget.selection?.dragging ?? false) {
+      _settleHeld = true;
+      return;
+    }
+    _releaseSettle();
+  }
+
+  void _onSelection() {
+    if (!_settleHeld || (widget.selection?.dragging ?? false)) return;
+    _settleHeld = false;
+    _releaseSettle();
+  }
+
+  /// O repouso sai no próximo relatório (depois do quadro).
+  void _releaseSettle() {
+    _settleDue = true;
+    _onLayout();
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _cancelSettle() {
+    _settleTimer?.cancel();
+    _settleTimer = null;
+    _settleDue = _settleHeld = false;
   }
 
   /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
   /// na faixa do topo — ou [keep], se a linha dele é a do topo; num
-  /// capítulo ainda estimado, o início dele.
-  DocumentPosition _topAt(
+  /// capítulo ainda estimado, o início dele. `exact` é falso quando o topo
+  /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
+  (DocumentPosition, bool exact) _topAt(
     ScrollStrips strips,
     double offset, {
     DocumentPosition? keep,
@@ -1268,21 +1356,23 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     final model = strips.model;
     final loc = model.locate(offset);
     final count = strips.countOf(loc.spine);
-    if (count == 0) return DocumentPosition(loc.spine, 0, 0);
+    if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     final h = strips.stripHeight;
     final local = (loc.y / h).floor().clamp(0, count - 1);
     final key = PageKey(loc.spine, local, strips.generation);
-    final content = _snapshotOf(key)?.content ?? _pageOf(key);
+    final content = _debugHideContent
+        ? null
+        : _snapshotOf(key)?.content ?? _pageOf(key);
     final paginator = _engine.paginator!;
     final global = paginator.index.firstPageOfChapter(loc.spine) + local;
-    if (content == null) return paginator.positionOf(global);
+    if (content == null) return (paginator.positionOf(global), false);
     final y = loc.y - local * h + 1;
     if (keep != null && keep.spineIndex == loc.spine) {
       final rects = _lineRects(content, keep);
-      if (rects.any((r) => r.top <= y && y < r.bottom)) return keep;
+      if (rects.any((r) => r.top <= y && y < r.bottom)) return (keep, true);
     }
-    return positionAtPoint(content, content.clip.left + 1, y) ??
-        paginator.positionOf(global);
+    final hit = positionAtPoint(content, content.clip.left + 1, y);
+    return (hit ?? paginator.positionOf(global), true);
   }
 
   @override
@@ -1313,6 +1403,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           // de uma ação de rolar da semântica ([_semanticScroll]).
           _scrolling = true;
           _userMoved = true;
+          // Uma rolagem nova: o repouso é o do fim dela.
+          _cancelSettle();
           _accessibility = _semanticsScroll;
           // A autorrolagem da alça rola um passo por quadro: um relato só.
           if (widget.selection?.shouldReportScroll() ?? true) {
@@ -1328,6 +1420,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           _scrolling = false;
           _endedNow = true;
           scheduleMicrotask(() => _endedNow = false);
+          // O topo do fim sai num relatório depois do quadro, mesmo sem
+          // relayout; o repouso, depois da pausa sem rolagem nova.
+          _onLayout();
+          SchedulerBinding.instance.ensureVisualUpdate();
+          _settleTimer?.cancel();
+          _settleTimer = Timer(_kScrollSettleDelay, _settleAfterScroll);
         }
         return false;
       },

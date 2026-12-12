@@ -22,6 +22,7 @@ String _describe(ReaderEvent e) => switch (e) {
   NoteTapped() => 'note',
   InternalLinkTapped() => 'internal',
   ExternalLinkTapped() => 'external',
+  PositionSettled() => 'settled',
 };
 
 void _equalPair(Object a, Object b, Object different) {
@@ -109,6 +110,31 @@ void main() {
     expect(NoteTapped(note: _note()).fromNote, isFalse);
   });
 
+  test('PositionSettled: igualdade por valor e toString', () {
+    PositionSettled settled(int offset, {double progress = 0.25}) =>
+        PositionSettled(
+          origin: PageChangeOrigin.gesture,
+          position: _pos(1, offset),
+          progress: progress,
+        );
+    _equalPair(settled(3), settled(3), settled(4));
+    expect(settled(3), isNot(settled(3, progress: 0.5)));
+    expect(
+      settled(3),
+      isNot(
+        PositionSettled(
+          origin: PageChangeOrigin.program,
+          position: _pos(1, 3),
+          progress: 0.25,
+        ),
+      ),
+    );
+    expect(
+      settled(3).toString(),
+      'PositionSettled(gesture, ${_pos(1, 3)}, 0.25)',
+    );
+  });
+
   test('HighlightTapped.ids é uma cópia não modificável', () {
     final original = ['a', 'b'];
     final event = HighlightTapped(ids: original, anchorRect: Rect.zero);
@@ -119,7 +145,7 @@ void main() {
     expect(() => event.ids.add('x'), throwsUnsupportedError);
   });
 
-  test('switch exaustivo sobre ReaderEvent com os 6 casos', () {
+  test('switch exaustivo sobre ReaderEvent com os 7 casos', () {
     final events = <ReaderEvent>[
       PageChanged(origin: PageChangeOrigin.program, page: 1, position: _pos(0)),
       const ReaderInteraction(kind: InteractionKind.tap),
@@ -127,7 +153,12 @@ void main() {
       NoteTapped(note: _note()),
       InternalLinkTapped(target: _pos(1)),
       ExternalLinkTapped(uri: Uri.parse('https://a.b')),
+      PositionSettled(
+        origin: PageChangeOrigin.program,
+        position: _pos(0),
+        progress: 0,
+      ),
     ];
-    expect(events.map(_describe).toSet(), hasLength(6));
+    expect(events.map(_describe).toSet(), hasLength(7));
   });
 }

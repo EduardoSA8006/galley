@@ -912,6 +912,67 @@ void main() {
       await r.close();
     });
 
+    testWidgets('rolagem: a alça na borda por 1 s não assenta a posição; '
+        'ao soltar, exatamente 1 PositionSettled', (tester) async {
+      final r = await _Rig.open(tester, layout: _scroll);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 50));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final before = position.pixels;
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(r.handle(isStart: false).dx, _h - 10),
+      );
+      await r.frames(const Duration(seconds: 1));
+      await r.h.settle();
+      expect(position.pixels, greaterThan(before + 100));
+      expect(r.h.settles, isEmpty, reason: 'a alça ainda está segura');
+      // Segura parada (a autorrolagem continua ou para na fronteira): nada.
+      await r.frames(const Duration(milliseconds: 500));
+      await r.h.settle();
+      expect(r.h.settles, isEmpty, reason: 'a alça ainda está segura');
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expect(r.h.settles.single.origin, PageChangeOrigin.gesture);
+      expect(r.h.settles.single.position, r.h.state.resumePosition);
+      await r.close();
+    });
+
+    testWidgets('rolagem: a autorrolagem para na fronteira com a alça '
+        'segura: nada assenta até soltar; ao soltar, 1 PositionSettled', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester, layout: _scroll, lines: 60);
+      final n = r.textNode(0);
+      await r.longPress(r.word(n, 50));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final g = await r.grab(
+        isStart: false,
+        to: Offset(r.handle(isStart: false).dx, _h - 10),
+      );
+      // Até a fronteira do capítulo e mais 1 s parada nela.
+      await r.frames(const Duration(seconds: 3));
+      final stopped = position.pixels;
+      await r.frames(const Duration(seconds: 1));
+      await r.h.settle();
+      expect(position.pixels, stopped, reason: 'a autorrolagem parou');
+      expect(r.h.settles, isEmpty, reason: 'a alça ainda está segura');
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.h.settles, hasLength(1));
+      expect(r.h.settles.single.position, r.h.state.resumePosition);
+      await r.close();
+    });
+
     testWidgets('rolagem: alça a 10 px do fim por 500 ms rola; o fim não '
         'sai do capítulo', (tester) async {
       final r = await _Rig.open(tester, layout: _scroll, lines: 60);

@@ -612,10 +612,6 @@ aqui se explica sozinho).
   `changes`/`mount` (limitada), e o diagnóstico `reader.layoutFailed` sai sem
   stack trace. (A falha não fatal ao aplicar preferências/layout já tem teto
   de 3 tentativas com recuo e depois `ReaderFailed`.)
-- `_samePage` (sessão, `_commit`) ignora a geração: um `next()` fundido
-  durante uma repaginação que cai em (capítulo, local) numericamente igual
-  ao antigo, mas é outra página, não emite `PageChanged`. Raro; comparar
-  também a geração quando o pedido tem origem.
 - Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
   espera também as vizinhas montadas para o arraste, que montam em fatias
   ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
@@ -799,9 +795,10 @@ aqui se explica sozinho).
   - A descrição pública (README e `description` do `pubspec`) só muda quando
     o segundo formato existir; até lá continua "EPUB".
 - O Galley não persiste a posição: entrega `DocumentPosition` (JSON v1,
-  independente do layout) e o app salva. Recomendação ao readlivra: `bookId`
-  + `contentFingerprint` (hash do arquivo opcional) + JSON da posição
-  + `progress` + `updatedAt`/`deviceId`;
+  independente do layout) e o app salva. Recomendação ao readlivra: gravar no
+  `PositionSettled` e no `paused` do ciclo de vida, com `resumePosition` (não
+  `position`, que é para exibir); `bookId` + `contentFingerprint` (hash do
+  arquivo opcional) + JSON da posição + `progress` + `updatedAt`/`deviceId`;
   marcações do SP7 = par de posições + `contentFingerprint` + trecho de texto
   (revisto em 2026-12-10, #17: antes era `fileHash`).
 - A impressão `galley-cf1` depende das regras do parser do manifesto (id duplicado fica com o primeiro, href sem resolução sai, fallback sem caixa): mudar essas regras muda a impressão e exige um formato novo (`galley-cf2`).
@@ -1331,9 +1328,14 @@ Tamanho na entrada da 7a: ~185 mil linhas de Dart, das quais ~47 mil de
 código escrito à mão em `lib/` (fora tabelas de hifenização, linhas em
 branco e comentários).
 
-- **`layout/domain/block_layout.dart` (~7 mil linhas):** separar as
-  responsabilidades (blocos, floats, margens, listas, fragmentação). É o
-  caminho quente onde está o custo de instruções da 7a.
+- **Dividir `layout/domain/block_layout.dart` (depois da 0.2.0):** o arquivo
+  tem ~254 KB e 7.133 linhas (só a classe `FlowLayouter` tem ~6,3 mil) e é o
+  caminho quente onde está o custo de instruções da 7a. Separar as
+  responsabilidades por assunto (blocos, floats, margens, listas, tabelas,
+  parágrafos, fragmentação, quebras) em arquivos `part` com extensões
+  privadas. Reorganização pura, sem mudança de comportamento, validada pelo
+  gate de instruções do benchmark. Decidido pelo mantenedor: fazer depois da
+  0.2.0.
 - **`reader/presentation/reader_session.dart` (~2,1 mil linhas) e
   `galley_paged_view.dart`:** cresceram com a seleção, os links, as notas e
   as regras de toque. Extrair o roteamento de toques para um componente com a
@@ -1608,6 +1610,21 @@ Annotation, `@experimental`) feitos.
   preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
   e/ou usar formato de resposta compacto (cobre também o item de trava do
   laço de eventos acima).
+
+### #16
+
+- **Salto no meio de uma rolagem do usuário:** um `goTo`/sumário que pousa
+  durante uma rolagem ativa pula a pausa de 200 ms (ainda sai um só
+  `PositionSettled`).
+- **Janela de um quadro no modo paginado:** depois de um `goTo` na mesma
+  página (âncora Y, ainda não assentada), `next()` e `previous()` antes de a
+  vista assentar (ela chama `viewSettled` no quadro seguinte) devolvem a
+  âncora a X (a posição assentada), não a Y. Documentada em
+  `reader_session.dart`; aceita por ser de um quadro.
+- **Decisões de não fazer:** sem `ReadingSnapshot`/`snapshot()`, sem
+  `progressIsStale`, sem `settleDelay` configurável, sem `open(book, from:)` e
+  sem reemitir o `PositionSettled` quando só o progresso muda (a repaginação
+  em segundo plano não emite).
 
 ## Landing page (2026-12-09)
 

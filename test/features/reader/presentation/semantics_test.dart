@@ -406,6 +406,29 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('paginado: ação de rolar da acessibilidade → 1 '
+      'PositionSettled(accessibility)', (tester) async {
+    final handle = tester.ensureSemantics();
+    _captureAnnouncements(tester);
+    final r = await _Rig.open(tester);
+    await r.h.settle();
+    expect(r.h.settles, isEmpty);
+    final view = tester.getSemantics(find.byType(GalleyPagedView));
+    view.owner!.performAction(view.id, SemanticsAction.scrollLeft);
+    await r.until(() => r.h.currentPage == const PageKey(0, 1, 0));
+    await tester.pumpAndSettle();
+    await r.h.drain();
+    await tester.pumpAndSettle();
+    await r.h.settle();
+    expect(r.h.settles, hasLength(1));
+    final s = r.h.settles.single;
+    expect(s.origin, PageChangeOrigin.accessibility);
+    expect(s.position, r.h.state.resumePosition);
+    expect(s.progress, r.h.state.progress);
+    await r.close();
+    handle.dispose();
+  });
+
   testWidgets('paginado rtl: scrollRight avança, scrollLeft volta', (
     tester,
   ) async {
