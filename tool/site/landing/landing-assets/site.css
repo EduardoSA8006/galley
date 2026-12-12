@@ -19,7 +19,7 @@
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #fff;
   --bg-soft: #f3f8fc;
   --line: #dce7f0;
@@ -37,6 +37,18 @@
   --selection: #cdeefe;
   --page-line: #dce7f0;
   --code-scroll: #5b7894;
+  /* Fundo dos blocos de código: claro no claro, o painel do comando no
+     escuro (as cores do Shiki foram medidas sobre estes dois fundos). */
+  --code-bg: var(--bg-soft);
+  --code-line: var(--line);
+  /* Moldura de IDE: barra na cor do fio (--line), que se destaca do fundo
+     da página e da faixa azul do quick start nos dois temas; aba da cor do
+     código (emendada nele). AA medido em teste: aba >= 4,5:1, ícone e foco
+     >= 3:1. */
+  --code-bar: var(--line);
+  --code-tab: var(--code-bg);
+  --code-tab-ink: var(--ink);
+  --code-icon: var(--ink-soft);
   --page-shadow: 0 1.25rem 2.5rem rgb(15 27 42 / .1);
   --page-shadow-up: 0 1.75rem 3.25rem rgb(15 27 42 / .16);
   --sans: "Galley Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -45,26 +57,27 @@
   --wrap: 72rem;
   --gutter: 2rem;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a1420;
-    --bg-soft: #0f1d2c;
-    --line: #1d3044;
-    --ink: #e8f0f7;
-    --ink-soft: #a3b5c7;
-    --link: #6cd0fd;
-    --accent: #13b9fd;
-    --action: #0175c2;
-    --action-hover: #02569b;
-    --command: #12243a;
-    --command-line: #24405e;
-    --command-key: #23405f;
-    --selection: #0e4a73;
-    --page-line: #24405e;
-    --page-dark-line: #4d7196;
-    --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
-    --page-shadow-up: 0 1.75rem 3.25rem rgb(0 0 0 / .6);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a1420;
+  --bg-soft: #0f1d2c;
+  --line: #1d3044;
+  --ink: #e8f0f7;
+  --ink-soft: #a3b5c7;
+  --link: #6cd0fd;
+  --accent: #13b9fd;
+  --action: #0175c2;
+  --action-hover: #02569b;
+  --command: #12243a;
+  --command-line: #24405e;
+  --command-key: #23405f;
+  --selection: #0e4a73;
+  --code-bg: var(--command);
+  --code-line: var(--command-line);
+  --page-line: #24405e;
+  --page-dark-line: #4d7196;
+  --page-shadow: 0 1.25rem 2.5rem rgb(0 0 0 / .45);
+  --page-shadow-up: 0 1.75rem 3.25rem rgb(0 0 0 / .6);
 }
 
 * { box-sizing: border-box; }
@@ -87,29 +100,89 @@ pre:focus-visible {
   outline-offset: 3px;
 }
 code { font: .9em/1.5 var(--mono); }
-/* Código que rola na horizontal (painel escuro da landing e das docs):
-   barra de rolagem fina e, no invólucro .code-scroll, o código esmaece na
-   borda direita enquanto há mais à direita. O esmaecimento segue a rolagem
-   (scroll-timeline): sem rolagem possível, a linha do tempo fica inativa e
-   ele não aparece; some ao chegar ao fim. */
+/* Moldura de aba de IDE dos blocos de código (guias e quick start; o HTML
+   sai do gerador, tool/site/lib/src/code_frame.dart): barra com a aba (nome
+   do arquivo ou da linguagem) e o botão de copiar no canto; só o <pre>
+   rola, a barra fica parada. */
+.code-frame {
+  --code-bar-h: 2.875rem;
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  timeline-scope: --code-scroll;
+}
+.code-bar {
+  display: flex;
+  align-items: flex-end;
+  height: var(--code-bar-h);
+  padding-block-start: .125rem;
+  padding-inline: .5rem .125rem;
+  background: var(--code-bar);
+  border: 1px solid var(--code-line);
+  border-bottom: 0;
+  border-start-start-radius: 12px;
+  border-start-end-radius: 12px;
+}
+.code-tab {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: .5rem .875rem;
+  color: var(--code-tab-ink);
+  background: var(--code-tab);
+  border-start-start-radius: 7px;
+  border-start-end-radius: 7px;
+  font: 500 .875rem/1.2 var(--mono);
+}
+.code-frame .copy {
+  align-self: center;
+  margin-inline-start: auto;
+  color: var(--code-icon);
+  background: transparent;
+}
+.code-frame .copy:hover { color: var(--ink); background: var(--code-tab); }
+.code-frame .copy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+}
+.code-frame .copy[data-tip]::after { inset-inline: auto 0; transform: none; }
+.code-frame pre {
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+  overflow-x: auto;
+  /* Código é sempre da esquerda para a direita, mesmo numa página RTL. */
+  direction: ltr;
+  text-align: left;
+  color: var(--ink);
+  background-color: var(--code-bg);
+  border: 1px solid var(--code-line);
+  border-top: 0;
+  border-end-start-radius: 12px;
+  border-end-end-radius: 12px;
+  font: 500 .875rem/1.7 var(--mono);
+  tab-size: 2;
+}
+.code-frame pre code { font: inherit; }
+.code-frame pre ::selection { background: var(--selection); }
+/* Código que rola na horizontal: barra de rolagem fina e o código esmaece
+   na borda direita (o código é sempre LTR) enquanto há mais à direita. O
+   esmaecimento segue a rolagem (scroll-timeline): sem rolagem possível, a
+   linha do tempo fica inativa e ele não aparece; some ao chegar ao fim. */
 pre {
   scrollbar-width: thin;
   scrollbar-color: var(--code-scroll) transparent;
   scroll-timeline: --code-scroll x;
 }
-.code-scroll {
-  position: relative;
-  timeline-scope: --code-scroll;
-}
-.code-scroll::after {
+.code-frame::after {
   content: "";
   position: absolute;
-  top: 1px;
+  top: var(--code-bar-h);
   right: 1px;
   bottom: 1px;
   width: 3rem;
-  border-radius: 0 11px 11px 0;
-  background: linear-gradient(90deg, transparent, var(--command) 85%);
+  border-bottom-right-radius: 11px;
+  background: linear-gradient(90deg, transparent, var(--code-bg) 85%);
   pointer-events: none;
   opacity: 0;
   animation: code-more linear both;
@@ -118,6 +191,22 @@ pre {
 @keyframes code-more {
   from, 85% { opacity: 1; }
   to { opacity: 0; }
+}
+/* Realce do Shiki, feito na geração (tool/site/highlight): cada token traz
+   as duas cores em variáveis e o tema escolhe. Temas GitHub Light Default e
+   GitHub Dark Default; três cores do claro escurecidas no highlight.mjs.
+   AA (>= 4,5:1) medido em teste sobre --code-bg nos dois temas e sobre a
+   seleção clara: menor razão 5,38:1 no claro (4,73:1 na seleção) e
+   5,10:1 no escuro. */
+.shiki span {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style);
+  font-weight: var(--shiki-light-font-weight);
+}
+[data-theme="dark"] .shiki span {
+  color: var(--shiki-dark);
+  font-style: var(--shiki-dark-font-style);
+  font-weight: var(--shiki-dark-font-weight);
 }
 .nowrap { white-space: nowrap; }
 .visually-hidden {
@@ -128,6 +217,75 @@ pre {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Sprite dos ícones da moldura de código (um por página, usado por <use>):
+   fora do fluxo, sem ocupar espaço. */
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+/* Ícones SVG inline (tool/site/icons): herdam a cor do texto. */
+.icon {
+  flex: none;
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+/* Controle só com ícone: alvo de toque de pelo menos 24 px (WCAG 2.5.8). */
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: .375rem;
+  border-radius: 7px;
+}
+/* Dica do controle só com ícone: no foco do teclado e onde há ponteiro, no
+   hover. O nome acessível vem do aria-label; Esc a fecha (copy.js). */
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + .375rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: .375rem .5rem;
+  border-radius: 6px;
+  color: var(--bg);
+  background: var(--ink);
+  font: 500 .75rem/1.2 var(--sans);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .15s var(--ease-out), visibility .15s;
+}
+[data-tip]:focus-visible::after,
+.pages-pause:focus-visible ~ .pages-toggle[data-tip]::after {
+  opacity: 1;
+  visibility: visible;
+}
+@media (hover: hover) {
+  [data-tip]:hover::after { opacity: 1; visibility: visible; }
+}
+/* A dica da pausa descreve o clique: com a caixa marcada, tocar. */
+.pages-pause:checked ~ .pages-toggle[data-tip-checked]::after {
+  content: attr(data-tip-checked);
+}
+.tips-off [data-tip]::after { display: none; }
+/* Documentation mostra o texto; a dica só entra onde ele some (celular). */
+.nav-docs[data-tip]::after { content: none; }
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  vertical-align: bottom;
+}
+.with-icon .icon { width: 1em; height: 1em; }
 
 /* Cabeçalho */
 .site-header {
@@ -166,18 +324,42 @@ pre {
   font-size: .9375rem;
   font-weight: 500;
 }
+.site-header nav {
+  align-items: center;
+}
 .site-header nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2rem;
   color: var(--ink-soft);
   text-decoration: none;
   padding: .25rem 0;
 }
+.site-header nav .icon-btn { padding: .375rem; }
 .site-header nav a:hover { color: var(--ink); }
+.nav-lang span { font-weight: 600; letter-spacing: .02em; }
+
+/* Botão de tema: escondido sem JS (copy.js o mostra). Lua no claro, sol no
+   escuro; foco no mesmo padrão dos outros controles. */
+.theme-toggle {
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.theme-toggle:hover { color: var(--ink); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-toggle[hidden] { display: none; }
+.theme-toggle .icon-sun,
+[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
+[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
 
 /* Botão de copiar: escondido sem JS (copy.js o mostra). */
 .copy {
-  min-width: 4.5rem;
-  font: 600 .875rem/1 var(--sans);
-  padding: .75rem .875rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
   color: #fff;
   background: var(--command-key);
   border: 0;
@@ -186,6 +368,11 @@ pre {
   transition: background-color .2s var(--ease-out);
 }
 .copy:hover { background: var(--ribbon); }
+/* O ícone de copiar vira o de certo enquanto copy.js marca data-copied. */
+.copy .icon-check, .copy[data-copied] .icon-copy { display: none; }
+.copy[data-copied] .icon-check { display: block; }
+/* A dica do botão sai alinhada à direita dele (fica perto da borda). */
+.copy[data-tip]::after { inset-inline: auto 0; transform: none; }
 .copy[hidden] { display: none; }
 
 /* Rodapé */
@@ -233,9 +420,14 @@ pre {
 }
 .site-footer li + li { margin-top: .5rem; }
 .site-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 1.5rem;
   color: var(--ink-soft);
   text-decoration: none;
 }
+.site-footer .icon { width: 1rem; height: 1rem; }
 .site-footer a:hover {
   color: var(--ink);
   text-decoration: underline;
@@ -249,6 +441,25 @@ pre {
   :root { --gutter: 1.25rem; }
   .site-header { padding: .875rem 1rem; }
   .site-header nav { gap: .25rem 1.25rem; font-size: .875rem; width: 100%; }
+  /* Na 404 a navegação é só o botão de tema: fica na linha da marca. */
+  .site-header .nav-solo { width: auto; }
+  /* No celular a barra fica mais enxuta: Documentation vira só o ícone (o
+     texto segue para o leitor de tela). */
+  .nav-docs { position: relative; min-width: 2rem; justify-content: center; }
+  .nav-docs[data-tip]::after {
+    content: attr(data-tip);
+    left: 0;
+    transform: none;
+  }
+  .nav-docs .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .code-frame pre { padding: 1rem 1.125rem; }
   .site-footer { margin-top: 4.5rem; padding-block: 2.5rem 3rem; }
   .site-footer nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.5rem; }
 }

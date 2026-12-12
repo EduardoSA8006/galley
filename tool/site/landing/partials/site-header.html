@@ -5,9 +5,10 @@
 <span class="brand-version" aria-hidden="true">{{version}}</span>
 </a>
 <nav aria-label="{{nav_label}}">
-<a href="{{docs_href}}">{{docs_label}}</a>
-<a href="https://pub.dev/packages/galley">pub.dev</a>
-<a href="https://github.com/EduardoSA8006/galley">GitHub</a>
-<a href="{{switch_href}}" hreflang="{{other_lang}}" lang="{{other_lang}}">{{switch_label}}</a>
+<a class="nav-docs" href="{{docs_href}}" data-tip="{{docs_label}}">{{icon_book_open}}<span class="label">{{docs_label}}</span></a>
+<a class="icon-btn" href="https://pub.dev/packages/galley" aria-label="pub.dev" data-tip="pub.dev">{{icon_dart}}</a>
+<a class="icon-btn" href="https://github.com/EduardoSA8006/galley" aria-label="GitHub" data-tip="GitHub">{{icon_github}}</a>
+<a class="nav-lang" href="{{switch_href}}" hreflang="{{other_lang}}" lang="{{other_lang}}" aria-label="{{switch_label}} ({{lang_short}})">{{icon_languages}}<span>{{lang_short}}</span></a>
+<button type="button" class="theme-toggle icon-btn" aria-pressed="false" aria-label="{{theme_label}}" data-tip="{{theme_label}}" data-tip-pressed="{{theme_light_label}}" hidden>{{icon_moon}}{{icon_sun}}</button>
 </nav>
 </header>

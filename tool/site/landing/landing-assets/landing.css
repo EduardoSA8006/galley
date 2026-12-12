@@ -95,9 +95,7 @@
 }
 /* No escuro, o esmaecimento longo lava as páginas brancas de cinza: só um
    fade curto na base; nas laterais a fileira é cortada pela borda. */
-@media (prefers-color-scheme: dark) {
-  .pages { mask-image: linear-gradient(#000 84%, transparent 97%); }
-}
+[data-theme="dark"] .pages { mask-image: linear-gradient(#000 84%, transparent 97%); }
 .pages-track {
   display: flex;
   width: max-content;
@@ -116,35 +114,26 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: .5rem;
+  justify-content: center;
   width: max-content;
-  min-height: 2.25rem;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
   margin: 1rem auto 0;
-  padding: .5rem .875rem .5rem .75rem;
+  padding: .5rem;
   color: var(--ink-soft);
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 999px;
-  font: 600 .8125rem/1 var(--sans);
   cursor: pointer;
   transition: color .2s var(--ease-out), border-color .2s var(--ease-out);
 }
 .pages-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
-/* Texto visível fixo (nome acessível = texto visível, WCAG 2.5.3); o estado
-   vai no ícone desenhado, duas barras (rodando) ou triângulo (pausado), e na
-   caixa marcada, que o leitor de tela anuncia. */
-.pages-toggle::before {
-  content: "";
-  width: .625rem;
-  height: .75rem;
-  box-sizing: border-box;
-  border-inline: 3px solid currentColor;
-}
-.pages-pause:checked ~ .pages-toggle::before {
-  border: 0;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
+/* O texto fica só para o leitor de tela (nome acessível fixo, WCAG 2.5.3); o
+   estado vai no ícone, que mostra a ação: pausar enquanto roda, tocar com a
+   caixa marcada (que o leitor de tela anuncia). */
+.pages-toggle .icon-play,
+.pages-pause:checked ~ .pages-toggle .icon-pause { display: none; }
+.pages-pause:checked ~ .pages-toggle .icon-play { display: block; }
 .pages-pause:focus-visible ~ .pages-toggle {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -172,9 +161,13 @@
   box-shadow: var(--page-shadow);
   transition: transform .5s var(--ease-out), box-shadow .5s var(--ease-out);
 }
-/* A página de tema escuro some no fundo marinho: fio mais claro no escuro. */
-@media (prefers-color-scheme: dark) {
-  .pages .page-dark, .gallery .page-dark { border-color: var(--page-dark-line); }
+/* No escuro a folha branca já se destaca do fundo marinho: só a sombra,
+   sem o fio. A página de tema escuro sumiria nele, então só ela leva um
+   fio mais claro. */
+[data-theme="dark"] .pages img, [data-theme="dark"] .gallery img { border-width: 0; }
+[data-theme="dark"] .pages .page-dark, [data-theme="dark"] .gallery .page-dark {
+  border-width: 1px;
+  border-color: var(--page-dark-line);
 }
 /* Interação assinatura: a página apontada sobe e a sombra aprofunda. */
 @media (hover: hover) and (pointer: fine) {
@@ -321,8 +314,8 @@
 }
 .features strong { color: var(--ink); font-weight: 600; }
 
-/* Quick start: faixa azul-clara de borda a borda; código no painel escuro
-   do comando. */
+/* Quick start: faixa azul-clara de borda a borda; código na moldura de
+   IDE (site.css). */
 .quick-start {
   margin-top: 7rem;
   padding-block: 5.5rem;
@@ -340,19 +333,6 @@
 }
 .quick-start .section-head p:last-child { margin: 1.5rem 0 0; }
 .more { font-weight: 600; }
-.quick-start pre {
-  margin: 0;
-  padding: 1.5rem 1.75rem;
-  overflow-x: auto;
-  color: #e8f0f7;
-  background-color: var(--command);
-  border: 1px solid var(--command-line);
-  border-radius: 12px;
-  font: 500 .875rem/1.7 var(--mono);
-  tab-size: 2;
-}
-.quick-start pre code { font: inherit; }
-.quick-start pre ::selection { background: #0e4a73; }
 
 /* Plataformas e estado: três fatos lado a lado. */
 .platforms dl {
@@ -458,7 +438,6 @@
   .gallery figcaption { font-size: .875rem; margin-top: .625rem; }
   .features ul { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; margin-top: 1.5rem; }
   .quick-start { margin-top: 4.5rem; padding-block: 3.5rem; }
-  .quick-start pre { padding: 1.125rem 1.25rem; font-size: .8125rem; }
   .platforms dl { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; margin-top: 1.5rem; }
   .not-found { padding: 2.5rem 1rem 0; }
   .not-found-langs { grid-template-columns: minmax(0, 1fr); padding-inline: .25rem; }
@@ -488,7 +467,6 @@
     padding-left: .75rem;
     font-size: .8125rem;
   }
-  .copy { min-width: 0; padding: .75rem .625rem; }
   .quick-start .command { gap: .5rem; padding-left: .75rem; font-size: .8125rem; }
 }
 

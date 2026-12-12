@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:site/site.dart';
@@ -12,7 +13,16 @@ void main() {
   Future<(int, String)> run(List<String> args) async {
     final out = StringBuffer();
     final err = StringBuffer();
-    final code = await runSite(args, out: out, err: err);
+    // Realçador falso: os testes rodam sem Node (o real tem teste próprio).
+    final code = await runSite(
+      args,
+      out: out,
+      err: err,
+      highlighter: (blocks) async => [
+        for (final b in blocks)
+          const HtmlEscape(HtmlEscapeMode.element).convert(b.code),
+      ],
+    );
     return (code, '$out$err');
   }
 

@@ -93,9 +93,9 @@ components:
   copy-key:
     backgroundColor: "{colors.command-key}"
     textColor: "{colors.paper}"
-    typography: "{typography.label}"
     rounded: "{rounded.key}"
-    padding: "0.75rem 0.875rem"
+    size: "2.75rem"
+    padding: "0"
   copy-key-hover:
     backgroundColor: "{colors.ribbon-red}"
     textColor: "{colors.paper}"
@@ -128,12 +128,26 @@ components:
     textColor: "{colors.slate-ink}"
     rounded: "{rounded.panel}"
     padding: "1.375rem 1.75rem"
-  code-panel:
-    backgroundColor: "{colors.navy-ink}"
-    textColor: "{colors.night-ink}"
+  icon-button:
+    textColor: "{colors.slate-ink}"
+    rounded: "{rounded.key}"
+    size: "2rem"
+    padding: "0.375rem"
+  code-frame-bar:
+    backgroundColor: "{colors.hairline}"
+    height: "2.875rem"
+  code-frame-tab:
+    backgroundColor: "{colors.pale-blue-field}"
+    textColor: "{colors.navy-ink}"
+    typography: "{typography.mono-code}"
+    rounded: "{rounded.key}"
+    padding: "0.5rem 0.875rem"
+  code-frame:
+    backgroundColor: "{colors.pale-blue-field}"
+    textColor: "{colors.navy-ink}"
     typography: "{typography.mono-code}"
     rounded: "{rounded.panel}"
-    padding: "1.5rem 1.75rem"
+    padding: "1.25rem 1.5rem"
 ---
 
 # Design System: Galley
@@ -144,13 +158,14 @@ components:
 
 The Galley site is the category standard for a package site (the riverpod.dev, flame-engine.org, vitejs.dev bar), played straight and finished carefully. The one thing it owns is evidence: the pages in the hero and the scripts gallery are real captures of Galley's own engine, set like printed sheets on white paper. Everything around them stays quiet so the pages and the code carry the argument.
 
-The palette starts from the logo: Flutter blues on white with a pale blue field and blue-grey hairlines, navy ink, and the logo's red ribbon kept for one moment only (the Copy key's hover). Density is generous on desktop (7rem between sections, a 72rem grid) and tightens on the phone without changing character. Light and dark follow `prefers-color-scheme`; the dark scheme is deep navy, never grey or black. The landing, the 404 and every `/docs/` guide share one stylesheet base (`site.css`), so the docs read as the same site.
+The palette starts from the logo: Flutter blues on white with a pale blue field and blue-grey hairlines, navy ink, and the logo's red ribbon kept for one moment only (the Copy key's hover). Density is generous on desktop (7rem between sections, a 72rem grid) and tightens on the phone without changing character. Light is the default; dark is the visitor's choice, through a sun/moon button in the header (and on the 404) that sets `data-theme="dark"` on `<html>` and remembers it in `localStorage` (`galley-theme`); the site never follows the system setting. An inline script in `<head>` applies a saved dark before first paint, so a reload does not flash. The dark scheme is deep navy, never grey or black. The landing, the 404 and every `/docs/` guide share one stylesheet base (`site.css`), so the docs read as the same site.
 
 **Key Characteristics:**
 - Real rendered pages are the hero's evidence; no mockups, illustrations or device frames.
-- One dark element per screen region: the command bar and the code panel share the same navy surface.
+- One dark element per screen region in light: the navy command bar. Code blocks sit on the pale blue field in light and on the navy command surface in dark, inside an IDE-tab frame.
 - Hairline rules, not cards, organize content (features, platforms, claims).
-- Static HTML and CSS; the only script is `copy.js`, and nothing depends on it.
+- Static HTML and CSS; code colours come from Shiki at build time (no highlighting script in the browser). The only scripts are `copy.js` (Copy keys, theme button, Esc for tooltips) and the one-line theme snippet in `<head>`, and nothing depends on them.
+- Icons are inline SVG (Lucide, Simple Icons for brands) in `currentColor`, `aria-hidden`; icon-only controls carry the name as `aria-label` and show it as a tooltip on hover and focus.
 
 ## Colors
 
@@ -165,22 +180,22 @@ Logo blues on paper white, navy for ink and for the dark command surfaces, one r
 - **Night Link** (`night-link`): links in the dark scheme.
 
 ### Tertiary
-- **Ribbon Red** (`ribbon-red`): the Copy key's hover background, and nothing else.
+- **Ribbon Red** (`ribbon-red`): the hover background of the Copy key on the navy command bar, and nothing else.
 
 ### Neutral
 - **Paper** (`paper`): page ground and the pause toggle fill.
-- **Pale Blue Field** (`pale-blue-field`): the quick-start band, the benchmarks notice, the version pill, table headers, inline code and alerts in the docs.
-- **Hairline** (`hairline`): every 1px border and rule; also the border of the page sheets in light.
-- **Navy Ink** (`navy-ink`): text, the 2px rules over feature items, and the command and code surfaces in light.
+- **Pale Blue Field** (`pale-blue-field`): the quick-start band, code blocks and their tab in light, the benchmarks notice, the version pill, table headers, inline code and alerts in the docs.
+- **Hairline** (`hairline`): every 1px border and rule; also the border of the page sheets in light and the bar of the code frame (`night-hairline` in dark), one step off both the page and the quick-start band.
+- **Navy Ink** (`navy-ink`): text, the 2px rules over feature items, and the command bar surface in light.
 - **Slate Ink** (`slate-ink`): secondary text (intro, nav links, captions, descriptions under feature titles).
-- **Command Key** (`command-key`): the Copy key's resting fill on the navy bar.
+- **Command Key** (`command-key`): the Copy key's resting fill on the navy command bar (the Copy key in a code frame is a bare Slate Ink icon).
 - **Code Scroll** (`code-scroll`): thin scrollbar thumb on scrolling code.
 - **Night set** (`night-ground`, `night-field`, `night-hairline`, `night-ink`, `night-slate`, `night-command`, `night-command-line`, `night-command-key`, `night-selection`, `night-page-dark-line`): the dark scheme's ground, field, rules, text, command surfaces and selection. `night-page-dark-line` lifts the border of the dark-theme page so it does not vanish on navy.
 
 ### Named Rules
-**The One Ribbon Rule.** Ribbon red appears only as the Copy key's hover. It is never a fill, a text colour or a decoration at rest.
+**The One Ribbon Rule.** Ribbon red appears only as the command bar Copy key's hover. It is never a fill, a text colour or a decoration at rest.
 
-**The Navy Not Black Rule.** Dark surfaces and the dark scheme are navy (`navy-ink`, `night-ground`, `night-command`). Shadows on light ground are navy-tinted, not blue and not pure black.
+**The Navy Not Black Rule.** Dark surfaces and the dark scheme are navy (`navy-ink`, `night-ground`, `night-command`). Code colours are Shiki's GitHub Light Default and GitHub Dark Default (three light tokens darkened), each token carrying both colours in CSS variables that follow `data-theme`; every token is at least 4.5:1 on its code ground. Shadows on light ground are navy-tinted, not blue and not pure black.
 
 ## Typography
 
@@ -196,11 +211,11 @@ Logo blues on paper white, navy for ink and for the dark command surfaces, one r
 - **Lead** (500, 1.1875rem, 1.5): the one-line statement under a section title and the text of measured claims.
 - **Title** (600, 1.0625rem, 1.4): notice titles, footer headings (0.9375rem), feature and platform labels (600 at body size).
 - **Body** (400, 17px, 1.6): running text; intro at `clamp(1.0625rem, .95rem + .45vw, 1.25rem)` max 34em; docs paragraphs max 36rem with `text-wrap: pretty`.
-- **Label** (600, 0.875rem, 1): Copy key, pause toggle (0.8125rem), status line (400, 0.875rem).
-- **Mono** (500): command bar 1.0625rem (0.9375rem phone, 0.8125rem at 320px); code panels 0.875rem/1.7 (0.8125rem phone); version pill 0.75rem; inline code 0.875em.
+- **Label** (600, 0.875rem, 1): pause toggle (0.8125rem), status line (400, 0.875rem); tooltips 500 0.75rem.
+- **Mono** (500): command bar 1.0625rem (0.9375rem phone, 0.8125rem at 320px); code blocks and their tab 0.875rem/1.7 (0.8125rem phone); version pill 0.75rem; inline code 0.875em.
 
 ### Named Rules
-**The Mono Means Code Rule.** Galley Mono is used only for the install command, code blocks, inline code and the version number. Never for labels, headings or decoration.
+**The Mono Means Code Rule.** Galley Mono is used only for the install command, code blocks and their file/language tab, inline code and the version number. Never for labels, headings or decoration.
 
 ## Layout
 
@@ -217,11 +232,11 @@ Flat by default. Depth exists only on the real page captures and the video: a so
 - **Page lifted** (`box-shadow: 0 1.75rem 3.25rem rgb(15 27 42 / .16)`; dark `rgb(0 0 0 / .6)`): the hero page under the pointer, together with `translateY(-.75rem)`.
 
 ### Named Rules
-**The Only Paper Floats Rule.** Shadows belong to rendered pages (and the video). Buttons, notices, code panels and cards never cast one.
+**The Only Paper Floats Rule.** Shadows belong to rendered pages (and the video). Buttons, notices, code frames and cards never cast one.
 
 ## Shapes
 
-Gently rounded, never pill-shaped except for small status-like chips. Controls and page sheets share a 10px radius, larger panels (code, notice, video) 12px, the Copy key 7px inside its 10px bar, inline code 5px, focus outlines 6px. The version badge and the pause toggle are full pills. Borders are always 1px hairlines; the heavier 2px rule is reserved for the top edge of feature items (ink) and measured claims (accent).
+Gently rounded, never pill-shaped except for small status-like chips. Controls and page sheets share a 10px radius, larger panels (code frame, notice, video) 12px, icon buttons and the code tab 7px, inline code 5px, focus outlines 6px. The version badge and the pause toggle are full pills. Borders are always 1px hairlines; the heavier 2px rule is reserved for the top edge of feature items (ink) and measured claims (accent).
 
 ## Components
 
@@ -232,13 +247,13 @@ Gently rounded, never pill-shaped except for small status-like chips. Controls a
 - **Text link ("more"):** weight 600 link, used beside the button in the 404 and under the quick start.
 
 ### Command Bar with Copy (signature)
-The dark navy bar holding `$ flutter pub add galley`: cyan prompt, white mono command (`user-select: all`), and a Copy key at the right end. The Copy key is `hidden` in the HTML and revealed by `copy.js`; without JS the bar closes on the command with 1rem right padding. Copy shows the "copied" label for two seconds and announces it through a polite live region. Hover turns the key ribbon red. The same bar appears in the hero and, smaller (0.9375rem), in the quick start.
+The dark navy bar holding `$ flutter pub add galley`: cyan prompt, white mono command (`user-select: all`), and a Copy key (copy icon, tooltip) at the right end. The Copy key is `hidden` in the HTML and revealed by `copy.js`; without JS the bar closes on the command with 1rem right padding. Copying swaps the icon to a check for two seconds and announces "Copied" through a polite live region. Hover turns the key ribbon red. The same bar appears in the hero and, smaller (0.9375rem), in the quick start.
 
 ### Version Pill
 Mono 0.75rem in Deep Flutter Blue on the pale field with a hairline, full pill, next to the wordmark in the header. Decorative (`aria-hidden`), the version is stated in text in the status line.
 
 ### Navigation (Header)
-Logo (28px) + bold "Galley" wordmark + version pill on the left; Documentation, pub.dev, GitHub and the language switch on the right in 500 weight Slate Ink, turning Navy Ink on hover, no underline. On phone the nav wraps to its own full-width line at 0.875rem (0.8125rem at 320px). The 404 header carries only the logo and name.
+Logo (28px) + bold "Galley" wordmark + version pill on the left; Documentation, pub.dev, GitHub and the language switch on the right in 500 weight Slate Ink, turning Navy Ink on hover, no underline. On phone the nav wraps to its own full-width line at 0.875rem (0.8125rem at 320px). Documentation is an icon with its label (icon only on phone, with a tooltip); pub.dev and GitHub are icon-only links (brand marks, tooltip); the language switch is a languages icon plus "EN"/"PT"; the last control is the theme button (moon in light, sun in dark, `aria-pressed`), `hidden` in the HTML and revealed by `copy.js`, so without JS the site stays light and shows no button. Icon-only controls have a 32px target and a tooltip on hover and keyboard focus that Esc dismisses. The 404 header carries the logo, name and the same theme button.
 
 ### Page Row / Carousel (signature)
 Five real captures (Arabic, Latin with hyphenation, Japanese with ruby, dark theme, Hebrew) as 10px-radius sheets with a hairline border and the page shadow, staggered (2.5rem / 1.25rem / 0 offsets, the middle one 16.25rem wide and tallest, others 14.5rem; 9.5rem on phone). The row is 27rem tall (19rem phone), cut by the bottom and side masks in light; in dark only a short bottom fade, with the sides cut by the edge, so white pages are not washed grey. The track holds the list twice (second copy `aria-hidden`) and drifts left over 90s, linear, infinite, in CSS only. A visible "Pause pages" pill (CSS checkbox, drawn pause/play glyph) sits under it; the row also pauses under a fine pointer, where the pointed page lifts. Under reduced motion the row stands still and centered, the duplicate and the toggle are removed. The 404 uses the same row, static (`pages-still`), no hover lift.
@@ -250,8 +265,8 @@ Five real captures (Arabic, Latin with hyphenation, Japanese with ruby, dark the
 ### Feature Items
 Not cards: eight items in a grid, each under a 2px Navy Ink rule with 1.125rem above the text; the bold title runs into the Slate Ink description in one paragraph.
 
-### Code Panel with Scroll Fade
-Navy surface with a command-line border, 12px radius, mono 0.875rem/1.7 in Night Ink, 2-space tabs, thin scrollbar. Wrapped in `.code-scroll`, a 3rem gradient on the right edge shows while there is more code to the right and fades out at the end, driven by `scroll-timeline` (no JS; inactive when nothing scrolls). Focusable (`tabindex="0"`, labelled region). In the docs every block gets a Copy key in the top-right corner from `copy.js`; wide blocks move the code below the key.
+### Code Frame (IDE tab)
+Every code block, in the docs and the landing quick start, is a `<figure class="code-frame">` written by the generator (no JS): a bar in the hairline colour (`night-hairline` in dark) holding a tab with the file name from the fence (`title="main.dart"`) or the language name, and a Copy icon button at the inline end; under it the `<pre>`, mono 0.875rem/1.7, 2-space tabs, always LTR, on the pale blue field in light and the navy command surface in dark, 12px outer radius, hairline border. The tab shares the code's ground so it reads as joined to it. Only the `<pre>` scrolls (thin scrollbar; focusable labelled region); a 3rem fade on the right edge shows while there is more code and fades out at the end, driven by `scroll-timeline`. The Copy key is `hidden` until `copy.js` reveals it, copies the exact source text, swaps to a check icon and announces it. The copy/check icons come from one SVG sprite per page.
 
 ### Footer
 Hairline top, logo + name + tagline on the left, three link columns (Documentation, Package, Source) with 600 headings and Slate Ink links that underline on hover. Columns go to two on phone.
@@ -263,16 +278,18 @@ Same header and identity; the message in English and Portuguese side by side wit
 
 ### Do:
 - **Do** let real pages rendered by Galley be the imagery, shown as sheets with the page shadow; captures are 800×1280 WebP with 400w variants and declared sizes.
-- **Do** keep the navy command bar and the code panel as the only dark surfaces in light mode.
+- **Do** keep the navy command bar as the only dark surface in light mode; code stays on the pale blue field.
 - **Do** separate content with hairlines (`hairline`) and 2px top rules instead of boxes.
 - **Do** make every motion CSS-only, give it a visible pause where it loops, and remove it under `prefers-reduced-motion`.
-- **Do** keep every page working without JavaScript; Copy keys stay hidden until `copy.js` reveals them.
-- **Do** use the same `site.css` base (fonts, tokens, header, footer, Copy key) for landing, 404 and docs.
+- **Do** keep every page working without JavaScript: it stays light, and the Copy keys and the theme button stay hidden until `copy.js` reveals them.
+- **Do** keep light as the default and dark as an explicit choice saved in the browser; never follow `prefers-color-scheme` and never add a third "system" option.
+- **Do** use the same `site.css` base (fonts, tokens, header, footer, theme button, icons, code frame, Copy key) for landing, 404 and docs.
 
 ### Don't:
 - **Don't** state or imply performance (fast, lightweight, N× faster), numbers, charts or comparisons until the benchmark results exist; the benchmarks box stays in its pending mode.
 - **Don't** use mockups, device frames, illustrations, stock or generated imagery.
-- **Don't** add any script beyond `copy.js`, and never make content depend on it.
-- **Don't** use ribbon red anywhere but the Copy key's hover.
+- **Don't** add any script beyond `copy.js` and the theme snippet, never highlight code in the browser, and never make content depend on scripts.
+- **Don't** use an icon font or icon-only controls without an accessible name.
+- **Don't** use ribbon red anywhere but the command bar Copy key's hover.
 - **Don't** cast shadows from anything but rendered pages and the video, and don't tint them blue.
 - **Don't** use feature-card heroes, stat rows, or Galley Mono outside code, command and version.

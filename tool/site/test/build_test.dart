@@ -3,6 +3,13 @@ import 'dart:io';
 
 import 'package:docs_check/docs_check.dart';
 import 'package:site/site.dart';
+import 'package:site/src/landing.dart'
+    show
+        codeFrameChrome,
+        readLandingStrings,
+        readPackageVersion,
+        readSiteChrome,
+        siteValues;
 import 'package:test/test.dart';
 
 import 'support/fixture_repo.dart';
@@ -107,6 +114,22 @@ void main() {
     },
   );
 
+  test('os guias aplicam o tema antes da pintura', () async {
+    final out = await build('tema');
+    final html = read(out, 'docs/en/getting-started/index.html');
+    for (final needle in [
+      "localStorage.getItem('galley-theme')",
+      'try',
+      'catch',
+    ]) {
+      expect(html, contains(needle), reason: needle);
+    }
+    expect(
+      html.indexOf("localStorage.getItem('galley-theme')"),
+      lessThan(html.indexOf('rel="stylesheet"')),
+    );
+  });
+
   test('CNAME com o domínio do site', () async {
     final out = await build('out');
     expect(read(out, 'CNAME'), 'galley.eduardoalves.online\n');
@@ -167,8 +190,8 @@ void main() {
           html,
           isNot(contains('preload" href="/landing-assets/fonts/galley-mono')),
         );
-        // O único script é o do botão de copiar, opcional (defer).
-        expect('<script'.allMatches(html), hasLength(1), reason: path);
+        // Só um script externo, o do botão de copiar, opcional (defer); o outro é o do tema, inline.
+        expectOnlyThemeAndCopyScripts(html, reason: path);
         expect(
           html,
           contains('<script src="/landing-assets/copy.js" defer></script>'),
@@ -179,21 +202,15 @@ void main() {
           isNot(contains(RegExp(r'\son[a-z]+=', caseSensitive: false))),
         );
       }
-      // Os rótulos do botão de copiar e da região de código que rola vêm da
-      // tabela de textos, na língua.
+      // O rótulo da região de código que rola vem da tabela de textos, na
+      // língua (os do botão de copiar já vêm na moldura de cada bloco).
       expect(
         read(out, 'docs/en/reading/index.html'),
-        contains(
-          '<body class="docs" data-copy-label="Copy" data-copied-label="Copied"'
-          ' data-code-label="Code">',
-        ),
+        contains('<body class="docs" data-code-label="Code">'),
       );
       expect(
         read(out, 'docs/pt-BR/reading/index.html'),
-        contains(
-          '<body class="docs" data-copy-label="Copiar"'
-          ' data-copied-label="Copiado" data-code-label="Código">',
-        ),
+        contains('<body class="docs" data-code-label="Código">'),
       );
       // As fontes saem de site.css, comum às docs e à landing, com reserva de
       // sistema.
@@ -215,6 +232,64 @@ void main() {
       }
     },
   );
+
+  test('guia: ícones no cabeçalho, nome acessível e ícones do botão de copiar', () async {
+    final out = await build('out');
+    final strings = readLandingStrings(repo);
+    for (final lang in ['en', 'pt-BR']) {
+      final html = read(out, 'docs/$lang/getting-started/index.html');
+      final known = {
+        'pub.dev',
+        'GitHub',
+        strings[lang]!['theme_label'],
+        strings[lang]!['code_copy_label'],
+      };
+      var iconOnly = 0;
+      for (final m in RegExp(
+        r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>',
+      ).allMatches(html.substring(html.indexOf('<body')))) {
+        final text = m[3]!
+            .replaceAll(RegExp(r'<svg\b[\s\S]*?</svg>'), '')
+            .replaceAll(RegExp('<[^>]*>'), '')
+            .trim();
+        if (text.isNotEmpty || m[3]!.contains('<img')) continue;
+        iconOnly++;
+        final label = RegExp(r'aria-label="([^"]+)"').firstMatch(m[2]!)?[1];
+        expect(known, contains(label), reason: '$lang: ${m[0]}');
+        expect(m[2], contains('data-tip="$label"'), reason: '$lang: ${m[0]}');
+      }
+      // pub.dev, GitHub, tema e o copiar do único bloco do guia.
+      expect(iconOnly, lang == 'en' ? 4 : 3, reason: lang);
+      final header = RegExp(r'<header class="site-header">[\s\S]*?</header>')
+          .firstMatch(html)![0]!;
+      expect('class="theme-toggle'.allMatches(header), hasLength(1));
+      expect(
+        header,
+        contains(
+          RegExp(
+            '<button type="button" class="theme-toggle icon-btn" '
+            'aria-pressed="false" aria-label="${strings[lang]!['theme_label']}"',
+          ),
+        ),
+        reason: lang,
+      );
+      final docsLabel = strings[lang]!['docs_label'];
+      expect(
+        html,
+        contains(RegExp('<a class="nav-docs"[^>]*data-tip="$docsLabel"')),
+        reason: lang,
+      );
+      // O botão de copiar de cada bloco já vem no HTML, com os dois ícones.
+      expect(html, isNot(contains('<template id="copy-icons">')));
+      if (lang == 'en') {
+        final copy = RegExp(
+          r'<button\b[^>]*class="copy icon-btn"[^>]*>[\s\S]*?</button>',
+        ).firstMatch(html)![0]!;
+        expect(copy, contains('icon-copy'));
+        expect(copy, contains('icon-check'));
+      }
+    }
+  });
 
   test('cabeçalho e rodapé das docs são os da landing', () async {
     final out = await build('out');
@@ -246,8 +321,8 @@ void main() {
       expect(
         docsHeader,
         landingHeader.replaceFirst(
-          '<a href="$landingSwitch" hreflang="$other"',
-          '<a href="/docs/$other/getting-started/" hreflang="$other"',
+          '<a class="nav-lang" href="$landingSwitch" hreflang="$other"',
+          '<a class="nav-lang" href="/docs/$other/getting-started/" hreflang="$other"',
         ),
         reason: lang,
       );
@@ -256,12 +331,17 @@ void main() {
       final homeHref = lang == 'en' ? '/' : '/pt-BR/';
       expect(docsHeader, contains('<a class="brand" href="$homeHref">'));
       expect(docsHeader, contains('>$fixtureVersion</span>'));
-      expect(docsHeader, contains('<a href="/docs/$lang/">'));
+      expect(
+        docsHeader,
+        contains('<a class="nav-docs" href="/docs/$lang/" data-tip='),
+      );
     }
     // No índice das docs, a troca de língua leva ao índice da outra.
     expect(
       read(out, 'docs/pt-BR/index.html'),
-      contains('<a href="/docs/en/" hreflang="en" lang="en">English</a>'),
+      contains(
+        '<a class="nav-lang" href="/docs/en/" hreflang="en" lang="en" aria-label="English (EN)">',
+      ),
     );
   });
 
@@ -288,7 +368,16 @@ void main() {
           fromFile: file,
           commit: 'abc',
         );
-        return '<main>\n${page.html}\n</main>';
+        final values = siteValues(
+          readLandingStrings(repo),
+          lang,
+          readPackageVersion(repo),
+        );
+        final framed = frameCodeBlocks(
+          page.html,
+          codeFrameChrome({...values, ...readSiteChrome(repo).icons}),
+        );
+        return '<main>\n$framed\n</main>';
       }
 
       final com = await build('com');
@@ -434,10 +523,27 @@ void main() {
   test('código sem realce e com o texto escapado', () async {
     final html = read(await build('out'), 'docs/en/getting-started/index.html');
     expect(html, contains('final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;'));
-    // Nenhum realce: o único script é o do botão de copiar.
-    expect(html, contains('<pre><code class="language-dart">final a'));
-    expect('<script'.allMatches(html), hasLength(1));
+    // Nenhum realce: o único script externo é o do botão de copiar.
+    expect(
+      html,
+      contains('<pre><code class="language-dart" id="CodeBlock-1">final a'),
+    );
+    expectOnlyThemeAndCopyScripts(html);
     expect(html, contains('<script src="/landing-assets/copy.js" defer>'));
+  });
+
+  test('id do bloco de código não colide com a âncora de um título', () async {
+    final guide = File('${repo.path}/doc/en/getting-started.md');
+    guide.writeAsStringSync('${guide.readAsStringSync()}\n## Code 1\n');
+    final html = read(await build('out'), 'docs/en/getting-started/index.html');
+    expect(html, contains('id="code-1"')); // a âncora do título
+    final ids = RegExp(r' id="([^"]+)"')
+        .allMatches(html)
+        .map((m) => m[1])
+        .toList();
+    expect(ids.where((id) => id == 'code-1'), hasLength(1));
+    expect(ids, contains('CodeBlock-1'));
+    expect(ids.toSet(), hasLength(ids.length));
   });
 
   test('determinismo: o mesmo commit dá os mesmos bytes', () async {

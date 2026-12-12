@@ -246,6 +246,90 @@ void main() {
       }
     });
   });
+  group('Node do realce do site (Shiki)', () {
+    /// Passos do job que gera o site: `build` do `site.yml` e `docs` do
+    /// `ci.yml`.
+    final jobs = {
+      'site.yml build': _steps(
+        (workflow('site')['jobs']! as Map)['build']! as Map<String, Object?>,
+      ),
+      'ci.yml docs': _steps(
+        (workflow('ci')['jobs']! as Map)['docs']! as Map<String, Object?>,
+      ),
+    };
+
+    for (final MapEntry(key: nome, value: passos) in jobs.entries) {
+      test('$nome: setup-node fixado, node exato, npm ci antes do site', () {
+        final node = passos.indexWhere(
+          (s) => '${s['uses']}'.startsWith('actions/setup-node@'),
+        );
+        expect(node, isNot(-1), reason: nome);
+        expect(
+          '${passos[node]['uses']}',
+          matches(RegExp(r'^actions/setup-node@[0-9a-f]{40}$')),
+        );
+        final versao = '${(passos[node]['with']! as Map)['node-version']}';
+        expect(versao, matches(RegExp(r'^\d+\.\d+\.\d+$')), reason: nome);
+
+        final ci = passos.indexWhere(
+          (s) => '${s['run']}'.contains('npm ci --ignore-scripts'),
+        );
+        expect(ci, greaterThan(node), reason: nome);
+        final run = '${passos[ci]['run']}';
+        expect(
+          run.contains('--prefix tool/site/highlight') ||
+              passos[ci]['working-directory'] == 'tool/site/highlight',
+          isTrue,
+          reason: nome,
+        );
+        expect(run, isNot(contains(r'${{')), reason: nome);
+        // `npm install` resolveria versões fora do lockfile.
+        expect(
+          passos.any((s) => '${s['run']}'.contains('npm install')),
+          isFalse,
+        );
+
+        final site = passos.indexWhere(
+          (s) => '${s['run']}'.contains('dart run site --commit'),
+        );
+        expect(ci, lessThan(site), reason: nome);
+      });
+    }
+
+    test('site.yml: Node só depois de conferir que o commit está na main', () {
+      final passos = jobs['site.yml build']!;
+      final conferir = passos.indexWhere(
+        (s) => '${s['run']}'.contains('merge-base --is-ancestor'),
+      );
+      final node = passos.indexWhere(
+        (s) =>
+            '${s['uses']}'.startsWith('actions/setup-node@') ||
+            '${s['run']}'.contains('npm '),
+      );
+      expect(conferir, lessThan(node));
+    });
+
+    test('a mesma versão de Node nos dois jobs', () {
+      final versoes = {
+        for (final passos in jobs.values)
+          for (final s in passos)
+            if ('${s['uses']}'.startsWith('actions/setup-node@'))
+              '${(s['with']! as Map)['node-version']}',
+      };
+      expect(versoes, hasLength(1));
+    });
+
+    test('lockfile commitado e shiki com versão exata', () {
+      final pkg = File('../site/highlight/package.json').readAsStringSync();
+      expect(pkg, matches(RegExp(r'"shiki":\s*"\d+\.\d+\.\d+"')));
+      expect(File('../site/highlight/package-lock.json').existsSync(), isTrue);
+      expect(
+        File('../site/highlight/.gitignore').readAsStringSync(),
+        contains('node_modules/'),
+      );
+    });
+  });
+
   group('release.yml', () {
     late Map<String, Object?> wf;
     late Map<String, Map<String, Object?>> jobs;

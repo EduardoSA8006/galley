@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'build.dart';
+import 'highlight.dart';
 import 'media.dart';
 
 const String _usage = '''
@@ -25,12 +26,15 @@ Saída: 0 = baixado ou nada a baixar, 1 = erro, 64 = uso errado.''';
 
 /// Roda a linha de comando com [args] e devolve o código de saída. Primeiro
 /// argumento `media`: subcomando de download da mídia (D5), com [download]
-/// (padrão: [httpDownloader]).
+/// (padrão: [httpDownloader]). O realce do código usa [highlighter]
+/// (padrão: [nodeHighlighter] da raiz do `--repo`; os testes passam um
+/// falso).
 Future<int> runSite(
   List<String> args, {
   required StringSink out,
   required StringSink err,
   Downloader? download,
+  Highlighter? highlighter,
 }) async {
   if (args.isNotEmpty && args.first == 'media') {
     return _runMedia(args.sublist(1), out, err, download ?? httpDownloader());
@@ -66,7 +70,12 @@ Future<int> runSite(
   }
   final target = Directory(outPath);
   try {
-    await buildSite(repoRoot: repo, out: target, commit: commit);
+    await buildSite(
+      repoRoot: repo,
+      out: target,
+      commit: commit,
+      highlighter: highlighter ?? nodeHighlighter(repo.path),
+    );
   } on StateError catch (e) {
     err.writeln(e.message);
     return 1;

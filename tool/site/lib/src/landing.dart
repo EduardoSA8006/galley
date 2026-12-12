@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:docs_check/docs_check.dart' show regionsOf;
 
+import 'code_frame.dart';
+import 'icons.dart';
 import 'results.dart';
 import 'template_fill.dart';
 
@@ -50,7 +52,11 @@ const Set<String> _computedKeys = {
   'video_caption',
   'site_header',
   'site_footer',
+  'theme_init',
 };
+
+/// Prefixo dos valores `icon_<nome>` (ver `iconValues`), calculados no build.
+const String _iconPrefix = 'icon_';
 
 final RegExp _keyPattern = RegExp(r'^[a-z0-9_]+$');
 
@@ -137,7 +143,10 @@ List<LandingFile> renderLanding(Directory repoRoot) {
     }
     return (
       path: path,
-      html: fillTemplate(page, values, name: '$landingDir/page.html'),
+      html: frameCodeBlocks(
+        fillTemplate(page, values, name: '$landingDir/page.html'),
+        codeFrameChrome(values),
+      ),
     );
   }
 
@@ -146,11 +155,10 @@ List<LandingFile> renderLanding(Directory repoRoot) {
     render('pt-BR', 'pt-BR/index.html'),
     (
       path: '404.html',
-      html: fillTemplate(
-        notFound,
-        const {},
-        name: '$landingDir/not-found.html',
-      ),
+      html: fillTemplate(notFound, {
+        'theme_init': chrome.themeInit,
+        ...chrome.icons,
+      }, name: '$landingDir/not-found.html'),
     ),
   ];
 }
@@ -171,32 +179,56 @@ Map<String, String> siteValues(
 
 /// Moldes do cabeçalho e do rodapé comuns à landing e às docs
 /// (`landing/partials/site-header.html` e `site-footer.html`), crus.
-typedef SiteChrome = ({String header, String footer});
+typedef SiteChrome = ({
+  String header,
+  String footer,
+  String themeInit,
+  Map<String, String> icons,
+});
 
 /// Lê os moldes de [SiteChrome] de [repoRoot]; arquivo ausente →
 /// [StateError].
 SiteChrome readSiteChrome(Directory repoRoot) => (
   header: _readLanding(repoRoot, 'partials/site-header.html'),
   footer: _readLanding(repoRoot, 'partials/site-footer.html'),
+  themeInit: _readLanding(repoRoot, 'partials/theme-init.html').trimRight(),
+  icons: iconValues(repoRoot),
 );
 
-/// `site_header` e `site_footer`: os moldes de [chrome] preenchidos com
-/// [values] (ver [siteValues]), sem a quebra de linha final.
+/// `site_header`, `site_footer`, `theme_init` (o script do `<head>` que
+/// aplica o tema escolhido, já pronto) e os `icon_<nome>` (SVG inline): os
+/// moldes de [chrome] preenchidos com [values] (ver [siteValues]) e os
+/// ícones, sem a quebra de linha final.
 Map<String, String> fillSiteChrome(
   SiteChrome chrome,
   Map<String, String> values,
 ) => {
-  'site_header': fillTemplate(
-    chrome.header,
-    values,
-    name: '$landingDir/partials/site-header.html',
-  ).trimRight(),
-  'site_footer': fillTemplate(
-    chrome.footer,
-    values,
-    name: '$landingDir/partials/site-footer.html',
-  ).trimRight(),
+  'theme_init': chrome.themeInit,
+  ...chrome.icons,
+  'site_header': fillTemplate(chrome.header, {
+    ...values,
+    ...chrome.icons,
+  }, name: '$landingDir/partials/site-header.html').trimRight(),
+  'site_footer': fillTemplate(chrome.footer, {
+    ...values,
+    ...chrome.icons,
+  }, name: '$landingDir/partials/site-footer.html').trimRight(),
 };
+
+/// Textos e ícones da moldura dos blocos de código a partir dos [values] de
+/// uma língua (ver [siteValues] e [fillSiteChrome]): `code_copy_label`,
+/// `copied_label`, `code_text_label`, `icon_copy` e `icon_check`.
+CodeFrameChrome codeFrameChrome(Map<String, String> values) {
+  String value(String key) =>
+      values[key] ?? (throw StateError('moldura do código: falta "$key"'));
+  return (
+    copyLabel: value('code_copy_label'),
+    copiedLabel: value('copied_label'),
+    textLabel: value('code_text_label'),
+    copyIcon: value('icon_copy'),
+    checkIcon: value('icon_check'),
+  );
+}
 
 /// Valores calculados de [lang] que não dependem de arquivo (D3).
 Map<String, String> _computedValues(String lang) {
@@ -249,7 +281,7 @@ Map<String, Map<String, String>> readLandingStrings(Directory repoRoot) {
     for (final MapEntry(:key, :value) in block.entries) {
       if (!_keyPattern.hasMatch(key)) {
         problems.add('$lang: chave fora de ^[a-z0-9_]+\$: "$key"');
-      } else if (_computedKeys.contains(key)) {
+      } else if (_computedKeys.contains(key) || key.startsWith(_iconPrefix)) {
         problems.add('$lang: "$key" é um valor calculado no build');
       } else if (value is! String) {
         problems.add('$lang: "$key" não é string');

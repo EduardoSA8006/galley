@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{{theme_init}}
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
 <link rel="canonical" href="{{canonical_url}}">
@@ -37,7 +38,7 @@
 <h2 class="visually-hidden">{{install_heading}}</h2>
 <span class="prompt" aria-hidden="true">$</span>
 <code id="install-command">flutter pub add galley</code>
-<button type="button" class="copy" hidden data-install data-copy-target="install-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<button type="button" class="copy icon-btn" hidden data-copy-target="install-command" data-copied-label="{{copied_label}}" aria-label="{{copy_label}}" data-tip="{{copy_label}}">{{icon_copy}}{{icon_check}}</button>
 <span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
 </div>
 <a class="button" href="{{docs_href}}">{{docs_label}}</a>
@@ -62,7 +63,7 @@
 </ul>
 </div>
 </div>
-<label for="pages-pause" class="pages-toggle">{{pause_label}}</label>
+<label for="pages-pause" class="pages-toggle" data-tip="{{pause_label}}" data-tip-checked="{{play_label}}">{{icon_pause}}{{icon_play}}<span class="visually-hidden">{{pause_label}}</span></label>
 </section>
 
 {{benchmarks}}
@@ -106,13 +107,13 @@
 <div class="command">
 <span class="prompt" aria-hidden="true">$</span>
 <code id="quick-start-command">flutter pub add galley</code>
-<button type="button" class="copy" hidden data-copy-target="quick-start-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<button type="button" class="copy icon-btn" hidden data-copy-target="quick-start-command" data-copied-label="{{copied_label}}" aria-label="{{copy_label}}" data-tip="{{copy_label}}">{{icon_copy}}{{icon_check}}</button>
 <span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
 </div>
 <p>{{quick_start_intro}}</p>
 <p><a class="more" href="/docs/{{lang}}/getting-started/">{{getting_started_label}}</a></p>
 </div>
-<div class="code-scroll"><pre tabindex="0" role="region" aria-label="{{quick_start_code_label}}"><code class="language-dart">{{quick_start}}</code></pre></div>
+<pre tabindex="0" role="region" aria-label="{{quick_start_code_label}}"><code class="language-dart">{{quick_start}}</code></pre>
 </section>
 
 <section id="platforms" class="section platforms">
