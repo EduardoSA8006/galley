@@ -2,16 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** O site (landing, guias de `/docs/` e 404) abre sempre no claro; o escuro é escolha do visitante por um botão no cabeçalho, guardada no `localStorage`. Os blocos de código ganham realce Shiki na geração e moldura de aba de IDE com botão de copiar (adendo do spec).
+**Goal:** O site (landing, guias de `/docs/` e 404) abre sempre no claro; o escuro é escolha do visitante por um botão no cabeçalho, guardada no `localStorage`. Os blocos de código ganham realce Shiki na geração e moldura de aba de IDE com botão de copiar; ícones SVG (Lucide e Simple Icons) no lugar de texto onde o adendo 2 manda.
 
 **Architecture:** O tema vive em `<html data-theme="dark">` (ausente = claro). Um script inline mínimo no `<head>` lê o `localStorage` e aplica o atributo antes da pintura; `theme.js` (deferido, como `copy.js`) mostra o botão e troca/grava. As três folhas de estilo trocam `@media (prefers-color-scheme: dark)` por `[data-theme="dark"]`, mesma paleta. O botão mora no `site-header.html` compartilhado (landing e guias) e no cabeçalho estático da 404.
 
 **Tech Stack:** Dart (gerador `tool/site`, `package:test`), HTML/CSS/JS puro; Node + Shiki só nas ferramentas do site (Task 3), versões e lockfile fixados. Sem dependência nova no pacote `galley`.
 
-**Spec:** `docs/superpowers/specs/2026-12-11-galley-site-tema-claro-design.md`, inclusive o "Adendo: blocos de código com Shiki e moldura de IDE" (aprovado; vale sobre este plano). Ordem: Tasks 1-2 (tema), 3 (Shiki, depende do `data-theme`), 4 (moldura), 5 (fechamento).
+**Spec:** `docs/superpowers/specs/2026-12-11-galley-site-tema-claro-design.md`, inclusive o "Adendo: blocos de código com Shiki e moldura de IDE" (aprovado; vale sobre este plano). Ordem: 1 (mecanismo do tema), 2 (ícones; vem antes do botão para o botão de tema e os de copiar já nascerem com o helper, sem retrabalho), 3 (botão de tema), 4 (Shiki, depende do `data-theme`), 5 (moldura, usa o helper), 6 (fechamento). O spec inclui o "Adendo 2: ícones no lugar de texto".
 
 ## Global Constraints
 
+- Ícones: só SVG inline gerado (`currentColor`, `aria-hidden="true"`), sem fonte de ícones e sem JS; licenças dos pacotes (Lucide ISC, Simple Icons CC0) anotadas e só os ícones usados vendorizados; alvo de toque >= 24x24 px (WCAG 2.5.8); controle só com ícone mantém o nome como `aria-label` e tem dica no hover e no foco.
 - Nenhuma dependência nova no pacote `galley` nem no `tool/site` Dart. A única adição permitida é Node + `shiki` em `tool/site/highlight/` (versão exata no `package.json`, `package-lock.json` commitado, `npm ci`), usada só na geração; zero JS de realce no navegador.
 - Lighthouse 100 em todas as categorias em `/` e `/pt-BR/` (mobile e desktop), nos dois temas.
 - Contraste WCAG AA nos dois temas, inclusive o ícone do botão e seu foco.
@@ -33,12 +34,14 @@
 - 404 e guias de `/docs/` têm o mesmo botão no mesmo lugar (a 404 é estática, fora do `site-header.html`).
 - `color-scheme` deve acompanhar o tema (barras de rolagem e campos nativos); sem `light dark` fixo.
 - Node ausente, `npm ci` falho ou Shiki com erro/linguagem desconhecida: o build falha com mensagem clara (nunca publica bloco sem realce em silêncio); linguagem sem gramática (`text`, vazio) vira bloco sem cor, mas com moldura.
+- Controle só com ícone sem nome acessível, ou nome de ícone inexistente no helper: o teste e o build falham (nunca ícone mudo em silêncio).
 - Código com `<`, `&` e aspas, e blocos muito longos: o HTML sai escapado e o botão copia o texto exato, sem marcações.
 - Imagens/páginas de exemplo da landing que dependem do escuro (`.page-dark`, máscara de `.pages`) seguem o `data-theme`, não o sistema.
 
 ## Mapa de arquivos
 
 - Modificar: `tool/site/landing/landing-assets/{site,landing,docs}.css` (media query -> `[data-theme="dark"]`, estilo do botão em `site.css`).
+- Criar: `tool/site/icons/` (SVGs vendorizados + `LICENSES.md`), `tool/site/lib/src/icons.dart`.
 - Criar: `tool/site/highlight/{package.json,package-lock.json,highlight.mjs}`, `tool/site/lib/src/highlight.dart`.
 - Criar: `tool/site/landing/landing-assets/theme.js` (botão); `tool/site/landing/partials/theme-init.html` (snippet inline do `<head>`).
 - Modificar: `tool/site/landing/{page,not-found}.html`, `tool/site/template.html` (snippet + `theme.js`), `tool/site/landing/partials/site-header.html` (botão), `tool/site/landing/strings.json`, `tool/site/lib/src/landing.dart` (chave nova `site_theme_init`/`theme_label` nos valores do chrome), docs de design.
@@ -70,7 +73,35 @@
   Expected: tudo PASS, sem avisos.
 - [ ] **Step 5: Commit** — `git add tool/site && git commit -m "feat(site): tema claro por padrão, escuro por data-theme"`
 
-### Task 2: Botão do tema (cabeçalho compartilhado, 404, strings, a11y)
+### Task 2: Ícones SVG no lugar de texto
+
+**Files:**
+- Create: `tool/site/icons/lucide/*.svg` (só os usados: `book-open`, `languages`, `sun`, `moon`, `copy`, `check`, `pause`, `play`, `download`, `external-link`), `tool/site/icons/simple-icons/{github,dart}.svg`, `tool/site/icons/LICENSES.md` (texto da ISC do Lucide e nota CC0 do Simple Icons, com versão do pacote de origem), `tool/site/lib/src/icons.dart`
+- Modify: `landing/partials/site-header.html`, `site-footer.html`, `video.html`, `claim.html`, `benchmarks.html`, `page.html` (botões Copy e Pausar), `not-found.html`, `strings.json`, `site.css`/`landing.css`; o `NOTICE` na raiz do repositório (alvo de `notice_label`) com as duas licenças
+- Test: `tool/site/test/icons_test.dart`, `tool/site/test/landing_test.dart`
+
+**Interfaces:**
+- Produces: `String icon(String name, {int size = 20})` em `icons.dart` (lê `icons/lucide/<name>.svg` ou `icons/simple-icons/<name>.svg`, devolve o `<svg class="icon" width height aria-hidden="true" focusable="false">` com `fill`/`stroke` em `currentColor`; nome inexistente lança `ArgumentError`). Valor de molde `{{icon:<nome>}}` resolvido no `fillTemplate` pelas partials/moldes. Classe CSS `.icon-btn` (alvo >= 24x24 px, `padding` que garante) e dica `[data-tip]` (hover e `:focus-visible`, `::after` com `attr(data-tip)`, contraste AA nos dois temas).
+- Consumes: `data-theme` (Task 1).
+
+- [ ] **Step 1: Testes que falham** (`icons_test.dart`, `landing_test.dart`):
+  - `test('icon() embute SVG decorativo em currentColor')`: `icon('copy')` contém `<svg`, `aria-hidden="true"`, `currentColor` e nenhum `#` de cor fixa; `icon('nao-existe')` lança `ArgumentError`.
+  - `test('todo SVG vendorizado tem licença anotada')`: cada arquivo em `icons/` está coberto por `LICENSES.md` (Lucide ISC / Simple Icons CC0) e `NOTICE` cita as duas.
+  - `test('ícones nos lugares do adendo')`: em en e pt-BR, o HTML tem ícone em: Documentation (livro + texto visível), pub.dev (Dart), GitHub, idioma (ícone + sigla `EN`/`PT`), Copy da instalação e do início rápido, Pausar, Baixar o vídeo (ícone + texto), rodapé (pub.dev, GitHub, licença) e links externos ("full report", metodologia) com `external-link`.
+  - `test('nome acessível preservado')`: todo `<a>` ou `<button>` sem texto visível (só `<svg>`) tem `aria-label` não vazio igual ao texto antigo na língua da página e `data-tip` igual; varrendo en, pt-BR, 404 e um guia. Falha se houver um sem nome.
+  - `test('alvo de toque')`: `site.css` define `min-width`/`min-height` >= 1.5rem (24 px) para `.icon-btn`.
+- [ ] **Step 2: Rodar e ver falhar**
+
+  Run: `cd tool/site && dart test test/icons_test.dart test/landing_test.dart`
+  Expected: FAIL.
+- [ ] **Step 3: Implementar.** Vendorizar os SVGs a partir dos pacotes `lucide-static` e `simple-icons` em versão fixada (baixar uma vez, copiar só os usados; sem dependência npm no repositório). Texto responsivo: nos links da barra (Documentation, pub.dev, GitHub) o rótulo vira `<span class="label">`, escondido de forma acessível (`.sr-only`, não `display:none`) abaixo de 47.5rem para pub.dev e GitHub (sempre só ícone) e para Documentation no celular. Idioma: `languages` + sigla. Tema: a Task 3 usa `icon('sun')`/`icon('moon')`. Copy: `copy` e `check` lado a lado, alternados por classe/atributo que o `copy.js` já alterna (sem mudar o comportamento). Pausar: `pause`/`play` conforme o estado atual do botão. Rodapé e links externos: ícone de 14-16 px ao lado do texto, `aria-hidden`.
+- [ ] **Step 4: Rodar e ver passar**
+
+  Run: `cd tool/site && dart test && dart analyze --fatal-infos`
+  Expected: PASS.
+- [ ] **Step 5: Commit** — `git add tool NOTICE && git commit -m "feat(site): ícones SVG inline (Lucide e Simple Icons) no lugar de texto"`
+
+### Task 3: Botão do tema (cabeçalho compartilhado, 404, strings, a11y)
 
 **Files:**
 - Create: `tool/site/landing/landing-assets/theme.js`
@@ -78,8 +109,8 @@
 - Test: `tool/site/test/landing_test.dart`, `tool/site/test/build_test.dart`
 
 **Interfaces:**
-- Consumes: `data-theme`, chave `galley-theme` (Task 1).
-- Produces: chave de string `theme_label` ("Dark theme" / "Tema escuro"), exposta como valor do cabeçalho; botão `<button type="button" class="theme-toggle" aria-pressed="false" aria-label="{{theme_label}}" hidden>` com dois SVG inline (lua e sol, `aria-hidden`); `theme.js` revela o botão, sincroniza `aria-pressed` com `data-theme`, alterna e grava `"dark"`/`"light"` em `try`/`catch`.
+- Consumes: `icon(), `.icon-btn`, `[data-tip]` (Task 2); `data-theme` e `galley-theme` (Task 1).
+- Produces: chave de string `theme_label` ("Dark theme" / "Tema escuro"), exposta como valor do cabeçalho; botão `<button type="button" class="theme-toggle" aria-pressed="false" aria-label="{{theme_label}}" hidden>` com `icon('moon')` e `icon('sun')` da Task 2 (sem SVG escrito à mão), `class="icon-btn" data-tip="{{theme_label}}"`; `theme.js` revela o botão, sincroniza `aria-pressed` com `data-theme`, alterna e grava `"dark"`/`"light"` em `try`/`catch`.
 
 - [ ] **Step 1: Testes que falham:**
   - `test('o botão de tema está no cabeçalho de landing, guias e 404')`: em en, pt-BR, 404 e um guia, o HTML contém exatamente um `class="theme-toggle"` dentro de `<header class="site-header">`, com `type="button"`, `aria-pressed="false"`, `hidden` e `aria-label` (en: `Dark theme`; pt-BR: `Tema escuro`; a 404 em inglês); e `theme.js` vem com `defer`.
@@ -96,7 +127,7 @@
   Expected: tudo PASS.
 - [ ] **Step 5: Commit** — `git add tool/site && git commit -m "feat(site): botão de tema no cabeçalho e na 404"`
 
-### Task 3: Realce Shiki na geração
+### Task 4: Realce Shiki na geração
 
 **Files:**
 - Create: `tool/site/highlight/package.json` (só `shiki`, versão exata), `package-lock.json`, `highlight.mjs`, `tool/site/lib/src/highlight.dart`
@@ -125,7 +156,7 @@
   Expected: PASS, actionlint sem saída.
 - [ ] **Step 5: Commit** — `git add tool .github && git commit -m "feat(site): realce de código com Shiki na geração"`
 
-### Task 4: Moldura de aba de IDE e botão de copiar
+### Task 5: Moldura de aba de IDE e botão de copiar
 
 **Files:**
 - Modify: `tool/site/lib/src/highlight.dart` (ou o ponto que monta o bloco), `site.css`, `docs.css`, `landing.css`, `copy.js`, `strings.json`, o gerador dos guias/landing que passa `copy_label`/`copied_label`
@@ -133,7 +164,7 @@
 
 **Interfaces:**
 - Consumes: `highlightHtml` (Task 3); `copy.js` e os rótulos `data-copy-label`/`data-copied-label` já existentes.
-- Produces: `String codeFrame({required String lang, String? title, required String highlighted, required String id})` devolvendo `<figure class="code-frame">` com `<div class="code-bar"><span class="code-tab">…</span><button type="button" class="copy" hidden aria-label="{copy}">` (ícone de copiar e de confirmação em SVG inline) `<span class="sr-only" role="status" aria-live="polite">` e o `<pre>`. O nome da aba: `title` da cerca (`dart title="main.dart"`), senão o nome da linguagem (`dart` Dart, `yaml` YAML, `sh`/`bash`/`shell` Shell, desconhecida: a própria string capitalizada).
+- Produces: `String codeFrame({required String lang, String? title, required String highlighted, required String id})` devolvendo `<figure class="code-frame">` com `<div class="code-bar"><span class="code-tab">…</span><button type="button" class="copy" hidden aria-label="{copy}">` (`icon('copy')` e `icon('check')` da Task 2, `class="copy icon-btn"`) `<span class="sr-only" role="status" aria-live="polite">` e o `<pre>`. O nome da aba: `title` da cerca (`dart title="main.dart"`), senão o nome da linguagem (`dart` Dart, `yaml` YAML, `sh`/`bash`/`shell` Shell, desconhecida: a própria string capitalizada).
 
 - [ ] **Step 1: Testes que falham:**
   - `test('aba mostra title da cerca, senão a linguagem')`: ` ```dart title="main.dart" ` -> `main.dart`; ` ```yaml ` -> `YAML`; ` ```sh ` -> `Shell`; sem linguagem -> `Texto`/`Text` conforme a língua.
@@ -152,7 +183,7 @@
   Expected: PASS.
 - [ ] **Step 5: Commit** — `git add tool/site && git commit -m "feat(site): moldura de aba de IDE e botão de copiar nos blocos de código"`
 
-### Task 5: Design docs, impeccable, Lighthouse e fechamento
+### Task 6: Design docs, impeccable, Lighthouse e fechamento
 
 **Files:**
 - Modify: `tool/site/landing/DESIGN.md:147`, `tool/site/landing/PRODUCT.md:107`, `tool/site/landing/.impeccable/design.json:508`, `tool/site/landing/.impeccable/surfaces/page-html.md:16`, `tool/site/README.md` (se descrever o tema)
@@ -170,5 +201,5 @@
 
 ## Self-review
 
-- Cobertura do spec: padrão claro e `data-theme` (T1), botão/a11y/strings/404 (T2), Shiki com tema duplo, CI e falha de build (T3), moldura de aba e copiar (T4), docs de design, impeccable, Lighthouse e publicação (T5).
+- Cobertura do spec: padrão claro e `data-theme` (T1), botão/a11y/strings/404 (T3), Shiki com tema duplo, CI e falha de build (T4), moldura de aba e copiar (T5), ícones (T2), docs de design, impeccable, Lighthouse e publicação (T6).
 - Nomes consistentes: `galley-theme`, `data-theme="dark"`, `theme_init`, `theme_label`, `.theme-toggle`.
