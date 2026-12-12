@@ -443,9 +443,9 @@
       "name": "Command Bar with Copy",
       "kind": "custom",
       "refersTo": "command-bar",
-      "description": "The install command on the navy bar; the Copy key turns ribbon red on hover.",
-      "html": "<div class=\"ds-command\"><span class=\"ds-prompt\" aria-hidden=\"true\">$</span><code>flutter pub add galley</code><button type=\"button\" class=\"ds-copy\">Copy</button></div>",
-      "css": ".ds-command{display:inline-flex;align-items:center;gap:.625rem;min-height:3.375rem;padding:.375rem .375rem .375rem 1.125rem;color:#fff;background:var(--command, #0f1b2a);border:1px solid var(--command-line, #0f1b2a);border-radius:10px;font:500 1.0625rem/1 \"Galley Mono\",ui-monospace,Menlo,monospace} .ds-prompt{color:var(--prompt, #13b9fd)} .ds-command code{font:inherit;white-space:nowrap;padding:.625rem .25rem .625rem 0} .ds-copy{min-width:4.5rem;font:600 .875rem/1 \"Galley Sans\",system-ui,sans-serif;padding:.75rem .875rem;color:#fff;background:var(--command-key, #24364b);border:0;border-radius:7px;cursor:pointer;transition:background-color .2s cubic-bezier(.16,1,.3,1)} .ds-copy:hover{background:var(--ribbon, #c62828)} .ds-copy:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px}"
+      "description": "The install command on the navy bar; the Copy icon key turns ribbon red on hover and shows a check once copied.",
+      "html": "<div class=\"ds-command\"><span class=\"ds-prompt\" aria-hidden=\"true\">$</span><code>flutter pub add galley</code><button type=\"button\" class=\"ds-copy\" aria-label=\"Copy\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg></button></div>",
+      "css": ".ds-command{display:inline-flex;align-items:center;gap:.625rem;min-height:3.375rem;padding:.375rem .375rem .375rem 1.125rem;color:#fff;background:var(--command, #0f1b2a);border:1px solid var(--command-line, #0f1b2a);border-radius:10px;font:500 1.0625rem/1 \"Galley Mono\",ui-monospace,Menlo,monospace} .ds-prompt{color:var(--prompt, #13b9fd)} .ds-command code{font:inherit;white-space:nowrap;padding:.625rem .25rem .625rem 0} .ds-copy{display:inline-flex;align-items:center;justify-content:center;min-width:2.75rem;min-height:2.75rem;padding:0;color:#fff;background:var(--command-key, #24364b);border:0;border-radius:7px;cursor:pointer;transition:background-color .2s cubic-bezier(.16,1,.3,1)} .ds-copy:hover{background:var(--ribbon, #c62828)} .ds-copy:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px}"
     },
     {
       "name": "Primary Button",
@@ -459,9 +459,9 @@
       "name": "Header Navigation",
       "kind": "nav",
       "refersTo": "version-pill",
-      "description": "Logo, wordmark and version pill left; quiet text links right.",
-      "html": "<header class=\"ds-header\"><a class=\"ds-brand\" href=\"#\"><span class=\"ds-logo\"></span>Galley<span class=\"ds-pill\">0.1.0</span></a><nav class=\"ds-nav\"><a href=\"#\">Documentation</a><a href=\"#\">pub.dev</a><a href=\"#\">GitHub</a><a href=\"#\">Português</a></nav></header>",
-      "css": ".ds-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 2rem;padding:1.125rem 2rem;font-family:\"Galley Sans\",system-ui,sans-serif;color:var(--ink, #0f1b2a)} .ds-brand{display:inline-flex;align-items:center;gap:.625rem;font-weight:700;font-size:1.1875rem;letter-spacing:-.01em;color:inherit;text-decoration:none} .ds-logo{width:28px;height:28px;border-radius:6px;background:linear-gradient(135deg,#13b9fd,#0175c2 55%,#02569b)} .ds-pill{font:500 .75rem/1 \"Galley Mono\",ui-monospace,monospace;color:var(--link, #02569b);background:var(--bg-soft, #f3f8fc);border:1px solid var(--line, #dce7f0);padding:.25rem .45rem;border-radius:999px} .ds-nav{display:flex;flex-wrap:wrap;gap:.25rem 1.75rem;font-size:.9375rem;font-weight:500} .ds-nav a{color:var(--ink-soft, #4a5b6e);text-decoration:none;padding:.25rem 0} .ds-nav a:hover{color:var(--ink, #0f1b2a)} .ds-nav a:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px}"
+      "description": "Logo, wordmark and version pill left; Documentation (icon + label, icon only on phone), pub.dev and GitHub as icon-only links with tooltips, the language switch (icon + EN/PT) and the sun/moon theme button right.",
+      "html": "<header class=\"ds-header\"><a class=\"ds-brand\" href=\"#\"><span class=\"ds-logo\"></span>Galley<span class=\"ds-pill\">0.1.0</span></a><nav class=\"ds-nav\"><a href=\"#\">Documentation</a><a class=\"ds-icon\" href=\"#\" aria-label=\"pub.dev\">◆</a><a class=\"ds-icon\" href=\"#\" aria-label=\"GitHub\">●</a><a href=\"#\">PT</a><button type=\"button\" class=\"ds-icon\" aria-label=\"Dark theme\" aria-pressed=\"false\">☾</button></nav></header>",
+      "css": ".ds-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 2rem;padding:1.125rem 2rem;font-family:\"Galley Sans\",system-ui,sans-serif;color:var(--ink, #0f1b2a)} .ds-brand{display:inline-flex;align-items:center;gap:.625rem;font-weight:700;font-size:1.1875rem;letter-spacing:-.01em;color:inherit;text-decoration:none} .ds-logo{width:28px;height:28px;border-radius:6px;background:linear-gradient(135deg,#13b9fd,#0175c2 55%,#02569b)} .ds-pill{font:500 .75rem/1 \"Galley Mono\",ui-monospace,monospace;color:var(--link, #02569b);background:var(--bg-soft, #f3f8fc);border:1px solid var(--line, #dce7f0);padding:.25rem .45rem;border-radius:999px} .ds-nav{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem 1.75rem;font-size:.9375rem;font-weight:500} .ds-nav a{color:var(--ink-soft, #4a5b6e);text-decoration:none;padding:.25rem 0} .ds-nav a:hover{color:var(--ink, #0f1b2a)} .ds-nav a:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px;border-radius:6px} .ds-icon{display:inline-flex;align-items:center;justify-content:center;min-width:2rem;min-height:2rem;padding:.375rem;color:var(--ink-soft, #4a5b6e);background:none;border:0;border-radius:7px;font:inherit;cursor:pointer}"
     },
     {
       "name": "Page Sheet",
@@ -495,58 +495,61 @@
       "css": ".ds-features{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2.75rem 2rem;font:17px/1.6 \"Galley Sans\",system-ui,sans-serif} .ds-features li{border-top:2px solid var(--ink, #0f1b2a);padding-top:1.125rem;color:var(--ink-soft, #4a5b6e)} .ds-features strong{color:var(--ink, #0f1b2a);font-weight:600}"
     },
     {
-      "name": "Code Panel with Scroll Fade",
+      "name": "Code Frame (IDE tab)",
       "kind": "custom",
-      "refersTo": "code-panel",
-      "description": "Navy code block; the right edge fades while more code scrolls, via scroll-timeline.",
-      "html": "<div class=\"ds-code\"><pre tabindex=\"0\"><code>final _controller = GalleyController();\nlate final Future&lt;EpubBook&gt; _book = EpubBook.open(widget.path);  // long line keeps scrolling to the right</code></pre></div>",
-      "css": ".ds-code{position:relative;max-width:28rem;timeline-scope:--ds-scroll} .ds-code pre{margin:0;padding:1.5rem 1.75rem;overflow-x:auto;color:#e8f0f7;background:var(--command, #0f1b2a);border:1px solid var(--command-line, #0f1b2a);border-radius:12px;font:500 .875rem/1.7 \"Galley Mono\",ui-monospace,Menlo,monospace;tab-size:2;scrollbar-width:thin;scrollbar-color:var(--code-scroll, #5b7894) transparent;scroll-timeline:--ds-scroll x} .ds-code pre:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px} .ds-code::after{content:\"\";position:absolute;top:1px;right:1px;bottom:1px;width:3rem;border-radius:0 11px 11px 0;background:linear-gradient(90deg,transparent,var(--command, #0f1b2a) 85%);pointer-events:none;opacity:0;animation:ds-more linear both;animation-timeline:--ds-scroll} @keyframes ds-more{from,85%{opacity:1}to{opacity:0}}"
+      "refersTo": "code-frame",
+      "description": "Code block in an IDE-tab frame generated at build time: a hairline bar with the file or language tab and a Copy icon, the code on the pale field (navy in dark), coloured by Shiki; the right edge fades while more code scrolls.",
+      "html": "<figure class=\"ds-frame\"><div class=\"ds-bar\"><span class=\"ds-tab\">main.dart</span><button type=\"button\" class=\"ds-fcopy\" aria-label=\"Copy\">⧉</button></div><pre tabindex=\"0\"><code>final _controller = GalleyController();\nlate final Future&lt;EpubBook&gt; _book = EpubBook.open(widget.path);  // long line keeps scrolling to the right</code></pre></figure>",
+      "css": ".ds-frame{position:relative;max-width:28rem;margin:0;timeline-scope:--ds-scroll} .ds-bar{display:flex;align-items:flex-end;height:2.875rem;padding:.125rem .125rem 0 .5rem;background:var(--line, #dce7f0);border:1px solid var(--line, #dce7f0);border-bottom:0;border-radius:12px 12px 0 0} .ds-tab{padding:.5rem .875rem;color:var(--ink, #0f1b2a);background:var(--bg-soft, #f3f8fc);border-radius:7px 7px 0 0;font:500 .875rem/1.2 \"Galley Mono\",ui-monospace,Menlo,monospace} .ds-fcopy{align-self:center;margin-inline-start:auto;min-width:2.75rem;min-height:2.75rem;color:var(--ink-soft, #4a5b6e);background:transparent;border:0;border-radius:7px;cursor:pointer} .ds-fcopy:hover{color:var(--ink, #0f1b2a);background:var(--bg-soft, #f3f8fc)} .ds-frame pre{margin:0;padding:1.25rem 1.5rem;overflow-x:auto;color:var(--ink, #0f1b2a);background:var(--bg-soft, #f3f8fc);border:1px solid var(--line, #dce7f0);border-top:0;border-radius:0 0 12px 12px;font:500 .875rem/1.7 \"Galley Mono\",ui-monospace,Menlo,monospace;tab-size:2;scrollbar-width:thin;scrollbar-color:var(--code-scroll, #5b7894) transparent;scroll-timeline:--ds-scroll x} .ds-frame pre:focus-visible{outline:2px solid var(--accent, #0175c2);outline-offset:3px} .ds-frame::after{content:\"\";position:absolute;top:2.875rem;right:1px;bottom:1px;width:3rem;border-bottom-right-radius:11px;background:linear-gradient(90deg,transparent,var(--bg-soft, #f3f8fc) 85%);pointer-events:none;opacity:0;animation:ds-more linear both;animation-timeline:--ds-scroll} @keyframes ds-more{from,85%{opacity:1}to{opacity:0}}"
     }
   ],
   "narrative": {
     "northStar": "The Proof Sheet",
-    "overview": "The Galley site is the category standard for a package site (the riverpod.dev, flame-engine.org, vitejs.dev bar), played straight and finished carefully. The one thing it owns is evidence: the pages in the hero and the scripts gallery are real captures of Galley's own engine, set like printed sheets on white paper. Everything around them stays quiet so the pages and the code carry the argument.\n\nThe palette starts from the logo: Flutter blues on white with a pale blue field and blue-grey hairlines, navy ink, and the logo's red ribbon kept for one moment only (the Copy key's hover). Density is generous on desktop (7rem between sections, a 72rem grid) and tightens on the phone without changing character. Light and dark follow `prefers-color-scheme`; the dark scheme is deep navy, never grey or black. The landing, the 404 and every `/docs/` guide share one stylesheet base (`site.css`), so the docs read as the same site.",
+    "overview": "The Galley site is the category standard for a package site (the riverpod.dev, flame-engine.org, vitejs.dev bar), played straight and finished carefully. The one thing it owns is evidence: the pages in the hero and the scripts gallery are real captures of Galley's own engine, set like printed sheets on white paper. Everything around them stays quiet so the pages and the code carry the argument.\n\nThe palette starts from the logo: Flutter blues on white with a pale blue field and blue-grey hairlines, navy ink, and the logo's red ribbon kept for one moment only (the Copy key's hover). Density is generous on desktop (7rem between sections, a 72rem grid) and tightens on the phone without changing character. Light is the default; dark is the visitor's choice, through a sun/moon button in the header (and on the 404) that sets `data-theme=\"dark\"` on `<html>` and remembers it in `localStorage` (`galley-theme`); the site never follows the system setting. An inline script in `<head>` applies a saved dark before first paint, so a reload does not flash. The dark scheme is deep navy, never grey or black. The landing, the 404 and every `/docs/` guide share one stylesheet base (`site.css`), so the docs read as the same site.",
     "keyCharacteristics": [
       "Real rendered pages are the hero's evidence; no mockups, illustrations or device frames.",
-      "One dark element per screen region: the command bar and the code panel share the same navy surface.",
+      "One dark element per screen region in light: the navy command bar. Code blocks sit on the pale blue field in light and on the navy command surface in dark, inside an IDE-tab frame.",
       "Hairline rules, not cards, organize content (features, platforms, claims).",
-      "Static HTML and CSS; the only script is `copy.js`, and nothing depends on it."
+      "Static HTML and CSS; code colours come from Shiki at build time (no highlighting script in the browser). The only scripts are `copy.js` (Copy keys, theme button, Esc for tooltips) and the one-line theme snippet in `<head>`, and nothing depends on them.",
+      "Icons are inline SVG (Lucide, Simple Icons for brands) in `currentColor`, `aria-hidden`; icon-only controls carry the name as `aria-label` and show it as a tooltip on hover and focus."
     ],
     "rules": [
       {
         "name": "The One Ribbon Rule",
-        "body": "Ribbon red appears only as the Copy key's hover. It is never a fill, a text colour or a decoration at rest.",
+        "body": "Ribbon red appears only as the command bar Copy key's hover. It is never a fill, a text colour or a decoration at rest.",
         "section": "colors"
       },
       {
         "name": "The Navy Not Black Rule",
-        "body": "Dark surfaces and the dark scheme are navy (`navy-ink`, `night-ground`, `night-command`). Shadows on light ground are navy-tinted, not blue and not pure black.",
+        "body": "Dark surfaces and the dark scheme are navy (`navy-ink`, `night-ground`, `night-command`). Code colours are Shiki's GitHub Light Default and GitHub Dark Default (three light tokens darkened), each token carrying both colours in CSS variables that follow `data-theme`; every token is at least 4.5:1 on its code ground. Shadows on light ground are navy-tinted, not blue and not pure black.",
         "section": "colors"
       },
       {
         "name": "The Mono Means Code Rule",
-        "body": "Galley Mono is used only for the install command, code blocks, inline code and the version number. Never for labels, headings or decoration.",
+        "body": "Galley Mono is used only for the install command, code blocks and their file/language tab, inline code and the version number. Never for labels, headings or decoration.",
         "section": "typography"
       },
       {
         "name": "The Only Paper Floats Rule",
-        "body": "Shadows belong to rendered pages (and the video). Buttons, notices, code panels and cards never cast one.",
+        "body": "Shadows belong to rendered pages (and the video). Buttons, notices, code frames and cards never cast one.",
         "section": "elevation"
       }
     ],
     "dos": [
       "**Do** let real pages rendered by Galley be the imagery, shown as sheets with the page shadow; captures are 800×1280 WebP with 400w variants and declared sizes.",
-      "**Do** keep the navy command bar and the code panel as the only dark surfaces in light mode.",
+      "**Do** keep the navy command bar as the only dark surface in light mode; code stays on the pale blue field.",
       "**Do** separate content with hairlines (`hairline`) and 2px top rules instead of boxes.",
       "**Do** make every motion CSS-only, give it a visible pause where it loops, and remove it under `prefers-reduced-motion`.",
-      "**Do** keep every page working without JavaScript; Copy keys stay hidden until `copy.js` reveals them.",
-      "**Do** use the same `site.css` base (fonts, tokens, header, footer, Copy key) for landing, 404 and docs."
+      "**Do** keep every page working without JavaScript: it stays light, and the Copy keys and the theme button stay hidden until `copy.js` reveals them.",
+      "**Do** keep light as the default and dark as an explicit choice saved in the browser; never follow `prefers-color-scheme` and never add a third \"system\" option.",
+      "**Do** use the same `site.css` base (fonts, tokens, header, footer, theme button, icons, code frame, Copy key) for landing, 404 and docs."
     ],
     "donts": [
       "**Don't** state or imply performance (fast, lightweight, N× faster), numbers, charts or comparisons until the benchmark results exist; the benchmarks box stays in its pending mode.",
       "**Don't** use mockups, device frames, illustrations, stock or generated imagery.",
-      "**Don't** add any script beyond `copy.js`, and never make content depend on it.",
-      "**Don't** use ribbon red anywhere but the Copy key's hover.",
+      "**Don't** add any script beyond `copy.js` and the theme snippet, never highlight code in the browser, and never make content depend on scripts.",
+      "**Don't** use an icon font or icon-only controls without an accessible name.",
+      "**Don't** use ribbon red anywhere but the command bar Copy key's hover.",
       "**Don't** cast shadows from anything but rendered pages and the video, and don't tint them blue.",
       "**Don't** use feature-card heroes, stat rows, or Galley Mono outside code, command and version."
     ]
