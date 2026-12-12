@@ -278,4 +278,81 @@ void main() {
       ],
     ], reason: 'X e Xa');
   });
+
+  test('diferencial: colisão real do hash de 32 bits (`yictiexy` e '
+      '`znlhayrh`, w = 8) na borda do teto', () {
+    const x = 'yictiexy';
+    const y = 'znlhayrh';
+    for (final n in [1, 63, 64, 65, 66, 130]) {
+      for (final layout in [0, 1, 2]) {
+        final t = _rt([
+          [
+            for (var i = 0; i < n; i++)
+              switch (layout) {
+                0 => '$x ',
+                1 => '$x$y',
+                _ => '${x}q ',
+              },
+            ' $y fim ${y}z $x',
+          ].join(),
+        ]);
+        _expectSame(t, [
+          for (final e in [
+            x,
+            y,
+            '${x}q',
+            '${y}z',
+            '$x$y',
+            '${x}y',
+            'YICTIEXY',
+            'ZNLHAYRH',
+            x,
+            y,
+          ])
+            for (final hint in [null, 0.1, 0.9])
+              QuoteQuery(
+                TextQuote(e, prefix: 'fim ', suffix: ' '),
+                progression: hint,
+              ),
+        ], reason: 'n = $n, disposição $layout');
+      }
+    }
+  });
+
+  test('diferencial: citações muito longas (centenas de unidades, e mais '
+      'longas que o resto do texto)', () {
+    final r = Random(500);
+    for (var round = 0; round < 20; round++) {
+      final t = _rt([
+        for (var p = 0; p < 3; p++)
+          _escape(_randomText(r, 200 + r.nextInt(400))),
+      ]);
+      final s = t.text;
+      final queries = <QuoteQuery>[];
+      for (var q = 0; q < 12; q++) {
+        final from = r.nextInt(s.length);
+        final length = 200 + r.nextInt(600);
+        // Trecho do texto (cortado no fim), ou que passa do fim do texto.
+        final inside = s.substring(from, min(s.length, from + length));
+        final exact = q.isEven
+            ? inside
+            : inside + _randomText(r, 1 + r.nextInt(50));
+        if (exact.trim().isEmpty) continue;
+        queries.add(
+          QuoteQuery(
+            TextQuote(
+              r.nextInt(4) == 0 ? exact.toUpperCase() : exact,
+              prefix: s.substring(max(0, from - 20), from),
+            ),
+            progression: r.nextBool() ? r.nextDouble() : null,
+          ),
+        );
+      }
+      // Um texto inteiro, e ele mais uma unidade.
+      queries
+        ..add(QuoteQuery(TextQuote(s)))
+        ..add(QuoteQuery(TextQuote('${s}a')));
+      _expectSame(t, queries, reason: 'rodada $round');
+    }
+  });
 }

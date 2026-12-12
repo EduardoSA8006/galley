@@ -12,10 +12,18 @@ import 'package:galley/src/features/reading/domain/text_anchor.dart';
 /// por lote (0 = o primeiro), os capítulos cujo pedido "se perdeu" (todos
 /// `null`, como numa queda não fatal).
 final class _FakeSource implements ChapterSource {
-  _FakeSource(this.chapters, {this.lost = const {}});
+  _FakeSource(
+    this.chapters, {
+    this.lost = const {},
+    this.misdelivered = const {},
+  });
 
   final List<String> chapters;
   final Map<int, Set<int>> lost;
+
+  /// Lotes cujos resultados saem com um `spine` errado (+ 100): violação
+  /// do protocolo da fonte.
+  final Set<int> misdelivered;
   final List<Map<int, List<QuoteQuery>>> calls = [];
 
   @override
@@ -28,7 +36,7 @@ final class _FakeSource implements ChapterSource {
         final dropped = lost[batch]?.contains(spine) ?? false;
         out.add(
           ChapterQuoteResult(
-            spine: spine,
+            spine: misdelivered.contains(batch) ? spine + 100 : spine,
             token: batch,
             matches: [
               for (final q in queries)
@@ -136,4 +144,26 @@ void main() {
       expect(source.calls.last.keys, [0, 1, 6, 7, 8, 9, 10, 11]);
     },
   );
+
+  test('etapa A ou B: resultado de capítulo não pedido → StateError no '
+      'fluxo, que fecha', () async {
+    for (final batch in [0, 1]) {
+      final source = _FakeSource(
+        ['zero', 'um', 'dois', 'três', 'quatro'],
+        misdelivered: {batch},
+      );
+      final stream = resolveAnchorsWith(
+        source: source,
+        spineHrefs: [for (var i = 0; i < 5; i++) 'c$i.xhtml'],
+        anchors: [TextAnchor.fromQuote(TextQuote('alvo'), spineIndex: 2)],
+        closed: Completer<void>().future,
+      );
+      await expectLater(
+        stream,
+        emitsInOrder([emitsError(isA<StateError>()), emitsDone]),
+        reason: 'lote $batch',
+      );
+      expect(source.calls, hasLength(batch + 1));
+    }
+  });
 }

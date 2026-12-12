@@ -109,8 +109,8 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
 ///
 /// Cada etapa é **um** `matchQuotes` com as âncoras ainda pendentes; uma
 /// âncora sai ao fim da primeira etapa que lhe dá algum candidato
-/// ([pickResolution], feito aos poucos pelo [ResolutionPicker]), ou `notFound` depois da C. As posições saem com o
-/// `href` do item. O fluxo começa na assinatura e fecha depois da última
+/// ([pickResolution], feito aos poucos pelo [ResolutionPicker]), ou
+/// `notFound` depois da C. As posições saem com o `href` do item. O fluxo começa na assinatura e fecha depois da última
 /// âncora.
 ///
 /// [closed] completando (livro fechado) → erro [BookClosedException] e
@@ -216,16 +216,26 @@ Stream<AnchorResolution> resolveAnchorsWith({
         .listen(
           (result) {
             final spine = result.spine;
-            final who = asked?[spine];
-            for (final (k, m) in result.matches.indexed) {
-              if (m == null) continue;
-              if (who != null) {
-                add(who[k], spine, m);
-              } else if (!_near(pending[k].hint, spine)) {
-                // Etapa C: a lista é a de todas as pendentes, e o capítulo
-                // perto da dica (já visto em A ou B) não conta.
-                add(k, spine, m);
+            final byQuery = asked;
+            if (byQuery == null) {
+              // Etapa C: a lista é a de todas as pendentes, e o capítulo
+              // perto da dica (já visto em A ou B) não conta.
+              for (final (k, m) in result.matches.indexed) {
+                if (m != null && !_near(pending[k].hint, spine)) {
+                  add(k, spine, m);
+                }
               }
+              return;
+            }
+            // Etapas A e B: um resultado de capítulo não pedido viola o
+            // protocolo da fonte; o fluxo sai com o erro e fecha.
+            final who = byQuery[spine];
+            if (who == null) {
+              finish(StateError('resultado do capítulo $spine, não pedido'));
+              return;
+            }
+            for (final (k, m) in result.matches.indexed) {
+              if (m != null) add(who[k], spine, m);
             }
           },
           onError: (Object e) => finish(e),
