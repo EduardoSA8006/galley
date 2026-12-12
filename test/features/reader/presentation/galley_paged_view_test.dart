@@ -926,4 +926,72 @@ void main() {
       await r.close();
     });
   });
+
+  group('resumePosition', () {
+    /// Uma posição no meio da 1ª página do capítulo 1 (entre o início dela
+    /// e o da seguinte, no mesmo parágrafo).
+    Future<DocumentPosition> midFirstPageOfChapter1(WidgetTester tester) async {
+      final probe = await _Rig.open(tester);
+      final p = readerPaginatorOf(probe.c)!;
+      final first = p.index.firstPageOfChapter(1);
+      final s0 = p.positionOf(first);
+      final s1 = p.positionOf(first + 1);
+      expect(s1.spineIndex, 1);
+      expect(s1.node, s0.node);
+      expect(s1.offset - s0.offset, greaterThan(10));
+      await probe.close();
+      return DocumentPosition(
+        1,
+        s0.node,
+        (s0.offset + s1.offset) ~/ 2,
+        href: readerChapterPath(1),
+      );
+    }
+
+    testWidgets('abrir com at no meio da página: position é o início, '
+        'resumePosition é o at', (tester) async {
+      final at = await midFirstPageOfChapter1(tester);
+      final r = await _Rig.open(tester, at: at);
+      final v = r.c.value;
+      expect(v.position, isNot(at)); // prova do recuo
+      expect(v.position, r.h.visibleStart);
+      expect(v.resumePosition, at.withHref(v.position!.href));
+      expect(v.resumePosition!.href, readerChapterPath(1));
+      await r.close();
+    });
+
+    testWidgets('repaginar (fonte maior) sem virar mantém resumePosition '
+        '== at', (tester) async {
+      final at = await midFirstPageOfChapter1(tester);
+      final r = await _Rig.open(tester, at: at);
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(1.6));
+      await r.until(() => r.h.currentPage?.generation == 1);
+      await r.drain();
+      expect(r.c.value.status, isA<ReaderReady>());
+      expect(r.c.value.resumePosition, at);
+      expect(r.c.value.resumePosition!.href, readerChapterPath(1));
+      expect(r.c.value.position, isNot(at));
+      await r.close();
+    });
+
+    testWidgets('depois de virar, resumePosition == position (início da '
+        'página)', (tester) async {
+      final at = await midFirstPageOfChapter1(tester);
+      final r = await _Rig.open(tester, at: at);
+      await r.h.run(r.c.next);
+      await tester.pumpAndSettle();
+      final v = r.c.value;
+      expect(v.position, r.h.visibleStart);
+      expect(v.resumePosition, v.position);
+      expect(v.resumePosition!.href, v.position!.href);
+      expect(v.resumePosition, isNot(at));
+      await r.close();
+    });
+
+    testWidgets('sem livro: resumePosition é null', (tester) async {
+      final h = ControllerHarness();
+      expect(h.controller.value.resumePosition, isNull);
+      h.controller.dispose();
+    });
+  });
 }

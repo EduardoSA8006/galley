@@ -2046,6 +2046,10 @@ final class ReaderSession {
     var state = _state.copyWith(
       status: _status,
       position: _started ? visible : null,
+      // A âncora de leitura: só muda quando o leitor assenta num lugar novo
+      // (pedido, virada, rolagem); as repaginações a preservam.
+      resumePosition: _started ? _anchor : null,
+      clearResumePosition: !_started,
       estimatedTotalPages: _paused
           ? _state.estimatedTotalPages
           : _paginator.estimatedTotalPages,

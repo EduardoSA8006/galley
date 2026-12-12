@@ -635,4 +635,26 @@ void main() {
       await _close(tester, h);
     });
   });
+
+  group('resumePosition', () {
+    testWidgets('rolagem: resumePosition == position depois de rolar', (
+      tester,
+    ) async {
+      // Parágrafos curtos: o topo muda de nó a cada poucas linhas.
+      final book = await _book(
+        tester,
+        body: (_) =>
+            [for (var i = 0; i < 50; i++) '<p>${wordsForLines(2)}</p>'].join(),
+      );
+      final h = await _open(tester, book);
+      expect(h.state.resumePosition, h.state.position);
+      final before = h.state.position;
+      await _jump(tester, h, 700);
+      final v = h.state;
+      expect(v.position, isNot(before));
+      expect(v.resumePosition, v.position);
+      expect(v.resumePosition!.href, v.position!.href);
+      await _close(tester, h);
+    });
+  });
 }
