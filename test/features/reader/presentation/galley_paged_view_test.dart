@@ -927,6 +927,63 @@ void main() {
     });
   });
 
+  group('repaginação e pedido fundido', () {
+    /// O início da página local 1 do capítulo 0 (geração 0).
+    Future<DocumentPosition> startOfLocal1(WidgetTester tester) async {
+      final probe = await _Rig.open(tester);
+      final p = readerPaginatorOf(probe.c)!;
+      final pos = p.positionOf(p.index.firstPageOfChapter(0) + 1);
+      expect(pos.spineIndex, 0);
+      await probe.close();
+      return pos;
+    }
+
+    testWidgets('next() fundido durante a repaginação emite PageChanged '
+        'mesmo com (capítulo, local) igual ao antigo', (tester) async {
+      final at = await startOfLocal1(tester);
+      final r = await _Rig.open(tester, at: at);
+      final old = r.h.currentPage!;
+      expect((old.spine, old.local, old.generation), (0, 1, 0));
+      await r.h.settle();
+      final before = r.changes.length;
+      // Fonte menor: a âncora cai na página local 0 da geração nova e o
+      // next() na local 1, numericamente igual à antiga.
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(0.6));
+      // Espera o beginReconfigure (o pedido de repaginação pendente) e faz
+      // o next() antes do reconfigured.
+      await r.until(() => r.h.engine.session!.hasPendingRequest);
+      expect(r.h.currentPage!.generation, 0);
+      unawaited(r.c.next());
+      await r.until(() => r.h.currentPage?.generation == 1);
+      await r.drain();
+      await r.h.settle();
+      final now = r.h.currentPage!;
+      expect((now.spine, now.local), (old.spine, old.local));
+      expect(now.generation, isNot(old.generation));
+      expect(r.changes, hasLength(before + 1));
+      expect(r.changes.last.origin, PageChangeOrigin.program);
+      await r.close();
+    });
+
+    testWidgets('repaginação sem pedido não emite PageChanged', (tester) async {
+      final at = await startOfLocal1(tester);
+      final r = await _Rig.open(tester, at: at);
+      await r.h.settle();
+      final before = r.changes.length;
+      r.c.preferences = const ReaderPreferences(fontSize: Preference(0.6));
+      await r.until(() => r.h.currentPage?.generation == 1);
+      await r.drain();
+      await r.h.settle();
+      expect(r.changes, hasLength(before));
+      // Controle positivo: um next() depois emite.
+      await r.h.run(r.c.next);
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.changes, hasLength(before + 1));
+      await r.close();
+    });
+  });
+
   group('resumePosition', () {
     /// Uma posição no meio da 1ª página do capítulo 1 (entre o início dela
     /// e o da seguinte, no mesmo parágrafo).

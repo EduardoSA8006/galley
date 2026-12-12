@@ -1742,7 +1742,12 @@ final class ReaderSession {
     _refreshNeighbors();
     _mount();
     _focus(_anchor, _wantOf(mountedPages));
-    final changed = previous == null || !_samePage(previous, key);
+    // Um pedido com origem que atravessa uma repaginação pode cair em
+    // (capítulo, local) igual ao antigo e ser outra página: a geração conta.
+    final changed =
+        previous == null ||
+        !_samePage(previous, key) ||
+        (request.origin != null && previous.generation != key.generation);
     if (!wasReady) {
       _emitPageChanged(_openOrigin);
     } else if (changed && request.origin != null) {

@@ -612,10 +612,6 @@ aqui se explica sozinho).
   `changes`/`mount` (limitada), e o diagnóstico `reader.layoutFailed` sai sem
   stack trace. (A falha não fatal ao aplicar preferências/layout já tem teto
   de 3 tentativas com recuo e depois `ReaderFailed`.)
-- `_samePage` (sessão, `_commit`) ignora a geração: um `next()` fundido
-  durante uma repaginação que cai em (capítulo, local) numericamente igual
-  ao antigo, mas é outra página, não emite `PageChanged`. Raro; comparar
-  também a geração quando o pedido tem origem.
 - Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
   espera também as vizinhas montadas para o arraste, que montam em fatias
   ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
