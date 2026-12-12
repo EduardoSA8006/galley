@@ -1,0 +1,191 @@
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/reading/data/fold_table_data.dart';
+import 'package:galley/src/features/reading/domain/chapter_links.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
+import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
+
+import '../../../support/style_fixture.dart';
+
+/// Capítulo montado dos parágrafos [paragraphs] (texto já escapado).
+ReadingText _rt(List<String> paragraphs) {
+  final body = [for (final p in paragraphs) '<p>$p</p>'].join();
+  final matched = matchSource(
+    '<html xmlns="http://www.w3.org/1999/xhtml">'
+    '<head><title>n</title></head><body>$body</body></html>',
+    defaultSheet: true,
+  );
+  final styled = restyleChecked(matched, ReaderPreferences.none);
+  final links = linkPass(matched.tree, path: matched.path);
+  return buildReadingText(0, matched.tree, styled, links);
+}
+
+/// Os pedaços do texto aleatório: letras repetidas (sobreposições e teto),
+/// caixa, acentos pré-compostos e combinantes, `ß`, hífen opcional,
+/// U+FFFC, pares substitutos e brancos.
+const List<String> _pieces = [
+  'a', 'a', 'a', 'b', 'b', 'n', 'an', 'ana', ' ', ' ', //
+  'A', 'B', 'é', 'é', 'E', 'ß', 's', 'ss', 'SS', //
+  '­', '￼', '😀', '\u{1D400}', 'ı', 'İ', ' ', //
+  'й', 'й', 'x', 'ä', 'ä', '́',
+];
+
+String _escape(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+
+String _randomText(Random r, int pieces) =>
+    [for (var i = 0; i < pieces; i++) _pieces[r.nextInt(_pieces.length)]]
+        .join();
+
+/// Uma citação: um trecho do texto, às vezes com a caixa trocada ou um
+/// pedaço inventado, com contexto do texto ou aleatório.
+QuoteQuery _randomQuery(Random r, ReadingText t) {
+  final s = t.text;
+  String exact;
+  var from = 0;
+  var to = 0;
+  switch (r.nextInt(6)) {
+    case 0:
+      exact = _randomText(r, 1 + r.nextInt(4));
+    case 1:
+      exact = _randomText(r, 1 + r.nextInt(20));
+    default:
+      from = r.nextInt(s.length);
+      to = min(s.length, from + 1 + r.nextInt(r.nextBool() ? 4 : 24));
+      exact = s.substring(from, to);
+  }
+  if (r.nextInt(4) == 0) {
+    exact = r.nextBool() ? exact.toUpperCase() : exact.toLowerCase();
+  }
+  if (exact.isEmpty) exact = 'a';
+  String context(int a, int b) =>
+      s.substring(max(0, min(a, s.length)), max(0, min(b, s.length)));
+  final prefix = switch (r.nextInt(3)) {
+    0 => '',
+    1 => context(from - 1 - r.nextInt(12), from),
+    _ => _randomText(r, r.nextInt(6)),
+  };
+  final suffix = switch (r.nextInt(3)) {
+    0 => '',
+    1 => context(to, to + 1 + r.nextInt(12)),
+    _ => _randomText(r, r.nextInt(6)),
+  };
+  final quote = TextQuote(exact, prefix: prefix, suffix: suffix);
+  final progression = r.nextBool() ? r.nextDouble() : null;
+  if (r.nextInt(5) == 0 && s.isNotEmpty) {
+    // Posições salvas: as do trecho ou outras quaisquer.
+    final a = r.nextBool() ? from : r.nextInt(s.length);
+    final b = r.nextBool() ? to : min(s.length, a + r.nextInt(8));
+    return QuoteQuery(
+      quote,
+      start: t.positionAt(a),
+      end: t.endPositionAt(max(a, b)),
+      progression: progression,
+    );
+  }
+  return QuoteQuery(quote, progression: progression);
+}
+
+void _expectSame(
+  ReadingText t,
+  List<QuoteQuery> queries, {
+  required String reason,
+}) {
+  NormalizedText normalized(bool folded) => normalizeForQuote(
+    t.text,
+    kFoldTable,
+    foldCase: folded,
+    foldDiacritics: folded,
+  );
+  final want = matchQuotesReference(t, normalized, queries, table: kFoldTable);
+  final got = matchQuotes(t, normalized, queries, table: kFoldTable);
+  expect(got.length, want.length, reason: reason);
+  for (var i = 0; i < want.length; i++) {
+    expect(
+      got[i].toString(),
+      want[i].toString(),
+      reason: '$reason, consulta $i: ${queries[i].quote}',
+    );
+  }
+}
+
+void main() {
+  test('diferencial: capítulos e citações aleatórios dão os mesmos '
+      'resultados que o algoritmo de referência', () {
+    final r = Random(18);
+    var compared = 0;
+    var found = 0;
+    for (var round = 0; round < 400; round++) {
+      final t = _rt([
+        for (var p = 0; p < 1 + r.nextInt(4); p++)
+          _escape(_randomText(r, 1 + r.nextInt(round.isEven ? 40 : 400))),
+      ]);
+      if (t.text.isEmpty) continue;
+      final queries = [
+        for (var q = 0; q < 1 + r.nextInt(30); q++) _randomQuery(r, t),
+      ];
+      // Repetidas: a mesma citação duas vezes no pedido.
+      if (queries.length > 1) queries.add(queries[r.nextInt(queries.length)]);
+      _expectSame(t, queries, reason: 'rodada $round');
+      compared += queries.length;
+      found += matchQuotesReference(
+        t,
+        (f) => normalizeForQuote(
+          t.text,
+          kFoldTable,
+          foldCase: f,
+          foldDiacritics: f,
+        ),
+        queries,
+        table: kFoldTable,
+      ).nonNulls.length;
+    }
+    // O sorteio cobre os dois lados: com e sem candidato.
+    expect(compared, greaterThan(2500));
+    expect(found, greaterThan(compared ~/ 4));
+    expect(found, lessThan(compared));
+  });
+
+  test('diferencial: a borda do teto de candidatos (63 a 66 ocorrências, '
+      'sobrepostas ou não, estritas ou só dobradas)', () {
+    final r = Random(64);
+    for (final n in [
+      kQuoteCandidateLimit - 1,
+      kQuoteCandidateLimit,
+      kQuoteCandidateLimit + 1,
+      kQuoteCandidateLimit + 2,
+    ]) {
+      for (final unit in ['ab ', 'ab', 'aß', 'Ab', 'a­b']) {
+        final t = _rt([unit * n, 'fim ${unit * 2}']);
+        final queries = [
+          for (final exact in ['ab', 'a', 'aba', 'b a', 'AB', 'ass', 'ss'])
+            for (final hint in [null, 0.0, 0.5, 1.0])
+              QuoteQuery(
+                TextQuote(exact, prefix: 'fim ', suffix: ' '),
+                progression: hint,
+              ),
+          QuoteQuery(TextQuote(unit.trim()), progression: r.nextDouble()),
+        ];
+        _expectSame(t, queries, reason: 'n = $n, "$unit"');
+      }
+    }
+  });
+
+  test('diferencial: agulhas longas e curtas no mesmo pedido, com e sem '
+      'janela cheia, e texto mais curto que a janela', () {
+    for (final text in ['a', 'ab', 'abcdefg', 'abcdefgh', 'abcdefghi a']) {
+      final t = _rt([text]);
+      final queries = [
+        for (var a = 0; a < text.length; a++)
+          for (var b = a + 1; b <= text.length; b++)
+            QuoteQuery(TextQuote(text.substring(a, b))),
+        QuoteQuery(TextQuote('abcdefghij')),
+        QuoteQuery(TextQuote('zz')),
+      ];
+      _expectSame(t, queries, reason: '"$text"');
+    }
+  });
+}

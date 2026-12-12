@@ -2,6 +2,10 @@
 /// candidatos de vários capítulos: a re-ancoragem das âncoras de texto.
 library;
 
+import 'dart:typed_data';
+
+import 'package:meta/meta.dart';
+
 import '../../layout/domain/document_position.dart';
 import 'chapter_reading.dart';
 import 'reading_text.dart';
@@ -190,7 +194,225 @@ final class ChapterQuoteResult {
 ///    escolhido sai dos já vistos, mas `ties` vale o teto: o contexto não
 ///    chegou a decidir, então o resultado nunca é um `relocated` confiante
 ///    (o candidato certo pode estar além do teto).
+///
+/// Custo: uma varredura do capítulo por passe (estrito; dobrado só para as
+/// citações sem candidato estrito) para todas as citações juntas
+/// ([_findAll]), mais uma por comprimento curto (menos de
+/// [_kWindow] unidades) presente no pedido.
 List<QuoteMatch?> matchQuotes(
+  ReadingText text,
+  NormalizedText Function(bool folded) normalized,
+  List<QuoteQuery> queries, {
+  required FoldTable table,
+}) {
+  final out = List<QuoteMatch?>.filled(queries.length, null);
+  // As consultas ainda sem resultado, na ordem do pedido.
+  var todo = <int>[];
+  for (final (i, q) in queries.indexed) {
+    final exact = _exactMatch(text, q, table);
+    if (exact != null) {
+      out[i] = exact;
+    } else {
+      todo.add(i);
+    }
+  }
+  for (final folded in const [false, true]) {
+    if (todo.isEmpty) break;
+    // As agulhas distintas e não vazias; −1 = vazia (sem candidato).
+    final ids = <String, int>{};
+    final needles = <String>[];
+    final idOf = [
+      for (final i in todo)
+        switch (_norm(queries[i].quote.exact, table, folded: folded)) {
+          '' => -1,
+          final n => ids.putIfAbsent(n, () {
+            needles.add(n);
+            return needles.length - 1;
+          }),
+        },
+    ];
+    if (needles.isEmpty) continue;
+    final haystack = normalized(folded);
+    final hits = _findAll(haystack, needles);
+    final rest = <int>[];
+    for (final (k, i) in todo.indexed) {
+      final id = idOf[k];
+      final found = id < 0 ? null : hits[id];
+      if (found == null || found.isEmpty) {
+        rest.add(i);
+      } else {
+        out[i] = _best(
+          text,
+          queries[i],
+          table,
+          haystack,
+          needles[id].length,
+          found,
+          folded: folded,
+        );
+      }
+    }
+    todo = rest;
+  }
+  return out;
+}
+
+/// O melhor candidato de [q] entre as posições válidas [hits] (em ordem
+/// de texto, até [kQuoteCandidateLimit] + 1) de uma agulha de
+/// [needleLength] unidades em [normalized]; as mesmas regras de [_search].
+QuoteMatch _best(
+  ReadingText text,
+  QuoteQuery q,
+  FoldTable table,
+  NormalizedText normalized,
+  int needleLength,
+  List<int> hits, {
+  required bool folded,
+}) {
+  final hay = normalized.text;
+  final map = normalized.toOriginal;
+  final prefix = _norm(q.quote.prefix, table, folded: folded);
+  final suffix = _norm(q.quote.suffix, table, folded: folded);
+  final hint = q.progression;
+  final seen = hits.length < kQuoteCandidateLimit
+      ? hits.length
+      : kQuoteCandidateLimit;
+  var bestAt = -1;
+  var bestScore = -1;
+  var bestDistance = double.infinity;
+  var ties = 0;
+  for (var k = 0; k < seen; k++) {
+    final at = hits[k];
+    final score =
+        _commonBackward(prefix, hay, at) +
+        _commonForward(suffix, hay, at + needleLength);
+    final distance = hint == null
+        ? 0.0
+        : (_progression(text, map[at]) - hint).abs();
+    if (score > bestScore) {
+      bestScore = score;
+      bestAt = at;
+      bestDistance = distance;
+      ties = 1;
+    } else if (score == bestScore) {
+      ties++;
+      if (distance < bestDistance) {
+        bestAt = at;
+        bestDistance = distance;
+      }
+    }
+  }
+  // Teto atingido e há mais candidatos: o contexto não decidiu.
+  if (hits.length > kQuoteCandidateLimit) ties = kQuoteCandidateLimit;
+  final start = normalized.originalStart(bestAt);
+  final end = normalized.originalEnd(bestAt + needleLength);
+  return QuoteMatch(
+    start: text.positionAt(start),
+    end: text.endPositionAt(end),
+    exact: false,
+    folded: folded,
+    score: bestScore,
+    ties: ties,
+    progression: _progression(text, start),
+  );
+}
+
+/// Janela máxima do hash rolante de [_findAll], em unidades.
+const int _kWindow = 8;
+
+/// Base do hash rolante: as contas ficam abaixo de 2^53 (exatas também na
+/// web) com o hash em 32 bits.
+const int _kBase = 65599;
+
+const int _kMask32 = 0xFFFFFFFF;
+
+/// As posições válidas de cada agulha de [needles] (distintas, não vazias)
+/// em [normalized], em ordem de texto, até [kQuoteCandidateLimit] + 1 (a
+/// última só diz que há mais além do teto). Casamentos sobrepostos contam;
+/// um começo no meio de uma expansão da dobra ou um fim seguido de marca
+/// combinante não valem (as regras de [_search]).
+///
+/// Rabin–Karp com várias agulhas: as agulhas são agrupadas pela janela
+/// `w = min(comprimento, _kWindow)`; cada grupo varre o texto uma vez com
+/// o hash das últimas `w` unidades, e um hash que bate numa tabela das
+/// agulhas do grupo é conferido unidade a unidade. Uma agulha sai da
+/// varredura ao chegar ao teto, e o grupo para quando todas saíram.
+List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
+  final hay = normalized.text;
+  final map = normalized.toOriginal;
+  final n = hay.length;
+  final hits = [for (final _ in needles) <int>[]];
+  final groups = <int, List<int>>{};
+  for (final (i, needle) in needles.indexed) {
+    final w = needle.length < _kWindow ? needle.length : _kWindow;
+    (groups[w] ??= []).add(i);
+  }
+  for (final MapEntry(key: w, value: members) in groups.entries) {
+    if (n < w) continue;
+    var size = 16;
+    while (size < members.length * 2) {
+      size <<= 1;
+    }
+    final mask = size - 1;
+    final heads = Int32List(size)..fillRange(0, size, -1);
+    final chain = Int32List(members.length);
+    final hashes = Uint32List(members.length);
+    for (final (e, id) in members.indexed) {
+      final h = _hashOf(needles[id], w);
+      hashes[e] = h;
+      final slot = _slot(h) & mask;
+      chain[e] = heads[slot];
+      heads[slot] = e;
+    }
+    // B^(w−1), para tirar a unidade que sai da janela.
+    var high = 1;
+    for (var k = 1; k < w; k++) {
+      high = (high * _kBase) & _kMask32;
+    }
+    var live = members.length;
+    var h = _hashOf(hay, w);
+    for (var at = 0; ; at++) {
+      for (var e = heads[_slot(h) & mask]; e >= 0; e = chain[e]) {
+        if (hashes[e] != h) continue;
+        final id = members[e];
+        final found = hits[id];
+        if (found.length > kQuoteCandidateLimit) continue;
+        final needle = needles[id];
+        if (!hay.startsWith(needle, at)) continue;
+        final after = at + needle.length;
+        // Uma marca combinante logo depois é parte da última letra.
+        if (after < n && isCombiningMark(hay.codeUnitAt(after))) continue;
+        // Começo no meio de uma expansão (o segundo `s` de `ß`).
+        if (at > 0 && map[at] == map[at - 1]) continue;
+        found.add(at);
+        if (found.length > kQuoteCandidateLimit) live--;
+      }
+      if (live == 0 || at + w >= n) break;
+      final out = (h - hay.codeUnitAt(at) * high) & _kMask32;
+      h = (out * _kBase + hay.codeUnitAt(at + w)) & _kMask32;
+    }
+  }
+  return hits;
+}
+
+/// O hash das primeiras [w] unidades de [s].
+int _hashOf(String s, int w) {
+  var h = 0;
+  for (var k = 0; k < w; k++) {
+    h = (h * _kBase + s.codeUnitAt(k)) & _kMask32;
+  }
+  return h;
+}
+
+/// Espalha o hash rolante pelas casas da tabela (sem multiplicação: as
+/// contas ficam exatas na web).
+int _slot(int h) => h ^ (h >> 11) ^ (h >> 22);
+
+/// O algoritmo anterior ao [matchQuotes] (uma busca por `indexOf` por
+/// citação e por passe), mantido como referência para o teste
+/// diferencial: os resultados dos dois são os mesmos.
+@visibleForTesting
+List<QuoteMatch?> matchQuotesReference(
   ReadingText text,
   NormalizedText Function(bool folded) normalized,
   List<QuoteQuery> queries, {
@@ -244,7 +466,7 @@ double _progression(ReadingText text, int offset) =>
     text.text.isEmpty ? 0 : offset / text.text.length;
 
 /// Procura [q] no capítulo normalizado com ou sem dobra e escolhe o melhor
-/// candidato; `null` sem nenhum.
+/// candidato; `null` sem nenhum. Só do [matchQuotesReference].
 QuoteMatch? _search(
   ReadingText text,
   QuoteQuery q,
