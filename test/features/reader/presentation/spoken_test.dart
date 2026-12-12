@@ -547,6 +547,67 @@ void main() {
       await _close(tester, h);
     });
 
+    testWidgets('fala fora da vista na mesma faixa: rola sem trocar de faixa '
+        'e 0 PositionSettled', (tester) async {
+      final h = await _openView(
+        tester,
+        await _book(tester),
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      );
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      // Uma frase perto do topo da faixa 0, que sai de cima da tela.
+      final start = h.controller.positionAt(const Offset(_w / 2, 40))!;
+      position.jumpTo(300);
+      await _settle(tester, h);
+      await h.settle();
+      expect(h.settles, hasLength(1), reason: 'controle: a rolagem emite');
+      final session = h.engine.session!;
+      final key = session.currentPage;
+      expect(session.isInView(start), isFalse);
+      final changes = h.pageChanges.length;
+      await _speak(tester, h, start, _plus(start, 8));
+      await h.settle();
+      expect(position.pixels, lessThan(300), reason: 'rolou até a frase');
+      expect(session.isInView(start), isTrue);
+      expect(session.currentPage, key, reason: 'mesma faixa');
+      expect(h.pageChanges, hasLength(changes));
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('fala que troca de faixa: ReaderInteraction(speech), '
+        'PageChanged(speech) e 1 PositionSettled(speech), nessa ordem', (
+      tester,
+    ) async {
+      final h = await _openView(
+        tester,
+        await _book(tester),
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      );
+      final start = _plus(_pageStart(h, 2), 3);
+      final before = h.events.length;
+      await _speak(tester, h, start, _plus(start, 8));
+      await h.settle();
+      final seq = [
+        for (final e in h.events.skip(before))
+          if (e is ReaderInteraction ||
+              e is PageChanged ||
+              e is PositionSettled)
+            e,
+      ];
+      expect(seq, hasLength(3), reason: '$seq');
+      expect((seq[0] as ReaderInteraction).kind, InteractionKind.speech);
+      expect((seq[1] as PageChanged).origin, PageChangeOrigin.speech);
+      final settled = seq[2] as PositionSettled;
+      expect(settled.origin, PageChangeOrigin.speech);
+      expect(settled.position, h.state.resumePosition);
+      expect(settled.position, h.state.position);
+      expect(settled.progress, h.state.progress);
+      await _close(tester, h);
+    });
+
     testWidgets('I3: frase na metade de baixo de uma faixa da qual só os '
         '20 px de cima aparecem → rola e emite PageChanged(speech)', (
       tester,

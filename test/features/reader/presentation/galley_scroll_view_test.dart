@@ -21,6 +21,7 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/paint_fixture.dart' show Pixels;
@@ -814,6 +815,194 @@ void main() {
       expect(v.position, isNot(before));
       expect(v.resumePosition, v.position);
       expect(v.resumePosition!.href, v.position!.href);
+      await _close(tester, h);
+    });
+  });
+
+  group('PositionSettled', () {
+    /// O evento confere com o estado publicado no instante (D2) e com a
+    /// âncora de leitura.
+    void expectFresh(ControllerHarness h, PositionSettled e) {
+      expect(e.position, h.state.resumePosition);
+      expect(e.progress, h.state.progress);
+    }
+
+    testWidgets('fling longo: N > 1 PageChanged(gesture) e exatamente 1 '
+        'PositionSettled(gesture), depois do ScrollEnd', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final changes = h.pageChanges.length;
+      await tester.fling(
+        find.byType(GalleyScrollView),
+        const Offset(0, -600),
+        6000,
+      );
+      // No meio do arremesso: páginas trocando, nenhuma posição assentada.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await h.settle();
+      expect(
+        _position(tester).activity,
+        isA<BallisticScrollActivity>(),
+        reason: 'o arremesso ainda corre',
+      );
+      expect(h.settles, isEmpty);
+      await tester.pumpAndSettle();
+      await _frames(tester, h);
+      final gestures = h.pageChanges
+          .skip(changes)
+          .where((e) => e.origin == PageChangeOrigin.gesture);
+      expect(gestures.length, greaterThan(1));
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.origin, PageChangeOrigin.gesture);
+      expectFresh(h, e);
+      // Depois do último PageChanged do arremesso.
+      expect(
+        h.events.lastIndexOf(e),
+        greaterThan(h.events.lastIndexOf(h.pageChanges.last)),
+      );
+      await _close(tester, h);
+    });
+
+    testWidgets('rolar 300 px devagar e soltar: 1 PositionSettled, '
+        'position == value.resumePosition == value.position', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final g = await tester.startGesture(const Offset(_w / 2, 400));
+      for (var i = 0; i < 10; i++) {
+        await g.moveBy(const Offset(0, -30));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await h.settle();
+      expect(h.settles, isEmpty, reason: 'o dedo ainda está na tela');
+      await tester.pump(const Duration(milliseconds: 300));
+      await g.up();
+      await tester.pumpAndSettle();
+      await _frames(tester, h);
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.origin, PageChangeOrigin.gesture);
+      expect(e.position, h.state.position);
+      expect(e.position, isNot(DocumentPosition(0, 0, 0)));
+      expectFresh(h, e);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo (salto, sem notificação de rolagem): 1 '
+        'PositionSettled(program)', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final s = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+      final target = DocumentPosition(2, s.node, s.offset + 3);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.origin, PageChangeOrigin.program);
+      expect(e.position, target);
+      expectFresh(h, e);
+      // Outro salto para o mesmo lugar não sai de novo.
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('abertura com at: 0 PositionSettled', (tester) async {
+      final book = await _book(tester);
+      final p0 = await _open(tester, book);
+      final pa = _paginator(p0);
+      final s = pa.positionOf(pa.index.firstPageOfChapter(1) + 2);
+      final at = DocumentPosition(1, s.node, s.offset + 5);
+      await _close(tester, p0);
+
+      final h = await _open(tester, book, at: at);
+      await _frames(tester, h);
+      expect(h.state.position, at);
+      expect(h.pageChanges, isNotEmpty, reason: 'o PageChanged da abertura');
+      expect(h.settles, isEmpty);
+      // Controle: rolar emite.
+      await _jump(tester, h, _position(tester).pixels + 300);
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('abertura com at num capítulo ainda estimado, e os capítulos '
+        'ficando exatos depois: 0 PositionSettled', (tester) async {
+      final book = await _book(tester, chapters: 4);
+      final p0 = await _open(tester, book);
+      final pa = _paginator(p0);
+      final s = pa.positionOf(pa.index.firstPageOfChapter(2) + 1);
+      final at = DocumentPosition(2, s.node, s.offset + 5);
+      await _close(tester, p0);
+
+      final h = await _open(tester, book, at: at, urgentOnly: true);
+      final p = _paginator(h);
+      expect(p.index.isComplete(1), isFalse, reason: 'capítulo 1 estimado');
+      // O resto do livro pagina: os capítulos acima ficam exatos (correção
+      // acima da viewport, relayout sem gesto).
+      await _frames(tester, h);
+      expect(p.index.isComplete(1), isTrue);
+      expect(h.state.position!.spineIndex, 2);
+      expect(h.settles, isEmpty);
+      // Controle: rolar emite.
+      await _jump(tester, h, _position(tester).pixels + 300);
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('relayout sem gesto (a área muda) depois de uma rolagem: 0 '
+        'PageChanged(gesture) e 0 PositionSettled', (tester) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _open(tester, book);
+      // Controle: a rolagem emite (e a origem herdada passa a ser gesto).
+      await _jump(tester, h, _h - 550);
+      expect(h.settles, hasLength(1));
+      final gestures = h.pageChanges
+          .where((e) => e.origin == PageChangeOrigin.gesture)
+          .length;
+      final keys = h.engine.session!.viewGeometry.length;
+      // A área encolhe: a faixa 1 sai da tela, sem gesto nenhum.
+      await tester.pumpWidget(_host(h, size: const Size(_w, 500)));
+      await _frames(tester, h);
+      expect(h.engine.session!.viewGeometry.length, lessThan(keys));
+      expect(
+        h.pageChanges.where((e) => e.origin == PageChangeOrigin.gesture),
+        hasLength(gestures),
+      );
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('repaginação sem gesto depois de uma rolagem: 0 '
+        'PageChanged(gesture) e 0 PositionSettled', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book);
+      await _jump(tester, h, 900);
+      expect(h.settles, hasLength(1), reason: 'controle');
+      final gestures = h.pageChanges
+          .where((e) => e.origin == PageChangeOrigin.gesture)
+          .length;
+      final generation = _gen(h);
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.3),
+      );
+      await h.drain();
+      await _frames(tester, h);
+      await _frames(tester, h);
+      expect(_gen(h), isNot(generation), reason: 'repaginou');
+      expect(h.state.isRepaginating, isFalse);
+      expect(
+        h.pageChanges.where((e) => e.origin == PageChangeOrigin.gesture),
+        hasLength(gestures),
+      );
+      expect(h.settles, hasLength(1));
+      // Controle: rolar depois da repaginação emite.
+      await _jump(tester, h, _position(tester).pixels + 300);
+      expect(h.settles, hasLength(2));
       await _close(tester, h);
     });
   });

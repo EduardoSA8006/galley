@@ -192,6 +192,33 @@ void main() {
       await r.close();
     });
 
+    testWidgets('fling parado por um toque: 1 PositionSettled', (tester) async {
+      final r = await _Rig.open(tester, layout: scroll);
+      await tester.fling(
+        find.byType(GalleyScrollView),
+        const Offset(0, -800),
+        3000,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      expect(position.activity, isA<BallisticScrollActivity>());
+      await r.h.settle();
+      expect(r.h.settles, isEmpty, reason: 'o arremesso ainda corre');
+      await tester.tapAt(_center);
+      await tester.pumpAndSettle();
+      await r.h.settle();
+      expect(r.taps, isEmpty);
+      expect(position.activity, isA<IdleScrollActivity>());
+      expect(r.h.settles, hasLength(1));
+      final e = r.h.settles.single;
+      expect(e.origin, PageChangeOrigin.gesture);
+      expect(e.position, r.h.state.resumePosition);
+      expect(e.progress, r.h.state.progress);
+      await r.close();
+    });
+
     testWidgets('toque com a rolagem parada → onTap', (tester) async {
       final r = await _Rig.open(tester, layout: scroll);
       await tester.tapAt(_center);

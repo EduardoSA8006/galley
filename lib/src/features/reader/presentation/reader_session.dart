@@ -530,11 +530,15 @@ final class ReaderSession {
 
   /// Rolagem contínua: o topo visível é [top] e as faixas visíveis são
   /// [visible] (em ordem). A posição passa a ser [top]; se a primeira
-  /// faixa visível mudou, emite `PageChanged(origin)`.
+  /// faixa visível mudou, emite `PageChanged(origin)`. Com [moved] (a
+  /// rolagem do usuário), um topo novo é um movimento para o próximo
+  /// [viewSettled]; sem ele (salto, relayout), só refina a âncora — uma
+  /// âncora já assentada continua assentada.
   void focusScroll(
     DocumentPosition top,
     List<PageKey> visible, {
     required PageChangeOrigin origin,
+    bool moved = true,
   }) {
     if (_disposed || _paused || _status is! ReaderReady) return;
     final keys = [
@@ -547,8 +551,15 @@ final class ReaderSession {
     _stopRepaginating();
     final previous = _current;
     _current = keys.first;
-    if (_withHref(top) != _anchor) _moveOrigin = origin;
-    _anchor = _withHref(top);
+    final anchor = _withHref(top);
+    if (anchor != _anchor) {
+      if (moved) {
+        _moveOrigin = origin;
+      } else if (_anchor == _lastSettled) {
+        _lastSettled = anchor;
+      }
+    }
+    _anchor = anchor;
     _scrollTop = _anchor;
     _view = keys;
     _refreshNeighbors();
