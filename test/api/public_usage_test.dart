@@ -773,6 +773,13 @@ void main() {
       () => TextAnchor.fromReadiumLocator(<String, Object?>{}),
       throwsA(isA<InvalidPositionException>()),
     );
+    // Alvo de Web Annotation (@experimental).
+    final target = anchor.toWebAnnotationTarget(source: 'http://x/c1');
+    expect(TextAnchor.fromWebAnnotationTarget(target).quote, quote);
+    expect(
+      () => TextAnchor.fromWebAnnotationTarget('http://x/c1'),
+      throwsA(isA<InvalidPositionException>()),
+    );
     final found = AnchorResolution(
       anchor: anchor,
       status: AnchorStatus.exact,

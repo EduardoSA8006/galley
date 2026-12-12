@@ -178,4 +178,185 @@ void main() {
       }
     });
   });
+
+  group('Web Annotation', () {
+    // Exemplo 23 do W3C Web Annotation Data Model (§4.2.4), dentro de um alvo.
+    Map<String, Object?> w3c() => {
+      'source': 'http://example.org/page1',
+      'selector': {
+        'type': 'TextQuoteSelector',
+        'exact': 'anotation',
+        'prefix': 'this is an ',
+        'suffix': ' that has some',
+      },
+    };
+
+    final anchor = TextAnchor.fromQuote(
+      TextQuote('alvo', prefix: 'a ', suffix: ' b'),
+      href: 'c1.xhtml',
+      progression: 0.4,
+    );
+
+    test('exemplo do W3C Web Annotation Data Model §4.2.4', () {
+      final a = TextAnchor.fromWebAnnotationTarget(w3c());
+      expect(
+        a.quote,
+        TextQuote('anotation', prefix: 'this is an ', suffix: ' that has some'),
+      );
+      expect(a.start, isNull);
+      expect(a.end, isNull);
+      expect(a.href, isNull);
+      expect(a.spineIndex, isNull);
+      expect(a.progression, isNull);
+    });
+
+    test('selector em lista com TextPositionSelector antes', () {
+      final target = w3c();
+      final quote = target['selector']! as Map<String, Object?>;
+      target['selector'] = [
+        {'type': 'TextPositionSelector', 'start': 10, 'end': 19},
+        quote,
+        {'type': 'TextQuoteSelector', 'exact': 'outro'},
+      ];
+      expect(
+        TextAnchor.fromWebAnnotationTarget(target).quote.exact,
+        'anotation',
+      );
+    });
+
+    test('refinedBy é ignorado', () {
+      final target = {
+        'source': 'http://example.org/page1',
+        'selector': {
+          'type': 'CssSelector',
+          'value': '#a',
+          'refinedBy': {'type': 'TextQuoteSelector', 'exact': 'interno'},
+        },
+      };
+      expect(
+        () => TextAnchor.fromWebAnnotationTarget(target),
+        throwsA(isA<InvalidPositionException>()),
+      );
+      final ok = {
+        'source': 'x',
+        'selector': {
+          'type': 'TextQuoteSelector',
+          'exact': 'fora',
+          'refinedBy': {'type': 'TextQuoteSelector', 'exact': 'interno'},
+        },
+      };
+      expect(TextAnchor.fromWebAnnotationTarget(ok).quote.exact, 'fora');
+    });
+
+    test('sem TextQuoteSelector lança', () {
+      final bad = <Object?>[
+        null,
+        'http://example.org/page1',
+        42,
+        <Object?>[],
+        <String, Object?>{'source': 'x'},
+        {'source': 'x', 'selector': <Object?>[]},
+        {'source': 'x', 'selector': 'TextQuoteSelector'},
+        {
+          'source': 'x',
+          'selector': {'type': 'TextPositionSelector', 'start': 1, 'end': 2},
+        },
+        {
+          'source': 'x',
+          'selector': [
+            {'type': 'TextPositionSelector', 'start': 1, 'end': 2},
+            'lixo',
+          ],
+        },
+        // A anotação inteira, não o alvo.
+        {
+          'type': 'Annotation',
+          'target': {'source': 'x', 'selector': <String, Object?>{}},
+        },
+        {
+          'source': 'x',
+          'selector': {'type': 'TextQuoteSelector', 'exact': ''},
+        },
+        {
+          'source': 'x',
+          'selector': {'type': 'TextQuoteSelector'},
+        },
+        {
+          'source': 'x',
+          'selector': {'type': 'TextQuoteSelector', 'exact': 5},
+        },
+        {
+          'source': 'x',
+          'selector': {'type': 'TextQuoteSelector', 'exact': 'a', 'prefix': 3},
+        },
+        {
+          'source': 'x',
+          'selector': {
+            'type': 'TextQuoteSelector',
+            'exact': 'a',
+            'suffix': <Object?>[],
+          },
+        },
+      ];
+      for (final json in bad) {
+        expect(
+          () => TextAnchor.fromWebAnnotationTarget(json),
+          throwsA(isA<InvalidPositionException>()),
+          reason: '$json',
+        );
+      }
+    });
+
+    test('toWebAnnotationTarget não emite TextPositionSelector nem chaves '
+        'vazias', () {
+      final bare = TextAnchor.fromQuote(TextQuote('so'));
+      expect(bare.toWebAnnotationTarget(source: 's'), {
+        'source': 's',
+        'selector': {'type': 'TextQuoteSelector', 'exact': 'so'},
+      });
+      final full = anchor.toWebAnnotationTarget(source: 'http://x/c1');
+      expect(full, {
+        'source': 'http://x/c1',
+        'selector': {
+          'type': 'TextQuoteSelector',
+          'exact': 'alvo',
+          'prefix': 'a ',
+          'suffix': ' b',
+        },
+      });
+      expect(full.containsKey('type'), isFalse);
+      final only = TextAnchor.fromQuote(TextQuote('so', suffix: 'x'));
+      final sel =
+          only.toWebAnnotationTarget(source: 's')['selector']!
+              as Map<String, Object?>;
+      expect(sel.keys, ['type', 'exact', 'suffix']);
+      expect(
+        () => anchor.toWebAnnotationTarget(source: ''),
+        throwsArgumentError,
+      );
+    });
+
+    test('ida e volta', () {
+      final withPos = TextAnchor(
+        start: const DocumentPosition(1, 2, 3, href: 'c1.xhtml'),
+        end: const DocumentPosition(1, 2, 7),
+        quote: TextQuote('alvo', prefix: 'a ', suffix: ' b'),
+      );
+      for (final a in [anchor, withPos]) {
+        final back = TextAnchor.fromWebAnnotationTarget(
+          a.toWebAnnotationTarget(source: 'http://x/c1'),
+        );
+        expect(back.quote, a.quote);
+        expect(back.start, isNull);
+        expect(back.href, isNull);
+      }
+      expect(
+        TextAnchor.fromWebAnnotationTarget(
+          TextAnchor.fromWebAnnotationTarget(w3c())
+              .toWebAnnotationTarget(source: 'http://example.org/page1'),
+        ).quote,
+        TextAnchor.fromWebAnnotationTarget(w3c()).quote,
+      );
+    });
+  });
 }

@@ -94,3 +94,68 @@ TextAnchor _fromReadiumLocator(Object? json) {
     throw InvalidPositionException('Locator inconsistente: ${e.message}');
   }
 }
+
+Map<String, Object?> _toWebAnnotationTarget(
+  TextAnchor anchor, {
+  required String source,
+}) {
+  if (source.isEmpty) {
+    throw ArgumentError.value(source, 'source', 'must not be empty');
+  }
+  final quote = anchor.quote;
+  return {
+    'source': source,
+    'selector': {
+      'type': 'TextQuoteSelector',
+      'exact': quote.exact,
+      if (quote.prefix.isNotEmpty) 'prefix': quote.prefix,
+      if (quote.suffix.isNotEmpty) 'suffix': quote.suffix,
+    },
+  };
+}
+
+TextAnchor _fromWebAnnotationTarget(Object? json) {
+  if (json is! Map) {
+    throw const InvalidPositionException('alvo não é um objeto');
+  }
+  if (!json.containsKey('selector')) {
+    throw const InvalidPositionException('alvo sem "selector"');
+  }
+  final raw = json['selector'];
+  // Um seletor ou uma lista deles; só o primeiro TextQuoteSelector vale.
+  // Não procura dentro de "refinedBy".
+  final candidates = raw is List ? raw : [raw];
+  Map<Object?, Object?>? selector;
+  for (final c in candidates) {
+    if (c is Map && c['type'] == 'TextQuoteSelector') {
+      selector = c;
+      break;
+    }
+  }
+  if (selector == null) {
+    throw const InvalidPositionException('alvo sem TextQuoteSelector');
+  }
+  String? str(String key) {
+    final v = selector![key];
+    if (v != null && v is! String) {
+      throw InvalidPositionException('campo "$key" inválido: $v');
+    }
+    return v as String?;
+  }
+
+  final exact = str('exact');
+  if (exact == null || exact.isEmpty) {
+    throw const InvalidPositionException('campo "exact" ausente ou vazio');
+  }
+  try {
+    return TextAnchor.fromQuote(
+      TextQuote(
+        exact,
+        prefix: str('prefix') ?? '',
+        suffix: str('suffix') ?? '',
+      ),
+    );
+  } on ArgumentError catch (e) {
+    throw InvalidPositionException('alvo inconsistente: ${e.message}');
+  }
+}

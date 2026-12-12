@@ -350,7 +350,7 @@ void main() {
     );
   });
 
-  test('âncoras (#18): conversão de Locator do Readium é @experimental, o '
+  test('âncoras (#18): conversões de Locator do Readium e Web Annotation são @experimental, o '
       'resto do TextAnchor não', () {
     final anchor = exported['TextAnchor']! as InterfaceElement;
     expect(anchor.metadata.hasExperimental, isFalse);
@@ -376,6 +376,28 @@ void main() {
     expect(from.returnType.getDisplayString(), 'TextAnchor');
     expect(
       [for (final p in from.formalParameters) '${p.type} ${p.name}'],
+      ['Object? json'],
+    );
+    final toWeb = anchor.methods.firstWhere(
+      (m) => m.name == 'toWebAnnotationTarget',
+    );
+    expect(toWeb.metadata.hasExperimental, isTrue);
+    expect(toWeb.returnType.getDisplayString(), 'Map<String, Object?>');
+    expect(
+      [
+        for (final p in toWeb.formalParameters)
+          '${p.isNamed ? 'named ' : ''}${p.type.getDisplayString()} ${p.name}',
+      ],
+      ['named String source'],
+    );
+    final fromWeb = anchor.methods.firstWhere(
+      (m) => m.name == 'fromWebAnnotationTarget',
+    );
+    expect(fromWeb.isStatic, isTrue);
+    expect(fromWeb.metadata.hasExperimental, isTrue);
+    expect(fromWeb.returnType.getDisplayString(), 'TextAnchor');
+    expect(
+      [for (final p in fromWeb.formalParameters) '${p.type} ${p.name}'],
       ['Object? json'],
     );
     for (final name in ['toJson', 'fromJson']) {

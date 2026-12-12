@@ -306,6 +306,48 @@ final class TextAnchor {
   static TextAnchor fromReadiumLocator(Object? json) =>
       _fromReadiumLocator(json);
 
+  /// Builds a W3C Web Annotation target (a JSON-ready map) that points at
+  /// this anchor's quoted text, to share it with other annotation tools.
+  ///
+  /// Experimental: this API may change in any release.
+  ///
+  /// The map is `{source, selector}`, where `selector` is a
+  /// `TextQuoteSelector` with `exact` and, when not empty, `prefix` and
+  /// `suffix`. [source] is the address of the chapter in the other tool; the
+  /// anchor does not know it, so you pass it. The `type: SpecificResource`
+  /// member, which the model makes optional, is left out.
+  ///
+  /// No `TextPositionSelector` is written: the W3C model counts characters
+  /// in the page's DOM text, and the reading-text offsets of this package
+  /// are different, so they would point at the wrong place.
+  ///
+  /// Throws [ArgumentError] if [source] is empty.
+  @experimental
+  Map<String, Object?> toWebAnnotationTarget({required String source}) =>
+      _toWebAnnotationTarget(this, source: source);
+
+  /// Reads a W3C Web Annotation target (the `jsonDecode` result of a
+  /// `{source, selector}` object) as an anchor with no positions, as made by
+  /// [TextAnchor.fromQuote].
+  ///
+  /// Experimental: this API may change in any release.
+  ///
+  /// `selector` may be one selector or a list; the first
+  /// `TextQuoteSelector` is used and other kinds (such as
+  /// `TextPositionSelector`) are ignored. A `refinedBy` inside a selector is
+  /// not read. `source` is not used: it is the address of the resource in
+  /// the other tool, and mapping it to a chapter is up to your app, so the
+  /// anchor has no [href], [spineIndex] or [progression].
+  ///
+  /// Pass the target, not the whole annotation.
+  ///
+  /// Throws [InvalidPositionException] if [json] is not a map, has no
+  /// `selector`, has no `TextQuoteSelector`, or that selector has an empty
+  /// or missing `exact` or a `prefix` or `suffix` that is not a string.
+  @experimental
+  static TextAnchor fromWebAnnotationTarget(Object? json) =>
+      _fromWebAnnotationTarget(json);
+
   @override
   bool operator ==(Object other) =>
       other is TextAnchor &&
