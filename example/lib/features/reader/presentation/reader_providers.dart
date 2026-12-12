@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:galley/galley.dart';
 
@@ -134,7 +135,8 @@ class HighlightsNotifier extends Notifier<List<SavedHighlight>> {
 ///
 /// Abre o livro na posição salva, repassa as configurações (preferências e
 /// layout novos a cada mudança) e salva a posição em cada `PositionSettled`
-/// (nunca no `PageChanged`, que também sai na abertura).
+/// (nunca no `PageChanged`, que também sai na abertura) e também quando o app
+/// vai para segundo plano (pausa ou ocultação), com o `resumePosition`.
 final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
   ref,
 ) async {
@@ -154,7 +156,20 @@ final readerControllerProvider = FutureProvider.autoDispose<GalleyController>((
           .save(BookRepository.sampleId, event.position);
     }
   });
+  void saveResume() {
+    final position = controller.value.resumePosition;
+    if (position == null) return;
+    ref
+        .read(savedPositionProvider.notifier)
+        .save(BookRepository.sampleId, position);
+  }
+
+  final lifecycle = AppLifecycleListener(
+    onPause: saveResume,
+    onHide: saveResume,
+  );
   ref.onDispose(() {
+    lifecycle.dispose();
     unawaited(events.cancel());
     controller.dispose();
   });

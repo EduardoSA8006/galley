@@ -306,6 +306,30 @@ void main() {
     expect(h.state.chapter?.spineIndex, 1);
   });
 
+  testWidgets('ir para segundo plano salva a posição de retomada', (
+    tester,
+  ) async {
+    final h = _Harness(tester);
+    await h.start();
+    await h.openReader();
+    await h.until(() => h.state.estimatedTotalPages > 2);
+    await tester.pump(const Duration(milliseconds: 300));
+    // A abertura não salva nada.
+    expect(h.container.read(savedPositionProvider), isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final saved = h.container.read(savedPositionProvider);
+    expect(saved, isNotEmpty);
+    expect(
+      h.container
+          .read(savedPositionProvider.notifier)
+          .load(BookRepository.sampleId),
+      h.state.resumePosition,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
   testWidgets(
     'sair e voltar restaura a página e descarta o controller antigo',
     (tester) async {
