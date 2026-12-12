@@ -54,6 +54,49 @@ final class PageChanged extends ReaderEvent {
   String toString() => 'PageChanged(${origin.name}, $page, $position)';
 }
 
+/// The reading position came to rest after the reader moved: a page turn or
+/// a scroll finished, or a jump landed. This is the event to save the
+/// reading position on.
+///
+/// Opening a book does not emit it, and neither does a relayout (a font or
+/// size change); the same position is never emitted twice in a row, and a
+/// page turn that is undone before it finishes emits nothing.
+final class PositionSettled extends ReaderEvent {
+  /// Creates the event.
+  const PositionSettled({
+    required this.origin,
+    required this.position,
+    required this.progress,
+  });
+
+  /// Where the last move came from.
+  final PageChangeOrigin origin;
+
+  /// The reading position, with an `href`: the same as
+  /// [ReaderState.resumePosition] when the event is emitted.
+  final DocumentPosition position;
+
+  /// Reading progress, from 0 to 1: [ReaderState.progress] when the event is
+  /// emitted.
+  ///
+  /// It is the progress of the page on screen, so it can be slightly behind
+  /// [position] when the position is in the middle of that page.
+  final double progress;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PositionSettled &&
+      other.origin == origin &&
+      other.position == position &&
+      other.progress == progress;
+
+  @override
+  int get hashCode => Object.hash(origin, position, progress);
+
+  @override
+  String toString() => 'PositionSettled(${origin.name}, $position, $progress)';
+}
+
 /// A reading activity signal: a user interaction (tap, drag, scroll,
 /// accessibility, selection, key) or speech. An app can use it to mark session
 /// activity, and can report its own with [GalleyController.reportInteraction].

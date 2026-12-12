@@ -349,6 +349,14 @@ final class ReaderSession {
 
   _Request? _request;
 
+  /// A última âncora assentada (emitida em `PositionSettled`, ou a da
+  /// abertura): o dedup de [viewSettled] e o destino de uma virada desfeita.
+  DocumentPosition? _lastSettled;
+
+  /// A origem da última troca pedida desde a abertura (`null` antes de
+  /// qualquer movimento): a do próximo `PositionSettled`.
+  PageChangeOrigin? _moveOrigin;
+
   /// Rolagem: o último topo visível informado desde a última troca pedida.
   DocumentPosition? _scrollTop;
   PageChangeOrigin _openOrigin = PageChangeOrigin.program;
@@ -492,6 +500,29 @@ final class ReaderSession {
     _events.add(ReaderInteraction(kind: kind));
   }
 
+  /// A vista está em repouso (a virada ou a rolagem terminou): se a âncora
+  /// mudou por um movimento desde a última assentada, emite
+  /// `PositionSettled`. Não publica estado (pode ser chamado dentro do
+  /// `setState` da vista).
+  void viewSettled() {
+    if (_disposed ||
+        _paused ||
+        _request != null ||
+        _status is! ReaderReady ||
+        _moveOrigin == null ||
+        _anchor == _lastSettled) {
+      return;
+    }
+    _lastSettled = _anchor;
+    _events.add(
+      PositionSettled(
+        origin: _moveOrigin!,
+        position: _anchor,
+        progress: _state.progress,
+      ),
+    );
+  }
+
   /// Há um pedido de navegação (virar, `goTo`, repaginação) esperando a
   /// página ficar pronta. A rolagem não informa um topo que não veio do
   /// usuário enquanto isso: [focusScroll] cancelaria o pedido.
@@ -516,6 +547,7 @@ final class ReaderSession {
     _stopRepaginating();
     final previous = _current;
     _current = keys.first;
+    if (_withHref(top) != _anchor) _moveOrigin = origin;
     _anchor = _withHref(top);
     _scrollTop = _anchor;
     _view = keys;
@@ -1692,7 +1724,13 @@ final class ReaderSession {
       // Já na tela (borda do livro, ou goTo na mesma página).
       _request = null;
       if (request.base != null && request.delta == 0) {
-        _anchor = _withHref(request.base!);
+        final anchor = _withHref(request.base!);
+        // `goTo` para outra posição na mesma página: a âncora muda sem
+        // troca de página (a repaginação, sem origem, não conta).
+        if (request.origin != null && anchor != _anchor) {
+          _moveOrigin = request.origin;
+        }
+        _anchor = anchor;
       }
       request.complete(false);
       _stopRepaginating();
@@ -1701,9 +1739,18 @@ final class ReaderSession {
       return;
     }
     final view = _viewKeys(key);
-    final target = request.base != null && request.delta == 0
+    var target = request.base != null && request.delta == 0
         ? request.base!
         : _positionOf(key);
+    // Virada desfeita (D3): voltar à vista da última posição assentada
+    // devolve a âncora a ela, não ao início da página. Janela conhecida:
+    // depois de um `goTo` na mesma página (âncora Y, ainda não assentada),
+    // virar e voltar antes do `viewSettled` devolve a âncora a X (a
+    // assentada), não a Y; a vista chama `viewSettled` no quadro seguinte.
+    final settled = _lastSettled;
+    if (request.base == null && settled != null && _viewKeyOf(settled) == key) {
+      target = settled;
+    }
     if (view == null) {
       // A página que fecha o par ainda não saiu do paginador.
       _focus(target, [?_globalOf(key)]);
@@ -1749,8 +1796,13 @@ final class ReaderSession {
         !_samePage(previous, key) ||
         (request.origin != null && previous.generation != key.generation);
     if (!wasReady) {
+      // A abertura não emite `PositionSettled`: a âncora dela já conta
+      // como assentada.
+      _lastSettled = _anchor;
+      _moveOrigin = null;
       _emitPageChanged(_openOrigin);
     } else if (changed && request.origin != null) {
+      _moveOrigin = request.origin;
       _emitPageChanged(request.origin!);
     }
     request.complete(changed);
@@ -1896,6 +1948,14 @@ final class ReaderSession {
     if (key.spine < 0 || key.spine >= _paginator.chapterCount) return null;
     if (key.local >= index.pageCountOf(key.spine)) return null;
     return index.firstPageOfChapter(key.spine) + key.local;
+  }
+
+  /// A vista (da geração atual) que contém [p], ou `null` se a página dela
+  /// ainda não existe no índice.
+  PageKey? _viewKeyOf(DocumentPosition p) {
+    final n = _paginator.pageOf(p);
+    if (n == null) return null;
+    return _viewStart(_keyOfGlobal(n));
   }
 
   PageKey _keyOfGlobal(int n) {

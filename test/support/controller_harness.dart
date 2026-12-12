@@ -124,6 +124,10 @@ final class ControllerHarness {
   /// Os `PageChanged` emitidos.
   List<PageChanged> get pageChanges => events.whereType<PageChanged>().toList();
 
+  /// Os `PositionSettled` emitidos.
+  List<PositionSettled> get settles =>
+      events.whereType<PositionSettled>().toList();
+
   /// Abre [book] (com [at]) e espera ficar pronto, com o tamanho dado.
   Future<void> openReady(
     EpubBook book, {
