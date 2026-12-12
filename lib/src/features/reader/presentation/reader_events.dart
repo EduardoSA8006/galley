@@ -100,6 +100,7 @@ final class PositionSettled extends ReaderEvent {
 /// A reading activity signal: a user interaction (tap, drag, scroll,
 /// accessibility, selection, key) or speech. An app can use it to mark session
 /// activity, and can report its own with [GalleyController.reportInteraction].
+/// See the active reading time recipe in the Reading guide.
 final class ReaderInteraction extends ReaderEvent {
   /// Creates the event.
   const ReaderInteraction({required this.kind});

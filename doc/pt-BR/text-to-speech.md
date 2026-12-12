@@ -41,7 +41,7 @@ Se o usuário virar a página durante a fala, o leitor não o puxa de volta; o p
 
 ## Fala e ociosidade
 
-A fala conta como atividade de leitura: cada chamada de `showSpoken` emite `ReaderInteraction(speech)` (veja [Eventos de página](reading.md#eventos-de-página)), então um app que mede ociosidade não trata quem está ouvindo como ausente. Um app com fala própria que não chama `showSpoken` a relata por conta própria:
+A fala conta como atividade de leitura: cada chamada de `showSpoken` emite `ReaderInteraction(speech)` (veja [Eventos de página](reading.md#eventos-de-página)), então um app que mede ociosidade não trata quem está ouvindo como ausente (veja [Tempo de leitura ativa](reading.md#tempo-de-leitura-ativa)). Um app com fala própria que não chama `showSpoken` a relata por conta própria:
 
 <!-- snippet: text_to_speech.dart#own-speech -->
 ```dart

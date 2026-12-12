@@ -16,6 +16,7 @@
 * New `PositionSettled` event and `ReaderState.resumePosition`: the place to save to resume reading. `PositionSettled` is emitted at the end of a page turn, 200 ms after a scroll comes to rest (touch, fling, wheel, keys and accessibility merge into one event) and when a jump (`goTo`, a table-of-contents entry, speech reaching another page or screen of text) lands. It is not emitted on open, on background repagination, for an undone turn or twice in a row for the same position. `resumePosition` is the place to resume (the requested position until the reader moves, then the start of the page or the top of the screen) and stays put across repagination; `position` stays the start of the page on screen, for display. Save `resumePosition`, show `position`.
 * Fixed: a `next()` merged into a repagination could skip `PageChanged`.
 * Fixed: in scroll mode, the top of the viewport no longer freezes inside a long paragraph that crosses strips.
+* Recipe for active reading time with `controller.events` (Reading guide, EN and pt-BR).
 
 ## 0.1.0
 

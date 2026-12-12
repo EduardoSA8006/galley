@@ -765,7 +765,8 @@ aqui se explica sozinho).
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
   leitura primeiro (`epub_pro`/`flutter_html` onde ainda precisar) ou tudo de
-  uma vez. Decidir antes de começar.
+  uma vez. Decidir antes de começar. A sessão de leitura segue a receita de
+  tempo de leitura ativa (#19), em vez de um `ReadingSessionService` acoplado.
 - **Formatos do readlivra** (decisão de 2026-12-01): o lançamento traz só
   EPUB (Galley) e PDF (motor nativo no app). Recomendação: interface
   `ReaderEngine` no app (feature reader, domain) com adaptadores
@@ -800,7 +801,9 @@ aqui se explica sozinho).
   `position`, que é para exibir); `bookId` + `contentFingerprint` (hash do
   arquivo opcional) + JSON da posição + `progress` + `updatedAt`/`deviceId`;
   marcações do SP7 = par de posições + `contentFingerprint` + trecho de texto
-  (revisto em 2026-12-10, #17: antes era `fileHash`).
+  (revisto em 2026-12-10, #17: antes era `fileHash`). Para somar tempo de
+  leitura junto, ver a receita "Active reading time" em `doc/en/reading.md`
+  (#19).
 - A impressão `galley-cf1` depende das regras do parser do manifesto (id duplicado fica com o primeiro, href sem resolução sai, fallback sem caixa): mudar essas regras muda a impressão e exige um formato novo (`galley-cf2`).
 
 ## SP7 — Recursos de leitura (7a)
@@ -1625,6 +1628,14 @@ Annotation, `@experimental`) feitos.
   `progressIsStale`, sem `settleDelay` configurável, sem `open(book, from:)` e
   sem reemitir o `PositionSettled` quando só o progresso muda (a repaginação
   em segundo plano não emite).
+
+### #19
+
+- **Relógio de leitura ativa fica no app (#19, 2026-12-10):** o pacote não
+  tem `ReadingClock`; a receita está em `doc/en/reading.md` ("Active reading
+  time"). Motivo: política de sessão é do app (SP6) e a API congelaria na
+  1.0. Reabrir só se o readlivra pedir; a versão mínima recebe o
+  `Stream<ReaderEvent>`, sem observador de ciclo de vida e sem tick.
 
 ## Landing page (2026-12-09)
 

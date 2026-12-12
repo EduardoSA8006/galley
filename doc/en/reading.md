@@ -175,3 +175,117 @@ await controller.next();
 ```
 
 The turn then arrives as a `PageChanged` with origin `program`.
+
+## Active reading time
+
+To add up how long the reader spends reading, count the events on `controller.events` that mean the reader is there. That is every `ReaderInteraction`, whatever its `kind` (speech and keys included; see [Page events](#page-events) and [Keys and buttons](#keys-and-buttons)), and a `PageChanged` whose origin is `gesture`, `accessibility` or `speech`. A `PageChanged` with origin `restore` or `program` (opening the book, restoring a position, `goTo`) does not count. `PositionSettled` is for saving the position, not for measuring activity: it also fires for jumps the app makes itself.
+
+The class below keeps the time for one book. Create one instance per open book, and `dispose()` it before opening another. The idle timeout is only an example: the app decides what counts as reading and for how long. Without activity for `idleAfter`, the span closes, and the idle window is included in the total. The duration comes from a `Stopwatch`, never from the wall clock, so changing the device clock does not change the total.
+
+<!-- snippet: reading_time.dart#reading-time -->
+```dart
+/// Measures active reading time for one book. The numbers are examples; the
+/// app decides what counts as reading. Create one instance per open book and
+/// call [dispose] before opening another.
+final class ActiveReadingTime {
+  ActiveReadingTime(
+    this.controller, {
+    this.idleAfter = const Duration(minutes: 2),
+    this.onPause,
+    Duration Function()? monotonic,
+  }) : _now = monotonic ?? _stopwatchClock() {
+    _subscription = controller.events.listen(_onEvent, onDone: _stop);
+  }
+
+  final GalleyController controller;
+
+  /// Without activity for this long the span closes, window included.
+  final Duration idleAfter;
+
+  /// Called when the app goes to the background after a span was open, with
+  /// the total so far and the position to resume from. It is not called when
+  /// no span was open (an idle close already ended it), so it cannot be the
+  /// only place the total is saved: also persist [total] wherever the app
+  /// saves the position unconditionally (see the reading position guide), and
+  /// read it before [dispose].
+  final void Function(Duration total, DocumentPosition position)? onPause;
+
+  final Duration Function() _now;
+  late final StreamSubscription<ReaderEvent> _subscription;
+  Duration _closed = Duration.zero;
+  Duration? _runningSince;
+  Timer? _idle;
+
+  static Duration Function() _stopwatchClock() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
+  /// Closed spans plus the one in progress.
+  Duration get total {
+    final since = _runningSince;
+    return since == null ? _closed : _closed + (_now() - since);
+  }
+
+  bool get isRunning => _runningSince != null;
+
+  void _onEvent(ReaderEvent event) {
+    final active = switch (event) {
+      ReaderInteraction() => true,
+      PageChanged(:final origin) =>
+        origin != PageChangeOrigin.restore &&
+            origin != PageChangeOrigin.program,
+      _ => false,
+    };
+    if (!active) return;
+    _runningSince ??= _now();
+    _idle?.cancel();
+    _idle = Timer(idleAfter, _stop);
+  }
+
+  void _stop() {
+    _idle?.cancel();
+    _idle = null;
+    final since = _runningSince;
+    if (since == null) return;
+    _closed += _now() - since;
+    _runningSince = null;
+  }
+
+  /// Forward the state from your `AppLifecycleListener(onStateChange: ...)`.
+  void onLifecycleChanged(AppLifecycleState state) {
+    // `inactive` is transient (a dialog, a call, a mid-gesture app switch):
+    // the reader may still be looking at the page, so it keeps counting.
+    if (state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive) {
+      return;
+    }
+    if (!isRunning) return;
+    _stop();
+    final position = controller.value.resumePosition;
+    if (controller.value.status is ReaderReady && position != null) {
+      onPause?.call(_closed, position);
+    }
+  }
+
+  void dispose() {
+    _subscription.cancel();
+    _stop();
+  }
+}
+```
+
+The package does not observe the app lifecycle. Forward it from the `AppLifecycleListener` the app already has, and keep and dispose that listener:
+
+<!-- snippet: reading_time.dart#reading-time-use -->
+```dart
+final time = ActiveReadingTime(controller, onPause: saveTotal);
+final lifecycle = AppLifecycleListener(
+  onStateChange: time.onLifecycleChanged,
+);
+// When the book changes: lifecycle.dispose(); time.dispose();
+```
+
+On `paused`, `hidden` or `detached` the open span closes and `onPause` receives the total and `resumePosition`. It is called only when a span was open, so it is a convenience for that case, not the place that saves anything on its own: time accumulated before an idle close, or before `dispose()` when the book changes, never reaches it. Persist `time.total` wherever the app already saves the position unconditionally (on `PositionSettled` and on pause, as in [Reading position](reading-position.md#save)), and read `total` before calling `dispose()`. `inactive` and `resumed` are ignored; only new activity starts a span again.
+
+The package has no reading clock on purpose: how long is idle, what counts as reading and where the time is kept are decisions of the app.
