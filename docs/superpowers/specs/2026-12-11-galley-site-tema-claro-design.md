@@ -34,3 +34,17 @@ Pedido do usuário: melhorar a aparência dos blocos de código da documentaçã
 - **Copiar no canto**: ícone de copiar no canto direito da barra, reaproveitando o `copy.js` existente; troca para um ícone de confirmação e anuncia "Copiado"/"Copied" por região `aria-live`; acessível por teclado; sem JS o botão não aparece. Copia o código sem a numeração ou marcações.
 - Vale para os guias de `/docs/` e para os blocos de código da landing que usam o mesmo componente.
 - Lighthouse 100 e contraste AA continuam obrigatórios; detector e crítica da impeccable sobre o resultado.
+
+## Adendo 2 (2026-12-11): ícones no lugar de texto
+
+Aprovado pelo usuário.
+
+- **Pacotes:** Lucide (ISC) para interface; Simple Icons (CC0) para marcas (GitHub, Dart para o pub.dev). Embutidos como SVG inline na geração; só os ícones usados são copiados para `tool/site` com as licenças anotadas (e no aviso de terceiros do site, se houver). Sem fonte de ícones, sem JS. `fill`/`stroke` em `currentColor`, valendo nos dois temas.
+- **Lugares:**
+  - Barra do topo: Documentation = livro + texto (só ícone no celular); pub.dev = logo do Dart (só ícone); GitHub = logo do GitHub (só ícone); idioma = ícone de idiomas + sigla "PT"/"EN"; tema = sol/lua (só ícone).
+  - Botões Copy (instalação, início rápido, todos os blocos de código): ícone de copiar que vira ✓ ao copiar.
+  - Pausar páginas da vitrine: pausar/tocar.
+  - Baixar o vídeo do comparativo: download + texto.
+  - Rodapé (pub.dev, GitHub, licença): ícone pequeno + texto.
+  - Links externos ("full report", metodologia): texto + ícone discreto de link externo.
+- **Acessibilidade:** controle só com ícone mantém o nome atual como `aria-label` e ganha dica no hover e no foco; SVG decorativo com `aria-hidden="true"`; alvo de toque ≥ 24×24 px (WCAG 2.5.8); onde o texto ajuda, ele fica ao lado do ícone.
