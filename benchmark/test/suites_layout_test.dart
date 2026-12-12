@@ -84,10 +84,20 @@ void main() {
     // usa o `lib/src/engine.dart`. Ficam de fora `flutter_layout/` e `size/`.
     // Única exceção: `reader/data/chapter_pipeline.dart`, o worker sem
     // isolate (Dart puro), que o `reading/worker-stats-hm` mede de verdade.
+    // Segunda exceção, por arquivo (`_readerAllowed`): `tool/anchor_costs.dart`
+    // mede a re-ancoragem de ponta a ponta (issue #18) sobre o
+    // `IsolateChapterSource` e o `anchor_resolver` reais, ambos Dart puro
+    // (compila com `dart compile exe`); ele continua proibido de importar
+    // `galley.dart`, Flutter e `dart:ui`.
     final forbidden = RegExp(
       r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui|[^'"]*features/reader/(?!data/chapter_pipeline\.dart)[^'"]*)['"]''',
       multiLine: true,
     );
+    final readerImport = RegExp(
+      r'''^\s*(import|export)\s+['"][^'"]*features/reader/''',
+      multiLine: true,
+    );
+    const readerAllowed = {'./tool/anchor_costs.dart'};
     final offenders = <String>[];
     for (final f in Directory(
       '.',
@@ -99,8 +109,28 @@ void main() {
           p.startsWith('./size/')) {
         continue;
       }
-      if (forbidden.hasMatch(f.readAsStringSync())) offenders.add(p);
+      final text = f.readAsStringSync();
+      if (forbidden.hasMatch(text)) {
+        // Na lista de exceções só o `reader/` é liberado: o resto segue
+        // proibido.
+        final onlyReader =
+            readerAllowed.contains(p) &&
+            !RegExp(
+              r'''^\s*(import|export)\s+['"](package:galley/galley\.dart|package:flutter/[^'"]*|dart:ui)['"]''',
+              multiLine: true,
+            ).hasMatch(text);
+        if (!onlyReader) offenders.add(p);
+      }
     }
     expect(offenders, isEmpty);
+    // A exceção não pode apodrecer: o arquivo liberado ainda precisa usar
+    // `reader/`.
+    for (final p in readerAllowed) {
+      expect(
+        readerImport.hasMatch(File(p).readAsStringSync()),
+        isTrue,
+        reason: p,
+      );
+    }
   });
 }
