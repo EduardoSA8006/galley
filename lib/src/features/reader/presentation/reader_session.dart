@@ -1728,7 +1728,14 @@ final class ReaderSession {
         // `goTo` para outra posição na mesma página: a âncora muda sem
         // troca de página (a repaginação, sem origem, não conta).
         if (request.origin != null && anchor != _anchor) {
-          _moveOrigin = request.origin;
+          if (request.origin == PageChangeOrigin.speech) {
+            // A fala na mesma página (uma frase adiante) não emite: só o fim
+            // de uma virada conta, senão sairia um evento por frase. Com
+            // nada pendente, a âncora nova já conta como assentada.
+            if (_anchor == _lastSettled) _lastSettled = anchor;
+          } else {
+            _moveOrigin = request.origin;
+          }
         }
         _anchor = anchor;
       }

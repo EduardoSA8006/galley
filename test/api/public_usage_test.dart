@@ -476,10 +476,6 @@ void main() {
     );
     expect(controller.value.page, 1);
     controller.clearSpoken();
-    // A vista assenta antes de ouvir: sem páginas visíveis ainda, a 1ª
-    // showSpoken pediu a posição falada (mesma página) e a âncora andou;
-    // o PositionSettled(speech) dela sai aqui, fora da janela abaixo.
-    await tester.pump();
     final interactions = <ReaderEvent>[];
     final sub = controller.events.listen(interactions.add);
     controller.reportInteraction(InteractionKind.key);

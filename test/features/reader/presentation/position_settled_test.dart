@@ -196,6 +196,59 @@ void main() {
     expect(h.state.resumePosition, other);
   });
 
+  test('fala na mesma página (pedido speech) + viewSettled: 0; a fala que '
+      'troca de página emite 1 PositionSettled(speech)', () async {
+    final book = await _book();
+    final h = _harness();
+    await h.openReady(book);
+    await h.drain();
+    final page = h.currentPage;
+    final p = readerPaginatorOf(h.controller)!;
+    final same = _midPage(h, 0);
+    await h.run(() => _session(h).request(same, PageChangeOrigin.speech));
+    expect(h.currentPage, page, reason: 'a página não mudou');
+    await _settle(h);
+    expect(h.settles, isEmpty);
+    // Controle positivo: a frase da página seguinte vira e emite.
+    final next = p.positionOf(1).withHref(readerChapterPath(0));
+    await h.run(() => _session(h).request(next, PageChangeOrigin.speech));
+    expect(h.currentPage, isNot(page));
+    await _settle(h);
+    final e = h.settles.single;
+    expect(e.origin, PageChangeOrigin.speech);
+    expect(e.position, h.state.resumePosition);
+  });
+
+  test('depois de mover e assentar, fala na mesma página + viewSettled: 0; '
+      'goTo (program) na mesma página ainda emite', () async {
+    final book = await _book();
+    final h = _harness();
+    await h.openReady(book);
+    await h.drain();
+    await h.run(h.controller.next);
+    await _settle(h);
+    expect(h.settles, hasLength(1));
+    final page = h.currentPage;
+    final same = _midPage(h, 1);
+    await h.run(() => _session(h).request(same, PageChangeOrigin.speech));
+    expect(h.currentPage, page);
+    await _settle(h);
+    expect(h.settles, hasLength(1), reason: 'a fala sem virar não emite');
+    // Controle: goTo para outra posição na mesma página emite (program).
+    final other = DocumentPosition(
+      same.spineIndex,
+      same.node,
+      same.offset + 3,
+      href: same.href,
+    );
+    await h.run(() => h.controller.goTo(other));
+    expect(h.currentPage, page);
+    await _settle(h);
+    expect(h.settles, hasLength(2));
+    expect(h.settles.last.origin, PageChangeOrigin.program);
+    expect(h.settles.last.position, other);
+  });
+
   test('goTo para a mesma posição + viewSettled: 0', () async {
     final book = await _book();
     final at = await _midFirstPageOfChapter1(book);
