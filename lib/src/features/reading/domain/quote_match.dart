@@ -350,17 +350,30 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
   }
   for (final MapEntry(key: w, value: members) in groups.entries) {
     if (n < w) continue;
-    var size = 16;
-    while (size < members.length * 2) {
+    // Uma entrada por janela distinta (agulhas com o mesmo começo
+    // dividem a entrada), numa tabela esparsa: a maioria das posições do
+    // texto cai numa casa vazia.
+    final byWindow = <int, List<int>>{};
+    for (final id in members) {
+      (byWindow[_hashOf(needles[id], w)] ??= []).add(id);
+    }
+    final entries = byWindow.length;
+    var size = 64;
+    while (size < entries * 8) {
       size <<= 1;
     }
     final mask = size - 1;
     final heads = Int32List(size)..fillRange(0, size, -1);
-    final chain = Int32List(members.length);
-    final hashes = Uint32List(members.length);
-    for (final (e, id) in members.indexed) {
-      final h = _hashOf(needles[id], w);
+    final chain = Int32List(entries);
+    final hashes = Uint32List(entries);
+    final ofEntry = List<List<int>>.filled(entries, const []);
+    // Agulhas da entrada ainda abaixo do teto; em 0 a entrada sai da
+    // tabela, e as posições que só casavam com ela voltam a custar nada.
+    final entryLive = Int32List(entries);
+    for (final (e, MapEntry(key: h, value: ids)) in byWindow.entries.indexed) {
       hashes[e] = h;
+      ofEntry[e] = ids;
+      entryLive[e] = ids.length;
       final slot = h & mask;
       chain[e] = heads[slot];
       heads[slot] = e;
@@ -375,18 +388,22 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
     for (var at = 0; ; at++) {
       for (var e = heads[h & mask]; e >= 0; e = chain[e]) {
         if (hashes[e] != h) continue;
-        final id = members[e];
-        final found = hits[id];
-        if (found.length > kQuoteCandidateLimit) continue;
-        final needle = needles[id];
-        if (!hay.startsWith(needle, at)) continue;
-        final after = at + needle.length;
-        // Uma marca combinante logo depois é parte da última letra.
-        if (after < n && isCombiningMark(hay.codeUnitAt(after))) continue;
-        // Começo no meio de uma expansão (o segundo `s` de `ß`).
-        if (at > 0 && map[at] == map[at - 1]) continue;
-        found.add(at);
-        if (found.length > kQuoteCandidateLimit) live--;
+        // Começo no meio de uma expansão (o segundo `s` de `ß`): não casa.
+        if (at > 0 && map[at] == map[at - 1]) break;
+        for (final id in ofEntry[e]) {
+          final found = hits[id];
+          if (found.length > kQuoteCandidateLimit) continue;
+          final needle = needles[id];
+          if (!hay.startsWith(needle, at)) continue;
+          final after = at + needle.length;
+          // Uma marca combinante logo depois é parte da última letra.
+          if (after < n && isCombiningMark(hay.codeUnitAt(after))) continue;
+          found.add(at);
+          if (found.length > kQuoteCandidateLimit) {
+            live--;
+            if (--entryLive[e] == 0) _unlink(heads, chain, h & mask, e);
+          }
+        }
       }
       if (live == 0 || at + w >= n) break;
       final out = (h - hay.codeUnitAt(at) * high) & _kMask32;
@@ -394,6 +411,20 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
     }
   }
   return hits;
+}
+
+/// Tira a entrada [e] da lista da casa [slot] (o `chain[e]` fica, para
+/// quem está percorrendo a lista seguir dela).
+void _unlink(Int32List heads, Int32List chain, int slot, int e) {
+  if (heads[slot] == e) {
+    heads[slot] = chain[e];
+    return;
+  }
+  var p = heads[slot];
+  while (chain[p] != e) {
+    p = chain[p];
+  }
+  chain[p] = chain[e];
 }
 
 /// O hash das primeiras [w] unidades de [s].

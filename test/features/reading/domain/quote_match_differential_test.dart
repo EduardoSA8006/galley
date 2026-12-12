@@ -244,4 +244,38 @@ void main() {
       );
     }
   });
+
+  test('diferencial: muitas agulhas que passam do teto e saem da varredura '
+      '(casas da tabela divididas)', () {
+    final r = Random(256);
+    final t = _rt([
+      for (var p = 0; p < 4; p++)
+        [for (var i = 0; i < 6000; i++) r.nextBool() ? 'a' : 'b'].join(),
+    ]);
+    final queries = <QuoteQuery>[];
+    for (final length in [3, 8, 9, 10, 12]) {
+      for (var k = 0; k < (1 << (length < 10 ? length : 10)); k++) {
+        final exact = [
+          for (var b = 0; b < length; b++) (k >> (b % 10)) & 1 == 0 ? 'a' : 'b',
+        ].join();
+        queries.add(
+          QuoteQuery(
+            TextQuote(exact, prefix: 'ab', suffix: 'ba'),
+            progression: r.nextBool() ? r.nextDouble() : null,
+          ),
+        );
+      }
+    }
+    _expectSame(t, queries, reason: 'agulhas de a/b');
+    // Uma entrada com duas agulhas (`X` e `Xa`): `X` passa do teto antes
+    // do fim, e `Xa` segue casando depois.
+    String gram(int k) =>
+        [for (var b = 0; b < 8; b++) (k >> b) & 1 == 0 ? 'a' : 'b'].join();
+    _expectSame(t, [
+      for (var k = 0; k < 256; k++) ...[
+        QuoteQuery(TextQuote(gram(k))),
+        QuoteQuery(TextQuote('${gram(k)}a')),
+      ],
+    ], reason: 'X e Xa');
+  });
 }
