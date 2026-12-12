@@ -6,6 +6,8 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:meta/meta.dart';
 
+part 'anchor_interop.dart';
+
 /// A passage of text identified by its content, so it can be found again
 /// even if the book is a different edition.
 ///
@@ -246,6 +248,109 @@ final class TextAnchor {
       throw InvalidPositionException('âncora inconsistente: ${e.message}');
     }
   }
+
+  /// Builds a Readium Locator (a JSON-ready map) for this anchor, to share
+  /// it with other readers that use the Readium model.
+  ///
+  /// Experimental: this API may change in any release.
+  ///
+  /// The map has `href` (this anchor's [href], unchanged), `type`,
+  /// `title` (if given), `locations` with [progression] and
+  /// [totalProgression] (omitted when empty), and `text` with the quote's
+  /// `before`, `highlight` and `after` (empty `before` and `after` are
+  /// left out).
+  ///
+  /// Positions are not exported. When an anchor imported from a Locator is
+  /// looked up again, the quote finds the text, and `href` and `progression`
+  /// are only hints.
+  ///
+  /// [type] is the media type of the chapter. Readium requires it, and it
+  /// defaults to XHTML because the anchor does not know the real type.
+  /// [totalProgression] is the place in the whole book, from 0 to 1; the
+  /// anchor does not know it, so pass it if you want it in the Locator.
+  /// Other apps may build `href` from a different base (for example a
+  /// path relative to the book root), so it may not match as-is.
+  ///
+  /// Throws [StateError] if [href] is `null`, and [ArgumentError] if
+  /// [type] is empty or [totalProgression] is outside 0 to 1.
+  @experimental
+  Map<String, Object?> toReadiumLocator({
+    String type = 'application/xhtml+xml',
+    String? title,
+    double? totalProgression,
+  }) => _toReadiumLocator(
+    this,
+    type: type,
+    title: title,
+    totalProgression: totalProgression,
+  );
+
+  /// Reads a Readium Locator (the `jsonDecode` result) as an anchor with no
+  /// positions, as made by [TextAnchor.fromQuote].
+  ///
+  /// Experimental: this API may change in any release.
+  ///
+  /// It uses `href` (without any `#fragment`; kept as given, so it may need
+  /// mapping if the other app uses a different base), `locations.progression`
+  /// and `text.before`, `text.highlight` and `text.after`. Everything else
+  /// (`type`, `title`, `position`, `totalProgression`, `fragments`, CSS
+  /// selectors and unknown fields) is ignored.
+  ///
+  /// A Locator without `text.highlight`, such as a bookmark or a reading
+  /// progress Locator, is rejected: an anchor needs quoted text.
+  ///
+  /// Throws [InvalidPositionException] if [json] is not a valid Locator: not
+  /// a map, no `href`, no or empty `text.highlight`, a value of the wrong
+  /// type, or a `progression` outside 0 to 1.
+  @experimental
+  static TextAnchor fromReadiumLocator(Object? json) =>
+      _fromReadiumLocator(json);
+
+  /// Builds a W3C Web Annotation target (a JSON-ready map) that points at
+  /// this anchor's quoted text, to share it with other annotation tools.
+  ///
+  /// Experimental: this API may change in any release.
+  ///
+  /// The map is `{source, selector}`, where `selector` is a
+  /// `TextQuoteSelector` with `exact` and, when not empty, `prefix` and
+  /// `suffix`. [source] is the address of the chapter in the other tool; the
+  /// anchor does not know it, so you pass it. The W3C model expects an
+  /// absolute IRI there, so a relative chapter href is not strictly
+  /// conformant: pass an absolute one if the other tool needs it. The
+  /// `type: SpecificResource` member, which the model makes optional, is left
+  /// out.
+  ///
+  /// No `TextPositionSelector` is written: the W3C model counts characters
+  /// in the page's DOM text, and the reading-text offsets of this package
+  /// are different, so they would point at the wrong place.
+  ///
+  /// Throws [ArgumentError] if [source] is empty.
+  @experimental
+  Map<String, Object?> toWebAnnotationTarget({required String source}) =>
+      _toWebAnnotationTarget(this, source: source);
+
+  /// Reads a W3C Web Annotation target (the `jsonDecode` result of a
+  /// `{source, selector}` object) as an anchor with no positions, as made by
+  /// [TextAnchor.fromQuote].
+  ///
+  /// Experimental: this API may change in any release.
+  ///
+  /// `selector` may be one selector or a list; the first
+  /// `TextQuoteSelector` is used and other kinds (such as
+  /// `TextPositionSelector`) are ignored. A `refinedBy` inside a selector is
+  /// not read. `source` is not used, so a missing or odd one is tolerated: it
+  /// is the address of the resource in the other tool, and mapping it to a
+  /// chapter is up to your app, so the anchor has no [href], [spineIndex] or
+  /// [progression].
+  ///
+  /// Pass the target, not the whole annotation.
+  ///
+  /// Throws [InvalidPositionException] if [json] is not a map, has no
+  /// `selector`, has no `TextQuoteSelector`, or that selector has an empty
+  /// or missing `exact` or a `prefix` or `suffix` that is not a string.
+  @experimental
+  static TextAnchor fromWebAnnotationTarget(Object? json) =>
+      _fromWebAnnotationTarget(json);
 
   @override
   bool operator ==(Object other) =>

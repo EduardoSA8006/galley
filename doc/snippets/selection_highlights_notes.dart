@@ -123,6 +123,24 @@ Future<TextAnchor?> migrateOffsetHighlight(
 }
 // #enddocregion migrate
 
+// #docregion interop
+Map<String, Object?> exportForOtherReaders(TextAnchor anchor) {
+  // Needs an anchor with `href`, as `anchorBetween` makes. For a Web
+  // Annotation, use `anchor.toWebAnnotationTarget(source: chapterUri)`.
+  return anchor.toReadiumLocator(title: 'Chapter 3', totalProgression: 0.42);
+}
+
+Stream<AnchorResolution> importFromOtherReader(
+  GalleyController controller,
+  String json,
+) {
+  // Throws `InvalidPositionException` if the JSON is not a usable Locator.
+  final anchor = TextAnchor.fromReadiumLocator(jsonDecode(json));
+  // The imported anchor has no positions: resolve it before using it.
+  return controller.resolveAnchors([anchor]);
+}
+// #enddocregion interop
+
 StreamSubscription<ReaderEvent> listenToTaps(
   GalleyController controller, {
   required void Function(List<String> ids, Rect anchorRect) showHighlightMenu,

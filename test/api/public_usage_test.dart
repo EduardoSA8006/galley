@@ -763,6 +763,23 @@ void main() {
       expect(TextAnchor.fromJson(jsonDecode(jsonEncode(a.toJson()))), a);
     }
     expect(anchor.href, 'c1.xhtml');
+    // Locator do Readium (@experimental).
+    final locator = anchor.toReadiumLocator(totalProgression: 0.1);
+    expect(locator['href'], 'c1.xhtml');
+    final imported = TextAnchor.fromReadiumLocator(locator);
+    expect(imported.quote, quote);
+    expect(imported.start, isNull);
+    expect(
+      () => TextAnchor.fromReadiumLocator(<String, Object?>{}),
+      throwsA(isA<InvalidPositionException>()),
+    );
+    // Alvo de Web Annotation (@experimental).
+    final target = anchor.toWebAnnotationTarget(source: 'http://x/c1');
+    expect(TextAnchor.fromWebAnnotationTarget(target).quote, quote);
+    expect(
+      () => TextAnchor.fromWebAnnotationTarget('http://x/c1'),
+      throwsA(isA<InvalidPositionException>()),
+    );
     final found = AnchorResolution(
       anchor: anchor,
       status: AnchorStatus.exact,

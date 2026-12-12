@@ -350,6 +350,64 @@ void main() {
     );
   });
 
+  test('âncoras (#18): conversões de interop são @experimental, o resto não', () {
+    final anchor = exported['TextAnchor']! as InterfaceElement;
+    expect(anchor.metadata.hasExperimental, isFalse);
+    final to = anchor.methods.firstWhere((m) => m.name == 'toReadiumLocator');
+    expect(to.metadata.hasExperimental, isTrue);
+    expect(to.returnType.getDisplayString(), 'Map<String, Object?>');
+    expect(
+      [
+        for (final p in to.formalParameters)
+          '${p.isNamed ? 'named ' : ''}${p.type.getDisplayString()} ${p.name}',
+      ],
+      [
+        'named String type',
+        'named String? title',
+        'named double? totalProgression',
+      ],
+    );
+    final from = anchor.methods.firstWhere(
+      (m) => m.name == 'fromReadiumLocator',
+    );
+    expect(from.isStatic, isTrue);
+    expect(from.metadata.hasExperimental, isTrue);
+    expect(from.returnType.getDisplayString(), 'TextAnchor');
+    expect(
+      [for (final p in from.formalParameters) '${p.type} ${p.name}'],
+      ['Object? json'],
+    );
+    final toWeb = anchor.methods.firstWhere(
+      (m) => m.name == 'toWebAnnotationTarget',
+    );
+    expect(toWeb.metadata.hasExperimental, isTrue);
+    expect(toWeb.returnType.getDisplayString(), 'Map<String, Object?>');
+    expect(
+      [
+        for (final p in toWeb.formalParameters)
+          '${p.isNamed ? 'named ' : ''}${p.type.getDisplayString()} ${p.name}',
+      ],
+      ['named String source'],
+    );
+    final fromWeb = anchor.methods.firstWhere(
+      (m) => m.name == 'fromWebAnnotationTarget',
+    );
+    expect(fromWeb.isStatic, isTrue);
+    expect(fromWeb.metadata.hasExperimental, isTrue);
+    expect(fromWeb.returnType.getDisplayString(), 'TextAnchor');
+    expect(
+      [for (final p in fromWeb.formalParameters) '${p.type} ${p.name}'],
+      ['Object? json'],
+    );
+    for (final name in ['toJson', 'fromJson']) {
+      final e = anchor.methods.firstWhere((m) => m.name == name);
+      expect(e.metadata.hasExperimental, isFalse, reason: name);
+    }
+    for (final k in anchor.constructors.where((k) => k.isPublic)) {
+      expect(k.metadata.hasExperimental, isFalse, reason: '${k.name}');
+    }
+  });
+
   test('ReaderTheme.searchHighlight e speechHighlight são int?', () {
     final theme = exported['ReaderTheme']! as InterfaceElement;
     for (final name in ['searchHighlight', 'speechHighlight']) {

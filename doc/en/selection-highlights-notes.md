@@ -172,6 +172,35 @@ Future<TextAnchor?> migrateOffsetHighlight(
 
 `TextAnchor.fromQuote` has no positions, so the first step skips the `exact` check and searches directly; `spineIndex`, `href` and `progression` (the place within the chapter, 0 to 1) are optional hints. `positionAfter` counts the characters of the reading text: images do not count, a paragraph break counts as one and a chapter change as none. For a long passage, the counts of your old format may drift from these, and the end of the highlight can land a little before or after the original; check long passages if the exact end matters.
 
+## Exchanging highlights with other readers
+
+A `TextAnchor` can be exported to, and imported from, two common formats: a Readium Locator (`toReadiumLocator`, `TextAnchor.fromReadiumLocator`) and the target of a W3C Web Annotation (`toWebAnnotationTarget`, `TextAnchor.fromWebAnnotationTarget`). The two directions take and give plain JSON maps, so you handle `jsonEncode` and `jsonDecode` yourself.
+
+<!-- snippet: selection_highlights_notes.dart#interop -->
+```dart
+Map<String, Object?> exportForOtherReaders(TextAnchor anchor) {
+  // Needs an anchor with `href`, as `anchorBetween` makes. For a Web
+  // Annotation, use `anchor.toWebAnnotationTarget(source: chapterUri)`.
+  return anchor.toReadiumLocator(title: 'Chapter 3', totalProgression: 0.42);
+}
+
+Stream<AnchorResolution> importFromOtherReader(
+  GalleyController controller,
+  String json,
+) {
+  // Throws `InvalidPositionException` if the JSON is not a usable Locator.
+  final anchor = TextAnchor.fromReadiumLocator(jsonDecode(json));
+  // The imported anchor has no positions: resolve it before using it.
+  return controller.resolveAnchors([anchor]);
+}
+```
+
+These four methods are **experimental** (`@experimental`): they can change in any release, patches included, and they have not yet been checked against exports from other readers. See [API stability](stability.md).
+
+What travels: the quoted text with its prefix and suffix, and, for a Locator, the chapter `href` and the progression within the chapter (and the progression in the whole book, if you pass it). What does not travel: positions. The other app counts characters its own way, so an imported anchor comes with no positions (like `TextAnchor.fromQuote`), and the exported `href` is the one the anchor has, which may not match how the other app names its chapters. For a Web Annotation, `source` is the address of the chapter in the other tool and you provide it; its model expects an absolute IRI. On import, `source` is not read, so the anchor has no `href`.
+
+Resolve imported anchors with `resolveAnchors` (or `resolveAnchor`), as in [Re-anchoring highlights](#re-anchoring-highlights): the quote finds the text, and `href` and the progression act as hints. Invalid input throws `InvalidPositionException`; exporting an anchor with no `href` as a Locator throws `StateError`.
+
 ## Taps on highlights, notes and links
 
 Galley does not act on taps; it reports them in `controller.events`, and the app decides:
