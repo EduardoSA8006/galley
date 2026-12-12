@@ -1060,13 +1060,14 @@ class GalleyController extends ChangeNotifier
   /// a paragraph break counts as one, and moving to the next chapter counts
   /// as zero. So, within a chapter,
   /// `textBetween(start, positionAfter(start, n))` has `n` characters,
-  /// except when the result falls right after a paragraph break: then it
-  /// is the start of the next paragraph, and the text has `n - 1`. Stops at
+  /// except in two cases: when the result falls right after a paragraph
+  /// break, it is the start of the next paragraph and the text has `n - 1`;
+  /// and when the count stops between the two halves of a character outside
+  /// the Basic Multilingual Plane (an emoji, for example), the whole
+  /// character is included and the text has `n + 1` UTF-16 units. Stops at
   /// the end of the book. The result carries the chapter href.
   ///
-  /// The result never ends inside a character: when the count stops
-  /// between the two halves of a character outside the Basic Multilingual
-  /// Plane (an emoji, for example), the whole character is included.
+  /// The result never ends inside a character.
   ///
   /// - [length] negative, or [start] in a chapter outside the spine:
   ///   throws [ArgumentError] right at the call.

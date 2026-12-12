@@ -152,7 +152,7 @@ controller.highlights = [
 - Cada marcação fica dentro de um capítulo **[U]** (§8.2c). Índice interno por item do spine, ordenado por início: a página consulta só as marcações que cruzam `[início, fim)` dela (busca binária). Trocar a lista inteira é o único jeito de mudar **[A]** (simples, diffável, sem estado escondido); o custo é refazer o índice, O(n log n) para alguns milhares.
 - **Toque [C]:** toque que cai numa marcação → evento `HighlightTapped(ids, anchorRect)`, com os ids de todas as que contêm o ponto, a mais recente na lista primeiro **[A]**; o toque não chega ao `onTap`.
 - **Ordem de prioridade do toque [A]:** seleção ativa (limpa) → alças → link/nota → marcação → zonas das bordas → `onTap` do app.
-- **Conferência:** `Future<String> controller.textBetween(start, end)` (pede ao worker se o capítulo não está no raiz) para o app conferir o trecho salvo e detectar edição diferente; relocalizar marcação que não confere fica com o app (com a busca do 7b) **[A]**.
+- **Conferência:** `Future<String> controller.textBetween(start, end)` (pede ao worker se o capítulo não está no raiz) para o app conferir o trecho salvo e detectar edição diferente; relocalizar marcação que não confere fica com o app (com a busca do 7b) **[A]**. **[U 2026-12-10]** Revertido pela #18: o motor relocaliza (`resolveAnchor`, `resolveAnchors`); o `textBetween` continua para ler o trecho.
 
 ### 8.5 Notas de rodapé e links (7a)
 
@@ -300,7 +300,7 @@ Formas propostas; os nomes finais ficam para quem implementa, a forma não.
 4. Fundo da página sai do `Picture` para o destaque poder ficar por baixo do texto (§8.2d) — conserta o gancho `aboveText: false` do SP6, que hoje fica escondido.
 5. Palavra pelo `getWordBoundary` do Flutter via `MeasuredParagraph.wordBoundaryAt` (§8.3).
 6. Toque com seleção ativa só limpa; ordem de prioridade do toque (§8.4).
-7. Cores ARGB `int`; marcações trocadas só pela lista inteira; `textBetween` para conferir trecho salvo (§8.4).
+7. Cores ARGB `int`; marcações trocadas só pela lista inteira; `textBetween` para conferir trecho salvo (§8.4). **[U 2026-12-10]** Revertido pela #18: o motor relocaliza (`resolveAnchor`); o `textBetween` continua para ler o trecho.
 8. `GalleyNoteView` público (§8.5); heurística por soma de sinais.
 9. Busca no worker existente, com cache de texto do livro montado na passagem `stats()`; busca nova cancela a anterior; `й` não dobra para `и` (§8.6).
 13. Nota de rodapé referida só de outro arquivo fica no fluxo (§8.5).

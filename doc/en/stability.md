@@ -23,7 +23,7 @@ A dependency on `galley: ^0.1.0` accepts only 0.1.x versions, so it never picks 
 
 ## Enums that can grow
 
-`PageChangeOrigin` and `InteractionKind` can gain values in a minor version, listed in the changelog. A `switch` over them should end with `case _`.
+`PageChangeOrigin`, `InteractionKind` and `AnchorStatus` can gain values in a minor version, listed in the changelog. A `switch` over them should end with `case _`.
 
 ## Diagnostic codes
 
@@ -33,3 +33,4 @@ New codes in `DiagnosticCodes` can appear in any version. Existing codes keep th
 
 - The JSON format v1 of `EpubInfo` and `EpubMetadata` is stable: later versions of Galley read v1, so what your app saves today can be read back after an update (see [Metadata and shelf](metadata-and-shelf.md)).
 - The JSON of `DocumentPosition` (`v: 1`) stays readable after an update, and the position keeps its chapter. The exact place within the chapter can shift if a version changes how documents are read; the changelog will say so (see [Reading position](reading-position.md)).
+- The JSON of `TextAnchor` (`v: 1`) stays readable after an update, so saved anchors keep working (see [Selection, highlights and notes](selection-highlights-notes.md)).
