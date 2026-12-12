@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:docs_check/docs_check.dart';
 import 'package:site/site.dart';
+import 'package:site/src/landing.dart' show readLandingStrings;
 import 'package:test/test.dart';
 
 import 'support/fixture_repo.dart';
@@ -184,7 +185,7 @@ void main() {
           isNot(contains('preload" href="/landing-assets/fonts/galley-mono')),
         );
         // Só um script externo, o do botão de copiar, opcional (defer); o outro é o do tema, inline.
-        expect('<script src'.allMatches(html), hasLength(1), reason: path);
+        expectOnlyThemeAndCopyScripts(html, reason: path);
         expect(
           html,
           contains('<script src="/landing-assets/copy.js" defer></script>'),
@@ -232,6 +233,40 @@ void main() {
     },
   );
 
+  test(
+    'guia: ícones no cabeçalho, nome acessível e ícones do botão de copiar',
+    () async {
+      final out = await build('out');
+      final strings = readLandingStrings(repo);
+      for (final lang in ['en', 'pt-BR']) {
+        final html = read(out, 'docs/$lang/getting-started/index.html');
+        final known = {'pub.dev', 'GitHub'};
+        var iconOnly = 0;
+        for (final m in RegExp(
+          r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>',
+        ).allMatches(html.substring(html.indexOf('<body')))) {
+          final text = m[3]!
+              .replaceAll(RegExp(r'<svg\b[\s\S]*?</svg>'), '')
+              .replaceAll(RegExp('<[^>]*>'), '')
+              .trim();
+          if (text.isNotEmpty || m[3]!.contains('<img')) continue;
+          iconOnly++;
+          final label = RegExp(r'aria-label="([^"]+)"').firstMatch(m[2]!)?[1];
+          expect(known, contains(label), reason: '$lang: ${m[0]}');
+          expect(m[2], contains('data-tip="$label"'), reason: '$lang: ${m[0]}');
+        }
+        expect(iconOnly, 2, reason: lang);
+        // O copy.js monta o botão de cada bloco com os ícones deste molde.
+        final template = RegExp(
+          r'<template id="copy-icons">([\s\S]*?)</template>',
+        ).firstMatch(html)![1]!;
+        expect(template, contains('icon-copy'));
+        expect(template, contains('icon-check'));
+        expect(strings[lang]!['copy_label'], isNotEmpty);
+      }
+    },
+  );
+
   test('cabeçalho e rodapé das docs são os da landing', () async {
     final out = await build('out');
     for (final (lang, home, other) in [
@@ -262,8 +297,8 @@ void main() {
       expect(
         docsHeader,
         landingHeader.replaceFirst(
-          '<a href="$landingSwitch" hreflang="$other"',
-          '<a href="/docs/$other/getting-started/" hreflang="$other"',
+          '<a class="nav-lang" href="$landingSwitch" hreflang="$other"',
+          '<a class="nav-lang" href="/docs/$other/getting-started/" hreflang="$other"',
         ),
         reason: lang,
       );
@@ -272,12 +307,14 @@ void main() {
       final homeHref = lang == 'en' ? '/' : '/pt-BR/';
       expect(docsHeader, contains('<a class="brand" href="$homeHref">'));
       expect(docsHeader, contains('>$fixtureVersion</span>'));
-      expect(docsHeader, contains('<a href="/docs/$lang/">'));
+      expect(docsHeader, contains('<a class="nav-docs" href="/docs/$lang/">'));
     }
     // No índice das docs, a troca de língua leva ao índice da outra.
     expect(
       read(out, 'docs/pt-BR/index.html'),
-      contains('<a href="/docs/en/" hreflang="en" lang="en">English</a>'),
+      contains(
+        '<a class="nav-lang" href="/docs/en/" hreflang="en" lang="en" aria-label="English (EN)">',
+      ),
     );
   });
 
@@ -452,7 +489,7 @@ void main() {
     expect(html, contains('final a = 1 &lt; 2 &amp;&amp; 3 &gt; 2;'));
     // Nenhum realce: o único script externo é o do botão de copiar.
     expect(html, contains('<pre><code class="language-dart">final a'));
-    expect('<script src'.allMatches(html), hasLength(1));
+    expectOnlyThemeAndCopyScripts(html);
     expect(html, contains('<script src="/landing-assets/copy.js" defer>'));
   });
 

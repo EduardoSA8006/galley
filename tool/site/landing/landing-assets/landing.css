@@ -114,35 +114,26 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: .5rem;
+  justify-content: center;
   width: max-content;
-  min-height: 2.25rem;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
   margin: 1rem auto 0;
-  padding: .5rem .875rem .5rem .75rem;
+  padding: .5rem;
   color: var(--ink-soft);
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 999px;
-  font: 600 .8125rem/1 var(--sans);
   cursor: pointer;
   transition: color .2s var(--ease-out), border-color .2s var(--ease-out);
 }
 .pages-toggle:hover { color: var(--ink); border-color: var(--ink-soft); }
-/* Texto visível fixo (nome acessível = texto visível, WCAG 2.5.3); o estado
-   vai no ícone desenhado, duas barras (rodando) ou triângulo (pausado), e na
-   caixa marcada, que o leitor de tela anuncia. */
-.pages-toggle::before {
-  content: "";
-  width: .625rem;
-  height: .75rem;
-  box-sizing: border-box;
-  border-inline: 3px solid currentColor;
-}
-.pages-pause:checked ~ .pages-toggle::before {
-  border: 0;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
+/* O texto fica só para o leitor de tela (nome acessível fixo, WCAG 2.5.3); o
+   estado vai no ícone, que mostra a ação: pausar enquanto roda, tocar com a
+   caixa marcada (que o leitor de tela anuncia). */
+.pages-toggle .icon-play,
+.pages-pause:checked ~ .pages-toggle .icon-pause { display: none; }
+.pages-pause:checked ~ .pages-toggle .icon-play { display: block; }
 .pages-pause:focus-visible ~ .pages-toggle {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -484,7 +475,6 @@
     padding-left: .75rem;
     font-size: .8125rem;
   }
-  .copy { min-width: 0; padding: .75rem .625rem; }
   .quick-start .command { gap: .5rem; padding-left: .75rem; font-size: .8125rem; }
 }
 

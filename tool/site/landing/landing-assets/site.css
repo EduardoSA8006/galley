@@ -128,6 +128,61 @@ pre {
   white-space: nowrap;
 }
 
+/* Ícones SVG inline (tool/site/icons): herdam a cor do texto. */
+.icon {
+  flex: none;
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+/* Controle só com ícone: alvo de toque de pelo menos 24 px (WCAG 2.5.8). */
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: .375rem;
+  border-radius: 7px;
+}
+/* Dica do controle só com ícone: no foco do teclado e onde há ponteiro, no
+   hover. O nome acessível vem do aria-label; Esc a fecha (copy.js). */
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + .375rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: .375rem .5rem;
+  border-radius: 6px;
+  color: var(--bg);
+  background: var(--ink);
+  font: 500 .75rem/1.2 var(--sans);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .15s var(--ease-out), visibility .15s;
+}
+[data-tip]:focus-visible::after,
+.pages-pause:focus-visible ~ .pages-toggle[data-tip]::after {
+  opacity: 1;
+  visibility: visible;
+}
+@media (hover: hover) {
+  [data-tip]:hover::after { opacity: 1; visibility: visible; }
+}
+.tips-off [data-tip]::after { display: none; }
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  vertical-align: bottom;
+}
+.with-icon .icon { width: 1em; height: 1em; }
+
 /* Cabeçalho */
 .site-header {
   max-width: 75rem;
@@ -165,18 +220,27 @@ pre {
   font-size: .9375rem;
   font-weight: 500;
 }
+.site-header nav {
+  align-items: center;
+}
 .site-header nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2rem;
   color: var(--ink-soft);
   text-decoration: none;
   padding: .25rem 0;
 }
+.site-header nav .icon-btn { padding: .375rem; }
 .site-header nav a:hover { color: var(--ink); }
+.nav-lang span { font-weight: 600; letter-spacing: .02em; }
 
 /* Botão de copiar: escondido sem JS (copy.js o mostra). */
 .copy {
-  min-width: 4.5rem;
-  font: 600 .875rem/1 var(--sans);
-  padding: .75rem .875rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
   color: #fff;
   background: var(--command-key);
   border: 0;
@@ -185,6 +249,11 @@ pre {
   transition: background-color .2s var(--ease-out);
 }
 .copy:hover { background: var(--ribbon); }
+/* O ícone de copiar vira o de certo enquanto copy.js marca data-copied. */
+.copy .icon-check, .copy[data-copied] .icon-copy { display: none; }
+.copy[data-copied] .icon-check { display: block; }
+/* A dica do botão sai alinhada à direita dele (fica perto da borda). */
+.copy[data-tip]::after { left: auto; right: 0; transform: none; }
 .copy[hidden] { display: none; }
 
 /* Rodapé */
@@ -232,9 +301,14 @@ pre {
 }
 .site-footer li + li { margin-top: .5rem; }
 .site-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 1.5rem;
   color: var(--ink-soft);
   text-decoration: none;
 }
+.site-footer .icon { width: 1rem; height: 1rem; }
 .site-footer a:hover {
   color: var(--ink);
   text-decoration: underline;
@@ -248,6 +322,17 @@ pre {
   :root { --gutter: 1.25rem; }
   .site-header { padding: .875rem 1rem; }
   .site-header nav { gap: .25rem 1.25rem; font-size: .875rem; width: 100%; }
+  /* No celular a barra fica mais enxuta: Documentation vira só o ícone (o
+     texto segue para o leitor de tela). */
+  .nav-docs { min-width: 2rem; justify-content: center; }
+  .nav-docs .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .site-footer { margin-top: 4.5rem; padding-block: 2.5rem 3rem; }
   .site-footer nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.5rem; }
 }

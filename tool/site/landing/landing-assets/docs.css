@@ -86,16 +86,15 @@
    margem reservada; se o código rola na horizontal, desce para abaixo do
    botão (copy.js marca o bloco com .code-block-wide). */
 .code-block { position: relative; margin: 1.5rem 0; }
-.docs main .code-block pre { margin: 0; padding-right: 5.5rem; }
+.docs main .code-block pre { margin: 0; padding-right: 3.75rem; }
 .docs main .code-block-wide pre { padding-top: 3rem; padding-right: 1.5rem; }
 .code-block .copy {
   position: absolute;
   z-index: 1;
   top: .5rem;
   right: .5rem;
-  min-width: 0;
-  padding: .5rem .75rem;
-  font-size: .8125rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
 }
 
 /* Tabelas: rolam na horizontal se não couberem. */

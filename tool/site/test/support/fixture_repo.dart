@@ -2,6 +2,8 @@
 // teste, o template e a pasta `landing/` reais, a versão e o quick start.
 import 'dart:io';
 
+import 'package:test/test.dart';
+
 /// Guia `en` com os casos do Review Focus: acento, código, pontuação,
 /// repetidos, link no título e links de todos os tipos.
 const _enGuide = '''
@@ -124,6 +126,15 @@ Directory createFixtureRepo(Directory tmp) {
         ..writeAsBytesSync(entity.readAsBytesSync());
     }
   }
+  final icons = Directory('icons');
+  for (final entity in icons.listSync(recursive: true, followLinks: false)) {
+    if (entity is File) {
+      final relative = entity.path.substring(icons.path.length + 1);
+      File('${repo.path}/tool/site/icons/$relative')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(entity.readAsBytesSync());
+    }
+  }
   return repo;
 }
 
@@ -180,3 +191,26 @@ String decodeEntities(String text) => text.replaceAllMapped(
         m[0]!;
   },
 );
+
+/// O que está entre `<script>` e `</script>` em cada script sem `src` de
+/// [html], na ordem.
+List<String> inlineScripts(String html) => [
+  for (final m in RegExp(
+    r'<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)</script>',
+  ).allMatches(html))
+    m[1]!,
+];
+
+/// Exige que [html] tenha como scripts só o do tema (inline, o texto exato
+/// de `partials/theme-init.html`) e o `copy.js` (o único externo, `defer`).
+void expectOnlyThemeAndCopyScripts(String html, {String? reason}) {
+  final themeInit = RegExp(
+    r'<script>([\s\S]*?)</script>',
+  ).firstMatch(File('landing/partials/theme-init.html').readAsStringSync())![1];
+  expect(inlineScripts(html), [themeInit], reason: reason);
+  expect(
+    RegExp(r'<script\b[^>]*\ssrc=[^>]*>').allMatches(html).map((m) => m[0]),
+    ['<script src="/landing-assets/copy.js" defer>'],
+    reason: reason,
+  );
+}

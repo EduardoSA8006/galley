@@ -64,6 +64,39 @@ void main() {
     }
   });
 
+  test('vídeo e relatório: download e link externo levam ícone', () {
+    writeResults(_results());
+    final strings = readLandingStrings(repo);
+    for (final (path, lang) in [
+      ('index.html', 'en'),
+      ('pt-BR/index.html', 'pt-BR'),
+    ]) {
+      final html = pages()[path]!;
+      expect(
+        html,
+        contains(
+          RegExp(
+            r'<a class="with-icon" href="[^"]*\.mp4"'
+            r'><svg [^>]*icon-download[\s\S]*?</svg>'
+            '${RegExp.escape(strings[lang]!['video_download_label']!)}</a>',
+          ),
+        ),
+        reason: path,
+      );
+      expect(
+        html,
+        contains(
+          RegExp(
+            '<a class="with-icon" href="https://example.com/fixture/report.md"'
+            '>${RegExp.escape(strings[lang]!['methodology_label']!)}'
+            r'<svg [^>]*icon-external-link',
+          ),
+        ),
+        reason: path,
+      );
+    }
+  });
+
   test('com claims e vídeo: afirmações, nota, vídeo e legenda', () {
     writeResults(_results());
     final out = pages();

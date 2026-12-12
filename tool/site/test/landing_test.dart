@@ -290,7 +290,7 @@ void main() {
 
   test('funciona sem JS', () {
     for (final html in pages(repo).entries.take(2).map((e) => e.value)) {
-      expect('<script src'.allMatches(html), hasLength(1));
+      expectOnlyThemeAndCopyScripts(html);
       expect(
         html,
         contains('<script src="/landing-assets/copy.js" defer></script>'),
@@ -574,10 +574,18 @@ void main() {
         lessThan(html.indexOf('<div class="pages">')),
         reason: path,
       );
+      // Só ícones (pausar e tocar) à vista; o texto fica para o leitor de tela.
       expect(
         html,
         contains(
-          '<label for="pages-pause" class="pages-toggle">$pause</label>',
+          RegExp(
+            '<label for="pages-pause" class="pages-toggle" '
+            'data-tip="${RegExp.escape(pause)}">'
+            r'<svg [^>]*icon-pause[\s\S]*?</svg>'
+            r'<svg [^>]*icon-play[\s\S]*?</svg>'
+            '<span class="visually-hidden">${RegExp.escape(pause)}</span>'
+            '</label>',
+          ),
         ),
         reason: path,
       );
@@ -615,6 +623,144 @@ void main() {
         ),
       );
     }
+  });
+
+  group('ícones', () {
+    /// O HTML de [path] sem o `<head>`.
+    String body(String html) => html.substring(html.indexOf('<body'));
+
+    /// Os trechos `<a …>…</a>` de [html] com `href` que contêm [needle].
+    List<String> links(String html, String needle) => [
+      for (final m in RegExp(r'<a\b[^>]*>[\s\S]*?</a>').allMatches(html))
+        if (m[0]!.contains(needle)) m[0]!,
+    ];
+
+    bool hasIcon(String html, String name) => html.contains('icon-$name"');
+
+    test('ícones nos lugares do adendo', () {
+      final strings = readLandingStrings(_realRepo);
+      final out = pages(_realRepo);
+      for (final (path, lang) in [
+        ('index.html', 'en'),
+        ('pt-BR/index.html', 'pt-BR'),
+      ]) {
+        final s = strings[lang]!;
+        final html = body(out[path]!);
+        final header = RegExp(r'<header class="site-header">[\s\S]*?</header>')
+            .firstMatch(html)![0]!;
+        final footer = RegExp(r'<footer class="site-footer">[\s\S]*?</footer>')
+            .firstMatch(html)![0]!;
+        // Barra do topo: livro + texto, Dart, GitHub, idioma + sigla.
+        final docs = links(header, 'href="/docs/$lang/"').single;
+        expect(hasIcon(docs, 'book-open'), isTrue, reason: path);
+        expect(docs, contains('>${s['docs_label']}</span>'), reason: path);
+        expect(
+          hasIcon(links(header, 'pub.dev/packages/galley').single, 'dart'),
+          isTrue,
+          reason: path,
+        );
+        expect(
+          hasIcon(
+            links(header, 'github.com/EduardoSA8006/galley').single,
+            'github',
+          ),
+          isTrue,
+          reason: path,
+        );
+        final switcher = links(header, 'hreflang=').single;
+        expect(hasIcon(switcher, 'languages'), isTrue, reason: path);
+        expect(switcher, contains('>${s['lang_short']}</span>'), reason: path);
+        expect(
+          switcher,
+          contains('aria-label="${s['switch_label']} (${s['lang_short']})"'),
+          reason: path,
+        );
+        // Copy da instalação e do início rápido: ícone de copiar e de certo.
+        final copies = RegExp(
+          r'<button\b[^>]*class="copy[^>]*>[\s\S]*?</button>',
+        ).allMatches(html).map((m) => m[0]!).toList();
+        expect(copies, hasLength(2), reason: path);
+        for (final copy in copies) {
+          expect(hasIcon(copy, 'copy'), isTrue, reason: path);
+          expect(hasIcon(copy, 'check'), isTrue, reason: path);
+        }
+        // Pausar: pausar e tocar.
+        expect(hasIcon(html, 'pause'), isTrue, reason: path);
+        expect(hasIcon(html, 'play'), isTrue, reason: path);
+        // Rodapé: pub.dev, GitHub e licença, ícone pequeno + texto.
+        expect(
+          hasIcon(links(footer, 'pub.dev/packages/galley').single, 'dart'),
+          isTrue,
+          reason: path,
+        );
+        expect(
+          hasIcon(links(footer, 'EduardoSA8006/galley">').single, 'github'),
+          isTrue,
+          reason: path,
+        );
+        final license = links(footer, '/blob/main/LICENSE').single;
+        expect(hasIcon(license, 'external-link'), isTrue, reason: path);
+        expect(license, contains('${s['license_label']}'), reason: path);
+        // O tema (sol e lua) é da tarefa seguinte; aqui nenhum ícone vazio.
+        expect(html, isNot(contains('{{icon_')), reason: path);
+      }
+    });
+
+    test('nome acessível preservado em controle só com ícone', () {
+      final strings = readLandingStrings(_realRepo);
+      final out = pages(_realRepo);
+      for (final (path, lang) in [
+        ('index.html', 'en'),
+        ('pt-BR/index.html', 'pt-BR'),
+        ('404.html', 'en'),
+      ]) {
+        final html = body(out[path]!);
+        final known = {'pub.dev', 'GitHub', strings[lang]!['copy_label']};
+        final controls = RegExp(r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>')
+            .allMatches(html);
+        var iconOnly = 0;
+        for (final m in controls) {
+          final text = m[3]!
+              .replaceAll(RegExp(r'<svg\b[\s\S]*?</svg>'), '')
+              .replaceAll(RegExp('<[^>]*>'), '')
+              .trim();
+          if (text.isNotEmpty) continue;
+          if (m[3]!.contains('<img')) continue;
+          iconOnly++;
+          final label = RegExp(r'aria-label="([^"]+)"').firstMatch(m[2]!)?[1];
+          final tip = RegExp(r'data-tip="([^"]+)"').firstMatch(m[2]!)?[1];
+          expect(label, isNotNull, reason: '$path: ${m[0]}');
+          expect(known, contains(label), reason: '$path: ${m[0]}');
+          expect(tip, label, reason: '$path: ${m[0]}');
+        }
+        if (path != '404.html') expect(iconOnly, 4, reason: path);
+      }
+    });
+
+    test('alvo de toque do controle só com ícone', () {
+      final css = File(
+        '${_realRepo.path}/tool/site/landing/landing-assets/site.css',
+      ).readAsStringSync();
+      final rule = RegExp(r'\.icon-btn\s*\{([^}]*)\}').firstMatch(css);
+      expect(rule, isNotNull);
+      for (final prop in ['min-width', 'min-height']) {
+        final value = RegExp('$prop:\\s*([\\d.]+)rem').firstMatch(rule![1]!);
+        expect(value, isNotNull, reason: prop);
+        expect(double.parse(value![1]!), greaterThanOrEqualTo(1.5));
+      }
+      expect(css, contains('[data-tip]'));
+      expect(css, contains('attr(data-tip)'));
+      expect(css, contains(':focus-visible'));
+    });
+
+    test('o copy.js não apaga o ícone e a dica fecha com Esc', () {
+      final js = File(
+        '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+      ).readAsStringSync();
+      expect(js, isNot(contains('button.textContent')));
+      expect(js, contains('dataset.copied'));
+      expect(js, contains("'Escape'"));
+    });
   });
 
   group('fillTemplate', () {

@@ -38,7 +38,7 @@
 <h2 class="visually-hidden">{{install_heading}}</h2>
 <span class="prompt" aria-hidden="true">$</span>
 <code id="install-command">flutter pub add galley</code>
-<button type="button" class="copy" hidden data-install data-copy-target="install-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<button type="button" class="copy icon-btn" hidden data-install data-copy-target="install-command" data-copied-label="{{copied_label}}" aria-label="{{copy_label}}" data-tip="{{copy_label}}">{{icon_copy}}{{icon_check}}</button>
 <span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
 </div>
 <a class="button" href="{{docs_href}}">{{docs_label}}</a>
@@ -63,7 +63,7 @@
 </ul>
 </div>
 </div>
-<label for="pages-pause" class="pages-toggle">{{pause_label}}</label>
+<label for="pages-pause" class="pages-toggle" data-tip="{{pause_label}}">{{icon_pause}}{{icon_play}}<span class="visually-hidden">{{pause_label}}</span></label>
 </section>
 
 {{benchmarks}}
@@ -107,7 +107,7 @@
 <div class="command">
 <span class="prompt" aria-hidden="true">$</span>
 <code id="quick-start-command">flutter pub add galley</code>
-<button type="button" class="copy" hidden data-copy-target="quick-start-command" data-copied-label="{{copied_label}}">{{copy_label}}</button>
+<button type="button" class="copy icon-btn" hidden data-copy-target="quick-start-command" data-copied-label="{{copied_label}}" aria-label="{{copy_label}}" data-tip="{{copy_label}}">{{icon_copy}}{{icon_check}}</button>
 <span class="copy-status visually-hidden" role="status" aria-live="polite"></span>
 </div>
 <p>{{quick_start_intro}}</p>

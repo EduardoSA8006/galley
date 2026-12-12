@@ -1,14 +1,30 @@
-// Botão de copiar (D10), o único script do site. Sem JS, nada muda: o
-// comando e o código continuam como texto selecionável e nenhum botão
-// aparece. Os textos vêm do HTML, na língua da página: o botão mostra o
-// rótulo de copiado por dois segundos e a região de status o anuncia.
+// Botão de copiar (D10) e dica dos controles só com ícone, o único script
+// externo do site. Sem JS, nada muda: o comando e o código continuam como
+// texto selecionável, nenhum botão aparece e a dica (só CSS) segue valendo.
+// Os textos vêm do HTML, na língua da página: o botão troca o ícone de copiar
+// pelo de certo (data-copied) e a dica pelo rótulo de copiado por dois
+// segundos, e a região de status o anuncia. O nome do botão (aria-label) não
+// muda.
 (function () {
+  // Esc fecha a dica sem mexer o ponteiro nem o foco (WCAG 1.4.13); ela
+  // volta quando o ponteiro ou o foco vão para outro controle.
+  var root = document.documentElement;
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') root.classList.add('tips-off');
+  });
+  ['pointerover', 'focusin'].forEach(function (type) {
+    document.addEventListener(type, function () {
+      root.classList.remove('tips-off');
+    });
+  });
+
   var clipboard = !!navigator.clipboard;
   var labels = document.body.dataset;
 
-  // Docs: um botão por bloco de código, com os rótulos do <body> (o HTML do
-  // guia sai do Markdown sem botão).
-  if (clipboard && labels.copyLabel) {
+  // Docs: um botão por bloco de código, com os rótulos do <body> e os ícones
+  // do <template id="copy-icons"> (o HTML do guia sai do Markdown sem botão).
+  var icons = document.getElementById('copy-icons');
+  if (clipboard && labels.copyLabel && icons) {
     document.querySelectorAll('.docs main pre > code').forEach(function (code, i) {
       var pre = code.parentElement;
       var block = document.createElement('div');
@@ -17,9 +33,11 @@
       code.id = code.id || 'copy-code-' + (i + 1);
       block.className = 'code-block code-scroll';
       button.type = 'button';
-      button.className = 'copy';
+      button.className = 'copy icon-btn';
       button.hidden = true;
-      button.textContent = labels.copyLabel;
+      button.setAttribute('aria-label', labels.copyLabel);
+      button.dataset.tip = labels.copyLabel;
+      button.append(icons.content.cloneNode(true));
       button.dataset.copyTarget = code.id;
       button.dataset.copiedLabel = labels.copiedLabel;
       status.className = 'copy-status visually-hidden';
@@ -70,17 +88,19 @@
   document.querySelectorAll('button[data-copy-target]').forEach(function (button) {
     var source = document.getElementById(button.dataset.copyTarget);
     var status = button.parentElement.querySelector('.copy-status');
-    var label = button.textContent;
+    var tip = button.dataset.tip;
     var timer;
     if (!source) return;
     button.hidden = false;
     button.addEventListener('click', function () {
       navigator.clipboard.writeText(source.textContent.trim()).then(function () {
-        button.textContent = button.dataset.copiedLabel;
+        button.dataset.copied = 'true';
+        button.dataset.tip = button.dataset.copiedLabel;
         if (status) status.textContent = button.dataset.copiedLabel;
         clearTimeout(timer);
         timer = setTimeout(function () {
-          button.textContent = label;
+          delete button.dataset.copied;
+          button.dataset.tip = tip;
           if (status) status.textContent = '';
         }, 2000);
       });
