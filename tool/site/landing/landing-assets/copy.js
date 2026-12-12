@@ -1,5 +1,5 @@
-// Botão de copiar (D10) e dica dos controles só com ícone, o único script
-// externo do site. Sem JS, nada muda: o comando e o código continuam como
+// Botão de copiar (D10), botão de tema e dica dos controles só com ícone, o
+// único script externo do site. Sem JS, nada muda: o comando e o código continuam como
 // texto selecionável, nenhum botão aparece e a dica (só CSS) segue valendo.
 // Os textos vêm do HTML, na língua da página: o botão troca o ícone de copiar
 // pelo de certo (data-copied) e a dica pelo rótulo de copiado por dois
@@ -27,6 +27,31 @@
       root.classList.remove('tips-off');
     });
   });
+
+  // Tema: o botão nasce escondido (sem JS o site fica no claro). Alterna
+  // data-theme no <html> (ausente = claro; o CSS cuida de color-scheme), e
+  // grava "dark" ou "light" na chave que o script do <head> lê. Storage
+  // que lança (bloqueado, modo privado) não impede a troca na página.
+  var themeToggle = document.querySelector('.theme-toggle');
+  if (themeToggle) {
+    var syncTheme = function () {
+      themeToggle.setAttribute(
+        'aria-pressed',
+        root.dataset.theme === 'dark' ? 'true' : 'false'
+      );
+    };
+    themeToggle.hidden = false;
+    syncTheme();
+    themeToggle.addEventListener('click', function () {
+      var dark = root.dataset.theme !== 'dark';
+      if (dark) root.dataset.theme = 'dark';
+      else delete root.dataset.theme;
+      syncTheme();
+      try {
+        localStorage.setItem('galley-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    });
+  }
 
   var clipboard = !!navigator.clipboard;
   var labels = document.body.dataset;

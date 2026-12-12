@@ -233,45 +233,55 @@ void main() {
     },
   );
 
-  test(
-    'guia: ícones no cabeçalho, nome acessível e ícones do botão de copiar',
-    () async {
-      final out = await build('out');
-      final strings = readLandingStrings(repo);
-      for (final lang in ['en', 'pt-BR']) {
-        final html = read(out, 'docs/$lang/getting-started/index.html');
-        final known = {'pub.dev', 'GitHub'};
-        var iconOnly = 0;
-        for (final m in RegExp(
-          r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>',
-        ).allMatches(html.substring(html.indexOf('<body')))) {
-          final text = m[3]!
-              .replaceAll(RegExp(r'<svg\b[\s\S]*?</svg>'), '')
-              .replaceAll(RegExp('<[^>]*>'), '')
-              .trim();
-          if (text.isNotEmpty || m[3]!.contains('<img')) continue;
-          iconOnly++;
-          final label = RegExp(r'aria-label="([^"]+)"').firstMatch(m[2]!)?[1];
-          expect(known, contains(label), reason: '$lang: ${m[0]}');
-          expect(m[2], contains('data-tip="$label"'), reason: '$lang: ${m[0]}');
-        }
-        expect(iconOnly, 2, reason: lang);
-        final docsLabel = strings[lang]!['docs_label'];
-        expect(
-          html,
-          contains(RegExp('<a class="nav-docs"[^>]*data-tip="$docsLabel"')),
-          reason: lang,
-        );
-        // O copy.js monta o botão de cada bloco com os ícones deste molde.
-        final template = RegExp(
-          r'<template id="copy-icons">([\s\S]*?)</template>',
-        ).firstMatch(html)![1]!;
-        expect(template, contains('icon-copy'));
-        expect(template, contains('icon-check'));
-        expect(strings[lang]!['copy_label'], isNotEmpty);
+  test('guia: ícones no cabeçalho, nome acessível e ícones do botão de copiar', () async {
+    final out = await build('out');
+    final strings = readLandingStrings(repo);
+    for (final lang in ['en', 'pt-BR']) {
+      final html = read(out, 'docs/$lang/getting-started/index.html');
+      final known = {'pub.dev', 'GitHub', strings[lang]!['theme_label']};
+      var iconOnly = 0;
+      for (final m in RegExp(
+        r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>',
+      ).allMatches(html.substring(html.indexOf('<body')))) {
+        final text = m[3]!
+            .replaceAll(RegExp(r'<svg\b[\s\S]*?</svg>'), '')
+            .replaceAll(RegExp('<[^>]*>'), '')
+            .trim();
+        if (text.isNotEmpty || m[3]!.contains('<img')) continue;
+        iconOnly++;
+        final label = RegExp(r'aria-label="([^"]+)"').firstMatch(m[2]!)?[1];
+        expect(known, contains(label), reason: '$lang: ${m[0]}');
+        expect(m[2], contains('data-tip="$label"'), reason: '$lang: ${m[0]}');
       }
-    },
-  );
+      expect(iconOnly, 3, reason: lang);
+      final header = RegExp(r'<header class="site-header">[\s\S]*?</header>')
+          .firstMatch(html)![0]!;
+      expect('class="theme-toggle'.allMatches(header), hasLength(1));
+      expect(
+        header,
+        contains(
+          RegExp(
+            '<button type="button" class="theme-toggle icon-btn" '
+            'aria-pressed="false" aria-label="${strings[lang]!['theme_label']}"',
+          ),
+        ),
+        reason: lang,
+      );
+      final docsLabel = strings[lang]!['docs_label'];
+      expect(
+        html,
+        contains(RegExp('<a class="nav-docs"[^>]*data-tip="$docsLabel"')),
+        reason: lang,
+      );
+      // O copy.js monta o botão de cada bloco com os ícones deste molde.
+      final template = RegExp(
+        r'<template id="copy-icons">([\s\S]*?)</template>',
+      ).firstMatch(html)![1]!;
+      expect(template, contains('icon-copy'));
+      expect(template, contains('icon-check'));
+      expect(strings[lang]!['copy_label'], isNotEmpty);
+    }
+  });
 
   test('cabeçalho e rodapé das docs são os da landing', () async {
     final out = await build('out');

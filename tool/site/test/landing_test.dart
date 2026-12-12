@@ -735,7 +735,12 @@ void main() {
         ('404.html', 'en'),
       ]) {
         final html = body(out[path]!);
-        final known = {'pub.dev', 'GitHub', strings[lang]!['copy_label']};
+        final known = {
+          'pub.dev',
+          'GitHub',
+          strings[lang]!['copy_label'],
+          strings[lang]!['theme_label'],
+        };
         final controls = RegExp(r'<(a|button)\b([^>]*)>([\s\S]*?)</\1>')
             .allMatches(html);
         var iconOnly = 0;
@@ -753,9 +758,115 @@ void main() {
           expect(known, contains(label), reason: '$path: ${m[0]}');
           expect(tip, label, reason: '$path: ${m[0]}');
         }
-        if (path != '404.html') expect(iconOnly, 4, reason: path);
+        if (path != '404.html') expect(iconOnly, 5, reason: path);
       }
     });
+
+    test('o botão de tema está no cabeçalho de landing e 404', () {
+      final out = pages(_realRepo);
+      for (final (path, label) in [
+        ('index.html', 'Dark theme'),
+        ('pt-BR/index.html', 'Tema escuro'),
+        ('404.html', 'Dark theme'),
+      ]) {
+        final header = RegExp(r'<header class="site-header">[\s\S]*?</header>')
+            .firstMatch(body(out[path]!))![0]!;
+        expect(
+          'class="theme-toggle'.allMatches(header),
+          hasLength(1),
+          reason: path,
+        );
+        final button = RegExp(
+          r'<button\b[^>]*theme-toggle[^>]*>[\s\S]*?</button>',
+        ).firstMatch(header)![0]!;
+        expect(button, contains('type="button"'), reason: path);
+        expect(button, contains('aria-pressed="false"'), reason: path);
+        expect(button, matches(RegExp(r'<button\b[^>]*\shidden[\s>]')));
+        expect(button, contains('aria-label="$label"'), reason: path);
+        expect(button, contains('data-tip="$label"'), reason: path);
+        expect(button, contains('icon-btn'), reason: path);
+        expect(hasIcon(button, 'moon'), isTrue, reason: path);
+        expect(hasIcon(button, 'sun'), isTrue, reason: path);
+        expect(
+          out[path],
+          contains('<script src="/landing-assets/copy.js" defer></script>'),
+          reason: path,
+        );
+      }
+    });
+
+    test('strings: theme_label nas duas línguas', () {
+      final strings = readLandingStrings(_realRepo);
+      expect(strings['en']!['theme_label'], 'Dark theme');
+      expect(strings['pt-BR']!['theme_label'], 'Tema escuro');
+    });
+
+    test('estilo do botão de tema', () {
+      final css = File(
+        '${_realRepo.path}/tool/site/landing/landing-assets/site.css',
+      ).readAsStringSync();
+      expect(css, contains('.theme-toggle:focus-visible'));
+      expect(css, contains('.theme-toggle[hidden]'));
+      expect(css, contains('[data-theme="dark"] .theme-toggle .icon-moon'));
+    });
+
+    test(
+      'copy.js: o botão de tema aparece, alterna, grava e tolera storage que lança',
+      () {
+        final js = File(
+          '${_realRepo.path}/tool/site/landing/landing-assets/copy.js',
+        ).readAsStringSync();
+        expect(js, contains('galley-theme'));
+        const harness = r'''
+function run(throwing) {
+  const handlers = {};
+  const stored = {};
+  const attrs = {};
+  const toggle = {
+    hidden: true,
+    setAttribute: (k, v) => { attrs[k] = v; },
+    addEventListener: (t, f) => { handlers[t] = f; },
+  };
+  const root = { dataset: {}, classList: { add() {}, remove() {} } };
+  global.localStorage = {
+    setItem: (k, v) => {
+      if (throwing) throw new Error('SecurityError');
+      stored[k] = v;
+    },
+  };
+  global.document = {
+    documentElement: root,
+    addEventListener() {},
+    querySelector: (q) => (q === '.theme-toggle' ? toggle : null),
+    activeElement: null,
+    body: { dataset: {}, classList: { contains: () => false } },
+    getElementById: () => null,
+    querySelectorAll: () => [],
+  };
+  global.window = { addEventListener() {} };
+  global.navigator = {};
+  (0, eval)(process.argv[1]);
+  const out = [toggle.hidden, attrs['aria-pressed']];
+  handlers.click();
+  out.push(root.dataset.theme, attrs['aria-pressed'], stored['galley-theme']);
+  handlers.click();
+  out.push(root.dataset.theme, attrs['aria-pressed'], stored['galley-theme']);
+  return out;
+}
+console.log(JSON.stringify([run(false), run(true)]));
+''';
+        final result = Process.runSync('node', ['-e', harness, js]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(
+          (result.stdout as String).trim(),
+          '[[false,"false","dark","true","dark",null,"false","light"],'
+          '[false,"false","dark","true",null,null,"false",null]]',
+        );
+      },
+      skip: _hasNode() || Platform.environment.containsKey('CI')
+          ? false
+          : 'sem node',
+    );
 
     test('alvo de toque do controle só com ícone', () {
       final css = File(
@@ -817,7 +928,7 @@ global.document = {
   documentElement: { classList: {
     add: (c) => classes.add(c), remove: (c) => classes.delete(c) } },
   addEventListener: (t, f) => { handlers[t] = f; },
-  querySelector: () => control,
+  querySelector: (q) => (q === '.theme-toggle' ? null : control),
   activeElement: other,
   body: { dataset: {}, classList: { contains: () => false } },
   getElementById: () => null,

@@ -238,6 +238,21 @@ pre {
 .site-header nav a:hover { color: var(--ink); }
 .nav-lang span { font-weight: 600; letter-spacing: .02em; }
 
+/* Botão de tema: escondido sem JS (copy.js o mostra). Lua no claro, sol no
+   escuro; foco no mesmo padrão dos outros controles. */
+.theme-toggle {
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.theme-toggle:hover { color: var(--ink); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-toggle[hidden] { display: none; }
+.theme-toggle .icon-sun,
+[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
+[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
+
 /* Botão de copiar: escondido sem JS (copy.js o mostra). */
 .copy {
   min-width: 2.75rem;

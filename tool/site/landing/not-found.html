@@ -10,6 +10,7 @@
 <link rel="preload" href="/landing-assets/fonts/galley-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/landing-assets/site.css">
 <link rel="stylesheet" href="/landing-assets/landing.css">
+<script src="/landing-assets/copy.js" defer></script>
 </head>
 <body>
 <header class="site-header">
@@ -17,6 +18,9 @@
 <img src="/logo/galley-logo.svg" alt="" width="28" height="28">
 <span class="brand-name">Galley</span>
 </a>
+<nav aria-label="Main">
+<button type="button" class="theme-toggle icon-btn" aria-pressed="false" aria-label="Dark theme" data-tip="Dark theme" hidden>{{icon_moon}}{{icon_sun}}</button>
+</nav>
 </header>
 <main class="not-found">
 <div class="not-found-langs">
