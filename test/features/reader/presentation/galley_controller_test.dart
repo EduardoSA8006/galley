@@ -1212,6 +1212,92 @@ void main() {
     });
   });
 
+  group('#37: layoutComplete publicado', () {
+    /// Capítulos curtos (3 parágrafos de uma linha): o último capítulo
+    /// termina numa fatia sem página nova.
+    String short(int spine) =>
+        [for (var i = 0; i < 3; i++) '<p>p $spine $i</p>'].join();
+
+    /// Confere o estado publicado de um livro paginado inteiro e que os
+    /// estados publicados não se repetem.
+    void expectComplete(ControllerHarness h) {
+      final paginator = readerPaginatorOf(h.controller)!;
+      expect(paginator.complete, isTrue);
+      expect(h.state.layoutComplete, isTrue);
+      expect(h.state.pageIsEstimate, isFalse);
+      expect(h.state.estimatedTotalPages, paginator.index.length);
+      for (var i = 1; i < h.states.length; i++) {
+        expect(h.states[i], isNot(h.states[i - 1]), reason: 'estado $i');
+      }
+    }
+
+    test('livro de capítulos curtos: completo depois de drenar, sem '
+        'eventos de página a mais', () async {
+      final book = await _book(body: short);
+      final h = _harness();
+      await h.openReady(book);
+      final pages = h.pageChanges.length;
+      final settles = h.settles.length;
+      await h.drain();
+      expectComplete(h);
+      expect(
+        h.states.where((s) => s.layoutComplete).first,
+        h.states.last,
+        reason: 'complete publicado uma vez',
+      );
+      expect(h.pageChanges, hasLength(pages));
+      expect(h.settles, hasLength(settles));
+      // Controle positivo: os eventos de página ainda chegam.
+      await h.run(h.controller.next);
+      expect(h.pageChanges, hasLength(pages + 1));
+      expect(h.state.layoutComplete, isTrue);
+    });
+
+    test('livro de um capítulo curto', () async {
+      final book = await _book(chapters: 1, body: short);
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      expectComplete(h);
+    });
+
+    test('último capítulo longo', () async {
+      final book = await _book(
+        body: (s) => s == 2 ? '<p>${wordsForLines(100)}</p>' : short(s),
+      );
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      expectComplete(h);
+      expect(readerPaginatorOf(h.controller)!.index.pageCountOf(2), 4);
+    });
+
+    test('reconfiguração (tamanho da fonte, da tela, modo): volta a false '
+        'e depois true', () async {
+      final book = await _book(body: short);
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      expectComplete(h);
+      for (final change in <void Function()>[
+        () => h.controller.preferences = const ReaderPreferences(
+          fontSize: Preference(1.2),
+        ),
+        () => h.controller.engineAttach(400, 600),
+        () =>
+            h.controller.layout = const GalleyLayout(mode: ReadingMode.scroll),
+      ]) {
+        final from = h.states.length;
+        change();
+        await h.drain();
+        final published = h.states.skip(from).map((s) => s.layoutComplete);
+        expect(published, contains(false));
+        expect(published.last, isTrue, reason: '$published');
+        expectComplete(h);
+      }
+    });
+  });
+
   test('controller sem livro: navegar e dispose não lançam', () async {
     final c = GalleyController();
     expect(c.value, ReaderState.initial);

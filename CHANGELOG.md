@@ -4,6 +4,7 @@
 
 * Fixed spine items that are not documents opening as blank chapters: the manifest `fallback` chain is followed to a document, an image with none (JPEG, PNG, GIF, WebP) shows as a page with just the image, scaled to fit, and other types stay empty with the new `document.unsupportedMediaType` diagnostic instead of `document.unparseable` (#34).
 * A position saved in 0.2.0 in one of these chapters keeps its chapter, but the exact point inside it may change: the chapter was empty before and now has the image or the fallback document; it opens at the start of the chapter (#34).
+* Fixed `ReaderState.layoutComplete` staying `false` (and `pageIsEstimate` `true`) after the whole book was paginated, when the last chapter finished in a layout step that added no page (#37).
 * Fixed the rest of the screen staying blank in scroll mode after a jump to the middle of a section until the user scrolled: every strip on screen is now built as urgent work (#42).
 
 ## 0.2.0
