@@ -1406,7 +1406,8 @@ class GalleyController extends ChangeNotifier
   /// An entry whose `path` is not in the spine does nothing. While the `id`
   /// is looked up in the worker, another navigation request supersedes this
   /// one, and so does a user gesture that moves the reading (a page turn,
-  /// drag, scroll or accessibility action): the jump is dropped.
+  /// drag or scroll, by touch or through accessibility): the jump is
+  /// dropped.
   Future<void> goToTocEntry(NavPoint entry) {
     final token = ++_navigation;
     return _withBook((b) async {

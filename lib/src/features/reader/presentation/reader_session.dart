@@ -273,7 +273,7 @@ final class ReaderSession {
   int _linkToken = 0;
 
   /// Conta os movimentos do usuário (virada por gesto ou acessibilidade,
-  /// arraste, rolagem, ação de acessibilidade). Um salto que espera o
+  /// arraste, rolagem do usuário, inclusive a de acessibilidade). Um salto que espera o
   /// worker (`goToTocEntry` com fragmento) é largado se este valor mudou.
   int _userMoves = 0;
 
@@ -516,10 +516,10 @@ final class ReaderSession {
     if (kind != InteractionKind.speech) cancelPendingLink();
     // Só o que move a leitura conta como movimento do usuário: toque
     // (menu), seleção, fala e tecla não (a tecla vem seguida de `next()`,
-    // um pedido da API).
-    if (kind == InteractionKind.drag ||
-        kind == InteractionKind.scroll ||
-        kind == InteractionKind.accessibility) {
+    // um pedido da API). A acessibilidade também não: o relato vem antes
+    // de ativar um link ou nota; a virada e a rolagem dela contam pela
+    // origem, em [turn] e [focusScroll].
+    if (kind == InteractionKind.drag || kind == InteractionKind.scroll) {
       _userMoves++;
     }
     _events.add(ReaderInteraction(kind: kind));

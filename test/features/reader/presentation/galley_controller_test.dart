@@ -1114,30 +1114,53 @@ void main() {
       });
     }
 
-    for (final kind in [
-      InteractionKind.drag,
-      InteractionKind.scroll,
-      InteractionKind.accessibility,
-    ]) {
+    for (final kind in [InteractionKind.drag, InteractionKind.scroll]) {
       test('${kind.name} relatado sozinho também larga o salto', () async {
         final h = await race((h) => h.engine.session!.reportInteraction(kind));
         expect(h.currentPage, const PageKey(0, 0, 0));
       });
     }
 
-    test('modo rolagem: a rolagem do usuário vence', () async {
-      final h = await race((h) {
-        final session = h.engine.session!;
-        final paginator = readerPaginatorOf(h.controller)!;
-        session.focusScroll(
-          paginator.positionOf(1),
-          [PageKey(0, 1, session.generation)],
-          origin: PageChangeOrigin.gesture,
-          moved: true,
-        );
-      }, layout: const GalleyLayout(mode: ReadingMode.scroll));
-      expect(h.currentPage!.spine, 0);
+    test('ativação de link ou nota por acessibilidade não cancela', () async {
+      // Os nós de link da semântica e a nota relatam `accessibility` antes
+      // de ativar: não é um movimento da leitura (como o `tap` do dedo).
+      final h = await race(
+        (h) =>
+            h.engine.session!.reportInteraction(InteractionKind.accessibility),
+      );
+      expect(
+        h.events.whereType<ReaderInteraction>().map((e) => e.kind),
+        contains(InteractionKind.accessibility),
+        reason: 'a interação foi relatada',
+      );
+      await expectJumped(h);
     });
+
+    for (final origin in [
+      PageChangeOrigin.gesture,
+      PageChangeOrigin.accessibility,
+    ]) {
+      test(
+        'modo rolagem: a rolagem do usuário vence (${origin.name})',
+        () async {
+          final h = await race((h) {
+            final session = h.engine.session!;
+            final paginator = readerPaginatorOf(h.controller)!;
+            if (origin == PageChangeOrigin.accessibility) {
+              // Como a vista de rolagem: relata e depois informa o topo.
+              session.reportInteraction(InteractionKind.accessibility);
+            }
+            session.focusScroll(
+              paginator.positionOf(1),
+              [PageKey(0, 1, session.generation)],
+              origin: origin,
+              moved: true,
+            );
+          }, layout: const GalleyLayout(mode: ReadingMode.scroll));
+          expect(h.currentPage!.spine, 0);
+        },
+      );
+    }
 
     test('modo rolagem: um relayout (sem movimento do usuário) não '
         'cancela', () async {
