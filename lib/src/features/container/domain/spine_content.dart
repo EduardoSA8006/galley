@@ -28,10 +28,6 @@ String normalizeMediaType(String mediaType) {
   return type.trim().toLowerCase();
 }
 
-/// Whether [mediaType] is a document type the reader reads.
-bool isDocumentMediaType(String mediaType) =>
-    _documentTypes.contains(normalizeMediaType(mediaType));
-
 /// What a spine item shows: the manifest [item] read as the chapter and
 /// whether it is an [image] (a document is made around it).
 typedef SpineContent = ({ManifestItem item, bool image});

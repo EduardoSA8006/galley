@@ -207,7 +207,8 @@ final class _LinkSemantics extends ChangeNotifier implements PageLinkSemantics {
 /// visível vira um nó de semântica ([linkSemantics]).
 final class ReaderSession {
   /// Sessão sobre [paginator], [scheduler] e [pages]; [spine] e [toc] dão o
-  /// `href` e o capítulo do estado; [onStateChanged] é chamado quando o
+  /// `href` e o capítulo do estado, e [manifest] os documentos de fallback
+  /// dos itens dele; [onStateChanged] é chamado quando o
   /// [state] muda e [onViewChanged] quando a geração de layout da página na
   /// tela muda (a vista troca de configuração: modo, tamanho, margens).
   /// [chapters] responde aos toques em link interno (nota ou link comum) e
@@ -218,7 +219,7 @@ final class ReaderSession {
     required LayoutScheduler scheduler,
     required PageStore pages,
     required List<SpineItem> spine,
-    Map<String, ManifestItem> manifest = const {},
+    required Map<String, ManifestItem> manifest,
     List<NavPoint> toc = const [],
     this._onStateChanged,
     this._onViewChanged,
@@ -234,8 +235,8 @@ final class ReaderSession {
        _spine = spine,
        _hrefs = [for (final s in spine) s.item.path],
        _spineOfPath = spineIndexByPath(spine, manifest),
-       _toc = _deepestTocEntries(spineIndexByPath(spine, manifest), toc),
        _sink = sink ?? const NullDiagnosticSink() {
+    _toc = _deepestTocEntries(_spineOfPath, toc);
     _subscriptions = [
       scheduler.changes.listen((_) => _evaluate()),
       pages.changes.listen((_) {
@@ -322,7 +323,7 @@ final class ReaderSession {
 
   /// The spine item of each path (with the fallback documents, #34).
   final Map<String, int> _spineOfPath;
-  final Map<int, NavPoint> _toc;
+  late final Map<int, NavPoint> _toc;
   final void Function()? _onStateChanged;
   final void Function()? _onViewChanged;
 
