@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixed
+
+* Fixed spine items that are not documents opening as blank chapters: the manifest `fallback` chain is followed to a document, an image with none (JPEG, PNG, GIF, WebP) shows as a page with just the image, scaled to fit, and other types stay empty with the new `document.unsupportedMediaType` diagnostic instead of `document.unparseable` (#34).
+* A position saved in 0.2.0 in one of these chapters keeps its chapter, but the exact point inside it may change: the chapter was empty before and now has the image or the fallback document; it opens at the start of the chapter (#34).
+
 ## 0.2.0
 
 ### Breaking
