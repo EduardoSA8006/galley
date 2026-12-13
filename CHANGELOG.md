@@ -1,3 +1,7 @@
+## Unreleased
+
+* Fixed `ReaderState.layoutComplete` staying `false` (and `pageIsEstimate` `true`) after the whole book was paginated, when the last chapter finished in a layout step that added no page (#37).
+
 ## 0.2.0
 
 ### Breaking
