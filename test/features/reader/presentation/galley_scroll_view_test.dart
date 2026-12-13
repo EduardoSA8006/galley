@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
@@ -17,6 +18,7 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
@@ -189,6 +191,48 @@ void _expectTopLine(
   expect(line, isNotNull, reason: '$pos fora da faixa $local em $px');
   expect(line!.top, lessThanOrEqualTo(y), reason: 'em $px');
   expect(line.bottom, greaterThan(y), reason: 'em $px');
+}
+
+/// Abre [book] na rolagem só com fatias urgentes e para no `ReaderReady`,
+/// antes do primeiro quadro depois dele: o salto da abertura ainda não
+/// foi feito pela vista (#41). [opening] roda logo depois do `open`.
+Future<ControllerHarness> _openBeforeFirstFrame(
+  WidgetTester tester,
+  EpubBook book, {
+  DocumentPosition? at,
+  void Function(GalleyController controller)? opening,
+}) async {
+  final h = ControllerHarness(
+    layout: const GalleyLayout(mode: ReadingMode.scroll),
+  )..settler = tester.pump;
+  await tester.pumpWidget(_host(h));
+  h.controller.engineAttach(_w, _h);
+  final f = h.controller.open(book, at: at);
+  opening?.call(h.controller);
+  for (var i = 0; i < 2000 && h.state.status is! ReaderReady; i++) {
+    await tester.pump();
+    await h.driver.urgentOnly();
+  }
+  expect(h.state.status, isA<ReaderReady>());
+  // Sem `await`: esperar a abertura deixaria a microtarefa rodar, mas não
+  // pode haver quadro antes do pedido do teste.
+  // ignore: unawaited_futures
+  f;
+  return h;
+}
+
+/// Quadros e fatias até o pedido [done] terminar e a vista assentar.
+Future<void> _landRequest(
+  WidgetTester tester,
+  ControllerHarness h,
+  bool Function() done,
+) async {
+  for (var i = 0; i < 2000 && !done(); i++) {
+    await tester.pump();
+    await h.drain();
+  }
+  expect(done(), isTrue, reason: 'o pedido terminou');
+  await _rest(tester, h);
 }
 
 Future<void> _jump(
@@ -1137,6 +1181,170 @@ void main() {
       expect(e.position, isNot(DocumentPosition(0, 0, 0)));
       await _close(tester, h);
       handle.dispose();
+    });
+  });
+  group('pedido do app antes do 1º quadro depois do ready (#41)', () {
+    /// O pedido chegou: posição em [spine], 1 `PositionSettled(program)`
+    /// com a posição publicada.
+    void expectArrived(ControllerHarness h, int spine) {
+      expect(h.state.position!.spineIndex, spine, reason: 'o pedido valeu');
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.origin, PageChangeOrigin.program);
+      expect(e.position, h.state.resumePosition);
+      expect(e.position, h.state.position);
+    }
+
+    testWidgets('goToSpine: chega ao capítulo e assenta uma vez', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _openBeforeFirstFrame(tester, book);
+      var done = false;
+      h.controller.goToSpine(3).whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expectArrived(h, 3);
+      // Outro salto para o mesmo capítulo não assenta de novo.
+      await h.run(() => h.controller.goToSpine(3));
+      await _frames(tester, h);
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo: a linha pedida no topo, assenta na posição', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 4);
+      // A posição pedida, medida num leitor à parte.
+      final probe = await _open(tester, book);
+      final p = _paginator(probe);
+      final s = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+      final target = DocumentPosition(2, s.node, s.offset + 3);
+      await _close(tester, probe);
+
+      final h = await _openBeforeFirstFrame(tester, book);
+      var done = false;
+      h.controller.goTo(target).whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expectArrived(h, 2);
+      expect(h.state.position, target);
+      await _close(tester, h);
+    });
+
+    testWidgets('goToTocEntry com fragmento: chega ao elemento', (
+      tester,
+    ) async {
+      final book = await _book(
+        tester,
+        chapters: 4,
+        body: (i) =>
+            '<p>${wordsForLines(80)}</p>'
+            '<p id="alvo">${wordsForLines(80)}</p>',
+      );
+      final h = await _openBeforeFirstFrame(tester, book);
+      var done = false;
+      h.controller
+          .goToTocEntry(
+            NavPoint(
+              label: 'alvo',
+              path: readerChapterPath(3),
+              fragment: 'alvo',
+            ),
+          )
+          .whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expectArrived(h, 3);
+      expect(h.state.position!.node, greaterThan(0), reason: 'não o início');
+      await _close(tester, h);
+    });
+
+    testWidgets('showSearchHit fora da tela: chega ao resultado', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _openBeforeFirstFrame(tester, book);
+      final start = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+      var done = false;
+      h.controller
+          .showSearchHit(
+            SearchHit(
+              start: start,
+              end: DocumentPosition(2, 0, 4, href: readerChapterPath(2)),
+              spineIndex: 2,
+              chapter: ReaderChapter(spineIndex: 2, item: book.spine.items[2]),
+              excerpt: 'aaaa',
+              matchStart: 0,
+              matchEnd: 4,
+            ),
+          )
+          .whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expectArrived(h, 2);
+      await _close(tester, h);
+    });
+
+    testWidgets('next depois de um goToSpine na abertura: avança e assenta', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _openBeforeFirstFrame(
+        tester,
+        book,
+        opening: (c) => c.goToSpine(1),
+      );
+      final before = h.state.position;
+      var done = false;
+      h.controller.next().whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expect(h.state.position, isNot(before));
+      expectArrived(h, 1);
+      await _close(tester, h);
+    });
+
+    testWidgets('previous depois de abrir com at: recua e assenta', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 4);
+      final at = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+      final h = await _openBeforeFirstFrame(tester, book, at: at);
+      var done = false;
+      h.controller.previous().whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expectArrived(h, 1);
+      await _close(tester, h);
+    });
+
+    testWidgets('a rolagem do usuário continua cancelando o pedido pendente', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _open(tester, book, urgentOnly: true);
+      // O capítulo 3 não foi paginado (só fatias urgentes): o pedido fica
+      // pendente.
+      var done = false;
+      h.controller.goToSpine(3).whenComplete(() => done = true);
+      await tester.pump();
+      expect(done, isFalse);
+      expect(h.engine.session!.hasPendingRequest, isTrue);
+      // O usuário rola antes: ele vence.
+      await _jump(tester, h, 300, urgentOnly: true);
+      expect(h.engine.session!.hasPendingRequest, isFalse);
+      await _landRequest(tester, h, () => done);
+      expect(
+        h.state.position!.spineIndex,
+        0,
+        reason: 'ficou onde o usuário rolou',
+      );
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.gesture);
+      // Controle: o mesmo pedido, sem rolagem no meio, chega.
+      done = false;
+      h.controller.goToSpine(3).whenComplete(() => done = true);
+      await _landRequest(tester, h, () => done);
+      expect(h.state.position!.spineIndex, 3);
+      expect(h.settles, hasLength(2));
+      expect(h.settles.last.origin, PageChangeOrigin.program);
+      await _close(tester, h);
     });
   });
 }
