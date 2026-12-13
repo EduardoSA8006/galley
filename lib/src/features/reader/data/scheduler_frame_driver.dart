@@ -10,7 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
 /// Fatias urgentes depois de cada quadro (`addPostFrameCallback` +
-/// `scheduleFrame`, uma por quadro) e ociosas por um `Timer.run` próprio,
+/// `scheduleFrame`, uma por quadro) e ociosas por um `Timer(Duration.zero, …)` próprio,
 /// sem pedir quadro, só com o binding destravado, sem quadro pedido e com a
 /// `schedulingStrategy` dele aceitando `Priority.idle`.
 ///
