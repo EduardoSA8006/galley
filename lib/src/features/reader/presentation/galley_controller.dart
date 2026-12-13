@@ -1405,7 +1405,9 @@ class GalleyController extends ChangeNotifier
   ///
   /// An entry whose `path` is not in the spine does nothing. While the `id`
   /// is looked up in the worker, another navigation request supersedes this
-  /// one.
+  /// one, and so does a user gesture that moves the reading (a page turn,
+  /// drag or scroll, by touch or through accessibility): the jump is
+  /// dropped.
   Future<void> goToTocEntry(NavPoint entry) {
     final token = ++_navigation;
     return _withBook((b) async {
@@ -1418,12 +1420,20 @@ class GalleyController extends ChangeNotifier
       var node = 0;
       final fragment = entry.fragment;
       if (fragment != null && fragment.isNotEmpty) {
+        // Um gesto do usuário durante a busca vence o salto, como outro
+        // pedido da API.
+        final moves = b.session.userMoves;
         try {
           node = await b.source.nodeOfId(spine, fragment) ?? 0;
         } on GalleyException {
           node = 0;
         }
-        if (token != _navigation || !identical(_book, b) || b.failed) return;
+        if (token != _navigation ||
+            !identical(_book, b) ||
+            b.failed ||
+            b.session.userMoves != moves) {
+          return;
+        }
       }
       await b.session.request(
         DocumentPosition(spine, node, 0),

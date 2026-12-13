@@ -272,6 +272,14 @@ final class ReaderSession {
   /// Conta os toques em link: só a resposta do último emite.
   int _linkToken = 0;
 
+  /// Conta os movimentos do usuário (virada por gesto ou acessibilidade,
+  /// arraste, rolagem do usuário, inclusive a de acessibilidade). Um salto que espera o
+  /// worker (`goToTocEntry` com fragmento) é largado se este valor mudou.
+  int _userMoves = 0;
+
+  /// Ver [_userMoves].
+  int get userMoves => _userMoves;
+
   /// Conta as trocas de estilo: um fragmento pedido antes de uma não entra
   /// no cache.
   int _noteGeneration = 0;
@@ -468,6 +476,7 @@ final class ReaderSession {
     if (origin == PageChangeOrigin.gesture ||
         origin == PageChangeOrigin.accessibility) {
       cancelPendingLink();
+      _userMoves++;
     }
     final completer = Completer<bool>();
     final request = _request;
@@ -505,6 +514,14 @@ final class ReaderSession {
     // não é um gesto; se cancelasse, um toque em nota durante o TTS
     // falharia em silêncio.
     if (kind != InteractionKind.speech) cancelPendingLink();
+    // Só o que move a leitura conta como movimento do usuário: toque
+    // (menu), seleção, fala e tecla não (a tecla vem seguida de `next()`,
+    // um pedido da API). A acessibilidade também não: o relato vem antes
+    // de ativar um link ou nota; a virada e a rolagem dela contam pela
+    // origem, em [turn] e [focusScroll].
+    if (kind == InteractionKind.drag || kind == InteractionKind.scroll) {
+      _userMoves++;
+    }
     _events.add(ReaderInteraction(kind: kind));
   }
 
@@ -549,6 +566,7 @@ final class ReaderSession {
     required bool moved,
   }) {
     if (_disposed || _paused || _status is! ReaderReady) return;
+    if (moved) _userMoves++;
     final keys = [
       for (final k in visible)
         if (k.generation == _generation) k,
