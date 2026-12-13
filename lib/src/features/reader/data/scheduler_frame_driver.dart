@@ -73,6 +73,7 @@ final class SchedulerFrameDriver implements FrameDriver {
 
   @override
   void urgent(FrameWork work) {
+    if (_fromStaleSlice) return;
     _urgent = work;
     _urgentRenewed = true;
     _kick();
@@ -80,6 +81,7 @@ final class SchedulerFrameDriver implements FrameDriver {
 
   @override
   void idle(FrameWork work) {
+    if (_fromStaleSlice) return;
     _idle = work;
     _idleRenewed = true;
     _kick();
@@ -96,6 +98,16 @@ final class SchedulerFrameDriver implements FrameDriver {
     _retry = null;
     _task?.cancel();
     _task = null;
+  }
+
+  /// Chave da zona em que uma fatia roda, com a geração dela: um pedido feito
+  /// por uma fatia de antes do [cancel] (que termina depois dele) é ignorado,
+  /// senão o fim dela agendaria um timer num driver já cancelado.
+  static final Object _sliceGeneration = Object();
+
+  bool get _fromStaleSlice {
+    final generation = Zone.current[_sliceGeneration];
+    return generation != null && generation != _generation;
   }
 
   /// Agenda a próxima fatia (urgente antes), se nenhuma está rodando nem
@@ -204,7 +216,10 @@ final class SchedulerFrameDriver implements FrameDriver {
     final generation = _generation;
     // `Future.sync`: um `throw` síncrono da fatia vira erro do Future (sem
     // deixar `_running` preso).
-    Future<bool>.sync(() => work(_budget)).then(
+    runZoned(
+      () => Future<bool>.sync(() => work(_budget)),
+      zoneValues: {_sliceGeneration: generation},
+    ).then(
       (more) => _finish(work, urgent: urgent, more: more, gen: generation),
       onError: (Object e, StackTrace s) {
         FlutterError.reportError(
