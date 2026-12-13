@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed a pending timer left behind by `GalleyController.dispose`, which made a widget test that disposes the controller in `addTearDown` fail with "A Timer is still pending" (#36).
+
 ## 0.2.0
 
 ### Breaking

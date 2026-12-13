@@ -45,6 +45,10 @@ final class SchedulerFrameDriver implements FrameDriver {
   /// A nova tentativa de uma ociosa adiada por [kIdleRetry].
   Timer? _retry;
 
+  /// O timer de tempo zero que dispara a ociosa; guardado para o [cancel]
+  /// não deixá-lo pendente.
+  Timer? _task;
+
   /// Espera de uma ociosa com o binding travado, ou recusada pela
   /// `schedulingStrategy` sem quadro a esperar (estratégia do app, ou
   /// callback de quadro que não pede quadro).
@@ -90,6 +94,8 @@ final class SchedulerFrameDriver implements FrameDriver {
     _taskRequested = false;
     _retry?.cancel();
     _retry = null;
+    _task?.cancel();
+    _task = null;
   }
 
   /// Agenda a próxima fatia (urgente antes), se nenhuma está rodando nem
@@ -107,7 +113,10 @@ final class SchedulerFrameDriver implements FrameDriver {
       if (_taskRequested) return;
       _taskRequested = true;
       final generation = _generation;
-      Timer.run(() => _onIdle(generation));
+      _task = Timer(Duration.zero, () {
+        _task = null;
+        _onIdle(generation);
+      });
     }
   }
 
