@@ -13,16 +13,19 @@ import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/core/path/epub_path.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
+import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show RestyleKind;
+import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
+import '../../../support/controller_harness.dart';
 import '../../../support/epub_builder.dart';
 import '../../../support/layout_fixture.dart'
     show kLayoutTestEnvironment, kTestContentHeight, kTestContentWidth;
@@ -420,6 +423,62 @@ void main() {
         );
         expect(got, kind);
       });
+    }
+  });
+
+  group('media type sem diferença de caixa', () {
+    test('XHTML com media type em maiúsculas é lido', () async {
+      final (_, p, sink) = await _open(
+        '<item id="w" href="text/wrap.xhtml" '
+            'media-type="Application/XHTML+XML"/>',
+        '<itemref idref="w"/>',
+      );
+      expect(await _images(p, 1), [('OEBPS/ill.png', 'ilustração')]);
+      expect(sink.codesAt('OEBPS/text/wrap.xhtml'), isEmpty);
+    });
+
+    test('imagem com media type em maiúsculas vira <img>', () async {
+      final (_, p, _) = await _open(
+        '<item id="i" href="ill.png" media-type="IMAGE/PNG"/>',
+        _spineImage,
+      );
+      expect(await _images(p, 1), [('OEBPS/ill.png', '')]);
+    });
+
+    test('fallback com media type em maiúsculas', () async {
+      final (_, p, _) = await _open(
+        '<item id="w" href="text/wrap.xhtml" media-type="TEXT/HTML"/>'
+            '<item id="d" href="a.pdf" media-type="application/pdf" '
+            'fallback="w"/>',
+        '<itemref idref="d"/>',
+        files: {'OEBPS/a.pdf': '%PDF-1.4'},
+      );
+      expect(await _images(p, 1), [('OEBPS/ill.png', 'ilustração')]);
+    });
+  });
+
+  group('posição salva na 0.2.0 (capítulo vazio: nós 0 a 2)', () {
+    for (final (name, manifest) in [
+      ('imagem sintética', '$_png/>'),
+      ('fallback XHTML', '$_wrap$_png fallback="w"/>'),
+    ]) {
+      for (final node in [0, 1, 2]) {
+        test('$name: (1, $node, 0) abre no capítulo da imagem', () async {
+          final (book, _, _) = await _open(manifest, _spineImage);
+          final h = ControllerHarness();
+          addTearDown(h.close);
+          await h.openReady(
+            book,
+            at: DocumentPosition(1, node, 0, href: 'OEBPS/ill.png'),
+          );
+          expect(h.state.status, isA<ReaderReady>());
+          expect(h.currentPage!.spine, 1);
+          expect(h.state.position!.spineIndex, 1);
+          // A página na tela é a primeira do capítulo, que mostra a
+          // imagem (ou o texto do fallback).
+          expect(h.currentPage!.local, 0);
+        });
+      }
     }
   });
 }
