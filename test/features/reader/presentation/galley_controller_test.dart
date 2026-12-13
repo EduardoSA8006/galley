@@ -21,6 +21,8 @@ import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
@@ -85,6 +87,20 @@ final class _Gated extends ProbeChapterSource {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     return super.chapter(spine, priority: priority);
+  }
+}
+
+/// Sonda que segura o `nodeOfId` até [gate] completar.
+final class _GatedIds extends ProbeChapterSource {
+  _GatedIds(super.inner);
+  final Completer<void> gate = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<int?> nodeOfId(int spine, String id) async {
+    calls++;
+    await gate.future;
+    return inner.nodeOfId(spine, id);
   }
 }
 
@@ -1027,6 +1043,176 @@ void main() {
         expect(published.last, isTrue, reason: '$published');
         expectComplete(h);
       }
+    });
+  });
+
+  group('#38: gesto durante a busca do fragmento do goToTocEntry', () {
+    /// Capítulo 1 com `id="nota"` na segunda página.
+    String body(int i) => i == 1
+        ? '<p>${wordsForLines(60)}</p><p id="nota">nota aqui</p>'
+              '<p>${wordsForLines(30)}</p>'
+        : '<p>${wordsForLines(100)}</p>';
+
+    /// Abre na página (0,0,0), pede `goToTocEntry(ch1#nota)`, roda [act]
+    /// enquanto o `nodeOfId` está no worker e solta o worker.
+    Future<ControllerHarness> race(
+      FutureOr<void> Function(ControllerHarness h) act, {
+      GalleyLayout layout = const GalleyLayout(),
+    }) async {
+      final book = await _book(body: body);
+      late _GatedIds gated;
+      final h = _harness(
+        layout: layout,
+        wrap: (inner) => gated = _GatedIds(inner),
+      );
+      await h.openReady(book);
+      await h.drain();
+      expect(h.currentPage, const PageKey(0, 0, 0));
+      final toc = h.controller.goToTocEntry(
+        NavPoint(label: '', path: readerChapterPath(1), fragment: 'nota'),
+      );
+      await h.settle();
+      expect(gated.calls, 1, reason: 'a busca do fragmento está no worker');
+      await act(h);
+      await h.drain();
+      gated.gate.complete();
+      await h.run(() => toc);
+      await h.drain();
+      return h;
+    }
+
+    /// O salto do sumário aconteceu: a página que mostra `#nota`.
+    Future<void> expectJumped(ControllerHarness h) async {
+      final node = await h.source.nodeOfId(1, 'nota');
+      final paginator = readerPaginatorOf(h.controller)!;
+      expect(h.currentPage!.spine, 1);
+      expect(h.globalPage, paginator.pageOf(DocumentPosition(1, node!, 0)));
+    }
+
+    for (final (name, act) in <(String, Future<void> Function(ReaderSession))>[
+      ('virada por gesto', (s) => s.turn(1, PageChangeOrigin.gesture)),
+      (
+        'arrasto relatado e virada',
+        (s) {
+          s.reportInteraction(InteractionKind.drag);
+          return s.turn(1, PageChangeOrigin.gesture);
+        },
+      ),
+      (
+        'virada de acessibilidade',
+        (s) => s.turn(1, PageChangeOrigin.accessibility),
+      ),
+    ]) {
+      test('$name: o gesto vence, o salto é largado', () async {
+        final h = await race((h) {
+          unawaited(act(h.engine.session!));
+          return h.drain().then((_) {
+            expect(h.currentPage, const PageKey(0, 1, 0), reason: 'virou');
+          });
+        });
+        expect(h.currentPage, const PageKey(0, 1, 0));
+      });
+    }
+
+    for (final kind in [
+      InteractionKind.drag,
+      InteractionKind.scroll,
+      InteractionKind.accessibility,
+    ]) {
+      test('${kind.name} relatado sozinho também larga o salto', () async {
+        final h = await race((h) => h.engine.session!.reportInteraction(kind));
+        expect(h.currentPage, const PageKey(0, 0, 0));
+      });
+    }
+
+    test('modo rolagem: a rolagem do usuário vence', () async {
+      final h = await race((h) {
+        final session = h.engine.session!;
+        final paginator = readerPaginatorOf(h.controller)!;
+        session.focusScroll(
+          paginator.positionOf(1),
+          [PageKey(0, 1, session.generation)],
+          origin: PageChangeOrigin.gesture,
+          moved: true,
+        );
+      }, layout: const GalleyLayout(mode: ReadingMode.scroll));
+      expect(h.currentPage!.spine, 0);
+    });
+
+    test('modo rolagem: um relayout (sem movimento do usuário) não '
+        'cancela', () async {
+      final h = await race((h) {
+        final session = h.engine.session!;
+        final paginator = readerPaginatorOf(h.controller)!;
+        session.focusScroll(
+          paginator.positionOf(0),
+          [PageKey(0, 0, session.generation)],
+          origin: PageChangeOrigin.program,
+          moved: false,
+        );
+      }, layout: const GalleyLayout(mode: ReadingMode.scroll));
+      expect(h.currentPage!.spine, 1);
+    });
+
+    test('sem gesto, o salto acontece', () async {
+      final h = await race((_) {});
+      await expectJumped(h);
+    });
+
+    for (final kind in [
+      InteractionKind.tap,
+      InteractionKind.select,
+      InteractionKind.speech,
+      InteractionKind.key,
+    ]) {
+      test('${kind.name} durante a busca não cancela o salto', () async {
+        final h = await race((h) => h.engine.session!.reportInteraction(kind));
+        expect(
+          h.events.whereType<ReaderInteraction>().map((e) => e.kind),
+          contains(kind),
+          reason: 'a interação foi relatada',
+        );
+        await expectJumped(h);
+      });
+    }
+
+    test('um gesto antes do pedido não cancela', () async {
+      final book = await _book(body: body);
+      final h = _harness(wrap: _GatedIds.new);
+      await h.openReady(book);
+      await h.drain();
+      await h.run(() => h.engine.session!.turn(1, PageChangeOrigin.gesture));
+      expect(h.currentPage, const PageKey(0, 1, 0));
+      final gated = h.source as _GatedIds;
+      final toc = h.controller.goToTocEntry(
+        NavPoint(label: '', path: readerChapterPath(1), fragment: 'nota'),
+      );
+      await h.settle();
+      gated.gate.complete();
+      await h.run(() => toc);
+      await expectJumped(h);
+    });
+
+    test('outra chamada da API durante a busca continua vencendo', () async {
+      final h = await race((h) {
+        unawaited(h.controller.goToSpine(2));
+      });
+      expect(h.currentPage!.spine, 2);
+    });
+
+    test('sem fragmento não espera o worker: vai ao início do item', () async {
+      final book = await _book(body: body);
+      final h = _harness(wrap: _GatedIds.new);
+      await h.openReady(book);
+      await h.drain();
+      await h.run(() => h.engine.session!.turn(1, PageChangeOrigin.gesture));
+      await h.run(
+        () => h.controller.goToTocEntry(
+          NavPoint(label: '', path: readerChapterPath(2)),
+        ),
+      );
+      expect((h.source as _GatedIds).calls, 0);
+      expect(h.currentPage, const PageKey(2, 0, 0));
     });
   });
 

@@ -41,7 +41,7 @@ await controller.goToSpine(2);
 await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
-`next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último.
+`next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último. Enquanto o `goToTocEntry` procura o fragmento de uma entrada, um gesto que move a leitura (virada, arraste, rolagem ou ação de acessibilidade) também vence: o salto é largado.
 
 ## Número da página e progresso
 
