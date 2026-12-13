@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart'
     show readerEngineOf;
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
+    show PageKey;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/reader_fixture.dart';
@@ -72,21 +74,38 @@ void main() {
       DocumentPosition(2, 70, 50),
       DocumentPosition(0, 60, 10),
     ]) {
-      unawaited(controller.goTo(target));
-      await frames(100);
-      expect(tester.binding.hasScheduledFrame, isTrue);
-      final sliver = tester.allRenderObjects
-          .whereType<RenderGalleyScrollSliver>()
-          .single;
-      final visible = sliver.visibleStrips;
-      // Controle: o salto caiu no meio de uma faixa (duas na tela).
-      expect(visible, hasLength(2), reason: '$target');
-      expect(visible.first.spine, target.spineIndex);
-      final missing = [
-        for (final k in visible)
+      var jumped = false;
+      unawaited(controller.goTo(target).whenComplete(() => jumped = true));
+      RenderGalleyScrollSliver sliver() =>
+          tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+      List<PageKey> missing() => [
+        for (final k in sliver().visibleStrips)
           if (engine.pages!.snapshotOf(k) == null) k,
       ];
-      expect(missing, isEmpty, reason: '$target');
+      // O salto termina e a vista relata as duas faixas (o worker anda no
+      // tempo real: sob carga, leva um número variável de quadros).
+      bool reported() {
+        final visible = sliver().visibleStrips;
+        return jumped &&
+            visible.length == 2 &&
+            visible.first.spine == target.spineIndex &&
+            engine.session!.currentPage == visible.first &&
+            engine.session!.mountedPages.contains(visible.last);
+      }
+
+      for (var i = 0; i < 1000 && !reported(); i++) {
+        await frames(1);
+      }
+      // Controle: o salto caiu no meio de uma faixa (duas na tela).
+      expect(reported(), isTrue, reason: '$target');
+      // Com o quadro sempre pedido, o ocioso não roda: só a montagem
+      // urgente pinta a faixa de baixo.
+      for (var i = 0; i < 1000 && missing().isNotEmpty; i++) {
+        await frames(1);
+        expect(tester.binding.hasScheduledFrame, isTrue);
+      }
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      expect(missing(), isEmpty, reason: '$target');
     }
 
     await tester.pumpWidget(const SizedBox.shrink());
