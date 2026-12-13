@@ -347,6 +347,274 @@ void main() {
     });
   });
 
+  group('#42: faixas visíveis da rolagem depois de um salto', () {
+    /// Salta para [target] só com fatias urgentes (as ociosas — vizinhas,
+    /// paginação do resto — ficam esperando, como com um app animando).
+    Future<void> jumpUrgent(
+      ControllerHarness h,
+      Future<void> Function() action,
+    ) async {
+      var done = false;
+      final f = action().whenComplete(() => done = true);
+      for (var i = 0; i < 2000 && !done; i++) {
+        await h.settle();
+        await h.driver.urgentOnly();
+      }
+      await f;
+      await h.settle();
+    }
+
+    /// Fatias urgentes até não haver mais, com os avisos entregues.
+    Future<void> urgentSettle(ControllerHarness h) async {
+      for (var i = 0; i < 20; i++) {
+        await h.settle();
+        await h.driver.urgentOnly();
+      }
+      await h.settle();
+    }
+
+    test('salto para o meio: a 2ª faixa visível é montada como urgente '
+        '(sem fatia ociosa)', () async {
+      final book = await _book(lines: 300);
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      final g = session.generation;
+      final first = paginator.index.firstPageOfChapter(1);
+      final target = paginator.positionOf(first + 5);
+      await jumpUrgent(h, () => h.controller.goTo(target));
+      final key = PageKey(1, 5, g);
+      final below = PageKey(1, 6, g);
+      expect(h.currentPage, key);
+      // Controle: a vizinha de baixo ainda não foi montada (só urgentes).
+      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // A vista informa as duas faixas visíveis (topo no meio da 1ª).
+      session.focusScroll(
+        target,
+        [key, below],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      expect(session.mountedPages, containsAllInOrder([key, below]));
+      expect(h.engine.pages!.snapshotOf(key), isNotNull);
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
+      // A seguinte fora da tela continua ociosa (sem custo urgente a mais).
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 7, g)), isNull);
+    });
+
+    test('salto para o começo da seção: uma faixa só, a seguinte fica '
+        'ociosa', () async {
+      final book = await _book(lines: 300);
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final g = session.generation;
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      await jumpUrgent(h, () => h.controller.goTo(target));
+      final key = PageKey(1, 0, g);
+      expect(h.currentPage, key);
+      session.focusScroll(
+        target,
+        [key],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      expect(h.engine.pages!.snapshotOf(key), isNotNull);
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 1, g)), isNull);
+      // Controle: com o ocioso, a vizinha chega.
+      await h.drain();
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 1, g)), isNotNull);
+    });
+
+    test('rolagem do usuário depois do salto: a vista acompanha as faixas '
+        'informadas', () async {
+      final book = await _book(lines: 300);
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      final g = session.generation;
+      final first = paginator.index.firstPageOfChapter(1);
+      final target = paginator.positionOf(first + 5);
+      await jumpUrgent(h, () => h.controller.goTo(target));
+      session.focusScroll(
+        target,
+        [PageKey(1, 5, g), PageKey(1, 6, g)],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      final n = h.pageChanges.length;
+      // O usuário rola: a 2ª faixa passa ao topo e a 3ª aparece embaixo.
+      session.focusScroll(
+        paginator.positionOf(first + 6),
+        [PageKey(1, 6, g), PageKey(1, 7, g)],
+        origin: PageChangeOrigin.gesture,
+        moved: true,
+      );
+      await urgentSettle(h);
+      expect(h.currentPage, PageKey(1, 6, g));
+      expect(h.pageChanges, hasLength(n + 1));
+      expect(h.pageChanges.last.origin, PageChangeOrigin.gesture);
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 7, g)), isNotNull);
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 8, g)), isNull);
+      expect(
+        session.mountedPages,
+        containsAllInOrder([PageKey(1, 6, g), PageKey(1, 7, g)]),
+      );
+    });
+
+    test('reconfiguração depois do salto: a vista de duas faixas da geração '
+        'antiga não fica', () async {
+      final book = await _book(lines: 300);
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      final g = session.generation;
+      final first = paginator.index.firstPageOfChapter(1);
+      final target = paginator.positionOf(first + 5);
+      await jumpUrgent(h, () => h.controller.goTo(target));
+      session.focusScroll(
+        target,
+        [PageKey(1, 5, g), PageKey(1, 6, g)],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      );
+      for (var i = 0; i < 2000 && h.currentPage!.generation == g; i++) {
+        await h.settle();
+        await h.driver.urgentOnly();
+      }
+      await urgentSettle(h);
+      final key = h.currentPage!;
+      expect(key.generation, g + 1);
+      expect(key.spine, 1);
+      expect(h.state.status, isA<ReaderReady>());
+      expect(session.mountedPages, isNotEmpty);
+      expect(session.mountedPages.every((k) => k.generation == g + 1), isTrue);
+      expect(session.mountedPages, isNot(contains(PageKey(1, 6, g))));
+      // A vista nova informa duas faixas: as duas são urgentes.
+      final below = PageKey(key.spine, key.local + 1, key.generation);
+      expect(h.engine.pages!.snapshotOf(below), isNull);
+      session.focusScroll(
+        h.state.position!,
+        [key, below],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
+    });
+
+    test('salto perto do fim da seção: a 2ª faixa visível, do capítulo '
+        'seguinte, é montada', () async {
+      final book = await _book(lines: 300);
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      final g = session.generation;
+      final last = paginator.index.pageCountOf(1) - 1;
+      final first = paginator.index.firstPageOfChapter(1);
+      final target = paginator.positionOf(first + last);
+      await jumpUrgent(h, () => h.controller.goTo(target));
+      final key = PageKey(1, last, g);
+      final below = PageKey(2, 0, g);
+      expect(h.currentPage, key);
+      // Controle: a 1ª do capítulo seguinte ainda é só vizinha.
+      expect(h.engine.pages!.snapshotOf(below), isNull);
+      session.focusScroll(
+        target,
+        [key, below],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      expect(h.currentPage, key);
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
+      expect(h.engine.pages!.snapshotOf(PageKey(2, 1, g)), isNull);
+    });
+
+    test('rolagem → paginado com a vista de duas faixas: nenhuma faixa '
+        'velha fica', () async {
+      final book = await _book(lines: 300);
+      final h = _harness(layout: const GalleyLayout(mode: ReadingMode.scroll));
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      final g = session.generation;
+      final first = paginator.index.firstPageOfChapter(1);
+      final target = paginator.positionOf(first + 5);
+      await jumpUrgent(h, () => h.controller.goTo(target));
+      session.focusScroll(
+        target,
+        [PageKey(1, 5, g), PageKey(1, 6, g)],
+        origin: PageChangeOrigin.program,
+        moved: false,
+      );
+      await urgentSettle(h);
+      h.controller.layout = const GalleyLayout();
+      for (var i = 0; i < 2000 && h.currentPage!.generation == g; i++) {
+        await h.settle();
+        await h.driver.urgentOnly();
+      }
+      await urgentSettle(h);
+      final key = h.currentPage!;
+      expect(key.generation, greaterThan(g));
+      expect(h.state.status, isA<ReaderReady>());
+      final mounted = session.mountedPages;
+      expect(mounted.every((k) => k.generation == key.generation), isTrue);
+      // Paginado: a vista é só a página; as outras são vizinhas ociosas.
+      expect(mounted, contains(key));
+      expect(mounted.length, lessThanOrEqualTo(3));
+      final next = PageKey(key.spine, key.local + 1, key.generation);
+      expect(mounted, contains(next));
+      expect(h.engine.pages!.snapshotOf(key), isNotNull);
+      expect(h.engine.pages!.snapshotOf(next), isNull);
+      await h.drain();
+      expect(h.engine.pages!.snapshotOf(next), isNotNull);
+    });
+
+    test('paginado: a página seguinte continua vizinha ociosa', () async {
+      final book = await _book(lines: 300);
+      final h = _harness();
+      await h.openReady(book);
+      await h.drain();
+      final session = h.engine.session!;
+      final paginator = readerPaginatorOf(h.controller)!;
+      final g = session.generation;
+      final first = paginator.index.firstPageOfChapter(1);
+      await jumpUrgent(
+        h,
+        () => h.controller.goTo(paginator.positionOf(first + 5)),
+      );
+      await urgentSettle(h);
+      expect(h.currentPage, PageKey(1, 5, g));
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 5, g)), isNotNull);
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 6, g)), isNull);
+      expect(session.mountedPages, [
+        PageKey(1, 4, g),
+        PageKey(1, 5, g),
+        PageKey(1, 6, g),
+      ]);
+      await h.drain();
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 6, g)), isNotNull);
+    });
+  });
+
   group('Fix round 1', () {
     test('goTo + next antes de pronto: vale o goTo e mais uma', () async {
       final book = await _book(chapters: 4);

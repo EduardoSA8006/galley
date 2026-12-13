@@ -1969,6 +1969,16 @@ final class ReaderSession {
 
   void _refreshView() {
     final current = _current!;
+    // Rolagem: a vista são as faixas que [focusScroll] informou como
+    // visíveis (podem ser duas, num topo no meio da faixa). Reduzi-la a
+    // [current] rebaixaria a de baixo a vizinha ociosa, que não é montada
+    // enquanto há quadro pedido: o resto da tela ficaria em branco (#42).
+    if (_paginator.config.mode == ReadingMode.scroll &&
+        _view.isNotEmpty &&
+        _view.first == current) {
+      _refreshNeighbors();
+      return;
+    }
     final view = _viewKeys(current);
     if (view != null && !_sameList(view, _view)) _view = view;
     _refreshNeighbors();
