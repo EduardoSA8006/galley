@@ -1267,10 +1267,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       keys = [near];
     }
     final interaction = _program || _userMoved || _scrolling;
-    // Relayout sem interação (um capítulo vizinho ficando exato, a área
-    // mudando antes do reconfigure) com um pedido do app esperando: o
-    // topo não é um pedido real, e informá-lo cancelaria o `goTo`.
-    if (!interaction && session.hasPendingRequest) return;
+    // Com um pedido do app esperando, só a rolagem do usuário informa o
+    // topo (o usuário vence): um relayout sem interação (um capítulo
+    // vizinho ficando exato, a área mudando antes do reconfigure) ou o
+    // salto de um pedido anterior (o da abertura, feito depois de o app
+    // pedir outro, #41) não é um topo real, e informá-lo cancelaria o
+    // `goTo`. O salto descartado não conta: o pedido novo arma o dele.
+    if (!(_userMoved || _scrolling) && session.hasPendingRequest) {
+      _program = false;
+      return;
+    }
     final origin = _program
         ? PageChangeOrigin.program
         : _accessibility
