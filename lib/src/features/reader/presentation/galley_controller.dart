@@ -15,6 +15,7 @@ import 'package:galley/src/core/diagnostics/limited_diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
+import 'package:galley/src/features/container/domain/spine_content.dart';
 import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
@@ -598,6 +599,7 @@ class GalleyController extends ChangeNotifier
       scheduler: scheduler,
       pages: store,
       spine: book.spine.items,
+      manifest: book.manifest,
       toc: book.navigation.toc,
       onStateChanged: () => _onSessionState(token),
       onViewChanged: _engine.viewChanged,
@@ -1408,8 +1410,11 @@ class GalleyController extends ChangeNotifier
     final token = ++_navigation;
     return _withBook((b) async {
       final items = b.book.spine.items;
-      final spine = items.indexWhere((s) => s.item.path == entry.path);
-      if (spine < 0) return;
+      final path = entry.path;
+      final spine = path == null
+          ? null
+          : spineIndexByPath(items, b.book.manifest)[path];
+      if (spine == null) return;
       var node = 0;
       final fragment = entry.fragment;
       if (fragment != null && fragment.isNotEmpty) {

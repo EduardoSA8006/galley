@@ -18,6 +18,7 @@ import 'package:galley/src/features/container/data/epub_origin.dart';
 import 'package:galley/src/features/container/data/text/decode_text.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/container/domain/models/manifest.dart';
+import 'package:galley/src/features/container/domain/spine_content.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
@@ -64,30 +65,6 @@ const int kRetainedMatchedChapters = 8;
 /// sob demanda (`reading.textCacheLimited`); um normalizado que não cabe
 /// não é guardado (em silêncio) e é refeito a cada busca.
 const int kSearchTextCacheBytes = 32 << 20;
-
-/// Media types de documento que o SP3 lê.
-const Set<String> _documentTypes = {
-  'application/xhtml+xml',
-  'text/html',
-  'image/svg+xml',
-};
-
-/// Media types (lowercase, with the common aliases) of the images that a
-/// spine item with no document in its fallback chain shows as a page with
-/// just the image (#34).
-const Set<String> _spineImageTypes = {
-  'image/jpeg',
-  'image/jpg',
-  'image/pjpeg',
-  'image/png',
-  'image/x-png',
-  'image/gif',
-  'image/webp',
-};
-
-/// What a spine item shows: the manifest [item] read as the chapter and
-/// whether it is an [image] (a document is made around it).
-typedef _SpineContent = ({ManifestItem item, bool image});
 
 /// Reabre o livro de [origin] com os limites da abertura original. Os
 /// diagnósticos da reabertura não vão para lugar nenhum (o raiz já
@@ -924,42 +901,14 @@ final class ChapterPipeline {
 
   /// The spine item of [path]: the item itself or, for a path outside the
   /// spine, the item that reads it as its fallback document.
-  int? _spineOf(String path) => (_spineOfPath ??= () {
-    final items = _book.spine.items;
-    final out = <String, int>{
-      for (final (i, item) in items.indexed) item.item.path: i,
-    };
-    for (final (i, item) in items.indexed) {
-      final content = _contentOf(item.item);
-      if (content != null && !content.image) {
-        out.putIfAbsent(content.item.path, () => i);
-      }
-    }
-    return out;
-  }())[path];
+  int? _spineOf(String path) => (_spineOfPath ??= spineIndexByPath(
+    _book.spine.items,
+    _book.manifest,
+  ))[path];
 
-  /// What the spine [item] shows: the item itself when it is a document;
-  /// otherwise the first document of its manifest fallback chain (EPUB 3.3
-  /// "Manifest fallbacks"), or, with none, the first image of the chain;
-  /// `null` when the chain has neither. A cycle or a `fallback` to an id
-  /// missing from the manifest ends the chain.
-  _SpineContent? _contentOf(ManifestItem item) {
-    final manifest = _book.manifest;
-    final seen = <String>{};
-    ManifestItem? image;
-    for (
-      ManifestItem? i = item;
-      i != null && seen.add(i.id);
-      i = i.fallbackId == null ? null : manifest[i.fallbackId]
-    ) {
-      if (_documentTypes.contains(i.mediaType)) return (item: i, image: false);
-      if (image == null &&
-          _spineImageTypes.contains(i.mediaType.trim().toLowerCase())) {
-        image = i;
-      }
-    }
-    return image == null ? null : (item: image, image: true);
-  }
+  /// What the spine [item] shows (see [spineContentOf]).
+  SpineContent? _contentOf(ManifestItem item) =>
+      spineContentOf(item, _book.manifest);
 
   bool _isNavTarget(String path, String id) {
     final targets = _navTargets ??= () {
@@ -1255,7 +1204,7 @@ final class ChapterPipeline {
       document = parseDocumentBytes(
         await _book.resource(content.item.path),
         path: content.item.path,
-        mediaType: content.item.mediaType,
+        mediaType: normalizeMediaType(content.item.mediaType),
       );
     }
     if (content != null) document.diagnostics.forEach(_sink.report);

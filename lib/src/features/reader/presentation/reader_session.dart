@@ -16,7 +16,9 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
+import 'package:galley/src/features/container/domain/models/manifest.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart';
+import 'package:galley/src/features/container/domain/spine_content.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -216,6 +218,7 @@ final class ReaderSession {
     required LayoutScheduler scheduler,
     required PageStore pages,
     required List<SpineItem> spine,
+    Map<String, ManifestItem> manifest = const {},
     List<NavPoint> toc = const [],
     this._onStateChanged,
     this._onViewChanged,
@@ -230,7 +233,8 @@ final class ReaderSession {
        _pages = pages,
        _spine = spine,
        _hrefs = [for (final s in spine) s.item.path],
-       _toc = _deepestTocEntries(spine, toc),
+       _spineOfPath = spineIndexByPath(spine, manifest),
+       _toc = _deepestTocEntries(spineIndexByPath(spine, manifest), toc),
        _sink = sink ?? const NullDiagnosticSink() {
     _subscriptions = [
       scheduler.changes.listen((_) => _evaluate()),
@@ -315,6 +319,9 @@ final class ReaderSession {
   final PageStore _pages;
   final List<SpineItem> _spine;
   final List<String> _hrefs;
+
+  /// The spine item of each path (with the fallback documents, #34).
+  final Map<String, int> _spineOfPath;
   final Map<int, NavPoint> _toc;
   final void Function()? _onStateChanged;
   final void Function()? _onViewChanged;
@@ -1165,7 +1172,7 @@ final class ReaderSession {
       case LinkKind.internal:
         final path = entry.targetPath;
         if (_chapters == null || path == null) return false;
-        if (!_hrefs.contains(path)) {
+        if (!_spineOfPath.containsKey(path)) {
           // Alvo fora do spine: o toque segue (marcação, bordas, `onTap`).
           final href = '$path#${entry.targetId ?? ''}';
           if (_missingTargets.add(href)) {
@@ -1265,7 +1272,7 @@ final class ReaderSession {
   }
 
   Future<void> _emitInternalLink(_NoteAsk ask) async {
-    final spine = _hrefs.indexOf(ask.entry.targetPath!);
+    final spine = _spineOfPath[ask.entry.targetPath!] ?? -1;
     // Alvo fora do spine (o worker já avisou): nada a oferecer ao app.
     if (spine < 0) return;
     var node = 0;
@@ -2182,12 +2189,9 @@ final class ReaderSession {
 
   /// A entrada mais funda do sumário de cada item do spine (pelo `path`).
   static Map<int, NavPoint> _deepestTocEntries(
-    List<SpineItem> spine,
+    Map<String, int> byPath,
     List<NavPoint> toc,
   ) {
-    final byPath = <String, int>{
-      for (var i = 0; i < spine.length; i++) spine[i].item.path: i,
-    };
     final out = <int, NavPoint>{};
     final depth = <int, int>{};
     void visit(List<NavPoint> points, int level) {
