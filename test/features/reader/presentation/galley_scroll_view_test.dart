@@ -1314,6 +1314,66 @@ void main() {
       await _close(tester, h);
     });
 
+    testWidgets('salto velho descartado e pedido terminado sem salto novo: '
+        'a rolagem seguinte é gesto e assenta (gesture)', (tester) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _openBeforeFirstFrame(tester, book);
+      final opened = h.state.position!;
+      // Pendente (capítulo 3 por paginar): o 1º quadro descarta o salto
+      // da abertura.
+      var done = false;
+      h.controller.goToSpine(3).whenComplete(() => done = true);
+      await tester.pump();
+      expect(h.engine.session!.hasPendingRequest, isTrue);
+      // O app volta à posição já na tela: o pedido termina na hora, sem
+      // trocar a página nem a âncora, e a vista não arma salto novo.
+      final changes = h.pageChanges.length;
+      h.controller.goTo(opened).whenComplete(() => done = true);
+      expect(h.engine.session!.hasPendingRequest, isFalse);
+      // O topo seguinte é da rolagem do usuário, não do salto descartado.
+      _position(tester).jumpTo(900);
+      await _frames(tester, h, urgentOnly: true);
+      expect(done, isTrue);
+      await _rest(tester, h);
+      expect(
+        h.pageChanges.skip(changes).map((e) => e.origin),
+        everyElement(PageChangeOrigin.gesture),
+      );
+      expect(h.pageChanges.length, greaterThan(changes), reason: 'trocou');
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.gesture);
+      expect(h.settles.single.position, h.state.position);
+      await _close(tester, h);
+    });
+
+    testWidgets('repaginação pedida antes do 1º quadro: fica na abertura, '
+        '0 PositionSettled; rolar depois assenta (gesture)', (tester) async {
+      final book = await _book(tester, chapters: 4);
+      final h = await _openBeforeFirstFrame(tester, book);
+      final generation = _gen(h);
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.3),
+      );
+      await h.drain();
+      await _frames(tester, h);
+      await _frames(tester, h);
+      expect(_gen(h), isNot(generation), reason: 'repaginou');
+      expect(h.state.isRepaginating, isFalse);
+      expect(h.state.position!.spineIndex, 0);
+      expect(
+        h.pageChanges.where((e) => e.origin == PageChangeOrigin.gesture),
+        isEmpty,
+      );
+      await _rest(tester, h);
+      expect(h.settles, isEmpty);
+      // Controle: rolar depois da repaginação emite.
+      await _jump(tester, h, 900);
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.gesture);
+      await _close(tester, h);
+    });
+
     testWidgets('a rolagem do usuário continua cancelando o pedido pendente', (
       tester,
     ) async {
