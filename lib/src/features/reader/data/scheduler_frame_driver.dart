@@ -10,7 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
 /// Fatias urgentes depois de cada quadro (`addPostFrameCallback` +
-/// `scheduleFrame`, uma por quadro) e ociosas por um `Timer.run` próprio,
+/// `scheduleFrame`, uma por quadro) e ociosas por um `Timer(Duration.zero, …)` próprio,
 /// sem pedir quadro, só com o binding destravado, sem quadro pedido e com a
 /// `schedulingStrategy` dele aceitando `Priority.idle`.
 ///
@@ -44,6 +44,10 @@ final class SchedulerFrameDriver implements FrameDriver {
 
   /// A nova tentativa de uma ociosa adiada por [kIdleRetry].
   Timer? _retry;
+
+  /// O timer de tempo zero que dispara a ociosa; guardado para o [cancel]
+  /// não deixá-lo pendente.
+  Timer? _task;
 
   /// Espera de uma ociosa com o binding travado, ou recusada pela
   /// `schedulingStrategy` sem quadro a esperar (estratégia do app, ou
@@ -90,6 +94,8 @@ final class SchedulerFrameDriver implements FrameDriver {
     _taskRequested = false;
     _retry?.cancel();
     _retry = null;
+    _task?.cancel();
+    _task = null;
   }
 
   /// Agenda a próxima fatia (urgente antes), se nenhuma está rodando nem
@@ -107,7 +113,10 @@ final class SchedulerFrameDriver implements FrameDriver {
       if (_taskRequested) return;
       _taskRequested = true;
       final generation = _generation;
-      Timer.run(() => _onIdle(generation));
+      _task = Timer(Duration.zero, () {
+        _task = null;
+        _onIdle(generation);
+      });
     }
   }
 

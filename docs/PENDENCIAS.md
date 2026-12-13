@@ -1637,6 +1637,17 @@ Annotation, `@experimental`) feitos.
   1.0. Reabrir só se o readlivra pedir; a versão mínima recebe o
   `Stream<ReaderEvent>`, sem observador de ciclo de vida e sem tick.
 
+### #42
+
+- **Faixa de baixo em branco por 1–2 quadros depois de um salto na
+  rolagem:** o `_commit` monta como urgente só a faixa do destino; a de
+  baixo continua vizinha ociosa até o primeiro relatório da vista
+  (`focusScroll`), que vem depois do quadro. Com a correção, ela vira
+  urgente nesse relatório e não é mais rebaixada, mas até ele a tela mostra
+  só o fundo embaixo. Ideia: no `_commit`, na rolagem, montar `key+1` (ou a
+  primeira página do capítulo seguinte) como urgente quando a linha de
+  destino não está no topo da faixa.
+
 ## Landing page (2026-12-09)
 
 Itens da landing (`tool/site/landing/`, gerador em `tool/site/`) que ficaram de
