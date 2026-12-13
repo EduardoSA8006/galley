@@ -16,6 +16,7 @@ import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
+import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 
 import '../../../support/controller_harness.dart';
@@ -139,7 +140,93 @@ Future<NotesBook> _outsideSpine() => notesBook({
       '<p>Veja <a href="fora.xhtml#x" id="fora">lá fora</a> agora.</p>',
 });
 
+/// Imagem no spine com `fallback` para um XHTML (#34): a nota interna do
+/// fallback (capítulo 0) e um link e uma entrada de sumário de outro
+/// capítulo (1) para ele.
+Future<NotesBook> _fallbackNotes() => notesBook(
+  {
+    'ilustra.xhtml':
+        '<h1>Ilustração</h1>'
+        '<p>O rio<a epub:type="noteref" href="#n1" id="r1">1</a> corria.</p>'
+        '<h2 id="s3">Seção três</h2><p>Texto da seção.</p>'
+        '<aside epub:type="footnote" id="n1"><p>1. Uma nota.</p></aside>',
+    'cap2.xhtml':
+        '<h1>Capítulo 2</h1>'
+        '<p>Veja <a href="ilustra.xhtml#s3" id="go">a seção</a> lá.</p>',
+  },
+  asFallback: {'ilustra.xhtml'},
+);
+
 void main() {
+  group('documento de fallback de imagem no spine (#34)', () {
+    List<String> missing(_Rig r) => [
+      for (final d in r.h.diagnostics(DiagnosticCodes.readingLinkTargetMissing))
+        d.message,
+    ];
+
+    testWidgets('nota interna do fallback → NoteTapped, sem diagnóstico', (
+      tester,
+    ) async {
+      final r = await _open(tester, _fallbackNotes);
+      await tester.tapAt(r.linkCenter(0, 'r1'));
+      await r.settle();
+      final note = r.events<NoteTapped>().single.note;
+      expect(note.target, DocumentPosition(0, r.byId(0, 'n1'), 0));
+      expect(note.target.href, notesPath('ilustra.xhtml.png'));
+      expect(missing(r), isEmpty);
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('link de outro capítulo para o fallback → InternalLinkTapped '
+        'no spine da imagem', (tester) async {
+      final r = await _open(tester, _fallbackNotes);
+      await r.h.run(
+        () => r.c.goToTocEntry(
+          NavPoint(label: '', path: notesPath('cap2.xhtml')),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await r.settle();
+      expect(r.h.currentPage!.spine, 1);
+      await tester.tapAt(r.linkCenter(1, 'go'));
+      await r.settle();
+      final node = await r.h.source.nodeOfId(0, 's3');
+      final link = r.events<InternalLinkTapped>().single;
+      expect(link.target, DocumentPosition(0, node!, 0));
+      expect(link.target.href, notesPath('ilustra.xhtml.png'));
+      expect(missing(r), isEmpty);
+      expect(r.taps, isEmpty);
+      await r.close();
+    });
+
+    testWidgets('sumário apontando para o fallback, com e sem fragmento', (
+      tester,
+    ) async {
+      final r = await _open(tester, _fallbackNotes);
+      Future<void> go(String path, [String? fragment]) => r.h.run(
+        () => r.c.goToTocEntry(
+          NavPoint(label: '', path: path, fragment: fragment),
+        ),
+      );
+      // Controle positivo: o caminho do capítulo 1 leva a ele.
+      await go(notesPath('cap2.xhtml'));
+      expect(r.h.currentPage!.spine, 1);
+      await go(notesPath('ilustra.xhtml'));
+      expect(r.h.currentPage!.spine, 0);
+      await go(notesPath('cap2.xhtml'));
+      await go(notesPath('ilustra.xhtml'), 's3');
+      expect(r.h.currentPage!.spine, 0);
+      final node = await r.h.source.nodeOfId(0, 's3');
+      expect(
+        readerPaginatorOf(r.c)!.pageOf(DocumentPosition(0, node!, 0)),
+        r.h.globalPage,
+      );
+      expect(missing(r), isEmpty);
+      await r.close();
+    });
+  });
+
   testWidgets('(a) chamada semântica: NoteTapped depois da resposta, com '
       'o aside como alvo; o toque é consumido no quadro dele', (tester) async {
     final r = await _open(tester, notesSemanticAside);
