@@ -34,6 +34,29 @@ Future<EpubBook> _book() => EpubBook.fromBytes(
   }),
 );
 
+/// Livro de capítulos com os corpos [bodies] (XHTML do `<body>`).
+Future<EpubBook> _bookOf(List<String> bodies) => EpubBook.fromBytes(
+  buildEpub({
+    for (var i = 0; i < bodies.length; i++)
+      'OEBPS/ch$i.xhtml':
+          '<?xml version="1.0" encoding="UTF-8"?>'
+          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c$i'
+          '</title></head><body>${bodies[i]}</body></html>',
+    'OEBPS/content.opf': opf3(
+      manifest: [
+        for (var i = 0; i < bodies.length; i++)
+          '<item id="c$i" href="ch$i.xhtml" '
+              'media-type="application/xhtml+xml"/>',
+      ].join(),
+      spine: [for (var i = 0; i < bodies.length; i++) '<itemref idref="c$i"/>']
+          .join(),
+    ),
+  }),
+);
+
+/// Corpo curto: 3 parágrafos de uma linha.
+String _short(int i) => [for (var k = 0; k < 3; k++) '<p>p $i $k</p>'].join();
+
 void main() {
   testWidgets('abre, navega, reconfigura e salva a posição', (tester) async {
     final book = (await tester.runAsync(_book))!;
@@ -792,5 +815,156 @@ void main() {
       isNull,
     );
     expect(AnchorStatus.values, hasLength(4));
+  });
+
+  group('#37: layoutComplete depois de o livro inteiro ser paginado', () {
+    /// Abre [bodies] num `GalleyReader` de [size] e devolve o controller e
+    /// os estados publicados; [until] anda worker e quadros.
+    Future<
+      ({
+        GalleyController controller,
+        List<ReaderState> states,
+        List<ReaderEvent> events,
+        Future<void> Function(bool Function()) until,
+        Future<void> Function(Size) resize,
+        Future<void> Function() close,
+      })
+    >
+    open(WidgetTester tester, List<String> bodies) async {
+      final book = (await tester.runAsync(() => _bookOf(bodies)))!;
+      final controller = GalleyController();
+      final states = <ReaderState>[];
+      controller.addListener(() => states.add(controller.value));
+      final events = <ReaderEvent>[];
+      final sub = controller.events.listen(events.add);
+      // Fecha dentro do teste: o driver de quadros não deixa timer
+      // pendente.
+      Future<void> close() async {
+        // O future do cancel trava sob o tempo falso (ver a busca abaixo).
+        unawaited(sub.cancel());
+        await tester.pumpWidget(const SizedBox());
+        controller.dispose();
+        await tester.runAsync(book.close);
+        await tester.pump(Duration.zero);
+      }
+
+      Future<void> resize(Size size) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox.fromSize(
+              size: size,
+              child: GalleyReader(controller: controller),
+            ),
+          ),
+        ),
+      );
+      await resize(const Size(400, 600));
+      Future<void> until(bool Function() done) async {
+        for (var i = 0; i < 400 && !done(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(done(), isTrue, reason: '${controller.value}');
+      }
+
+      final opening = controller.open(book);
+      await until(() => controller.value.status is ReaderReady);
+      await tester.runAsync(() => opening);
+      return (
+        controller: controller,
+        states: states,
+        events: events,
+        until: until,
+        resize: resize,
+        close: close,
+      );
+    }
+
+    void expectComplete(ReaderState s) {
+      expect(s.layoutComplete, isTrue);
+      expect(s.pageIsEstimate, isFalse);
+      expect(s.isRepaginating, isFalse);
+    }
+
+    testWidgets('capítulos curtos: fica completo; sem eventos de página a '
+        'mais', (tester) async {
+      final r = await open(tester, [_short(0), _short(1), _short(2)]);
+      await r.until(() => r.controller.value.layoutComplete);
+      expectComplete(r.controller.value);
+      expect(r.controller.value.estimatedTotalPages, 3);
+      final pages = r.events.whereType<PageChanged>().length;
+      final settled = r.events.whereType<PositionSettled>().length;
+      final states = r.states.length;
+      // Mais quadros sem trabalho: nada muda.
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(r.states, hasLength(states));
+      expect(r.events.whereType<PageChanged>(), hasLength(pages));
+      expect(r.events.whereType<PositionSettled>(), hasLength(settled));
+      // Controle positivo: virar a página publica e emite.
+      unawaited(r.controller.next());
+      await r.until(
+        () =>
+            r.controller.value.page == 2 &&
+            r.events.whereType<PageChanged>().length > pages,
+      );
+      expect(r.events.whereType<PageChanged>(), hasLength(pages + 1));
+      expectComplete(r.controller.value);
+      await r.close();
+    });
+
+    testWidgets('livro de um capítulo curto', (tester) async {
+      final r = await open(tester, [_short(0)]);
+      await r.until(() => r.controller.value.layoutComplete);
+      expectComplete(r.controller.value);
+      expect(r.controller.value.estimatedTotalPages, 1);
+      await r.close();
+    });
+
+    testWidgets('último capítulo longo', (tester) async {
+      final r = await open(tester, [
+        _short(0),
+        _short(1),
+        [
+          for (var k = 0; k < 40; k++)
+            '<p>${List.filled(40, 'palavra').join(' ')}</p>',
+        ].join(),
+      ]);
+      await r.until(() => r.controller.value.layoutComplete);
+      expectComplete(r.controller.value);
+      expect(r.controller.value.estimatedTotalPages, greaterThan(4));
+      await r.close();
+    });
+
+    testWidgets('reconfiguração (fonte, tamanho, modo): volta a false e '
+        'depois true', (tester) async {
+      final r = await open(tester, [_short(0), _short(1), _short(2)]);
+      await r.until(() => r.controller.value.layoutComplete);
+      for (final change in <Future<void> Function()>[
+        () async => r.controller.preferences = const ReaderPreferences(
+          fontSize: Preference(1.4),
+        ),
+        () => r.resize(const Size(360, 560)),
+        () async =>
+            r.controller.layout = const GalleyLayout(mode: ReadingMode.scroll),
+      ]) {
+        final from = r.states.length;
+        await change();
+        await r.until(
+          () =>
+              r.states.skip(from).any((s) => !s.layoutComplete) &&
+              r.controller.value.layoutComplete,
+        );
+        expectComplete(r.controller.value);
+      }
+      await r.close();
+    });
   });
 }
