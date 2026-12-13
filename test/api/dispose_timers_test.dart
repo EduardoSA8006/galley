@@ -29,6 +29,9 @@ void main() {
         () => readerBook(chapters: chapters),
       ))!;
       final controller = GalleyController();
+      // O dispose do controller também acontece no fim do corpo: até o Flutter
+      // 3.47 o flutter_test confere os timers antes dos `addTearDown`; a partir
+      // do 3.50, depois deles. No corpo vale nas duas versões.
       addTearDown(() async {
         controller.dispose();
         await tester.runAsync(book.close);
@@ -46,6 +49,8 @@ void main() {
         await _pumpUntil(tester, () => controller.value.page == i + 1);
       }
       expect(controller.value.status, isA<ReaderReady>());
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
     });
   }
 }
