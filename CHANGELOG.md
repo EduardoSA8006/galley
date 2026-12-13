@@ -6,6 +6,7 @@
 * A position saved in 0.2.0 in one of these chapters keeps its chapter, but the exact point inside it may change: the chapter was empty before and now has the image or the fallback document; it opens at the start of the chapter (#34).
 * Fixed `ReaderState.layoutComplete` staying `false` (and `pageIsEstimate` `true`) after the whole book was paginated, when the last chapter finished in a layout step that added no page (#37).
 * Fixed a pending idle-slice timer left behind by `GalleyController.dispose`, which made widget tests fail with "A Timer is still pending" after the controller was disposed. On Flutter 3.47 and earlier, `flutter_test` checks timers before `addTearDown` callbacks run, so dispose the controller in the test body (see the testing guide) (#36).
+* Fixed the rest of the screen staying blank in scroll mode after a jump to the middle of a section until the user scrolled: every strip on screen is now built as urgent work (#42).
 
 ## 0.2.0
 
