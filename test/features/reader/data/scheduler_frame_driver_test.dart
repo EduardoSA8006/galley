@@ -111,6 +111,52 @@ void main() {
     expect(runs, 0);
   });
 
+  // Sem `pump`/`idle` depois do `cancel`: drená-los escondia o timer da
+  // ociosa que sobrevivia ao cancel (#36).
+  testWidgets('cancel: a ociosa agendada não deixa timer pendente (#36)', (
+    tester,
+  ) async {
+    final driver = SchedulerFrameDriver();
+    var ran = false;
+    driver.idle((_) async {
+      ran = true;
+      return false;
+    });
+    driver.cancel();
+    expect(ran, isFalse);
+    // O teste só termina limpo se não restou timer (invariante do flutter_test).
+  });
+
+  testWidgets('cancel: a ociosa que cedeu ao quadro não roda depois (#36)', (
+    tester,
+  ) async {
+    final driver = SchedulerFrameDriver();
+    var ran = false;
+    // Um quadro pedido faz a ociosa ceder e esperar o pós-quadro.
+    SchedulerBinding.instance.scheduleFrame();
+    driver.idle((_) async {
+      ran = true;
+      return false;
+    });
+    await tester.idle();
+    expect(ran, isFalse);
+    driver.cancel();
+    await tester.pump();
+    await tester.idle();
+    expect(ran, isFalse);
+  });
+
+  testWidgets('idle depois de cancel agenda de novo (#36)', (tester) async {
+    final driver = SchedulerFrameDriver();
+    addTearDown(driver.cancel);
+    var runs = 0;
+    driver.idle((_) async => ++runs < 10);
+    driver.cancel();
+    driver.idle((_) async => ++runs < 3);
+    await tester.idle();
+    expect(runs, 3);
+  });
+
   test('budgetFor: taxas degeneradas caem em kFrameBudgetMicros', () {
     expect(SchedulerFrameDriver.budgetFor(120), 3333);
     expect(SchedulerFrameDriver.budgetFor(60), kFrameBudgetMicros);
