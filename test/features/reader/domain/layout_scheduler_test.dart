@@ -354,4 +354,127 @@ void main() {
     job.restart(recollectStats: false);
     expect(rig.changes, 3);
   });
+
+  group('#37: changes emite quando o livro fica completo', () {
+    /// Capítulos curtos (3 parágrafos de uma linha): a última página do
+    /// último capítulo deixa a janela do alvo pronta, e o `FlowEnd` dele
+    /// fica para o passo seguinte, que não acrescenta página.
+    String short(int spine) =>
+        [for (var i = 0; i < 3; i++) '<p>p $spine $i</p>'].join();
+
+    /// Liga em [rig] o registro de `paginator.complete` a cada emissão.
+    List<bool> record() {
+      final seen = <bool>[];
+      rig.scheduler.changes.listen((_) => seen.add(rig.paginator.complete));
+      return seen;
+    }
+
+    test('fatia ociosa que só termina o último capítulo: emite com o livro '
+        'completo', () async {
+      rig = await Rig.open(chapters: 3, body: short);
+      final seen = record();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.urgentOnly();
+      expect(rig.scheduler.targetReady, isTrue);
+      expect(rig.paginator.complete, isFalse, reason: 'o FlowEnd ficou');
+      final length = rig.paginator.index.length;
+      final before = seen.length;
+      expect(before, greaterThan(0), reason: 'controle: o alvo emitiu');
+      await rig.driver.idleOnly();
+      expect(rig.paginator.complete, isTrue);
+      expect(rig.paginator.index.length, length, reason: 'sem página nova');
+      expect(seen.skip(before), [true]);
+      // Nada mais a fazer: sem emissão repetida.
+      await rig.driver.drain();
+      expect(seen.length, before + 1);
+    });
+
+    test('foco que chega durante o passo urgente que termina o livro: emite '
+        'com o livro completo na mesma fatia', () async {
+      rig = await Rig.open(chapters: 3, body: short);
+      final seen = record();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.urgentOnly();
+      expect(rig.paginator.complete, isFalse, reason: 'o FlowEnd ficou');
+      final length = rig.paginator.index.length;
+      // Um foco novo (a mesma posição) e, antes do passo da fatia, outro
+      // (o trabalho urgente o pede): o passo roda numa geração velha.
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      var ran = false;
+      rig.scheduler.addUrgentWork((_) async {
+        if (!ran) rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+        ran = true;
+        return false;
+      });
+      final before = seen.length;
+      await rig.driver.pump();
+      expect(ran, isTrue);
+      expect(rig.driver.idleSlices, 0, reason: 'só a fatia urgente rodou');
+      expect(rig.paginator.complete, isTrue);
+      expect(rig.paginator.index.length, length, reason: 'sem página nova');
+      expect(seen.skip(before), contains(true));
+    });
+
+    test('livro de um capítulo curto: a última emissão vê o livro '
+        'completo', () async {
+      rig = await Rig.open(chapters: 1, body: short);
+      final seen = record();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      expect(rig.paginator.complete, isTrue);
+      expect(seen.last, isTrue, reason: '$seen');
+    });
+
+    test('rolagem contínua, capítulos curtos: a última emissão vê o livro '
+        'completo', () async {
+      rig = await Rig.open(
+        chapters: 3,
+        body: short,
+        config: const LayoutConfig(
+          viewportWidth: 448,
+          viewportHeight: 624,
+          mode: ReadingMode.scroll,
+        ),
+      );
+      final seen = record();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      expect(rig.paginator.complete, isTrue);
+      expect(seen.last, isTrue, reason: '$seen');
+    });
+
+    test('último capítulo longo: a última emissão vê o livro completo, '
+        'uma vez só', () async {
+      rig = await Rig.open(
+        chapters: 3,
+        body: (s) => s == 2
+            ? [for (var i = 0; i < 200; i++) '<p>linha $i</p>'].join()
+            : short(s),
+      );
+      final seen = record();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      expect(rig.paginator.complete, isTrue);
+      expect(rig.paginator.index.pageCountOf(2), greaterThan(1));
+      expect(seen.last, isTrue, reason: '$seen');
+      expect(seen.where((c) => c), hasLength(1), reason: '$seen');
+    });
+
+    test('livro completo: nova drenagem não emite; novo foco emite (com '
+        'complete)', () async {
+      rig = await Rig.open(chapters: 3, body: short);
+      final seen = record();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      final n = seen.length;
+      await rig.driver.drain();
+      await rig.driver.pump(frames: 3);
+      expect(seen, hasLength(n), reason: 'sem trabalho, sem emissão');
+      // Controle positivo: o canal ainda emite.
+      rig.scheduler.focus(const DocumentPosition(1, 0, 0));
+      await rig.driver.drain();
+      expect(seen.length, greaterThan(n));
+      expect(seen.skip(n).every((c) => c), isTrue);
+    });
+  });
 }
