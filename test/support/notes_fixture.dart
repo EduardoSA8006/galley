@@ -5,6 +5,7 @@ import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
 
 import 'epub_builder.dart';
+import 'metadata_fixtures.dart' show fakePng;
 
 /// Livro de notas feito à mão: o EPUB aberto e as árvores dos documentos.
 final class NotesBook {
@@ -38,10 +39,13 @@ String notesDocument(String body, {bool epub2 = false}) =>
     '<head><title>n</title></head><body>$body</body></html>';
 
 /// Monta e abre um livro com os documentos [bodies] (nome do arquivo →
-/// corpo), na ordem do spine; [epub2] usa OPF 2.0.
+/// corpo), na ordem do spine; [epub2] usa OPF 2.0. Um arquivo de
+/// [asFallback] fica só no manifest: no lugar dele, o spine tem uma imagem
+/// (`<arquivo>.png`) com `fallback` para ele (#34).
 Future<NotesBook> notesBook(
   Map<String, String> bodies, {
   bool epub2 = false,
+  Set<String> asFallback = const {},
 }) async {
   final manifest = StringBuffer();
   final spine = StringBuffer();
@@ -50,7 +54,15 @@ Future<NotesBook> notesBook(
     manifest.write(
       '<item id="d$i" href="$file" media-type="application/xhtml+xml"/>',
     );
-    spine.write('<itemref idref="d$i"/>');
+    if (asFallback.contains(file)) {
+      manifest.write(
+        '<item id="i$i" href="$file.png" media-type="image/png" '
+        'fallback="d$i"/>',
+      );
+      spine.write('<itemref idref="i$i"/>');
+    } else {
+      spine.write('<itemref idref="d$i"/>');
+    }
     i++;
   }
   final files = <String, Object>{
@@ -59,6 +71,7 @@ Future<NotesBook> notesBook(
         : opf3(manifest: '$manifest', spine: '$spine'),
     for (final MapEntry(key: file, value: body) in bodies.entries)
       notesPath(file): notesDocument(body, epub2: epub2),
+    for (final file in asFallback) notesPath('$file.png'): fakePng(10, 10),
   };
   final book = await EpubBook.fromBytes(buildEpub(files));
   final trees = <String, DocumentTree>{

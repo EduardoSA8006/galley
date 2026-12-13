@@ -102,8 +102,9 @@ final class LayoutScheduler {
   );
   bool _disposed = false;
 
-  /// Emite quando há índice novo (páginas a mais), página pedida pronta ou
-  /// alvo pronto.
+  /// Emite quando há índice novo (páginas a mais), página pedida pronta,
+  /// alvo pronto ou livro completo (o último capítulo pode terminar num
+  /// passo sem página nova).
   Stream<void> get changes => _changes.stream;
 
   /// O alvo do último [focus] (`null` antes do primeiro).
@@ -294,6 +295,7 @@ final class LayoutScheduler {
     final target = _target;
     if (target != null && !_stepReady && remaining() >= _minWork(budget)) {
       final before = _paginator.index.length;
+      final wasComplete = _paginator.complete;
       final step = await _paginator.step(
         target: target,
         budgetMicros: remaining(),
@@ -303,7 +305,10 @@ final class LayoutScheduler {
         _stepReady = step != LayoutStep.progressed;
         if (_stepReady) _emit();
       }
-      if (_paginator.index.length != before) _emit();
+      if (_paginator.index.length != before ||
+          _paginator.complete != wasComplete) {
+        _emit();
+      }
     }
 
     if (_needsUrgent()) return true;
@@ -324,7 +329,8 @@ final class LayoutScheduler {
       final before = _paginator.index.length;
       await _paginator.step(target: target, budgetMicros: remaining());
       if (_disposed) return false;
-      if (_paginator.index.length != before) _emit();
+      // Entrou com o livro incompleto: completo agora, emite.
+      if (_paginator.index.length != before || _paginator.complete) _emit();
     }
 
     // O índice cresceu até uma página pedida, ou chegou outro foco.

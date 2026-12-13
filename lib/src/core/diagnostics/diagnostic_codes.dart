@@ -196,6 +196,11 @@ abstract final class DiagnosticCodes {
   /// Unrecoverable document; it becomes an empty `<body>` (error).
   static const String unparseable = 'document.unparseable';
 
+  /// Spine item whose media type is not a supported document (nor an
+  /// image) and with no fallback chain reaching one; it becomes an empty
+  /// `<body>` (error).
+  static const String unsupportedMediaType = 'document.unsupportedMediaType';
+
   /// `<link>` or `<style>` outside `<head>`, collected anyway (info).
   static const String headInBody = 'document.headInBody';
 
