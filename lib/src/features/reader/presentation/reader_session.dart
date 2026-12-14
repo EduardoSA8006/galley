@@ -1829,7 +1829,7 @@ final class ReaderSession {
       _focus(_anchor, _wantOf(mountedPages));
       return;
     }
-    final view = _viewKeys(key);
+    var view = _viewKeys(key);
     var target = request.base != null && request.delta == 0
         ? request.base!
         : _positionOf(key);
@@ -1848,6 +1848,17 @@ final class ReaderSession {
       _mount(target: [key]);
       _startRepaginating();
       return;
+    }
+    // Rolagem (#42): fora do começo da seção, a faixa de baixo também
+    // aparece depois do salto. Ela entra na vista pedida: é montada como
+    // urgente e a troca espera a snapshot dela, como a do par lado a lado.
+    // Montada só no commit, ela chegaria uma fatia depois do quadro que
+    // mostra o salto (ou mais, com o capítulo seguinte ainda por carregar),
+    // e a tela ficaria em branco embaixo nesses quadros.
+    if (_paginator.config.mode == ReadingMode.scroll &&
+        _showsBelow(key, target)) {
+      final (move, below) = _move(key, 1);
+      if (move == _Move.ok) view = [...view, below!];
     }
     // Só a vista pedida: as vizinhas dela vêm depois da troca (uma vizinha
     // cujo capítulo espera o worker não atrasa a página pedida).
@@ -1897,6 +1908,22 @@ final class ReaderSession {
       _emitPageChanged(request.origin!);
     }
     request.complete(changed);
+  }
+
+  /// Na rolagem, a faixa seguinte à [key] também aparece com a linha de
+  /// [target] no topo da tela (como a `GalleyScrollView` a põe): a linha
+  /// fica abaixo do topo da faixa, com a margem de cima (e as linhas antes
+  /// dela) acima da tela. Não aparece quando [target] vem antes de todo o
+  /// conteúdo da faixa (o começo da seção, ou um elemento no vão entre duas
+  /// faixas): o `_leads` da vista põe o topo da faixa no topo da tela, e
+  /// ela ocupa a tela inteira. Caso aceito: sem margem de cima, um destino
+  /// na primeira linha da faixa também a deixa sozinha na tela; a de baixo
+  /// é montada (e esperada) sem aparecer.
+  bool _showsBelow(PageKey key, DocumentPosition target) {
+    final global = _globalOf(key);
+    if (global == null) return false;
+    return target.spineIndex == key.spine &&
+        !(target < _paginator.positionOf(global));
   }
 
   /// A vista de destino de [request]: a da base (ou da página na tela) e
