@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* The reader no longer rebuilds its widget tree on every frame: in scroll mode, 80 frames of drag and fling rebuild 39 elements instead of 609 (−94%), and in paged mode an animated page turn rebuilds the paged view 3 times instead of about 20, without updating the accessibility node of the view on every frame.
+
 ### Fixed
 
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
