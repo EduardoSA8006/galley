@@ -1904,3 +1904,13 @@ Ficaram de fora:
 - **Semântica numa largura menor que a palavra** (pré-existente, igual em
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
+
+## Benchmark — `render/search-book` sensível a tempo (2026-12-14)
+
+O teste `render/search-book` em
+`benchmark/flutter_layout/test/render_benches_test.dart` (linha ~233,
+`target-during-first-search > 0`) depende da ordem entre a busca e os pedidos
+`target`, que varia com o tempo. Falhou uma vez no CI (Flutter stable, PR #57)
+e passou ao rodar de novo. Ideia: tornar a ordem determinística (disparar o
+`target` por um gatilho do próprio teste, não pelo relógio) ou afrouxar a
+exigência.
