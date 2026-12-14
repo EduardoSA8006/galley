@@ -590,7 +590,7 @@ aqui se explica sozinho).
   não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
   `lookup` (fora do raiz; não acontece em produção, `_buildInIsolate` nunca
-  devolve `null`). O `lookup` não monta mais no raiz (0.2.3): uma chave sem
+  devolve `null`). O `lookup` não monta mais no raiz (Unreleased): uma chave sem
   preparo dá `null`, e o `HyphenationContext` do paginador guarda esse
   `null` para o livro inteiro e reporta `layout.hyphenationUnavailable` como
   se o idioma não tivesse padrões. Nenhum caminho de produção chega lá (o

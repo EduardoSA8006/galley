@@ -48,7 +48,8 @@ Future<Set<String>> hyphenationLanguagesOf(
 /// `ChapterProvider` sobre [source]: pede `source.chapter(i, priority:
 /// priorityOf(i))`, prepara os hifenizadores dos idiomas do capítulo
 /// (`pool.ensure(await source.languages(i))`, fora do quadro; ver
-/// [hyphenationLanguagesOf], com [bookLanguage]) e só então entrega. Quando chega um capítulo pedido como `target`, já pede o
+/// [hyphenationLanguagesOf], com [bookLanguage]) e só então entrega.
+/// Quando chega um capítulo pedido como `target`, já pede o
 /// seguinte (até [chapterCount], se dado) como `prefetch`; guarda até
 /// [kMaxPrefetchedChapters] pré-buscas — a mais antiga sai, e a época de
 /// estilo dela vai a [release] (ninguém pôs página com ela; em produção,
