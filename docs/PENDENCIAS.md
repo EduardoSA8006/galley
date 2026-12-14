@@ -588,13 +588,17 @@ aqui se explica sozinho).
   mais, graças ao `FontLoadCache`).
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
-- Hifenizadores: um `build` que devolve `null` remonta a cada `lookup`; doc
-  comment órfão em `hyphenator_pool.dart` (~linha 21). Quando
-  `languages(spine)` falha sem ser fatal, a rede de segurança do `lookup`
-  monta a trie de forma síncrona no raiz (38–98 ms no de-1996), uma vez por
-  chave e processo: fere o orçamento do quadro num caminho raro (hoje só o
-  contador `syncBuilds` registra). Montar em `Isolate.run` também nesse
-  caminho, ou cair sem hifenização até o próximo `ensure`.
+- Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
+  `lookup` (fora do raiz; não acontece em produção, `_buildInIsolate` nunca
+  devolve `null`). O `lookup` não monta mais no raiz (Unreleased): uma chave sem
+  preparo dá `null`, e o `HyphenationContext` do paginador guarda esse
+  `null` para o livro inteiro e reporta `layout.hyphenationUnavailable` como
+  se o idioma não tivesse padrões. Nenhum caminho de produção chega lá (o
+  provedor prepara os idiomas do capítulo, lidos do próprio capítulo quando
+  o `languages` do worker falha), mas um layout novo que use `pool.lookup`
+  sem `ensure` sairia sem hifenizar até reabrir o livro; se aparecer um,
+  distinguir "sem padrões" de "ainda não pronto" no contexto e refazer o
+  capítulo quando a montagem chegar.
 - Lógica duplicada entre `RenderGalleyPage` e `RenderGalleyScrollSliver`
   (camadas do SP7, `_report`, contexto efetivo, chegada de imagem, fundo do
   tema mostrado, também no `_backgroundOf` da paginada): extrair um auxiliar
