@@ -20,8 +20,12 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 /// tenta de novo com `Timer.run` até o próximo quadro — um laço ocupado (no
 /// relógio falso dos testes, `pump` não volta). Aqui a ociosa recusada
 /// espera o quadro (`addPostFrameCallback`; com os quadros desligados, a
-/// volta deles) ou, com o binding travado ou sem quadro a esperar,
-/// [kIdleRetry].
+/// volta deles) ou, com o binding travado ou recusada pela estratégia do app
+/// sem quadro a esperar, [kIdleRetry]. Um callback de quadro pendente sem
+/// quadro pedido (`scheduleNewFrame: false`) não segura a ociosa: nenhum
+/// quadro viria limpá-lo, e ela roda mesmo com a estratégia recusando
+/// (#51); uma estratégia do app que recuse por outro motivo nesse instante
+/// não é respeitada.
 ///
 /// Uma fatia por vez: a próxima só é agendada quando o `Future` da anterior
 /// completa. Orçamento de cada fatia: [budgetFor] da `refreshRate` da tela
@@ -50,8 +54,7 @@ final class SchedulerFrameDriver implements FrameDriver {
   Timer? _task;
 
   /// Espera de uma ociosa com o binding travado, ou recusada pela
-  /// `schedulingStrategy` sem quadro a esperar (estratégia do app, ou
-  /// callback de quadro que não pede quadro).
+  /// `schedulingStrategy` do app sem quadro a esperar.
   static const Duration kIdleRetry = Duration(milliseconds: 16);
 
   /// Conta os [cancel]: um callback agendado antes não roda nada.
@@ -157,9 +160,15 @@ final class SchedulerFrameDriver implements FrameDriver {
       // sem sondar.
       if (!_binding.framesEnabled) {
         _afterFrame(generation);
+      } else if (_binding.transientCallbackCount > 0) {
+        // Callback de quadro pendente que não pediu quadro
+        // (`scheduleNewFrame: false`: flutter_riverpod 3.2/3.3,
+        // `OverlayPortal`): nenhum quadro a disputar nem a esperar, e nenhum
+        // virá limpar o callback; esperar seria para sempre (#51). Roda.
+        _start(urgent: false);
       } else {
-        // Recusada sem quadro pedido (estratégia do app, ou callback que não
-        // pede quadro): tenta de novo depois de uma espera.
+        // Recusada pela estratégia do app sem quadro pedido: tenta de novo
+        // depois de uma espera.
         _retryLater(generation);
       }
       return;
