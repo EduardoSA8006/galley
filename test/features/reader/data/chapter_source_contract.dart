@@ -1231,8 +1231,10 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
-    test('busca cancelada com chapter background à frente: o capítulo '
-        'completa e a fila esvazia', () async {
+    // Regressão, não reprodução: passa também sem o chapter background à
+    // frente; guarda que o cancelamento não perde o capítulo reordenado.
+    test('regressão: busca cancelada com chapter background à frente: o '
+        'capítulo completa e a fila esvazia', () async {
       final b = await searchBook(chapters: 30);
       try {
         await start(from: b);
@@ -1247,6 +1249,57 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(input.document.path, readerChapterPath(5));
         expect(sup().queuedRequests, 0);
         expect(sends.whereType<SearchRequest>().length, lessThanOrEqualTo(2));
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('chapter(5, background) com 30 StatsRequest na fila: no máximo 1 '
+        'StatsRequest entre o pedido e o envio', () async {
+      final b = await searchBook(chapters: 30);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final stats = source.stats().toList();
+        expect(sup().queuedRequests, greaterThanOrEqualTo(29));
+        final mark = sends.length;
+        await source.chapter(5, priority: ChapterPriority.background);
+        final at = sends.indexWhere((r) => r is ChapterRequest && r.spine == 5);
+        expect(at, greaterThanOrEqualTo(mark));
+        expect(
+          sends.sublist(mark, at).whereType<StatsRequest>().length,
+          lessThanOrEqualTo(1),
+        );
+        expect((await stats).map((e) => e.$1).toSet(), {
+          for (var i = 0; i < 30; i++) i,
+        });
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('stats(), search() e chapter background: o capítulo sai primeiro, '
+        'as buscas continuam à frente das estatísticas', () async {
+      final b = await searchBook(chapters: 10);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final stats = source.stats().drain<void>();
+        final search = source.search('acao', const SearchOptions()).toList();
+        final mark = sends.length;
+        final chapter = source.chapter(5, priority: ChapterPriority.background);
+        await Future.wait([stats, search, chapter]);
+        final rest = sends.sublist(mark);
+        final at = rest.indexWhere((r) => r is ChapterRequest && r.spine == 5);
+        expect(rest.take(at).length, lessThanOrEqualTo(1));
+        final lastSearch = rest.lastIndexWhere((r) => r is SearchRequest);
+        final firstStats = rest.indexWhere((r) => r is StatsRequest);
+        expect(firstStats, greaterThan(lastSearch));
+        expect((await search).map((r) => r.spine), [
+          for (var i = 0; i < 10; i++) i,
+        ]);
       } finally {
         await b.close();
       }

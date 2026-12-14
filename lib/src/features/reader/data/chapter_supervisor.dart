@@ -638,12 +638,17 @@ abstract class SupervisedChapterSource implements ChapterSource {
         final queue = _queues[priority.index];
         if (priority == ChapterPriority.background &&
             request is ChapterRequest) {
-          // Layout ocioso: páginas antes da varredura. À frente da busca e
-          // das citações já na fila (um pedido por capítulo do livro), que
-          // senão prenderiam o passo serial do paginador.
-          _insertAhead(queue, [
-            job,
-          ], (j) => j.request is SearchRequest || j.request is QuoteRequest);
+          // Layout ocioso: páginas antes da varredura. À frente da busca, das
+          // citações e das estatísticas já na fila (um pedido por capítulo
+          // do livro), que senão prenderiam o passo serial do paginador.
+          _insertAhead(
+            queue,
+            [job],
+            (j) =>
+                j.request is SearchRequest ||
+                j.request is QuoteRequest ||
+                j.request is StatsRequest,
+          );
         } else {
           queue.add(job);
         }

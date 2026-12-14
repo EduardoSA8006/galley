@@ -1187,10 +1187,10 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   monta o texto e já há entrada, e subir a versão só para link candidato a
   chamada.
 - **`reading` em `background` atrás da busca:** o `chapter` em
-  `background` (layout ocioso) já entra à frente dos `SearchRequest` e
-  `QuoteRequest` na fila (0.2.3), mas o `ReadingRequest` em `background`
-  (texto do TTS fora do cache) continua indo para o fim, atrás da busca
-  inteira. Ficou de fora para manter a mudança mínima; avaliar junto com o
+  `background` (layout ocioso) já entra à frente dos `SearchRequest`,
+  `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
+  `ReadingRequest` em `background` (texto do TTS fora do cache) continua
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
   I2, que mexe no mesmo `_submit`.
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
