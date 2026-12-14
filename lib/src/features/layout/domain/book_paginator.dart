@@ -2227,9 +2227,18 @@ final class _FlowMeasurer implements TextMeasurer {
     return p;
   }
 
-  /// Esquece os já descartados (depois de cada página emitida).
-  void prune() =>
-      _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+  /// Tamanho de [_owned] a partir do qual [prune] varre de novo.
+  int _pruneAt = 64;
+
+  /// Esquece os já descartados (depois de cada página emitida). Amortizado:
+  /// só varre quando a lista dobrou desde a última varredura. Uma tabela
+  /// mede todas as células antes da primeira página, e varrer a cada página
+  /// era O(páginas × células). É só higiene: [abandon] pula os descartados.
+  void prune() {
+    if (_owned.length < _pruneAt) return;
+    _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+    _pruneAt = math.max(64, 2 * _owned.length);
+  }
 
   /// O layout foi largado: descarta o que ninguém mostra.
   void abandon() {

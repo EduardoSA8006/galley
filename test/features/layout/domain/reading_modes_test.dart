@@ -780,6 +780,26 @@ void main() {
       expect(p.hadInternalError(0), isFalse);
     });
 
+    // D3a: a tabela mede todas as células antes da primeira página; a
+    // higiene depois de cada página (esquecer os já descartados) varria
+    // todas elas: O(páginas × células).
+    test('tabela grande: esquecer os parágrafos descartados custa linear '
+        'nas células, não páginas × células', () async {
+      final measurer = _TrackingMeasurer();
+      final rows = List.filled(2000, '<tr><td>a</td><td>b</td></tr>').join();
+      final p = _paginator([
+        chapter('<table>$rows</table>', css: 'body{margin:0}'),
+      ], measurer: measurer);
+      await _finish(p);
+      expect(p.index.pageCountOf(0), greaterThan(40));
+      final cells = measurer.layoutCalls;
+      expect(cells, greaterThanOrEqualTo(4000));
+      expect(p.memory.disposedChecks, lessThanOrEqualTo(4 * cells));
+      // Mesma semântica: só a janela fica viva.
+      expect(measurer.live, p.memory.paragraphCount);
+      expect(p.hadInternalError(0), isFalse);
+    });
+
     test('layouts largados liberam os parágrafos: depois de repaginar, '
         'só a janela fica viva', () async {
       final measurer = _TrackingMeasurer();

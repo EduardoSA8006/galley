@@ -480,8 +480,16 @@ final class MemoryWindow {
   /// Registra que [p] já foi descartado (por quem o mediu).
   void markDisposed(MeasuredParagraph p) => _disposed[p] = true;
 
+  /// Consultas a [isDisposed] (a higiene do layout em andamento consulta
+  /// os parágrafos que ele mediu).
+  @visibleForTesting
+  int disposedChecks = 0;
+
   /// [p] já foi descartado.
-  bool isDisposed(MeasuredParagraph p) => _disposed[p] == true;
+  bool isDisposed(MeasuredParagraph p) {
+    disposedChecks++;
+    return _disposed[p] == true;
+  }
 
   /// Montagens do conjunto de parágrafos vivos ([_live]), cada uma
   /// O(parágrafos vivos): o custo de soltar páginas.
