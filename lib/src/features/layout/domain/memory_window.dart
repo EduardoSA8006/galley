@@ -9,6 +9,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/page_index.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:meta/meta.dart';
 
 /// Páginas guardadas atrás da atual (página única e rolagem).
 const int kWindowPagesBehind = 1;
@@ -482,7 +483,13 @@ final class MemoryWindow {
   /// [p] já foi descartado.
   bool isDisposed(MeasuredParagraph p) => _disposed[p] == true;
 
+  /// Montagens do conjunto de parágrafos vivos ([_live]), cada uma
+  /// O(parágrafos vivos): o custo de soltar páginas.
+  @visibleForTesting
+  int liveScans = 0;
+
   Set<MeasuredParagraph> _live() {
+    liveScans++;
     final live = Set<MeasuredParagraph>.identity();
     for (final chapter in _pages.values) {
       for (final page in chapter.values) {
@@ -498,9 +505,37 @@ final class MemoryWindow {
     return live;
   }
 
+  /// Páginas soltas dentro de [batch], descartadas no fim dele.
+  List<PageContent>? _batched;
+
+  /// Roda [body] adiando o descarte das páginas que ele solta: no fim,
+  /// tudo sai com uma montagem só de [_live] (não uma por página — a
+  /// entrega das faixas de um capítulo acima do teto soltava cada faixa
+  /// com o capítulo inteiro vivo, preso pelo layout: O(faixas ×
+  /// parágrafos), #52). O descarte é avaliado no fim: um parágrafo que
+  /// alguma página ainda mostra então fica. Aninhado, vale o de fora.
+  void batch(void Function() body) {
+    if (_batched != null) {
+      body();
+      return;
+    }
+    final pending = _batched = [];
+    try {
+      body();
+    } finally {
+      _batched = null;
+      _release(pending);
+    }
+  }
+
   /// Descarta os parágrafos de [pages] que nenhuma página guardada ou presa
-  /// mostra (cada um uma vez).
+  /// mostra (cada um uma vez); dentro de [batch], só no fim dele.
   void _release(Iterable<PageContent> pages) {
+    final batched = _batched;
+    if (batched != null) {
+      batched.addAll(pages);
+      return;
+    }
     final list = pages.toList();
     if (list.isEmpty) return;
     final live = _live();

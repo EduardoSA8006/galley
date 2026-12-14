@@ -1583,9 +1583,12 @@ final class BookPaginator {
       memory.hold(spine, whole, strips, requested: want != null);
       return;
     }
-    for (var i = 0; i < strips.length; i++) {
-      memory.offer(spine, first + i, strips[i], requested: want == first + i);
-    }
+    // Uma montagem dos vivos para a entrega toda, não uma por faixa (#52).
+    memory.batch(() {
+      for (var i = 0; i < strips.length; i++) {
+        memory.offer(spine, first + i, strips[i], requested: want == first + i);
+      }
+    });
   }
 
   /// [page] com os parágrafos medidos (sem o invólucro do layout).
