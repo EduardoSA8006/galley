@@ -551,6 +551,78 @@ void main() {
       expect(p.pageOf(p.positionOf(1)), 1);
     });
 
+    group('#52: alvo no meio de um capítulo', () {
+      // Capítulos de 60 parágrafos de 5 linhas (≈ 10 faixas cada); o
+      // parágrafo [i] começa por "marca$i ".
+      TestChapter marked() => chapter(
+        [for (var i = 0; i < 60; i++) '<p>marca$i ${wordsForLines(5)}</p>']
+            .join(),
+      );
+
+      Future<LayoutStep> untilReady(BookPaginator p, DocumentPosition t) async {
+        for (var i = 0; i < 1000; i++) {
+          final r = await p.step(target: t, budgetMicros: 1 << 30);
+          if (r != LayoutStep.progressed) return r;
+        }
+        fail('o alvo não fica pronto');
+      }
+
+      DocumentPosition at(TestChapter c, int spine, int paragraph) =>
+          DocumentPosition(
+            spine,
+            _textNode(c.document.tree, 'marca$paragraph '),
+            0,
+          );
+
+      test('rolagem: targetReady já com o capítulo do alvo completo; os '
+          'vizinhos ficam para depois', () async {
+        final book = [marked(), marked(), marked()];
+        final p = _paginator(book, config: _scroll);
+        final t = at(book[1], 1, 30);
+        expect(await untilReady(p, t), LayoutStep.targetReady);
+        expect(p.index.isComplete(1), isTrue);
+        expect(p.scrollExtentOf(1), isNotNull);
+        expect(p.index.pageCountOf(1), greaterThan(5));
+        // O alvo está no meio: nem o capítulo de antes nem o de depois
+        // entram no trabalho urgente.
+        expect(p.index.localPageOf(1, t), greaterThan(1));
+        expect(p.index.isStarted(0), isFalse);
+        expect(p.index.isStarted(2), isFalse);
+        // E o resto do livro termina nos passos seguintes.
+        await _finish(p, target: t);
+        expect(p.index.allComplete, isTrue);
+      });
+
+      test(
+        'rolagem: alvo no começo do capítulo também fica completo',
+        () async {
+          final book = [marked(), marked(), marked()];
+          final p = _paginator(book, config: _scroll);
+          expect(
+            await untilReady(p, const DocumentPosition(1, 0, 0)),
+            LayoutStep.targetReady,
+          );
+          expect(p.index.isComplete(1), isTrue);
+          expect(p.index.isStarted(2), isFalse);
+        },
+      );
+
+      test('paginado: a janela não muda — pagina só até depois do alvo, '
+          'sem completar o capítulo', () async {
+        final book = [marked(), marked(), marked()];
+        final p = _paginator(book);
+        final t = at(book[1], 1, 10);
+        expect(await untilReady(p, t), LayoutStep.targetReady);
+        expect(p.index.isComplete(1), isFalse);
+        expect(p.index.isStarted(0), isFalse);
+        expect(p.index.isStarted(2), isFalse);
+        expect(
+          p.index.pageCountOf(1) - 1 - p.index.localPageOf(1, t),
+          kPriorityPagesAhead,
+        );
+      });
+    });
+
     test('float não é adiado: fica onde o fluxo está', () async {
       final body =
           '<p>${wordsForLines(29)}</p>'

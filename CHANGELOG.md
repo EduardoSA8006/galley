@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed scroll mode opening or jumping to the middle of a section showing a blank screen until the app went idle (forever while the app kept animating): the target section is now finished as urgent work (#52).
+
 ## 0.2.1
 
 ### Fixed
