@@ -57,15 +57,16 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
-- **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
-  aceita com `perf-regression-accepted` em 2026-12-08): no gate de
-  instruções, `open-epub2-ncx` +32,3%, `open-notes-epub2` +46,7%,
-  `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2` +40,7%,
-  pelo passo da página de capa (lê um XHTML ≤ 64 KiB na abertura). Opções a
-  avaliar: resolver a capa heurística só sob demanda (`readCover`/`readInfo`
-  com `withCover`) e deixar a abertura com a capa declarada apenas; ou ler só
-  o começo da página; ou cachear o resultado por livro. Medir também em
-  livros de tamanho real, onde o peso relativo é menor.
+- **Resto da regressão de abertura dos livros sem capa declarada** (PR #12,
+  aceita com `perf-regression-accepted` em 2026-12-08: `open-epub2-ncx`
+  +32,3%, `open-notes-epub2` +46,7%). O pré-filtro em bytes (0.2.3) tira a
+  decodificação e o parse da página sem tag de imagem: −14,8% e −21,4% em
+  instruções, −27,4% em `open-typography`, −21,9% em `shelf-300`. Fica a
+  leitura da página (inflate + CRC, ~90 mil instruções em 1 KiB) e a
+  varredura dos bytes. Para zerar: capa heurística só sob demanda
+  (`readCover`/`readInfo` com `withCover`), que muda a semântica de
+  `book.cover`/`readInfo().cover` (API pública), ou ler só o começo da
+  página (depende do `readPrefix` do H1).
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que

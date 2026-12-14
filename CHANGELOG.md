@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* Faster opening of books without a declared cover: the first spine page, read to look for a cover image, is no longer decoded and parsed when it has no `img`, `image` or `object` tag (the usual text chapter). Opening cost drops 15% to 27% in instruction count (`container/open-epub2-ncx` −14.8%, `open-notes-epub2` −21.4%, `open-typography` −27.4%, `read-info-epub2-ncx` −19.5%, `shelf-300` −21.9%); the detected cover is the same.
+
 ### Fixed
 
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
