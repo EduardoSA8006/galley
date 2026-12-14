@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed jumps in scroll mode to an element with no text of its own (a heading targeted by `goTo`, `goToTocEntry`, a link or a note) landing at the top of the strip instead of on the element, and `resumePosition` moving from the requested position (such as the start of a section, on open) without the reader scrolling (#50).
+
 ## 0.2.1
 
 ### Fixed
