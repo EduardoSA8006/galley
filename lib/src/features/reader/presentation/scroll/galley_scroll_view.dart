@@ -1165,8 +1165,24 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _jump = false;
     _program = true;
     final top = strips.topOf(key);
+    // Antes de todo o conteúdo da faixa (o começo da seção, um elemento no
+    // vão entre duas faixas): o topo dela, com a margem de cima.
+    if (_leads(content, key, session.anchor)) return top;
     final line = _lineTop(content, session.anchor);
     return line == null ? top : top + line;
+  }
+
+  /// [p] vem antes de todo o conteúdo de [page] (a faixa [key]) e é dela —
+  /// a página que o mostra é a da próxima posição mostrada: o começo da
+  /// seção (nós sem texto antes do primeiro) ou um elemento no vão entre
+  /// esta faixa e a anterior. Não vale para uma posição mostrada numa
+  /// faixa anterior (o resto de um parágrafo que atravessa faixas).
+  bool _leads(PageContent page, PageKey key, DocumentPosition p) {
+    if (p.spineIndex != key.spine || !(p < page.start)) return false;
+    final paginator = _engine.paginator;
+    if (paginator == null) return false;
+    final global = paginator.index.firstPageOfChapter(key.spine) + key.local;
+    return paginator.pageOf(p) == global;
   }
 
   /// O topo da linha de [p] em [page], ou `null` se ela não aparece ali.
@@ -1179,16 +1195,26 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// As caixas de [p] em [page]: as do caractere em [p] ou, sem caixa
   /// própria (fim do nó, espaço colapsado), as da primeira linha do resto
   /// do nó — só se [p] não vem antes da página: de uma página anterior do
-  /// mesmo nó, o resto dele cobriria cada linha desta.
-  static List<LayoutRect> _lineRects(PageContent page, DocumentPosition p) {
+  /// mesmo nó, o resto dele cobriria cada linha desta. Num nó de elemento
+  /// (sem texto próprio: o texto dele é dos nós seguintes) ou com [lead]
+  /// ([p] antes de todo o conteúdo da página, ver [_leads]), as da
+  /// primeira linha do conteúdo depois de [p] na página.
+  static List<LayoutRect> _lineRects(
+    PageContent page,
+    DocumentPosition p, {
+    bool lead = false,
+  }) {
     final spine = p.spineIndex;
     final rects = rectsForRange(
       page,
       p,
       DocumentPosition(spine, p.node, p.offset + 1),
     );
-    if (rects.isNotEmpty || p < page.start) return rects;
-    final rest = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    if (rects.isNotEmpty || (p < page.start && !lead)) return rects;
+    var rest = rectsForRange(page, p, DocumentPosition(spine, p.node + 1, 0));
+    if (rest.isEmpty && (p.offset == 0 || lead)) {
+      rest = rectsForRange(page, p, DocumentPosition(spine + 1, 0, 0));
+    }
     if (rest.isEmpty) return rest;
     // Só a linha de cima: o resto inteiro casaria com qualquer linha dele.
     final first = rest.reduce((a, b) => b.top < a.top ? b : a);
@@ -1351,8 +1377,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }
 
   /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
-  /// na faixa do topo — ou [keep], se a linha dele é a do topo; num
-  /// capítulo ainda estimado, o início dele. `exact` é falso quando o topo
+  /// na faixa do topo — ou [keep], se a linha dele é a do topo (com [keep]
+  /// antes de todo o conteúdo da faixa, ver [_leads], também a margem de
+  /// cima: o salto pôs o topo da faixa no topo); num capítulo ainda
+  /// estimado, o início dele. `exact` é falso quando o topo
   /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
   (DocumentPosition, bool exact) _topAt(
     ScrollStrips strips,
@@ -1374,8 +1402,13 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (content == null) return (paginator.positionOf(global), false);
     final y = loc.y - local * h + 1;
     if (keep != null && keep.spineIndex == loc.spine) {
-      final rects = _lineRects(content, keep);
-      if (rects.any((r) => r.top <= y && y < r.bottom)) return (keep, true);
+      // Antes de todo o conteúdo da faixa, a margem de cima dela também é
+      // a linha de [keep] (o salto pôs o topo da faixa no topo).
+      final lead = _leads(content, key, keep);
+      final rects = _lineRects(content, keep, lead: lead);
+      if (rects.any((r) => (lead || r.top <= y) && y < r.bottom)) {
+        return (keep, true);
+      }
     }
     final hit = positionAtPoint(content, content.clip.left + 1, y);
     return (hit ?? paginator.positionOf(global), true);

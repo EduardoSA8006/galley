@@ -1648,6 +1648,20 @@ Annotation, `@experimental`) feitos.
   primeira página do capítulo seguinte) como urgente quando a linha de
   destino não está no topo da faixa.
 
+### #50
+
+- **`<a id>` vazio no fim da seção pousa no topo da última faixa:** sem
+  conteúdo depois dele no capítulo, `_lineRects` não acha linha e o salto
+  cai no topo da última faixa; `_topAt` então troca a âncora pelo texto do
+  topo (pedido `(1,139,0)`, `resumePosition` `(1,128,0)`). Já existia
+  antes da correção da #50. Ideia: tratar "depois de todo o conteúdo do
+  capítulo" em `_takeJump` e `_topAt` (`galley_scroll_view.dart`, perto do
+  `_leads` no `_takeJump`), como o caso de antes de todo o conteúdo.
+- **`_leads` depende de `pageOf` com o capítulo completo:** hoje o salto só
+  sai com o capítulo exato (`isExact`/`countOf`), então `pageOf` responde.
+  Se um dia o salto deixar de exigir capítulo exato, revisar `_leads` (com
+  `pageOf` nulo ele diz "não" e o começo da seção volta a trocar a âncora).
+
 ## Landing page (2026-12-09)
 
 Itens da landing (`tool/site/landing/`, gerador em `tool/site/`) que ficaram de

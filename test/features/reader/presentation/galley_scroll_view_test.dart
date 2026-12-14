@@ -720,7 +720,8 @@ void main() {
       final h = await _open(tester, book);
       final p = _paginator(h);
       expect(p.index.pageCountOf(0), greaterThan(2));
-      var last = h.state.position!;
+      // O começo do parágrafo: a abertura fica em (0,0,0), antes do texto.
+      var last = _content(h, h.currentPage!).start;
       for (final px in [100.0, 700.0, 1560.0]) {
         await _jump(tester, h, px);
         final pos = h.state.position!;
@@ -741,7 +742,8 @@ void main() {
         body: (_) => '<p>bbbb  ${wordsForLines(100)}</p>',
       );
       final h = await _open(tester, book);
-      final n = h.state.position!.node;
+      // O nó do texto (a abertura fica em (0,0,0), antes dele).
+      final n = _content(h, h.currentPage!).start.node;
       // Offset 5: o segundo espaço, colapsado (sem caixa própria).
       final target = DocumentPosition(0, n, 5, href: readerChapterPath(0));
       await h.run(() => h.controller.goTo(target));
@@ -1404,6 +1406,205 @@ void main() {
       expect(h.state.position!.spineIndex, 3);
       expect(h.settles, hasLength(2));
       expect(h.settles.last.origin, PageChangeOrigin.program);
+      await _close(tester, h);
+    });
+  });
+
+  group('salto para nó de elemento (#50)', () {
+    /// Parágrafos curtos; no capítulo 1, um `<h2 id="alvo">` no meio. O
+    /// `<h2>` (e cada `<p>`) é um nó de elemento: o texto dele é o nó
+    /// seguinte.
+    String body(int spine) => [
+      for (var i = 0; i < 30; i++) '<p>${wordsForLines(2)}</p>',
+      if (spine == 1) '<h2 id="alvo">Título alvo</h2>',
+      for (var i = 0; i < 30; i++) '<p>${wordsForLines(2)}</p>',
+    ].join();
+
+    Future<int> heading(ControllerHarness h) async =>
+        (await h.source.nodeOfId(1, 'alvo'))!;
+
+    /// O salto assentou uma vez, em [target], e é o lugar de retomar.
+    void expectLanded(ControllerHarness h, DocumentPosition target) {
+      expect(h.settles, hasLength(1));
+      final e = h.settles.single;
+      expect(e.origin, PageChangeOrigin.program);
+      expect(e.position, target);
+      expect(h.state.resumePosition, target);
+      expect(h.state.position, target);
+    }
+
+    /// A primeira linha depois de [target] (o texto do elemento) está no
+    /// topo da tela.
+    void expectLineOnTop(ControllerHarness h, DocumentPosition target) {
+      final key = h.currentPage!;
+      final rects = rectsForRange(
+        _content(h, key),
+        target,
+        DocumentPosition(target.spineIndex, 1 << 30, 0),
+      );
+      expect(rects, isNotEmpty, reason: '$target sem conteúdo em $key');
+      final top = rects.map((r) => r.top).reduce((a, b) => a < b ? a : b);
+      expect(_geometry(h)[key]!.top + top, closeTo(0, 0.5));
+    }
+
+    testWidgets('goTo no <h2>: a linha dele no topo, assenta no pedido e o '
+        'relayout sem gesto não troca a âncora', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      final target = DocumentPosition(1, await heading(h), 0);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expectLanded(h, target);
+      expectLineOnTop(h, target);
+      // Relayout sem gesto (a área encolhe sem reconfigurar): a âncora fica.
+      await tester.pumpWidget(_host(h, size: const Size(_w, 500)));
+      await _frames(tester, h);
+      expect(h.state.resumePosition, target);
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('goToTocEntry com fragmento no <h2>: PositionSettled no '
+        'elemento', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      final target = DocumentPosition(1, await heading(h), 0);
+      await h.run(
+        () => h.controller.goToTocEntry(
+          NavPoint(label: 'alvo', path: readerChapterPath(1), fragment: 'alvo'),
+        ),
+      );
+      await _frames(tester, h);
+      expectLanded(h, target);
+      expectLineOnTop(h, target);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo no início da seção (1,0,0): o topo da faixa, e a '
+        'posição fica (1,0,0)', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      const target = DocumentPosition(1, 0, 0);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expectLanded(h, target);
+      expect(
+        _position(tester).pixels,
+        closeTo(_paginator(h).scrollExtentOf(0)!, 0.5),
+        reason: 'o topo da 1ª faixa do capítulo (com a margem de cima)',
+      );
+      await _close(tester, h);
+    });
+
+    testWidgets('abertura sem lugar salvo: resumePosition fica (0,0,0), sem '
+        'PositionSettled; rolar move', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      await _frames(tester, h);
+      await _rest(tester, h);
+      const start = DocumentPosition(0, 0, 0);
+      expect(h.state.resumePosition, start);
+      expect(h.state.position, start);
+      expect(h.settles, isEmpty);
+      // Controle: a rolagem do usuário move a âncora e assenta.
+      await _jump(tester, h, 300);
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.state.resumePosition, isNot(start));
+      expect(h.state.resumePosition, h.state.position);
+      await _close(tester, h);
+    });
+
+    testWidgets('elemento no vão entre duas faixas: o topo da faixa '
+        'seguinte, e a posição fica no elemento', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      // A primeira faixa (depois da 1ª) que começa no texto de um `<p>`: o
+      // elemento dele fica entre ela e a anterior.
+      PageKey? key;
+      DocumentPosition? target;
+      for (var j = 1; j < p.index.pageCountOf(1); j++) {
+        final k = PageKey(1, j, _gen(h));
+        final start = _content(h, k).start;
+        if (start.offset != 0) continue;
+        final element = DocumentPosition(1, start.node - 1, 0);
+        final before = _content(h, PageKey(1, j - 1, _gen(h)));
+        if (rectsForRange(before, element, start).isNotEmpty) continue;
+        key = k;
+        target = element;
+        break;
+      }
+      expect(target, isNotNull, reason: 'o livro tem um elemento no vão');
+      await h.run(() => h.controller.goTo(target!));
+      await _frames(tester, h);
+      expectLanded(h, target!);
+      expect(_geometry(h)[key]!.top, closeTo(0, 0.5));
+      await _close(tester, h);
+    });
+
+    testWidgets('vizinho: goTo num nó de texto continua exato (a linha do '
+        'caractere no topo)', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      final target = DocumentPosition(1, await heading(h) + 1, 3);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expectLanded(h, target);
+      final key = h.currentPage!;
+      final line = _lineOf(_content(h, key), target)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+      await _close(tester, h);
+    });
+
+    testWidgets('vizinho: rolar depois do salto ao <h2> move a âncora e '
+        'assenta de novo', (tester) async {
+      final book = await _book(tester, body: body);
+      final h = await _open(tester, book);
+      final target = DocumentPosition(1, await heading(h), 0);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expectLanded(h, target);
+      await _jump(tester, h, _position(tester).pixels + 300);
+      await _rest(tester, h);
+      expect(h.settles, hasLength(2));
+      expect(h.settles.last.origin, PageChangeOrigin.gesture);
+      final pos = h.state.resumePosition!;
+      expect(pos > target, isTrue, reason: '$pos não passou de $target');
+      expect(h.state.position, pos);
+      expect(h.settles.last.position, pos);
+      await _close(tester, h);
+    });
+
+    testWidgets('vizinho: no paginado, goTo no <h2> assenta no pedido', (
+      tester,
+    ) async {
+      final book = await _book(tester, body: body);
+      final h = ControllerHarness()..settler = tester.pump;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: _w,
+              height: _h,
+              child: GalleyReader(controller: h.controller),
+            ),
+          ),
+        ),
+      );
+      final open = h.controller.open(book);
+      await h.untilReady();
+      await open;
+      await _frames(tester, h);
+      final target = DocumentPosition(1, await heading(h), 0);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.position, target);
+      expect(h.state.resumePosition, target);
+      expect(h.showing(target), isTrue);
       await _close(tester, h);
     });
   });
