@@ -612,6 +612,20 @@ Com os padrões de hifenização em deflate e sem os comentários dos `.tex`
 sob MIT (0.3.0), caiu para 3.005.344 bytes (2,87 MiB); o download (brotli)
 fica em ~1,03 MiB.
 
+Caça a ganhos baratos no código Dart (0.3.0, `--analyze-size` do
+`with_galley`; critério: ≥ ~8 KB de `.rodata` + `.text`, sem mudar
+comportamento nem API). Nenhum candidato passou:
+
+| Candidato | Medido / estimado | Motivo do descarte |
+|---|---:|---|
+| Tabela de dobra da busca (`fold_table_data.dart`, strings UTF-16) em deflate | −7.200 B (protótipo medido); brotli +4,9 KB | abaixo do critério e piora o download |
+| Avisos de terceiros (`kThirdPartyNotices`) em deflate | 0 no job | o tree-shaking já os tira quando o app não abre a tela de licenças |
+| `init:_properties` do parser de propriedades CSS (12,9 KB de instruções) | incerto, < 13 KB | a montagem da tabela de combinadores continua necessária em qualquer forma; refatoração do parser |
+| `toString`, `==` e `hashCode` (33 KB + 35 KB somados) | — | mudam comportamento observável da API pública |
+| Strings soltas do Galley (~88 KB em centenas de literais de < 1 KB: mensagens de diagnóstico, nomes CSS e de metadados) | — | sem tabela grande para compactar; as mensagens são texto dos diagnósticos públicos |
+| Código só de depuração fora de `assert`/`kDebugMode` | 0 | não há (nenhum `print`/`debugPrint`; `conservation.dart` já sai no tree-shaking) |
+| `CodeSourceMap` (117 KB) | — | só some com `--obfuscate --split-debug-info`, escolha do app |
+
 #### Aparelho físico (checklist manual, não é gate)
 
 O raster do CI é por software; a decisão sobre jank se apoia em aparelho
