@@ -359,8 +359,13 @@ final class ReaderSession {
   List<PageKey> _nextView = const [];
 
   /// A vizinha que um arrasto começou a trazer para a tela, montada como
-  /// urgente enquanto [_current] é a página de onde ele partiu ([urgeNeighbor]).
+  /// urgente enquanto [_current] é a página de onde ele partiu
+  /// ([urgeNeighbor]). Caduca num pedido novo ([turn], [request]), numa
+  /// reconfiguração e numa troca de tema ([forgetUrgedNeighbor]).
   ({PageKey from, List<PageKey> keys})? _urged;
+
+  /// A última vizinha puxada passada à loja (não repete a mesma).
+  List<PageKey> _mountUrged = const [];
 
   /// A âncora de leitura (com `href`): a posição pedida (abertura,
   /// `goTo`) até o usuário virar a página; depois, o início da página. É a
@@ -482,6 +487,8 @@ final class ReaderSession {
       cancelPendingLink();
       _userMoves++;
     }
+    // Pedido novo: a vizinha puxada não disputa com o destino dele.
+    _urged = null;
     final completer = Completer<bool>();
     final request = _request;
     if (request != null) {
@@ -504,15 +511,27 @@ final class ReaderSession {
   /// o ocioso não roda: sem isto, o arrasto resistiria para sempre (#53).
   /// Vizinha já pronta (o caso comum): nada muda. Vale enquanto a página na
   /// tela é a de agora.
-  void urgeNeighbor({required bool forward}) {
-    if (_disposed || _paused) return;
+  ///
+  /// Devolve `false` se a vizinha ainda não é conhecida (o capítulo dela
+  /// não chegou, ou a sessão está reconfigurando): o arrasto tenta de novo
+  /// no movimento seguinte.
+  bool urgeNeighbor({required bool forward}) {
+    if (_disposed || _paused) return false;
     final current = _current;
-    if (current == null || current.generation != _generation) return;
+    if (current == null || current.generation != _generation) return false;
     final keys = forward ? _nextView : _previousView;
-    if (keys.isEmpty || keys.every((k) => _pages.snapshotOf(k) != null)) {
-      return;
-    }
+    if (keys.isEmpty) return false;
+    if (keys.every((k) => _pages.snapshotOf(k) != null)) return true;
     _urged = (from: current, keys: keys);
+    _mount();
+    return true;
+  }
+
+  /// O tema vai mudar: a vizinha puxada por um arrasto volta ao ocioso
+  /// (não é remontada como urgente fora da tela).
+  void forgetUrgedNeighbor() {
+    if (_disposed || _urged == null) return;
+    _urged = null;
     _mount();
   }
 
@@ -520,6 +539,7 @@ final class ReaderSession {
   /// [turn].
   Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
+    _urged = null;
     final completer = Completer<bool>();
     _request?.complete(false);
     _request = _Request(_withHref(position), 0, origin)..waiters.add(completer);
@@ -1654,6 +1674,7 @@ final class ReaderSession {
   void beginReconfigure() {
     if (_disposed) return;
     _paused = true;
+    _urged = null;
     // Os fragmentos são do estilo antigo (e as épocas, descartadas).
     _noteGeneration++;
     _forgetNotes();
@@ -2094,24 +2115,27 @@ final class ReaderSession {
       ..._view,
       for (final k in target)
         if (!_view.contains(k)) k,
+    ];
+    final pulled = [
       if (_urged != null)
         for (final k in _urged!.keys)
-          if (!_view.contains(k) &&
-              !target.contains(k) &&
+          if (!current.contains(k) &&
               (_previousView.contains(k) || _nextView.contains(k)))
             k,
     ];
     final neighbors = [
       for (final k in [..._previousView, ..._nextView])
-        if (!current.contains(k)) k,
+        if (!current.contains(k) && !pulled.contains(k)) k,
     ];
     if (_sameList(current, _mountCurrent) &&
-        _sameList(neighbors, _mountNeighbors)) {
+        _sameList(neighbors, _mountNeighbors) &&
+        _sameList(pulled, _mountUrged)) {
       return;
     }
     _mountCurrent = current;
     _mountNeighbors = neighbors;
-    _pages.mount(current, neighbors);
+    _mountUrged = pulled;
+    _pages.mount(current, neighbors, urgentNeighbors: pulled);
   }
 
   void _startRepaginating() {

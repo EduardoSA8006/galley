@@ -404,6 +404,83 @@ void main() {
       await r.close();
     });
 
+    testWidgets('arrasto curto que volta e salto: a vizinha deixa de ser '
+        'urgente, o alvo não espera por ela', (tester) async {
+      final r = await _Rig.open(tester, drain: false);
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      final next = nextOf(r);
+      final pages = r.h.engine.pages!;
+      expect(pages.snapshotOf(next), isNull);
+      // Puxa a seguinte (vira urgente) e volta sem rodar fatia nenhuma.
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      await g.moveBy(const Offset(-30, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(r.h.driver.hasUrgent, isTrue, reason: 'controle: puxada');
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(r.h.currentPage, const PageKey(0, 0, 0));
+      // Antes de o alvo do salto ficar na tela, a vizinha não é montada.
+      var neighborFirst = false;
+      final sub = pages.changes.listen((_) {
+        if (r.h.currentPage?.spine != 2 && pages.snapshotOf(next) != null) {
+          neighborFirst = true;
+        }
+      });
+      addTearDown(sub.cancel);
+      var done = false;
+      unawaited(r.c.goToSpine(2).whenComplete(() => done = true));
+      for (var i = 0; i < 200 && !done; i++) {
+        await tester.pump();
+        await r.h.driver.urgentOnly();
+      }
+      expect(done, isTrue);
+      expect(r.h.currentPage, const PageKey(2, 0, 0));
+      expect(neighborFirst, isFalse);
+      await r.close();
+    });
+
+    testWidgets('vizinha puxada sem ir à tela: gravada no ocioso como as '
+        'outras vizinhas', (tester) async {
+      final r = await _Rig.open(tester, drain: false);
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      final next = nextOf(r);
+      final pages = r.h.engine.pages!;
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      await g.moveBy(const Offset(-30, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      expect(pages.snapshotOf(next), isNotNull, reason: 'montada urgente');
+      final records = r.h.engine.pictures!.recordCount;
+      await r.drain();
+      expect(r.h.engine.pictures!.recordCount, greaterThan(records));
+      await r.close();
+    });
+
+    testWidgets('urgeNeighbor: false com a vizinha desconhecida (fim do '
+        'livro, reconfigurando), para o arrasto tentar de novo', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      await r.h.run(() => r.c.goToSpine(2));
+      while (!r.c.value.isLastPage) {
+        await r.h.run(r.c.next);
+      }
+      await tester.pumpAndSettle();
+      final session = r.h.engine.session!;
+      expect(session.urgeNeighbor(forward: true), isFalse);
+      // Controle: a anterior, pronta, não pede nada e conta como feita.
+      expect(session.urgeNeighbor(forward: false), isTrue);
+      expect(r.h.driver.hasUrgent, isFalse);
+      session.beginReconfigure();
+      expect(session.urgeNeighbor(forward: false), isFalse);
+      await r.close();
+    });
+
     testWidgets('só a vizinha do sentido: a do outro lado continua no '
         'ocioso', (tester) async {
       final r = await _Rig.open(

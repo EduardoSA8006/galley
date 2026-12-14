@@ -57,6 +57,10 @@ final class _Slot {
   /// Vista atual (fatias urgentes) ou vizinha (ociosas).
   bool urgent = false;
 
+  /// Vizinha montada em fatias urgentes (a que um arrasto puxa): fora da
+  /// tela, o snapshot pronto ainda é gravado no ocioso.
+  bool offscreen = false;
+
   PageContent? content;
   ui.Size pageSize = ui.Size.zero;
 
@@ -263,13 +267,23 @@ final class PageStore {
     return (_slots[key] ?? _leaving[key])?.snapshot;
   }
 
-  /// Monta [current] (a vista na tela e a pedida, em fatias urgentes) e
-  /// [neighbors] (vizinhas, em fatias ociosas); desmonta o resto.
-  void mount(List<PageKey> current, List<PageKey> neighbors) {
+  /// Monta [current] (a vista na tela e a pedida, em fatias urgentes),
+  /// [urgentNeighbors] (vizinhas em fatias urgentes: a que um arrasto puxa)
+  /// e [neighbors] (vizinhas, em fatias ociosas); desmonta o resto.
+  void mount(
+    List<PageKey> current,
+    List<PageKey> neighbors, {
+    List<PageKey> urgentNeighbors = const [],
+  }) {
     if (_disposed) return;
     final wanted = <PageKey, bool>{
       for (final k in neighbors) k: false,
+      for (final k in urgentNeighbors) k: true,
       for (final k in current) k: true,
+    };
+    final offscreen = {
+      for (final k in urgentNeighbors)
+        if (!current.contains(k)) k,
     };
     // As que saíram na montagem anterior e não voltaram: agora sim.
     for (final slot in [..._leaving.values]) {
@@ -293,7 +307,9 @@ final class PageStore {
         key,
         () => _leaving.remove(key) ?? _Slot(key),
       );
-      slot.urgent = value;
+      slot
+        ..urgent = value
+        ..offscreen = offscreen.contains(key);
     }
     for (final slot in [..._slots.values]) {
       _acquire(slot);
@@ -580,7 +596,7 @@ final class PageStore {
     slot
       ..retired = slot.snapshot
       ..snapshot = fresh
-      ..needsPrerecord = !slot.urgent;
+      ..needsPrerecord = !slot.urgent || slot.offscreen;
   }
 
   /// Alguma página montada da configuração atual (além de [except]) ainda

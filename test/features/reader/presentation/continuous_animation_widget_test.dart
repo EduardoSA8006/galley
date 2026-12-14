@@ -127,7 +127,7 @@ void main() {
       const Offset(-300, 0),
       const Duration(milliseconds: 300),
     );
-    await _frames(tester, 60);
+    await _frames(tester, 600, () => c.value.page == before + 1);
     expect(c.value.page, before + 1);
     expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
     await _close(tester, c);
@@ -160,6 +160,29 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('animação contínua: na fronteira de capítulo, o 1º arrasto '
+      'cruza (#53)', (tester) async {
+    final c = await _open(tester);
+    var done = false;
+    unawaited(c.goToSpine(1).whenComplete(() => done = true));
+    await _frames(tester, 600, () => done);
+    done = false;
+    unawaited(c.previous().whenComplete(() => done = true));
+    await _frames(tester, 600, () => done);
+    expect(c.value.chapter?.spineIndex, 0, reason: 'última página do cap. 0');
+    _expectSpinning(tester);
+    final before = c.value.page!;
+    await tester.timedDrag(
+      find.byType(GalleyReader),
+      const Offset(-300, 0),
+      const Duration(milliseconds: 300),
+    );
+    await _frames(tester, 600, () => c.value.page == before + 1);
+    expect(c.value.page, before + 1);
+    expect(c.value.chapter?.spineIndex, 1);
+    await _close(tester, c);
+  });
+
   testWidgets('sem animação: o arrasto vira (controle)', (tester) async {
     final c = await _open(tester, spin: false);
     await _frames(tester, 60);
@@ -169,7 +192,7 @@ void main() {
       const Offset(-300, 0),
       const Duration(milliseconds: 300),
     );
-    await _frames(tester, 60);
+    await _frames(tester, 600, () => c.value.page == before + 1);
     expect(c.value.page, before + 1);
     await _close(tester, c);
   });

@@ -1600,6 +1600,7 @@ class GalleyController extends ChangeNotifier
         // seu; os antigos, o deles (sem mistura de tema e paleta).
         b.store.paintContext = context;
         _engine.paintContext = context;
+        b.session.forgetUrgedNeighbor();
         await b.store.recolor(++b.colorGeneration);
         return;
       }
