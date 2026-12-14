@@ -585,9 +585,17 @@ final class PageStore {
       slot.pending?.paragraphs.dispose();
       slot.pending = fresh;
       _commitColors();
+      // Com a barreira armada, as vizinhas que ela espera passam a urgentes.
+      _schedule();
       return;
     }
     _swap(slot, fresh);
+    // Era a última que a barreira esperava (página nova sem snapshot, que
+    // não entra na barreira): solta as que esperavam.
+    if (_anyPending()) {
+      _commitColors();
+      if (!_anyPending()) return;
+    }
     _notifyChange();
   }
 
@@ -687,13 +695,27 @@ final class PageStore {
 
   // ---------------------------------------------------------- fatias
 
+  /// Monta em fatias urgentes: a vista na tela e, numa troca de tema, as
+  /// vizinhas que já mostram a geração de cor antiga (a barreira espera
+  /// por elas; no ocioso, uma animação contínua do app as seguraria).
+  bool _urgentSlot(_Slot s) {
+    if (s.urgent) return true;
+    if (s.builder == null || s.key.generation != layoutGeneration) {
+      return false;
+    }
+    final shown = s.snapshot;
+    if (shown != null) return shown.colorGeneration != _colorGeneration;
+    // Vizinha ainda sem snapshot: entra na barreira se alguma espera.
+    return _anyPending(except: s);
+  }
+
   void _schedule() {
     if (_disposed) return;
     var urgent = false;
     var idle = false;
     for (final s in _slots.values) {
       if (s.builder != null) {
-        if (s.urgent) {
+        if (_urgentSlot(s)) {
           urgent = true;
         } else {
           idle = true;
@@ -749,7 +771,7 @@ final class PageStore {
     bool room() => !ran || left() > budget ~/ 4;
 
     for (final slot in [..._slots.values]) {
-      if (slot.urgent != urgent || slot.builder == null) continue;
+      if (slot.builder == null || _urgentSlot(slot) != urgent) continue;
       if (!identical(_slots[slot.key], slot)) continue;
       if (!room()) break;
       final done = slot.builder!.step(math.max(1, left()));
@@ -778,7 +800,7 @@ final class PageStore {
     // (urgentes fora da tela).
     return _slots.values.any(
       (s) =>
-          (s.urgent == urgent && s.builder != null) ||
+          (s.builder != null && _urgentSlot(s) == urgent) ||
           (!urgent && s.builder == null && s.needsPrerecord),
     );
   }
