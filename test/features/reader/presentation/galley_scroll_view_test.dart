@@ -1047,9 +1047,11 @@ void main() {
       final at = DocumentPosition(2, s.node, s.offset + 5);
       await _close(tester, p0);
 
-      // Controle no `ReaderReady`, antes dos quadros: as fatias urgentes
-      // depois dele (a faixa de baixo do salto, #42) podem já deixar o
-      // capítulo 1 exato.
+      // Controle no `ReaderReady`, antes dos quadros. Depois dele, a vista
+      // (600 px de altura, faixas de 624) informa só a faixa do salto, e
+      // não a de baixo que o salto esperou (#42); o `_focus` com outras
+      // páginas rearma o `step` do agendador, que em fatia urgente adianta
+      // o resto do livro e deixa o capítulo 1 exato.
       final h = await _open(
         tester,
         book,
@@ -1679,8 +1681,8 @@ void main() {
         tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
 
     /// Salta para [target] quadro a quadro e conta, desde o primeiro
-    /// quadro que mostra a faixa [key] no topo, os quadros com uma faixa
-    /// visível sem snapshot (fundo em branco).
+    /// quadro que mostra a faixa [key], os quadros com uma faixa visível
+    /// sem snapshot (fundo em branco).
     Future<int> blankFrames(
       WidgetTester tester,
       ControllerHarness h,
@@ -1695,12 +1697,12 @@ void main() {
       // Cada volta: um quadro (o que ele pintou é conferido logo depois
       // dele) e a fatia urgente que o `SchedulerFrameDriver` roda depois
       // do quadro. O ocioso não roda, como com o app animando. Até o salto
-      // terminar e um quadro mostrar [key] no topo com todas as faixas.
+      // terminar e um quadro mostrar [key] com todas as faixas.
       for (var i = 0; i < 400 && !(done && complete); i++) {
         await tester.pump();
         final visible = sliver(tester).visibleStrips;
         complete = false;
-        if (visible.isNotEmpty && visible.first == key) {
+        if (visible.contains(key)) {
           shown++;
           complete = visible.every(
             (k) => h.engine.pages!.snapshotOf(k) != null,
@@ -1765,6 +1767,47 @@ void main() {
       final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
       expect(await blankFrames(tester, h, target, key), 0);
       expect(sliver(tester).visibleStrips, [key]);
+      // Custo zero: a faixa seguinte, fora da tela, não foi montada como
+      // urgente nem esperada (só o ocioso a montaria, e ele não rodou).
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 1, g)), isNull);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto para o começo de um capítulo curto: 0 quadros com as '
+        'faixas de baixo em branco', (tester) async {
+      // O capítulo 1 cabe numa faixa mais baixa que a tela: as faixas do
+      // capítulo 2 aparecem embaixo dela.
+      final book = await _book(
+        tester,
+        body: (i) => '<p>${wordsForLines(i == 1 ? 8 : 300)}</p>',
+      );
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      expect(p.index.pageCountOf(1), 1);
+      final key = PageKey(1, 0, g);
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: a faixa do capítulo curto e a 1ª do seguinte na tela.
+      expect(sliver(tester).visibleStrips, [key, PageKey(2, 0, g)]);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto para a última faixa do livro: 0 quadros com as faixas '
+        'de cima em branco', (tester) async {
+      // A rolagem para no fim do livro: a última faixa (mais baixa que a
+      // tela) fica embaixo, e a de cima dela entra na tela.
+      final book = await _book(tester, lines: 300);
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      final last = p.index.pageCountOf(2) - 1;
+      final s = p.positionOf(p.index.firstPageOfChapter(2) + last);
+      final target = DocumentPosition(2, s.node, s.offset + 3);
+      final key = PageKey(2, last, g);
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: a de cima entrou na tela.
+      expect(sliver(tester).visibleStrips, [PageKey(2, last - 1, g), key]);
       await _close(tester, h);
     });
   });
