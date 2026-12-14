@@ -1157,6 +1157,101 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
+    test('chapter(5, background) com 30 SearchRequest na fila: no máximo 1 '
+        'busca entre o pedido e o envio; as buscas mantêm a ordem', () async {
+      final b = await searchBook(chapters: 30);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final timings = <ChapterTiming>[];
+        final t = sup().timings.listen(timings.add);
+        final search = source.search('acao', const SearchOptions()).toList();
+        expect(sup().queuedRequests, greaterThanOrEqualTo(29));
+        final mark = sends.length;
+        final input = await source.chapter(
+          5,
+          priority: ChapterPriority.background,
+        );
+        final at = sends.indexWhere((r) => r is ChapterRequest && r.spine == 5);
+        expect(at, greaterThanOrEqualTo(mark));
+        expect(
+          sends.sublist(mark, at).whereType<SearchRequest>().length,
+          lessThanOrEqualTo(1),
+        );
+        final timing = timings.singleWhere(
+          (x) => x.styleEpoch == input.styleEpoch,
+        );
+        expect(timing.priority, ChapterPriority.background);
+        expect((await search).map((r) => r.spine), [
+          for (var i = 0; i < 30; i++) i,
+        ]);
+        expect(sends.whereType<SearchRequest>().map((r) => r.spine), [
+          for (var i = 0; i < 30; i++) i,
+        ]);
+        await t.cancel();
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('busca na fila: chapter background saem na ordem de pedido, depois '
+        'dos target rebaixados pelo focus e antes das buscas', () async {
+      final b = await searchBook(chapters: 30);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final search = source.search('acao', const SearchOptions()).toList();
+        final mark = sends.length;
+        final chapters = <Future<void>>[source.chapter(1), source.chapter(2)];
+        source.focus({9});
+        chapters
+          ..add(source.chapter(7, priority: ChapterPriority.background))
+          ..add(source.chapter(8, priority: ChapterPriority.background));
+        await Future.wait(chapters);
+        final order = sends
+            .sublist(mark)
+            .whereType<ChapterRequest>()
+            .map((r) => r.spine)
+            .toList();
+        expect(order, [1, 2, 7, 8]);
+        final last = sends.indexWhere(
+          (r) => r is ChapterRequest && r.spine == 8,
+        );
+        expect(
+          sends.sublist(mark, last).whereType<SearchRequest>().length,
+          lessThanOrEqualTo(1),
+        );
+        expect((await search).map((r) => r.spine), [
+          for (var i = 0; i < 30; i++) i,
+        ]);
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('busca cancelada com chapter background à frente: o capítulo '
+        'completa e a fila esvazia', () async {
+      final b = await searchBook(chapters: 30);
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final sub = source.search('acao', const SearchOptions()).listen((_) {});
+        final chapter = source.chapter(5, priority: ChapterPriority.background);
+        // Controle positivo: o capítulo entrou na fila junto com as buscas.
+        expect(sup().queuedRequests, greaterThanOrEqualTo(30));
+        await sub.cancel();
+        final input = await chapter;
+        expect(input.document.path, readerChapterPath(5));
+        expect(sup().queuedRequests, 0);
+        expect(sends.whereType<SearchRequest>().length, lessThanOrEqualTo(2));
+      } finally {
+        await b.close();
+      }
+    });
+
     test('stats() e logo depois search(): o primeiro SearchRequest sai antes '
         'do segundo StatsRequest', () async {
       final b = await searchBook(chapters: 5);
@@ -1434,6 +1529,37 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         expect(quotes, hasLength(30));
         expect(quotes.every((r) => r.queries.length == 20), isTrue);
         await t.cancel();
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('chapter(5, background) com 30 QuoteRequest na fila: no máximo 1 '
+        'QuoteRequest entre o pedido e o envio', () async {
+      final b = await quoteBook(
+        chapters: 30,
+        withTerm: {for (var i = 0; i < 30; i++) i},
+      );
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final batch = source.matchQuotes({
+          for (var s = 0; s < 30; s++) s: [QuoteQuery(TextQuote('ação'))],
+        }).toList();
+        expect(sup().queuedRequests, greaterThanOrEqualTo(29));
+        final mark = sends.length;
+        await source.chapter(5, priority: ChapterPriority.background);
+        final at = sends.indexWhere((r) => r is ChapterRequest && r.spine == 5);
+        expect(at, greaterThanOrEqualTo(mark));
+        expect(
+          sends.sublist(mark, at).whereType<QuoteRequest>().length,
+          lessThanOrEqualTo(1),
+        );
+        expect((await batch).map((r) => r.spine).toSet(), {
+          for (var i = 0; i < 30; i++) i,
+        });
+        expect(sends.whereType<QuoteRequest>(), hasLength(30));
       } finally {
         await b.close();
       }

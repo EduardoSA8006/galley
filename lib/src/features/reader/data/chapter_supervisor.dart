@@ -635,7 +635,18 @@ abstract class SupervisedChapterSource implements ChapterSource {
           _clock.elapsedMicroseconds,
           chapterSpine: chapterSpine,
         );
-        _queues[priority.index].add(job);
+        final queue = _queues[priority.index];
+        if (priority == ChapterPriority.background &&
+            request is ChapterRequest) {
+          // Layout ocioso: páginas antes da varredura. À frente da busca e
+          // das citações já na fila (um pedido por capítulo do livro), que
+          // senão prenderiam o passo serial do paginador.
+          _insertAhead(queue, [
+            job,
+          ], (j) => j.request is SearchRequest || j.request is QuoteRequest);
+        } else {
+          queue.add(job);
+        }
         onQueued?.call(job);
         _pump();
         return job.completer.future;
@@ -662,22 +673,31 @@ abstract class SupervisedChapterSource implements ChapterSource {
       case _State.restarting:
         final now = _clock.elapsedMicroseconds;
         final jobs = [for (final r in requests) _Job(r, priority, now)];
-        final queue = _queues[priority.index];
-        final rest = <_Job>[];
-        // Tira do fim da fila tudo a partir do primeiro de [aheadOf].
-        final at = queue.toList().indexWhere(aheadOf);
-        if (at >= 0) {
-          while (queue.length > at) {
-            rest.add(queue.removeLast());
-          }
-        }
-        queue
-          ..addAll(jobs)
-          ..addAll(rest.reversed);
+        _insertAhead(_queues[priority.index], jobs, aheadOf);
         jobs.forEach(onQueued);
         _pump();
         return [for (final job in jobs) job.completer.future];
     }
+  }
+
+  /// Põe [jobs] em [queue], nesta ordem, à frente do primeiro pedido para
+  /// o qual [aheadOf] vale (no fim, se nenhum).
+  static void _insertAhead(
+    ListQueue<_Job> queue,
+    List<_Job> jobs,
+    bool Function(_Job job) aheadOf,
+  ) {
+    final rest = <_Job>[];
+    // Tira do fim da fila tudo a partir do primeiro de [aheadOf].
+    final at = queue.toList().indexWhere(aheadOf);
+    if (at >= 0) {
+      while (queue.length > at) {
+        rest.add(queue.removeLast());
+      }
+    }
+    queue
+      ..addAll(jobs)
+      ..addAll(rest.reversed);
   }
 
   void _pump() {
