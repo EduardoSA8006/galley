@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart';
 
+import '../../../../support/time_guard.dart';
+
 const String _page = 'OEBPS/Text/cover.xhtml';
 
 String _xhtml(String body, {String head = '', String bodyAttrs = ''}) =>
@@ -239,45 +241,42 @@ void main() {
     for (final entry in malformed.entries) {
       test('64 KiB malformado (${entry.key}) em tempo linear', () {
         final unit = entry.value;
-        final page = '<html><body>${unit * (64 * 1024 ~/ unit.length)}';
-        expect(
-          _medianMs(() => scanCoverPage(page, pagePath: _page)),
-          lessThan(300),
+        final pages = {
+          for (final kib in const [8, 64])
+            kib: '<html><body>${unit * (kib * 1024 ~/ unit.length)}',
+        };
+        expectScalesLinearly(
+          (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
+          small: 8,
+          big: 64,
         );
       });
     }
 
     test('64 KiB malformado (body sem >) em tempo linear', () {
-      final page = '<html>${'<body a ' * (64 * 1024 ~/ 8)}';
-      expect(
-        _medianMs(() => scanCoverPage(page, pagePath: _page)),
-        lessThan(300),
+      final pages = {
+        for (final kib in const [8, 64])
+          kib: '<html>${'<body a ' * (kib * 1024 ~/ 8)}',
+      };
+      expectScalesLinearly(
+        (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
+        small: 8,
+        big: 64,
       );
     });
 
     test('64 KiB de nome de tag e de atributo em tempo linear', () {
-      final name = 'a' * (64 * 1024);
-      expect(
-        _medianMs(() => scanCoverPage('<body><img $name>', pagePath: _page)),
-        lessThan(300),
+      final names = {8: 'a' * (8 * 1024), 64: 'a' * (64 * 1024)};
+      expectScalesLinearly(
+        (kib) => scanCoverPage('<body><img ${names[kib]}>', pagePath: _page),
+        small: 8,
+        big: 64,
       );
-      expect(
-        _medianMs(() => scanCoverPage('<body><a$name x', pagePath: _page)),
-        lessThan(300),
+      expectScalesLinearly(
+        (kib) => scanCoverPage('<body><a${names[kib]} x', pagePath: _page),
+        small: 8,
+        big: 64,
       );
     });
   });
-}
-
-/// Mediana, em ms, de [runs] execuções de [body]: menos sensível a uma
-/// execução isolada atrasada pela CPU carregada.
-int _medianMs(void Function() body, {int runs = 5}) {
-  final times = <int>[];
-  for (var i = 0; i < runs; i++) {
-    final watch = Stopwatch()..start();
-    body();
-    times.add(watch.elapsedMilliseconds);
-  }
-  times.sort();
-  return times[runs ~/ 2];
 }

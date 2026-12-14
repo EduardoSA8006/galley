@@ -11,6 +11,8 @@ import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:xml/xml.dart';
 
+import '../../../support/time_guard.dart';
+
 const _path = 'OEBPS/ch1.xhtml';
 const _xhtml = 'http://www.w3.org/1999/xhtml';
 
@@ -397,19 +399,24 @@ void main() {
 
     test('<html> tardio com 80k xmlns:pN: tempo linear', () {
       // Antes: cada declaração recontava as anteriores, O(k²) (40k
-      // declarações levavam 4,9 s).
-      final declarations = StringBuffer();
-      for (var i = 0; i < 80000; i++) {
-        declarations.write(' xmlns:p$i="urn:$i"');
+      // declarações levavam 4,9 s). Tempo pela razão entre 10k e 80k.
+      String build(int n) {
+        final declarations = StringBuffer();
+        for (var i = 0; i < n; i++) {
+          declarations.write(' xmlns:p$i="urn:$i"');
+        }
+        return '<p>a<html xmlns="$_xhtml"$declarations><body>'
+            '<p${n - 1}:q/><p0:q/></body></html>';
       }
-      final source =
-          '<p>a<html xmlns="$_xhtml"$declarations><body>'
-          '<p79999:q/><p0:q/></body></html>';
-      expect(source.length, greaterThan(1024 * 1024));
-      final watch = Stopwatch()..start();
-      final doc = _parse(source);
-      watch.stop();
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      final sources = {10000: build(10000), 80000: build(80000)};
+      expect(sources[80000]!.length, greaterThan(1024 * 1024));
+      late ParsedDocument doc;
+      expectScalesLinearly(
+        (n) => doc = _parse(sources[n]!),
+        small: 10000,
+        big: 80000,
+      );
       for (final uri in ['urn:0', 'urn:79999']) {
         final ns = doc.tree.names.namespaceIdOf(uri);
         expect(doc.tree.elementsNamed(ns!, 'q'), hasLength(1), reason: uri);

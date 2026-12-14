@@ -201,6 +201,18 @@ Reserva do `restyle` (defeito interno):
 
 ## SP5 — Layout
 
+- **Layout de listas aninhadas quadrático na profundidade** (achado da
+  otimização 0.2.3, J9): o laço do `FlowLayouter.step` custa 2,9 / 9,7 /
+  29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
+  (fator 3–4 por dobra; parse, cascata e `boxes()` ficam lineares). O
+  teste de `block_layout_test` que se dizia "marcadores em tempo linear"
+  virou "1.000 listas aninhadas ... quadrático na profundidade
+  (pendência)", com teto de 10 s que só pega pior que quadrático; a
+  regressão antiga dos marcadores (descer a pilha a cada parágrafo, O(d²))
+  fica escondida até o laço ser linear. Ao corrigir, voltar o teste para
+  `expectScalesLinearly`. Cenário patológico (nenhum livro real passa de
+  dezenas de níveis).
+
 Decisões de escopo (spec do SP5):
 - **Hifenização:** só pt, en-us, es, fr e de-1996, todos com licença
   permissiva (nenhum LPPL e nenhum idioma ficou de fora por licença). Outros
@@ -934,17 +946,17 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **`runner_test` lento** (benchmark): cada teste faz `dart run
-  bin/bench_runner.dart` (compila o catálogo e o `galley` em JIT, 4 a 5 s
-  isolado; o "harness/noop" chegou a ~29 s sob carga). O arquivo já tem
-  `@Timeout(Duration(minutes: 2))`. Proposta: compilar o runner uma vez no
-  `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
-- **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
-  listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
-  `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
-  fragmentação falharam na suíte completa com a máquina carregada e passam
-  isolados. Aquecer antes de medir, folgar a guarda ou levar para uma tag
-  de desempenho.
+- **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
+  load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
+  tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
+  de 3 onde a razão oscila com o GC, como nas entradas patológicas do
+  `css_syntax`). Ficaram com teto absoluto numa execução só, folgados e sem
+  falha observada: `parse_strict` "160k atributos" (10 s), os de 1–2 s e
+  20 s do `recovery_test`, `table_layout` "grade grande" (5 s),
+  `head_test` e `document_queries_test`. Migrar para o helper se algum
+  oscilar. A razão só reprova um termo quadrático que, no tamanho grande,
+  passe de ~2× o custo linear (com o piso de 100 ms, nos testes de poucos
+  ms, só acima de ~100 ms).
 - Repetições de `document/parse-spine-hm-notes-epub2` e
   `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms

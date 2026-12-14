@@ -12,6 +12,7 @@ import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/style_fixture.dart';
+import '../../../support/time_guard.dart';
 
 const _style = HighlightStyle.background(0x66FFEB3B);
 
@@ -63,7 +64,7 @@ int _textNode(DocumentTree tree, String prefix) {
 
 void main() {
   test('5.000 marcações em 3 capítulos: crossing = filtro ingênuo em 200 '
-      'janelas; construção < 50 ms', () {
+      'janelas; construção em tempo linear', () {
     final r = Random(7);
     DocumentPosition pos(int spine) =>
         DocumentPosition(spine, r.nextInt(400), r.nextInt(50));
@@ -80,12 +81,15 @@ void main() {
       };
       all.add(_h('h$i', a, b));
     }
-    // Aquece (JIT) e mede.
-    HighlightIndex(all);
-    final sw = Stopwatch()..start();
+    // Razão entre 625 e 5.000 marcações (antes: teto de 50 ms numa
+    // execução só, que falhava com a CPU disputada).
+    final eighth = all.sublist(0, 625);
+    expectScalesLinearly(
+      (n) => HighlightIndex(n == 5000 ? all : eighth),
+      small: 625,
+      big: 5000,
+    );
     final index = HighlightIndex(all);
-    sw.stop();
-    expect(sw.elapsedMilliseconds, lessThan(50));
 
     for (var w = 0; w < 200; w++) {
       final spine = r.nextInt(3);
