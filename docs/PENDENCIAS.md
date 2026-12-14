@@ -751,17 +751,6 @@ aqui se explica sozinho).
   o passo do `api_surface` só roda `dart test`): acrescentar
   `dart analyze --fatal-infos` nesse passo.
 
-**Tamanho (job `size`)**
-- O APK arm64 com o leitor completo pesa +3,00 MiB (3.146.028 bytes, com a
-  7b; era +2,44 MiB no SP6), acima do teto inicial de 2 MiB. Decisão do
-  usuário (2026-12-01): manter por enquanto. Investigar a fundo (o que
-  pesa, se dá para baixar, se compensa; suspeita: catálogo de
-  hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
-  passa dele). **Até lá o job `size` noturno fica vermelho.**
-- Medida da beta 0.1.0 (2026-12-09, AGP 9.1.0 → 9.1.1 no exemplo e nos dois
-  apps de `benchmark/size/`): +3,06 MiB (3.211.572 bytes), igual antes e
-  depois da troca de AGP; continua acima do teto.
-
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
   leitura primeiro (`epub_pro`/`flutter_html` onde ainda precisar) ou tudo de
@@ -917,13 +906,6 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   (`ReadingCache`, links, geometria em cache). Confirmar com mais
   execuções numa máquina quieta antes de agir; se se confirmar, baixar o
   limite do `ReadingCache`.
-- **Tamanho do APK** (Task 19, job `size` local): a diferença com e sem
-  Galley subiu de 2.556.204 B para 3.080.492 B (+512 KiB exatos, provável
-  alinhamento do `libapp.so`). A `main` já estava acima do teto de 2 MiB
-  (ver SP6, "Tamanho"). Parte do aumento é o `with_galley` usar agora
-  seleção e `GalleyNoteView` (código que antes saía no tree-shaking), e
-  parte pode ser framework (`StreamBuilder`, `Stack`) que o
-  `without_galley` não tem.
 - **Seleção** (`render/selection-drag`): consulta (`positionAt` +
   `rectsFor`) p50 de 0,04 a 0,05 ms, `select` p50 0,03 ms, build p50
   0,25 ms e raster p50 0,55 ms (por software): ~0,9 ms por quadro, dentro
@@ -1286,11 +1268,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Fatias do layout durante a busca:** no sintético, `slice-overruns` 1 e
   `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
   estouros (fatias de 3,98 → 4,07 ms), provável ruído.
-- **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
-  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela
-  de dobra) sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o
-  job `size` continua vermelho como antes. Candidato a reduzir: as tabelas
-  de hifenização ("Refatoração pós-SP7").
 - **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
   proibia importar `reader/`; abriu-se exceção só para
   `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
@@ -1345,10 +1322,6 @@ branco e comentários).
   tabela de prioridades explícita (seleção → alças → link/nota → destaque →
   bordas → `onTap`). Fazer antes que a busca e o TTS da 7b pesem na mesma
   área, ou logo depois.
-- **Tabelas de hifenização como código Dart (~46,5 mil linhas; só o alemão
-  tem ~36,8 mil):** avaliar guardá-las como dados compactados e carregar sob
-  demanda, só no idioma do livro. Medir o efeito no APK (já acima do teto),
-  no tempo de compilação e na primeira hifenização.
 
 ## Beta 0.1.0 — metadados do livro
 

@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+* The built-in hyphenation patterns are now stored compressed (raw deflate) and inflated once per language, off the UI isolate, when a language is first needed; the Spanish, French and German patterns also drop their TeX comments (their license notices stay in `NOTICE` and on the license page). Galley adds about 220 KB less to a release Android app (arm64), with no API change.
+
 ## 0.2.2
 
 ### Fixed

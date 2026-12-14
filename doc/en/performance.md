@@ -25,7 +25,13 @@ fl_dart_project_set_ui_thread_policy(
 
 ## App size
 
-Galley adds about 3 MiB to a release Android APK (arm64) that uses the full reader. That includes the built-in hyphenation patterns.
+Measured on a release Android build (arm64) that uses the full reader, built-in hyphenation patterns included:
+
+- **Worst case**, an app with nothing but a `Text` besides the reader: Galley adds about 2.9 MiB of installed code (the uncompressed `libapp.so`).
+- **A typical Material app** (`MaterialApp`, `Scaffold`, lists, dialogs, text fields), which already has most of the scrolling and gesture code the reader uses: about 2.5 MiB installed.
+- **Download** (the store compresses the APK): about 1 MiB in the worst case and about 0.93 MiB in the Material app.
+
+Build your release app with `--obfuscate --split-debug-info=<dir>`: it drops symbol names and part of the stack-trace tables, which cuts Galley's share by roughly another 0.3–0.4 MiB.
 
 ## Hyphenation
 

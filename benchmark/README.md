@@ -610,7 +610,7 @@ por isso o teto passou a valer sobre o conteúdo do `libapp.so`. Na 0.2.2, o
 conteúdo era 3.277.744 bytes (3.233.216 com os wrappers no `without_galley`).
 Com os padrões de hifenização em deflate e sem os comentários dos `.tex`
 sob MIT (0.3.0), caiu para 3.005.344 bytes (2,87 MiB); o download (brotli)
-fica em ~1,03 MiB.
+fica em ~1,04 MiB (1.088.076 bytes).
 
 Caça a ganhos baratos no código Dart (0.3.0, `--analyze-size` do
 `with_galley`; critério: ≥ ~8 KB de `.rodata` + `.text`, sem mudar
