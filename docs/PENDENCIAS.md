@@ -1704,11 +1704,6 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
-  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
-  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
-  desempenho sem número) quando houver números; até lá, ou medir ou trocar
-  por texto que não afirme desempenho.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
   800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
