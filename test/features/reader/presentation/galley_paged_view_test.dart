@@ -310,6 +310,131 @@ void main() {
     });
   });
 
+  group('ocioso que nunca roda (#53)', () {
+    // Com uma animação contínua no app há sempre quadro pedido e o ocioso
+    // não roda: aqui, só fatias urgentes (`urgentOnly`).
+
+    /// Arrasta [dx] px devagar, com só fatias urgentes entre os quadros.
+    Future<void> dragUrgentOnly(_Rig r, double dx) async {
+      final tester = r.tester;
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      const steps = 8;
+      for (var i = 0; i < steps; i++) {
+        await g.moveBy(Offset(dx / steps, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+        await r.h.driver.urgentOnly();
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.h.driver.urgentOnly();
+      await tester.pumpAndSettle();
+    }
+
+    PageKey nextOf(_Rig r) => r.h.engine.session!.mountedPages.last;
+
+    testWidgets('o arrasto vira: a vizinha do sentido é montada como '
+        'urgente', (tester) async {
+      final r = await _Rig.open(tester, drain: false);
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      final next = nextOf(r);
+      expect(next, const PageKey(0, 1, 0));
+      expect(r.h.engine.pages!.snapshotOf(next), isNull);
+      expect(r.h.driver.hasIdle, isTrue, reason: 'a vizinha espera o ocioso');
+      await dragUrgentOnly(r, -0.6 * _w);
+      expect(r.h.currentPage, const PageKey(0, 1, 0));
+      expect(r.shown, [const PageKey(0, 1, 0)]);
+      expect(r.changes.last.origin, PageChangeOrigin.gesture);
+      await r.close();
+    });
+
+    testWidgets('vizinha já pronta: o arrasto não pede trabalho urgente', (
+      tester,
+    ) async {
+      final r = await _Rig.open(tester);
+      final next = nextOf(r);
+      expect(r.h.engine.pages!.snapshotOf(next), isNotNull);
+      expect(r.h.driver.hasUrgent, isFalse);
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(const Offset(-30, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(r.h.driver.hasUrgent, isFalse);
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.close();
+    });
+
+    testWidgets('vizinha sem snapshot: o início do arrasto pede trabalho '
+        'urgente (controle do anterior)', (tester) async {
+      final r = await _Rig.open(tester, drain: false);
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      expect(r.h.driver.hasUrgent, isFalse);
+      final g = await tester.startGesture(const Offset(_w / 2, 300));
+      await g.moveBy(const Offset(-30, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(r.h.driver.hasUrgent, isTrue);
+      await g.up();
+      await tester.pumpAndSettle();
+      await r.close();
+    });
+
+    testWidgets('arrasto curto que volta: fica, sem PageChanged nem '
+        'PositionSettled; a vizinha fica pronta', (tester) async {
+      final r = await _Rig.open(tester, drain: false);
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      final next = nextOf(r);
+      final changes = r.changes.length;
+      final settles = r.h.settles.length;
+      await dragUrgentOnly(r, -0.2 * _w);
+      await r.h.settle();
+      expect(r.h.currentPage, const PageKey(0, 0, 0));
+      expect(r.shown, [const PageKey(0, 0, 0)]);
+      expect(r.changes, hasLength(changes));
+      expect(r.h.settles, hasLength(settles));
+      expect(r.h.engine.pages!.snapshotOf(next), isNotNull);
+      // Controle: o arrasto seguinte, maior, vira.
+      await dragUrgentOnly(r, -0.6 * _w);
+      expect(r.h.currentPage, const PageKey(0, 1, 0));
+      await r.close();
+    });
+
+    testWidgets('só a vizinha do sentido: a do outro lado continua no '
+        'ocioso', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        drain: false,
+        at: DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+      await r.h.driver.urgentOnly();
+      await tester.pump();
+      final session = r.h.engine.session!;
+      final current = session.currentPage!;
+      final mounted = session.mountedPages;
+      expect(mounted, hasLength(3), reason: 'anterior, atual e seguinte');
+      final previous = mounted.first;
+      final next = mounted.last;
+      final pages = r.h.engine.pages!;
+      expect(pages.snapshotOf(previous), isNull);
+      expect(pages.snapshotOf(next), isNull);
+      // Para a anterior (arrasto para a direita): só ela fica pronta.
+      await dragUrgentOnly(r, 0.2 * _w);
+      expect(session.currentPage, current);
+      expect(pages.snapshotOf(previous), isNotNull);
+      expect(pages.snapshotOf(next), isNull);
+      expect(r.h.driver.hasIdle, isTrue, reason: 'a seguinte espera o ocioso');
+      // Controle: o ocioso, quando roda, monta a seguinte.
+      await r.drain();
+      expect(pages.snapshotOf(next), isNotNull);
+      await r.close();
+    });
+  });
+
   group('toque nas bordas', () {
     testWidgets('x 100 → anterior em ltr; x 224 → onTap', (tester) async {
       final r = await _Rig.open(tester);
