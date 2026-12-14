@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed idle layout work waiting behind an entire in-progress book search or quote match: a background chapter request now goes ahead of the queued per-chapter search and quote requests (in a 30-chapter book, from 29 searches ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind the search.
+
 ## 0.2.2
 
 ### Fixed
