@@ -2,7 +2,7 @@
 
 ### Changed
 
-* The README and the pub.dev description no longer call Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
+* The README no longer calls Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
 
 ## 0.2.2
 
