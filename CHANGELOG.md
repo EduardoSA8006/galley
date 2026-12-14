@@ -2,7 +2,7 @@
 
 ### Fixed
 
-* Fixed idle layout work never running while a frame callback was pending without a frame scheduled (`scheduleFrameCallback(..., scheduleNewFrame: false)`, as flutter_riverpod 3.2/3.3 and `OverlayPortal` do): `layoutComplete` stayed `false`, page neighbours were never prepared so a drag in paged mode did not turn the page, and the scheduler retried every 16 ms forever (#51).
+* Fixed idle layout work never running when a frame callback was pending without a frame requested (as flutter_riverpod 3.x's `ProviderScope` does): the book could stay unpaginated (`layoutComplete` `false`) and features that depend on it stalled (#51).
 
 ## 0.2.1
 
