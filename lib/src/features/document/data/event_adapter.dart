@@ -223,6 +223,7 @@ final class EventAdapter {
   int _wellKnownReported = 0;
   int _comments = 0;
   int _instructions = 0;
+  bool _cleanText = false;
   int _doctypes = 0;
 
   /// Lê [text] inteiro e devolve a árvore.
@@ -230,7 +231,27 @@ final class EventAdapter {
   /// Defeitos estruturais vão para a [policy]; com a política estrita, a
   /// [XmlException] do `package:xml` ou da política propaga.
   DocumentTree run(String text) {
-    _source = text.contains('\r') ? normalizeLineEnds(text) : text;
+    // Uma passada só: CR (normalizar) e proibidos no XML 1.0 (sem nenhum,
+    // o texto dos nós dispensa o _sanitize).
+    var cr = false;
+    var clean = true;
+    for (var i = 0, n = text.length; i < n; i++) {
+      final c = text.codeUnitAt(i);
+      if (c < 0x20) {
+        if (c == 0x0D) {
+          cr = true;
+        } else if (c != 0x0A && c != 0x09) {
+          clean = false;
+        }
+      } else if (c == 0x26) {
+        // `&#…;` pode decodificar para um proibido (`&#1;`).
+        if (i + 1 < n && text.codeUnitAt(i + 1) == 0x23) clean = false;
+      } else if (c >= 0xD800 && (c <= 0xDFFF || c >= 0xFFFE)) {
+        clean = false;
+      }
+    }
+    _cleanText = clean;
+    _source = cr ? normalizeLineEnds(text) : text;
     if (policy.validating) {
       _runStrict();
     } else {
@@ -518,7 +539,7 @@ final class EventAdapter {
 
   void _text(String value) {
     if (_openNames.isNotEmpty) {
-      builder.text(_sanitize(value, attribute: false));
+      builder.text(_cleanText ? value : _sanitize(value, attribute: false));
     } else if (!_isBlank(value)) {
       policy.textOutsideRoot(this, value);
     }
