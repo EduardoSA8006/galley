@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* Faster in-book search: text normalization folds most characters through a one-unit lookup table, checks for block breaks only at line feeds and scans with a first-unit search instead of `String.indexOf` (instructions: `search-rare` −69%, `search-common` −57%, first search in a cold 1 MiB chapter −45%, `normalize-large` −18%). Results are unchanged.
+
 ### Fixed
 
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
