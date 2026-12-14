@@ -300,4 +300,39 @@ void main() {
       );
     });
   });
+
+  group('entidades HTML (OPF malformado, comum)', () {
+    // Antes ficavam literais ("Caf&eacute;&nbsp;Noir"): o OPF era analisado
+    // com as entidades do XML. Agora usa as do HTML5, como o nav e os
+    // documentos.
+    test('título e autor decodificados', () {
+      final doc = _parse(
+        opf3(
+          title: 'Caf&eacute;&nbsp;Noir',
+          extraMetadata: '<dc:creator>Jos&eacute; &amp; Ana</dc:creator>',
+        ),
+        sink,
+      );
+      // O título de uma linha normaliza espaços, NBSP incluído.
+      expect(doc.metadata.title, 'Café Noir');
+      expect(doc.metadata.creators.single.name, 'José & Ana');
+    });
+
+    test('description com marcação embutida guarda o caractere', () {
+      final doc = _parse(
+        opf3(
+          extraMetadata:
+              '<dc:description><p>Caf&eacute;&nbsp;forte</p>'
+              '</dc:description>',
+        ),
+        sink,
+      );
+      expect(doc.metadata.description, contains('Café\u00A0forte'));
+    });
+
+    test('controle: entidades do XML seguem iguais', () {
+      final doc = _parse(opf3(title: 'A &amp; B &lt;C&gt; &#233;'), sink);
+      expect(doc.metadata.title, 'A & B <C> é');
+    });
+  });
 }

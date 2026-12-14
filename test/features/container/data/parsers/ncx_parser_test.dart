@@ -82,4 +82,21 @@ void main() {
     expect(parseNcx('<ncx><navMap>', ncxPath: 't.ncx', sink: sink), isNull);
     expect(sink.diagnostics.single.code, DiagnosticCodes.ncxInvalid);
   });
+
+  test('entidade HTML (XML inválido, comum) decodificada no rótulo', () {
+    // Antes ficava literal ("Cap&iacute;tulo&nbsp;1"): o NCX era analisado
+    // com as entidades do XML. Agora usa as do HTML5, como o nav.
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNcx(
+      _ncx(
+        '<navMap>${_point('a', 1, 'Cap&iacute;tulo&nbsp;1', 'a.xhtml')}'
+        '${_point('b', 2, 'A &amp; B &#233;', 'b.xhtml')}</navMap>',
+      ),
+      ncxPath: 'toc.ncx',
+      sink: sink,
+    )!;
+    // O NBSP fica, como no nav.
+    expect(nav.toc.map((p) => p.label), ['Capítulo\u00A01', 'A & B é']);
+    expect(sink.diagnostics, isEmpty);
+  });
 }
