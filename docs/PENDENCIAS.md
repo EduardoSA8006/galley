@@ -1636,19 +1636,26 @@ Annotation, `@experimental`) feitos.
 
 ### #42
 
-- **Faixa de baixo com o capítulo seguinte fora do índice:** desde a 0.2.3
-  o salto na rolagem espera a faixa de baixo (entra na vista pedida, montada
-  como urgente). Quando a de baixo seria a 1ª do capítulo seguinte e esse
-  capítulo ainda não está no índice (`_move` responde `unknown`: o paginador
-  não chegou nele), o salto não a espera; ela só vira urgente no primeiro
-  relatório da vista (`focusScroll`), e a tela pode ficar em branco embaixo
-  por alguns quadros. Ideia: esperar também o 1º do capítulo seguinte
-  quando o atual está completo, pedindo o capítulo ao paginador como
-  urgente.
-- **Sem margem de cima, destino na primeira linha da faixa:** a faixa fica
-  sozinha na tela, mas o salto monta e espera a de baixo mesmo assim (custo
-  de uma montagem urgente, sem efeito na tela). Aceito: com as margens
-  padrão (`GalleyLayout`, 24) a de baixo aparece.
+- **Faixa na tela fora do índice depois de um salto:** na rolagem, o salto
+  espera todas as faixas que vão estar na tela (calculadas pela geometria:
+  a linha de destino, as alturas das faixas e o fim do livro). Uma faixa de
+  um capítulo que o paginador ainda não alcançou (`_move` responde
+  `unknown`) não entra na conta: só vira urgente no primeiro relatório da
+  vista (`focusScroll`), e a tela pode ficar em branco nela por alguns
+  quadros. Ideia: pedir esse capítulo ao paginador como urgente e esperar
+  a 1ª faixa dele.
+- **Faixa montada fora da tela:** sem a linha de destino (a página do
+  salto ainda não montada, ou um nó de elemento), o salto conta com ela em
+  qualquer ponto da faixa e pode montar e esperar uma faixa que não
+  aparece (custo de uma montagem urgente). O mesmo com a tela mais baixa
+  que a faixa (a conta usa a altura da página).
+- **`_focus` só com outras páginas rearma o `step` (custo, pré-existente):**
+  quando a vista informa faixas diferentes da vista da sessão com o mesmo
+  alvo, o `LayoutScheduler.focus` zera o `_stepReady` e o `step` seguinte,
+  com o alvo já pronto, adianta o resto do livro numa fatia urgente
+  (trabalho de ocioso). Visto no teste "abertura com at num capítulo ainda
+  estimado". Ideia: no `focus`, manter o `_stepReady` quando o alvo não
+  muda.
 
 ### #50
 
