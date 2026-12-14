@@ -99,6 +99,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
   pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
   quisermos a série no Bencher (Task 18).
+- **`render/search-book` sem latência do salto:** desde a 0.2.3 cada
+  `goToSpine` da busca só sai depois que o anterior completa (antes o
+  seguinte rebaixava o pedido a `background` e `target-during-first-search`
+  dava 0 conforme a carga; degrau nas séries `target-*`). `max-target-wait`
+  só vê pedidos que continuam `target`: falta uma métrica do `goToSpine`
+  até completar (na sonda, saltos durante a primeira busca levaram ~1,3 s,
+  provavelmente pelo `restyle` logo depois; não investigado).
 - **Detalhe de `crashed` do `wide`** imprime o `location` do
   `WideLayoutInternalError` (caminho do documento dentro do EPUB) e a pilha
   no resumo e no log do CI. O corpus do `wide` é público (Project
@@ -1911,13 +1918,3 @@ Ficaram de fora:
 - **Semântica numa largura menor que a palavra** (pré-existente, igual em
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
-
-## Benchmark — `render/search-book` sensível a tempo (2026-12-14)
-
-O teste `render/search-book` em
-`benchmark/flutter_layout/test/render_benches_test.dart` (linha ~233,
-`target-during-first-search > 0`) depende da ordem entre a busca e os pedidos
-`target`, que varia com o tempo. Falhou uma vez no CI (Flutter stable, PR #57)
-e passou ao rodar de novo. Ideia: tornar a ordem determinística (disparar o
-`target` por um gatilho do próprio teste, não pelo relógio) ou afrouxar a
-exigência.

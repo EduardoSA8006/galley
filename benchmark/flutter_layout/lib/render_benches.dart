@@ -1128,8 +1128,9 @@ Future<({int firstHit, int done, int found, bool truncated})> _timedSearch(
   );
 }
 
-/// Intervalo entre os `goToSpine` para capítulos fora da janela durante a
-/// busca (µs): vários pedidos `target` atrás dos capítulos da busca.
+/// Intervalo mínimo entre os `goToSpine` para capítulos fora da janela
+/// durante a busca (µs): vários pedidos `target` atrás dos capítulos da
+/// busca. Cada salto só sai depois que o anterior completa.
 const int _kJumpEveryMicros = 25000;
 
 /// Intervalo entre os `next()` durante a busca (µs).
@@ -1184,10 +1185,22 @@ Future<List<RenderMetric>> _searchBook(RenderHost host, RenderParams p) async {
     var jump = 0;
     var lastJump = -_kJumpEveryMicros;
     var lastNext = 0;
+    // O próximo salto só sai depois que o anterior completa: um salto novo
+    // muda o foco e rebaixa o pedido do anterior a `background` (correto
+    // para o leitor, que já saiu daquele capítulo). Sem esperar, o pedido
+    // `target` preso atrás da primeira busca (lenta no JIT frio) era sempre
+    // rebaixado e `target-during-first-search` dava 0 conforme a carga.
+    var jumping = false;
     void onTick(int micros) {
-      if (micros - lastJump >= _kJumpEveryMicros) {
+      if (!jumping && micros - lastJump >= _kJumpEveryMicros) {
         lastJump = micros;
-        swallow(r.controller.goToSpine(targets[jump++ % targets.length]));
+        jumping = true;
+        unawaited(
+          r.controller
+              .goToSpine(targets[jump++ % targets.length])
+              .then<void>((_) {}, onError: (Object _) {})
+              .whenComplete(() => jumping = false),
+        );
       }
       if (micros - lastNext >= _kNextEveryMicros) {
         lastNext = micros;
