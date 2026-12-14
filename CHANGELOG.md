@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* Faster document parsing: carriage returns and characters not allowed in XML 1.0 are now found in a single pass over the source, and text nodes skip sanitization when the document has none (−6.3% instructions building a 1 MiB document, −1.2% on a typical chapter).
+
 ### Fixed
 
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
