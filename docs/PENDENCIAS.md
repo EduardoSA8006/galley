@@ -295,7 +295,7 @@ Texto e medidor:
 - `strut` do CSS não é modelado; hash de estilo de 32 bits (o cache confere
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
   A chave do cache por capítulo (`ChapterLayoutKey.styleHash`/`configHash`,
-  FNV-1a de 32 bits) não confere igualdade: na memória (4 entradas por
+  hash de 32 bits do `StableHasher`) não confere igualdade: na memória (4 entradas por
   capítulo) o risco é ~1e-9 por consulta; num
   cache em disco (fora do SP6), usar 64 bits ou guardar a chave inteira.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
@@ -707,8 +707,10 @@ aqui se explica sozinho).
     causa, somada ao aquecimento.
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
-    separam os índices. O número de cálculos de estilo já voltou ao da
-    `main`; o que sobra é resolver essas cores.
+    separam os índices. Compensado de sobra pelo hash por palavra do
+    `StableHasher` (0.2.3: −14,5% em instruções, abaixo do pré-SP6);
+    resolver só as cores custaria reestruturar o `styleFor` por ~4 M de
+    instruções e não vale como item.
   - `spine-hm-*` (+0,8 a 1,0%), `fragment-many-breaks` (+0,77%) e
     `style/full-large-1mib` (+0,57%), só em instruções. Vêm do aquecimento
     da largura mínima (Task 16b), da checagem de orçamento por unidade

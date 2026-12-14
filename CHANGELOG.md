@@ -4,6 +4,10 @@
 
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
 
+### Changed
+
+* Faster style hashing: computed styles are hashed one 32-bit word at a time instead of byte by byte, cutting `restyle` on a 1 MiB chapter by 14.5% and matching a small styled chapter by 13.9% (CPU instructions).
+
 ## 0.2.2
 
 ### Fixed

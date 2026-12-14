@@ -27,7 +27,7 @@ final class ComputedStyle {
   /// Os valores, por id de `PropertyId` (lista imutável).
   List<CssValue> get values => _values;
 
-  /// FNV-1a de 32 bits sobre a codificação canônica dos valores
+  /// Hash de 32 bits sobre a codificação canônica dos valores
   /// ([StableHasher]); não depende de `Object.hash` nem de
   /// `String.hashCode`, que mudam entre isolates e execuções.
   final int stableHash;
@@ -81,32 +81,42 @@ final class StyleInterner {
   }
 }
 
-/// Hash FNV-1a de 32 bits sobre uma codificação canônica de [CssValue]:
-/// marca do tipo, inteiros em 64 bits, números como os bits IEEE de 64 bits
-/// (com `-0.0` normalizado para `0.0`, coerente com `==`) e textos pelo
-/// tamanho e pelas unidades de código UTF-16. Determinístico entre isolates,
-/// plataformas e execuções.
+/// Hash de 32 bits sobre uma codificação canônica de [CssValue]: marca do
+/// tipo, inteiros em 64 bits, números como os bits IEEE de 64 bits (com
+/// `-0.0` normalizado para `0.0`, coerente com `==`) e textos pelo tamanho e
+/// pelas unidades de código UTF-16. Determinístico entre isolates,
+/// plataformas e execuções; nunca é gravado em disco (só chaves de cache em
+/// memória), então o valor pode mudar entre versões.
+///
+/// Mistura por palavra de 32 bits (multiplicação pelo primo do FNV e
+/// `h ^= h >> 15`), não byte a byte: o hash de um `ComputedStyle` passa por
+/// ~100 valores e o FNV por byte era o custo dominante do `restyle`.
 final class StableHasher {
   static const int _offsetBasis = 0x811C9DC5;
-  static const int _prime = 0x01000193;
+
+  /// Primo do FNV de 32 bits (`0x01000193` = `2^24 + 0x193`).
+  static const int _primeLow = 0x193;
 
   int _h = _offsetBasis;
-  final ByteData _scratch = ByteData(8);
 
   /// O hash acumulado (32 bits, sem sinal).
   int get value => _h;
 
+  /// `x * 0x01000193` módulo 2^32, com [x] de 32 bits. Em duas parcelas
+  /// para nenhum produto passar de 2^53: o resultado é o mesmo na VM e na
+  /// web (onde os inteiros são doubles).
+  static int _mulPrime(int x) =>
+      (((x & 0xFF) << 24) + x * _primeLow) & 0xFFFFFFFF;
+
   /// Acrescenta um byte.
   void addByte(int b) {
-    _h = ((_h ^ (b & 0xFF)) * _prime) & 0xFFFFFFFF;
+    _h = _mulPrime(_h ^ (b & 0xFF));
   }
 
   /// Acrescenta um inteiro de 32 bits (os 32 bits baixos de [v]).
   void addInt32(int v) {
-    addByte(v);
-    addByte(v >> 8);
-    addByte(v >> 16);
-    addByte(v >> 24);
+    final h = _mulPrime(_h ^ (v & 0xFFFFFFFF));
+    _h = h ^ (h >> 15);
   }
 
   /// Acrescenta um inteiro de 64 bits.
@@ -115,21 +125,23 @@ final class StableHasher {
     addInt32(v >> 32);
   }
 
+  // Bits do double lidos como duas palavras; todas as plataformas do Dart
+  // são little-endian, então `_words[0]` é sempre a palavra baixa.
+  static final Float64List _double = Float64List(1);
+  static final Uint32List _words = _double.buffer.asUint32List();
+
   /// Acrescenta um número pelos seus bits IEEE de 64 bits.
   void addDouble(double v) {
-    _scratch.setFloat64(0, v == 0 ? 0.0 : v, Endian.little);
-    for (var i = 0; i < 8; i++) {
-      addByte(_scratch.getUint8(i));
-    }
+    _double[0] = v == 0 ? 0.0 : v;
+    addInt32(_words[0]);
+    addInt32(_words[1]);
   }
 
   /// Acrescenta um texto: tamanho e unidades de código.
   void addString(String s) {
     addInt32(s.length);
     for (var i = 0; i < s.length; i++) {
-      final c = s.codeUnitAt(i);
-      addByte(c);
-      addByte(c >> 8);
+      addInt32(s.codeUnitAt(i));
     }
   }
 
