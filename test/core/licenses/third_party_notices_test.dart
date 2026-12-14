@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,10 +7,12 @@ import 'package:galley/src/features/layout/data/hyphenation/hyph_en_us.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_es.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_fr.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_pt.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 
-/// Cabeçalho de comentário (linhas `%` iniciais) do `.tex` embutido.
-String _header(String latin1Bytes) {
-  final text = utf8.decode(latin1Bytes.codeUnits);
+/// Cabeçalho de comentário (linhas `%` iniciais) do `.tex` embutido
+/// (comprimido em deflate).
+String _header(String deflate) {
+  final text = patternText(deflate);
   final lines = text.split('\n');
   final end = lines.indexWhere((l) => !l.startsWith('%'));
   return lines.take(end).join('\n');
@@ -48,11 +49,11 @@ void main() {
   test('textos de hifenização são trechos do cabeçalho embutido, sem '
       'alteração', () {
     final headers = [
-      _header(kHyphPtUtf8),
-      _header(kHyphEnUsUtf8),
-      _header(kHyphEsUtf8),
-      _header(kHyphFrUtf8),
-      _header(kHyphDe1996Utf8),
+      _header(kHyphPtDeflate),
+      _header(kHyphEnUsDeflate),
+      _header(kHyphEsDeflate),
+      _header(kHyphFrDeflate),
+      _header(kHyphDe1996Deflate),
     ];
     for (var i = 0; i < headers.length; i++) {
       final text = kThirdPartyNotices[i].text;

@@ -158,7 +158,8 @@ void main() {
     });
   });
 
-  test('padrões embutidos: bytes UTF-8 com o SHA-1 do original', () {
+  test('padrões embutidos: deflate que infla nos bytes com o SHA-1 do '
+      'original', () {
     // SHA-1 dos `.tex` do tex-hyphen 5684c0f (ORIGEM.md), fixos aqui para
     // que regenerar com outro arquivo não passe despercebido.
     expect(kHyphPtSha1, '038fbf16822565de52c0cd0fb02e47cd2fb7a9a3');
@@ -167,19 +168,34 @@ void main() {
     expect(kHyphFrSha1, '9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645');
     expect(kHyphDe1996Sha1, '0054a31b17c8ade185b6d3c6d1f9093b41a13e2a');
     final sources = {
-      kHyphPtUtf8: kHyphPtSha1,
-      kHyphEnUsUtf8: kHyphEnUsSha1,
-      kHyphEsUtf8: kHyphEsSha1,
-      kHyphFrUtf8: kHyphFrSha1,
-      kHyphDe1996Utf8: kHyphDe1996Sha1,
+      kHyphPtDeflate: kHyphPtSha1,
+      kHyphEnUsDeflate: kHyphEnUsSha1,
+      kHyphEsDeflate: kHyphEsSha1,
+      kHyphFrDeflate: kHyphFrSha1,
+      kHyphDe1996Deflate: kHyphDe1996Sha1,
     };
     for (final MapEntry(key: source, value: digest) in sources.entries) {
       // Uma unidade de código por byte (0–255): fica em Latin-1 no AOT.
       expect(source.codeUnits.every((u) => u <= 0xFF), isTrue);
-      expect(_hex(sha1(source.codeUnits)), digest);
+      final bytes = inflatePatternBytes(source);
+      expect(_hex(sha1(bytes)), digest);
       // UTF-8 válido, com o cabeçalho de licença do hyph-utf8.
-      expect(utf8.decode(source.codeUnits), contains('% title: '));
+      expect(utf8.decode(bytes), contains('% title: '));
+      expect(patternText(source), utf8.decode(bytes));
     }
+  });
+
+  test('padrões embutidos: só a forma comprimida cabe no limite', () {
+    // Os `.tex` somam 387.179 bytes; em deflate, 165.464. O limite só é
+    // atingível com os padrões comprimidos (o que vai para o AOT).
+    final embedded = [
+      kHyphPtDeflate,
+      kHyphEnUsDeflate,
+      kHyphEsDeflate,
+      kHyphFrDeflate,
+      kHyphDe1996Deflate,
+    ].fold<int>(0, (sum, s) => sum + s.length);
+    expect(embedded, lessThan(200000));
   });
 
   test('mínimos dos metadados do hyph-utf8', () {
@@ -215,6 +231,21 @@ void main() {
       expect(HyphenationCatalog.forLanguage('it'), isNull);
       expect(HyphenationCatalog.forLanguage('ja'), isNull);
     });
+
+    // Uma palavra por idioma (das referências do oráculo), montando direto
+    // dos padrões embutidos, sem o cache, como o isolate do pool faz.
+    for (final (key, word, points) in [
+      ('pt', 'extraordinariamente', [2, 5, 7, 9, 11, 13, 14]),
+      ('en-us', 'philanthropic', [4, 6]),
+      ('es', 'extraordinario', [2, 5, 7, 9, 11]),
+      ('fr', 'anticonstitutionnellement', [2, 4, 8, 10, 12, 16, 19, 21]),
+      ('de-1996', 'Rechtschreibung', [5, 11]),
+    ]) {
+      test('buildForKey($key) hifeniza $word', () {
+        final h = HyphenationCatalog.buildForKey(key);
+        expect(h.breakpoints(word), points);
+      });
+    }
 
     test('é um HyphenatorLookup', () {
       const HyphenatorLookup lookup = HyphenationCatalog.forLanguage;
@@ -340,7 +371,7 @@ void main() {
 
     test('montar o hifenizador de-1996: tamanho da trie fixo e proporcional '
         'aos padrões', () {
-      final source = utf8.decode(kHyphDe1996Utf8.codeUnits);
+      final source = patternText(kHyphDe1996Deflate);
       final before = LiangHyphenator.buildSteps;
       final h = LiangHyphenator.fromTex(
         source,
@@ -367,7 +398,7 @@ void main() {
     test('montar o hifenizador de-1996 < 2 s', () {
       final watch = Stopwatch()..start();
       final h = LiangHyphenator.fromTex(
-        utf8.decode(kHyphDe1996Utf8.codeUnits),
+        patternText(kHyphDe1996Deflate),
         leftMin: kHyphDe1996LeftMin,
         rightMin: kHyphDe1996RightMin,
       );
