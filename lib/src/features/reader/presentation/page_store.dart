@@ -238,12 +238,19 @@ final class PageStore {
     _recordContext = null;
   }
 
-  /// Densidade de pixels (tamanho em que as imagens são pedidas).
+  /// Densidade de pixels (tamanho em que as imagens são pedidas). Mudá-la
+  /// pede de novo as imagens das páginas montadas no tamanho novo (a
+  /// gravação as procura nele; a chegada regrava as que as usam).
   double get devicePixelRatio => _dpr;
   set devicePixelRatio(double value) {
     if (value == _dpr) return;
     _dpr = value;
     _recordContext = null;
+    if (_disposed) return;
+    for (final slot in _slots.values) {
+      final page = slot.content;
+      if (page != null) _requestImages(page);
+    }
   }
 
   /// Páginas presas no paginador por esta loja.
@@ -436,13 +443,17 @@ final class PageStore {
       slot
         ..content = page
         ..pageSize = _sizeOf(n);
-      try {
-        requestPageImages(page, _images, _dpr);
-      } on Object {
-        // Pedir imagem não derruba a montagem (o cache já diagnostica).
-      }
+      _requestImages(page);
     }
     _ensureBuild(slot);
+  }
+
+  void _requestImages(PageContent page) {
+    try {
+      requestPageImages(page, _images, _dpr);
+    } on Object {
+      // Pedir imagem não derruba a montagem (o cache já diagnostica).
+    }
   }
 
   int? _globalOf(PageKey key) {
