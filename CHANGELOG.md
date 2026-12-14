@@ -3,6 +3,7 @@
 ### Fixed
 
 * Fixed idle layout work never running when a frame callback was pending without a frame requested (as flutter_riverpod 3.x's `ProviderScope` does): the book could stay unpaginated (`layoutComplete` `false`) and features that depend on it stalled (#51).
+* Fixed dragging in paged mode not turning the page while the app ran a continuous animation (a spinner, `AnimationController.repeat()`): the next or previous page was only built in idle time, which never comes while frames are always scheduled; the page the drag pulls toward is now built as urgent work (#53).
 
 ## 0.2.1
 
