@@ -180,6 +180,12 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   /// seguinte.
   ({int pos, List<PageKey> view})? _caughtBehind;
 
+  /// Os sentidos (bit 0: para a seguinte; bit 1: para a anterior) cuja
+  /// vizinha este arraste já pediu à sessão como urgente ([_urgeNeighbor]),
+  /// na geração de layout [_urgedGeneration].
+  int _urgedDirs = 0;
+  int _urgedGeneration = -1;
+
   final Map<PageKey, GlobalKey> _boxes = {};
 
   /// A página virada por acessibilidade cujo anúncio espera o snapshot.
@@ -683,6 +689,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _dragPos = 0;
     _caughtDir = 0;
     _caughtBehind = null;
+    _urgedDirs = 0;
     final turn = _turn;
     if (turn != null &&
         session != null &&
@@ -740,6 +747,32 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     final dx = details.delta.dx;
     if (!dx.isFinite) return;
     setState(() => _drag += _rtl ? dx : -dx);
+    _urgeNeighbor();
+  }
+
+  /// A vizinha no sentido do arraste ainda sem snapshot passa a ser
+  /// montada como urgente (uma vez por sentido em cada arraste): ela só
+  /// vinha no ocioso, que não roda enquanto o app anima algo sem parar
+  /// (#53). Só as vizinhas da sessão (−1 e 1); no arraste que pegou uma
+  /// virada, a outra ponta já é a página da sessão ou fica fora delas.
+  void _urgeNeighbor() {
+    final session = _session;
+    if (_drag == 0 || session == null) return;
+    // Reconfigurou no meio do arraste: as vizinhas são outras.
+    if (session.generation != _urgedGeneration) {
+      _urgedGeneration = session.generation;
+      _urgedDirs = 0;
+    }
+    final forward = _drag > 0;
+    final bit = forward ? 1 : 2;
+    if (_urgedDirs & bit != 0) return;
+    final target = _dragPos + (forward ? 1 : -1);
+    // Vizinha ainda desconhecida (capítulo por vir, reconfigurando): o bit
+    // fica livre e o próximo movimento tenta de novo.
+    if ((target != 1 && target != -1) ||
+        session.urgeNeighbor(forward: target > 0)) {
+      _urgedDirs |= bit;
+    }
   }
 
   void _onDragEnd(DragEndDetails details) {

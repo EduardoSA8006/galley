@@ -26,6 +26,16 @@ import '../../../support/layout_fixture.dart' show wordsForLines;
 import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/scheduler_rig.dart';
 
+/// PNG 1 × 1.
+const List<int> _png = [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+  0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+  0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
 /// Lado a lado 2 × 448 de largura.
 const LayoutConfig _spread = LayoutConfig(
   viewportWidth: 896,
@@ -92,12 +102,16 @@ Future<_Setup> _open({
   CollectingDiagnosticSink? sink,
   PagePaintContext? paintContext,
   String Function(int spine) body = _shortParagraphs,
+  String css = kRigCss,
+  Map<String, Object> extra = const {},
 }) async {
   late final PageStore store;
   final rig = await Rig.open(
     chapters: chapters,
     config: config,
     body: body,
+    css: css,
+    extra: extra,
     onInput: (spine, input) => store.rememberInput(spine, input),
   );
   final factory = _ClockedFactory(rig.clock);
@@ -336,6 +350,54 @@ void main() {
     final px = await Pixels.of(image);
     image.dispose();
     expect(px.at(2, 2), theme.fallbackBackground);
+  });
+
+  test('vizinha puxada (urgente, fora da tela): a gravação que não coube '
+      'numa fatia ociosa vai para a seguinte (#53)', () async {
+    // Cada imagem desenhada na gravação gasta o orçamento inteiro: a fatia
+    // grava uma página e para.
+    late final FakeClock clock;
+    final s = await _open(
+      body: (_) => [
+        for (var i = 0; i < 60; i++)
+          '<p><img src="i.png" alt=""/></p><p>${wordsForLines(1)}</p>',
+      ].join(),
+      css: '$kRigCss img{display:block; width:20px; height:20px}',
+      extra: {'OEBPS/i.png': _png},
+      paintContext: PagePaintContext(
+        fallbackBackground: kDefaultPageBackground,
+        fallbackText: kDefaultPageText,
+        imageOf: (_) {
+          clock.advance(kFrameBudgetMicros * 2);
+          return null;
+        },
+        onItemError: (_, _) {},
+      ),
+    );
+    addTearDown(s.close);
+    final rig = s.rig;
+    clock = rig.clock;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.untilTargetReady();
+    final pulled = [_k(0, 0), _k(0, 1)];
+    s.store.mount(const [], const [], urgentNeighbors: pulled);
+    _want(rig, pulled);
+    for (
+      var i = 0;
+      i < 200 && pulled.any((k) => s.store.snapshotOf(k) == null);
+      i++
+    ) {
+      await rig.driver.urgentUpTo(1);
+    }
+    expect(pulled.every((k) => s.store.snapshotOf(k) != null), isTrue);
+    expect(s.pictures.recordCount, 0, reason: 'montadas, não gravadas');
+    for (var i = 0; i < 50 && s.pictures.recordCount == 0; i++) {
+      await rig.driver.idleOnly();
+    }
+    // Controle: o orçamento acabou depois da primeira.
+    expect(s.pictures.recordCount, 1);
+    await rig.driver.idleOnly(slices: 50);
+    expect(s.pictures.recordCount, 2);
   });
 
   test('I1: páginas montadas presas; nada lança; dispose solta', () async {

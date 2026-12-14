@@ -1,0 +1,237 @@
+// #53: o leitor de produção (worker em isolate e `SchedulerFrameDriver`)
+// com uma animação contínua ao lado (`AnimationController..repeat()`, como
+// um spinner). Há sempre quadro pedido e o ocioso do agendador cede a vez a
+// ele, por desenho: nada que dependa do ocioso anda. A vizinha do modo
+// Páginas só era montada no ocioso, e o arrasto não virava.
+import 'dart:async';
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/galley.dart';
+import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
+import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+
+import '../../../support/reader_fixture.dart';
+import '../../../support/spin_guard.dart';
+
+String _body(int c) => [
+  for (var i = 0; i < 120; i++)
+    '<p id="p$i">Cap $c, parágrafo $i. ${'palavra ' * 40}</p>',
+].join();
+
+/// Um spinner: pede quadro em todo quadro, para sempre.
+class _Spinner extends StatefulWidget {
+  const _Spinner();
+
+  @override
+  State<_Spinner> createState() => _SpinnerState();
+}
+
+class _SpinnerState extends State<_Spinner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turns = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _turns.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: 0,
+    top: 0,
+    width: 4,
+    height: 4,
+    child: RotationTransition(turns: _turns, child: const SizedBox.expand()),
+  );
+}
+
+Future<GalleyController> _open(
+  WidgetTester tester, {
+  bool spin = true,
+  ReadingMode mode = ReadingMode.singlePage,
+}) async {
+  tester.view
+    ..physicalSize = const Size(400, 700)
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final book = (await tester.runAsync(
+    () => readerBook(chapters: 3, body: _body),
+  ))!;
+  addTearDown(() => tester.runAsync(book.close));
+  final controller = GalleyController()..layout = GalleyLayout(mode: mode);
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: GalleyReader(
+              controller: controller,
+              edgeTaps: const EdgeTapZones(),
+            ),
+          ),
+          if (spin) const _Spinner(),
+        ],
+      ),
+    ),
+  );
+  unawaited(controller.open(book));
+  await _frames(tester, 500, () => controller.value.status is ReaderReady);
+  expect(controller.value.status, isA<ReaderReady>());
+  return controller;
+}
+
+/// O worker anda no tempo real; os quadros, no falso.
+Future<void> _frames(
+  WidgetTester tester,
+  int n, [
+  bool Function()? done,
+]) async {
+  for (var i = 0; i < n && !(done?.call() ?? false); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+}
+
+Future<void> _close(WidgetTester tester, GalleyController c) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  c.dispose();
+  await tester.pump(const Duration(seconds: 1));
+}
+
+/// Controle: a animação vale (quadro sempre pedido).
+void _expectSpinning(WidgetTester tester) {
+  expect(tester.binding.hasScheduledFrame, isTrue);
+  expect(tester.binding.transientCallbackCount, greaterThan(0));
+}
+
+void main() {
+  testWidgets('animação contínua: o arrasto em Páginas vira (#53)', (
+    tester,
+  ) async {
+    final spin = SpinGuard();
+    final c = await _open(tester);
+    await _frames(tester, 60);
+    _expectSpinning(tester);
+    final before = c.value.page!;
+    await tester.timedDrag(
+      find.byType(GalleyReader),
+      const Offset(-300, 0),
+      const Duration(milliseconds: 300),
+    );
+    await _frames(tester, 600, () => c.value.page == before + 1);
+    expect(c.value.page, before + 1);
+    expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
+    await _close(tester, c);
+  });
+
+  testWidgets('animação contínua: o toque na borda vira (#53)', (tester) async {
+    final c = await _open(tester);
+    await _frames(tester, 60);
+    _expectSpinning(tester);
+    final before = c.value.page!;
+    await tester.tapAt(const Offset(380, 350));
+    await _frames(tester, 60, () => c.value.page == before + 1);
+    expect(c.value.page, before + 1);
+    await _close(tester, c);
+  });
+
+  testWidgets('animação contínua: a virada por acessibilidade vira (#53)', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final c = await _open(tester);
+    await _frames(tester, 60);
+    _expectSpinning(tester);
+    final before = c.value.page!;
+    final view = tester.getSemantics(find.byType(GalleyPagedView));
+    view.owner!.performAction(view.id, SemanticsAction.scrollLeft);
+    await _frames(tester, 60, () => c.value.page == before + 1);
+    expect(c.value.page, before + 1);
+    await _close(tester, c);
+    handle.dispose();
+  });
+
+  testWidgets('animação contínua: na fronteira de capítulo, o 1º arrasto '
+      'cruza (#53)', (tester) async {
+    final c = await _open(tester);
+    var done = false;
+    unawaited(c.goToSpine(1).whenComplete(() => done = true));
+    await _frames(tester, 600, () => done);
+    done = false;
+    unawaited(c.previous().whenComplete(() => done = true));
+    await _frames(tester, 600, () => done);
+    expect(c.value.chapter?.spineIndex, 0, reason: 'última página do cap. 0');
+    _expectSpinning(tester);
+    final before = c.value.page!;
+    await tester.timedDrag(
+      find.byType(GalleyReader),
+      const Offset(-300, 0),
+      const Duration(milliseconds: 300),
+    );
+    await _frames(tester, 600, () => c.value.page == before + 1);
+    expect(c.value.page, before + 1);
+    expect(c.value.chapter?.spineIndex, 1);
+    await _close(tester, c);
+  });
+
+  testWidgets('sem animação: o arrasto vira (controle)', (tester) async {
+    final c = await _open(tester, spin: false);
+    await _frames(tester, 60);
+    final before = c.value.page!;
+    await tester.timedDrag(
+      find.byType(GalleyReader),
+      const Offset(-300, 0),
+      const Duration(milliseconds: 300),
+    );
+    await _frames(tester, 600, () => c.value.page == before + 1);
+    expect(c.value.page, before + 1);
+    await _close(tester, c);
+  });
+
+  testWidgets('animação contínua: saltos na rolagem pousam no capítulo do '
+      'alvo (#53)', (tester) async {
+    final c = await _open(tester, mode: ReadingMode.scroll);
+    await _frames(tester, 30);
+    _expectSpinning(tester);
+    RenderGalleyScrollSliver sliver() =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+    for (final target in [
+      DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      DocumentPosition(2, 0, 0, href: readerChapterPath(2)),
+      DocumentPosition(0, 0, 0, href: readerChapterPath(0)),
+      DocumentPosition(2, 60, 0, href: readerChapterPath(2)),
+    ]) {
+      var done = false;
+      final settled = c.events
+          .where((e) => e is PositionSettled)
+          .first
+          .timeout(const Duration(days: 1));
+      var landed = false;
+      unawaited(settled.then((_) => landed = true, onError: (_) {}));
+      unawaited(c.goTo(target).whenComplete(() => done = true));
+      await _frames(
+        tester,
+        600,
+        () =>
+            done &&
+            landed &&
+            sliver().visibleStrips.isNotEmpty &&
+            sliver().visibleStrips.first.spine == target.spineIndex,
+      );
+      expect(done, isTrue, reason: '$target');
+      expect(landed, isTrue, reason: 'PositionSettled de $target');
+      expect(sliver().visibleStrips.first.spine, target.spineIndex);
+      expect(c.value.position!.spineIndex, target.spineIndex);
+    }
+    await _close(tester, c);
+  });
+}
