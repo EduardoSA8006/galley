@@ -603,9 +603,6 @@ aqui se explica sozinho).
   (`debugHideStripContent`, `debugPagesChanged`, `_debugHideContent` lido em
   `_takeJump`): trocar por uma costura injetável ou testar pelo `PageStore`
   falso.
-- `PageOverlay.repaint` é lido em cada `add`/`removeListener`: um getter que
-  devolve um `Listenable` novo a cada chamada vaza o ouvinte. Documentar que
-  precisa ser estável, ou guardar os `Listenable` ligados.
 
 **Agendador, sessão e controller**
 - Trabalho do agendador que lança: a falha determinística repete a cada
