@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+* Hyphenation patterns are never built on the UI isolate during layout: a chapter whose languages could not be read from the worker now has them read from the chapter itself and prepared off the UI isolate before layout, instead of building the trie inside a frame (up to 128–281 ms for German under load).
+
 ## 0.2.2
 
 ### Fixed
