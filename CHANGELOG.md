@@ -2,7 +2,7 @@
 
 ### Fixed
 
-* Fixed a theme change that could stay stuck on the old colors: when the last page the switch was waiting for had no previous snapshot, the other pages never swapped (in spread mode, the first switch could stay stuck indefinitely); and while the app ran a continuous animation, the neighboring pages the switch waits for were only built in idle time, so the switch never appeared. These pages are now built as urgent work, and the switch shows within 4–26 frames in tests (previously never).
+* Fixed a theme change that could stay stuck on the old colors: when the last page the switch was waiting for had no previous snapshot, the other pages never swapped (in spread mode, the first switch could stay stuck indefinitely); and while the app ran a continuous animation, the neighboring pages the switch waits for were only built in idle time, so the switch never appeared. These pages are now built as urgent work during a theme change, so the new theme appears within a few frames.
 * Fixed images in scroll mode disappearing from mounted strips after the device pixel ratio changed (for example, moving the window to another monitor): the images are now requested again at the new size.
 
 ## 0.2.2
