@@ -722,6 +722,9 @@ final class PageStore {
     } finally {
       if (!more) _urgentQueued = false;
     }
+    // Uma vizinha puxada (fora da tela) que ficou pronta aqui espera a
+    // gravação no ocioso.
+    _schedule();
     return more;
   }
 
@@ -771,10 +774,12 @@ final class PageStore {
         ran = true;
       }
     }
+    // A gravação é sempre do ocioso, também a das vizinhas puxadas
+    // (urgentes fora da tela).
     return _slots.values.any(
       (s) =>
-          s.urgent == urgent &&
-          (s.builder != null || (!urgent && s.needsPrerecord)),
+          (s.urgent == urgent && s.builder != null) ||
+          (!urgent && s.builder == null && s.needsPrerecord),
     );
   }
 

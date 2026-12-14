@@ -65,12 +65,14 @@ final class Rig {
     String css = kRigCss,
     String Function(int spine)? body,
     void Function(int spine, ChapterInput input)? onInput,
+    Map<String, Object> extra = const {},
   }) async {
     final book = await readerBook(
       chapters: chapters,
       linesPerChapter: lines,
       css: css,
       body: body,
+      extra: extra,
     );
     final inner = await InProcessChapterSource.start(
       book,
