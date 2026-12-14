@@ -29,6 +29,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import '../../../support/controller_harness.dart';
 import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/memory_probe.dart' show pngHeader;
+import '../../../support/overlay_listeners.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -428,6 +429,55 @@ void main() {
     await tester.pump();
     expect(overlay.calls, isEmpty);
     await _close(tester, h);
+  });
+
+  testWidgets('repaint que devolve um Listenable novo a cada leitura: '
+      'trocar e desmontar não deixam ouvinte pendurado', (tester) async {
+    final book = await _book(tester);
+    final a = CountingOverlay(fresh: true);
+    final b = CountingOverlay(fresh: true);
+    final h = await _open(tester, book, overlays: [a]);
+    // Controle: ligou um ouvinte e ele repinta a camada.
+    expect(a.ledger.live, 1);
+    final before = a.paints;
+    a.ledger.notify();
+    await tester.pump();
+    expect(a.paints, greaterThan(before));
+    await tester.pumpWidget(_host(h, overlays: [b]));
+    expect(a.ledger.live, 0);
+    expect(b.ledger.live, 1);
+    await _close(tester, h);
+    expect(b.ledger.live, 0);
+  });
+
+  testWidgets('repaint estável continua repintando; trocar a camada religa '
+      'na nova e solta a antiga', (tester) async {
+    final book = await _book(tester);
+    final a = CountingOverlay(fresh: false);
+    final b = CountingOverlay(fresh: false);
+    final h = await _open(tester, book, overlays: [a]);
+    expect(a.ledger.live, 1);
+    for (var i = 0; i < 2; i++) {
+      final before = a.paints;
+      a.ledger.notify();
+      await tester.pump();
+      expect(a.paints, greaterThan(before));
+    }
+    await tester.pumpWidget(_host(h, overlays: [b]));
+    await tester.pump();
+    expect(a.ledger.live, 0);
+    expect(b.ledger.live, 1);
+    final paintsA = a.paints;
+    final paintsB = b.paints;
+    a.ledger.notify();
+    await tester.pump();
+    expect(b.paints, paintsB, reason: 'a antiga não repinta mais');
+    b.ledger.notify();
+    await tester.pump();
+    expect(b.paints, greaterThan(paintsB));
+    expect(a.paints, paintsA);
+    await _close(tester, h);
+    expect(b.ledger.live, 0);
   });
 
   testWidgets('camada por baixo do texto aparece sobre o fundo: o fundo é '

@@ -23,6 +23,7 @@ import 'package:galley/src/features/reader/presentation/painting/page_painter.da
 import 'package:galley/src/features/style/domain/css_value.dart';
 
 import '../../../support/layout_fixture.dart';
+import '../../../support/overlay_listeners.dart';
 import '../../../support/paint_fixture.dart';
 import '../../../support/real_fonts.dart';
 
@@ -444,6 +445,77 @@ void main() {
       positionAtPoint(page, r.center.dx, r.center.dy),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  group('repaint das camadas: desliga o mesmo Listenable que ligou', () {
+    Future<Widget Function(List<PageOverlay>)> page(WidgetTester tester) async {
+      final paragraphs = buildAll(_textPage, _colors);
+      addTearDown(paragraphs.dispose);
+      final images = _images();
+      addTearDown(images.dispose);
+      final pictures = PagePictureCache();
+      addTearDown(pictures.dispose);
+      final snapshot = _snapshot(_textPage, paragraphs);
+      return (List<PageOverlay> overlays) => _host(
+        GalleyPage(
+          snapshot: snapshot,
+          pictures: pictures,
+          images: images,
+          paint: _ctx(),
+          overlays: overlays,
+        ),
+      );
+    }
+
+    testWidgets('getter que devolve um Listenable novo a cada leitura: '
+        'trocar e desmontar não deixam ouvinte pendurado', (tester) async {
+      final host = await page(tester);
+      final a = CountingOverlay(fresh: true);
+      final b = CountingOverlay(fresh: true);
+      await tester.pumpWidget(host([a]));
+      // Controle: ligou um ouvinte e ele repinta a camada.
+      expect(a.ledger.live, 1);
+      final before = a.paints;
+      a.ledger.notify();
+      await tester.pump();
+      expect(a.paints, before + 1);
+      await tester.pumpWidget(host([b]));
+      expect(a.ledger.live, 0);
+      expect(b.ledger.live, 1);
+      await tester.pumpWidget(const SizedBox());
+      expect(b.ledger.live, 0);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('repaint estável continua repintando; trocar a camada religa '
+        'na nova e solta a antiga', (tester) async {
+      final host = await page(tester);
+      final a = CountingOverlay(fresh: false);
+      final b = CountingOverlay(fresh: false);
+      await tester.pumpWidget(host([a]));
+      expect(a.ledger.live, 1);
+      for (var i = 1; i <= 2; i++) {
+        final before = a.paints;
+        a.ledger.notify();
+        await tester.pump();
+        expect(a.paints, before + 1);
+      }
+      await tester.pumpWidget(host([b]));
+      expect(a.ledger.live, 0);
+      expect(b.ledger.live, 1);
+      final paintsA = a.paints;
+      final paintsB = b.paints;
+      a.ledger.notify();
+      await tester.pump();
+      expect(b.paints, paintsB, reason: 'a antiga não repinta mais');
+      b.ledger.notify();
+      await tester.pump();
+      expect(b.paints, paintsB + 1);
+      expect(a.paints, paintsA);
+      await tester.pumpWidget(const SizedBox());
+      expect(b.ledger.live, 0);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('camada por baixo do texto fica sobre o fundo e sob o texto: '
