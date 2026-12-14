@@ -1045,7 +1045,11 @@ final class BookPaginator {
     final c = _targetChapter;
     final t = _targetInBook;
     final chapters = <int>{c};
-    if (!index.isComplete(c) && !index.isDetermined(c, t)) {
+    // Rolagem (#52): a vista só desenha (e só salta para) capítulo
+    // completo. As faixas saem todas juntas com a página única de altura
+    // infinita; depois dela falta só o FlowEnd (barato), que não pode
+    // ficar para a fatia ociosa.
+    if (!index.isComplete(c) && (_scroll || !index.isDetermined(c, t))) {
       return (job: c, chapters: chapters);
     }
     // À frente: as páginas depois da do alvo no capítulo dele, depois os
