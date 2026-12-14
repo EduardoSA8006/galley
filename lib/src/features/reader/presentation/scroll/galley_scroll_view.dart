@@ -1377,8 +1377,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   }
 
   /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
-  /// na faixa do topo — ou [keep], se a linha dele é a do topo; num
-  /// capítulo ainda estimado, o início dele. `exact` é falso quando o topo
+  /// na faixa do topo — ou [keep], se a linha dele é a do topo (com [keep]
+  /// antes de todo o conteúdo da faixa, ver [_leads], também a margem de
+  /// cima: o salto pôs o topo da faixa no topo); num capítulo ainda
+  /// estimado, o início dele. `exact` é falso quando o topo
   /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
   (DocumentPosition, bool exact) _topAt(
     ScrollStrips strips,
