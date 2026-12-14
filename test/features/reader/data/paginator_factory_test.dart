@@ -4,6 +4,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenator.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
@@ -227,6 +228,100 @@ void main() {
       expect(HyphenationCatalog.peek('de-1996'), isNotNull);
     });
 
+    test('languages com queda não fatal: os idiomas saem do próprio '
+        'capítulo, a trie é montada fora do raiz antes do layout e o '
+        'capítulo sai hifenizado', () async {
+      HyphenationCatalog.resetForTest();
+      addTearDown(HyphenationCatalog.resetForTest);
+      book = await readerBook(
+        chapters: 2,
+        css: 'p { hyphens: auto }',
+        extra: {
+          for (var i = 0; i < 2; i++)
+            readerChapterPath(i): readerChapter(
+              '<p lang="de">Donaudampfschifffahrtsgesellschaftskapitän '
+              '${wordsForLines(20)}</p>',
+            ),
+        },
+      );
+      inner = await _open(book);
+      source = ProbeChapterSource(inner)
+        ..languagesError = WorkerFailedException('x', fatal: false);
+      // Monta num isolate: [LiangHyphenator.buildSteps] conta só o raiz.
+      final pool = HyphenatorPool();
+      final sink = CollectingDiagnosticSink();
+      final before = LiangHyphenator.buildSteps;
+      final paginator = buildPaginator(
+        book: book,
+        source: source,
+        pool: pool,
+        config: _config,
+        measurer: FakeTextMeasurer(),
+        priorityOf: (_) => ChapterPriority.target,
+        sink: sink,
+      );
+      while (!paginator.complete) {
+        await paginator.step(target: const DocumentPosition(0, 0, 0));
+      }
+      expect(LiangHyphenator.buildSteps, before, reason: 'nada no raiz');
+      expect(pool.syncBuilds, 0, reason: 'todo lookup achou a trie pronta');
+      expect(HyphenationCatalog.peek('de-1996'), isNotNull);
+      expect(
+        sink.diagnostics.map((d) => d.code),
+        isNot(contains(DiagnosticCodes.layoutHyphenationUnavailable)),
+      );
+      source.languagesError = null;
+    });
+
+    test('idioma sem padrões: layout.hyphenationUnavailable uma vez, sem '
+        'pedir montagem', () async {
+      HyphenationCatalog.resetForTest();
+      addTearDown(HyphenationCatalog.resetForTest);
+      book = await readerBook(
+        chapters: 2,
+        css: 'p { hyphens: auto }',
+        extra: {
+          for (var i = 0; i < 2; i++)
+            readerChapterPath(i): readerChapter(
+              '<p lang="it">Precipitevolissimevolmente ${wordsForLines(20)}'
+              '</p><p lang="de">Donaudampfschifffahrtsgesellschaftskapitän '
+              '${wordsForLines(5)}</p>',
+            ),
+        },
+      );
+      inner = await _open(book);
+      source = ProbeChapterSource(inner);
+      final builds = <String>[];
+      final pool = HyphenatorPool(
+        build: (key) async {
+          builds.add(key);
+          return HyphenationCatalog.buildForKey(key);
+        },
+      );
+      final sink = CollectingDiagnosticSink();
+      final paginator = buildPaginator(
+        book: book,
+        source: source,
+        pool: pool,
+        config: _config,
+        measurer: FakeTextMeasurer(),
+        priorityOf: (_) => ChapterPriority.target,
+        sink: sink,
+      );
+      while (!paginator.complete) {
+        await paginator.step(target: const DocumentPosition(0, 0, 0));
+      }
+      final unavailable = sink.diagnostics
+          .where((d) => d.code == DiagnosticCodes.layoutHyphenationUnavailable)
+          .toList();
+      expect(unavailable, hasLength(1));
+      expect(unavailable.single.message, contains('"it"'));
+      // Controle: o alemão do capítulo e o português do livro foram
+      // montados, uma vez cada.
+      expect(builds, unorderedEquals(['de-1996', 'pt']));
+      expect(pool.syncBuilds, 0);
+    });
+
     test('falha ao montar a trie: o capítulo sai sem hifenização, com '
         'diagnóstico, e o quadro não monta a trie', () async {
       HyphenationCatalog.resetForTest();
@@ -264,8 +359,8 @@ void main() {
       expect(pool.syncBuilds, 0);
     });
 
-    test('controle: sem o ensure do provedor, o mesmo livro monta a trie '
-        'no quadro', () async {
+    test('controle: sem o ensure do provedor, o mesmo livro chega ao '
+        'lookup sem a trie pronta', () async {
       HyphenationCatalog.resetForTest();
       addTearDown(HyphenationCatalog.resetForTest);
       book = await readerBook(
@@ -294,6 +389,38 @@ void main() {
         await paginator.step(target: const DocumentPosition(0, 0, 0));
       }
       expect(pool.syncBuilds, greaterThan(0));
+    });
+  });
+
+  group('hyphenationLanguagesOf', () {
+    Future<Set<String>> of(int spine) async => hyphenationLanguagesOf(
+      source,
+      spine,
+      await source.chapter(spine, priority: ChapterPriority.target),
+      bookLanguage: 'pt-BR',
+    );
+
+    test('com o worker: os idiomas dele; sem a resposta (queda não fatal ou '
+        'outra GalleyException): os do próprio capítulo; fatal sobe', () async {
+      book = await readerBook(
+        chapters: 1,
+        extra: {
+          readerChapterPath(0): readerChapter(
+            '<p lang="de">Silbentrennung</p><p xml:lang="fr">césure</p>',
+          ),
+        },
+      );
+      inner = await _open(book);
+      source = ProbeChapterSource(inner);
+      final fromWorker = await of(0);
+      expect(fromWorker, containsAll(['de', 'fr', 'pt-BR']));
+      source.languagesError = WorkerFailedException('x', fatal: false);
+      expect(await of(0), fromWorker);
+      source.languagesError = const ResourceNotFoundException('c.xhtml');
+      expect(await of(0), fromWorker);
+      source.languagesError = WorkerFailedException('y');
+      await expectLater(of(0), throwsA(isA<WorkerFailedException>()));
+      source.languagesError = null;
     });
   });
 
