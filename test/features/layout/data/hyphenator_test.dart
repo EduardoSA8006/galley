@@ -159,35 +159,53 @@ void main() {
   });
 
   test('padrões embutidos: deflate que infla nos bytes com o SHA-1 do '
-      'original', () {
+      'original (pt, en-us) ou do original sem comentários (es, fr, de)', () {
     // SHA-1 dos `.tex` do tex-hyphen 5684c0f (ORIGEM.md), fixos aqui para
-    // que regenerar com outro arquivo não passe despercebido.
-    expect(kHyphPtSha1, '038fbf16822565de52c0cd0fb02e47cd2fb7a9a3');
-    expect(kHyphEnUsSha1, 'fe9db9b27d68e303c0a34fa48914d7dadf440bcb');
-    expect(kHyphEsSha1, '5a0f400eb938b887976ae7ccc90043f6265dada7');
-    expect(kHyphFrSha1, '9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645');
-    expect(kHyphDe1996Sha1, '0054a31b17c8ade185b6d3c6d1f9093b41a13e2a');
+    // que regenerar com outro arquivo não passe despercebido (o gerador
+    // também recusa outro arquivo).
+    expect(kHyphPtSourceSha1, '038fbf16822565de52c0cd0fb02e47cd2fb7a9a3');
+    expect(kHyphEnUsSourceSha1, 'fe9db9b27d68e303c0a34fa48914d7dadf440bcb');
+    expect(kHyphEsSourceSha1, '5a0f400eb938b887976ae7ccc90043f6265dada7');
+    expect(kHyphFrSourceSha1, '9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645');
+    expect(kHyphDe1996SourceSha1, '0054a31b17c8ade185b6d3c6d1f9093b41a13e2a');
+    // pt e en-us: byte a byte o original, cabeçalho de licença incluído.
+    expect(kHyphPtSha1, kHyphPtSourceSha1);
+    expect(kHyphEnUsSha1, kHyphEnUsSourceSha1);
+    // es, fr e de-1996 (MIT): o original sem os comentários TeX; a
+    // licença vai no NOTICE (third_party_notices_test).
+    expect(kHyphEsSha1, '0a549b4c3de4f78e7bae98b212b8551ea7f1615e');
+    expect(kHyphFrSha1, '59f6433991a40d3dfd61a6de0b765d6e9496f308');
+    expect(kHyphDe1996Sha1, 'dac9f27ca917eaa4cc02b6498253911e3905f3bd');
     final sources = {
-      kHyphPtDeflate: kHyphPtSha1,
-      kHyphEnUsDeflate: kHyphEnUsSha1,
-      kHyphEsDeflate: kHyphEsSha1,
-      kHyphFrDeflate: kHyphFrSha1,
-      kHyphDe1996Deflate: kHyphDe1996Sha1,
+      kHyphPtDeflate: (kHyphPtSha1, true),
+      kHyphEnUsDeflate: (kHyphEnUsSha1, true),
+      kHyphEsDeflate: (kHyphEsSha1, false),
+      kHyphFrDeflate: (kHyphFrSha1, false),
+      kHyphDe1996Deflate: (kHyphDe1996Sha1, false),
     };
-    for (final MapEntry(key: source, value: digest) in sources.entries) {
+    for (final MapEntry(key: source, value: (digest, header))
+        in sources.entries) {
       // Uma unidade de código por byte (0–255): fica em Latin-1 no AOT.
       expect(source.codeUnits.every((u) => u <= 0xFF), isTrue);
       final bytes = inflatePatternBytes(source);
       expect(_hex(sha1(bytes)), digest);
-      // UTF-8 válido, com o cabeçalho de licença do hyph-utf8.
-      expect(utf8.decode(bytes), contains('% title: '));
-      expect(patternText(source), utf8.decode(bytes));
+      // UTF-8 válido; com o cabeçalho de licença do hyph-utf8 ou sem
+      // nenhum comentário.
+      final text = utf8.decode(bytes);
+      expect(patternText(source), text);
+      expect(text, contains(r'\patterns{'));
+      if (header) {
+        expect(text, startsWith('% title: '));
+      } else {
+        expect(text, isNot(contains('%')));
+      }
     }
   });
 
   test('padrões embutidos: só a forma comprimida cabe no limite', () {
-    // Os `.tex` somam 387.179 bytes; em deflate, 165.464. O limite só é
-    // atingível com os padrões comprimidos (o que vai para o AOT).
+    // Os `.tex` somam 387.179 bytes; em deflate, 165.464 (159.381 sem os
+    // comentários de es, fr e de). O limite só é atingível com os padrões
+    // comprimidos (o que vai para o AOT).
     final embedded = [
       kHyphPtDeflate,
       kHyphEnUsDeflate,

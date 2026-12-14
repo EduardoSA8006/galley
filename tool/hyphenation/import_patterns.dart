@@ -4,10 +4,21 @@
 /// contém os `hyph-<idioma>.tex` do hyph-utf8 (ver
 /// `lib/src/features/layout/data/hyphenation/ORIGEM.md`). Para cada idioma,
 /// grava `lib/src/features/layout/data/hyphenation/hyph_<idioma>.dart` com os
-/// **bytes UTF-8 do `.tex`, sem modificação, comprimidos em deflate cru**
-/// (RFC 1951, nível 9) numa string de um byte por unidade de código (0–255),
-/// o SHA-1 dos bytes originais e os mínimos `left`/`right` de composição
-/// tirados dos metadados `hyphenmins` do próprio cabeçalho.
+/// **bytes UTF-8 do `.tex`, comprimidos em deflate cru** (RFC 1951, nível 9)
+/// numa string de um byte por unidade de código (0–255), o SHA-1 dos bytes
+/// embutidos e o do `.tex` original, e os mínimos `left`/`right` de
+/// composição tirados dos metadados `hyphenmins` do próprio cabeçalho.
+///
+/// `pt` e `en-us` vão sem modificação, cabeçalho incluído: as licenças
+/// deles pedem o aviso no próprio arquivo (BSD-3: "Redistributions of
+/// source code must retain the above copyright notice"; a do en-us: "the
+/// copyright notice and this notice are preserved"). `es`, `fr` e
+/// `de-1996` (MIT) vão sem os comentários TeX (`%` até o fim da linha) e
+/// sem as linhas vazias: a MIT pede o aviso "in all copies or substantial
+/// portions", e ele vai no `NOTICE` e na tela de licenças
+/// (`kThirdPartyNotices`). Antes de cortar, o gerador confere que o texto
+/// do aviso é um trecho do cabeçalho original e que o `.tex` tem o SHA-1
+/// fixado aqui ([_sourceSha1]).
 ///
 /// Por que bytes e não o texto: o AOT guarda em UTF-16 (2 bytes/caractere)
 /// toda string com algum caractere acima de U+00FF — bastam as aspas “ ” da
@@ -25,6 +36,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:galley/src/core/licenses/third_party_notices.dart';
 import 'package:galley/src/features/container/data/crypto/sha1.dart';
 
 /// Idiomas importados: chave do padrão → nome do arquivo Dart.
@@ -36,6 +48,18 @@ const Map<String, String> _languages = {
   'de-1996': 'de_1996',
 };
 
+/// SHA-1 dos `.tex` do commit fixo (ORIGEM.md): outro arquivo é recusado.
+const Map<String, String> _sourceSha1 = {
+  'pt': '038fbf16822565de52c0cd0fb02e47cd2fb7a9a3',
+  'en-us': 'fe9db9b27d68e303c0a34fa48914d7dadf440bcb',
+  'es': '5a0f400eb938b887976ae7ccc90043f6265dada7',
+  'fr': '9e50e1b61e3b225d0a1c80e71e5e46ffa9a1d645',
+  'de-1996': '0054a31b17c8ade185b6d3c6d1f9093b41a13e2a',
+};
+
+/// Idiomas embutidos sem os comentários (licença MIT; ver acima).
+const Set<String> _stripComments = {'es', 'fr', 'de-1996'};
+
 const String _outDir = 'lib/src/features/layout/data/hyphenation';
 
 void main(List<String> args) {
@@ -45,33 +69,52 @@ void main(List<String> args) {
     return;
   }
   final outputs = <File>[];
+  var index = 0;
   for (final MapEntry(key: lang, value: fileName) in _languages.entries) {
     final file = File('${args[0]}/hyph-$lang.tex');
-    final bytes = file.readAsBytesSync();
-    final source = utf8.decode(bytes);
+    final original = file.readAsBytesSync();
+    final sourceDigest = _hexDigest(original);
+    if (sourceDigest != _sourceSha1[lang]) {
+      throw StateError(
+        '${file.path}: SHA-1 $sourceDigest, esperado ${_sourceSha1[lang]}',
+      );
+    }
+    final source = utf8.decode(original);
     final (left, right) = _hyphenMins(source, file.path);
-    final digest = sha1(bytes)
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
+    // O aviso de kThirdPartyNotices (na ordem de _languages) tem de ser
+    // trecho do cabeçalho original, que o corte abaixo tira do embutido.
+    final notice = kThirdPartyNotices[index++];
+    if (!notice.title.startsWith('hyph-$lang.tex ') ||
+        !source.contains(notice.text)) {
+      throw StateError('${file.path}: aviso diverge de "${notice.title}"');
+    }
+    final bytes = _stripComments.contains(lang)
+        ? utf8.encode(_withoutComments(source))
+        : original;
+    final digest = _hexDigest(bytes);
     final name = _camel(fileName);
     final deflate = ZLibEncoder(raw: true, level: 9).convert(bytes);
     if (!_sameBytes(ZLibDecoder(raw: true).convert(deflate), bytes)) {
       throw StateError('${file.path}: deflate não volta aos mesmos bytes');
     }
+    final form = _stripComments.contains(lang)
+        ? 'sem os comentários TeX\n/// (licença: NOTICE e kThirdPartyNotices)'
+        : 'byte a byte iguais\n/// ao original (licença no cabeçalho do próprio texto)';
     final out = File('$_outDir/hyph_$fileName.dart');
     out.writeAsStringSync(
       '// GERADO por tool/hyphenation/import_patterns.dart — não editar.\n'
       '// Origem, commit e licença: ORIGEM.md (mesmo diretório).\n'
       '\n'
-      '/// Bytes UTF-8 de `hyph-$lang.tex` (hyph-utf8), byte a byte iguais\n'
-      '/// ao original (licença no cabeçalho do próprio texto), comprimidos\n'
-      '/// em deflate cru, um byte por unidade de código (0–255). Texto:\n'
-      '/// `patternText` (hyphenation_catalog.dart).\n'
+      '/// Bytes UTF-8 de `hyph-$lang.tex` (hyph-utf8), $form,\n'
+      '/// comprimidos em deflate cru, um byte por unidade de código\n'
+      '/// (0–255). Texto: `patternText` (hyphenation_catalog.dart).\n'
       "const String kHyph${name}Deflate = '''${_latin1Literal(deflate)}''';\n"
       '\n'
-      '/// SHA-1 (hex) do `.tex` original (os bytes de [kHyph${name}Deflate]\n'
-      '/// depois de inflados).\n'
+      '/// SHA-1 (hex) dos bytes de [kHyph${name}Deflate] depois de inflados.\n'
       "const String kHyph${name}Sha1 = '$digest';\n"
+      '\n'
+      '/// SHA-1 (hex) do `hyph-$lang.tex` original.\n'
+      "const String kHyph${name}SourceSha1 = '$sourceDigest';\n"
       '\n'
       '/// Mínimo de letras antes do primeiro hífen (`hyphenmins`).\n'
       'const int kHyph${name}LeftMin = $left;\n'
@@ -82,7 +125,7 @@ void main(List<String> args) {
     outputs.add(out);
     stdout.writeln(
       '${out.path}: sha1 $digest, left $left, right $right, '
-      'deflate ${bytes.length} → ${deflate.length} bytes',
+      '${original.length} → ${bytes.length} → deflate ${deflate.length} bytes',
     );
   }
   // Formata como o CI exige (`dart format --set-exit-if-changed`): a
@@ -172,6 +215,22 @@ String _latin1Literal(List<int> bytes) {
     } else {
       out.write(_hex(b));
     }
+  }
+  return out.toString();
+}
+
+String _hexDigest(List<int> bytes) =>
+    sha1(bytes).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+/// [source] sem os comentários TeX (de um `%` até o fim da linha; os
+/// `.tex` do hyph-utf8 não usam `\%`), sem os brancos no fim das linhas e
+/// sem as linhas vazias.
+String _withoutComments(String source) {
+  final out = StringBuffer();
+  for (final line in source.split('\n')) {
+    final cut = line.indexOf('%');
+    final kept = (cut < 0 ? line : line.substring(0, cut)).trimRight();
+    if (kept.isNotEmpty) out.writeln(kept);
   }
   return out.toString();
 }
