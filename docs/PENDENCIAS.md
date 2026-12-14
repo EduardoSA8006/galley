@@ -577,10 +577,11 @@ aqui se explica sozinho).
   `(capítulo, 0, 0)` até o alvo ficar pronto); custo do `_sync`; hit testing
   com faixa menor que a área; agendamento do próximo capítulo implícito. Só rolagem vertical para
   baixo.
-- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; mudar a
-  densidade de pixels não pede as imagens de novo às páginas montadas; uma
+- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; uma
   imagem 4096² ocupa sozinha o teto de 64 MB do cache; um timeout transitório
-  do decodificador não tem limite de tentativas nem recuo.
+  do decodificador não tem limite de tentativas nem recuo. (Mudar a densidade
+  de pixels já pede de novo as imagens das páginas montadas, também na
+  rolagem.)
 - Fontes: registros concorrentes do mesmo (família, digest) podem carregar
   duas vezes (faltam testes de digest nulo, duas famílias e digest que
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
@@ -612,14 +613,14 @@ aqui se explica sozinho).
   `changes`/`mount` (limitada), e o diagnóstico `reader.layoutFailed` sai sem
   stack trace. (A falha não fatal ao aplicar preferências/layout já tem teto
   de 3 tentativas com recuo e depois `ReaderFailed`.)
-- Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
-  espera também as vizinhas montadas para o arraste, que montam em fatias
-  ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
-  incomodar, montar as vizinhas de uma troca de tema como urgentes. A
-  barreira também não tem prazo de recuo: se um builder falhar sempre ou uma
-  paleta nunca completar, o tema da vista inteira fica congelado enquanto a
-  página estiver montada. Próximo passo: soltar a barreira depois de N
-  fatias ou na falha reportada pelo agendador.
+- Troca de tema atômica por vista (barreira na `PageStore`): as vizinhas que
+  a barreira espera montam em fatias urgentes desde o E3 (otimização 0.2.3).
+  Falta medir `render/theme-switch` (`jank`, `slice-overruns`, `until-*`)
+  em máquina quieta: até 2–4 vizinhas montam no orçamento urgente durante a
+  troca. A barreira ainda não tem prazo de recuo: se um builder falhar sempre
+  ou uma paleta nunca completar, o tema da vista inteira fica congelado
+  enquanto a página estiver montada. Próximo passo: soltar a barreira depois
+  de N fatias ou na falha reportada pelo agendador.
 - Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
   a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
   antes do primeiro `focus` fica parado até haver alvo.
