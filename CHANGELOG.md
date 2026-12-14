@@ -1,9 +1,9 @@
-## Unreleased
+## 0.2.2
 
 ### Fixed
 
-* Fixed idle layout work never running when a frame callback was pending without a frame requested (as flutter_riverpod 3.x's `ProviderScope` does): the book could stay unpaginated (`layoutComplete` `false`) and features that depend on it stalled (#51).
-* Fixed jumps in scroll mode to an element with no text of its own (a heading targeted by `goTo`, `goToTocEntry`, a link or a note) landing at the top of the strip instead of on the element, and `resumePosition` moving from the requested position (such as the start of a section, on open) without the reader scrolling (#50).
+* Fixed idle layout work never running when a frame callback was pending but no frame was requested (as with flutter_riverpod 3.x's `ProviderScope`): the book could stay unpaginated (`layoutComplete` stayed `false`) and features that depend on it stalled (#51).
+* Fixed jumps in scroll mode to an element with no text of its own (a heading targeted by `goTo`, `goToTocEntry`, a link or a note) landing at the top of the strip instead of on the element, and `resumePosition` moving away from the requested position (such as the start of a section, on open) without the reader scrolling (#50).
 * Fixed scroll mode opening or jumping to the middle of a section showing a blank screen until the app went idle (forever while the app kept animating): the target section is now finished as urgent work (#52).
 * Fixed dragging in paged mode not turning the page while the app ran a continuous animation (a spinner, `AnimationController.repeat()`): the next or previous page was only built in idle time, which never comes while frames are always scheduled; the page the drag pulls toward is now built as urgent work (#53).
 
