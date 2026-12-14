@@ -76,6 +76,15 @@ void main() {
       final cut = Uint8List.sublistView(elf, 0, elf.length - 10);
       expect(() => elfSectionSizes(cut), throwsA(isA<MeasurementFailure>()));
     });
+
+    test('nome de seção fora da .shstrtab: MeasurementFailure', () {
+      final elf = _elf64({'.text': 1});
+      final data = ByteData.sublistView(elf);
+      final shoff = data.getUint64(0x28, Endian.little);
+      // sh_name da seção 1 apontando além do fim da .shstrtab.
+      data.setUint32(shoff + 64, 0x7FFFFFFF, Endian.little);
+      expect(() => elfSectionSizes(elf), throwsA(isA<MeasurementFailure>()));
+    });
   });
 
   group('sizeBmf', () {

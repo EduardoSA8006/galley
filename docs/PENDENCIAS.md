@@ -214,15 +214,15 @@ Decisões de escopo (spec do SP5):
   Acrescentar idiomas conforme os livros pedirem.
 - **Padrões de hifenização plugáveis (obrigatório antes do 6º idioma):**
   hoje os cinco idiomas vão embutidos em todo app (~400 KB de código e
-  dados, ~180 KB depois do deflate). Cada idioma novo aumenta o app de todo
+  dados, ~160 KB de padrões depois do deflate). Cada idioma novo aumenta o app de todo
   mundo. Desenho previsto: padrões fora do caminho padrão, ligados por
   import opcional (`package:galley/hyphenation.dart`, algo como
   `GalleyController(hyphenation: HyphenationPatterns.all)`) ou por um pacote
   por idioma. Uma opção de "desligar" não economiza bytes: se o código
   padrão referencia os padrões, o tree-shaking os mantém. É mudança
   incompatível (`hyphens: auto` deixa de hifenizar sem configurar), então
-  pede aviso no CHANGELOG e caminho de migração. Análise de 2026-12-14 em
-  `.superpowers/size-analise/relatorio.md` (H0/H1).
+  pede aviso no CHANGELOG e caminho de migração. Medido em 2026-12-14:
+  tornar todos opcionais poupa ~390 KB a quem não liga; só o alemão, ~270 KB.
 - **`@page`:** a margem efetiva é `max(app, min(editora, 12,5%))`;
   `@page :first/:left/:right` ignorados (ver SP4).
 - **`vertical-align` `top`/`middle`/`bottom`/`text-top`/`text-bottom`** valem

@@ -81,6 +81,7 @@ Map<String, int> elfSectionSizes(Uint8List elf) {
   final strtabSize = field64(shstrndx, 0x20);
   if (strtab + strtabSize > elf.length) fail('.shstrtab fora do arquivo');
   String name(int offset) {
+    if (offset >= strtabSize) fail('nome de seção fora da .shstrtab');
     var end = strtab + offset;
     while (end < strtab + strtabSize && elf[end] != 0) {
       end++;

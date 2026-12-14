@@ -60,6 +60,13 @@ mesmo degrau de 64 KiB) e −5,6 KB no download. Cortar também `pt` e
 `en-us` daria só mais ~2,9 KB, e as licenças deles pedem o aviso no
 arquivo.
 
+**Sem checagem de "gerado em dia" no CI.** O gerador
+(`tool/hyphenation/import_patterns.dart`) precisa dos `.tex` do hyph-utf8,
+que não ficam no repositório, e o deflate pode sair com bytes diferentes
+conforme a versão do zlib. A garantia fica nos testes
+(`test/features/layout/data/hyphenator_test.dart`): o texto inflado de cada
+idioma tem o SHA-1 esperado. Ao regenerar, conferir que esses testes passam.
+
 ## Arquivos
 
 | Arquivo | Bytes do `.tex` | SHA-1 do `.tex` | Licença | leftMin/rightMin | Embutido (bytes) | Em deflate |
