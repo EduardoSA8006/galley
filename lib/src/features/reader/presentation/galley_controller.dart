@@ -549,6 +549,7 @@ class GalleyController extends ChangeNotifier
       // A época de uma pré-busca descartada não pôs página nenhuma.
       release: source is SupervisedChapterSource ? source.release : null,
       chapterCount: book.spine.items.length,
+      bookLanguage: book.metadata.language,
       sink: _sink,
     );
     final paginator = buildPaginator(
@@ -645,7 +646,14 @@ class GalleyController extends ChangeNotifier
         provider: (_) async {
           final spine = fragment.target.spineIndex;
           try {
-            await pool.ensure(await source.languages(spine));
+            await pool.ensure(
+              await hyphenationLanguagesOf(
+                source,
+                spine,
+                fragment.input,
+                bookLanguage: book.metadata.language,
+              ),
+            );
           } on Object {
             // Sem os idiomas: a nota sai sem hifenizar neles.
           }

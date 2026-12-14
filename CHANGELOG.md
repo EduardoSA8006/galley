@@ -1,5 +1,12 @@
 ## Unreleased
 
+### Fixed
+
+* Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
+* Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
+### Changed
+
+* Hyphenation patterns are never built on the UI isolate during layout: a chapter whose languages could not be read from the worker now has them read from the chapter itself and prepared off the UI isolate before layout, instead of building the trie inside a frame (up to 128–281 ms for German under load).
 ### Changed
 
 * The built-in hyphenation patterns are now stored compressed (raw deflate) and inflated once per language, off the UI isolate, when a language is first needed; the Spanish, French and German patterns also drop their TeX comments (their license notices stay in `NOTICE` and on the license page). Galley adds about 220 KB less to a release Android app (arm64), with no API change.
