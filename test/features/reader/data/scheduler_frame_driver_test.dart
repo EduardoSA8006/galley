@@ -250,6 +250,80 @@ void main() {
       expect(spin.refusals, lessThan(kSpinCap));
     });
 
+    // #51: um callback registrado com `scheduleNewFrame: false` (o
+    // flutter_riverpod 3.2/3.3, o `OverlayPortal`) deixa
+    // `transientCallbackCount > 0` sem quadro pedido. A estratégia padrão
+    // recusa a ociosa e nenhum quadro vem limpar o callback: a ociosa
+    // tentava de novo a cada 16 ms, para sempre, sem rodar.
+    testWidgets('callback pendente sem quadro pedido: a ociosa roda, sem '
+        'pedir quadro nem tentar de novo a cada 16 ms (#51)', (tester) async {
+      final spin = SpinGuard();
+      final binding = SchedulerBinding.instance;
+      final id = binding.scheduleFrameCallback((_) {}, scheduleNewFrame: false);
+      addTearDown(() => binding.cancelFrameCallbackWithId(id));
+      expect(binding.transientCallbackCount, 1);
+      expect(binding.hasScheduledFrame, isFalse);
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      var runs = 0;
+      driver.idle((_) async => ++runs < 3);
+      await tester.idle();
+      expect(runs, 3, reason: 'nenhum quadro a disputar: a ociosa roda');
+      expect(spin.refusals, 3, reason: 'uma consulta por fatia, sem retry');
+      expect(binding.hasScheduledFrame, isFalse, reason: 'sem pedir quadro');
+      await tester.binding.delayed(const Duration(seconds: 1));
+      expect(runs, 3);
+      expect(spin.refusals, 3, reason: 'terminada a ociosa, nada sonda');
+    });
+
+    testWidgets('callback pendente sem quadro pedido: cancel no meio da '
+        'fatia descarta o resto (#51)', (tester) async {
+      final spin = SpinGuard();
+      final binding = SchedulerBinding.instance;
+      final id = binding.scheduleFrameCallback((_) {}, scheduleNewFrame: false);
+      addTearDown(() => binding.cancelFrameCallbackWithId(id));
+      final driver = SchedulerFrameDriver();
+      final gate = Completer<void>();
+      var runs = 0;
+      driver.idle((_) async {
+        runs++;
+        await gate.future;
+        return true;
+      });
+      await tester.idle();
+      expect(runs, 1, reason: 'controle: a ociosa começou por esse ramo');
+      driver.cancel();
+      gate.complete();
+      // O teste falha sozinho se um timer ficar pendente no fim.
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(runs, 1);
+      expect(spin.refusals, 1);
+    });
+
+    testWidgets('callback sem quadro pedido e animação em curso: a ociosa '
+        'continua cedendo à animação (#51)', (tester) async {
+      final spin = SpinGuard();
+      final binding = SchedulerBinding.instance;
+      final id = binding.scheduleFrameCallback((_) {}, scheduleNewFrame: false);
+      addTearDown(() => binding.cancelFrameCallbackWithId(id));
+      final ticker = Ticker((_) {});
+      addTearDown(ticker.dispose);
+      unawaited(ticker.start());
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      var runs = 0;
+      driver.idle((_) async => ++runs < 2);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(runs, 0, reason: 'a animação tem a vez');
+      ticker.stop();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.idle();
+      expect(runs, 2, reason: 'controle: sem a animação, a ociosa roda');
+      expect(spin.refusals, lessThan(kSpinCap));
+    });
+
     testWidgets('animação em curso: nenhuma fatia ociosa nem laço; volta '
         'depois dela', (tester) async {
       final spin = SpinGuard();

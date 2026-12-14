@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed idle layout work never running when a frame callback was pending without a frame requested (as flutter_riverpod 3.x's `ProviderScope` does): the book could stay unpaginated (`layoutComplete` `false`) and features that depend on it stalled (#51).
+
 ## 0.2.1
 
 ### Fixed
