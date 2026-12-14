@@ -1183,12 +1183,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
   monta o texto e já há entrada, e subir a versão só para link candidato a
   chamada.
-- **`chapter` em `background` atrás da busca:** um pedido de capítulo em
-  `background` feito depois do início da busca vai para o fim da fila,
-  atrás de todos os `SearchRequest` (`_submitAll` só reordena na
-  inserção). A virada de página não sofre (`target` vem antes), mas o
-  layout ocioso espera a busca inteira. Documentar, ou inserir esses
-  pedidos à frente dos `SearchRequest`.
+- **`reading` em `background` atrás da busca:** o `chapter` em
+  `background` (layout ocioso) já entra à frente dos `SearchRequest`,
+  `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
+  `ReadingRequest` em `background` (texto do TTS fora do cache) continua
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
+  I2, que mexe no mesmo `_submit`.
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
