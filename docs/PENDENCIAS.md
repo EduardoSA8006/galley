@@ -21,7 +21,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
   próprio que guarde posições em vez de strings curtas chegaria a 5–10× o
-  `parseEvents`. Retomar se a leitura do documento virar gargalo medido.
+  `parseEvents`. **Virou gargalo medido (2026-12-14):** o XML responde por
+  ~65% das instruções da abertura do livro e ~43% do parse de cada
+  documento. Prioridade para depois (esforço G, spec próprio): o leitor de
+  documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
+  troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
+  não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).
@@ -207,6 +212,17 @@ Decisões de escopo (spec do SP5):
   idiomas ficam sem hifenização, com `layout.hyphenationUnavailable` uma vez
   por idioma. `en-gb` usa `en-us`; `de-1901` e `de-CH` usam `de-1996`.
   Acrescentar idiomas conforme os livros pedirem.
+- **Padrões de hifenização plugáveis (obrigatório antes do 6º idioma):**
+  hoje os cinco idiomas vão embutidos em todo app (~400 KB de código e
+  dados, ~180 KB depois do deflate). Cada idioma novo aumenta o app de todo
+  mundo. Desenho previsto: padrões fora do caminho padrão, ligados por
+  import opcional (`package:galley/hyphenation.dart`, algo como
+  `GalleyController(hyphenation: HyphenationPatterns.all)`) ou por um pacote
+  por idioma. Uma opção de "desligar" não economiza bytes: se o código
+  padrão referencia os padrões, o tree-shaking os mantém. É mudança
+  incompatível (`hyphens: auto` deixa de hifenizar sem configurar), então
+  pede aviso no CHANGELOG e caminho de migração. Análise de 2026-12-14 em
+  `.superpowers/size-analise/relatorio.md` (H0/H1).
 - **`@page`:** a margem efetiva é `max(app, min(editora, 12,5%))`;
   `@page :first/:left/:right` ignorados (ver SP4).
 - **`vertical-align` `top`/`middle`/`bottom`/`text-top`/`text-bottom`** valem
