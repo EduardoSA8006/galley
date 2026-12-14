@@ -2,6 +2,7 @@
 
 ### Fixed
 
+* Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
 * Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
 
 ## 0.2.2
