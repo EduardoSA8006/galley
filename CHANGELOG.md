@@ -3,6 +3,7 @@
 ### Fixed
 
 * Fixed idle layout work never running when a frame callback was pending without a frame requested (as flutter_riverpod 3.x's `ProviderScope` does): the book could stay unpaginated (`layoutComplete` `false`) and features that depend on it stalled (#51).
+* Fixed jumps in scroll mode to an element with no text of its own (a heading targeted by `goTo`, `goToTocEntry`, a link or a note) landing at the top of the strip instead of on the element, and `resumePosition` moving from the requested position (such as the start of a section, on open) without the reader scrolling (#50).
 
 ## 0.2.1
 
