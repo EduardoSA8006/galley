@@ -12,6 +12,7 @@ import 'package:galley/galley.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart'
     show readerEngineOf;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 
 import '../../../support/reader_fixture.dart';
 
@@ -23,6 +24,12 @@ String _body(int spine) => [
 
 /// Perto do parágrafo 100 do capítulo [spine] (o meio).
 DocumentPosition _middle(int spine) => DocumentPosition(spine, 200, 0);
+
+/// Quadros que o texto tem para aparecer depois do ReaderReady ou de um
+/// salto. Generoso (o worker anda no tempo real e, com a CPU carregada,
+/// atrasa); a prova é ele aparecer: sem a correção, com animação contínua,
+/// não aparecia nunca.
+const int _generous = 1500;
 
 class _Reader {
   _Reader(this.tester, this.book, this.controller);
@@ -94,13 +101,40 @@ class _Reader {
   }
 
   /// Abre em [at] e devolve os quadros do ReaderReady ao texto do capítulo
-  /// do alvo (`null` se o texto não aparece em 1500 quadros).
+  /// do alvo (`null` se o texto não aparece em [_generous] quadros).
   Future<({int ready, int? toText})> open(DocumentPosition at) async {
     unawaited(controller.open(book, at: at));
     final ready = await until(() => controller.value.status is ReaderReady);
     expect(controller.value.status, isA<ReaderReady>());
-    final toText = await until(() => shows(at.spineIndex));
+    final toText = await until(() => shows(at.spineIndex), limit: _generous);
     return (ready: ready, toText: shows(at.spineIndex) ? toText : null);
+  }
+
+  /// Observa, a cada aviso do agendador (síncrono, logo depois de cada
+  /// passo do paginador), o primeiro em que o capítulo [spine] fica exato
+  /// (completo, com a altura da rolagem); [onExact] recebe o paginador
+  /// nesse instante.
+  void whenExact(int spine, void Function(BookPaginator p) onExact) {
+    final engine = readerEngineOf(controller);
+    StreamSubscription<void>? sub;
+    var done = false;
+    void check() {
+      final p = engine.paginator;
+      if (done || p == null || p.scrollExtentOf(spine) == null) return;
+      done = true;
+      onExact(p);
+    }
+
+    void bind() {
+      if (sub != null || engine.paginator == null) return;
+      sub = engine.layoutChanges.listen((_) => check());
+    }
+
+    engine.addListener(bind);
+    addTearDown(() async {
+      engine.removeListener(bind);
+      await sub?.cancel();
+    });
   }
 
   int get settled => events.whereType<PositionSettled>().length;
@@ -117,8 +151,8 @@ class _Reader {
 }
 
 void main() {
-  testWidgets('abrir no meio da seção com animação contínua mostra o texto '
-      'em poucos quadros', (tester) async {
+  testWidgets('abrir no meio da seção com animação contínua mostra o '
+      'texto', (tester) async {
     final r = await _Reader.mount(tester, spinner: true);
     final o = await r.open(_middle(1));
     // Sempre há quadro pedido: a fatia ociosa não roda.
@@ -128,21 +162,24 @@ void main() {
       isNotNull,
       reason: 'ready no quadro ${o.ready}, sem texto',
     );
-    expect(o.toText, lessThan(20));
     // A posição da âncora, no capítulo dela.
     expect(r.controller.value.position?.spineIndex, 1);
     await r.close();
   });
 
-  testWidgets('abrir no meio da seção sem animação: texto logo depois do '
-      'ready; abrir não assenta, o salto assenta uma vez; layoutComplete '
+  testWidgets('abrir no meio da seção sem animação: capítulo do alvo exato '
+      'sem a fatia ociosa; abrir não assenta, o salto assenta uma vez; layoutComplete '
       'ao fim', (tester) async {
     final r = await _Reader.mount(tester, spinner: false);
+    // Sem depender da fatia ociosa: o capítulo do alvo fica exato no
+    // trabalho urgente. A fatia ociosa pagina primeiro o primeiro capítulo
+    // incompleto (o 0, que o alvo no meio do 1 não toca); se o 1 ficasse
+    // exato só no ocioso, o 0 já teria começado.
+    bool? zeroStarted;
+    r.whenExact(1, (p) => zeroStarted = p.index.isStarted(0));
     final o = await r.open(_middle(1));
     expect(o.toText, isNotNull);
-    // Sem a espera pela fatia ociosa: o salto e o relatório (medido: 3
-    // quadros; antes da correção, 10 a 14).
-    expect(o.toText, lessThan(7));
+    expect(zeroStarted, isFalse);
     expect(r.controller.value.position?.spineIndex, 1);
     // O resto do livro continua no ocioso e termina (#37).
     await r.until(() => r.controller.value.layoutComplete);
@@ -152,7 +189,7 @@ void main() {
     expect(r.settled, 0);
     // ...e o salto (controle positivo) emite uma vez só, depois de drenar.
     unawaited(r.controller.goTo(_middle(2)));
-    await r.until(() => r.settled > 0 && r.shows(2));
+    await r.until(() => r.settled > 0 && r.shows(2), limit: _generous);
     await r.until(() => false, limit: 20);
     expect(r.shows(2), isTrue);
     expect(r.settled, 1);
@@ -169,7 +206,6 @@ void main() {
       isNotNull,
       reason: 'ready no quadro ${o.ready}, sem texto',
     );
-    expect(o.toText, lessThan(20));
     await r.close();
   });
 
@@ -180,7 +216,10 @@ void main() {
     expect(o.toText, isNotNull);
 
     unawaited(r.controller.goTo(_middle(2)));
-    final toMiddle = await r.until(() => r.shows(2));
+    final toMiddle = await r.until(
+      () => r.settled > 0 && r.shows(2),
+      limit: _generous,
+    );
     expect(tester.binding.hasScheduledFrame, isTrue);
     expect(r.shows(2), isTrue, reason: 'goTo: sem texto em $toMiddle quadros');
     expect(r.controller.value.position?.spineIndex, 2);
@@ -188,7 +227,10 @@ void main() {
     expect(r.settled, 1);
 
     unawaited(r.controller.goToSpine(1));
-    final toStart = await r.until(() => r.shows(1));
+    final toStart = await r.until(
+      () => r.settled > 1 && r.shows(1),
+      limit: _generous,
+    );
     expect(r.shows(1), isTrue, reason: 'goToSpine: sem texto em $toStart');
     expect(r.controller.value.position?.spineIndex, 1);
     await r.until(() => false, limit: 20);

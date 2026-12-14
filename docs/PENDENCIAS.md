@@ -1648,6 +1648,18 @@ Annotation, `@experimental`) feitos.
   primeira página do capítulo seguinte) como urgente quando a linha de
   destino não está no topo da faixa.
 
+### #52
+
+- **Pico de uma fatia do worker na rolagem (pré-existente):** emitir a
+  página de altura infinita de um capítulo de ~1 MiB e cortá-la em faixas
+  leva 127–145 ms numa única fatia do worker (medido na revisão da #52).
+  Na rolagem, nenhuma faixa nasce antes do layout do capítulo inteiro, na
+  abertura e em qualquer salto para capítulo ainda não paginado. A correção
+  da #52 só acrescenta o `FlowEnd` (+1 fatia de ~4 ms) e não muda isso.
+  Ideia: emitir as faixas em fatias (fragmentainer finito na rolagem ou um
+  `FlowPage` parcial). Retomar se a abertura na rolagem em capítulos grandes
+  virar queixa medida.
+
 ## Landing page (2026-12-09)
 
 Itens da landing (`tool/site/landing/`, gerador em `tool/site/`) que ficaram de
