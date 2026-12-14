@@ -358,6 +358,10 @@ final class ReaderSession {
   List<PageKey> _previousView = const [];
   List<PageKey> _nextView = const [];
 
+  /// A vizinha que um arrasto começou a trazer para a tela, montada como
+  /// urgente enquanto [_current] é a página de onde ele partiu ([urgeNeighbor]).
+  ({PageKey from, List<PageKey> keys})? _urged;
+
   /// A âncora de leitura (com `href`): a posição pedida (abertura,
   /// `goTo`) até o usuário virar a página; depois, o início da página. É a
   /// posição mantida nas repaginações (não deriva).
@@ -491,6 +495,25 @@ final class ReaderSession {
     }
     _evaluate();
     return completer.future;
+  }
+
+  /// Um arrasto começou a puxar a vista vizinha (a seguinte se [forward];
+  /// senão a anterior): se ela ainda não tem snapshot, passa a ser montada
+  /// em fatias urgentes, como a vista na tela. As vizinhas são montadas no
+  /// ocioso, e com uma animação contínua no app (há sempre quadro pedido)
+  /// o ocioso não roda: sem isto, o arrasto resistiria para sempre (#53).
+  /// Vizinha já pronta (o caso comum): nada muda. Vale enquanto a página na
+  /// tela é a de agora.
+  void urgeNeighbor({required bool forward}) {
+    if (_disposed || _paused) return;
+    final current = _current;
+    if (current == null || current.generation != _generation) return;
+    final keys = forward ? _nextView : _previousView;
+    if (keys.isEmpty || keys.every((k) => _pages.snapshotOf(k) != null)) {
+      return;
+    }
+    _urged = (from: current, keys: keys);
+    _mount();
   }
 
   /// Vai para [position] (já resolvida contra o spine). Completa como
@@ -2062,10 +2085,21 @@ final class ReaderSession {
   /// Monta na loja a vista na tela (e [target], a pedida) como atuais e as
   /// vizinhas da tela.
   void _mount({List<PageKey> target = const []}) {
+    // A vizinha puxada por um arrasto ([urgeNeighbor]) entra com a vista,
+    // enquanto a página na tela é a de onde ele partiu e ela ainda é
+    // vizinha.
+    final urged = _urged;
+    if (urged != null && urged.from != _current) _urged = null;
     final current = [
       ..._view,
       for (final k in target)
         if (!_view.contains(k)) k,
+      if (_urged != null)
+        for (final k in _urged!.keys)
+          if (!_view.contains(k) &&
+              !target.contains(k) &&
+              (_previousView.contains(k) || _nextView.contains(k)))
+            k,
     ];
     final neighbors = [
       for (final k in [..._previousView, ..._nextView])
