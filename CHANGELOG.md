@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
+
 ## 0.2.2
 
 ### Fixed
