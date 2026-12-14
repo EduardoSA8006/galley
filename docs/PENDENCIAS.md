@@ -1639,14 +1639,19 @@ Annotation, `@experimental`) feitos.
 
 ### #42
 
-- **Faixa de baixo em branco por 1–2 quadros depois de um salto na
-  rolagem:** o `_commit` monta como urgente só a faixa do destino; a de
-  baixo continua vizinha ociosa até o primeiro relatório da vista
-  (`focusScroll`), que vem depois do quadro. Com a correção, ela vira
-  urgente nesse relatório e não é mais rebaixada, mas até ele a tela mostra
-  só o fundo embaixo. Ideia: no `_commit`, na rolagem, montar `key+1` (ou a
-  primeira página do capítulo seguinte) como urgente quando a linha de
-  destino não está no topo da faixa.
+- **Faixa de baixo com o capítulo seguinte fora do índice:** desde a 0.2.3
+  o salto na rolagem espera a faixa de baixo (entra na vista pedida, montada
+  como urgente). Quando a de baixo seria a 1ª do capítulo seguinte e esse
+  capítulo ainda não está no índice (`_move` responde `unknown`: o paginador
+  não chegou nele), o salto não a espera; ela só vira urgente no primeiro
+  relatório da vista (`focusScroll`), e a tela pode ficar em branco embaixo
+  por alguns quadros. Ideia: esperar também o 1º do capítulo seguinte
+  quando o atual está completo, pedindo o capítulo ao paginador como
+  urgente.
+- **Sem margem de cima, destino na primeira linha da faixa:** a faixa fica
+  sozinha na tela, mas o salto monta e espera a de baixo mesmo assim (custo
+  de uma montagem urgente, sem efeito na tela). Aceito: com as margens
+  padrão (`GalleyLayout`, 24) a de baixo aparece.
 
 ### #50
 

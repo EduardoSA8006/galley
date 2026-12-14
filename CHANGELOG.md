@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed a blank band at the bottom of the screen for one or more frames after a jump to the middle of a section in scroll mode: the jump now waits for the strip below as well, so the first frame shows both (0 blank frames, from 1, or 5 when the strip below is in the next chapter) (#42).
+
 ## 0.2.2
 
 ### Fixed
