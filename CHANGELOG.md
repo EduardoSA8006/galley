@@ -2,7 +2,7 @@
 
 ### Fixed
 
-* Fixed a blank band at the bottom of the screen for one or more frames after a jump to the middle of a section in scroll mode: the jump now waits for the strip below as well, so the first frame shows both (0 blank frames, from 1, or 5 when the strip below is in the next chapter) (#42).
+* Fixed blank strips for one or more frames after a jump in scroll mode: the jump now waits for every strip that will be on screen, not just the one it lands on — the strip below when the target line is not at the top of its strip, the strips after a short chapter, and the strips above when scrolling stops at the end of the book — so the first frame shows them all (0 blank frames, from 1 to 5) (#42).
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
 
 ## 0.2.2

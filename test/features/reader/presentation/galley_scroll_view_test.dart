@@ -1793,6 +1793,33 @@ void main() {
       await _close(tester, h);
     });
 
+    testWidgets('livro mais baixo que a tela: salto para o 2º capítulo, 0 '
+        'quadros em branco', (tester) async {
+      // Três capítulos curtos: o livro inteiro cabe na tela, a rolagem não
+      // sai do topo e todas as faixas aparecem, a de cima do destino
+      // inclusive.
+      final book = await _book(
+        tester,
+        body: (i) => '<p>${wordsForLines(6)}</p>',
+      );
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      for (var c = 0; c < 3; c++) {
+        expect(p.index.pageCountOf(c), 1);
+      }
+      final key = PageKey(1, 0, g);
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: as três faixas na tela.
+      expect(sliver(tester).visibleStrips, [
+        PageKey(0, 0, g),
+        key,
+        PageKey(2, 0, g),
+      ]);
+      await _close(tester, h);
+    });
+
     testWidgets('salto para a última faixa do livro: 0 quadros com as faixas '
         'de cima em branco', (tester) async {
       // A rolagem para no fim do livro: a última faixa (mais baixa que a

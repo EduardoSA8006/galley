@@ -1642,8 +1642,10 @@ Annotation, `@experimental`) feitos.
   um capítulo que o paginador ainda não alcançou (`_move` responde
   `unknown`) não entra na conta: só vira urgente no primeiro relatório da
   vista (`focusScroll`), e a tela pode ficar em branco nela por alguns
-  quadros. Ideia: pedir esse capítulo ao paginador como urgente e esperar
-  a 1ª faixa dele.
+  quadros. Reproduz numa repaginação (troca de fonte) de um livro mais
+  baixo que a tela: as faixas novas dos capítulos seguintes ainda não estão
+  no índice no commit (1 quadro em branco; 2 antes da #42). Ideia: pedir
+  esse capítulo ao paginador como urgente e esperar a 1ª faixa dele.
 - **Faixa montada fora da tela:** sem a linha de destino (a página do
   salto ainda não montada, ou um nó de elemento), o salto conta com ela em
   qualquer ponto da faixa e pode montar e esperar uma faixa que não
