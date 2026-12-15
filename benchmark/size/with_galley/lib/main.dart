@@ -7,8 +7,9 @@ import 'package:galley/galley.dart';
 /// leitor inteiro (`GalleyController` + `GalleyReader`, a seleção e o
 /// `GalleyNoteView`): o tree-shaking deixa de tirar o layout, a pintura, o
 /// agendador, o worker, a seleção e as notas, e o tamanho medido é o de um
-/// app que de fato usa o Galley. O trecho entre `GALLEY begin` e
-/// `GALLEY end` também é só do Galley.
+/// app que de fato usa o Galley. O bloco entre `GALLEY begin` e
+/// `GALLEY end` monta o leitor; o `without_galley` tem no lugar dele um
+/// bloco com os mesmos widgets de framework, sem o Galley.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final bytes = (await rootBundle.load('assets/empty.epub')).buffer

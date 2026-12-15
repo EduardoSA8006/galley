@@ -21,7 +21,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
   próprio que guarde posições em vez de strings curtas chegaria a 5–10× o
-  `parseEvents`. Retomar se a leitura do documento virar gargalo medido.
+  `parseEvents`. **Virou gargalo medido (2026-12-14):** o XML responde por
+  ~65% das instruções da abertura do livro e ~43% do parse de cada
+  documento. Prioridade para depois (esforço G, spec próprio): o leitor de
+  documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
+  troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
+  não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).
@@ -207,6 +212,17 @@ Decisões de escopo (spec do SP5):
   idiomas ficam sem hifenização, com `layout.hyphenationUnavailable` uma vez
   por idioma. `en-gb` usa `en-us`; `de-1901` e `de-CH` usam `de-1996`.
   Acrescentar idiomas conforme os livros pedirem.
+- **Padrões de hifenização plugáveis (obrigatório antes do 6º idioma):**
+  hoje os cinco idiomas vão embutidos em todo app (~400 KB de código e
+  dados, ~160 KB de padrões depois do deflate). Cada idioma novo aumenta o app de todo
+  mundo. Desenho previsto: padrões fora do caminho padrão, ligados por
+  import opcional (`package:galley/hyphenation.dart`, algo como
+  `GalleyController(hyphenation: HyphenationPatterns.all)`) ou por um pacote
+  por idioma. Uma opção de "desligar" não economiza bytes: se o código
+  padrão referencia os padrões, o tree-shaking os mantém. É mudança
+  incompatível (`hyphens: auto` deixa de hifenizar sem configurar), então
+  pede aviso no CHANGELOG e caminho de migração. Medido em 2026-12-14:
+  tornar todos opcionais poupa ~390 KB a quem não liga; só o alemão, ~270 KB.
 - **`@page`:** a margem efetiva é `max(app, min(editora, 12,5%))`;
   `@page :first/:left/:right` ignorados (ver SP4).
 - **`vertical-align` `top`/`middle`/`bottom`/`text-top`/`text-bottom`** valem
@@ -565,11 +581,10 @@ aqui se explica sozinho).
   layout ou com par incompleto do lado a lado (a vista anima de volta); uma
   vizinha que fica pronta
   no meio de um arraste resistido troca a resistência pelo progresso cheio;
-  `_GalleyReaderState` e `GalleyPagedView` reconstroem os dois na
-  notificação, e a paginada reconstrói a árvore inteira (semântica, gestos,
-  transição) a cada tick da animação (bastaria um `AnimatedBuilder` em volta
-  do `_compose`); na rolagem, cada topo informado reconstrói o
-  `LayoutBuilder` do `GalleyReader` e a vista (ouvir só a troca de modo); um
+  o arraste ainda reconstrói a vista paginada a cada evento de ponteiro
+  (`_onDragUpdate` → `setState`; a virada animada e a rolagem já não
+  reconstroem a árvore por quadro, E1 — o mesmo `AnimatedBuilder`, sobre um
+  `ValueNotifier` do `_drag`, resolveria); um
   segundo `mount`
   durante o arraste descarta a página que saiu; doc de `_page` deslocado para
   `_backgroundOf`.
@@ -753,17 +768,6 @@ aqui se explica sozinho).
   o passo do `api_surface` só roda `dart test`): acrescentar
   `dart analyze --fatal-infos` nesse passo.
 
-**Tamanho (job `size`)**
-- O APK arm64 com o leitor completo pesa +3,00 MiB (3.146.028 bytes, com a
-  7b; era +2,44 MiB no SP6), acima do teto inicial de 2 MiB. Decisão do
-  usuário (2026-12-01): manter por enquanto. Investigar a fundo (o que
-  pesa, se dá para baixar, se compensa; suspeita: catálogo de
-  hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
-  passa dele). **Até lá o job `size` noturno fica vermelho.**
-- Medida da beta 0.1.0 (2026-12-09, AGP 9.1.0 → 9.1.1 no exemplo e nos dois
-  apps de `benchmark/size/`): +3,06 MiB (3.211.572 bytes), igual antes e
-  depois da troca de AGP; continua acima do teto.
-
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
   leitura primeiro (`epub_pro`/`flutter_html` onde ainda precisar) ou tudo de
@@ -919,13 +923,6 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   (`ReadingCache`, links, geometria em cache). Confirmar com mais
   execuções numa máquina quieta antes de agir; se se confirmar, baixar o
   limite do `ReadingCache`.
-- **Tamanho do APK** (Task 19, job `size` local): a diferença com e sem
-  Galley subiu de 2.556.204 B para 3.080.492 B (+512 KiB exatos, provável
-  alinhamento do `libapp.so`). A `main` já estava acima do teto de 2 MiB
-  (ver SP6, "Tamanho"). Parte do aumento é o `with_galley` usar agora
-  seleção e `GalleyNoteView` (código que antes saía no tree-shaking), e
-  parte pode ser framework (`StreamBuilder`, `Stack`) que o
-  `without_galley` não tem.
 - **Seleção** (`render/selection-drag`): consulta (`positionAt` +
   `rectsFor`) p50 de 0,04 a 0,05 ms, `select` p50 0,03 ms, build p50
   0,25 ms e raster p50 0,55 ms (por software): ~0,9 ms por quadro, dentro
@@ -1288,11 +1285,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Fatias do layout durante a busca:** no sintético, `slice-overruns` 1 e
   `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
   estouros (fatias de 3,98 → 4,07 ms), provável ruído.
-- **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
-  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela
-  de dobra) sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o
-  job `size` continua vermelho como antes. Candidato a reduzir: as tabelas
-  de hifenização ("Refatoração pós-SP7").
 - **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
   proibia importar `reader/`; abriu-se exceção só para
   `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
@@ -1347,10 +1339,6 @@ branco e comentários).
   tabela de prioridades explícita (seleção → alças → link/nota → destaque →
   bordas → `onTap`). Fazer antes que a busca e o TTS da 7b pesem na mesma
   área, ou logo depois.
-- **Tabelas de hifenização como código Dart (~46,5 mil linhas; só o alemão
-  tem ~36,8 mil):** avaliar guardá-las como dados compactados e carregar sob
-  demanda, só no idioma do livro. Medir o efeito no APK (já acima do teto),
-  no tempo de compilação e na primeira hifenização.
 
 ## Beta 0.1.0 — metadados do livro
 

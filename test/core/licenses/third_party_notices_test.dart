@@ -1,17 +1,15 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/licenses/third_party_notices.dart';
-import 'package:galley/src/features/layout/data/hyphenation/hyph_de_1996.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_en_us.dart';
-import 'package:galley/src/features/layout/data/hyphenation/hyph_es.dart';
-import 'package:galley/src/features/layout/data/hyphenation/hyph_fr.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_pt.dart';
+import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 
-/// Cabeçalho de comentário (linhas `%` iniciais) do `.tex` embutido.
-String _header(String latin1Bytes) {
-  final text = utf8.decode(latin1Bytes.codeUnits);
+/// Cabeçalho de comentário (linhas `%` iniciais) do `.tex` embutido
+/// (comprimido em deflate).
+String _header(String deflate) {
+  final text = patternText(deflate);
   final lines = text.split('\n');
   final end = lines.indexWhere((l) => !l.startsWith('%'));
   return lines.take(end).join('\n');
@@ -45,15 +43,12 @@ void main() {
     );
   });
 
-  test('textos de hifenização são trechos do cabeçalho embutido, sem '
-      'alteração', () {
-    final headers = [
-      _header(kHyphPtUtf8),
-      _header(kHyphEnUsUtf8),
-      _header(kHyphEsUtf8),
-      _header(kHyphFrUtf8),
-      _header(kHyphDe1996Utf8),
-    ];
+  test('textos de hifenização de pt e en-us são trechos do cabeçalho '
+      'embutido, sem alteração', () {
+    // es, fr e de-1996 vão sem comentários: o gerador
+    // (tool/hyphenation/import_patterns.dart) confere os avisos deles
+    // contra o cabeçalho do `.tex` original antes de cortar.
+    final headers = [_header(kHyphPtDeflate), _header(kHyphEnUsDeflate)];
     for (var i = 0; i < headers.length; i++) {
       final text = kThirdPartyNotices[i].text;
       expect(
@@ -61,8 +56,17 @@ void main() {
         isTrue,
         reason: kThirdPartyNotices[i].title,
       );
-      expect(text, contains('licence:'), reason: kThirdPartyNotices[i].title);
-      expect(text, contains('Copyright'), reason: kThirdPartyNotices[i].title);
+    }
+  });
+
+  test('os cinco avisos de hifenização: copyright e licença, na ordem do '
+      'gerador', () {
+    const files = ['pt', 'en-us', 'es', 'fr', 'de-1996'];
+    for (var i = 0; i < files.length; i++) {
+      final notice = kThirdPartyNotices[i];
+      expect(notice.title, startsWith('hyph-${files[i]}.tex '));
+      expect(notice.text, contains('licence:'), reason: notice.title);
+      expect(notice.text, contains('Copyright'), reason: notice.title);
     }
   });
 }
