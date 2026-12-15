@@ -11,7 +11,7 @@
 
 Leitor de EPUB nativo para Flutter, sem WebView.
 
-O Galley faz o layout e pinta os livros por conta própria, em Dart puro, direto no canvas do Flutter. É rápido e leve, e lida com muitos idiomas e escritas: hifenização embutida, texto e páginas da direita para a esquerda, CJK e ruby.
+O Galley faz o layout e pinta os livros por conta própria, em Dart puro, direto no canvas do Flutter, e lida com muitos idiomas e escritas: hifenização embutida, texto e páginas da direita para a esquerda, CJK e ruby.
 
 ## Recursos
 
@@ -21,7 +21,7 @@ O Galley faz o layout e pinta os livros por conta própria, em Dart puro, direto
 - Seleção, destaques, notas de rodapé no estilo do próprio livro e tratamento de links.
 - Busca no livro inteiro em segundo plano, ignorando caixa e acentos.
 - Frases em ordem de leitura para leitura em voz alta, com a página acompanhando a voz.
-- Metadados tipados e capas, além de um `readInfo` rápido para estantes, com formato JSON estável.
+- Metadados tipados e capas, além de um `readInfo` para estantes, com formato JSON estável: cerca de 0,2 ms por livro pequeno já na memória (300 livros em 58 ms num runner do GitHub Actions).
 - Posições de leitura que se salvam em JSON e se restauram depois.
 
 ## Começo rápido

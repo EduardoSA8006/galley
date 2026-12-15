@@ -104,6 +104,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
   pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
   quisermos a série no Bencher (Task 18).
+- **`render/search-book` sem latência do salto:** desde a otimização
+  (Unreleased) cada `goToSpine` da busca só sai depois que o anterior completa (antes o
+  seguinte rebaixava o pedido a `background` e `target-during-first-search`
+  dava 0 conforme a carga; degrau nas séries `target-*`). `max-target-wait`
+  só vê pedidos que continuam `target`: falta uma métrica do `goToSpine`
+  até completar (na sonda, saltos durante a primeira busca levaram ~1,3 s,
+  provavelmente pelo `restyle` logo depois; não investigado).
 - **Detalhe de `crashed` do `wide`** imprime o `location` do
   `WideLayoutInternalError` (caminho do documento dentro do EPUB) e a pilha
   no resumo e no log do CI. O corpus do `wide` é público (Project
@@ -205,6 +212,18 @@ Reserva do `restyle` (defeito interno):
   diagnóstico interno leva só o tipo da exceção.
 
 ## SP5 — Layout
+
+- **Layout de listas aninhadas quadrático na profundidade** (achado da
+  otimização, Unreleased, J9): o laço do `FlowLayouter.step` custa 2,9 /
+  9,7 / 29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
+  (fator 3–4 por dobra; parse, cascata e `boxes()` ficam lineares). O
+  teste de `block_layout_test` que se dizia "marcadores em tempo linear"
+  virou "1.000 listas aninhadas ... quadrático na profundidade
+  (pendência)", com teto de 10 s que só pega pior que quadrático; a
+  regressão antiga dos marcadores (descer a pilha a cada parágrafo, O(d²))
+  fica escondida até o laço ser linear. Ao corrigir, voltar o teste para
+  `expectScalesLinearly`. Cenário patológico (nenhum livro real passa de
+  dezenas de níveis).
 
 Decisões de escopo (spec do SP5):
 - **Hifenização:** só pt, en-us, es, fr e de-1996, todos com licença
@@ -933,17 +952,19 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **`runner_test` lento** (benchmark): cada teste faz `dart run
-  bin/bench_runner.dart` (compila o catálogo e o `galley` em JIT, 4 a 5 s
-  isolado; o "harness/noop" chegou a ~29 s sob carga). O arquivo já tem
-  `@Timeout(Duration(minutes: 2))`. Proposta: compilar o runner uma vez no
-  `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
-- **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
-  listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
-  `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
-  fragmentação falharam na suíte completa com a máquina carregada e passam
-  isolados. Aquecer antes de medir, folgar a guarda ou levar para uma tag
-  de desempenho.
+- **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
+  load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
+  tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
+  de 3 onde a razão oscila com o GC, como nas entradas patológicas do
+  `css_syntax`). Ficaram com teto absoluto numa execução só, folgados e sem
+  falha observada: `parse_strict` "160k atributos" (10 s), os de 1–2 s e
+  20 s do `recovery_test`, `table_layout` "grade grande" (5 s),
+  `head_test` e `document_queries_test`. Migrar para o helper se algum
+  oscilar. A razão só reprova um termo quadrático que, no tamanho grande,
+  passe de ~2× o custo linear (~3× nos de xmlns, com folga 3 pelo GC; ~1×
+  nas marcações, com folga 4: ordenação n log n e cache dão 14–26× ao
+  linear sob carga). Os tamanhos ficam grandes o bastante para t(pequeno)
+  não sumir sob o piso (100 ms; 20 ms na capa e nas marcações).
 - Repetições de `document/parse-spine-hm-notes-epub2` e
   `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
@@ -1696,11 +1717,12 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
-  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
-  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
-  desempenho sem número) quando houver números; até lá, ou medir ou trocar
-  por texto que não afirme desempenho.
+- **`description` do `pubspec.yaml` diz "fast, lightweight" sem número**
+  (o que aparece no pub.dev). O README já não diz: troca feita na
+  otimização (Unreleased), com os números do `readInfo`. A `description`
+  fica como está por decisão do usuário; alinhar com a regra do
+  comparativo (nada de desempenho sem número) quando houver números de
+  abertura e de render contra os concorrentes.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
   800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
@@ -1908,13 +1930,3 @@ Ficaram de fora:
 - **Semântica numa largura menor que a palavra** (pré-existente, igual em
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
-
-## Benchmark — `render/search-book` sensível a tempo (2026-12-14)
-
-O teste `render/search-book` em
-`benchmark/flutter_layout/test/render_benches_test.dart` (linha ~233,
-`target-during-first-search > 0`) depende da ordem entre a busca e os pedidos
-`target`, que varia com o tempo. Falhou uma vez no CI (Flutter stable, PR #57)
-e passou ao rodar de novo. Ideia: tornar a ordem determinística (disparar o
-`target` por um gatilho do próprio teste, não pelo relógio) ou afrouxar a
-exigência.
