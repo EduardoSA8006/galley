@@ -528,11 +528,18 @@ final class MemoryWindow {
       return;
     }
     final pending = _batched = [];
+    var completed = false;
     try {
       body();
+      completed = true;
     } finally {
       _batched = null;
-      _release(pending);
+      try {
+        _release(pending);
+      } catch (_) {
+        // Um `dispose` que lança não esconde a exceção do corpo.
+        if (completed) rethrow;
+      }
     }
   }
 
@@ -547,12 +554,24 @@ final class MemoryWindow {
     final list = pages.toList();
     if (list.isEmpty) return;
     final live = _live();
+    Object? error;
+    StackTrace? trace;
     for (final page in list) {
       for (final p in page.paragraphs) {
         if (live.contains(p) || _disposed[p] == true) continue;
         _disposed[p] = true;
-        p.dispose();
+        // Um `dispose` que lança não deixa os seguintes sem descarte: todos
+        // são descartados e a primeira exceção sobe no fim.
+        try {
+          p.dispose();
+        } catch (e, s) {
+          if (error == null) {
+            error = e;
+            trace = s;
+          }
+        }
       }
     }
+    if (error != null) Error.throwWithStackTrace(error, trace!);
   }
 }

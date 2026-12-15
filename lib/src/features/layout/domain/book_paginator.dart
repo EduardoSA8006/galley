@@ -2234,6 +2234,11 @@ final class _FlowMeasurer implements TextMeasurer {
   /// só varre quando a lista dobrou desde a última varredura. Uma tabela
   /// mede todas as células antes da primeira página, e varrer a cada página
   /// era O(páginas × células). É só higiene: [abandon] pula os descartados.
+  ///
+  /// Depois de uma tabela que mede todas as células antes da primeira página,
+  /// [_pruneAt] fica em 2×N (N = o tamanho de [_owned] então): os invólucros
+  /// já descartados permanecem em [_owned] até o layout ser largado. É
+  /// limitado e só memória Dart (os recursos nativos já foram liberados).
   void prune() {
     if (_owned.length < _pruneAt) return;
     _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
