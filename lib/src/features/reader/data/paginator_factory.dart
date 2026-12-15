@@ -18,14 +18,38 @@ import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
+import 'package:galley/src/features/reader/domain/document_languages.dart';
 
 /// Pré-buscas guardadas por provedor (§8.14.1 "pré-busca do seguinte").
 const int kMaxPrefetchedChapters = 2;
 
+/// Idiomas de [spine] a preparar no `HyphenatorPool` antes do layout de
+/// [input]: os do worker (`source.languages`) ou, se esse pedido se perdeu
+/// (queda não fatal, outra `GalleyException`), os declarados no próprio
+/// [input] e [bookLanguage] — o pool não monta no quadro, e um idioma sem
+/// preparo sairia sem hifenizar. A queda fatal sobe.
+Future<Set<String>> hyphenationLanguagesOf(
+  ChapterSource source,
+  int spine,
+  ChapterInput input, {
+  String? bookLanguage,
+}) async {
+  try {
+    return await source.languages(spine);
+  } on WorkerFailedException catch (e) {
+    // Só o fatal sobe; a queda não fatal perdeu só este pedido.
+    if (e.fatal) rethrow;
+  } on GalleyException {
+    // Sem a resposta do worker: lê do capítulo que já chegou.
+  }
+  return documentLanguages(input.document, bookLanguage: bookLanguage);
+}
+
 /// `ChapterProvider` sobre [source]: pede `source.chapter(i, priority:
 /// priorityOf(i))`, prepara os hifenizadores dos idiomas do capítulo
-/// (`pool.ensure(await source.languages(i))`, fora do quadro) e só então
-/// entrega. Quando chega um capítulo pedido como `target`, já pede o
+/// (`pool.ensure(await source.languages(i))`, fora do quadro; ver
+/// [hyphenationLanguagesOf], com [bookLanguage]) e só então entrega.
+/// Quando chega um capítulo pedido como `target`, já pede o
 /// seguinte (até [chapterCount], se dado) como `prefetch`; guarda até
 /// [kMaxPrefetchedChapters] pré-buscas — a mais antiga sai, e a época de
 /// estilo dela vai a [release] (ninguém pôs página com ela; em produção,
@@ -50,6 +74,7 @@ ChapterProvider chapterProviderOver(
   void Function(int spine, ChapterInput input)? onInput,
   void Function(int styleEpoch)? release,
   int? chapterCount,
+  String? bookLanguage,
   DiagnosticSink? sink,
 }) {
   // Pré-buscas, em ordem de pedido (o mapa mantém a inserção).
@@ -84,17 +109,12 @@ ChapterProvider chapterProviderOver(
           await (prefetched.remove(spine) ??
               source.chapter(spine, priority: priority));
       if (priority == ChapterPriority.target) prefetch(spine + 1);
-      Set<String> languages;
-      try {
-        languages = await source.languages(spine);
-      } on WorkerFailedException catch (e) {
-        // Só o fatal sobe; a queda não fatal perdeu só este pedido.
-        if (e.fatal) rethrow;
-        languages = const {};
-      } on GalleyException {
-        // Sem os idiomas: a rede de segurança do pool monta na hora.
-        languages = const {};
-      }
+      final languages = await hyphenationLanguagesOf(
+        source,
+        spine,
+        input,
+        bookLanguage: bookLanguage,
+      );
       try {
         await pool.ensure(languages);
       } on Object catch (e) {
@@ -158,6 +178,7 @@ BookPaginator buildPaginator({
       onInput: onInput,
       release: source is SupervisedChapterSource ? source.release : null,
       chapterCount: count,
+      bookLanguage: book.metadata.language,
       sink: sink,
     ),
     measurer: measurer,

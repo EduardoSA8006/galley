@@ -2,11 +2,18 @@
 
 ### Changed
 
+* The reader no longer rebuilds its widget tree on every frame: in scroll mode, 80 frames of drag and fling rebuild 39 elements instead of 609 (−94%), and in paged mode an animated page turn rebuilds the paged view 3 times instead of about 20, without updating the accessibility node of the view on every frame.
+* Hyphenation patterns are never built on the UI isolate during layout: a chapter whose languages could not be read from the worker now has them read from the chapter itself and prepared off the UI isolate before layout, instead of building the trie inside a frame (up to 128–281 ms for German under load).
+* The built-in hyphenation patterns are now stored compressed (raw deflate) and inflated once per language, off the UI isolate, when a language is first needed; the Spanish, French and German patterns also drop their TeX comments (their license notices stay in `NOTICE` and on the license page). Galley adds about 220 KB less to a release Android app (arm64), with no API change.
+* Fixed a theme change that could stay stuck on the old colors: when the last page the switch was waiting for had no previous snapshot, the other pages never swapped (in spread mode, the first switch could stay stuck indefinitely); and while the app ran a continuous animation, the neighboring pages the switch waits for were only built in idle time, so the switch never appeared. These pages are now built as urgent work during a theme change, so the new theme appears within a few frames.
+* Fixed images in scroll mode disappearing from mounted strips after the device pixel ratio changed (for example, moving the window to another monitor): the images are now requested again at the new size.
 * Faster document parsing: carriage returns and characters not allowed in XML 1.0 are now found in a single pass over the source, and text nodes skip sanitization when the document has none (−6.3% instructions building a 1 MiB document, −1.2% on a typical chapter).
 
 ### Fixed
 
+* Fixed blank strips for one or more frames after a jump in scroll mode: the jump now waits for every strip that will be on screen, not just the one it lands on — the strip below when the target line is not at the top of its strip, the strips after a short chapter, and the strips above when scrolling stops at the end of the book — so the first frame shows them all (0 blank frames, from 1 to 5) (#42).
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
+* Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
 
 ## 0.2.2
 
