@@ -703,7 +703,7 @@ aqui se explica sozinho).
     bordas colapsadas juntadas só pela mesma caixa dona, cerca de 4.300
     itens de pintura a mais por paginação. A junção antiga custaria −0,55%,
     mas muda a saída (`hm-tables.txt`). Prioridade: tentar a junção por dono
-    com custo menor e a mesma saída. Investigação da otimização 0.2.3: a
+    com custo menor e a mesma saída. Investigação da rodada de otimização: a
     junção quase não pesa; o custo real era o `_FlowMeasurer.prune`
     varrendo todas as células a cada página (25% das instruções com 8 mil
     linhas), agora amortizado (`table-large` −3,4%, checksum igual). Sobram
@@ -1673,7 +1673,7 @@ Annotation, `@experimental`) feitos.
   de `kScrollHoldMaxParagraphs`, cada faixa oferecida e descartada montava
   o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
   `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
-  passo levava 560–630 ms sob carga. Corrigido na otimização 0.2.3
+  passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
   (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
   faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
   sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
