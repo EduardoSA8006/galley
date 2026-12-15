@@ -65,13 +65,35 @@ ImageSize? readImageSize(Uint8List bytes, {String? mediaType}) {
 Future<Map<String, ImageSize?>> resolveImageSizes(
   Iterable<String> paths,
   ResourceBytes read,
+) => resolveImageSizesByPrefix(paths, (path, _) => read(path));
+
+/// Os primeiros `maxBytes` bytes do recurso de `path` (o recurso inteiro,
+/// se não é maior), ou `null` se não existir.
+typedef ResourcePrefix = Future<Uint8List?> Function(String path, int maxBytes);
+
+/// Como [resolveImageSizes], lendo só o começo de cada recurso: 64 KiB e,
+/// num JPEG sem SOF nesse trecho, até 1 MiB (o que [readImageSize] varre).
+/// O resultado é o mesmo da leitura inteira: [readImageSize] nunca olha
+/// além desses tetos.
+Future<Map<String, ImageSize?>> resolveImageSizesByPrefix(
+  Iterable<String> paths,
+  ResourcePrefix read,
 ) async {
   final result = <String, ImageSize?>{};
   for (final path in paths) {
     if (result.containsKey(path)) continue;
     try {
-      final bytes = await read(path);
-      result[path] = bytes == null ? null : readImageSize(bytes);
+      var bytes = await read(path, _maxHeaderBytes);
+      var size = bytes == null ? null : readImageSize(bytes);
+      if (size == null &&
+          bytes != null &&
+          bytes.length == _maxHeaderBytes &&
+          bytes[0] == 0xFF &&
+          bytes[1] == 0xD8) {
+        bytes = await read(path, _maxJpegBytes);
+        size = bytes == null ? null : readImageSize(bytes);
+      }
+      result[path] = size;
     } on GalleyException {
       rethrow;
     } on Object {

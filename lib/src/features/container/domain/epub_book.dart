@@ -489,6 +489,36 @@ final class EpubBook {
     }
   }
 
+  /// The first [maxBytes] bytes of the resource at [path] (all of it when it
+  /// is not larger), without reading or inflating the rest; see
+  /// [ZipArchive.readPrefix] (the CRC-32 is only checked when the whole entry
+  /// is read). Obfuscated fonts are read whole, deobfuscated, then cut.
+  ///
+  /// Throws the same exceptions as [resource].
+  @internal
+  Future<Uint8List> resourcePrefix(String path, int maxBytes) async {
+    if (_closed) throw const BookClosedException();
+    try {
+      final entry =
+          _findEntry(_archive, path, _sink) ??
+          (throw ResourceNotFoundException(path));
+      final algorithm = _obfuscated[entry.name] ?? _obfuscated[path];
+      if (algorithm != null) {
+        final bytes = _deobfuscate(await _archive.read(entry), algorithm, path);
+        return bytes.length <= maxBytes
+            ? bytes
+            : Uint8List.sublistView(bytes, 0, maxBytes < 0 ? 0 : maxBytes);
+      }
+      return await _archive.readPrefix(entry, maxBytes);
+    } on GalleyException {
+      if (_closed) throw const BookClosedException();
+      rethrow;
+    } catch (e) {
+      if (_closed) throw const BookClosedException();
+      throw CorruptArchiveException('Falha ao ler "$path": $e');
+    }
+  }
+
   /// Reads the whole source (the complete `.epub`) without going through the
   /// zip.
   ///

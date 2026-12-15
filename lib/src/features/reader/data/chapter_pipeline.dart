@@ -1012,9 +1012,13 @@ final class ChapterPipeline {
   Future<int?> nodeOfId(int spine, String id) async =>
       (await _load(spine, retain: false)).document.tree.elementById(id);
 
-  /// Dimensões das imagens em [paths].
+  /// Dimensões das imagens em [paths], pelo começo de cada uma (sem
+  /// inflar a imagem inteira).
   Future<Map<String, ImageSize?>> imageSizes(List<String> paths) =>
-      resolveImageSizes(paths, resourceBytesOver(_book.resource));
+      resolveImageSizesByPrefix(
+        paths,
+        resourcePrefixOver(_book.resourcePrefix),
+      );
 
   /// Bytes de [path] (fontes desofuscadas), ou `null`.
   Future<Uint8List?> resource(String path) =>

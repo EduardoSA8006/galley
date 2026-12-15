@@ -21,6 +21,7 @@ void main() {
     'reading/sentences-large',
     'reading/quotes-1m-500-mix',
     'reading/quotes-8k-batch',
+    'reading/image-sizes-large',
   ];
 
   test('os ids da leitura existem no catálogo, são únicos e bem formados', () {

@@ -1036,6 +1036,11 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       normalização por lote e o laço do `_findAll` ajustado: 345,9 → 282,1 M
       (−18%) e 153,4 → 69,6 M (−55%) por iteração. O `tool/anchor_costs.dart`
       aceita `--only <caso>`.
+- [x] **Recursos sem ler o arquivo inteiro (0.2.3):**
+      `reading/image-sizes-large` (dimensões de um JPEG de 2 MiB
+      incompressível, deflate, pelo `ChapterPipeline`; checksum = largura e
+      altura), no gate de instruções. Com o `ZipArchive.readPrefix`: 51,5 →
+      0,13 M por iteração (−99,7%).
 
 ## Futuro: máquina dedicada
 

@@ -636,6 +636,25 @@ List<Bench> readingBenches() => <Bench>[
       return sum;
     };
   }),
+  // As dimensões de uma imagem grande pelo pipeline (o que a carga do
+  // capítulo faz): um JPEG de 2 MiB incompressível, deflate, com o SOF
+  // nos primeiros bytes.
+  PreparedBench('reading/image-sizes-large', () async {
+    final book = await EpubBook.fromBytes(
+      _resourcesBook({'OEBPS/big.jpg': _largeJpeg(2 << 20)}),
+    );
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: _env,
+      sink: const NullDiagnosticSink(),
+    );
+    return () async {
+      final size = (await pipeline.imageSizes(['OEBPS/big.jpg'])).values.single;
+      if (size == null) throw StateError('sem dimensões');
+      return size.width.toInt() * 10000 + size.height.toInt();
+    };
+  }),
 ];
 
 /// Citações do `reading/quotes-1m-500-mix`.
@@ -742,6 +761,58 @@ Uint8List _quotesBook(int chapters, int chapterBytes) {
     b.write('</body></html>');
     zip.addBytes('OEBPS/ch$i.xhtml', utf8.encode(b.toString()));
   }
+  zip.finish();
+  return out.takeBytes();
+}
+
+/// JPEG de [total] bytes: SOI, SOF0 de 1600×1200 e dados pseudoaleatórios
+/// (incompressíveis).
+Uint8List _largeJpeg(int total) {
+  final b = Uint8List(total);
+  b.setAll(0, [
+    0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x04, 0xB0, 0x06, 0x40, 3, 1, 0x22, //
+    0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xDA,
+  ]);
+  var x = 12345;
+  for (var i = 23; i < total; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    b[i] = x >> 16;
+  }
+  return b;
+}
+
+/// Livro de um capítulo pequeno com os recursos [files] (fora do manifest:
+/// o pipeline os lê pelo caminho).
+Uint8List _resourcesBook(Map<String, Uint8List> files) {
+  final out = BytesBuilder(copy: false);
+  final zip = ZipWriter(out.add)
+    ..addBytes('mimetype', ascii.encode('application/epub+zip'), deflate: false)
+    ..addBytes(
+      'META-INF/container.xml',
+      utf8.encode(containerXml('OEBPS/content.opf')),
+    )
+    ..addBytes(
+      'OEBPS/content.opf',
+      utf8.encode(
+        buildOpf(
+          version: '3.0',
+          title: 'Recursos',
+          identifier: 'urn:galley:resources',
+          language: 'pt-BR',
+          items: [const OpfItem('c', 'c.xhtml', 'application/xhtml+xml')],
+          spineIds: ['c'],
+        ),
+      ),
+    )
+    ..addBytes(
+      'OEBPS/c.xhtml',
+      utf8.encode(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>'
+        '</head><body><p>c</p></body></html>',
+      ),
+    );
+  files.forEach(zip.addBytes);
   zip.finish();
   return out.takeBytes();
 }

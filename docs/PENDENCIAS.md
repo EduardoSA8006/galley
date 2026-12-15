@@ -319,9 +319,13 @@ Paginação, janela e rolagem:
   previsão do passo ganhou folga no SP6 (Task 11); o contrato vigente é
   "0,9 × orçamento + uma unidade". A primeira unidade que mede texto sempre roda, mesmo
   depois de unidades sem texto já terem gastado o orçamento.
-- **`resolveImageSizes` descomprime a imagem inteira** para ler o
-  cabeçalho (o JPEG precisa de no máximo 1 MiB, o resto de 64 KiB). Leitura
-  parcial quando o SP2 oferecer stream de entrada.
+- **Dimensões das imagens pelo prefixo:** o pipeline lê só os primeiros
+  64 KiB (JPEG sem SOF neles: até 1 MiB) com `ZipArchive.readPrefix`, mas o
+  `DecodedImageCache` ainda infla a imagem inteira para decodificar (é
+  preciso), e o prefixo não confere o CRC (só a leitura inteira confere).
+  Fontes ofuscadas e os outros caminhos (`resolveImageSizes` com
+  `ResourceBytes`, usado pelos testes e benchmarks de layout) leem o
+  recurso inteiro.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par

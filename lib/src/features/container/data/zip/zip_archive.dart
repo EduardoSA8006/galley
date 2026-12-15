@@ -113,6 +113,74 @@ final class ZipArchive {
     return result;
   }
 
+  /// Os primeiros [maxBytes] bytes descomprimidos de [entry] (a entrada
+  /// inteira, se não passa de [maxBytes]), sem ler nem inflar o resto.
+  ///
+  /// Para ler o cabeçalho de um recurso grande (ex.: as dimensões de uma
+  /// imagem) sem inflar e conferir o CRC do arquivo todo. Se [maxBytes]
+  /// cobre a entrada, é o mesmo que [read] (com a conferência do CRC);
+  /// senão o CRC não é conferido (ele cobre a entrada inteira) e um erro
+  /// do deflate além do prefixo não aparece. Mesmas exceções e limites de
+  /// [read]: os limites de tamanho e de razão de compressão valem pelo
+  /// tamanho declarado, e o decodificador para assim que o prefixo fica
+  /// pronto (a saída nunca passa de [maxBytes]).
+  Future<Uint8List> readPrefix(ZipEntry entry, int maxBytes) async {
+    if (maxBytes >= entry.uncompressedSize) return read(entry);
+    if (_closed) throw const BookClosedException();
+    if (entry.isEncrypted) {
+      throw DrmProtectedException(['zip-encryption']);
+    }
+    if (entry.method != 0 && entry.method != 8) {
+      throw _corrupt(
+        'método de compressão ${entry.method} não suportado em '
+        '"${entry.name}"',
+      );
+    }
+    _checkLimits(entry);
+    final want = maxBytes < 0 ? 0 : maxBytes;
+    try {
+      final start = await _dataStart(entry);
+      if (entry.method == 0) return await _source.read(start, want);
+      return await _inflatePrefix(entry, start, want);
+    } on GalleyException {
+      rethrow;
+    } on Object catch (e) {
+      throw _corrupt('falha ao ler "${entry.name}" ($e)');
+    }
+  }
+
+  /// Infla de [entry] (dados a partir de [start]) só até [want] bytes,
+  /// lendo o comprimido em blocos de 64 KiB.
+  Future<Uint8List> _inflatePrefix(ZipEntry entry, int start, int want) async {
+    final out = _PrefixSink(want);
+    final input = ZLibDecoder(raw: true).startChunkedConversion(out);
+    const chunk = 64 * 1024;
+    final total = entry.compressedSize;
+    for (var i = 0; i < total && !out.full; i += chunk) {
+      final n = i + chunk < total ? chunk : total - i;
+      final compressed = await _source.read(start + i, n);
+      try {
+        input.addSlice(compressed, 0, compressed.length, false);
+      } on Object {
+        // O sinal de prefixo pronto, ou um erro do deflate depois dele no
+        // mesmo bloco: nenhum dos dois importa ao prefixo.
+        if (!out.full) rethrow;
+      }
+    }
+    if (!out.full) {
+      try {
+        input.close();
+      } on Object {
+        if (!out.full) rethrow;
+      }
+    }
+    final bytes = out.takeBytes();
+    if (bytes.length != want) {
+      throw _corrupt('"${entry.name}" descomprimiu para menos de $want bytes');
+    }
+    return bytes;
+  }
+
   void _checkLimits(ZipEntry entry) {
     if (entry.method == 0 && entry.compressedSize != entry.uncompressedSize) {
       throw _corrupt('tamanhos de "${entry.name}" divergem no método stored');
@@ -142,7 +210,12 @@ final class ZipArchive {
     }
   }
 
-  Future<Uint8List> _readCompressed(ZipEntry entry) async {
+  Future<Uint8List> _readCompressed(ZipEntry entry) async =>
+      _source.read(await _dataStart(entry), entry.compressedSize);
+
+  /// Posição dos dados de [entry] na fonte (depois do cabeçalho local),
+  /// conferida contra o tamanho comprimido.
+  Future<int> _dataStart(ZipEntry entry) async {
     final total = _source.length;
     final offset = entry.localHeaderOffset;
     if (offset < 0 || total - offset < _localHeaderSize) {
@@ -159,7 +232,7 @@ final class ZipArchive {
     if (dataStart > total || entry.compressedSize > total - dataStart) {
       throw _corrupt('dados de "${entry.name}" ultrapassam a fonte');
     }
-    return _source.read(dataStart, entry.compressedSize);
+    return dataStart;
   }
 
   Uint8List _storedBytes(ZipEntry entry, Uint8List bytes) {
@@ -225,6 +298,40 @@ final class _BoundedSink implements Sink<List<int>> {
   void close() {}
 
   Uint8List takeBytes() => _builder.takeBytes();
+}
+
+/// Coletor de [ZipArchive.readPrefix]: guarda os primeiros [_want] bytes e,
+/// com eles prontos, interrompe o decodificador (lança [_PrefixReady]).
+final class _PrefixSink implements Sink<List<int>> {
+  _PrefixSink(this._want);
+
+  final int _want;
+  final BytesBuilder _builder = BytesBuilder(copy: false);
+
+  /// Se o prefixo já está completo.
+  bool get full => _builder.length >= _want;
+
+  @override
+  void add(List<int> data) {
+    if (full) throw const _PrefixReady();
+    final room = _want - _builder.length;
+    if (data.length <= room) {
+      _builder.add(data);
+    } else {
+      _builder.add(Uint8List.fromList(data.sublist(0, room)));
+    }
+    if (full) throw const _PrefixReady();
+  }
+
+  @override
+  void close() {}
+
+  Uint8List takeBytes() => _builder.takeBytes();
+}
+
+/// Sinal interno: o prefixo de [_PrefixSink] ficou pronto.
+final class _PrefixReady implements Exception {
+  const _PrefixReady();
 }
 
 CorruptArchiveException _corrupt(String detail) =>
