@@ -122,9 +122,20 @@ final class StableHasher {
   static int _mulPrime(int x) =>
       (((x & 0xFF) << 24) + x * _primeLow) & 0xFFFFFFFF;
 
-  /// `x * c` módulo 2^32, com [x] e [c] de 32 bits, em duas parcelas de
-  /// 16 bits de [c] pelo mesmo motivo de [_mulPrime].
+  /// Inteiros da web (doubles): `identical(0, 0.0)` só é verdade lá, e é
+  /// constante, então o ramo que não serve some na compilação.
+  static const bool _webInts = identical(0, 0.0);
+
+  /// `x * c` módulo 2^32, com [x] e [c] de 32 bits. Na VM o produto passa
+  /// de 2^63 com o resto módulo 2^64, e os 32 bits baixos saem certos; na
+  /// web vai em duas parcelas ([mul32Split]) pelo motivo de [_mulPrime].
   static int _mul32(int x, int c) =>
+      _webInts ? mul32Split(x, c) : (x * c) & 0xFFFFFFFF;
+
+  /// [_mul32] em duas parcelas de 16 bits de [c], sem produto acima de
+  /// 2^53. Público só para o teste conferir que bate com o produto direto.
+  @visibleForTesting
+  static int mul32Split(int x, int c) =>
       (x * (c & 0xFFFF) + (((x * (c >> 16)) & 0xFFFF) << 16)) & 0xFFFFFFFF;
 
   /// Rotação de [x] (32 bits) por [r] bits para a esquerda.

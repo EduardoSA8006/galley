@@ -173,6 +173,21 @@ void main() {
       }
     });
 
+    test('a multiplicação em duas parcelas (web) bate com a direta', () {
+      final r = Random(31);
+      const constants = [0xCC9E2D51, 0x1B873593, 0x85EBCA6B, 0xC2B2AE35];
+      for (var i = 0; i < 2000; i++) {
+        final x = i < 2 ? (i == 0 ? 0 : 0xFFFFFFFF) : r.nextInt(1 << 32);
+        for (final c in constants) {
+          expect(
+            StableHasher.mul32Split(x, c),
+            (x * c) & 0xFFFFFFFF,
+            reason: 'x=$x c=$c',
+          );
+        }
+      }
+    });
+
     test('addByte é o FNV-1a de 32 bits, seguido do fmix32 em value', () {
       // Referência direta: na VM os produtos (até 2^64, com o resto módulo
       // 2^64) dão os mesmos 32 bits baixos.
