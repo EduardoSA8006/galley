@@ -34,12 +34,13 @@ const int kReplayPagesBehindMin = 4;
 /// refazer cobre a metade restante: `k + k/2 + k/4…` ≤ `2k`) em capítulos
 /// de até uns 2 × [kReplayReserveMaxParagraphs] parágrafos; acima disso,
 /// cada refazer adianta ~[kReplayReserveMaxParagraphs] parágrafos. Ler
-/// para a frente nunca cria reserva. O teto é um quarto do que a rolagem
-/// já prende por capítulo (`kScrollHoldMaxParagraphs` = 2000).
-const int kReplayReserveMaxParagraphs = 512;
+/// para a frente nunca cria reserva. O teto é o que a rolagem já prende
+/// por capítulo (`kScrollHoldMaxParagraphs` = 2000); com 512, ler para trás
+/// 4.000 parágrafos custava 7,4× ler para a frente.
+const int kReplayReserveMaxParagraphs = 2000;
 
 /// Teto de páginas da reserva (página só de imagem conta 0 parágrafo).
-const int kReplayReserveMaxPages = 64;
+const int kReplayReserveMaxPages = 256;
 
 /// Páginas guardadas: `[atual − pagesBehind, atual + kWindowPagesAhead]`
 /// ([pagesBehind]: [kWindowPagesBehind], ou [kSpreadWindowPagesBehind] no

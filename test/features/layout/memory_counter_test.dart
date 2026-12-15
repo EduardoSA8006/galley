@@ -55,23 +55,25 @@ const int kMaxSpreadWindowParagraphs = 102;
 
 /// Teto de `MemoryWindow.paragraphCount` navegando 200 páginas para trás
 /// (do fim para o início), nos modos paginado e lado a lado: a janela mais
-/// a reserva do refazer (`kReplayReserveMaxParagraphs` = 512; Revisão
+/// a reserva do refazer (`kReplayReserveMaxParagraphs` = 2000; Revisão
 /// final B-I1).
 ///
 /// Medido (2026-11-28): 104 nos dois modos (capítulos de ~9 páginas: a reserva
-/// não chega ao teto dela); teto = 104 × 1,25 = 130.
+/// não chega ao teto dela); teto = 104 × 1,25 = 130. Medido de novo com o
+/// teto da reserva em 2.000 (2026-12-15, D1a): 104, igual.
 const int kMaxBackwardParagraphs = 130;
 
 /// Teto de `MemoryWindow.paragraphCount` num capítulo longo (4.000
 /// parágrafos, 400 páginas): salto para o meio, 100 páginas para trás, salto
 /// adiante e 50 para a frente, nos modos paginado e lado a lado. Pega o pico
-/// da reserva (até `kReplayReserveMaxParagraphs` = 512 mais a janela;
-/// Rodada 2, I-1).
+/// da reserva (metade do caminho refeito, até `kReplayReserveMaxParagraphs`
+/// = 2000, mais a janela; Rodada 2, I-1).
 ///
-/// Medido (2026-11-28): 530 no paginado e 550 no lado a lado; teto =
-/// 550 × 1,25 = 687,5 → 688. Com a reserva até o alvo (re-revisão N-1):
-/// 550 e 560, dentro do teto.
-const int kMaxLongChapterParagraphs = 688;
+/// Medido (2026-12-15, D1a: teto da reserva de 512 para 2.000 parágrafos):
+/// 1.010 no paginado e 1.020 no lado a lado (o salto para a página 200
+/// guarda as 100 de trás); teto = 1.020 × 1,25 = 1.275. Antes, com 512:
+/// 550 e 560 (teto 688).
+const int kMaxLongChapterParagraphs = 1275;
 
 /// Teto de `MemoryWindow.paragraphCount` no fim do mesmo roteiro, depois de
 /// ler para a frente: a reserva já saiu e só a janela fica.

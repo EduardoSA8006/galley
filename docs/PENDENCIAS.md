@@ -247,12 +247,13 @@ Paginação, janela e rolagem:
   capítulo até ela. Ler para trás caía nisso a cada virada (96 páginas:
   22.607 medições contra 960 para a frente). Desde a revisão final, o
   refazer até a página `k` guarda `k − max(4, k/2)` … `k − 1` numa reserva
-  da janela (teto de 512 parágrafos e 64 páginas; sai quando o foco passa
-  de `k`), e o lado a lado guarda a vista anterior inteira: ler para trás
-  custa ~1× ler para a frente em capítulos de até ~1.000 parágrafos, 3,5×
-  com 4.000 e 7,4× com 8.000. Acima do teto continua quadrático (dividido
-  por ~512 parágrafos), e todo salto longe dentro do capítulo refaz até
-  ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
+  da janela (teto de 2.000 parágrafos e 256 páginas, desde o D1a; antes
+  512/64; sai quando o foco passa de `k`), e o lado a lado guarda a vista
+  anterior inteira: ler para trás custa ~1× ler para a frente em capítulos
+  de até ~1.000 parágrafos e 1,5× com 4.000 (antes 6,4×); a sonda da
+  otimização estimou 4,2× com 8.000 (antes 14,6×). Acima do teto continua
+  quadrático (dividido por ~2.000 parágrafos), e todo salto longe dentro
+  do capítulo refaz até ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
   (pontos de retomada a cada N páginas, guardados no índice).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica

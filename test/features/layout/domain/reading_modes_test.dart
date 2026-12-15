@@ -872,18 +872,25 @@ void main() {
 
     // Revisão final B-I1: fora da janela a página é refeita do início do
     // capítulo; ler para trás não pode cair nisso a cada virada.
-    for (final config in [_single, _spread]) {
-      test('ler para trás (${config.mode.name}) custa no máximo 3× ler para '
-          'a frente, com a memória no teto', () async {
-        // 960 parágrafos de 3 linhas: 10 por página, 96 páginas.
-        final book = [_paras(960, 3)];
+    // D1a: com o teto da reserva em 512 parágrafos, 4.000 parágrafos
+    // custavam 6,4× (cada refazer adiantava só ~512 parágrafos).
+    for (final (config, paragraphs) in [
+      (_single, 960),
+      (_spread, 960),
+      (_single, 4000),
+      (_spread, 4000),
+    ]) {
+      test('ler para trás (${config.mode.name}, $paragraphs parágrafos) custa '
+          'no máximo 3× ler para a frente, com a memória no teto', () async {
+        // Parágrafos de 3 linhas: 10 por página.
+        final book = [_paras(paragraphs, 3)];
         final step = config.mode == ReadingMode.spread ? 2 : 1;
         Future<(int, int)> read({required bool backward}) async {
           final measurer = _TrackingMeasurer();
           final p = _paginator(book, config: config, measurer: measurer);
           await _finish(p);
           final n = p.index.length;
-          expect(n, greaterThanOrEqualTo(90));
+          expect(n, greaterThanOrEqualTo(paragraphs ~/ 10 - 6));
           final last = n - 1 - (n - 1) % step;
           final views = [for (var i = 0; i <= last; i += step) i];
           // Começa do lado oposto (página já pedida, fora da conta).
@@ -910,7 +917,7 @@ void main() {
 
         final (forward, _) = await read(backward: false);
         final (backward, most) = await read(backward: true);
-        expect(forward, lessThanOrEqualTo(960 + 10));
+        expect(forward, lessThanOrEqualTo(paragraphs + 10));
         expect(backward, lessThanOrEqualTo(3 * forward));
         expect(most, lessThanOrEqualTo(kReplayReserveMaxParagraphs + 6 * 10));
       });
