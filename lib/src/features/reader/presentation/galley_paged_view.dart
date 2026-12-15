@@ -294,8 +294,20 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     setState(_sync);
   }
 
+  /// O lado da virada montado no último `build` (`true`: o da `behind`,
+  /// progresso negativo). Um tick que não troca de lado só recompõe a
+  /// transição ([AnimatedBuilder] no `build`); a geometria vai à sessão a
+  /// cada quadro.
+  bool? _builtBack;
+
   void _onTick() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final turn = _turn;
+    if (turn == null || (_anim.value < 0) != _builtBack) {
+      setState(() {});
+    } else {
+      _queueGeometry();
+    }
   }
 
   // ------------------------------------------------------------ vistas
@@ -1010,18 +1022,27 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       );
     } else if (_turn case final turn?) {
       shown = turn.outgoing;
-      final value = _anim.value;
       // Progresso negativo: a que sai ainda do lado da `behind` (o
       // arremesso pego no meio, antes de passar pela base).
-      final back = value < 0;
+      final back = _anim.value < 0;
+      _builtBack = back;
       final other = back ? turn.behind : turn.incoming;
-      content = _compose(
-        outgoing: view(turn.outgoing),
-        incoming: other.isEmpty
-            ? ColoredBox(color: _backgroundOf(turn.outgoing))
-            : view(other),
-        forward: back ? !turn.forward : turn.forward,
-        progress: back ? -value : value,
+      final outgoing = view(turn.outgoing);
+      final incoming = other.isEmpty
+          ? ColoredBox(color: _backgroundOf(turn.outgoing))
+          : view(other);
+      final forward = back ? !turn.forward : turn.forward;
+      content = AnimatedBuilder(
+        animation: _anim,
+        builder: (context, _) {
+          final value = _anim.value;
+          return _compose(
+            outgoing: outgoing,
+            incoming: incoming,
+            forward: forward,
+            progress: back ? -value : value,
+          );
+        },
       );
     } else {
       shown = _rest;
