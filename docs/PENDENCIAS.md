@@ -694,8 +694,10 @@ aqui se explica sozinho).
   (seguro hoje).
 
 **Worker (`ChapterSource`)**
-- A primeira troca de `colorScheme` lê o livro inteiro no worker e bloqueia o
-  alvo uma vez; `@import` fora do manifest não está documentado no `restyle`;
+- A primeira troca de `colorScheme` lê (infla) o livro inteiro no worker e
+  bloqueia o alvo uma vez; a procura já varre os bytes sem decodificar, mas
+  a inflação continua. Depois: pegar carona no `stats()` (marcar os
+  documentos conferidos ao carregar e ler só os não conferidos); `@import` fora do manifest não está documentado no `restyle`;
   capítulo fora do LRU é reprocessado em `colors`/`summary`/`languages`/
   `nodeOfId`.
 - O paginador conta o `mismatch` de época (nada some) mas não emite

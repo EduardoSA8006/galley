@@ -8,6 +8,7 @@
 * Fixed a theme change that could stay stuck on the old colors: when the last page the switch was waiting for had no previous snapshot, the other pages never swapped (in spread mode, the first switch could stay stuck indefinitely); and while the app ran a continuous animation, the neighboring pages the switch waits for were only built in idle time, so the switch never appeared. These pages are now built as urgent work during a theme change, so the new theme appears within a few frames.
 * Fixed images in scroll mode disappearing from mounted strips after the device pixel ratio changed (for example, moving the window to another monitor): the images are now requested again at the new size.
 * Reading text rebuilt for a chapter whose incoming note calls changed (EPUB 2 books with notes in a separate file) is now kept in the worker's text cache: after the statistics pass, four loads of such a chapter outside the layout window build the text once instead of four times and send one copy to the main isolate instead of four.
+* The first color scheme switch no longer decodes and lowercases every chapter on the worker to look for `prefers-color-scheme`: it scans the raw bytes instead (UTF-16 documents with a byte order mark are still decoded), about 4 ms instead of 23–32 ms per MiB of XHTML (AOT, desktop); inflating the chapters remains.
 
 ### Fixed
 

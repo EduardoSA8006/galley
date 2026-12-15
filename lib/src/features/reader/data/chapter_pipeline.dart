@@ -369,6 +369,7 @@ final class ChapterPipeline {
   bool _textLimitReported = false;
   int _textBuilds = 0;
   int _normalizations = 0;
+  int _schemeDecodes = 0;
 
   // ------------------------------------- chamadas entre arquivos
 
@@ -391,6 +392,11 @@ final class ChapterPipeline {
   /// Quantos textos de leitura foram montados (só para testes).
   @visibleForTesting
   int get debugTextBuilds => _textBuilds;
+
+  /// Quantos recursos a procura de `prefers-color-scheme` decodificou
+  /// para texto (só para testes).
+  @visibleForTesting
+  int get debugSchemeDecodes => _schemeDecodes;
 
   /// Bytes do cache de texto (só para testes).
   @visibleForTesting
@@ -1090,8 +1096,11 @@ final class ChapterPipeline {
   Future<bool> _bookUsesColorScheme() async {
     final known = _usesColorScheme;
     if (known != null) return known;
-    bool cites(Uint8List bytes) =>
-        decodeText(bytes).toLowerCase().contains('prefers-color-scheme');
+    bool cites(Uint8List bytes) {
+      if (_hasUtf16Bom(bytes)) _schemeDecodes++;
+      return citesColorScheme(bytes);
+    }
+
     var found = _css.values.any(cites);
     if (!found) {
       final read = resourceBytesOver(_book.resource);
@@ -1240,3 +1249,43 @@ final class ChapterPipeline {
     ChapterInput(document: c.document, styled: c.styled!),
   );
 }
+
+/// `prefers-color-scheme` em ASCII, para [citesColorScheme].
+const String _colorSchemeNeedle = 'prefers-color-scheme';
+
+/// Se [bytes] (um documento ou folha) cita `prefers-color-scheme`, sem
+/// diferença de caixa.
+///
+/// A agulha é ASCII, então em UTF-8 e Latin-1 basta varrer os bytes: sem
+/// decodificar nem copiar o documento em minúsculas (o `toLowerCase` do
+/// documento inteiro custava mais que o decode). Só as letras ignoram a
+/// caixa (`b | 0x20`); o hífen compara exato (`0x0D | 0x20` também dá
+/// `-`). Com BOM UTF-16, decodifica e procura no texto, como antes.
+@visibleForTesting
+bool citesColorScheme(Uint8List bytes) {
+  if (_hasUtf16Bom(bytes)) {
+    return decodeText(bytes).toLowerCase().contains(_colorSchemeNeedle);
+  }
+  const needle = _colorSchemeNeedle;
+  const n = needle.length;
+  const first = 0x70; // 'p'
+  const hyphen = 0x2D;
+  final last = bytes.length - n;
+  outer:
+  for (var i = 0; i <= last; i++) {
+    if (bytes[i] | 0x20 != first) continue;
+    for (var k = 1; k < n; k++) {
+      final c = needle.codeUnitAt(k);
+      final b = bytes[i + k];
+      if (c == hyphen ? b != hyphen : b | 0x20 != c) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// Se [bytes] começa com BOM UTF-16 (LE ou BE).
+bool _hasUtf16Bom(Uint8List bytes) =>
+    bytes.length >= 2 &&
+    ((bytes[0] == 0xFF && bytes[1] == 0xFE) ||
+        (bytes[0] == 0xFE && bytes[1] == 0xFF));

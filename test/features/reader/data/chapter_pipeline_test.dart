@@ -3,6 +3,8 @@
 /// toque.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
@@ -108,6 +110,7 @@ void main() {
   });
 
   _textCacheTests();
+  _colorSchemeTests();
 }
 
 /// Coletor de diagnósticos dos testes do cache de texto.
@@ -581,6 +584,159 @@ void _textCacheTests() {
           }
         },
       );
+    });
+  });
+}
+
+void _colorSchemeTests() {
+  group('procura de prefers-color-scheme na troca de esquema', () {
+    const dark = StyleEnvironment(
+      pageWidth: 448,
+      pageHeight: 624,
+      colorScheme: ColorScheme.dark,
+    );
+
+    /// O `restyle` só de esquema de um livro aberto em [b], e quantos
+    /// recursos a procura decodificou.
+    Future<(RestyleKind, int)> switchScheme(EpubBook b) async {
+      final p = await ChapterPipeline.start(
+        b,
+        preferences: const ReaderPreferences(),
+        environment: kLayoutTestEnvironment,
+        sink: const NullDiagnosticSink(),
+      );
+      try {
+        final kind = await p.restyle(const ReaderPreferences(), dark);
+        return (kind, p.debugSchemeDecodes);
+      } finally {
+        await p.close();
+        await b.close();
+      }
+    }
+
+    Uint8List utf16(String text, {required bool littleEndian}) {
+      final out = <int>[
+        if (littleEndian) ...[0xFF, 0xFE] else ...[0xFE, 0xFF],
+      ];
+      for (final u in text.codeUnits) {
+        out.addAll(littleEndian ? [u & 0xFF, u >> 8] : [u >> 8, u & 0xFF]);
+      }
+      return Uint8List.fromList(out);
+    }
+
+    for (final (name, css, head, kind) in [
+      (
+        'na folha, em caixa mista',
+        '@media (Prefers-COLOR-Scheme: dark) { p { margin: 3em } }',
+        '',
+        RestyleKind.metrics,
+      ),
+      (
+        'num <style> do último capítulo',
+        '',
+        '<style>@media (prefers-color-scheme: dark) { p { margin: 3em } }'
+            '</style>',
+        RestyleKind.metrics,
+      ),
+      ('ausente (controle)', 'p{color:red}', '', RestyleKind.colorsOnly),
+    ]) {
+      test('UTF-8 ($name): ${kind.name}, sem decodificar', () async {
+        final b = await readerBook(
+          css: css,
+          extra: {
+            readerChapterPath(2): readerChapter(
+              '<p>${wordsForLines(2)}</p>',
+              head: head,
+            ),
+          },
+        );
+        final (got, decodes) = await switchScheme(b);
+        expect(got, kind);
+        expect(decodes, 0);
+      });
+    }
+
+    for (final littleEndian in [true, false]) {
+      for (final (cites, kind) in [
+        (true, RestyleKind.metrics),
+        (false, RestyleKind.colorsOnly),
+      ]) {
+        test('UTF-16 ${littleEndian ? 'LE' : 'BE'} com BOM '
+            '(${cites ? 'cita' : 'controle'}): decodifica e dá '
+            '${kind.name}', () async {
+          final doc = readerChapter(
+            '<p>${wordsForLines(2)}</p>',
+            head: cites
+                ? '<style>@media (prefers-color-scheme: dark) '
+                      '{ p { margin: 3em } }</style>'
+                : '',
+          ).replaceFirst('UTF-8', 'UTF-16');
+          final b = await readerBook(
+            extra: {
+              readerChapterPath(2): utf16(doc, littleEndian: littleEndian),
+            },
+          );
+          final (got, decodes) = await switchScheme(b);
+          expect(got, kind);
+          expect(decodes, 1);
+        });
+      }
+    }
+  });
+
+  group('citesColorScheme', () {
+    Uint8List bytes(String s) => Uint8List.fromList(s.codeUnits);
+
+    test('acha a agulha em qualquer caixa, no começo e no fim', () {
+      expect(citesColorScheme(bytes('prefers-color-scheme')), isTrue);
+      expect(citesColorScheme(bytes('@media (PREFERS-Color-sCHEME)')), isTrue);
+      expect(citesColorScheme(bytes('x { } prefers-color-scheme')), isTrue);
+      expect(citesColorScheme(bytes('ppprefers-color-scheme:dark')), isTrue);
+    });
+
+    test('ausente, cortada ou com outro byte no lugar do hífen', () {
+      expect(citesColorScheme(bytes('')), isFalse);
+      expect(citesColorScheme(bytes('prefers-color-schem')), isFalse);
+      expect(citesColorScheme(bytes('prefers-colour-scheme')), isFalse);
+      // 0x0D | 0x20 == 0x2D ('-'): o hífen compara exato.
+      expect(citesColorScheme(bytes('prefers\rcolor\rscheme')), isFalse);
+      expect(
+        citesColorScheme(bytes('prefers-color-scheme'.toUpperCase())),
+        isTrue,
+      );
+    });
+
+    test('UTF-8 com acentos em volta e Latin-1', () {
+      final utf8 = Uint8List.fromList([
+        ...'ação '.runes.expand((r) => r < 0x80 ? [r] : [0xC3, r - 0x40]),
+        ...'prefers-color-scheme'.codeUnits,
+      ]);
+      expect(citesColorScheme(utf8), isTrue);
+      expect(
+        citesColorScheme(
+          Uint8List.fromList([0xE7, ...bytes('Prefers-Color-Scheme')]),
+        ),
+        isTrue,
+      );
+    });
+
+    test('UTF-16 com BOM é decodificado (LE e BE); sem a agulha, falso', () {
+      Uint8List enc(String s, {required bool le}) => Uint8List.fromList([
+        if (le) ...[0xFF, 0xFE] else ...[0xFE, 0xFF],
+        for (final u in s.codeUnits)
+          ...(le ? [u & 0xFF, u >> 8] : [u >> 8, u & 0xFF]),
+      ]);
+      for (final le in [true, false]) {
+        expect(
+          citesColorScheme(enc('a { } Prefers-Color-Scheme', le: le)),
+          isTrue,
+        );
+        expect(
+          citesColorScheme(enc('ãé prefers-color-scheme', le: le)),
+          isTrue,
+        );
+        expect(citesColorScheme(enc('p { color: red }', le: le)), isFalse);
+      }
     });
   });
 }
