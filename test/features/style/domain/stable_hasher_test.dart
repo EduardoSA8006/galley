@@ -176,8 +176,9 @@ void main() {
     test('a multiplicação em duas parcelas (web) bate com a direta', () {
       final r = Random(31);
       const constants = [0xCC9E2D51, 0x1B873593, 0x85EBCA6B, 0xC2B2AE35];
+      const edges = [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF];
       for (var i = 0; i < 2000; i++) {
-        final x = i < 2 ? (i == 0 ? 0 : 0xFFFFFFFF) : r.nextInt(1 << 32);
+        final x = i < edges.length ? edges[i] : r.nextInt(1 << 32);
         for (final c in constants) {
           expect(
             StableHasher.mul32Split(x, c),
