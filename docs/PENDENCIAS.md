@@ -1192,11 +1192,14 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
-- **Bloco único enorme montado no raiz numa chamada:** o orçamento do
-  `SpeechView.of` (`sentence.dart`) só é conferido em quebra de bloco com a
-  vista vazia. Um capítulo inteiro num `<p>` com `<br/>`, ou num `<pre>`, é
-  varrido e copiado numa fatia só no raiz, e `debugScannedUnits` passa do
-  orçamento. Medir no benchmark do TTS.
+- **Bloco único enorme montado no raiz numa chamada:** resolvido para
+  `<pre>` e `<p>` com `<br/>` (0.2.3, G8): passado o orçamento, o
+  `SpeechView.of` para na primeira quebra de linha, e um `next()` varre
+  ~65,6 mil unidades em vez do bloco inteiro (748.889 num bloco de 20.000
+  linhas). **Fica de fora:** um `<p>` gigante sem `br` segue inteiro numa
+  vista; dá para cortar num terminador forte depois do orçamento, mas o
+  `nextSentence` precisaria confirmar que a frase quebra ali (abreviações,
+  fechamentos), e o caso é raro.
 - **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
   apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
   começa no meio da palavra composta. Segue a regra "letras e dígitos".

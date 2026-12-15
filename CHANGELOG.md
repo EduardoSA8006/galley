@@ -3,6 +3,7 @@
 ### Changed
 
 * Faster in-book search: text normalization folds most characters through a one-unit lookup table, checks for block breaks only at line feeds and scans with a first-unit search instead of `String.indexOf` (instructions: `search-rare` −69%, `search-common` −57%, first search in a cold 1 MiB chapter −45%, `normalize-large` −18%). Results are unchanged.
+* Text-to-speech no longer scans a whole huge block in one call: a chapter in a single `<pre>`, or a `<p>` with many `<br/>`, is now cut at the first line break after the scan budget, so one `SentenceReader` step scans about 65.6 thousand units instead of the whole block (748,889 units in a 20,000-line block, 11.4× less). The sentences are unchanged. A huge `<p>` without line breaks is still read in one step.
 
 ### Fixed
 
