@@ -116,7 +116,8 @@ bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 ///   `й` e `и` são letras distintas no russo;
 /// - uma sequência de brancos Unicode (`\n` que não é bloco, U+00A0, tab)
 ///   vira um `' '`; uma sequência que contém um `\n` de bloco
-///   ([isBlockBreak] dá o deslocamento no [text]) vira só U+0000, que
+///   ([isBlockBreak] dá o deslocamento no [text]; só é consultado em
+///   `\n`, como em `ReadingText.isBlockBreak`) vira só U+0000, que
 ///   nenhuma consulta contém;
 /// - U+FFFC fica como está; pares substitutos passam inteiros.
 ///
@@ -229,14 +230,23 @@ NormalizedText _normalize(
 }) {
   final n = text.length;
   final out = _UnitBuffer(n + 16);
+  final single = table.singleUnitFolds(
+    foldCase: foldCase,
+    foldDiacritics: foldDiacritics,
+  );
   var i = 0;
   while (i < n) {
     final c = text.codeUnitAt(i);
     if (_isSpace(c)) {
       final start = i;
       var block = false;
-      while (i < n && _isSpace(text.codeUnitAt(i))) {
-        if (!block && isBlockBreak != null && isBlockBreak(i)) block = true;
+      while (i < n) {
+        final s = text.codeUnitAt(i);
+        if (!_isSpace(s)) break;
+        // Só o `\n` é quebra de bloco (ver `ReadingText.isBlockBreak`).
+        if (!block && s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
+          block = true;
+        }
         i++;
       }
       if (!quote) {
@@ -264,6 +274,14 @@ NormalizedText _normalize(
       );
       i += 2;
       continue;
+    }
+    if (c < 0x2000) {
+      final f = single[c];
+      if (f != 0xFFFF) {
+        out.add(f, i);
+        i++;
+        continue;
+      }
     }
     final folded = table.foldUnit(
       c,
@@ -317,6 +335,27 @@ final class _UnitBuffer {
       map,
     );
   }
+}
+
+/// [needle] em [hay] a partir de [from], ou -1; como `String.indexOf`.
+///
+/// O `indexOf` da VM chama `_substringMatches` em cada posição (~50
+/// instruções por unidade); aqui o laço procura só a primeira unidade e
+/// confere o resto ao achá-la.
+int _indexOf(String hay, String needle, int from) {
+  final m = needle.length;
+  if (m == 0) return from;
+  final first = needle.codeUnitAt(0);
+  final last = hay.length - m;
+  for (var i = from; i <= last; i++) {
+    if (hay.codeUnitAt(i) != first) continue;
+    var k = 1;
+    while (k < m && hay.codeUnitAt(i + k) == needle.codeUnitAt(k)) {
+      k++;
+    }
+    if (k == m) return i;
+  }
+  return -1;
 }
 
 /// Um resultado da busca num capítulo.
@@ -410,7 +449,7 @@ ChapterSearchResult searchChapter(
     var from = 0;
     var previousEnd = 0;
     while (true) {
-      final at = haystack.indexOf(query, from);
+      final at = _indexOf(haystack, query, from);
       if (at < 0) break;
       final after = at + query.length;
       // Uma marca combinante logo depois é parte da última letra (`voce`

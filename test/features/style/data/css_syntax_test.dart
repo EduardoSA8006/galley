@@ -5,6 +5,8 @@ import 'package:galley/src/core/diagnostics/limited_diagnostic_sink.dart';
 import 'package:galley/src/features/style/data/css_syntax.dart';
 import 'package:galley/src/features/style/data/css_tokenizer.dart';
 
+import '../../../support/time_guard.dart';
+
 ParsedCss parse(String css, [DiagnosticSink? sink]) =>
     parseCss(css, location: 'a.css', sink: sink ?? CollectingDiagnosticSink());
 
@@ -165,15 +167,21 @@ void main() {
   });
 
   group('entradas patológicas', () {
+    // Teto absoluto, no melhor de 3: a razão entre tamanhos oscila 2–4× com
+    // o GC nestas entradas (de 0,9 a 4,2 µs por repetição entre n = 12 500 e
+    // 50 000 em "chaves em declaração"), larga demais para uma guarda de
+    // razão. 10 s ainda reprova o quadrático (n = 100 000: ~10¹⁰ passos)
+    // e deixa 20× ou mais de folga sobre o custo de hoje (< 0,5 s).
     void stress(String name, String css) {
       test(name, () {
-        final sink = CollectingDiagnosticSink();
-        final limited = LimitedDiagnosticSink(sink);
-        final sw = Stopwatch()..start();
-        parse(css, limited);
-        sw.stop();
-        expect(sw.elapsedMilliseconds, lessThan(2000));
-        limited.flush();
+        late CollectingDiagnosticSink sink;
+        final micros = bestMicros(() {
+          sink = CollectingDiagnosticSink();
+          final limited = LimitedDiagnosticSink(sink);
+          parse(css, limited);
+          limited.flush();
+        });
+        expect(micros, lessThan(10 * 1000 * 1000));
         expect(errors(sink), lessThanOrEqualTo(21));
       });
     }
