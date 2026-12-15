@@ -1674,8 +1674,9 @@ Annotation, `@experimental`) feitos.
   o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
   `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
   passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
-  (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
-  faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
+  (`MemoryWindow.batch`, depois a contagem de referências por parágrafo:
+  soltar uma página custa os parágrafos dela; testes no
+  `memory_window_batch_test` e no `reading_modes_test`); capítulo
   sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
   5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
   ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
@@ -1683,11 +1684,6 @@ Annotation, `@experimental`) feitos.
   paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
   rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
   capítulos grandes virar queixa medida.
-- **`_release` ainda é O(parágrafos vivos) por chamada fora do lote:** o
-  lote só cobre a entrega das faixas. O refazer de páginas (ler para trás)
-  e uma faixa maior na rolagem (D1/D2 da otimização) pagam o mesmo custo;
-  a contagem de referências por parágrafo (`_release` em O(parágrafos da
-  página)) vem na onda 3, antes de subir esses tetos.
 
 ## Landing page (2026-12-09)
 

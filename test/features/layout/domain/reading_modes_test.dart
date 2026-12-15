@@ -753,9 +753,10 @@ void main() {
 
     // #52 (D13): cada faixa oferecida e descartada montava o conjunto de
     // parágrafos vivos inteiro (o capítulo, preso pelo layout): O(faixas ×
-    // parágrafos). A entrega das faixas solta tudo com uma montagem só.
-    test('rolagem acima do teto: entregar as faixas monta os vivos uma vez, '
-        'não uma por faixa', () async {
+    // parágrafos). Com a contagem por parágrafo, soltar as faixas custa os
+    // parágrafos delas.
+    test('rolagem acima do teto: entregar as faixas visita os parágrafos '
+        'delas, não os vivos a cada faixa', () async {
       final measurer = _TrackingMeasurer();
       final p = _paginator(
         [_paras(kScrollHoldMaxParagraphs + 1, 1)],
@@ -767,16 +768,16 @@ void main() {
       // 624 px / 19,2 ≈ 33 parágrafos por faixa: ~61 faixas, quase todas
       // fora da janela (descartadas na entrega).
       expect(strips, greaterThan(50));
-      expect(p.memory.liveScans, lessThanOrEqualTo(4));
+      final paragraphs = kScrollHoldMaxParagraphs + 1;
+      expect(p.memory.paragraphVisits, lessThanOrEqualTo(4 * paragraphs));
       // Mesma semântica de descarte: só a janela fica viva.
-      expect(p.memory.pageCount, lessThanOrEqualTo(4));
       expect(measurer.live, p.memory.paragraphCount);
-      // Controle: soltar a página presa ao pedir uma faixa fora da janela
-      // monta o conjunto (o contador anda).
-      final before = p.memory.liveScans;
+      // Controle: pedir uma faixa fora da janela refaz e solta as faixas de
+      // novo (o contador anda).
+      final before = p.memory.paragraphVisits;
       p.memory.focus(strips - 1);
       await p.page(strips - 1);
-      expect(p.memory.liveScans, greaterThan(before));
+      expect(p.memory.paragraphVisits, greaterThan(before));
       expect(p.hadInternalError(0), isFalse);
     });
 

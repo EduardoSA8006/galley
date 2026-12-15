@@ -1,5 +1,9 @@
 // `MemoryWindow.batch`: o descarte das páginas soltas fica para o fim do
 // lote (o de fora decide), sobrevive a exceções e a `dispose` que lança.
+// Soltar uma página custa os parágrafos dela (contagem de referências por
+// parágrafo), não os vivos.
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
@@ -128,5 +132,151 @@ void main() {
       throwsArgumentError,
     );
     expect(next.disposed, 1);
+  });
+
+  // D13b: `_release` montava o conjunto de todos os parágrafos vivos (a
+  // página presa do layout em andamento é o capítulo inteiro na rolagem) a
+  // cada página solta: O(páginas soltas × vivos).
+  test('soltar uma página visita os parágrafos dela, não os vivos', () {
+    final w = _window();
+    final layout = _page([for (var i = 0; i < 10000; i++) _Para()]);
+    w.pin('layout', layout);
+    final offered = <_Para>[];
+    final before = w.paragraphVisits;
+    for (var i = 0; i < 100; i++) {
+      final ps = [for (var j = 0; j < 10; j++) _Para()];
+      offered.addAll(ps);
+      // Fora da janela (o índice não tem páginas): descartada na hora.
+      w.offer(0, i, _page(ps));
+    }
+    expect(w.paragraphVisits - before, lessThanOrEqualTo(2 * 100 * 10));
+    // Controle: as oferecidas saíram, a presa ficou.
+    expect(offered.every((p) => p.disposed == 1), isTrue);
+    expect(layout.paragraphs.every((p) => (p as _Para).disposed == 0), isTrue);
+  });
+
+  test('parágrafo partido: sai só quando a última página que o mostra '
+      'sai', () {
+    final w = _window();
+    final shared = _Para();
+    final own = _Para();
+    w.pin('a', _page([shared]));
+    w.pin('b', _page([own, shared]));
+    w.pin('b', null);
+    expect(own.disposed, 1, reason: 'controle: o só dela sai');
+    expect(shared.disposed, 0);
+    w.pin('a', null);
+    expect(shared.disposed, 1);
+  });
+
+  test('a mesma página presa por dois donos e guardada fica até o último '
+      'soltar', () {
+    final w = _window();
+    final p = _Para();
+    final page = _page([p]);
+    w.pin('a', page);
+    w.pin('b', page);
+    w.offer(0, 0, page, requested: true);
+    w.pin('a', page); // prender de novo a mesma não conta duas vezes
+    w.pin('a', null);
+    w.pin('b', null);
+    expect(p.disposed, 0, reason: 'a pedida segue guardada');
+    w.dropChapter(0);
+    expect(p.disposed, 1);
+  });
+
+  // Achado pelo teste ao acaso: a pedida anterior saía antes de a nova
+  // entrar, e o parágrafo partido entre as duas era descartado com a nova
+  // ainda mostrando-o.
+  test('pedida nova que divide um parágrafo com a anterior não o '
+      'descarta', () {
+    final w = _window();
+    final shared = _Para();
+    final own = _Para();
+    w.offer(0, 0, _page([own, shared]), requested: true);
+    w.offer(0, 1, _page([shared]), requested: true);
+    expect(own.disposed, 1, reason: 'controle: a anterior saiu');
+    expect(shared.disposed, 0);
+    w.dropChapter(0);
+    expect(shared.disposed, 1);
+  });
+
+  // Operações ao acaso: depois de cada uma, um parágrafo está descartado
+  // (uma vez) se e só se nenhuma página guardada, presa ou capítulo preso o
+  // mostra.
+  test('ao acaso: descartado ⇔ nenhuma página viva o mostra', () {
+    for (var seed = 0; seed < 40; seed++) {
+      final rnd = math.Random(seed);
+      final w = _window();
+      final all = <_Para>[];
+      List<MeasuredParagraph> live() => [
+        for (final page in w.livePages) ...page.paragraphs,
+      ];
+      MeasuredParagraph made() {
+        final p = _Para();
+        all.add(p);
+        return p;
+      }
+
+      PageContent fresh() {
+        final current = live();
+        final ps = <MeasuredParagraph>[
+          for (var i = rnd.nextInt(4); i > 0; i--)
+            if (current.isNotEmpty && rnd.nextInt(3) == 0)
+              current[rnd.nextInt(current.length)]
+            else
+              made(),
+        ];
+        return _page(ps);
+      }
+
+      PageContent? anyLive() {
+        final pages = w.livePages.toList();
+        return pages.isEmpty ? null : pages[rnd.nextInt(pages.length)];
+      }
+
+      for (var step = 0; step < 300; step++) {
+        final op = rnd.nextInt(9);
+        switch (op) {
+          case 0 || 1:
+            w.pin(rnd.nextInt(3), rnd.nextBool() ? fresh() : null);
+          case 2:
+            final again = anyLive();
+            if (again != null) w.pin(rnd.nextInt(3), again);
+          case 3 || 4:
+            w.offer(0, rnd.nextInt(3), fresh(), requested: rnd.nextBool());
+          case 5:
+            // As faixas são fatias da página única (mesmos parágrafos).
+            final whole = fresh();
+            final ps = whole.paragraphs;
+            w.hold(0, whole, [
+              _page(ps.take(1).toList()),
+              _page(ps.skip(1).toList()),
+            ], requested: rnd.nextBool());
+          case 6:
+            w.batch(() {
+              w.pin(rnd.nextInt(3), null);
+              w.offer(0, rnd.nextInt(3), fresh(), requested: true);
+            });
+          case 7:
+            w.dropChapter(0);
+          default:
+            w.focusPosition(const DocumentPosition(0, 0, 0));
+        }
+        final alive = Set<MeasuredParagraph>.identity()..addAll(live());
+        for (final p in all) {
+          expect(
+            p.disposed,
+            alive.contains(p) ? 0 : 1,
+            reason: "seed $seed step $step op $op",
+          );
+        }
+      }
+      w.clear();
+      for (final k in [0, 1, 2]) {
+        w.pin(k, null);
+      }
+      expect(all.every((p) => p.disposed == 1), isTrue, reason: 'seed $seed');
+    }
   });
 }

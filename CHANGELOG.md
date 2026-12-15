@@ -3,11 +3,13 @@
 ### Fixed
 
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
+* Fixed a paragraph split across two pages being released while still shown, when the second page was requested outside the memory window right after the first: the previous requested page was dropped before the new one was kept.
 
 ### Changed
 
 * Scroll mode lays out chapters above 2,000 paragraphs much faster: the strips of a long chapter are released in one batch instead of rebuilding the set of live paragraphs once per strip (quadratic in the chapter size). On a synthetic 12,000-paragraph chapter (1,477 strips) the longest layout step went from 5.6–7.9 s to 0.7–1.0 s (#52).
 * Large tables paginate faster: the layout's bookkeeping of released paragraphs is amortized instead of scanning every measured cell after each page (`layout/table-large` −3.4% instructions; tables of 4,000–8,000 rows −24%), with identical output.
+* Releasing pages from the layout's memory window costs only the paragraphs of those pages (a reference count per paragraph) instead of rebuilding the set of every live paragraph on each release: dropping 100 pages of 10 paragraphs next to a pinned 10,000-paragraph layout visits 1,000 paragraphs instead of 1,001,000.
 
 ## 0.2.2
 
