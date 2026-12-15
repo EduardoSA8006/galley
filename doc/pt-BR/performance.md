@@ -25,7 +25,13 @@ fl_dart_project_set_ui_thread_policy(
 
 ## Tamanho do app
 
-O Galley acrescenta cerca de 3 MiB a um APK Android de release (arm64) que usa o leitor completo. Isso inclui os padrões de hifenização embutidos.
+Medido num build Android de release (arm64) que usa o leitor completo, padrões de hifenização embutidos incluídos:
+
+- **Pior caso**, um app que não tem nada além de um `Text` fora o leitor: o Galley acrescenta cerca de 2,9 MiB de código instalado (o `libapp.so`, descomprimido).
+- **Um app Material típico** (`MaterialApp`, `Scaffold`, listas, diálogos, campos de texto), que já tem boa parte do código de rolagem e de gestos que o leitor usa: cerca de 2,5 MiB instalados.
+- **Download** (a loja comprime o APK): cerca de 1 MiB no pior caso e cerca de 0,93 MiB no app Material.
+
+Compile o app de release com `--obfuscate --split-debug-info=<dir>`: isso tira os nomes de símbolos e parte das tabelas de stack trace, e reduz a parte do Galley em mais uns 0,3–0,4 MiB.
 
 ## Hifenização
 

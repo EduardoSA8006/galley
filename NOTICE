@@ -2,8 +2,10 @@ Galley includes third-party material. Each item below is distributed
 under its own license, reproduced in full. The hyphenation patterns
 come from the hyph-utf8 package
 (https://github.com/hyphenation/tex-hyphen), commit
-5684c0f51c0b81133db2efbe60a408b4155a3ff5, embedded byte for byte
-with their license headers.
+5684c0f51c0b81133db2efbe60a408b4155a3ff5. The Portuguese and English
+patterns are embedded byte for byte with their license headers; the
+Spanish, French and German ones without their TeX comments, so
+their copyright and license notices are the ones reproduced below.
 
 ========================================================================
 hyph-pt.tex (hyph-utf8): Portuguese hyphenation patterns [BSD 3-clause]
