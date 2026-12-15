@@ -1215,11 +1215,15 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
-- **Bloco único enorme montado no raiz numa chamada:** o orçamento do
-  `SpeechView.of` (`sentence.dart`) só é conferido em quebra de bloco com a
-  vista vazia. Um capítulo inteiro num `<p>` com `<br/>`, ou num `<pre>`, é
-  varrido e copiado numa fatia só no raiz, e `debugScannedUnits` passa do
-  orçamento. Medir no benchmark do TTS.
+- **Bloco único enorme montado no raiz numa chamada:** resolvido para
+  `<pre>` e `<p>` com `<br/>` (G8): passado o orçamento, o
+  `SpeechView.of` para na primeira quebra de linha, e um `next()` varre
+  ~65,6 mil unidades em vez do bloco inteiro (748.889 num bloco de 20.000
+  linhas). **Fica de fora:** um `<p>` gigante sem `br` segue inteiro numa
+  vista; dá para cortar num terminador forte depois do orçamento, mas o
+  `nextSentence` precisaria confirmar que a frase quebra ali (abreviações,
+  fechamentos), e o caso é raro.
+  Efeito colateral aceito: depois da última frase de uma vista cortada, `SpeechScanner.offset` (e o `next` de `sentenceFrom`) aponta para o `\n` do corte, não para o primeiro branco da corrida; a frase seguinte sai igual e nenhum código de produção lê `offset`.
 - **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
   apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
   começa no meio da palavra composta. Segue a regra "letras e dígitos".
@@ -1280,6 +1284,18 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   16 ms em livro real. O plano B (isolate próprio) não foi implementado;
   mitigação barata: normalizar e buscar em fatias por bloco, ou montar o
   `NormalizedText` no `stats()`.
+  - **Parte 1 feita (G2):** a causa era de implementação
+    (`String.indexOf` da VM ingênuo, ~50 instr./unidade; dobra por unidade;
+    `isBlockBreak` em todo branco), não o volume. Tabela de dobra de uma
+    unidade, `isBlockBreak` só em `\n` e `_indexOf` próprio:
+    `search-rare-cold` −45%, `search-rare` −69%, `search-common` −57%,
+    `normalize-large` −18% (instruções); estimativa ~18,8 → ~10 ms por
+    capítulo frio de 1 MiB. Diferencial no corpus: 0 diferenças.
+  - **Fica para depois (parte 2, com o teto do cache/G3):** guardar o
+    `NormalizedText` como `Uint16List`, sem `String`, eliminando o
+    `String.fromCharCodes` (~33% do que resta no `normalize-large`) e
+    buscando sobre o array; toca o `_findAll` e o `_verify` do
+    `quote_match.dart`.
 - **Isolate próprio para a busca (plano B do spec), prioridade baixa:** não
   foi descartado, só adiado. Reavaliar se aparecer livro real com espera do
   `target` acima de ~16 ms atrás de uma busca, se as fatias por bloco não

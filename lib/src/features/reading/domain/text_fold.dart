@@ -7,6 +7,8 @@
 /// tabela.
 library;
 
+import 'dart:typed_data';
+
 /// Tabela de dobra decodificada de três `String`s compactas.
 ///
 /// **Formato.** Cada `String` é uma sequência de registros
@@ -75,6 +77,18 @@ final class FoldTable {
     return null;
   }
 
+  /// A dobra de uma unidade só, por unidade abaixo de U+2000, nas opções
+  /// dadas: a própria unidade (inalterada), a substituta de uma unidade, ou
+  /// 0xFFFF (removida ou expandida: consultar [foldUnit]).
+  Uint16List singleUnitFolds({
+    required bool foldCase,
+    required bool foldDiacritics,
+  }) {
+    final index = (foldCase ? 1 : 0) | (foldDiacritics ? 2 : 0);
+    final resolved = _resolved[index] ??= _resolve(foldCase, foldDiacritics);
+    return resolved.single;
+  }
+
   _Resolved _resolve(bool foldCase, bool foldDiacritics) {
     final r = _records;
     final direct = List<String?>.filled(_directEnd, null);
@@ -88,7 +102,12 @@ final class FoldTable {
         presentation[unit] = folded;
       }
     }
-    return _Resolved(direct, presentation);
+    final single = Uint16List(_directEnd);
+    for (var u = 0; u < _directEnd; u++) {
+      final f = direct[u];
+      single[u] = f == null ? u : (f.length == 1 ? f.codeUnitAt(0) : 0xFFFF);
+    }
+    return _Resolved(direct, presentation, single);
   }
 
   String? _fold(int unit, bool foldCase, bool foldDiacritics) {
@@ -117,10 +136,11 @@ final class FoldTable {
 }
 
 final class _Resolved {
-  _Resolved(this.direct, this.presentation);
+  _Resolved(this.direct, this.presentation, this.single);
 
   final List<String?> direct;
   final Map<int, String> presentation;
+  final Uint16List single;
 }
 
 /// Os registros decodificados das três `String`s.
