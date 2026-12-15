@@ -1197,15 +1197,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   sobrescrito. Correção: pedir de novo as estatísticas (ou só a coleta de
   chamadas) depois de `_onDeath` → `running`, ou recolher as chamadas sob
   demanda no primeiro `reading()` de um arquivo-alvo.
-- **`incomingVersion` velho remonta texto a cada carga (EPUB 2 com notas no
+- **`incomingVersion` velho remonta o texto uma vez (EPUB 2 com notas no
   fim):** qualquer link entre arquivos sobe a versão do alvo (inclusive os
-  de volta, que `_isCallBackTo` descarta depois), e `chapter()`/`reading()`
-  não gravam no cache o texto refeito. Depois da passada `stats()`, cada
-  carga de capítulo fora da janela monta o `ReadingText` de novo e manda
-  uma cópia nova ao raiz (o TTS que atravessa capítulos remonta cada um).
-  Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
-  monta o texto e já há entrada, e subir a versão só para link candidato a
-  chamada.
+  de volta, que `_isCallBackTo` descarta depois). O texto refeito já fica
+  no cache (as cargas seguintes não remontam), mas a primeira carga depois
+  do `stats()` ainda monta de novo e manda uma cópia ao raiz. Correção:
+  subir a versão só para link candidato a chamada.
 - **`reading` em `background` atrás da busca:** o `chapter` em
   `background` (layout ocioso) já entra à frente dos `SearchRequest`,
   `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o

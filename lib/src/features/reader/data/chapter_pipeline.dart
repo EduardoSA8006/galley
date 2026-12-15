@@ -615,6 +615,10 @@ final class ChapterPipeline {
       ..readingStyled = styled
       ..readingVersion = ++_readingVersions
       ..readingIncoming = incoming;
+    // Uma entrada velha (chamadas ou estilo de antes) é trocada pela nova:
+    // senão cada carga de fora da janela remontaria o texto e mandaria uma
+    // cópia nova ao raiz.
+    if (e != null) _storeText(spine, c, reading);
     return reading;
   }
 

@@ -453,6 +453,35 @@ void _textCacheTests() {
       }
     });
 
+    test('depois do stats(), cargas repetidas de um capítulo '
+        'chamado de volta não remontam o texto nem mudam a versão', () async {
+      // notas.xhtml chama cap1.xhtml de volta: o stats() sobe a versão das
+      // chamadas de cap1 depois de guardar o texto dele.
+      final notes = await notesEpub2SeparateFile();
+      final p = await open(notes.book);
+      try {
+        await drainStats(p, notes.book);
+        final builds = p.debugTextBuilds;
+        var known = 0;
+        final versions = <int>[];
+        final copies = <bool>[];
+        for (var k = 0; k < 4; k++) {
+          final r = await p.reading(0, knownReading: known);
+          versions.add(r.version);
+          copies.add(r.reading != null);
+          known = r.version;
+        }
+        // A primeira carga refaz os papéis (chamadas novas: o controle
+        // positivo); as outras reaproveitam o texto refeito.
+        expect(p.debugTextBuilds - builds, 1);
+        expect(versions.toSet(), hasLength(1));
+        expect(copies, [true, false, false, false]);
+      } finally {
+        await p.close();
+        await notes.book.close();
+      }
+    });
+
     test('restyle de fonte (I2): stats() de novo não monta texto e a busca '
         'seguinte não casa documento', () async {
       await drainStats(pipeline, book);

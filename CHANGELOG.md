@@ -7,6 +7,7 @@
 * The built-in hyphenation patterns are now stored compressed (raw deflate) and inflated once per language, off the UI isolate, when a language is first needed; the Spanish, French and German patterns also drop their TeX comments (their license notices stay in `NOTICE` and on the license page). Galley adds about 220 KB less to a release Android app (arm64), with no API change.
 * Fixed a theme change that could stay stuck on the old colors: when the last page the switch was waiting for had no previous snapshot, the other pages never swapped (in spread mode, the first switch could stay stuck indefinitely); and while the app ran a continuous animation, the neighboring pages the switch waits for were only built in idle time, so the switch never appeared. These pages are now built as urgent work during a theme change, so the new theme appears within a few frames.
 * Fixed images in scroll mode disappearing from mounted strips after the device pixel ratio changed (for example, moving the window to another monitor): the images are now requested again at the new size.
+* Reading text rebuilt for a chapter whose incoming note calls changed (EPUB 2 books with notes in a separate file) is now kept in the worker's text cache: after the statistics pass, four loads of such a chapter outside the layout window build the text once instead of four times and send one copy to the main isolate instead of four.
 
 ### Fixed
 
