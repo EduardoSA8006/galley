@@ -141,4 +141,78 @@ void main() {
       }
     });
   });
+
+  group('CssToken', () {
+    // A fábrica escolhe a representação; os getters têm de devolver
+    // exatamente o que foi dado, em toda combinação de campos.
+    test('toda combinação de campos volta igual pelos getters', () {
+      var n = 0;
+      for (final type in CssTokenType.values) {
+        for (final value in ['', 'abc']) {
+          for (final number in [0.0, -0.0, 1.5, -2.0]) {
+            for (final unit in ['', 'Em']) {
+              for (var flags = 0; flags < 8; flags++) {
+                final isInteger = flags & 1 != 0;
+                final hasSign = flags & 2 != 0;
+                final isIdHash = flags & 4 != 0;
+                final t = CssToken(
+                  type,
+                  3,
+                  9,
+                  value: value,
+                  number: number,
+                  isInteger: isInteger,
+                  unit: unit,
+                  isIdHash: isIdHash,
+                  hasSign: hasSign,
+                );
+                final what = '$type "$value" $number "$unit" $flags';
+                expect(t.type, type, reason: what);
+                expect((t.start, t.end), (3, 9), reason: what);
+                expect(t.value, value, reason: what);
+                expect(t.number, number, reason: what);
+                expect(t.number.isNegative, number.isNegative, reason: what);
+                expect(t.unit, unit, reason: what);
+                expect(t.isInteger, isInteger, reason: what);
+                expect(t.hasSign, hasSign, reason: what);
+                expect(t.isIdHash, isIdHash, reason: what);
+                n++;
+              }
+            }
+          }
+        }
+      }
+      expect(n, CssTokenType.values.length * 2 * 4 * 2 * 8);
+    });
+
+    test('padrões sem argumentos opcionais', () {
+      final t = CssToken(CssTokenType.whitespace, 0, 1);
+      expect(
+        (t.value, t.number, t.unit, t.isInteger, t.hasSign, t.isIdHash),
+        ('', 0, '', false, false, false),
+      );
+      // Number sem número dado continua um number com 0.
+      final z = CssToken(CssTokenType.number, 0, 1);
+      expect((z.type, z.number, z.isInteger), (CssTokenType.number, 0, false));
+    });
+
+    test('tokens do tokenizador: hash, dimension com sinal, delim', () {
+      final h = one('#a1');
+      expect((h.type, h.value, h.isIdHash), (CssTokenType.hash, 'a1', true));
+      final g = one('#1a');
+      expect((g.value, g.isIdHash), ('1a', false));
+      final d = one('-3Em');
+      expect(
+        (d.type, d.number, d.unit, d.isInteger, d.hasSign),
+        (CssTokenType.dimension, -3.0, 'Em', true, true),
+      );
+      final p = one('+0%');
+      expect(
+        (p.type, p.number, p.hasSign, p.unit),
+        (CssTokenType.percentage, 0.0, true, ''),
+      );
+      final x = one('!');
+      expect((x.type, x.value), (CssTokenType.delim, '!'));
+    });
+  });
 }
