@@ -21,7 +21,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
   próprio que guarde posições em vez de strings curtas chegaria a 5–10× o
-  `parseEvents`. Retomar se a leitura do documento virar gargalo medido.
+  `parseEvents`. **Virou gargalo medido (2026-12-14):** o XML responde por
+  ~65% das instruções da abertura do livro e ~43% do parse de cada
+  documento. Prioridade para depois (esforço G, spec próprio): o leitor de
+  documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
+  troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
+  não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).
@@ -99,6 +104,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
   pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
   quisermos a série no Bencher (Task 18).
+- **`render/search-book` sem latência do salto:** desde a otimização
+  (Unreleased) cada `goToSpine` da busca só sai depois que o anterior completa (antes o
+  seguinte rebaixava o pedido a `background` e `target-during-first-search`
+  dava 0 conforme a carga; degrau nas séries `target-*`). `max-target-wait`
+  só vê pedidos que continuam `target`: falta uma métrica do `goToSpine`
+  até completar (na sonda, saltos durante a primeira busca levaram ~1,3 s,
+  provavelmente pelo `restyle` logo depois; não investigado).
 - **Detalhe de `crashed` do `wide`** imprime o `location` do
   `WideLayoutInternalError` (caminho do documento dentro do EPUB) e a pilha
   no resumo e no log do CI. O corpus do `wide` é público (Project
@@ -201,12 +213,35 @@ Reserva do `restyle` (defeito interno):
 
 ## SP5 — Layout
 
+- **Layout de listas aninhadas quadrático na profundidade** (achado da
+  otimização, Unreleased, J9): o laço do `FlowLayouter.step` custa 2,9 /
+  9,7 / 29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
+  (fator 3–4 por dobra; parse, cascata e `boxes()` ficam lineares). O
+  teste de `block_layout_test` que se dizia "marcadores em tempo linear"
+  virou "1.000 listas aninhadas ... quadrático na profundidade
+  (pendência)", com teto de 10 s que só pega pior que quadrático; a
+  regressão antiga dos marcadores (descer a pilha a cada parágrafo, O(d²))
+  fica escondida até o laço ser linear. Ao corrigir, voltar o teste para
+  `expectScalesLinearly`. Cenário patológico (nenhum livro real passa de
+  dezenas de níveis).
+
 Decisões de escopo (spec do SP5):
 - **Hifenização:** só pt, en-us, es, fr e de-1996, todos com licença
   permissiva (nenhum LPPL e nenhum idioma ficou de fora por licença). Outros
   idiomas ficam sem hifenização, com `layout.hyphenationUnavailable` uma vez
   por idioma. `en-gb` usa `en-us`; `de-1901` e `de-CH` usam `de-1996`.
   Acrescentar idiomas conforme os livros pedirem.
+- **Padrões de hifenização plugáveis (obrigatório antes do 6º idioma):**
+  hoje os cinco idiomas vão embutidos em todo app (~400 KB de código e
+  dados, ~160 KB de padrões depois do deflate). Cada idioma novo aumenta o app de todo
+  mundo. Desenho previsto: padrões fora do caminho padrão, ligados por
+  import opcional (`package:galley/hyphenation.dart`, algo como
+  `GalleyController(hyphenation: HyphenationPatterns.all)`) ou por um pacote
+  por idioma. Uma opção de "desligar" não economiza bytes: se o código
+  padrão referencia os padrões, o tree-shaking os mantém. É mudança
+  incompatível (`hyphens: auto` deixa de hifenizar sem configurar), então
+  pede aviso no CHANGELOG e caminho de migração. Medido em 2026-12-14:
+  tornar todos opcionais poupa ~390 KB a quem não liga; só o alemão, ~270 KB.
 - **`@page`:** a margem efetiva é `max(app, min(editora, 12,5%))`;
   `@page :first/:left/:right` ignorados (ver SP4).
 - **`vertical-align` `top`/`middle`/`bottom`/`text-top`/`text-bottom`** valem
@@ -565,11 +600,10 @@ aqui se explica sozinho).
   layout ou com par incompleto do lado a lado (a vista anima de volta); uma
   vizinha que fica pronta
   no meio de um arraste resistido troca a resistência pelo progresso cheio;
-  `_GalleyReaderState` e `GalleyPagedView` reconstroem os dois na
-  notificação, e a paginada reconstrói a árvore inteira (semântica, gestos,
-  transição) a cada tick da animação (bastaria um `AnimatedBuilder` em volta
-  do `_compose`); na rolagem, cada topo informado reconstrói o
-  `LayoutBuilder` do `GalleyReader` e a vista (ouvir só a troca de modo); um
+  o arraste ainda reconstrói a vista paginada a cada evento de ponteiro
+  (`_onDragUpdate` → `setState`; a virada animada e a rolagem já não
+  reconstroem a árvore por quadro, E1 — o mesmo `AnimatedBuilder`, sobre um
+  `ValueNotifier` do `_drag`, resolveria); um
   segundo `mount`
   durante o arraste descarta a página que saiu; doc de `_page` deslocado para
   `_backgroundOf`.
@@ -577,10 +611,11 @@ aqui se explica sozinho).
   `(capítulo, 0, 0)` até o alvo ficar pronto); custo do `_sync`; hit testing
   com faixa menor que a área; agendamento do próximo capítulo implícito. Só rolagem vertical para
   baixo.
-- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; mudar a
-  densidade de pixels não pede as imagens de novo às páginas montadas; uma
+- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; uma
   imagem 4096² ocupa sozinha o teto de 64 MB do cache; um timeout transitório
-  do decodificador não tem limite de tentativas nem recuo.
+  do decodificador não tem limite de tentativas nem recuo. (Mudar a densidade
+  de pixels já pede de novo as imagens das páginas montadas, também na
+  rolagem.)
 - Fontes: registros concorrentes do mesmo (família, digest) podem carregar
   duas vezes (faltam testes de digest nulo, duas famílias e digest que
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
@@ -588,13 +623,17 @@ aqui se explica sozinho).
   mais, graças ao `FontLoadCache`).
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
-- Hifenizadores: um `build` que devolve `null` remonta a cada `lookup`; doc
-  comment órfão em `hyphenator_pool.dart` (~linha 21). Quando
-  `languages(spine)` falha sem ser fatal, a rede de segurança do `lookup`
-  monta a trie de forma síncrona no raiz (38–98 ms no de-1996), uma vez por
-  chave e processo: fere o orçamento do quadro num caminho raro (hoje só o
-  contador `syncBuilds` registra). Montar em `Isolate.run` também nesse
-  caminho, ou cair sem hifenização até o próximo `ensure`.
+- Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
+  `lookup` (fora do raiz; não acontece em produção, `_buildInIsolate` nunca
+  devolve `null`). O `lookup` não monta mais no raiz (Unreleased): uma chave sem
+  preparo dá `null`, e o `HyphenationContext` do paginador guarda esse
+  `null` para o livro inteiro e reporta `layout.hyphenationUnavailable` como
+  se o idioma não tivesse padrões. Nenhum caminho de produção chega lá (o
+  provedor prepara os idiomas do capítulo, lidos do próprio capítulo quando
+  o `languages` do worker falha), mas um layout novo que use `pool.lookup`
+  sem `ensure` sairia sem hifenizar até reabrir o livro; se aparecer um,
+  distinguir "sem padrões" de "ainda não pronto" no contexto e refazer o
+  capítulo quando a montagem chegar.
 - Lógica duplicada entre `RenderGalleyPage` e `RenderGalleyScrollSliver`
   (camadas do SP7, `_report`, contexto efetivo, chegada de imagem, fundo do
   tema mostrado, também no `_backgroundOf` da paginada): extrair um auxiliar
@@ -609,14 +648,14 @@ aqui se explica sozinho).
   `changes`/`mount` (limitada), e o diagnóstico `reader.layoutFailed` sai sem
   stack trace. (A falha não fatal ao aplicar preferências/layout já tem teto
   de 3 tentativas com recuo e depois `ReaderFailed`.)
-- Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
-  espera também as vizinhas montadas para o arraste, que montam em fatias
-  ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
-  incomodar, montar as vizinhas de uma troca de tema como urgentes. A
-  barreira também não tem prazo de recuo: se um builder falhar sempre ou uma
-  paleta nunca completar, o tema da vista inteira fica congelado enquanto a
-  página estiver montada. Próximo passo: soltar a barreira depois de N
-  fatias ou na falha reportada pelo agendador.
+- Troca de tema atômica por vista (barreira na `PageStore`): as vizinhas que
+  a barreira espera montam em fatias urgentes desde o E3 (otimização 0.2.3).
+  Falta medir `render/theme-switch` (`jank`, `slice-overruns`, `until-*`)
+  em máquina quieta: até 2–4 vizinhas montam no orçamento urgente durante a
+  troca. A barreira ainda não tem prazo de recuo: se um builder falhar sempre
+  ou uma paleta nunca completar, o tema da vista inteira fica congelado
+  enquanto a página estiver montada. Próximo passo: soltar a barreira depois
+  de N fatias ou na falha reportada pelo agendador.
 - Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
   a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
   antes do primeiro `focus` fica parado até haver alvo.
@@ -747,17 +786,6 @@ aqui se explica sozinho).
 - `tool/**` fica fora do `analyze` do CI (`analysis_options.yaml` exclui, e
   o passo do `api_surface` só roda `dart test`): acrescentar
   `dart analyze --fatal-infos` nesse passo.
-
-**Tamanho (job `size`)**
-- O APK arm64 com o leitor completo pesa +3,00 MiB (3.146.028 bytes, com a
-  7b; era +2,44 MiB no SP6), acima do teto inicial de 2 MiB. Decisão do
-  usuário (2026-12-01): manter por enquanto. Investigar a fundo (o que
-  pesa, se dá para baixar, se compensa; suspeita: catálogo de
-  hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
-  passa dele). **Até lá o job `size` noturno fica vermelho.**
-- Medida da beta 0.1.0 (2026-12-09, AGP 9.1.0 → 9.1.1 no exemplo e nos dois
-  apps de `benchmark/size/`): +3,06 MiB (3.211.572 bytes), igual antes e
-  depois da troca de AGP; continua acima do teto.
 
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
@@ -914,13 +942,6 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   (`ReadingCache`, links, geometria em cache). Confirmar com mais
   execuções numa máquina quieta antes de agir; se se confirmar, baixar o
   limite do `ReadingCache`.
-- **Tamanho do APK** (Task 19, job `size` local): a diferença com e sem
-  Galley subiu de 2.556.204 B para 3.080.492 B (+512 KiB exatos, provável
-  alinhamento do `libapp.so`). A `main` já estava acima do teto de 2 MiB
-  (ver SP6, "Tamanho"). Parte do aumento é o `with_galley` usar agora
-  seleção e `GalleyNoteView` (código que antes saía no tree-shaking), e
-  parte pode ser framework (`StreamBuilder`, `Stack`) que o
-  `without_galley` não tem.
 - **Seleção** (`render/selection-drag`): consulta (`positionAt` +
   `rectsFor`) p50 de 0,04 a 0,05 ms, `select` p50 0,03 ms, build p50
   0,25 ms e raster p50 0,55 ms (por software): ~0,9 ms por quadro, dentro
@@ -931,17 +952,19 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **`runner_test` lento** (benchmark): cada teste faz `dart run
-  bin/bench_runner.dart` (compila o catálogo e o `galley` em JIT, 4 a 5 s
-  isolado; o "harness/noop" chegou a ~29 s sob carga). O arquivo já tem
-  `@Timeout(Duration(minutes: 2))`. Proposta: compilar o runner uma vez no
-  `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
-- **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
-  listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
-  `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
-  fragmentação falharam na suíte completa com a máquina carregada e passam
-  isolados. Aquecer antes de medir, folgar a guarda ou levar para uma tag
-  de desempenho.
+- **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
+  load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
+  tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
+  de 3 onde a razão oscila com o GC, como nas entradas patológicas do
+  `css_syntax`). Ficaram com teto absoluto numa execução só, folgados e sem
+  falha observada: `parse_strict` "160k atributos" (10 s), os de 1–2 s e
+  20 s do `recovery_test`, `table_layout` "grade grande" (5 s),
+  `head_test` e `document_queries_test`. Migrar para o helper se algum
+  oscilar. A razão só reprova um termo quadrático que, no tamanho grande,
+  passe de ~2× o custo linear (~3× nos de xmlns, com folga 3 pelo GC; ~1×
+  nas marcações, com folga 4: ordenação n log n e cache dão 14–26× ao
+  linear sob carga). Os tamanhos ficam grandes o bastante para t(pequeno)
+  não sumir sob o piso (100 ms; 20 ms na capa e nas marcações).
 - Repetições de `document/parse-spine-hm-notes-epub2` e
   `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
@@ -1183,12 +1206,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
   monta o texto e já há entrada, e subir a versão só para link candidato a
   chamada.
-- **`chapter` em `background` atrás da busca:** um pedido de capítulo em
-  `background` feito depois do início da busca vai para o fim da fila,
-  atrás de todos os `SearchRequest` (`_submitAll` só reordena na
-  inserção). A virada de página não sofre (`target` vem antes), mas o
-  layout ocioso espera a busca inteira. Documentar, ou inserir esses
-  pedidos à frente dos `SearchRequest`.
+- **`reading` em `background` atrás da busca:** o `chapter` em
+  `background` (layout ocioso) já entra à frente dos `SearchRequest`,
+  `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
+  `ReadingRequest` em `background` (texto do TTS fora do cache) continua
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
+  I2, que mexe no mesmo `_submit`.
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
@@ -1299,11 +1322,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Fatias do layout durante a busca:** no sintético, `slice-overruns` 1 e
   `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
   estouros (fatias de 3,98 → 4,07 ms), provável ruído.
-- **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
-  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela
-  de dobra) sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o
-  job `size` continua vermelho como antes. Candidato a reduzir: as tabelas
-  de hifenização ("Refatoração pós-SP7").
 - **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
   proibia importar `reader/`; abriu-se exceção só para
   `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
@@ -1358,10 +1376,6 @@ branco e comentários).
   tabela de prioridades explícita (seleção → alças → link/nota → destaque →
   bordas → `onTap`). Fazer antes que a busca e o TTS da 7b pesem na mesma
   área, ou logo depois.
-- **Tabelas de hifenização como código Dart (~46,5 mil linhas; só o alemão
-  tem ~36,8 mil):** avaliar guardá-las como dados compactados e carregar sob
-  demanda, só no idioma do livro. Medir o efeito no APK (já acima do teto),
-  no tempo de compilação e na primeira hifenização.
 
 ## Beta 0.1.0 — metadados do livro
 
@@ -1652,14 +1666,28 @@ Annotation, `@experimental`) feitos.
 
 ### #42
 
-- **Faixa de baixo em branco por 1–2 quadros depois de um salto na
-  rolagem:** o `_commit` monta como urgente só a faixa do destino; a de
-  baixo continua vizinha ociosa até o primeiro relatório da vista
-  (`focusScroll`), que vem depois do quadro. Com a correção, ela vira
-  urgente nesse relatório e não é mais rebaixada, mas até ele a tela mostra
-  só o fundo embaixo. Ideia: no `_commit`, na rolagem, montar `key+1` (ou a
-  primeira página do capítulo seguinte) como urgente quando a linha de
-  destino não está no topo da faixa.
+- **Faixa na tela fora do índice depois de um salto:** na rolagem, o salto
+  espera todas as faixas que vão estar na tela (calculadas pela geometria:
+  a linha de destino, as alturas das faixas e o fim do livro). Uma faixa de
+  um capítulo que o paginador ainda não alcançou (`_move` responde
+  `unknown`) não entra na conta: só vira urgente no primeiro relatório da
+  vista (`focusScroll`), e a tela pode ficar em branco nela por alguns
+  quadros. Reproduz numa repaginação (troca de fonte) de um livro mais
+  baixo que a tela: as faixas novas dos capítulos seguintes ainda não estão
+  no índice no commit (1 quadro em branco; 2 antes da #42). Ideia: pedir
+  esse capítulo ao paginador como urgente e esperar a 1ª faixa dele.
+- **Faixa montada fora da tela:** sem a linha de destino (a página do
+  salto ainda não montada, ou um nó de elemento), o salto conta com ela em
+  qualquer ponto da faixa e pode montar e esperar uma faixa que não
+  aparece (custo de uma montagem urgente). O mesmo com a tela mais baixa
+  que a faixa (a conta usa a altura da página).
+- **`_focus` só com outras páginas rearma o `step` (custo, pré-existente):**
+  quando a vista informa faixas diferentes da vista da sessão com o mesmo
+  alvo, o `LayoutScheduler.focus` zera o `_stepReady` e o `step` seguinte,
+  com o alvo já pronto, adianta o resto do livro numa fatia urgente
+  (trabalho de ocioso). Visto no teste "abertura com at num capítulo ainda
+  estimado". Ideia: no `focus`, manter o `_stepReady` quando o alvo não
+  muda.
 
 ### #50
 
@@ -1705,11 +1733,12 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
-  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
-  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
-  desempenho sem número) quando houver números; até lá, ou medir ou trocar
-  por texto que não afirme desempenho.
+- **`description` do `pubspec.yaml` diz "fast, lightweight" sem número**
+  (o que aparece no pub.dev). O README já não diz: troca feita na
+  otimização (Unreleased), com os números do `readInfo`. A `description`
+  fica como está por decisão do usuário; alinhar com a regra do
+  comparativo (nada de desempenho sem número) quando houver números de
+  abertura e de render contra os concorrentes.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
   800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
@@ -1917,13 +1946,3 @@ Ficaram de fora:
 - **Semântica numa largura menor que a palavra** (pré-existente, igual em
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
-
-## Benchmark — `render/search-book` sensível a tempo (2026-12-14)
-
-O teste `render/search-book` em
-`benchmark/flutter_layout/test/render_benches_test.dart` (linha ~233,
-`target-during-first-search > 0`) depende da ordem entre a busca e os pedidos
-`target`, que varia com o tempo. Falhou uma vez no CI (Flutter stable, PR #57)
-e passou ao rodar de novo. Ideia: tornar a ordem determinística (disparar o
-`target` por um gatilho do próprio teste, não pelo relógio) ou afrouxar a
-exigência.

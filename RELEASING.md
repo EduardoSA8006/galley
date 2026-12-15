@@ -4,7 +4,7 @@ Guia do mantenedor. Fora do pacote publicado (`.pubignore`). O lançamento é po
 tag: o `.github/workflows/release.yml` confere, publica no pub.dev, cria o
 GitHub Release e publica o site.
 
-## Os três passos
+## Os passos
 
 1. **PR de preparação** (`release: 0.2.0`): `version: 0.2.0` no `pubspec.yaml` e
    a seção `## 0.2.0` do `CHANGELOG.md` fechada (sem marcador de "não
@@ -22,6 +22,17 @@ GitHub Release e publica o site.
    outros workflows.
 3. **Aprovar o job `publish`** no ambiente `pub.dev` quando o GitHub pedir
    (Actions, execução `release`, "Review deployments").
+4. **Mover a `bench-baseline`** para o mesmo commit, depois da publicação:
+
+   ```sh
+   git tag -f -a bench-baseline <sha do merge> -m "bench baseline: 0.2.0"
+   git push -f origin bench-baseline
+   ```
+
+   O job `instructions` do `bench-nightly` reprova regressão acima de 10%
+   contra essa tag. Mover a cada lançamento aceita como base o que foi
+   lançado; sem isso a base envelhece, o job fica vermelho de vez e deixa de
+   alarmar (ver `benchmark/README.md`, "Regressão gradual").
 
 O `release.yml` roda `verify` (tag = `v` + `version`, seção no CHANGELOG,
 commit contido na `main`, maior versão semântica, e o `ci.yml` do push na

@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart';
 
+import '../../../../support/time_guard.dart';
+
 const String _page = 'OEBPS/Text/cover.xhtml';
 
 String _xhtml(String body, {String head = '', String bodyAttrs = ''}) =>
@@ -237,47 +239,55 @@ void main() {
       'aspas simples sem fechar': "<img a='b c=\"d ",
     };
     for (final entry in malformed.entries) {
-      test('64 KiB malformado (${entry.key}) em tempo linear', () {
+      test('malformado (${entry.key}) em tempo linear, 128 KiB e 1 MiB', () {
         final unit = entry.value;
-        final page = '<html><body>${unit * (64 * 1024 ~/ unit.length)}';
-        expect(
-          _medianMs(() => scanCoverPage(page, pagePath: _page)),
-          lessThan(300),
+        final pages = {
+          for (final kib in const [128, 1024])
+            kib: '<html><body>${unit * (kib * 1024 ~/ unit.length)}',
+        };
+        expectScalesLinearly(
+          (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
+          small: 128,
+          big: 1024,
+          floor: _floor,
         );
       });
     }
 
-    test('64 KiB malformado (body sem >) em tempo linear', () {
-      final page = '<html>${'<body a ' * (64 * 1024 ~/ 8)}';
-      expect(
-        _medianMs(() => scanCoverPage(page, pagePath: _page)),
-        lessThan(300),
+    test('malformado (body sem >) em tempo linear, 128 KiB e 1 MiB', () {
+      final pages = {
+        for (final kib in const [128, 1024])
+          kib: '<html>${'<body a ' * (kib * 1024 ~/ 8)}',
+      };
+      expectScalesLinearly(
+        (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
     });
 
-    test('64 KiB de nome de tag e de atributo em tempo linear', () {
-      final name = 'a' * (64 * 1024);
-      expect(
-        _medianMs(() => scanCoverPage('<body><img $name>', pagePath: _page)),
-        lessThan(300),
+    test('nome de tag e de atributo de 128 KiB e 1 MiB em tempo linear', () {
+      final names = {128: 'a' * (128 * 1024), 1024: 'a' * (1024 * 1024)};
+      expectScalesLinearly(
+        (kib) => scanCoverPage('<body><img ${names[kib]}>', pagePath: _page),
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
-      expect(
-        _medianMs(() => scanCoverPage('<body><a$name x', pagePath: _page)),
-        lessThan(300),
+      expectScalesLinearly(
+        (kib) => scanCoverPage('<body><a${names[kib]} x', pagePath: _page),
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
     });
   });
 }
 
-/// Mediana, em ms, de [runs] execuções de [body]: menos sensível a uma
-/// execução isolada atrasada pela CPU carregada.
-int _medianMs(void Function() body, {int runs = 5}) {
-  final times = <int>[];
-  for (var i = 0; i < runs; i++) {
-    final watch = Stopwatch()..start();
-    body();
-    times.add(watch.elapsedMilliseconds);
-  }
-  times.sort();
-  return times[runs ~/ 2];
-}
+/// Piso das guardas de tempo deste arquivo. A razão é entre 128 KiB e
+/// 1 MiB, acima do teto de leitura da página de capa (64 KiB), só para a
+/// medida: assim t(128 KiB) fica na ordem do piso de 20 ms; com 8 e 64 KiB
+/// o piso padrão de 100 ms dominava o limite e um quadrático de ~100 ms
+/// passava.
+const Duration _floor = Duration(milliseconds: 20);

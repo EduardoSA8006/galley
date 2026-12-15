@@ -388,8 +388,11 @@ void main() {
       final key = PageKey(1, 5, g);
       final below = PageKey(1, 6, g);
       expect(h.currentPage, key);
-      // Controle: a vizinha de baixo ainda não foi montada (só urgentes).
-      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // #42: a faixa de baixo sai do salto já pronta (a troca esperou a
+      // snapshot dela, só com fatias urgentes), antes do primeiro relatório
+      // da vista.
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
+      expect(session.mountedPages, containsAllInOrder([key, below]));
       // A vista informa as duas faixas visíveis (topo no meio da 1ª).
       session.focusScroll(
         target,
@@ -506,7 +509,9 @@ void main() {
       expect(session.mountedPages, isNot(contains(PageKey(1, 6, g))));
       // A vista nova informa duas faixas: as duas são urgentes.
       final below = PageKey(key.spine, key.local + 1, key.generation);
-      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // #42: a âncora não é o começo da seção, e a troca da reconfiguração
+      // já esperou a de baixo.
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
       session.focusScroll(
         h.state.position!,
         [key, below],
@@ -533,8 +538,8 @@ void main() {
       final key = PageKey(1, last, g);
       final below = PageKey(2, 0, g);
       expect(h.currentPage, key);
-      // Controle: a 1ª do capítulo seguinte ainda é só vizinha.
-      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // #42: a 1ª do capítulo seguinte sai do salto já pronta.
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
       session.focusScroll(
         target,
         [key, below],

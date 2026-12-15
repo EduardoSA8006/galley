@@ -10,6 +10,7 @@ import 'package:galley/src/features/style/domain/css_value.dart';
 
 import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
+import '../../../support/time_guard.dart';
 
 /// Folha base dos testes: sem espaçamento nem padding.
 const String _css =
@@ -856,18 +857,30 @@ void main() {
       expect(b.horizontal(250, 25).width, 1);
     });
 
-    test('collapse: colspan 1000 + 100 000 linhas em memória linear', () {
-      final c = chapter(
-        '<table><tr><td colspan="1000" style="border:1px solid">h</td></tr>'
-        '${'<tr><td>a</td></tr>' * 100000}</table>',
-        css: '$_css table{border-collapse:collapse}',
+    test('collapse: colspan 1000 + 100 000 linhas em memória e tempo '
+        'lineares', () {
+      // Montagem fora da medida: só o layout da grade conta. Tempo pela
+      // razão entre 12 500 e 100 000 linhas (um teto absoluto ficava a ~1×
+      // do custo numa máquina livre).
+      final tables = <int, (_Fake, TableBox)>{};
+      for (final rows in const [12500, 100000]) {
+        final c = chapter(
+          '<table><tr><td colspan="1000" style="border:1px solid">h</td></tr>'
+          '${'<tr><td>a</td></tr>' * rows}</table>',
+          css: '$_css table{border-collapse:collapse}',
+        );
+        tables[rows] = (_Fake(c), _firstTable(c));
+      }
+      late TableGeometry g;
+      expectScalesLinearly(
+        (rows) {
+          final (fake, table) = tables[rows]!;
+          g = fake.layout(table, 400);
+        },
+        small: 12500,
+        big: 100000,
       );
-      final table = _firstTable(c);
-      expect(table.columnCount, 1000);
-      final fake = _Fake(c);
-      final watch = Stopwatch()..start();
-      final g = fake.layout(table, 400);
-      watch.stop();
+      expect(tables[100000]!.$2.columnCount, 1000);
       final b = g.collapsedBorders!;
       // Trechos proporcionais às células, não a linhas × colunas.
       expect(
@@ -878,7 +891,6 @@ void main() {
       expect(b.horizontal(1, 999).width, 1);
       expect(b.vertical(0, 1000).width, 1);
       expect(b.vertical(5, 1).width, 0);
-      expect(watch.elapsedMilliseconds, lessThan(3000));
     });
 
     test('collapse: bordas por célula em trechos', () {
