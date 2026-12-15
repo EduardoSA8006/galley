@@ -887,6 +887,11 @@ final class ChapterPipeline {
     );
   }
 
+  // A normalização das citações do último lote ([matchQuotes] com o
+  // mesmo `token`) visto; trocada no lote seguinte e solta no [close].
+  int? _quoteMemoToken;
+  quote_match.QuoteNormMemo? _quoteMemo;
+
   /// Casa as citações [queries] no capítulo [spine], com o [token] ecoado
   /// (ver `matchQuotes` de `quote_match.dart`). O texto e os normalizados
   /// vêm do cache como na [search]; o dobrado só é montado se alguma
@@ -897,6 +902,12 @@ final class ChapterPipeline {
     required int token,
   }) async {
     final reading = await _readingFor(spine);
+    // As mesmas citações chegam num pedido por capítulo do lote: a
+    // normalização delas é feita uma vez por lote ([token]).
+    if (_quoteMemoToken != token || _quoteMemo == null) {
+      _quoteMemoToken = token;
+      _quoteMemo = quote_match.QuoteNormMemo();
+    }
     return ChapterQuoteResult(
       spine: spine,
       token: token,
@@ -905,6 +916,7 @@ final class ChapterPipeline {
         (folded) => _normalizedFor(spine, reading, (folded, folded, true)),
         queries,
         table: kFoldTable,
+        memo: _quoteMemo,
       ),
     );
   }
@@ -1120,6 +1132,8 @@ final class ChapterPipeline {
   /// Fecha o livro, se é deste worker.
   Future<void> close() async {
     _retained.clear();
+    _quoteMemo = null;
+    _quoteMemoToken = null;
     _noteTarget = null;
     _texts.clear();
     _normalizedOrder.clear();

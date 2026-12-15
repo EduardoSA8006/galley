@@ -1614,15 +1614,18 @@ Annotation, `@experimental`) feitos.
   âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
   de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
   mudar o protocolo do worker.
-- **Custo por pedido do worker nas âncoras:** um pedido com capítulo de 1 MiB
-  e 500 citações leva ~12–21 ms, contra o limite de 16 ms (context e missing
-  no limite, mix acima; medido com carga 2–10). Capítulo de 16 KiB leva
-  2,5–4,4 ms. O turno visível durante um lote de 500 âncoras fica em 4–11 ms;
-  o lote de 5000 sem dica leva ~11 s, com pico de virada de página de 57–146
-  ms. Próximos passos: medir de novo numa máquina realmente ociosa; se
-  preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
-  e/ou usar formato de resposta compacto (cobre também o item de trava do
-  laço de eventos acima).
+- **Custo por pedido do worker nas âncoras:** a normalização das citações
+  já é feita uma vez por lote (`QuoteNormMemo`, por `token`) e o laço do
+  `_findAll` não chama mais `int.+` (`reading/quotes-8k-batch` −55%,
+  `reading/quotes-1m-500-mix` −18% em instruções). Ainda acima de 16 ms: um
+  pedido com capítulo de 1 MiB e 500 citações `mix` gasta ~282 M instruções
+  (~26 ms sob carga). Próximos passos: caminho rápido ASCII/Latin-1 no
+  `normalizeQuote`/`normalizeForQuote`, deslocamento de bloco estilo
+  Wu–Manber (agulhas de no mínimo 8 unidades) ou varredura retomável com
+  cessão entre fatias (exige preempção no `_pump`); registrar as citações
+  uma vez por lote no worker (I2) tira o reenvio de 5000 citações a cada
+  pedido. Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
+  varredura, e N fatias fazem N varreduras.
 
 ### #16
 

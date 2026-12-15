@@ -106,15 +106,34 @@ void _expectSame(
   );
   final want = matchQuotesReference(t, normalized, queries, table: kFoldTable);
   final got = matchQuotes(t, normalized, queries, table: kFoldTable);
+  // Com a memória de normalização de um lote longo (compartilhada por
+  // todos os capítulos e pedidos do arquivo): o mesmo resultado.
+  final memoized = matchQuotes(
+    t,
+    normalized,
+    queries,
+    table: kFoldTable,
+    memo: _memo,
+  );
   expect(got.length, want.length, reason: reason);
+  expect(memoized.length, want.length, reason: reason);
   for (var i = 0; i < want.length; i++) {
     expect(
       got[i].toString(),
       want[i].toString(),
       reason: '$reason, consulta $i: ${queries[i].quote}',
     );
+    expect(
+      memoized[i].toString(),
+      want[i].toString(),
+      reason: '$reason (com memória), consulta $i: ${queries[i].quote}',
+    );
   }
 }
+
+/// A memória de normalização de [_expectSame], de um "lote" que dura o
+/// arquivo inteiro.
+final QuoteNormMemo _memo = QuoteNormMemo();
 
 void main() {
   test('diferencial: capítulos e citações aleatórios dão os mesmos '

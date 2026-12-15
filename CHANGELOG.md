@@ -9,6 +9,7 @@
 * Fixed images in scroll mode disappearing from mounted strips after the device pixel ratio changed (for example, moving the window to another monitor): the images are now requested again at the new size.
 * Reading text rebuilt for a chapter whose incoming note calls changed (EPUB 2 books with notes in a separate file) is now kept in the worker's text cache: after the statistics pass, four loads of such a chapter outside the layout window build the text once instead of four times and send one copy to the main isolate instead of four.
 * The first color scheme switch no longer decodes and lowercases every chapter on the worker to look for `prefers-color-scheme`: it scans the raw bytes instead (UTF-16 documents with a byte order mark are still decoded), about 4 ms instead of 23–32 ms per MiB of XHTML (AOT, desktop); inflating the chapters remains.
+* Re-anchoring by quote is cheaper on the worker: the quotes of a batch are normalized once per batch instead of once per chapter request, and the multi-needle scan no longer makes an out-of-line integer addition per position. A batch of 1,000 unmatched quotes over three 8 KiB chapters drops from 153 M to 70 M instructions (−55%), and 500 quotes in a 1 MiB chapter from 346 M to 282 M (−18%).
 
 ### Fixed
 

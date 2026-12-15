@@ -311,6 +311,34 @@ void _textCacheTests() {
       expect(pipeline.debugNormalizations - before, 2);
     });
 
+    test('citações do mesmo lote (token): cada texto é normalizado uma vez '
+        'no lote, não uma vez por capítulo', () async {
+      final q = [
+        QuoteQuery(TextQuote('não existe', prefix: 'antes ', suffix: ' fim')),
+        QuoteQuery(TextQuote('acao', prefix: 'x ', suffix: ' y')),
+        QuoteQuery(TextQuote('ACAO COMECA')),
+      ];
+      final results = <String>[];
+      final first = debugQuoteNormalizations;
+      results.add('${(await pipeline.matchQuotes(0, q, token: 11)).matches}');
+      final perRequest = debugQuoteNormalizations - first;
+      expect(perRequest, greaterThan(0));
+      final before = debugQuoteNormalizations;
+      for (final spine in [1, 2, 0]) {
+        results.add(
+          '${(await pipeline.matchQuotes(spine, q, token: 11)).matches}',
+        );
+      }
+      expect(debugQuoteNormalizations - before, 0);
+      // Controle: um lote novo normaliza de novo, e os resultados são os
+      // mesmos.
+      final again = debugQuoteNormalizations;
+      final fresh = await pipeline.matchQuotes(0, q, token: 12);
+      expect(debugQuoteNormalizations - again, perRequest);
+      expect('${fresh.matches}', results.first);
+      expect(results.last, results.first);
+    });
+
     test('matchQuotes sem texto guardado monta o texto e oferece ao cache; '
         'casamento dobrado só quando não há estrito', () async {
       final builds = pipeline.debugTextBuilds;
