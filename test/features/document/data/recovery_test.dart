@@ -74,6 +74,23 @@ void main() {
       expect(recovered.single.location, '$_path:3');
     });
 
+    test(
+      'tolerante sanitiza proibidos e normaliza CR sem varredura prévia',
+      () {
+        // Controle: o texto limpo passa igual; o sujo vira U+FFFD.
+        for (final (source, text) in [
+          ('<p>a\u0001b&#2;c\r\nd<q>', 'a\uFFFDb\uFFFDc\nd'),
+          ('<p>ab\rc<q>', 'ab\nc'),
+          ('<p>abc<q>', 'abc'),
+        ]) {
+          final doc = _parse(_doc(source));
+          expect(doc.recovered, isTrue, reason: source);
+          final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+          expect(doc.tree.textOf(doc.tree.firstChildOf(p)), text);
+        }
+      },
+    );
+
     test('text/html bem formado: recovered sem document.recovered', () {
       final doc = _parse(
         '<html><head><title>T</title></head><body><p>x</p></body></html>',

@@ -523,6 +523,20 @@ void main() {
       expect(textOf('<r>a&amp;#1;b&lt;c</r>'), 'a&#1;b<c');
     });
 
+    test('CR no fim de um nó de texto e LF no início do seguinte', () {
+      // O CR (texto) e o LF (CDATA) são nós separados: sem CRLF no meio.
+      final doc = _parse('<r>a\r<![CDATA[\nb]]></r>');
+      expect(doc.recovered, isFalse);
+      final r = _single(doc.tree, Namespaces.xhtml, 'r');
+      expect(doc.tree.textOf(doc.tree.firstChildOf(r)), 'a\n\nb');
+      expect(textOf('<r>a\r\n\rb</r>'), 'a\n\nb');
+    });
+
+    test('proibido cru em comentário e em instrução: texto intacto', () {
+      expect(textOf('<r><!--a\u0001b-->x</r>'), 'x');
+      expect(textOf('<r><?pi a\u0001b?>x</r>'), 'x');
+    });
+
     test('CDATA com proibido cru vira U+FFFD', () {
       expect(textOf('<r><![CDATA[a\u0002b]]></r>'), 'a\uFFFDb');
     });

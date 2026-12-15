@@ -231,8 +231,24 @@ final class EventAdapter {
   /// Defeitos estruturais vão para a [policy]; com a política estrita, a
   /// [XmlException] do `package:xml` ou da política propaga.
   DocumentTree run(String text) {
-    // Uma passada só: CR (normalizar) e proibidos no XML 1.0 (sem nenhum,
-    // o texto dos nós dispensa o _sanitize).
+    if (policy.validating) {
+      _scanStrict(text);
+      _runStrict();
+    } else {
+      // O tolerante sanitiza cada texto (appendText): não lê _cleanText,
+      // então não paga a passada dos proibidos.
+      _cleanText = false;
+      _source = text.contains('\r') ? normalizeLineEnds(text) : text;
+      _runTolerant();
+    }
+    _reportDropped();
+    _reportOverflow();
+    return builder.build();
+  }
+
+  /// Uma passada só, no caminho estrito: CR (normalizar) e proibidos no
+  /// XML 1.0 (sem nenhum, o texto dos nós dispensa o _sanitize).
+  void _scanStrict(String text) {
     var cr = false;
     var clean = true;
     for (var i = 0, n = text.length; i < n; i++) {
@@ -252,14 +268,6 @@ final class EventAdapter {
     }
     _cleanText = clean;
     _source = cr ? normalizeLineEnds(text) : text;
-    if (policy.validating) {
-      _runStrict();
-    } else {
-      _runTolerant();
-    }
-    _reportDropped();
-    _reportOverflow();
-    return builder.build();
   }
 
   void _runStrict() {

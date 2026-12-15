@@ -1298,7 +1298,7 @@ Desempenho e API:
 - `epubTypesOf` aloca uma lista a cada chamada. Devolver ids quando o SP4
   consultar em laço.
 - Varredura de `\r` e proibidos: feita no `EventAdapter.run`, numa passada
-  só sobre a `String` (0.2.3, −6,3% no `build-large-1mib`). Ficou de fora:
+  só sobre a `String` (Unreleased, −6,3% no `build-large-1mib`). Ficou de fora:
   - a versão nos bytes, dentro do `decodeText`: medida, não ganha (o `0xEF`
     do UTF-8 marca a pontuação de largura total do CJK) e muda a assinatura;
   - o modo tolerante continua sanitizando cada texto (`appendText`);
