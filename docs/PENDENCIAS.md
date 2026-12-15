@@ -130,7 +130,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   pequena (5,5 MiB retidos por 256 KiB). O aumento do tempo por byte de
   256 KiB para 1 MiB vem do GC sobre esse conjunto vivo proporcional à folha
   (o tokenizar puro fica plano), não de algoritmo quadrático.
-  **Feito na 0.2.3:** `CssToken` enxuto (sealed; 32/48/64 B conforme os
+  **Feito (Unreleased):** `CssToken` enxuto (sealed; 32/48/64 B conforme os
   campos, em vez de 80 B): pico de montar 1 MiB ~96 → ~77 MiB acima da base
   (AOT, `VmHWM`), 256 KiB ~28 → ~22 MiB; `parse-sheet-256kib` −14,8% em
   instruções. Falta o resto do plano abaixo e mais um achado: a `StyleSheet`
@@ -166,7 +166,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **px de caixa não escala com a fonte** (margens, recuos e bordas em px
   ficam iguais com o fator de fonte): decisão de produto; o spec fala só em
   tamanhos de fonte.
-- **Índice da folha padrão com `@media`:** desde a 0.2.3 o `RuleIndex` da
+- **Índice da folha padrão com `@media`:** agora (Unreleased) o `RuleIndex` da
   folha padrão é montado uma vez por folha e serve de base ao de cada
   capítulo, mas só quando nenhuma regra dela tem condição. Uma folha padrão
   com `@media` (hoje não há) volta a ser indexada por capítulo; guardar um
@@ -304,9 +304,14 @@ Texto e medidor:
 - `strut` do CSS não é modelado; hash de estilo de 32 bits (o cache confere
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
   A chave do cache por capítulo (`ChapterLayoutKey.styleHash`/`configHash`,
-  hash de 32 bits do `StableHasher`) não confere igualdade: na memória (4 entradas por
-  capítulo) o risco é ~1e-9 por consulta; num
-  cache em disco (fora do SP6), usar 64 bits ou guardar a chave inteira.
+  hash de 32 bits do `StableHasher`) não confere igualdade: uma colisão
+  reaproveita o layout errado. Na memória (4 entradas por capítulo) o risco
+  é ~1e-9 por consulta com um hash bem misturado; a mistura por palavra
+  anterior colidia de forma estrutural (bit 31 de duas palavras seguidas) e
+  foi trocada pela do MurmurHash3 com `fmix32`. Avaliar comparar o estilo
+  por igualdade na chave (guardar a lista de estilos ou uma referência
+  canônica) ou usar hash de 64 bits; num cache em disco (fora do SP6),
+  obrigatório.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
   pontuação acima de U+00C0; `text-transform` só expande o `ß` (→ `SS`);
   as outras expansões do SpecialCasing (`ﬁ`, `ŉ`, `ΐ`…) seguem o mapeamento
@@ -717,7 +722,10 @@ aqui se explica sozinho).
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
     separam os índices. Compensado de sobra pelo hash por palavra do
-    `StableHasher` (0.2.3: −14,5% em instruções, abaixo do pré-SP6);
+    `StableHasher` (Unreleased: −12,9% em instruções com a mistura do
+    MurmurHash3 e `fmix32`, abaixo do pré-SP6; com o índice da folha padrão
+    e os tokens enxutos, `spine-hm-publisher-css` −24,0% e
+    `full-large-1mib` −3,2%, contra a `main`, `--counter perf`);
     resolver só as cores custaria reestruturar o `styleFor` por ~4 M de
     instruções e não vale como item.
   - `spine-hm-*` (+0,8 a 1,0%), `fragment-many-breaks` (+0,77%) e
