@@ -149,7 +149,8 @@ void main() {
       var n = 0;
       for (final type in CssTokenType.values) {
         for (final value in ['', 'abc']) {
-          for (final number in [0.0, -0.0, 1.5, -2.0]) {
+          // NaN e 1e400 (infinito) também têm de voltar como vieram.
+          for (final number in [0.0, -0.0, 1.5, -2.0, double.nan, 1e400]) {
             for (final unit in ['', 'Em']) {
               for (var flags = 0; flags < 8; flags++) {
                 final isInteger = flags & 1 != 0;
@@ -170,7 +171,11 @@ void main() {
                 expect(t.type, type, reason: what);
                 expect((t.start, t.end), (3, 9), reason: what);
                 expect(t.value, value, reason: what);
-                expect(t.number, number, reason: what);
+                if (number.isNaN) {
+                  expect(t.number.isNaN, isTrue, reason: what);
+                } else {
+                  expect(t.number, number, reason: what);
+                }
                 expect(t.number.isNegative, number.isNegative, reason: what);
                 expect(t.unit, unit, reason: what);
                 expect(t.isInteger, isInteger, reason: what);
@@ -182,7 +187,7 @@ void main() {
           }
         }
       }
-      expect(n, CssTokenType.values.length * 2 * 4 * 2 * 8);
+      expect(n, CssTokenType.values.length * 2 * 6 * 2 * 8);
     });
 
     test('padrões sem argumentos opcionais', () {
@@ -210,6 +215,13 @@ void main() {
       expect(
         (p.type, p.number, p.hasSign, p.unit),
         (CssTokenType.percentage, 0.0, true, ''),
+      );
+      // 1e400 estoura o double: o tokenizador limita ao maior finito, e o
+      // token o guarda sem perder o tipo.
+      final big = one('1e400');
+      expect(
+        (big.type, big.number, big.isInteger),
+        (CssTokenType.number, double.maxFinite, false),
       );
       final x = one('!');
       expect((x.type, x.value), (CssTokenType.delim, '!'));
