@@ -3,8 +3,11 @@
 /// Fonte única do `NOTICE` da raiz ([renderNoticeFile]) e das entradas da
 /// tela de licenças (`registerThirdPartyLicenses`, no leitor). Os textos de
 /// hifenização são trechos literais, sem alteração, do cabeçalho de cada
-/// `.tex` embutido em `layout/data/hyphenation/` (do início até o fim do
-/// bloco `licence:`); um teste confere cada um contra os bytes embutidos.
+/// `.tex` do hyph-utf8 (do início até o fim do bloco `licence:`). pt e
+/// en-us vão embutidos com o cabeçalho, e um teste confere o aviso contra
+/// os bytes embutidos; es, fr e de-1996 vão sem comentários, e o gerador
+/// (`tool/hyphenation/import_patterns.dart`) confere o aviso contra o
+/// `.tex` original antes de cortar.
 /// Ficam aqui como literais porque `core/` não depende de `features/`.
 library;
 
@@ -303,8 +306,10 @@ String renderNoticeFile() {
       'under its own license, reproduced in full. The hyphenation patterns\n'
       'come from the hyph-utf8 package\n'
       '(https://github.com/hyphenation/tex-hyphen), commit\n'
-      '$kHyphUtf8Commit, embedded byte for byte\n'
-      'with their license headers.',
+      '$kHyphUtf8Commit. The Portuguese and English\n'
+      'patterns are embedded byte for byte with their license headers; the\n'
+      'Spanish, French and German ones without their TeX comments, so\n'
+      'their copyright and license notices are the ones reproduced below.',
     )
     ..writeln();
   for (final notice in kThirdPartyNotices) {
