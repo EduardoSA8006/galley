@@ -1,6 +1,6 @@
 # Tokenizador XML próprio, parte A: abertura do livro
 
-Data: 2026-12-15. Estado: em aprovação.
+Data: 2026-12-15. Estado: aprovado pelo mantenedor nas decisões; texto final em revisão.
 
 ## Intenção
 
@@ -29,9 +29,24 @@ do parse) vem depois do lançamento da 0.2.3, com spec próprio.
 2. Abertura a frio de livro pequeno **abaixo da do `epub_plus`**, medida na
    mesma máquina e na mesma rodada, com o mesmo método do PR #70 (AOT, um
    processo por abertura, mediana de 200, `epub2-ncx` e `typography`).
+   **É critério de aceite, com teto** (decisão do mantenedor): o trabalho
+   inclui o tokenizador e o regex do primeiro uso no caminho da abertura. Se,
+   depois disso, ainda não passar, o construtor para e traz os números
+   (instruções por etapa da abertura); o mantenedor decide se entra o CRC-32
+   dos metadados ou outra coisa.
 3. Resultado idêntico ao atual: a mesma `EpubBook`, os mesmos metadados, o
    mesmo sumário, a mesma capa e os mesmos diagnósticos, incluindo o que hoje
    é rejeitado como XML malformado.
+   - "Mesmos diagnósticos" quer dizer o mesmo código, a mesma severidade e a
+     mesma linha e coluna. O **texto** da mensagem de erro de XML pode mudar,
+     porque reproduzir as mensagens do petitparser não compensa. Isso fica
+     registrado no CHANGELOG, inclusive para o texto da
+     `MissingPackageDocumentException`, que é pública. *(Chamada do autor do
+     spec.)*
+   - A referência de comportamento é o `package:xml` 6.6.1 usado hoje,
+     peculiaridades incluídas: CRLF e espaço em atributo não normalizados
+     (dart-xml#220 e #225). As diferenças da 7.x entram na pendência da
+     migração. *(Chamada do autor do spec.)*
 
 ## Fora do escopo
 
@@ -50,7 +65,10 @@ O trabalho fracassa, mesmo que "funcione", se acontecer qualquer um destes:
   diferentes.
 - Um XML que hoje é rejeitado (e vira diagnóstico ou exceção) passa a ser
   aceito em silêncio. O caso inverso também conta.
-- A abertura fica mais rápida só no benchmark e não a frio no app.
+- A abertura fica mais rápida só no benchmark e não a frio no app, ou seja,
+  com um atalho específico para o benchmark. A prova é o benchmark AOT do
+  objetivo 2; medir no app ou em aparelho não é exigido. *(Chamada do autor do
+  spec.)*
 
 ## Restrições
 
@@ -146,12 +164,13 @@ troca nos parsers seja quase mecânica.
 - Os fallbacks por regex de `cover_page_scanner` e `description_text`
   continuam iguais.
 - O regex compilado no primeiro uso que aparecer no caminho da abertura entra
-  no escopo **se for medido como relevante**. O desenho fica a critério do
-  construtor (ver abaixo).
+  no escopo, porque faz parte do critério de aceite do objetivo 2. O desenho
+  fica a critério do construtor (ver abaixo).
 
 ## Testes
 
-1. **Diferencial contra o `package:xml`.**
+1. **Diferencial contra o `package:xml`.** Compara a árvore e o
+   aceitar/rejeitar, não o texto da mensagem de erro.
    - Para cada entrada de um corpus, o mini-DOM e o DOM do `xml` produzem a
      mesma árvore (nomes, namespaces, atributos, texto e `innerXml`), ou os
      dois rejeitam.
