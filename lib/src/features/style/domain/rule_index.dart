@@ -1,7 +1,13 @@
+import 'package:meta/meta.dart';
+
 import '../../document/domain/document_tree.dart';
 import '../../document/domain/names.dart';
 import 'css_value.dart' show asciiLower;
 import 'stylesheet.dart';
+
+/// Quantos índices das regras de uma folha padrão foram montados.
+@visibleForTesting
+int userAgentIndexBuilds = 0;
 
 /// Balde de uma regra no [RuleIndex]: a parte mais à direita do sujeito que
 /// todo elemento casado precisa ter (spec §8.3).
@@ -52,9 +58,20 @@ final class IndexedRule {
 final class RuleIndex {
   /// Indexa [rules], na ordem da cascata. As condições (`@media`) já devem
   /// ter sido avaliadas por quem chama.
-  RuleIndex(List<IndexedRule> rules) : rules = List.unmodifiable(rules) {
-    for (var i = 0; i < this.rules.length; i++) {
-      final r = this.rules[i];
+  ///
+  /// Com [base], o índice é uma camada sobre ela: as regras de [base] vêm
+  /// primeiro na cascata (posições `0..base.rules.length - 1`) e as de
+  /// [rules] depois. A [base] não é copiada nem alterada, então um mesmo
+  /// índice da folha padrão serve de base para todos os capítulos.
+  RuleIndex(List<IndexedRule> rules, {RuleIndex? base})
+    : _base = base,
+      rules = base == null
+          ? List.unmodifiable(rules)
+          : List.unmodifiable([...base.rules, ...rules]) {
+    final offset = base?.rules.length ?? 0;
+    for (var j = 0; j < rules.length; j++) {
+      final r = rules[j];
+      final i = j + offset;
       final s = r.rule.selector;
       switch (r.bucket) {
         case RuleBucket.id:
@@ -65,11 +82,20 @@ final class RuleIndex {
           // Ruling F4: a chave é o nome sem caixa; o nome exato fica na
           // regra para os elementos fora do XHTML.
           (_byType[asciiLower(s.rightmostType!)] ??= []).add(i);
+          _typeCount++;
         case RuleBucket.universal:
           _universal.add(i);
       }
     }
   }
+
+  final RuleIndex? _base;
+
+  /// Regras de tipo desta camada (sem a base).
+  int _typeCount = 0;
+
+  static List<int>? _merge(List<int>? a, List<int>? b) =>
+      a == null ? b : (b == null ? a : [...a, ...b]);
 
   /// As regras, na ordem da cascata.
   final List<IndexedRule> rules;
@@ -83,26 +109,37 @@ final class RuleIndex {
   /// árvore, uma vez, e as regras com chave ausente no documento são
   /// descartadas.
   DocumentRuleIndex bind(DocumentTree tree) {
+    final base = _base;
     var discarded = 0;
     final byId = <String, List<int>>{};
-    for (final MapEntry(:key, :value) in _byId.entries) {
-      if (tree.elementById(key) == null) {
-        discarded += value.length;
-      } else {
-        byId[key] = value;
+    void addIds(Map<String, List<int>> m) {
+      for (final MapEntry(:key, :value) in m.entries) {
+        if (tree.elementById(key) == null) {
+          discarded += value.length;
+        } else {
+          byId[key] = _merge(byId[key], value)!;
+        }
       }
     }
+
+    if (base != null) addIds(base._byId);
+    addIds(_byId);
     final byClass = List<List<int>?>.filled(tree.tokens.length, null);
-    for (final MapEntry(:key, :value) in _byClass.entries) {
-      final token = tree.tokens.lookup(key);
-      // Um token pode existir só em `epub:type`; aí não há elemento com a
-      // classe e as candidatas nunca são pedidas.
-      if (token == null || tree.elementsWithClass(key).isEmpty) {
-        discarded += value.length;
-      } else {
-        byClass[token] = value;
+    void addClasses(Map<String, List<int>> m) {
+      for (final MapEntry(:key, :value) in m.entries) {
+        final token = tree.tokens.lookup(key);
+        // Um token pode existir só em `epub:type`; aí não há elemento com a
+        // classe e as candidatas nunca são pedidas.
+        if (token == null || tree.elementsWithClass(key).isEmpty) {
+          discarded += value.length;
+        } else {
+          byClass[token] = _merge(byClass[token], value);
+        }
       }
     }
+
+    if (base != null) addClasses(base._byClass);
+    addClasses(_byClass);
     final names = tree.names;
     final byName = List<List<int>?>.filled(names.length, null);
     final used = <int>{};
@@ -110,7 +147,8 @@ final class RuleIndex {
       final local = names.localNameOf(nameId);
       final namespace = names.namespaceOf(nameId);
       if (tree.elementsNamed(namespace, local).isEmpty) continue;
-      final bucket = _byType[asciiLower(local)];
+      final lower = asciiLower(local);
+      final bucket = _merge(base?._byType[lower], _byType[lower]);
       if (bucket == null) continue;
       List<int> hits;
       if (namespace == Namespaces.xhtml) {
@@ -125,20 +163,46 @@ final class RuleIndex {
       byName[nameId] = hits;
       used.addAll(hits);
     }
-    for (final bucket in _byType.values) {
-      for (final i in bucket) {
-        if (!used.contains(i)) discarded++;
-      }
+    // Cada regra de tipo está num só balde: as não usadas por nenhum nome
+    // do documento são descartadas.
+    discarded += (base?._typeCount ?? 0) + _typeCount - used.length;
+    final List<int> universal;
+    if (base == null || base._universal.isEmpty) {
+      universal = _universal;
+    } else if (_universal.isEmpty) {
+      universal = base._universal;
+    } else {
+      universal = [...base._universal, ..._universal];
     }
     return DocumentRuleIndex._(
       tree,
       byId,
       byClass,
       byName,
-      _universal,
+      universal,
       discarded,
     );
   }
+}
+
+final Expando<RuleIndex> _userAgentIndexes = Expando();
+
+/// Índice guardado das regras da folha padrão [sheet], montado uma vez por
+/// folha (não por capítulo). Nulo quando alguma regra dela tem condição
+/// `@media`: aí o índice depende do ambiente e quem chama monta o seu.
+///
+/// Guardado por identidade da folha: outra folha padrão (outro objeto) tem
+/// o seu próprio índice.
+RuleIndex? userAgentRuleIndex(StyleSheet sheet) {
+  final cached = _userAgentIndexes[sheet];
+  if (cached != null) return cached;
+  for (final rule in sheet.rules) {
+    if (rule.conditions.isNotEmpty) return null;
+  }
+  userAgentIndexBuilds++;
+  return _userAgentIndexes[sheet] = RuleIndex([
+    for (final rule in sheet.rules) IndexedRule(rule, userAgent: true),
+  ]);
 }
 
 /// [RuleIndex] ligado a uma árvore: candidatas por elemento.

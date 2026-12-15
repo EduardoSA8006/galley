@@ -186,12 +186,28 @@ MatchedDocument _matchDocument(
   }
 
   final agentSheet = userAgentSheet ?? defaultStyleSheet;
-  addSheet(agentSheet, userAgent: true);
+  // Sem `@media`, as regras da folha padrão já estão num índice guardado,
+  // que vira a base do índice do capítulo; as `@page` e `@font-face` dela
+  // entram como em addSheet.
+  final agentIndex = userAgentRuleIndex(agentSheet);
+  if (agentIndex == null) {
+    addSheet(agentSheet, userAgent: true);
+  } else {
+    for (final (margins, conditions) in agentSheet.pages) {
+      if (!media.all(conditions)) continue;
+      if (margins.top != null) top = margins.top;
+      if (margins.right != null) right = margins.right;
+      if (margins.bottom != null) bottom = margins.bottom;
+      if (margins.left != null) left = margins.left;
+      anyMargin = anyMargin || margins != const PageMargins();
+    }
+    if (fontSheets.add(agentSheet)) fontFaces.addAll(agentSheet.fontFaces);
+  }
   for (final entry in entries) {
     if (media.all(entry.conditions)) addSheet(entry.sheet, userAgent: false);
   }
 
-  final ruleIndex = RuleIndex(rules);
+  final ruleIndex = RuleIndex(rules, base: agentIndex);
   final matcher = SelectorMatcher(tree, documentLang: document.head.lang);
   final styleName = tree.names.lookup(Namespaces.none, 'style');
   final inlineCache = <String, List<Declaration>>{};
