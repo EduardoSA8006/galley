@@ -1039,8 +1039,11 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
 - [x] **Recursos sem ler o arquivo inteiro (0.2.3):**
       `reading/image-sizes-large` (dimensões de um JPEG de 2 MiB
       incompressível, deflate, pelo `ChapterPipeline`; checksum = largura e
-      altura), no gate de instruções. Com o `ZipArchive.readPrefix`: 51,5 →
-      0,13 M por iteração (−99,7%).
+      altura) e `reading/font-digest-1mib` (o digest de uma fonte de 1 MiB
+      para o cache de fontes; checksum = tamanho do digest), no gate de
+      instruções. Com o `ZipArchive.readPrefix`: 51,5 → 0,13 M por iteração
+      (−99,7%); com o digest pelo diretório central (`<crc32>-<tamanho>`,
+      sem ler nem SHA-1): 197,0 M → ~4 mil.
 
 ## Futuro: máquina dedicada
 

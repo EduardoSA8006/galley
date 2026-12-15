@@ -13,7 +13,6 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
-import 'package:galley/src/features/container/data/crypto/sha1.dart';
 import 'package:galley/src/features/container/data/epub_origin.dart';
 import 'package:galley/src/features/container/data/text/decode_text.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
@@ -1024,15 +1023,13 @@ final class ChapterPipeline {
   Future<Uint8List?> resource(String path) =>
       resourceBytesOver(_book.resource)(path);
 
-  /// SHA-1 hexadecimal dos bytes de [path], ou `null`.
+  /// O digest de [path] pelo diretório central do zip, sem ler o recurso:
+  /// `<crc32 em hex>-<tamanho descomprimido>` da entrada, ou `null` se ela
+  /// não existe. Ver `ChapterSource.digest`.
   Future<String?> digest(String path) async {
-    final bytes = await resource(path);
-    if (bytes == null) return null;
-    final sb = StringBuffer();
-    for (final b in sha1(bytes)) {
-      sb.write(b.toRadixString(16).padLeft(2, '0'));
-    }
-    return sb.toString();
+    final stamp = _book.resourceStamp(path);
+    if (stamp == null) return null;
+    return '${stamp.crc32.toRadixString(16).padLeft(8, '0')}-${stamp.size}';
   }
 
   /// Troca preferências e ambiente; ver `ChapterSource.restyle`.

@@ -519,6 +519,22 @@ final class EpubBook {
     }
   }
 
+  /// The CRC-32 and uncompressed size of the zip entry of the resource at
+  /// [path] (found as [resource] finds it, without reporting a case
+  /// mismatch), from the central directory: no file I/O. `null` when the
+  /// entry does not exist. For an obfuscated font they are those of the
+  /// stored (obfuscated) bytes, which still identify the content.
+  ///
+  /// Throws [BookClosedException] after [close].
+  @internal
+  ({int crc32, int size})? resourceStamp(String path) {
+    if (_closed) throw const BookClosedException();
+    final entry = _archive.entry(path) ?? _archive.entryIgnoringCase(path);
+    return entry == null
+        ? null
+        : (crc32: entry.crc32, size: entry.uncompressedSize);
+  }
+
   /// Reads the whole source (the complete `.epub`) without going through the
   /// zip.
   ///

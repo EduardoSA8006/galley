@@ -413,7 +413,8 @@ Fontes (Task 15):
 - Peso e estilo não chegam ao `FontLoader`; a mesma família interna com
   caminhos distintos entre capítulos é ambígua; um erro transitório
   persistente relê a fonte a cada capítulo; o teto de 32 MiB é checado
-  depois de ler; diagnóstico de família redundante; faltam testes (loader
+  antes de ler só quando há digest do worker (`<crc32>-<tamanho>`, o caso
+  do leitor); sem digest, depois de ler; diagnóstico de família redundante; faltam testes (loader
   que recusa, `ensure` concorrente, memorização da face inutilizável).
 - Medidor real (Task 16): conferir a frase do `test/fixtures/fonts/OFL.txt`
   de que nenhuma fonte original declara Reserved Font Name (o `LICENSE` do

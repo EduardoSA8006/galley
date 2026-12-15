@@ -1,5 +1,6 @@
 /// Recursos do `ChapterPipeline` sem ler o arquivo inteiro: as dimensões das
-/// imagens pelo começo da entrada (H1).
+/// imagens pelo começo da entrada (H1) e o digest das fontes pelo diretório
+/// central do zip (H3).
 library;
 
 import 'dart:math';
@@ -8,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
+import 'package:galley/src/features/container/data/zip/crc32.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
@@ -135,5 +137,35 @@ void main() {
         },
       );
     });
+  });
+
+  group('digest (H3)', () {
+    test(
+      'vem do diretório central (`<crc32>-<bytes>`), sem ler a fonte',
+      () async {
+        final (digest, read) = await counted(() => pipeline.digest(_font));
+        expect(read, 0);
+        expect(
+          digest,
+          '${crc32(font).toRadixString(16).padLeft(8, '0')}-${font.length}',
+        );
+      },
+    );
+
+    test(
+      'conteúdos diferentes dão digests diferentes; ausente dá null',
+      () async {
+        final a = await pipeline.digest(_font);
+        final b = await pipeline.digest('OEBPS/f2.otf');
+        expect(a, isNotNull);
+        expect(b, isNotNull);
+        expect(a, isNot(b));
+        expect(await pipeline.digest('OEBPS/nada.otf'), isNull);
+        // Controle: a leitura da fonte ainda lê os bytes.
+        final (bytes, read) = await counted(() => pipeline.resource(_font));
+        expect(bytes, font);
+        expect(read, greaterThan(0));
+      },
+    );
   });
 }

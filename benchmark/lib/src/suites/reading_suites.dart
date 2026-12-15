@@ -655,6 +655,28 @@ List<Bench> readingBenches() => <Bench>[
       return size.width.toInt() * 10000 + size.height.toInt();
     };
   }),
+  // O digest de uma fonte de 1 MiB para o cache de fontes (pedido a cada
+  // abertura, mesmo com o cache quente).
+  PreparedBench('reading/font-digest-1mib', () async {
+    final font = Uint8List(1 << 20);
+    for (var i = 0; i < font.length; i++) {
+      font[i] = (i * 2654435761 >> 13) & 0xFF;
+    }
+    final book = await EpubBook.fromBytes(
+      _resourcesBook({'OEBPS/f.otf': font}),
+    );
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: _env,
+      sink: const NullDiagnosticSink(),
+    );
+    return () async {
+      final digest = await pipeline.digest('OEBPS/f.otf');
+      if (digest == null) throw StateError('sem digest');
+      return digest.length;
+    };
+  }),
 ];
 
 /// Citações do `reading/quotes-1m-500-mix`.

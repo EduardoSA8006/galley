@@ -224,8 +224,11 @@ abstract interface class ChapterSource {
   /// ausente ou ilegível.
   Future<Uint8List?> resource(String path);
 
-  /// SHA-1 (hexadecimal minúsculo) dos bytes de [resource], ou `null` se
-  /// ausente ou ilegível. Calculado fora do isolate raiz.
+  /// O digest do recurso [path] para o cache de fontes, ou `null` se
+  /// ausente: `<crc32 em hex minúsculo>-<tamanho descomprimido>` da entrada
+  /// no diretório central do zip (o mesmo dado do `contentFingerprint`),
+  /// sem ler o recurso. Identifica o conteúdo dentro de um livro; a família
+  /// interna já traz o livro.
   Future<String?> digest(String path);
 
   /// Troca as preferências e o ambiente de estilo: [RestyleKind.colorsOnly]

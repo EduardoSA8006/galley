@@ -11,6 +11,7 @@
 * The first color scheme switch no longer decodes and lowercases every chapter on the worker to look for `prefers-color-scheme`: it scans the raw bytes instead (UTF-16 documents with a byte order mark are still decoded), about 4 ms instead of 23–32 ms per MiB of XHTML (AOT, desktop); inflating the chapters remains.
 * Re-anchoring by quote is cheaper on the worker: the quotes of a batch are normalized once per batch instead of once per chapter request, and the multi-needle scan no longer makes an out-of-line integer addition per position. A batch of 1,000 unmatched quotes over three 8 KiB chapters drops from 153 M to 70 M instructions (−55%), and 500 quotes in a 1 MiB chapter from 346 M to 282 M (−18%).
 * Loading a chapter no longer inflates every image just to read its dimensions: the worker now inflates only the first 64 KiB of each image (up to 1 MiB for a JPEG whose size marker comes later), so a 2 MiB JPEG costs about 0.13 M instructions instead of 51.5 M (−99.7%); the full image is still read, and its CRC checked, when it is decoded.
+* Opening a book with embedded fonts no longer reads and hashes each font file on the worker, even when the fonts were already loaded: the font cache key now comes from the zip central directory (CRC-32 and size), so a 1 MiB font costs about 4 thousand instructions instead of 197 M; a font larger than 32 MiB is now rejected from its declared size, before it is read.
 
 ### Fixed
 
