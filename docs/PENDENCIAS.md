@@ -667,8 +667,10 @@ aqui se explica sozinho).
   fundo. Uma troca de tema junto com mudança de métricas pode montar a página
   de saída com paleta antiga e contexto novo (raro).
 - `MeasuredParagraph` do paginador não recebe `dispose` do lado do controller
-  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6) e
-  `debugRetained` é uma verificação fraca da retenção. Teste da liberação de
+  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6).
+  Logo depois do `open` de outro livro ainda restam parágrafos medidos do
+  anterior (3 no teste; liberação assíncrona), então a troca só confere
+  `measurer.live == 0` depois do `dispose`. Teste da liberação de
   épocas com a fonte supervisionada real e com `liveEpochs` vazio logo depois
   de `recolor`.
 - Área de conteúdo abaixo do mínimo útil (`kMinUsableContentExtent`, 48 px
@@ -677,9 +679,11 @@ aqui se explica sozinho).
   devolve o novo) mas não aplicado até a área voltar a ser útil; documentar
   na API, se um app tropeçar nisso.
 - `kMaxLiveImageBytes` mede um roteiro em que o cache não despeja; o despejo
-  só tem teste unitário (expor `maxBytes` no `debugGalleyController`). O fuzz
-  só confere invariantes no fim, não por operação; acrescentar o invariante
-  "nenhuma página da vista com `colorGeneration` diferente" a cada passo.
+  agora tem teste de ponta a ponta (paginado, teto de 2 MiB), mas não na
+  rolagem nem no lado a lado. Na rolagem há 118 parágrafos vivos contra o teto
+  de 125 (94%): pouca folga. O fuzz só confere invariantes no fim, não por
+  operação; acrescentar o invariante "nenhuma página da vista com
+  `colorGeneration` diferente" a cada passo.
 - Um `next()` que espera `_sessionCreated` pode cair no livro novo
   (`_withBook` não confere a identidade do livro): guardar o `_token` na
   chamada e comparar depois da espera.

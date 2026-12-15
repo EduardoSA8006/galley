@@ -53,9 +53,9 @@ const int kMaxLiveImageBytes = 30300000;
 /// (sem `dispose`), inclusive os da geração anterior durante uma troca de
 /// tema.
 ///
-/// Medido (2026-12-01): 44 no paginado, 57 no lado a lado, 100 na rolagem
-/// (o capítulo atual preso inteiro) e 65 na troca de tema; teto = 100 ×
-/// 1,25 = 125.
+/// Medido: 44 no paginado, 57 no lado a lado, 118 na rolagem (o capítulo
+/// atual preso inteiro; eram 100 em 2026-12-01) e 65 na troca de tema; teto
+/// = 100 × 1,25 = 125, hoje a 94% na rolagem: pouca folga.
 const int kMaxControllerParagraphs = 125;
 
 const double _w = 448;
@@ -121,6 +121,7 @@ Future<_Probe> _open(
   WidgetTester tester,
   EpubBook book, {
   GalleyLayout layout = const GalleyLayout(),
+  int? imageCacheMaxBytes,
 }) async {
   tester.view
     ..physicalSize = const Size(_w, _h)
@@ -138,6 +139,7 @@ Future<_Probe> _open(
     measurer: measurer,
     paintFactory: factory,
     imageDecoder: SyntheticImageDecoder(),
+    imageCacheMaxBytes: imageCacheMaxBytes,
   )..settler = tester.pump;
   await tester.pumpWidget(
     Directionality(
@@ -189,7 +191,37 @@ void _check(String what, _Probe p) {
   );
 }
 
+/// Teto do cache de imagens no roteiro com despejo (F9).
+const int _evictCap = 2 * 1024 * 1024;
+
 void main() {
+  testWidgets('paginado com despejo: bytes de imagem vivos <= teto do cache '
+      '+ os retidos pelos Picture guardados', (tester) async {
+    final p = await _open(
+      tester,
+      await _book(tester),
+      imageCacheMaxBytes: _evictCap,
+    );
+    var maxCache = 0;
+    var maxRetained = 0;
+    for (var i = 0; i < 200; i++) {
+      await p.h.run(() => p.h.controller.next());
+      await p.settle();
+      final cache = p.h.engine.images?.bytes ?? 0;
+      if (cache > maxCache) maxCache = cache;
+      final retained = p.imageBytes - cache;
+      if (retained > maxRetained) maxRetained = retained;
+    }
+    // ignore: avoid_print
+    print(
+      'despejo: cache máx $maxCache, retidos por Picture máx $maxRetained, '
+      'vivos máx ${p.maxImageBytes}',
+    );
+    expect(maxCache, lessThanOrEqualTo(_evictCap));
+    expect(p.maxImageBytes, lessThanOrEqualTo(_evictCap + 8 * 240000));
+    await p.close();
+  });
+
   testWidgets('paginado: 200 páginas para a frente', (tester) async {
     final p = await _open(tester, await _book(tester));
     await _forward(p, 200);
