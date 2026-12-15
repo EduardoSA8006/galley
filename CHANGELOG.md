@@ -2,6 +2,7 @@
 
 ### Changed
 
+* Faster layout text assembly: the source map of each paragraph is built with a cached fast path and the style of a text run is checked once per run instead of once per UTF-16 unit, cutting layout instructions by 5.3% on a 256 KiB chapter, 4.9% on a chapter with many breaks, 2.6% on typography- and CJK-heavy books and 0.5% on a large table, with identical output.
 * The reader no longer rebuilds its widget tree on every frame: in scroll mode, 80 frames of drag and fling rebuild 39 elements instead of 609 (−94%), and in paged mode an animated page turn rebuilds the paged view 3 times instead of about 20, without updating the accessibility node of the view on every frame.
 * Hyphenation patterns are never built on the UI isolate during layout: a chapter whose languages could not be read from the worker now has them read from the chapter itself and prepared off the UI isolate before layout, instead of building the trie inside a frame (up to 128–281 ms for German under load).
 * The built-in hyphenation patterns are now stored compressed (raw deflate) and inflated once per language, off the UI isolate, when a language is first needed; the Spanish, French and German patterns also drop their TeX comments (their license notices stay in `NOTICE` and on the license page). Galley adds about 220 KB less to a release Android app (arm64), with no API change.

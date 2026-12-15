@@ -452,6 +452,29 @@ void main() {
       expect(p.source.offsetOf(first, 3), 6);
     });
 
+    test('mapa por caractere: trechos que estendem, saltam, expandem e somem', () {
+      // Cobre o caminho rápido do _TextSink.source: espaço colapsado (salto
+      // no deslocamento), expansão (ß → SS, deslocamento fixo), U+FFFC de
+      // sup, texto gerado e \n final descartado.
+      final p = paragraphOf(
+        '<p style="text-transform:uppercase">ab  cß <sup>1</sup>d<i>ef</i>'
+        '<br/></p>',
+        css: 'body{margin:0} p{margin:0} i::before{content:"[x]"}',
+      );
+      final text = p.spec.text;
+      final m = p.source;
+      final rows = <String>[];
+      for (var o = 0; o < text.length; o++) {
+        rows.add(
+          '${text[o]}:${m.fromDocument(o) ? '${m.nodeAt(o)}/${m.nodeOffsetAt(o)}' : '-'}',
+        );
+      }
+      expect(
+        rows.join(' '),
+        'A:7/0 B:7/1  :7/2 C:7/4 S:7/5 S:7/5  :7/6 ￼:8/0 D:10/0 [:- X:- ]:- E:12/0 F:12/1',
+      );
+    });
+
     test('forEachRun = percorrer caractere a caractere, em toda faixa', () {
       // Referência: o laço por caractere com nodeAt/nodeOffsetAt (um trecho
       // novo a cada troca de nó ou salto no deslocamento).
