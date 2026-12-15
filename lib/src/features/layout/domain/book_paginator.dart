@@ -1572,6 +1572,16 @@ final class BookPaginator {
     _deliverScroll(ch.spine, first, whole, strips, null);
   }
 
+  /// A última faixa pedida da rolagem (capítulo, página local): dá o
+  /// sentido em que se rola.
+  (int, int)? _lastBandWant;
+
+  /// Entrega as faixas [strips] (a primeira é a página local [first]) da
+  /// página única [whole] do capítulo [spine]: o capítulo inteiro preso,
+  /// se cabe no teto; senão as faixas uma a uma, e num refazer (com a
+  /// pedida [want]) uma faixa em volta da pedida, com até
+  /// [kScrollHoldMaxParagraphs] parágrafos ([_bandAround]): sem ela, cada
+  /// faixa fora da janela refazia o capítulo inteiro.
   void _deliverScroll(
     int spine,
     int first,
@@ -1583,12 +1593,55 @@ final class BookPaginator {
       memory.hold(spine, whole, strips, requested: want != null);
       return;
     }
-    // Uma montagem dos vivos para a entrega toda, não uma por faixa (#52).
+    var lo = 0;
+    var hi = -1;
+    if (want != null && want >= first && want < first + strips.length) {
+      final last = _lastBandWant;
+      final backward = last != null && last.$1 == spine && want < last.$2;
+      _lastBandWant = (spine, want);
+      (lo, hi) = _bandAround(strips, want - first, backward: backward);
+      memory.beginBand(spine, first + lo, first + hi);
+    }
+    // Soltas em lote: o descarte é avaliado uma vez, no fim (#52).
     memory.batch(() {
       for (var i = 0; i < strips.length; i++) {
-        memory.offer(spine, first + i, strips[i], requested: want == first + i);
+        memory.offer(
+          spine,
+          first + i,
+          strips[i],
+          requested: want == first + i,
+          band: i >= lo && i <= hi,
+        );
       }
     });
+  }
+
+  /// Faixa (primeira, última) de [strips] em volta de [want], com até
+  /// [kScrollHoldMaxParagraphs] parágrafos somados: ¾ do teto à frente (ou
+  /// atrás, se [backward]) e ¼ do outro lado; o que um lado não usa vai
+  /// para o outro.
+  static (int, int) _bandAround(
+    List<PageContent> strips,
+    int want, {
+    required bool backward,
+  }) {
+    int size(int i) => strips[i].paragraphs.length;
+    var budget = kScrollHoldMaxParagraphs - size(want);
+    var behind = (backward ? budget * 3 : budget) ~/ 4;
+    budget -= behind;
+    var lo = want;
+    var hi = want;
+    while (lo > 0 && size(lo - 1) <= behind) {
+      behind -= size(--lo);
+    }
+    budget += behind;
+    while (hi < strips.length - 1 && size(hi + 1) <= budget) {
+      budget -= size(++hi);
+    }
+    while (lo > 0 && size(lo - 1) <= budget) {
+      budget -= size(--lo);
+    }
+    return (lo, hi);
   }
 
   /// [page] com os parágrafos medidos (sem o invólucro do layout).

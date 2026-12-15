@@ -236,7 +236,7 @@ void main() {
       }
 
       for (var step = 0; step < 300; step++) {
-        final op = rnd.nextInt(9);
+        final op = rnd.nextInt(11);
         switch (op) {
           case 0 || 1:
             w.pin(rnd.nextInt(3), rnd.nextBool() ? fresh() : null);
@@ -260,6 +260,11 @@ void main() {
             });
           case 7:
             w.dropChapter(0);
+          case 8:
+            final lo = rnd.nextInt(3);
+            w.beginBand(0, lo, lo + rnd.nextInt(3));
+          case 9:
+            w.offer(0, rnd.nextInt(5), fresh(), band: true);
           default:
             w.focusPosition(const DocumentPosition(0, 0, 0));
         }
@@ -268,7 +273,7 @@ void main() {
           expect(
             p.disposed,
             alive.contains(p) ? 0 : 1,
-            reason: "seed $seed step $step op $op",
+            reason: 'seed $seed step $step op $op',
           );
         }
       }

@@ -73,7 +73,10 @@ const int kReplayReserveMaxPages = 64;
 /// Rolagem (Ruling T13): o capítulo atual fica inteiro posto ([hold]: a
 /// página única dele, de altura infinita, e as faixas, que são fatias dela
 /// sem layout próprio), com os parágrafos contados em [paragraphCount]; os
-/// capítulos presos fora de `atual ± 1` (capítulo) são descartados.
+/// capítulos presos fora de `atual ± 1` (capítulo) são descartados. Acima
+/// do teto de parágrafos, o refazer guarda uma faixa de faixas em volta da
+/// pedida ([beginBand], [offer] com `band`), que fica enquanto o foco está
+/// nela.
 ///
 /// Quem pegou um `PageContent` não deve usá-lo depois que a janela sai de
 /// perto dele (os parágrafos podem ter sido descartados), salvo se o
@@ -124,6 +127,12 @@ final class MemoryWindow {
   /// Capítulo preso pedido fora da janela (guardado até o próximo foco).
   int? _looseHeld;
 
+  /// Faixa da rolagem: (capítulo, primeira, última página local).
+  (int, int, int)? _band;
+
+  /// Páginas da faixa (as guardadas por ela e as da janela dentro dela).
+  final Set<(int, int)> _bandKeys = {};
+
   final Expando<bool> _disposed = Expando('descartado');
 
   /// Páginas vivas (guardadas, presas e a página única de cada capítulo
@@ -169,6 +178,7 @@ final class MemoryWindow {
     final gone = chapter?.remove(local);
     if (chapter != null && chapter.isEmpty) _pages.remove(spine);
     if (gone != null) _unref(gone);
+    _bandKeys.remove((spine, local));
     return gone;
   }
 
@@ -176,6 +186,7 @@ final class MemoryWindow {
   Iterable<PageContent> _takeChapter(int spine) {
     final pages = _pages.remove(spine)?.values ?? const <PageContent>[];
     pages.forEach(_unref);
+    _bandKeys.removeWhere((k) => k.$1 == spine);
     return pages;
   }
 
@@ -320,9 +331,11 @@ final class MemoryWindow {
     return g >= c - pagesBehind && g <= c + kWindowPagesAhead;
   }
 
-  /// A página fica: na janela, ou na reserva e dentro do alcance dela.
+  /// A página fica: na janela, na faixa com o foco dentro dela, ou na
+  /// reserva e dentro do alcance dela.
   bool _keeps(int spine, int local) {
     if (covers(spine, local)) return true;
+    if (_inBand(spine, local)) return true;
     if (!_reserve.containsKey((spine, local))) return false;
     final c = current;
     if (c == null) return true;
@@ -359,6 +372,36 @@ final class MemoryWindow {
     _reserveSpan = span;
   }
 
+  /// A página é da faixa e o foco está dentro dela (ou não se sabe).
+  bool _inBand(int spine, int local) {
+    final b = _band;
+    if (b == null || !_bandKeys.contains((spine, local))) return false;
+    final c = current;
+    if (c == null) return true;
+    final (bs, lo, hi) = b;
+    if (bs >= _index.chapterCount) return false;
+    final first = _index.firstPageOfChapter(bs);
+    return c >= first + lo && c <= first + hi;
+  }
+
+  /// Começa a faixa da rolagem do capítulo [spine], páginas locais [first]
+  /// a [last] (as [offer] com `band` que vêm em seguida): as páginas da
+  /// faixa anterior fora dela saem, salvo as da janela e a pedida.
+  void beginBand(int spine, int first, int last) {
+    bool inside((int, int) k) => k.$1 == spine && k.$2 >= first && k.$2 <= last;
+    final out = <PageContent>[];
+    for (final k in [..._bandKeys]) {
+      if (inside(k)) continue;
+      _bandKeys.remove(k);
+      final (s, l) = k;
+      if (covers(s, l) || _loose == k || _reserve.containsKey(k)) continue;
+      final gone = _take(s, l);
+      if (gone != null) out.add(gone);
+    }
+    _band = (spine, first, last);
+    _release(out);
+  }
+
   /// Tira da memória as páginas da reserva fora da janela.
   void _dropReserve() {
     if (_reserve.isEmpty) return;
@@ -377,14 +420,17 @@ final class MemoryWindow {
   /// fica se está na janela (ou se [requested]: a página pedida, guardada
   /// até o próximo foco); senão é descartada. Uma página já guardada nesse
   /// lugar fica (a nova é descartada). Com [reserve] (página antes da
-  /// pedida, num refazer), fica também fora da janela, como reserva.
+  /// pedida, num refazer), fica também fora da janela, como reserva; com
+  /// [band], é da faixa de [beginBand] e fica enquanto o foco está nela.
   void offer(
     int spine,
     int local,
     PageContent page, {
     bool requested = false,
     bool reserve = false,
+    bool band = false,
   }) {
+    if (band) _bandKeys.add((spine, local));
     final old = lookup(spine, local);
     if (old != null && !identical(old, page)) {
       _release([page]);
@@ -397,6 +443,10 @@ final class MemoryWindow {
       _put(spine, local, page);
       _keepLoose(spine, local);
     } else if (!covers(spine, local)) {
+      if (band) {
+        _put(spine, local, page);
+        return;
+      }
       if (!reserve) {
         _release([page]);
         return;
@@ -490,6 +540,8 @@ final class MemoryWindow {
     }
     _reserve.clear();
     _reserveParagraphs = 0;
+    _bandKeys.clear();
+    _band = null;
     _loose = null;
     _looseHeld = null;
     _release(all);
@@ -524,6 +576,7 @@ final class MemoryWindow {
                 : _keeps(spine, local));
         if (!keep) {
           _forgetReserve((spine, local));
+          _bandKeys.remove((spine, local));
           final gone = chapter.remove(local)!;
           _unref(gone);
           out.add(gone);

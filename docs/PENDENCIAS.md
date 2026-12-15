@@ -256,10 +256,15 @@ Paginação, janela e rolagem:
   (pontos de retomada a cada N páginas, guardados no índice).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
-  inteiro posto e as faixas são fatias dele (medições lineares). Acima,
-  ficam só as faixas da janela e cada faixa fora dela refaz o capítulo
-  inteiro (custo quadrático ao rolar). Mesma otimização: fluxo retomável no
-  meio do capítulo.
+  inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
+  paginação guarda só as faixas da janela; uma faixa pedida fora dela
+  refaz o capítulo inteiro e guarda uma faixa de até 2.000 parágrafos em
+  volta da pedida, pendendo ¾ para o sentido da rolagem (D2): rolar o
+  capítulo todo custa ~3× o layout com 4.000 parágrafos (antes 123×) e
+  cresce com N²/2.000 (8.000: ~6×). O sentido vem da pedida anterior no
+  mesmo capítulo; um salto para trás seguido de rolagem para a frente
+  começa com a faixa pendendo para trás. Correção de verdade: fluxo
+  retomável no meio do capítulo.
 - **Paginação (Task 12):** o fallback de `positionOf` (menor posição
   mostrada, sem nada em fluxo) quebra a ida e volta com uma linha mais alta
   que a página dentro de um float; as faixas por página são proporcionais a
