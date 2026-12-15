@@ -588,13 +588,17 @@ aqui se explica sozinho).
   mais, graças ao `FontLoadCache`).
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
-- Hifenizadores: um `build` que devolve `null` remonta a cada `lookup`; doc
-  comment órfão em `hyphenator_pool.dart` (~linha 21). Quando
-  `languages(spine)` falha sem ser fatal, a rede de segurança do `lookup`
-  monta a trie de forma síncrona no raiz (38–98 ms no de-1996), uma vez por
-  chave e processo: fere o orçamento do quadro num caminho raro (hoje só o
-  contador `syncBuilds` registra). Montar em `Isolate.run` também nesse
-  caminho, ou cair sem hifenização até o próximo `ensure`.
+- Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
+  `lookup` (fora do raiz; não acontece em produção, `_buildInIsolate` nunca
+  devolve `null`). O `lookup` não monta mais no raiz (Unreleased): uma chave sem
+  preparo dá `null`, e o `HyphenationContext` do paginador guarda esse
+  `null` para o livro inteiro e reporta `layout.hyphenationUnavailable` como
+  se o idioma não tivesse padrões. Nenhum caminho de produção chega lá (o
+  provedor prepara os idiomas do capítulo, lidos do próprio capítulo quando
+  o `languages` do worker falha), mas um layout novo que use `pool.lookup`
+  sem `ensure` sairia sem hifenizar até reabrir o livro; se aparecer um,
+  distinguir "sem padrões" de "ainda não pronto" no contexto e refazer o
+  capítulo quando a montagem chegar.
 - Lógica duplicada entre `RenderGalleyPage` e `RenderGalleyScrollSliver`
   (camadas do SP7, `_report`, contexto efetivo, chegada de imagem, fundo do
   tema mostrado, também no `_backgroundOf` da paginada): extrair um auxiliar
@@ -1183,12 +1187,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
   monta o texto e já há entrada, e subir a versão só para link candidato a
   chamada.
-- **`chapter` em `background` atrás da busca:** um pedido de capítulo em
-  `background` feito depois do início da busca vai para o fim da fila,
-  atrás de todos os `SearchRequest` (`_submitAll` só reordena na
-  inserção). A virada de página não sofre (`target` vem antes), mas o
-  layout ocioso espera a busca inteira. Documentar, ou inserir esses
-  pedidos à frente dos `SearchRequest`.
+- **`reading` em `background` atrás da busca:** o `chapter` em
+  `background` (layout ocioso) já entra à frente dos `SearchRequest`,
+  `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
+  `ReadingRequest` em `background` (texto do TTS fora do cache) continua
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
+  I2, que mexe no mesmo `_submit`.
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
