@@ -200,6 +200,10 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   DecodedImageCache? _images;
   PagePaintContext _ownerContext;
   List<PageOverlay> _overlays;
+
+  /// Os `repaint` ligados por [_listenOverlays], guardados para desligar
+  /// exatamente esses: o getter pode devolver um objeto novo a cada leitura.
+  List<Listenable> _repaints = const [];
   MarksPainter? _marks;
   double _dpr;
   PagePaintContext? _effective;
@@ -370,16 +374,18 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   }
 
   void _listenOverlays() {
-    for (final o in _overlays) {
-      o.repaint?.addListener(_overlaysChanged);
+    _repaints = [for (final o in _overlays) ?o.repaint];
+    for (final r in _repaints) {
+      r.addListener(_overlaysChanged);
     }
     _marks?.addListener(_overlaysChanged);
   }
 
   void _unlistenOverlays() {
-    for (final o in _overlays) {
-      o.repaint?.removeListener(_overlaysChanged);
+    for (final r in _repaints) {
+      r.removeListener(_overlaysChanged);
     }
+    _repaints = const [];
     _marks?.removeListener(_overlaysChanged);
   }
 

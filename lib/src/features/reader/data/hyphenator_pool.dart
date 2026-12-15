@@ -7,10 +7,12 @@ import '../../layout/domain/hyphenation.dart';
 /// processo.
 ///
 /// [ensure] prepara os idiomas antes do layout; [lookup] serve de
-/// `HyphenatorLookup`. Uma chave conhecida que não foi preparada é montada
-/// na hora (rede de segurança) e contada em [syncBuilds]. Uma chave cuja
-/// montagem falhou no [ensure] fica sem hifenizador ([lookup] devolve
-/// `null`, sem montar no quadro) até um [ensure] seguinte dar certo.
+/// `HyphenatorLookup` e nunca monta no isolate raiz (no alemão, 128–281 ms
+/// num quadro): uma chave conhecida que não foi preparada (ou cujo
+/// [ensure] ainda está pendente) dá `null`, pede a montagem fora do raiz e
+/// é contada em [syncBuilds]. Uma chave cuja montagem falhou fica sem
+/// hifenizador ([lookup] devolve `null`) até um [ensure] seguinte dar
+/// certo.
 final class HyphenatorPool {
   /// Cria o pool; [build] monta o hifenizador de uma chave de padrões e,
   /// por padrão, roda num isolate (`Isolate.run`).
@@ -23,7 +25,7 @@ final class HyphenatorPool {
 
   final Future<Hyphenator?> Function(String key) _build;
 
-  /// Cache do processo = o [HyphenationCatalog] (fonte única).
+  // Cache do processo = o [HyphenationCatalog] (fonte única).
 
   /// Montagens em andamento, para não duplicar pedidos concorrentes.
   final Map<String, Future<void>> _pending = {};
@@ -33,7 +35,8 @@ final class HyphenatorPool {
 
   int _syncBuilds = 0;
 
-  /// Quantas montagens síncronas (rede de segurança) este pool fez.
+  /// Quantos [lookup] acharam uma chave conhecida sem preparo (devolveram
+  /// `null` em vez de montar no raiz).
   int get syncBuilds => _syncBuilds;
 
   static Future<Hyphenator?> _buildInIsolate(String key) =>
@@ -64,9 +67,12 @@ final class HyphenatorPool {
     }
   }
 
-  /// Hifenizador para [tag], ou `null` sem padrões.
+  /// Hifenizador para [tag], ou `null` sem padrões, sem preparo ou com a
+  /// montagem falha.
   ///
-  /// Se a chave é conhecida mas ainda não montada, monta aqui mesmo.
+  /// Chave conhecida e ainda não montada: pede a montagem (a mesma do
+  /// [ensure] pendente, se houver) e devolve `null` — quem faz o layout
+  /// prepara antes com [ensure].
   Hyphenator? lookup(String tag) {
     final key = HyphenationCatalog.patternKeyOf(tag);
     if (key == null) return null;
@@ -74,7 +80,8 @@ final class HyphenatorPool {
     if (cached != null) return cached;
     if (_failed.contains(key)) return null;
     _syncBuilds++;
-    HyphenationCatalog.adopt(key, HyphenationCatalog.buildForKey(key));
-    return HyphenationCatalog.peek(key);
+    // O erro fica para quem esperar no ensure; aqui só cai em _failed.
+    (_pending[key] ??= _make(key)).ignore();
+    return null;
   }
 }

@@ -3,14 +3,18 @@
 /// page or side by side) or continuous scroll.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/page_transition.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_handles.dart';
@@ -122,18 +126,41 @@ class _GalleyReaderState extends State<GalleyReader>
     super.dispose();
   }
 
+  late ReaderEngine _engine;
+  PageStore? _pages;
+  StreamSubscription<void>? _pagesSub;
+
   void _listen(GalleyController c) {
     c.addListener(_onChange);
-    readerEngineOf(c).addListener(_onChange);
+    _engine = readerEngineOf(c)..addListener(_onEngine);
+    _subscribePages();
   }
 
   void _unlisten(GalleyController c) {
     c.removeListener(_onChange);
-    readerEngineOf(c).removeListener(_onChange);
+    _engine.removeListener(_onEngine);
+    unawaited(_pagesSub?.cancel());
+    _pagesSub = null;
+    _pages = null;
   }
 
-  /// O modo da vista na tela pode ter mudado (no meio do `build` de outro
-  /// widget, depois do quadro).
+  /// Os snapshots: o fundo da rolagem é o do snapshot da página atual, que
+  /// troca (tema novo) sem aviso do controller nem do engine.
+  void _subscribePages() {
+    final pages = _engine.pages;
+    if (identical(pages, _pages)) return;
+    unawaited(_pagesSub?.cancel());
+    _pages = pages;
+    _pagesSub = pages?.changes.listen((_) => _onChange());
+  }
+
+  void _onEngine() {
+    _subscribePages();
+    _onChange();
+  }
+
+  /// O modo da vista na tela, a sessão ou o fundo da rolagem podem ter
+  /// mudado (no meio do `build` de outro widget, depois do quadro).
   void _onChange() {
     if (!mounted) return;
     if (SchedulerBinding.instance.schedulerPhase ==
@@ -146,7 +173,27 @@ class _GalleyReaderState extends State<GalleyReader>
       });
       return;
     }
+    // Só o que o build lê: o modo mostrado, a sessão (as alças) e, na
+    // rolagem, o fundo da página atual. Um topo novo na rolagem não muda
+    // nenhum deles.
+    if (_token() == _built) return;
     setState(() {});
+  }
+
+  Object? _built;
+
+  (ReadingMode, ReaderSession?, int?) _token() {
+    final engine = _engine;
+    final mode = _shownMode(engine);
+    int? background;
+    if (mode == ReadingMode.scroll) {
+      final key = engine.session?.currentPage;
+      final own = key == null
+          ? null
+          : engine.pages?.snapshotOf(key)?.paintContext;
+      background = (own ?? engine.paintContext).fallbackBackground;
+    }
+    return (mode, engine.session, background);
   }
 
   /// O modo da vista na tela: o da geração mostrada, que só troca quando a
@@ -165,6 +212,7 @@ class _GalleyReaderState extends State<GalleyReader>
         widget.selectionColor ??
         DefaultSelectionStyle.of(context).selectionColor ??
         _fallbackSelectionColor;
+    _built = _token();
     final engine = readerEngineOf(widget.controller)
       ..selectionColor = color.toARGB32()
       ..enableSelection = widget.enableSelection;
@@ -206,7 +254,10 @@ class _GalleyReaderState extends State<GalleyReader>
     final on = widget.enableSelection;
     return SelectionHandles(
       gestures: _selection,
+      // O controller: `layoutPending` (repaginação) esconde as alças, e o
+      // leitor só reconstrói quando muda o que o build lê.
       listenable: Listenable.merge([
+        if (!readerControllerDisposed(widget.controller)) widget.controller,
         _selection,
         ?session?.selection,
         ?session?.geometryChanges,

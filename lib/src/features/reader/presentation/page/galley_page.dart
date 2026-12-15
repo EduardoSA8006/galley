@@ -751,6 +751,10 @@ final class RenderGalleyPage extends RenderBox {
   DecodedImageCache _images;
   PagePaintContext _ownerContext;
   List<PageOverlay> _overlays;
+
+  /// Os `repaint` ligados por [_listenOverlays], guardados para desligar
+  /// exatamente esses: o getter pode devolver um objeto novo a cada leitura.
+  List<Listenable> _repaints = const [];
   MarksPainter? _marks;
   double _dpr;
   StreamSubscription<String>? _arrivals;
@@ -898,16 +902,18 @@ final class RenderGalleyPage extends RenderBox {
   }
 
   void _listenOverlays() {
-    for (final o in _overlays) {
-      o.repaint?.addListener(markNeedsPaint);
+    _repaints = [for (final o in _overlays) ?o.repaint];
+    for (final r in _repaints) {
+      r.addListener(markNeedsPaint);
     }
     _marks?.addListener(markNeedsPaint);
   }
 
   void _unlistenOverlays() {
-    for (final o in _overlays) {
-      o.repaint?.removeListener(markNeedsPaint);
+    for (final r in _repaints) {
+      r.removeListener(markNeedsPaint);
     }
+    _repaints = const [];
     _marks?.removeListener(markNeedsPaint);
   }
 

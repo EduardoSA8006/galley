@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
@@ -23,7 +24,7 @@ import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart'
-    show wordRangeAtPoint;
+    show rectsForRange, wordRangeAtPoint;
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show ChapterPriority, ChapterSource, NoteFragment;
@@ -1829,7 +1830,7 @@ final class ReaderSession {
       _focus(_anchor, _wantOf(mountedPages));
       return;
     }
-    final view = _viewKeys(key);
+    var view = _viewKeys(key);
     var target = request.base != null && request.delta == 0
         ? request.base!
         : _positionOf(key);
@@ -1848,6 +1849,17 @@ final class ReaderSession {
       _mount(target: [key]);
       _startRepaginating();
       return;
+    }
+    // Rolagem (#42): as outras faixas que ficam na tela depois do salto (a
+    // de baixo, com a linha de destino abaixo do topo da faixa; as de um
+    // capítulo curto; as de cima, com a rolagem parada no fim do livro)
+    // entram na vista pedida: são montadas como urgentes e a troca espera
+    // as snapshots delas, como a do par lado a lado. Montadas só depois,
+    // chegariam uma fatia depois do quadro que mostra o salto (ou mais,
+    // com outro capítulo ainda por carregar), e a tela ficaria em branco
+    // nelas nesses quadros.
+    if (_paginator.config.mode == ReadingMode.scroll) {
+      view = _scrollView(key, target);
     }
     // Só a vista pedida: as vizinhas dela vêm depois da troca (uma vizinha
     // cujo capítulo espera o worker não atrasa a página pedida).
@@ -1897,6 +1909,78 @@ final class ReaderSession {
       _emitPageChanged(request.origin!);
     }
     request.complete(changed);
+  }
+
+  /// Rolagem: as faixas na tela depois do salto para [target], na faixa
+  /// [key], em ordem de leitura. Segue a `GalleyScrollView`: o topo da tela
+  /// vai ao topo da faixa quando [target] vem antes de todo o conteúdo dela
+  /// (o `_leads` da vista: o começo da seção, ou um elemento no vão entre
+  /// duas faixas) e, fora disso, à linha de [target]; a rolagem para no fim
+  /// do livro. A tela tem a altura de uma faixa inteira. Sem a linha (a
+  /// página ainda não montada, ou um nó de elemento), conta com ela em
+  /// qualquer ponto da faixa: pode sobrar faixa montada fora da tela, nunca
+  /// faltar. Para numa faixa ainda fora do índice (`_Move.unknown`).
+  List<PageKey> _scrollView(PageKey key, DocumentPosition target) {
+    final global = _globalOf(key);
+    if (global == null) return [key];
+    double height(PageKey k) =>
+        _paginator.scrollStripHeightOf(_globalOf(k) ?? global);
+    final screen = _paginator.config.pageHeight;
+    // Onde o topo da tela pode cair, a partir do topo de [key]: [lo, hi].
+    double lo = 0;
+    var hi = 0.0;
+    final leads =
+        target.spineIndex != key.spine ||
+        target < _paginator.positionOf(global);
+    if (!leads) {
+      final page =
+          _pages.snapshotOf(key)?.content ?? _paginator.pageIfReady(global);
+      final rects = page == null
+          ? null
+          : rectsForRange(
+              page,
+              target,
+              DocumentPosition(
+                target.spineIndex,
+                target.node,
+                target.offset + 1,
+              ),
+            );
+      if (rects == null || rects.isEmpty) {
+        hi = height(key);
+      } else {
+        lo = hi = rects.map((r) => r.top).reduce(math.min);
+      }
+    }
+    final keys = [key];
+    var bottom = height(key);
+    var at = key;
+    var end = false;
+    while (bottom < hi + screen) {
+      final (move, next) = _move(at, 1);
+      if (move != _Move.ok) {
+        end = move == _Move.edge;
+        break;
+      }
+      keys.add(next!);
+      bottom += height(next);
+      at = next;
+    }
+    // A rolagem para no fim do livro: o topo da tela não passa de
+    // `bottom - screen`, e as faixas de cima de [key] entram.
+    if (end) {
+      final floor = math.min(lo, bottom - screen);
+      var top = 0.0;
+      at = key;
+      while (top > floor) {
+        final (move, previous) = _move(at, -1);
+        if (move != _Move.ok) break;
+        keys.insert(0, previous!);
+        top -= height(previous);
+        at = previous;
+      }
+    }
+    return keys;
   }
 
   /// A vista de destino de [request]: a da base (ou da página na tela) e
@@ -2014,12 +2098,13 @@ final class ReaderSession {
   void _refreshView() {
     final current = _current!;
     // Rolagem: a vista são as faixas que [focusScroll] informou como
-    // visíveis (podem ser duas, num topo no meio da faixa). Reduzi-la a
-    // [current] rebaixaria a de baixo a vizinha ociosa, que não é montada
-    // enquanto há quadro pedido: o resto da tela ficaria em branco (#42).
+    // visíveis (podem ser duas, num topo no meio da faixa) ou as que o salto
+    // calculou (com a rolagem parada no fim do livro, faixas acima de
+    // [current]). Reduzi-la a [current] rebaixaria as outras a vizinhas
+    // ociosas, que não são montadas enquanto há quadro pedido: o resto da
+    // tela ficaria em branco (#42).
     if (_paginator.config.mode == ReadingMode.scroll &&
-        _view.isNotEmpty &&
-        _view.first == current) {
+        _view.contains(current)) {
       _refreshNeighbors();
       return;
     }
@@ -2031,7 +2116,7 @@ final class ReaderSession {
   void _refreshNeighbors() {
     final current = _current;
     if (current == null || current.generation != _generation) return;
-    final previous = _move(current, -1);
+    final previous = _move(_view.isEmpty ? current : _view.first, -1);
     final next = _move(_view.isEmpty ? current : _view.last, 1);
     _previousView = previous.$1 == _Move.ok
         ? (_viewKeys(previous.$2!) ?? [previous.$2!])

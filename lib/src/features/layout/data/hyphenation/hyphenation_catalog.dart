@@ -3,6 +3,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show ZLibDecoder;
 
 import 'package:meta/meta.dart';
 
@@ -13,6 +14,16 @@ import 'package:galley/src/features/layout/data/hyphenation/hyph_fr.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyph_pt.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenator.dart';
 import 'package:galley/src/features/layout/domain/hyphenation.dart';
+
+/// Bytes de um `.tex` embutido em deflate cru (`kHyph<Idioma>Deflate`, um
+/// byte por unidade de código; ver ORIGEM.md).
+List<int> inflatePatternBytes(String deflate) =>
+    ZLibDecoder(raw: true).convert(deflate.codeUnits);
+
+/// Texto de um `.tex` embutido em deflate cru: inflado e decodificado em
+/// UTF-8. Custa ~2 ms no alemão (o maior); roda uma vez por idioma, na
+/// montagem ([HyphenationCatalog.buildForKey]), em geral num isolate.
+String patternText(String deflate) => utf8.decode(inflatePatternBytes(deflate));
 
 /// Hifenizadores dos padrões embutidos; [forLanguage] serve de
 /// [HyphenatorLookup] para o layout.
@@ -62,27 +73,27 @@ abstract final class HyphenationCatalog {
   /// cache; pode rodar em qualquer isolate.
   static Hyphenator buildForKey(String key) => switch (key) {
     'pt' => LiangHyphenator.fromTex(
-      utf8.decode(kHyphPtUtf8.codeUnits),
+      patternText(kHyphPtDeflate),
       leftMin: kHyphPtLeftMin,
       rightMin: kHyphPtRightMin,
     ),
     'en-us' => LiangHyphenator.fromTex(
-      utf8.decode(kHyphEnUsUtf8.codeUnits),
+      patternText(kHyphEnUsDeflate),
       leftMin: kHyphEnUsLeftMin,
       rightMin: kHyphEnUsRightMin,
     ),
     'es' => LiangHyphenator.fromTex(
-      utf8.decode(kHyphEsUtf8.codeUnits),
+      patternText(kHyphEsDeflate),
       leftMin: kHyphEsLeftMin,
       rightMin: kHyphEsRightMin,
     ),
     'fr' => LiangHyphenator.fromTex(
-      utf8.decode(kHyphFrUtf8.codeUnits),
+      patternText(kHyphFrDeflate),
       leftMin: kHyphFrLeftMin,
       rightMin: kHyphFrRightMin,
     ),
     _ => LiangHyphenator.fromTex(
-      utf8.decode(kHyphDe1996Utf8.codeUnits),
+      patternText(kHyphDe1996Deflate),
       leftMin: kHyphDe1996LeftMin,
       rightMin: kHyphDe1996RightMin,
     ),

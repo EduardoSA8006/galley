@@ -29,6 +29,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import '../../../support/controller_harness.dart';
 import '../../../support/paint_fixture.dart' show Pixels;
 import '../../../support/memory_probe.dart' show pngHeader;
+import '../../../support/overlay_listeners.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -87,12 +88,14 @@ Future<EpubBook> _book(
 
 /// Abre [book] na vista de rolagem. Com [urgentOnly], só fatias urgentes
 /// (o ocioso não pagina o resto do livro); senão, até não haver trabalho.
+/// [atReady] roda no `ReaderReady` (só com [urgentOnly]), antes dos quadros.
 Future<ControllerHarness> _open(
   WidgetTester tester,
   EpubBook book, {
   DocumentPosition? at,
   List<PageOverlay> overlays = const [],
   bool urgentOnly = false,
+  void Function(ControllerHarness h)? atReady,
 }) async {
   final h = ControllerHarness(
     layout: const GalleyLayout(mode: ReadingMode.scroll),
@@ -106,6 +109,7 @@ Future<ControllerHarness> _open(
       await h.driver.urgentOnly();
     }
     await f;
+    atReady?.call(h);
     await _frames(tester, h, urgentOnly: true);
   } else {
     await h.openReady(book, at: at);
@@ -428,6 +432,55 @@ void main() {
     await tester.pump();
     expect(overlay.calls, isEmpty);
     await _close(tester, h);
+  });
+
+  testWidgets('repaint que devolve um Listenable novo a cada leitura: '
+      'trocar e desmontar não deixam ouvinte pendurado', (tester) async {
+    final book = await _book(tester);
+    final a = CountingOverlay(fresh: true);
+    final b = CountingOverlay(fresh: true);
+    final h = await _open(tester, book, overlays: [a]);
+    // Controle: ligou um ouvinte e ele repinta a camada.
+    expect(a.ledger.live, 1);
+    final before = a.paints;
+    a.ledger.notify();
+    await tester.pump();
+    expect(a.paints, greaterThan(before));
+    await tester.pumpWidget(_host(h, overlays: [b]));
+    expect(a.ledger.live, 0);
+    expect(b.ledger.live, 1);
+    await _close(tester, h);
+    expect(b.ledger.live, 0);
+  });
+
+  testWidgets('repaint estável continua repintando; trocar a camada religa '
+      'na nova e solta a antiga', (tester) async {
+    final book = await _book(tester);
+    final a = CountingOverlay(fresh: false);
+    final b = CountingOverlay(fresh: false);
+    final h = await _open(tester, book, overlays: [a]);
+    expect(a.ledger.live, 1);
+    for (var i = 0; i < 2; i++) {
+      final before = a.paints;
+      a.ledger.notify();
+      await tester.pump();
+      expect(a.paints, greaterThan(before));
+    }
+    await tester.pumpWidget(_host(h, overlays: [b]));
+    await tester.pump();
+    expect(a.ledger.live, 0);
+    expect(b.ledger.live, 1);
+    final paintsA = a.paints;
+    final paintsB = b.paints;
+    a.ledger.notify();
+    await tester.pump();
+    expect(b.paints, paintsB, reason: 'a antiga não repinta mais');
+    b.ledger.notify();
+    await tester.pump();
+    expect(b.paints, greaterThan(paintsB));
+    expect(a.paints, paintsA);
+    await _close(tester, h);
+    expect(b.ledger.live, 0);
   });
 
   testWidgets('camada por baixo do texto aparece sobre o fundo: o fundo é '
@@ -994,9 +1047,23 @@ void main() {
       final at = DocumentPosition(2, s.node, s.offset + 5);
       await _close(tester, p0);
 
-      final h = await _open(tester, book, at: at, urgentOnly: true);
+      // Controle no `ReaderReady`, antes dos quadros. Depois dele, a vista
+      // (600 px de altura, faixas de 624) informa só a faixa do salto, e
+      // não a de baixo que o salto esperou (#42); o `_focus` com outras
+      // páginas rearma o `step` do agendador, que em fatia urgente adianta
+      // o resto do livro e deixa o capítulo 1 exato.
+      final h = await _open(
+        tester,
+        book,
+        at: at,
+        urgentOnly: true,
+        atReady: (h) => expect(
+          _paginator(h).index.isComplete(1),
+          isFalse,
+          reason: 'capítulo 1 estimado',
+        ),
+      );
       final p = _paginator(h);
-      expect(p.index.isComplete(1), isFalse, reason: 'capítulo 1 estimado');
       // O resto do livro pagina: os capítulos acima ficam exatos (correção
       // acima da viewport, relayout sem gesto).
       await _frames(tester, h);
@@ -1605,6 +1672,169 @@ void main() {
       expect(h.settles.single.position, target);
       expect(h.state.resumePosition, target);
       expect(h.showing(target), isTrue);
+      await _close(tester, h);
+    });
+  });
+
+  group('faixa de baixo depois de um salto (#42)', () {
+    RenderGalleyScrollSliver sliver(WidgetTester tester) =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+    /// Salta para [target] quadro a quadro e conta, desde o primeiro
+    /// quadro que mostra a faixa [key], os quadros com uma faixa visível
+    /// sem snapshot (fundo em branco).
+    Future<int> blankFrames(
+      WidgetTester tester,
+      ControllerHarness h,
+      DocumentPosition target,
+      PageKey key,
+    ) async {
+      var done = false;
+      final f = h.controller.goTo(target).whenComplete(() => done = true);
+      var blank = 0;
+      var shown = 0;
+      var complete = false;
+      // Cada volta: um quadro (o que ele pintou é conferido logo depois
+      // dele) e a fatia urgente que o `SchedulerFrameDriver` roda depois
+      // do quadro. O ocioso não roda, como com o app animando. Até o salto
+      // terminar e um quadro mostrar [key] com todas as faixas.
+      for (var i = 0; i < 400 && !(done && complete); i++) {
+        await tester.pump();
+        final visible = sliver(tester).visibleStrips;
+        complete = false;
+        if (visible.contains(key)) {
+          shown++;
+          complete = visible.every(
+            (k) => h.engine.pages!.snapshotOf(k) != null,
+          );
+          if (!complete) blank++;
+        }
+        await h.driver.urgentUpTo(1);
+      }
+      await f;
+      expect(complete, isTrue, reason: 'o salto chegou a $key');
+      expect(shown, greaterThan(0));
+      return blank;
+    }
+
+    /// Uma posição no meio da faixa [local] do capítulo 1 (entre o começo
+    /// dela e o da seguinte): a linha fica no topo e a faixa de baixo
+    /// aparece embaixo.
+    DocumentPosition middleOf(ControllerHarness h, int local) {
+      final p = _paginator(h);
+      final first = p.index.firstPageOfChapter(1);
+      final a = p.positionOf(first + local);
+      final b = p.positionOf(first + local + 1);
+      // O capítulo é um parágrafo só (um nó de texto).
+      expect(b.node, a.node);
+      return DocumentPosition(1, a.node, (a.offset + b.offset) ~/ 2);
+    }
+
+    testWidgets('salto para o meio da seção: 0 quadros com a faixa de baixo '
+        'em branco', (tester) async {
+      final book = await _book(tester, lines: 300);
+      final h = await _open(tester, book);
+      final g = _gen(h);
+      final target = middleOf(h, 5);
+      final key = PageKey(1, 5, g);
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: o topo caiu no meio da faixa, e a de baixo está na tela.
+      expect(sliver(tester).visibleStrips, [key, PageKey(1, 6, g)]);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto perto do fim da seção: 0 quadros com a 1ª faixa do '
+        'capítulo seguinte em branco', (tester) async {
+      final book = await _book(tester, lines: 300);
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      final last = p.index.pageCountOf(1) - 1;
+      final s = p.positionOf(p.index.firstPageOfChapter(1) + last);
+      final target = DocumentPosition(1, s.node, s.offset + 3);
+      final key = PageKey(1, last, g);
+      expect(await blankFrames(tester, h, target, key), 0);
+      expect(sliver(tester).visibleStrips, [key, PageKey(2, 0, g)]);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto para o começo da seção: uma faixa na tela, 0 quadros '
+        'em branco', (tester) async {
+      final book = await _book(tester, lines: 300);
+      final h = await _open(tester, book);
+      final g = _gen(h);
+      final key = PageKey(1, 0, g);
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      expect(await blankFrames(tester, h, target, key), 0);
+      expect(sliver(tester).visibleStrips, [key]);
+      // Custo zero: a faixa seguinte, fora da tela, não foi montada como
+      // urgente nem esperada (só o ocioso a montaria, e ele não rodou).
+      expect(h.engine.pages!.snapshotOf(PageKey(1, 1, g)), isNull);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto para o começo de um capítulo curto: 0 quadros com as '
+        'faixas de baixo em branco', (tester) async {
+      // O capítulo 1 cabe numa faixa mais baixa que a tela: as faixas do
+      // capítulo 2 aparecem embaixo dela.
+      final book = await _book(
+        tester,
+        body: (i) => '<p>${wordsForLines(i == 1 ? 8 : 300)}</p>',
+      );
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      expect(p.index.pageCountOf(1), 1);
+      final key = PageKey(1, 0, g);
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: a faixa do capítulo curto e a 1ª do seguinte na tela.
+      expect(sliver(tester).visibleStrips, [key, PageKey(2, 0, g)]);
+      await _close(tester, h);
+    });
+
+    testWidgets('livro mais baixo que a tela: salto para o 2º capítulo, 0 '
+        'quadros em branco', (tester) async {
+      // Três capítulos curtos: o livro inteiro cabe na tela, a rolagem não
+      // sai do topo e todas as faixas aparecem, a de cima do destino
+      // inclusive.
+      final book = await _book(
+        tester,
+        body: (i) => '<p>${wordsForLines(6)}</p>',
+      );
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      for (var c = 0; c < 3; c++) {
+        expect(p.index.pageCountOf(c), 1);
+      }
+      final key = PageKey(1, 0, g);
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: as três faixas na tela.
+      expect(sliver(tester).visibleStrips, [
+        PageKey(0, 0, g),
+        key,
+        PageKey(2, 0, g),
+      ]);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto para a última faixa do livro: 0 quadros com as faixas '
+        'de cima em branco', (tester) async {
+      // A rolagem para no fim do livro: a última faixa (mais baixa que a
+      // tela) fica embaixo, e a de cima dela entra na tela.
+      final book = await _book(tester, lines: 300);
+      final h = await _open(tester, book);
+      final p = _paginator(h);
+      final g = _gen(h);
+      final last = p.index.pageCountOf(2) - 1;
+      final s = p.positionOf(p.index.firstPageOfChapter(2) + last);
+      final target = DocumentPosition(2, s.node, s.offset + 3);
+      final key = PageKey(2, last, g);
+      expect(await blankFrames(tester, h, target, key), 0);
+      // Controle: a de cima entrou na tela.
+      expect(sliver(tester).visibleStrips, [PageKey(2, last - 1, g), key]);
       await _close(tester, h);
     });
   });

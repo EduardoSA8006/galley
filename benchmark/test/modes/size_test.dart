@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:galley_benchmark/src/bencher.dart';
+import 'package:galley_benchmark/src/modes/orchestration.dart';
 import 'package:galley_benchmark/src/modes/size.dart';
 import 'package:test/test.dart';
 
@@ -17,9 +19,10 @@ void main() {
       expect(sizeDelta(apk('a', 1500), apk('b', 1000)), 500);
     });
 
-    test('2.097.152 passa e 2.097.153 reprova', () {
-      expect(sizeWithinBudget(2097152), isTrue);
-      expect(sizeWithinBudget(2097153), isFalse);
+    test('teto de 3,5 MiB: 3.670.016 passa e 3.670.017 reprova', () {
+      expect(sizeBudgetBytes, 3670016);
+      expect(sizeWithinBudget(3670016), isTrue);
+      expect(sizeWithinBudget(3670017), isFalse);
       expect(sizeWithinBudget(0), isTrue);
     });
 
@@ -29,11 +32,81 @@ void main() {
     });
   });
 
-  test('sizeBmf grava size-bytes em size/galley-delta-arm64', () {
-    expect(sizeBmf(1234), {
-      'size/galley-delta-arm64': {
-        'size-bytes': {'value': 1234.0},
-      },
+  group('elfSectionSizes e codeBytes', () {
+    test('lê o tamanho das seções pelo nome (ELF64 little-endian)', () {
+      final elf = _elf64({'.text': 3000, '.rodata': 1200, '.dynsym': 48});
+      expect(elfSectionSizes(elf), {
+        '': 0,
+        '.text': 3000,
+        '.rodata': 1200,
+        '.dynsym': 48,
+        '.shstrtab': _shstrtab(['.text', '.rodata', '.dynsym']).length,
+      });
+      expect(codeBytes(elf), 4200);
+    });
+
+    test('o preenchimento de alinhamento não conta (só sh_size)', () {
+      // Mesmo conteúdo, arquivo maior: o delta de conteúdo não muda.
+      final small = _elf64({'.text': 100, '.rodata': 50}, padding: 0);
+      final padded = _elf64({'.text': 100, '.rodata': 50}, padding: 65536);
+      expect(padded.length, greaterThan(small.length + 65000));
+      expect(codeBytes(padded), codeBytes(small));
+    });
+
+    test('sem .text ou .rodata: MeasurementFailure', () {
+      expect(
+        () => codeBytes(_elf64({'.text': 10})),
+        throwsA(isA<MeasurementFailure>()),
+      );
+    });
+
+    test('não ELF, ELF32 ou big-endian: MeasurementFailure', () {
+      expect(
+        () => elfSectionSizes(Uint8List.fromList(List.filled(80, 0))),
+        throwsA(isA<MeasurementFailure>()),
+      );
+      final elf32 = _elf64({'.text': 1})..[4] = 1;
+      expect(() => elfSectionSizes(elf32), throwsA(isA<MeasurementFailure>()));
+      final be = _elf64({'.text': 1})..[5] = 2;
+      expect(() => elfSectionSizes(be), throwsA(isA<MeasurementFailure>()));
+    });
+
+    test('cabeçalho de seções fora do arquivo: MeasurementFailure', () {
+      final elf = _elf64({'.text': 1});
+      final cut = Uint8List.sublistView(elf, 0, elf.length - 10);
+      expect(() => elfSectionSizes(cut), throwsA(isA<MeasurementFailure>()));
+    });
+
+    test('nome de seção fora da .shstrtab: MeasurementFailure', () {
+      final elf = _elf64({'.text': 1});
+      final data = ByteData.sublistView(elf);
+      final shoff = data.getUint64(0x28, Endian.little);
+      // sh_name da seção 1 apontando além do fim da .shstrtab.
+      data.setUint32(shoff + 64, 0x7FFFFFFF, Endian.little);
+      expect(() => elfSectionSizes(elf), throwsA(isA<MeasurementFailure>()));
+    });
+  });
+
+  group('sizeBmf', () {
+    test('conteúdo do libapp.so (gate), APK e brotli (informativos)', () {
+      expect(sizeBmf(code: 1234, apk: 65536, brotli: 400), {
+        'size/galley-libapp-arm64': {
+          'size-bytes': {'value': 1234.0},
+        },
+        'size/galley-delta-arm64': {
+          'size-bytes': {'value': 65536.0},
+        },
+        'size/galley-download-brotli-arm64': {
+          'size-bytes': {'value': 400.0},
+        },
+      });
+    });
+
+    test('sem brotli, a medida fica de fora', () {
+      expect(sizeBmf(code: 1, apk: 2).keys, [
+        'size/galley-libapp-arm64',
+        'size/galley-delta-arm64',
+      ]);
     });
   });
 
@@ -204,4 +277,58 @@ void main() {
       expect(r.message, contains('bencher'));
     });
   });
+}
+
+/// `.shstrtab` com um nulo inicial e os [names] terminados em nulo.
+List<int> _shstrtab(List<String> names) => [
+  0,
+  for (final n in [...names, '.shstrtab']) ...[...n.codeUnits, 0],
+];
+
+/// ELF64 little-endian mínimo: cabeçalho, [padding] bytes de enchimento,
+/// as seções de [sections] (nome → tamanho, conteúdo zerado), o
+/// `.shstrtab` e, no fim, a tabela de cabeçalhos de seção (a nula, as de
+/// [sections] e a `.shstrtab`).
+Uint8List _elf64(Map<String, int> sections, {int padding = 0}) {
+  final names = sections.keys.toList();
+  final strtab = _shstrtab(names);
+  final body = BytesBuilder()
+    ..add(List.filled(64, 0))
+    ..add(List.filled(padding, 0));
+  final offsets = <int>[];
+  for (final size in sections.values) {
+    offsets.add(body.length);
+    body.add(List.filled(size, 0));
+  }
+  final strtabOffset = body.length;
+  body.add(strtab);
+  final shoff = body.length;
+  final count = names.length + 2;
+  final bytes = Uint8List(shoff + 64 * count)
+    ..setRange(0, shoff, body.takeBytes());
+  final data = ByteData.sublistView(bytes);
+  bytes.setRange(0, 4, [0x7F, 0x45, 0x4C, 0x46]);
+  bytes[4] = 2; // ELFCLASS64
+  bytes[5] = 1; // little-endian
+  bytes[6] = 1;
+  data
+    ..setUint64(0x28, shoff, Endian.little)
+    ..setUint16(0x3A, 64, Endian.little)
+    ..setUint16(0x3C, count, Endian.little)
+    ..setUint16(0x3E, count - 1, Endian.little);
+  void header(int index, int nameOffset, int offset, int size) {
+    final at = shoff + 64 * index;
+    data
+      ..setUint32(at, nameOffset, Endian.little)
+      ..setUint64(at + 0x18, offset, Endian.little)
+      ..setUint64(at + 0x20, size, Endian.little);
+  }
+
+  var nameOffset = 1;
+  for (var i = 0; i < names.length; i++) {
+    header(i + 1, nameOffset, offsets[i], sections[names[i]]!);
+    nameOffset += names[i].length + 1;
+  }
+  header(count - 1, nameOffset, strtabOffset, strtab.length);
+  return bytes;
 }
