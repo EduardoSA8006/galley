@@ -81,13 +81,34 @@ void main() {
       };
       all.add(_h('h$i', a, b));
     }
-    // Razão entre 625 e 5.000 marcações (antes: teto de 50 ms numa
-    // execução só, que falhava com a CPU disputada).
-    final eighth = all.sublist(0, 625);
+    // Razão entre 10.000 e 80.000 marcações (antes: teto de 50 ms numa
+    // execução só, que falhava com a CPU disputada). Tamanhos maiores que
+    // os da checagem acima para o termo da razão (4 × 8 × t(10.000), na
+    // ordem de 150 ms) dominar o piso de 20 ms; com 625/5.000, t(625) ≈ 1 ms
+    // e o piso de 100 ms dominava: um quadrático de ~60 ms passava. Folga 4
+    // e melhor de 5: a ordenação é n log n e, com dezenas de milhares de
+    // entradas, a cache e o GC levam o linear a 14–26× sob carga (load ~15).
+    // Ainda reprova um termo quadrático que, com 80.000, passe de ~1× o
+    // custo linear (com 5.000, 1/256 disso). Gerador próprio: não mexe na
+    // sequência de `r` das janelas.
+    final g = Random(11);
+    final many = <Highlight>[
+      for (var i = 0; i < 80000; i++)
+        () {
+          final spine = g.nextInt(3);
+          final a = DocumentPosition(spine, g.nextInt(400), g.nextInt(50));
+          final b = DocumentPosition(spine, g.nextInt(400), g.nextInt(50));
+          return _h('m$i', a, b);
+        }(),
+    ];
+    final sizes = {10000: many.sublist(0, 10000), 80000: many};
     expectScalesLinearly(
-      (n) => HighlightIndex(n == 5000 ? all : eighth),
-      small: 625,
-      big: 5000,
+      (n) => HighlightIndex(sizes[n]!),
+      small: 10000,
+      big: 80000,
+      slack: 4,
+      floor: const Duration(milliseconds: 20),
+      runs: 5,
     );
     final index = HighlightIndex(all);
 

@@ -239,44 +239,55 @@ void main() {
       'aspas simples sem fechar': "<img a='b c=\"d ",
     };
     for (final entry in malformed.entries) {
-      test('64 KiB malformado (${entry.key}) em tempo linear', () {
+      test('malformado (${entry.key}) em tempo linear, 128 KiB e 1 MiB', () {
         final unit = entry.value;
         final pages = {
-          for (final kib in const [8, 64])
+          for (final kib in const [128, 1024])
             kib: '<html><body>${unit * (kib * 1024 ~/ unit.length)}',
         };
         expectScalesLinearly(
           (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
-          small: 8,
-          big: 64,
+          small: 128,
+          big: 1024,
+          floor: _floor,
         );
       });
     }
 
-    test('64 KiB malformado (body sem >) em tempo linear', () {
+    test('malformado (body sem >) em tempo linear, 128 KiB e 1 MiB', () {
       final pages = {
-        for (final kib in const [8, 64])
+        for (final kib in const [128, 1024])
           kib: '<html>${'<body a ' * (kib * 1024 ~/ 8)}',
       };
       expectScalesLinearly(
         (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
-        small: 8,
-        big: 64,
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
     });
 
-    test('64 KiB de nome de tag e de atributo em tempo linear', () {
-      final names = {8: 'a' * (8 * 1024), 64: 'a' * (64 * 1024)};
+    test('nome de tag e de atributo de 128 KiB e 1 MiB em tempo linear', () {
+      final names = {128: 'a' * (128 * 1024), 1024: 'a' * (1024 * 1024)};
       expectScalesLinearly(
         (kib) => scanCoverPage('<body><img ${names[kib]}>', pagePath: _page),
-        small: 8,
-        big: 64,
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
       expectScalesLinearly(
         (kib) => scanCoverPage('<body><a${names[kib]} x', pagePath: _page),
-        small: 8,
-        big: 64,
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
     });
   });
 }
+
+/// Piso das guardas de tempo deste arquivo. A razão é entre 128 KiB e
+/// 1 MiB, acima do teto de leitura da página de capa (64 KiB), só para a
+/// medida: assim t(128 KiB) fica na ordem do piso de 20 ms; com 8 e 64 KiB
+/// o piso padrão de 100 ms dominava o limite e um quadrático de ~100 ms
+/// passava.
+const Duration _floor = Duration(milliseconds: 20);

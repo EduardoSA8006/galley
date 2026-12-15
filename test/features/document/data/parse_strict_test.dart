@@ -486,10 +486,15 @@ void main() {
       final sources = {10000: build(10000), 80000: build(80000)};
       expect(sources[80000]!.length, greaterThan(1024 * 1024));
       late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
       expectScalesLinearly(
         (n) => doc = _parse(sources[n]!),
         small: 10000,
         big: 80000,
+        slack: 3,
+        runs: 5,
       );
       expect(doc.recovered, isFalse);
       final ns = doc.tree.names.namespaceIdOf('urn:0');
@@ -511,10 +516,15 @@ void main() {
       final sources = {15000: build(15000), 120000: build(120000)};
       expect(sources[120000]!.length, greaterThan(1024 * 1024));
       late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
       expectScalesLinearly(
         (n) => doc = _parse(sources[n]!),
         small: 15000,
         big: 120000,
+        slack: 3,
+        runs: 5,
       );
       expect(doc.recovered, isFalse);
       final ns = doc.tree.names.namespaceIdOf('urn:0');

@@ -99,8 +99,8 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
   pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
   quisermos a série no Bencher (Task 18).
-- **`render/search-book` sem latência do salto:** desde a 0.2.3 cada
-  `goToSpine` da busca só sai depois que o anterior completa (antes o
+- **`render/search-book` sem latência do salto:** desde a otimização
+  (Unreleased) cada `goToSpine` da busca só sai depois que o anterior completa (antes o
   seguinte rebaixava o pedido a `background` e `target-during-first-search`
   dava 0 conforme a carga; degrau nas séries `target-*`). `max-target-wait`
   só vê pedidos que continuam `target`: falta uma métrica do `goToSpine`
@@ -209,8 +209,8 @@ Reserva do `restyle` (defeito interno):
 ## SP5 — Layout
 
 - **Layout de listas aninhadas quadrático na profundidade** (achado da
-  otimização 0.2.3, J9): o laço do `FlowLayouter.step` custa 2,9 / 9,7 /
-  29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
+  otimização, Unreleased, J9): o laço do `FlowLayouter.step` custa 2,9 /
+  9,7 / 29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
   (fator 3–4 por dobra; parse, cascata e `boxes()` ficam lineares). O
   teste de `block_layout_test` que se dizia "marcadores em tempo linear"
   virou "1.000 listas aninhadas ... quadrático na profundidade
@@ -962,8 +962,10 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   20 s do `recovery_test`, `table_layout` "grade grande" (5 s),
   `head_test` e `document_queries_test`. Migrar para o helper se algum
   oscilar. A razão só reprova um termo quadrático que, no tamanho grande,
-  passe de ~2× o custo linear (com o piso de 100 ms, nos testes de poucos
-  ms, só acima de ~100 ms).
+  passe de ~2× o custo linear (~3× nos de xmlns, com folga 3 pelo GC; ~1×
+  nas marcações, com folga 4: ordenação n log n e cache dão 14–26× ao
+  linear sob carga). Os tamanhos ficam grandes o bastante para t(pequeno)
+  não sumir sob o piso (100 ms; 20 ms na capa e nas marcações).
 - Repetições de `document/parse-spine-hm-notes-epub2` e
   `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
@@ -1711,11 +1713,12 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
-  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
-  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
-  desempenho sem número) quando houver números; até lá, ou medir ou trocar
-  por texto que não afirme desempenho.
+- **`description` do `pubspec.yaml` diz "fast, lightweight" sem número**
+  (o que aparece no pub.dev). O README já não diz: troca feita na
+  otimização (Unreleased), com os números do `readInfo`. A `description`
+  fica como está por decisão do usuário; alinhar com a regra do
+  comparativo (nada de desempenho sem número) quando houver números de
+  abertura e de render contra os concorrentes.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
   800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale

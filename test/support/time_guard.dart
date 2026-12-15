@@ -58,10 +58,6 @@ void expectScalesLinearly(
     if (tBig < 0 || b < tBig) tBig = b;
   }
   final limit = slack * (big / small) * tSmall + floor.inMicroseconds;
-  // ignore: avoid_print
-  print(
-    'ZZ $small:$tSmall $big:$tBig lim=${limit.round()} r=${(tBig / tSmall).toStringAsFixed(2)}',
-  );
   expect(
     tBig,
     lessThan(limit),
