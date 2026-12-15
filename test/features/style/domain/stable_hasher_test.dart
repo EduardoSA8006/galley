@@ -90,14 +90,106 @@ void main() {
       expect(await Isolate.run(_sampleHashes), _sampleHashes());
     });
 
-    test('addByte é o FNV-1a de 32 bits (multiplicação em duas parcelas)', () {
-      // Referência direta: na VM o produto de 56 bits é exato.
+    test('diferenças estruturais em palavras seguidas não se cancelam', () {
+      // Com só `h * primo; h ^= h >> 15` por palavra, um bit 31 diferente
+      // vira exatamente 0x80010000 no estado, e uma segunda palavra que
+      // difere por 0x80010000 desfaz a diferença: colisão sempre.
+      for (final (a, b) in [(0, 0), (0x12345678, 0x9ABCDEF0), (1, 2)]) {
+        expect(
+          _hashOf(
+            (h) => h
+              ..addInt32(a)
+              ..addInt32(b),
+          ),
+          isNot(
+            _hashOf(
+              (h) => h
+                ..addInt32(a ^ 0x80000000)
+                ..addInt32(b ^ 0x80010000),
+            ),
+          ),
+          reason: 'a=$a b=$b',
+        );
+      }
+      // O mesmo vale para o sinal de um double (bit 31 da palavra alta).
+      expect(
+        _hashOf(
+          (h) => h
+            ..addDouble(-1.5)
+            ..addInt32(0x80010000),
+        ),
+        isNot(
+          _hashOf(
+            (h) => h
+              ..addDouble(1.5)
+              ..addInt32(0),
+          ),
+        ),
+      );
+    });
+
+    test('avalanche: 1 bit trocado na última palavra muda ~metade do hash', () {
+      int popcount(int x) {
+        var n = 0;
+        for (; x != 0; x &= x - 1) {
+          n++;
+        }
+        return n;
+      }
+
+      // Num hash ideal, cada flip muda Binomial(32, 1/2) bits: ≤ 7 sai em
+      // ~0,1% dos casos, então o piso por flip é 4 e a média por posição
+      // (64 amostras, desvio ~0,35) tem de ficar perto de 16.
+      final r = Random(23);
+      final samples = [
+        for (var s = 0; s < 64; s++) (r.nextInt(1 << 32), r.nextInt(1 << 32)),
+      ];
+      for (var bit = 0; bit < 32; bit++) {
+        var total = 0;
+        for (final (prefix, last) in samples) {
+          final base = _hashOf(
+            (h) => h
+              ..addInt32(prefix)
+              ..addInt32(last),
+          );
+          final flipped = _hashOf(
+            (h) => h
+              ..addInt32(prefix)
+              ..addInt32(last ^ (1 << bit)),
+          );
+          final changed = popcount(base ^ flipped);
+          expect(
+            changed,
+            greaterThanOrEqualTo(4),
+            reason: 'prefixo $prefix, última $last, bit $bit',
+          );
+          total += changed;
+        }
+        expect(
+          total / samples.length,
+          greaterThanOrEqualTo(14),
+          reason: 'bit $bit',
+        );
+      }
+    });
+
+    test('addByte é o FNV-1a de 32 bits, seguido do fmix32 em value', () {
+      // Referência direta: na VM os produtos (até 2^64, com o resto módulo
+      // 2^64) dão os mesmos 32 bits baixos.
+      int fmix32(int h) {
+        h ^= h >> 16;
+        h = (h * 0x85EBCA6B) & 0xFFFFFFFF;
+        h ^= h >> 13;
+        h = (h * 0xC2B2AE35) & 0xFFFFFFFF;
+        return h ^ (h >> 16);
+      }
+
       int fnv(List<int> bytes) {
         var h = 0x811C9DC5;
         for (final b in bytes) {
           h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF;
         }
-        return h;
+        return fmix32(h);
       }
 
       final r = Random(11);

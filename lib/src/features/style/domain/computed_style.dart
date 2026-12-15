@@ -88,9 +88,15 @@ final class StyleInterner {
 /// plataformas e execuções; nunca é gravado em disco (só chaves de cache em
 /// memória), então o valor pode mudar entre versões.
 ///
-/// Mistura por palavra de 32 bits (multiplicação pelo primo do FNV e
-/// `h ^= h >> 15`), não byte a byte: o hash de um `ComputedStyle` passa por
-/// ~100 valores e o FNV por byte era o custo dominante do `restyle`.
+/// Mistura por palavra de 32 bits no esquema do MurmurHash3 (cada palavra
+/// passa por multiplicação, rotação e multiplicação antes de entrar no
+/// estado, que é rodado e multiplicado), não byte a byte: o hash de um
+/// `ComputedStyle` passa por ~100 valores e o FNV por byte era o custo
+/// dominante do `restyle`. [value] aplica o `fmix32` do MurmurHash3, para
+/// que um bit trocado em qualquer palavra, inclusive na última, mude em
+/// média metade do hash. Uma mistura só com `h * primo; h ^= h >> 15`
+/// colidia sempre que duas palavras seguidas diferiam por 0x80000000 e
+/// 0x80010000, o que importa porque o cache de layout compara só o hash.
 final class StableHasher {
   static const int _offsetBasis = 0x811C9DC5;
 
@@ -99,14 +105,30 @@ final class StableHasher {
 
   int _h = _offsetBasis;
 
-  /// O hash acumulado (32 bits, sem sinal).
-  int get value => _h;
+  /// O hash acumulado (32 bits, sem sinal), depois da avalanche final
+  /// (`fmix32` do MurmurHash3).
+  int get value {
+    var h = _h;
+    h ^= h >> 16;
+    h = _mul32(h, 0x85EBCA6B);
+    h ^= h >> 13;
+    h = _mul32(h, 0xC2B2AE35);
+    return h ^ (h >> 16);
+  }
 
   /// `x * 0x01000193` módulo 2^32, com [x] de 32 bits. Em duas parcelas
   /// para nenhum produto passar de 2^53: o resultado é o mesmo na VM e na
   /// web (onde os inteiros são doubles).
   static int _mulPrime(int x) =>
       (((x & 0xFF) << 24) + x * _primeLow) & 0xFFFFFFFF;
+
+  /// `x * c` módulo 2^32, com [x] e [c] de 32 bits, em duas parcelas de
+  /// 16 bits de [c] pelo mesmo motivo de [_mulPrime].
+  static int _mul32(int x, int c) =>
+      (x * (c & 0xFFFF) + (((x * (c >> 16)) & 0xFFFF) << 16)) & 0xFFFFFFFF;
+
+  /// Rotação de [x] (32 bits) por [r] bits para a esquerda.
+  static int _rotl(int x, int r) => ((x << r) & 0xFFFFFFFF) | (x >> (32 - r));
 
   /// Acrescenta um byte.
   void addByte(int b) {
@@ -115,8 +137,8 @@ final class StableHasher {
 
   /// Acrescenta um inteiro de 32 bits (os 32 bits baixos de [v]).
   void addInt32(int v) {
-    final h = _mulPrime(_h ^ (v & 0xFFFFFFFF));
-    _h = h ^ (h >> 15);
+    final k = _mul32(_rotl(_mul32(v & 0xFFFFFFFF, 0xCC9E2D51), 15), 0x1B873593);
+    _h = (_rotl(_h ^ k, 13) * 5 + 0xE6546B64) & 0xFFFFFFFF;
   }
 
   /// Acrescenta um inteiro de 64 bits.
