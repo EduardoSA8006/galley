@@ -7,6 +7,7 @@
 ### Changed
 
 * Faster style hashing: computed styles are hashed one 32-bit word at a time instead of byte by byte, cutting `restyle` on a 1 MiB chapter by 14.5% and matching a small styled chapter by 13.9% (CPU instructions).
+* Faster chapter styling: the built-in stylesheet's rule index is built once and reused for every chapter instead of being rebuilt per chapter, cutting the matching of small styled chapters by 7.6% to 24.7% (CPU instructions).
 
 ## 0.2.2
 

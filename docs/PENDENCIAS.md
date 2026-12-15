@@ -159,9 +159,11 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **px de caixa não escala com a fonte** (margens, recuos e bordas em px
   ficam iguais com o fator de fonte): decisão de produto; o spec fala só em
   tamanhos de fonte.
-- **Folha padrão reindexada por capítulo** (318 regras): guardar o
-  `RuleIndex` dela pronto. Ganho real e simples; o SP6 não tocou nisso.
-  Próximo passe de desempenho do estilo.
+- **Índice da folha padrão com `@media`:** desde a 0.2.3 o `RuleIndex` da
+  folha padrão é montado uma vez por folha e serve de base ao de cada
+  capítulo, mas só quando nenhuma regra dela tem condição. Uma folha padrão
+  com `@media` (hoje não há) volta a ser indexada por capítulo; guardar um
+  índice por resultado das condições se isso mudar.
 - Folha padrão: regras universais com atributo ausente; `border-color` cinza
   em tabelas; `audio` sem controles; `span` com `float`/`position: absolute`
   propaga a marca de texto corrido.
