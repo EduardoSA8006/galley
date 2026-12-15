@@ -2,7 +2,7 @@
 
 ### Changed
 
-* Opening a book now recomputes the page-count estimate once after font calibration instead of once per font key, removing (keys − 1) full passes over the book's blocks from idle time (about 15–30 ms of overrun slices with 50 thousand blocks, under load).
+* Opening a book now re-applies the page-count estimate once after font calibration finishes instead of after every font key, removing (keys − 1) full passes over the book's blocks from idle time (about 15–30 ms of overrun slices with 50 thousand blocks, under load).
 * The reader no longer rebuilds its widget tree on every frame: in scroll mode, 80 frames of drag and fling rebuild 39 elements instead of 609 (−94%), and in paged mode an animated page turn rebuilds the paged view 3 times instead of about 20, without updating the accessibility node of the view on every frame.
 * Hyphenation patterns are never built on the UI isolate during layout: a chapter whose languages could not be read from the worker now has them read from the chapter itself and prepared off the UI isolate before layout, instead of building the trie inside a frame (up to 128–281 ms for German under load).
 * The built-in hyphenation patterns are now stored compressed (raw deflate) and inflated once per language, off the UI isolate, when a language is first needed; the Spanish, French and German patterns also drop their TeX comments (their license notices stay in `NOTICE` and on the license page). Galley adds about 220 KB less to a release Android app (arm64), with no API change.
