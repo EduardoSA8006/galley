@@ -3,6 +3,7 @@
 ### Changed
 
 * Faster opening of books without a declared cover: the first spine page, read to look for a cover image, is no longer decoded and parsed when it has no `img`, `image` or `object` tag (the usual text chapter). Opening cost drops 15% to 27% in instruction count (`container/open-epub2-ncx` −14.8%, `open-notes-epub2` −21.4%, `open-typography` −27.4%, `read-info-epub2-ncx` −19.5%, `shelf-300` −21.9%); the detected cover is the same.
+* Faster cold opening: `container.xml`, the OPF, the NCX and `encryption.xml` are now parsed with the same HTML5 entity mapping as the navigation document, the cover page and the content documents, so a fresh process or isolate builds one XML parser instead of two. Opening a small book in a new process (AOT) drops from 2.18 ms to 1.95 ms (EPUB 2) and from 2.36 ms to 2.10 ms (EPUB 3), or 16% to 18% fewer instructions above an empty process. Behavior change: an OPF or NCX that uses HTML named entities such as `&nbsp;` or `&eacute;` (not valid XML, but common) now has them decoded in the title, creator, description and table of contents labels, instead of showing them literally. Valid XML parses as before.
 
 ### Fixed
 
