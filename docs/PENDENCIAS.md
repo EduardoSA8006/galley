@@ -130,6 +130,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   pequena (5,5 MiB retidos por 256 KiB). O aumento do tempo por byte de
   256 KiB para 1 MiB vem do GC sobre esse conjunto vivo proporcional à folha
   (o tokenizar puro fica plano), não de algoritmo quadrático.
+  **Feito na 0.2.3:** `CssToken` enxuto (sealed; 32/48/64 B conforme os
+  campos, em vez de 80 B): pico de montar 1 MiB ~96 → ~77 MiB acima da base
+  (AOT, `VmHWM`), 256 KiB ~28 → ~22 MiB; `parse-sheet-256kib` −14,8% em
+  instruções. Falta o resto do plano abaixo e mais um achado: a `StyleSheet`
+  montada retém ~15 MiB por MiB de CSS (listas `List.unmodifiable` vazias,
+  `Declaration`/`CssLengthSpec` repetidas, `ancestorHashes` vazios), mais
+  que o pico inteiro do `csslib`; medir com o perfil de alocação antes.
   **Plano:** (1) buffer compacto de tokens em arranjos paralelos (`Uint8List`
   de tipos, `Int32List` de início/fim, `Float64List` de números, textos
   esparsos), ~21 B por token; (2) montar a `StyleSheet` regra a regra do

@@ -8,6 +8,7 @@
 
 * Faster style hashing: computed styles are hashed one 32-bit word at a time instead of byte by byte, cutting `restyle` on a 1 MiB chapter by 14.5% and matching a small styled chapter by 13.9% (CPU instructions).
 * Faster chapter styling: the built-in stylesheet's rule index is built once and reused for every chapter instead of being rebuilt per chapter, cutting the matching of small styled chapters by 7.6% to 24.7% (CPU instructions).
+* Leaner CSS tokens: whitespace and punctuation tokens no longer carry numeric and text fields, cutting peak memory while reading a 1 MiB stylesheet by about 20% (96 to 77 MiB) and parsing a 256 KiB stylesheet by 14.8% (CPU instructions).
 
 ## 0.2.2
 
