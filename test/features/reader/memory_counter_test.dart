@@ -194,6 +194,13 @@ void _check(String what, _Probe p) {
 /// Teto do cache de imagens no roteiro com despejo (F9).
 const int _evictCap = 2 * 1024 * 1024;
 
+/// Bytes de uma imagem do livro de teste (300 × 200 px, RGBA).
+const int _imageBytes = 240000;
+
+/// Folga sobre o teto: imagens já despejadas que `Picture` guardados ainda
+/// retêm (até 8 imagens; medido: 0 retidas depois do despejo).
+const int _evictSlack = 8 * _imageBytes;
+
 void main() {
   testWidgets('paginado com despejo: bytes de imagem vivos <= teto do cache '
       '+ os retidos pelos Picture guardados', (tester) async {
@@ -217,8 +224,11 @@ void main() {
       'despejo: cache máx $maxCache, retidos por Picture máx $maxRetained, '
       'vivos máx ${p.maxImageBytes}',
     );
+    // Controle positivo: o roteiro carregou imagens a ponto de encher o cache
+    // (sem despejo chegaria a 24.240.000 B), senão o teto passaria em vão.
+    expect(maxCache, greaterThan(_evictCap - _imageBytes));
     expect(maxCache, lessThanOrEqualTo(_evictCap));
-    expect(p.maxImageBytes, lessThanOrEqualTo(_evictCap + 8 * 240000));
+    expect(p.maxImageBytes, lessThanOrEqualTo(_evictCap + _evictSlack));
     await p.close();
   });
 
