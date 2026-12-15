@@ -565,11 +565,10 @@ aqui se explica sozinho).
   layout ou com par incompleto do lado a lado (a vista anima de volta); uma
   vizinha que fica pronta
   no meio de um arraste resistido troca a resistência pelo progresso cheio;
-  `_GalleyReaderState` e `GalleyPagedView` reconstroem os dois na
-  notificação, e a paginada reconstrói a árvore inteira (semântica, gestos,
-  transição) a cada tick da animação (bastaria um `AnimatedBuilder` em volta
-  do `_compose`); na rolagem, cada topo informado reconstrói o
-  `LayoutBuilder` do `GalleyReader` e a vista (ouvir só a troca de modo); um
+  o arraste ainda reconstrói a vista paginada a cada evento de ponteiro
+  (`_onDragUpdate` → `setState`; a virada animada e a rolagem já não
+  reconstroem a árvore por quadro, E1 — o mesmo `AnimatedBuilder`, sobre um
+  `ValueNotifier` do `_drag`, resolveria); um
   segundo `mount`
   durante o arraste descarta a página que saiu; doc de `_page` deslocado para
   `_backgroundOf`.
