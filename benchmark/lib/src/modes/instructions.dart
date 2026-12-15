@@ -47,10 +47,9 @@ const int defaultHighIterations = 4;
 ///   geração nova fixa em 32 MB (o máximo a que a VM chega sozinha). Com o
 ///   padrão ela cresce de 2 para 8 e 32 MB conforme a sobrevivência das
 ///   coletas, e o tamanho com que as iterações medidas começam dependia do
-///   `setUp`. Junto com o `settleHeap` do `bench_runner` (geração nova vazia
-///   antes da 1ª iteração), o `setUp` não muda mais a contagem: no
-///   `layout/table-large`, deixar ~20 mil listas pequenas vivas no `setUp`
-///   dava +2,4%; com os dois, 0,000%.
+///   `setUp`. Junto com o `settleHeap` do `bench_runner` (ver lá), o `setUp`
+///   não muda mais a contagem: no `layout/table-large`, deixar ~20 mil
+///   listas pequenas vivas no `setUp` dava +2,4%; com os dois, < 0,01%.
 /// - `--random_seed` fixo: os hash codes de identidade vêm de um gerador
 ///   aleatório da VM; sem semente, as colisões nos mapas mudam a cada
 ///   execução (~0,1% de variação).
@@ -58,9 +57,11 @@ const int defaultHighIterations = 4;
 /// Com isso, execuções repetidas variam ~0,001%. A contagem inclui a
 /// alocação (e a cópia ou inicialização do que é alocado) e as coletas da
 /// geração nova (scavenges, cujo custo não depende do tamanho do programa),
-/// mas não o mark-sweep do heap velho, que agora só roda em quem aloca mais
-/// de ~200 MB no heap velho em 4 iterações. O custo real do GC em tempo de
-/// parede fica com o gate `ab`, que roda com as flags padrão da VM.
+/// mas não o mark-sweep do heap velho, que só roda em quem aloca no heap
+/// velho, em 4 iterações, mais que a folga deixada pelo mark-sweep do
+/// `settleHeap` (pelo menos ~200 MB; em geral mais de 1 GB). O custo real
+/// do GC em tempo de parede fica com o gate `ab`, que roda com as flags
+/// padrão da VM.
 /// `--marker_tasks=0` não serve: a VM aborta no primeiro mark-sweep
 /// (`expected: num_tasks > 0`).
 const String deterministicVmOptions =

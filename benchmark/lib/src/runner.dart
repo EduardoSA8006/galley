@@ -1,5 +1,7 @@
 // ignore_for_file: implementation_imports
 
+import 'dart:typed_data';
+
 import 'package:galley/src/engine.dart';
 
 import 'bench.dart';
@@ -83,47 +85,76 @@ final List<Object> _ballast = <Object>[];
 /// eliminar a alocação).
 Object? _settleSink;
 
-/// Rodadas de [settleHeap]: a 1ª coleta da geração nova copia o que é jovem
-/// para o espaço de sobreviventes; a 2ª o promove ao heap velho.
-const int _settleRounds = 2;
+/// Coletas da geração nova de cada passo de [settleHeap]: a 1ª copia o que
+/// é jovem para o espaço de sobreviventes, a 2ª o promove ao heap velho.
+const int _youngRounds = 2;
 
-/// Teto de alocações por rodada de [settleHeap] (~8 GB de lixo), para nunca
-/// ficar preso se a VM não coletar.
-const int _settleMaxChunks = 1 << 22;
+/// Teto de alocações por coleta esperada em [settleHeap], para nunca ficar
+/// preso se a VM não coletar (~8 GB de lixo na geração nova, ~4 GB no heap
+/// velho).
+const int _youngMaxChunks = 1 << 22;
+const int _oldMaxChunks = 1 << 12;
 
-/// Deixa a geração nova vazia e o histórico do scavenger só com coletas de
-/// lixo puro, para as iterações medidas partirem do mesmo estado do GC
-/// qualquer que seja o `setUp`.
+/// Tamanho dos blocos de lixo do heap velho: acima do limite de alocação
+/// da geração nova (256 KiB), a VM os põe direto no heap velho.
+const int _oldChunkBytes = 1 << 20;
+
+/// Põe o GC num estado que não depende do `setUp` antes das iterações
+/// medidas: geração nova vazia, histórico do scavenger só com coletas de
+/// lixo puro e um mark-sweep logo antes (o limite do heap velho passa a ser
+/// "vivo agora + folga", não "o que o `setUp` já gastou da folga").
 ///
 /// Sem isso, o que o `setUp` deixa vivo e em que ponto ele para de alocar
 /// mudam a fase das coletas da geração nova nas iterações (quanto do
-/// trabalho de cada iteração está vivo quando o scavenge acontece) e a
-/// heurística de promoção antecipada: no `layout/table-large`, só deixar
-/// ~20 mil listas pequenas vivas no `setUp` dava +2,4% de instruções por
-/// iteração (PR #72 reprovou com +0,9% sem mudança no código medido). As
-/// coletas que as próprias iterações provocam continuam na contagem; o
-/// tamanho da geração nova é fixado pelas flags do modo `instructions`
-/// (`deterministicVmOptions`), senão também dependeria do `setUp`.
+/// trabalho de cada iteração está vivo quando o scavenge acontece), a
+/// heurística de promoção antecipada (que olha as duas últimas coletas) e
+/// se um mark-sweep cai ou não dentro das iterações medidas: no
+/// `layout/table-large`, só deixar ~20 mil listas pequenas vivas no `setUp`
+/// dava +2,4% de instruções por iteração (o PR #72 reprovou com +0,9% sem
+/// mudança no código medido), e em 65 dos 108 benchmarks a mesma mudança
+/// passava de 0,5%. As coletas que as próprias iterações provocam
+/// continuam na contagem; o tamanho da geração nova é fixado pelas flags do
+/// modo `instructions` (`deterministicVmOptions`), senão também dependeria
+/// do `setUp`.
 ///
-/// Como o AOT não expõe um "coletar agora", aloca lixo até um objeto só
-/// referido por um [WeakReference] sumir (sinal de que houve um scavenge),
-/// duas vezes ([_settleRounds]).
+/// Como o AOT não expõe um "coletar agora", cada coleta é provocada
+/// alocando lixo até sumir um objeto só referido por um [WeakReference]:
+/// um objeto jovem some no scavenge; um já promovido, só no mark-sweep.
 ///
-/// Devolve `false` se alguma rodada bateu no teto sem ver a coleta.
+/// Devolve `false` se alguma etapa bateu no teto sem ver a coleta.
 bool settleHeap() {
-  var collected = 0;
-  for (var round = 0; round < _settleRounds; round++) {
-    final probe = WeakReference(List<int>.filled(1, round));
-    for (var i = 0; i < _settleMaxChunks && probe.target != null; i++) {
-      _settleSink = List<Object?>.filled(256, null);
-    }
-    if (probe.target == null) collected++;
+  var ok = true;
+  // Promove o que o `setUp` deixou vivo e o objeto que sinaliza o
+  // mark-sweep.
+  _settleSink = List<int>.filled(1, 0);
+  final oldWeak = WeakReference(_settleSink!);
+  ok &= _collectYoung(_youngRounds, keep: _settleSink);
+  for (var i = 0; i < _oldMaxChunks && oldWeak.target != null; i++) {
+    _settleSink = Uint8List(_oldChunkBytes);
   }
+  ok &= oldWeak.target == null;
+  // Esvazia de novo a geração nova e deixa no histórico do scavenger só as
+  // duas coletas de lixo puro.
+  ok &= _collectYoung(_youngRounds * 2);
   // Ler o campo impede o AOT de tratá-lo como só escrito e eliminar as
   // alocações.
-  final allocated = _settleSink != null;
+  ok &= _settleSink != null;
   _settleSink = null;
-  return allocated && collected == _settleRounds;
+  return ok;
+}
+
+/// Provoca [rounds] coletas da geração nova; `false` se alguma não veio.
+///
+/// [keep] fica vivo (referido pelo lixo mais recente) durante as coletas.
+bool _collectYoung(int rounds, {Object? keep}) {
+  for (var round = 0; round < rounds; round++) {
+    final probe = WeakReference(List<int>.filled(1, round));
+    for (var i = 0; i < _youngMaxChunks && probe.target != null; i++) {
+      _settleSink = List<Object?>.filled(256, keep);
+    }
+    if (probe.target != null) return false;
+  }
+  return true;
 }
 
 /// Abre o EPUB em [path] com `EpubBook.open`, lê todos os recursos do spine e

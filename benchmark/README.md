@@ -52,9 +52,11 @@ dart run tool/bench.dart wide-refresh --count 300 --seed 2026   # só manual
 
 O harness roda o `bench_runner` de base e head com as mesmas flags em
 `DART_VM_OPTIONS` (`deterministicVmOptions`, em
-`lib/src/modes/instructions.dart`, com o motivo de cada uma). As flags vêm do
-harness do checkout que roda o modo, não da base: mudar as flags muda as duas
-versões medidas no mesmo job. Em resumo:
+`lib/src/modes/instructions.dart`, com o motivo de cada uma). As flags vêm
+do harness do checkout que roda o modo, não da base: mudar as flags muda as
+duas versões medidas no mesmo job. Já o `settleHeap` (abaixo) é código do
+`bench_runner`, que cada lado compila do próprio checkout: só vale para os
+dois lados quando a base já o tem. Em resumo:
 
 - GC sem marcação nem varredura concorrentes, uma tarefa por fase,
   crescimento do heap velho só por espaço (`--old_gen_growth_time_ratio=100`)
@@ -69,20 +71,38 @@ versões medidas no mesmo job. Em resumo:
   execuções medidas.
 - Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
   `--new_gen_semi_max_size=32`) e, no `bench_runner`, `settleHeap` entre o
-  `setUp` e a 1ª iteração: aloca lixo até ver duas coletas da geração nova,
-  que fica vazia. Sem isso, o formato do heap que o `setUp` deixa (fora da
-  medição) mudava o tamanho da geração nova e a fase das coletas nas
-  iterações: no PR #72, `layout/table-large` reprovou com +0,9% sem mudança
-  no código medido; deixar ~20 mil listas pequenas vivas no `setUp` dava
-  +2,4%. Com os dois, o mesmo controle dá 0,000% (teste `slow`
-  `test/modes/heap_settle_test.dart`, que usa as opções ocultas
+  `setUp` e a 1ª iteração: promove o que o `setUp` deixou vivo, força um
+  mark-sweep e termina com duas coletas da geração nova só de lixo (geração
+  nova vazia e o histórico do scavenger, que decide a promoção antecipada,
+  igual em toda execução). Sem isso, o formato do heap que o `setUp` deixa
+  (fora da medição) mudava o tamanho da geração nova, a fase das coletas
+  nas iterações e se um mark-sweep caía dentro delas: no PR #72,
+  `layout/table-large` reprovou com +0,9% sem mudança no código medido;
+  deixar ~20 mil listas pequenas vivas no `setUp` dava +2,4% nele e passava
+  de 0,5% em 65 dos 108 benchmarks. Com os dois, o mesmo controle fica
+  abaixo de 0,02% em 107 dos 108 (teste `slow`
+  `test/modes/heap_settle_test.dart`, com as opções ocultas
   `--heap-ballast <n>` e `--no-settle-heap` do `bench_runner`). As coletas
-  que as próprias iterações provocam continuam na contagem.
+  da geração nova que as próprias iterações provocam continuam na contagem.
+  Depois do mark-sweep do `settleHeap`, o limite do heap velho vira o maior
+  entre `vivo + 400 páginas` e `vivo ÷ 1%` (1,2 GB no
+  `reading/search-rare-cold`), então o mark-sweep fica fora da contagem
+  também nos benchmarks que alocavam mais de ~200 MB no heap velho em 4
+  iterações (antes, `reading/search-rare-cold` pegava um terço de um
+  mark-sweep por iteração, cujo custo dependia do `setUp`).
+- O que sobra: o `malloc` nativo da VM (fora do heap do Dart) também
+  guarda estado do `setUp`. No mesmo controle, `layout/hyphenate-long-text`
+  ainda varia +0,56% (só em funções internas da glibc; o código Dart
+  executado é o mesmo) e `container/metadata-json-roundtrip` +0,37% com
+  100 mil listas; desligar o tcache
+  (`GLIBC_TUNABLES=glibc.malloc.tcache_count=0`) só muda quais casos
+  variam, por isso ficou de fora.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
-inclui: o mark-sweep do heap velho, a não ser num benchmark que aloque mais
-de ~200 MB no heap velho em 4 iterações. O custo real do GC em tempo de
+inclui: o mark-sweep do heap velho, a não ser num benchmark que aloque no
+heap velho, em 4 iterações, mais que a folga deixada pelo `settleHeap`
+(pelo menos ~200 MB; em geral mais de 1 GB). O custo real do GC em tempo de
 parede fica com o gate `ab`, que usa as flags padrão da VM. Uma regressão de
 alocação continua reprovando: uma cópia extra de 256 KiB por chamada em
 `deobfuscateIdpf` dá +88,8%; só alocar um buffer extra de 256 KiB, +5,5%.
