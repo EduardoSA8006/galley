@@ -3,7 +3,8 @@
 // faixas de posições, Ruling T12), parágrafos vivos na janela de memória
 // navegando 200 páginas (paginado e lado a lado, para a frente e para trás;
 // rolagem com o capítulo atual preso, Ruling T13), os bytes dos `SourceMap`
-// que as páginas da janela retêm (SP7 §8.2a) e caixas por KiB de XHTML
+// que as páginas da janela retêm (SP7 §8.2a; na rolagem, estimados com o
+// custo fixo dos objetos, F2) e caixas por KiB de XHTML
 // no XHTML sintético de 1 MiB. Os tetos são o medido × 1,25 (arredondado para cima), com o valor
 // medido no comentário; um aumento de mais de 25% reprova.
 import 'dart:typed_data';
@@ -106,6 +107,24 @@ const int kMaxWindowSourceMapBytes = 11029;
 ///
 /// Medido (2026-12-02): 9.231; teto = 9.231 × 1,25 = 11.538,75 → 11.539.
 const int kMaxSpreadWindowSourceMapBytes = 11539;
+
+/// Custo fixo estimado de um `SourceMap` além dos arranjos (objeto + 6
+/// cabeçalhos de `TypedData`), medido por RSS em x64 JIT (F2, 2026-12-14):
+/// ~318 B por mapa de 1 trecho, dos quais `retainedBytes` conta 17.
+const int kSourceMapOverheadBytes = 300;
+
+/// Custo estimado de um `ParagraphSource` (objeto) mais a vaga dele na
+/// lista `sources` de cada página.
+const int kParagraphSourceBytes = 56;
+
+/// Teto dos bytes estimados (mapas com o custo fixo, `ParagraphSource` e
+/// vagas das listas `sources`) retidos na rolagem: capítulos presos perto
+/// de `kScrollHoldMaxParagraphs`, ou a faixa de um capítulo acima dele.
+/// `retainedBytes` sozinho via ~19× menos (67.660 B).
+///
+/// Medido (2026-12-14, F2): 1.549.196 (3.980 mapas, 2 capítulos presos);
+/// teto = 1.549.196 × 1,25 = 1.936.495.
+const int kMaxScrollSourceBytes = 1936495;
 
 const LayoutConfig _page = LayoutConfig(
   viewportWidth: 448,
@@ -213,6 +232,34 @@ int _sourceMapBytes(BookPaginator p) {
     }
   }
   return bytes;
+}
+
+/// Bytes estimados (mapas com o custo fixo, `ParagraphSource` e vagas das
+/// listas `sources`) que as páginas da janela de [p] retêm.
+({int maps, int bytes}) _sourceBytes(BookPaginator p) {
+  final maps = Set<SourceMap>.identity();
+  final sources = Set<Object>.identity();
+  var bytes = 0;
+  for (final page in p.memory.livePages) {
+    bytes += page.sources.length * 8;
+    for (final s in page.sources) {
+      if (s == null) continue;
+      if (sources.add(s)) bytes += kParagraphSourceBytes;
+      if (maps.add(s.map)) {
+        bytes += s.map.retainedBytes + kSourceMapOverheadBytes;
+      }
+    }
+  }
+  return (maps: maps.length, bytes: bytes);
+}
+
+/// Capítulo de [paragraphs] parágrafos de uma linha.
+ChapterInput _oneLiners(int paragraphs) {
+  final t = chapter(
+    List.filled(paragraphs, '<p>${wordsForLines(1)}</p>').join(),
+    css: 'body{margin:0} p{margin:0}',
+  );
+  return ChapterInput(document: t.document, styled: t.styled);
 }
 
 /// Capítulo de 4.000 parágrafos de 3 linhas (400 páginas de 448×624).
@@ -400,6 +447,45 @@ void main() {
     // ignore: avoid_print
     print('rolagem: paragraphCount máximo = $most');
     expect(most, lessThanOrEqualTo(kMaxScrollParagraphs));
+  });
+
+  // F2: na rolagem o capítulo preso retém os mapas de todos os parágrafos;
+  // `retainedBytes` só conta os arranjos tipados.
+  test('rolagem: bytes estimados de SourceMap, ParagraphSource e sources '
+      '(capítulos presos de 1.990 parágrafos; faixa de um capítulo de '
+      '4.000) <= kMaxScrollSourceBytes', () async {
+    final held = _oneLiners(1990);
+    for (final (name, book) in [
+      ('presos', [held, held, held]),
+      ('faixa', [_oneLiners(4000)]),
+    ]) {
+      final p = _paginator(
+        book,
+        config: const LayoutConfig(
+          viewportWidth: 448,
+          viewportHeight: 624,
+          mode: ReadingMode.scroll,
+        ),
+      );
+      await _finish(p);
+      var most = (maps: 0, bytes: 0);
+      for (var n = 0; n < p.index.length; n++) {
+        p.memory.focus(n);
+        await p.page(n);
+        final c = _sourceBytes(p);
+        if (c.bytes > most.bytes) most = c;
+      }
+      // ignore: avoid_print
+      print(
+        'rolagem ($name): SourceMap ${most.maps}, bytes estimados '
+        '${most.bytes}',
+      );
+      // Controle: o capítulo preso ou a faixa retêm mais que a janela.
+      expect(most.maps, greaterThan(kScrollHoldMaxParagraphs ~/ 2));
+      expect(most.maps, lessThanOrEqualTo(2 * kScrollHoldMaxParagraphs));
+      expect(most.bytes, lessThanOrEqualTo(kMaxScrollSourceBytes));
+      expect(p.hadInternalError(0), isFalse);
+    }
   });
 
   test('árvore de caixas: caixas por KiB do XHTML sintético de 1 MiB <= '

@@ -917,9 +917,14 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
 - **Memória do `SourceMap`** (Task 2): tetos `kMaxWindowSourceMapBytes =
   11.029` (medido 8.823 no paginado, 200 páginas) e
   `kMaxSpreadWindowSourceMapBytes = 11.539` (medido 9.231 no lado a lado).
-  O teste não cobre a rolagem, em que o capítulo preso retém os mapas de
-  todos os parágrafos (até `kScrollHoldMaxParagraphs`), nem conta o
-  `ParagraphSource` e as listas `sources` (só os arranjos tipados).
+  Esses tetos contam só os arranjos tipados (`retainedBytes`, ~19× menos
+  que o real). A rolagem tem teto próprio com bytes estimados (mapa + 300
+  B, `ParagraphSource` + vaga 56 B, vagas das listas `sources`):
+  `kMaxScrollSourceBytes` = 1.936.495 (medido 1.549.196 com 2 capítulos
+  presos de 1.990 parágrafos; 733.500 na faixa de um capítulo de 4.000).
+  Compactar o `SourceMap` (um `Int32List` de passo fixo) pouparia ≤ 0,9
+  MiB no pior caso, com risco no `offsetOf`: descartado até a memória
+  nativa dos parágrafos ser medida e os mapas pesarem.
 - **RSS** (Tasks 9 e 19, `render/rss`, xvfb): +7,8 MiB depois de abrir e
   +25,4 MiB depois das 100 viradas (máximo +18,6 MiB); a Task 9 viu +14 MiB
   depois de abrir, sob carga. Causa provável: os caches novos
