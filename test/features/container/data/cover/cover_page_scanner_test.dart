@@ -134,6 +134,19 @@ void main() {
       }
     });
 
+    test('o nome da tag termina em qualquer byte fora de [A-Za-z0-9_.-]', () {
+      // O regex de reserva do scanCoverPage aceita estes separadores (NBSP
+      // cru, vírgula): o filtro não pode ter falso negativo contra ele.
+      final page = '<html><body><img\u00A0src="capa.jpg"></body></html>';
+      expect(mayHaveImageTagBytes(utf8.encode(page)), isTrue, reason: 'utf8');
+      expect(mayHaveImageTagBytes(latin1.encode(page)), isTrue, reason: 'l1');
+      expect(has('<body><img,src="capa.jpg"></body>'), isTrue);
+      expect(has('<body><x:img,src="a.jpg"></body>'), isTrue);
+      expect(has('<body><imgx,src="a.jpg"></body>'), isFalse);
+      // Mesmo resultado do scanCoverPage: acha a capa nesses casos.
+      expect(scanCoverPage(page, pagePath: _page), isNotNull);
+    });
+
     test('não acha nome parecido, texto nem tag escapada', () {
       for (final s in [
         '',

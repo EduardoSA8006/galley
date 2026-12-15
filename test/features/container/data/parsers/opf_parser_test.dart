@@ -330,6 +330,11 @@ void main() {
       expect(doc.metadata.description, contains('Café\u00A0forte'));
     });
 
+    test('entidade desconhecida continua literal', () {
+      final doc = _parse(opf3(title: 'A &foo; B'), sink);
+      expect(doc.metadata.title, 'A &foo; B');
+    });
+
     test('controle: entidades do XML seguem iguais', () {
       final doc = _parse(opf3(title: 'A &amp; B &lt;C&gt; &#233;'), sink);
       expect(doc.metadata.title, 'A & B <C> é');

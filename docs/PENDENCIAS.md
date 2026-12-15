@@ -59,7 +59,7 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 - **Resto da regressão de abertura dos livros sem capa declarada** (PR #12,
   aceita com `perf-regression-accepted` em 2026-12-08: `open-epub2-ncx`
-  +32,3%, `open-notes-epub2` +46,7%). O pré-filtro em bytes (0.2.3) tira a
+  +32,3%, `open-notes-epub2` +46,7%). O pré-filtro em bytes tira a
   decodificação e o parse da página sem tag de imagem: −14,8% e −21,4% em
   instruções, −27,4% em `open-typography`, −21,9% em `shelf-300`
   (`read-info-epub2-ncx` −19,5%, `read-info-typography` −34,7%; checksums
@@ -74,8 +74,8 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
   renderizam (e a compatibilidade visual com o Chromium) ainda não existe.
 - **Abertura a frio de livros pequenos** (meta: < 0,85 ms dos
-  concorrentes): o pré-filtro da capa e o mapeamento de entidades único
-  (0.2.3) baixaram o `bench_runner --adapter galley --measure open` (AOT, um
+  concorrentes): o pré-filtro da capa e o mapeamento de entidades único baixaram o
+  `bench_runner --adapter galley --measure open` (AOT, um
   processo por abertura, mediana de 200, máquina carregada) de 2,18 para
   1,95 ms no `hm/epub2-ncx` e de 2,36 para 2,10 ms no `hm/typography`; o
   `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do

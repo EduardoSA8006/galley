@@ -99,4 +99,14 @@ void main() {
     expect(nav.toc.map((p) => p.label), ['Capítulo\u00A01', 'A & B é']);
     expect(sink.diagnostics, isEmpty);
   });
+
+  test('entidade desconhecida continua literal no rótulo', () {
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNcx(
+      _ncx('<navMap>${_point('a', 1, 'A &foo; B', 'a.xhtml')}</navMap>'),
+      ncxPath: 'toc.ncx',
+      sink: sink,
+    )!;
+    expect(nav.toc.single.label, 'A &foo; B');
+  });
 }
