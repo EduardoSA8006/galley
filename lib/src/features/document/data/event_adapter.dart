@@ -234,6 +234,7 @@ final class EventAdapter {
   /// [lineEndsNormalized] diz que [text] já não tem CR (o [source] de uma
   /// leitura estrita que falhou): o tolerante dispensa a busca por CR.
   DocumentTree run(String text, {bool lineEndsNormalized = false}) {
+    assert(!lineEndsNormalized || !text.contains('\r'));
     if (policy.validating) {
       _scanStrict(text);
       _runStrict();

@@ -516,6 +516,23 @@ void main() {
       }
     });
 
+    test('bordas do atalho da varredura', () {
+      // ' (0x27), U+D7FF e U+E000 ficam no atalho e passam intactos.
+      const edges = "'\uD7FF\uE000";
+      expect(textOf('<r>$edges</r>'), edges);
+      expect(textOf('<r>$edges</r>', bytes: utf16('<r>$edges</r>')), edges);
+      // Logo fora do atalho: & (0x26) com # ainda marca o texto como sujo;
+      // &amp; sozinho não.
+      expect(textOf('<r>$edges&#1;</r>'), '$edges\uFFFD');
+      expect(textOf('<r>$edges&amp;</r>'), '$edges&');
+      // U+D800 (logo acima de U+D7FF) e U+FFFE continuam acusados.
+      const lone = '<r>\uD7FF\uD800\uE000</r>';
+      expect(textOf(lone, bytes: utf16(lone)), '\uD7FF\uFFFD\uE000');
+      expect(textOf('<r>$edges\uFFFE</r>'), '$edges\uFFFD');
+      // Controle (abaixo de 0x20) depois das bordas também.
+      expect(textOf('<r>$edges\u001F</r>'), '$edges\uFFFD');
+    });
+
     test('texto limpo sai idêntico (CJK, TAB, LF, &amp;#1; literal)', () {
       const cjk = '「こんにちは、世界！」　（テスト）！\uFFFD';
       expect(textOf('<r>$cjk</r>'), cjk);

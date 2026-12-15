@@ -45,6 +45,24 @@ String _dump(DocumentTree tree) {
   return out.toString();
 }
 
+/// Primeiro filho do único `<p>` de [doc].
+int _firstText(ParsedDocument doc) {
+  final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+  return doc.tree.firstChildOf(p);
+}
+
+/// Todo o texto da árvore de [doc], concatenado.
+String _allText(ParsedDocument doc) {
+  final out = StringBuffer();
+  void visit(int n) {
+    if (doc.tree.kindOf(n) == NodeKind.text) out.write(doc.tree.textOf(n));
+    doc.tree.childrenOf(n).forEach(visit);
+  }
+
+  visit(doc.tree.documentNode);
+  return out.toString();
+}
+
 List<String> _codes(ParsedDocument doc) => [
   for (final d in doc.diagnostics) d.code,
 ];
@@ -93,6 +111,26 @@ void main() {
           'a < b\nc',
           reason: jsonEncode(eol),
         );
+      }
+    });
+
+    test('fallback com CR no fim do arquivo', () {
+      for (final eol in ['\r', '\r\n']) {
+        final doc = _parse('<html xmlns="$_xhtml"><body><p>a < b</p>$eol');
+        expect(doc.recovered, isTrue, reason: jsonEncode(eol));
+        expect(doc.tree.textOf(_firstText(doc)), 'a < b');
+        expect(_allText(doc), isNot(contains('\r')), reason: jsonEncode(eol));
+      }
+    });
+
+    test('fallback com proibido cru junto de CR', () {
+      for (final (source, text) in [
+        ('<p>a\u0001\r\nb < c\rd</p>', 'a\uFFFD\nb < c\nd'),
+        ('<p>\r\u0002\r\n\uFFFEx < y</p>', '\n\uFFFD\n\uFFFDx < y'),
+      ]) {
+        final doc = _parse(_doc(source));
+        expect(doc.recovered, isTrue, reason: jsonEncode(source));
+        expect(doc.tree.textOf(_firstText(doc)), text, reason: source);
       }
     });
 
