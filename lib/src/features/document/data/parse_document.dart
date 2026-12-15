@@ -78,18 +78,29 @@ ParsedDocument parseDocumentBytes(
   return guardParse(path, () {
     final text = decodeText(bytes);
     XmlException? failure;
+    String? normalized;
     if (mediaType != 'text/html') {
+      final strict = EventAdapter(path: path);
       try {
-        return _assemble(EventAdapter(path: path), text, path, null);
+        return _assemble(strict, text, path, null);
       } on XmlException catch (e) {
         failure = e;
+        // A leitura estrita já normalizou as quebras de linha: o
+        // tolerante reaproveita o texto em vez de varrê-lo de novo.
+        normalized = strict.source;
       }
     }
     final adapter = EventAdapter(
       path: path,
       policy: TolerantRepairPolicy(html: mediaType == 'text/html'),
     );
-    return _assemble(adapter, text, path, failure);
+    return _assemble(
+      adapter,
+      normalized ?? text,
+      path,
+      failure,
+      lineEndsNormalized: normalized != null,
+    );
   });
 }
 
@@ -120,9 +131,10 @@ ParsedDocument _assemble(
   EventAdapter adapter,
   String text,
   String path,
-  XmlException? failure,
-) {
-  final tree = adapter.run(text);
+  XmlException? failure, {
+  bool lineEndsNormalized = false,
+}) {
+  final tree = adapter.run(text, lineEndsNormalized: lineEndsNormalized);
   final diagnostics = <Diagnostic>[];
   if (failure != null) {
     final line = _lineOf(failure) ?? adapter.firstReportLine;

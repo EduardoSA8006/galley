@@ -230,7 +230,10 @@ final class EventAdapter {
   ///
   /// Defeitos estruturais vão para a [policy]; com a política estrita, a
   /// [XmlException] do `package:xml` ou da política propaga.
-  DocumentTree run(String text) {
+  ///
+  /// [lineEndsNormalized] diz que [text] já não tem CR (o [source] de uma
+  /// leitura estrita que falhou): o tolerante dispensa a busca por CR.
+  DocumentTree run(String text, {bool lineEndsNormalized = false}) {
     if (policy.validating) {
       _scanStrict(text);
       _runStrict();
@@ -238,7 +241,9 @@ final class EventAdapter {
       // O tolerante sanitiza cada texto (appendText): não lê _cleanText,
       // então não paga a passada dos proibidos.
       _cleanText = false;
-      _source = text.contains('\r') ? normalizeLineEnds(text) : text;
+      _source = lineEndsNormalized || !text.contains('\r')
+          ? text
+          : normalizeLineEnds(text);
       _runTolerant();
     }
     _reportDropped();
@@ -253,6 +258,7 @@ final class EventAdapter {
     var clean = true;
     for (var i = 0, n = text.length; i < n; i++) {
       final c = text.codeUnitAt(i);
+      if (c > 0x26 && c < 0xD800) continue;
       if (c < 0x20) {
         if (c == 0x0D) {
           cr = true;

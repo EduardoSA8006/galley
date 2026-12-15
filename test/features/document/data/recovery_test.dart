@@ -74,6 +74,28 @@ void main() {
       expect(recovered.single.location, '$_path:3');
     });
 
+    test('fallback reaproveita as quebras normalizadas pelo estrito', () {
+      // O tolerante recebe o source do estrito (sem CR): linhas e texto
+      // têm de sair iguais aos de um documento só com LF.
+      for (final eol in ['\n', '\r\n', '\r']) {
+        final doc = _parse(
+          '<html xmlns="$_xhtml">$eol<body>$eol<p>a < b${eol}c</p>$eol'
+          '</body></html>',
+        );
+        expect(doc.recovered, isTrue, reason: jsonEncode(eol));
+        final recovered = doc.diagnostics
+            .where((d) => d.code == DiagnosticCodes.recovered)
+            .single;
+        expect(recovered.location, '$_path:3', reason: jsonEncode(eol));
+        final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+        expect(
+          doc.tree.textOf(doc.tree.firstChildOf(p)),
+          'a < b\nc',
+          reason: jsonEncode(eol),
+        );
+      }
+    });
+
     test(
       'tolerante sanitiza proibidos e normaliza CR sem varredura prévia',
       () {
