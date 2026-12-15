@@ -43,6 +43,14 @@ const int defaultHighIterations = 4;
 ///   `container/deobfuscate-idpf` no SP3). Com a folga, nenhum benchmark do
 ///   catálogo faz mark-sweep nas execuções medidas; o limite não depende do
 ///   tamanho do programa.
+/// - `--new_gen_semi_initial_size=32` com `--new_gen_semi_max_size=32`:
+///   geração nova fixa em 32 MB (o máximo a que a VM chega sozinha). Com o
+///   padrão ela cresce de 2 para 8 e 32 MB conforme a sobrevivência das
+///   coletas, e o tamanho com que as iterações medidas começam dependia do
+///   `setUp`. Junto com o `settleHeap` do `bench_runner` (geração nova vazia
+///   antes da 1ª iteração), o `setUp` não muda mais a contagem: no
+///   `layout/table-large`, deixar ~20 mil listas pequenas vivas no `setUp`
+///   dava +2,4%; com os dois, 0,000%.
 /// - `--random_seed` fixo: os hash codes de identidade vêm de um gerador
 ///   aleatório da VM; sem semente, as colisões nos mapas mudam a cada
 ///   execução (~0,1% de variação).
@@ -60,6 +68,7 @@ const String deterministicVmOptions =
     '--marker_tasks=1,--scavenger_tasks=1,'
     '--old_gen_growth_time_ratio=100,'
     '--old_gen_growth_space_ratio=99,--old_gen_growth_rate=400,'
+    '--new_gen_semi_initial_size=32,--new_gen_semi_max_size=32,'
     '--random_seed=42';
 
 /// Tempo máximo de cada execução do `bench_runner` sob o contador.

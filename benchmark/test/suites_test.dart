@@ -146,5 +146,25 @@ void main() {
       expect(code, 0);
       expect(out.toString().trim(), 'checksum=0');
     });
+
+    test('com lastro e sem settleHeap também sai com 0', () async {
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final code = await runBench(
+        const NoopBench(),
+        2,
+        stdoutSink: out,
+        stderrSink: err,
+        settle: false,
+        ballast: 1000,
+      );
+      expect(code, 0);
+      expect(out.toString().trim(), 'checksum=0');
+      expect(err.toString(), isEmpty);
+    });
+  });
+
+  test('settleHeap vê as coletas da geração nova', () {
+    expect(settleHeap(), isTrue);
   });
 }

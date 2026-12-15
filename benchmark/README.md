@@ -67,6 +67,17 @@ versões medidas no mesmo job. Em resumo:
   +5% em `container/deobfuscate-idpf`, ~80% de GC, sem mudança no
   container). Com a folga, nenhum benchmark do catálogo faz mark-sweep nas
   execuções medidas.
+- Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
+  `--new_gen_semi_max_size=32`) e, no `bench_runner`, `settleHeap` entre o
+  `setUp` e a 1ª iteração: aloca lixo até ver duas coletas da geração nova,
+  que fica vazia. Sem isso, o formato do heap que o `setUp` deixa (fora da
+  medição) mudava o tamanho da geração nova e a fase das coletas nas
+  iterações: no PR #72, `layout/table-large` reprovou com +0,9% sem mudança
+  no código medido; deixar ~20 mil listas pequenas vivas no `setUp` dava
+  +2,4%. Com os dois, o mesmo controle dá 0,000% (teste `slow`
+  `test/modes/heap_settle_test.dart`, que usa as opções ocultas
+  `--heap-ballast <n>` e `--no-settle-heap` do `bench_runner`). As coletas
+  que as próprias iterações provocam continuam na contagem.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
