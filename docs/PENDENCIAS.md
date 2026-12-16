@@ -62,21 +62,33 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
-- **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
-  aceita com `perf-regression-accepted` em 2026-12-08): no gate de
-  instruções, `open-epub2-ncx` +32,3%, `open-notes-epub2` +46,7%,
-  `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2` +40,7%,
-  pelo passo da página de capa (lê um XHTML ≤ 64 KiB na abertura). Opções a
-  avaliar: resolver a capa heurística só sob demanda (`readCover`/`readInfo`
-  com `withCover`) e deixar a abertura com a capa declarada apenas; ou ler só
-  o começo da página; ou cachear o resultado por livro. Medir também em
-  livros de tamanho real, onde o peso relativo é menor.
+- **Resto da regressão de abertura dos livros sem capa declarada** (PR #12,
+  aceita com `perf-regression-accepted` em 2026-12-08: `open-epub2-ncx`
+  +32,3%, `open-notes-epub2` +46,7%). O pré-filtro em bytes tira a
+  decodificação e o parse da página sem tag de imagem: −14,8% e −21,4% em
+  instruções, −27,4% em `open-typography`, −21,9% em `shelf-300`
+  (`read-info-epub2-ncx` −19,5%, `read-info-typography` −34,7%; checksums
+  iguais, `--counter perf` contra a main em 2026-12-15). Fica a
+  leitura da página (inflate + CRC, ~90 mil instruções em 1 KiB) e a
+  varredura dos bytes. Para zerar: capa heurística só sob demanda
+  (`readCover`/`readInfo` com `withCover`), que muda a semântica de
+  `book.cover`/`readInfo().cover` (API pública), ou ler só o começo da
+  página (depende do `readPrefix` do H1).
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
   renderizam (e a compatibilidade visual com o Chromium) ainda não existe.
-- **Abertura de livros pequenos:** concorrentes ~0,8 ms, Galley ~1,3 ms.
-  Otimizar antes da 1.0.
+- **Abertura a frio de livros pequenos** (meta: < 0,85 ms dos
+  concorrentes): o pré-filtro da capa e o mapeamento de entidades único baixaram o
+  `bench_runner --adapter galley --measure open` (AOT, um
+  processo por abertura, mediana de 200, máquina carregada) de 2,18 para
+  1,95 ms no `hm/epub2-ncx` e de 2,36 para 2,10 ms no `hm/typography`; o
+  `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do
+  processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
+  `epub_plus` 3,7 M. Falta ~1,7×. O resto do custo frio é a montagem do
+  parser combinador do `package:xml` (~2 M, B2: parser sem combinador) e a
+  compilação de regex no primeiro uso (`_latin1Declaration` do
+  `decodeText`, ~140 mil). Otimizar antes da 1.0.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
@@ -746,7 +758,13 @@ aqui se explica sozinho).
     bordas colapsadas juntadas só pela mesma caixa dona, cerca de 4.300
     itens de pintura a mais por paginação. A junção antiga custaria −0,55%,
     mas muda a saída (`hm-tables.txt`). Prioridade: tentar a junção por dono
-    com custo menor e a mesma saída. `spine-hm-tables` +2,8% tem a mesma
+    com custo menor e a mesma saída. Investigação da rodada de otimização: a
+    junção quase não pesa; o custo real era o `_FlowMeasurer.prune`
+    varrendo todas as células a cada página (25% das instruções com 8 mil
+    linhas), agora amortizado (`table-large` −3,4%, checksum igual). Sobram
+    a intrínseca medida e jogada fora (`_computeIntrinsic` mede cada célula
+    duas vezes; reusar com `relayout`) e o checksum do benchmark refazendo
+    a tabela (~40%). `spine-hm-tables` +2,8% tem a mesma
     causa, somada ao aquecimento.
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
@@ -1711,13 +1729,25 @@ Annotation, `@experimental`) feitos.
 
 - **Pico de uma fatia do worker na rolagem (pré-existente):** emitir a
   página de altura infinita de um capítulo de ~1 MiB e cortá-la em faixas
-  leva 127–145 ms numa única fatia do worker (medido na revisão da #52).
-  Na rolagem, nenhuma faixa nasce antes do layout do capítulo inteiro, na
-  abertura e em qualquer salto para capítulo ainda não paginado. A correção
-  da #52 só acrescenta o `FlowEnd` (+1 fatia de ~4 ms) e não muda isso.
-  Ideia: emitir as faixas em fatias (fragmentainer finito na rolagem ou um
-  `FlowPage` parcial). Retomar se a abertura na rolagem em capítulos grandes
-  virar queixa medida.
+  numa única fatia do worker. A maior parte do pico era outra coisa: acima
+  de `kScrollHoldMaxParagraphs`, cada faixa oferecida e descartada montava
+  o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
+  `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
+  passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
+  (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
+  faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
+  sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
+  5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
+  ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
+  inteiro, na abertura e em qualquer salto para capítulo ainda não
+  paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
+  rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
+  capítulos grandes virar queixa medida.
+- **`_release` ainda é O(parágrafos vivos) por chamada fora do lote:** o
+  lote só cobre a entrega das faixas. O refazer de páginas (ler para trás)
+  e uma faixa maior na rolagem (D1/D2 da otimização) pagam o mesmo custo;
+  a contagem de referências por parágrafo (`_release` em O(parágrafos da
+  página)) vem na onda 3, antes de subir esses tetos.
 
 ## Landing page (2026-12-09)
 
