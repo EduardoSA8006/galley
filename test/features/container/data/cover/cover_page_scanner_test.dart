@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart';
 
@@ -111,6 +113,72 @@ void main() {
 
     test('página sem imagem', () {
       expect(_scan('<p>Só texto</p>'), isNull);
+    });
+  });
+
+  group('mayHaveImageTagBytes', () {
+    bool has(String s) => mayHaveImageTagBytes(utf8.encode(s));
+
+    test('acha img, image e object, em qualquer caixa e com prefixo', () {
+      for (final s in [
+        '<img src="a.jpg"/>',
+        '<IMG SRC="a.jpg">',
+        '<Image/>',
+        '<svg:image xlink:href="a.jpg"/>',
+        '<h:img/>',
+        '<object data="a.png">',
+        '<img\nsrc="a.jpg"/>',
+        '<img>',
+        '<p>texto</p><img',
+        'ação <img src="ç.jpg"/>',
+      ]) {
+        expect(has(s), isTrue, reason: s);
+      }
+    });
+
+    test('o nome da tag termina em qualquer byte fora de [A-Za-z0-9_.-]', () {
+      // O regex de reserva do scanCoverPage aceita estes separadores (NBSP
+      // cru, vírgula): o filtro não pode ter falso negativo contra ele.
+      final page = '<html><body><img\u00A0src="capa.jpg"></body></html>';
+      expect(mayHaveImageTagBytes(utf8.encode(page)), isTrue, reason: 'utf8');
+      expect(mayHaveImageTagBytes(latin1.encode(page)), isTrue, reason: 'l1');
+      expect(has('<body><img,src="capa.jpg"></body>'), isTrue);
+      expect(has('<body><x:img,src="a.jpg"></body>'), isTrue);
+      expect(has('<body><imgx,src="a.jpg"></body>'), isFalse);
+      // Mesmo resultado do scanCoverPage: acha a capa nesses casos.
+      expect(scanCoverPage(page, pagePath: _page), isNotNull);
+    });
+
+    test('não acha nome parecido, texto nem tag escapada', () {
+      for (final s in [
+        '',
+        '<',
+        '<imgx/>',
+        '<images/>',
+        '<objects>',
+        '<im/>',
+        '<p>img image object</p>',
+        '&lt;img src="a.jpg"/&gt;',
+        '< img/>',
+        '<x:imgx/>',
+        '<p>ação</p>',
+      ]) {
+        expect(has(s), isFalse, reason: s);
+      }
+    });
+
+    test('falso no filtro → scanCoverPage dá null (mesmo resultado)', () {
+      // Páginas sem tag de imagem, inclusive malformadas (caminho do regex):
+      // o filtro só pode poupar páginas que dariam null.
+      for (final page in [
+        _xhtml('<p>Só texto</p>'),
+        _xhtml('<p>img</p><imgx src="a.jpg"/>'),
+        '<body><p>malformado<imgs src="a.jpg"></body>',
+        '<body><p>&lt;img src="a.jpg"&gt;</p>',
+      ]) {
+        expect(has(page), isFalse, reason: page);
+        expect(scanCoverPage(page, pagePath: _page), isNull, reason: page);
+      }
     });
   });
 
