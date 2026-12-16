@@ -1307,6 +1307,13 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
     `search-rare-cold` −45%, `search-rare` −69%, `search-common` −57%,
     `normalize-large` −18% (instruções); estimativa ~18,8 → ~10 ms por
     capítulo frio de 1 MiB. Diferencial no corpus: 0 diferenças.
+  - **Laço independente das opções:** os −18% do `normalize-large` valiam só
+    num executável em que ninguém chama `normalizeForQuote`: o AOT tratava
+    `foldCase`, `foldDiacritics` e `quote` como constantes e apagava os
+    testes do laço. Os benchmarks `quotes-*` (e o app real) usam os dois
+    modos, e o custo voltava (+7,8%). Agora a tabela de uma unidade já marca
+    brancos, controles e `и`, e o caso comum não olha opção nenhuma:
+    `normalize-large` 148,4 → 127,6 M e `search-rare-cold` 584,4 → 508,7 M.
   - **Fica para depois (parte 2, com o teto do cache/G3):** guardar o
     `NormalizedText` como `Uint16List`, sem `String`, eliminando o
     `String.fromCharCodes` (~33% do que resta no `normalize-large`) e
