@@ -25,6 +25,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import 'fake_frame_driver.dart';
+import 'memory_probe.dart' show TrackingMeasurer;
 import 'reader_fixture.dart';
 
 /// Pool de hifenização síncrono (sem isolate: os testes rodam em zonas
@@ -41,14 +42,16 @@ final class ControllerHarness {
     TextMeasurer? measurer,
     PaintParagraphFactory? paintFactory,
     GalleyImageDecoder? imageDecoder,
+    int? imageCacheMaxBytes,
     FontLoader? fontLoader,
     FontLoadCache? fontCache,
     this.wrap,
     this.failSource,
     this.raw = false,
+    bool trackMeasurer = false,
   }) {
-    this.measurer =
-        measurer ?? FakeTextMeasurer(clock: clock, microsPerChar: 1);
+    final base = measurer ?? FakeTextMeasurer(clock: clock, microsPerChar: 1);
+    this.measurer = trackMeasurer ? TrackingMeasurer(base) : base;
     driver = FakeFrameDriver(clock: clock);
     controller = debugGalleyController(
       layout: layout,
@@ -58,6 +61,7 @@ final class ControllerHarness {
       driver: driver,
       paintFactory: paintFactory,
       imageDecoder: imageDecoder,
+      imageCacheMaxBytes: imageCacheMaxBytes,
       fontLoader: fontLoader,
       fontCache: fontCache,
       clock: clock,
