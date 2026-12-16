@@ -258,6 +258,21 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Baixar emulador e imagem do sistema (com novas tentativas)
+        if: matrix.platform == 'android'
+        run: |
+          # O download do SDK às vezes cai no meio ("Premature EOF") e a ação do
+          # emulador não tenta de novo. Baixando antes, ela já acha tudo instalado.
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null || true
+          for pkg in emulator 'system-images;android-34;google_apis;x86_64'; do
+            for i in 1 2 3 4 5; do
+              timeout -k 10 600 "$sdk" --install "$pkg" --channel=0 > /dev/null && break
+              if [ "$i" = 5 ]; then echo "::error::sdkmanager não instalou $pkg"; exit 1; fi
+              echo "::warning::sdkmanager falhou em $pkg (tentativa $i de 5)"
+              sleep $((i * 15))
+            done
+          done
       - name: Testes de integração (android)
         if: matrix.platform == 'android'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
