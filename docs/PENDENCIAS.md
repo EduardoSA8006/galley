@@ -259,8 +259,8 @@ Paginação, janela e rolagem:
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
   inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
   paginação guarda só as faixas da janela; uma faixa pedida fora dela
-  refaz o capítulo inteiro e guarda uma faixa de até 2.000 parágrafos em
-  volta da pedida, pendendo ¾ para o sentido da rolagem (D2): rolar o
+  refaz o capítulo inteiro e guarda uma faixa de até 2.000 parágrafos e
+  256 páginas em volta da pedida, pendendo ¾ para o sentido da rolagem (D2): rolar o
   capítulo todo custa ~3× o layout com 4.000 parágrafos (antes 123×) e
   cresce com N²/2.000 (8.000: ~6×). O sentido vem da pedida anterior no
   mesmo capítulo; um salto para trás seguido de rolagem para a frente

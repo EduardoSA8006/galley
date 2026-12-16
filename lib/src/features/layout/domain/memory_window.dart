@@ -39,7 +39,8 @@ const int kReplayPagesBehindMin = 4;
 /// 4.000 parágrafos custava 7,4× ler para a frente.
 const int kReplayReserveMaxParagraphs = 2000;
 
-/// Teto de páginas da reserva (página só de imagem conta 0 parágrafo).
+/// Teto de páginas da reserva (página só de imagem conta 0 parágrafo) e da
+/// faixa da rolagem ([MemoryWindow.beginBand]).
 const int kReplayReserveMaxPages = 256;
 
 /// Páginas guardadas: `[atual − pagesBehind, atual + kWindowPagesAhead]`
@@ -373,12 +374,13 @@ final class MemoryWindow {
     _reserveSpan = span;
   }
 
-  /// A página é da faixa e o foco está dentro dela (ou não se sabe).
+  /// A página é da faixa e o foco está dentro dela. Com a página atual
+  /// ainda desconhecida a faixa não segura nada (como em [_evict]).
   bool _inBand(int spine, int local) {
     final b = _band;
     if (b == null || !_bandKeys.contains((spine, local))) return false;
     final c = current;
-    if (c == null) return true;
+    if (c == null) return false;
     final (bs, lo, hi) = b;
     if (bs >= _index.chapterCount) return false;
     final first = _index.firstPageOfChapter(bs);

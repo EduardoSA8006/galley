@@ -123,7 +123,9 @@ const int kParagraphSourceBytes = 56;
 /// `retainedBytes` sozinho via ~19× menos (67.660 B).
 ///
 /// Medido (2026-12-14, F2): 1.549.196 (3.980 mapas, 2 capítulos presos);
-/// teto = 1.549.196 × 1,25 = 1.936.495.
+/// teto = 1.549.196 × 1,25 = 1.936.495. O roteiro prende 2 capítulos por
+/// vez; a janela permite 3 (`atual ± 1`), o que daria ~1,5× esses bytes
+/// (~2,3 MB), acima deste teto: ele vale para o roteiro, não é o pior caso.
 const int kMaxScrollSourceBytes = 1936495;
 
 const LayoutConfig _page = LayoutConfig(

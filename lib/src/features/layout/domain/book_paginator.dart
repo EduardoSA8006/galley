@@ -952,6 +952,7 @@ final class BookPaginator {
     _prefetched.clear();
     _preparing = null;
     memory.clear();
+    _lastBandWant = null;
     if (config != null) _config = config;
     if (summaries != null) {
       _summaries = summaries;
@@ -1580,8 +1581,9 @@ final class BookPaginator {
   /// página única [whole] do capítulo [spine]: o capítulo inteiro preso,
   /// se cabe no teto; senão as faixas uma a uma, e num refazer (com a
   /// pedida [want]) uma faixa em volta da pedida, com até
-  /// [kScrollHoldMaxParagraphs] parágrafos ([_bandAround]): sem ela, cada
-  /// faixa fora da janela refazia o capítulo inteiro.
+  /// [kScrollHoldMaxParagraphs] parágrafos e [kReplayReserveMaxPages]
+  /// páginas ([_bandAround]): sem ela, cada faixa fora da janela refazia o
+  /// capítulo inteiro.
   void _deliverScroll(
     int spine,
     int first,
@@ -1617,29 +1619,38 @@ final class BookPaginator {
   }
 
   /// Faixa (primeira, última) de [strips] em volta de [want], com até
-  /// [kScrollHoldMaxParagraphs] parágrafos somados: ¾ do teto à frente (ou
-  /// atrás, se [backward]) e ¼ do outro lado; o que um lado não usa vai
-  /// para o outro.
+  /// [kScrollHoldMaxParagraphs] parágrafos somados e
+  /// [kReplayReserveMaxPages] páginas (a só de imagem conta 0 parágrafo):
+  /// ¾ dos tetos à frente (ou atrás, se [backward]) e ¼ do outro lado; o
+  /// que um lado não usa vai para o outro.
   static (int, int) _bandAround(
     List<PageContent> strips,
     int want, {
     required bool backward,
   }) {
     int size(int i) => strips[i].paragraphs.length;
+    int share(int total) => (backward ? total * 3 : total) ~/ 4;
     var budget = kScrollHoldMaxParagraphs - size(want);
-    var behind = (backward ? budget * 3 : budget) ~/ 4;
+    var pages = kReplayReserveMaxPages - 1;
+    var behind = share(budget);
+    var pagesBehind = share(pages);
     budget -= behind;
+    pages -= pagesBehind;
     var lo = want;
     var hi = want;
-    while (lo > 0 && size(lo - 1) <= behind) {
+    while (lo > 0 && pagesBehind > 0 && size(lo - 1) <= behind) {
       behind -= size(--lo);
+      pagesBehind--;
     }
     budget += behind;
-    while (hi < strips.length - 1 && size(hi + 1) <= budget) {
+    pages += pagesBehind;
+    while (hi < strips.length - 1 && pages > 0 && size(hi + 1) <= budget) {
       budget -= size(++hi);
+      pages--;
     }
-    while (lo > 0 && size(lo - 1) <= budget) {
+    while (lo > 0 && pages > 0 && size(lo - 1) <= budget) {
       budget -= size(--lo);
+      pages--;
     }
     return (lo, hi);
   }
