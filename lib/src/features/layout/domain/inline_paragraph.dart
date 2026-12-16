@@ -1049,8 +1049,11 @@ final class _TextSink {
   void source(int node, int offset, {bool fixed = false, int subtreeEnd = -1}) {
     if (!track) return;
     if (!fixed) {
-      // O cache vale exatamente o teste de extensão do último trecho (não
-      // fixo, mesmo nó, próximo deslocamento): faltar nele é abrir trecho.
+      // Sem [subtreeEnd], o cache guarda o teste de extensão do último
+      // trecho (não fixo, mesmo nó, próximo deslocamento): faltar nele é
+      // abrir trecho. Com [subtreeEnd] o trecho nunca estende e o cache
+      // cai. `dropTrailingLineFeed` também o derruba (e hoje nenhum
+      // chamador usa [source] depois dela).
       if (subtreeEnd < 0) {
         if (node == _extNode && offset == _extNext) {
           _extNext++;

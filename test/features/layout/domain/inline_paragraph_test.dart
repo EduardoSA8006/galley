@@ -475,6 +475,41 @@ void main() {
       );
     });
 
+    test('troca de nó com o deslocamento seguinte: não estende o trecho', () {
+      // "a " (nó 0, deslocamentos 0–1) e depois "  b" noutro nó, cujo "b" está
+      // no deslocamento 2: o mesmo que o cache esperaria, mas de outro nó.
+      final p = paragraphOf('<p>a <i>  b</i></p>');
+      expect(p.spec.text, 'a b');
+      expect(p.source.nodeAt(2), isNot(p.source.nodeAt(0)));
+      expect(p.source.nodeOffsetAt(2), 2);
+      expect(p.source.nodeOffsetAt(0), 0);
+    });
+
+    test('trechos de estilo, par substituto e \\n final em pre', () {
+      final p = paragraphOf(
+        '<p style="white-space:pre">a\u{1F600}<b>b</b>\nc\n</p>',
+      );
+      // O \n final não abre linha: some do texto e do mapa.
+      expect(p.spec.text, 'a\u{1F600}b\nc');
+      expect(p.spec.runs.map((r) => (r.start, r.end)), [
+        (0, 3),
+        (3, 4),
+        (4, 6),
+      ]);
+      expect(
+        p.spec.runs[1].style.fontWeight,
+        isNot(p.spec.runs[0].style.fontWeight),
+      );
+      final m = p.source;
+      expect(
+        [for (var o = 0; o < 6; o++) m.nodeOffsetAt(o)],
+        [0, 1, 2, 0, 0, 1],
+      );
+      expect(m.nodeAt(3), isNot(m.nodeAt(0)));
+      expect(m.nodeAt(4), isNot(m.nodeAt(3)));
+      expect(m.nodeAt(5), m.nodeAt(4));
+    });
+
     test('forEachRun = percorrer caractere a caractere, em toda faixa', () {
       // Referência: o laço por caractere com nodeAt/nodeOffsetAt (um trecho
       // novo a cada troca de nó ou salto no deslocamento).
