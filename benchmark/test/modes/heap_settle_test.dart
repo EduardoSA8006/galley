@@ -65,8 +65,8 @@ void main() {
 
     double drift(int base, int other) => other / base - 1;
 
-    // Sem o settleHeap o experimento é sensível (+0,9% com perf, Dart
-    // 3.14): prova que o lastro realmente muda o estado do GC.
+    // Sem o settleHeap o experimento é sensível (+0,9% com perf e
+    // as flags do gate, Dart 3.14): prova que o lastro realmente muda o estado do GC.
     final rawBase = await perIteration(counter, ['--no-settle-heap']);
     final rawBallast = await perIteration(counter, [
       '--no-settle-heap',

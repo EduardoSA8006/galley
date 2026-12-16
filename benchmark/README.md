@@ -67,6 +67,9 @@ versões medidas no mesmo job. Em resumo:
   +5% em `container/deobfuscate-idpf`, ~80% de GC, sem mudança no
   container). Com a folga, nenhum benchmark do catálogo faz mark-sweep nas
   execuções medidas.
+- Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
+  `--new_gen_semi_max_size=32`), o mesmo tamanho em que o `settleHeap`
+  (abaixo) a deixa.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
@@ -106,12 +109,19 @@ iterações provocam continuam na medida.
   com as opções ocultas `--heap-ballast <n>` e `--no-settle-heap`.
 - `settleHeap` é código do `bench_runner`, que cada lado compila do próprio
   checkout: só vale para os dois lados quando a base já o tem. Contra uma
-  base anterior, as diferenças incluem a troca de régua. Exemplo:
-  `container/inflate-1mib` dá +3,4% sem mudança no código. Os buffers
-  externos do zlib provocam scavenges, e a geração nova já povoada pelo
-  `setUp` os escondia nas 4 iterações do gate. Em regime (iterações 40 a 80,
-  Valgrind), os dois harness dão o mesmo valor: 102,1 M sem `settleHeap` e
-  101,8 M com ele, contra 98,4 M e 101,7 M nas iterações 1 a 4.
+  base anterior, as diferenças incluem a troca de régua, sem mudança no
+  código medido:
+  - `instructions`: `container/inflate-1mib` dá +3,4%. Os buffers externos do
+    zlib provocam scavenges, e a geração nova já povoada pelo `setUp` os
+    escondia nas iterações 1 a 4 (98,4 M por iteração; 101,7 M com
+    `settleHeap`). Em regime (iterações 40 a 80, Valgrind) os dois dão o
+    mesmo: 102,1 M e 101,8 M.
+  - `ab`: alguns `container/open-*` e `read-info-*` ficam 6–13% mais lentos
+    no CI, porque a geração nova parte de 32 MB em vez do tamanho que o
+    `setUp` deixou. Com o mesmo executável, em
+    `container/open-read-spine-rtl-bidi`: +5,2% com `settleHeap`, +6,6% só
+    fixando 32 MB sem ele. Antes, 100 mil listas vivas no `setUp` já davam
+    +8,4%.
 - O que sobra: o `malloc` nativo da VM também guarda estado do `setUp`
   (`layout/hyphenate-long-text` ainda varia +0,56% no controle, só em
   funções da glibc).
