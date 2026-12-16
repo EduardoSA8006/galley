@@ -513,6 +513,49 @@ void _textCacheTests() {
       }
     });
 
+    test('texto refeito com chamadas novas que não cabe no teto: o guardado '
+        'fica, e a busca o usa sem montar', () async {
+      // As notas vêm antes das chamadas: o texto delas é guardado sem os
+      // papéis e refeito maior quando o raiz o pede.
+      final notes = await notesBook({
+        'notas.xhtml':
+            '<h1>Notas</h1>'
+            '<p id="n1">1. Primeira nota. <a href="cap1.xhtml#r1">↩</a></p>'
+            '<p id="n2">2. Outra nota. <a href="cap1.xhtml#r2">↩</a></p>',
+        'cap1.xhtml':
+            '<h1>Capítulo 1</h1>'
+            '<p>Texto<sup><a href="notas.xhtml#n1" id="r1">1</a></sup> e '
+            'mais<sup><a href="notas.xhtml#n2" id="r2">2</a></sup>.</p>',
+      }, epub2: true);
+      try {
+        final free = await open(notes.book);
+        await drainStats(free, notes.book);
+        final cap = free.debugTextCacheBytes;
+        await free.reading(0);
+        // Controle: o texto refeito é mesmo maior que o guardado.
+        expect(free.debugTextCacheBytes, greaterThan(cap));
+        await free.close();
+
+        final p = await open(notes.book, textCacheBytes: cap);
+        await drainStats(p, notes.book);
+        expect((await p.reading(0)).reading, isNotNull);
+        expect(p.debugTextCacheBytes, cap);
+        final builds = p.debugTextBuilds;
+        final r = await p.search(
+          0,
+          'primeira',
+          const SearchOptions(),
+          limit: 10,
+          token: 1,
+        );
+        expect(r.matches, hasLength(1));
+        expect(p.debugTextBuilds, builds);
+        await p.close();
+      } finally {
+        await notes.book.close();
+      }
+    });
+
     test('restyle de fonte (I2): stats() de novo não monta texto e a busca '
         'seguinte não casa documento', () async {
       await drainStats(pipeline, book);
@@ -634,8 +677,9 @@ void _colorSchemeTests() {
         sink: const NullDiagnosticSink(),
       );
       try {
+        final before = debugSchemeDecodes;
         final kind = await p.restyle(const ReaderPreferences(), dark);
-        return (kind, p.debugSchemeDecodes);
+        return (kind, debugSchemeDecodes - before);
       } finally {
         await p.close();
         await b.close();
