@@ -326,6 +326,11 @@ Paginação, janela e rolagem:
   Fontes ofuscadas e os outros caminhos (`resolveImageSizes` com
   `ResourceBytes`, usado pelos testes e benchmarks de layout) leem o
   recurso inteiro.
+- **Imagem corrompida além do prefixo perde o `alt`:** antes, a leitura
+  inteira falhava, a dimensão era `null` e o layout mostrava o `alt`. Agora
+  a dimensão sai do cabeçalho; quando a decodificação falha, o
+  `page_painter.dart` deixa o espaço vazio, sem o `alt`. Correção: pintar o
+  `alt` (ou refazer o layout) quando a imagem falha de vez.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par
@@ -626,6 +631,13 @@ aqui se explica sozinho).
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
   ficam registradas até o fim do processo (reabrir o mesmo livro não duplica
   mais, graças ao `FontLoadCache`).
+- **Fonte trocada por EPUB forjado:** a família interna (pelo
+  `contentFingerprint`) e o digest da fonte saem do CRC e do tamanho
+  declarados no zip. Um livro que copie os de outro, com outra fonte dentro,
+  usa a fonte do primeiro se os dois abrem no mesmo processo. Não é
+  regressão: com o digest SHA-1, a família já era a mesma e o Flutter
+  mantinha a primeira fonte. Correção: pôr na família algo que não dependa
+  dos valores declarados.
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` é pedido de novo a cada

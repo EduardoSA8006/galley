@@ -227,8 +227,11 @@ abstract interface class ChapterSource {
   /// O digest do recurso [path] para o cache de fontes, ou `null` se
   /// ausente: `<crc32 em hex minúsculo>-<tamanho descomprimido>` da entrada
   /// no diretório central do zip (o mesmo dado do `contentFingerprint`),
-  /// sem ler o recurso. Identifica o conteúdo dentro de um livro; a família
-  /// interna já traz o livro.
+  /// sem ler o recurso. Distingue conteúdos, mas não é prova contra um EPUB
+  /// forjado: a família interna traz o livro pelo `contentFingerprint`, que
+  /// sai dos mesmos CRCs e tamanhos declarados. Um livro que os copie de
+  /// outro tem a mesma família e o mesmo digest e, no mesmo processo, usa a
+  /// fonte do primeiro.
   Future<String?> digest(String path);
 
   /// Troca as preferências e o ambiente de estilo: [RestyleKind.colorsOnly]

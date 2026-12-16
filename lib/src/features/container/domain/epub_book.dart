@@ -523,7 +523,8 @@ final class EpubBook {
   /// [path] (found as [resource] finds it, without reporting a case
   /// mismatch), from the central directory: no file I/O. `null` when the
   /// entry does not exist. For an obfuscated font they are those of the
-  /// stored (obfuscated) bytes, which still identify the content.
+  /// stored (obfuscated) bytes, which still tell contents apart. The values
+  /// are the declared ones, not checked against the data.
   ///
   /// Throws [BookClosedException] after [close].
   @internal

@@ -73,8 +73,11 @@ typedef ResourcePrefix = Future<Uint8List?> Function(String path, int maxBytes);
 
 /// Como [resolveImageSizes], lendo só o começo de cada recurso: 64 KiB e,
 /// num JPEG sem SOF nesse trecho, até 1 MiB (o que [readImageSize] varre).
-/// O resultado é o mesmo da leitura inteira: [readImageSize] nunca olha
-/// além desses tetos.
+/// Numa entrada íntegra, o resultado é o mesmo da leitura inteira:
+/// [readImageSize] nunca olha além desses tetos. Numa corrompida além do
+/// prefixo, não: a leitura inteira falharia (`null`, e o layout mostra o
+/// `alt`), e aqui sai a dimensão do cabeçalho; o erro só aparece na
+/// decodificação, e a imagem fica como espaço vazio, sem o `alt`.
 Future<Map<String, ImageSize?>> resolveImageSizesByPrefix(
   Iterable<String> paths,
   ResourcePrefix read,
