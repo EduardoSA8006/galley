@@ -111,9 +111,10 @@ const int _growChunks = 24 << 10;
 const int _oldChunkBytes = 1 << 20;
 
 /// Põe o GC num estado que não depende do `setUp` antes das iterações
-/// medidas: geração nova no tamanho máximo e vazia, histórico do scavenger só com coletas de
-/// lixo puro e um mark-sweep logo antes (o limite do heap velho passa a ser
-/// "vivo agora + folga", não "o que o `setUp` já gastou da folga").
+/// medidas: geração nova no tamanho máximo e vazia, histórico do scavenger
+/// só com coletas de lixo puro e um mark-sweep logo antes (o limite do heap
+/// velho passa a ser "vivo agora + folga", não "o que o `setUp` já gastou da
+/// folga").
 ///
 /// Sem isso, o que o `setUp` deixa vivo e em que ponto ele para de alocar
 /// mudam a fase das coletas da geração nova nas iterações (quanto do
@@ -121,8 +122,8 @@ const int _oldChunkBytes = 1 << 20;
 /// heurística de promoção antecipada (que olha as duas últimas coletas) e
 /// se um mark-sweep cai ou não dentro das iterações medidas: no
 /// `layout/table-large`, só deixar ~20 mil listas pequenas vivas no `setUp`
-/// dava +2,4% de instruções por iteração (o PR #72 reprovou assim), e em 65 dos 108 benchmarks a mesma mudança
-/// passava de 0,5%. As coletas que as próprias iterações provocam
+/// dava +2,4% de instruções por iteração, e em 65 dos 108 benchmarks a
+/// mesma mudança passava de 0,5%. As coletas que as próprias iterações provocam
 /// continuam na contagem. Vale também para o tempo (modo `ab`, flags padrão).
 ///
 /// Como o AOT não expõe um "coletar agora", cada coleta é provocada
