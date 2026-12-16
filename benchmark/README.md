@@ -52,11 +52,9 @@ dart run tool/bench.dart wide-refresh --count 300 --seed 2026   # só manual
 
 O harness roda o `bench_runner` de base e head com as mesmas flags em
 `DART_VM_OPTIONS` (`deterministicVmOptions`, em
-`lib/src/modes/instructions.dart`, com o motivo de cada uma). As flags vêm
-do harness do checkout que roda o modo, não da base: mudar as flags muda as
-duas versões medidas no mesmo job. Já o `settleHeap` (abaixo) é código do
-`bench_runner`, que cada lado compila do próprio checkout: só vale para os
-dois lados quando a base já o tem. Em resumo:
+`lib/src/modes/instructions.dart`, com o motivo de cada uma). As flags vêm do
+harness do checkout que roda o modo, não da base: mudar as flags muda as duas
+versões medidas no mesmo job. Em resumo:
 
 - GC sem marcação nem varredura concorrentes, uma tarefa por fase,
   crescimento do heap velho só por espaço (`--old_gen_growth_time_ratio=100`)
@@ -69,34 +67,6 @@ dois lados quando a base já o tem. Em resumo:
   +5% em `container/deobfuscate-idpf`, ~80% de GC, sem mudança no
   container). Com a folga, nenhum benchmark do catálogo faz mark-sweep nas
   execuções medidas.
-- Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
-  `--new_gen_semi_max_size=32`) e, no `bench_runner`, `settleHeap` entre o
-  `setUp` e a 1ª iteração: promove o que o `setUp` deixou vivo, força um
-  mark-sweep e termina com duas coletas da geração nova só de lixo (geração
-  nova vazia e o histórico do scavenger, que decide a promoção antecipada,
-  igual em toda execução). Sem isso, o formato do heap que o `setUp` deixa
-  (fora da medição) mudava o tamanho da geração nova, a fase das coletas
-  nas iterações e se um mark-sweep caía dentro delas: no PR #72,
-  `layout/table-large` reprovou com +0,9% sem mudança no código medido;
-  deixar ~20 mil listas pequenas vivas no `setUp` dava +2,4% nele e passava
-  de 0,5% em 65 dos 108 benchmarks. Com os dois, o mesmo controle fica
-  abaixo de 0,02% em 107 dos 108 (teste `slow`
-  `test/modes/heap_settle_test.dart`, com as opções ocultas
-  `--heap-ballast <n>` e `--no-settle-heap` do `bench_runner`). As coletas
-  da geração nova que as próprias iterações provocam continuam na contagem.
-  Depois do mark-sweep do `settleHeap`, o limite do heap velho vira o maior
-  entre `vivo + 400 páginas` e `vivo ÷ 1%` (1,2 GB no
-  `reading/search-rare-cold`), então o mark-sweep fica fora da contagem
-  também nos benchmarks que alocavam mais de ~200 MB no heap velho em 4
-  iterações (antes, `reading/search-rare-cold` pegava um terço de um
-  mark-sweep por iteração, cujo custo dependia do `setUp`).
-- O que sobra: o `malloc` nativo da VM (fora do heap do Dart) também
-  guarda estado do `setUp`. No mesmo controle, `layout/hyphenate-long-text`
-  ainda varia +0,56% (só em funções internas da glibc; o código Dart
-  executado é o mesmo) e `container/metadata-json-roundtrip` +0,37% com
-  100 mil listas; desligar o tcache
-  (`GLIBC_TUNABLES=glibc.malloc.tcache_count=0`) só muda quais casos
-  variam, por isso ficou de fora.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
@@ -119,6 +89,32 @@ PR e a regressão gradual do noturno não sentem (base e head, ou
 `bench-baseline` e head, são medidos com as mesmas flags no mesmo job); no
 Bencher, a série de cada benchmark dá um degrau no commit da mudança, que
 não é regressão.
+
+### `settleHeap`: o `setUp` fora da medição
+
+Nos modos `instructions` e `ab`, o `bench_runner` chama `settleHeap` entre o
+`setUp` e a 1ª iteração: leva a geração nova ao tamanho máximo, provoca um
+mark-sweep e termina com coletas só de lixo. Sem isso, o que o `setUp`
+deixava vivo (fora da medição) mudava o tamanho da geração nova e a fase das
+coletas nas iterações, e o gate reprovava por GC: deixar 20 mil listas
+pequenas vivas no `setUp` dava +2,36% de instruções em `layout/table-large`,
+e mais de 0,5% em 65 dos 108 benchmarks. O PR #72 reprovou assim nesse
+benchmark (+0,8% de instruções e +7,8% de tempo). As coletas que as próprias
+iterações provocam continuam na medida.
+
+- O controle é automático: teste `slow` `test/modes/heap_settle_test.dart`,
+  com as opções ocultas `--heap-ballast <n>` e `--no-settle-heap`.
+- `settleHeap` é código do `bench_runner`, que cada lado compila do próprio
+  checkout: só vale para os dois lados quando a base já o tem. Contra uma
+  base anterior, as diferenças incluem a troca de régua. Exemplo:
+  `container/inflate-1mib` dá +3,4% sem mudança no código. Os buffers
+  externos do zlib provocam scavenges, e a geração nova já povoada pelo
+  `setUp` os escondia nas 4 iterações do gate. Em regime (iterações 40 a 80,
+  Valgrind), os dois harness dão o mesmo valor: 102,1 M sem `settleHeap` e
+  101,8 M com ele, contra 98,4 M e 101,7 M nas iterações 1 a 4.
+- O que sobra: o `malloc` nativo da VM também guarda estado do `setUp`
+  (`layout/hyphenate-long-text` ainda varia +0,56% no controle, só em
+  funções da glibc).
 
 ### O modo `ab`: layout do código AOT
 

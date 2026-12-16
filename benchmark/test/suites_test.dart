@@ -165,6 +165,6 @@ void main() {
   });
 
   test('settleHeap vê as coletas da geração nova', () {
-    expect(settleHeap(), isTrue);
+    expect(settleHeap(concurrentGc: true), isTrue);
   });
 }

@@ -47,8 +47,8 @@ Future<int> runBench(
     for (var i = 0; i < ballast; i++) {
       _ballast.add(<int>[i, i + 1]);
     }
-    if (settle && !settleHeap()) {
-      stderrSink.writeln('Aviso: settleHeap não viu a coleta da geração nova');
+    if (settle && !settleHeap(concurrentGc: timing)) {
+      stderrSink.writeln('Aviso: settleHeap não viu a coleta esperada');
     }
     for (var i = 0; i < iterations; i++) {
       if (timing && i == 1) clock.start();
@@ -95,12 +95,23 @@ const int _youngRounds = 2;
 const int _youngMaxChunks = 1 << 22;
 const int _oldMaxChunks = 1 << 12;
 
+/// Lixo do heap velho com o GC concorrente (flags padrão, modo `ab`): 256 MB,
+/// vários ciclos completos. É fixo porque ali a sonda não serve: no AOT do
+/// Dart 3.14, o alvo de um [WeakReference] promovido não é limpo por
+/// mark-sweeps concorrentes (nem depois de ~300 seguidos).
+const int _oldConcurrentChunks = 256;
+
+/// Blocos de 256 posições (~2 KiB) vivos que levam a geração nova ao tamanho
+/// máximo (~48 MB; a VM cresce 2 → 8 → 32 MB quando muito sobrevive, e não
+/// encolhe).
+const int _growChunks = 24 << 10;
+
 /// Tamanho dos blocos de lixo do heap velho: acima do limite de alocação
 /// da geração nova (256 KiB), a VM os põe direto no heap velho.
 const int _oldChunkBytes = 1 << 20;
 
 /// Põe o GC num estado que não depende do `setUp` antes das iterações
-/// medidas: geração nova vazia, histórico do scavenger só com coletas de
+/// medidas: geração nova no tamanho máximo e vazia, histórico do scavenger só com coletas de
 /// lixo puro e um mark-sweep logo antes (o limite do heap velho passa a ser
 /// "vivo agora + folga", não "o que o `setUp` já gastou da folga").
 ///
@@ -110,29 +121,41 @@ const int _oldChunkBytes = 1 << 20;
 /// heurística de promoção antecipada (que olha as duas últimas coletas) e
 /// se um mark-sweep cai ou não dentro das iterações medidas: no
 /// `layout/table-large`, só deixar ~20 mil listas pequenas vivas no `setUp`
-/// dava +2,4% de instruções por iteração (o PR #72 reprovou com +0,9% sem
-/// mudança no código medido), e em 65 dos 108 benchmarks a mesma mudança
+/// dava +2,4% de instruções por iteração (o PR #72 reprovou assim), e em 65 dos 108 benchmarks a mesma mudança
 /// passava de 0,5%. As coletas que as próprias iterações provocam
-/// continuam na contagem; o tamanho da geração nova é fixado pelas flags do
-/// modo `instructions` (`deterministicVmOptions`), senão também dependeria
-/// do `setUp`.
+/// continuam na contagem. Vale também para o tempo (modo `ab`, flags padrão).
 ///
 /// Como o AOT não expõe um "coletar agora", cada coleta é provocada
 /// alocando lixo até sumir um objeto só referido por um [WeakReference]:
 /// um objeto jovem some no scavenge; um já promovido, só no mark-sweep.
 ///
+/// [concurrentGc] diz que o GC roda com as flags padrão da VM (medição de
+/// tempo): o mark-sweep é então provocado por uma quantidade fixa de lixo
+/// (ver [_oldConcurrentChunks]).
+///
 /// Devolve `false` se alguma etapa bateu no teto sem ver a coleta.
-bool settleHeap() {
+bool settleHeap({required bool concurrentGc}) {
   var ok = true;
+  // Sem isto, o tamanho da geração nova dependeria da sobrevivência das
+  // coletas do `setUp`. Cada bloco aponta para o anterior: tudo fica vivo.
+  for (var i = 0; i < _growChunks; i++) {
+    _settleSink = List<Object?>.filled(256, null)..[0] = _settleSink;
+  }
   // Promove o que o `setUp` deixou vivo e o objeto que sinaliza o
   // mark-sweep.
   _settleSink = List<int>.filled(1, 0);
   final oldWeak = WeakReference(_settleSink!);
   ok &= _collectYoung(_youngRounds, keep: _settleSink);
-  for (var i = 0; i < _oldMaxChunks && oldWeak.target != null; i++) {
-    _settleSink = Uint8List(_oldChunkBytes);
+  if (concurrentGc) {
+    for (var i = 0; i < _oldConcurrentChunks; i++) {
+      _settleSink = Uint8List(_oldChunkBytes);
+    }
+  } else {
+    for (var i = 0; i < _oldMaxChunks && oldWeak.target != null; i++) {
+      _settleSink = Uint8List(_oldChunkBytes);
+    }
+    ok &= oldWeak.target == null;
   }
-  ok &= oldWeak.target == null;
   // Esvazia de novo a geração nova e deixa no histórico do scavenger só as
   // duas coletas de lixo puro.
   ok &= _collectYoung(_youngRounds * 2);
