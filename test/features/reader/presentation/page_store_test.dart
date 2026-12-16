@@ -321,6 +321,102 @@ void main() {
     expect(notices, 1, reason: 'um aviso só, na troca da vista inteira');
   });
 
+  test('troca de tema: a última página que a barreira esperava, sem snapshot '
+      'anterior, solta as que esperavam', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    final cur = _k(0, 2);
+    final a = _k(0, 0);
+    final b = _k(0, 1);
+    s.store.mount([cur], const []);
+    _want(rig, [cur, a, b]);
+    await rig.driver.drain();
+    expect(s.store.snapshotOf(cur)?.colorGeneration, 0);
+    await rig.source.restyle(
+      const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      ),
+      const StyleEnvironment(pageWidth: 448, pageHeight: 624),
+    );
+    // Duas vizinhas novas, ainda sem snapshot, quando o tema troca: a
+    // atual (urgente) fica pronta primeiro e espera; a vizinha [a] fica
+    // pronta e espera [b]; [b] é a última, sem snapshot anterior.
+    s.store.mount([cur], [a, b]);
+    expect(s.store.snapshotOf(a), isNull);
+    expect(s.store.snapshotOf(b), isNull);
+    final done = s.store.recolor(1);
+    await done;
+    await rig.driver.drain();
+    for (final k in [cur, a, b]) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 1, reason: '$k');
+    }
+  });
+
+  test('vizinhas: no ocioso em regime normal; urgentes só enquanto a troca '
+      'de tema as espera', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    final cur = _k(0, 2);
+    final a = _k(0, 0);
+    final b = _k(0, 1);
+    final c = _k(0, 3);
+    s.store.mount([cur], [a, b]);
+    _want(rig, [cur, a, b, c]);
+
+    // Regime normal: só as urgentes montam a atual; as vizinhas esperam o
+    // ocioso.
+    await rig.driver.urgentOnly();
+    expect(s.store.snapshotOf(cur)?.colorGeneration, 0);
+    expect(s.store.snapshotOf(a), isNull);
+    expect(s.store.snapshotOf(b), isNull);
+    // Controle: o ocioso as monta.
+    await rig.driver.idleOnly(slices: 50);
+    expect(s.store.snapshotOf(a)?.colorGeneration, 0);
+    expect(s.store.snapshotOf(b)?.colorGeneration, 0);
+
+    // Troca de tema: só fatias urgentes bastam para a vista inteira,
+    // vizinhas inclusive (a barreira as espera).
+    await rig.source.restyle(
+      const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      ),
+      const StyleEnvironment(pageWidth: 448, pageHeight: 624),
+    );
+    await s.store.recolor(1);
+    final idle = rig.driver.idleSlices;
+    await rig.driver.urgentOnly();
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
+    for (final k in [cur, a, b]) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 1, reason: '$k');
+    }
+
+    // Troca concluída: uma vizinha nova volta ao ocioso.
+    s.store.mount([cur], [a, b, c]);
+    await rig.driver.urgentOnly();
+    expect(s.store.snapshotOf(c), isNull, reason: 'fora da troca: ocioso');
+    // Controle: o ocioso a monta, já no tema novo.
+    await rig.driver.idleOnly(slices: 50);
+    expect(s.store.snapshotOf(c)?.colorGeneration, 1);
+  });
+
   test('o fundo de um snapshot sem fundo na paleta é o do tema dele', () async {
     final s = await _open();
     addTearDown(s.close);

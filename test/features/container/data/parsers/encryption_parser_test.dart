@@ -54,4 +54,17 @@ void main() {
     expect(parseEncryptionXml('<encryption', sink), isEmpty);
     expect(sink.diagnostics.single.code, 'encryption.invalid');
   });
+
+  test('entidade HTML no URI é decodificada', () {
+    final sink = CollectingDiagnosticSink();
+    final r = parseEncryptionXml('''
+<encryption $_ns>
+  <enc:EncryptedData>
+    <enc:EncryptionMethod Algorithm="$idpfObfuscation"/>
+    <enc:CipherData><enc:CipherReference URI="OEBPS/fonts/Caf&eacute;.otf"/></enc:CipherData>
+  </enc:EncryptedData>
+</encryption>''', sink);
+    expect(r.single.path, 'OEBPS/fonts/Café.otf');
+    expect(sink.diagnostics, isEmpty);
+  });
 }

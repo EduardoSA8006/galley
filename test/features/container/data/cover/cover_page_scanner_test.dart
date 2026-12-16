@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/data/cover/cover_page_scanner.dart';
+
+import '../../../../support/time_guard.dart';
 
 const String _page = 'OEBPS/Text/cover.xhtml';
 
@@ -109,6 +113,72 @@ void main() {
 
     test('página sem imagem', () {
       expect(_scan('<p>Só texto</p>'), isNull);
+    });
+  });
+
+  group('mayHaveImageTagBytes', () {
+    bool has(String s) => mayHaveImageTagBytes(utf8.encode(s));
+
+    test('acha img, image e object, em qualquer caixa e com prefixo', () {
+      for (final s in [
+        '<img src="a.jpg"/>',
+        '<IMG SRC="a.jpg">',
+        '<Image/>',
+        '<svg:image xlink:href="a.jpg"/>',
+        '<h:img/>',
+        '<object data="a.png">',
+        '<img\nsrc="a.jpg"/>',
+        '<img>',
+        '<p>texto</p><img',
+        'ação <img src="ç.jpg"/>',
+      ]) {
+        expect(has(s), isTrue, reason: s);
+      }
+    });
+
+    test('o nome da tag termina em qualquer byte fora de [A-Za-z0-9_.-]', () {
+      // O regex de reserva do scanCoverPage aceita estes separadores (NBSP
+      // cru, vírgula): o filtro não pode ter falso negativo contra ele.
+      final page = '<html><body><img\u00A0src="capa.jpg"></body></html>';
+      expect(mayHaveImageTagBytes(utf8.encode(page)), isTrue, reason: 'utf8');
+      expect(mayHaveImageTagBytes(latin1.encode(page)), isTrue, reason: 'l1');
+      expect(has('<body><img,src="capa.jpg"></body>'), isTrue);
+      expect(has('<body><x:img,src="a.jpg"></body>'), isTrue);
+      expect(has('<body><imgx,src="a.jpg"></body>'), isFalse);
+      // Mesmo resultado do scanCoverPage: acha a capa nesses casos.
+      expect(scanCoverPage(page, pagePath: _page), isNotNull);
+    });
+
+    test('não acha nome parecido, texto nem tag escapada', () {
+      for (final s in [
+        '',
+        '<',
+        '<imgx/>',
+        '<images/>',
+        '<objects>',
+        '<im/>',
+        '<p>img image object</p>',
+        '&lt;img src="a.jpg"/&gt;',
+        '< img/>',
+        '<x:imgx/>',
+        '<p>ação</p>',
+      ]) {
+        expect(has(s), isFalse, reason: s);
+      }
+    });
+
+    test('falso no filtro → scanCoverPage dá null (mesmo resultado)', () {
+      // Páginas sem tag de imagem, inclusive malformadas (caminho do regex):
+      // o filtro só pode poupar páginas que dariam null.
+      for (final page in [
+        _xhtml('<p>Só texto</p>'),
+        _xhtml('<p>img</p><imgx src="a.jpg"/>'),
+        '<body><p>malformado<imgs src="a.jpg"></body>',
+        '<body><p>&lt;img src="a.jpg"&gt;</p>',
+      ]) {
+        expect(has(page), isFalse, reason: page);
+        expect(scanCoverPage(page, pagePath: _page), isNull, reason: page);
+      }
     });
   });
 
@@ -237,47 +307,55 @@ void main() {
       'aspas simples sem fechar': "<img a='b c=\"d ",
     };
     for (final entry in malformed.entries) {
-      test('64 KiB malformado (${entry.key}) em tempo linear', () {
+      test('malformado (${entry.key}) em tempo linear, 128 KiB e 1 MiB', () {
         final unit = entry.value;
-        final page = '<html><body>${unit * (64 * 1024 ~/ unit.length)}';
-        expect(
-          _medianMs(() => scanCoverPage(page, pagePath: _page)),
-          lessThan(300),
+        final pages = {
+          for (final kib in const [128, 1024])
+            kib: '<html><body>${unit * (kib * 1024 ~/ unit.length)}',
+        };
+        expectScalesLinearly(
+          (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
+          small: 128,
+          big: 1024,
+          floor: _floor,
         );
       });
     }
 
-    test('64 KiB malformado (body sem >) em tempo linear', () {
-      final page = '<html>${'<body a ' * (64 * 1024 ~/ 8)}';
-      expect(
-        _medianMs(() => scanCoverPage(page, pagePath: _page)),
-        lessThan(300),
+    test('malformado (body sem >) em tempo linear, 128 KiB e 1 MiB', () {
+      final pages = {
+        for (final kib in const [128, 1024])
+          kib: '<html>${'<body a ' * (kib * 1024 ~/ 8)}',
+      };
+      expectScalesLinearly(
+        (kib) => scanCoverPage(pages[kib]!, pagePath: _page),
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
     });
 
-    test('64 KiB de nome de tag e de atributo em tempo linear', () {
-      final name = 'a' * (64 * 1024);
-      expect(
-        _medianMs(() => scanCoverPage('<body><img $name>', pagePath: _page)),
-        lessThan(300),
+    test('nome de tag e de atributo de 128 KiB e 1 MiB em tempo linear', () {
+      final names = {128: 'a' * (128 * 1024), 1024: 'a' * (1024 * 1024)};
+      expectScalesLinearly(
+        (kib) => scanCoverPage('<body><img ${names[kib]}>', pagePath: _page),
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
-      expect(
-        _medianMs(() => scanCoverPage('<body><a$name x', pagePath: _page)),
-        lessThan(300),
+      expectScalesLinearly(
+        (kib) => scanCoverPage('<body><a${names[kib]} x', pagePath: _page),
+        small: 128,
+        big: 1024,
+        floor: _floor,
       );
     });
   });
 }
 
-/// Mediana, em ms, de [runs] execuções de [body]: menos sensível a uma
-/// execução isolada atrasada pela CPU carregada.
-int _medianMs(void Function() body, {int runs = 5}) {
-  final times = <int>[];
-  for (var i = 0; i < runs; i++) {
-    final watch = Stopwatch()..start();
-    body();
-    times.add(watch.elapsedMilliseconds);
-  }
-  times.sort();
-  return times[runs ~/ 2];
-}
+/// Piso das guardas de tempo deste arquivo. A razão é entre 128 KiB e
+/// 1 MiB, acima do teto de leitura da página de capa (64 KiB), só para a
+/// medida: assim t(128 KiB) fica na ordem do piso de 20 ms; com 8 e 64 KiB
+/// o piso padrão de 100 ms dominava o limite e um quadrático de ~100 ms
+/// passava.
+const Duration _floor = Duration(milliseconds: 20);
