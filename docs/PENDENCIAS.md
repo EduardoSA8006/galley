@@ -758,7 +758,13 @@ aqui se explica sozinho).
     bordas colapsadas juntadas só pela mesma caixa dona, cerca de 4.300
     itens de pintura a mais por paginação. A junção antiga custaria −0,55%,
     mas muda a saída (`hm-tables.txt`). Prioridade: tentar a junção por dono
-    com custo menor e a mesma saída. `spine-hm-tables` +2,8% tem a mesma
+    com custo menor e a mesma saída. Investigação da rodada de otimização: a
+    junção quase não pesa; o custo real era o `_FlowMeasurer.prune`
+    varrendo todas as células a cada página (25% das instruções com 8 mil
+    linhas), agora amortizado (`table-large` −3,4%, checksum igual). Sobram
+    a intrínseca medida e jogada fora (`_computeIntrinsic` mede cada célula
+    duas vezes; reusar com `relayout`) e o checksum do benchmark refazendo
+    a tabela (~40%). `spine-hm-tables` +2,8% tem a mesma
     causa, somada ao aquecimento.
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
@@ -1723,13 +1729,25 @@ Annotation, `@experimental`) feitos.
 
 - **Pico de uma fatia do worker na rolagem (pré-existente):** emitir a
   página de altura infinita de um capítulo de ~1 MiB e cortá-la em faixas
-  leva 127–145 ms numa única fatia do worker (medido na revisão da #52).
-  Na rolagem, nenhuma faixa nasce antes do layout do capítulo inteiro, na
-  abertura e em qualquer salto para capítulo ainda não paginado. A correção
-  da #52 só acrescenta o `FlowEnd` (+1 fatia de ~4 ms) e não muda isso.
-  Ideia: emitir as faixas em fatias (fragmentainer finito na rolagem ou um
-  `FlowPage` parcial). Retomar se a abertura na rolagem em capítulos grandes
-  virar queixa medida.
+  numa única fatia do worker. A maior parte do pico era outra coisa: acima
+  de `kScrollHoldMaxParagraphs`, cada faixa oferecida e descartada montava
+  o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
+  `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
+  passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
+  (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
+  faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
+  sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
+  5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
+  ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
+  inteiro, na abertura e em qualquer salto para capítulo ainda não
+  paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
+  rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
+  capítulos grandes virar queixa medida.
+- **`_release` ainda é O(parágrafos vivos) por chamada fora do lote:** o
+  lote só cobre a entrega das faixas. O refazer de páginas (ler para trás)
+  e uma faixa maior na rolagem (D1/D2 da otimização) pagam o mesmo custo;
+  a contagem de referências por parágrafo (`_release` em O(parágrafos da
+  página)) vem na onda 3, antes de subir esses tetos.
 
 ## Landing page (2026-12-09)
 

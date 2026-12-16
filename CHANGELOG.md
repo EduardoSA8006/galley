@@ -19,6 +19,11 @@
 * Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
 * The README no longer calls Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
 
+### Changed
+
+* Scroll mode lays out chapters above 2,000 paragraphs much faster: the strips of a long chapter are released in one batch instead of rebuilding the set of live paragraphs once per strip (quadratic in the chapter size). On a synthetic 12,000-paragraph chapter (1,477 strips) the longest layout step went from 5.6–7.9 s to 0.7–1.0 s (#52).
+* Large tables paginate faster: the layout's bookkeeping of released paragraphs is amortized instead of scanning every measured cell after each page (`layout/table-large` −3.4% instructions; tables of 4,000–8,000 rows −24%), with identical output.
+
 ## 0.2.2
 
 ### Fixed
