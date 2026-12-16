@@ -90,7 +90,13 @@ final class ZipArchive {
 
     final Uint8List result;
     try {
-      final compressed = await _readCompressed(entry);
+      // Sem função `async` no meio: uma camada a mais por leitura pesava
+      // 0,5% a 0,7% das instruções da abertura do livro.
+      final header = await _source.read(_headerStart(entry), _localHeaderSize);
+      final compressed = await _source.read(
+        _dataStart(entry, header),
+        entry.compressedSize,
+      );
       result = entry.method == 0
           ? _storedBytes(entry, compressed)
           : _inflate(entry, compressed);
@@ -139,7 +145,8 @@ final class ZipArchive {
     _checkLimits(entry);
     final want = maxBytes < 0 ? 0 : maxBytes;
     try {
-      final start = await _dataStart(entry);
+      final header = await _source.read(_headerStart(entry), _localHeaderSize);
+      final start = _dataStart(entry, header);
       if (entry.method == 0) return await _source.read(start, want);
       return await _inflatePrefix(entry, start, want);
     } on GalleyException {
@@ -210,25 +217,27 @@ final class ZipArchive {
     }
   }
 
-  Future<Uint8List> _readCompressed(ZipEntry entry) async =>
-      _source.read(await _dataStart(entry), entry.compressedSize);
-
-  /// Posição dos dados de [entry] na fonte (depois do cabeçalho local),
-  /// conferida contra o tamanho comprimido.
-  Future<int> _dataStart(ZipEntry entry) async {
-    final total = _source.length;
+  /// Posição do cabeçalho local de [entry], conferida contra a fonte.
+  int _headerStart(ZipEntry entry) {
     final offset = entry.localHeaderOffset;
-    if (offset < 0 || total - offset < _localHeaderSize) {
+    if (offset < 0 || _source.length - offset < _localHeaderSize) {
       throw _corrupt('cabeçalho local de "${entry.name}" fora da fonte');
     }
-    final header = await _source.read(offset, _localHeaderSize);
+    return offset;
+  }
+
+  /// Posição dos dados de [entry] na fonte, depois do cabeçalho local
+  /// [header], conferida contra o tamanho comprimido.
+  int _dataStart(ZipEntry entry, Uint8List header) {
+    final total = _source.length;
     final view = ByteData.sublistView(header);
     if (view.getUint32(0, Endian.little) != _localSig) {
       throw _corrupt('assinatura local inválida em "${entry.name}"');
     }
     final nameLen = view.getUint16(26, Endian.little);
     final extraLen = view.getUint16(28, Endian.little);
-    final dataStart = offset + _localHeaderSize + nameLen + extraLen;
+    final dataStart =
+        entry.localHeaderOffset + _localHeaderSize + nameLen + extraLen;
     if (dataStart > total || entry.compressedSize > total - dataStart) {
       throw _corrupt('dados de "${entry.name}" ultrapassam a fonte');
     }

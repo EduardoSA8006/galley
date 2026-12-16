@@ -491,6 +491,30 @@ void main() {
       );
     });
 
+    test('cabeçalho local inválido é corrupção, como no read', () async {
+      final good = (ZipBuilder()..addFile('a', _text)).build();
+      final local = (await _open(MemoryByteSource(good)))
+          .entry('a')!
+          .localHeaderOffset;
+      for (final (field, value) in [(0, 0), (26, 0xFFFF), (28, 0xFFFF)]) {
+        final bytes = Uint8List.fromList(good);
+        ByteData.sublistView(bytes)
+            .setUint16(local + field, value, Endian.little);
+        final zip = await _open(MemoryByteSource(bytes));
+        final entry = zip.entry('a')!;
+        for (final read in [
+          () => zip.read(entry),
+          () => zip.readPrefix(entry, 10),
+        ]) {
+          await expectLater(
+            read(),
+            throwsA(isA<CorruptArchiveException>()),
+            reason: 'campo $field',
+          );
+        }
+      }
+    });
+
     test('cifrada, método desconhecido e depois do close', () async {
       final enc = await _open(
         MemoryByteSource(
