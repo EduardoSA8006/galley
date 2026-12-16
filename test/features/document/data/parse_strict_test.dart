@@ -9,6 +9,8 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 
+import '../../../support/time_guard.dart';
+
 const _xhtml = 'http://www.w3.org/1999/xhtml';
 const _ops = 'http://www.idpf.org/2007/ops';
 const _svg = 'http://www.w3.org/2000/svg';
@@ -579,38 +581,60 @@ void main() {
 
     test('80k xmlns:pN na raiz + 80k <p0:q/>: tempo linear', () {
       // Antes: cada nome com prefixo varria a pilha inteira de prefixos
-      // (40k + 40k levavam 5,8 s; aqui, ~4× isso).
-      final declarations = StringBuffer();
-      for (var i = 0; i < 80000; i++) {
-        declarations.write(' xmlns:p$i="urn:$i"');
+      // (40k + 40k levavam 5,8 s; aqui, ~4× isso). Tempo pela razão entre
+      // 10k e 80k.
+      String build(int n) {
+        final declarations = StringBuffer();
+        for (var i = 0; i < n; i++) {
+          declarations.write(' xmlns:p$i="urn:$i"');
+        }
+        return '<html xmlns="$_xhtml"$declarations><body>'
+            '${'<p0:q/>' * n}</body></html>';
       }
-      final source =
-          '<html xmlns="$_xhtml"$declarations><body>'
-          '${'<p0:q/>' * 80000}</body></html>';
-      expect(source.length, greaterThan(1024 * 1024));
-      final watch = Stopwatch()..start();
-      final doc = _parse(source);
-      watch.stop();
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      final sources = {10000: build(10000), 80000: build(80000)};
+      expect(sources[80000]!.length, greaterThan(1024 * 1024));
+      late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
+      expectScalesLinearly(
+        (n) => doc = _parse(sources[n]!),
+        small: 10000,
+        big: 80000,
+        slack: 3,
+        runs: 5,
+      );
       expect(doc.recovered, isFalse);
       final ns = doc.tree.names.namespaceIdOf('urn:0');
       expect(doc.tree.elementsNamed(ns!, 'q'), hasLength(80000));
     });
 
     test('120k níveis, cada um declarando um prefixo e usando p0:', () {
-      // Antes: O(profundidade²) (40k níveis levavam 1,7 s).
-      final open = StringBuffer();
-      for (var i = 0; i < 120000; i++) {
-        open.write('<p0:d xmlns:p${i + 1}="urn:${i + 1}">');
+      // Antes: O(profundidade²) (40k níveis levavam 1,7 s). Tempo pela
+      // razão entre 15k e 120k.
+      String build(int n) {
+        final open = StringBuffer();
+        for (var i = 0; i < n; i++) {
+          open.write('<p0:d xmlns:p${i + 1}="urn:${i + 1}">');
+        }
+        return '<html xmlns="$_xhtml" xmlns:p0="urn:0"><body>$open'
+            '${'</p0:d>' * n}</body></html>';
       }
-      final source =
-          '<html xmlns="$_xhtml" xmlns:p0="urn:0"><body>$open'
-          '${'</p0:d>' * 120000}</body></html>';
-      expect(source.length, greaterThan(1024 * 1024));
-      final watch = Stopwatch()..start();
-      final doc = _parse(source);
-      watch.stop();
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      final sources = {15000: build(15000), 120000: build(120000)};
+      expect(sources[120000]!.length, greaterThan(1024 * 1024));
+      late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
+      expectScalesLinearly(
+        (n) => doc = _parse(sources[n]!),
+        small: 15000,
+        big: 120000,
+        slack: 3,
+        runs: 5,
+      );
       expect(doc.recovered, isFalse);
       final ns = doc.tree.names.namespaceIdOf('urn:0');
       expect(doc.tree.elementsNamed(ns!, 'd'), hasLength(120000));

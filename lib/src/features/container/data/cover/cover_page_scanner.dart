@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:xml/xml.dart';
 
 import '../../../../core/path/epub_path.dart';
@@ -61,6 +63,81 @@ CoverPageImage? scanCoverPage(
   }
   return CoverPageImage(paths: first.paths, marked: first.marked);
 }
+
+/// Se [bytes] (texto em codificação compatível com ASCII: UTF-8 ou latin1,
+/// não UTF-16) têm alguma tag cujo nome local, sem diferenciar caixa, é
+/// `img`, `image` ou `object`, com ou sem prefixo (`svg:image`, `h:img`).
+///
+/// Os dois caminhos do [scanCoverPage] (DOM e regex) só acham imagem nesses
+/// três elementos, e toda tag começa por `<` seguido do nome, sem espaço; o
+/// nome termina em qualquer byte fora de `[A-Za-z0-9_.-]` (e `:`), como no
+/// regex de reserva. Com `false`, o [scanCoverPage] daria `null`, e a página nem precisa ser
+/// decodificada e analisada. Falso positivo (em comentário, CDATA ou valor
+/// de atributo) só custa a análise. Em UTF-8 e latin1, os bytes de `<`, `:`,
+/// `/`, `>`, espaço e letras ASCII são os mesmos, e nenhum byte de uma
+/// sequência UTF-8 multibyte é ASCII.
+///
+/// Laço à mão de propósito: em AOT, o regex roda no interpretador do
+/// irregexp (um pré-filtro por regex custava mais que o parse de uma página
+/// de 1 KiB).
+bool mayHaveImageTagBytes(Uint8List bytes) {
+  final n = bytes.length;
+  var i = 0;
+  while (i < n) {
+    if (bytes[i] != 0x3C) {
+      i++;
+      continue;
+    }
+    var start = i + 1;
+    var j = start;
+    while (j < n) {
+      final c = bytes[j];
+      if (c == 0x3A) {
+        start = j + 1; // `:`: o nome local vem depois do prefixo.
+      } else if (!_isNameByte(c)) {
+        break;
+      }
+      j++;
+    }
+    if (_isImageName(bytes, start, j - start)) return true;
+    i = j;
+  }
+  return false;
+}
+
+/// Byte de nome de tag: `[A-Za-z0-9_.-]`, o mesmo que `[\w.-]` do regex de
+/// reserva. Qualquer outro (espaço, NBSP cru, vírgula, aspas, byte >= 0x80)
+/// encerra o nome, como lá.
+bool _isNameByte(int c) =>
+    (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7A || // a-z, A-Z
+    c >= 0x30 && c <= 0x39 || // 0-9
+    c == 0x5F || // _
+    c == 0x2E || // .
+    c == 0x2D; // -
+
+/// Se os [length] bytes a partir de [start] são `img`, `image` ou `object`
+/// em qualquer caixa. `| 0x20` leva a maiúscula ASCII à minúscula e só
+/// iguala letras: os nomes procurados só têm letras.
+bool _isImageName(Uint8List b, int start, int length) => switch (length) {
+  3 =>
+    b[start] | 0x20 == 0x69 && // i
+        b[start + 1] | 0x20 == 0x6D && // m
+        b[start + 2] | 0x20 == 0x67, // g
+  5 =>
+    b[start] | 0x20 == 0x69 && // i
+        b[start + 1] | 0x20 == 0x6D && // m
+        b[start + 2] | 0x20 == 0x61 && // a
+        b[start + 3] | 0x20 == 0x67 && // g
+        b[start + 4] | 0x20 == 0x65, // e
+  6 =>
+    b[start] | 0x20 == 0x6F && // o
+        b[start + 1] | 0x20 == 0x62 && // b
+        b[start + 2] | 0x20 == 0x6A && // j
+        b[start + 3] | 0x20 == 0x65 && // e
+        b[start + 4] | 0x20 == 0x63 && // c
+        b[start + 5] | 0x20 == 0x74, // t
+  _ => false,
+};
 
 final RegExp _coverWord = RegExp(
   r'cover|capa|portada|couverture|copertina|umschlag|表紙|封面',

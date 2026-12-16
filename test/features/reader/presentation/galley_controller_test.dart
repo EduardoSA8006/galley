@@ -27,6 +27,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/memory_probe.dart' show TrackingMeasurer;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -54,12 +55,14 @@ ControllerHarness _harness({
   ReaderPreferences preferences = ReaderPreferences.none,
   ProbeChapterSource Function(ChapterSource inner)? wrap,
   Object? failSource,
+  bool trackMeasurer = false,
 }) {
   final h = ControllerHarness(
     layout: layout,
     preferences: preferences,
     wrap: wrap,
     failSource: failSource,
+    trackMeasurer: trackMeasurer,
   );
   addTearDown(h.close);
   return h;
@@ -936,12 +939,14 @@ void main() {
     test('open de outro livro descarta o anterior; dispose libera', () async {
       final a = await _book();
       final b = await _book(chapters: 2);
-      final h = _harness();
+      final h = _harness(trackMeasurer: true);
+      final measurer = h.measurer as TrackingMeasurer;
       await h.openReady(a);
       await h.drain();
       final first = h.sources.single;
       final store = h.engine.pages!;
       expect(store.debugRetained, greaterThan(0));
+      expect(measurer.live, greaterThan(0), reason: 'controle positivo');
       final open = h.controller.open(b);
       expect(first.disposed, isTrue);
       expect(store.debugRetained, 0);
@@ -956,6 +961,7 @@ void main() {
       expect(h.sources.last.disposed, isTrue);
       expect(second.debugRetained, 0);
       expect(h.engine.pages, isNull);
+      expect(measurer.live, 0, reason: 'parágrafos medidos após o dispose');
     });
 
     test('rotação durante a abertura: pronto, posição mantida', () async {

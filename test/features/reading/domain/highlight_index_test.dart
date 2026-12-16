@@ -12,6 +12,7 @@ import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/style_fixture.dart';
+import '../../../support/time_guard.dart';
 
 const _style = HighlightStyle.background(0x66FFEB3B);
 
@@ -63,7 +64,7 @@ int _textNode(DocumentTree tree, String prefix) {
 
 void main() {
   test('5.000 marcações em 3 capítulos: crossing = filtro ingênuo em 200 '
-      'janelas; construção < 50 ms', () {
+      'janelas; construção em tempo linear', () {
     final r = Random(7);
     DocumentPosition pos(int spine) =>
         DocumentPosition(spine, r.nextInt(400), r.nextInt(50));
@@ -80,12 +81,36 @@ void main() {
       };
       all.add(_h('h$i', a, b));
     }
-    // Aquece (JIT) e mede.
-    HighlightIndex(all);
-    final sw = Stopwatch()..start();
+    // Razão entre 10.000 e 80.000 marcações (antes: teto de 50 ms numa
+    // execução só, que falhava com a CPU disputada). Tamanhos maiores que
+    // os da checagem acima para o termo da razão (4 × 8 × t(10.000), na
+    // ordem de 150 ms) dominar o piso de 20 ms; com 625/5.000, t(625) ≈ 1 ms
+    // e o piso de 100 ms dominava: um quadrático de ~60 ms passava. Folga 4
+    // e melhor de 5: a ordenação é n log n e, com dezenas de milhares de
+    // entradas, a cache e o GC levam o linear a 14–26× sob carga (load ~15).
+    // Ainda reprova um termo quadrático que, com 80.000, passe de ~1× o
+    // custo linear (com 5.000, 1/256 disso). Gerador próprio: não mexe na
+    // sequência de `r` das janelas.
+    final g = Random(11);
+    final many = <Highlight>[
+      for (var i = 0; i < 80000; i++)
+        () {
+          final spine = g.nextInt(3);
+          final a = DocumentPosition(spine, g.nextInt(400), g.nextInt(50));
+          final b = DocumentPosition(spine, g.nextInt(400), g.nextInt(50));
+          return _h('m$i', a, b);
+        }(),
+    ];
+    final sizes = {10000: many.sublist(0, 10000), 80000: many};
+    expectScalesLinearly(
+      (n) => HighlightIndex(sizes[n]!),
+      small: 10000,
+      big: 80000,
+      slack: 4,
+      floor: const Duration(milliseconds: 20),
+      runs: 5,
+    );
     final index = HighlightIndex(all);
-    sw.stop();
-    expect(sw.elapsedMilliseconds, lessThan(50));
 
     for (var w = 0; w < 200; w++) {
       final spine = r.nextInt(3);

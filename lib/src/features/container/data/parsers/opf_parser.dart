@@ -4,6 +4,7 @@ import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/errors/galley_exception.dart';
+import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/epub_metadata.dart';
 import '../../domain/models/manifest.dart';
 import '../../domain/models/opf_document.dart';
@@ -25,7 +26,13 @@ OpfDocument parseOpf(
 }) {
   final XmlElement package;
   try {
-    package = XmlDocument.parse(xml).rootElement;
+    // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
+    // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
+    // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
+    package = XmlDocument.parse(
+      xml,
+      entityMapping: linearHtml5Entities,
+    ).rootElement;
   } on XmlException catch (e) {
     throw MissingPackageDocumentException('OPF não é um XML válido: $e');
   }
