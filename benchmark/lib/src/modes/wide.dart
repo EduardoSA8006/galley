@@ -21,14 +21,17 @@ import '../corpus/fetcher.dart';
 import '../corpus/manifest.dart';
 import '../corpus/pg_wide.dart';
 import 'docdiff.dart' show DocumentBytesParser, documentMediaTypes;
+import 'wide_limits.dart';
 import 'wide_paginate.dart';
 
+export 'wide_limits.dart' show WideLimits;
 export 'wide_paginate.dart'
     show
         BookPaginate,
         BookPagination,
         ChapterCheck,
         ChapterCheckResult,
+        WideCase,
         WideLayoutInternalError,
         conservationCheck,
         paginateBook;
@@ -313,6 +316,58 @@ final class WideReport {
   int get exitCode =>
       counts[WideClass.crashed]! > 0 || conservationViolations > 0 ? 1 : 0;
 
+  /// Casos de exceção de conservação agrupados por livro, documento e tipo
+  /// (`#ebook documento tipo ×n`), sem trecho do texto do livro.
+  List<String> exceptionCaseLines() =>
+      _caseLines((r) => r.pagination.exceptionCases);
+
+  /// Casos de texto de leitura fora das páginas (`#ebook documento tipo`).
+  List<String> textCaseLines() => _caseLines((r) => r.pagination.textCases);
+
+  List<String> _caseLines(List<WideCase> Function(WideResult) of) => [
+    for (final r in results)
+      for (final e in _grouped(of(r)).entries)
+        '#${r.entry.ebookNo} ${e.key.document} ${e.key.kind}'
+            '${e.value > 1 ? ' ×${e.value}' : ''}',
+  ];
+
+  static Map<WideCase, int> _grouped(List<WideCase> cases) {
+    final m = <WideCase, int>{};
+    for (final c in cases) {
+      m[c] = (m[c] ?? 0) + 1;
+    }
+    return m;
+  }
+
+  /// Contadores acima dos [limits]: uma mensagem por contador estourado,
+  /// com os casos (livro, documento, tipo) para achar o novo sem rodar o
+  /// corpus. Vazio se nada subiu.
+  List<String> limitBreaches(WideLimits limits) {
+    final out = <String>[];
+    void check(String name, int value, int limit, List<String> lines) {
+      if (value <= limit) return;
+      out.add(
+        'CATRACA: $name subiu para $value (limite $limit, '
+        '+${value - limit}); casos (livro, documento, tipo):\n'
+        '${lines.map((l) => '  $l').join('\n')}',
+      );
+    }
+
+    check(
+      'exceções de conservação',
+      conservationExceptions,
+      limits.conservationExceptions,
+      exceptionCaseLines(),
+    );
+    check(
+      'texto de leitura fora das páginas (capítulos)',
+      textFailures,
+      limits.readingTextFailures,
+      textCaseLines(),
+    );
+    return out;
+  }
+
   /// BMF com `wide/<classe>`, `wide/documents`, `wide/documents-tolerant`,
   /// `wide/documents-styled`, `wide/pages`, `wide/conservation-violations`,
   /// `wide/conservation-books`, `wide/conservation-exceptions` e
@@ -379,6 +434,20 @@ final class WideReport {
     ];
     if (violating.isNotEmpty) {
       b.writeln('  livros com falha de conservação: ${violating.join(', ')}');
+    }
+    final exceptionCases = exceptionCaseLines();
+    if (exceptionCases.isNotEmpty) {
+      b.writeln('exceções de conservação (livro, documento, tipo):');
+      for (final l in exceptionCases) {
+        b.writeln('  $l');
+      }
+    }
+    final textCases = textCaseLines();
+    if (textCases.isNotEmpty) {
+      b.writeln('texto de leitura fora das páginas (livro, documento, tipo):');
+      for (final l in textCases) {
+        b.writeln('  $l');
+      }
     }
     final tolerantBooks = [
       for (final r in results)
@@ -544,9 +613,16 @@ Future<({WideResult result, Duration? retryAfter})> _classify(
 /// [runWide], imprime o resumo em [log] e grava o BMF em [outPath] e o
 /// relatório em [reportPath] (se dados).
 ///
-/// Devolve 1 se houver `crashed` ou falha de conservação; senão 0.
+/// Com [limitsPath] (`corpus/pg-wide-limites.json`), a catraca: reprova
+/// também quando as exceções de conservação ou o texto de leitura fora das
+/// páginas sobem acima dos limites; a mensagem (e o relatório) traz os
+/// casos.
+///
+/// Devolve 1 se houver `crashed`, falha de conservação ou contador acima
+/// do limite; senão 0.
 Future<int> runWideMode({
   required String manifestPath,
+  String? limitsPath,
   required Directory cacheDir,
   String? outPath,
   String? reportPath,
@@ -558,7 +634,10 @@ Future<int> runWideMode({
     cacheDir: cacheDir,
     log: sink,
   );
-  final summary = report.summary();
+  final breaches = limitsPath == null
+      ? const <String>[]
+      : report.limitBreaches(WideLimits.load(limitsPath));
+  final summary = '${breaches.map((m) => '$m\n').join()}${report.summary()}';
   sink.write(summary);
   if (outPath != null) {
     await File(outPath).writeAsString(
@@ -568,5 +647,5 @@ Future<int> runWideMode({
   if (reportPath != null) {
     await File(reportPath).writeAsString('```\n$summary```\n');
   }
-  return report.exitCode;
+  return breaches.isNotEmpty ? 1 : report.exitCode;
 }

@@ -281,7 +281,7 @@ void main() {
           final real = conservationCheck(chapter, pages, diagnostics);
           // O primeiro capítulo "perde" 2 elementos.
           return path == 'c0.xhtml'
-              ? (
+              ? ChapterCheckResult(
                   violations: real.violations + 2,
                   exceptions: real.exceptions,
                   textFailures: real.textFailures,
@@ -494,6 +494,125 @@ void main() {
     expect(code, 0);
     final bmf = jsonDecode(out.readAsStringSync()) as Map<String, Object?>;
     expect((bmf['wide/ok']! as Map)['count'], {'value': 1.0});
+  });
+
+  group('catraca dos contadores', () {
+    BookPagination pag({int exceptions = 0, int text = 0}) => BookPagination(
+      pages: 1,
+      chapters: 3,
+      exceptions: exceptions,
+      textFailures: text,
+      exceptionCases: [
+        for (var i = 0; i < exceptions; i++)
+          const WideCase('OEBPS/poema.xhtml', 'textHole'),
+      ],
+      textCases: [
+        for (var i = 0; i < text; i++)
+          WideCase('OEBPS/c$i.xhtml', WideCase.readingTextKind),
+      ],
+    );
+
+    Future<WideReport> withPagination(BookPagination p) async {
+      routes[31] = good;
+      return run([entry(31)], bookPaginate: (_, _, _) async => p);
+    }
+
+    const limits = WideLimits(
+      conservationExceptions: 2,
+      readingTextFailures: 1,
+    );
+
+    test('no limite passa', () async {
+      final report = await withPagination(pag(exceptions: 2, text: 1));
+      expect(report.limitBreaches(limits), isEmpty);
+    });
+
+    test('abaixo do limite passa', () async {
+      final report = await withPagination(pag());
+      expect(report.limitBreaches(limits), isEmpty);
+    });
+
+    test('acima do limite reprova e lista os casos, sem texto', () async {
+      final report = await withPagination(pag(exceptions: 3, text: 2));
+      final b = report.limitBreaches(limits);
+      expect(b, hasLength(2));
+      expect(b[0], contains('exceções de conservação subiu para 3'));
+      expect(b[0], contains('limite 2'));
+      expect(b[0], contains('#31 OEBPS/poema.xhtml textHole ×3'));
+      expect(b[1], contains('#31 OEBPS/c1.xhtml reading-text'));
+      expect(report.summary(), contains('#31 OEBPS/poema.xhtml textHole ×3'));
+    });
+
+    test('runWideMode: exit 1 e relatório com a mensagem', () async {
+      routes[7] = good;
+      final manifest = File('${cacheDir.path}/pg-wide.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'version': 1,
+            'books': [
+              {'ebookNo': 7, 'url': '${uri(7)}', 'sha256': _sha(good)},
+            ],
+          }),
+        );
+      final lim = File('${cacheDir.path}/limites.json');
+      final rep = File('${cacheDir.path}/r.md');
+      Future<int> go() => runWideMode(
+        manifestPath: manifest.path,
+        limitsPath: lim.path,
+        cacheDir: cacheDir,
+        reportPath: rep.path,
+        log: StringBuffer(),
+      );
+      // O livro bom não gera exceção: 0 passa com limite 0.
+      lim.writeAsStringSync(
+        '{"version":1,"conservationExceptions":0,"readingTextFailures":0}',
+      );
+      expect(await go(), 0);
+      expect(rep.readAsStringSync(), isNot(contains('CATRACA')));
+
+      // Uma linha de 900 px é cortada (exceção): o limite 0 reprova.
+      final cut = buildMiniEpub([
+        '<html xmlns="$_xhtmlNs"><body>'
+            '<p style="font-size:900px;line-height:1">b</p></body></html>',
+      ]);
+      routes[8] = cut;
+      manifest.writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'books': [
+            {'ebookNo': 8, 'url': '${uri(8)}', 'sha256': _sha(cut)},
+          ],
+        }),
+      );
+      expect(await go(), 1);
+      final text = rep.readAsStringSync();
+      expect(text, contains('CATRACA: exceções de conservação'));
+      expect(text, contains('#8 c0.xhtml textHole'));
+      lim.writeAsStringSync(
+        '{"version":1,"conservationExceptions":99,"readingTextFailures":99}',
+      );
+      expect(await go(), 0);
+    });
+
+    test('WideLimits.load valida o arquivo', () {
+      final f = File('${cacheDir.path}/l.json')..writeAsStringSync('{}');
+      expect(() => WideLimits.load(f.path), throwsFormatException);
+      f.writeAsStringSync(
+        '{"version":1,"conservationExceptions":-1,"readingTextFailures":0}',
+      );
+      expect(() => WideLimits.load(f.path), throwsFormatException);
+      f.writeAsStringSync(
+        '{"version":1,"conservationExceptions":5,"readingTextFailures":6}',
+      );
+      final l = WideLimits.load(f.path);
+      expect(l.conservationExceptions, 5);
+      expect(l.readingTextFailures, 6);
+    });
+
+    test('o arquivo do repositório é válido', () {
+      final l = WideLimits.load('../corpus/pg-wide-limites.json');
+      expect(l.conservationExceptions, greaterThanOrEqualTo(0));
+    });
   });
 
   test('loadPgWide valida a estrutura', () {

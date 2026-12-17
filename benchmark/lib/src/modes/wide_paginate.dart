@@ -37,6 +37,33 @@ const int _unboundedBudgetMicros = 1 << 30;
 /// Teto de passos do paginador por livro (guarda contra laço infinito).
 const int _maxSteps = 10000000;
 
+/// Um caso de perda de texto: o documento (capítulo) e o tipo. Sem trecho
+/// do texto do livro: o relatório do CI é público.
+final class WideCase {
+  /// Cria o caso do documento [document] com o tipo [kind].
+  const WideCase(this.document, this.kind);
+
+  /// Caminho do documento no EPUB.
+  final String document;
+
+  /// Tipo: o `ConservationKind` da exceção (`textHole`, ...) ou
+  /// [readingTextKind].
+  final String kind;
+
+  /// Tipo dos casos de texto de leitura fora das páginas.
+  static const String readingTextKind = 'reading-text';
+
+  @override
+  bool operator ==(Object other) =>
+      other is WideCase && other.document == document && other.kind == kind;
+
+  @override
+  int get hashCode => Object.hash(document, kind);
+
+  @override
+  String toString() => '$document $kind';
+}
+
 /// O que a paginação de um livro no `wide` produziu.
 final class BookPagination {
   /// Cria o resultado.
@@ -48,6 +75,8 @@ final class BookPagination {
     this.exceptions = 0,
     this.oversized = 0,
     this.textFailures = 0,
+    this.exceptionCases = const [],
+    this.textCases = const [],
   });
 
   /// Total de páginas do livro.
@@ -72,6 +101,13 @@ final class BookPagination {
   /// Capítulos em que o texto do documento nas páginas difere do
   /// `ReadingText` (`textConserved`).
   final int textFailures;
+
+  /// Uma entrada por exceção de conservação (vazio se o verificador
+  /// injetado não informa os casos).
+  final List<WideCase> exceptionCases;
+
+  /// Uma entrada por capítulo de [textFailures].
+  final List<WideCase> textCases;
 }
 
 /// Pagina [chapters] (os documentos do spine já estilizados) de [book];
@@ -84,11 +120,27 @@ typedef BookPaginate = Future<BookPagination> Function(
 
 /// Resultado da conferência de um capítulo: falhas, faltas aceitas e
 /// falha de conservação do texto (0 ou 1: `textConserved`).
-typedef ChapterCheckResult = ({
-  int violations,
-  int exceptions,
-  int textFailures,
-});
+final class ChapterCheckResult {
+  /// Cria o resultado; os casos são opcionais (verificadores de teste).
+  const ChapterCheckResult({
+    required this.violations,
+    required this.exceptions,
+    required this.textFailures,
+    this.exceptionKinds = const [],
+  });
+
+  /// Falhas de conservação.
+  final int violations;
+
+  /// Faltas aceitas.
+  final int exceptions;
+
+  /// 1 se o texto de leitura não se conserva nas páginas.
+  final int textFailures;
+
+  /// O tipo (`ConservationKind.name`) de cada exceção.
+  final List<String> exceptionKinds;
+}
 
 /// Confere o capítulo [chapter] paginado em [pages] (congeladas), com os
 /// diagnósticos do layout dele ([diagnostics]).
@@ -125,10 +177,11 @@ ChapterCheckResult conservationCheck(
     links,
   );
   final text = textConserved(pages, reading, chapter.document.tree);
-  return (
+  return ChapterCheckResult(
     violations: report.violations.length,
     exceptions: report.exceptions.length,
     textFailures: text.ok ? 0 : 1,
+    exceptionKinds: [for (final e in report.exceptions) e.kind.name],
   );
 }
 
@@ -193,6 +246,8 @@ Future<BookPagination> paginateBook(
   var exceptions = 0;
   var checked = 0;
   var textFailures = 0;
+  final exceptionCases = <WideCase>[];
+  final textCases = <WideCase>[];
   final total = paginator.index.length;
   var n = 0;
   for (var c = 0; c < chapters.length; c++) {
@@ -214,6 +269,13 @@ Future<BookPagination> paginateBook(
     if (r.violations > 0) violatingChapters++;
     exceptions += r.exceptions;
     textFailures += r.textFailures;
+    final path = chapters[c].document.path;
+    for (final k in r.exceptionKinds) {
+      exceptionCases.add(WideCase(path, k));
+    }
+    if (r.textFailures > 0) {
+      textCases.add(WideCase(path, WideCase.readingTextKind));
+    }
   }
   return BookPagination(
     pages: total,
@@ -222,6 +284,8 @@ Future<BookPagination> paginateBook(
     violatingChapters: violatingChapters,
     exceptions: exceptions,
     textFailures: textFailures,
+    exceptionCases: exceptionCases,
+    textCases: textCases,
     oversized: sink.diagnostics
         .where((d) => d.code == DiagnosticCodes.layoutOversizedContent)
         .length,
