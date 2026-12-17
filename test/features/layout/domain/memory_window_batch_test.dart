@@ -201,6 +201,21 @@ void main() {
     expect(shared.disposed, 1);
   });
 
+  test('soltar uma página nunca presa não estraga a contagem', () {
+    final w = _window();
+    final shared = _Para();
+    final own = _Para();
+    w.pin('layout', _page([shared]));
+    // Soltar um dono que nunca prendeu nada e oferecer fora da janela (a
+    // página sai sem ter sido contada) não tira contagem de ninguém.
+    w.pin('ninguém', null);
+    w.offer(0, 5, _page([own, shared]));
+    expect(own.disposed, 1, reason: 'controle: a oferecida saiu');
+    expect(shared.disposed, 0);
+    w.pin('layout', null);
+    expect(shared.disposed, 1);
+  });
+
   // A contagem usa uma tabela própria (sondagem linear, remoção por
   // deslocamento): páginas grandes fazem a tabela crescer, colidir e dar a
   // volta no fim, e cada troca de presa remove no meio das sequências.

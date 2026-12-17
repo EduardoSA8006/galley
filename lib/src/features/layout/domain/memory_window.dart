@@ -5,9 +5,8 @@
 /// quando voltar a ser pedida.
 library;
 
-import 'dart:typed_data';
-
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/identity_ref_counts.dart';
 import 'package:galley/src/features/layout/domain/page_index.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -142,7 +141,7 @@ final class MemoryWindow {
   /// Páginas vivas (guardadas, presas e a página única de cada capítulo
   /// preso; as faixas são fatias dela) que mostram cada parágrafo. Uma
   /// página em dois lugares conta duas vezes. Sem entrada: nenhuma.
-  final _RefCounts _refs = _RefCounts();
+  final IdentityRefCounts _refs = IdentityRefCounts();
 
   void _ref(PageContent page) {
     for (final p in page.paragraphs) {
@@ -678,105 +677,5 @@ final class MemoryWindow {
       }
     }
     if (error != null) Error.throwWithStackTrace(error, trace!);
-  }
-}
-
-/// Contagem por identidade (parágrafo → páginas vivas que o mostram), em
-/// endereçamento aberto com sondagem linear e remoção por deslocamento para
-/// trás (sem lápides).
-///
-/// Não é um `Map.identity()`: cada página presa e solta põe e tira os
-/// parágrafos dela, e no mapa da VM as remoções deixam lápides que obrigam a
-/// refazer a tabela (alocando e reinserindo os vivos) a cada poucas
-/// páginas; no paginado, isso custava mais que a contagem em si. Aqui
-/// remover não deixa resto e a tabela só cresce (ocupação ≤ ½).
-final class _RefCounts {
-  static const int _minCapacity = 256;
-
-  List<Object?> _keys = List.filled(_minCapacity, null);
-  Int32List _hashes = Int32List(_minCapacity);
-  Int32List _counts = Int32List(_minCapacity);
-  int _length = 0;
-
-  /// Lugar de [key], ou o vazio onde ela entraria.
-  int _slot(Object key, int hash) {
-    final keys = _keys;
-    final mask = keys.length - 1;
-    var i = hash & mask;
-    while (true) {
-      final k = keys[i];
-      if (k == null || identical(k, key)) return i;
-      i = (i + 1) & mask;
-    }
-  }
-
-  /// [key] tem contagem.
-  bool contains(Object key) => _keys[_slot(key, identityHashCode(key))] != null;
-
-  /// Soma 1 à contagem de [key].
-  void increment(Object key) {
-    final hash = identityHashCode(key);
-    final i = _slot(key, hash);
-    if (_keys[i] != null) {
-      _counts[i]++;
-      return;
-    }
-    _keys[i] = key;
-    _hashes[i] = hash;
-    _counts[i] = 1;
-    if (++_length * 2 > _keys.length) _grow();
-  }
-
-  /// Tira 1 da contagem de [key] (que tem contagem); em 0, sai.
-  void decrement(Object key) {
-    final i = _slot(key, identityHashCode(key));
-    assert(_keys[i] != null, 'contagem sem entrada');
-    if (--_counts[i] == 0) _removeAt(i);
-  }
-
-  void _removeAt(int hole) {
-    final keys = _keys;
-    final mask = keys.length - 1;
-    keys[hole] = null;
-    _length--;
-    var i = hole;
-    var j = hole;
-    while (true) {
-      j = (j + 1) & mask;
-      final k = keys[j];
-      if (k == null) return;
-      // A entrada em j pode ir para o buraco em i se o lugar ideal dela não
-      // está (circularmente) em (i, j].
-      final ideal = _hashes[j] & mask;
-      final stays = i <= j ? ideal > i && ideal <= j : ideal > i || ideal <= j;
-      if (stays) continue;
-      keys[i] = k;
-      _hashes[i] = _hashes[j];
-      _counts[i] = _counts[j];
-      keys[j] = null;
-      i = j;
-    }
-  }
-
-  void _grow() {
-    final oldKeys = _keys;
-    final oldHashes = _hashes;
-    final oldCounts = _counts;
-    final capacity = oldKeys.length * 2;
-    _keys = List.filled(capacity, null);
-    _hashes = Int32List(capacity);
-    _counts = Int32List(capacity);
-    final mask = capacity - 1;
-    for (var n = 0; n < oldKeys.length; n++) {
-      final k = oldKeys[n];
-      if (k == null) continue;
-      var i = oldHashes[n] & mask;
-      while (_keys[i] != null) {
-        i = (i + 1) & mask;
-      }
-      _keys[i] = k;
-      _hashes[i] = oldHashes[n];
-      _counts[i] = oldCounts[n];
-    }
   }
 }
