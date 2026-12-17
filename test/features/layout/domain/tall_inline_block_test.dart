@@ -8,6 +8,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
 
 import '../../../support/conservation.dart';
 import '../../../support/layout_fixture.dart';
@@ -224,6 +225,44 @@ void main() {
       );
       expect(_oversized(x.r), [contains('mais alto que 64 páginas')]);
       expect(x.report.exceptions, isNotEmpty);
+    });
+
+    test('verificador: um marcador perdido de verdade não fica isento por '
+        'outro item do mesmo estilo sob corte', () {
+      final c = chapter(
+        '<ul><li>solto</li></ul><div style="float:left"><ul>'
+        '${[for (var i = 0; i < 400; i++) '<li>item $i</li>'].join()}'
+        '</ul></div>',
+        css: 'body{margin:0}',
+      );
+      final r = paginate(c.document, c.styled, height: 100);
+      expect(conservationOf(c, r.pages, r.diagnostics).violations, isEmpty);
+      // Some o marcador do item que foi posto (o primeiro da página 0).
+      var dropped = false;
+      final pages = [
+        for (final p in r.pages)
+          PageContent(
+            paragraphs: p.paragraphs,
+            sources: p.sources,
+            items: [
+              for (final i in p.items)
+                if (dropped || i is! ListMarkerItem)
+                  i
+                else if (!(dropped = true))
+                  i,
+            ],
+            positions: p.positions,
+            clip: p.clip,
+            start: p.start,
+            styleEpoch: p.styleEpoch,
+          ),
+      ];
+      expect(dropped, isTrue);
+      final report = conservationOf(c, pages, r.diagnostics);
+      expect(
+        report.violations.map((v) => v.kind),
+        contains(ConservationKind.markerMissing),
+      );
     });
 
     test('vão de margem entre versos maior que a página: as páginas do vão '

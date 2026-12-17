@@ -2668,6 +2668,7 @@ final class FlowLayouter {
           item.x + dx,
           item.baseline + dy,
           textStyle: item.textStyle,
+          node: item.node,
         ),
       };
 
@@ -2707,6 +2708,7 @@ final class FlowLayouter {
         x,
         baseline.isNaN ? top + m.ascent : baseline,
         textStyle: m.style,
+        node: f.box.node,
       ),
     );
   }
