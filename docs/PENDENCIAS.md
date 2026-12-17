@@ -944,7 +944,12 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   produção. Vai para a **rodada de otimização pós-SP7** já definida pelo
   usuário: compartilhar ou memoizar o `ParagraphSource` por (mapa, delta,
   hífen), ou guardar em listas paralelas de inteiros, sem mudar a saída. No
-  tempo (A/B), nenhum IC inteiro acima de +5%.
+  tempo (A/B), nenhum IC inteiro acima de +5%. **Atualização (0.2.3):** o
+  custo por unidade UTF-16 (`_TextSink.source`/`unit`) foi cortado com cache
+  do trecho extensível e estilo checado uma vez por trecho (`chapter-large`
+  −5,3%, `fragment-many-breaks` −4,9%, `spine-hm-typography` −2,6%,
+  `table-large` −0,5%, checksums iguais); o que sobra é o `ParagraphSource`
+  por parágrafo e o `toSourceMap`.
 - **Custo da leitura no worker** (Tasks 6, 9 e 19): a abertura do worker
   custa +3,6% a +4,1% em instruções (`linkPass` + `ReadingText`,
   `reading/worker-open-hm` contra `-base`). O `restyle` que refaz o texto
