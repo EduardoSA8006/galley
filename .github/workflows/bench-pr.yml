@@ -31,8 +31,8 @@ env:
   # A/B no PR: base e head nos mesmos 16 deslocamentos de código, os restos
   # módulo 64 (README do benchmark, "O modo `ab`: layout do código AOT"), 2
   # rodadas por deslocamento de ~100 ms por amostra. As 16 compilações por
-  # lado rodam em paralelo (uma por núcleo) e o tempo é repartido em 4 fatias
-  # para caber no orçamento de ~15 min.
+  # lado rodam em paralelo (uma por núcleo, ~2 min por lado) e o tempo é
+  # repartido em 4 fatias de ~10 min, dentro do orçamento de ~15 min.
   AB_ROUNDS: '32'
   AB_LAYOUT_VARIANTS: '16'
 

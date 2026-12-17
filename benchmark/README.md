@@ -303,12 +303,15 @@ variantes deu +6,7% [+5,4, +8,9], `regressed`. Localmente (i5-11400H,
 | base × regressão sintética (`extra += i` no laço) | +34,4% [+21,9, +42,2], `regressed` | +26,1% [+23,3, +30,7], `regressed` |
 
 O gate antigo ficava sempre acima de zero no #77 (o viés do alinhamento);
-o novo fica em volta de zero, e o IC da regressão real é mais estreito.
-Tempo local de uma execução só com esse id: 49 s → ~120 s, quase tudo das
-16 compilações por lado. No CI (4 núcleos, ~24 s por compilação), a
-estimativa por fatia é de ~+2,4 min de compilação e ~+1,4 min de partidas
-do `bench_runner` (64 execuções por benchmark em vez de 32), de ~5,5 para
-~9,5 min.
+o novo fica em volta de zero, e o IC da regressão real é mais estreito. No
+CI, o mesmo par com o gate novo (`bench-ab-layout-check`, run 50161996307,
+6 jobs) deu `search-rare` entre −0,8% e +1,1% e `search-common` entre
+−1,1% e +1,8% em EPYC 7763, 9V74, 9V45 e Xeon 6975P, sem `regressed`.
+
+Custo: as 16 compilações levam ~1,5–2 min por lado no runner (4 núcleos),
+contra ~25 s das 4 de antes; com as partidas a mais do `bench_runner` (64
+execuções por benchmark em vez de 32, ~+1,4 min), a fatia do `ab` no PR
+passa de ~5,5 para ~10 min.
 
 #### Validação no CI (SP5, Task 1)
 
