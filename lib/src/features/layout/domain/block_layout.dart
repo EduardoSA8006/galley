@@ -3503,7 +3503,7 @@ final class FlowLayouter {
                   _Ctx(_Out())
                     ..owner = box.node
                     ..atomic = true
-                    ..flowAtom = _fragmenting && identical(f.ctx, _rootCtx),
+                    ..flowAtom = f.flowAtoms ??= _atomsOnly(f),
                   box,
                   0,
                   cw,
@@ -3554,6 +3554,38 @@ final class FlowLayouter {
           _stack.removeLast();
         }
     }
+  }
+
+  /// O parágrafo [f] é do fluxo principal paginado e só tem átomos, branco
+  /// e quebras ([_ParagraphFrame.flowAtoms]): o poema, o índice ou as
+  /// colunas do PG em `inline-block`. Com texto visível ou ruby, o
+  /// `inline-block` alto não seria partido ([_partitionable]) e o conteúdo
+  /// além de uma página só custaria.
+  bool _atomsOnly(_ParagraphFrame f) {
+    if (!_fragmenting || !identical(f.ctx, _rootCtx)) return false;
+    bool blank(String text, int start, int end) {
+      for (var i = start; i < end; i++) {
+        if (!_invisible(text.codeUnitAt(i))) return false;
+      }
+      return true;
+    }
+
+    for (final s in f.box.segments) {
+      switch (s) {
+        case TextSegment():
+          if (!blank(_tree.textOf(s.node), s.start, s.end)) return false;
+        case GeneratedTextSegment():
+          if (!blank(s.text, 0, s.text.length)) return false;
+        case RubySegment():
+          return false;
+        case AtomicSegment() ||
+            LineBreakSegment() ||
+            InlineStart() ||
+            InlineEnd():
+          break;
+      }
+    }
+    return true;
   }
 
   /// Onde, na página, uma linha do parágrafo [f] pode começar no mínimo:
@@ -4681,6 +4713,7 @@ final class FlowLayouter {
     var lo = double.negativeInfinity;
     var k = 0;
     var first = true;
+    var gap = 0;
     for (var guard = 0; guard < 1 << 24 && k < items.length; guard++) {
       var j = k;
       while (j < items.length && items[j].$2 <= _pageTop + h + _epsilon) {
@@ -4688,13 +4721,44 @@ final class FlowLayouter {
       }
       // A faixa desta página vai até o próximo item, sem passar do pé (o
       // fundo e as bordas dos átomos no vão continuam na seguinte); um item
-      // que começa abaixo do pé deixa a página só com essa fatia.
+      // que começa abaixo do pé deixa a página só com essa fatia. Teto
+      // (como o de [_paintedCut]): [_maxFloatPages] páginas seguidas só com
+      // fatias de um vão; daí o corte vai direto ao item, e o resto da
+      // caixa no vão é pulado.
       var hi = j < items.length
           ? math.min(items[j].$1, _pageTop + h)
           : double.infinity;
+      if (j == k && items[k].$1 > _pageTop + _epsilon) {
+        if (gap++ >= _maxFloatPages) {
+          hi = items[k].$1;
+          for (final a in atoms) {
+            if (a.dy < hi &&
+                a.dy + a.height > lo &&
+                _edgeReported.add(a.owner)) {
+              context.sink.report(
+                Diagnostic(
+                  severity: DiagnosticSeverity.info,
+                  code: DiagnosticCodes.layoutOversizedContent,
+                  message:
+                      'borda/padding de caixa em linha mais altos que '
+                      '$_maxFloatPages páginas: o resto é pulado',
+                  location: nodeLocation(
+                    document.path,
+                    a.owner,
+                    range: _elementOnly(a.owner),
+                  ),
+                ),
+              );
+            }
+          }
+        }
+      } else {
+        gap = 0;
+      }
       if (j == k && !(items[k].$1 > _pageTop + _epsilon)) {
         // Mais alto que a página: sozinho, recortado.
         j = k + 1;
+        gap = 0;
         hi = j < items.length ? items[j].$1 : double.infinity;
         for (final a in atoms) {
           if (a.dy < items[k].$2 && a.dy + a.height > items[k].$1) {
@@ -4711,6 +4775,9 @@ final class FlowLayouter {
           }
         }
       }
+      // As faixas só descem ([_CellSlicer]): um corte trazido de volta ao
+      // pé ([_paintedCut]) não as faz subir.
+      if (hi < lo) hi = lo;
       final anchor = _pageTop;
       ({int node, int offset})? start;
       var placed = false;
@@ -7369,6 +7436,12 @@ final class _ParagraphFrame extends _Frame {
 
   /// Quantas vezes cada imagem em linha foi reduzida (Carry T8).
   final Map<ImageBox, int> shrunk = Map.identity();
+
+  /// O parágrafo é do fluxo principal paginado e só tem átomos e branco: a
+  /// linha que passar da página pode ser partida
+  /// ([FlowLayouter._flowTallLine]), então os `inline-block` dele têm o
+  /// teto local do float (calculado uma vez, no primeiro).
+  bool? flowAtoms;
 }
 
 /// Tabela do fluxo principal sendo partida entre páginas: uma página (um

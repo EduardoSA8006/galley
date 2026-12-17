@@ -178,6 +178,34 @@ void main() {
     });
   });
 
+  group('custo limitado (fuzz de estilos extremos, documento 640)', () {
+    test('padding de baixo enorme no inline-block partido, dentro de bloco '
+        'com fundo: no máximo 64 páginas seguidas só de fatias, e o '
+        'conteúdo segue', () {
+      final x = _run(
+        '<div style="background:#eee"><span style="display:inline-block;'
+        'padding-bottom:1e8px;border-bottom:2px solid">${_verses(30)}'
+        '</span></div><p>depois</p>',
+      );
+      expect(x.r.pages.length, lessThan(3 * 64));
+      expect(_pagesWith(x.c, x.r, 'verso 29 '), hasLength(1));
+      expect(_pagesWith(x.c, x.r, 'depois'), hasLength(1));
+      expect(_oversized(x.r), contains(contains('o resto é pulado')));
+    });
+
+    test('vão de margem entre versos maior que a página: as páginas do vão '
+        'saem com o fundo do átomo e o texto continua', () {
+      final x = _run(
+        '<div><span style="display:inline-block;background:#eee">'
+        '${_verses(10)}<p style="margin-top:3000px">fim do poema</p>'
+        '${_verses(10, 'coda')}</span></div>',
+      );
+      expect(x.report.exceptions, isEmpty);
+      expect(_oversized(x.r), isEmpty);
+      expect(_pagesWith(x.c, x.r, 'coda 9 '), hasLength(1));
+    });
+  });
+
   group('vizinhos: o que cabe continua como antes', () {
     test('inline-block que cabe na página é indivisível: vai inteiro para a '
         'seguinte', () {
