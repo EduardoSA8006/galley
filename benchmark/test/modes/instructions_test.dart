@@ -106,20 +106,23 @@ void main() {
   });
 
   group('countedEnvironment', () {
-    test('leva as flags da VM e uma arena só do malloc', () {
+    test('leva as flags da VM e o malloc fixo (uma arena, tcache grande)', () {
       final env = countedEnvironment({'X': '1'}, parent: const {});
       expect(env['X'], '1');
       expect(env['DART_VM_OPTIONS'], deterministicVmOptions);
-      expect(env['GLIBC_TUNABLES'], 'glibc.malloc.arena_max=1');
+      expect(
+        env['GLIBC_TUNABLES'],
+        'glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000',
+      );
     });
     test('preserva um GLIBC_TUNABLES do processo, com :', () {
       final env = countedEnvironment(
         null,
-        parent: const {'GLIBC_TUNABLES': 'glibc.malloc.tcache_count=0'},
+        parent: const {'GLIBC_TUNABLES': 'glibc.malloc.mmap_threshold=131072'},
       );
       expect(
         env['GLIBC_TUNABLES'],
-        'glibc.malloc.tcache_count=0:glibc.malloc.arena_max=1',
+        'glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000',
       );
     });
     test('o GLIBC_TUNABLES dado em environment vence o do processo', () {
@@ -127,7 +130,10 @@ void main() {
         {'GLIBC_TUNABLES': 'a=1'},
         parent: const {'GLIBC_TUNABLES': 'b=2'},
       );
-      expect(env['GLIBC_TUNABLES'], 'a=1:glibc.malloc.arena_max=1');
+      expect(
+        env['GLIBC_TUNABLES'],
+        'a=1:glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000',
+      );
     });
   });
 
@@ -152,7 +158,7 @@ void main() {
       );
       expect(
         File('${bin.path}/tunables').readAsStringSync().trim(),
-        endsWith('glibc.malloc.arena_max=1'),
+        endsWith('glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000'),
       );
     });
   });

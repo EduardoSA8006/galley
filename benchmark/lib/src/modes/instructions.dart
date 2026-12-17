@@ -73,12 +73,18 @@ const String deterministicVmOptions =
     '--random_seed=42';
 
 /// Ajuste do `malloc` da glibc aplicado ao `bench_runner` durante a
-/// contagem: uma arena só. Com várias, o estado das arenas por thread depende
-/// do que rodou antes (o `settleHeap` aloca e coleta em outras threads da
-/// VM) e muda o custo do `malloc`/`free` nas iterações: no
-/// `layout/hyphenate-long-text`, +0,54% de instruções (2,5 M por iteração,
-/// todas na glibc) só por ligar o `settleHeap`; com `arena_max=1`, −0,03%.
-const String deterministicGlibcTunables = 'glibc.malloc.arena_max=1';
+/// contagem: uma arena só e um tcache de 1000 blocos por tamanho.
+///
+/// Com várias arenas, a arena de cada thread da VM depende do tempo das
+/// threads (sob o Valgrind também) e muda de máquina para máquina. Com uma
+/// arena só, o `malloc`/`free` das iterações cai nas listas da arena, que o
+/// `settleHeap` deixa noutro estado: na glibc 2.43 do Ubuntu 26.04 (CI),
+/// +0,60% em `layout/hyphenate-long-text` (2,9 M de instruções por
+/// iteração, todas em `_int_malloc`/`_int_free`). Com 1000 blocos por
+/// tamanho no tcache (o padrão é 7), esse vai-e-vem fica no tcache da
+/// thread e não depende do estado da arena: −0,03% no CI e na glibc 2.44.
+const String deterministicGlibcTunables =
+    'glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000';
 
 /// Ambiente acrescentado ao do processo para o `bench_runner` sob o
 /// contador: [environment], as flags da VM ([deterministicVmOptions]) e

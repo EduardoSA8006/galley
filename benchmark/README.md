@@ -70,11 +70,15 @@ versões medidas no mesmo job. Em resumo:
 - Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
   `--new_gen_semi_max_size=32`), o mesmo tamanho em que o `settleHeap`
   (abaixo) a deixa.
-- Uma arena só no `malloc` da glibc (`GLIBC_TUNABLES=glibc.malloc.arena_max=1`,
-  `deterministicGlibcTunables`, somado a um `GLIBC_TUNABLES` que já exista):
-  com várias, o estado das arenas por thread dependia do que rodou antes. Só
-  ligar o `settleHeap` dava +0,54% em `layout/hyphenate-long-text` (2,5 M de
-  instruções por iteração, todas em `malloc`/`free`); com uma arena, −0,03%.
+- `malloc` da glibc fixo: uma arena só e 1000 blocos por tamanho no tcache
+  (`GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000`,
+  `deterministicGlibcTunables`, somado a um `GLIBC_TUNABLES` que já exista).
+  Com várias arenas, a arena de cada thread depende do tempo das threads e
+  muda de máquina para máquina. Com uma arena e o tcache padrão (7 blocos),
+  o `malloc`/`free` das iterações depende do estado em que o `settleHeap`
+  deixa a arena: +0,60% em `layout/hyphenate-long-text` na glibc 2.43 do
+  CI (2,9 M de instruções por iteração, todas em `malloc`/`free`). Com o
+  tcache grande, −0,03% no CI e na glibc 2.44.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
