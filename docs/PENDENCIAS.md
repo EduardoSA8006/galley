@@ -1281,8 +1281,8 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   `background` (layout ocioso) já entra à frente dos `SearchRequest`,
   `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
   `ReadingRequest` em `background` (texto do TTS fora do cache) continua
-  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
-  I2, que mexe no mesmo `_submit`.
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; o I2 não mexeu
+  no `_submit` (o conjunto de citações é resolvido no envio, no `_pump`).
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
@@ -1711,10 +1711,20 @@ Annotation, `@experimental`) feitos.
   absorve esse item no fim do intervalo.
 - **Teste `timings` do `in_process` sozinho:** falha quando rodado isolado: o
   `tearDown` do contrato usa `source` antes de ele ser atribuído.
-- **Resposta por capítulo em lotes enormes sem dica:** com cerca de 5000
-  âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
-  de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
-  mudar o protocolo do worker.
+- **Lote enorme sem dica: o que sobrou depois do I2:** a trava não vinha de
+  decodificar as respostas (a cópia roda no worker), e sim do reenvio das
+  ~5000 citações a cada pedido, copiadas no raiz. Isso foi corrigido: a lista
+  repetida em vários capítulos vira um conjunto, que cruza o `SendPort` uma
+  vez por worker. Ficou de fora:
+  - o worker guarda o conjunto até o próximo conjunto ou o `close`, não até o
+    fim do lote (ele soltaria com um pedido a mais por lote);
+  - um lugar só: dois lotes com conjuntos ao mesmo tempo, intercalados na
+    fila, reenviam as citações a cada troca (custo igual ao de antes);
+  - as listas das etapas A e B (uma por capítulo) continuam indo inteiras;
+  - ainda há travas de 15–35 ms no raiz em algumas rodadas do
+    `anchor_costs --only nohint-5000x300`, sob carga (scavenges do grupo,
+    que o worker também provoca). Formato compacto de resposta: descartado
+    (a resposta já é barata e é copiada no worker).
 - **Custo por pedido do worker nas âncoras:** a normalização das citações
   já é feita uma vez por lote (`QuoteNormMemo`, por `token`) e o laço do
   `_findAll` não chama mais `int.+` (`reading/quotes-8k-batch` −55%,
@@ -1723,9 +1733,7 @@ Annotation, `@experimental`) feitos.
   (~26 ms sob carga). Próximos passos: caminho rápido ASCII/Latin-1 no
   `normalizeQuote`/`normalizeForQuote`, deslocamento de bloco estilo
   Wu–Manber (agulhas de no mínimo 8 unidades) ou varredura retomável com
-  cessão entre fatias (exige preempção no `_pump`); registrar as citações
-  uma vez por lote no worker (I2) tira o reenvio de 5000 citações a cada
-  pedido. Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
+  cessão entre fatias (exige preempção no `_pump`). Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
   varredura, e N fatias fazem N varreduras.
 
 ### #16
