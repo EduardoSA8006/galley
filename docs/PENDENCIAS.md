@@ -283,6 +283,20 @@ Decisões de escopo (spec do SP5):
   `overflow-wrap` dos leitores. O recuo de continuação não é preservado.
 - **Teto de 64 páginas por float** (e por conteúdo local de átomo/célula):
   o conteúdo além dele é cortado, com `layout.oversizedContent`.
+- **`inline-block` mais alto que a página fora do caso partido**
+  (fix/inline-block-alto, 2026-12-17): a linha do fluxo principal só com
+  átomos e branco (poema, índice ou colunas do PG) é partida entre os itens
+  dos átomos, com o teto de 64 páginas do float. Continuam recortados como
+  último recurso, com `layout.oversizedContent`: a linha com texto visível,
+  ruby ou `vertical-align` ao lado do átomo alto (o texto fica na linha de
+  base, uma faixa que os cortes entre os itens não conhecem); o
+  `inline-block` aninhado (em outro átomo, célula, float ou legenda), ainda
+  com teto de uma página; e o item interno mais alto que a página (uma
+  tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
+  órfãs, viúvas e `break-*` internos (qualquer ponto entre itens serve).
+  Colunas lado a lado partidas dão página fora da ordem do documento na
+  semântica, como a tabela paralela. Retomar se o `wide` (ou um livro)
+  mostrar um desses casos.
 - **Limites com perda e diagnóstico** (spec §8.14): 64 níveis de elementos
   em linha abertos (a decoração dos mais fundos se perde, Task 3); 1000
   colunas por tabela (Task 3); imagem com lado acima de 100.000 px vira
