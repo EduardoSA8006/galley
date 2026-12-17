@@ -1049,7 +1049,10 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       gate sem mudança no código (PR #77); agora cada iteração repete o
       pedido (`kFontDigestRepeats` = 2.000 digests, `kImageSizesRepeats`
       = 10 dimensões) e as duas ficam na casa dos milhões; os checksums
-      somam os pedidos.
+      somam os pedidos. Com a régua nova, os ids mudaram para
+      `reading/font-digest-1mib-x2000` e `reading/image-sizes-large-x10`
+      (no gate, os antigos saem como `removed` e os novos entram como
+      `added`; no Bencher, série nova).
 
 ## Futuro: máquina dedicada
 

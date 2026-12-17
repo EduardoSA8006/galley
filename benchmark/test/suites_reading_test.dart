@@ -22,8 +22,8 @@ void main() {
     'reading/sentences-large',
     'reading/quotes-1m-500-mix',
     'reading/quotes-8k-batch',
-    'reading/image-sizes-large',
-    'reading/font-digest-1mib',
+    'reading/image-sizes-large-x10',
+    'reading/font-digest-1mib-x2000',
   ];
 
   test('os ids da leitura existem no catálogo, são únicos e bem formados', () {
@@ -75,9 +75,9 @@ void main() {
     expect(kImageSizesRepeats, greaterThanOrEqualTo(8));
     for (final (id, expected) in [
       // `<crc32 em hex de 8>-1048576`: 16 caracteres por digest.
-      ('reading/font-digest-1mib', 16 * kFontDigestRepeats),
+      ('reading/font-digest-1mib-x2000', 16 * kFontDigestRepeats),
       // 1600 × 1200: 16001200 por pedido.
-      ('reading/image-sizes-large', 16001200 * kImageSizesRepeats),
+      ('reading/image-sizes-large-x10', 16001200 * kImageSizesRepeats),
     ]) {
       final bench = Catalog.byId(id);
       await bench.setUp();
