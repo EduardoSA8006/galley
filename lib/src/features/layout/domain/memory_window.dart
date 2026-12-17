@@ -6,6 +6,7 @@
 library;
 
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/identity_ref_counts.dart';
 import 'package:galley/src/features/layout/domain/page_index.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
@@ -34,12 +35,14 @@ const int kReplayPagesBehindMin = 4;
 /// refazer cobre a metade restante: `k + k/2 + k/4…` ≤ `2k`) em capítulos
 /// de até uns 2 × [kReplayReserveMaxParagraphs] parágrafos; acima disso,
 /// cada refazer adianta ~[kReplayReserveMaxParagraphs] parágrafos. Ler
-/// para a frente nunca cria reserva. O teto é um quarto do que a rolagem
-/// já prende por capítulo (`kScrollHoldMaxParagraphs` = 2000).
-const int kReplayReserveMaxParagraphs = 512;
+/// para a frente nunca cria reserva. O teto é o que a rolagem já prende
+/// por capítulo (`kScrollHoldMaxParagraphs` = 2000); com 512, ler para trás
+/// 4.000 parágrafos custava 7,4× ler para a frente.
+const int kReplayReserveMaxParagraphs = 2000;
 
-/// Teto de páginas da reserva (página só de imagem conta 0 parágrafo).
-const int kReplayReserveMaxPages = 64;
+/// Teto de páginas da reserva (página só de imagem conta 0 parágrafo) e da
+/// faixa da rolagem ([MemoryWindow.beginBand]).
+const int kReplayReserveMaxPages = 256;
 
 /// Páginas guardadas: `[atual − pagesBehind, atual + kWindowPagesAhead]`
 /// ([pagesBehind]: [kWindowPagesBehind], ou [kSpreadWindowPagesBehind] no
@@ -66,12 +69,17 @@ const int kReplayReserveMaxPages = 64;
 /// (e uma linha cortada na borda de uma faixa, em duas faixas), então o
 /// `dispose` só acontece quando nenhuma página guardada nem presa
 /// ([pin] — a última página de um layout em andamento, cujo parágrafo
-/// ainda pode continuar na seguinte) o mostra, e no máximo uma vez.
+/// ainda pode continuar na seguinte) o mostra, e no máximo uma vez. Cada
+/// parágrafo conta as páginas vivas que o mostram, então soltar uma página
+/// custa os parágrafos dela, não os vivos.
 ///
 /// Rolagem (Ruling T13): o capítulo atual fica inteiro posto ([hold]: a
 /// página única dele, de altura infinita, e as faixas, que são fatias dela
 /// sem layout próprio), com os parágrafos contados em [paragraphCount]; os
-/// capítulos presos fora de `atual ± 1` (capítulo) são descartados.
+/// capítulos presos fora de `atual ± 1` (capítulo) são descartados. Acima
+/// do teto de parágrafos, o refazer guarda uma faixa de faixas em volta da
+/// pedida ([beginBand], [offer] com `band`), que fica enquanto o foco está
+/// nela.
 ///
 /// Quem pegou um `PageContent` não deve usá-lo depois que a janela sai de
 /// perto dele (os parágrafos podem ter sido descartados), salvo se o
@@ -122,7 +130,70 @@ final class MemoryWindow {
   /// Capítulo preso pedido fora da janela (guardado até o próximo foco).
   int? _looseHeld;
 
+  /// Faixa da rolagem: (capítulo, primeira, última página local).
+  (int, int, int)? _band;
+
+  /// Páginas da faixa (as guardadas por ela e as da janela dentro dela).
+  final Set<(int, int)> _bandKeys = {};
+
   final Expando<bool> _disposed = Expando('descartado');
+
+  /// Páginas vivas (guardadas, presas e a página única de cada capítulo
+  /// preso; as faixas são fatias dela) que mostram cada parágrafo. Uma
+  /// página em dois lugares conta duas vezes. Sem entrada: nenhuma.
+  final IdentityRefCounts _refs = IdentityRefCounts();
+
+  void _ref(PageContent page) {
+    for (final p in page.paragraphs) {
+      _refs.increment(p);
+    }
+  }
+
+  void _unref(PageContent page) {
+    paragraphVisits += page.paragraphs.length;
+    for (final p in page.paragraphs) {
+      _refs.decrement(p);
+    }
+  }
+
+  /// Guarda [page] em (capítulo [spine], local [local]).
+  void _put(int spine, int local, PageContent page) {
+    final chapter = _pages[spine] ??= {};
+    final old = chapter[local];
+    if (identical(old, page)) return;
+    chapter[local] = page;
+    _ref(page);
+    if (old != null) {
+      _unref(old);
+      _release([old]);
+    }
+  }
+
+  /// Tira a página guardada em (capítulo [spine], local [local]), sem
+  /// descartá-la.
+  PageContent? _take(int spine, int local) {
+    final chapter = _pages[spine];
+    final gone = chapter?.remove(local);
+    if (chapter != null && chapter.isEmpty) _pages.remove(spine);
+    if (gone != null) _unref(gone);
+    _bandKeys.remove((spine, local));
+    return gone;
+  }
+
+  /// Tira as páginas guardadas do capítulo [spine], sem descartá-las.
+  Iterable<PageContent> _takeChapter(int spine) {
+    final pages = _pages.remove(spine)?.values ?? const <PageContent>[];
+    pages.forEach(_unref);
+    _bandKeys.removeWhere((k) => k.$1 == spine);
+    return pages;
+  }
+
+  /// Tira o capítulo preso [spine], sem descartá-lo.
+  (PageContent, List<PageContent>)? _takeHeld(int spine) {
+    final h = _held.remove(spine);
+    if (h != null) _unref(h.$1);
+    return h;
+  }
 
   /// Centraliza a janela na página global [page] e descarta o que sai.
   void focus(int page) {
@@ -231,7 +302,7 @@ final class MemoryWindow {
     List<PageContent> strips, {
     bool requested = false,
   }) {
-    final old = _held.remove(spine);
+    final old = _takeHeld(spine);
     if (requested) {
       _looseHeld = spine;
     } else if (!_holds(spine)) {
@@ -240,11 +311,12 @@ final class MemoryWindow {
       return;
     }
     _held[spine] = (whole, strips);
-    final pages = _pages.remove(spine);
+    _ref(whole);
+    final pages = _takeChapter(spine);
     for (final k in [..._reserve.keys]) {
       if (k.$1 == spine) _forgetReserve(k);
     }
-    final out = <PageContent>[?old?.$1, ...?old?.$2, ...?pages?.values];
+    final out = <PageContent>[?old?.$1, ...?old?.$2, ...pages];
     _release(out);
   }
 
@@ -257,9 +329,11 @@ final class MemoryWindow {
     return g >= c - pagesBehind && g <= c + kWindowPagesAhead;
   }
 
-  /// A página fica: na janela, ou na reserva e dentro do alcance dela.
+  /// A página fica: na janela, na faixa com o foco dentro dela, ou na
+  /// reserva e dentro do alcance dela.
   bool _keeps(int spine, int local) {
     if (covers(spine, local)) return true;
+    if (_inBand(spine, local)) return true;
     if (!_reserve.containsKey((spine, local))) return false;
     final c = current;
     if (c == null) return true;
@@ -296,15 +370,44 @@ final class MemoryWindow {
     _reserveSpan = span;
   }
 
+  /// A página é da faixa e o foco está dentro dela. Com a página atual
+  /// ainda desconhecida a faixa não segura nada (como em [_evict]).
+  bool _inBand(int spine, int local) {
+    final b = _band;
+    if (b == null || !_bandKeys.contains((spine, local))) return false;
+    final c = current;
+    if (c == null) return false;
+    final (bs, lo, hi) = b;
+    if (bs >= _index.chapterCount) return false;
+    final first = _index.firstPageOfChapter(bs);
+    return c >= first + lo && c <= first + hi;
+  }
+
+  /// Começa a faixa da rolagem do capítulo [spine], páginas locais [first]
+  /// a [last] (as [offer] com `band` que vêm em seguida): as páginas da
+  /// faixa anterior fora dela saem, salvo as da janela e a pedida.
+  void beginBand(int spine, int first, int last) {
+    bool inside((int, int) k) => k.$1 == spine && k.$2 >= first && k.$2 <= last;
+    final out = <PageContent>[];
+    for (final k in [..._bandKeys]) {
+      if (inside(k)) continue;
+      _bandKeys.remove(k);
+      final (s, l) = k;
+      if (covers(s, l) || _loose == k || _reserve.containsKey(k)) continue;
+      final gone = _take(s, l);
+      if (gone != null) out.add(gone);
+    }
+    _band = (spine, first, last);
+    _release(out);
+  }
+
   /// Tira da memória as páginas da reserva fora da janela.
   void _dropReserve() {
     if (_reserve.isEmpty) return;
     final out = <PageContent>[];
     for (final (s, l) in _reserve.keys) {
       if (covers(s, l) || _loose == (s, l)) continue;
-      final chapter = _pages[s];
-      final gone = chapter?.remove(l);
-      if (chapter != null && chapter.isEmpty) _pages.remove(s);
+      final gone = _take(s, l);
       if (gone != null) out.add(gone);
     }
     _reserve.clear();
@@ -316,14 +419,17 @@ final class MemoryWindow {
   /// fica se está na janela (ou se [requested]: a página pedida, guardada
   /// até o próximo foco); senão é descartada. Uma página já guardada nesse
   /// lugar fica (a nova é descartada). Com [reserve] (página antes da
-  /// pedida, num refazer), fica também fora da janela, como reserva.
+  /// pedida, num refazer), fica também fora da janela, como reserva; com
+  /// [band], é da faixa de [beginBand] e fica enquanto o foco está nela.
   void offer(
     int spine,
     int local,
     PageContent page, {
     bool requested = false,
     bool reserve = false,
+    bool band = false,
   }) {
+    if (band) _bandKeys.add((spine, local));
     final old = lookup(spine, local);
     if (old != null && !identical(old, page)) {
       _release([page]);
@@ -331,17 +437,25 @@ final class MemoryWindow {
       return;
     }
     if (requested) {
+      // Guarda antes de soltar a pedida anterior: um parágrafo partido
+      // entre as duas fica.
+      _put(spine, local, page);
       _keepLoose(spine, local);
     } else if (!covers(spine, local)) {
+      if (band) {
+        _put(spine, local, page);
+        return;
+      }
       if (!reserve) {
         _release([page]);
         return;
       }
-      (_pages[spine] ??= {})[local] = page;
+      _put(spine, local, page);
       _addReserve(spine, local, page.paragraphs.length);
       return;
+    } else {
+      _put(spine, local, page);
     }
-    (_pages[spine] ??= {})[local] = page;
     if (current == null) _evict();
   }
 
@@ -365,9 +479,7 @@ final class MemoryWindow {
       }
       final (s, l) = oldest!;
       _forgetReserve(oldest);
-      final chapter = _pages[s];
-      final gone = chapter?.remove(l);
-      if (chapter != null && chapter.isEmpty) _pages.remove(s);
+      final gone = _take(s, l);
       if (gone != null) _release([gone]);
     }
   }
@@ -381,7 +493,7 @@ final class MemoryWindow {
     final prev = _loose;
     _loose = (spine, local);
     if (prev != null && prev != _loose && !_keeps(prev.$1, prev.$2)) {
-      final gone = _pages[prev.$1]?.remove(prev.$2);
+      final gone = _take(prev.$1, prev.$2);
       if (gone != null) _release([gone]);
     }
   }
@@ -391,33 +503,44 @@ final class MemoryWindow {
   /// de uma página presa não são descartados enquanto ela está presa.
   void pin(Object owner, PageContent? page) {
     final old = page == null ? _pinned.remove(owner) : _pinned[owner];
-    if (page != null) _pinned[owner] = page;
-    if (old != null && !identical(old, page)) _release([old]);
+    if (identical(old, page)) return;
+    if (page != null) {
+      _pinned[owner] = page;
+      _ref(page);
+    }
+    if (old != null) {
+      _unref(old);
+      _release([old]);
+    }
   }
 
   /// Descarta as páginas guardadas do capítulo [spine] (o índice dele
   /// recomeçou).
   void dropChapter(int spine) {
-    final chapter = _pages.remove(spine);
-    final held = _held.remove(spine);
+    final chapter = _takeChapter(spine);
+    final held = _takeHeld(spine);
     for (final k in [..._reserve.keys]) {
       if (k.$1 == spine) _forgetReserve(k);
     }
-    _release([...?chapter?.values, ?held?.$1, ...?held?.$2]);
+    _release([...chapter, ?held?.$1, ...?held?.$2]);
     if (_loose?.$1 == spine) _loose = null;
     if (_looseHeld == spine) _looseHeld = null;
   }
 
   /// Descarta tudo o que está guardado (as presas continuam com os donos).
   void clear() {
-    final all = [
-      for (final c in _pages.values) ...c.values,
-      for (final h in _held.values) ...[h.$1, ...h.$2],
-    ];
-    _pages.clear();
-    _held.clear();
+    final all = <PageContent>[];
+    for (final spine in [..._pages.keys]) {
+      all.addAll(_takeChapter(spine));
+    }
+    for (final spine in [..._held.keys]) {
+      final h = _takeHeld(spine)!;
+      all.addAll([h.$1, ...h.$2]);
+    }
     _reserve.clear();
     _reserveParagraphs = 0;
+    _bandKeys.clear();
+    _band = null;
     _loose = null;
     _looseHeld = null;
     _release(all);
@@ -452,14 +575,17 @@ final class MemoryWindow {
                 : _keeps(spine, local));
         if (!keep) {
           _forgetReserve((spine, local));
-          out.add(chapter.remove(local)!);
+          _bandKeys.remove((spine, local));
+          final gone = chapter.remove(local)!;
+          _unref(gone);
+          out.add(gone);
         }
       }
       if (chapter.isEmpty) _pages.remove(spine);
     }
     for (final spine in [..._held.keys]) {
       if (spine == _looseHeld || _holds(spine)) continue;
-      final h = _held.remove(spine)!;
+      final h = _takeHeld(spine)!;
       out.addAll([h.$1, ...h.$2]);
     }
     _release(out);
@@ -469,9 +595,8 @@ final class MemoryWindow {
   /// nenhuma página guardada, presa ou capítulo preso mostra e que ainda
   /// não foram descartados.
   void disposeUnused(Iterable<MeasuredParagraph> paragraphs) {
-    final live = _live();
     for (final p in paragraphs) {
-      if (live.contains(p) || _disposed[p] == true) continue;
+      if (_refs.contains(p) || _disposed[p] == true) continue;
       _disposed[p] = true;
       p.dispose();
     }
@@ -491,37 +616,17 @@ final class MemoryWindow {
     return _disposed[p] == true;
   }
 
-  /// Montagens do conjunto de parágrafos vivos ([_live]), cada uma
-  /// O(parágrafos vivos): o custo de soltar páginas.
+  /// Parágrafos visitados para soltar páginas (tirar a contagem e decidir
+  /// o descarte): O(parágrafos das páginas soltas).
   @visibleForTesting
-  int liveScans = 0;
-
-  Set<MeasuredParagraph> _live() {
-    liveScans++;
-    final live = Set<MeasuredParagraph>.identity();
-    for (final chapter in _pages.values) {
-      for (final page in chapter.values) {
-        live.addAll(page.paragraphs);
-      }
-    }
-    for (final page in _pinned.values) {
-      live.addAll(page.paragraphs);
-    }
-    for (final h in _held.values) {
-      live.addAll(h.$1.paragraphs);
-    }
-    return live;
-  }
+  int paragraphVisits = 0;
 
   /// Páginas soltas dentro de [batch], descartadas no fim dele.
   List<PageContent>? _batched;
 
-  /// Roda [body] adiando o descarte das páginas que ele solta: no fim,
-  /// tudo sai com uma montagem só de [_live] (não uma por página — a
-  /// entrega das faixas de um capítulo acima do teto soltava cada faixa
-  /// com o capítulo inteiro vivo, preso pelo layout: O(faixas ×
-  /// parágrafos), #52). O descarte é avaliado no fim: um parágrafo que
-  /// alguma página ainda mostra então fica. Aninhado, vale o de fora.
+  /// Roda [body] adiando o descarte das páginas que ele solta para o fim
+  /// (#52). O descarte é avaliado no fim: um parágrafo que alguma página
+  /// ainda mostra então fica. Aninhado, vale o de fora.
   void batch(void Function() body) {
     if (_batched != null) {
       body();
@@ -544,21 +649,20 @@ final class MemoryWindow {
   }
 
   /// Descarta os parágrafos de [pages] que nenhuma página guardada ou presa
-  /// mostra (cada um uma vez); dentro de [batch], só no fim dele.
+  /// mostra (cada um uma vez); dentro de [batch], só no fim dele. Quem
+  /// chama já tirou [pages] da contagem ([_unref]).
   void _release(Iterable<PageContent> pages) {
     final batched = _batched;
     if (batched != null) {
       batched.addAll(pages);
       return;
     }
-    final list = pages.toList();
-    if (list.isEmpty) return;
-    final live = _live();
     Object? error;
     StackTrace? trace;
-    for (final page in list) {
+    for (final page in pages) {
+      paragraphVisits += page.paragraphs.length;
       for (final p in page.paragraphs) {
-        if (live.contains(p) || _disposed[p] == true) continue;
+        if (_refs.contains(p) || _disposed[p] == true) continue;
         _disposed[p] = true;
         // Um `dispose` que lança não deixa os seguintes sem descarte: todos
         // são descartados e a primeira exceção sobe no fim.

@@ -303,19 +303,25 @@ Paginação, janela e rolagem:
   capítulo até ela. Ler para trás caía nisso a cada virada (96 páginas:
   22.607 medições contra 960 para a frente). Desde a revisão final, o
   refazer até a página `k` guarda `k − max(4, k/2)` … `k − 1` numa reserva
-  da janela (teto de 512 parágrafos e 64 páginas; sai quando o foco passa
-  de `k`), e o lado a lado guarda a vista anterior inteira: ler para trás
-  custa ~1× ler para a frente em capítulos de até ~1.000 parágrafos, 3,5×
-  com 4.000 e 7,4× com 8.000. Acima do teto continua quadrático (dividido
-  por ~512 parágrafos), e todo salto longe dentro do capítulo refaz até
-  ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
+  da janela (teto de 2.000 parágrafos e 256 páginas, desde o D1a; antes
+  512/64; sai quando o foco passa de `k`), e o lado a lado guarda a vista
+  anterior inteira: ler para trás custa ~1× ler para a frente em capítulos
+  de até ~1.000 parágrafos e 1,5× com 4.000 (antes 6,4×); a sonda da
+  otimização estimou 4,2× com 8.000 (antes 14,6×). Acima do teto continua
+  quadrático (dividido por ~2.000 parágrafos), e todo salto longe dentro
+  do capítulo refaz até ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
   (pontos de retomada a cada N páginas, guardados no índice).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
-  inteiro posto e as faixas são fatias dele (medições lineares). Acima,
-  ficam só as faixas da janela e cada faixa fora dela refaz o capítulo
-  inteiro (custo quadrático ao rolar). Mesma otimização: fluxo retomável no
-  meio do capítulo.
+  inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
+  paginação guarda só as faixas da janela; uma faixa pedida fora dela
+  refaz o capítulo inteiro e guarda uma faixa de até 2.000 parágrafos e
+  256 páginas em volta da pedida, pendendo ¾ para o sentido da rolagem (D2): rolar o
+  capítulo todo custa ~3× o layout com 4.000 parágrafos (antes 123×) e
+  cresce com N²/2.000 (8.000: ~6×). O sentido vem da pedida anterior no
+  mesmo capítulo; um salto para trás seguido de rolagem para a frente
+  começa com a faixa pendendo para trás. Correção de verdade: fluxo
+  retomável no meio do capítulo.
 - **Paginação (Task 12):** o fallback de `positionOf` (menor posição
   mostrada, sem nada em fluxo) quebra a ida e volta com uma linha mais alta
   que a página dentro de um float; as faixas por página são proporcionais a
@@ -996,9 +1002,14 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
 - **Memória do `SourceMap`** (Task 2): tetos `kMaxWindowSourceMapBytes =
   11.029` (medido 8.823 no paginado, 200 páginas) e
   `kMaxSpreadWindowSourceMapBytes = 11.539` (medido 9.231 no lado a lado).
-  O teste não cobre a rolagem, em que o capítulo preso retém os mapas de
-  todos os parágrafos (até `kScrollHoldMaxParagraphs`), nem conta o
-  `ParagraphSource` e as listas `sources` (só os arranjos tipados).
+  Esses tetos contam só os arranjos tipados (`retainedBytes`, ~19× menos
+  que o real). A rolagem tem teto próprio com bytes estimados (mapa + 300
+  B, `ParagraphSource` + vaga 56 B, vagas das listas `sources`):
+  `kMaxScrollSourceBytes` = 1.936.495 (medido 1.549.196 com 2 capítulos
+  presos de 1.990 parágrafos; 733.500 na faixa de um capítulo de 4.000).
+  Compactar o `SourceMap` (um `Int32List` de passo fixo) pouparia ≤ 0,9
+  MiB no pior caso, com risco no `offsetOf`: descartado até a memória
+  nativa dos parágrafos ser medida e os mapas pesarem.
 - **RSS** (Tasks 9 e 19, `render/rss`, xvfb): +7,8 MiB depois de abrir e
   +25,4 MiB depois das 100 viradas (máximo +18,6 MiB); a Task 9 viu +14 MiB
   depois de abrir, sob carga. Causa provável: os caches novos
@@ -1796,8 +1807,9 @@ Annotation, `@experimental`) feitos.
   o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
   `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
   passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
-  (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
-  faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
+  (`MemoryWindow.batch`, depois a contagem de referências por parágrafo:
+  soltar uma página custa os parágrafos dela; testes no
+  `memory_window_batch_test` e no `reading_modes_test`); capítulo
   sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
   5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
   ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
@@ -1805,11 +1817,6 @@ Annotation, `@experimental`) feitos.
   paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
   rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
   capítulos grandes virar queixa medida.
-- **`_release` ainda é O(parágrafos vivos) por chamada fora do lote:** o
-  lote só cobre a entrega das faixas. O refazer de páginas (ler para trás)
-  e uma faixa maior na rolagem (D1/D2 da otimização) pagam o mesmo custo;
-  a contagem de referências por parágrafo (`_release` em O(parágrafos da
-  página)) vem na onda 3, antes de subir esses tetos.
 
 ## Landing page (2026-12-09)
 
