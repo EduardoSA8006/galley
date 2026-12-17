@@ -110,6 +110,86 @@ void main() {
     });
   });
 
+  group('camada base (índice da folha padrão guardado)', () {
+    // A folha padrão vira a base; as da editora, a camada de cima. O
+    // resultado tem de ser o mesmo de um índice só com todas as regras.
+    const ua =
+        'p{} P{} foreignObject{} #a{} #nope{} .b{} .zzz{} *{} '
+        '[title]{} article{}';
+    const book = 'p{} .b{} .c{} #a{} #x{} *{} span{} foreignobject{} h1{}';
+    const bodies = [
+      '<p id="a" class="b c">x</p><span>y</span><div/>',
+      '<P class="c">x</P><svg:svg><svg:foreignObject/></svg:svg>',
+      '<svg:svg><svg:foreignobject/></svg:svg><article id="x"/>',
+      '<div>sem chave nenhuma</div>',
+    ];
+
+    List<int> positions(DocumentRuleIndex d, int element) {
+      final out = <int>[];
+      d.candidatesOf(element, out);
+      return out..sort();
+    }
+
+    test('mesmas regras, candidatas e descartes que o índice único', () {
+      final uaRules = [
+        for (final r in rules(ua)) IndexedRule(r, userAgent: true),
+      ];
+      final bookRules = [
+        for (final r in rules(book)) IndexedRule(r, userAgent: false),
+      ];
+      final flat = RuleIndex([...uaRules, ...bookRules]);
+      final layered = RuleIndex(bookRules, base: RuleIndex(uaRules));
+      expect(layered.rules, orderedEquals(flat.rules));
+      for (final body in bodies) {
+        final t = tree(body);
+        final f = flat.bind(t);
+        final l = layered.bind(t);
+        expect(l.discardedRules, f.discardedRules, reason: body);
+        for (var n = 0; n < t.nodeCount; n++) {
+          if (t.kindOf(n) != NodeKind.element) continue;
+          expect(positions(l, n), positions(f, n), reason: '$body, nó $n');
+        }
+      }
+    });
+
+    test('base sem a camada de cima e camada de cima vazia', () {
+      final uaRules = [
+        for (final r in rules(ua)) IndexedRule(r, userAgent: true),
+      ];
+      final base = RuleIndex(uaRules);
+      final layered = RuleIndex(const [], base: base);
+      final t = tree(bodies.first);
+      final b = base.bind(t);
+      final l = layered.bind(t);
+      expect(l.discardedRules, b.discardedRules);
+      for (var n = 0; n < t.nodeCount; n++) {
+        if (t.kindOf(n) != NodeKind.element) continue;
+        expect(positions(l, n), positions(b, n));
+      }
+    });
+
+    test('a base não muda ao servir de camada para outro índice', () {
+      final base = RuleIndex([
+        for (final r in rules(ua)) IndexedRule(r, userAgent: true),
+      ]);
+      final t = tree(bodies.first);
+      final before = [
+        for (var n = 0; n < t.nodeCount; n++)
+          if (t.kindOf(n) == NodeKind.element) positions(base.bind(t), n),
+      ];
+      final top = RuleIndex([
+        for (final r in rules(book)) IndexedRule(r, userAgent: false),
+      ], base: base);
+      top.bind(t);
+      final after = [
+        for (var n = 0; n < t.nodeCount; n++)
+          if (t.kindOf(n) == NodeKind.element) positions(base.bind(t), n),
+      ];
+      expect(after, before);
+      expect(base.rules, hasLength(rules(ua).length));
+    });
+  });
+
   group('filtro de ancestrais', () {
     test('rejeita seletor cujo ancestral não está na pilha', () {
       final t = tree('<div class="w" id="d"><section><p>x</p></section></div>');

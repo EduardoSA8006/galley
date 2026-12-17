@@ -1083,6 +1083,33 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       causa por commit e os números acima no PR; nunca aplicado pelo
       implementador); atualizar o baseline de checksum dos `open-*` pelo
       `cover.none`; registrar o placar de capas e os deltas.
+- [x] **Âncoras por citação (0.2.3):** `reading/quotes-1m-500-mix` (500
+      citações de 80 unidades num capítulo de 1 MiB com os normalizados
+      prontos: metade com contexto, 4 de 10 sem, 1 de 10 ausente; checksum
+      = posições, pontuações e empates) e `reading/quotes-8k-batch` (lote de
+      1.000 citações ausentes pelo `ChapterPipeline` real, um pedido por
+      capítulo de 8 KiB em 3 capítulos, um `token` por lote; checksum =
+      citações sem casamento), no gate de instruções. Com a memória de
+      normalização por lote e o laço do `_findAll` ajustado: 345,9 → 282,1 M
+      (−18%) e 153,4 → 69,6 M (−55%) por iteração. O `tool/anchor_costs.dart`
+      aceita `--only <caso>`.
+- [x] **Recursos sem ler o arquivo inteiro (0.2.3):**
+      `reading/image-sizes-large` (dimensões de um JPEG de 2 MiB
+      incompressível, deflate, pelo `ChapterPipeline`; checksum = largura e
+      altura) e `reading/font-digest-1mib` (o digest de uma fonte de 1 MiB
+      para o cache de fontes; checksum = tamanho do digest), no gate de
+      instruções. Com o `ZipArchive.readPrefix`: 51,5 → 0,13 M por iteração
+      (−99,7%); com o digest pelo diretório central (`<crc32>-<tamanho>`,
+      sem ler nem SHA-1): 197,0 M → ~4 mil. Com ~4 mil instruções por
+      iteração, o ruído do processo inteiro entre execuções iguais (~4 mil:
+      a libc relê o `/proc/self/maps`, de tamanho variável) dava ±50% no
+      gate sem mudança no código (PR #77); agora cada iteração repete o
+      pedido (`kFontDigestRepeats` = 2.000 digests, `kImageSizesRepeats`
+      = 10 dimensões) e as duas ficam na casa dos milhões; os checksums
+      somam os pedidos. Com a régua nova, os ids mudaram para
+      `reading/font-digest-1mib-x2000` e `reading/image-sizes-large-x10`
+      (no gate, os antigos saem como `removed` e os novos entram como
+      `added`; no Bencher, série nova).
 
 ## Futuro: máquina dedicada
 

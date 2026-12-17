@@ -153,11 +153,12 @@ MatchedDocument userAgentMatch({
 }) {
   try {
     final media = MediaChecks(environment);
-    final rules = [
-      for (final rule in userAgentSheet.rules)
-        if (media.all(rule.conditions)) IndexedRule(rule, userAgent: true),
-    ];
-    final index = RuleIndex(rules);
+    final index =
+        userAgentRuleIndex(userAgentSheet) ??
+        RuleIndex([
+          for (final rule in userAgentSheet.rules)
+            if (media.all(rule.conditions)) IndexedRule(rule, userAgent: true),
+        ]);
     return cascadeDocument(
       path: path,
       documentLang: documentLang,

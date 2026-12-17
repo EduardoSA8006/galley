@@ -74,7 +74,7 @@ final class TextStyleSpec {
   /// Idioma (BCP 47) para a escolha de glifos e de quebras.
   final String? locale;
 
-  /// Hash estável (FNV-1a, via [StableHasher]) só do que muda a medição:
+  /// Hash estável (via [StableHasher]) só do que muda a medição:
   /// exclui [styleRef], [decorationLines] e [decorationStyle], de modo que
   /// trocar o tema não invalida linhas já medidas.
   int get layoutHash => (StableHasher().._addLayout(this)).value;
@@ -258,7 +258,7 @@ final class ParagraphSpec {
   /// Estilo do parágrafo (e do texto fora de [runs]).
   final TextStyleSpec baseStyle;
 
-  /// Hash estável (FNV-1a) de tudo o que muda a medição: texto, trechos
+  /// Hash estável ([StableHasher]) de tudo o que muda a medição: texto, trechos
   /// (pelo [TextStyleSpec.layoutHash]), tamanhos dos placeholders, direção,
   /// alinhamento e estilo base. Ignora `styleRef`, decorações e o `kind`/`ref`
   /// dos placeholders.

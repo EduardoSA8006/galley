@@ -9,6 +9,32 @@ library;
 
 import 'dart:typed_data';
 
+/// `и` e `И`: com a breve combinante seguinte (NFD) são `й`/`Й`.
+const int kCyrillicI = 0x0438;
+
+/// Ver [kCyrillicI].
+const int kCyrillicCapitalI = 0x0418;
+
+/// `true` se [c] é branco Unicode (separadores `Zs`, `Zl`, `Zp` e os
+/// controles de espaço).
+bool isFoldSpace(int c) {
+  if (c <= 0x20) return c == 0x20 || (c >= 0x09 && c <= 0x0D);
+  if (c < 0x85) return false;
+  return c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000;
+}
+
+/// `true` se [c] é controle (`Cc`) ou o hífen opcional U+00AD, que a
+/// consulta descarta.
+bool isFoldControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
+
 /// Tabela de dobra decodificada de três `String`s compactas.
 ///
 /// **Formato.** Cada `String` é uma sequência de registros
@@ -77,9 +103,11 @@ final class FoldTable {
     return null;
   }
 
-  /// A dobra de uma unidade só, por unidade abaixo de U+2000, nas opções
-  /// dadas: a própria unidade (inalterada), a substituta de uma unidade, ou
-  /// 0xFFFF (removida ou expandida: consultar [foldUnit]).
+  /// A tabela do laço quente da normalização, por unidade abaixo de
+  /// U+2000, nas opções dadas: a própria unidade (inalterada), a substituta
+  /// de uma unidade, ou 0xFFFF para as que o laço trata à parte: removida,
+  /// expandida, branco ([isFoldSpace]), controle ([isFoldControl]) e, com
+  /// [foldDiacritics], `и`/`И` (que podem juntar com a breve seguinte).
   Uint16List singleUnitFolds({
     required bool foldCase,
     required bool foldDiacritics,
@@ -104,6 +132,12 @@ final class FoldTable {
     }
     final single = Uint16List(_directEnd);
     for (var u = 0; u < _directEnd; u++) {
+      if (isFoldSpace(u) ||
+          isFoldControl(u) ||
+          (foldDiacritics && (u == kCyrillicI || u == kCyrillicCapitalI))) {
+        single[u] = 0xFFFF;
+        continue;
+      }
       final f = direct[u];
       single[u] = f == null ? u : (f.length == 1 ? f.codeUnitAt(0) : 0xFFFF);
     }

@@ -204,7 +204,11 @@ List<QuoteMatch?> matchQuotes(
   NormalizedText Function(bool folded) normalized,
   List<QuoteQuery> queries, {
   required FoldTable table,
+  QuoteNormMemo? memo,
 }) {
+  String norm(String s, {required bool folded}) => memo == null
+      ? _norm(s, table, folded: folded)
+      : memo.of(s, table, folded: folded);
   final out = List<QuoteMatch?>.filled(queries.length, null);
   // As consultas ainda sem resultado, na ordem do pedido.
   var todo = <int>[];
@@ -223,7 +227,7 @@ List<QuoteMatch?> matchQuotes(
     final needles = <String>[];
     final idOf = [
       for (final i in todo)
-        switch (_norm(queries[i].quote.exact, table, folded: folded)) {
+        switch (norm(queries[i].quote.exact, folded: folded)) {
           '' => -1,
           final n => ids.putIfAbsent(n, () {
             needles.add(n);
@@ -244,7 +248,7 @@ List<QuoteMatch?> matchQuotes(
         out[i] = _best(
           text,
           queries[i],
-          table,
+          norm,
           haystack,
           needles[id].length,
           found,
@@ -257,13 +261,29 @@ List<QuoteMatch?> matchQuotes(
   return out;
 }
 
+/// As citações já normalizadas de um lote, por dobra: o mesmo texto chega
+/// em vários pedidos (um por capítulo do lote) e é normalizado uma vez.
+/// Guarda o resultado de uma função pura de (texto, dobra) com a mesma
+/// [FoldTable] em todas as chamadas.
+final class QuoteNormMemo {
+  final Map<String, String> _strict = {};
+  final Map<String, String> _folded = {};
+
+  /// [s] normalizada com [table] (memorizada).
+  String of(String s, FoldTable table, {required bool folded}) =>
+      (folded ? _folded : _strict).putIfAbsent(
+        s,
+        () => _norm(s, table, folded: folded),
+      );
+}
+
 /// O melhor candidato de [q] entre as posições válidas [hits] (em ordem
 /// de texto, até [kQuoteCandidateLimit] + 1) de uma agulha de
 /// [needleLength] unidades em [normalized]; as mesmas regras de [_search].
 QuoteMatch _best(
   ReadingText text,
   QuoteQuery q,
-  FoldTable table,
+  String Function(String s, {required bool folded}) norm,
   NormalizedText normalized,
   int needleLength,
   List<int> hits, {
@@ -271,8 +291,8 @@ QuoteMatch _best(
 }) {
   final hay = normalized.text;
   final map = normalized.toOriginal;
-  final prefix = _norm(q.quote.prefix, table, folded: folded);
-  final suffix = _norm(q.quote.suffix, table, folded: folded);
+  final prefix = norm(q.quote.prefix, folded: folded);
+  final suffix = norm(q.quote.suffix, folded: folded);
   final hint = q.progression;
   final seen = hits.length < kQuoteCandidateLimit
       ? hits.length
@@ -348,8 +368,13 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
     final w = needle.length < _kWindow ? needle.length : _kWindow;
     (groups[w] ??= []).add(i);
   }
-  for (final MapEntry(key: w, value: members) in groups.entries) {
+  for (final entry in groups.entries) {
+    // `w` local e não nulo: o padrão `MapEntry(key: w)` deixava a soma
+    // `at + w` do laço quente como chamada a `int.+` (AOT).
+    final int w = entry.key;
+    final members = entry.value;
     if (n < w) continue;
+    final last = n - w;
     // Uma entrada por janela distinta (agulhas com o mesmo começo
     // dividem a entrada), numa tabela esparsa: a maioria das posições do
     // texto cai numa casa vazia.
@@ -385,7 +410,8 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
     }
     var live = members.length;
     var h = _hashOf(hay, w);
-    for (var at = 0; ; at++) {
+    // `next` = `at + w`, a unidade que entra na janela (sem soma no laço).
+    for (var at = 0, next = w; ; at++, next++) {
       for (var e = heads[h & mask]; e >= 0; e = chain[e]) {
         if (hashes[e] != h) continue;
         // Começo no meio de uma expansão (o segundo `s` de `ß`): não casa.
@@ -405,9 +431,9 @@ List<List<int>> _findAll(NormalizedText normalized, List<String> needles) {
           }
         }
       }
-      if (live == 0 || at + w >= n) break;
+      if (live == 0 || at >= last) break;
       final out = (h - hay.codeUnitAt(at) * high) & _kMask32;
-      h = (out * _kBase + hay.codeUnitAt(at + w)) & _kMask32;
+      h = (out * _kBase + hay.codeUnitAt(next)) & _kMask32;
     }
   }
   return hits;
@@ -467,8 +493,17 @@ QuoteMatch? exactQuoteMatch(ReadingText text, QuoteQuery q, FoldTable table) {
   }
 }
 
-String _norm(String s, FoldTable table, {required bool folded}) =>
-    normalizeQuote(s, table, foldCase: folded, foldDiacritics: folded);
+String _norm(String s, FoldTable table, {required bool folded}) {
+  _quoteNormalizations++;
+  return normalizeQuote(s, table, foldCase: folded, foldDiacritics: folded);
+}
+
+int _quoteNormalizations = 0;
+
+/// Quantos textos de citação (`exact`, `prefix`, `suffix`) foram
+/// normalizados neste isolate (só para testes).
+@visibleForTesting
+int get debugQuoteNormalizations => _quoteNormalizations;
 
 double _progression(ReadingText text, int offset) =>
     text.text.isEmpty ? 0 : offset / text.text.length;

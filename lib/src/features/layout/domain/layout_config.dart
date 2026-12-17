@@ -159,7 +159,7 @@ final class LayoutConfig {
     return (a, math.max(1.0, size - a - b));
   }
 
-  /// Hash estável (FNV-1a) do que nesta configuração afeta o layout:
+  /// Hash estável ([StableHasher]) do que nesta configuração afeta o layout:
   /// tamanho da página, modo, margens do app e fontes de reserva. A chave de
   /// cache de cada capítulo soma a ele as margens efetivas do capítulo.
   int get layoutHash {
