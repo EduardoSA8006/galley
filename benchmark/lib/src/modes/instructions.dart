@@ -72,6 +72,35 @@ const String deterministicVmOptions =
     '--new_gen_semi_initial_size=32,--new_gen_semi_max_size=32,'
     '--random_seed=42';
 
+/// Ajuste do `malloc` da glibc aplicado ao `bench_runner` durante a
+/// contagem: uma arena só. Com várias, o estado das arenas por thread depende
+/// do que rodou antes (o `settleHeap` aloca e coleta em outras threads da
+/// VM) e muda o custo do `malloc`/`free` nas iterações: no
+/// `layout/hyphenate-long-text`, +0,54% de instruções (2,5 M por iteração,
+/// todas na glibc) só por ligar o `settleHeap`; com `arena_max=1`, −0,03%.
+const String deterministicGlibcTunables = 'glibc.malloc.arena_max=1';
+
+/// Ambiente acrescentado ao do processo para o `bench_runner` sob o
+/// contador: [environment], as flags da VM ([deterministicVmOptions]) e
+/// [deterministicGlibcTunables] somado a um `GLIBC_TUNABLES` que já exista
+/// em [environment] ou em [parent] (padrão: o ambiente do processo),
+/// separado por `:`.
+Map<String, String> countedEnvironment(
+  Map<String, String>? environment, {
+  Map<String, String>? parent,
+}) {
+  final existing =
+      environment?['GLIBC_TUNABLES'] ??
+      (parent ?? Platform.environment)['GLIBC_TUNABLES'];
+  return {
+    ...?environment,
+    'DART_VM_OPTIONS': deterministicVmOptions,
+    'GLIBC_TUNABLES': existing == null || existing.isEmpty
+        ? deterministicGlibcTunables
+        : '$existing:$deterministicGlibcTunables',
+  };
+}
+
 /// Tempo máximo de cada execução do `bench_runner` sob o contador.
 const Duration defaultRunTimeout = Duration(minutes: 10);
 
@@ -218,8 +247,8 @@ String _paranoid() {
 /// Executa [benchId] por [iterations] ciclos sob [counter] e devolve as
 /// instruções do processo inteiro e o checksum.
 ///
-/// O processo herda o ambiente atual mais [environment] e
-/// [deterministicVmOptions], e roda em [workingDirectory] (o `benchmark/`
+/// O processo herda o ambiente atual mais o de [countedEnvironment] (flags
+/// da VM e da glibc), e roda em [workingDirectory] (o `benchmark/`
 /// do checkout, de onde o `bench_runner` acha o `corpus/`). Se passar de
 /// [timeout], o processo e os filhos são mortos e a execução falha com
 /// [MeasurementFailure]. Com [runnerArgs], o `bench_runner` recebe esses
@@ -252,7 +281,7 @@ Future<CountedRun> runCounted(
   final r = await runWithTimeout(
     tool,
     args,
-    environment: {...?environment, 'DART_VM_OPTIONS': deterministicVmOptions},
+    environment: countedEnvironment(environment),
     workingDirectory: workingDirectory?.path,
     timeout: timeout,
     what: benchId,

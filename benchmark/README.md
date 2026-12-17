@@ -70,6 +70,11 @@ versões medidas no mesmo job. Em resumo:
 - Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
   `--new_gen_semi_max_size=32`), o mesmo tamanho em que o `settleHeap`
   (abaixo) a deixa.
+- Uma arena só no `malloc` da glibc (`GLIBC_TUNABLES=glibc.malloc.arena_max=1`,
+  `deterministicGlibcTunables`, somado a um `GLIBC_TUNABLES` que já exista):
+  com várias, o estado das arenas por thread dependia do que rodou antes. Só
+  ligar o `settleHeap` dava +0,54% em `layout/hyphenate-long-text` (2,5 M de
+  instruções por iteração, todas em `malloc`/`free`); com uma arena, −0,03%.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
