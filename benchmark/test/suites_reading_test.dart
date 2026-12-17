@@ -19,6 +19,10 @@ void main() {
     'reading/search-rare',
     'reading/search-rare-cold',
     'reading/sentences-large',
+    'reading/quotes-1m-500-mix',
+    'reading/quotes-8k-batch',
+    'reading/image-sizes-large',
+    'reading/font-digest-1mib',
   ];
 
   test('os ids da leitura existem no catálogo, são únicos e bem formados', () {

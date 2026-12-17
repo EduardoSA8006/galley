@@ -154,6 +154,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   pequena (5,5 MiB retidos por 256 KiB). O aumento do tempo por byte de
   256 KiB para 1 MiB vem do GC sobre esse conjunto vivo proporcional à folha
   (o tokenizar puro fica plano), não de algoritmo quadrático.
+  **Feito (Unreleased):** `CssToken` enxuto (sealed; 32/48/64 B conforme os
+  campos, em vez de 80 B): pico de montar 1 MiB ~96 → ~77 MiB acima da base
+  (AOT, `VmHWM`), 256 KiB ~28 → ~22 MiB; `parse-sheet-256kib` −14,8% em
+  instruções. Falta o resto do plano abaixo e mais um achado: a `StyleSheet`
+  montada retém ~15 MiB por MiB de CSS (listas `List.unmodifiable` vazias,
+  `Declaration`/`CssLengthSpec` repetidas, `ancestorHashes` vazios), mais
+  que o pico inteiro do `csslib`; medir com o perfil de alocação antes.
   **Plano:** (1) buffer compacto de tokens em arranjos paralelos (`Uint8List`
   de tipos, `Int32List` de início/fim, `Float64List` de números, textos
   esparsos), ~21 B por token; (2) montar a `StyleSheet` regra a regra do
@@ -183,9 +190,11 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **px de caixa não escala com a fonte** (margens, recuos e bordas em px
   ficam iguais com o fator de fonte): decisão de produto; o spec fala só em
   tamanhos de fonte.
-- **Folha padrão reindexada por capítulo** (318 regras): guardar o
-  `RuleIndex` dela pronto. Ganho real e simples; o SP6 não tocou nisso.
-  Próximo passe de desempenho do estilo.
+- **Índice da folha padrão com `@media`:** agora (Unreleased) o `RuleIndex` da
+  folha padrão é montado uma vez por folha e serve de base ao de cada
+  capítulo, mas só quando nenhuma regra dela tem condição. Uma folha padrão
+  com `@media` (hoje não há) volta a ser indexada por capítulo; guardar um
+  índice por resultado das condições se isso mudar.
 - Folha padrão: regras universais com atributo ausente; `border-color` cinza
   em tabelas; `audio` sem controles; `span` com `float`/`position: absolute`
   propaga a marca de texto corrido.
@@ -337,9 +346,18 @@ Paginação, janela e rolagem:
   previsão do passo ganhou folga no SP6 (Task 11); o contrato vigente é
   "0,9 × orçamento + uma unidade". A primeira unidade que mede texto sempre roda, mesmo
   depois de unidades sem texto já terem gastado o orçamento.
-- **`resolveImageSizes` descomprime a imagem inteira** para ler o
-  cabeçalho (o JPEG precisa de no máximo 1 MiB, o resto de 64 KiB). Leitura
-  parcial quando o SP2 oferecer stream de entrada.
+- **Dimensões das imagens pelo prefixo:** o pipeline lê só os primeiros
+  64 KiB (JPEG sem SOF neles: até 1 MiB) com `ZipArchive.readPrefix`, mas o
+  `DecodedImageCache` ainda infla a imagem inteira para decodificar (é
+  preciso), e o prefixo não confere o CRC (só a leitura inteira confere).
+  Fontes ofuscadas e os outros caminhos (`resolveImageSizes` com
+  `ResourceBytes`, usado pelos testes e benchmarks de layout) leem o
+  recurso inteiro.
+- **Imagem corrompida além do prefixo perde o `alt`:** antes, a leitura
+  inteira falhava, a dimensão era `null` e o layout mostrava o `alt`. Agora
+  a dimensão sai do cabeçalho; quando a decodificação falha, o
+  `page_painter.dart` deixa o espaço vazio, sem o `alt`. Correção: pintar o
+  `alt` (ou refazer o layout) quando a imagem falha de vez.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par
@@ -348,9 +366,14 @@ Texto e medidor:
 - `strut` do CSS não é modelado; hash de estilo de 32 bits (o cache confere
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
   A chave do cache por capítulo (`ChapterLayoutKey.styleHash`/`configHash`,
-  FNV-1a de 32 bits) não confere igualdade: na memória (4 entradas por
-  capítulo) o risco é ~1e-9 por consulta; num
-  cache em disco (fora do SP6), usar 64 bits ou guardar a chave inteira.
+  hash de 32 bits do `StableHasher`) não confere igualdade: uma colisão
+  reaproveita o layout errado. Na memória (4 entradas por capítulo) o risco
+  é ~1e-9 por consulta com um hash bem misturado; a mistura por palavra
+  anterior colidia de forma estrutural (bit 31 de duas palavras seguidas) e
+  foi trocada pela do MurmurHash3 com `fmix32`. Avaliar comparar o estilo
+  por igualdade na chave (guardar a lista de estilos ou uma referência
+  canônica) ou usar hash de 64 bits; num cache em disco (fora do SP6),
+  obrigatório.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
   pontuação acima de U+00C0; `text-transform` só expande o `ß` (→ `SS`);
   as outras expansões do SpecialCasing (`ﬁ`, `ŉ`, `ΐ`…) seguem o mapeamento
@@ -427,7 +450,8 @@ Fontes (Task 15):
 - Peso e estilo não chegam ao `FontLoader`; a mesma família interna com
   caminhos distintos entre capítulos é ambígua; um erro transitório
   persistente relê a fonte a cada capítulo; o teto de 32 MiB é checado
-  depois de ler; diagnóstico de família redundante; faltam testes (loader
+  antes de ler só quando há digest do worker (`<crc32>-<tamanho>`, o caso
+  do leitor); sem digest, depois de ler; diagnóstico de família redundante; faltam testes (loader
   que recusa, `ensure` concorrente, memorização da face inutilizável).
 - Medidor real (Task 16): conferir a frase do `test/fixtures/fonts/OFL.txt`
   de que nenhuma fonte original declara Reserved Font Name (o `LICENSE` do
@@ -639,6 +663,13 @@ aqui se explica sozinho).
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
   ficam registradas até o fim do processo (reabrir o mesmo livro não duplica
   mais, graças ao `FontLoadCache`).
+- **Fonte trocada por EPUB forjado:** a família interna (pelo
+  `contentFingerprint`) e o digest da fonte saem do CRC e do tamanho
+  declarados no zip. Um livro que copie os de outro, com outra fonte dentro,
+  usa a fonte do primeiro se os dois abrem no mesmo processo. Não é
+  regressão: com o digest SHA-1, a família já era a mesma e o Flutter
+  mantinha a primeira fonte. Correção: pôr na família algo que não dependa
+  dos valores declarados.
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
@@ -716,17 +747,17 @@ aqui se explica sozinho).
   (seguro hoje).
 
 **Worker (`ChapterSource`)**
-- A primeira troca de `colorScheme` lê o livro inteiro no worker e bloqueia o
-  alvo uma vez; `@import` fora do manifest não está documentado no `restyle`;
+- A primeira troca de `colorScheme` lê (infla) o livro inteiro no worker e
+  bloqueia o alvo uma vez; a procura já varre os bytes sem decodificar, mas
+  a inflação continua. Depois: pegar carona no `stats()` (marcar os
+  documentos conferidos ao carregar e ler só os não conferidos); `@import` fora do manifest não está documentado no `restyle`;
   capítulo fora do LRU é reprocessado em `colors`/`summary`/`languages`/
   `nodeOfId`.
 - O paginador conta o `mismatch` de época (nada some) mas não emite
   diagnóstico; `_reported` não é limpo no `recolor`.
-- Calibração da estimativa (`estimate_job.dart`): cada fatia mede uma chave e
-  chama `_apply()`, que roda `estimatePageCount` sobre as estatísticas do
-  livro inteiro no raiz (O(blocos do livro) por chave; num livro enorme passa
-  dos 4 ms, o `sliceOverruns` só conta); `_pending.contains` é O(n²).
-  Aplicar só no fim da fila (ou a cada N chaves) e usar `Set`.
+- Calibração da estimativa (`estimate_job.dart`): `_apply()` agora só roda
+  quando a fila esvazia (uma vez por abertura); sobra `_pending.contains` O(n²)
+  (usar um `Set` auxiliar) e a última `_apply` continua O(blocos) no raiz.
 - `ChapterSupervisor._seen` (dedup dos diagnósticos do worker) cresce sem teto
   na vida do livro (limitado pelos diagnósticos distintos).
 - Provedores substituídos (`newProvider()` depois de um recolor que falhou)
@@ -774,8 +805,13 @@ aqui se explica sozinho).
     causa, somada ao aquecimento.
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
-    separam os índices. O número de cálculos de estilo já voltou ao da
-    `main`; o que sobra é resolver essas cores.
+    separam os índices. Compensado de sobra pelo hash por palavra do
+    `StableHasher` (Unreleased: −12,9% em instruções com a mistura do
+    MurmurHash3 e `fmix32`, abaixo do pré-SP6; com o índice da folha padrão
+    e os tokens enxutos, `spine-hm-publisher-css` −24,0% e
+    `full-large-1mib` −3,2%, contra a `main`, `--counter perf`);
+    resolver só as cores custaria reestruturar o `styleFor` por ~4 M de
+    instruções e não vale como item.
   - `spine-hm-*` (+0,8 a 1,0%), `fragment-many-breaks` (+0,77%) e
     `style/full-large-1mib` (+0,57%), só em instruções. Vêm do aquecimento
     da largura mínima (Task 16b), da checagem de orçamento por unidade
@@ -1235,15 +1271,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   sobrescrito. Correção: pedir de novo as estatísticas (ou só a coleta de
   chamadas) depois de `_onDeath` → `running`, ou recolher as chamadas sob
   demanda no primeiro `reading()` de um arquivo-alvo.
-- **`incomingVersion` velho remonta texto a cada carga (EPUB 2 com notas no
+- **`incomingVersion` velho remonta o texto uma vez (EPUB 2 com notas no
   fim):** qualquer link entre arquivos sobe a versão do alvo (inclusive os
-  de volta, que `_isCallBackTo` descarta depois), e `chapter()`/`reading()`
-  não gravam no cache o texto refeito. Depois da passada `stats()`, cada
-  carga de capítulo fora da janela monta o `ReadingText` de novo e manda
-  uma cópia nova ao raiz (o TTS que atravessa capítulos remonta cada um).
-  Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
-  monta o texto e já há entrada, e subir a versão só para link candidato a
-  chamada.
+  de volta, que `_isCallBackTo` descarta depois). O texto refeito já fica
+  no cache (as cargas seguintes não remontam), mas a primeira carga depois
+  do `stats()` ainda monta de novo e manda uma cópia ao raiz. Correção:
+  subir a versão só para link candidato a chamada.
 - **`reading` em `background` atrás da busca:** o `chapter` em
   `background` (layout ocioso) já entra à frente dos `SearchRequest`,
   `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
@@ -1329,6 +1362,13 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
     `search-rare-cold` −45%, `search-rare` −69%, `search-common` −57%,
     `normalize-large` −18% (instruções); estimativa ~18,8 → ~10 ms por
     capítulo frio de 1 MiB. Diferencial no corpus: 0 diferenças.
+  - **Laço independente das opções:** os −18% do `normalize-large` valiam só
+    num executável em que ninguém chama `normalizeForQuote`: o AOT tratava
+    `foldCase`, `foldDiacritics` e `quote` como constantes e apagava os
+    testes do laço. Os benchmarks `quotes-*` (e o app real) usam os dois
+    modos, e o custo voltava (+7,8%). Agora a tabela de uma unidade já marca
+    brancos, controles e `и`, e o caso comum não olha opção nenhuma:
+    `normalize-large` 148,4 → 127,6 M e `search-rare-cold` 584,4 → 508,7 M.
   - **Fica para depois (parte 2, com o teto do cache/G3):** guardar o
     `NormalizedText` como `Uint16List`, sem `String`, eliminando o
     `String.fromCharCodes` (~33% do que resta no `normalize-large`) e
@@ -1675,15 +1715,18 @@ Annotation, `@experimental`) feitos.
   âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
   de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
   mudar o protocolo do worker.
-- **Custo por pedido do worker nas âncoras:** um pedido com capítulo de 1 MiB
-  e 500 citações leva ~12–21 ms, contra o limite de 16 ms (context e missing
-  no limite, mix acima; medido com carga 2–10). Capítulo de 16 KiB leva
-  2,5–4,4 ms. O turno visível durante um lote de 500 âncoras fica em 4–11 ms;
-  o lote de 5000 sem dica leva ~11 s, com pico de virada de página de 57–146
-  ms. Próximos passos: medir de novo numa máquina realmente ociosa; se
-  preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
-  e/ou usar formato de resposta compacto (cobre também o item de trava do
-  laço de eventos acima).
+- **Custo por pedido do worker nas âncoras:** a normalização das citações
+  já é feita uma vez por lote (`QuoteNormMemo`, por `token`) e o laço do
+  `_findAll` não chama mais `int.+` (`reading/quotes-8k-batch` −55%,
+  `reading/quotes-1m-500-mix` −18% em instruções). Ainda acima de 16 ms: um
+  pedido com capítulo de 1 MiB e 500 citações `mix` gasta ~282 M instruções
+  (~26 ms sob carga). Próximos passos: caminho rápido ASCII/Latin-1 no
+  `normalizeQuote`/`normalizeForQuote`, deslocamento de bloco estilo
+  Wu–Manber (agulhas de no mínimo 8 unidades) ou varredura retomável com
+  cessão entre fatias (exige preempção no `_pump`); registrar as citações
+  uma vez por lote no worker (I2) tira o reenvio de 5000 citações a cada
+  pedido. Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
+  varredura, e N fatias fazem N varreduras.
 
 ### #16
 

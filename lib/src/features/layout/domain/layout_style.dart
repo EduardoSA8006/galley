@@ -128,7 +128,7 @@ const List<int> kLayoutProperties = [
   PropertyId.counterReset,
 ];
 
-/// Hash do que, no estilo de [s], afeta o layout: FNV-1a ([StableHasher])
+/// Hash do que, no estilo de [s], afeta o layout: hash estável ([StableHasher])
 /// sobre os valores de [kLayoutProperties] do estilo de cada nó, na ordem
 /// de `elementStyles`, seguido dos pseudo-elementos (estilo e texto
 /// gerado) de cada elemento.

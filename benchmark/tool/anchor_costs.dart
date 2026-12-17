@@ -28,7 +28,7 @@ import 'package:galley_benchmark/src/suites/layout_suites.dart'
 /// Custos da re-ancoragem em lote (issue #18, Task 8), reproduzíveis:
 ///
 /// `dart compile exe tool/anchor_costs.dart -o /tmp/anchor_costs`
-/// `/tmp/anchor_costs [--repeats n]`
+/// `/tmp/anchor_costs [--repeats n] [--only <caso>]`
 ///
 /// Imprime, com medianas de [--repeats] execuções:
 /// - `domain`: o `matchQuotes` de 500 citações de 80 unidades num capítulo
@@ -42,15 +42,21 @@ import 'package:galley_benchmark/src/suites/layout_suites.dart'
 ///   por `QuoteRequest` e a latência de um pedido `target` de capítulo
 ///   (virar página para capítulo não montado) feito durante o lote, contra
 ///   a mesma latência sem lote.
+///
+/// `--only <caso>` roda só o caso `e2e` de nome `<caso>` (ex.:
+/// `nohint-5000x300`), sem o `domain`.
 Future<void> main(List<String> args) async {
   var repeats = 5;
+  String? only;
   for (var i = 0; i < args.length; i++) {
     if (args[i] == '--repeats' && i + 1 < args.length) {
       repeats = int.parse(args[++i]);
     }
+    if (args[i] == '--only' && i + 1 < args.length) only = args[++i];
   }
-  _domain(repeats);
+  if (only == null) _domain(repeats);
   for (final c in _cases) {
+    if (only != null && c.name != only) continue;
     await _e2e(c, repeats);
   }
   exit(0);

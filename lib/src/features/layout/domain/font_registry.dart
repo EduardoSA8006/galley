@@ -112,7 +112,9 @@ final class FontRegistry {
   /// isolate raiz) é obrigatório: é pedido antes de ler, e um par (família,
   /// digest) já carregado não é lido nem carregado de novo. Um [digest] que
   /// devolve `null` desliga o cache só para aquele caminho; se lançar, vale
-  /// o tratamento de erro transitório da leitura.
+  /// o tratamento de erro transitório da leitura. O digest do worker é
+  /// `<crc32>-<tamanho descomprimido>` (diretório central do zip): com ele,
+  /// uma fonte acima de [maxFontBytes] é recusada sem ser lida.
   FontRegistry(
     this._loader,
     this._read, {
@@ -178,6 +180,13 @@ final class FontRegistry {
     }
   }
 
+  /// O tamanho descomprimido de um digest `<crc32>-<tamanho>` do worker,
+  /// ou `null` se [digest] não tem essa forma.
+  static int? _sizeOfDigest(String digest) {
+    final dash = digest.lastIndexOf('-');
+    return dash < 0 ? null : int.tryParse(digest.substring(dash + 1));
+  }
+
   static String _faceKey(FontFaceRule face) {
     final b = StringBuffer(face.internalFamily);
     for (final s in face.sources) {
@@ -219,6 +228,11 @@ final class FontRegistry {
           if (digest != null && cache.contains(face.internalFamily, digest)) {
             _loadedPaths.add(pathKey);
             return true;
+          }
+          final declared = digest == null ? null : _sizeOfDigest(digest);
+          if (declared != null && declared > maxFontBytes) {
+            _reportPath(source.path, 'arquivo maior que 32 MiB');
+            continue;
           }
         }
         final bytes = await _read(source.path);

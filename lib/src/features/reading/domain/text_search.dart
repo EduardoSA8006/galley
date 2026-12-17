@@ -46,26 +46,8 @@ final class NormalizedText {
 
 const int _blockSentinel = 0x0000;
 const int _combiningBreve = 0x0306;
-const int _cyrillicI = 0x0438;
-const int _cyrillicCapitalI = 0x0418;
 const int _cyrillicShortI = 0x0439;
 const int _cyrillicCapitalShortI = 0x0419;
-
-/// `true` se [c] é branco Unicode (separadores `Zs`, `Zl`, `Zp` e os
-/// controles de espaço).
-bool _isSpace(int c) {
-  if (c <= 0x20) return c == 0x20 || (c >= 0x09 && c <= 0x0D);
-  if (c < 0x85) return false;
-  return c == 0x85 ||
-      c == 0xA0 ||
-      c == 0x1680 ||
-      (c >= 0x2000 && c <= 0x200A) ||
-      c == 0x2028 ||
-      c == 0x2029 ||
-      c == 0x202F ||
-      c == 0x205F ||
-      c == 0x3000;
-}
 
 /// `true` se [c] é marca combinante (`Mn`/`Me`) das escritas cobertas
 /// pela busca: as faixas gerais (U+0300–036F, U+1AB0–1AFF, U+1DC0–1DFF,
@@ -102,10 +84,6 @@ bool isCombiningMark(int c) {
       (c >= 0xFE20 && c <= 0xFE2F) ||
       c == 0xFB1E;
 }
-
-/// `true` se [c] é controle (`Cc`) ou o hífen opcional U+00AD, que a
-/// consulta descarta.
-bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 
 /// Normaliza [text] para a busca, com a dobra de [table]:
 ///
@@ -237,12 +215,22 @@ NormalizedText _normalize(
   var i = 0;
   while (i < n) {
     final c = text.codeUnitAt(i);
-    if (_isSpace(c)) {
+    // O caso comum primeiro, com uma consulta só e sem olhar as opções (a
+    // tabela já as resolve e marca com 0xFFFF tudo o que vem abaixo).
+    if (c < 0x2000) {
+      final f = single[c];
+      if (f != 0xFFFF) {
+        out.add(f, i);
+        i++;
+        continue;
+      }
+    }
+    if (isFoldSpace(c)) {
       final start = i;
       var block = false;
       while (i < n) {
         final s = text.codeUnitAt(i);
-        if (!_isSpace(s)) break;
+        if (!isFoldSpace(s)) break;
         // Só o `\n` é quebra de bloco (ver `ReadingText.isBlockBreak`).
         if (!block && s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
           block = true;
@@ -260,28 +248,20 @@ NormalizedText _normalize(
       i++;
       continue;
     }
-    if (dropControls && _isControl(c)) {
+    if (dropControls && isFoldControl(c)) {
       i++;
       continue;
     }
     if (foldDiacritics &&
-        (c == _cyrillicI || c == _cyrillicCapitalI) &&
+        (c == kCyrillicI || c == kCyrillicCapitalI) &&
         i + 1 < n &&
         text.codeUnitAt(i + 1) == _combiningBreve) {
       out.add(
-        c == _cyrillicI || foldCase ? _cyrillicShortI : _cyrillicCapitalShortI,
+        c == kCyrillicI || foldCase ? _cyrillicShortI : _cyrillicCapitalShortI,
         i,
       );
       i += 2;
       continue;
-    }
-    if (c < 0x2000) {
-      final f = single[c];
-      if (f != 0xFFFF) {
-        out.add(f, i);
-        i++;
-        continue;
-      }
     }
     final folded = table.foldUnit(
       c,
@@ -313,18 +293,25 @@ final class _UnitBuffer {
   /// A última unidade emitida, ou -1 se não há nenhuma.
   int get lastUnit => _length == 0 ? -1 : _units[_length - 1];
 
+  /// Emite [unit], vinda de [origin]. Em linha no laço da normalização (uma
+  /// chamada por unidade do capítulo); o crescimento fica fora.
+  @pragma('vm:prefer-inline')
   void add(int unit, int origin) {
-    if (_length == _units.length) {
-      final units = Uint16List(_units.length * 2);
-      final origins = Int32List(units.length + 1);
-      units.setRange(0, _length, _units);
-      origins.setRange(0, _length, _origin);
-      _units = units;
-      _origin = origins;
-    }
-    _units[_length] = unit;
-    _origin[_length] = origin;
-    _length++;
+    final at = _length;
+    if (at == _units.length) _grow();
+    _units[at] = unit;
+    _origin[at] = origin;
+    _length = at + 1;
+  }
+
+  @pragma('vm:never-inline')
+  void _grow() {
+    final units = Uint16List(_units.length * 2);
+    final origins = Int32List(units.length + 1);
+    units.setRange(0, _length, _units);
+    origins.setRange(0, _length, _origin);
+    _units = units;
+    _origin = origins;
   }
 
   NormalizedText build(int originalLength) {
@@ -340,20 +327,39 @@ final class _UnitBuffer {
 /// [needle] em [hay] a partir de [from], ou -1; como `String.indexOf`.
 ///
 /// O `indexOf` da VM chama `_substringMatches` em cada posição (~50
-/// instruções por unidade); aqui o laço procura só a primeira unidade e
-/// confere o resto ao achá-la.
+/// instruções por unidade); aqui [_pairIndexOf] procura só as duas
+/// primeiras unidades, e o resto é conferido ao achá-las.
 int _indexOf(String hay, String needle, int from) {
   final m = needle.length;
   if (m == 0) return from;
   final first = needle.codeUnitAt(0);
+  final second = m > 1 ? needle.codeUnitAt(1) : -1;
   final last = hay.length - m;
-  for (var i = from; i <= last; i++) {
-    if (hay.codeUnitAt(i) != first) continue;
-    var k = 1;
+  for (var i = from; ; i++) {
+    i = _pairIndexOf(hay, first, second, i, last);
+    if (i < 0) return -1;
+    var k = 2;
     while (k < m && hay.codeUnitAt(i + k) == needle.codeUnitAt(k)) {
       k++;
     }
-    if (k == m) return i;
+    if (k >= m) return i;
+  }
+}
+
+/// A primeira posição de [from] a [last] (inclusive) em que [hay] tem
+/// [first] seguida de [second] (-1 = qualquer coisa), ou -1. Com [second],
+/// `last + 1` precisa caber em [hay].
+///
+/// Função à parte, sem outro laço nem chamada, para o compilador manter a
+/// posição num registrador: guardada e relida na pilha a cada unidade, o
+/// tempo da busca oscilava com o endereço do código (gate `ab`).
+@pragma('vm:never-inline')
+int _pairIndexOf(String hay, int first, int second, int from, int last) {
+  for (var i = from; i <= last; i++) {
+    if (hay.codeUnitAt(i) == first &&
+        (second < 0 || hay.codeUnitAt(i + 1) == second)) {
+      return i;
+    }
   }
   return -1;
 }
@@ -518,10 +524,10 @@ bool _isLowSurrogate(int c) => c >= 0xDC00 && c <= 0xDFFF;
   var ws = start - before;
   if (ws <= 0) {
     ws = 0;
-  } else if (!_isSpace(text.codeUnitAt(ws - 1))) {
+  } else if (!isFoldSpace(text.codeUnitAt(ws - 1))) {
     var space = -1;
     for (var k = ws; k <= ws + _wordSearch && k < start; k++) {
-      if (_isSpace(text.codeUnitAt(k))) {
+      if (isFoldSpace(text.codeUnitAt(k))) {
         space = k;
         break;
       }
@@ -541,10 +547,10 @@ bool _isLowSurrogate(int c) => c >= 0xDC00 && c <= 0xDFFF;
   var we = end + after;
   if (we >= n) {
     we = n;
-  } else if (!_isSpace(text.codeUnitAt(we))) {
+  } else if (!isFoldSpace(text.codeUnitAt(we))) {
     var space = -1;
     for (var k = we - 1; k >= we - _wordSearch && k >= end; k--) {
-      if (_isSpace(text.codeUnitAt(k))) {
+      if (isFoldSpace(text.codeUnitAt(k))) {
         space = k;
         break;
       }
