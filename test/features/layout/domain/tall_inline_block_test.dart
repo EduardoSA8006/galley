@@ -239,6 +239,45 @@ void main() {
     });
   });
 
+  group('item interno mais alto que a página', () {
+    test('inline-block aninhado recortado: a isenção é só a do item, não a '
+        'do poema todo', () {
+      final x = _run(
+        '<div><div style="display:inline-block">${_verses(5)}<div><span '
+        'style="display:inline-block;border:2px solid">${_verses(40, 'nota')}'
+        '</span></div>${_verses(5, 'coda')}</div></div>',
+      );
+      final t = x.c.document.tree;
+      int nodeOf(String prefix) {
+        for (var n = 0; n < t.nodeCount; n++) {
+          if (t.kindOf(n) == NodeKind.text && t.textOf(n).startsWith(prefix)) {
+            return n;
+          }
+        }
+        return -1;
+      }
+
+      final items = [
+        for (final d in x.r.diagnostics)
+          if (d.message.startsWith('item de caixa em linha')) d.location,
+      ];
+      expect(items, hasLength(1));
+      final m = RegExp(r'range=(\d+):\d+-(\d+):').firstMatch(items.single!)!;
+      final from = int.parse(m[1]!);
+      final to = int.parse(m[2]!);
+      // Os versos antes e a coda depois do item continuam cobrados.
+      expect(nodeOf('verso 4 '), lessThan(from));
+      expect(nodeOf('coda 0 '), greaterThan(to));
+      // Só o que falta do átomo aninhado (caixa e conteúdo) é isento.
+      expect(
+        x.report.exceptions.where(
+          (e) => e.node < from || e.node > nodeOf('nota 39 '),
+        ),
+        isEmpty,
+      );
+    });
+  });
+
   group('vizinhos: o que cabe continua como antes', () {
     test('inline-block que cabe na página é indivisível: vai inteiro para a '
         'seguinte', () {

@@ -4746,6 +4746,9 @@ final class FlowLayouter {
         j = k + 1;
         gap = 0;
         hi = j < items.length ? items[j].$1 : double.infinity;
+        // A faixa é a do item recortado, não a do átomo inteiro: o resto
+        // do poema ou do índice continua cobrado.
+        final band = _bandRange(atoms, items[k].$1, items[k].$2);
         for (final a in atoms) {
           if (a.dy < items[k].$2 && a.dy + a.height > items[k].$1) {
             context.sink.report(
@@ -4755,9 +4758,12 @@ final class FlowLayouter {
                 message:
                     'item de caixa em linha mais alto que a página: '
                     'recortado',
-                location: _subtreeLocation(a.owner),
+                location: band == null
+                    ? _subtreeLocation(a.owner)
+                    : nodeLocation(document.path, band.fromNode, range: band),
               ),
             );
+            if (band != null) break;
           }
         }
       }
@@ -4800,6 +4806,67 @@ final class FlowLayouter {
     }
     // Átomos sem nada a mostrar: o texto da linha fica na página corrente.
     if (first) placeText(_pageTop + h);
+  }
+
+  /// A faixa de origem do que os átomos [atoms] (e o que está embutido
+  /// neles, em qualquer nível) põem em `[top, bottom)`: do menor ponto de
+  /// um trecho que cruza a faixa, ou de uma caixa (fundo/borda) que começa
+  /// nela, ao maior fim; `null`
+  /// se nada cruza. É a faixa de um item recortado de [_flowTallLine].
+  NodeRange? _bandRange(List<_Embed> atoms, double top, double bottom) {
+    int? fromNode;
+    var fromOffset = 0;
+    int? toNode;
+    var toOffset = 0;
+    void from(int node, int offset) {
+      if (fromNode == null ||
+          node < fromNode! ||
+          (node == fromNode && offset < fromOffset)) {
+        fromNode = node;
+        fromOffset = offset;
+      }
+    }
+
+    void until(int node, int offset) {
+      if (toNode == null ||
+          node > toNode! ||
+          (node == toNode && offset > toOffset)) {
+        toNode = node;
+        toOffset = offset;
+      }
+    }
+
+    final stack = <(_Out, double)>[for (final a in atoms) (a.fragment, a.dy)];
+    while (stack.isNotEmpty) {
+      final (o, dy) = stack.removeLast();
+      for (final p in o.positions) {
+        final t = dy + p.rect.top;
+        if (!(t < bottom && t + p.rect.height > top)) continue;
+        from(p.node, p.start);
+        if (p.subtreeEnd >= 0) {
+          until(p.subtreeEnd, 0);
+        } else {
+          until(p.node, p.end);
+        }
+      }
+      for (final e in o.entries) {
+        if (e is _Embed) {
+          stack.add((e.fragment, dy + e.dy));
+        } else if (e is BoxDecorationItem &&
+            e.node >= 0 &&
+            dy + e.rect.top >= top - _epsilon &&
+            dy + e.rect.top < bottom) {
+          // Só as caixas que começam no item (as que o contêm, como o
+          // próprio átomo, não estendem a faixa para trás).
+          from(e.node, 0);
+          until(e.node, 1);
+        }
+      }
+    }
+    final f = fromNode;
+    final t = toNode;
+    if (f == null || t == null) return null;
+    return (fromNode: f, fromOffset: fromOffset, toNode: t, toOffset: toOffset);
   }
 
   /// `layout.oversizedContent` das caixas (os átomos [atoms] e as caixas
