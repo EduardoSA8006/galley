@@ -89,4 +89,14 @@ void main() {
       expect(text, contains('application/epub+zip'));
     });
   });
+
+  test('entidade HTML no full-path é decodificada', () {
+    final sink = CollectingDiagnosticSink();
+    final xml = container(
+      '<rootfile full-path="OEBPS/caf&eacute;.opf" '
+      'media-type="application/oebps-package+xml"/>',
+    );
+    expect(parseContainerXml(xml, sink), ['OEBPS/café.opf']);
+    expect(sink.diagnostics, isEmpty);
+  });
 }

@@ -1583,9 +1583,12 @@ final class BookPaginator {
       memory.hold(spine, whole, strips, requested: want != null);
       return;
     }
-    for (var i = 0; i < strips.length; i++) {
-      memory.offer(spine, first + i, strips[i], requested: want == first + i);
-    }
+    // Uma montagem dos vivos para a entrega toda, não uma por faixa (#52).
+    memory.batch(() {
+      for (var i = 0; i < strips.length; i++) {
+        memory.offer(spine, first + i, strips[i], requested: want == first + i);
+      }
+    });
   }
 
   /// [page] com os parágrafos medidos (sem o invólucro do layout).
@@ -2224,9 +2227,23 @@ final class _FlowMeasurer implements TextMeasurer {
     return p;
   }
 
-  /// Esquece os já descartados (depois de cada página emitida).
-  void prune() =>
-      _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+  /// Tamanho de [_owned] a partir do qual [prune] varre de novo.
+  int _pruneAt = 64;
+
+  /// Esquece os já descartados (depois de cada página emitida). Amortizado:
+  /// só varre quando a lista dobrou desde a última varredura. Uma tabela
+  /// mede todas as células antes da primeira página, e varrer a cada página
+  /// era O(páginas × células). É só higiene: [abandon] pula os descartados.
+  ///
+  /// Depois de uma tabela que mede todas as células antes da primeira página,
+  /// [_pruneAt] fica em 2×N (N = o tamanho de [_owned] então): os invólucros
+  /// já descartados permanecem em [_owned] até o layout ser largado. É
+  /// limitado e só memória Dart (os recursos nativos já foram liberados).
+  void prune() {
+    if (_owned.length < _pruneAt) return;
+    _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+    _pruneAt = math.max(64, 2 * _owned.length);
+  }
 
   /// O layout foi largado: descarta o que ninguém mostra.
   void abandon() {

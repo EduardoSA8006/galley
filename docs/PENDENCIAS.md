@@ -62,21 +62,33 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
-- **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
-  aceita com `perf-regression-accepted` em 2026-12-08): no gate de
-  instruções, `open-epub2-ncx` +32,3%, `open-notes-epub2` +46,7%,
-  `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2` +40,7%,
-  pelo passo da página de capa (lê um XHTML ≤ 64 KiB na abertura). Opções a
-  avaliar: resolver a capa heurística só sob demanda (`readCover`/`readInfo`
-  com `withCover`) e deixar a abertura com a capa declarada apenas; ou ler só
-  o começo da página; ou cachear o resultado por livro. Medir também em
-  livros de tamanho real, onde o peso relativo é menor.
+- **Resto da regressão de abertura dos livros sem capa declarada** (PR #12,
+  aceita com `perf-regression-accepted` em 2026-12-08: `open-epub2-ncx`
+  +32,3%, `open-notes-epub2` +46,7%). O pré-filtro em bytes tira a
+  decodificação e o parse da página sem tag de imagem: −14,8% e −21,4% em
+  instruções, −27,4% em `open-typography`, −21,9% em `shelf-300`
+  (`read-info-epub2-ncx` −19,5%, `read-info-typography` −34,7%; checksums
+  iguais, `--counter perf` contra a main em 2026-12-15). Fica a
+  leitura da página (inflate + CRC, ~90 mil instruções em 1 KiB) e a
+  varredura dos bytes. Para zerar: capa heurística só sob demanda
+  (`readCover`/`readInfo` com `withCover`), que muda a semântica de
+  `book.cover`/`readInfo().cover` (API pública), ou ler só o começo da
+  página (depende do `readPrefix` do H1).
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
   renderizam (e a compatibilidade visual com o Chromium) ainda não existe.
-- **Abertura de livros pequenos:** concorrentes ~0,8 ms, Galley ~1,3 ms.
-  Otimizar antes da 1.0.
+- **Abertura a frio de livros pequenos** (meta: < 0,85 ms dos
+  concorrentes): o pré-filtro da capa e o mapeamento de entidades único baixaram o
+  `bench_runner --adapter galley --measure open` (AOT, um
+  processo por abertura, mediana de 200, máquina carregada) de 2,18 para
+  1,95 ms no `hm/epub2-ncx` e de 2,36 para 2,10 ms no `hm/typography`; o
+  `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do
+  processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
+  `epub_plus` 3,7 M. Falta ~1,7×. O resto do custo frio é a montagem do
+  parser combinador do `package:xml` (~2 M, B2: parser sem combinador) e a
+  compilação de regex no primeiro uso (`_latin1Declaration` do
+  `decodeText`, ~140 mil). Otimizar antes da 1.0.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
@@ -104,6 +116,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
   pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
   quisermos a série no Bencher (Task 18).
+- **`render/search-book` sem latência do salto:** desde a otimização
+  (Unreleased) cada `goToSpine` da busca só sai depois que o anterior completa (antes o
+  seguinte rebaixava o pedido a `background` e `target-during-first-search`
+  dava 0 conforme a carga; degrau nas séries `target-*`). `max-target-wait`
+  só vê pedidos que continuam `target`: falta uma métrica do `goToSpine`
+  até completar (na sonda, saltos durante a primeira busca levaram ~1,3 s,
+  provavelmente pelo `restyle` logo depois; não investigado).
 - **Detalhe de `crashed` do `wide`** imprime o `location` do
   `WideLayoutInternalError` (caminho do documento dentro do EPUB) e a pilha
   no resumo e no log do CI. O corpus do `wide` é público (Project
@@ -215,6 +234,18 @@ Reserva do `restyle` (defeito interno):
 
 ## SP5 — Layout
 
+- **Layout de listas aninhadas quadrático na profundidade** (achado da
+  otimização, Unreleased, J9): o laço do `FlowLayouter.step` custa 2,9 /
+  9,7 / 29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
+  (fator 3–4 por dobra; parse, cascata e `boxes()` ficam lineares). O
+  teste de `block_layout_test` que se dizia "marcadores em tempo linear"
+  virou "1.000 listas aninhadas ... quadrático na profundidade
+  (pendência)", com teto de 10 s que só pega pior que quadrático; a
+  regressão antiga dos marcadores (descer a pilha a cada parágrafo, O(d²))
+  fica escondida até o laço ser linear. Ao corrigir, voltar o teste para
+  `expectScalesLinearly`. Cenário patológico (nenhum livro real passa de
+  dezenas de níveis).
+
 Decisões de escopo (spec do SP5):
 - **Hifenização:** só pt, en-us, es, fr e de-1996, todos com licença
   permissiva (nenhum LPPL e nenhum idioma ficou de fora por licença). Outros
@@ -309,9 +340,18 @@ Paginação, janela e rolagem:
   previsão do passo ganhou folga no SP6 (Task 11); o contrato vigente é
   "0,9 × orçamento + uma unidade". A primeira unidade que mede texto sempre roda, mesmo
   depois de unidades sem texto já terem gastado o orçamento.
-- **`resolveImageSizes` descomprime a imagem inteira** para ler o
-  cabeçalho (o JPEG precisa de no máximo 1 MiB, o resto de 64 KiB). Leitura
-  parcial quando o SP2 oferecer stream de entrada.
+- **Dimensões das imagens pelo prefixo:** o pipeline lê só os primeiros
+  64 KiB (JPEG sem SOF neles: até 1 MiB) com `ZipArchive.readPrefix`, mas o
+  `DecodedImageCache` ainda infla a imagem inteira para decodificar (é
+  preciso), e o prefixo não confere o CRC (só a leitura inteira confere).
+  Fontes ofuscadas e os outros caminhos (`resolveImageSizes` com
+  `ResourceBytes`, usado pelos testes e benchmarks de layout) leem o
+  recurso inteiro.
+- **Imagem corrompida além do prefixo perde o `alt`:** antes, a leitura
+  inteira falhava, a dimensão era `null` e o layout mostrava o `alt`. Agora
+  a dimensão sai do cabeçalho; quando a decodificação falha, o
+  `page_painter.dart` deixa o espaço vazio, sem o `alt`. Correção: pintar o
+  `alt` (ou refazer o layout) quando a imagem falha de vez.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par
@@ -404,7 +444,8 @@ Fontes (Task 15):
 - Peso e estilo não chegam ao `FontLoader`; a mesma família interna com
   caminhos distintos entre capítulos é ambígua; um erro transitório
   persistente relê a fonte a cada capítulo; o teto de 32 MiB é checado
-  depois de ler; diagnóstico de família redundante; faltam testes (loader
+  antes de ler só quando há digest do worker (`<crc32>-<tamanho>`, o caso
+  do leitor); sem digest, depois de ler; diagnóstico de família redundante; faltam testes (loader
   que recusa, `ensure` concorrente, memorização da face inutilizável).
 - Medidor real (Task 16): conferir a frase do `test/fixtures/fonts/OFL.txt`
   de que nenhuma fonte original declara Reserved Font Name (o `LICENSE` do
@@ -616,6 +657,13 @@ aqui se explica sozinho).
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
   ficam registradas até o fim do processo (reabrir o mesmo livro não duplica
   mais, graças ao `FontLoadCache`).
+- **Fonte trocada por EPUB forjado:** a família interna (pelo
+  `contentFingerprint`) e o digest da fonte saem do CRC e do tamanho
+  declarados no zip. Um livro que copie os de outro, com outra fonte dentro,
+  usa a fonte do primeiro se os dois abrem no mesmo processo. Não é
+  regressão: com o digest SHA-1, a família já era a mesma e o Flutter
+  mantinha a primeira fonte. Correção: pôr na família algo que não dependa
+  dos valores declarados.
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
@@ -662,8 +710,10 @@ aqui se explica sozinho).
   fundo. Uma troca de tema junto com mudança de métricas pode montar a página
   de saída com paleta antiga e contexto novo (raro).
 - `MeasuredParagraph` do paginador não recebe `dispose` do lado do controller
-  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6) e
-  `debugRetained` é uma verificação fraca da retenção. Teste da liberação de
+  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6).
+  Logo depois do `open` de outro livro ainda restam parágrafos medidos do
+  anterior (3 no teste; liberação assíncrona), então a troca só confere
+  `measurer.live == 0` depois do `dispose`. Teste da liberação de
   épocas com a fonte supervisionada real e com `liveEpochs` vazio logo depois
   de `recolor`.
 - Área de conteúdo abaixo do mínimo útil (`kMinUsableContentExtent`, 48 px
@@ -672,9 +722,11 @@ aqui se explica sozinho).
   devolve o novo) mas não aplicado até a área voltar a ser útil; documentar
   na API, se um app tropeçar nisso.
 - `kMaxLiveImageBytes` mede um roteiro em que o cache não despeja; o despejo
-  só tem teste unitário (expor `maxBytes` no `debugGalleyController`). O fuzz
-  só confere invariantes no fim, não por operação; acrescentar o invariante
-  "nenhuma página da vista com `colorGeneration` diferente" a cada passo.
+  agora tem teste de ponta a ponta (paginado, teto de 2 MiB), mas não na
+  rolagem nem no lado a lado. Na rolagem há 118 parágrafos vivos contra o teto
+  de 125 (94%): pouca folga. O fuzz só confere invariantes no fim, não por
+  operação; acrescentar o invariante "nenhuma página da vista com
+  `colorGeneration` diferente" a cada passo.
 - Um `next()` que espera `_sessionCreated` pode cair no livro novo
   (`_withBook` não confere a identidade do livro): guardar o `_token` na
   chamada e comparar depois da espera.
@@ -689,17 +741,17 @@ aqui se explica sozinho).
   (seguro hoje).
 
 **Worker (`ChapterSource`)**
-- A primeira troca de `colorScheme` lê o livro inteiro no worker e bloqueia o
-  alvo uma vez; `@import` fora do manifest não está documentado no `restyle`;
+- A primeira troca de `colorScheme` lê (infla) o livro inteiro no worker e
+  bloqueia o alvo uma vez; a procura já varre os bytes sem decodificar, mas
+  a inflação continua. Depois: pegar carona no `stats()` (marcar os
+  documentos conferidos ao carregar e ler só os não conferidos); `@import` fora do manifest não está documentado no `restyle`;
   capítulo fora do LRU é reprocessado em `colors`/`summary`/`languages`/
   `nodeOfId`.
 - O paginador conta o `mismatch` de época (nada some) mas não emite
   diagnóstico; `_reported` não é limpo no `recolor`.
-- Calibração da estimativa (`estimate_job.dart`): cada fatia mede uma chave e
-  chama `_apply()`, que roda `estimatePageCount` sobre as estatísticas do
-  livro inteiro no raiz (O(blocos do livro) por chave; num livro enorme passa
-  dos 4 ms, o `sliceOverruns` só conta); `_pending.contains` é O(n²).
-  Aplicar só no fim da fila (ou a cada N chaves) e usar `Set`.
+- Calibração da estimativa (`estimate_job.dart`): `_apply()` agora só roda
+  quando a fila esvazia (uma vez por abertura); sobra `_pending.contains` O(n²)
+  (usar um `Set` auxiliar) e a última `_apply` continua O(blocos) no raiz.
 - `ChapterSupervisor._seen` (dedup dos diagnósticos do worker) cresce sem teto
   na vida do livro (limitado pelos diagnósticos distintos).
 - Provedores substituídos (`newProvider()` depois de um recolor que falhou)
@@ -737,7 +789,13 @@ aqui se explica sozinho).
     bordas colapsadas juntadas só pela mesma caixa dona, cerca de 4.300
     itens de pintura a mais por paginação. A junção antiga custaria −0,55%,
     mas muda a saída (`hm-tables.txt`). Prioridade: tentar a junção por dono
-    com custo menor e a mesma saída. `spine-hm-tables` +2,8% tem a mesma
+    com custo menor e a mesma saída. Investigação da rodada de otimização: a
+    junção quase não pesa; o custo real era o `_FlowMeasurer.prune`
+    varrendo todas as células a cada página (25% das instruções com 8 mil
+    linhas), agora amortizado (`table-large` −3,4%, checksum igual). Sobram
+    a intrínseca medida e jogada fora (`_computeIntrinsic` mede cada célula
+    duas vezes; reusar com `relayout`) e o checksum do benchmark refazendo
+    a tabela (~40%). `spine-hm-tables` +2,8% tem a mesma
     causa, somada ao aquecimento.
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
@@ -922,7 +980,12 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   produção. Vai para a **rodada de otimização pós-SP7** já definida pelo
   usuário: compartilhar ou memoizar o `ParagraphSource` por (mapa, delta,
   hífen), ou guardar em listas paralelas de inteiros, sem mudar a saída. No
-  tempo (A/B), nenhum IC inteiro acima de +5%.
+  tempo (A/B), nenhum IC inteiro acima de +5%. **Atualização (0.2.3):** o
+  custo por unidade UTF-16 (`_TextSink.source`/`unit`) foi cortado com cache
+  do trecho extensível e estilo checado uma vez por trecho (`chapter-large`
+  −5,3%, `fragment-many-breaks` −4,9%, `spine-hm-typography` −2,6%,
+  `table-large` −0,5%, checksums iguais); o que sobra é o `ParagraphSource`
+  por parágrafo e o `toSourceMap`.
 - **Custo da leitura no worker** (Tasks 6, 9 e 19): a abertura do worker
   custa +3,6% a +4,1% em instruções (`linkPass` + `ReadingText`,
   `reading/worker-open-hm` contra `-base`). O `restyle` que refaz o texto
@@ -952,17 +1015,19 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **`runner_test` lento** (benchmark): cada teste faz `dart run
-  bin/bench_runner.dart` (compila o catálogo e o `galley` em JIT, 4 a 5 s
-  isolado; o "harness/noop" chegou a ~29 s sob carga). O arquivo já tem
-  `@Timeout(Duration(minutes: 2))`. Proposta: compilar o runner uma vez no
-  `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
-- **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
-  listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
-  `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
-  fragmentação falharam na suíte completa com a máquina carregada e passam
-  isolados. Aquecer antes de medir, folgar a guarda ou levar para uma tag
-  de desempenho.
+- **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
+  load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
+  tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
+  de 3 onde a razão oscila com o GC, como nas entradas patológicas do
+  `css_syntax`). Ficaram com teto absoluto numa execução só, folgados e sem
+  falha observada: `parse_strict` "160k atributos" (10 s), os de 1–2 s e
+  20 s do `recovery_test`, `table_layout` "grade grande" (5 s),
+  `head_test` e `document_queries_test`. Migrar para o helper se algum
+  oscilar. A razão só reprova um termo quadrático que, no tamanho grande,
+  passe de ~2× o custo linear (~3× nos de xmlns, com folga 3 pelo GC; ~1×
+  nas marcações, com folga 4: ordenação n log n e cache dão 14–26× ao
+  linear sob carga). Os tamanhos ficam grandes o bastante para t(pequeno)
+  não sumir sob o piso (100 ms; 20 ms na capa e nas marcações).
 - Repetições de `document/parse-spine-hm-notes-epub2` e
   `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
@@ -1195,15 +1260,12 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   sobrescrito. Correção: pedir de novo as estatísticas (ou só a coleta de
   chamadas) depois de `_onDeath` → `running`, ou recolher as chamadas sob
   demanda no primeiro `reading()` de um arquivo-alvo.
-- **`incomingVersion` velho remonta texto a cada carga (EPUB 2 com notas no
+- **`incomingVersion` velho remonta o texto uma vez (EPUB 2 com notas no
   fim):** qualquer link entre arquivos sobe a versão do alvo (inclusive os
-  de volta, que `_isCallBackTo` descarta depois), e `chapter()`/`reading()`
-  não gravam no cache o texto refeito. Depois da passada `stats()`, cada
-  carga de capítulo fora da janela monta o `ReadingText` de novo e manda
-  uma cópia nova ao raiz (o TTS que atravessa capítulos remonta cada um).
-  Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
-  monta o texto e já há entrada, e subir a versão só para link candidato a
-  chamada.
+  de volta, que `_isCallBackTo` descarta depois). O texto refeito já fica
+  no cache (as cargas seguintes não remontam), mas a primeira carga depois
+  do `stats()` ainda monta de novo e manda uma cópia ao raiz. Correção:
+  subir a versão só para link candidato a chamada.
 - **`reading` em `background` atrás da busca:** o `chapter` em
   `background` (layout ocioso) já entra à frente dos `SearchRequest`,
   `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
@@ -1213,11 +1275,15 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
-- **Bloco único enorme montado no raiz numa chamada:** o orçamento do
-  `SpeechView.of` (`sentence.dart`) só é conferido em quebra de bloco com a
-  vista vazia. Um capítulo inteiro num `<p>` com `<br/>`, ou num `<pre>`, é
-  varrido e copiado numa fatia só no raiz, e `debugScannedUnits` passa do
-  orçamento. Medir no benchmark do TTS.
+- **Bloco único enorme montado no raiz numa chamada:** resolvido para
+  `<pre>` e `<p>` com `<br/>` (G8): passado o orçamento, o
+  `SpeechView.of` para na primeira quebra de linha, e um `next()` varre
+  ~65,6 mil unidades em vez do bloco inteiro (748.889 num bloco de 20.000
+  linhas). **Fica de fora:** um `<p>` gigante sem `br` segue inteiro numa
+  vista; dá para cortar num terminador forte depois do orçamento, mas o
+  `nextSentence` precisaria confirmar que a frase quebra ali (abreviações,
+  fechamentos), e o caso é raro.
+  Efeito colateral aceito: depois da última frase de uma vista cortada, `SpeechScanner.offset` (e o `next` de `sentenceFrom`) aponta para o `\n` do corte, não para o primeiro branco da corrida; a frase seguinte sai igual e nenhum código de produção lê `offset`.
 - **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
   apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
   começa no meio da palavra composta. Segue a regra "letras e dígitos".
@@ -1278,6 +1344,25 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   16 ms em livro real. O plano B (isolate próprio) não foi implementado;
   mitigação barata: normalizar e buscar em fatias por bloco, ou montar o
   `NormalizedText` no `stats()`.
+  - **Parte 1 feita (G2):** a causa era de implementação
+    (`String.indexOf` da VM ingênuo, ~50 instr./unidade; dobra por unidade;
+    `isBlockBreak` em todo branco), não o volume. Tabela de dobra de uma
+    unidade, `isBlockBreak` só em `\n` e `_indexOf` próprio:
+    `search-rare-cold` −45%, `search-rare` −69%, `search-common` −57%,
+    `normalize-large` −18% (instruções); estimativa ~18,8 → ~10 ms por
+    capítulo frio de 1 MiB. Diferencial no corpus: 0 diferenças.
+  - **Laço independente das opções:** os −18% do `normalize-large` valiam só
+    num executável em que ninguém chama `normalizeForQuote`: o AOT tratava
+    `foldCase`, `foldDiacritics` e `quote` como constantes e apagava os
+    testes do laço. Os benchmarks `quotes-*` (e o app real) usam os dois
+    modos, e o custo voltava (+7,8%). Agora a tabela de uma unidade já marca
+    brancos, controles e `и`, e o caso comum não olha opção nenhuma:
+    `normalize-large` 148,4 → 127,6 M e `search-rare-cold` 584,4 → 508,7 M.
+  - **Fica para depois (parte 2, com o teto do cache/G3):** guardar o
+    `NormalizedText` como `Uint16List`, sem `String`, eliminando o
+    `String.fromCharCodes` (~33% do que resta no `normalize-large`) e
+    buscando sobre o array; toca o `_findAll` e o `_verify` do
+    `quote_match.dart`.
 - **Isolate próprio para a busca (plano B do spec), prioridade baixa:** não
   foi descartado, só adiado. Reavaliar se aparecer livro real com espera do
   `target` acima de ~16 ms atrás de uma busca, se as fatias por bloco não
@@ -1313,8 +1398,14 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 Desempenho e API:
 - `epubTypesOf` aloca uma lista a cada chamada. Devolver ids quando o SP4
   consultar em laço.
-- Detectar `\r` e caracteres proibidos já no `decodeText` (bytes) para economizar
-  ~2,5 ms por 2 MB. Só otimização; o resultado é o mesmo.
+- Varredura de `\r` e proibidos: feita no `EventAdapter.run`, numa passada
+  só sobre a `String` (Unreleased, −6,3% no `build-large-1mib`). Ficou de fora:
+  - a versão nos bytes, dentro do `decodeText`: medida, não ganha (o `0xEF`
+    do UTF-8 marca a pontuação de largura total do CJK) e muda a assinatura;
+  - o modo tolerante continua sanitizando cada texto (`appendText`);
+  - um documento com `&#` ou com qualquer surrogate (até par válido, emoji)
+    volta a sanitizar todo texto, por segurança. Refinar só se um perfil
+    mostrar esses documentos quentes.
 
 Modo tolerante e cabeçalho:
 - `text/html` com conteúdo antes de `<html>` não gera diagnóstico.
@@ -1613,15 +1704,18 @@ Annotation, `@experimental`) feitos.
   âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
   de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
   mudar o protocolo do worker.
-- **Custo por pedido do worker nas âncoras:** um pedido com capítulo de 1 MiB
-  e 500 citações leva ~12–21 ms, contra o limite de 16 ms (context e missing
-  no limite, mix acima; medido com carga 2–10). Capítulo de 16 KiB leva
-  2,5–4,4 ms. O turno visível durante um lote de 500 âncoras fica em 4–11 ms;
-  o lote de 5000 sem dica leva ~11 s, com pico de virada de página de 57–146
-  ms. Próximos passos: medir de novo numa máquina realmente ociosa; se
-  preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
-  e/ou usar formato de resposta compacto (cobre também o item de trava do
-  laço de eventos acima).
+- **Custo por pedido do worker nas âncoras:** a normalização das citações
+  já é feita uma vez por lote (`QuoteNormMemo`, por `token`) e o laço do
+  `_findAll` não chama mais `int.+` (`reading/quotes-8k-batch` −55%,
+  `reading/quotes-1m-500-mix` −18% em instruções). Ainda acima de 16 ms: um
+  pedido com capítulo de 1 MiB e 500 citações `mix` gasta ~282 M instruções
+  (~26 ms sob carga). Próximos passos: caminho rápido ASCII/Latin-1 no
+  `normalizeQuote`/`normalizeForQuote`, deslocamento de bloco estilo
+  Wu–Manber (agulhas de no mínimo 8 unidades) ou varredura retomável com
+  cessão entre fatias (exige preempção no `_pump`); registrar as citações
+  uma vez por lote no worker (I2) tira o reenvio de 5000 citações a cada
+  pedido. Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
+  varredura, e N fatias fazem N varreduras.
 
 ### #16
 
@@ -1689,13 +1783,25 @@ Annotation, `@experimental`) feitos.
 
 - **Pico de uma fatia do worker na rolagem (pré-existente):** emitir a
   página de altura infinita de um capítulo de ~1 MiB e cortá-la em faixas
-  leva 127–145 ms numa única fatia do worker (medido na revisão da #52).
-  Na rolagem, nenhuma faixa nasce antes do layout do capítulo inteiro, na
-  abertura e em qualquer salto para capítulo ainda não paginado. A correção
-  da #52 só acrescenta o `FlowEnd` (+1 fatia de ~4 ms) e não muda isso.
-  Ideia: emitir as faixas em fatias (fragmentainer finito na rolagem ou um
-  `FlowPage` parcial). Retomar se a abertura na rolagem em capítulos grandes
-  virar queixa medida.
+  numa única fatia do worker. A maior parte do pico era outra coisa: acima
+  de `kScrollHoldMaxParagraphs`, cada faixa oferecida e descartada montava
+  o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
+  `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
+  passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
+  (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
+  faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
+  sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
+  5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
+  ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
+  inteiro, na abertura e em qualquer salto para capítulo ainda não
+  paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
+  rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
+  capítulos grandes virar queixa medida.
+- **`_release` ainda é O(parágrafos vivos) por chamada fora do lote:** o
+  lote só cobre a entrega das faixas. O refazer de páginas (ler para trás)
+  e uma faixa maior na rolagem (D1/D2 da otimização) pagam o mesmo custo;
+  a contagem de referências por parágrafo (`_release` em O(parágrafos da
+  página)) vem na onda 3, antes de subir esses tetos.
 
 ## Landing page (2026-12-09)
 
@@ -1715,11 +1821,12 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
-  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
-  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
-  desempenho sem número) quando houver números; até lá, ou medir ou trocar
-  por texto que não afirme desempenho.
+- **`description` do `pubspec.yaml` diz "fast, lightweight" sem número**
+  (o que aparece no pub.dev). O README já não diz: troca feita na
+  otimização (Unreleased), com os números do `readInfo`. A `description`
+  fica como está por decisão do usuário; alinhar com a regra do
+  comparativo (nada de desempenho sem número) quando houver números de
+  abertura e de render contra os concorrentes.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
   800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
@@ -1927,13 +2034,3 @@ Ficaram de fora:
 - **Semântica numa largura menor que a palavra** (pré-existente, igual em
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
-
-## Benchmark — `render/search-book` sensível a tempo (2026-12-14)
-
-O teste `render/search-book` em
-`benchmark/flutter_layout/test/render_benches_test.dart` (linha ~233,
-`target-during-first-search > 0`) depende da ordem entre a busca e os pedidos
-`target`, que varia com o tempo. Falhou uma vez no CI (Flutter stable, PR #57)
-e passou ao rodar de novo. Ideia: tornar a ordem determinística (disparar o
-`target` por um gatilho do próprio teste, não pelo relógio) ou afrouxar a
-exigência.

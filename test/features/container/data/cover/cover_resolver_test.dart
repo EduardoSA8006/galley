@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -102,6 +103,15 @@ Future<_Harness> _open(Uint8List epub, {bool skipDeclared = false}) async {
   addTearDown(h.archive.close);
   return h;
 }
+
+List<int> _latin1Bytes(String s) => latin1.encode(s);
+
+/// UTF-16 LE com BOM.
+List<int> _utf16LeBytes(String s) => [
+  0xFF,
+  0xFE,
+  for (final u in s.codeUnits) ...[u & 0xFF, u >> 8],
+];
 
 Matcher _cover(
   String path,
@@ -540,6 +550,96 @@ void main() {
         EpubCoverConfidence.heuristic,
       ),
     );
+  });
+
+  group('pré-filtro da página de capa', () {
+    /// spine[0] = [page] (em `OEBPS/Text/p.xhtml`), com `Images/x.jpg`.
+    Future<_Harness> openPage(Object page, {String props = ''}) => _open(
+      _epub(
+        manifest:
+            _item('pg', 'Text/p.xhtml', _xhtml, props) +
+            _item('img', 'Images/x.jpg', 'image/jpeg'),
+        spine: '<itemref idref="pg"/><itemref idref="ch1"/>',
+        files: {'OEBPS/Text/p.xhtml': page, 'OEBPS/Images/x.jpg': jpeg},
+      ),
+    );
+
+    final found = _cover(
+      'OEBPS/Images/x.jpg',
+      EpubCoverSource.coverPage,
+      EpubCoverConfidence.heuristic,
+      pagePath: 'OEBPS/Text/p.xhtml',
+    );
+
+    test('capítulo de texto: lido, mas não analisado', () async {
+      final h = await openPage(_chapter);
+      expect(await h.resolver.resolveAtOpen(), isNull);
+      expect(h.resolver.pagesRead, 1);
+      expect(h.resolver.pagesParsed, 0);
+      expect(h.codes, isNot(contains(DiagnosticCodes.coverUnreadable)));
+    });
+
+    test('controle: página com <img> é analisada e dá a capa', () async {
+      final h = await openPage(_page('<img src="../Images/x.jpg"/>'));
+      expect(await h.resolver.resolveAtOpen(), found);
+      expect(h.resolver.pagesParsed, 1);
+    });
+
+    final withImage = {
+      'svg image': _page(
+        '<svg xmlns="http://www.w3.org/2000/svg" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1 1">'
+        '<image xlink:href="../Images/x.jpg"/></svg>',
+      ),
+      'svg:image com prefixo': _page(
+        '<svg:svg xmlns:svg="http://www.w3.org/2000/svg" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<svg:image xlink:href="../Images/x.jpg"/></svg:svg>',
+      ),
+      'object de imagem': _page(
+        '<object data="../Images/x.jpg" type="image/jpeg">Capa</object>',
+      ),
+      'IMG maiúsculo': _page('<IMG src="../Images/x.jpg"/>'),
+      'h:img com prefixo': _page(
+        '<h:img xmlns:h="http://www.w3.org/1999/xhtml" '
+        'src="../Images/x.jpg"/>',
+      ),
+      'malformado (regex)': _page('<p><img src="../Images/x.jpg">'),
+      'latin1 declarado': _latin1Bytes(
+        '<?xml version="1.0" encoding="ISO-8859-1"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ç</title>'
+        '</head><body><img src="../Images/x.jpg" alt="Capa é"/></body></html>',
+      ),
+      'UTF-16 LE com BOM': _utf16LeBytes(_page('<img src="../Images/x.jpg"/>')),
+    };
+    for (final MapEntry(:key, :value) in withImage.entries) {
+      test('$key → analisada, mesma capa', () async {
+        final h = await openPage(value);
+        expect(await h.resolver.resolveAtOpen(), found);
+        expect(h.resolver.pagesParsed, 1);
+      });
+    }
+
+    final withoutImage = {
+      'nome parecido (imgx, images, objects)': _page(
+        '<imgx/><images/><objects/><p>img image object</p>',
+      ),
+      'tag escapada (&lt;img)': _page('<p>&lt;img src="x.jpg"/&gt;</p>'),
+    };
+    for (final MapEntry(:key, :value) in withoutImage.entries) {
+      test('$key → não analisada', () async {
+        final h = await openPage(value);
+        expect(await h.resolver.resolveAtOpen(), isNull);
+        expect(h.resolver.pagesParsed, 0);
+      });
+    }
+
+    test('página declarada sem imagem: cover.unreadable igual', () async {
+      final h = await openPage(_chapter, props: 'cover-image');
+      expect(await h.resolver.resolveAtOpen(), isNull);
+      expect(h.resolver.pagesParsed, 0);
+      expect(h.codes, contains(DiagnosticCodes.coverUnreadable));
+    });
   });
 
   group('validação no readCover', () {
