@@ -286,10 +286,13 @@ Decisões de escopo (spec do SP5):
 - **`inline-block` mais alto que a página fora do caso partido**
   (fix/inline-block-alto, 2026-12-17): a linha do fluxo principal só com
   átomos e branco (poema, índice ou colunas do PG) é partida entre os itens
-  dos átomos, com o teto de 64 páginas do float. Continuam recortados como
-  último recurso, com `layout.oversizedContent`: a linha com texto visível,
-  ruby ou `vertical-align` ao lado do átomo alto (o texto fica na linha de
-  base, uma faixa que os cortes entre os itens não conhecem); o
+  dos átomos, com o teto de 64 páginas do float (e de 64 páginas seguidas
+  só de fatias num vão dentro do átomo). Continuam recortados como último
+  recurso, com `layout.oversizedContent`: o `inline-block` de parágrafo com
+  texto visível ou ruby (teto de uma página, mesmo numa linha só de átomos)
+  e a linha com texto, ruby ou `vertical-align` ao lado do átomo alto (o
+  texto fica na linha de base, uma faixa que os cortes entre os itens não
+  conhecem); o
   `inline-block` aninhado (em outro átomo, célula, float ou legenda), ainda
   com teto de uma página; e o item interno mais alto que a página (uma
   tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
