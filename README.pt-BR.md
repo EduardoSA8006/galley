@@ -1,10 +1,7 @@
 <p align="center">
   <img src="https://raw.githubusercontent.com/EduardoSA8006/galley/main/doc/logo/galley-logo.svg" alt="Galley" width="160">
   <br><a href="https://github.com/EduardoSA8006/galley/blob/main/README.md">English</a>
-</p>
-
-<p align="center">
-  <a href="https://pub.dev/packages/galley"><img alt="Versão no pub.dev" src="https://img.shields.io/pub/v/galley.svg"></a> <a href="https://pub.dev/packages/galley/score"><img alt="Pontuação no pub" src="https://img.shields.io/pub/points/galley"></a> <a href="https://github.com/EduardoSA8006/galley/actions/workflows/ci.yml"><img alt="Status do CI" src="https://github.com/EduardoSA8006/galley/actions/workflows/ci.yml/badge.svg?branch=main"></a> <a href="https://github.com/EduardoSA8006/galley/blob/main/LICENSE"><img alt="Licença: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-blue.svg"></a> <a href="https://pub.dev/packages/galley"><img alt="Plataformas suportadas" src="https://img.shields.io/badge/platforms-android%20%7C%20ios%20%7C%20linux%20%7C%20macos%20%7C%20windows-informational"></a>
+  <br><br><a href="https://pub.dev/packages/galley"><img alt="Versão no pub.dev" src="https://img.shields.io/pub/v/galley.svg"></a> <a href="https://pub.dev/packages/galley/score"><img alt="Pontuação no pub" src="https://img.shields.io/pub/points/galley"></a> <a href="https://github.com/EduardoSA8006/galley/actions/workflows/ci.yml"><img alt="Status do CI" src="https://github.com/EduardoSA8006/galley/actions/workflows/ci.yml/badge.svg?branch=main"></a> <a href="https://github.com/EduardoSA8006/galley/blob/main/LICENSE"><img alt="Licença: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-blue.svg"></a> <a href="https://pub.dev/packages/galley"><img alt="Plataformas suportadas" src="https://img.shields.io/badge/platforms-android%20%7C%20ios%20%7C%20linux%20%7C%20macos%20%7C%20windows-informational"></a>
 </p>
 
 # Galley
@@ -12,6 +9,8 @@
 Leitor de EPUB nativo para Flutter, sem WebView.
 
 O Galley faz o layout e pinta os livros por conta própria, em Dart puro, direto no canvas do Flutter, e lida com muitos idiomas e escritas: hifenização embutida, texto e páginas da direita para a esquerda, CJK e ruby.
+
+<p align="center"><img src="https://raw.githubusercontent.com/EduardoSA8006/galley/main/doc/screenshots/arabic-rtl.webp" alt="Texto em árabe diagramado da direita para a esquerda, com o título e três parágrafos" width="200"> <img src="https://raw.githubusercontent.com/EduardoSA8006/galley/main/doc/screenshots/cjk-ruby.webp" alt="Texto em japonês com ruby (furigana) sobre os kanji, na abertura de Eu sou um gato" width="200"><br><img src="https://raw.githubusercontent.com/EduardoSA8006/galley/main/doc/screenshots/highlights.webp" alt="Texto em inglês com linhas hifenizadas, um trecho destacado e outro sublinhado" width="200"> <img src="https://raw.githubusercontent.com/EduardoSA8006/galley/main/doc/screenshots/dark-theme.webp" alt="A mesma página em inglês num tema escuro, justificada e hifenizada" width="200"></p>
 
 ## Recursos
 
@@ -45,14 +44,10 @@ class BookReader extends StatefulWidget {
 
 class _BookReaderState extends State<BookReader> {
   final _controller = GalleyController();
-  late final Future<EpubBook> _book = EpubBook.open(widget.path);
-
-  @override
-  void initState() {
-    super.initState();
-    // Opening can throw a GalleyException: see the getting-started guide.
-    _book.then(_controller.open);
-  }
+  late final Future<EpubBook> _book = EpubBook.open(widget.path)
+    ..then((book) {
+      if (mounted) _controller.open(book);
+    }, onError: (_) {});
 
   @override
   void dispose() {
@@ -62,13 +57,20 @@ class _BookReaderState extends State<BookReader> {
   }
 
   @override
-  Widget build(BuildContext context) => GalleyReader(controller: _controller);
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _book,
+    builder: (context, snapshot) => switch (snapshot) {
+      AsyncSnapshot(:final Object error) => Center(child: Text('$error')),
+      AsyncSnapshot(hasData: true) => GalleyReader(controller: _controller),
+      _ => const Center(child: Text('Opening…')),
+    },
+  );
 }
 ```
 
 ## Plataformas
 
-Android, iOS, Linux, macOS e Windows. Web não é suportada.
+Android, iOS, Linux, macOS e Windows. Web não é suportada. O Galley lê livros que refluem: EPUBs de layout fixo (pre-paginated) refluem como texto, livros com DRM não abrem (`DrmProtectedException`), scripts não rodam, áudio e vídeo não tocam e MathML não é diagramado como fórmula.
 
 ## Estado
 
