@@ -231,6 +231,28 @@ void main() {
       );
     });
 
+    test('runner que sai com 70 reprova com a causa do stderr', () async {
+      fake(
+        'valgrind',
+        "echo 'Falha no benchmark x/y: Bad state: settleHeap não viu a "
+            "coleta esperada da VM' >&2\n"
+            "echo '==1== I refs:        1,000' >&2\n"
+            'exit 70',
+      );
+      await expectLater(
+        run(Counter.valgrind),
+        throwsA(
+          isA<MeasurementFailure>()
+              .having((e) => e.exitCode, 'exitCode', 70)
+              .having(
+                (e) => e.message,
+                'message',
+                allOf(contains('x/y'), contains('settleHeap')),
+              ),
+        ),
+      );
+    });
+
     test('timeout mata o processo e os filhos e cita o benchmark', () async {
       final pidFile = '${bin.path}/pid';
       fake('valgrind', 'sleep 60 &\necho \$! > $pidFile\nwait');

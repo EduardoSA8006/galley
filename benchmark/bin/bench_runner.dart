@@ -192,7 +192,8 @@ Future<void> main(List<String> args) async {
     stdoutSink: stdout,
     stderrSink: stderr,
     timing: parsed.flag('timing'),
-    settle: parsed.flag('settle-heap'),
+    settle:
+        parsed.flag('settle-heap') && settleHeapApplies(Platform.environment),
     ballast: ballast,
   );
   await _exit(code);

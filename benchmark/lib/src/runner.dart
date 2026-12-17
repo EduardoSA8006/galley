@@ -22,19 +22,25 @@ const int exitBenchFailure = 70;
 /// fora) e escreve `ns=<nanossegundos>` antes do checksum. Exige
 /// [iterations] ≥ 2; senão lança [ArgumentError].
 ///
-/// Entre o `setUp` e a primeira iteração, [settleHeap] esvazia a geração
-/// nova (ver o motivo lá); [settle] falso pula esse passo. [ballast] > 0
-/// deixa vivas, depois do `setUp`, essa quantidade de listas pequenas: é o
-/// experimento de controle do modo `instructions` (um `setUp` que deixa o
-/// heap noutro formato não pode mudar a contagem das iterações).
+/// Com [settle] e sem [timing] (modo `instructions`), [settler] (padrão:
+/// [settleHeap]) roda entre o `setUp` e a primeira iteração; se ele devolver
+/// `false` ou lançar, a execução falha com [exitBenchFailure] e a causa no
+/// [stderrSink], em vez de medir com o heap no estado do `setUp`. O
+/// `bench_runner` só liga [settle] com as flags do modo `instructions` (ver
+/// [settleHeapApplies]). Com [timing] (modo `ab`) ele nunca roda: o tempo
+/// mede como antes do `settleHeap` (ver o README do benchmark). Um [ballast]
+/// positivo deixa vivas, depois do `setUp`, essa quantidade de listas
+/// pequenas: é o experimento de controle do modo `instructions` (um `setUp`
+/// que deixa o heap noutro formato não pode mudar a contagem das iterações).
 Future<int> runBench(
   Bench bench,
   int iterations, {
   required StringSink stdoutSink,
   required StringSink stderrSink,
   bool timing = false,
-  bool settle = true,
+  bool settle = false,
   int ballast = 0,
+  bool Function() settler = settleHeap,
 }) async {
   if (timing && iterations < 2) {
     throw ArgumentError.value(iterations, 'iterations', 'timing exige ≥ 2');
@@ -47,8 +53,11 @@ Future<int> runBench(
     for (var i = 0; i < ballast; i++) {
       _ballast.add(<int>[i, i + 1]);
     }
-    if (settle && !settleHeap(concurrentGc: timing)) {
-      stderrSink.writeln('Aviso: settleHeap não viu a coleta esperada');
+    if (settle && !timing && !settler()) {
+      throw StateError(
+        'settleHeap não viu a coleta esperada da VM; a medição não '
+        'isolaria o estado do heap deixado pelo setUp',
+      );
     }
     for (var i = 0; i < iterations; i++) {
       if (timing && i == 1) clock.start();
@@ -81,6 +90,19 @@ Future<int> runBench(
 
 final List<Object> _ballast = <Object>[];
 
+/// Se o `bench_runner` com o ambiente [environment] deve chamar
+/// [settleHeap]: só quando o GC roda sem marcação concorrente
+/// (`--no_concurrent_mark` em `DART_VM_OPTIONS`, como nas flags do modo
+/// `instructions`). Com a marcação concorrente (flags padrão: `ab`, testes,
+/// execução manual) a sonda do mark-sweep não funciona no AOT (o alvo de um
+/// [WeakReference] promovido não é limpo, nem depois de ~300 mark-sweeps
+/// seguidos) e o `settleHeap` falharia.
+bool settleHeapApplies(Map<String, String> environment) =>
+    (environment['DART_VM_OPTIONS'] ?? '')
+        .split(',')
+        .map((f) => f.trim())
+        .contains('--no_concurrent_mark');
+
 /// Destino das alocações de [settleHeap] (um campo global, para o AOT não
 /// eliminar a alocação).
 Object? _settleSink;
@@ -94,12 +116,6 @@ const int _youngRounds = 2;
 /// velho).
 const int _youngMaxChunks = 1 << 22;
 const int _oldMaxChunks = 1 << 12;
-
-/// Lixo do heap velho com o GC concorrente (flags padrão, modo `ab`): 256 MB,
-/// vários ciclos completos. É fixo porque ali a sonda não serve: no AOT do
-/// Dart 3.14, o alvo de um [WeakReference] promovido não é limpo por
-/// mark-sweeps concorrentes (nem depois de ~300 seguidos).
-const int _oldConcurrentChunks = 256;
 
 /// Blocos de 256 posições (~2 KiB) vivos que levam a geração nova ao tamanho
 /// máximo (~48 MB; a VM cresce 2 → 8 → 32 MB quando muito sobrevive, e não
@@ -124,18 +140,15 @@ const int _oldChunkBytes = 1 << 20;
 /// `layout/table-large`, só deixar ~20 mil listas pequenas vivas no `setUp`
 /// dava +2,4% de instruções por iteração, e em 65 dos 108 benchmarks a
 /// mesma mudança passava de 0,5%. As coletas que as próprias iterações provocam
-/// continuam na contagem. Vale também para o tempo (modo `ab`, flags padrão).
+/// continuam na contagem. Só para o modo `instructions` (GC sem marcação
+/// concorrente, `deterministicVmOptions`): no `ab` não roda (ver [runBench]).
 ///
 /// Como o AOT não expõe um "coletar agora", cada coleta é provocada
 /// alocando lixo até sumir um objeto só referido por um [WeakReference]:
 /// um objeto jovem some no scavenge; um já promovido, só no mark-sweep.
 ///
-/// [concurrentGc] diz que o GC roda com as flags padrão da VM (medição de
-/// tempo): o mark-sweep é então provocado por uma quantidade fixa de lixo
-/// (ver [_oldConcurrentChunks]).
-///
 /// Devolve `false` se alguma etapa bateu no teto sem ver a coleta.
-bool settleHeap({required bool concurrentGc}) {
+bool settleHeap() {
   var ok = true;
   // Sem isto, o tamanho da geração nova dependeria da sobrevivência das
   // coletas do `setUp`. Cada bloco aponta para o anterior: tudo fica vivo.
@@ -147,16 +160,10 @@ bool settleHeap({required bool concurrentGc}) {
   _settleSink = List<int>.filled(1, 0);
   final oldWeak = WeakReference(_settleSink!);
   ok &= _collectYoung(_youngRounds, keep: _settleSink);
-  if (concurrentGc) {
-    for (var i = 0; i < _oldConcurrentChunks; i++) {
-      _settleSink = Uint8List(_oldChunkBytes);
-    }
-  } else {
-    for (var i = 0; i < _oldMaxChunks && oldWeak.target != null; i++) {
-      _settleSink = Uint8List(_oldChunkBytes);
-    }
-    ok &= oldWeak.target == null;
+  for (var i = 0; i < _oldMaxChunks && oldWeak.target != null; i++) {
+    _settleSink = Uint8List(_oldChunkBytes);
   }
+  ok &= oldWeak.target == null;
   // Esvazia de novo a geração nova e deixa no histórico do scavenger só as
   // duas coletas de lixo puro.
   ok &= _collectYoung(_youngRounds * 2);
