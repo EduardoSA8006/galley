@@ -4318,7 +4318,6 @@ final class FlowLayouter {
       final over = paged && line.height + rise > fragmentainerHeight + _epsilon;
       final tall = over && _partitionable(f, line);
       final unit = tall ? _tallHead(f, line, pieces) : line.height;
-      double minUnit() => tall ? unit : _lineMinHeight(f, line);
       // Página ainda sem conteúdo, a linha cabe numa página mas não abaixo
       // do padding/borda/margem dos blocos que abrem nela, nem reduzindo as
       // imagens: vai para o topo da seguinte (a que sobra só tem fundos e
@@ -4332,7 +4331,8 @@ final class FlowLayouter {
             top - rise > _pageTop + _epsilon &&
             unit <= fragmentainerHeight + _epsilon &&
             top + unit > _pageTop + fragmentainerHeight + _epsilon &&
-            top - _pageTop + minUnit() > fragmentainerHeight + _epsilon)) {
+            top - _pageTop + (tall ? unit : _lineMinHeight(f, line)) >
+                fragmentainerHeight + _epsilon)) {
           break;
         }
         flush();
@@ -4352,7 +4352,7 @@ final class FlowLayouter {
       if (top - rise > _pageTop + _epsilon && _needsCut(ctx, top, unit)) {
         flush();
         _floatsChanged = false;
-        final minHeight = minUnit();
+        final minHeight = tall ? unit : _lineMinHeight(f, line);
         _cutBefore(top, unit, minHeight: minHeight);
         // O corte passou do topo da linha (ela atravessava uma linha já
         // posta, [_lineCut]): ela é medida de novo a partir do topo da
