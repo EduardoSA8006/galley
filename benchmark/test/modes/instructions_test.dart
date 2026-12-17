@@ -105,6 +105,64 @@ void main() {
     });
   });
 
+  group('countedEnvironment', () {
+    test('leva as flags da VM e o malloc fixo (uma arena, tcache grande)', () {
+      final env = countedEnvironment({'X': '1'}, parent: const {});
+      expect(env['X'], '1');
+      expect(env['DART_VM_OPTIONS'], deterministicVmOptions);
+      expect(
+        env['GLIBC_TUNABLES'],
+        'glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000',
+      );
+    });
+    test('preserva um GLIBC_TUNABLES do processo, com :', () {
+      final env = countedEnvironment(
+        null,
+        parent: const {'GLIBC_TUNABLES': 'glibc.malloc.mmap_threshold=131072'},
+      );
+      expect(
+        env['GLIBC_TUNABLES'],
+        'glibc.malloc.mmap_threshold=131072:glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000',
+      );
+    });
+    test('o GLIBC_TUNABLES dado em environment vence o do processo', () {
+      final env = countedEnvironment(
+        {'GLIBC_TUNABLES': 'a=1'},
+        parent: const {'GLIBC_TUNABLES': 'b=2'},
+      );
+      expect(
+        env['GLIBC_TUNABLES'],
+        'a=1:glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000',
+      );
+    });
+  });
+
+  group('perf/valgrind falsos: ambiente', () {
+    test('runCounted passa GLIBC_TUNABLES ao contador', () async {
+      final bin = await Directory.systemTemp.createTemp('fakebin-');
+      addTearDown(() => bin.delete(recursive: true));
+      final f = File('${bin.path}/valgrind')
+        ..writeAsStringSync(
+          '#!/bin/sh\n'
+          'echo checksum=1\n'
+          'echo "\$GLIBC_TUNABLES" > "\$(dirname "\$0")/tunables"\n'
+          "echo '==1== I refs:        1,000' >&2\n",
+        );
+      Process.runSync('chmod', ['+x', f.path]);
+      await runCounted(
+        File('/bin/true'),
+        'x/y',
+        1,
+        Counter.valgrind,
+        environment: {'PATH': '${bin.path}:/usr/bin:/bin'},
+      );
+      expect(
+        File('${bin.path}/tunables').readAsStringSync().trim(),
+        endsWith('glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000'),
+      );
+    });
+  });
+
   group('InstructionCount', () {
     test('por iteração = (I(n2) − I(n1)) / (n2 − n1)', () {
       const c = InstructionCount(
@@ -227,6 +285,28 @@ void main() {
             'message',
             startsWith('perf_event_paranoid='),
           ),
+        ),
+      );
+    });
+
+    test('runner que sai com 70 reprova com a causa do stderr', () async {
+      fake(
+        'valgrind',
+        "echo 'Falha no benchmark x/y: Bad state: settleHeap não viu a "
+            "coleta esperada da VM' >&2\n"
+            "echo '==1== I refs:        1,000' >&2\n"
+            'exit 70',
+      );
+      await expectLater(
+        run(Counter.valgrind),
+        throwsA(
+          isA<MeasurementFailure>()
+              .having((e) => e.exitCode, 'exitCode', 70)
+              .having(
+                (e) => e.message,
+                'message',
+                allOf(contains('x/y'), contains('settleHeap')),
+              ),
         ),
       );
     });
