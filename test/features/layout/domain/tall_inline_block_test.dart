@@ -131,6 +131,19 @@ void main() {
       expect(_clipped(x.c, x.r), isEmpty);
     });
 
+    test('índice de 1.500 entradas a 32 px numa página de 360 × 640: o '
+        'átomo partido não tem teto de páginas de conteúdo', () {
+      final x = _run(
+        _index(1500),
+        css: 'body{margin:0;font-size:32px}',
+        w: 360,
+        h: 640,
+      );
+      expect(x.report.exceptions, isEmpty);
+      expect(_oversized(x.r), isEmpty);
+      expect(_pagesWith(x.c, x.r, 'Entrada 1499,'), hasLength(1));
+    });
+
     test('página pequena (250 × 320)', () {
       final x = _run(_index(60), w: 250, h: 320);
       expect(x.report.exceptions, isEmpty);
@@ -168,13 +181,12 @@ void main() {
       }
     });
 
-    test('mais alto que 64 páginas: o resto além do teto é relatado como o '
-        'do float, sem falha de conservação', () {
+    test('mais alto que 64 páginas: sem teto de conteúdo, tudo aparece', () {
       final x = _run(_poem(1100));
-      expect(_oversized(x.r), [contains('mais alto que 64 páginas')]);
-      expect(x.report.exceptions, isNotEmpty);
+      expect(_oversized(x.r), isEmpty);
+      expect(x.report.exceptions, isEmpty);
       expect(_pagesWith(x.c, x.r, 'verso 0 ').single, 0);
-      expect(_pagesWith(x.c, x.r, 'verso 1000 '), hasLength(1));
+      expect(_pagesWith(x.c, x.r, 'verso 1099 '), hasLength(1));
     });
   });
 
@@ -202,16 +214,16 @@ void main() {
       );
     });
 
-    test('lista no átomo além do teto de 64 páginas: os marcadores que '
+    test('lista num float além do teto de 64 páginas: os marcadores que '
         'faltam são dos itens não postos, isentos (fuzz, documento 705)', () {
       final x = _run(
-        '<div><ul style="display:inline-block">'
+        '<div style="float:left"><ul>'
         '${[for (var i = 0; i < 400; i++) '<li>item $i</li>'].join()}'
         '</ul></div>',
         h: 100,
       );
       expect(_oversized(x.r), [contains('mais alto que 64 páginas')]);
-      expect(_pagesWith(x.c, x.r, 'item 0'), hasLength(1));
+      expect(x.report.exceptions, isNotEmpty);
     });
 
     test('vão de margem entre versos maior que a página: as páginas do vão '

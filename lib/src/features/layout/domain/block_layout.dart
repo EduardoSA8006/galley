@@ -3607,8 +3607,8 @@ final class FlowLayouter {
 
   /// Num contexto local (célula, float, `inline-block`, legenda), o
   /// conteúdo já passou do que pode aparecer — [_maxFloatPages] páginas (a
-  /// linha da tabela, o float e o `inline-block` de uma linha do fluxo
-  /// principal, partida entre páginas, param nesse teto), ou uma página num
+  /// linha da tabela e o float param nesse teto; o `inline-block` de uma
+  /// linha partida entre páginas não tem teto), ou uma página num
   /// contexto atômico (`inline-block` aninhado, célula de tabela aninhada:
   /// o item é recortado na página) — e o resto não é posto: o custo fica limitado
   /// pelo que pode aparecer, com um `layout.oversizedContent` no dono do
@@ -3616,7 +3616,12 @@ final class FlowLayouter {
   /// conteúdo não posto) ao fim da subárvore do dono (Ruling r7).
   bool _beyondLocalCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
     if (identical(ctx, _rootCtx) || !_fragmenting) return false;
-    final atomic = ctx.atomic && !ctx.flowAtom;
+    // O `inline-block` de uma linha partida não tem teto de conteúdo: tudo
+    // dele aparece, e o custo é o do que aparece (um teto em páginas
+    // dependeria da fonte e da tela); o vão só de fatias tem o dele
+    // ([_flowTallLine]).
+    if (ctx.flowAtom) return false;
+    final atomic = ctx.atomic;
     final cap = atomic
         ? fragmentainerHeight
         : _maxFloatPages * fragmentainerHeight;
@@ -7347,8 +7352,8 @@ final class _Ctx {
 
   /// `inline-block` de uma linha do fluxo principal: se a linha passa da
   /// página, ela é partida entre as linhas internas dele
-  /// ([FlowLayouter._flowTallLine]), então o conteúdo tem o teto local do
-  /// float ([_maxFloatPages] páginas), não o de uma página.
+  /// ([FlowLayouter._flowTallLine]), então o conteúdo não tem teto (tudo
+  /// aparece), em vez do de uma página.
   bool flowAtom = false;
 }
 
@@ -7463,8 +7468,8 @@ final class _ParagraphFrame extends _Frame {
 
   /// O parágrafo é do fluxo principal paginado e só tem átomos e branco: a
   /// linha que passar da página pode ser partida
-  /// ([FlowLayouter._flowTallLine]), então os `inline-block` dele têm o
-  /// teto local do float (calculado uma vez, no primeiro).
+  /// ([FlowLayouter._flowTallLine]), então os `inline-block` dele não têm
+  /// teto de conteúdo (calculado uma vez, no primeiro).
   bool? flowAtoms;
 }
 
