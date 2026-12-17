@@ -17,6 +17,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
   viram espaço hoje; ajustar o `docdiff` na mesma migração), e ganhar o parser
   de nomes. Fica fora do SP6 (subprojeto próprio ou o próximo passe do SP3).
+  Hoje a restrição `xml: ^6.5.0` custa 10 pontos do pub.dev ("Support
+  up-to-date dependencies"), mas a 7.2.0 exige Dart ^3.14.0 e o Flutter
+  estável usa Dart 3.13.4: a migração espera um Flutter estável com Dart
+  ≥ 3.14.
 - **Velocidade do `package:xml`:** o perfil (2026-11-25) mostra ~25 % do tempo
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
@@ -128,6 +132,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   no resumo e no log do CI. O corpus do `wide` é público (Project
   Gutenberg), então não vaza nada; rever se um corpus privado passar pelo
   mesmo caminho (Task 20).
+- **`oversizedContent` do `wide` mistura corte com e sem perda** (baixa):
+  dos 223 diagnósticos da rodada de 2026-12-17, 111 são partição sem perda
+  (linha de tabela partida entre os itens, bloco `avoid` maior que a página)
+  e 112 cortam texto. Separar no BMF (ex.: `wide/oversized-lossy`) ou passar
+  os dois casos sem perda para `layout.contentLimited`, que já quer dizer
+  "limitado sem corte".
 
 ## SP4 — Estilo
 
@@ -1026,6 +1036,24 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
+- **Leitor de tela lê sobrescrito/subscrito fora do lugar** (prioridade
+  média; análise do `wide` de 2026-12-17): chamada de nota
+  (`<sup>[39]</sup>`, `fnanchor` com `vertical-align: super`), índice de
+  fórmula (`BeAl₂O₄`) e fração (`3½`) viram parágrafo de placeholder próprio,
+  e a semântica da página o lê no fim do trecho, não no lugar dele (~453
+  capítulos de ~55 livros dos 300; na tela nada muda, nenhum texto se
+  perde). Proposta: em `_semanticsParts`, emitir o texto do placeholder
+  `verticalAlign` no ponto do U+FFFC do parágrafo dono. Corrigir junto a
+  reordenação do `textConserved`, que deveria absorver o caso e não
+  absorve. É o que mais pesa nos `textFailures` acima.
+- **Ordem de leitura com float, nota lateral e tabela paralela** (baixa):
+  nota lateral em float, capitular e tabela paralela partida dão página fora
+  da ordem do documento na semântica (51 capítulos; o 43869
+  concentra 29). Investigar depois do sobrescrito; decidir se a nota lateral
+  é lida no ponto de ancoragem.
+- **Marcas bidi no `textConserved`** (baixa): U+200E/U+200F no
+  `ReadingText` e não nas páginas contam como divergência (2 falsos
+  positivos no `wide`, 74846 e 41827). Tirá-las na normalização.
 - **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
   load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
   tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
@@ -1639,6 +1667,14 @@ Pendências da branch `chore/beta-0.1.0` (spec
   404 até o merge: `CONTRIBUTING.md`, `NOTICE`, `README.pt-BR.md`,
   `doc/en/README.md`, `doc/en/stability.md`, `doc/pt-BR/README.md` na
   `main`; o site e o `pub.dev/packages/galley` ainda não respondem).
+- **GIF curto da leitura** para o README e o pub.dev (virar páginas, trocar
+  o tema), além das capturas estáticas de `doc/screenshots/`. O primeiro
+  item de `screenshots:` vira a miniatura do pub.dev (de um GIF, o primeiro
+  quadro); manter cada arquivo abaixo de 4 MB.
+- **Seção "Por que o Galley?"** no README, com tabela contra as
+  alternativas e números: só depois do comparativo de leitores (Task 19) e
+  do tokenizador XML (ver "Velocidade do `package:xml`"), para publicar
+  números que se sustentem.
 
 ### Revisão final da branch (Minor sem efeito hoje)
 
@@ -1678,6 +1714,10 @@ Pendências da branch `chore/beta-0.1.0` (spec
   leitura").
 - `book.close()` no `dispose` pode lançar `CorruptArchiveException` sem
   tratamento (padrão dos guias e do exemplo).
+- O exemplo depende do `flutter_tts` (`example/pubspec.yaml`), que não
+  suporta Swift Package Manager no iOS; o Flutter avisa que isso vira erro
+  numa versão futura. Saídas: uma versão do plugin com SPM, pedir ao
+  mantenedor ou trocar de plugin.
 
 ## Issues do readlivra (0.2.0)
 
