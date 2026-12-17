@@ -193,6 +193,27 @@ void main() {
       expect(_oversized(x.r), contains(contains('o resto é pulado')));
     });
 
+    test('caixa com borda enorme dentro do átomo partido: a parte pulada '
+        'do vão é relatada na própria caixa (fuzz, documento 371)', () {
+      _run(
+        '<div><span style="display:inline-block">${_verses(5)}<div '
+        'style="border:1e6px solid black">dentro</div>${_verses(5, 'coda')}'
+        '</span></div><p>depois</p>',
+      );
+    });
+
+    test('lista no átomo além do teto de 64 páginas: os marcadores que '
+        'faltam são dos itens não postos, isentos (fuzz, documento 705)', () {
+      final x = _run(
+        '<div><ul style="display:inline-block">'
+        '${[for (var i = 0; i < 400; i++) '<li>item $i</li>'].join()}'
+        '</ul></div>',
+        h: 100,
+      );
+      expect(_oversized(x.r), [contains('mais alto que 64 páginas')]);
+      expect(_pagesWith(x.c, x.r, 'item 0'), hasLength(1));
+    });
+
     test('vão de margem entre versos maior que a página: as páginas do vão '
         'saem com o fundo do átomo e o texto continua', () {
       final x = _run(

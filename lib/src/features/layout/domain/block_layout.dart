@@ -4731,26 +4731,7 @@ final class FlowLayouter {
       if (j == k && items[k].$1 > _pageTop + _epsilon) {
         if (gap++ >= _maxFloatPages) {
           hi = items[k].$1;
-          for (final a in atoms) {
-            if (a.dy < hi &&
-                a.dy + a.height > lo &&
-                _edgeReported.add(a.owner)) {
-              context.sink.report(
-                Diagnostic(
-                  severity: DiagnosticSeverity.info,
-                  code: DiagnosticCodes.layoutOversizedContent,
-                  message:
-                      'borda/padding de caixa em linha mais altos que '
-                      '$_maxFloatPages páginas: o resto é pulado',
-                  location: nodeLocation(
-                    document.path,
-                    a.owner,
-                    range: _elementOnly(a.owner),
-                  ),
-                ),
-              );
-            }
-          }
+          _reportSkipped(atoms, math.max(lo, _pageTop + h), hi);
         }
       } else {
         gap = 0;
@@ -4814,6 +4795,49 @@ final class FlowLayouter {
     }
     // Átomos sem nada a mostrar: o texto da linha fica na página corrente.
     if (first) placeText(_pageTop + h);
+  }
+
+  /// `layout.oversizedContent` das caixas (os átomos [atoms] e as caixas
+  /// dentro deles, em qualquer nível) com fundo/borda em `[from, to)`, o vão
+  /// pulado de uma linha partida ([_flowTallLine]): só como caixa
+  /// ([_elementOnly]), uma vez por nó, como em [_paintedCut].
+  void _reportSkipped(List<_Embed> atoms, double from, double to) {
+    if (!(to > from + _epsilon)) return;
+    final nodes = <int>{};
+    final stack = <(_Out, double)>[for (final a in atoms) (a.fragment, a.dy)];
+    for (final a in atoms) {
+      if (a.dy < to && a.dy + a.height > from) nodes.add(a.owner);
+    }
+    while (stack.isNotEmpty) {
+      final (o, dy) = stack.removeLast();
+      for (final e in o.entries) {
+        if (e is _Embed) {
+          stack.add((e.fragment, dy + e.dy));
+        } else if (e is BoxDecorationItem &&
+            e.node >= 0 &&
+            dy + e.rect.top < to &&
+            dy + e.rect.bottom > from) {
+          nodes.add(e.node);
+        }
+      }
+    }
+    for (final node in nodes) {
+      if (node < 0 || !_edgeReported.add(node)) continue;
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message:
+              'borda/padding de caixa em linha mais altos que '
+              '$_maxFloatPages páginas: o resto é pulado',
+          location: nodeLocation(
+            document.path,
+            node,
+            range: _elementOnly(node),
+          ),
+        ),
+      );
+    }
   }
 
   /// Quanto o conteúdo dos átomos em linha de [line] (`inline-block` e

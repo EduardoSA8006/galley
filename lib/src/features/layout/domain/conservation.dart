@@ -1903,8 +1903,15 @@ final class _Checker {
     for (final MapEntry(key: style, value: items) in _markers.entries) {
       final n = have[style] ?? 0;
       if (n < items.length) {
+        // A falta é isenta se há itens sob um corte de último recurso (o
+        // resto de um conteúdo local além do teto não é posto) para
+        // cobri-la: relatada no primeiro deles; senão, no primeiro item.
+        final cut = [
+          for (final li in items)
+            if (_cutOf(li) != null || _cutRangeOf(li, 0) != null) li,
+        ];
         _missing(
-          items.first,
+          cut.length >= items.length - n ? cut.first : items.first,
           ConservationKind.markerMissing,
           '${items.length} item(ns) de lista e $n marcador(es) no estilo '
           '$style (${items.take(5).map((e) => '<li>#$e').join(', ')})',
