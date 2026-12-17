@@ -1,5 +1,16 @@
 ## Unreleased
 
+### Fixed
+
+* Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
+* Fixed a paragraph split across two pages being released while still shown, when the second page was requested outside the memory window right after the first: the previous requested page was dropped before the new one was kept.
+* Fixed scrolling through a chapter above 2,000 paragraphs re-laying out the whole chapter every few strips: a strip outside the memory window now keeps a band of up to 2,000 paragraphs / 256 strips around it, leaning toward the scroll direction. Scrolling a 4,000-paragraph chapter end to end went from 123× to 3× the initial layout (2,001 paragraphs: 61×; 8,000 did not finish in 10 minutes).
+* Fixed blank strips for one or more frames after a jump in scroll mode: the jump now waits for every strip that will be on screen, not just the one it lands on — the strip below when the target line is not at the top of its strip, the strips after a short chapter, and the strips above when scrolling stops at the end of the book — so the first frame shows them all (0 blank frames, from 1 to 5) (#42).
+* Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
+* The README no longer calls Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
+* Releasing pages from the layout's memory window costs only the paragraphs of those pages (a reference count per paragraph) instead of rebuilding the set of every live paragraph on each release: dropping 100 pages of 10 paragraphs next to a pinned 10,000-paragraph layout visits 1,000 paragraphs instead of 1,001,000.
+* Reading backward through a long chapter in paged and spread modes re-lays out less: the replay reserve keeps up to 2,000 paragraphs / 256 pages (was 512 / 64), the same that scroll mode already holds. Reading a 4,000-paragraph chapter from the end to the start went from 6.4× to 1.5× the cost of reading it forward.
+
 ### Changed
 
 * Faster layout text assembly: the source map of each paragraph is built with a cached fast path and the style of a text run is checked once per run instead of once per UTF-16 unit, cutting layout instructions by 5.3% on a 256 KiB chapter, 4.9% on a chapter with many breaks, 2.6% on typography- and CJK-heavy books and 0.5% on a large table, with identical output.
@@ -21,16 +32,6 @@
 * Re-anchoring by quote is cheaper on the worker: the quotes of a batch are normalized once per batch instead of once per chapter request, and the multi-needle scan no longer makes an out-of-line integer addition per position. A batch of 1,000 unmatched quotes over three 8 KiB chapters drops from 153 M to 70 M instructions (−55%), and 500 quotes in a 1 MiB chapter from 346 M to 282 M (−18%).
 * Loading a chapter no longer inflates every image just to read its dimensions: the worker now inflates only the first 64 KiB of each image (up to 1 MiB for a JPEG whose size marker comes later), so a 2 MiB JPEG costs about 0.13 M instructions instead of 51.5 M (−99.7%); the full image is still read, and its CRC checked, when it is decoded.
 * Opening a book with embedded fonts no longer reads and hashes each font file on the worker, even when the fonts were already loaded: the font cache key now comes from the zip central directory (CRC-32 and size), so a 1 MiB font costs about 4 thousand instructions instead of 197 M; a font larger than 32 MiB is now rejected from its declared size, before it is read.
-
-### Fixed
-
-* Fixed blank strips for one or more frames after a jump in scroll mode: the jump now waits for every strip that will be on screen, not just the one it lands on — the strip below when the target line is not at the top of its strip, the strips after a short chapter, and the strips above when scrolling stops at the end of the book — so the first frame shows them all (0 blank frames, from 1 to 5) (#42).
-* Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
-* Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
-* The README no longer calls Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
-
-### Changed
-
 * Faster style hashing: computed styles are hashed one 32-bit word at a time (MurmurHash3-style mixing with a final avalanche) instead of byte by byte, cutting `restyle` on a 1 MiB chapter by 12.9% (CPU instructions).
 * Faster chapter styling: the built-in stylesheet's rule index is built once and reused for every chapter instead of being rebuilt per chapter, cutting the matching of small styled chapters by 7.6% to 24.7% (CPU instructions).
 * Leaner CSS tokens: whitespace and punctuation tokens no longer carry numeric and text fields, cutting peak memory while reading a 1 MiB stylesheet by about 20% (96 to 77 MiB) and parsing a 256 KiB stylesheet by 14.8% (CPU instructions).
