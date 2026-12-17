@@ -64,12 +64,17 @@ final class CoverResolver {
   final Map<String, _ImageCandidate?> _pages = {};
   final Set<String> _reported = {};
   int _pagesRead = 0;
+  int _pagesParsed = 0;
 
   late final List<_Candidate> _candidates = _collect();
 
   /// Páginas XHTML lidas até agora.
   @visibleForTesting
   int get pagesRead => _pagesRead;
+
+  /// Páginas XHTML lidas que foram analisadas pelo [scanCoverPage].
+  @visibleForTesting
+  int get pagesParsed => _pagesParsed;
 
   /// Primeiro candidato, sem validar os bytes, lendo no máximo
   /// [kCoverOpenPageBudget] página.
@@ -176,12 +181,25 @@ final class CoverResolver {
       _pageFailed(page, 'Falha ao ler a página de capa: ${e.message}');
       return null;
     }
-    final found = scanCoverPage(
-      decodeText(bytes),
-      pagePath: page.path,
-      strict: page.strict,
-      guideTitlePage: page.guideTitlePage,
-    );
+    // Sem tag de imagem, o scanCoverPage daria null: poupa a decodificação
+    // e o parse (a página heurística quase sempre é um capítulo de texto).
+    // UTF-16 não é compatível com ASCII nos bytes: vai sempre ao parse.
+    final utf16 =
+        bytes.length >= 2 &&
+        ((bytes[0] == 0xFF && bytes[1] == 0xFE) ||
+            (bytes[0] == 0xFE && bytes[1] == 0xFF));
+    final CoverPageImage? found;
+    if (!utf16 && !mayHaveImageTagBytes(bytes)) {
+      found = null;
+    } else {
+      _pagesParsed++;
+      found = scanCoverPage(
+        decodeText(bytes),
+        pagePath: page.path,
+        strict: page.strict,
+        guideTitlePage: page.guideTitlePage,
+      );
+    }
     if (found == null) {
       _pageFailed(page, 'Página de capa sem imagem de capa reconhecível.');
       return null;

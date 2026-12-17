@@ -1012,6 +1012,19 @@ final class _TextSink {
   /// Acrescenta a unidade [u] com [style]; em seguida chame [source] ou
   /// [ignore] (quando [track]).
   void unit(int u, TextStyleSpec style) {
+    _openRun(style);
+    units.add(u);
+  }
+
+  /// Acrescenta de uma vez as unidades [all], todas com [style] (o estilo é
+  /// checado uma vez); em seguida chame [source] ou [ignoreAt] por unidade
+  /// (quando [track]).
+  void unitsOf(List<int> all, TextStyleSpec style) {
+    _openRun(style);
+    units.addAll(all);
+  }
+
+  void _openRun(TextStyleSpec style) {
     final current = _runStyle;
     if (current == null) {
       _runStyle = style;
@@ -1021,8 +1034,12 @@ final class _TextSink {
       _runStyle = style;
       _runStart = units.length;
     }
-    units.add(u);
   }
+
+  // Cache do último trecho: nó e próximo deslocamento que o estende quando
+  // não fixo; -1 = sem trecho extensível.
+  int _extNode = -1;
+  int _extNext = -1;
 
   /// A última unidade vem de ([node], [offset]); [fixed] = a posição não
   /// avança com o trecho (elemento, expansão).
@@ -1031,34 +1048,48 @@ final class _TextSink {
   /// subárvore dele: posições dentro dela caem no U+FFFC.
   void source(int node, int offset, {bool fixed = false, int subtreeEnd = -1}) {
     if (!track) return;
-    final n = _pieceNode.length;
-    final bool extends_;
     if (!fixed) {
-      extends_ =
-          subtreeEnd < 0 &&
-          n > 0 &&
-          _pieceFixed[n - 1] == 0 &&
-          _pieceNode[n - 1] == node &&
-          offset == _pieceStart[n - 1] + _logical - _pieceLogical[n - 1];
-    } else {
-      // Os caracteres de uma expansão (`ß` → `SS`) num trecho só: o
-      // `offsetOf` dela cai no primeiro, e um intervalo não a corta.
-      extends_ =
-          subtreeEnd < 0 &&
-          n > 0 &&
-          _pieceFixed[n - 1] != 0 &&
-          _pieceEnd[n - 1] < 0 &&
-          _pieceNode[n - 1] == node &&
-          _pieceStart[n - 1] == offset;
+      // Sem [subtreeEnd], o cache guarda o teste de extensão do último
+      // trecho (não fixo, mesmo nó, próximo deslocamento): faltar nele é
+      // abrir trecho. Com [subtreeEnd] o trecho nunca estende e o cache
+      // cai. `dropTrailingLineFeed` também o derruba (e hoje nenhum
+      // chamador usa [source] depois dela).
+      if (subtreeEnd < 0) {
+        if (node == _extNode && offset == _extNext) {
+          _extNext++;
+          _logical++;
+          return;
+        }
+        _extNode = node;
+        _extNext = offset + 1;
+      } else {
+        _extNode = -1;
+      }
+      _addPiece(node, offset, 0, subtreeEnd);
+      _logical++;
+      return;
     }
-    if (!extends_) {
-      _pieceLogical.add(_logical);
-      _pieceNode.add(node);
-      _pieceStart.add(offset);
-      _pieceFixed.add(fixed ? 1 : 0);
-      _pieceEnd.add(subtreeEnd);
-    }
+    _extNode = -1;
+    final n = _pieceNode.length;
+    // Os caracteres de uma expansão (`ß` → `SS`) num trecho só: o
+    // `offsetOf` dela cai no primeiro, e um intervalo não a corta.
+    final extends_ =
+        subtreeEnd < 0 &&
+        n > 0 &&
+        _pieceFixed[n - 1] != 0 &&
+        _pieceEnd[n - 1] < 0 &&
+        _pieceNode[n - 1] == node &&
+        _pieceStart[n - 1] == offset;
+    if (!extends_) _addPiece(node, offset, 1, subtreeEnd);
     _logical++;
+  }
+
+  void _addPiece(int node, int offset, int fixed, int subtreeEnd) {
+    _pieceLogical.add(_logical);
+    _pieceNode.add(node);
+    _pieceStart.add(offset);
+    _pieceFixed.add(fixed);
+    _pieceEnd.add(subtreeEnd);
   }
 
   /// Tira um `\n` final (quebra forçada no fim do bloco não abre linha).
@@ -1072,6 +1103,7 @@ final class _TextSink {
       return;
     }
     _logical--;
+    _extNode = -1;
     final n = _pieceLogical.length;
     if (n > 0 && _pieceLogical[n - 1] == _logical) {
       _pieceLogical.removeLast();
@@ -1085,6 +1117,11 @@ final class _TextSink {
   /// A última unidade não vem do documento.
   void ignore() {
     if (track) _ignored.add(units.length - 1);
+  }
+
+  /// A unidade [index] não vem do documento.
+  void ignoreAt(int index) {
+    if (track) _ignored.add(index);
   }
 
   ParagraphSpec toSpec({
@@ -1529,11 +1566,12 @@ final class _Flow {
 
     if (units.isNotEmpty) {
       _flushPending();
+      final base = out.length;
+      out.unitsOf(units, spec);
       for (var u = 0; u < units.length; u++) {
-        out.unit(units[u], spec);
         final origin = origins[u];
         if (origin < 0 || node < 0) {
-          out.ignore();
+          out.ignoreAt(base + u);
         } else {
           out.source(node, origin >> 1, fixed: origin & 1 != 0);
         }
