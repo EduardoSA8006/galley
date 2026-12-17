@@ -12,7 +12,7 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
-import 'package:galley/src/features/container/data/crypto/sha1.dart';
+import 'package:galley/src/features/container/data/zip/crc32.dart';
 import 'package:galley/src/features/container/data/fonts/font_deobfuscator.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
@@ -201,9 +201,6 @@ void _expectSameStats(ChapterStats a, ChapterStats b) {
   expect(a.blocks, b.blocks);
   expect(a.hasNonTextContent, b.hasNonTextContent);
 }
-
-String _hex(List<int> bytes) =>
-    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 /// Texto dos segmentos de texto de [boxes] (de [tree]), com os espaços
 /// colapsados.
@@ -432,7 +429,14 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     });
     expect(await source.resource('OEBPS/fonts/f.otf'), contractFont);
     expect(await source.resource('OEBPS/nada.otf'), isNull);
-    expect(await source.digest('OEBPS/fonts/f.otf'), _hex(sha1(contractFont)));
+    // O digest vem do diretório central: o CRC dos bytes guardados
+    // (ofuscados) e o tamanho, sem ler a fonte.
+    final stored = deobfuscateIdpf(contractFont, _uuid);
+    expect(
+      await source.digest('OEBPS/fonts/f.otf'),
+      '${crc32(stored).toRadixString(16).padLeft(8, '0')}-'
+      '${contractFont.length}',
+    );
     expect(await source.digest('OEBPS/nada.otf'), isNull);
   });
 

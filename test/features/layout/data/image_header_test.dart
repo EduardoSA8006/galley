@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/data/image_header.dart';
 
 Uint8List _be32(int v) =>
@@ -279,6 +280,79 @@ void main() {
         );
       });
       expect(r['ch.xhtml'], isNull);
+    });
+  });
+
+  group('resolveImageSizesByPrefix', () {
+    /// JPEG de [total] bytes com o SOF0 de 7×9 depois de [padding] bytes de
+    /// comentário.
+    Uint8List jpeg(int padding, int total) {
+      final b = BytesBuilder()..add([0xFF, 0xD8]);
+      var left = padding;
+      while (left > 0) {
+        final n = left < 0xFFFD ? left : 0xFFFD;
+        b.add([0xFF, 0xFE, (n + 2) >> 8, (n + 2) & 0xFF, ...Uint8List(n)]);
+        left -= n;
+      }
+      b.add([0xFF, 0xC0, 0, 17, 8, 0, 9, 0, 7, 3, 1, 0x22, 0, 2, 0x11, 1]);
+      b.add([3, 0x11, 1, 0xFF, 0xDA]);
+      b.add(Uint8List(total - b.length));
+      return b.takeBytes();
+    }
+
+    Future<(Map<String, ImageSize?>, List<(String, int)>)> resolve(
+      Map<String, Uint8List> files,
+      List<String> paths,
+    ) async {
+      final calls = <(String, int)>[];
+      final r = await resolveImageSizesByPrefix(paths, (path, max) async {
+        calls.add((path, max));
+        final bytes = files[path];
+        if (bytes == null) return null;
+        return bytes.length <= max ? bytes : bytes.sublist(0, max);
+      });
+      return (r, calls);
+    }
+
+    test('pede 64 KiB; JPEG sem SOF nesse trecho pede até 1 MiB e dá o '
+        'mesmo que a leitura inteira', () async {
+      final files = {
+        'near.jpg': jpeg(100, 3 << 20),
+        'far.jpg': jpeg(300 * 1024, 3 << 20),
+        'none.jpg': jpeg(1100 * 1024, 3 << 20),
+        'a.png': _png(2, 3),
+      };
+      final paths = files.keys.toList();
+      final (r, calls) = await resolve(files, paths);
+      expect(r, await resolveImageSizes(paths, (p) async => files[p]));
+      expect(r, {
+        'near.jpg': const ImageSize(7, 9),
+        'far.jpg': const ImageSize(7, 9),
+        'none.jpg': null,
+        'a.png': const ImageSize(2, 3),
+      });
+      expect(calls, [
+        ('near.jpg', 64 * 1024),
+        ('far.jpg', 64 * 1024),
+        ('far.jpg', 1 << 20),
+        ('none.jpg', 64 * 1024),
+        ('none.jpg', 1 << 20),
+        ('a.png', 64 * 1024),
+      ]);
+    });
+
+    test('ausente, ilegível e GalleyException', () async {
+      final (r, _) = await resolve({}, ['x.png']);
+      expect(r, {'x.png': null});
+      expect(await resolveImageSizesByPrefix(['y'], (_, _) async => throw 1), {
+        'y': null,
+      });
+      await expectLater(
+        resolveImageSizesByPrefix([
+          'z',
+        ], (_, _) async => throw const BookClosedException()),
+        throwsA(isA<BookClosedException>()),
+      );
     });
   });
 }

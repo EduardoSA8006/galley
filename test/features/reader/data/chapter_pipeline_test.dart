@@ -3,6 +3,8 @@
 /// toque.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
@@ -108,6 +110,7 @@ void main() {
   });
 
   _textCacheTests();
+  _colorSchemeTests();
 }
 
 /// Coletor de diagnósticos dos testes do cache de texto.
@@ -308,6 +311,34 @@ void _textCacheTests() {
       expect(pipeline.debugNormalizations - before, 2);
     });
 
+    test('citações do mesmo lote (token): cada texto é normalizado uma vez '
+        'no lote, não uma vez por capítulo', () async {
+      final q = [
+        QuoteQuery(TextQuote('não existe', prefix: 'antes ', suffix: ' fim')),
+        QuoteQuery(TextQuote('acao', prefix: 'x ', suffix: ' y')),
+        QuoteQuery(TextQuote('ACAO COMECA')),
+      ];
+      final results = <String>[];
+      final first = debugQuoteNormalizations;
+      results.add('${(await pipeline.matchQuotes(0, q, token: 11)).matches}');
+      final perRequest = debugQuoteNormalizations - first;
+      expect(perRequest, greaterThan(0));
+      final before = debugQuoteNormalizations;
+      for (final spine in [1, 2, 0]) {
+        results.add(
+          '${(await pipeline.matchQuotes(spine, q, token: 11)).matches}',
+        );
+      }
+      expect(debugQuoteNormalizations - before, 0);
+      // Controle: um lote novo normaliza de novo, e os resultados são os
+      // mesmos.
+      final again = debugQuoteNormalizations;
+      final fresh = await pipeline.matchQuotes(0, q, token: 12);
+      expect(debugQuoteNormalizations - again, perRequest);
+      expect('${fresh.matches}', results.first);
+      expect(results.last, results.first);
+    });
+
     test('matchQuotes sem texto guardado monta o texto e oferece ao cache; '
         'casamento dobrado só quando não há estrito', () async {
       final builds = pipeline.debugTextBuilds;
@@ -453,6 +484,78 @@ void _textCacheTests() {
       }
     });
 
+    test('depois do stats(), cargas repetidas de um capítulo '
+        'chamado de volta não remontam o texto nem mudam a versão', () async {
+      // notas.xhtml chama cap1.xhtml de volta: o stats() sobe a versão das
+      // chamadas de cap1 depois de guardar o texto dele.
+      final notes = await notesEpub2SeparateFile();
+      final p = await open(notes.book);
+      try {
+        await drainStats(p, notes.book);
+        final builds = p.debugTextBuilds;
+        var known = 0;
+        final versions = <int>[];
+        final copies = <bool>[];
+        for (var k = 0; k < 4; k++) {
+          final r = await p.reading(0, knownReading: known);
+          versions.add(r.version);
+          copies.add(r.reading != null);
+          known = r.version;
+        }
+        // A primeira carga refaz os papéis (chamadas novas: o controle
+        // positivo); as outras reaproveitam o texto refeito.
+        expect(p.debugTextBuilds - builds, 1);
+        expect(versions.toSet(), hasLength(1));
+        expect(copies, [true, false, false, false]);
+      } finally {
+        await p.close();
+        await notes.book.close();
+      }
+    });
+
+    test('texto refeito com chamadas novas que não cabe no teto: o guardado '
+        'fica, e a busca o usa sem montar', () async {
+      // As notas vêm antes das chamadas: o texto delas é guardado sem os
+      // papéis e refeito maior quando o raiz o pede.
+      final notes = await notesBook({
+        'notas.xhtml':
+            '<h1>Notas</h1>'
+            '<p id="n1">1. Primeira nota. <a href="cap1.xhtml#r1">↩</a></p>'
+            '<p id="n2">2. Outra nota. <a href="cap1.xhtml#r2">↩</a></p>',
+        'cap1.xhtml':
+            '<h1>Capítulo 1</h1>'
+            '<p>Texto<sup><a href="notas.xhtml#n1" id="r1">1</a></sup> e '
+            'mais<sup><a href="notas.xhtml#n2" id="r2">2</a></sup>.</p>',
+      }, epub2: true);
+      try {
+        final free = await open(notes.book);
+        await drainStats(free, notes.book);
+        final cap = free.debugTextCacheBytes;
+        await free.reading(0);
+        // Controle: o texto refeito é mesmo maior que o guardado.
+        expect(free.debugTextCacheBytes, greaterThan(cap));
+        await free.close();
+
+        final p = await open(notes.book, textCacheBytes: cap);
+        await drainStats(p, notes.book);
+        expect((await p.reading(0)).reading, isNotNull);
+        expect(p.debugTextCacheBytes, cap);
+        final builds = p.debugTextBuilds;
+        final r = await p.search(
+          0,
+          'primeira',
+          const SearchOptions(),
+          limit: 10,
+          token: 1,
+        );
+        expect(r.matches, hasLength(1));
+        expect(p.debugTextBuilds, builds);
+        await p.close();
+      } finally {
+        await notes.book.close();
+      }
+    });
+
     test('restyle de fonte (I2): stats() de novo não monta texto e a busca '
         'seguinte não casa documento', () async {
       await drainStats(pipeline, book);
@@ -552,6 +655,160 @@ void _textCacheTests() {
           }
         },
       );
+    });
+  });
+}
+
+void _colorSchemeTests() {
+  group('procura de prefers-color-scheme na troca de esquema', () {
+    const dark = StyleEnvironment(
+      pageWidth: 448,
+      pageHeight: 624,
+      colorScheme: ColorScheme.dark,
+    );
+
+    /// O `restyle` só de esquema de um livro aberto em [b], e quantos
+    /// recursos a procura decodificou.
+    Future<(RestyleKind, int)> switchScheme(EpubBook b) async {
+      final p = await ChapterPipeline.start(
+        b,
+        preferences: const ReaderPreferences(),
+        environment: kLayoutTestEnvironment,
+        sink: const NullDiagnosticSink(),
+      );
+      try {
+        final before = debugSchemeDecodes;
+        final kind = await p.restyle(const ReaderPreferences(), dark);
+        return (kind, debugSchemeDecodes - before);
+      } finally {
+        await p.close();
+        await b.close();
+      }
+    }
+
+    Uint8List utf16(String text, {required bool littleEndian}) {
+      final out = <int>[
+        if (littleEndian) ...[0xFF, 0xFE] else ...[0xFE, 0xFF],
+      ];
+      for (final u in text.codeUnits) {
+        out.addAll(littleEndian ? [u & 0xFF, u >> 8] : [u >> 8, u & 0xFF]);
+      }
+      return Uint8List.fromList(out);
+    }
+
+    for (final (name, css, head, kind) in [
+      (
+        'na folha, em caixa mista',
+        '@media (Prefers-COLOR-Scheme: dark) { p { margin: 3em } }',
+        '',
+        RestyleKind.metrics,
+      ),
+      (
+        'num <style> do último capítulo',
+        '',
+        '<style>@media (prefers-color-scheme: dark) { p { margin: 3em } }'
+            '</style>',
+        RestyleKind.metrics,
+      ),
+      ('ausente (controle)', 'p{color:red}', '', RestyleKind.colorsOnly),
+    ]) {
+      test('UTF-8 ($name): ${kind.name}, sem decodificar', () async {
+        final b = await readerBook(
+          css: css,
+          extra: {
+            readerChapterPath(2): readerChapter(
+              '<p>${wordsForLines(2)}</p>',
+              head: head,
+            ),
+          },
+        );
+        final (got, decodes) = await switchScheme(b);
+        expect(got, kind);
+        expect(decodes, 0);
+      });
+    }
+
+    for (final littleEndian in [true, false]) {
+      for (final (cites, kind) in [
+        (true, RestyleKind.metrics),
+        (false, RestyleKind.colorsOnly),
+      ]) {
+        test('UTF-16 ${littleEndian ? 'LE' : 'BE'} com BOM '
+            '(${cites ? 'cita' : 'controle'}): decodifica e dá '
+            '${kind.name}', () async {
+          final doc = readerChapter(
+            '<p>${wordsForLines(2)}</p>',
+            head: cites
+                ? '<style>@media (prefers-color-scheme: dark) '
+                      '{ p { margin: 3em } }</style>'
+                : '',
+          ).replaceFirst('UTF-8', 'UTF-16');
+          final b = await readerBook(
+            extra: {
+              readerChapterPath(2): utf16(doc, littleEndian: littleEndian),
+            },
+          );
+          final (got, decodes) = await switchScheme(b);
+          expect(got, kind);
+          expect(decodes, 1);
+        });
+      }
+    }
+  });
+
+  group('citesColorScheme', () {
+    Uint8List bytes(String s) => Uint8List.fromList(s.codeUnits);
+
+    test('acha a agulha em qualquer caixa, no começo e no fim', () {
+      expect(citesColorScheme(bytes('prefers-color-scheme')), isTrue);
+      expect(citesColorScheme(bytes('@media (PREFERS-Color-sCHEME)')), isTrue);
+      expect(citesColorScheme(bytes('x { } prefers-color-scheme')), isTrue);
+      expect(citesColorScheme(bytes('ppprefers-color-scheme:dark')), isTrue);
+    });
+
+    test('ausente, cortada ou com outro byte no lugar do hífen', () {
+      expect(citesColorScheme(bytes('')), isFalse);
+      expect(citesColorScheme(bytes('prefers-color-schem')), isFalse);
+      expect(citesColorScheme(bytes('prefers-colour-scheme')), isFalse);
+      // 0x0D | 0x20 == 0x2D ('-'): o hífen compara exato.
+      expect(citesColorScheme(bytes('prefers\rcolor\rscheme')), isFalse);
+      expect(
+        citesColorScheme(bytes('prefers-color-scheme'.toUpperCase())),
+        isTrue,
+      );
+    });
+
+    test('UTF-8 com acentos em volta e Latin-1', () {
+      final utf8 = Uint8List.fromList([
+        ...'ação '.runes.expand((r) => r < 0x80 ? [r] : [0xC3, r - 0x40]),
+        ...'prefers-color-scheme'.codeUnits,
+      ]);
+      expect(citesColorScheme(utf8), isTrue);
+      expect(
+        citesColorScheme(
+          Uint8List.fromList([0xE7, ...bytes('Prefers-Color-Scheme')]),
+        ),
+        isTrue,
+      );
+    });
+
+    test('UTF-16 com BOM é decodificado (LE e BE); sem a agulha, falso', () {
+      Uint8List enc(String s, {required bool le}) => Uint8List.fromList([
+        if (le) ...[0xFF, 0xFE] else ...[0xFE, 0xFF],
+        for (final u in s.codeUnits)
+          ...(le ? [u & 0xFF, u >> 8] : [u >> 8, u & 0xFF]),
+      ]);
+      for (final le in [true, false]) {
+        expect(
+          citesColorScheme(enc('a { } Prefers-Color-Scheme', le: le)),
+          isTrue,
+        );
+        expect(
+          citesColorScheme(enc('ãé prefers-color-scheme', le: le)),
+          isTrue,
+        );
+        expect(citesColorScheme(enc('p { color: red }', le: le)), isFalse);
+      }
     });
   });
 }

@@ -11,6 +11,8 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/notes.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -21,6 +23,7 @@ import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
 
 import '../bench.dart';
+import '../corpus/epub_writer.dart';
 import '../corpus/handmade.dart';
 import 'document_suites.dart';
 import 'layout_suites.dart';
@@ -564,4 +567,274 @@ List<Bench> readingBenches() => <Bench>[
       return count;
     };
   }),
+  // As citações de um capítulo de 1 MiB com os normalizados prontos (o
+  // cache do worker quente): o custo é a varredura do `_findAll` (um
+  // passe por dobra para todas as citações) e o `_best` dos candidatos.
+  PreparedBench('reading/quotes-1m-500-mix', () async {
+    final chapter = largeStyledChapter(kReadingLargeBytes);
+    final tree = chapter.document.tree;
+    final text = buildReadingText(
+      0,
+      tree,
+      chapter.styled,
+      linkPass(tree, path: chapter.matched.path),
+    );
+    final normalized = [
+      for (final f in const [false, true])
+        normalizeForQuote(
+          text.text,
+          kFoldTable,
+          foldCase: f,
+          foldDiacritics: f,
+        ),
+    ];
+    final queries = _quoteQueries(text.text, kQuotesLargeCount);
+    return () {
+      final found = matchQuotes(
+        text,
+        (folded) => normalized[folded ? 1 : 0],
+        queries,
+        table: kFoldTable,
+      );
+      var sum = 0;
+      for (final m in found) {
+        if (m != null) sum += m.start.offset + m.score + m.ties;
+      }
+      return sum;
+    };
+  }),
+  // Um lote de [kQuotesBatchCount] citações de outro capítulo (nenhuma
+  // casa: os dois passes) pelo pipeline real, um pedido por capítulo de
+  // 8 KiB e um `token` por lote, como a re-ancoragem sem dica: o custo é
+  // normalizar as citações (texto, prefixo e sufixo).
+  PreparedBench('reading/quotes-8k-batch', () async {
+    final book = await EpubBook.fromBytes(
+      _quotesBook(kQuotesBatchChapters, 8 * 1024),
+    );
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: _env,
+      sink: const NullDiagnosticSink(),
+    );
+    final queries = _absentQuotes(kQuotesBatchCount);
+    // Texto e normalizados de cada capítulo no cache, fora da medição.
+    for (var i = 0; i < kQuotesBatchChapters; i++) {
+      await pipeline.matchQuotes(i, queries, token: 0);
+    }
+    var token = 0;
+    return () async {
+      token++;
+      var sum = 0;
+      for (var i = 0; i < kQuotesBatchChapters; i++) {
+        final r = await pipeline.matchQuotes(i, queries, token: token);
+        sum += r.matches.length - r.matches.nonNulls.length;
+      }
+      if (sum != kQuotesBatchCount * kQuotesBatchChapters) {
+        throw StateError('alguma citação casou: $sum');
+      }
+      return sum;
+    };
+  }),
+  // As dimensões de uma imagem grande pelo pipeline (o que a carga do
+  // capítulo faz): um JPEG de 2 MiB incompressível, deflate, com o SOF
+  // nos primeiros bytes.
+  PreparedBench('reading/image-sizes-large', () async {
+    final book = await EpubBook.fromBytes(
+      _resourcesBook({'OEBPS/big.jpg': _largeJpeg(2 << 20)}),
+    );
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: _env,
+      sink: const NullDiagnosticSink(),
+    );
+    return () async {
+      final size = (await pipeline.imageSizes(['OEBPS/big.jpg'])).values.single;
+      if (size == null) throw StateError('sem dimensões');
+      return size.width.toInt() * 10000 + size.height.toInt();
+    };
+  }),
+  // O digest de uma fonte de 1 MiB para o cache de fontes (pedido a cada
+  // abertura, mesmo com o cache quente).
+  PreparedBench('reading/font-digest-1mib', () async {
+    final font = Uint8List(1 << 20);
+    for (var i = 0; i < font.length; i++) {
+      font[i] = (i * 2654435761 >> 13) & 0xFF;
+    }
+    final book = await EpubBook.fromBytes(
+      _resourcesBook({'OEBPS/f.otf': font}),
+    );
+    final pipeline = await ChapterPipeline.start(
+      book,
+      preferences: ReaderPreferences.none,
+      environment: _env,
+      sink: const NullDiagnosticSink(),
+    );
+    return () async {
+      final digest = await pipeline.digest('OEBPS/f.otf');
+      if (digest == null) throw StateError('sem digest');
+      return digest.length;
+    };
+  }),
 ];
+
+/// Citações do `reading/quotes-1m-500-mix`.
+const int kQuotesLargeCount = 500;
+
+/// Citações e capítulos do `reading/quotes-8k-batch`.
+const int kQuotesBatchCount = 1000;
+
+/// Capítulos do `reading/quotes-8k-batch`.
+const int kQuotesBatchChapters = 3;
+
+/// [n] citações de 80 unidades de [text]: metade com contexto de
+/// [kAnchorContext] unidades de cada lado, 4 de cada 10 sem contexto e 1
+/// de cada 10 ausente (como o `mix` do `tool/anchor_costs.dart`).
+List<QuoteQuery> _quoteQueries(String text, int n) {
+  const exact = 80;
+  final span = text.length - exact - 2 * kAnchorContext;
+  return [
+    for (var i = 0; i < n; i++)
+      if (i % 10 == 9)
+        QuoteQuery(TextQuote('zqxw inexistente $i '.padRight(exact, 'zqxw')))
+      else
+        () {
+          final at = kAnchorContext + (i * 7919) % span;
+          final e = text.substring(at, at + exact);
+          return QuoteQuery(
+            i.isEven
+                ? TextQuote(
+                    e,
+                    prefix: text.substring(at - kAnchorContext, at),
+                    suffix: text.substring(
+                      at + exact,
+                      at + exact + kAnchorContext,
+                    ),
+                  )
+                : TextQuote(e),
+          );
+        }(),
+  ];
+}
+
+/// [n] citações de 80 unidades em letras pseudoaleatórias (de outro
+/// capítulo: não casam com o `_quotesBook`), com prefixo e sufixo
+/// distintos.
+List<QuoteQuery> _absentQuotes(int n) {
+  const exact = 80;
+  return [
+    for (var i = 0; i < n; i++)
+      () {
+        var x = i * 2654435761 + 12345;
+        final b = StringBuffer();
+        while (b.length < exact) {
+          x = (x * 1103515245 + 12345) & 0x7fffffff;
+          b.writeCharCode(0x61 + (x >> 16) % 26);
+          if ((x >> 8) % 6 == 0) b.write(' ');
+        }
+        final e = b.toString().substring(0, exact);
+        return QuoteQuery(
+          TextQuote(e, prefix: e.substring(0, 32), suffix: e.substring(48)),
+        );
+      }(),
+  ];
+}
+
+/// Livro de [chapters] capítulos de cerca de [chapterBytes] bytes de prosa
+/// ([kSyntheticProse]).
+Uint8List _quotesBook(int chapters, int chapterBytes) {
+  final out = BytesBuilder(copy: false);
+  final zip = ZipWriter(out.add)
+    ..addBytes('mimetype', ascii.encode('application/epub+zip'), deflate: false)
+    ..addBytes(
+      'META-INF/container.xml',
+      utf8.encode(containerXml('OEBPS/content.opf')),
+    )
+    ..addBytes(
+      'OEBPS/content.opf',
+      utf8.encode(
+        buildOpf(
+          version: '3.0',
+          title: 'Citações',
+          identifier: 'urn:galley:quotes',
+          language: 'pt-BR',
+          items: [
+            for (var i = 0; i < chapters; i++)
+              OpfItem('c$i', 'ch$i.xhtml', 'application/xhtml+xml'),
+          ],
+          spineIds: [for (var i = 0; i < chapters; i++) 'c$i'],
+        ),
+      ),
+    );
+  for (var i = 0; i < chapters; i++) {
+    final b = StringBuffer(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      '<html xmlns="http://www.w3.org/1999/xhtml" lang="pt-BR">'
+      '<head><title>c$i</title></head><body>',
+    );
+    var p = 0;
+    while (b.length < chapterBytes) {
+      b.write(
+        '<p>${kSyntheticProse[(i + p) % kSyntheticProse.length]} '
+        'Marco $i-${p++}.</p>',
+      );
+    }
+    b.write('</body></html>');
+    zip.addBytes('OEBPS/ch$i.xhtml', utf8.encode(b.toString()));
+  }
+  zip.finish();
+  return out.takeBytes();
+}
+
+/// JPEG de [total] bytes: SOI, SOF0 de 1600×1200 e dados pseudoaleatórios
+/// (incompressíveis).
+Uint8List _largeJpeg(int total) {
+  final b = Uint8List(total);
+  b.setAll(0, [
+    0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x04, 0xB0, 0x06, 0x40, 3, 1, 0x22, //
+    0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xDA,
+  ]);
+  var x = 12345;
+  for (var i = 23; i < total; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    b[i] = x >> 16;
+  }
+  return b;
+}
+
+/// Livro de um capítulo pequeno com os recursos [files] (fora do manifest:
+/// o pipeline os lê pelo caminho).
+Uint8List _resourcesBook(Map<String, Uint8List> files) {
+  final out = BytesBuilder(copy: false);
+  final zip = ZipWriter(out.add)
+    ..addBytes('mimetype', ascii.encode('application/epub+zip'), deflate: false)
+    ..addBytes(
+      'META-INF/container.xml',
+      utf8.encode(containerXml('OEBPS/content.opf')),
+    )
+    ..addBytes(
+      'OEBPS/content.opf',
+      utf8.encode(
+        buildOpf(
+          version: '3.0',
+          title: 'Recursos',
+          identifier: 'urn:galley:resources',
+          language: 'pt-BR',
+          items: [const OpfItem('c', 'c.xhtml', 'application/xhtml+xml')],
+          spineIds: ['c'],
+        ),
+      ),
+    )
+    ..addBytes(
+      'OEBPS/c.xhtml',
+      utf8.encode(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>'
+        '</head><body><p>c</p></body></html>',
+      ),
+    );
+  files.forEach(zip.addBytes);
+  zip.finish();
+  return out.takeBytes();
+}

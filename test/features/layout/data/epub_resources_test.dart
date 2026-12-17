@@ -130,4 +130,21 @@ void main() {
       throwsA(isA<BookClosedException>()),
     );
   });
+
+  test('resourcePrefix: fonte ofuscada sai desofuscada e cortada; '
+      'resourceStamp sem ler, null se ausente; fechado lança', () async {
+    final font = fixtureFontBytes(kRealFontFiles[kSerif]!);
+    final book = await _book(font);
+    const path = 'OEBPS/Fonts/serif.ttf';
+    expect(await book.resourcePrefix(path, 2000), font.sublist(0, 2000));
+    expect(await book.resourcePrefix(path, 1 << 30), font);
+    final stamp = book.resourceStamp(path)!;
+    expect(stamp.size, font.length);
+    expect(book.resourceStamp('OEBPS/nada.ttf'), isNull);
+    final prefix = resourcePrefixOver(book.resourcePrefix);
+    expect(await prefix('OEBPS/nada.png', 10), isNull);
+    await book.close();
+    expect(() => book.resourceStamp(path), throwsA(isA<BookClosedException>()));
+    await expectLater(prefix(path, 10), throwsA(isA<BookClosedException>()));
+  });
 }

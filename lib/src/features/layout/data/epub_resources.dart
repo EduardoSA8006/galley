@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/data/image_header.dart'
+    show ResourcePrefix;
 import 'package:galley/src/features/layout/domain/image_size.dart';
 
 /// [ResourceBytes] sobre [book]: usa `EpubBook.resource`, que **desofusca**
@@ -31,3 +33,17 @@ ResourceBytes resourceBytesOver(Future<Uint8List> Function(String path) read) =>
         return null;
       }
     };
+
+/// [ResourcePrefix] sobre [read] (ex.: `EpubBook.resourcePrefix`), com o
+/// mesmo tratamento de erro de [resourceBytesOver].
+ResourcePrefix resourcePrefixOver(
+  Future<Uint8List> Function(String path, int maxBytes) read,
+) => (path, maxBytes) async {
+  try {
+    return await read(path, maxBytes);
+  } on BookClosedException {
+    rethrow;
+  } on Exception {
+    return null;
+  }
+};

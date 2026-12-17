@@ -489,6 +489,53 @@ final class EpubBook {
     }
   }
 
+  /// The first [maxBytes] bytes of the resource at [path] (all of it when it
+  /// is not larger), without reading or inflating the rest; see
+  /// [ZipArchive.readPrefix] (the CRC-32 is only checked when the whole entry
+  /// is read). Obfuscated fonts are read whole, deobfuscated, then cut.
+  ///
+  /// Throws the same exceptions as [resource].
+  @internal
+  Future<Uint8List> resourcePrefix(String path, int maxBytes) async {
+    if (_closed) throw const BookClosedException();
+    try {
+      final entry =
+          _findEntry(_archive, path, _sink) ??
+          (throw ResourceNotFoundException(path));
+      final algorithm = _obfuscated[entry.name] ?? _obfuscated[path];
+      if (algorithm != null) {
+        final bytes = _deobfuscate(await _archive.read(entry), algorithm, path);
+        return bytes.length <= maxBytes
+            ? bytes
+            : Uint8List.sublistView(bytes, 0, maxBytes < 0 ? 0 : maxBytes);
+      }
+      return await _archive.readPrefix(entry, maxBytes);
+    } on GalleyException {
+      if (_closed) throw const BookClosedException();
+      rethrow;
+    } catch (e) {
+      if (_closed) throw const BookClosedException();
+      throw CorruptArchiveException('Falha ao ler "$path": $e');
+    }
+  }
+
+  /// The CRC-32 and uncompressed size of the zip entry of the resource at
+  /// [path] (found as [resource] finds it, without reporting a case
+  /// mismatch), from the central directory: no file I/O. `null` when the
+  /// entry does not exist. For an obfuscated font they are those of the
+  /// stored (obfuscated) bytes, which still tell contents apart. The values
+  /// are the declared ones, not checked against the data.
+  ///
+  /// Throws [BookClosedException] after [close].
+  @internal
+  ({int crc32, int size})? resourceStamp(String path) {
+    if (_closed) throw const BookClosedException();
+    final entry = _archive.entry(path) ?? _archive.entryIgnoringCase(path);
+    return entry == null
+        ? null
+        : (crc32: entry.crc32, size: entry.uncompressedSize);
+  }
+
   /// Reads the whole source (the complete `.epub`) without going through the
   /// zip.
   ///
