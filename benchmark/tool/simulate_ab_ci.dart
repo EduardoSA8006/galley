@@ -5,8 +5,10 @@
 // Modelo: 16 restos de alinhamento com efeito fixo por resto (log-normal,
 // dispersão `layout`), os mesmos 16 nos dois lados (cada lado começa num
 // resto sorteado); cada amostra tem ruído log-normal `noise`; o head é a base
-// vezes `ratio`. Compara o bootstrap estratificado comum (reamostra dentro de
-// cada grupo) com o de resíduos (`bootstrapMedianOfMediansRatio`) e mede:
+// vezes `ratio`. Compara o bootstrap estratificado comum da mediana das
+// medianas (reamostra dentro de cada grupo) com o de resíduos
+// (`bootstrapLayoutRatio`) para vários cortes da média aparada (0,5 =
+// mediana das medianas) e mede:
 // cobertura do IC de 95% (contém `ratio`), `regressed` falso com razão 1,05
 // (o IC inteiro acima de +5% quando a mudança é de 5%) e poder com 1,07 e
 // 1,10.
@@ -57,8 +59,18 @@ void main(List<String> args) {
   const resamples = 1000;
   const layout = 0.08;
   for (final noise in [0.03, 0.06]) {
-    for (final perVariant in [2, 4]) {
-      for (final method in ['estratificado', 'resíduos']) {
+    for (final perVariant in [2]) {
+      for (final method in [
+        'estratificado',
+        'resíduos 0,5',
+        'resíduos 0,375',
+        'resíduos 0,25',
+        'resíduos 0,125',
+        'resíduos 0',
+      ]) {
+        final trim = method == 'estratificado'
+            ? 0.5
+            : double.parse(method.split(' ').last.replaceAll(',', '.'));
         final line = StringBuffer(
           'ruído ${(noise * 100).round()}%, 16×$perVariant, $method:',
         );
@@ -85,11 +97,12 @@ void main(List<String> args) {
             final head = side(h0, ratio);
             final ci = method == 'estratificado'
                 ? _stratified(base, head, resamples)
-                : bootstrapMedianOfMediansRatio(
+                : bootstrapLayoutRatio(
                     base,
                     head,
                     resamples: resamples,
                     seed: t,
+                    trim: trim,
                   );
             if (ci.lower <= ratio && ratio <= ci.upper) covered++;
             if (decideAb(ci) == AbVerdict.regressed) regressed++;

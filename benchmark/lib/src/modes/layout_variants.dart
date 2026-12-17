@@ -9,7 +9,8 @@
 ///
 /// Todas as variantes têm o mesmo programa de enchimento (mesmas classes,
 /// mesmos métodos, mesmo grafo de chamadas), que nunca roda; muda apenas o
-/// tamanho do corpo de um método, que o AOT põe no início do código. Assim a
+/// tamanho do corpo do método de enchimento que o AOT põe no início do
+/// código (achado com `nm` na variante 0; ver [layoutPaddingSource]). Assim a
 /// ordem do código não muda, e todas as outras funções deslocam exatamente
 /// [layoutPadStepBytes] × `v` bytes na variante `v`. O AOT alinha cada
 /// função a 4 bytes; com 12 bytes por passo (3 × 4, ímpar em unidades de 4),
@@ -40,9 +41,6 @@ const List<int> kAbLayoutVariants = [
 /// 3.13): `imul` + `and` com imediatos de 32 bits. Conferido a cada `ab` por
 /// [checkLayoutShifts] e pelo teste lento de `layout_variants_test.dart`.
 const int layoutPadStepBytes = 12;
-
-/// Nome, no ELF de símbolos, do método cujo corpo cresce com a variante.
-const String layoutPadSymbol = 'GalleyLayoutPad0.fillRange';
 
 /// Funções quentes conhecidas que [checkLayoutShifts] exige deslocadas em
 /// `12 × v` (as que existirem no executável): o laço do `search-rare`, e
@@ -79,15 +77,59 @@ String layoutPadPath(int variant) =>
 String layoutEntryPath(int variant) =>
     'benchmark/bin/bench_runner_layout_$variant.dart';
 
+/// Métodos de enchimento de cada classe: nome, assinatura e fim do corpo.
+const List<(String, String, String)> _padMethods = [
+  ('fillRange', 'void fillRange(int start, int end, [int? fill])', 'x = a;'),
+  (
+    'indexWhere',
+    'int indexWhere(bool Function(int) test, [int start = 0])',
+    'return a;',
+  ),
+  (
+    'lastIndexWhere',
+    'int lastIndexWhere(bool Function(int) test, [int? start])',
+    'return a;',
+  ),
+  ('insertAll', 'void insertAll(int index, Iterable<int> iterable)', 'x = a;'),
+  ('setAll', 'void setAll(int index, Iterable<int> iterable)', 'x = a;'),
+  ('addAll', 'void addAll(Iterable<int> iterable)', 'x = a;'),
+  (
+    'setRange',
+    'void setRange(int start, int end, Iterable<int> iterable, '
+        '[int skipCount = 0])',
+    'x = a;',
+  ),
+  ('removeRange', 'void removeRange(int start, int end)', 'x = a;'),
+  (
+    'replaceRange',
+    'void replaceRange(int start, int end, Iterable<int> newContents)',
+    'x = a;',
+  ),
+  ('current', 'int get current', 'return a;'),
+  ('compareTo', 'int compareTo(Object other)', 'return a;'),
+  ('hashCode', 'int get hashCode', 'return a;'),
+  ('toString', 'String toString()', r"return '$a';"),
+];
+
+/// Nomes dos métodos de enchimento (os candidatos a crescer).
+final List<String> layoutPadMethods = [for (final m in _padMethods) m.$1];
+
+/// Método que cresce por padrão (o `ab` troca pelo que o AOT põe em
+/// primeiro; ver [firstLayoutPad]).
+const String defaultLayoutGrow = 'GalleyLayoutPad0.fillRange';
+
 /// Biblioteca Dart determinística do enchimento da [variant].
 ///
 /// Duas classes, `GalleyLayoutPad0` e `GalleyLayoutPad1`, estendem
 /// `NativeFieldWrapperClass1` com `ListMixin<int>` e implementam
-/// `Iterator<int>` e `Comparable<Object>`. Os métodos sobrescritos
-/// (`fillRange`, `current`, `compareTo`, `hashCode`, `toString`) são
-/// `vm:never-inline` e fazem passos de aritmética sobre um campo mutável
-/// (que o compilador não pode dobrar). Só o `fillRange` de
-/// `GalleyLayoutPad0` muda entre variantes: `1 + variant` passos.
+/// `Iterator<int>` e `Comparable<Object>`. Sobrescrevem os
+/// [layoutPadMethods] (`fillRange`, `addAll`, `insertAll` e outros de `List`,
+/// `current`, `compareTo`, `hashCode`, `toString`), todos
+/// `vm:never-inline`, sem chamadas, com passos de aritmética sobre um campo
+/// mutável (que o compilador não pode dobrar). Só o método [grow]
+/// (`GalleyLayoutPad<i>.<método>`) muda entre variantes: `1 + variant`
+/// passos; os outros têm um. Na variante 0 todos têm um, então o programa é
+/// o mesmo seja qual for [grow].
 ///
 /// Por que assim: o AOT dispõe o código na ordem em que o serializador o
 /// encontra, a partir das entradas da tabela de despacho, da última para a
@@ -95,20 +137,28 @@ String layoutEntryPath(int variant) =>
 /// ids são renumerados por busca em profundidade na hierarquia, e uma
 /// subclasse recebe o id logo depois da superclasse; os de
 /// `NativeFieldWrapperClass1` estão entre os mais altos do programa, e as
-/// linhas dos métodos de `List` (como `fillRange`) ficam no fim da tabela.
-/// Com as duas coisas, a entrada do `fillRange` do enchimento é a última e o
-/// método cai em primeiro no código: todas as outras funções deslocam
-/// (conferido com `nm` na base e no head do #77 e na `main`). Uma classe
-/// comum com `Iterator.current` deixava ~350 funções do SDK paradas antes
-/// do enchimento, quentes em vários benchmarks (`Uint8List.fromList`,
-/// `_Utf8Decoder.decode16`); estender `Duration` ou `DateTime` resolvia num
-/// programa e não noutro.
+/// linhas dos métodos de `List` ficam no fim da tabela. Qual linha fica por
+/// último muda com a versão do Dart e com o programa (`fillRange`, `addAll`,
+/// `setAll`, `current`...), então a classe sobrescreve vários, e o `ab`
+/// compila a variante 0,
+/// acha com `nm` qual método de enchimento é a primeira função do código
+/// ([firstLayoutPad]) e faz esse crescer nas outras variantes. Com uma
+/// classe comum com `Iterator.current`, ~350 funções do SDK ficavam paradas
+/// antes do enchimento, quentes em vários benchmarks
+/// (`Uint8List.fromList`, `_Utf8Decoder.decode16`).
 ///
-/// Lança [ArgumentError] se [variant] < 0.
-String layoutPaddingSource(int variant) {
+/// Lança [ArgumentError] se [variant] < 0 ou se [grow] não é um método de
+/// enchimento.
+String layoutPaddingSource(int variant, {String grow = defaultLayoutGrow}) {
   if (variant < 0) {
     throw ArgumentError.value(variant, 'variant', 'deve ser ≥ 0');
   }
+  final match = RegExp(r'^GalleyLayoutPad([01])\.(\w+)$').firstMatch(grow);
+  if (match == null || !layoutPadMethods.contains(match[2])) {
+    throw ArgumentError.value(grow, 'grow', 'não é um método de enchimento');
+  }
+  final growClass = int.parse(match[1]!);
+  final growMethod = match[2]!;
   final b = StringBuffer()
     ..writeln('// Gerado pelo modo ab (layout_variants.dart). Não editar.')
     ..writeln('// Enchimento da variante $variant de deslocamento de código.')
@@ -118,17 +168,6 @@ String layoutPaddingSource(int variant) {
     ..writeln("import 'dart:collection';")
     ..writeln("import 'dart:nativewrappers';")
     ..writeln();
-  // Corpo de um método de enchimento: `steps` passos com imediatos de 32
-  // bits (mesmo tamanho por passo), sobre o campo mutável `x`.
-  void body(int i, int k, int steps) {
-    b.writeln('    var a = x ^ ${0x10000000 + 7919 * (i + 1) + k};');
-    for (var s = 0; s < steps; s++) {
-      b.writeln(
-        '    a = (a * ${0x10001 + 2 * i + 2 * k + 2 * s}) & 0x7fffffff;',
-      );
-    }
-  }
-
   for (var i = 0; i < 2; i++) {
     final name = 'GalleyLayoutPad$i';
     b
@@ -155,29 +194,23 @@ String layoutPaddingSource(int variant) {
       ..writeln()
       ..writeln('  @override')
       ..writeln('  bool moveNext() => ++x < 3;')
-      ..writeln()
-      ..writeln('  @override')
-      ..writeln("  @pragma('vm:never-inline')")
-      ..writeln('  void fillRange(int start, int end, [int? fill]) {');
-    // Só este corpo muda entre variantes.
-    body(i, 1, i == 0 ? 1 + variant : 1);
-    b
-      ..writeln('    x = a;')
-      ..writeln('  }')
       ..writeln();
-    for (final (k, signature, result) in [
-      (0, 'int get current', 'a'),
-      (2, 'int compareTo(Object other)', 'a'),
-      (3, 'int get hashCode', 'a'),
-      (4, 'String toString()', r"'$a'"),
-    ]) {
+    for (var k = 0; k < _padMethods.length; k++) {
+      final (method, signature, end) = _padMethods[k];
+      final steps = i == growClass && method == growMethod ? 1 + variant : 1;
       b
         ..writeln('  @override')
         ..writeln("  @pragma('vm:never-inline')")
-        ..writeln('  $signature {');
-      body(i, k, 1);
+        ..writeln('  $signature {')
+        ..writeln('    var a = x ^ ${0x10000000 + 7919 * (i + 1) + k};');
+      // Imediatos de 32 bits em todos os passos: mesmo tamanho por passo.
+      for (var s = 0; s < steps; s++) {
+        b.writeln(
+          '    a = (a * ${0x10001 + 2 * i + 2 * k + 2 * s}) & 0x7fffffff;',
+        );
+      }
       b
-        ..writeln('    return $result;')
+        ..writeln('    $end')
         ..writeln('  }')
         ..writeln();
     }
@@ -197,14 +230,42 @@ String layoutPaddingSource(int variant) {
     ..writeln('    while (it.moveNext()) {')
     ..writeln('      sum += it.current;')
     ..writeln('    }')
-    ..writeln('    final list = p as List<int>;')
-    ..writeln('    list.fillRange(0, 1, sum);')
-    ..writeln('    sum += list[0] + (p as Comparable<Object>).compareTo(p);')
+    ..writeln('    final l = p as List<int>;')
+    ..writeln('    l.fillRange(0, 1, sum);')
+    ..writeln(
+      '    sum += l.indexWhere((e) => e > 0) + l.lastIndexWhere((e) => e > 0);',
+    )
+    ..writeln('    l.insertAll(0, l);')
+    ..writeln('    l.setAll(0, l);')
+    ..writeln('    l.addAll(l);')
+    ..writeln('    l.setRange(0, 1, l);')
+    ..writeln('    l.removeRange(0, 1);')
+    ..writeln('    l.replaceRange(0, 1, l);')
+    ..writeln('    sum += l[0] + (p as Comparable<Object>).compareTo(p);')
     ..writeln('    sum += p.hashCode + p.toString().length;')
     ..writeln('  }')
     ..writeln('  return sum;')
     ..writeln('}');
   return b.toString();
+}
+
+/// O método de enchimento que é a primeira função do código, nos símbolos
+/// [symbols] ([parseCodeSymbols]) da variante 0, ou `null` se a primeira
+/// função (fora o cabeçalho `_kDartSnapshotText`) não é do enchimento.
+String? firstLayoutPad(Map<String, int> symbols) {
+  String? first;
+  int? at;
+  for (final e in symbols.entries) {
+    if (e.key == '_kDartSnapshotText') continue;
+    if (at == null || e.value < at) {
+      at = e.value;
+      first = e.key;
+    }
+  }
+  final match = first == null
+      ? null
+      : RegExp(r'^GalleyLayoutPad[01]\.(\w+)$').firstMatch(first);
+  return match != null && layoutPadMethods.contains(match[1]) ? first : null;
 }
 
 /// Ponto de entrada da [variant]: importa o enchimento e chama
@@ -255,6 +316,7 @@ typedef LayoutShiftCheck = ({
   int shifted,
   int total,
   List<String> hot,
+  List<String> missing,
 });
 
 /// Confere, com os símbolos de cada variante ([byVariant], índice =
@@ -273,6 +335,10 @@ LayoutShiftCheck checkLayoutShifts(
     for (final h in hot)
       if (s0.containsKey(h)) h,
   ];
+  final missing = [
+    for (final h in hot)
+      if (!s0.containsKey(h)) h,
+  ];
   var worstShifted = 0;
   var worstTotal = 0;
   double? worstFraction;
@@ -289,6 +355,7 @@ LayoutShiftCheck checkLayoutShifts(
           shifted: 0,
           total: 0,
           hot: present,
+          missing: missing,
         );
       }
     }
@@ -318,6 +385,7 @@ LayoutShiftCheck checkLayoutShifts(
         shifted: shifted,
         total: total,
         hot: present,
+        missing: missing,
       );
     }
     if (worstFraction == null || fraction > worstFraction) {
@@ -331,5 +399,6 @@ LayoutShiftCheck checkLayoutShifts(
     shifted: worstShifted,
     total: worstTotal,
     hot: present,
+    missing: missing,
   );
 }

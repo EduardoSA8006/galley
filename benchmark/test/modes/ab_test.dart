@@ -210,8 +210,10 @@ void main() {
         },
       );
       expect(r.rows.single.verdict, isNot(AbVerdict.regressed));
-      expect(r.rows.single.base, closeTo(100, 1e-9));
-      expect(r.rows.single.head, closeTo(100, 1e-9));
+      // Mesmos layouts nos dois lados: mesma média aparada (com 4 grupos, o
+      // corte de 12,5% não tira nenhum), razão 1.
+      expect(r.rows.single.base, closeTo(102, 1e-9));
+      expect(r.rows.single.head, closeTo(102, 1e-9));
     });
     test('regressão em todas as variantes reprova', () {
       final r = evaluateAb(
@@ -248,8 +250,8 @@ void main() {
       expect(
         md,
         contains(
-          '4 deslocamentos de código, os mesmos nos dois lados; mediana das '
-          'medianas por deslocamento',
+          '4 deslocamentos de código, os mesmos nos dois lados; média aparada '
+          '(12,5% de cada ponta) das medianas por deslocamento',
         ),
       );
       expect(

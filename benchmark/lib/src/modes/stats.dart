@@ -86,7 +86,32 @@ double medianOfMedians(List<List<double>> groups) {
   return median([for (final g in groups) median(g)]);
 }
 
-/// Razão `medianOfMedians(head) / medianOfMedians(base)` com intervalo por
+/// Fração aparada de cada ponta na [layoutCenter] do modo `ab`, escolhida
+/// pela simulação de `tool/simulate_ab_ci.dart` (ver o README).
+const double kLayoutTrim = 0.125;
+
+/// Centro de um lado com vários deslocamentos de código: a média aparada das
+/// medianas de cada grupo de [groups], tirando `floor(trim × n)` grupos de
+/// cada ponta. Com [trim] ≥ 0,5 é a mediana das medianas
+/// ([medianOfMedians]). Como base e head passam pelos mesmos alinhamentos, a
+/// média dos grupos cancela o efeito do layout tanto quanto a mediana, e
+/// varia menos com o ruído; o corte protege de um grupo estragado.
+///
+/// Lança [ArgumentError] se não houver grupo, se algum for vazio ou se
+/// [trim] < 0.
+double layoutCenter(List<List<double>> groups, {double trim = kLayoutTrim}) {
+  if (trim < 0) throw ArgumentError.value(trim, 'trim', 'deve ser ≥ 0');
+  if (trim >= 0.5) return medianOfMedians(groups);
+  if (groups.isEmpty) {
+    throw ArgumentError.value(groups, 'groups', 'sem grupos');
+  }
+  final centers = [for (final g in groups) median(g)]..sort();
+  final cut = (trim * centers.length).floor();
+  final kept = centers.sublist(cut, centers.length - cut);
+  return kept.reduce((a, b) => a + b) / kept.length;
+}
+
+/// Razão `layoutCenter(head) / layoutCenter(base)` (com [trim]) e intervalo por
 /// percentis de um bootstrap **de resíduos**, estratificado por grupo
 /// (deslocamento de código).
 ///
@@ -95,7 +120,7 @@ double medianOfMedians(List<List<double>> groups) {
 /// conjunto só, corrigido por `sqrt(n / (n − 1))` (o resíduo em torno da
 /// média do grupo é menor que o ruído). Em cada um dos [resamples] sorteios,
 /// cada amostra de cada grupo vira `centro + resíduo sorteado` do seu lado,
-/// e a razão das medianas das medianas é registrada. O intervalo cobre
+/// e a razão dos centros ([layoutCenter]) é registrada. O intervalo cobre
 /// [confidence].
 ///
 /// Por quê: com 2 amostras por grupo (o `ab` com 16 deslocamentos),
@@ -110,12 +135,13 @@ double medianOfMedians(List<List<double>> groups) {
 /// Determinístico para uma mesma [seed]. Lança [ArgumentError] se algum lado
 /// não tiver grupo, se algum grupo for vazio ou não positivo, se
 /// [resamples] < 1 ou se [confidence] não estiver em (0, 1).
-RatioInterval bootstrapMedianOfMediansRatio(
+RatioInterval bootstrapLayoutRatio(
   List<List<double>> base,
   List<List<double>> head, {
   int resamples = 10000,
   double confidence = 0.95,
   int seed = 42,
+  double trim = kLayoutTrim,
 }) {
   if (base.isEmpty || head.isEmpty) {
     throw ArgumentError('base e head precisam de ao menos um grupo');
@@ -133,8 +159,8 @@ RatioInterval bootstrapMedianOfMediansRatio(
     throw ArgumentError.value(confidence, 'confidence', 'deve estar em (0, 1)');
   }
   final rng = Random(seed);
-  final bs = _ResidualSide(base);
-  final hs = _ResidualSide(head);
+  final bs = _ResidualSide(base, trim);
+  final hs = _ResidualSide(head, trim);
   final ratios = List<double>.filled(resamples, 0);
   for (var i = 0; i < resamples; i++) {
     ratios[i] = hs.resample(rng) / bs.resample(rng);
@@ -145,15 +171,15 @@ RatioInterval bootstrapMedianOfMediansRatio(
   final hi = (((1 - tail) * resamples).ceil() - 1).clamp(0, resamples - 1);
   return (
     lower: ratios[lo],
-    point: medianOfMedians(head) / medianOfMedians(base),
+    point: layoutCenter(head, trim: trim) / layoutCenter(base, trim: trim),
     upper: ratios[hi],
   );
 }
 
-/// Um lado do [bootstrapMedianOfMediansRatio]: centros (média dos logs) por
+/// Um lado do [bootstrapLayoutRatio]: centros (média dos logs) por
 /// grupo e resíduos de todos os grupos juntos.
 final class _ResidualSide {
-  _ResidualSide(List<List<double>> groups)
+  _ResidualSide(List<List<double>> groups, this.trim)
     : sizes = [for (final g in groups) g.length],
       centers = [
         for (final g in groups) g.map(log).reduce((a, b) => a + b) / g.length,
@@ -169,12 +195,13 @@ final class _ResidualSide {
     scratch = [for (final n in sizes) List<double>.filled(n, 0)];
   }
 
+  final double trim;
   final List<int> sizes;
   final List<double> centers;
   final List<double> residuals = [];
   late final List<List<double>> scratch;
 
-  /// Mediana das medianas de um sorteio.
+  /// Centro ([layoutCenter]) de um sorteio.
   double resample(Random rng) {
     for (var k = 0; k < sizes.length; k++) {
       final dst = scratch[k];
@@ -185,7 +212,7 @@ final class _ResidualSide {
         dst[j] = exp(centers[k] + r);
       }
     }
-    return medianOfMedians(scratch);
+    return layoutCenter(scratch, trim: trim);
   }
 }
 

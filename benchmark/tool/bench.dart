@@ -28,7 +28,7 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   das medianas. Os dois lados são compilados nos mesmos
 ///   `--layout-variants` deslocamentos de código (padrão 16, os restos
 ///   módulo 64, máximo 16; a rodada i usa o deslocamento i mod n) e a razão
-///   é a das medianas das medianas por deslocamento, com bootstrap de
+///   é a das médias aparadas das medianas por deslocamento, com bootstrap de
 ///   resíduos; `--layout-variants 1` é o gate antigo. O `ab` confere com
 ///   `nm` que todo o código desloca e falha (70) se não. `--rounds` precisa
 ///   ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`.

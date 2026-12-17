@@ -140,14 +140,38 @@ void main() {
     });
   });
 
-  group('bootstrapMedianOfMediansRatio', () {
+  group('layoutCenter', () {
+    test('média aparada das medianas, 25% de cada ponta', () {
+      final groups = [
+        for (final m in [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 100.0]) [m, m],
+      ];
+      // Tira 2 de cada ponta: média de 3, 4, 5 e 6.
+      expect(layoutCenter(groups, trim: 0.25), 4.5);
+      // Padrão (12,5%): tira 1 de cada ponta, média de 2 a 7.
+      expect(kLayoutTrim, 0.125);
+      expect(layoutCenter(groups), 4.5);
+      expect(layoutCenter(groups, trim: 0), closeTo(128 / 8, 1e-12));
+      expect(layoutCenter(groups, trim: 0.5), medianOfMedians(groups));
+    });
+    test('corte negativo ou sem grupos lança ArgumentError', () {
+      expect(() => layoutCenter([], trim: 0.25), throwsArgumentError);
+      expect(
+        () => layoutCenter([
+          [1.0],
+        ], trim: -0.1),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('bootstrapLayoutRatio', () {
     /// Quatro variantes com as medianas [means], 5 amostras cada, ruído ±0,5.
     List<List<double>> variants(List<double> means) => [
       for (final m in means) [for (var i = -2; i <= 2; i++) m + i * 0.25],
     ];
 
     test('layout trocado entre os lados (caso do SP4) não reprova', () {
-      final ci = bootstrapMedianOfMediansRatio(
+      final ci = bootstrapLayoutRatio(
         variants([100, 100, 100, 108]),
         variants([108, 100, 100, 100]),
       );
@@ -155,7 +179,7 @@ void main() {
       expect(ci.point, closeTo(1.0, 1e-12));
     });
     test('regressão em todas as variantes reprova', () {
-      final ci = bootstrapMedianOfMediansRatio(
+      final ci = bootstrapLayoutRatio(
         variants([100, 100, 100, 100]),
         variants([108, 108, 108, 108]),
       );
@@ -165,8 +189,8 @@ void main() {
     test('mesma seed dá o mesmo IC', () {
       final base = variants([100, 101, 99, 104]);
       final head = variants([103, 100, 102, 101]);
-      final a = bootstrapMedianOfMediansRatio(base, head);
-      final b = bootstrapMedianOfMediansRatio(base, head);
+      final a = bootstrapLayoutRatio(base, head);
+      final b = bootstrapLayoutRatio(base, head);
       expect((a.lower, a.point, a.upper), (b.lower, b.point, b.upper));
       expect(a.lower, lessThanOrEqualTo(a.point));
       expect(a.upper, greaterThanOrEqualTo(a.point));
@@ -182,7 +206,7 @@ void main() {
         for (var v = 0; v < 16; v++)
           [centers[(v + 5) % 16] * 0.99, centers[(v + 5) % 16] * 1.01],
       ];
-      final ci = bootstrapMedianOfMediansRatio(base, head);
+      final ci = bootstrapLayoutRatio(base, head);
       expect(ci.point, closeTo(1, 1e-12));
       expect(ci.lower, lessThan(1));
       expect(ci.upper, greaterThan(1));
@@ -191,7 +215,7 @@ void main() {
     });
     test('amostra não positiva lança ArgumentError', () {
       expect(
-        () => bootstrapMedianOfMediansRatio([
+        () => bootstrapLayoutRatio([
           [0.0, 1.0],
         ], variants([1])),
         throwsArgumentError,
@@ -199,15 +223,11 @@ void main() {
     });
     test('grupos vazios ou parâmetros inválidos lançam ArgumentError', () {
       expect(
-        () => bootstrapMedianOfMediansRatio([], variants([1])),
+        () => bootstrapLayoutRatio([], variants([1])),
         throwsArgumentError,
       );
       expect(
-        () => bootstrapMedianOfMediansRatio(
-          variants([1]),
-          variants([1]),
-          resamples: 0,
-        ),
+        () => bootstrapLayoutRatio(variants([1]), variants([1]), resamples: 0),
         throwsArgumentError,
       );
     });

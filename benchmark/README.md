@@ -219,49 +219,62 @@ código de estilo) pode mover o código quente do container e reprovar o gate
 sem regressão. Por isso o `ab` mede base e head nos **mesmos 16
 deslocamentos de código**, que cobrem os 16 restos módulo 64 (linha de
 cache) do endereço das funções (`kAbLayoutVariants`, em
-`lib/src/modes/layout_variants.dart`), e compara pela mediana das medianas:
+`lib/src/modes/layout_variants.dart`), e compara pela média aparada das
+medianas:
 
 - **Variantes.** A variante `v` (0 a 15) escreve, no checkout temporário,
   `benchmark/lib/src/_layout_pad_<v>.dart` e um ponto de entrada
   `benchmark/bin/bench_runner_layout_<v>.dart` que importa o enchimento e
   chama `runner.main(args)`. O enchimento são duas classes que estendem
   `NativeFieldWrapperClass1` com `ListMixin<int>` (e implementam
-  `Iterator<int>` e `Comparable<Object>`), com métodos `vm:never-inline`; o
-  `fillRange` de `GalleyLayoutPad0` tem `1 + v` passos de aritmética
-  (`imul` + `and`, **12 bytes** por passo em x64). Só esse tamanho muda
-  entre variantes. O
-  enchimento só rodaria com `--galley-layout-pad-never`, que ninguém passa:
-  o compilador não pode provar que é morto e o mantém no executável.
+  `Iterator<int>` e `Comparable<Object>`) e sobrescrevem 13 métodos
+  (`fillRange`, `addAll`, `insertAll` e outros de `List`, `current`,
+  `compareTo`, `hashCode`, `toString`), `vm:never-inline` e sem chamadas.
+  Um só deles cresce: `1 + v` passos de aritmética (`imul` + `and`, **12
+  bytes** por passo em x64); os outros têm um passo. O enchimento só
+  rodaria com `--galley-layout-pad-never`, que ninguém passa: o compilador
+  não pode provar que é morto e o mantém no executável.
+- **Qual método cresce.** O `ab` compila primeiro a variante 0 (em que
+  todos têm um passo), acha com `nm` qual método de enchimento é a primeira
+  função do código (`firstLayoutPad`) e faz esse crescer nas outras 15. Se
+  a primeira função não for do enchimento, falha (70). A escolha muda com o
+  Dart e com o programa: `fillRange` no 3.13.4 (CI) na `main`; no 3.14.0
+  (Flutter 3.50.1), `addAll` na `main`, `current` na base do #77 e `setAll`
+  no head. Base e head escolhem cada um o seu, o que não importa: em cada
+  lado todo o código desloca `12 × v`. Compilar a variante 0 antes das
+  outras custa uma compilação a mais de espera por lado. Com o 3.14.0, o
+  `ab` do par do #77 registrou 7.029 de 7.029 funções deslocando na base e
+  7.043 de 7.043 no head.
 - **Por que cobre os restos módulo 64.** O AOT alinha cada função a 4 bytes
   (`kBarePayloadAlignment`); 12 bytes são 3 unidades de 4, ímpar, então
   `12 × v mod 64` para v = 0…15 passa pelos 16 restos. Como o esqueleto do
   enchimento é o mesmo em todas as variantes, a ordem do código não muda, e
   o enchimento é a primeira função do código: **todas as outras** deslocam
   exatamente `12 × v` bytes (só o cabeçalho `_kDartSnapshotText` e o próprio
-  `GalleyLayoutPad0.fillRange` ficam parados).
-- **Por que `NativeFieldWrapperClass1` e `ListMixin`.** O AOT dispõe o
-  código na ordem em que o serializador o encontra, a partir das entradas
-  da tabela de despacho, da última para a primeira (pilha); o índice de uma
-  entrada é o deslocamento da linha do seletor mais o id da classe. Os ids
-  são renumerados por busca em profundidade na hierarquia, e uma subclasse
-  recebe o id logo depois da superclasse; os de `NativeFieldWrapperClass1`
-  estão entre os mais altos do programa, e as linhas dos métodos de `List`
-  (como `fillRange`) ficam no fim da tabela. Com as duas coisas, a entrada
-  do `fillRange` do enchimento é a última e o método cai em primeiro no
-  código, na base e no head do #77 e na `main` (conferido com `nm`). Com uma
-  classe comum que só implementava `Iterator<int>` (a primeira versão deste
-  desenho), o enchimento caía depois de ~350 funções do SDK que nunca
-  deslocavam, e elas são quentes: `Uint8List.fromList` (88% do tempo do
-  `container/deobfuscate-idpf`), `_Utf8Decoder.decode16` (~30% do
-  `document/build-large-1mib`), `decode8`, `ListIterator.moveNext`. Os
-  restos delas mudavam entre base e head (no par do #77, `fromList` 8→12,
-  `decode16` 28→12), o mesmo modo de falha do #77. Outras tentativas
-  deixavam de 300 a 2.500 funções paradas (seletor próprio,
-  `Comparable.compareTo`, `ListBase.fillRange` numa classe comum, 64 ou 512
-  classes de enchimento) ou só funcionavam num programa (subclasse de
-  `Duration` ou `DateTime`: o enchimento era o primeiro na `main` e ficava
-  atrás de 341 funções no head do #77). Como isso depende de detalhes do
-  AOT, o `ab` confere a cada execução (abaixo).
+  método que cresce ficam parados).
+- **Por que `NativeFieldWrapperClass1`, `ListMixin` e vários métodos.** O
+  AOT dispõe o código na ordem em que o serializador o encontra, a partir
+  das entradas da tabela de despacho, da última para a primeira (pilha); o
+  índice de uma entrada é o deslocamento da linha do seletor mais o id da
+  classe. Os ids são renumerados por busca em profundidade na hierarquia, e
+  uma subclasse recebe o id logo depois da superclasse; os de
+  `NativeFieldWrapperClass1` estão entre os mais altos do programa, e as
+  linhas dos métodos de `List` ficam no fim da tabela. Qual dessas linhas é
+  a última muda com a versão e com o programa: só com `fillRange` sobrescrito, o 3.13.4 punha
+  o enchimento em primeiro, mas o 3.14.0 punha antes `ListBase.indexWhere`,
+  `insertAll` e `setAll` (entradas herdadas da própria classe) e deixava 315
+  funções paradas, entre elas `Uint8List.fromList` e `decode16`. Com os 13
+  métodos sobrescritos, a primeira função é sempre do enchimento; conferido
+  com `nm` nas duas versões, na base e no head do #77 e na `main`. Uma
+  classe comum com `Iterator.current` (a primeira versão deste desenho)
+  deixava ~350 funções do SDK paradas, quentes em vários benchmarks:
+  `Uint8List.fromList` (88% do tempo do `container/deobfuscate-idpf`),
+  `_Utf8Decoder.decode16` (~30% do `document/build-large-1mib`), `decode8`,
+  `ListIterator.moveNext`; os restos delas mudavam entre base e head (no
+  par do #77, `fromList` 8→12, `decode16` 28→12), o mesmo modo de falha do
+  #77. **Isto depende de detalhes do AOT**: o `ab` confere a cada execução
+  (abaixo), e o teste lento de `layout_variants_test.dart` precisa passar a
+  cada atualização do Flutter.
 - **Por que base e head no mesmo conjunto.** O desenho anterior (4
   variantes que acrescentavam `v × 13` métodos) somava os mesmos bytes aos
   dois lados, mas o código do head que muda de tamanho antes de uma função
@@ -272,8 +285,8 @@ cache) do endereço das funções (`kAbLayoutVariants`, em
   14,2164 G). Acrescentar métodos também mudava a tabela de despacho e
   embaralhava a ordem do código, sem deslocamento uniforme. Com os 16
   restos nos dois lados, cada função quente passa pelos mesmos alinhamentos
-  na base e no head, e o efeito se cancela por construção na mediana das
-  medianas.
+  na base e no head, e o efeito se cancela por construção na média aparada
+  das medianas.
 - **Conferência.** Cada variante compila com `-S` (ELF de símbolos); o
   `ab` lê os símbolos com `nm` (`parseCodeSymbols`) e, em cada lado, exige
   (`checkLayoutShifts`) que as funções quentes conhecidas
@@ -285,42 +298,52 @@ cache) do endereço das funções (`kAbLayoutVariants`, em
   falha na preparação (código 70) com a função culpada; sem `nm` também
   falha. Nos dois casos a mensagem manda usar `--layout-variants 1` (sem
   deslocamentos), por exemplo em arm64 ou com outro Dart, onde o passo e a
-  ordem podem ser outros. O relatório diz quantas funções deslocaram em
-  cada lado. O teste lento de `test/modes/layout_variants_test.dart`
+  ordem podem ser outros. O relatório diz qual método cresceu e quantas
+  funções deslocaram em cada lado; uma função quente que não existe no
+  executável (renomeada no SDK, por exemplo) vira um aviso em destaque. O teste lento de `test/modes/layout_variants_test.dart`
   compila as 16 variantes e confere que só o cabeçalho e o enchimento ficam
   parados e que as funções quentes passam pelos 16 restos. No par do #77,
   com `nm`: `_pairIndexOf`, `fromList`, `decode16`, `decode8` e
-  `moveNext` passam pelos 16 restos na base e no head.
+  `moveNext` passam pelos 16 restos na base e no head. O teste lento passa
+  com o Dart 3.13.4 e com o 3.14.0.
 - **Medição.** A rodada `i` usa a variante `i mod 16` nos dois lados; a
   ordem base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro
   de cada variante). `k` é calibrado na variante 0 do head para ~100 ms
   por amostra e vale para todas. O checksum precisa ser igual em todas as
   variantes de um lado.
-- **Decisão.** O valor de cada lado é a mediana das medianas por
-  deslocamento (`medianOfMedians`). O IC 95% vem de um bootstrap de
-  resíduos (`bootstrapMedianOfMediansRatio`): em escala log, cada amostra é
-  o centro do seu deslocamento mais um resíduo, e os resíduos dos 16
+- **Decisão.** O valor de cada lado é a média aparada das medianas por
+  deslocamento (`layoutCenter`: tira 12,5% de cada ponta, 2 de 16
+  deslocamentos). Como base e head passam pelos mesmos 16 alinhamentos, a
+  média cancela o layout tanto quanto a mediana, e varia menos com o ruído;
+  o corte protege de um deslocamento estragado. O IC 95% vem de um bootstrap
+  de resíduos (`bootstrapLayoutRatio`): em escala log, cada amostra é o
+  centro do seu deslocamento mais um resíduo, e os resíduos dos 16
   deslocamentos de um lado são sorteados juntos. Com 2 amostras por
   deslocamento, reamostrar dentro de cada um (o bootstrap estratificado
-  comum, usado antes) só vê 1 grau de liberdade por grupo e subestima o
-  ruído. Simulação (`dart run tool/simulate_ab_ci.dart`, 600 tentativas,
-  dispersão de 8% entre layouts, os mesmos 16 nos dois lados):
+  comum) só vê 1 grau de liberdade por grupo e subestima o ruído. Simulação
+  (`dart run tool/simulate_ab_ci.dart`, 600 tentativas, 16×2, dispersão de
+  8% entre layouts, os mesmos 16 nos dois lados); "corte 0,5" é a mediana
+  das medianas:
 
   | ruído | método | cobertura do IC 95% | `regressed` com razão 1,05 | com 1,07 | com 1,10 |
   |---|---|---:|---:|---:|---:|
-  | 3% | estratificado, 16×2 | 85,7% | 9,0% | 48,5% | 97,0% |
-  | 3% | resíduos, 16×2 | 98,5% | 0,7% | 23,5% | 94,8% |
-  | 3% | resíduos, 16×4 | 99,0% | 0,5% | 27,0% | 98,8% |
-  | 6% | estratificado, 16×2 | 87,7% | 7,3% | 26,5% | 75,2% |
-  | 6% | resíduos, 16×2 | 98,7% | 0,7% | 6,8% | 50,7% |
-  | 6% | resíduos, 16×4 | 99,5% | 0,3% | 6,5% | 69,3% |
+  | 3% | estratificado, mediana | 85,7% | 9,0% | 48,5% | 97,0% |
+  | 3% | resíduos, corte 0,5 | 98,5% | 0,7% | 23,5% | 94,8% |
+  | 3% | resíduos, corte 0,25 | 95,3% | 2,7% | 52,8% | 99,5% |
+  | 3% | resíduos, corte 0,125 | 95,3% | 2,3% | 63,3% | 100,0% |
+  | 3% | resíduos, corte 0 (média) | 95,0% | 2,3% | 71,7% | 100,0% |
+  | 6% | estratificado, mediana | 87,7% | 7,3% | 26,5% | 75,2% |
+  | 6% | resíduos, corte 0,5 | 98,7% | 0,7% | 6,8% | 50,7% |
+  | 6% | resíduos, corte 0,25 | 96,3% | 2,0% | 16,8% | 72,5% |
+  | 6% | resíduos, corte 0,125 | 95,5% | 2,2% | 22,3% | 83,3% |
+  | 6% | resíduos, corte 0 (média) | 95,0% | 2,3% | 27,2% | 88,5% |
 
-  O estratificado com 2 amostras dava `regressed` falso em 7–9% das
-  mudanças de exatamente 5%; o de resíduos fica abaixo de 1% (o IC é um
-  pouco conservador). O preço é poder: uma regressão de 7% é pega em ~24%
-  das vezes com 3% de ruído, e uma de 10% com 6% de ruído, em ~51% (16×4
-  daria ~69%, com o dobro do tempo). O limite de 5% não muda; uma
-  regressão em todos os layouts reprova como antes.
+  O corte de 12,5% fica com a cobertura nominal e `regressed` falso de
+  ~2,3% nas mudanças de exatamente 5% (o esperado de um IC de 95%
+  unilateral é 2,5%), pega uma regressão de 7% em ~63% das vezes com 3% de
+  ruído (contra ~24% da mediana das medianas) e perde pouco para a média
+  pura, que não tem proteção contra um deslocamento estragado. O limite de
+  5% não muda; uma regressão em todos os layouts reprova como antes.
 - **Custo no CI.** 32 rodadas por benchmark (2 por deslocamento, uma em
   cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
   2 × `--layout-variants`), com amostras de ~100 ms: o tempo medido por
@@ -343,8 +366,9 @@ cache) do endereço das funções (`kAbLayoutVariants`, em
 de juntar a `main`): mesmas instruções, só o código antes do
 `_pairIndexOf` muda de tamanho. No CI do PR (EPYC 7763), o gate de 4
 variantes deu +6,7% [+5,4, +8,9], `regressed`. Localmente (i5-11400H,
-`--bench reading/search-rare`), com o desenho final (enchimento em primeiro
-e bootstrap de resíduos), razão head/base e IC 95%, com a carga da máquina
+`--bench reading/search-rare`), com o enchimento em primeiro e o bootstrap
+de resíduos, mas ainda com a mediana das medianas (antes da troca pela
+média aparada), razão head/base e IC 95%, com a carga da máquina
 (load average mín./máx. durante a execução; havia outros processos
 rodando, então os IC são largos):
 

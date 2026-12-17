@@ -312,23 +312,37 @@ final class Session {
       );
       final exes = List<File?>.filled(layoutVariants, null);
       final symbols = List<Map<String, int>?>.filled(layoutVariants, null);
-      var next = 0;
+      Future<void> compile(int v, String grow) async {
+        final exe = '${workDir.path}/$side-runner-layout-$v';
+        exes[v] = await compileRunner(
+          checkout: dir,
+          outPath: exe,
+          layoutVariant: v,
+          layoutGrow: grow,
+          debugInfoPath: '$exe.sym',
+        );
+        symbols[v] = await _codeSymbols('$exe.sym');
+      }
+
+      // A variante 0 diz qual método de enchimento o AOT pôs em primeiro;
+      // é ele que cresce nas outras.
+      await compile(0, defaultLayoutGrow);
+      final grow = firstLayoutPad(symbols[0]!);
+      if (grow == null) {
+        throw BuildFailure(
+          'o enchimento não é a primeira função do código $label (outro Dart '
+          'ou outra arquitetura?); $_layoutFallback',
+        );
+      }
+      var next = 1;
       Future<void> worker() async {
         while (next < layoutVariants) {
-          final v = next++;
-          final exe = '${workDir.path}/$side-runner-layout-$v';
-          exes[v] = await compileRunner(
-            checkout: dir,
-            outPath: exe,
-            layoutVariant: v,
-            debugInfoPath: '$exe.sym',
-          );
-          symbols[v] = await _codeSymbols('$exe.sym');
+          await compile(next++, grow);
         }
       }
 
       await Future.wait([
-        for (var i = 0; i < min(compileParallelism(), layoutVariants); i++)
+        for (var i = 0; i < min(compileParallelism(), layoutVariants - 1); i++)
           worker(),
       ]);
       final check = checkLayoutShifts(symbols.cast<Map<String, int>>());
@@ -340,10 +354,19 @@ final class Session {
         );
       }
       notes.add(
-        'Deslocamentos $label conferidos com `nm`: ${check.shifted} de '
-        '${check.total} funções deslocam $layoutPadStepBytes bytes por '
-        'variante, entre elas ${check.hot.map((h) => '`$h`').join(', ')}.',
+        'Deslocamentos $label conferidos com `nm` (cresce `$grow`): '
+        '${check.shifted} de ${check.total} funções deslocam '
+        '$layoutPadStepBytes bytes por variante, entre elas '
+        '${check.hot.map((h) => '`$h`').join(', ')}.',
       );
+      if (check.missing.isNotEmpty) {
+        notes.add(
+          '**Atenção:** funções quentes conhecidas ausentes do executável '
+          '$label, sem conferência: '
+          '${check.missing.map((h) => '`$h`').join(', ')}. Se foram '
+          'renomeadas, atualize `kLayoutHotSymbols`.',
+        );
+      }
       return exes.cast<File>();
     }
 

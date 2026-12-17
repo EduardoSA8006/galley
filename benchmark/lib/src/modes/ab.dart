@@ -96,10 +96,10 @@ final class AbSamples {
   }
 
   /// Valor central: a mediana com um deslocamento só; com vários, a mediana
-  /// das medianas por deslocamento ([medianOfMedians]).
+  /// das medianas por deslocamento aparada ([layoutCenter]).
   double get center {
     final groups = byVariant;
-    return groups.length == 1 ? median(groups.single) : medianOfMedians(groups);
+    return groups.length == 1 ? median(groups.single) : layoutCenter(groups);
   }
 }
 
@@ -183,7 +183,7 @@ final class AbResult {
 ///
 /// Com um deslocamento de código só, o IC é o [bootstrapMedianRatio] das
 /// amostras; com mais de um (em qualquer lado), o
-/// [bootstrapMedianOfMediansRatio] (bootstrap de resíduos por deslocamento).
+/// [bootstrapLayoutRatio] (bootstrap de resíduos por deslocamento).
 AbResult evaluateAb({
   required Map<String, AbSamples> base,
   required Map<String, AbSamples> head,
@@ -224,7 +224,7 @@ AbResult evaluateAb({
       final hg = h.byVariant;
       final ci = bg.length == 1 && hg.length == 1
           ? bootstrapMedianRatio(bg.single, hg.single, resamples: resamples)
-          : bootstrapMedianOfMediansRatio(bg, hg, resamples: resamples);
+          : bootstrapLayoutRatio(bg, hg, resamples: resamples);
       rows.add(
         AbRow(
           benchId: id,
@@ -281,7 +281,7 @@ String renderAbReport(
     b
       ..writeln(
         '$layoutVariants deslocamentos de código, os mesmos nos dois lados; '
-        'mediana das medianas por deslocamento',
+        'média aparada (12,5% de cada ponta) das medianas por deslocamento',
       )
       ..writeln();
   }
@@ -418,7 +418,7 @@ String? checkAbRounds(int rounds, int layoutVariants) {
 /// Os dois lados são compilados nos mesmos [layoutVariants] deslocamentos de
 /// código (ver `layout_variants.dart`; com 16, todos os restos módulo 64); a
 /// rodada `i` usa a variante `i % layoutVariants` nos dois lados, e o gate
-/// compara a mediana das medianas por deslocamento ([evaluateAb]). Com
+/// compara a média aparada das medianas por deslocamento ([evaluateAb]). Com
 /// `layoutVariants = 1`, é o gate antigo (o `bench_runner` normal, um por
 /// lado, mediana simples). [rounds] precisa passar em [checkAbRounds].
 ///

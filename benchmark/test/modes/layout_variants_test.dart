@@ -50,11 +50,30 @@ void main() {
   });
 
   group('layoutPaddingSource', () {
-    test('variante v: só o fillRange de GalleyLayoutPad0 cresce (1 + v)', () {
-      // 5 métodos por classe, 1 passo cada, mais v no fillRange da primeira.
-      expect(_steps(layoutPaddingSource(0)), 10);
-      expect(_steps(layoutPaddingSource(5)), 15);
-      expect(_steps(layoutPaddingSource(15)), 25);
+    test('variante v: só o método escolhido cresce (1 + v)', () {
+      // 13 métodos por classe, 1 passo cada, mais v no que cresce.
+      final n = 2 * layoutPadMethods.length;
+      expect(_steps(layoutPaddingSource(0)), n);
+      expect(_steps(layoutPaddingSource(5)), n + 5);
+      expect(
+        _steps(layoutPaddingSource(15, grow: 'GalleyLayoutPad1.addAll')),
+        n + 15,
+      );
+      // Na variante 0, o método que cresce não importa.
+      expect(
+        layoutPaddingSource(0, grow: 'GalleyLayoutPad0.addAll'),
+        layoutPaddingSource(0),
+      );
+    });
+    test('método de enchimento inválido lança ArgumentError', () {
+      expect(
+        () => layoutPaddingSource(1, grow: 'GalleyLayoutPad0.sort'),
+        throwsArgumentError,
+      );
+      expect(
+        () => layoutPaddingSource(1, grow: 'GalleyLayoutPad2.addAll'),
+        throwsArgumentError,
+      );
     });
     test('mesmo esqueleto em todas as variantes', () {
       final skeletons = {
@@ -64,6 +83,7 @@ void main() {
       expect(skeletons.single, contains('extends NativeFieldWrapperClass1'));
       expect(skeletons.single, contains('with ListMixin<int>'));
       expect(skeletons.single, contains('void fillRange('));
+      expect(skeletons.single, contains('void addAll('));
     });
     test('determinística', () {
       expect(layoutPaddingSource(2), layoutPaddingSource(2));
@@ -89,7 +109,7 @@ void main() {
       const nm =
           '0000000000160000 T _kDartSnapshotText\n'
           '0000000000170010 t GalleyLayoutPad1.current\n'
-          '0000000000170000 t $layoutPadSymbol\n'
+          '0000000000170000 t GalleyLayoutPad0.addAll\n'
           '0000000000180000 b algum dado\n'
           '0000000000170040 t new Uint8List.fromList\n'
           '0000000000170080 t repetido\n'
@@ -97,16 +117,47 @@ void main() {
       expect(parseCodeSymbols(nm), {
         '_kDartSnapshotText': 0x160000,
         'GalleyLayoutPad1.current': 0x170010,
-        layoutPadSymbol: 0x170000,
+        'GalleyLayoutPad0.addAll': 0x170000,
         'new Uint8List.fromList': 0x170040,
       });
+    });
+  });
+
+  group('firstLayoutPad', () {
+    test('primeira função depois do cabeçalho', () {
+      expect(
+        firstLayoutPad({
+          '_kDartSnapshotText': 0x160000,
+          'GalleyLayoutPad1.addAll': 0x1600a0,
+          'GalleyLayoutPad0.addAll': 0x160080,
+          'ListBase.insertAll': 0x160100,
+        }),
+        'GalleyLayoutPad0.addAll',
+      );
+    });
+    test('null se a primeira não é do enchimento', () {
+      expect(
+        firstLayoutPad({
+          '_kDartSnapshotText': 0x160000,
+          'ListBase.indexWhere': 0x160080,
+          'GalleyLayoutPad0.addAll': 0x1600a0,
+        }),
+        isNull,
+      );
+      expect(
+        firstLayoutPad({
+          '_kDartSnapshotText': 0x160000,
+          'GalleyLayoutPad0.moveNext': 0x160080,
+        }),
+        isNull,
+      );
     });
   });
 
   group('checkLayoutShifts', () {
     Map<String, int> variant(int v, {int hotShift = 12, int others = 200}) => {
       '_kDartSnapshotText': 0x160000,
-      layoutPadSymbol: 0x160080,
+      'GalleyLayoutPad0.addAll': 0x160080,
       '_pairIndexOf': 0x170000 + hotShift * v,
       'new Uint8List.fromList': 0x170100 + 12 * v,
       for (var i = 0; i < others; i++) 'f$i': 0x180000 + 64 * i + 12 * v,
@@ -116,6 +167,12 @@ void main() {
       expect(r.problem, isNull);
       expect(r.hot, ['_pairIndexOf', 'new Uint8List.fromList']);
       expect(r.shifted, r.total);
+    });
+    test('símbolo quente ausente vai para missing', () {
+      final vs = [for (var v = 0; v < 16; v++) variant(v)];
+      final r = checkLayoutShifts(vs, hot: ['_pairIndexOf', 'sumiu']);
+      expect(r.problem, isNull);
+      expect(r.missing, ['sumiu']);
     });
     test('símbolo quente parado falha', () {
       final r = checkLayoutShifts([
@@ -141,21 +198,29 @@ void main() {
       final checkout = await prepareCheckout('HEAD', work, repo: root);
       try {
         final symbols = List<Map<String, int>?>.filled(16, null);
-        var next = 0;
+        Future<void> compile(int v, String grow) async {
+          final exe = await compileRunner(
+            checkout: checkout,
+            outPath: '${work.path}/runner-$v',
+            layoutVariant: v,
+            layoutGrow: grow,
+            debugInfoPath: '${work.path}/runner-$v.sym',
+          );
+          symbols[v] = await _symbols('${work.path}/runner-$v.sym');
+          if (v == 0 || v == 15) {
+            final run = await Process.run(exe.path, ['--list']);
+            expect(run.exitCode, 0, reason: '${run.stderr}');
+          }
+        }
+
+        // Como no `ab`: a variante 0 diz qual método cresce.
+        await compile(0, defaultLayoutGrow);
+        final grow = firstLayoutPad(symbols[0]!);
+        expect(grow, isNotNull, reason: 'enchimento não é a primeira função');
+        var next = 1;
         Future<void> worker() async {
           while (next < 16) {
-            final v = next++;
-            final exe = await compileRunner(
-              checkout: checkout,
-              outPath: '${work.path}/runner-$v',
-              layoutVariant: v,
-              debugInfoPath: '${work.path}/runner-$v.sym',
-            );
-            symbols[v] = await _symbols('${work.path}/runner-$v.sym');
-            if (v == 0 || v == 15) {
-              final run = await Process.run(exe.path, ['--list']);
-              expect(run.exitCode, 0, reason: '${run.stderr}');
-            }
+            await compile(next++, grow!);
           }
         }
 
