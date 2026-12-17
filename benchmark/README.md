@@ -95,33 +95,44 @@ não é regressão.
 
 ### `settleHeap`: o `setUp` fora da medição
 
-Nos modos `instructions` e `ab`, o `bench_runner` chama `settleHeap` entre o
-`setUp` e a 1ª iteração: leva a geração nova ao tamanho máximo, provoca um
+No modo `instructions`, o `bench_runner` chama `settleHeap` entre o `setUp`
+e a 1ª iteração: leva a geração nova ao tamanho máximo, provoca um
 mark-sweep e termina com coletas só de lixo. Sem isso, o que o `setUp`
 deixava vivo (fora da medição) mudava o tamanho da geração nova e a fase das
 coletas nas iterações, e o gate reprovava por GC: deixar 20 mil listas
 pequenas vivas no `setUp` dava +2,36% de instruções em `layout/table-large`,
 e mais de 0,5% em 65 dos 108 benchmarks. O PR #72 reprovou assim nesse
-benchmark (+0,8% de instruções e +7,8% de tempo). As coletas que as próprias
-iterações provocam continuam na medida.
+benchmark (+0,8% de instruções). As coletas que as próprias iterações
+provocam continuam na medida.
 
-- O controle é automático: teste `slow` `test/modes/heap_settle_test.dart`,
-  com as opções ocultas `--heap-ballast <n>` e `--no-settle-heap`.
+- Só roda com as flags do `instructions` (o `bench_runner` olha
+  `--no_concurrent_mark` em `DART_VM_OPTIONS`): com a marcação concorrente,
+  a sonda do mark-sweep não funciona no AOT. Se a coleta esperada não vier,
+  o `bench_runner` sai com 70 e a causa no stderr, e o gate reprova com
+  "Falha na medição" em vez de medir com o heap do `setUp`.
+- O `ab` (tempo) não usa `settleHeap` nem a geração nova fixa: mede como
+  antes. Lá ele não isolava o `setUp` (100 mil listas vivas no `setUp` davam
+  +10 a +16% com ele e ~+2% sem) e começar com 32 MB de geração nova pesa
+  no cache (+4 a +6%).
+- O controle roda no CI: teste `slow` `test/modes/heap_settle_test.dart`,
+  na 1ª fatia do gate de instruções (`bench-pr.yml`, com Valgrind), com as
+  opções ocultas `--heap-ballast <n>` e `--no-settle-heap`. Com 40 mil
+  listas vivas, `layout/table-large` muda +0,46% sem `settleHeap` e menos de
+  0,001% com ele. Local: `dart test -t slow test/modes/heap_settle_test.dart`
+  (perf, ou `GALLEY_SETTLE_COUNTER=valgrind`).
+- Limite conhecido: o `settleHeap` tira o estado do `setUp`, mas não a fase
+  do GC dentro das iterações. Em `layout/table-large`, alocar dentro da
+  iteração 55 mil listas de lixo dá −0,97% e 60 mil, +2,2%: o limite de 0,5%
+  ainda pode reprovar (ou aprovar) ali por onde os scavenges caem, sem
+  mudança no custo do código.
 - `settleHeap` é código do `bench_runner`, que cada lado compila do próprio
   checkout: só vale para os dois lados quando a base já o tem. Contra uma
-  base anterior, as diferenças incluem a troca de régua, sem mudança no
-  código medido:
-  - `instructions`: `container/inflate-1mib` dá +3,4%. Os buffers externos do
-    zlib provocam scavenges, e a geração nova já povoada pelo `setUp` os
-    escondia nas iterações 1 a 4 (98,4 M por iteração; 101,7 M com
-    `settleHeap`). Em regime (iterações 40 a 80, Valgrind) os dois dão o
-    mesmo: 102,1 M e 101,8 M.
-  - `ab`: alguns `container/open-*` e `read-info-*` ficam 6–13% mais lentos
-    no CI, porque a geração nova parte de 32 MB em vez do tamanho que o
-    `setUp` deixou. Com o mesmo executável, em
-    `container/open-read-spine-rtl-bidi`: +5,2% com `settleHeap`, +6,6% só
-    fixando 32 MB sem ele. Antes, 100 mil listas vivas no `setUp` já davam
-    +8,4%.
+  base anterior, a comparação mistura as duas réguas, sem mudança no código
+  medido: `container/inflate-1mib` dá +3,4%. Os buffers externos do zlib
+  provocam scavenges, e a geração nova já povoada pelo `setUp` os escondia
+  nas iterações 1 a 4 (98,4 M por iteração; 101,7 M com `settleHeap`). Em
+  regime (iterações 40 a 80, Valgrind) os dois dão o mesmo: 102,1 M e
+  101,8 M.
 - O que sobra: o `malloc` nativo da VM também guarda estado do `setUp`
   (`layout/hyphenate-long-text` ainda varia +0,56% no controle, só em
   funções da glibc).

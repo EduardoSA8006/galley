@@ -1,7 +1,9 @@
 // Experimento de controle do gate de instruções: um `setUp` que deixa o
-// heap noutro formato (aqui, ~20 mil listas pequenas vivas) não pode mudar
+// heap noutro formato (aqui, 40 mil listas pequenas vivas) não pode mudar
 // as instruções por iteração. Compila o `bench_runner` e roda o contador
-// (perf, ou Valgrind se o perf não contar), por isso `slow`.
+// (perf, ou Valgrind se o perf não contar; `GALLEY_SETTLE_COUNTER` fixa um
+// deles), por isso `slow`. Roda no CI na
+// 1ª fatia do gate de instruções (`bench-pr.yml`), onde já há Valgrind.
 @Tags(['slow'])
 library;
 
@@ -11,7 +13,7 @@ import 'package:galley_benchmark/src/modes/instructions.dart';
 import 'package:test/test.dart';
 
 const _bench = 'layout/table-large';
-const _ballast = '20000';
+const _ballast = '40000';
 
 void main() {
   late Directory dir;
@@ -49,7 +51,12 @@ void main() {
   test('o formato do heap deixado pelo setUp não muda a contagem', () async {
     Counter? counter;
     var base = 0;
-    for (final c in [Counter.perf, Counter.valgrind]) {
+    // `GALLEY_SETTLE_COUNTER=valgrind` fixa o contador do gate do CI.
+    final forced = Platform.environment['GALLEY_SETTLE_COUNTER'];
+    final counters = forced == null
+        ? [Counter.perf, Counter.valgrind]
+        : [Counter.values.byName(forced)];
+    for (final c in counters) {
       try {
         base = await perIteration(c, const []);
         counter = c;
@@ -65,13 +72,14 @@ void main() {
 
     double drift(int base, int other) => other / base - 1;
 
-    // Sem o settleHeap o experimento é sensível (+0,9% com perf e
-    // as flags do gate, Dart 3.14): prova que o lastro realmente muda o estado do GC.
-    final rawBase = await perIteration(counter, ['--no-settle-heap']);
-    final rawBallast = await perIteration(counter, [
-      '--no-settle-heap',
-      '--heap-ballast',
-      _ballast,
+    // Sem o settleHeap o experimento é sensível (+0,46% com Valgrind e
+    // +0,47% com perf, flags do gate, Dart 3.14): prova que o lastro
+    // realmente muda o estado do GC. As contagens não dependem de rodarem
+    // juntas, então as três medições restantes vão em paralelo.
+    final [rawBase, rawBallast, ballast] = await Future.wait([
+      perIteration(counter, ['--no-settle-heap']),
+      perIteration(counter, ['--no-settle-heap', '--heap-ballast', _ballast]),
+      perIteration(counter, ['--heap-ballast', _ballast]),
     ]);
     expect(
       drift(rawBase, rawBallast).abs(),
@@ -81,7 +89,6 @@ void main() {
           '($rawBase → $rawBallast)',
     );
 
-    final ballast = await perIteration(counter, ['--heap-ballast', _ballast]);
     expect(
       drift(base, ballast).abs(),
       lessThan(0.001),
