@@ -509,6 +509,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
     // distintas, não com consultas × capítulos.
     final uses = Map<List<QuoteQuery>, int>.identity();
     for (final spine in spines) {
+      // Fora do spine não vai ao worker: não conta.
+      if (spine < 0 || spine >= _spineLength) continue;
       uses.update(bySpine[spine]!, (n) => n + 1, ifAbsent: () => 1);
     }
     final copies = Map<List<QuoteQuery>, (List<QuoteQuery>, int)>.identity();
@@ -516,7 +518,10 @@ abstract class SupervisedChapterSource implements ChapterSource {
       final list = bySpine[spine]!;
       final (queries, set) = copies.putIfAbsent(
         list,
-        () => (List.unmodifiable(list), uses[list]! > 1 ? _nextQuoteSet++ : 0),
+        () => (
+          List.unmodifiable(list),
+          (uses[list] ?? 0) > 1 ? _nextQuoteSet++ : 0,
+        ),
       );
       return QuoteRequest(spine, queries, token, set: set);
     }
@@ -818,6 +823,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
     }
     final error = reply.error;
     if (error != null) {
+      // Um pedido de citações que falhou pode ser o de um conjunto que o
+      // worker não tem: o próximo registra de novo.
+      if (job.request is QuoteRequest) _workerQuoteSet = null;
       job.fail(error);
       return;
     }
