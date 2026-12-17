@@ -201,6 +201,45 @@ void main() {
     expect(shared.disposed, 1);
   });
 
+  // A contagem usa uma tabela própria (sondagem linear, remoção por
+  // deslocamento): páginas grandes fazem a tabela crescer, colidir e dar a
+  // volta no fim, e cada troca de presa remove no meio das sequências.
+  test('ao acaso, páginas grandes: descartado ⇔ nenhuma presa o mostra', () {
+    for (var seed = 0; seed < 8; seed++) {
+      final rnd = math.Random(seed);
+      final w = _window();
+      final all = <_Para>[];
+      final pinned = <int, PageContent>{};
+      for (var step = 0; step < 60; step++) {
+        final owner = rnd.nextInt(4);
+        if (rnd.nextInt(4) == 0) {
+          w.pin(owner, null);
+          pinned.remove(owner);
+        } else {
+          final shown = [for (final page in pinned.values) ...page.paragraphs];
+          final page = _page([
+            for (var i = rnd.nextInt(600); i > 0; i--)
+              if (shown.isNotEmpty && rnd.nextInt(4) == 0)
+                shown[rnd.nextInt(shown.length)]
+              else
+                (all..add(_Para())).last,
+          ]);
+          w.pin(owner, page);
+          pinned[owner] = page;
+        }
+        final live = Set<MeasuredParagraph>.identity()
+          ..addAll([for (final page in pinned.values) ...page.paragraphs]);
+        for (final p in all) {
+          expect(
+            p.disposed,
+            live.contains(p) ? 0 : 1,
+            reason: 'seed $seed, passo $step',
+          );
+        }
+      }
+    }
+  });
+
   // Operações ao acaso: depois de cada uma, um parágrafo está descartado
   // (uma vez) se e só se nenhuma página guardada, presa ou capítulo preso o
   // mostra.
