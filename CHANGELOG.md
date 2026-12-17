@@ -11,6 +11,9 @@
 * Text-to-speech no longer scans a whole huge block in one call: a chapter in a single `<pre>`, or a `<p>` with many `<br/>`, is now cut at the first line break after the scan budget, so one `SentenceReader` step scans about 65.6 thousand units instead of the whole block (748,889 units in a 20,000-line block, 11.4× less). The sentences are unchanged. A huge `<p>` without line breaks is still read in one step.
 * Faster opening of books without a declared cover: the first spine page, read to look for a cover image, is no longer decoded and parsed when it has no `img`, `image` or `object` tag (the usual text chapter). Opening cost drops 15% to 27% in instruction count (`container/open-epub2-ncx` −14.8%, `open-notes-epub2` −21.4%, `open-typography` −27.4%, `read-info-epub2-ncx` −19.5%, `shelf-300` −21.9%); the detected cover is the same.
 * Faster cold opening: `container.xml`, the OPF, the NCX and `encryption.xml` are now parsed with the same HTML5 entity mapping as the navigation document, the cover page and the content documents, so a fresh process or isolate builds one XML parser instead of two. Opening a small book in a new process (AOT) executes 16% to 18% fewer instructions above an empty process. Behavior change: an OPF, NCX, `container.xml` or `encryption.xml` that uses HTML named entities such as `&nbsp;` or `&eacute;` (not valid XML, but common) now has them decoded in the title, creator, description and table of contents labels, and also in the `full-path`, `href` and encryption `URI` values, instead of showing them literally; unknown entities stay literal. Valid XML parses as before.
+* Faster document parsing: carriage returns and characters not allowed in XML 1.0 are now found in a single pass over the source, and text nodes skip sanitization when the document has none (−6.3% instructions building a 1 MiB document, −1.2% on a typical chapter).
+* Scroll mode lays out chapters above 2,000 paragraphs much faster: the strips of a long chapter are released in one batch instead of rebuilding the set of live paragraphs once per strip (quadratic in the chapter size). On a synthetic 12,000-paragraph chapter (1,477 strips) the longest layout step went from 5.6–7.9 s to 0.7–1.0 s (#52).
+* Large tables paginate faster: the layout's bookkeeping of released paragraphs is amortized instead of scanning every measured cell after each page (`layout/table-large` −3.4% instructions; tables of 4,000–8,000 rows −24%), with identical output.
 
 ### Fixed
 
@@ -18,11 +21,6 @@
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
 * Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
 * The README no longer calls Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
-
-### Changed
-
-* Scroll mode lays out chapters above 2,000 paragraphs much faster: the strips of a long chapter are released in one batch instead of rebuilding the set of live paragraphs once per strip (quadratic in the chapter size). On a synthetic 12,000-paragraph chapter (1,477 strips) the longest layout step went from 5.6–7.9 s to 0.7–1.0 s (#52).
-* Large tables paginate faster: the layout's bookkeeping of released paragraphs is amortized instead of scanning every measured cell after each page (`layout/table-large` −3.4% instructions; tables of 4,000–8,000 rows −24%), with identical output.
 
 ## 0.2.2
 

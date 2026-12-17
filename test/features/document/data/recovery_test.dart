@@ -47,6 +47,24 @@ String _dump(DocumentTree tree) {
   return out.toString();
 }
 
+/// Primeiro filho do único `<p>` de [doc].
+int _firstText(ParsedDocument doc) {
+  final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+  return doc.tree.firstChildOf(p);
+}
+
+/// Todo o texto da árvore de [doc], concatenado.
+String _allText(ParsedDocument doc) {
+  final out = StringBuffer();
+  void visit(int n) {
+    if (doc.tree.kindOf(n) == NodeKind.text) out.write(doc.tree.textOf(n));
+    doc.tree.childrenOf(n).forEach(visit);
+  }
+
+  visit(doc.tree.documentNode);
+  return out.toString();
+}
+
 List<String> _codes(ParsedDocument doc) => [
   for (final d in doc.diagnostics) d.code,
 ];
@@ -75,6 +93,65 @@ void main() {
       expect(recovered.single.severity, DiagnosticSeverity.warning);
       expect(recovered.single.location, '$_path:3');
     });
+
+    test('fallback reaproveita as quebras normalizadas pelo estrito', () {
+      // O tolerante recebe o source do estrito (sem CR): linhas e texto
+      // têm de sair iguais aos de um documento só com LF.
+      for (final eol in ['\n', '\r\n', '\r']) {
+        final doc = _parse(
+          '<html xmlns="$_xhtml">$eol<body>$eol<p>a < b${eol}c</p>$eol'
+          '</body></html>',
+        );
+        expect(doc.recovered, isTrue, reason: jsonEncode(eol));
+        final recovered = doc.diagnostics
+            .where((d) => d.code == DiagnosticCodes.recovered)
+            .single;
+        expect(recovered.location, '$_path:3', reason: jsonEncode(eol));
+        final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+        expect(
+          doc.tree.textOf(doc.tree.firstChildOf(p)),
+          'a < b\nc',
+          reason: jsonEncode(eol),
+        );
+      }
+    });
+
+    test('fallback com CR no fim do arquivo', () {
+      for (final eol in ['\r', '\r\n']) {
+        final doc = _parse('<html xmlns="$_xhtml"><body><p>a < b</p>$eol');
+        expect(doc.recovered, isTrue, reason: jsonEncode(eol));
+        expect(doc.tree.textOf(_firstText(doc)), 'a < b');
+        expect(_allText(doc), isNot(contains('\r')), reason: jsonEncode(eol));
+      }
+    });
+
+    test('fallback com proibido cru junto de CR', () {
+      for (final (source, text) in [
+        ('<p>a\u0001\r\nb < c\rd</p>', 'a\uFFFD\nb < c\nd'),
+        ('<p>\r\u0002\r\n\uFFFEx < y</p>', '\n\uFFFD\n\uFFFDx < y'),
+      ]) {
+        final doc = _parse(_doc(source));
+        expect(doc.recovered, isTrue, reason: jsonEncode(source));
+        expect(doc.tree.textOf(_firstText(doc)), text, reason: source);
+      }
+    });
+
+    test(
+      'tolerante sanitiza proibidos e normaliza CR sem varredura prévia',
+      () {
+        // Controle: o texto limpo passa igual; o sujo vira U+FFFD.
+        for (final (source, text) in [
+          ('<p>a\u0001b&#2;c\r\nd<q>', 'a\uFFFDb\uFFFDc\nd'),
+          ('<p>ab\rc<q>', 'ab\nc'),
+          ('<p>abc<q>', 'abc'),
+        ]) {
+          final doc = _parse(_doc(source));
+          expect(doc.recovered, isTrue, reason: source);
+          final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+          expect(doc.tree.textOf(doc.tree.firstChildOf(p)), text);
+        }
+      },
+    );
 
     test('text/html bem formado: recovered sem document.recovered', () {
       final doc = _parse(

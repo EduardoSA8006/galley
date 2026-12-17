@@ -1353,8 +1353,14 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 Desempenho e API:
 - `epubTypesOf` aloca uma lista a cada chamada. Devolver ids quando o SP4
   consultar em laço.
-- Detectar `\r` e caracteres proibidos já no `decodeText` (bytes) para economizar
-  ~2,5 ms por 2 MB. Só otimização; o resultado é o mesmo.
+- Varredura de `\r` e proibidos: feita no `EventAdapter.run`, numa passada
+  só sobre a `String` (Unreleased, −6,3% no `build-large-1mib`). Ficou de fora:
+  - a versão nos bytes, dentro do `decodeText`: medida, não ganha (o `0xEF`
+    do UTF-8 marca a pontuação de largura total do CJK) e muda a assinatura;
+  - o modo tolerante continua sanitizando cada texto (`appendText`);
+  - um documento com `&#` ou com qualquer surrogate (até par válido, emoji)
+    volta a sanitizar todo texto, por segurança. Refinar só se um perfil
+    mostrar esses documentos quentes.
 
 Modo tolerante e cabeçalho:
 - `text/html` com conteúdo antes de `<html>` não gera diagnóstico.

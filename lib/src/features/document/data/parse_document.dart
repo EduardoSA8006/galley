@@ -78,19 +78,41 @@ ParsedDocument parseDocumentBytes(
   return guardParse(path, () {
     final text = decodeText(bytes);
     XmlException? failure;
+    String? normalized;
     if (mediaType != 'text/html') {
-      try {
-        return _assemble(EventAdapter(path: path), text, path, null);
-      } on XmlException catch (e) {
-        failure = e;
+      switch (_tryStrict(text, path)) {
+        case (final ParsedDocument document, _, _):
+          return document;
+        case (_, final XmlException e, final String source):
+          failure = e;
+          normalized = source;
       }
     }
     final adapter = EventAdapter(
       path: path,
       policy: TolerantRepairPolicy(html: mediaType == 'text/html'),
     );
-    return _assemble(adapter, text, path, failure);
+    return _assemble(
+      adapter,
+      normalized ?? text,
+      path,
+      failure,
+      lineEndsNormalized: normalized != null,
+    );
   });
+}
+
+/// Leitura estrita de [text]: o documento, ou o erro e o texto com as
+/// quebras de linha já normalizadas, que o tolerante reaproveita em vez de
+/// varrê-lo de novo. Separada para que o adaptador estrito (e a árvore
+/// parcial dele) não fique vivo durante a leitura tolerante.
+(ParsedDocument?, XmlException?, String) _tryStrict(String text, String path) {
+  final strict = EventAdapter(path: path);
+  try {
+    return (_assemble(strict, text, path, null), null, text);
+  } on XmlException catch (e) {
+    return (null, e, strict.source);
+  }
 }
 
 /// O catch-all de [parseDocumentBytes]: roda [body] e transforma qualquer
@@ -120,9 +142,10 @@ ParsedDocument _assemble(
   EventAdapter adapter,
   String text,
   String path,
-  XmlException? failure,
-) {
-  final tree = adapter.run(text);
+  XmlException? failure, {
+  bool lineEndsNormalized = false,
+}) {
+  final tree = adapter.run(text, lineEndsNormalized: lineEndsNormalized);
   final diagnostics = <Diagnostic>[];
   if (failure != null) {
     final line = _lineOf(failure) ?? adapter.firstReportLine;
