@@ -36,6 +36,7 @@
 * Faster style hashing: computed styles are hashed one 32-bit word at a time (MurmurHash3-style mixing with a final avalanche) instead of byte by byte, cutting `restyle` on a 1 MiB chapter by 12.9% (CPU instructions).
 * Faster chapter styling: the built-in stylesheet's rule index is built once and reused for every chapter instead of being rebuilt per chapter, cutting the matching of small styled chapters by 7.6% to 24.7% (CPU instructions).
 * Leaner CSS tokens: whitespace and punctuation tokens no longer carry numeric and text fields, cutting peak memory while reading a 1 MiB stylesheet by about 20% (96 to 77 MiB) and parsing a 256 KiB stylesheet by 14.8% (CPU instructions).
+* The README and the pub.dev page now show four screenshots (right-to-left, CJK with ruby, hyphenation with highlights, dark theme) and list what Galley does not support (fixed-layout, DRM, scripts, audio and video, MathML). The quick start now shows loading and error states, handles a failed opening and no longer opens the book after the widget is disposed. The `reader` topic was replaced by `rtl`.
 
 ## 0.2.2
 
