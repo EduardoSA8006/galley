@@ -297,6 +297,15 @@ Decisões de escopo (spec do SP5):
   com teto de uma página; e o item interno mais alto que a página (uma
   tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
   órfãs, viúvas e `break-*` internos (qualquer ponto entre itens serve).
+  O item interno recortado (tabela, float ou `inline-block` aninhado mais
+  alto que a página) relata `layout.oversizedContent` com a faixa da
+  subárvore do átomo inteiro, então a conservação isenta qualquer falta no
+  poema ou índice todo, não só no item (a revisão do #86 mediu 44 a 100
+  trechos isentos à toa). Restringir à faixa do item foi tentado e
+  revertido: o fuzz de estilos extremos (documentos 59, 268 e 885) mostrou
+  faltas legítimas fora dela — a borda das caixas que contêm o item e texto
+  de linha recortada —, que pedem diagnósticos separados (só caixa para os
+  ancestrais cortados). Não é regressão (antes o átomo inteiro era cortado).
   Colunas lado a lado partidas dão página fora da ordem do documento na
   semântica, como a tabela paralela. Retomar se o `wide` (ou um livro)
   mostrar um desses casos.
