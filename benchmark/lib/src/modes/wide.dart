@@ -339,6 +339,26 @@ final class WideReport {
     return m;
   }
 
+  /// Avisos informativos (não reprovam): contador abaixo do limite, para
+  /// baixar o limite e a catraca apertar.
+  List<String> limitNotes(WideLimits limits) => [
+    for (final (name, value, limit) in [
+      (
+        'exceções de conservação',
+        conservationExceptions,
+        limits.conservationExceptions,
+      ),
+      (
+        'texto de leitura fora das páginas',
+        textFailures,
+        limits.readingTextFailures,
+      ),
+    ])
+      if (value < limit)
+        'contador $name abaixo do limite ($value < $limit): '
+            'baixe o limite para $value',
+  ];
+
   /// Contadores acima dos [limits]: uma mensagem por contador estourado,
   /// com os casos (livro, documento, tipo) para achar o novo sem rodar o
   /// corpus. Vazio se nada subiu.
@@ -629,15 +649,20 @@ Future<int> runWideMode({
   StringSink? log,
 }) async {
   final sink = log ?? stderr;
+  // Falha cedo se o arquivo de limites for inválido (antes do corpus).
+  final limits = limitsPath == null ? null : WideLimits.load(limitsPath);
   final report = await runWide(
     loadPgWide(manifestPath),
     cacheDir: cacheDir,
     log: sink,
   );
-  final breaches = limitsPath == null
+  final breaches = limits == null
       ? const <String>[]
-      : report.limitBreaches(WideLimits.load(limitsPath));
-  final summary = '${breaches.map((m) => '$m\n').join()}${report.summary()}';
+      : report.limitBreaches(limits);
+  final notes = limits == null ? const <String>[] : report.limitNotes(limits);
+  final summary =
+      '${breaches.map((m) => '$m\n').join()}'
+      '${notes.map((m) => '$m\n').join()}${report.summary()}';
   sink.write(summary);
   if (outPath != null) {
     await File(outPath).writeAsString(

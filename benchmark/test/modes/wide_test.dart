@@ -594,6 +594,31 @@ void main() {
       expect(await go(), 0);
     });
 
+    test('abaixo do limite: aviso informativo, sem reprovar', () async {
+      final report = await withPagination(pag(exceptions: 1, text: 1));
+      expect(report.limitBreaches(limits), isEmpty);
+      final notes = report.limitNotes(limits);
+      expect(notes, [
+        'contador exceções de conservação abaixo do limite (1 < 2): '
+            'baixe o limite para 1',
+      ]);
+    });
+
+    test('runWideMode: limites inválidos falham antes do corpus', () async {
+      final bad = File('${cacheDir.path}/ruim.json')..writeAsStringSync('{}');
+      // O manifesto nem existe: se os limites não falhassem primeiro, a
+      // exceção seria outra (FileSystemException).
+      await expectLater(
+        runWideMode(
+          manifestPath: '${cacheDir.path}/nao-existe.json',
+          limitsPath: bad.path,
+          cacheDir: cacheDir,
+          log: StringBuffer(),
+        ),
+        throwsFormatException,
+      );
+    });
+
     test('WideLimits.load valida o arquivo', () {
       final f = File('${cacheDir.path}/l.json')..writeAsStringSync('{}');
       expect(() => WideLimits.load(f.path), throwsFormatException);
