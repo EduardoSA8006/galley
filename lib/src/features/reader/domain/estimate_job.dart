@@ -1,7 +1,7 @@
 /// Estimativa do total de páginas antes do layout completo (spec §8.6,
 /// §8.14.2): as estatísticas do worker viram `setEstimates` logo ao abrir
 /// (com a largura padrão de 0,5 em por caractere) e a calibração pelo
-/// medidor real refina a conta, uma chave por fatia ociosa.
+/// medidor real mede uma chave por fatia ociosa e refina a conta no fim.
 library;
 
 import 'dart:async';
@@ -107,6 +107,9 @@ final class EstimateJob {
   /// Conta as coletas: uma coleta superada por [restart] é descartada.
   int _generation = 0;
   Future<void> _collecting = Future.value();
+
+  /// Há medida nova ainda não refletida em `setEstimates`.
+  bool _dirty = false;
   bool _sliceScheduled = false;
 
   /// A calibração atual.
@@ -122,8 +125,8 @@ final class EstimateJob {
   /// Recolhe as estatísticas e faz a primeira estimativa.
   Future<void> start() => _collect();
 
-  /// Uma fatia ociosa: mede **uma** chave e refaz a estimativa. Completa
-  /// com `true` se ainda há chave a medir.
+  /// Uma fatia ociosa: mede **uma** chave; a estimativa é refeita na fatia
+  /// que esvazia a fila. Completa com `true` se ainda há chave a medir.
   FrameWork get calibrationSlice => _calibrationSlice;
 
   Future<bool> _calibrationSlice(int budgetMicros) async {
@@ -144,7 +147,7 @@ final class EstimateJob {
         // estatística (a família pode ter `|`).
         _measured[key] = em;
         _calibration = CharWidthCalibration(_measured);
-        _apply();
+        _dirty = true;
       }
     } on Object {
       // Medidor ou fontes que lançam: a chave fica sem medida (vale a
@@ -152,8 +155,12 @@ final class EstimateJob {
       _skipped.add(key);
     } finally {
       // Nunca preso: sem chave pendente, um `start`/`restart` agenda de
-      // novo.
-      if (_pending.isEmpty) _sliceScheduled = false;
+      // novo. A estimativa só se refaz quando a fila esvazia (`_apply` é
+      // O(blocos): uma vez por chave custaria K varreduras do livro).
+      if (_pending.isEmpty) {
+        _sliceScheduled = false;
+        if (_dirty) _apply();
+      }
     }
     return _pending.isNotEmpty;
   }
@@ -217,6 +224,7 @@ final class EstimateJob {
   void _apply() {
     final stats = _stats;
     if (stats == null) return;
+    _dirty = false;
     final config = _config();
     final area = config.contentAreaFor(config.margins);
     _paginator.setEstimates([
