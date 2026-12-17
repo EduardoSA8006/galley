@@ -133,14 +133,14 @@ provocam continuam na medida.
 - `settleHeap` é código do `bench_runner`, que cada lado compila do próprio
   checkout: só vale para os dois lados quando a base já o tem. Contra uma
   base anterior, a comparação mistura as duas réguas, sem mudança no código
-  medido: `container/inflate-1mib` dá +3,4%. Os buffers externos do zlib
+  medido: no catálogo inteiro, só `container/inflate-1mib` passa de +0,5%
+  (+0,75%: 101,0 M → 101,7 M por iteração). Os buffers externos do zlib
   provocam scavenges, e a geração nova já povoada pelo `setUp` os escondia
-  nas iterações 1 a 4 (98,4 M por iteração; 101,7 M com `settleHeap`). Em
-  regime (iterações 40 a 80, Valgrind) os dois dão o mesmo: 102,1 M e
-  101,8 M.
-- O que sobra: o `malloc` nativo da VM também guarda estado do `setUp`
-  (`layout/hyphenate-long-text` ainda varia +0,56% no controle, só em
-  funções da glibc).
+  nas iterações 1 a 4. Em regime (iterações 40 a 80, Valgrind) os dois dão
+  o mesmo: 102,1 M e 101,8 M.
+- O estado do `malloc` nativo da VM também vinha do `setUp`; com a arena
+  única (acima), o controle com 40 mil listas em
+  `layout/hyphenate-long-text` fica em +0,000% (antes, +0,56%).
 
 ### O modo `ab`: layout do código AOT
 
