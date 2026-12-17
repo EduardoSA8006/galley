@@ -216,6 +216,31 @@ void main() {
     expect(_failure(c, 400, 576), isNull);
   });
 
+  // `inline-block` mais alto que a página (poema e índice do PG, análise
+  // do `wide`): partido entre páginas, o texto todo chega à semântica, em
+  // ordem.
+  for (final (name, body) in [
+    (
+      'poema em inline-block mais alto que a página',
+      '<p>antes</p><div style="text-align:center"><div '
+          'style="display:inline-block;text-align:left">'
+          '${[for (var i = 0; i < 80; i++) '<p>verso $i do poema</p>'].join()}'
+          '</div></div><p>depois</p>',
+    ),
+    (
+      'índice em ul inline-block mais alto que a página',
+      '<ul style="display:inline-block;list-style:none">'
+          '${[for (var i = 0; i < 120; i++) '<li>Entrada $i, ${i + 3}</li>'].join()}'
+          '</ul><p>depois</p>',
+    ),
+  ]) {
+    test('$name: o texto todo nas páginas', () {
+      final c = _inline(body);
+      expect(_failure(c, 400, 576), isNull);
+      expect(_failure(c, 250, 320), isNull);
+    });
+  }
+
   test('texto que sumiu das páginas é apontado com o índice', () {
     final full = _inline('<p>um dois três quatro cinco</p>');
     final cut = _inline('<p>um dois quatro cinco</p>');
