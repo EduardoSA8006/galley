@@ -137,8 +137,9 @@ int _firstEndingAfter(Int32List iv, int offset) {
 }
 
 /// A vista de fala de um bloco do [ReadingText]: o texto que a fala lê,
-/// de um ponto até o fim do bloco, e o mapa de cada unidade dele para o
-/// texto de leitura.
+/// de um ponto até o fim do bloco (ou até a primeira quebra de linha
+/// depois do orçamento, num bloco enorme), e o mapa de cada unidade dele
+/// para o texto de leitura.
 ///
 /// As faixas puladas saltam inteiras (faixas fundidas por papel, nunca
 /// caractere a caractere): links de volta sempre; chamadas e corpos de
@@ -165,6 +166,12 @@ final class SpeechView {
   /// Blocos sem nada a ler (só notas puladas, só imagens) são atravessados
   /// até um com texto, ou até [budget] unidades varridas: então a vista
   /// fica vazia e [rawEnd] diz onde continuar.
+  ///
+  /// Um bloco enorme (`<pre>`, `<p>` com `<br/>`) para na primeira quebra
+  /// de linha (de `br` ou `pre`) depois de [budget] unidades varridas: a
+  /// frase já quebra ali, então as frases são as mesmas, e [rawEnd] é a
+  /// quebra. Um bloco sem quebra de linha (um `<p>` gigante só de frases)
+  /// segue inteiro numa vista.
   factory SpeechView.of(
     ReadingText text,
     int blockStart,
@@ -183,12 +190,25 @@ final class SpeechView {
     var kc = refs == null ? 0 : _firstEndingAfter(refs, i);
     var pending = -1;
     var pendingBreak = false;
+    // A primeira quebra de linha da corrida pendente: onde cortar.
+    var breakAt = -1;
     var scanned = 0;
 
     void space(int c, int at) {
       if (pending < 0) pending = at;
-      if (isSentenceLineBreak(c)) pendingBreak = true;
+      if (!pendingBreak && isSentenceLineBreak(c)) {
+        pendingBreak = true;
+        breakAt = at;
+      }
     }
+
+    // Bloco enorme (`<pre>`, `<p>` com `<br/>`): passado o orçamento, a
+    // vista para na quebra de linha pendente, onde a frase já quebra
+    // (`nextSentence`), e a seguinte continua dali (o branco do começo
+    // some), com as mesmas frases. Corta na própria quebra, não no começo
+    // da corrida: este pode ser o U+FFFC de uma imagem cujo alt já entrou
+    // (relido, e a vista não sairia do lugar).
+    bool cut() => pendingBreak && units.isNotEmpty && scanned >= budget;
 
     void put(int c, int at) {
       if (pending >= 0) {
@@ -233,6 +253,10 @@ final class SpeechView {
       } else if (c == 0xFFFC) {
         final alt = options.readImageAlt ? text.imageAlts[i] : null;
         if (alt != null && alt.trim().isNotEmpty) {
+          if (cut()) {
+            i = breakAt;
+            break;
+          }
           space(0x20, i);
           for (var j = 0; j < alt.length; j++) {
             final a = alt.codeUnitAt(j);
@@ -245,6 +269,10 @@ final class SpeechView {
           space(0x20, i);
         }
       } else {
+        if (cut()) {
+          i = breakAt;
+          break;
+        }
         put(c, i);
       }
       i++;
