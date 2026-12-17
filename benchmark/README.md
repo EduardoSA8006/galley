@@ -355,7 +355,12 @@ rodando, então os IC são largos):
 | base × regressão sintética (`extra += i` no laço) | — | +24,9% [+13,1, +39,1], `regressed` (9–21) |
 
 O gate antigo ficava sempre acima de zero no #77 (o viés do alinhamento);
-o novo fica em volta de zero e continua pegando a regressão real. Nas duas
+o novo fica em volta de zero e continua pegando a regressão real. No CI,
+com o desenho final (`bench-ab-layout-check`, run 50181284576, 6 jobs em
+EPYC 9V74 e Xeon 8573C/6975P), o mesmo par deu nenhum `regressed`:
+`search-rare` −1,2% a +2,4%, `search-common` −1,2% a +0,8%,
+`container/deobfuscate-idpf` (`fromList`) −0,6% a +1,2% e
+`document/build-large-1mib` (`decode16`) −0,2% a +0,6%. Nas duas
 execuções do par do #77, o relatório registra, com `nm`, 7.097 de 7.097
 funções deslocando na base e 7.111 de 7.111 no head. Uma rodada anterior,
 com o enchimento ainda atrás de ~350 funções do SDK e o bootstrap
