@@ -132,9 +132,11 @@ jobs:
           done
           base=$(resolve "$BASE_REF")
           head=$(resolve "$HEAD_REF")
-          # 2 rodadas por deslocamento (uma em cada ordem), no mínimo 16.
-          rounds=$((VARIANTS * 2))
-          if [ "$rounds" -lt 16 ]; then rounds=16; fi
+          # Pelo menos 2 rodadas por deslocamento (uma em cada ordem) e 16 no
+          # total, sempre múltiplo de `variants` (exigido pelo `ab`).
+          per=$(( (16 + VARIANTS - 1) / VARIANTS ))
+          if [ "$per" -lt 2 ]; then per=2; fi
+          rounds=$((VARIANTS * per))
           mkdir -p "$RUNNER_TEMP/out"
           cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)
           echo "$cpu" > "$RUNNER_TEMP/out/cpu"

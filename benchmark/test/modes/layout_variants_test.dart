@@ -50,18 +50,20 @@ void main() {
   });
 
   group('layoutPaddingSource', () {
-    test('variante v: 1 + v passos no primeiro método, 1 no segundo', () {
-      expect(_steps(layoutPaddingSource(0)), 2);
-      expect(_steps(layoutPaddingSource(5)), 7);
-      expect(_steps(layoutPaddingSource(15)), 17);
+    test('variante v: só o fillRange de GalleyLayoutPad0 cresce (1 + v)', () {
+      // 5 métodos por classe, 1 passo cada, mais v no fillRange da primeira.
+      expect(_steps(layoutPaddingSource(0)), 10);
+      expect(_steps(layoutPaddingSource(5)), 15);
+      expect(_steps(layoutPaddingSource(15)), 25);
     });
     test('mesmo esqueleto em todas as variantes', () {
       final skeletons = {
         for (final v in kAbLayoutVariants) _skeleton(layoutPaddingSource(v)),
       };
       expect(skeletons, hasLength(1));
-      expect(skeletons.single, contains('implements Iterator<int>'));
-      expect(skeletons.single, contains('int get current'));
+      expect(skeletons.single, contains('extends NativeFieldWrapperClass1'));
+      expect(skeletons.single, contains('with ListMixin<int>'));
+      expect(skeletons.single, contains('void fillRange('));
     });
     test('determinística', () {
       expect(layoutPaddingSource(2), layoutPaddingSource(2));
@@ -82,38 +84,57 @@ void main() {
     });
   });
 
-  group('layoutPadSize', () {
-    test('distância até o símbolo de código seguinte', () {
+  group('parseCodeSymbols', () {
+    test('só código, só nomes únicos', () {
       const nm =
           '0000000000160000 T _kDartSnapshotText\n'
           '0000000000170010 t GalleyLayoutPad1.current\n'
           '0000000000170000 t $layoutPadSymbol\n'
           '0000000000180000 b algum dado\n'
-          '0000000000170040 t Outro.metodo\n';
-      expect(layoutPadSize(nm), 0x10);
-    });
-    test('sem o símbolo devolve null', () {
-      expect(layoutPadSize('0000000000160000 T _kDartSnapshotText\n'), isNull);
+          '0000000000170040 t new Uint8List.fromList\n'
+          '0000000000170080 t repetido\n'
+          '0000000000170090 t repetido\n';
+      expect(parseCodeSymbols(nm), {
+        '_kDartSnapshotText': 0x160000,
+        'GalleyLayoutPad1.current': 0x170010,
+        layoutPadSymbol: 0x170000,
+        'new Uint8List.fromList': 0x170040,
+      });
     });
   });
 
   group('checkLayoutShifts', () {
-    test('passos de 12 bytes: 16 restos distintos', () {
-      expect(
-        checkLayoutShifts([for (var v = 0; v < 16; v++) 20 + 12 * v]),
-        isNull,
-      );
+    Map<String, int> variant(int v, {int hotShift = 12, int others = 200}) => {
+      '_kDartSnapshotText': 0x160000,
+      layoutPadSymbol: 0x160080,
+      '_pairIndexOf': 0x170000 + hotShift * v,
+      'new Uint8List.fromList': 0x170100 + 12 * v,
+      for (var i = 0; i < others; i++) 'f$i': 0x180000 + 64 * i + 12 * v,
+    };
+    test('tudo deslocando 12 × v passa', () {
+      final r = checkLayoutShifts([for (var v = 0; v < 16; v++) variant(v)]);
+      expect(r.problem, isNull);
+      expect(r.hot, ['_pairIndexOf', 'new Uint8List.fromList']);
+      expect(r.shifted, r.total);
     });
-    test('passos de 16 bytes repetem restos', () {
-      expect(
-        checkLayoutShifts([for (var v = 0; v < 16; v++) 20 + 16 * v]),
-        contains('só 4 restos'),
-      );
+    test('símbolo quente parado falha', () {
+      final r = checkLayoutShifts([
+        for (var v = 0; v < 16; v++) variant(v, hotShift: 0),
+      ]);
+      expect(r.problem, contains('_pairIndexOf'));
+    });
+    test('mais de 0,5% das funções paradas falha', () {
+      final vs = [for (var v = 0; v < 16; v++) variant(v)];
+      for (var v = 0; v < 16; v++) {
+        vs[v]['f0'] = 0x180000;
+        vs[v]['f1'] = 0x180040;
+      }
+      expect(checkLayoutShifts(vs).problem, contains('não deslocaram'));
     });
   });
 
   test(
-    'compileRunner: as 16 variantes deslocam o código em 12 bytes por passo',
+    'compileRunner: as 16 variantes deslocam todo o código em 12 bytes por passo',
     () async {
       final work = await Directory.systemTemp.createTemp('galley-layout-');
       final root = await repoRoot();
@@ -150,17 +171,14 @@ void main() {
               .where((k) => sv[k]! - s0[k]! == layoutPadStepBytes * v)
               .length;
           final fixed = common.where((k) => sv[k] == s0[k]).length;
-          // Nada fora desses dois grupos: a ordem do código não muda.
+          // Só o cabeçalho e o próprio enchimento ficam parados: o
+          // enchimento é a primeira função do código.
           expect(shifted + fixed, common.length, reason: 'variante $v');
-          // Quase todo o código vem depois do enchimento.
-          expect(
-            shifted / common.length,
-            greaterThan(0.9),
-            reason: 'variante $v',
-          );
+          expect(fixed, lessThanOrEqualTo(2), reason: 'variante $v');
         }
+        expect(checkLayoutShifts(symbols.cast()).problem, isNull);
         // Funções quentes conhecidas passam pelos 16 restos módulo 64.
-        for (final name in ['_pairIndexOf', 'deobfuscateIdpf']) {
+        for (final name in kLayoutHotSymbols) {
           expect(
             {for (final s in symbols) s![name]! % 64},
             hasLength(16),

@@ -183,7 +183,7 @@ final class AbResult {
 ///
 /// Com um deslocamento de código só, o IC é o [bootstrapMedianRatio] das
 /// amostras; com mais de um (em qualquer lado), o
-/// [bootstrapMedianOfMediansRatio] estratificado por deslocamento.
+/// [bootstrapMedianOfMediansRatio] (bootstrap de resíduos por deslocamento).
 AbResult evaluateAb({
   required Map<String, AbSamples> base,
   required Map<String, AbSamples> head,

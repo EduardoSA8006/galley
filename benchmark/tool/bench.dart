@@ -28,8 +28,9 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   das medianas. Os dois lados são compilados nos mesmos
 ///   `--layout-variants` deslocamentos de código (padrão 16, os restos
 ///   módulo 64, máximo 16; a rodada i usa o deslocamento i mod n) e a razão
-///   é a das medianas das medianas por deslocamento, com bootstrap
-///   estratificado; `--layout-variants 1` é o gate antigo. `--rounds` precisa
+///   é a das medianas das medianas por deslocamento, com bootstrap de
+///   resíduos; `--layout-variants 1` é o gate antigo. O `ab` confere com
+///   `nm` que todo o código desloca e falha (70) se não. `--rounds` precisa
 ///   ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`.
 ///   Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
 ///   Sai com 1 se o IC de algum benchmark fica inteiro acima de +5%, com 2

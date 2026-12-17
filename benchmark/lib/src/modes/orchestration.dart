@@ -207,24 +207,30 @@ final class Versions {
 /// `dart compile exe` usa ~1 núcleo e alguns GB no pico).
 int compileParallelism() => Platform.numberOfProcessors.clamp(1, 8);
 
-/// Tamanho do enchimento no ELF de símbolos [debugInfo] (ver
-/// [layoutPadSize]); `null` se o `nm` não está instalado. Lança
-/// [BuildFailure] se o `nm` falha ou não acha o enchimento.
-Future<int?> _layoutPadSize(String debugInfo) async {
+/// Como desligar os deslocamentos quando a conferência não é possível.
+const String _layoutFallback =
+    'use --layout-variants 1 (sem deslocamentos) para medir mesmo assim';
+
+/// Símbolos de código do ELF [debugInfo] ([parseCodeSymbols]). Lança
+/// [BuildFailure] se o `nm` não existe ou falha: sem ele não há como
+/// conferir os deslocamentos.
+Future<Map<String, int>> _codeSymbols(String debugInfo) async {
   final ProcessResult r;
   try {
     r = await Process.run('nm', [debugInfo]);
   } on ProcessException {
-    return null;
+    throw const BuildFailure(
+      'sem `nm` (binutils) não dá para conferir os deslocamentos de código; '
+      '$_layoutFallback',
+    );
   }
   if (r.exitCode != 0) {
-    throw BuildFailure('nm $debugInfo falhou: ${r.stderr}'.trimRight());
+    throw BuildFailure(
+      'nm $debugInfo falhou (${(r.stderr as String).trim()}); '
+      '$_layoutFallback',
+    );
   }
-  final size = layoutPadSize(r.stdout as String);
-  if (size == null) {
-    throw BuildFailure('$layoutPadSymbol não aparece em $debugInfo');
-  }
-  return size;
+  return parseCodeSymbols(r.stdout as String);
 }
 
 /// Diretório temporário e checkouts de uma execução de modo, com a limpeza.
@@ -305,7 +311,7 @@ final class Session {
         'Compilando o bench_runner $label em $layoutVariants deslocamentos…',
       );
       final exes = List<File?>.filled(layoutVariants, null);
-      final padSizes = List<int?>.filled(layoutVariants, null);
+      final symbols = List<Map<String, int>?>.filled(layoutVariants, null);
       var next = 0;
       Future<void> worker() async {
         while (next < layoutVariants) {
@@ -317,7 +323,7 @@ final class Session {
             layoutVariant: v,
             debugInfoPath: '$exe.sym',
           );
-          padSizes[v] = await _layoutPadSize('$exe.sym');
+          symbols[v] = await _codeSymbols('$exe.sym');
         }
       }
 
@@ -325,12 +331,19 @@ final class Session {
         for (var i = 0; i < min(compileParallelism(), layoutVariants); i++)
           worker(),
       ]);
-      if (padSizes.contains(null)) {
-        notes.add('Deslocamentos de código $label não conferidos (sem `nm`).');
-      } else {
-        final problem = checkLayoutShifts(padSizes.cast<int>());
-        if (problem != null) throw BuildFailure('$label: $problem');
+      final check = checkLayoutShifts(symbols.cast<Map<String, int>>());
+      if (check.problem != null) {
+        throw BuildFailure(
+          'deslocamentos de código $label fora do esperado: ${check.problem}. '
+          'O enchimento não ficou no início do código ou o passo mudou (outro '
+          'Dart ou outra arquitetura); $_layoutFallback',
+        );
       }
+      notes.add(
+        'Deslocamentos $label conferidos com `nm`: ${check.shifted} de '
+        '${check.total} funções deslocam $layoutPadStepBytes bytes por '
+        'variante, entre elas ${check.hot.map((h) => '`$h`').join(', ')}.',
+      );
       return exes.cast<File>();
     }
 

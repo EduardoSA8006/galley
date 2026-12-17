@@ -171,6 +171,32 @@ void main() {
       expect(a.lower, lessThanOrEqualTo(a.point));
       expect(a.upper, greaterThanOrEqualTo(a.point));
     });
+    test('16 grupos de 2: resíduos juntos dão IC com a largura do ruído', () {
+      // Ruído de ±1% em torno de cada centro, centros com 8% de dispersão,
+      // os mesmos nos dois lados em outra ordem (mesmos alinhamentos).
+      final centers = [for (var v = 0; v < 16; v++) 100.0 + (v * 7) % 9];
+      final base = [
+        for (final c in centers) [c * 0.99, c * 1.01],
+      ];
+      final head = [
+        for (var v = 0; v < 16; v++)
+          [centers[(v + 5) % 16] * 0.99, centers[(v + 5) % 16] * 1.01],
+      ];
+      final ci = bootstrapMedianOfMediansRatio(base, head);
+      expect(ci.point, closeTo(1, 1e-12));
+      expect(ci.lower, lessThan(1));
+      expect(ci.upper, greaterThan(1));
+      // Um ruído de ±1% por amostra não pode dar IC mais largo que ±3%.
+      expect(ci.upper - ci.lower, lessThan(0.06));
+    });
+    test('amostra não positiva lança ArgumentError', () {
+      expect(
+        () => bootstrapMedianOfMediansRatio([
+          [0.0, 1.0],
+        ], variants([1])),
+        throwsArgumentError,
+      );
+    });
     test('grupos vazios ou parâmetros inválidos lançam ArgumentError', () {
       expect(
         () => bootstrapMedianOfMediansRatio([], variants([1])),
