@@ -19,16 +19,17 @@ runs:
       shell: bash
       working-directory: ${{ inputs.directory }}
       run: flutter pub publish --dry-run
-    # Versão fixa: um pana novo pode mudar a pontuação e deixar o CI
-    # vermelho sem mudança nossa. Atualizar de propósito, remedindo a perda.
     # O pana converte as capturas do `screenshots:` do pubspec com o cwebp,
     # o gif2webp e o webpinfo; sem eles, o item "has no issues with
     # screenshots" zera (10 pontos) mesmo com as imagens certas.
     - name: Ferramentas de webp para as capturas
       shell: bash
+      working-directory: ${{ inputs.directory }}
       run: |
         sudo apt-get update -q
         sudo apt-get install -y -q --no-install-recommends webp
+    # Versão fixa: um pana novo pode mudar a pontuação e deixar o CI
+    # vermelho sem mudança nossa. Atualizar de propósito, remedindo a perda.
     - name: Instalar o pana
       shell: bash
       working-directory: ${{ inputs.directory }}
