@@ -24,10 +24,11 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   usa `--base bench-baseline --threshold 0.10`) e com 2 se os checksums
 ///   da base e do head divergirem.
 /// - `ab`: comparação de tempo de parede entre `--base` e `--head`, em
-///   `--rounds` rodadas intercaladas (padrão 16) e IC 95% bootstrap da razão
-///   das medianas. Cada lado é compilado em `--layout-variants` deslocamentos
-///   de código (padrão 4; a rodada i usa o deslocamento i mod n) e a razão é
-///   a das medianas das medianas por deslocamento, com bootstrap
+///   `--rounds` rodadas intercaladas (padrão 32) e IC 95% bootstrap da razão
+///   das medianas. Os dois lados são compilados nos mesmos
+///   `--layout-variants` deslocamentos de código (padrão 16, os restos
+///   módulo 64, máximo 16; a rodada i usa o deslocamento i mod n) e a razão
+///   é a das medianas das medianas por deslocamento, com bootstrap
 ///   estratificado; `--layout-variants 1` é o gate antigo. `--rounds` precisa
 ///   ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`.
 ///   Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
@@ -138,8 +139,8 @@ Future<void> main(List<String> args) async {
       'layout-variants',
       defaultsTo: '$defaultLayoutVariants',
       help:
-          'Deslocamentos de código por lado (1 = gate antigo: um executável '
-          'por lado, mediana simples).',
+          'Deslocamentos de código, os mesmos nos dois lados (até 16; 1 = '
+          'gate antigo: o bench_runner normal, mediana simples).',
     )
     ..addOption('out', help: 'Arquivo BMF (JSON) de saída.')
     ..addOption('report', help: 'Relatório em Markdown.')

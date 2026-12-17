@@ -2,17 +2,53 @@
 ///
 /// O tempo de um laço quente pode mudar só com o endereço do código no
 /// executável AOT (ver o README do benchmark, "O modo `ab`: layout do código
-/// AOT"). Para o gate não confundir isso com regressão, cada lado é compilado
-/// em algumas variantes que só diferem por código de enchimento: a variante
-/// `v` acrescenta `v × 13` funções que nunca rodam, o que desloca o código
-/// compilado depois delas. O gate compara as medianas por variante.
+/// AOT"). Para o gate não confundir isso com regressão, base e head são
+/// compilados nos **mesmos** deslocamentos, que cobrem todos os restos
+/// módulo 64 (linha de cache) dos endereços do código: o efeito de
+/// alinhamento entra igual nos dois lados e se cancela por construção.
+///
+/// Todas as variantes têm o mesmo programa de enchimento (mesmas classes,
+/// mesmos métodos, mesmo grafo de chamadas), que só nunca roda; muda apenas o
+/// tamanho do corpo de um método. Assim a ordem do código no executável não
+/// muda, e tudo o que vem depois do enchimento desloca exatamente
+/// [layoutPadStepBytes] × `v` bytes na variante `v`. O AOT alinha cada
+/// função a 4 bytes; com 12 bytes por passo (3 × 4, ímpar em unidades de 4),
+/// as variantes 0 a 15 caem nos 16 restos módulo 64.
 library;
 
-/// Deslocamentos medidos por lado no modo `ab` (variante 0 = sem enchimento).
-const List<int> kAbLayoutVariants = [0, 1, 2, 3];
+/// Deslocamentos medidos por lado no modo `ab`: os 16 restos módulo 64.
+const List<int> kAbLayoutVariants = [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+];
 
-/// Funções de enchimento por unidade de deslocamento.
-const int layoutPadFunctionsPerVariant = 13;
+/// Bytes que cada passo de enchimento acrescenta ao código em x64 (Dart
+/// 3.13): `imul` + `and` com imediatos de 32 bits. Conferido pelo teste lento
+/// de `layout_variants_test.dart` e, a cada `ab`, por [checkLayoutShifts].
+const int layoutPadStepBytes = 12;
+
+/// Alinhamento das funções no código AOT (`kBarePayloadAlignment` em x64).
+const int layoutCodeAlignment = 4;
+
+/// Linha de cache cujos restos os deslocamentos cobrem.
+const int layoutCacheLine = 64;
+
+/// Nome, no ELF de símbolos, do método cujo corpo cresce com a variante.
+const String layoutPadSymbol = 'GalleyLayoutPad0.current';
 
 /// Argumento do `bench_runner` que executaria o enchimento. Nunca é passado:
 /// o ramo existe só para o compilador não poder provar que o enchimento é
@@ -30,22 +66,24 @@ String layoutPadPath(int variant) =>
 String layoutEntryPath(int variant) =>
     'benchmark/bin/bench_runner_layout_$variant.dart';
 
-/// Biblioteca Dart determinística com `variant × 13` funções de enchimento.
+/// Biblioteca Dart determinística do enchimento da [variant].
 ///
-/// Cada função é o método `pad` de uma classe própria (`GalleyLayoutPad<v>_<i>`,
-/// todas subclasses de `GalleyLayoutPad<v>`), com aritmética própria sobre o
-/// argumento (constantes e número de passos diferentes), para não ser fundida
-/// com outra e ter tamanho variado, e `vm:never-inline`. A lista
-/// `galleyLayoutPads` tem uma instância de cada; o ponto de entrada
-/// ([layoutEntrySource]) chama `pad` em todas, atrás de [layoutPadNeverFlag].
+/// Duas classes, `GalleyLayoutPad0` e `GalleyLayoutPad1`, implementam
+/// `Iterator<int>`; o getter `current` de cada uma é `vm:never-inline` e faz
+/// passos de aritmética sobre um campo mutável (que o compilador não pode
+/// dobrar). O de `GalleyLayoutPad0` tem `1 + variant` passos; o de
+/// `GalleyLayoutPad1`, um. Só esse tamanho muda entre variantes.
 ///
-/// Por que métodos de instância chamados de forma polimórfica: o AOT dispõe o
-/// código na ordem em que o encontra ao serializar o programa, e os alvos da
-/// tabela de despacho vêm cedo, antes do código do Galley; funções de topo
-/// chamadas pelo `main` (diretamente ou por uma lista de funções) ficam no
-/// fim do executável e não deslocam nada.
+/// Por que `Iterator.current`: o AOT dispõe o código na ordem em que o
+/// serializador o encontra, a partir das entradas da tabela de despacho, da
+/// última para a primeira. A linha do seletor `current` fica no fim da
+/// tabela, então o enchimento cai no início do código (antes de ~95% das
+/// funções, conferido com `nm`); um método com seletor próprio caía no meio
+/// (só ~40% das funções deslocavam). Acrescentar funções em vez de crescer
+/// uma (o desenho anterior) mudava a tabela e embaralhava a ordem do código,
+/// sem deslocamento uniforme.
 ///
-/// A variante 0 não declara função. Lança [ArgumentError] se [variant] < 0.
+/// Lança [ArgumentError] se [variant] < 0.
 String layoutPaddingSource(int variant) {
   if (variant < 0) {
     throw ArgumentError.value(variant, 'variant', 'deve ser ≥ 0');
@@ -56,59 +94,52 @@ String layoutPaddingSource(int variant) {
     ..writeln()
     ..writeln('// ignore_for_file: type=lint')
     ..writeln();
-  final count = variant * layoutPadFunctionsPerVariant;
-  if (count == 0) return b.toString();
-  final base = 'GalleyLayoutPad$variant';
-  b
-    ..writeln('abstract class $base {')
-    ..writeln('  const $base();')
-    ..writeln()
-    ..writeln('  int pad(int x);')
-    ..writeln('}')
-    ..writeln();
-  final names = <String>[];
-  for (var i = 0; i < count; i++) {
-    final name = '${base}_$i';
-    names.add(name);
-    // Constantes distintas por (variante, função); passos de 3 a 9. A
-    // primeira função ganha `variant` passos a mais (~24 bytes cada em x64):
-    // ajuste fino para os deslocamentos não caírem no mesmo resto módulo 64
-    // (linha de cache), conferido pelo teste lento de layout_variants.
-    final seed = 1000003 * (variant + 1) + 7919 * (i + 1);
-    final steps = 3 + (seed + i) % 7 + (i == 0 ? variant : 0);
+  for (final (i, steps) in [(0, 1 + variant), (1, 1)]) {
+    final name = 'GalleyLayoutPad$i';
     b
-      ..writeln('final class $name extends $base {')
-      ..writeln('  const $name();')
+      ..writeln('final class $name implements Iterator<int> {')
+      ..writeln('  $name(this.x);')
+      ..writeln()
+      ..writeln('  int x;')
       ..writeln()
       ..writeln('  @override')
       ..writeln("  @pragma('vm:never-inline')")
-      ..writeln('  int pad(int x) {')
-      ..writeln('    var a = x ^ $seed;');
+      ..writeln('  int get current {')
+      ..writeln('    var a = x ^ ${0x10000000 + 7919 * (i + 1)};');
+    // Imediatos de 32 bits em todos os passos: mesmo tamanho por passo.
     for (var s = 0; s < steps; s++) {
-      final mul = 2 * ((seed * (s + 3)) % 100003) + 1;
-      final add = (seed * (s + 11)) % 65521;
-      final shift = 1 + (seed + s) % 29;
-      b
-        ..writeln('    a = (a * $mul + $add) & 0x7fffffff;')
-        ..writeln('    a ^= a >> $shift;');
+      b.writeln('    a = (a * ${0x10001 + 2 * s + 2 * i}) & 0x7fffffff;');
     }
     b
       ..writeln('    return a;')
       ..writeln('  }')
+      ..writeln()
+      ..writeln('  @override')
+      ..writeln('  bool moveNext() => ++x < 3;')
       ..writeln('}')
       ..writeln();
   }
   b
-    ..writeln('final List<$base> galleyLayoutPads = [')
-    ..writeln([for (final n in names) '  $n(),'].join('\n'))
-    ..writeln('];');
+    ..writeln('/// Percorre o enchimento (nunca chamado nas medições).')
+    ..writeln('int runLayoutPads(int seed) {')
+    ..writeln('  var sum = seed;')
+    ..writeln('  for (final p in <Iterator<int>>[')
+    ..writeln('    GalleyLayoutPad0(seed),')
+    ..writeln('    GalleyLayoutPad1(seed + 1),')
+    ..writeln('  ]) {')
+    ..writeln('    while (p.moveNext()) {')
+    ..writeln('      sum += p.current;')
+    ..writeln('    }')
+    ..writeln('  }')
+    ..writeln('  return sum;')
+    ..writeln('}');
   return b.toString();
 }
 
-/// Ponto de entrada da [variant]: importa o enchimento antes do
-/// `bench_runner` e chama `runner.main(args)`. O enchimento só rodaria com
-/// [layoutPadNeverFlag] (nunca passado): o compilador não pode provar que o
-/// ramo é morto, então o enchimento fica no executável.
+/// Ponto de entrada da [variant]: importa o enchimento e chama
+/// `runner.main(args)`. O enchimento só rodaria com [layoutPadNeverFlag]
+/// (nunca passado): o compilador não pode provar que o ramo é morto, então o
+/// enchimento fica no executável.
 String layoutEntrySource(int variant) =>
     '''
 // Gerado pelo modo ab (layout_variants.dart). Não editar.
@@ -120,13 +151,47 @@ import 'bench_runner.dart' as runner;
 
 Future<void> main(List<String> args) async {
   if (args.contains('$layoutPadNeverFlag')) {
-    var sum = args.length;
-    for (final p in pad.galleyLayoutPads) {
-      sum = p.pad(sum);
-    }
-    print('layout-pad=\$sum');
+    print('layout-pad=\${pad.runLayoutPads(args.length)}');
     return;
   }
   await runner.main(args);
 }
 ''';
+
+/// Tamanho, em bytes, do método de enchimento num executável: do endereço
+/// de [layoutPadSymbol] ao do símbolo de código seguinte, na saída de `nm`
+/// do ELF de símbolos ([nmOutput]). `null` se o símbolo não aparece.
+int? layoutPadSize(String nmOutput) {
+  final addresses = <int>[];
+  int? pad;
+  for (final line in nmOutput.split('\n')) {
+    final parts = line.split(' ');
+    if (parts.length < 3 || (parts[1] != 't' && parts[1] != 'T')) continue;
+    final address = int.tryParse(parts[0], radix: 16);
+    if (address == null) continue;
+    addresses.add(address);
+    if (parts.sublist(2).join(' ') == layoutPadSymbol) pad = address;
+  }
+  if (pad == null) return null;
+  final after = addresses.where((a) => a > pad!);
+  if (after.isEmpty) return null;
+  return after.reduce((a, b) => a < b ? a : b) - pad;
+}
+
+/// Confere que os deslocamentos [padSizes] (tamanho do enchimento por
+/// variante, índice = variante) cobrem restos distintos módulo
+/// [layoutCacheLine]: com 16 variantes, todos os restos múltiplos de
+/// [layoutCodeAlignment]. Devolve a mensagem do problema ou `null`.
+String? checkLayoutShifts(List<int> padSizes) {
+  if (padSizes.length < 2) return null;
+  final residues = <int>{};
+  for (final size in padSizes) {
+    final shift = size - padSizes.first;
+    residues.add(shift % layoutCacheLine);
+  }
+  if (residues.length == padSizes.length) return null;
+  return 'os ${padSizes.length} deslocamentos de código caem em só '
+      '${residues.length} restos módulo $layoutCacheLine (tamanhos do '
+      'enchimento: ${padSizes.join(', ')}); o compilador mudou o tamanho do '
+      'passo de enchimento (layoutPadStepBytes = $layoutPadStepBytes)';
+}

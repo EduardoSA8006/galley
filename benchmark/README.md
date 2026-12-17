@@ -26,7 +26,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | Modo | Onde | O que mede | Limite / uso |
 |---|---|---|---|
 | `instructions` | CI (Valgrind) e local (`--counter perf`) | instruções por benchmark curto, base × head no mesmo job | **gate do PR**: reprova com regressão > 0,5% (`--threshold`); o noturno usa 0.10 contra a tag `bench-baseline` |
-| `ab` | CI | tempo de parede base × head, rodadas intercaladas em 4 deslocamentos de código, IC 95% bootstrap da razão das medianas das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
+| `ab` | CI | tempo de parede base × head, rodadas intercaladas nos mesmos 16 deslocamentos de código nos dois lados, IC 95% bootstrap da razão das medianas das medianas | **gate do PR**: reprova se o IC fica inteiro acima de +5% |
 | `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo; e os benchmarks de **render** (`render/*`: FPS/jank, abertura, recepção de capítulos, troca de tema, RSS) | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
@@ -216,50 +216,103 @@ prefira corrigir o laço (tipo exato, sem chamada por elemento). O limite de
 Corrigir o laço resolve um benchmark por vez; os casos acima mostram que
 qualquer mudança no executável (até um commit só de documentação, que muda o
 código de estilo) pode mover o código quente do container e reprovar o gate
-sem regressão. Por isso o `ab` mede cada lado em **4 deslocamentos de código**
-(`kAbLayoutVariants`, em `lib/src/modes/layout_variants.dart`) e compara pela
-mediana das medianas:
+sem regressão. Por isso o `ab` mede base e head nos **mesmos 16
+deslocamentos de código**, que cobrem os 16 restos módulo 64 (linha de
+cache) do endereço das funções (`kAbLayoutVariants`, em
+`lib/src/modes/layout_variants.dart`), e compara pela mediana das medianas:
 
-- **Variantes.** A variante 0 é o `bench_runner` normal. A variante `v` > 0
-  escreve, no checkout temporário, `benchmark/lib/src/_layout_pad_<v>.dart`
-  com `v × 13` classes de enchimento (um método `pad` cada, com aritmética e
-  tamanho próprios, `vm:never-inline`) e um ponto de entrada
+- **Variantes.** A variante `v` (0 a 15) escreve, no checkout temporário,
+  `benchmark/lib/src/_layout_pad_<v>.dart` e um ponto de entrada
   `benchmark/bin/bench_runner_layout_<v>.dart` que importa o enchimento e
-  chama `runner.main(args)`. O enchimento só rodaria com
-  `--galley-layout-pad-never`, que ninguém passa: o compilador não pode
-  provar que é morto e o mantém no executável. Cada variante tem arquivos
-  próprios; as 4 de um lado compilam em paralelo.
-- **Por que métodos polimórficos.** O AOT dispõe o código na ordem em que o
-  encontra ao serializar o programa; os alvos da tabela de despacho vêm
-  cedo, antes do código do Galley. Funções de topo chamadas pelo `main`
-  (diretamente ou por uma lista) caem no fim do executável e não deslocam
-  nada (conferido com `nm`: o `deobfuscateIdpf` ficava no mesmo endereço nas
-  variantes 1–3). Com os métodos, o `deobfuscateIdpf` muda de endereço e de
-  resto módulo 64 entre as variantes; o teste lento de
-  `test/modes/layout_variants_test.dart` confere isso com o ELF de símbolos
-  (`compileRunner(debugInfoPath: …)`, que passa `-S` ao `dart compile exe`).
-- **Medição.** A rodada `i` usa a variante `i mod 4` nos dois lados; a ordem
-  base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro de cada
-  variante). `k` é calibrado na variante 0 do head e vale para todas. O
-  checksum precisa ser igual em todas as variantes de um lado.
+  chama `runner.main(args)`. O enchimento são duas classes que implementam
+  `Iterator<int>`, com o getter `current` `vm:never-inline`; o de
+  `GalleyLayoutPad0` tem `1 + v` passos de aritmética (`imul` + `and`,
+  **12 bytes** por passo em x64). Só esse tamanho muda entre variantes. O
+  enchimento só rodaria com `--galley-layout-pad-never`, que ninguém passa:
+  o compilador não pode provar que é morto e o mantém no executável.
+- **Por que cobre os restos módulo 64.** O AOT alinha cada função a 4 bytes
+  (`kBarePayloadAlignment`); 12 bytes são 3 unidades de 4, ímpar, então
+  `12 × v mod 64` para v = 0…15 passa pelos 16 restos. Como o esqueleto do
+  enchimento é o mesmo em todas as variantes, a ordem do código não muda:
+  cada função ou fica no lugar ou desloca exatamente `12 × v` bytes.
+- **Por que `Iterator.current`.** O AOT dispõe o código na ordem em que o
+  serializador o encontra, a partir das entradas da tabela de despacho, da
+  última para a primeira (pilha). A linha do seletor `current` fica no fim
+  da tabela, então o enchimento cai no início do código e desloca **~95%
+  das funções** (as outras ~5% ficam paradas nas duas pontas). Um método com
+  seletor próprio caía no meio (só ~40% deslocavam).
+- **Por que base e head no mesmo conjunto.** O desenho anterior (4
+  variantes que acrescentavam `v × 13` métodos) somava os mesmos bytes aos
+  dois lados, mas o código do head que muda de tamanho antes de uma função
+  quente leva junto o resto dela: no `reading/search-rare` do PR #77, o
+  `_pairIndexOf` ficava nos restos {40, 0, 44, 16} na base e {36, 60, 40,
+  12} no head, e o tempo do laço vai de 3,56 a 4,83 ms só com o
+  alinhamento. Deu +6,7% a +17,9% com as mesmas instruções (14,2167 G ×
+  14,2164 G). Acrescentar métodos também mudava a tabela de despacho e
+  embaralhava a ordem do código, sem deslocamento uniforme. Com os 16
+  restos nos dois lados, cada função quente passa pelos mesmos alinhamentos
+  na base e no head, e o efeito se cancela por construção na mediana das
+  medianas.
+- **Conferência.** Cada variante compila com `-S` (ELF de símbolos); o
+  `ab` lê com `nm` o tamanho do enchimento (`layoutPadSize`) e falha na
+  preparação se os 16 deslocamentos não caem em 16 restos distintos
+  (`checkLayoutShifts`), por exemplo se um Dart novo mudar o tamanho do
+  passo. Sem `nm`, o relatório avisa que não conferiu. O teste lento de
+  `test/modes/layout_variants_test.dart` compila as 16 variantes e confere
+  que toda função fica no lugar ou desloca `12 × v`, que mais de 90%
+  deslocam e que `_pairIndexOf` e `deobfuscateIdpf` passam pelos 16
+  restos.
+- **Medição.** A rodada `i` usa a variante `i mod 16` nos dois lados; a
+  ordem base/head alterna a cada rodada do mesmo deslocamento (ABBA dentro
+  de cada variante). `k` é calibrado na variante 0 do head para ~100 ms
+  por amostra e vale para todas. O checksum precisa ser igual em todas as
+  variantes de um lado.
 - **Decisão.** O valor de cada lado é a mediana das medianas por
   deslocamento (`medianOfMedians`), e o IC 95% vem de um bootstrap
   estratificado (`bootstrapMedianOfMediansRatio`: reamostra dentro de cada
-  variante). Um benchmark que fica 8% mais lento só num layout de um lado e
-  noutro layout do outro lado (o caso do SP4) não reprova; uma regressão em
-  todos os layouts reprova como antes. O limite de 5% não muda.
-- **Custo no CI.** 16 rodadas por benchmark (4 por deslocamento; `--rounds`
-  precisa ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`),
-  4 compilações por lado em paralelo, e o `ab` do PR em 4 fatias em vez de
-  2 para caber nos ~15 min. O noturno usa 32 rodadas.
+  variante). O limite de 5% não muda; uma regressão em todos os layouts
+  reprova como antes.
+- **Custo no CI.** 32 rodadas por benchmark (2 por deslocamento, uma em
+  cada ordem; `--rounds` precisa ser múltiplo de `--layout-variants` e ≥
+  2 × `--layout-variants`), com amostras de ~100 ms: o tempo medido por
+  lado é o mesmo das 16 rodadas de 200 ms do gate de 4 deslocamentos, e o
+  dobro de execuções do `bench_runner` custa só a partida e o `setUp`. As 16
+  compilações por lado rodam uma por núcleo (até 8). Ver os números em
+  [Mesmos alinhamentos nos dois lados](#mesmos-alinhamentos-nos-dois-lados-pr-77).
+  O noturno usa 64 rodadas.
 - **Reproduzir localmente.**
-  `dart run tool/bench.dart ab --base origin/main --head HEAD` usa os 4
-  deslocamentos; `--layout-variants 1` é o gate antigo (um executável por
-  lado, mediana simples), útil para ver o efeito de layout que o gate novo
-  absorve. O workflow manual `bench-ab-layout-check.yml` roda várias
-  execuções do `ab` nos benchmarks sensíveis, com a CPU de cada job no resumo.
+  `dart run tool/bench.dart ab --base origin/main --head HEAD` usa os 16
+  deslocamentos; `--layout-variants 1` é o gate sem deslocamentos (o
+  `bench_runner` normal, um por lado, mediana simples), útil para ver o
+  efeito de layout que o gate absorve. O workflow manual
+  `bench-ab-layout-check.yml` roda várias execuções do `ab` nos benchmarks
+  sensíveis, com a CPU de cada job no resumo.
+
+#### Mesmos alinhamentos nos dois lados (PR #77)
+
+`reading/search-rare`, base `05288979` × head `d4e2499b` (o PR #77 antes
+de juntar a `main`): mesmas instruções, só o código antes do
+`_pairIndexOf` muda de tamanho. No CI do PR (EPYC 7763), o gate de 4
+variantes deu +6,7% [+5,4, +8,9], `regressed`. Localmente (i5-11400H,
+`--bench reading/search-rare`), razão head/base e IC 95%:
+
+| comparação | gate de 4 variantes (16 rodadas) | 16 restos nos dois lados (32 rodadas) |
+|---|---|---|
+| base × head do #77 | +6,0% [+2,0, +10,3]; +8,1% [−3,5, +16,5]; com 64 rodadas, +3,7% [+1,3, +6,8] | −1,6% [−4,2, +0,8]; −3,2% [−4,7, +0,5]; com 64 rodadas, −0,3% [−3,3, +3,3] |
+| base × base | — | +1,0% [−4,0, +3,1] |
+| base × regressão sintética (`extra += i` no laço) | +34,4% [+21,9, +42,2], `regressed` | +26,1% [+23,3, +30,7], `regressed` |
+
+O gate antigo ficava sempre acima de zero no #77 (o viés do alinhamento);
+o novo fica em volta de zero, e o IC da regressão real é mais estreito.
+Tempo local de uma execução só com esse id: 49 s → ~120 s, quase tudo das
+16 compilações por lado. No CI (4 núcleos, ~24 s por compilação), a
+estimativa por fatia é de ~+2,4 min de compilação e ~+1,4 min de partidas
+do `bench_runner` (64 execuções por benchmark em vez de 32), de ~5,5 para
+~9,5 min.
 
 #### Validação no CI (SP5, Task 1)
+
+Feita com o desenho anterior (4 variantes de `v × 13` métodos).
 
 A/A: `main` contra `main` + código morto polimórfico em `restyle.dart`
 (mesmas instruções executadas; o código do container muda de endereço).
@@ -337,8 +390,8 @@ estável:
 Limites desta validação: o IC de 95% vale para 4 deslocamentos (com
 vários benchmarks, sobra ~7% de chance de um falso `regressed` por PR);
 depois da correção, o 7763 chegou a +3,3% e há poucos jobs em
-8573C/6973P; o teste lento de `layout_variants_test.dart` é a única guarda
-de que os deslocamentos ainda movem o código e não roda no CI.
+8573C/6973P. (Hoje o próprio `ab` confere com `nm` que os deslocamentos
+cobrem os restos módulo 64; ver [Deslocamentos de código](#deslocamentos-de-código).)
 
 ### O modo `wide`
 
@@ -741,8 +794,8 @@ flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `f
 ## CI (`.github/workflows/`)
 
 - **`bench-pr.yml`** (`pull_request`, sem secrets): o gate `instructions`
-  (Valgrind) roda em 4 fatias paralelas e o `ab` (16 rodadas, 4 deslocamentos
-  de código por lado) em 4, com
+  (Valgrind) roda em 4 fatias paralelas e o `ab` (32 rodadas, os mesmos 16
+  deslocamentos de código nos dois lados) em 4, com
   `--shard i/n` (os ids do catálogo, ordenados, repartidos em rodízio). A
   base é o `merge-base` entre a base do PR e o head. O índice e o total de
   cada fatia vêm de `strategy.job-index`/`strategy.job-total` (a lista da
@@ -779,8 +832,8 @@ flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `f
   envio começa a valer depois do merge.
 - **`bench-nightly.yml`** (diário às 06:00 UTC, a cada push na `main` e
   manual): `instructions` (com a regressão gradual contra `bench-baseline`,
-  10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (32
-  rodadas, 4 deslocamentos, só o head), `flutter-layout` (só o head,
+  10%, quando a tag existe; sem ela, mede só o head e avisa), `ab` longo (64
+  rodadas, 16 deslocamentos, só o head), `flutter-layout` (só o head,
   informativo; como no `ab`, a base é o commit raiz, que não tem o app, e
   tudo entra como `added`), `compare` (só relatório; nunca
   reprova o noturno),
@@ -801,7 +854,7 @@ flutter analyze --fatal-infos && flutter test`, também no CI) e fica fora do `f
 - **`bench-ab-layout-check.yml`** (só manual, `workflow_dispatch`): `jobs`
   execuções independentes do `ab` entre `base` e `head` nos benchmarks
   sensíveis ao layout e em dois de controle, com `variants` deslocamentos
-  (1 = gate antigo) e a CPU de cada job no resumo. Serve para conferir o
+  (padrão 16; 1 = sem deslocamentos) e a CPU de cada job no resumo. Serve para conferir o
   gate com um A/A (`head` = `base` + código morto fora do container); ver
   [Deslocamentos de código](#deslocamentos-de-código).
 

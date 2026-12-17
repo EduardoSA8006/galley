@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'build.dart';
+import 'layout_variants.dart';
 
 /// Código de saída quando a preparação ou a medição falha (EX_SOFTWARE).
 const int exitMeasurementFailure = 70;
@@ -201,6 +203,30 @@ final class Versions {
   List<String> get allIds => {...headIds, ...?baseIds}.toList()..sort();
 }
 
+/// Compilações AOT simultâneas por lado: uma por processador, até 8 (cada
+/// `dart compile exe` usa ~1 núcleo e alguns GB no pico).
+int compileParallelism() => Platform.numberOfProcessors.clamp(1, 8);
+
+/// Tamanho do enchimento no ELF de símbolos [debugInfo] (ver
+/// [layoutPadSize]); `null` se o `nm` não está instalado. Lança
+/// [BuildFailure] se o `nm` falha ou não acha o enchimento.
+Future<int?> _layoutPadSize(String debugInfo) async {
+  final ProcessResult r;
+  try {
+    r = await Process.run('nm', [debugInfo]);
+  } on ProcessException {
+    return null;
+  }
+  if (r.exitCode != 0) {
+    throw BuildFailure('nm $debugInfo falhou: ${r.stderr}'.trimRight());
+  }
+  final size = layoutPadSize(r.stdout as String);
+  if (size == null) {
+    throw BuildFailure('$layoutPadSymbol não aparece em $debugInfo');
+  }
+  return size;
+}
+
 /// Diretório temporário e checkouts de uma execução de modo, com a limpeza.
 ///
 /// Use [runSession], que cria a sessão, converte as falhas em código de saída
@@ -261,23 +287,51 @@ final class Session {
     final baseDir = await checkout(baseRef);
     final notes = <String>[];
 
-    Future<List<File>> compileSide(Directory dir, String side, String label) {
-      log.writeln(
-        layoutVariants == 1
-            ? 'Compilando o bench_runner $label…'
-            : 'Compilando o bench_runner $label em $layoutVariants '
-                  'deslocamentos…',
-      );
-      return Future.wait([
-        for (var v = 0; v < layoutVariants; v++)
-          compileRunner(
+    Future<List<File>> compileSide(
+      Directory dir,
+      String side,
+      String label,
+    ) async {
+      if (layoutVariants == 1) {
+        log.writeln('Compilando o bench_runner $label…');
+        return [
+          await compileRunner(
             checkout: dir,
-            outPath: v == 0
-                ? '${workDir.path}/$side-runner'
-                : '${workDir.path}/$side-runner-layout-$v',
-            layoutVariant: v,
+            outPath: '${workDir.path}/$side-runner',
           ),
+        ];
+      }
+      log.writeln(
+        'Compilando o bench_runner $label em $layoutVariants deslocamentos…',
+      );
+      final exes = List<File?>.filled(layoutVariants, null);
+      final padSizes = List<int?>.filled(layoutVariants, null);
+      var next = 0;
+      Future<void> worker() async {
+        while (next < layoutVariants) {
+          final v = next++;
+          final exe = '${workDir.path}/$side-runner-layout-$v';
+          exes[v] = await compileRunner(
+            checkout: dir,
+            outPath: exe,
+            layoutVariant: v,
+            debugInfoPath: '$exe.sym',
+          );
+          padSizes[v] = await _layoutPadSize('$exe.sym');
+        }
+      }
+
+      await Future.wait([
+        for (var i = 0; i < min(compileParallelism(), layoutVariants); i++)
+          worker(),
       ]);
+      if (padSizes.contains(null)) {
+        notes.add('Deslocamentos de código $label não conferidos (sem `nm`).');
+      } else {
+        final problem = checkLayoutShifts(padSizes.cast<int>());
+        if (problem != null) throw BuildFailure('$label: $problem');
+      }
+      return exes.cast<File>();
     }
 
     final headExes = await compileSide(headDir, 'head', 'do head');
