@@ -716,11 +716,9 @@ aqui se explica sozinho).
   `nodeOfId`.
 - O paginador conta o `mismatch` de época (nada some) mas não emite
   diagnóstico; `_reported` não é limpo no `recolor`.
-- Calibração da estimativa (`estimate_job.dart`): cada fatia mede uma chave e
-  chama `_apply()`, que roda `estimatePageCount` sobre as estatísticas do
-  livro inteiro no raiz (O(blocos do livro) por chave; num livro enorme passa
-  dos 4 ms, o `sliceOverruns` só conta); `_pending.contains` é O(n²).
-  Aplicar só no fim da fila (ou a cada N chaves) e usar `Set`.
+- Calibração da estimativa (`estimate_job.dart`): `_apply()` agora só roda
+  quando a fila esvazia (uma vez por abertura); sobra `_pending.contains` O(n²)
+  (usar um `Set` auxiliar) e a última `_apply` continua O(blocos) no raiz.
 - `ChapterSupervisor._seen` (dedup dos diagnósticos do worker) cresce sem teto
   na vida do livro (limitado pelos diagnósticos distintos).
 - Provedores substituídos (`newProvider()` depois de um recolor que falhou)

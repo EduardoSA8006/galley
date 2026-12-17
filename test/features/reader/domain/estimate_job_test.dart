@@ -77,18 +77,36 @@ final class _Wide implements MeasuredParagraph {
   void dispose() => inner.dispose();
 }
 
+/// Livro com várias chaves de calibração (família x peso x itálico).
+Future<Rig> _openMultiKey() => Rig.open(
+  chapters: 2,
+  lines: 20,
+  body: (spine) {
+    final text = List.filled(400, 'palavra').join(' ');
+    return '<p style="font-family:Aa">$text</p>'
+        '<p style="font-family:Bb;font-weight:700">$text</p>'
+        '<p style="font-family:Cc;font-style:italic">$text</p>'
+        '<p style="font-family:Dd">$text</p>';
+  },
+);
+
 void main() {
   late Rig rig;
 
   tearDown(() async => rig.close());
 
-  EstimateJob job({TextMeasurer? measurer, FontContext? fonts}) => EstimateJob(
+  EstimateJob job({
+    TextMeasurer? measurer,
+    FontContext? fonts,
+    void Function()? onEstimate,
+  }) => EstimateJob(
     source: rig.source,
     paginator: rig.paginator,
     measurer: measurer ?? rig.measurer,
     config: () => rig.paginator.config,
     fonts: () => fonts ?? const FontContext(),
     schedule: rig.scheduler.addIdleWork,
+    onEstimate: onEstimate,
   );
 
   test('estimativa antes da primeira página: total > 0 com o capítulo-alvo '
@@ -136,6 +154,104 @@ void main() {
     await rig.driver.drain();
     expect(rig.paginator.complete, isTrue);
     expect(rig.paginator.estimatedTotalPages, rig.paginator.index.length);
+  });
+
+  group('setEstimates só quando a fila de calibração esvazia', () {
+    test('K chaves: 1 setEstimates na coleta + 1 no fim da fila (não 1 + K); '
+        'a estimativa só muda no fim', () async {
+      rig = await _openMultiKey();
+      var applies = 0;
+      final j = job(
+        measurer: _WideMeasurer(rig.measurer),
+        onEstimate: () => applies++,
+      );
+      await j.start();
+      expect(applies, 1);
+      final keys = j.pendingKeys.length;
+      // Controle positivo: há mais de uma chave, senão o teste não prova.
+      expect(keys, greaterThan(1));
+      final before = rig.paginator.estimatedTotalPages;
+      for (var i = 0; i < keys - 1; i++) {
+        expect(await j.calibrationSlice(4000), isTrue);
+        expect(applies, 1, reason: 'fila ainda não esvaziou');
+        expect(rig.paginator.estimatedTotalPages, before);
+      }
+      expect(await j.calibrationSlice(4000), isFalse);
+      expect(applies, 2);
+      expect(rig.paginator.estimatedTotalPages, greaterThan(before));
+    });
+
+    test('fila vazia: a fatia não aplica nada', () async {
+      rig = await _openMultiKey();
+      var applies = 0;
+      final j = job(onEstimate: () => applies++);
+      await j.start();
+      while (await j.calibrationSlice(4000)) {}
+      final done = applies;
+      expect(await j.calibrationSlice(4000), isFalse);
+      expect(applies, done);
+    });
+
+    test('erro numa chave: as demais valem e o fim da fila aplica uma vez '
+        '(inclusive se a última é a que falha)', () async {
+      rig = await _openMultiKey();
+      var applies = 0;
+      final flaky = _FlakyMeasurer(rig.measurer);
+      final j = job(measurer: flaky, onEstimate: () => applies++);
+      await j.start();
+      final keys = j.pendingKeys.length;
+      expect(keys, greaterThan(1));
+      flaky.failFrom = keys; // falha só na última chamada
+      while (await j.calibrationSlice(4000)) {}
+      expect(flaky.calls, keys);
+      expect(j.calibration.emPerChar, hasLength(keys - 1));
+      expect(applies, 2);
+    });
+
+    test('só falhas: nada medido, nenhum setEstimates extra', () async {
+      rig = await _openMultiKey();
+      var applies = 0;
+      final j = job(measurer: _ThrowingMeasurer(), onEstimate: () => applies++);
+      await j.start();
+      while (await j.calibrationSlice(4000)) {}
+      expect(applies, 1);
+    });
+
+    test('restart com a fila a meio: aplica na hora com a calibração '
+        'parcial, e o fim da fila aplica de novo', () async {
+      rig = await _openMultiKey();
+      var applies = 0;
+      final j = job(
+        measurer: _WideMeasurer(rig.measurer),
+        onEstimate: () => applies++,
+      );
+      await j.start();
+      expect(await j.calibrationSlice(4000), isTrue);
+      expect(applies, 1);
+      j.restart(recollectStats: false);
+      expect(applies, 2);
+      while (await j.calibrationSlice(4000)) {}
+      expect(applies, 3);
+    });
+
+    test('recoleta no meio da fila (livro/estilo novo): uma aplicação por '
+        'coleta, e a fila restante termina em uma', () async {
+      rig = await _openMultiKey();
+      var applies = 0;
+      final j = job(
+        measurer: _WideMeasurer(rig.measurer),
+        onEstimate: () => applies++,
+      );
+      await j.start();
+      expect(await j.calibrationSlice(4000), isTrue);
+      j.restart(recollectStats: true);
+      await pumpEventQueue();
+      await j.idle;
+      expect(applies, 2);
+      while (await j.calibrationSlice(4000)) {}
+      expect(applies, 3);
+      expect(j.pendingKeys, isEmpty);
+    });
   });
 
   test('start agenda a calibração no idle pelo schedule', () async {
@@ -234,4 +350,23 @@ final class _ThrowingMeasurer implements TextMeasurer {
   @override
   MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
       throw StateError('medidor quebrado');
+}
+
+/// Falha a partir da [failFrom]-ésima chamada de `layout` (1-based).
+final class _FlakyMeasurer implements TextMeasurer {
+  _FlakyMeasurer(this.inner);
+
+  final TextMeasurer inner;
+  int failFrom = 1 << 30;
+  int calls = 0;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    if (++calls >= failFrom) throw StateError('medidor quebrado');
+    return inner.layout(spec, width);
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      inner.relayout(previous, width);
 }
