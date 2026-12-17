@@ -9,6 +9,8 @@ import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 
+import '../../../support/time_guard.dart';
+
 const _xhtml = 'http://www.w3.org/1999/xhtml';
 const _ops = 'http://www.idpf.org/2007/ops';
 const _svg = 'http://www.w3.org/2000/svg';
@@ -450,6 +452,115 @@ void main() {
     });
   });
 
+  group('varredura única de CR e proibidos', () {
+    /// Texto do único nó filho de `<r>`, lido no caminho estrito (de
+    /// [bytes], se dados, ou de [source] em UTF-8).
+    String textOf(String source, {Uint8List? bytes}) {
+      final doc = bytes == null
+          ? _parse(source)
+          : parseDocumentBytes(bytes, path: 'OEBPS/ch1.xhtml');
+      expect(doc.recovered, isFalse, reason: source);
+      final r = _single(doc.tree, Namespaces.xhtml, 'r');
+      return doc.tree.textOf(doc.tree.firstChildOf(r));
+    }
+
+    /// [source] em UTF-16LE com BOM, unidade por unidade (surrogates
+    /// soltos chegam inteiros ao parser, o que o UTF-8 não permite).
+    Uint8List utf16(String source) {
+      final bytes = BytesBuilder()..add([0xFF, 0xFE]);
+      for (final unit in source.codeUnits) {
+        bytes.add([unit & 0xFF, unit >> 8]);
+      }
+      return bytes.toBytes();
+    }
+
+    test('&#1; sem proibido cru na fonte vira U+FFFD', () {
+      final doc = _parse('<p>a&#1;b</p>');
+      expect(doc.recovered, isFalse);
+      final p = _single(doc.tree, Namespaces.xhtml, 'p');
+      expect(doc.tree.textOf(doc.tree.firstChildOf(p)), 'a\uFFFDb');
+      expect(textOf('<r>a&#1;b</r>'), 'a\uFFFDb');
+      expect(textOf('<r>a&#x1;b&#xFFFE;c</r>'), 'a\uFFFDb\uFFFDc');
+    });
+
+    test('&#1; com CRLF: normaliza e sanitiza', () {
+      expect(textOf('<r>a\r\nb&#1;c\rd</r>'), 'a\nb\uFFFDc\nd');
+    });
+
+    test('&#xD; e &#13; continuam CR no texto e viram espaço no atributo', () {
+      expect(textOf('<r>a&#xD;b&#13;c</r>'), 'a\rb\rc');
+      final tree = _parse('<r t="a&#xD;b">x</r>').tree;
+      final r = _single(tree, Namespaces.xhtml, 'r');
+      expect(tree.attribute(r, Namespaces.none, 't'), 'a b');
+    });
+
+    test('proibido cru isolado no texto vira U+FFFD', () {
+      expect(textOf('<r>a\u0001b</r>'), 'a\uFFFDb');
+      expect(textOf('<r>a\uFFFEb</r>'), 'a\uFFFDb');
+      expect(textOf('<r>a\uFFFFb</r>'), 'a\uFFFDb');
+    });
+
+    test('surrogate solto vira U+FFFD; par válido passa', () {
+      for (final s in ['<r>a\uD800b</r>', '<r>a\uDC00b</r>']) {
+        expect(textOf(s, bytes: utf16(s)), 'a\uFFFDb', reason: s);
+      }
+      const pair = '<r>a\u{1F600}b</r>';
+      expect(textOf(pair, bytes: utf16(pair)), 'a\u{1F600}b');
+      expect(textOf(pair), 'a\u{1F600}b');
+    });
+
+    test('proibido só no atributo: atributo sanitizado, texto intacto', () {
+      for (final value in ['x\u0001y', 'x&#1;y']) {
+        final tree = _parse('<r t="$value">a\tb\nc</r>').tree;
+        final r = _single(tree, Namespaces.xhtml, 'r');
+        expect(tree.attribute(r, Namespaces.none, 't'), 'x\uFFFDy');
+        expect(tree.textOf(tree.firstChildOf(r)), 'a\tb\nc');
+      }
+    });
+
+    test('bordas do atalho da varredura', () {
+      // ' (0x27), U+D7FF e U+E000 ficam no atalho e passam intactos.
+      const edges = "'\uD7FF\uE000";
+      expect(textOf('<r>$edges</r>'), edges);
+      expect(textOf('<r>$edges</r>', bytes: utf16('<r>$edges</r>')), edges);
+      // Logo fora do atalho: & (0x26) com # ainda marca o texto como sujo;
+      // &amp; sozinho não.
+      expect(textOf('<r>$edges&#1;</r>'), '$edges\uFFFD');
+      expect(textOf('<r>$edges&amp;</r>'), '$edges&');
+      // U+D800 (logo acima de U+D7FF) e U+FFFE continuam acusados.
+      const lone = '<r>\uD7FF\uD800\uE000</r>';
+      expect(textOf(lone, bytes: utf16(lone)), '\uD7FF\uFFFD\uE000');
+      expect(textOf('<r>$edges\uFFFE</r>'), '$edges\uFFFD');
+      // Controle (abaixo de 0x20) depois das bordas também.
+      expect(textOf('<r>$edges\u001F</r>'), '$edges\uFFFD');
+    });
+
+    test('texto limpo sai idêntico (CJK, TAB, LF, &amp;#1; literal)', () {
+      const cjk = '「こんにちは、世界！」　（テスト）！\uFFFD';
+      expect(textOf('<r>$cjk</r>'), cjk);
+      expect(textOf('<r>a\tb\nc</r>'), 'a\tb\nc');
+      expect(textOf('<r>a&amp;#1;b&lt;c</r>'), 'a&#1;b<c');
+    });
+
+    test('CR no fim de um nó de texto e LF no início do seguinte', () {
+      // O CR (texto) e o LF (CDATA) são nós separados: sem CRLF no meio.
+      final doc = _parse('<r>a\r<![CDATA[\nb]]></r>');
+      expect(doc.recovered, isFalse);
+      final r = _single(doc.tree, Namespaces.xhtml, 'r');
+      expect(doc.tree.textOf(doc.tree.firstChildOf(r)), 'a\n\nb');
+      expect(textOf('<r>a\r\n\rb</r>'), 'a\n\nb');
+    });
+
+    test('proibido cru em comentário e em instrução: texto intacto', () {
+      expect(textOf('<r><!--a\u0001b-->x</r>'), 'x');
+      expect(textOf('<r><?pi a\u0001b?>x</r>'), 'x');
+    });
+
+    test('CDATA com proibido cru vira U+FFFD', () {
+      expect(textOf('<r><![CDATA[a\u0002b]]></r>'), 'a\uFFFDb');
+    });
+  });
+
   group('linearidade (revisão final)', () {
     test('um <p> com 160k atributos distintos: tempo linear', () {
       // Antes: List.contains por atributo, O(k²) (160k levavam 8 s).
@@ -470,38 +581,60 @@ void main() {
 
     test('80k xmlns:pN na raiz + 80k <p0:q/>: tempo linear', () {
       // Antes: cada nome com prefixo varria a pilha inteira de prefixos
-      // (40k + 40k levavam 5,8 s; aqui, ~4× isso).
-      final declarations = StringBuffer();
-      for (var i = 0; i < 80000; i++) {
-        declarations.write(' xmlns:p$i="urn:$i"');
+      // (40k + 40k levavam 5,8 s; aqui, ~4× isso). Tempo pela razão entre
+      // 10k e 80k.
+      String build(int n) {
+        final declarations = StringBuffer();
+        for (var i = 0; i < n; i++) {
+          declarations.write(' xmlns:p$i="urn:$i"');
+        }
+        return '<html xmlns="$_xhtml"$declarations><body>'
+            '${'<p0:q/>' * n}</body></html>';
       }
-      final source =
-          '<html xmlns="$_xhtml"$declarations><body>'
-          '${'<p0:q/>' * 80000}</body></html>';
-      expect(source.length, greaterThan(1024 * 1024));
-      final watch = Stopwatch()..start();
-      final doc = _parse(source);
-      watch.stop();
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      final sources = {10000: build(10000), 80000: build(80000)};
+      expect(sources[80000]!.length, greaterThan(1024 * 1024));
+      late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
+      expectScalesLinearly(
+        (n) => doc = _parse(sources[n]!),
+        small: 10000,
+        big: 80000,
+        slack: 3,
+        runs: 5,
+      );
       expect(doc.recovered, isFalse);
       final ns = doc.tree.names.namespaceIdOf('urn:0');
       expect(doc.tree.elementsNamed(ns!, 'q'), hasLength(80000));
     });
 
     test('120k níveis, cada um declarando um prefixo e usando p0:', () {
-      // Antes: O(profundidade²) (40k níveis levavam 1,7 s).
-      final open = StringBuffer();
-      for (var i = 0; i < 120000; i++) {
-        open.write('<p0:d xmlns:p${i + 1}="urn:${i + 1}">');
+      // Antes: O(profundidade²) (40k níveis levavam 1,7 s). Tempo pela
+      // razão entre 15k e 120k.
+      String build(int n) {
+        final open = StringBuffer();
+        for (var i = 0; i < n; i++) {
+          open.write('<p0:d xmlns:p${i + 1}="urn:${i + 1}">');
+        }
+        return '<html xmlns="$_xhtml" xmlns:p0="urn:0"><body>$open'
+            '${'</p0:d>' * n}</body></html>';
       }
-      final source =
-          '<html xmlns="$_xhtml" xmlns:p0="urn:0"><body>$open'
-          '${'</p0:d>' * 120000}</body></html>';
-      expect(source.length, greaterThan(1024 * 1024));
-      final watch = Stopwatch()..start();
-      final doc = _parse(source);
-      watch.stop();
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      final sources = {15000: build(15000), 120000: build(120000)};
+      expect(sources[120000]!.length, greaterThan(1024 * 1024));
+      late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
+      expectScalesLinearly(
+        (n) => doc = _parse(sources[n]!),
+        small: 15000,
+        big: 120000,
+        slack: 3,
+        runs: 5,
+      );
       expect(doc.recovered, isFalse);
       final ns = doc.tree.names.namespaceIdOf('urn:0');
       expect(doc.tree.elementsNamed(ns!, 'd'), hasLength(120000));

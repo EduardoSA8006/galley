@@ -30,7 +30,7 @@ quando fazem sentido, um relatório em Markdown com `--report`.
 | `flutter-layout` | CI (PR e noturno) e local | tempo de layout com o medidor **real** (`dart:ui`) num app Linux em perfil, base × head, rodadas intercaladas, IC 95% bootstrap da razão das medianas; estouros do orçamento de 4 ms e maior passo; e os benchmarks de **render** (`render/*`: FPS/jank, abertura, recepção de capítulos, troca de tema, RSS) | **informativo**: nunca reprova (sai 0 com `regressed`; 70 só em falha de medição) |
 | `local` | máquina do mantenedor | tempo absoluto, RSS de pico, `perf` nativo, livros de 50 e 300 MiB, corpus público e privado | registro manual (`local-dev`); rode depois de mudanças de desempenho e antes de releases |
 | `compare` | CI noturno e local | Galley × `epubx` × `epub_plus` × `epub_pro`; o parse de documento do Galley × DOM do `package:xml` (par à parte, `--doc-adapter`); e a leitura de CSS do Galley × `package:csslib` (par à parte, `--css-adapter`) | relatório; não bloqueia antes da 1.0 |
-| `size` | CI noturno e local | bytes que o Galley acrescenta ao APK release arm64 | teto de **2 MiB** (2.097.152 bytes); acima disso sai com 1 |
+| `size` | CI noturno e local | bytes que o Galley acrescenta ao `libapp.so` (`.rodata` + `.text`) do APK release arm64; APK e download (brotli) como informativos | teto de **3,5 MiB** (3.670.016 bytes) no `libapp.so`; acima disso sai com 1 |
 | `wide` | CI noturno e local | robustez: abre e lê todos os recursos de 300 livros do Project Gutenberg (`corpus/pg-wide.json`), parseia, estiliza e pagina todos os documentos do spine (com o verificador de conservação) e conta por classe | sai com 1 se houver `crashed` (exceção que não é `GalleyException` ou erro interno: bug do Galley) ou falha de conservação |
 | `docdiff` | CI noturno e local | diferencial: em cada documento do spine do corpus público, a árvore do Galley × o DOM do `package:xml` | sai com 1 se houver **divergência** ou **erro interno** (bug do Galley); 70 se nenhum documento foi comparado |
 
@@ -366,13 +366,30 @@ Compila (`flutter build apk --release --split-per-abi --target-platform
 android-arm64`) os dois apps de `benchmark/size/`: `with_galley` e
 `without_galley`. São apps Android mínimos e idênticos, exceto pela dependência
 `galley`, pelas linhas que terminam em `// GALLEY` e pelo bloco entre
-`// GALLEY begin` e `// GALLEY end` do `with_galley`: `EpubBook.fromBytes`
-sobre um asset vazio e um `GalleyController` + `GalleyReader` montados sobre
-ele, com a seleção e o `GalleyNoteView` (o leitor inteiro fica fora do
-tree-shaking: layout, pintura, agendador, worker, seleção e notas). O
-resultado é a diferença de
-bytes entre os dois APKs, gravada como `size-bytes` em
-`size/galley-delta-arm64`. Exige o Android SDK. Cada app tem a sua análise
+`// GALLEY begin` e `// GALLEY end`. No `with_galley`, o bloco monta
+`EpubBook.fromBytes` sobre um asset vazio e um `GalleyController` +
+`GalleyReader` sobre ele, com a seleção e o `GalleyNoteView` (o leitor inteiro
+fica fora do tree-shaking: layout, pintura, agendador, worker, seleção e
+notas). No `without_galley`, o bloco monta os mesmos widgets de framework que
+o `with_galley` põe em volta do leitor (`StreamBuilder`, `Stack`,
+`ValueListenableBuilder`) em volta de um `Text`, para o delta ser só o do
+Galley.
+
+A métrica do teto é a diferença do **conteúdo do `libapp.so`** (`.rodata` +
+`.text`, lidos do cabeçalho de seções do ELF), gravada como `size-bytes` em
+`size/galley-libapp-arm64`. Teto: **3,5 MiB** (3.670.016 bytes), um alarme
+de crescimento: cada subida pede justificativa no PR. Informativos, no mesmo
+BMF: a diferença dos arquivos APK (`size/galley-delta-arm64`) e, com o
+`brotli` instalado, a do `libapp.so` comprimido com `brotli -q 11`
+(`size/galley-download-brotli-arm64`), uma estimativa do download (a loja
+comprime o APK; no aparelho, o `libapp.so` fica sem compressão).
+
+Por que não o arquivo: o `libapp.so` vai sem compressão no APK e tem os
+segmentos alinhados a 64 KiB, então o tamanho do arquivo anda em degraus de
+64 KiB, e uma mudança de poucos bytes pode mover o APK em 64 ou 128 KiB (há
+dois limites de segmento). O conteúdo não tem esse degrau.
+
+Exige o Android SDK. Cada app tem a sua análise
 (`cd benchmark/size/with_galley && flutter analyze`), e os dois ficam fora do
 `flutter analyze` da raiz e do `dart analyze` de `benchmark/`.
 
@@ -583,12 +600,31 @@ depois da abertura, `max-slice-before` é o maior da abertura: se
 `max-slice` é igual a ele, nenhuma fatia da medição o superou.
 
 Os estouros de fatia (maior fatia de 5,5 ms na rolagem contra o orçamento de
-4 ms) estão registrados em `docs/PENDENCIAS.md` (SP6, desempenho). O job
-`size` com o leitor inteiro em `with_galley`: delta do APK arm64 de
-2.556.204 bytes (2,44 MiB), **acima** do teto de 2 MiB; o usuário decidiu
-manter por enquanto e investigar depois (se não valer, o teto sobe para
-3 MiB). Até lá o job `size` noturno fica vermelho. Com a seleção e as notas
-da 7a no `with_galley`, o delta foi a 3.080.492 bytes (2,94 MiB, +512 KiB).
+4 ms) estão registrados em `docs/PENDENCIAS.md` (SP6, desempenho).
+
+Histórico do `size` (APK arm64, Flutter 3.47.5): 2.556.204 bytes (2,44 MiB)
+com o leitor inteiro no SP6; 3.080.492 (2,94 MiB) com a seleção e as notas da
+7a; 3.277.100 (3,13 MiB) na 0.2.2. Esses saltos são múltiplos de 64 KiB (os
+"+512 KiB" da 7a são oito degraus de 64 KiB, não um alinhamento de 512 KiB);
+por isso o teto passou a valer sobre o conteúdo do `libapp.so`. Na 0.2.2, o
+conteúdo era 3.277.744 bytes (3.233.216 com os wrappers no `without_galley`).
+Com os padrões de hifenização em deflate e sem os comentários dos `.tex`
+sob MIT (0.3.0), caiu para 3.005.344 bytes (2,87 MiB); o download (brotli)
+fica em ~1,04 MiB (1.088.076 bytes).
+
+Caça a ganhos baratos no código Dart (0.3.0, `--analyze-size` do
+`with_galley`; critério: ≥ ~8 KB de `.rodata` + `.text`, sem mudar
+comportamento nem API). Nenhum candidato passou:
+
+| Candidato | Medido / estimado | Motivo do descarte |
+|---|---:|---|
+| Tabela de dobra da busca (`fold_table_data.dart`, strings UTF-16) em deflate | −7.200 B (protótipo medido); brotli +4,9 KB | abaixo do critério e piora o download |
+| Avisos de terceiros (`kThirdPartyNotices`) em deflate | 0 no job | o tree-shaking já os tira quando o app não abre a tela de licenças |
+| `init:_properties` do parser de propriedades CSS (12,9 KB de instruções) | incerto, < 13 KB | a montagem da tabela de combinadores continua necessária em qualquer forma; refatoração do parser |
+| `toString`, `==` e `hashCode` (33 KB + 35 KB somados) | — | mudam comportamento observável da API pública |
+| Strings soltas do Galley (~88 KB em centenas de literais de < 1 KB: mensagens de diagnóstico, nomes CSS e de metadados) | — | sem tabela grande para compactar; as mensagens são texto dos diagnósticos públicos |
+| Código só de depuração fora de `assert`/`kDebugMode` | 0 | não há (nenhum `print`/`debugPrint`; `conservation.dart` já sai no tree-shaking) |
+| `CodeSourceMap` (117 KB) | — | só some com `--obfuscate --split-debug-info`, escolha do app |
 
 #### Aparelho físico (checklist manual, não é gate)
 

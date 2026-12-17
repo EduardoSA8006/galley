@@ -2,14 +2,19 @@
 // com uma animação contínua ao lado (`AnimationController..repeat()`, como
 // um spinner). Há sempre quadro pedido e o ocioso do agendador cede a vez a
 // ele, por desenho: nada que dependa do ocioso anda. A vizinha do modo
-// Páginas só era montada no ocioso, e o arrasto não virava.
+// Páginas só era montada no ocioso, e o arrasto não virava. A troca de tema
+// também: a barreira da `PageStore` esperava as vizinhas montadas no ocioso.
 import 'dart:async';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
+import 'package:galley/src/features/reader/presentation/galley_controller.dart'
+    show readerEngineOf;
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
+import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
+    show PageKey;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/reader_fixture.dart';
@@ -55,9 +60,11 @@ Future<GalleyController> _open(
   WidgetTester tester, {
   bool spin = true,
   ReadingMode mode = ReadingMode.singlePage,
+  double width = 400,
+  DocumentPosition? at,
 }) async {
   tester.view
-    ..physicalSize = const Size(400, 700)
+    ..physicalSize = Size(width, 700)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final book = (await tester.runAsync(
@@ -81,7 +88,7 @@ Future<GalleyController> _open(
       ),
     ),
   );
-  unawaited(controller.open(book));
+  unawaited(controller.open(book, at: at));
   await _frames(tester, 500, () => controller.value.status is ReaderReady);
   expect(controller.value.status, isA<ReaderReady>());
   return controller;
@@ -113,7 +120,93 @@ void _expectSpinning(WidgetTester tester) {
   expect(tester.binding.transientCallbackCount, greaterThan(0));
 }
 
+const ReaderTheme _dark = ReaderTheme(
+  background: 0xFF000000,
+  text: 0xFFFFFFFF,
+  link: 0xFF8888FF,
+);
+
+const ReaderTheme _light = ReaderTheme(
+  background: 0xFFFFFFFF,
+  text: 0xFF000000,
+  link: 0xFF0000FF,
+);
+
+/// Teto de quadros para a vista na tela mostrar o tema novo.
+const int _kThemeFrames = 60;
+
+/// Quatro trocas de tema (escuro ↔ claro), no meio de um capítulo (com
+/// vizinhas dos dois lados): a vista na tela mostra a geração de cor nova
+/// em até [_kThemeFrames] quadros, a cada troca, e nunca metade dela.
+Future<void> _switchThemes(
+  WidgetTester tester, {
+  required bool spin,
+  required ReadingMode mode,
+}) async {
+  final c = await _open(
+    tester,
+    spin: spin,
+    mode: mode,
+    width: mode == ReadingMode.spread ? 900 : 400,
+    at: const DocumentPosition(1, 20, 0),
+  );
+  await _frames(tester, 60);
+  if (spin) _expectSpinning(tester);
+  final engine = readerEngineOf(c);
+  final store = engine.pages!;
+  final session = engine.session!;
+  final view = session.currentView;
+  final shown = [view.left, view.right].whereType<PageKey>().toList();
+  expect(shown, hasLength(mode == ReadingMode.spread ? 2 : 1));
+  bool fresh(int generation) =>
+      store.colorGeneration > generation &&
+      [
+        session.currentView.left,
+        session.currentView.right,
+      ].whereType<PageKey>().every(
+        (k) => store.snapshotOf(k)?.colorGeneration == store.colorGeneration,
+      );
+  for (var t = 0; t < 4; t++) {
+    final generation = store.colorGeneration;
+    c.preferences = ReaderPreferences(
+      theme: Preference(t.isEven ? _dark : _light),
+    );
+    var frames = 0;
+    for (; frames < _kThemeFrames && !fresh(generation); frames++) {
+      await _frames(tester, 1);
+      // Atômica: nenhum quadro com metade da vista no tema novo.
+      final gens = {
+        for (final k in [
+          session.currentView.left,
+          session.currentView.right,
+        ].whereType<PageKey>())
+          store.snapshotOf(k)?.colorGeneration,
+      };
+      expect(gens, hasLength(1), reason: 'troca $t, quadro $frames');
+    }
+    expect(
+      fresh(generation),
+      isTrue,
+      reason:
+          'troca $t: a vista não mostrou o tema novo em $_kThemeFrames '
+          'quadros',
+    );
+  }
+  if (spin) _expectSpinning(tester);
+  await _close(tester, c);
+}
+
 void main() {
+  for (final spin in [false, true]) {
+    for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+      testWidgets(
+        'troca de tema aparece em até $_kThemeFrames quadros '
+        '(${spin ? 'com' : 'sem'} animação contínua, ${mode.name})',
+        (tester) => _switchThemes(tester, spin: spin, mode: mode),
+      );
+    }
+  }
+
   testWidgets('animação contínua: o arrasto em Páginas vira (#53)', (
     tester,
   ) async {

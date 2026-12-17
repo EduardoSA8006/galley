@@ -88,6 +88,7 @@ final class _Deps {
     this.hyphenators,
     this.fontLoader,
     this.fontCache,
+    this.imageCacheMaxBytes,
   });
 
   final TextMeasurer? measurer;
@@ -98,6 +99,7 @@ final class _Deps {
   final HyphenatorPool? hyphenators;
   final FontLoader? fontLoader;
   final FontLoadCache? fontCache;
+  final int? imageCacheMaxBytes;
 }
 
 /// O livro aberto e o motor montado sobre ele.
@@ -539,6 +541,7 @@ class GalleyController extends ChangeNotifier
       decoder: _imageDecoder,
       mediaTypeOf: (path) => book.manifestItemByPath(path)?.mediaType,
       sink: _sink,
+      maxBytes: _deps.imageCacheMaxBytes ?? kImageCacheMaxBytes,
     );
     ChapterProvider provider() => chapterProviderOver(
       source,
@@ -549,6 +552,7 @@ class GalleyController extends ChangeNotifier
       // A época de uma pré-busca descartada não pôs página nenhuma.
       release: source is SupervisedChapterSource ? source.release : null,
       chapterCount: book.spine.items.length,
+      bookLanguage: book.metadata.language,
       sink: _sink,
     );
     final paginator = buildPaginator(
@@ -645,7 +649,14 @@ class GalleyController extends ChangeNotifier
         provider: (_) async {
           final spine = fragment.target.spineIndex;
           try {
-            await pool.ensure(await source.languages(spine));
+            await pool.ensure(
+              await hyphenationLanguagesOf(
+                source,
+                spine,
+                fragment.input,
+                bookLanguage: book.metadata.language,
+              ),
+            );
           } on Object {
             // Sem os idiomas: a nota sai sem hifenizar neles.
           }
@@ -1781,6 +1792,7 @@ GalleyController debugGalleyController({
   HyphenatorPool? hyphenators,
   FontLoader? fontLoader,
   FontLoadCache? fontCache,
+  int? imageCacheMaxBytes,
 }) => GalleyController._(
   layout: layout,
   preferences: preferences,
@@ -1795,6 +1807,7 @@ GalleyController debugGalleyController({
     hyphenators: hyphenators,
     fontLoader: fontLoader,
     fontCache: fontCache,
+    imageCacheMaxBytes: imageCacheMaxBytes,
   ),
 );
 
