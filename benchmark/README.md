@@ -382,7 +382,8 @@ limite, com a mensagem `CATRACA: ...` no topo do resumo do job
 caso, `#ebook documento tipo` (agrupado: `×n`), sem trecho do livro: um caso
 novo se acha sem rodar o corpus. Quem corrigir um defeito baixa o número no
 arquivo, no mesmo PR (o alvo é 0); subir exige entender o caso. Estado
-inicial (2026-12-17): 2.210 e 517. Execução local (2026-11-27, 300 livros do cache, i5-11400H):
+inicial (2026-12-17): 2.210 e 517; depois do `inline-block` mais alto que a
+página partido entre páginas (fix/inline-block-alto): 0 e 506. Execução local (2026-11-27, 300 livros do cache, i5-11400H):
 ~91 s, 4.064 documentos, 112.819 páginas, 0 falhas, 2.177 exceções e 224
 `layout.oversizedContent` (linha de tabela, linha ou átomo maiores que a
 página, bloco `avoid` maior que a página). Como e por que os 300 livros foram escolhidos:
