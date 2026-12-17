@@ -168,12 +168,8 @@ MatchedDocument _matchDocument(
   CssLengthSpec? top, right, bottom, left;
   var anyMargin = false;
 
-  void addSheet(StyleSheet sheet, {required bool userAgent}) {
-    for (final rule in sheet.rules) {
-      if (media.all(rule.conditions)) {
-        rules.add(IndexedRule(rule, userAgent: userAgent));
-      }
-    }
+  // As `@page` e `@font-face` de [sheet] (as regras comuns vão à parte).
+  void addPagesAndFonts(StyleSheet sheet) {
     for (final (margins, conditions) in sheet.pages) {
       if (!media.all(conditions)) continue;
       if (margins.top != null) top = margins.top;
@@ -185,13 +181,30 @@ MatchedDocument _matchDocument(
     if (fontSheets.add(sheet)) fontFaces.addAll(sheet.fontFaces);
   }
 
+  void addSheet(StyleSheet sheet, {required bool userAgent}) {
+    for (final rule in sheet.rules) {
+      if (media.all(rule.conditions)) {
+        rules.add(IndexedRule(rule, userAgent: userAgent));
+      }
+    }
+    addPagesAndFonts(sheet);
+  }
+
   final agentSheet = userAgentSheet ?? defaultStyleSheet;
-  addSheet(agentSheet, userAgent: true);
+  // Sem `@media`, as regras da folha padrão já estão num índice guardado,
+  // que vira a base do índice do capítulo; só as `@page` e `@font-face`
+  // dela entram aqui.
+  final agentIndex = userAgentRuleIndex(agentSheet);
+  if (agentIndex == null) {
+    addSheet(agentSheet, userAgent: true);
+  } else {
+    addPagesAndFonts(agentSheet);
+  }
   for (final entry in entries) {
     if (media.all(entry.conditions)) addSheet(entry.sheet, userAgent: false);
   }
 
-  final ruleIndex = RuleIndex(rules);
+  final ruleIndex = RuleIndex(rules, base: agentIndex);
   final matcher = SelectorMatcher(tree, documentLang: document.head.lang);
   final styleName = tree.names.lookup(Namespaces.none, 'style');
   final inlineCache = <String, List<Declaration>>{};

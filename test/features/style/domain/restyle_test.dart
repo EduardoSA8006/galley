@@ -134,8 +134,12 @@ void main() {
     });
 
     test('valor fixo entre execuções (estilo inicial)', () {
-      // Calculado uma vez e congelado: muda só se a codificação canônica
-      // ou os valores iniciais mudarem.
+      // Calculado uma vez e congelado: muda só se a codificação canônica,
+      // a mistura do StableHasher ou os valores iniciais mudarem. Último
+      // recálculo: mistura por palavra no esquema do MurmurHash3 com fmix32
+      // final, no lugar de `h * primo; h ^= h >> 15`, que colidia em
+      // diferenças estruturais (o hash não é gravado em disco; só chaveia
+      // caches em memória).
       expect(ComputedStyle(ValueComputer.initialValues).stableHash, _golden);
     });
   });
@@ -250,4 +254,4 @@ void main() {
   });
 }
 
-const int _golden = 2798588880;
+const int _golden = 4161507775;

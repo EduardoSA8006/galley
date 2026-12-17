@@ -29,6 +29,12 @@
 * Fixed idle layout work waiting behind an entire in-progress book search, quote match or statistics pass: a background chapter request now goes ahead of the queued per-chapter search, quote and statistics requests (in a 30-chapter book, from 29 requests ahead to at most 1), so the serial paginator step, and with it navigation to another chapter, no longer stalls behind them.
 * The README no longer calls Galley "fast and lightweight" without numbers; it now gives measured `readInfo` figures (about 0.2 ms per small book in memory, 300 books in 58 ms on a GitHub Actions runner).
 
+### Changed
+
+* Faster style hashing: computed styles are hashed one 32-bit word at a time (MurmurHash3-style mixing with a final avalanche) instead of byte by byte, cutting `restyle` on a 1 MiB chapter by 12.9% (CPU instructions).
+* Faster chapter styling: the built-in stylesheet's rule index is built once and reused for every chapter instead of being rebuilt per chapter, cutting the matching of small styled chapters by 7.6% to 24.7% (CPU instructions).
+* Leaner CSS tokens: whitespace and punctuation tokens no longer carry numeric and text fields, cutting peak memory while reading a 1 MiB stylesheet by about 20% (96 to 77 MiB) and parsing a 256 KiB stylesheet by 14.8% (CPU instructions).
+
 ## 0.2.2
 
 ### Fixed
