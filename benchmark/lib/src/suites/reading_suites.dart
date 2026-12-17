@@ -638,7 +638,8 @@ List<Bench> readingBenches() => <Bench>[
   }),
   // As dimensões de uma imagem grande pelo pipeline (o que a carga do
   // capítulo faz): um JPEG de 2 MiB incompressível, deflate, com o SOF
-  // nos primeiros bytes.
+  // nos primeiros bytes; [kImageSizesRepeats] pedidos por iteração (ver
+  // a constante).
   PreparedBench('reading/image-sizes-large', () async {
     final book = await EpubBook.fromBytes(
       _resourcesBook({'OEBPS/big.jpg': _largeJpeg(2 << 20)}),
@@ -650,13 +651,20 @@ List<Bench> readingBenches() => <Bench>[
       sink: const NullDiagnosticSink(),
     );
     return () async {
-      final size = (await pipeline.imageSizes(['OEBPS/big.jpg'])).values.single;
-      if (size == null) throw StateError('sem dimensões');
-      return size.width.toInt() * 10000 + size.height.toInt();
+      var sum = 0;
+      for (var i = 0; i < kImageSizesRepeats; i++) {
+        final size = (await pipeline.imageSizes(['OEBPS/big.jpg']))
+            .values
+            .single;
+        if (size == null) throw StateError('sem dimensões');
+        sum += size.width.toInt() * 10000 + size.height.toInt();
+      }
+      return sum;
     };
   }),
   // O digest de uma fonte de 1 MiB para o cache de fontes (pedido a cada
-  // abertura, mesmo com o cache quente).
+  // abertura, mesmo com o cache quente); [kFontDigestRepeats] pedidos por
+  // iteração (ver a constante).
   PreparedBench('reading/font-digest-1mib', () async {
     final font = Uint8List(1 << 20);
     for (var i = 0; i < font.length; i++) {
@@ -672,12 +680,31 @@ List<Bench> readingBenches() => <Bench>[
       sink: const NullDiagnosticSink(),
     );
     return () async {
-      final digest = await pipeline.digest('OEBPS/f.otf');
-      if (digest == null) throw StateError('sem digest');
-      return digest.length;
+      var sum = 0;
+      for (var i = 0; i < kFontDigestRepeats; i++) {
+        final digest = await pipeline.digest('OEBPS/f.otf');
+        if (digest == null) throw StateError('sem digest');
+        sum += digest.length;
+      }
+      return sum;
     };
   }),
 ];
+
+/// Pedidos de digest por iteração do `reading/font-digest-1mib`.
+///
+/// Um digest sozinho custa ~4 mil instruções, e o total do processo varia
+/// ~4 mil entre execuções iguais (a libc relê o `/proc/self/maps`, cujo
+/// número de linhas muda com o layout da memória); dividido pelas 3
+/// iterações da diferença do gate, isso dava ±50% sem mudança no código
+/// (PR #77). Com 2.000 pedidos a iteração fica na casa dos 8 M e o ruído,
+/// abaixo de 0,02%.
+const int kFontDigestRepeats = 2000;
+
+/// Pedidos de dimensões por iteração do `reading/image-sizes-large`: um
+/// pedido custa ~0,8 M de instruções; com 10, a iteração passa de 7 M e o
+/// ruído do processo (ver [kFontDigestRepeats]) fica abaixo de 0,02%.
+const int kImageSizesRepeats = 10;
 
 /// Citações do `reading/quotes-1m-500-mix`.
 const int kQuotesLargeCount = 500;

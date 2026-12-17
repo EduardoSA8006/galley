@@ -1043,7 +1043,13 @@ que criar. Ao concluir um subprojeto, esta lista deve ser cumprida:
       para o cache de fontes; checksum = tamanho do digest), no gate de
       instruções. Com o `ZipArchive.readPrefix`: 51,5 → 0,13 M por iteração
       (−99,7%); com o digest pelo diretório central (`<crc32>-<tamanho>`,
-      sem ler nem SHA-1): 197,0 M → ~4 mil.
+      sem ler nem SHA-1): 197,0 M → ~4 mil. Com ~4 mil instruções por
+      iteração, o ruído do processo inteiro entre execuções iguais (~4 mil:
+      a libc relê o `/proc/self/maps`, de tamanho variável) dava ±50% no
+      gate sem mudança no código (PR #77); agora cada iteração repete o
+      pedido (`kFontDigestRepeats` = 2.000 digests, `kImageSizesRepeats`
+      = 10 dimensões) e as duas ficam na casa dos milhões; os checksums
+      somam os pedidos.
 
 ## Futuro: máquina dedicada
 

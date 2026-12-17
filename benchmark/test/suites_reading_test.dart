@@ -1,4 +1,5 @@
 import 'package:galley_benchmark/src/catalog.dart';
+import 'package:galley_benchmark/src/suites/reading_suites.dart';
 import 'package:test/test.dart';
 
 /// Formato dos ids do catálogo (o mesmo que o `bench-pr-upload` valida).
@@ -54,6 +55,29 @@ void main() {
       ('reading/search-common', 1001),
       ('reading/search-rare', 4),
       ('reading/search-rare-cold', 4),
+    ]) {
+      final bench = Catalog.byId(id);
+      await bench.setUp();
+      try {
+        expect(await bench.run(), expected, reason: id);
+      } finally {
+        await bench.tearDown();
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  // O gate de instruções divide a diferença entre execuções por 3
+  // iterações; com pouco trabalho por iteração, o ruído do processo
+  // (~4 mil instruções) vira dezenas de por cento. Estes benchmarks
+  // repetem o pedido para a iteração ficar na casa dos milhões.
+  test('os benchmarks de recursos repetem o pedido por iteração', () async {
+    expect(kFontDigestRepeats, greaterThanOrEqualTo(1000));
+    expect(kImageSizesRepeats, greaterThanOrEqualTo(8));
+    for (final (id, expected) in [
+      // `<crc32 em hex de 8>-1048576`: 16 caracteres por digest.
+      ('reading/font-digest-1mib', 16 * kFontDigestRepeats),
+      // 1600 × 1200: 16001200 por pedido.
+      ('reading/image-sizes-large', 16001200 * kImageSizesRepeats),
     ]) {
       final bench = Catalog.byId(id);
       await bench.setUp();
