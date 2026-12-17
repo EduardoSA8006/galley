@@ -66,6 +66,17 @@ jobs:
       - name: Dependências do benchmark
         working-directory: benchmark
         run: dart pub get
+      # Controle do `settleHeap` (README do benchmark): um `setUp` que deixa
+      # o heap noutro formato não pode mudar a contagem. Teste `slow`, fora
+      # do `dart test -x slow` do ci.yml; só na 1ª fatia (~1-2 min) e antes
+      # do gate: se falhar, a fatia fica sem artefato e o gate reprova
+      # sempre (o rótulo de regressão aceita não o cobre).
+      - name: Controle do settleHeap (só na 1ª fatia)
+        if: strategy.job-index == 0
+        working-directory: benchmark
+        env:
+          GALLEY_SETTLE_COUNTER: valgrind
+        run: dart test -t slow test/modes/heap_settle_test.dart
       - name: Gate de instruções (fatia ${{ matrix.shard }})
         working-directory: benchmark
         env:

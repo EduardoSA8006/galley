@@ -67,11 +67,24 @@ versões medidas no mesmo job. Em resumo:
   +5% em `container/deobfuscate-idpf`, ~80% de GC, sem mudança no
   container). Com a folga, nenhum benchmark do catálogo faz mark-sweep nas
   execuções medidas.
+- Geração nova fixa em 32 MB (`--new_gen_semi_initial_size=32`,
+  `--new_gen_semi_max_size=32`), o mesmo tamanho em que o `settleHeap`
+  (abaixo) a deixa.
+- `malloc` da glibc fixo: uma arena só e 1000 blocos por tamanho no tcache
+  (`GLIBC_TUNABLES=glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000`,
+  `deterministicGlibcTunables`, somado a um `GLIBC_TUNABLES` que já exista).
+  Com várias arenas, a arena de cada thread depende do tempo das threads e
+  muda de máquina para máquina. Com uma arena e o tcache padrão (7 blocos),
+  o `malloc`/`free` das iterações depende do estado em que o `settleHeap`
+  deixa a arena: +0,60% em `layout/hyphenate-long-text` na glibc 2.43 do
+  CI (2,9 M de instruções por iteração, todas em `malloc`/`free`). Com o
+  tcache grande, −0,03% no CI e na glibc 2.44.
 
 O que a contagem inclui: o trabalho do código, a alocação (e a cópia ou a
 inicialização do que se aloca) e os scavenges da geração nova. O que não
-inclui: o mark-sweep do heap velho, a não ser num benchmark que aloque mais
-de ~200 MB no heap velho em 4 iterações. O custo real do GC em tempo de
+inclui: o mark-sweep do heap velho, a não ser num benchmark que aloque no
+heap velho, em 4 iterações, mais que a folga deixada pelo `settleHeap`
+(pelo menos ~200 MB; em geral mais de 1 GB). O custo real do GC em tempo de
 parede fica com o gate `ab`, que usa as flags padrão da VM. Uma regressão de
 alocação continua reprovando: uma cópia extra de 256 KiB por chamada em
 `deobfuscateIdpf` dá +88,8%; só alocar um buffer extra de 256 KiB, +5,5%.
@@ -88,6 +101,50 @@ PR e a regressão gradual do noturno não sentem (base e head, ou
 `bench-baseline` e head, são medidos com as mesmas flags no mesmo job); no
 Bencher, a série de cada benchmark dá um degrau no commit da mudança, que
 não é regressão.
+
+### `settleHeap`: o `setUp` fora da medição
+
+No modo `instructions`, o `bench_runner` chama `settleHeap` entre o `setUp`
+e a 1ª iteração: leva a geração nova ao tamanho máximo, provoca um
+mark-sweep e termina com coletas só de lixo. Sem isso, o que o `setUp`
+deixava vivo (fora da medição) mudava o tamanho da geração nova e a fase das
+coletas nas iterações, e o gate reprovava por GC: deixar 20 mil listas
+pequenas vivas no `setUp` dava +2,36% de instruções em `layout/table-large`,
+e mais de 0,5% em 65 dos 108 benchmarks. O PR #72 reprovou assim nesse
+benchmark (+0,8% de instruções). As coletas que as próprias iterações
+provocam continuam na medida.
+
+- Só roda com as flags do `instructions` (o `bench_runner` olha
+  `--no_concurrent_mark` em `DART_VM_OPTIONS`): com a marcação concorrente,
+  a sonda do mark-sweep não funciona no AOT. Se a coleta esperada não vier,
+  o `bench_runner` sai com 70 e a causa no stderr, e o gate reprova com
+  "Falha na medição" em vez de medir com o heap do `setUp`.
+- O `ab` (tempo) não usa `settleHeap` nem a geração nova fixa: mede como
+  antes. Lá ele não isolava o `setUp` (100 mil listas vivas no `setUp` davam
+  +10 a +16% com ele e ~+2% sem) e começar com 32 MB de geração nova pesa
+  no cache (+4 a +6%).
+- O controle roda no CI: teste `slow` `test/modes/heap_settle_test.dart`,
+  na 1ª fatia do gate de instruções (`bench-pr.yml`, com Valgrind), com as
+  opções ocultas `--heap-ballast <n>` e `--no-settle-heap`. Com 40 mil
+  listas vivas, `layout/table-large` muda +0,46% sem `settleHeap` e menos de
+  0,001% com ele. Local: `dart test -t slow test/modes/heap_settle_test.dart`
+  (perf, ou `GALLEY_SETTLE_COUNTER=valgrind`).
+- Limite conhecido: o `settleHeap` tira o estado do `setUp`, mas não a fase
+  do GC dentro das iterações. Em `layout/table-large`, alocar dentro da
+  iteração 55 mil listas de lixo dá −0,97% e 60 mil, +2,2%: o limite de 0,5%
+  ainda pode reprovar (ou aprovar) ali por onde os scavenges caem, sem
+  mudança no custo do código.
+- `settleHeap` é código do `bench_runner`, que cada lado compila do próprio
+  checkout: só vale para os dois lados quando a base já o tem. Contra uma
+  base anterior, a comparação mistura as duas réguas, sem mudança no código
+  medido: no catálogo inteiro, só `container/inflate-1mib` passa de +0,5%
+  (+0,75%: 101,0 M → 101,7 M por iteração). Os buffers externos do zlib
+  provocam scavenges, e a geração nova já povoada pelo `setUp` os escondia
+  nas iterações 1 a 4. Em regime (iterações 40 a 80, Valgrind) os dois dão
+  o mesmo: 102,1 M e 101,8 M.
+- O estado do `malloc` nativo da VM também vinha do `setUp`; com a arena
+  única (acima), o controle com 40 mil listas em
+  `layout/hyphenate-long-text` fica em +0,000% (antes, +0,56%).
 
 ### O modo `ab`: layout do código AOT
 

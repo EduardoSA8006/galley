@@ -43,6 +43,12 @@ const int defaultHighIterations = 4;
 ///   `container/deobfuscate-idpf` no SP3). Com a folga, nenhum benchmark do
 ///   catálogo faz mark-sweep nas execuções medidas; o limite não depende do
 ///   tamanho do programa.
+/// - `--new_gen_semi_initial_size=32` com `--new_gen_semi_max_size=32`:
+///   geração nova fixa no máximo a que a VM chega sozinha. É o tamanho em que
+///   o `settleHeap` do `bench_runner` já a deixa; a flag o garante também
+///   numa base cujo runner ainda não tem `settleHeap` (sem ela,
+///   `style/parse-sheet-256kib` dava +25% contra uma base dessas, só por
+///   começar com 2 MB).
 /// - `--random_seed` fixo: os hash codes de identidade vêm de um gerador
 ///   aleatório da VM; sem semente, as colisões nos mapas mudam a cada
 ///   execução (~0,1% de variação).
@@ -50,9 +56,12 @@ const int defaultHighIterations = 4;
 /// Com isso, execuções repetidas variam ~0,001%. A contagem inclui a
 /// alocação (e a cópia ou inicialização do que é alocado) e as coletas da
 /// geração nova (scavenges, cujo custo não depende do tamanho do programa),
-/// mas não o mark-sweep do heap velho, que agora só roda em quem aloca mais
-/// de ~200 MB no heap velho em 4 iterações. O custo real do GC em tempo de
-/// parede fica com o gate `ab`, que roda com as flags padrão da VM.
+/// mas não o mark-sweep do heap velho, que só roda em quem aloca no heap
+/// velho, em 4 iterações, mais que a folga deixada pelo mark-sweep do
+/// `settleHeap` do `bench_runner` (pelo menos ~200 MB; em geral mais de
+/// 1 GB), que também tira da contagem o estado em que o `setUp` deixa o GC.
+/// O custo real do GC em tempo de parede fica com o gate `ab`, que roda com
+/// as flags padrão da VM.
 /// `--marker_tasks=0` não serve: a VM aborta no primeiro mark-sweep
 /// (`expected: num_tasks > 0`).
 const String deterministicVmOptions =
@@ -60,7 +69,43 @@ const String deterministicVmOptions =
     '--marker_tasks=1,--scavenger_tasks=1,'
     '--old_gen_growth_time_ratio=100,'
     '--old_gen_growth_space_ratio=99,--old_gen_growth_rate=400,'
+    '--new_gen_semi_initial_size=32,--new_gen_semi_max_size=32,'
     '--random_seed=42';
+
+/// Ajuste do `malloc` da glibc aplicado ao `bench_runner` durante a
+/// contagem: uma arena só e um tcache de 1000 blocos por tamanho.
+///
+/// Com várias arenas, a arena de cada thread da VM depende do tempo das
+/// threads (sob o Valgrind também) e muda de máquina para máquina. Com uma
+/// arena só, o `malloc`/`free` das iterações cai nas listas da arena, que o
+/// `settleHeap` deixa noutro estado: na glibc 2.43 do Ubuntu 26.04 (CI),
+/// +0,60% em `layout/hyphenate-long-text` (2,9 M de instruções por
+/// iteração, todas em `_int_malloc`/`_int_free`). Com 1000 blocos por
+/// tamanho no tcache (o padrão é 7), esse vai-e-vem fica no tcache da
+/// thread e não depende do estado da arena: −0,03% no CI e na glibc 2.44.
+const String deterministicGlibcTunables =
+    'glibc.malloc.arena_max=1:glibc.malloc.tcache_count=1000';
+
+/// Ambiente acrescentado ao do processo para o `bench_runner` sob o
+/// contador: [environment], as flags da VM ([deterministicVmOptions]) e
+/// [deterministicGlibcTunables] somado a um `GLIBC_TUNABLES` que já exista
+/// em [environment] ou em [parent] (padrão: o ambiente do processo),
+/// separado por `:`.
+Map<String, String> countedEnvironment(
+  Map<String, String>? environment, {
+  Map<String, String>? parent,
+}) {
+  final existing =
+      environment?['GLIBC_TUNABLES'] ??
+      (parent ?? Platform.environment)['GLIBC_TUNABLES'];
+  return {
+    ...?environment,
+    'DART_VM_OPTIONS': deterministicVmOptions,
+    'GLIBC_TUNABLES': existing == null || existing.isEmpty
+        ? deterministicGlibcTunables
+        : '$existing:$deterministicGlibcTunables',
+  };
+}
 
 /// Tempo máximo de cada execução do `bench_runner` sob o contador.
 const Duration defaultRunTimeout = Duration(minutes: 10);
@@ -208,8 +253,8 @@ String _paranoid() {
 /// Executa [benchId] por [iterations] ciclos sob [counter] e devolve as
 /// instruções do processo inteiro e o checksum.
 ///
-/// O processo herda o ambiente atual mais [environment] e
-/// [deterministicVmOptions], e roda em [workingDirectory] (o `benchmark/`
+/// O processo herda o ambiente atual mais o de [countedEnvironment] (flags
+/// da VM e da glibc), e roda em [workingDirectory] (o `benchmark/`
 /// do checkout, de onde o `bench_runner` acha o `corpus/`). Se passar de
 /// [timeout], o processo e os filhos são mortos e a execução falha com
 /// [MeasurementFailure]. Com [runnerArgs], o `bench_runner` recebe esses
@@ -242,7 +287,7 @@ Future<CountedRun> runCounted(
   final r = await runWithTimeout(
     tool,
     args,
-    environment: {...?environment, 'DART_VM_OPTIONS': deterministicVmOptions},
+    environment: countedEnvironment(environment),
     workingDirectory: workingDirectory?.path,
     timeout: timeout,
     what: benchId,

@@ -6,6 +6,7 @@ library;
 import 'dart:io';
 
 import 'package:galley_benchmark/src/corpus/synthetic.dart';
+import 'package:galley_benchmark/src/modes/instructions.dart';
 import 'package:test/test.dart';
 
 /// Runner compilado em AOT uma vez para o arquivo todo (`setUpAll`): cada
@@ -72,6 +73,22 @@ void main() {
     expect(lines.first, matches(RegExp(r'^ns=\d+$')));
     expect(lines.last, 'checksum=0');
   });
+
+  test(
+    'com as flags do gate de instruções o settleHeap vê as coletas',
+    () async {
+      // settleHeap falho sai com 70 (ver runBench): aqui ele roda de verdade,
+      // no AOT e com o GC do modo `instructions`.
+      final r = await Process.run(
+        _exe,
+        ['--bench', 'harness/noop', '--iterations', '2'],
+        environment: {'DART_VM_OPTIONS': deterministicVmOptions},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(r.stderr as String, isEmpty);
+      expect((r.stdout as String).trim(), 'checksum=0');
+    },
+  );
 
   test('--timing com 1 iteração sai com 64', () async {
     final r = await _run([
