@@ -2271,6 +2271,11 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
 - Atraso de ~3 quadros por faixa que sobra (medido no PR 1: pior atraso
   da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): a página
   da faixa nova ainda chega com defasagem. Atacar na agenda da rolagem (PR 2).
+- Task 2.1 (faixa de fundo do `FrameDriver`): com o app oculto e nenhum
+  callback de quadro pendente, o fundo roda por `Timer` (como a ociosa),
+  sem quadros. É trabalho de CPU com o app fora da tela, em fatias de
+  ≤ 4 ms uma depois da outra; reavaliar se a medição de bateria mostrar
+  custo (ex.: pausar o fundo com o app oculto).
 
 ### 1ª página cedo (D4)
 

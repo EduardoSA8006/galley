@@ -14,6 +14,15 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 /// sem pedir quadro, só com o binding destravado, sem quadro pedido e com a
 /// `schedulingStrategy` dele aceitando `Priority.idle`.
 ///
+/// Fatias de fundo também nunca pedem quadro: com um quadro a caminho
+/// (`hasScheduledFrame`), uma logo depois dele (`addPostFrameCallback`) se
+/// nesse quadro não rodou urgente (pelo `currentFrameTimeStamp`); sem
+/// quadro, pelo mesmo `Timer(Duration.zero, …)` da ociosa, sem consultar a
+/// `schedulingStrategy`. Com o binding travado, ou com os quadros
+/// desligados e um callback de quadro pendente, esperam como a ociosa; com
+/// o app oculto e nenhum callback pendente, rodam pelo `Timer`. A ociosa só
+/// roda sem urgente e sem fundo.
+///
 /// Não usa `scheduleTask`: com um callback de quadro pendente (um `Ticker`,
 /// ou o `LayoutBuilder` que adia a reconstrução pedida fora do quadro) a
 /// estratégia padrão recusa tarefas ociosas, e a fila do `SchedulerBinding`
@@ -39,12 +48,22 @@ final class SchedulerFrameDriver implements FrameDriver {
   final ui.FlutterView? _view;
 
   FrameWork? _urgent;
+  FrameWork? _background;
   FrameWork? _idle;
   bool _urgentRenewed = false;
+  bool _backgroundRenewed = false;
   bool _idleRenewed = false;
   bool _running = false;
   bool _frameRequested = false;
   bool _taskRequested = false;
+
+  /// Há um callback pós-quadro do fundo registrado (sem pedir quadro).
+  bool _backgroundRequested = false;
+
+  /// Carimbos (`currentFrameTimeStamp`) dos quadros depois dos quais rodaram
+  /// a última fatia urgente e a última de fundo: o fundo não divide quadro.
+  Duration? _lastUrgentStamp;
+  Duration? _lastBackgroundStamp;
 
   /// A nova tentativa de uma ociosa adiada por [kIdleRetry].
   Timer? _retry;
@@ -82,6 +101,20 @@ final class SchedulerFrameDriver implements FrameDriver {
   }
 
   @override
+  void background(FrameWork work) {
+    _background = work;
+    _backgroundRenewed = true;
+    // Uma ociosa esperando [kIdleRetry] não segura o fundo: reavalia já (com
+    // o binding ainda travado, volta a esperar).
+    if (_retry != null) {
+      _retry!.cancel();
+      _retry = null;
+      _taskRequested = false;
+    }
+    _kick();
+  }
+
+  @override
   void idle(FrameWork work) {
     _idle = work;
     _idleRenewed = true;
@@ -92,17 +125,19 @@ final class SchedulerFrameDriver implements FrameDriver {
   void cancel() {
     _generation++;
     _urgent = null;
+    _background = null;
     _idle = null;
     _frameRequested = false;
     _taskRequested = false;
+    _backgroundRequested = false;
     _retry?.cancel();
     _retry = null;
     _task?.cancel();
     _task = null;
   }
 
-  /// Agenda a próxima fatia (urgente antes), se nenhuma está rodando nem
-  /// agendada.
+  /// Agenda a próxima fatia (urgente > fundo > ociosa), se nenhuma está
+  /// rodando nem agendada.
   void _kick() {
     if (_running) return;
     if (_urgent != null) {
@@ -112,13 +147,18 @@ final class SchedulerFrameDriver implements FrameDriver {
       _binding
         ..addPostFrameCallback((_) => _onFrame(generation))
         ..scheduleFrame();
-    } else if (_idle != null) {
-      if (_taskRequested) return;
-      _taskRequested = true;
+    } else if (_background != null || _idle != null) {
+      if (_taskRequested || _backgroundRequested) return;
       final generation = _generation;
+      // Fundo com quadro a caminho: logo depois dele, sem pedir outro.
+      if (_background != null && _binding.hasScheduledFrame) {
+        _backgroundAfterFrame(generation);
+        return;
+      }
+      _taskRequested = true;
       _task = Timer(Duration.zero, () {
         _task = null;
-        _onIdle(generation);
+        _onTask(generation);
       });
     }
   }
@@ -126,10 +166,44 @@ final class SchedulerFrameDriver implements FrameDriver {
   void _onFrame(int generation) {
     if (generation != _generation) return;
     _frameRequested = false;
-    _start(urgent: true);
+    if (!_running && _urgent != null) {
+      _lastUrgentStamp = _binding.currentFrameTimeStamp;
+    }
+    _start(_Lane.urgent);
   }
 
-  void _onIdle(int generation) {
+  /// Roda uma fatia de fundo depois do próximo quadro, sem pedi-lo.
+  void _backgroundAfterFrame(int generation) {
+    _backgroundRequested = true;
+    _binding.addPostFrameCallback((_) => _onBackgroundFrame(generation));
+  }
+
+  void _onBackgroundFrame(int generation) {
+    if (generation != _generation) return;
+    _backgroundRequested = false;
+    // Urgente pendente ou fatia rodando (a urgente deste quadro): cede; o
+    // fim dela agenda de novo.
+    if (_running || _urgent != null || _background == null) {
+      _kick();
+      return;
+    }
+    // ignore: invalid_use_of_protected_member
+    if (_binding.locked) {
+      _retryLater(generation);
+      return;
+    }
+    final stamp = _binding.currentFrameTimeStamp;
+    if (stamp == _lastUrgentStamp || stamp == _lastBackgroundStamp) {
+      // Este quadro já teve a sua fatia: o próximo quadro (se há um a
+      // caminho) ou o `Timer`.
+      _kick();
+      return;
+    }
+    _lastBackgroundStamp = stamp;
+    _start(_Lane.background);
+  }
+
+  void _onTask(int generation) {
     if (generation != _generation) return;
     _taskRequested = false;
     // Urgente pendente tem a vez (o quadro já foi pedido).
@@ -142,6 +216,22 @@ final class SchedulerFrameDriver implements FrameDriver {
     // ignore: invalid_use_of_protected_member
     if (_binding.locked) {
       _retryLater(generation);
+      return;
+    }
+    if (_background != null) {
+      // Quadro pedido depois do `Timer`: logo depois dele.
+      if (_binding.hasScheduledFrame) {
+        _backgroundAfterFrame(generation);
+      } else if (!_binding.framesEnabled &&
+          _binding.transientCallbackCount > 0) {
+        // Quadros desligados com um callback de quadro pendente: espera os
+        // quadros voltarem, sem sondar (como a ociosa).
+        _afterFrame(generation);
+      } else {
+        // Sem quadro a caminho (também com o app oculto e nenhum callback
+        // pendente): roda já, sem consultar a estratégia.
+        _start(_Lane.background);
+      }
       return;
     }
     // Quadro a caminho (também o de um callback de quadro pendente, que faz
@@ -165,7 +255,7 @@ final class SchedulerFrameDriver implements FrameDriver {
         // (`scheduleNewFrame: false`: flutter_riverpod 3.2/3.3,
         // `OverlayPortal`): nenhum quadro a disputar nem a esperar, e nenhum
         // virá limpar o callback; esperar seria para sempre (#51). Roda.
-        _start(urgent: false);
+        _start(_Lane.idle);
       } else {
         // Recusada pela estratégia do app sem quadro pedido: tenta de novo
         // depois de uma espera.
@@ -173,7 +263,7 @@ final class SchedulerFrameDriver implements FrameDriver {
       }
       return;
     }
-    _start(urgent: false);
+    _start(_Lane.idle);
   }
 
   /// Volta a [_kick] depois do próximo quadro.
@@ -197,24 +287,31 @@ final class SchedulerFrameDriver implements FrameDriver {
     });
   }
 
-  void _start({required bool urgent}) {
+  void _start(_Lane lane) {
     if (_running) return;
-    final work = urgent ? _urgent : _idle;
+    final work = switch (lane) {
+      _Lane.urgent => _urgent,
+      _Lane.background => _background,
+      _Lane.idle => _idle,
+    };
     if (work == null) {
       _kick();
       return;
     }
-    if (urgent) {
-      _urgentRenewed = false;
-    } else {
-      _idleRenewed = false;
+    switch (lane) {
+      case _Lane.urgent:
+        _urgentRenewed = false;
+      case _Lane.background:
+        _backgroundRenewed = false;
+      case _Lane.idle:
+        _idleRenewed = false;
     }
     _running = true;
     final generation = _generation;
     // `Future.sync`: um `throw` síncrono da fatia vira erro do Future (sem
     // deixar `_running` preso).
     Future<bool>.sync(() => work(_budget)).then(
-      (more) => _finish(work, urgent: urgent, more: more, gen: generation),
+      (more) => _finish(work, lane: lane, more: more, gen: generation),
       onError: (Object e, StackTrace s) {
         FlutterError.reportError(
           FlutterErrorDetails(
@@ -224,22 +321,31 @@ final class SchedulerFrameDriver implements FrameDriver {
             context: ErrorDescription('numa fatia do agendador do leitor'),
           ),
         );
-        _finish(work, urgent: urgent, more: false, gen: generation);
+        _finish(work, lane: lane, more: false, gen: generation);
       },
     );
   }
 
   void _finish(
     FrameWork work, {
-    required bool urgent,
+    required _Lane lane,
     required bool more,
     required int gen,
   }) {
     _running = false;
     if (gen == _generation && !more) {
-      if (urgent && !_urgentRenewed && _urgent == work) _urgent = null;
-      if (!urgent && !_idleRenewed && _idle == work) _idle = null;
+      switch (lane) {
+        case _Lane.urgent:
+          if (!_urgentRenewed && _urgent == work) _urgent = null;
+        case _Lane.background:
+          if (!_backgroundRenewed && _background == work) _background = null;
+        case _Lane.idle:
+          if (!_idleRenewed && _idle == work) _idle = null;
+      }
     }
     _kick();
   }
 }
+
+/// A fila de uma fatia.
+enum _Lane { urgent, background, idle }
