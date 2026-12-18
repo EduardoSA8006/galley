@@ -152,8 +152,9 @@ abstract final class DiagnosticCodes {
   /// are returned (error).
   static const String fontDeobfuscationFailed = 'font.deobfuscationFailed';
 
-  /// EPUB 3 navigation document missing or invalid; the table of
-  /// contents is read from the NCX (info).
+  /// EPUB 3 navigation document missing or invalid, or its table of
+  /// contents has no entry that links to a file; the table of contents is
+  /// read from the NCX (info).
   static const String navFallbackToNcx = 'nav.fallbackToNcx';
 
   /// No usable navigation; the navigation is empty (warning).

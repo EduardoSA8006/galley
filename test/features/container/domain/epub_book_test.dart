@@ -201,6 +201,100 @@ void main() {
     await book.close();
   });
 
+  group('nav sem entrada utilizável no toc', () {
+    const navItems =
+        '<item id="nav" href="nav.xhtml" '
+        'media-type="application/xhtml+xml" properties="nav"/>';
+    const ncxItem =
+        '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>';
+    String navWith(String toc) =>
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml" '
+        'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+        '$toc'
+        '<nav epub:type="landmarks"><ol>'
+        '<li><a epub:type="bodymatter" href="Text/cap2.xhtml">Início</a></li>'
+        '</ol></nav></body></html>';
+
+    for (final (name, toc) in [
+      ('toc vazio', '<nav epub:type="toc"><ol></ol></nav>'),
+      (
+        'toc só com rótulos sem link',
+        '<nav epub:type="toc"><ol><li><span>Parte</span></li></ol></nav>',
+      ),
+      ('sem nav de toc', ''),
+    ]) {
+      test('$name: toc do NCX, landmarks do nav', () async {
+        final book = await EpubBook.fromBytes(
+          _minimal(
+            manifest: '$navItems$ncxItem',
+            files: {'OEBPS/nav.xhtml': navWith(toc), 'OEBPS/toc.ncx': _ncx},
+          ),
+        );
+        expect(book.navigation.toc.single.label, 'Do NCX');
+        expect(book.navigation.landmarks.single.type, 'bodymatter');
+        final d = _diag(book, DiagnosticCodes.navFallbackToNcx);
+        expect(d.severity, DiagnosticSeverity.info);
+        expect(d.location, 'OEBPS/toc.ncx');
+        expect(d.message, contains('sem entrada utilizável'));
+        await book.close();
+      });
+    }
+
+    test('sem NCX: fica o nav, sem cair em nav.missing', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: navItems,
+          files: {
+            'OEBPS/nav.xhtml': navWith('<nav epub:type="toc"><ol></ol></nav>'),
+          },
+        ),
+      );
+      expect(book.navigation.toc, isEmpty);
+      expect(book.navigation.landmarks, hasLength(1));
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      await book.close();
+    });
+
+    test('NCX também vazio: fica o nav', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: '$navItems$ncxItem',
+          files: {
+            'OEBPS/nav.xhtml': navWith('<nav epub:type="toc"><ol></ol></nav>'),
+            'OEBPS/toc.ncx': _ncx.replaceFirst(
+              RegExp('<navPoint.*</navPoint>'),
+              '',
+            ),
+          },
+        ),
+      );
+      expect(book.navigation.toc, isEmpty);
+      expect(book.navigation.landmarks, hasLength(1));
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      await book.close();
+    });
+
+    test('toc com entrada utilizável não consulta o NCX (regressão)', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: '$navItems$ncxItem',
+          files: {
+            'OEBPS/nav.xhtml': navWith(
+              '<nav epub:type="toc"><ol><li><span>Parte</span><ol>'
+              '<li><a href="Text/cap2.xhtml">Do nav</a></li></ol></li></ol>'
+              '</nav>',
+            ),
+            'OEBPS/toc.ncx': _ncx,
+          },
+        ),
+      );
+      expect(book.navigation.toc.single.children.single.label, 'Do nav');
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      await book.close();
+    });
+  });
+
   test('sem navegação: EpubNavigation.empty + nav.missing', () async {
     final book = await EpubBook.fromBytes(_minimal());
     expect(book.navigation, same(EpubNavigation.empty));

@@ -817,6 +817,10 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
   return fallback;
 }
 
+/// Se alguma entrada de [points] (em qualquer nível) aponta para um arquivo.
+bool _hasTarget(List<NavPoint> points) =>
+    points.any((p) => p.path != null || _hasTarget(p.children));
+
 Future<EpubNavigation> _loadNavigation(
   ZipArchive archive,
   OpfDocument opf,
@@ -827,20 +831,46 @@ Future<EpubNavigation> _loadNavigation(
     return entry == null ? null : decodeText(await archive.read(entry));
   }
 
+  final ncxItem = opf.ncxItem;
+  Future<EpubNavigation?> readNcx() async {
+    final ncxXml = ncxItem == null ? null : await text(ncxItem);
+    return ncxXml == null
+        ? null
+        : parseNcx(ncxXml, ncxPath: ncxItem!.path, sink: sink);
+  }
+
   final navItem = opf.navItem;
   if (navItem != null) {
     final xhtml = await text(navItem);
     final nav = xhtml == null
         ? null
         : parseNavDocument(xhtml, navPath: navItem.path, sink: sink);
-    if (nav != null) return nav;
+    if (nav != null) {
+      if (_hasTarget(nav.toc)) return nav;
+      // nav legível, mas o toc não leva a lugar nenhum (vazio, ausente ou só
+      // rótulos sem link): o NCX, se tiver sumário, fica com o toc. Landmarks
+      // e page-list do nav continuam valendo.
+      final ncx = await readNcx();
+      if (ncx == null || !_hasTarget(ncx.toc)) return nav;
+      sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.navFallbackToNcx,
+          message:
+              'Documento de navegação sem entrada utilizável no sumário; '
+              'usando o sumário do NCX.',
+          location: ncxItem!.path,
+        ),
+      );
+      return EpubNavigation(
+        toc: ncx.toc,
+        pageList: nav.pageList.isNotEmpty ? nav.pageList : ncx.pageList,
+        landmarks: nav.landmarks,
+      );
+    }
   }
 
-  final ncxItem = opf.ncxItem;
-  final ncxXml = ncxItem == null ? null : await text(ncxItem);
-  final ncx = ncxXml == null
-      ? null
-      : parseNcx(ncxXml, ncxPath: ncxItem!.path, sink: sink);
+  final ncx = await readNcx();
   if (ncx != null) {
     // No EPUB 2 o NCX é a navegação normal; só no EPUB 3 é um fallback.
     if (navItem != null || opf.version == EpubVersion.epub3) {
