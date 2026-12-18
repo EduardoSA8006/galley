@@ -82,10 +82,13 @@ void main() {
         for (final k in sliver().visibleStrips)
           if (engine.pages!.snapshotOf(k) == null) k,
       ];
-      // Nenhum quadro só com o fundo (Task 4.2): a faixa sem snapshot sai
-      // em esqueleto, e a área sem faixa do salto (capítulo ainda
-      // estimado; ver o #42 nas PENDENCIAS, se aparecer), em esqueleto
-      // genérico.
+      // Guarda (Task 4.2): nenhum quadro só com o fundo — a faixa sem
+      // snapshot sai em esqueleto, e a área sem faixa, em esqueleto
+      // genérico. Hoje nenhum desses quadros ocorre aqui (o salto espera as
+      // faixas): a guarda só trava a volta do fundo. O caso é exercitado,
+      // com controle, em `galley_scroll_view_test.dart` ('debugStripPaint:
+      // ink com snapshot, esqueleto sem; área de capítulo estimado:
+      // genericSkeleton', salto a um capítulo ainda estimado).
       void noBackground(int i) {
         final s = sliver();
         expect(

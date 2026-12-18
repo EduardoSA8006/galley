@@ -42,7 +42,9 @@ const double kSkeletonShortFraction = 0.6;
 ///   retângulo cheio, mais claro, no lugar de cada imagem. Os itens estão
 ///   em coordenadas da página, com a origem em `strip.topLeft`.
 /// - Sem (*esqueleto genérico*): barras entre as margens [margins], uma a
-///   cada [lineHeight], com uma curta a cada [kSkeletonGroup].
+///   cada [lineHeight] (a do corpo, [bodyLineHeightOf]), com uma curta a
+///   cada [kSkeletonGroup], presa ao lado em que a linha começa
+///   ([textDirection]: à direita num livro RTL).
 ///
 /// A cor é a do texto de [theme] (o tema do fundo do quadro).
 void paintStripSkeleton(
@@ -52,28 +54,41 @@ void paintStripSkeleton(
   required PagePaintContext theme,
   required PageInsets margins,
   required double lineHeight,
+  TextDirection textDirection = TextDirection.ltr,
 }) {
   final text = Color(theme.fallbackText);
   if (content == null) {
-    _generic(canvas, strip, text, margins, lineHeight);
+    _generic(canvas, strip, text, margins, lineHeight, textDirection);
   } else {
     _exact(canvas, strip, content, text);
   }
 }
 
-/// A altura da 1ª linha de texto de [content], ou `null` sem texto.
+/// A altura de linha do corpo de [content]: a mais frequente entre as
+/// linhas de texto (meio px de tolerância), para que um título, de linhas
+/// mais altas e poucas, não a defina; `null` sem texto. No empate, a da
+/// linha que vem antes.
 @internal
-double? firstLineHeightOf(PageContent content) {
+double? bodyLineHeightOf(PageContent content) {
+  final counts = <int, int>{};
+  final heights = <int, double>{};
+  int? best;
   for (final item in content.items) {
     if (item is! TextLinesItem) continue;
     final p = item.paragraph;
     if (p < 0 || p >= content.paragraphs.length) continue;
     final m = content.paragraphs[p];
-    if (item.firstLine < 0 || item.firstLine >= m.lineCount) continue;
-    final h = m.lineAt(item.firstLine).height;
-    if (h.isFinite && h > 0) return h;
+    final end = math.min(item.firstLine + item.lineCount, m.lineCount);
+    for (var i = math.max(0, item.firstLine); i < end; i++) {
+      final h = m.lineAt(i).height;
+      if (!(h.isFinite && h > 0)) continue;
+      final k = (h * 2).round();
+      final n = counts[k] = (counts[k] ?? 0) + 1;
+      heights.putIfAbsent(k, () => h);
+      if (best == null || n > counts[best]!) best = k;
+    }
   }
-  return null;
+  return best == null ? null : heights[best];
 }
 
 void _exact(Canvas canvas, Rect strip, PageContent content, Color text) {
@@ -149,6 +164,7 @@ void _generic(
   Color text,
   PageInsets margins,
   double lineHeight,
+  TextDirection direction,
 ) {
   final left = strip.left + margins.left;
   final width = strip.width - margins.left - margins.right;
@@ -165,9 +181,10 @@ void _generic(
     final w = i % kSkeletonGroup == kSkeletonGroup - 1
         ? width * kSkeletonShortFraction
         : width;
+    final x = direction == TextDirection.rtl ? left + width - w : left;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(left, y + inset, w, h),
+        Rect.fromLTWH(x, y + inset, w, h),
         Radius.circular(h / 4),
       ),
       paint,

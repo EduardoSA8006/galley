@@ -465,8 +465,9 @@ classe) ficam com o construtor, mas a ordem acima é exigida e testada.
 **Troca de tema.** A barreira atômica (nenhum quadro mistura temas) continua
 cobrindo só as visíveis e ±1, como hoje. As faixas da janela além disso, num
 `recolor`, descartam o snapshot antigo e são remontadas depois da barreira. Se
-uma delas entrar na tela antes, aparece em esqueleto no tema novo, nunca no
-antigo. *(Decisão do autor da spec: sem isso, a troca de tema esperaria até 8
+uma delas entrar na tela antes, aparece em esqueleto no tema do quadro
+mostrado (o do fundo, nunca misturado): no antigo enquanto a barreira segura
+as visíveis, no novo depois dela. *(Decisão do autor da spec: sem isso, a troca de tema esperaria até 8
 faixas, ~30 ms num aparelho de 5×.)*
 
 **Guarda do #198289.** Hoje o `SchedulerFrameDriver` não usa `scheduleTask`
@@ -514,7 +515,8 @@ para a área visível sem faixa.
 
 - um retângulo arredondado por linha de texto, nas coordenadas da linha
   medida (`TextLinesItem` + `lineAt`: x, topo, largura e altura da caixa da
-  linha, com a altura reduzida a ~60% da linha e centrada na linha de base);
+  linha, com a altura reduzida a ~60% da linha e apoiada na linha de base,
+  dentro da caixa da linha);
 - um retângulo cheio, mais claro, no lugar de cada imagem.
 - Cor: a do texto do tema mostrado, com ~12% de opacidade, e ~6% nas
   imagens. O tema é o mesmo do fundo do quadro (o `shown` do `paint`

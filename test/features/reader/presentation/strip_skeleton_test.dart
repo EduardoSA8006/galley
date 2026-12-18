@@ -5,12 +5,15 @@
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/data/flutter_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
+
+import '../../../support/real_fonts.dart';
 
 /// Parágrafo medido em que só [lineCount] e [lineAt] respondem: qualquer
 /// outro membro (o `spec`, de que um `ui.Paragraph` seria montado) lança.
@@ -90,6 +93,8 @@ Image? _noImage(ImageItem _) => null;
 void _ignore(Object _, int _) {}
 
 void main() {
+  setUpAll(loadRealFonts);
+
   const m = PageInsets(top: 30, right: 24, bottom: 30, left: 24);
   const strip = Rect.fromLTWH(0, 0, 400, 700);
   const dx = 24.0;
@@ -206,6 +211,92 @@ void main() {
     expect(rec.paints.first.color.a, inInclusiveRange(0.08, 0.16));
   });
 
+  test('genérico RTL: a barra curta presa à direita', () {
+    final ltr = _RecordingCanvas();
+    final rtl = _RecordingCanvas();
+    for (final (rec, dir) in [
+      (ltr, TextDirection.ltr),
+      (rtl, TextDirection.rtl),
+    ]) {
+      paintStripSkeleton(
+        rec,
+        strip,
+        null,
+        theme: _light,
+        margins: m,
+        lineHeight: 20,
+        textDirection: dir,
+      );
+    }
+    final right = strip.width - m.right;
+    // Cheias: iguais nas duas direções.
+    expect(rtl.rrects[0].left, closeTo(m.left, 0.01));
+    expect(rtl.rrects[0].right, closeTo(right, 0.01));
+    // A curta: à esquerda no LTR, à direita no RTL.
+    expect(ltr.rrects[5].left, closeTo(m.left, 0.01));
+    expect(rtl.rrects[5].right, closeTo(right, 0.01));
+    expect(rtl.rrects[5].left, greaterThan(m.left + 1));
+    expect(rtl.rrects[5].width, closeTo(ltr.rrects[5].width, 0.01));
+  });
+
+  test('esqueleto exato: linha alinhada à direita (medidor real) usa o '
+      'left e a largura dela', () {
+    final p = const FlutterTextMeasurer().layout(
+      realParagraph('curta', align: TextAlignSpec.right),
+      300,
+    );
+    addTearDown(p.dispose);
+    final l = p.lineAt(0);
+    expect(l.left, greaterThan(100), reason: 'controle: alinhada à direita');
+    final rec = _RecordingCanvas();
+    paintStripSkeleton(
+      rec,
+      strip,
+      PageContent(
+        paragraphs: [p],
+        items: const [TextLinesItem(0, 0, 1, dx, dy)],
+        positions: const [],
+        clip: const LayoutRect(24, 30, 352, 640),
+        start: const DocumentPosition(0, 0, 0),
+      ),
+      theme: _light,
+      margins: m,
+      lineHeight: 20,
+    );
+    final rr = rec.rrects.single;
+    expect(rr.left, closeTo(dx + l.left, 0.01));
+    expect(rr.width, closeTo(l.width, 0.01));
+    expect(rr.right, closeTo(dx + 300, 1));
+  });
+
+  test('altura do genérico: a do corpo, não a de um título', () {
+    LineInfo tall(int i) => LineInfo(
+      start: i,
+      end: i + 1,
+      top: i * 40.0,
+      height: 40,
+      baseline: i * 40.0 + 32,
+      left: 0,
+      width: 300,
+      hardBreak: false,
+    );
+    final titled = PageContent(
+      paragraphs: [
+        _Lines([tall(0), tall(1)]),
+        _Lines([for (var i = 0; i < 5; i++) _line(i, 0, 340)]),
+      ],
+      items: const [
+        TextLinesItem(0, 0, 2, 24, 30),
+        TextLinesItem(1, 0, 5, 24, 120),
+      ],
+      positions: const [],
+      clip: const LayoutRect(24, 30, 352, 640),
+      start: const DocumentPosition(0, 0, 0),
+    );
+    expect(bodyLineHeightOf(titled), 20);
+    expect(bodyLineHeightOf(content), 20);
+  });
+
   test('nenhum ui.Paragraph criado', () {
     final rec = _RecordingCanvas();
     // `_Lines` lança em tudo menos lineAt/lineCount (o `spec` de que um
@@ -221,7 +312,7 @@ void main() {
       ),
       returnsNormally,
     );
-    expect(firstLineHeightOf(content), 20);
+    expect(bodyLineHeightOf(content), 20);
   });
 
   test('custo: ≤ 0,1 ms por faixa (40 linhas)', () {

@@ -872,13 +872,22 @@ void main() {
             : isIn([StripPaint.exactSkeleton, StripPaint.genericSkeleton]),
       );
     }
-    // Só barras genéricas na área sem faixa: entre as margens.
+    // Barras (as da área sem faixa e as das faixas sem snapshot), todas
+    // entre as margens da configuração.
+    final margins = p.config.margins;
+    final width = s.constraints.crossAxisExtent;
+    var bars = 0;
     expect(
       s,
-      paints
-        ..rect()
-        ..rrect(),
+      paints..everything((method, args) {
+        if (method != #drawRRect) return true;
+        final r = args[0] as RRect;
+        bars++;
+        return r.left >= margins.left - 0.01 &&
+            r.right <= width - margins.right + 0.01;
+      }),
     );
+    expect(bars, greaterThan(0));
     await _frames(tester, h, urgentOnly: true);
     expect(tester.takeException(), isNull);
     await _close(tester, h);

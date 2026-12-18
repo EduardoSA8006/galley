@@ -52,6 +52,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/container/domain/models/spine.dart'
+    show PageProgressionDirection;
 import 'package:galley/src/features/layout/domain/book_paginator.dart'
     show kSimpleLayoutFontSize;
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -231,6 +233,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     this._insets = ScrollInsets.zero,
     this._contentOf,
     this._margins = const PageInsets(),
+    this._direction = TextDirection.ltr,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio;
 
@@ -256,9 +259,11 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   PageContent? Function(PageKey key)? _contentOf;
   bool _showPlaceholders = true;
   PageInsets _margins;
+  TextDirection _direction;
 
-  /// A altura de linha do esqueleto genérico: a da 1ª linha da última
-  /// faixa com conteúdo pintada (só o número fica, não o conteúdo).
+  /// A altura de linha do esqueleto genérico: a do corpo
+  /// ([bodyLineHeightOf]) da última faixa com conteúdo pintada (só o
+  /// número fica, não o conteúdo).
   double _lineHeight = kSimpleLayoutFontSize * 1.5;
   List<PageKey> _visible = const [];
   double _scrollOffset = 0;
@@ -310,6 +315,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   set showPlaceholders(bool value) {
     if (value == _showPlaceholders) return;
     _showPlaceholders = value;
+    markNeedsPaint();
+  }
+
+  /// A direção do livro: a barra curta do esqueleto genérico fica do lado
+  /// em que a linha começa.
+  set textDirection(TextDirection value) {
+    if (value == _direction) return;
+    _direction = value;
     markNeedsPaint();
   }
 
@@ -742,6 +755,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
             theme: theme,
             margins: _margins,
             lineHeight: _lineHeight,
+            textDirection: _direction,
           );
           _stripPaint[key] = content == null
               ? StripPaint.genericSkeleton
@@ -776,7 +790,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   /// genérico.
   void _learnLineHeight(PageContent content) {
     try {
-      final h = firstLineHeightOf(content);
+      final h = bodyLineHeightOf(content);
       if (h != null) _lineHeight = h;
     } on Object {
       // Fica a anterior.
@@ -821,6 +835,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
         theme: theme,
         margins: PageInsets(left: _margins.left, right: _margins.right),
         lineHeight: _lineHeight,
+        textDirection: _direction,
       );
     } finally {
       canvas.restore();
@@ -1046,12 +1061,14 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.insets,
     required this.contentOf,
     required this.margins,
+    required this.textDirection,
   });
 
   final ScrollStrips? strips;
   final PageSnapshot? Function(PageKey key) snapshotOf;
   final PageContent? Function(PageKey key) contentOf;
   final PageInsets margins;
+  final TextDirection textDirection;
   final PagePictureCache? pictures;
   final DecodedImageCache? images;
   final PagePaintContext paint;
@@ -1079,6 +1096,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
           insets: insets,
           contentOf: contentOf,
           margins: margins,
+          direction: textDirection,
         )
         ..language = language
         ..links = links;
@@ -1103,7 +1121,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..links = links
       ..insets = insets
       ..contentOf = contentOf
-      ..margins = margins;
+      ..margins = margins
+      ..textDirection = textDirection;
   }
 }
 
@@ -1936,6 +1955,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     insets: _insets,
     contentOf: _contentOf,
     margins: engine.paginator?.config.margins ?? const PageInsets(),
+    textDirection: engine.direction == PageProgressionDirection.rtl
+        ? TextDirection.rtl
+        : TextDirection.ltr,
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás
