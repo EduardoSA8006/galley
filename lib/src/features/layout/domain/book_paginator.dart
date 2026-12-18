@@ -395,6 +395,9 @@ final class BookPaginator {
   /// outro pedido ou no [reconfigure].
   int? _preparing;
 
+  /// Os capítulos de [keepChapters].
+  Set<int> _kept = const {};
+
   static Hyphenator? _noHyphenator(String _) => null;
 
   /// Configuração de layout atual (muda por [reconfigure]).
@@ -522,6 +525,40 @@ final class BookPaginator {
     _release(window.chapters, {?window.job, ?_firstIncomplete(), ?_preparing});
     return window.job == null;
   });
+
+  /// Avança o capítulo [spine] (carregando-o se preciso) gastando até
+  /// [budgetMicros] µs de trabalho síncrono (meta, não limite: ao menos
+  /// uma unidade), sem mudar o alvo nem a janela de memória. `complete`
+  /// quando o capítulo está completo, `progressed` antes.
+  ///
+  /// Fora da janela do alvo, o progresso só sobrevive ao próximo [step]
+  /// ou [retarget] se o capítulo estiver em [keepChapters].
+  Future<LayoutStep> stepChapter(int spine, {int budgetMicros = 4000}) =>
+      _serial(() async {
+        if (spine < 0 || spine >= chapterCount) {
+          throw RangeError.range(spine, 0, chapterCount - 1, 'spine');
+        }
+        final budget = math.max(1, budgetMicros);
+        final run = _Run(budget);
+        while (!index.isComplete(spine)) {
+          final ch = _chapters[spine];
+          if (ch == null || !index.isStarted(spine)) {
+            await _load(spine);
+            continue;
+          }
+          if (_runUnits(ch, run, null)) break;
+        }
+        if (run.spent > budget) _budgetOverruns++;
+        return index.isComplete(spine)
+            ? LayoutStep.complete
+            : LayoutStep.progressed;
+      });
+
+  /// Os capítulos que a liberação de [step] e [retarget] mantém além da
+  /// janela do alvo (o progresso deles não é descartado). Vazio solta.
+  void keepChapters(Set<int> spines) {
+    _kept = Set.unmodifiable(spines);
+  }
 
   Future<LayoutStep> _step(DocumentPosition target, int budgetMicros) async {
     _target = target;
@@ -1115,12 +1152,13 @@ final class BookPaginator {
   /// Descarta o estado dos capítulos fora da janela [keep] e de [jobs] (o
   /// trabalho da janela e o capítulo de fundo — o primeiro incompleto, que
   /// é retomado, nunca recomeçado): um capítulo em andamento fora deles
-  /// (uma janela antiga) volta a "não paginado". As páginas guardadas na
-  /// [memory] de capítulos terminados ficam.
+  /// (uma janela antiga) volta a "não paginado". Os de [keepChapters]
+  /// ficam como estão. As páginas guardadas na [memory] de capítulos
+  /// terminados ficam.
   void _release(Set<int> keep, Set<int> jobs) {
     final drop = [
       for (final s in _chapters.keys)
-        if (!keep.contains(s) && !jobs.contains(s)) s,
+        if (!keep.contains(s) && !jobs.contains(s) && !_kept.contains(s)) s,
     ];
     for (final s in drop) {
       _dropFlows(_chapters.remove(s)!);
