@@ -261,7 +261,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     if (identical(pages, _pages)) return;
     unawaited(_pagesSub?.cancel());
     _pages = pages;
-    _pagesSub = pages?.changes.listen((_) => _onChange());
+    _pagesSub = pages?.changes.listen((_) => _onPages());
     // Outro livro (ou nenhum): as chaves da vista eram do anterior.
     _finish();
     _dragging = false;
@@ -269,11 +269,36 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     _rest = const [];
     _boxes.clear();
     _announceKey = null;
+    _shown = const [];
   }
 
   void _onEngine() {
     _subscribePages();
     _onChange();
+  }
+
+  /// Um snapshot da loja mudou: anuncia (a página virada por
+  /// acessibilidade pode ter ficado pronta) e reconstrói só se o arraste ou
+  /// a virada estão em curso (a vizinha que chega entra neles) ou se mudou
+  /// o snapshot de uma página pintada no último `build`. Uma vizinha pronta
+  /// com o leitor parado não pede quadro: só entra no `build` do gesto.
+  void _onPages() {
+    _announce();
+    if (_dragging || _turn != null || _shownChanged()) _onChange();
+  }
+
+  /// Os snapshots das páginas pintadas no último `build`.
+  List<(PageKey, PageSnapshot?)> _shown = const [];
+
+  /// Alguma página pintada ganhou ou trocou de snapshot desde o último
+  /// `build` (sem página pintada: sim).
+  bool _shownChanged() {
+    if (_shown.isEmpty) return true;
+    final pages = _pages;
+    for (final (k, snapshot) in _shown) {
+      if (!identical(pages?.snapshotOf(k), snapshot)) return true;
+    }
+    return false;
   }
 
   /// Estado, partes ou snapshots mudaram: confere a vista e reconstrói (no
@@ -764,8 +789,9 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
 
   /// A vizinha no sentido do arraste ainda sem snapshot passa a ser
   /// montada como urgente (uma vez por sentido em cada arraste): no fundo
-  /// ela pode ainda não ter ficado pronta (#53; reserva desde a Task 3.1). Só as vizinhas da sessão (−1 e 1); no arraste que pegou uma
-  /// virada, a outra ponta já é a página da sessão ou fica fora delas.
+  /// ela pode ainda não ter ficado pronta (#53; reserva desde a Task 3.1).
+  /// Só as vizinhas da sessão (−1 e 1); no arraste que pegou uma virada, a
+  /// outra ponta já é a página da sessão ou fica fora delas.
   void _urgeNeighbor() {
     final session = _session;
     if (_drag == 0 || session == null) return;
@@ -1048,6 +1074,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
       content = view(_rest);
     }
     _boxes.removeWhere((k, _) => !used.contains(k));
+    _shown = [for (final k in used) (k, _pages?.snapshotOf(k))];
     _queueGeometry();
 
     final actions = _semanticsActions();

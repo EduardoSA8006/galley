@@ -14,7 +14,7 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart'
     show readerEngineOf;
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
-    show PageKey;
+    show PageKey, PageSnapshot, RenderGalleyPage;
 import 'package:galley/src/features/reader/presentation/reader_engine.dart'
     show ReaderEngine;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
@@ -134,6 +134,49 @@ bool Function() _neighborsReady(ReaderEngine e) {
       nb().every(
         (k) => e.pages!.snapshotOf(k) != null && e.pictures!.debugContains(k),
       );
+}
+
+/// Um passo sem quadro: o worker anda no tempo real e o relógio falso (o
+/// `Timer` do driver, C1) anda 5 ms.
+Future<void> _restStep(WidgetTester tester) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 5)),
+  );
+  await tester.binding.delayed(const Duration(milliseconds: 5));
+}
+
+/// Repouso: livro paginado, estimativa calibrada, vizinhas prontas e
+/// nenhum quadro por 50 passos.
+Future<void> _settle(WidgetTester tester, ReaderEngine e) async {
+  final ready = _neighborsReady(e);
+  for (var quiet = 0, i = 0; i < 4000 && quiet < 50; i++) {
+    await _restStep(tester);
+    if (tester.binding.hasScheduledFrame) {
+      quiet = 0;
+      await tester.pump();
+    } else if (e.paginator!.complete && ready()) {
+      quiet++;
+    }
+  }
+  expect(e.paginator!.complete, isTrue);
+  expect(ready(), isTrue);
+}
+
+/// A loja larga as vizinhas (snapshot e `Picture`) e as remonta, com a
+/// vista na tela intacta (como a sessão faz ao trocar de página): duas
+/// montagens sem elas (a primeira as põe de saída, a segunda as solta).
+/// Devolve as vizinhas.
+List<PageKey> _dropNeighbors(ReaderEngine e) {
+  final store = e.pages!;
+  final shown = e.session!.currentView;
+  final view = [shown.left, shown.right].whereType<PageKey>().toList();
+  final neighbors = [...e.session!.mountedPages]..removeWhere(view.contains);
+  store
+    ..mount(view, const [])
+    ..mount(view, const [])
+    ..mount(view, neighbors);
+  expect(neighbors.every((k) => store.snapshotOf(k) == null), isTrue);
+  return neighbors;
 }
 
 const ReaderTheme _dark = ReaderTheme(
@@ -264,60 +307,101 @@ void main() {
     await _close(tester, c);
   });
 
-  // C8 do pré-voo, por analogia: cada vizinha pronta avisa a vista (um
-  // quadro legítimo por mudança de snapshot); o que se proíbe é quadro
-  // pedido para adiantar o trabalho dela. A paginação (urgente, do
-  // agendador) e a montagem da vista na tela ficam fora da janela medida.
-  testWidgets('sem animação: o trabalho das vizinhas não pede '
-      'quadro', (tester) async {
-    final c = await _open(tester, spin: false);
+  // Bateria: com o leitor parado, a vizinha montada no fundo não pede
+  // quadro, nem para montar nem para avisar (ela só entra no `build` do
+  // gesto). Para medir só ela, o repouso vem antes ([_settle]) e a loja
+  // larga e remonta as vizinhas ([_dropNeighbors]).
+  testWidgets('sem animação: o trabalho das vizinhas não pede quadro', (
+    tester,
+  ) async {
+    final c = await _open(
+      tester,
+      spin: false,
+      at: const DocumentPosition(1, 20, 0),
+    );
     final e = readerEngineOf(c);
     final store = e.pages!;
-    var done = false;
-    unawaited(
-      c.goTo(const DocumentPosition(1, 20, 0)).whenComplete(() => done = true),
-    );
     final ready = _neighborsReady(e);
-    List<PageKey> neighbors() =>
-        [...e.session!.mountedPages]..remove(e.session!.currentPage);
-    // Vista na tela pronta e alvo pronto (nada urgente do agendador): o que
-    // falta das vizinhas é da loja.
-    bool settled() =>
-        done &&
-        e.scheduler!.targetReady &&
-        store.snapshotOf(e.session!.currentPage!) != null &&
-        neighbors().isNotEmpty;
-    var pending = 0;
+    Future<void> step() => _restStep(tester);
+    await _settle(tester, e);
+    _dropNeighbors(e);
+    expect(ready(), isFalse);
     var changes = 0;
-    var frames = 0;
-    final sub = store.changes.listen((_) {
-      if (settled()) changes++;
-    });
+    final sub = store.changes.listen((_) => changes++);
     addTearDown(sub.cancel);
-    for (var i = 0; i < 400 && !(done && ready()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      // C1: anda o relógio falso (o `Timer` do driver) sem pedir quadro.
-      await tester.binding.delayed(const Duration(milliseconds: 5));
-      if (settled() && neighbors().any((k) => store.snapshotOf(k) == null)) {
-        pending++;
-      }
+    var frames = 0;
+    for (var i = 0; i < 400 && !ready(); i++) {
+      await step();
       if (tester.binding.hasScheduledFrame) {
-        if (settled()) frames++;
+        frames++;
         await tester.pump();
       }
     }
-    // Controle positivo: as vizinhas ficaram prontas (snapshot e `Picture`)
-    // dentro da janela medida.
+    // Controle positivo (a): as vizinhas estavam por montar, ficaram
+    // prontas (snapshot e `Picture`) e avisaram.
     expect(ready(), isTrue);
-    expect(pending, greaterThan(0), reason: 'janela sem vizinha por montar');
     expect(changes, greaterThan(0));
+    expect(frames, 0, reason: 'quadro pedido pelas vizinhas');
+
+    // Controle positivo (b): o snapshot da página na tela trocado (tema
+    // novo) pede quadro e chega à tela.
+    final current = e.session!.currentPage!;
+    final generation = store.colorGeneration;
+    c.preferences = const ReaderPreferences(theme: Preference(_dark));
+    var asked = false;
+    for (var i = 0; i < 400; i++) {
+      await step();
+      if (store.snapshotOf(current)?.colorGeneration != generation) {
+        asked = tester.binding.hasScheduledFrame;
+        break;
+      }
+      if (tester.binding.hasScheduledFrame) await tester.pump();
+    }
+    final fresh = store.snapshotOf(current);
+    expect(fresh?.colorGeneration, isNot(generation));
+    expect(asked, isTrue, reason: 'o snapshot novo da tela não pediu quadro');
+    await tester.pump();
     expect(
-      frames,
-      lessThanOrEqualTo(changes),
-      reason: 'quadro além dos avisos das vizinhas',
+      tester.allRenderObjects.whereType<RenderGalleyPage>().map(
+        (r) => r.snapshot,
+      ),
+      contains(same(fresh)),
     );
+    await _close(tester, c);
+  });
+
+  // A vizinha que fica pronta no meio de um arraste aparece nele (a vista
+  // reconstrói nos avisos da loja enquanto há gesto).
+  testWidgets('sem animação: a vizinha pronta durante o arraste aparece '
+      'nele', (tester) async {
+    final c = await _open(
+      tester,
+      spin: false,
+      at: const DocumentPosition(1, 20, 0),
+    );
+    final e = readerEngineOf(c);
+    final store = e.pages!;
+    await _settle(tester, e);
+    final next = _dropNeighbors(
+      e,
+    ).firstWhere((k) => k.local > e.session!.currentPage!.local || k.spine > 1);
+    final gesture = await tester.startGesture(const Offset(300, 350));
+    await gesture.moveBy(const Offset(-40, 0));
+    await gesture.moveBy(const Offset(-40, 0));
+    // O arraste começou com a vizinha ainda por montar.
+    expect(store.snapshotOf(next), isNull, reason: 'ainda por montar');
+    Iterable<PageSnapshot?> painted() => tester.allRenderObjects
+        .whereType<RenderGalleyPage>()
+        .map((r) => r.snapshot);
+    for (var i = 0; i < 400 && store.snapshotOf(next) == null; i++) {
+      await _restStep(tester);
+      if (tester.binding.hasScheduledFrame) await tester.pump();
+    }
+    final fresh = store.snapshotOf(next);
+    expect(fresh, isNotNull);
+    await tester.pump();
+    expect(painted(), contains(same(fresh)));
+    await gesture.up();
     await _close(tester, c);
   });
 
