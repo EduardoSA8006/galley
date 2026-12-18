@@ -28,6 +28,7 @@ import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/layout/data/flutter_font_registry.dart';
 
 import 'benches.dart';
+import 'fluidez_benches.dart';
 import 'paging.dart' show kBenchSerif;
 import 'render_benches.dart';
 
@@ -72,7 +73,10 @@ Future<int> _run(List<String> args) async {
     }
   }
   final matches = flutterBenches.where((b) => b.id == id);
-  final renders = renderBenches.where((b) => b.id == id);
+  final renders = [
+    ...renderBenches,
+    ...fluidezBenches,
+  ].where((b) => b.id == id);
   if ((matches.isEmpty && renders.isEmpty) ||
       iterations == null ||
       iterations < 2 ||
