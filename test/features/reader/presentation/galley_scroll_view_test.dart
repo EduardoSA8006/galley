@@ -36,26 +36,62 @@ import '../../../support/scheduler_rig.dart' show kRigCss;
 const double _w = 448;
 const double _h = 624;
 
+/// A vista em [size]. Com [padding], a área segura do `MediaQuery` (a
+/// barra de status de um app edge-to-edge; para trocá-la sem recriar a
+/// vista, passe sempre um, mesmo `EdgeInsets.zero`); com [safeArea], um
+/// `SafeArea` em volta da vista a consome.
 Widget _host(
   ControllerHarness h, {
   List<PageOverlay> overlays = const [],
   Size size = const Size(_w, _h),
-}) => Directionality(
+  EdgeInsets? padding,
+  bool safeArea = false,
+}) {
+  Widget view = GalleyScrollView(controller: h.controller, overlays: overlays);
+  if (safeArea) view = SafeArea(child: view);
+  if (padding != null) {
+    final inner = view;
+    view = Builder(
+      builder: (context) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(padding: padding, viewPadding: padding),
+        child: inner,
+      ),
+    );
+  }
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: RepaintBoundary(
+      key: _boundaryKey,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(width: size.width, height: size.height, child: view),
+      ),
+    ),
+  );
+}
+
+final GlobalKey _boundaryKey = GlobalKey();
+
+/// O `GalleyReader` (que mede a área) em _w × _h, com [padding] no
+/// `MediaQuery` (sem `SafeArea`: um app edge-to-edge).
+Widget _readerWith(ControllerHarness h, EdgeInsets padding) => Directionality(
   textDirection: TextDirection.ltr,
-  child: RepaintBoundary(
-    key: _boundaryKey,
-    child: Align(
-      alignment: Alignment.topLeft,
-      child: SizedBox(
-        width: size.width,
-        height: size.height,
-        child: GalleyScrollView(controller: h.controller, overlays: overlays),
+  child: Align(
+    alignment: Alignment.topLeft,
+    child: SizedBox(
+      width: _w,
+      height: _h,
+      child: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(padding: padding, viewPadding: padding),
+          child: GalleyReader(controller: h.controller),
+        ),
       ),
     ),
   ),
 );
-
-final GlobalKey _boundaryKey = GlobalKey();
 
 /// Camada opaca que cobre a página inteira.
 final class _RedLayer extends PageOverlay {
@@ -96,11 +132,22 @@ Future<ControllerHarness> _open(
   List<PageOverlay> overlays = const [],
   bool urgentOnly = false,
   void Function(ControllerHarness h)? atReady,
+  EdgeInsets? padding,
+  bool safeArea = false,
+  Size size = const Size(_w, _h),
 }) async {
   final h = ControllerHarness(
     layout: const GalleyLayout(mode: ReadingMode.scroll),
   )..settler = tester.pump;
-  await tester.pumpWidget(_host(h, overlays: overlays));
+  await tester.pumpWidget(
+    _host(
+      h,
+      overlays: overlays,
+      padding: padding,
+      safeArea: safeArea,
+      size: size,
+    ),
+  );
   if (urgentOnly) {
     h.controller.engineAttach(_w, _h);
     final f = h.controller.open(book, at: at);
@@ -205,11 +252,12 @@ Future<ControllerHarness> _openBeforeFirstFrame(
   EpubBook book, {
   DocumentPosition? at,
   void Function(GalleyController controller)? opening,
+  EdgeInsets? padding,
 }) async {
   final h = ControllerHarness(
     layout: const GalleyLayout(mode: ReadingMode.scroll),
   )..settler = tester.pump;
-  await tester.pumpWidget(_host(h));
+  await tester.pumpWidget(_host(h, padding: padding));
   h.controller.engineAttach(_w, _h);
   final f = h.controller.open(book, at: at);
   opening?.call(h.controller);
@@ -1680,15 +1728,20 @@ void main() {
     RenderGalleyScrollSliver sliver(WidgetTester tester) =>
         tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
 
+    /// Os quadros do último [blankFrames], do pedido ao fim.
+    var lastFrames = 0;
+
     /// Salta para [target] quadro a quadro e conta, desde o primeiro
     /// quadro que mostra a faixa [key], os quadros com uma faixa visível
-    /// sem snapshot (fundo em branco).
+    /// sem snapshot (fundo em branco). Com [cover] (o recuo de cima da
+    /// área segura), uma faixa inteira sob ele não conta: fica coberta.
     Future<int> blankFrames(
       WidgetTester tester,
       ControllerHarness h,
       DocumentPosition target,
-      PageKey key,
-    ) async {
+      PageKey key, {
+      double cover = 0,
+    }) async {
       var done = false;
       final f = h.controller.goTo(target).whenComplete(() => done = true);
       var blank = 0;
@@ -1698,9 +1751,14 @@ void main() {
       // dele) e a fatia urgente que o `SchedulerFrameDriver` roda depois
       // do quadro. O ocioso não roda, como com o app animando. Até o salto
       // terminar e um quadro mostrar [key] com todas as faixas.
+      lastFrames = 0;
       for (var i = 0; i < 400 && !(done && complete); i++) {
         await tester.pump();
-        final visible = sliver(tester).visibleStrips;
+        lastFrames++;
+        final visible = [
+          for (final (k, r) in sliver(tester).visibleRects)
+            if (r.bottom > cover) k,
+        ];
         complete = false;
         if (visible.contains(key)) {
           shown++;
@@ -1835,6 +1893,414 @@ void main() {
       expect(await blankFrames(tester, h, target, key), 0);
       // Controle: a de cima entrou na tela.
       expect(sliver(tester).visibleStrips, [PageKey(2, last - 1, g), key]);
+      await _close(tester, h);
+    });
+
+    testWidgets('com a barra de status (#88): alvo na 1ª linha de uma faixa, '
+        'a faixa de cima entra na tela, 0 quadros em branco', (tester) async {
+      final book = await _book(tester, lines: 300);
+      final h = await _open(
+        tester,
+        book,
+        padding: const EdgeInsets.only(top: 48),
+      );
+      final p = _paginator(h);
+      final g = _gen(h);
+      final s = p.positionOf(p.index.firstPageOfChapter(1) + 5);
+      final target = DocumentPosition(1, s.node, s.offset + 3);
+      final key = PageKey(1, 5, g);
+      expect(await blankFrames(tester, h, target, key, cover: 48), 0);
+      // Controle: o topo da tela (sob a barra) caiu na faixa de cima.
+      expect(sliver(tester).visibleStrips.first, PageKey(1, 4, g));
+      expect(sliver(tester).visibleStrips, contains(key));
+      await _close(tester, h);
+    });
+
+    testWidgets('com a barra de status (#88): salto para o começo da seção, '
+        'a última faixa do capítulo anterior entra, 0 quadros em branco', (
+      tester,
+    ) async {
+      final book = await _book(tester, lines: 300);
+      final h = await _open(
+        tester,
+        book,
+        padding: const EdgeInsets.only(top: 48),
+      );
+      final p = _paginator(h);
+      final g = _gen(h);
+      final key = PageKey(1, 0, g);
+      final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
+      expect(await blankFrames(tester, h, target, key, cover: 48), 0);
+      final before = PageKey(0, p.index.pageCountOf(0) - 1, g);
+      expect(sliver(tester).visibleStrips, [before, key]);
+      // A faixa sob a barra chega depois, sem bloquear o salto.
+      await _frames(tester, h);
+      expect(h.engine.pages!.snapshotOf(before), isNotNull);
+      await _close(tester, h);
+    });
+
+    testWidgets('com a barra de status (#88): salto do sumário com o '
+        'capítulo anterior longo fora da memória não espera a faixa sob a '
+        'barra', (tester) async {
+      // O capítulo 1 tem 1.500 parágrafos; lendo o 5, ele está fora da
+      // memória, e a última faixa dele (sob a barra no salto ao começo do
+      // 2) só sai refazendo o capítulo inteiro.
+      final book = await _book(
+        tester,
+        chapters: 6,
+        body: (i) => i == 1
+            ? [for (var k = 0; k < 1500; k++) '<p>${wordsForLines(2)}</p>']
+                  .join()
+            : '<p>${wordsForLines(300)}</p>',
+      );
+      final h = await _open(
+        tester,
+        book,
+        at: DocumentPosition(5, 0, 0, href: readerChapterPath(5)),
+        padding: const EdgeInsets.only(top: 48),
+      );
+      final p = _paginator(h);
+      final g = _gen(h);
+      final before = PageKey(1, p.index.pageCountOf(1) - 1, g);
+      expect(
+        p.pageIfReady(p.index.firstPageOfChapter(1) + before.local),
+        isNull,
+        reason: 'o capítulo 1 fora da memória',
+      );
+      final key = PageKey(2, 0, g);
+      final target = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+      expect(await blankFrames(tester, h, target, key, cover: 48), 0);
+      // Como sem a barra (8 quadros, uma fatia urgente por quadro); esperar
+      // a faixa sob a barra levava 47.
+      expect(lastFrames, lessThanOrEqualTo(10));
+      expect(sliver(tester).visibleStrips, [before, key]);
+      await _close(tester, h);
+    });
+  });
+
+  group('área segura: barra do sistema sobre a rolagem (#88)', () {
+    // Um app edge-to-edge sem `SafeArea`: a barra de status (48 px, com
+    // câmera) cobre o topo da área, e o `MediaQuery.padding` a anuncia.
+    const bar = 48.0;
+    const status = EdgeInsets.only(top: bar);
+
+    /// Uma posição num nó de texto no meio do capítulo 1.
+    DocumentPosition midChapter(ControllerHarness h) {
+      final p = _paginator(h);
+      final s = p.positionOf(p.index.firstPageOfChapter(1) + 2);
+      return DocumentPosition(1, s.node, s.offset + 5);
+    }
+
+    DocumentPosition next(DocumentPosition p) =>
+        DocumentPosition(p.spineIndex, p.node, p.offset + 1);
+
+    /// A caixa de [p] na tela (coordenadas da área do leitor).
+    Rect boxOf(ControllerHarness h, DocumentPosition p) {
+      final rects = h.controller.rectsFor(p, next(p));
+      expect(rects, isNotEmpty, reason: '$p fora da tela');
+      return rects.first;
+    }
+
+    testWidgets('goTo: a linha do alvo pousa logo abaixo da barra, não '
+        'debaixo dela', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      final target = midChapter(h);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(boxOf(h, target).top, closeTo(bar, 0.5));
+      // A regra da #50 fica: a linha do alvo é a da sonda, a posição é a
+      // pedida, e o salto assenta uma vez nela.
+      expect(h.state.position, target);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.position, target);
+      expect(h.settles.single.origin, PageChangeOrigin.program);
+      await _close(tester, h);
+    });
+
+    testWidgets('resumePosition depois do salto aponta para uma linha '
+        'visível', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      await h.run(() => h.controller.goTo(midChapter(h)));
+      await _frames(tester, h);
+      final resume = h.state.resumePosition!;
+      expect(boxOf(h, resume).top, greaterThanOrEqualTo(bar - 0.5));
+      await _close(tester, h);
+    });
+
+    testWidgets('rolar: position é a 1ª linha abaixo da barra, não a coberta '
+        'por ela', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      await _jump(tester, h, 300);
+      await _rest(tester, h);
+      final pos = h.state.position!;
+      _expectTopLine(h, pos, 300 + bar);
+      expect(h.state.resumePosition, pos);
+      expect(h.settles.last.position, pos);
+      // Controle: a linha coberta pela barra é outra.
+      final covered = h.controller.positionAt(const Offset(60, 10))!;
+      expect(boxOf(h, covered).bottom, lessThanOrEqualTo(bar + 0.5));
+      expect(boxOf(h, pos).top, greaterThan(boxOf(h, covered).top));
+      await _close(tester, h);
+    });
+
+    testWidgets('isInView: o que está sob a barra de status não está na '
+        'vista', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      await _jump(tester, h, 300);
+      final session = h.engine.session!;
+      final covered = h.controller.positionAt(const Offset(60, 10))!;
+      expect(boxOf(h, covered).bottom, lessThanOrEqualTo(bar + 0.5));
+      expect(session.isInView(covered), isFalse);
+      // Controle positivo: uma linha abaixo da barra.
+      final shown = h.controller.positionAt(const Offset(60, 100))!;
+      expect(session.isInView(shown), isTrue);
+      await _close(tester, h);
+    });
+
+    testWidgets('isInView: o que está sob a barra de navegação '
+        '(padding.bottom) não está na vista', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(
+        tester,
+        book,
+        padding: const EdgeInsets.only(bottom: bar),
+      );
+      await _jump(tester, h, 300);
+      final session = h.engine.session!;
+      final covered = h.controller.positionAt(const Offset(60, _h - 10))!;
+      expect(boxOf(h, covered).top, greaterThanOrEqualTo(_h - bar - 0.5));
+      expect(session.isInView(covered), isFalse);
+      final shown = h.controller.positionAt(const Offset(60, _h - 100))!;
+      expect(session.isInView(shown), isTrue);
+      await _close(tester, h);
+    });
+
+    testWidgets('showSpoken(follow) com a frase sob a barra rola até ela', (
+      tester,
+    ) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      await _jump(tester, h, 300);
+      final start = h.controller.positionAt(const Offset(60, 10))!;
+      final before = h.pageChanges.length;
+      await h.run(
+        () => h.controller.showSpoken(
+          start,
+          DocumentPosition(start.spineIndex, start.node, start.offset + 4),
+        ),
+      );
+      await _frames(tester, h);
+      expect(boxOf(h, start).top, closeTo(bar, 0.5));
+      expect(h.engine.session!.isInView(start), isTrue);
+      // Na mesma faixa a fala não emite (ver `_toward`): só rola.
+      expect(h.pageChanges.length, before);
+      await _close(tester, h);
+    });
+
+    testWidgets('abertura sem lugar salvo: o começo do livro fica sob a '
+        'barra e o resumePosition fica (0,0,0)', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      await _rest(tester, h);
+      // A margem de cima do livro é medida da borda (como no paginado): a
+      // rolagem não sobe além do começo, e a posição pedida fica.
+      expect(_position(tester).pixels, 0);
+      const start = DocumentPosition(0, 0, 0);
+      expect(h.state.resumePosition, start);
+      expect(h.state.position, start);
+      expect(h.settles, isEmpty);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo no começo da seção: a margem de cima dela abaixo da '
+        'barra, e a posição fica no pedido', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      const target = DocumentPosition(1, 0, 0);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(
+        _position(tester).pixels,
+        closeTo(_paginator(h).scrollExtentOf(0)! - bar, 0.5),
+      );
+      expect(_geometry(h)[h.currentPage]!.top, closeTo(bar, 0.5));
+      expect(h.state.resumePosition, target);
+      expect(h.settles.single.position, target);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto ao começo de um capítulo com o anterior estimado: '
+        'quando ele fica exato, o topo do capítulo fica abaixo da barra', (
+      tester,
+    ) async {
+      // O capítulo 2 é longo: as fatias urgentes não o terminam antes do
+      // salto ao capítulo 3, e o fim dele (estimado) fica sob a barra.
+      final book = await _book(
+        tester,
+        chapters: 4,
+        body: (i) => '<p>${wordsForLines(i == 2 ? 4000 : 100)}</p>',
+      );
+      final h = await _open(tester, book, urgentOnly: true, padding: status);
+      final p = _paginator(h);
+      expect(p.index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+      var done = false;
+      final f = h.controller
+          .goTo(DocumentPosition(3, 0, 0, href: readerChapterPath(3)))
+          .whenComplete(() => done = true);
+      // Quadro a quadro, só uma fatia urgente por quadro: até o salto
+      // pousar na 1ª faixa do capítulo 3.
+      PageKey key() => PageKey(3, 0, _gen(h));
+      for (var i = 0; i < 400 && !(done && _geometry(h)[key()] != null); i++) {
+        await tester.pump();
+        await h.driver.urgentUpTo(1);
+      }
+      await f;
+      await tester.pump();
+      expect(p.index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+      expect(_geometry(h)[key()]!.top, closeTo(bar, 0.5));
+      final px0 = _position(tester).pixels;
+
+      await _frames(tester, h);
+      expect(p.index.isComplete(2), isTrue);
+      // A extensão do capítulo 2 mudou (a correção andou o deslocamento),
+      // e o capítulo 3, o do topo visível, não se mexeu na tela.
+      expect((_position(tester).pixels - px0).abs(), greaterThan(1));
+      final rect = _geometry(h)[key()];
+      expect(rect?.top, isNotNull, reason: 'o capítulo 3 saiu da tela');
+      expect(rect!.top, closeTo(bar, 0.5));
+      expect(h.state.position, const DocumentPosition(3, 0, 0));
+      expect(h.settles, hasLength(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('"Voltar": guardar o resumePosition, saltar e voltar a ele '
+        'devolve a mesma linha abaixo da barra', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      await _jump(tester, h, 900);
+      await _rest(tester, h);
+      final saved = h.state.resumePosition!;
+      final line = boxOf(h, saved);
+      expect(line.top, lessThanOrEqualTo(bar + 1));
+      expect(line.bottom, greaterThan(bar + 1));
+      final px = _position(tester).pixels;
+      await h.run(() => h.controller.goTo(midChapter(h)));
+      await _frames(tester, h);
+      await h.run(() => h.controller.goTo(saved));
+      await _frames(tester, h);
+      expect(h.state.position, saved);
+      expect(h.state.resumePosition, saved);
+      expect(boxOf(h, saved).top, closeTo(bar, 0.5));
+      // A tela volta à de antes, a menos da fração da linha que estava
+      // acima da sonda.
+      expect(
+        (_position(tester).pixels - px).abs(),
+        lessThan(line.height + 0.5),
+      );
+      await _close(tester, h);
+    });
+
+    testWidgets('a barra some sem gesto (modo imersivo): o conteúdo não se '
+        'move e não sai PositionSettled', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(tester, book, padding: status);
+      final target = midChapter(h);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      final px = _position(tester).pixels;
+      expect(h.settles, hasLength(1));
+      await tester.pumpWidget(_host(h, padding: EdgeInsets.zero));
+      await _frames(tester, h);
+      await _rest(tester, h);
+      expect(_position(tester).pixels, px);
+      expect(boxOf(h, target).top, closeTo(bar, 0.5));
+      expect(h.settles, hasLength(1));
+      // Só o topo se refina: a 1ª linha visível agora é a do topo da área.
+      final top = h.state.position!;
+      expect(boxOf(h, top).top, lessThanOrEqualTo(1));
+      expect(boxOf(h, top).bottom, greaterThan(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('controle: com SafeArea em volta, o padding chega 0 e o '
+        'salto é o de sempre', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(
+        tester,
+        book,
+        padding: status,
+        safeArea: true,
+        // A área do leitor, dentro do SafeArea, continua _w × _h.
+        size: const Size(_w, _h + bar),
+      );
+      final target = midChapter(h);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      final key = h.currentPage!;
+      final line = _lineOf(_content(h, key), target)!;
+      expect(_geometry(h)[key]!.top + line.top, closeTo(0, 0.5));
+      expect(h.state.position, target);
+      expect(h.settles.single.position, target);
+      await _close(tester, h);
+    });
+
+    testWidgets('controle: recorte lateral (paisagem) não move o salto nem '
+        'a sonda', (tester) async {
+      final book = await _book(tester);
+      final h = await _open(
+        tester,
+        book,
+        padding: const EdgeInsets.symmetric(horizontal: bar),
+      );
+      final target = midChapter(h);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(boxOf(h, target).top, closeTo(0, 0.5));
+      expect(h.state.position, target);
+      expect(h.engine.session!.isInView(target), isTrue);
+      await _close(tester, h);
+    });
+
+    testWidgets('GalleyReader: o padding do MediaQuery chega à rolagem', (
+      tester,
+    ) async {
+      final book = await _book(tester);
+      final h = ControllerHarness(
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+      )..settler = tester.pump;
+      await tester.pumpWidget(_readerWith(h, status));
+      final open = h.controller.open(book);
+      await h.untilReady();
+      await open;
+      await _frames(tester, h);
+      final target = midChapter(h);
+      await h.run(() => h.controller.goTo(target));
+      await _frames(tester, h);
+      expect(boxOf(h, target).top, closeTo(bar, 0.5));
+      expect(h.state.resumePosition, target);
+      await _close(tester, h);
+    });
+
+    testWidgets('paginado (documentado): o padding não entra nas margens, '
+        'e a 1ª linha da página fica sob a barra', (tester) async {
+      final book = await _book(tester);
+      final h = ControllerHarness()..settler = tester.pump;
+      await tester.pumpWidget(_readerWith(h, status));
+      final open = h.controller.open(book);
+      await h.untilReady();
+      await open;
+      await _frames(tester, h);
+      final page = h.engine.session!.visiblePages.single;
+      final rects = h.controller.rectsFor(page.start, page.end);
+      final top = rects.map((r) => r.top).reduce((a, b) => a < b ? a : b);
+      // A margem de cima (24 px) é medida da borda: o app usa `SafeArea`
+      // ou margens maiores (somar a área segura fica para a 0.3.0).
+      expect(top, closeTo(24, 0.5));
+      expect(top, lessThan(bar));
       await _close(tester, h);
     });
   });

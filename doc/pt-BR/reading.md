@@ -28,6 +28,15 @@ Para trocar de modo durante a leitura, atribua um layout novo. O `copyWith` mant
 controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
 ```
 
+### Barras do sistema e área segura
+
+O `GalleyReader` pinta de borda a borda. Um app que desenha por baixo das barras do sistema (edge-to-edge, o padrão no Android 15+) tem duas opções:
+
+- Envolver o leitor num `SafeArea`. Vale em todos os modos: o texto fica fora das barras, e atrás delas aparece o fundo do app.
+- Deixar o leitor de borda a borda. No `ReadingMode.scroll`, o leitor lê `MediaQuery.paddingOf(context)`: o texto rola por baixo das barras, mas um salto (`goTo`, uma entrada do sumário, um resultado de busca, a fala) pousa a linha logo abaixo da barra de cima, `position` e `resumePosition` são a primeira linha abaixo dela, e o texto sob a barra de cima ou a de baixo não conta como na tela. A margem de cima do primeiro capítulo continua medida da borda. Os modos paginados ignoram o padding: a primeira linha fica em `margins.top`, sob uma barra de status alta, então use margens que caibam as barras.
+
+Os recuos laterais (um recorte em paisagem) não entram em nenhum modo. Deixe as barras do app que aparecem e somem fora do padding do `MediaQuery` do leitor: a posição de leitura seria refinada a cada vez que elas alternam.
+
 ## Virar a página
 
 O usuário vira a página arrastando (ou rolando). Pelo código:

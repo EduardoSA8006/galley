@@ -15,12 +15,18 @@
 ///   (sublinhados, seleção). Uma notificação das camadas ou das marcações
 ///   regrava só a gravação da faixa, não o `Picture` da página.
 /// - **Posição:** o topo visível é `positionAtPoint` na faixa do topo
-///   (margem esquerda + 1 px, topo + 1 px) e vai para a sessão
-///   (`focusScroll`) com as faixas visíveis — a sessão as monta, com as
-///   vizinhas, e as pede ao agendador; o capítulo seguinte entra na janela
-///   do paginador perto do fim do atual. Uma troca pedida (abertura,
+///   (margem esquerda + 1 px, topo da área descoberta + 1 px) e vai para a
+///   sessão (`focusScroll`) com as faixas visíveis — a sessão as monta, com
+///   as vizinhas, e as pede ao agendador; o capítulo seguinte entra na
+///   janela do paginador perto do fim do atual. Uma troca pedida (abertura,
 ///   `goTo`, repaginação) rola até a linha da âncora e informa o topo com
 ///   origem `program`; a rolagem do usuário, com `gesture`.
+/// - **Área segura** (#88): o `MediaQuery.paddingOf` que chega à vista (a
+///   barra de status e a de navegação de um app edge-to-edge sem
+///   `SafeArea`) é a parte coberta da área: o texto rola por baixo dela,
+///   mas o salto pousa a linha abaixo do recuo de cima, o topo visível é
+///   sondado abaixo dele e a sessão não conta o que está sob os recuos como
+///   na vista ([ScrollInsets]). Um app com `SafeArea` recebe padding 0.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
 ///   semântica do sliver, com o texto de leitura dela e as imagens com
 ///   `alt` como filhos. As ações de rolar são da vista, não do
@@ -47,6 +53,7 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -191,6 +198,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     double devicePixelRatio = 1.0,
     this.onLayout,
     this.takeJump,
+    this._insets = ScrollInsets.zero,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio;
 
@@ -289,6 +297,18 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _marks = value;
     if (attached) _marks?.addListener(_overlaysChanged);
     _overlaysChanged();
+  }
+
+  /// A área coberta pelo sistema no topo e no pé (#88): o capítulo do
+  /// topo **visível**, abaixo do recuo de cima, é a âncora das correções
+  /// de extensão. Uma mudança refaz o layout (e o topo informado), sem
+  /// mover o conteúdo.
+  ScrollInsets get insets => _insets;
+  ScrollInsets _insets;
+  set insets(ScrollInsets value) {
+    if (value == _insets) return;
+    _insets = value;
+    markNeedsLayout();
   }
 
   /// Densidade de pixels (tamanho em que as imagens são procuradas).
@@ -446,8 +466,13 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       }
     } else {
       // A âncora vem do deslocamento deste quadro (o usuário pode ter
-      // rolado para outro capítulo desde o último layout).
-      final c = model.takeCorrectionAt(constraints.scrollOffset);
+      // rolado para outro capítulo desde o último layout), no topo
+      // visível: o que está sob a barra de status pode ser de um capítulo
+      // ainda estimado (o anterior ao do salto), e a mudança dele não pode
+      // mover a linha que o leitor vê.
+      final c = model.takeCorrectionAt(
+        constraints.scrollOffset + _visibleTop(constraints),
+      );
       if (c.isFinite && c != 0) {
         // Nunca antes do início.
         final fixed = math.max(c, -constraints.scrollOffset);
@@ -470,12 +495,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final from = constraints.scrollOffset;
     _scrollOffset = from;
     _viewportExtent = constraints.remainingPaintExtent;
-    model.anchor = model.locate(from).spine;
+    model.anchor = model.locate(from + _visibleTop(constraints)).spine;
     _visible = s.stripsIn(from, from + paintExtent);
     // As faixas andaram (ou um snapshot chegou): os nós delas mudam.
     markNeedsSemanticsUpdate();
     onLayout?.call();
   }
+
+  /// O topo da área descoberta, abaixo do recuo de cima.
+  double _visibleTop(SliverConstraints constraints) =>
+      _insets.within(constraints.viewportMainAxisExtent).top;
 
   // ---------------------------------------------------------- semântica
 
@@ -828,6 +857,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.takeJump,
     required this.language,
     required this.links,
+    required this.insets,
   });
 
   final ScrollStrips? strips;
@@ -841,6 +871,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final double? Function() takeJump;
   final String? language;
   final PageLinkSemantics? links;
+  final ScrollInsets insets;
 
   @override
   RenderGalleyScrollSliver createRenderObject(BuildContext context) =>
@@ -855,6 +886,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
           devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
           onLayout: onLayout,
           takeJump: takeJump,
+          insets: insets,
         )
         ..language = language
         ..links = links;
@@ -876,7 +908,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..onLayout = onLayout
       ..takeJump = takeJump
       ..language = language
-      ..links = links;
+      ..links = links
+      ..insets = insets;
   }
 }
 
@@ -982,6 +1015,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// capítulo que voltou do cache sem página pronta).
   bool _debugHideContent = false;
 
+  /// A área segura do `MediaQuery` (lida a cada build): o recuo de cima e o
+  /// de baixo da área, cobertos pelo sistema.
+  ScrollInsets _insets = ScrollInsets.zero;
+
   /// A posição de rolagem do `Scrollable` (a que os gestos de seleção
   /// receberam).
   ScrollPosition? _position;
@@ -1056,6 +1093,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (identical(session, _session)) return;
     _unbind();
     _session = session;
+    session?.scrollInsets = _insets;
     final pages = _engine.pages;
     if (session != null && pages != null) {
       _pagesSub = pages.changes.listen((_) => _onPages());
@@ -1151,8 +1189,9 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (changed) _render?.markNeedsLayout();
   }
 
-  /// O deslocamento do salto pedido (a linha da âncora no topo), ou
-  /// `null` sem salto (ou sem a página da âncora ainda).
+  /// O deslocamento do salto pedido (a linha da âncora no topo da área
+  /// descoberta, [scrollLanding]), ou `null` sem salto (ou sem a página da
+  /// âncora ainda).
   double? _takeJump() {
     if (!_jump) return null;
     final session = _session;
@@ -1171,11 +1210,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _jump = false;
     _program = true;
     final top = strips.topOf(key);
+    final insets = _insets.within(strips.stripHeight);
     // Antes de todo o conteúdo da faixa (o começo da seção, um elemento no
     // vão entre duas faixas): o topo dela, com a margem de cima.
-    if (_leads(content, key, session.anchor)) return top;
+    if (_leads(content, key, session.anchor)) {
+      return scrollLanding(top, insets);
+    }
     final line = _lineTop(content, session.anchor);
-    return line == null ? top : top + line;
+    return scrollLanding(line == null ? top : top + line, insets);
   }
 
   /// [p] vem antes de todo o conteúdo de [page] (a faixa [key]) e é dela —
@@ -1294,7 +1336,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       // Só capítulos ainda estimados na tela (rolagem mais rápida que o
       // layout): a sessão mira no topo e fica com a faixa pronta mais
       // perto.
-      final near = strips.nearest(strips.model.locate(offset).spine);
+      final near = strips.nearest(
+        strips.model
+            .locate(offset + _insets.within(strips.stripHeight).top)
+            .spine,
+      );
       if (near == null) return;
       keys = [near];
     }
@@ -1339,7 +1385,13 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _reportedKeys = keys;
       _lastOrigin = origin;
       // `focusScroll` publica antes: o evento leva o progresso novo.
-      session.focusScroll(top, keys, origin: origin, moved: moved);
+      session.focusScroll(
+        top,
+        keys,
+        origin: origin,
+        moved: moved,
+        current: _currentStrip(render, strips),
+      );
     }
     if (!settled) return;
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
@@ -1348,6 +1400,17 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (!exact) return;
     _settleDue = false;
     session.viewSettled();
+  }
+
+  /// A faixa do topo visível: a primeira que passa do recuo de cima da
+  /// área segura (as de cima dela ficam sob a barra de status, #88), ou
+  /// `null` sem faixa na tela.
+  PageKey? _currentStrip(RenderGalleyScrollSliver render, ScrollStrips strips) {
+    final inset = _insets.within(strips.stripHeight).top;
+    for (final (key, rect) in render.visibleRects) {
+      if (rect.bottom > inset) return key;
+    }
+    return null;
   }
 
   /// A pausa depois da última rolagem do usuário acabou: assenta, ou
@@ -1382,10 +1445,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _settleDue = _settleHeld = false;
   }
 
-  /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
-  /// na faixa do topo — ou [keep], se a linha dele é a do topo (com [keep]
-  /// antes de todo o conteúdo da faixa, ver [_leads], também a margem de
-  /// cima: o salto pôs o topo da faixa no topo); num capítulo ainda
+  /// A posição no topo visível (deslocamento [offset]; abaixo do recuo de
+  /// cima da área segura, #88): `positionAtPoint` na faixa do topo — ou
+  /// [keep], se a linha dele é a do topo (com [keep] antes de todo o
+  /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
+  /// o topo da faixa no topo; no começo do livro, também uma linha acima
+  /// do topo, sob o recuo: a rolagem não a desce mais); num capítulo ainda
   /// estimado, o início dele. `exact` é falso quando o topo
   /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
   (DocumentPosition, bool exact) _topAt(
@@ -1394,7 +1459,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     DocumentPosition? keep,
   }) {
     final model = strips.model;
-    final loc = model.locate(offset);
+    final inset = _insets.within(strips.stripHeight).top;
+    final loc = model.locate(offset + inset);
     final count = strips.countOf(loc.spine);
     if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     final h = strips.stripHeight;
@@ -1415,6 +1481,13 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       if (rects.any((r) => (lead || r.top <= y) && y < r.bottom)) {
         return (keep, true);
       }
+      // No começo do livro, a rolagem não desce a linha de [keep] para
+      // baixo do recuo (a margem de cima do livro é medida da borda): ela é
+      // o topo que o salto alcança, e a abertura sem lugar salvo fica em
+      // (0,0,0).
+      if (inset > 0 && offset <= 0 && rects.any((r) => r.top < y)) {
+        return (keep, true);
+      }
     }
     final hit = positionAtPoint(content, content.clip.left + 1, y);
     return (hit ?? paginator.positionOf(global), true);
@@ -1423,6 +1496,17 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   @override
   Widget build(BuildContext context) {
     final engine = _engine;
+    // A área segura que sobrou para o leitor (#88). O `padding`, não o
+    // `viewPadding`: é o que o pai ainda não tratou (`SafeArea`,
+    // `MediaQuery.removePadding` e o `Scaffold` o zeram), e com o teclado
+    // aberto o pé já não é da barra de navegação. O `viewInsets` (o
+    // teclado) fica de fora: o leitor não reflui com ele.
+    final padding = MediaQuery.paddingOf(context);
+    final insets = ScrollInsets(top: padding.top, bottom: padding.bottom);
+    if (insets != _insets) {
+      _insets = insets;
+      _session?.scrollInsets = insets;
+    }
     return NotificationListener<ScrollMetricsNotification>(
       // A extensão mudou sem rolar (capítulo paginado, estimativa): as
       // ações e a extensão do nó de rolagem mudam.
@@ -1550,6 +1634,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     takeJump: _takeJump,
     language: engine.bookLanguage,
     links: engine.session?.linkSemantics,
+    insets: _insets,
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás
