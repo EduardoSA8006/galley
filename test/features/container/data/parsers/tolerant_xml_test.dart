@@ -145,6 +145,19 @@ void main() {
       }
     });
 
+    test('doctype sai; sem fim, vira texto', () {
+      expect(
+        _canonical(_tolerant('<!DOCTYPE a [<!ENTITY x "y">]><a>1</a>')),
+        _canonical(_strict('<a>1</a>')),
+      );
+      expect(_tolerant('<a>x<!DOCTYPE [y</a>').innerText, 'x<!DOCTYPE [y');
+    });
+
+    test('fechamento sem par sob pilha funda é descartado', () {
+      final root = _tolerant('<a><b><c></z></C>x</a>');
+      expect(_canonical(root), _canonical(_strict('<a><b><c/>x</b></a>')));
+    });
+
     test('texto fora da raiz é ignorado; elemento depois dela a reabre', () {
       final root = _tolerant('lixo<a>1</a>mais<b/>fim');
       expect(_canonical(root), _canonical(_strict('<a>1<b/>fim</a>')));
@@ -171,16 +184,27 @@ void main() {
   });
 
   group('tempo linear em entrada patológica', () {
-    // Quadrático, cada caso varreria ~10^11 caracteres (minutos; a versão
-    // que reiniciava a leitura a cada tag levava ~5 s com n = 50.000).
-    // Linear, termina em milissegundos, bem antes do timeout do teste.
+    // O EPUB é entrada não confiável: um caso quadrático trava o app com um
+    // livro forjado. Quadrático, cada caso faria ~10^10 a 10^11 operações
+    // (minutos: a versão que reiniciava a leitura a cada tag levava ~5 s com
+    // n = 50.000, e a que varria a pilha a cada fechamento passou de 3 min
+    // com n = 80.000). Linear, cada um leva menos de 1 s com n = 200.000
+    // (medido: 4× a entrada, ~4× o tempo); o teto de 20 s só pega o
+    // quadrático, mesmo com a máquina carregada.
     const n = 200000;
     final cases = {
       'comentários sem fim': '<a>${'<!--x' * n}',
       'CDATA sem fim': '<a>${'<![CDATA[x' * n}',
       'instruções sem fim': '<a>${'<?x' * n}',
+      'doctypes sem fim': '<a>${'<!DOCTYPE x ' * n}',
+      'doctypes com subconjunto sem fim': '<a>${'<!DOCTYPE x [' * n}',
       '"<" no texto': '<a>${'1 < 2 ' * n}</a>',
       'tags sem aspas': '<a>${'<b x=1>' * n}',
+      'aspas sem fechamento': '<a>${'<b x="' * n}${"<b y='" * n}',
+      '"<" no valor de tag sem fim': '<a>${'<a x="<a" ' * n}',
+      'fechamentos sem par sob pilha funda': '${'<a>' * n}${'</z>' * n}',
+      'fechamentos com caixa trocada sob pilha funda':
+          '${'<a>' * n}${'</A>' * n}',
     };
     for (final MapEntry(key: name, value: xml) in cases.entries) {
       test(name, () {

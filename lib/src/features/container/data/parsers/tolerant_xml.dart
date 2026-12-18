@@ -30,8 +30,8 @@ const Set<String> htmlVoidElements = {
 /// validante (entidades HTML5, como no estrito), com estes reparos:
 ///
 /// - antes da leitura, as tags de abertura são reescritas com os valores
-///   entre aspas (atributo sem aspas, ou com `<` no valor), e um
-///   comentário, CDATA ou instrução sem terminador vira texto;
+///   entre aspas (atributo sem aspas, ou com `<` no valor), o doctype sai,
+///   e um comentário, CDATA, instrução ou doctype sem terminador vira texto;
 /// - um fechamento fecha o elemento aberto de mesmo nome mais interno (sem
 ///   diferença de caixa, se não houver um exato) e os que estão acima dele;
 ///   sem nenhum, é descartado;
@@ -112,8 +112,20 @@ final class _Builder {
 
   final Set<String> leaves;
   final Set<String> siblings;
-  final List<XmlElement> _open = [];
   XmlElement? _root;
+
+  /// Pilha dos elementos abertos, com o nome qualificado e o mesmo em
+  /// minúsculas de cada um.
+  final List<XmlElement> _open = [];
+  final List<String> _names = [];
+  final List<String> _folded = [];
+
+  /// Por nome (exato e em minúsculas), as posições na pilha dos abertos com
+  /// esse nome, da mais externa para a mais interna: um fechamento acha o
+  /// par em O(1), sem varrer a pilha (`'<a>' * n + '</z>' * n` seria
+  /// quadrático).
+  final Map<String, List<int>> _byName = {};
+  final Map<String, List<int>> _byFolded = {};
 
   /// Texto contíguo ainda não gravado: vira um nó só, como no estrito.
   final StringBuffer _text = StringBuffer();
@@ -134,33 +146,47 @@ final class _Builder {
     if (root == null) {
       _root = element;
     } else {
-      if (_open.isEmpty) _open.add(root);
+      if (_open.isEmpty) _push(root);
       if (_open.length > 1) {
         final top = _open.last.name.local;
         if (leaves.contains(top) ||
             (top == element.name.local && siblings.contains(top))) {
-          _open.removeLast();
+          _popTo(_open.length - 1);
         }
       }
       _open.last.children.add(element);
     }
-    if (!selfClosing) _open.add(element);
+    if (!selfClosing) _push(element);
   }
 
   void end(String name) {
     _flush();
-    for (var i = _open.length - 1; i >= 0; i--) {
-      if (_open[i].name.qualified == name) {
-        _open.length = i;
-        return;
-      }
+    final exact = _byName[name];
+    if (exact != null && exact.isNotEmpty) {
+      _popTo(exact.last);
+      return;
     }
-    final lower = name.toLowerCase();
-    for (var i = _open.length - 1; i >= 0; i--) {
-      if (_open[i].name.qualified.toLowerCase() == lower) {
-        _open.length = i;
-        return;
-      }
+    final folded = _byFolded[name.toLowerCase()];
+    if (folded != null && folded.isNotEmpty) _popTo(folded.last);
+  }
+
+  void _push(XmlElement element) {
+    final name = element.name.qualified;
+    final folded = name.toLowerCase();
+    (_byName[name] ??= []).add(_open.length);
+    (_byFolded[folded] ??= []).add(_open.length);
+    _open.add(element);
+    _names.add(name);
+    _folded.add(folded);
+  }
+
+  /// Fecha os elementos acima da posição [length] da pilha (cada um sai uma
+  /// vez: O(1) amortizado por abertura).
+  void _popTo(int length) {
+    while (_open.length > length) {
+      _byName[_names.removeLast()]!.removeLast();
+      _byFolded[_folded.removeLast()]!.removeLast();
+      _open.removeLast();
     }
   }
 
@@ -213,6 +239,9 @@ final class _Preparer {
     : _lt = _Finder(s, '<'),
       _quote = _Finder(s, '"'),
       _apostrophe = _Finder(s, "'"),
+      _greaterThan = _Finder(s, '>'),
+      _bracketOpen = _Finder(s, '['),
+      _bracketClose = _Finder(s, ']'),
       _sections = [
         ('<!--', _Finder(s, '-->')),
         ('<![CDATA[', _Finder(s, ']]>')),
@@ -223,7 +252,18 @@ final class _Preparer {
   final _Finder _lt;
   final _Finder _quote;
   final _Finder _apostrophe;
+  final _Finder _greaterThan;
+  final _Finder _bracketOpen;
+  final _Finder _bracketClose;
   final List<(String, _Finder)> _sections;
+
+  /// Onde seguir depois de um [_readTag] que falhou: a primeira posição que
+  /// ele não examinou (nada é examinado duas vezes).
+  int _resume = 0;
+
+  /// Se o `<` do [_readTag] que falhou nunca abre uma tag (aspas sem
+  /// fechamento até o fim): vira texto já aqui.
+  bool _hopeless = false;
   final StringBuffer _out = StringBuffer();
   int _copied = 0;
 
@@ -237,7 +277,8 @@ final class _Preparer {
     return _out.toString();
   }
 
-  /// Trata o `<` em [i] e devolve de onde seguir.
+  /// Trata o `<` em [i] e devolve de onde seguir, sempre adiante de tudo o
+  /// que este passo examinou: o preparo é linear.
   int _step(int i) {
     for (final (open, close) in _sections) {
       if (!s.startsWith(open, i)) continue;
@@ -246,10 +287,34 @@ final class _Preparer {
       _replace(i, i + 1, '&lt;');
       return i + 1;
     }
+    if (s.startsWith('<!DOCTYPE', i)) return _doctype(i);
     final tag = _readTag(i);
-    if (tag == null) return i + 1;
+    if (tag == null) {
+      if (_hopeless) _replace(i, i + 1, '&lt;');
+      return _resume;
+    }
     if (tag.repaired) _replace(i, tag.end, tag.toXml());
     return tag.end;
+  }
+
+  /// O doctype em [i] sai do texto (a leitura o descartaria). Sem `>` (ou,
+  /// com subconjunto interno, sem `]` e `>`), vira texto: o `package:xml`
+  /// varreria até o fim a cada tentativa.
+  int _doctype(int i) {
+    final from = i + 9;
+    final gt = _greaterThan.next(from);
+    final open = _bracketOpen.next(from);
+    var end = gt;
+    if (open >= 0 && (gt < 0 || open < gt)) {
+      final close = _bracketClose.next(open + 1);
+      end = close < 0 ? -1 : _greaterThan.next(close + 1);
+    }
+    if (end < 0) {
+      _replace(i, i + 1, '&lt;');
+      return i + 1;
+    }
+    _replace(i, end + 1, '');
+    return end + 1;
   }
 
   void _replace(int start, int end, String value) {
@@ -261,11 +326,18 @@ final class _Preparer {
 
   /// A tag de abertura que começa no `<` em [start], com atributos com ou
   /// sem aspas (sem valor, vazio), ou `null` se ali não há uma terminada
-  /// antes do próximo `<` fora de aspas.
+  /// antes do próximo `<` fora de aspas; nesse caso, [_resume] e
+  /// [_hopeless] dizem como seguir.
   _Tag? _readTag(int start) {
     final n = s.length;
+    _hopeless = false;
     var i = start + 1;
-    if (i >= n || !_isNameStart(s.codeUnitAt(i))) return null;
+    _Tag? fail(int resume) {
+      _resume = resume;
+      return null;
+    }
+
+    if (i >= n || !_isNameStart(s.codeUnitAt(i))) return fail(i);
     final nameEnd = _nameEnd(i);
     final name = s.substring(i, nameEnd);
     i = nameEnd;
@@ -273,7 +345,7 @@ final class _Preparer {
     var repaired = false;
     while (true) {
       i = _skipSpace(i);
-      if (i >= n) return null;
+      if (i >= n) return fail(n);
       final c = s.codeUnitAt(i);
       if (c == 0x3E) return _Tag(name, attributes, false, i + 1, repaired);
       if (c == 0x2F) {
@@ -284,7 +356,8 @@ final class _Preparer {
         repaired = true;
         continue;
       }
-      if (c == 0x3C) return null;
+      // O `<` ainda não foi examinado como início de tag.
+      if (c == 0x3C) return fail(i);
       if (!_isNameStart(c)) {
         i++;
         repaired = true;
@@ -296,11 +369,14 @@ final class _Preparer {
       var value = '';
       if (i < n && s.codeUnitAt(i) == 0x3D) {
         i = _skipSpace(i + 1);
-        if (i >= n) return null;
+        if (i >= n) return fail(n);
         final q = s.codeUnitAt(i);
         if (q == 0x22 || q == 0x27) {
           final close = (q == 0x22 ? _quote : _apostrophe).next(i + 1);
-          if (close < 0) return null;
+          if (close < 0) {
+            _hopeless = true;
+            return fail(i + 1);
+          }
           value = s.substring(i + 1, close);
           if (value.contains('<')) repaired = true;
           i = close + 1;

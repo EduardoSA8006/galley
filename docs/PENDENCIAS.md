@@ -54,7 +54,14 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
       vazio (senão `ncx.invalid`/`nav.invalid` e `null`, e o nav cai no
       NCX); container recuperado só vale com rootfile (senão
       `container.xmlInvalid`);
-    - o custo linear em entrada patológica (testes de "tempo linear").
+    - o custo linear em entrada patológica (testes de "tempo linear"): o
+      fechamento acha o par por mapa de nome → posições na pilha (como o
+      `_positions` da recuperação dos capítulos), o preparo nunca reexamina
+      uma posição e neutraliza o que o `package:xml` varreria até o fim
+      (comentário, CDATA, PI, doctype e aspas sem fechamento). A lógica é a
+      mesma da `recovery.dart` dos capítulos, mas não a reaproveita: o
+      `document` importa o `container`, e o contrário criaria um ciclo entre
+      features; o tokenizador é o lugar de unificar.
     Hoje o tolerante ainda monta o parser de eventos do `package:xml` (só
     quando o estrito falha); o tokenizador pode ganhar um modo tolerante
     próprio e apagar o `tolerant_xml.dart`. Ficou de fora desta correção: um
