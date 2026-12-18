@@ -1737,6 +1737,12 @@ Pendências da branch `chore/beta-0.1.0` (spec
   3.47.5. Unificar a resolução de `lib/galley.dart` entre
   `public_surface_test.dart` e `support/public_docs.dart` (duplicada de
   propósito na beta, ruling A6).
+- **`integration (android)` e a rede (2026-12-18):** o cache do Gradle e o
+  pré-aquecimento com novas tentativas atacam o 429 do Maven Central e o
+  "Premature EOF" do NDK. Restam: o NDK (~700 MB) ainda baixa a cada
+  execução (cachear `$ANDROID_HOME/ndk/<versão>` se voltar a cair); em cache
+  frio (chave nova) o 429 ainda pode aparecer, e aí a saída é um espelho do
+  Maven Central no `settings.gradle.kts` do exemplo.
 - **Guarda de português do dartdoc:** pega ~87% (a varredura manual cobriu o
   resto na beta). Reforçar a lista de palavras portuguesas; "EPUB spec"
   legítimo pode ser acusado e `dos`/`ela` colidem de leve com o inglês.
