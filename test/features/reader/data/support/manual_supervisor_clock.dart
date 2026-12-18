@@ -1,12 +1,14 @@
 /// Relógio manual da supervisão (testes do vigia): o tempo só anda com
-/// [ManualSupervisorClock.advance], sem tempo de parede.
+/// [ManualSupervisorClock.advanceAsync], sem tempo de parede.
 library;
 
 import 'dart:async';
 
+import 'package:flutter_test/flutter_test.dart' show pumpEventQueue;
+
 import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 
-/// Um [SupervisorClock] cujo tempo anda só por [advance].
+/// Um [SupervisorClock] cujo tempo anda só por [advanceAsync].
 final class ManualSupervisorClock implements SupervisorClock {
   Duration _now = Duration.zero;
   int _nextOrder = 0;
@@ -25,9 +27,17 @@ final class ManualSupervisorClock implements SupervisorClock {
     return t;
   }
 
-  /// Anda [by] e dispara, em ordem de vencimento (e de criação, no empate),
-  /// os timers que vencem até lá, inclusive os armados durante o disparo.
-  void advance(Duration by) {
+  /// Anda [by] de timer em timer: dispara, em ordem de vencimento (e de
+  /// criação, no empate), cada timer que vence até lá, inclusive os
+  /// armados durante o avanço, e drena a fila de eventos
+  /// (`pumpEventQueue`) depois de cada disparo e no fim. Assim, uma
+  /// resposta que sai de um timer chega à supervisão antes do próximo
+  /// vencimento: um avanço longo vale o mesmo que vários curtos.
+  ///
+  /// Não há versão síncrona: disparar vários timers sem drenar entre eles
+  /// deixaria o prazo vencer antes de uma resposta já pronta (falso
+  /// `reader.workerTimedOut`).
+  Future<void> advanceAsync(Duration by) async {
     final target = _now + by;
     while (true) {
       _timers.removeWhere((t) => !t.isActive);
@@ -43,8 +53,10 @@ final class ManualSupervisorClock implements SupervisorClock {
       if (next == null) break;
       _now = next.due;
       next.fire();
+      await pumpEventQueue();
     }
     _now = target;
+    await pumpEventQueue();
   }
 }
 

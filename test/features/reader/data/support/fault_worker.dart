@@ -20,6 +20,7 @@ final class FaultPlan {
   final Map<int, int> _hangs = {};
   final Map<int, int> _crashes = {};
   final Map<int, Duration> _slow = {};
+  int _hangsWithoutChapter = 0;
 
   /// Encarnações criadas (a primeira inclusa).
   int get spawns => _spawns;
@@ -34,12 +35,26 @@ final class FaultPlan {
   /// Os próximos [times] pedidos de [spine] nunca respondem.
   void hangOn(int spine, {int times = 1 << 30}) => _hangs[spine] = times;
 
+  /// Os próximos [times] pedidos sem capítulo (`requestSpine` nulo:
+  /// `Restyle`, `ImageSizes`, `Resource`, `Digest`, `Flush`) nunca
+  /// respondem.
+  void hangWithoutChapter({int times = 1 << 30}) =>
+      _hangsWithoutChapter = times;
+
   /// Os próximos [times] pedidos de [spine] derrubam o worker ao chegar.
   void crashOn(int spine, {required int times}) => _crashes[spine] = times;
 
-  /// Todo pedido de [spine] responde só quando o relógio manual anda [d]
-  /// desde o envio.
+  /// Todo pedido de [spine] (não só o próximo) responde só quando o
+  /// relógio manual anda [d] desde o envio. Com
+  /// `ManualSupervisorClock.advanceAsync`, a resposta chega à supervisão
+  /// antes de um prazo que vença depois dela no mesmo avanço.
   void slowOn(int spine, Duration d) => _slow[spine] = d;
+
+  bool _takeHangWithoutChapter() {
+    if (_hangsWithoutChapter <= 0) return false;
+    _hangsWithoutChapter--;
+    return true;
+  }
 
   bool _take(Map<int, int> counts, int? spine) {
     if (spine == null) return false;
@@ -125,7 +140,10 @@ final class _FaultChannel implements WorkerChannel {
       _die(notify: true);
       throw const WorkerDied();
     }
-    if (_plan._take(_plan._hangs, spine)) {
+    final hangs =
+        _plan._take(_plan._hangs, spine) ||
+        (spine == null && _plan._takeHangWithoutChapter());
+    if (hangs) {
       // Travado: nunca responde (o `kill` abandona este `Future`).
       return Completer<WorkerReply>().future;
     }

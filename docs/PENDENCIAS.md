@@ -2512,6 +2512,13 @@ fronteira vale para capítulos até ~15.000 palavras.
   90 s, ×4 em depuração; `lib/src/features/reader/data/worker_watchdog.dart`).
   Retomar só se o `wide` num aparelho lento mostrar falso positivo do prazo
   (`reader.workerTimedOut` num capítulo que termina).
+- **A recriação do worker não tem prazo:** o vigia só cobre pedidos. Se o
+  spawn trava (por exemplo, a reabertura do livro em laço no isolate), a
+  supervisão fica em `restarting` para sempre: a fila e os pedidos novos
+  nunca completam, sem erro. O problema é anterior ao worker resiliente (a
+  spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
+  próprio que conte como queda sem culpado. Retomar se aparecer um livro
+  cuja reabertura trava.
 
 ## Eventos novos do leitor (0.3.0)
 
