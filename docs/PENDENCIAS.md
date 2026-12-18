@@ -2307,6 +2307,13 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   sem quadros. É trabalho de CPU com o app fora da tela, em fatias de
   ≤ 4 ms uma depois da outra; reavaliar se a medição de bateria mostrar
   custo (ex.: pausar o fundo com o app oculto).
+- Esqueleto da rolagem (PR 4): no modo paginado não há esqueleto
+  (`showTextPlaceholders` é ignorado ali); candidato da 0.3.0.
+- Esqueleto genérico em RTL: a direção das barras vem só do
+  `page-progression-direction` do livro. Um livro RTL sem essa propriedade
+  (ou com o idioma dizendo outra coisa) mostra as barras coladas à esquerda
+  até o capítulo ser medido. Ideia: usar o idioma do livro, ou a direção
+  aprendida do conteúdo exato já medido.
 - Task 3.1 (vizinhas do paginado e pré-gravação no fundo): a faixa de
   fundo ignora a `schedulingStrategy` do app (a ociosa a consultava) e, com
   o app oculto e sem callback de quadro, roda por `Timer`: vizinhas e

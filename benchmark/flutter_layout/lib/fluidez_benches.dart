@@ -39,6 +39,7 @@ import 'package:galley/src/features/reader/presentation/page_store.dart'
     show kDefaultPaintContext;
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
+import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
     show PageKey;
 
@@ -226,6 +227,8 @@ Future<List<RenderMetric>> _stripCosts(RenderHost host, RenderParams p) async {
     final build = <num>[];
     final record = <num>[];
     final raster = <num>[];
+    final skeletonExact = <num>[];
+    final skeletonGeneric = <num>[];
     final bytes = <num>[];
     final units = <num>[];
     final chars = <num>[];
@@ -273,6 +276,39 @@ Future<List<RenderMetric>> _stripCosts(RenderHost host, RenderParams p) async {
       final picture = recorder.endRecording();
       sw.stop();
       record.add(_ms(sw.elapsedMicroseconds));
+
+      // O esqueleto da faixa (exato e genérico) num PictureRecorder.
+      final strip = ui.Rect.fromLTWH(0, 0, size.width, size.height);
+      sw
+        ..reset()
+        ..start();
+      final skRecorder = ui.PictureRecorder();
+      paintStripSkeleton(
+        ui.Canvas(skRecorder),
+        strip,
+        page,
+        theme: kDefaultPaintContext,
+        margins: const PageInsets.all(24),
+        lineHeight: 24,
+      );
+      skRecorder.endRecording().dispose();
+      sw.stop();
+      skeletonExact.add(_ms(sw.elapsedMicroseconds));
+      sw
+        ..reset()
+        ..start();
+      final skRecorder2 = ui.PictureRecorder();
+      paintStripSkeleton(
+        ui.Canvas(skRecorder2),
+        strip,
+        null,
+        theme: kDefaultPaintContext,
+        margins: const PageInsets.all(24),
+        lineHeight: 24,
+      );
+      skRecorder2.endRecording().dispose();
+      sw.stop();
+      skeletonGeneric.add(_ms(sw.elapsedMicroseconds));
       bytes.add(picture.approximateBytesUsed);
 
       sw
@@ -299,6 +335,10 @@ Future<List<RenderMetric>> _stripCosts(RenderHost host, RenderParams p) async {
     _log('faixa palavras=$words montar-paragrafos ${_stats(build, 'ms')}');
     _log('faixa palavras=$words µs-por-caractere ${_stats(perChar, '')}');
     _log('faixa palavras=$words gravar-picture ${_stats(record, 'ms')}');
+    _log('faixa palavras=$words esqueleto ${_stats(skeletonExact, 'ms')}');
+    _log(
+      'faixa palavras=$words esqueleto-genérico ${_stats(skeletonGeneric, 'ms')}',
+    );
     _log('faixa palavras=$words raster-toImage ${_stats(raster, 'ms')}');
     _log('faixa palavras=$words picture-bytes ${_stats(bytes, 'B')}');
     _log(
@@ -514,6 +554,8 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       final latMs = <num>[];
       var frames = 0;
       var blankFrames = 0;
+      var backgroundFrames = 0;
+      var skeletonFrames = 0;
       var uncoveredFrames = 0;
       var maxBlank = 0.0;
       var newStrips = 0;
@@ -533,6 +575,9 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
         var covered = 0.0;
         var blank = 0.0;
         var anyBlank = false;
+        var anyBackground = false;
+        var anySkeleton = false;
+        final paints = sliver.debugStripPaint;
         for (final k in sliver.visibleStrips) {
           final a = math.max(top, strips.topOf(k));
           final b = math.min(bottom, strips.topOf(k) + strips.heightOf(k));
@@ -550,10 +595,18 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
           } else {
             anyBlank = true;
             blank += part;
+            final how = paints[k];
+            if (how == StripPaint.background) anyBackground = true;
+            if (how == StripPaint.exactSkeleton ||
+                how == StripPaint.genericSkeleton) {
+              anySkeleton = true;
+            }
           }
         }
         final uncovered = math.max(0.0, sliver.viewportExtent - covered);
         if (anyBlank) blankFrames++;
+        if (anyBackground) backgroundFrames++;
+        if (anySkeleton) skeletonFrames++;
         if (uncovered > 0.5) uncoveredFrames++;
         maxBlank = math.max(maxBlank, blank + uncovered);
         frames++;
@@ -593,6 +646,7 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       _log(
         '$label ${speed.round()}px/s percurso=${(position.pixels - start).round()}px '
         'quadros=$frames quadros-faixa-vazia=$blankFrames '
+        'quadros-fundo=$backgroundFrames quadros-esqueleto=$skeletonFrames '
         'quadros-sem-faixa=$uncoveredFrames maior-vazio=${maxBlank.round()}px '
         'faixas-novas=$newStrips nunca-pintadas=$never '
         'estouros-de-fatia=${scheduler.sliceOverruns} '
