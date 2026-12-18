@@ -419,6 +419,24 @@ class _SpinnerState extends State<_Spinner>
 
 final ValueNotifier<bool> _spin = ValueNotifier(false);
 
+/// Ticks do relógio de CPU por segundo (`getconf CLK_TCK`), lido uma vez.
+Future<int>? _clkTck;
+
+Future<int> _ticksPerSecond() => _clkTck ??= () async {
+  final r = await Process.run('getconf', ['CLK_TCK']);
+  return int.tryParse('${r.stdout}'.trim()) ?? 100;
+}();
+
+/// CPU do processo até agora, em ticks: `utime + stime` de
+/// `/proc/self/stat` (campos 14 e 15). O nome do processo, entre
+/// parênteses, pode ter espaços: os campos contam do último `)`.
+int _cpuTicks() {
+  final stat = File('/proc/self/stat').readAsStringSync();
+  final rest = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
+  // `rest[0]` é o campo 3 (estado).
+  return int.parse(rest[14 - 3]) + int.parse(rest[15 - 3]);
+}
+
 Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
   final controller = GalleyController(
     layout: const GalleyLayout(
@@ -503,7 +521,8 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       var active = true;
       final start = position.pixels;
       final scheduler = readerSchedulerOf(controller)!;
-      final overruns0 = scheduler.sliceOverruns;
+      engine.pages!.debugBuiltKeys.clear();
+      final tck = await _ticksPerSecond();
       void observe(Duration _) {
         if (!active) return;
         final strips = sliver.strips;
@@ -544,13 +563,30 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       SchedulerBinding.instance.addPersistentFrameCallback((d) {
         if (registered) observe(d);
       });
+      // Janela das medidas de CPU, igual para todas: do soltar
+      // (`startFrames` e `goBallistic` em seguida) até o fim do
+      // `stopFrames`, que espera 500 ms depois de parar. Fatias (soma,
+      // maior e estouros), build e raster (os `FrameTiming` entregues nessa
+      // janela) e `utime + stime` do processo. Só montadas e desperdiçadas
+      // são lidas na parada, como no harness.
+      scheduler.debugResetSliceStats();
       host.startFrames();
+      final slices0 = scheduler.totalSliceMicros;
+      final cpu0 = _cpuTicks();
       (position as ScrollPositionWithSingleContext).goBallistic(speed);
       await until(() => !position.isScrollingNotifier.value);
       await host.tick();
       active = false;
       registered = false;
+      // Montadas e desperdiçadas no arremesso (como no harness): as que
+      // começaram a montar e as que nunca chegaram à tela.
+      final built = engine.pages!.debugBuiltKeys.length;
+      final wasted = engine.pages!.debugBuiltKeys
+          .where((k) => !seen.containsKey(k))
+          .length;
       final timings = await host.stopFrames();
+      final cpu1 = _cpuTicks();
+      final slices = scheduler.totalSliceMicros - slices0;
       final never = seen.keys.where((k) => !painted.contains(k)).length;
       final builds = [for (final t in timings) t.build / 1000];
       final rasters = [for (final t in timings) t.raster / 1000];
@@ -559,7 +595,7 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
         'quadros=$frames quadros-faixa-vazia=$blankFrames '
         'quadros-sem-faixa=$uncoveredFrames maior-vazio=${maxBlank.round()}px '
         'faixas-novas=$newStrips nunca-pintadas=$never '
-        'estouros-de-fatia=${scheduler.sliceOverruns - overruns0} '
+        'estouros-de-fatia=${scheduler.sliceOverruns} '
         'max-fatia=${_f(_ms(scheduler.maxSliceMicros))}ms',
       );
       _log(
@@ -567,6 +603,17 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       );
       _log('$label ${speed.round()}px/s build ${_stats(builds, 'ms')}');
       _log('$label ${speed.round()}px/s raster ${_stats(rasters, 'ms')}');
+      final buildSum = timings.fold<int>(0, (a, t) => a + t.build);
+      final rasterSum = timings.fold<int>(0, (a, t) => a + t.raster);
+      _log(
+        '$label ${speed.round()}px/s cpu '
+        'fatias-ms=${_f(_ms(slices))} '
+        'maior-fatia-ms=${_f(_ms(scheduler.maxSliceMicros))} '
+        'build-ms=${_f(_ms(buildSum))} '
+        'raster-ms=${_f(_ms(rasterSum))} '
+        'processo-ms=${_f((cpu1 - cpu0) * 1000 / tck, 0)} '
+        'montadas=$built desperdicadas=$wasted',
+      );
       return {'blank': blankFrames};
     }
 

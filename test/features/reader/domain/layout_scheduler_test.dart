@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
@@ -260,6 +261,21 @@ void main() {
     final all = [...rig.driver.urgentMicros, ...rig.driver.idleMicros];
     expect(all.every((m) => m <= 4000), isTrue, reason: '$all');
   });
+
+  test(
+    'totalSliceMicros soma as fatias; debugResetSliceStats zera o máximo',
+    () async {
+      rig = await Rig.open();
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.drain();
+      final all = [...rig.driver.urgentMicros, ...rig.driver.idleMicros];
+      expect(rig.scheduler.totalSliceMicros, all.fold(0, (a, b) => a + b));
+      expect(rig.scheduler.maxSliceMicros, all.reduce(math.max));
+      rig.scheduler.debugResetSliceStats();
+      expect(rig.scheduler.maxSliceMicros, 0);
+      expect(rig.scheduler.sliceOverruns, 0);
+    },
+  );
 
   test('priorityOf antes do primeiro focus: background', () async {
     rig = await Rig.open(lines: 5);

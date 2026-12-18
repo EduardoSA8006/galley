@@ -11,8 +11,12 @@
 // relatório da rolagem refoca o agendador no meio dele; a faixa só monta
 // depois de entrar na tela; e a fronteira espera o capítulo inteiro. Fica
 // fora da execução padrão até a correção. Para rodar:
-// `GALLEY_FLUIDEZ=1 flutter test <este arquivo>` (o relatório de cada caso
-// sai no stdout, na linha `fluidez:`).
+// `GALLEY_FLUIDEZ=1 flutter test --tags timing <este arquivo>` (o
+// relatório de cada caso sai no stdout, na linha `fluidez:`). A tag `timing`
+// tira o arquivo da execução padrão (roda em job próprio no CI).
+@Tags(['timing'])
+library;
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -61,6 +65,15 @@ final class _Report {
 
   double travel = 0;
 
+  /// O maior número de faixas montadas na loja num quadro.
+  int maxMounted = 0;
+
+  /// Faixas cujo builder começou durante o arremesso.
+  int built = 0;
+
+  /// Das [built], as que nunca chegaram à tela.
+  int wasted = 0;
+
   int get worstLatency => latencies.fold(0, math.max);
 
   int get paintedLate => latencies.where((l) => l > 0).length;
@@ -74,6 +87,7 @@ final class _Report {
       'faixas-novas=$newStrips pintadas-atrasadas=$paintedLate '
       'nunca-pintadas=$neverPainted '
       'pior-atraso=${worstLatency}q '
+      'montadas-max=$maxMounted montadas=$built desperdicadas=$wasted '
       'atrasos=${latencies.join(',')}';
 }
 
@@ -168,8 +182,13 @@ final class _Rig {
     final seen = <PageKey, int>{};
     final painted = <PageKey>{};
     final start = position.pixels;
+    engine.pages!.debugBuiltKeys.clear();
 
     void observe() {
+      report.maxMounted = math.max(
+        report.maxMounted,
+        engine.pages!.debugMounted,
+      );
       final s = sliver;
       final strips = s.strips;
       if (strips == null) return;
@@ -228,7 +247,12 @@ final class _Rig {
         for (final k in seen.keys)
           if (seen[k]! > 0 && !painted.contains(k)) k,
       ].length
-      ..travel = position.pixels - start;
+      ..travel = position.pixels - start
+      ..built = engine.pages!.debugBuiltKeys.length
+      ..wasted = [
+        for (final k in engine.pages!.debugBuiltKeys)
+          if (!seen.containsKey(k)) k,
+      ].length;
     return report;
   }
 

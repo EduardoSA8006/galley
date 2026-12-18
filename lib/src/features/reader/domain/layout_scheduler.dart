@@ -233,6 +233,18 @@ final class LayoutScheduler {
   int get maxSliceMicros => _maxSliceMicros;
   int _maxSliceMicros = 0;
 
+  /// Soma do trabalho síncrono de todas as fatias, em µs (depuração; o
+  /// benchmark de fluidez lê a diferença antes e depois de um caso).
+  int get totalSliceMicros => _totalSliceMicros;
+  int _totalSliceMicros = 0;
+
+  /// Zera [maxSliceMicros] e [sliceOverruns] (depuração; o benchmark
+  /// chama antes de cada caso). [totalSliceMicros] segue acumulando.
+  void debugResetSliceStats() {
+    _maxSliceMicros = 0;
+    _sliceOverruns = 0;
+  }
+
   /// Roda [body] medindo só o trabalho síncrono da fatia: o tempo dentro
   /// dos callbacks de uma zona própria (o corpo e cada continuação depois
   /// de um `await`), sem o tempo de espera do worker entre eles. Conta o
@@ -260,6 +272,7 @@ final class LayoutScheduler {
       // `measure`), e o trecho em andamento ainda não entrou em `spent`.
       final spent = meter.elapsed;
       meter.open = false;
+      _totalSliceMicros += spent;
       if (spent > _maxSliceMicros) _maxSliceMicros = spent;
       if (spent > budget) _sliceOverruns++;
     }

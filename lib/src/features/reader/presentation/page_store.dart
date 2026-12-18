@@ -264,6 +264,17 @@ final class PageStore {
   @visibleForTesting
   int get debugMounted => _slots.length;
 
+  /// Chaves cujo builder de pintura começou (depuração; o harness de
+  /// fluidez limpa antes de um arremesso e compara com as que chegaram à
+  /// tela).
+  @visibleForTesting
+  final Set<PageKey> debugBuiltKeys = {};
+
+  /// Quantas vezes o builder de cada chave começou (depuração; mais de uma
+  /// é remontagem ou recolor).
+  @visibleForTesting
+  final Map<PageKey, int> debugBuildCount = {};
+
   /// O snapshot de [key] (o da geração de cor antiga até o novo ficar
   /// pronto), ou `null` se a página não está montada ou ainda não tem. Uma
   /// página desmontada na última [mount] ainda serve o dela até a próxima
@@ -498,6 +509,8 @@ final class PageStore {
 
   void _startBuilder(_Slot slot, ChapterColors colors, int generation) {
     slot.builder?.dispose();
+    debugBuiltKeys.add(slot.key);
+    debugBuildCount.update(slot.key, (n) => n + 1, ifAbsent: () => 1);
     final builder = PagePaintParagraphsBuilder(
       slot.content!,
       colors,

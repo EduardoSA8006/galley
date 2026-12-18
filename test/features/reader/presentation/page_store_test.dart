@@ -168,6 +168,34 @@ Future<ui.Image> _composed(
 }
 
 void main() {
+  test('debugBuiltKeys: uma entrada por página cujo builder começou', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    _want(s.rig, [..._current, _neighbors.first]);
+    s.store.mount(_current, [_neighbors.first]);
+    await s.rig.driver.drain();
+    expect(s.store.debugBuiltKeys, {..._current, _neighbors.first});
+  });
+
+  test('debugBuildCount: uma chave remontada conta 2', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final k = _current.first;
+    _want(s.rig, [k]);
+    s.store.mount([k], const []);
+    await s.rig.driver.drain();
+    expect(s.store.debugBuildCount, {k: 1});
+    // Sai da loja e volta: o builder recomeça do zero.
+    s.store.mount([_k(2, 0)], const []);
+    await s.rig.driver.drain();
+    s.store.mount([_k(2, 0)], const []);
+    await s.rig.driver.drain();
+    _want(s.rig, [k]);
+    s.store.mount([k], const []);
+    await s.rig.driver.drain();
+    expect(s.store.debugBuildCount[k], 2);
+  });
+
   test(
     'N3: recolor em fatias ≤ 4.000 µs, snapshot antigo até o novo',
     () async {
