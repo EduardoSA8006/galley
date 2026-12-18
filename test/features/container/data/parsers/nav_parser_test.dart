@@ -168,6 +168,93 @@ void main() {
     );
   });
 
+  group('atributo hidden (EPUB 3.3 §7.5)', () {
+    // A entrada continua na lista: pela spec, `hidden` não muda a interface
+    // de navegação do sistema de leitura; só marca o que não se mostra no
+    // fluxo do conteúdo. O app decide se filtra por `NavPoint.hidden`.
+    test('li hidden marca a entrada e os filhos', () {
+      final nav = _parse(
+        '<nav epub:type="toc"><ol>'
+        '<li><a href="a.xhtml">A</a></li>'
+        '<li hidden=""><a href="b.xhtml">B</a><ol>'
+        '<li><a href="b.xhtml#1">B.1</a></li></ol></li>'
+        '</ol></nav>',
+        CollectingDiagnosticSink(),
+      )!;
+      expect(nav.toc.map((p) => '${p.label}:${p.hidden}'), [
+        'A:false',
+        'B:true',
+      ]);
+      expect(nav.toc[1].children.single.hidden, isTrue);
+    });
+
+    test('ol hidden aninhado marca o ramo, não o pai', () {
+      final nav = _parse(
+        '<nav epub:type="toc"><ol>'
+        '<li><a href="c1.xhtml">Cap 1</a><ol>'
+        '<li><a href="c1.xhtml#s1">1.1</a><ol hidden="hidden">'
+        '<li><a href="c1.xhtml#s11">1.1.1</a></li></ol></li></ol></li>'
+        '</ol></nav>',
+        CollectingDiagnosticSink(),
+      )!;
+      final c1 = nav.toc.single;
+      expect(c1.hidden, isFalse);
+      expect(c1.children.single.hidden, isFalse);
+      expect(c1.children.single.children.single.hidden, isTrue);
+    });
+
+    test('hidden só no a/span marca a entrada, não os filhos', () {
+      final nav = _parse(
+        '<nav epub:type="toc"><ol>'
+        '<li><span hidden="">Parte</span><ol>'
+        '<li><a href="a.xhtml">A</a></li></ol></li>'
+        '<li><a hidden="" href="b.xhtml">B</a></li>'
+        '</ol></nav>',
+        CollectingDiagnosticSink(),
+      )!;
+      expect(nav.toc[0].hidden, isTrue);
+      expect(nav.toc[0].children.single.hidden, isFalse);
+      expect(nav.toc[1].hidden, isTrue);
+    });
+
+    test('hidden no próprio nav não marca as entradas', () {
+      final nav = _parse(
+        '<nav epub:type="toc" hidden=""><ol>'
+        '<li><a href="a.xhtml">A</a></li></ol></nav>'
+        '<nav epub:type="page-list" hidden="hidden"><ol>'
+        '<li><a href="a.xhtml#p1">1</a></li></ol></nav>',
+        CollectingDiagnosticSink(),
+      )!;
+      expect(nav.toc.single.hidden, isFalse);
+      expect(nav.pageList.single.hidden, isFalse);
+    });
+
+    test('<li hidden> sem valor (HTML) pelo modo tolerante', () {
+      final nav = parseNavDocument(
+        '<html><body><nav epub:type="toc"><ol>'
+        '<li><a href="a.xhtml">A</a>'
+        '<li hidden><a href="b.xhtml">B</a>'
+        '</ol></nav></body></html>',
+        navPath: 'nav.xhtml',
+        sink: CollectingDiagnosticSink(),
+      )!;
+      expect(nav.toc.map((p) => '${p.label}:${p.hidden}'), [
+        'A:false',
+        'B:true',
+      ]);
+    });
+
+    test('sem hidden: false (regressão)', () {
+      final nav = _parse(
+        '<nav epub:type="toc"><ol><li><a href="a.xhtml">A</a><ol>'
+        '<li><a href="b.xhtml">B</a></li></ol></li></ol></nav>',
+        CollectingDiagnosticSink(),
+      )!;
+      expect(nav.toc.single.hidden, isFalse);
+      expect(nav.toc.single.children.single.hidden, isFalse);
+    });
+  });
+
   test('EpubNavigation.empty', () {
     expect(EpubNavigation.empty.toc, isEmpty);
     expect(EpubNavigation.empty.pageList, isEmpty);

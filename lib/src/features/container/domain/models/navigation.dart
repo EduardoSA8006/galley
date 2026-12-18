@@ -9,6 +9,7 @@ final class NavPoint {
     this.path,
     this.fragment,
     this.type,
+    this.hidden = false,
     List<NavPoint> children = const [],
   }) : children = List.unmodifiable(children);
 
@@ -24,6 +25,18 @@ final class NavPoint {
 
   /// The `epub:type` value (for `landmarks` entries).
   final String? type;
+
+  /// Whether the navigation document marks this entry with the HTML `hidden`
+  /// attribute (on the `li`, on an enclosing `ol` or `li`, or on its own
+  /// `a`/`span` label). A hidden `li` or `ol` also hides its descendants.
+  ///
+  /// The entry is still listed: EPUB 3.3 (§7.5) says `hidden` only excludes
+  /// navigation data from the content flow and has no effect on a reading
+  /// system's own navigation interface. Apps that want the shorter table of
+  /// contents the publisher shows in the book can skip entries with this flag.
+  /// Always `false` for NCX entries and for `hidden` on the `nav` element
+  /// itself (the usual way to hide a page list from the content flow).
+  final bool hidden;
 
   /// The child entries.
   final List<NavPoint> children;
