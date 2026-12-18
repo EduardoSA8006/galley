@@ -252,11 +252,12 @@ Future<ControllerHarness> _openBeforeFirstFrame(
   EpubBook book, {
   DocumentPosition? at,
   void Function(GalleyController controller)? opening,
+  EdgeInsets? padding,
 }) async {
   final h = ControllerHarness(
     layout: const GalleyLayout(mode: ReadingMode.scroll),
   )..settler = tester.pump;
-  await tester.pumpWidget(_host(h));
+  await tester.pumpWidget(_host(h, padding: padding));
   h.controller.engineAttach(_w, _h);
   final f = h.controller.open(book, at: at);
   opening?.call(h.controller);
@@ -2078,6 +2079,50 @@ void main() {
       expect(_geometry(h)[h.currentPage]!.top, closeTo(bar, 0.5));
       expect(h.state.resumePosition, target);
       expect(h.settles.single.position, target);
+      await _close(tester, h);
+    });
+
+    testWidgets('salto ao começo de um capítulo com o anterior estimado: '
+        'quando ele fica exato, o topo do capítulo fica abaixo da barra', (
+      tester,
+    ) async {
+      // O capítulo 2 é longo: as fatias urgentes não o terminam antes do
+      // salto ao capítulo 3, e o fim dele (estimado) fica sob a barra.
+      final book = await _book(
+        tester,
+        chapters: 4,
+        body: (i) => '<p>${wordsForLines(i == 2 ? 4000 : 100)}</p>',
+      );
+      final h = await _open(tester, book, urgentOnly: true, padding: status);
+      final p = _paginator(h);
+      expect(p.index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+      var done = false;
+      final f = h.controller
+          .goTo(DocumentPosition(3, 0, 0, href: readerChapterPath(3)))
+          .whenComplete(() => done = true);
+      // Quadro a quadro, só uma fatia urgente por quadro: até o salto
+      // pousar na 1ª faixa do capítulo 3.
+      PageKey key() => PageKey(3, 0, _gen(h));
+      for (var i = 0; i < 400 && !(done && _geometry(h)[key()] != null); i++) {
+        await tester.pump();
+        await h.driver.urgentUpTo(1);
+      }
+      await f;
+      await tester.pump();
+      expect(p.index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+      expect(_geometry(h)[key()]!.top, closeTo(bar, 0.5));
+      final px0 = _position(tester).pixels;
+
+      await _frames(tester, h);
+      expect(p.index.isComplete(2), isTrue);
+      // A extensão do capítulo 2 mudou (a correção andou o deslocamento),
+      // e o capítulo 3, o do topo visível, não se mexeu na tela.
+      expect((_position(tester).pixels - px0).abs(), greaterThan(1));
+      final rect = _geometry(h)[key()];
+      expect(rect?.top, isNotNull, reason: 'o capítulo 3 saiu da tela');
+      expect(rect!.top, closeTo(bar, 0.5));
+      expect(h.state.position, const DocumentPosition(3, 0, 0));
+      expect(h.settles, hasLength(1));
       await _close(tester, h);
     });
 
