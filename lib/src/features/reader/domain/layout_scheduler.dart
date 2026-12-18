@@ -299,7 +299,18 @@ final class LayoutScheduler {
       final n = _paginator.index.firstPageOfChapter(key.$1) + key.$2;
       final page = await _paginator.preparePage(n, budgetMicros: remaining());
       if (_disposed) return false;
-      if (generation != _generation) return true;
+      if (generation != _generation) {
+        // O foco andou enquanto o worker montava (na rolagem, todo quadro
+        // reporta um foco novo). A página ainda pedida fica presa; só a que
+        // saiu do pedido é descartada. Sem isso, no arremesso a mesma
+        // página era pedida e jogada fora quadro após quadro (livelock).
+        if (page != null &&
+            _wanted().contains(key) &&
+            !_held.containsKey(key)) {
+          _hold(key, page);
+        }
+        return true;
+      }
       if (page != null) _hold(key, page);
     }
 

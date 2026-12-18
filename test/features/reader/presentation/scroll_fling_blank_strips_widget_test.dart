@@ -313,6 +313,30 @@ void main() {
       });
     }
   }, skip: skip);
+
+  // Livelock (PR 1): a página pedida pela fatia urgente voltava do worker e
+  // era descartada porque o relatório da rolagem já tinha trocado o foco.
+  group('livelock (PR 1)', () {
+    testWidgets('capítulo longo a 8.000 px/s: nenhuma faixa nunca pintada, '
+        'pior atraso ≤ 4 quadros', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        paragraphs: const [20, 400, 20],
+        idle: true,
+      );
+      final paginator = readerEngineOf(r.controller).paginator!;
+      await r.settle(() => paginator.complete);
+      expect(paginator.complete, isTrue);
+      await r.goTo(const DocumentPosition(1, 0, 0));
+      final report = await r.fling(8000);
+      // ignore: avoid_print
+      print('fluidez: livelock longo 8000 px/s: $report');
+      expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+      expect(report.neverPainted, 0, reason: '$report');
+      expect(report.worstLatency, lessThanOrEqualTo(4), reason: '$report');
+      await r.close();
+    });
+  });
 }
 
 /// Animação contínua do app: sempre há quadro pedido.

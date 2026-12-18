@@ -167,6 +167,35 @@ void main() {
     expect(rig.driver.maxInFlight, 1);
   });
 
+  // Livelock da rolagem: no arremesso, cada quadro reporta a rolagem (foco
+  // novo, geração nova) enquanto a fatia espera o worker; a página que
+  // voltava era descartada como velha mesmo ainda pedida, quadro após quadro.
+  test('livelock: com preparePage em voo, um focus noutra posição da mesma '
+      'página e o mesmo pedido; a página volta presa e emitida', () async {
+    rig = await Rig.open(chapters: 6);
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    // A primeira página do capítulo: refazê-la cabe numa fatia (uma página
+    // adiante precisaria de duas, e o preparePage voltaria null).
+    final n = rig.paginator.index.firstPageOfChapter(4);
+    expect(rig.paginator.pageIfReady(n), isNull);
+    final p = rig.paginator.positionOf(n);
+    final q = DocumentPosition(p.spineIndex, p.node, p.offset + 1);
+    expect(rig.paginator.pageOf(q), n);
+    rig.source.holdChapter[4] = Completer<void>();
+    rig.scheduler.focus(p, wantPages: [n]);
+    final slice = rig.driver.pump();
+    await pumpEventQueue();
+    expect(rig.driver.inFlight, 1, reason: 'a fatia espera');
+    expect(rig.source.chapterCalls.last.spine, 4);
+    rig.scheduler.focus(q, wantPages: [n]);
+    final before = rig.changes;
+    rig.source.holdChapter.remove(4)!.complete();
+    await slice;
+    expect(rig.scheduler.heldPages, hasLength(1));
+    expect(rig.changes, greaterThan(before));
+  });
+
   test('addUrgentWork: roda na fatia urgente antes do step, no mesmo '
       'orçamento', () async {
     rig = await Rig.open();
