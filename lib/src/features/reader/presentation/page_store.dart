@@ -58,7 +58,7 @@ enum MountLane {
   /// na ordem da lista).
   window,
 
-  /// Vizinha: na rolagem, fatias de fundo; no paginado, ociosas.
+  /// Vizinha: fatias de fundo (rolagem e paginado).
   neighbor,
 }
 
@@ -70,11 +70,9 @@ enum _Work {
   /// `addUrgentWork(ahead: true)`: a janela à frente.
   ahead,
 
-  /// `addBackgroundWork`: as vizinhas da rolagem.
+  /// `addBackgroundWork`: as vizinhas (rolagem e paginado) e a gravação
+  /// das páginas fora da tela.
   background,
-
-  /// `addIdleWork`: as vizinhas do paginado.
-  idle,
 }
 
 /// Uma página montada.
@@ -152,9 +150,10 @@ const int _kRecentEpochs = 8;
 /// - **Montagem (N3):** os `PagePaintParagraphsBuilder` da vista atual (e
 ///   da vizinha puxada) andam por `LayoutScheduler.addUrgentWork`; os da
 ///   janela da rolagem por `addUrgentWork(ahead: true)`, na ordem dela; os
-///   das vizinhas por `addBackgroundWork` na rolagem e `addIdleWork` no
-///   paginado. O snapshot pronto de uma página fora da tela é gravado no
-///   cache de `Picture` (`prerecord`) numa fatia ociosa. Nada é montado no
+///   das vizinhas por `addBackgroundWork` (nos dois modos: a faixa de fundo
+///   anda nos quadros de uma animação contínua e não pede quadro). O
+///   snapshot pronto de uma página fora da tela é gravado no cache de
+///   `Picture` (`prerecord`) numa fatia de fundo. Nada é montado no
 ///   `paint`.
 /// - **Tema ([recolor]):** até a página ter o snapshot da geração nova,
 ///   [snapshotOf] devolve o da antiga (o `Picture` antigo fica na tela).
@@ -248,7 +247,6 @@ final class PageStore {
   bool _urgentQueued = false;
   bool _aheadQueued = false;
   bool _backgroundQueued = false;
-  bool _idleQueued = false;
   bool _disposed = false;
 
   /// Um aviso de [changes] está sendo entregue; [_changeAgain]: outro
@@ -358,7 +356,7 @@ final class PageStore {
   /// [urgentNeighbors] (vizinhas em fatias urgentes: a que um arrasto puxa,
   /// #53), [window] (a janela da rolagem em movimento, em fatias urgentes
   /// à frente, na ordem da lista) e [neighbors] (vizinhas: na rolagem, em
-  /// fatias de fundo; no paginado, ociosas); desmonta o resto. Uma chave
+  /// fatias de fundo, nos dois modos); desmonta o resto. Uma chave
   /// em mais de uma lista fica na de maior prioridade (nessa ordem).
   ///
   /// [farWindow] (⊂ [window]) fica fora da barreira de tema: num
@@ -847,10 +845,10 @@ final class PageStore {
 
   /// Onde a montagem de [s] anda: a vista e a puxada nas urgentes; numa
   /// troca de tema, também as páginas que já mostram a geração de cor
-  /// antiga (a barreira espera por elas; no ocioso, uma animação contínua
-  /// do app as seguraria), salvo as distantes da janela; a janela nas
-  /// urgentes à frente; as vizinhas no fundo (rolagem) ou no ocioso.
-  /// `null`: nada a montar.
+  /// antiga (a barreira espera por elas), salvo as distantes da janela; a
+  /// janela nas urgentes à frente; as vizinhas no fundo, nos dois modos
+  /// (no ocioso, uma animação contínua do app as seguraria, #53). `null`:
+  /// nada a montar.
   _Work? _workOf(_Slot s) {
     if (s.builder == null) return null;
     if (s.urgent) return _Work.urgent;
@@ -867,9 +865,7 @@ final class PageStore {
     // segue montando): só no fundo, que não pede quadro.
     if (s.key.generation != layoutGeneration) return _Work.background;
     if (s.lane == MountLane.window) return _Work.ahead;
-    return _paginator.config.mode == ReadingMode.scroll
-        ? _Work.background
-        : _Work.idle;
+    return _Work.background;
   }
 
   void _schedule() {
@@ -880,7 +876,7 @@ final class PageStore {
       if (work != null) {
         needed.add(work);
       } else if (s.builder == null && s.needsPrerecord) {
-        needed.add(_Work.idle);
+        needed.add(_Work.background);
       }
     }
     if (needed.contains(_Work.urgent) && !_urgentQueued) {
@@ -894,10 +890,6 @@ final class PageStore {
     if (needed.contains(_Work.background) && !_backgroundQueued) {
       _backgroundQueued = true;
       _scheduler.addBackgroundWork(_backgroundWork);
-    }
-    if (needed.contains(_Work.idle) && !_idleQueued) {
-      _idleQueued = true;
-      _scheduler.addIdleWork(_idleWork);
     }
   }
 
@@ -919,7 +911,7 @@ final class PageStore {
       if (!more) _urgentQueued = false;
     }
     // Uma página fora da tela que ficou pronta aqui espera a gravação no
-    // ocioso; uma que a barreira soltou volta ao trabalho dela.
+    // fundo; uma que a barreira soltou volta ao trabalho dela.
     _schedule();
     return more;
   }
@@ -948,18 +940,7 @@ final class PageStore {
     return more;
   }
 
-  Future<bool> _idleWork(int budgetMicros) async {
-    var more = false;
-    try {
-      more = _work(budgetMicros, _Work.idle);
-    } finally {
-      if (!more) _idleQueued = false;
-    }
-    _schedule();
-    return more;
-  }
-
-  /// Uma fatia: monta parágrafos das páginas de [kind] (e, nas ociosas,
+  /// Uma fatia: monta parágrafos das páginas de [kind] (e, nas de fundo,
   /// grava as que estão fora da tela e prontas) até [budget]; a primeira
   /// unidade sempre roda. Devolve se ainda há trabalho deste tipo.
   bool _work(int budget, _Work kind) {
@@ -978,8 +959,8 @@ final class PageStore {
       if (done) _finish(slot);
       if (_disposed) return false;
     }
-    final idle = kind == _Work.idle;
-    if (idle) {
+    final background = kind == _Work.background;
+    if (background) {
       for (final slot in [..._slots.values]) {
         if (!slot.needsPrerecord || slot.builder != null) continue;
         if (!identical(_slots[slot.key], slot)) continue;
@@ -996,11 +977,12 @@ final class PageStore {
         ran = true;
       }
     }
-    // A gravação é sempre do ocioso, também a das páginas fora da tela
-    // montadas nas urgentes (puxada, janela) e no fundo.
+    // A gravação é sempre do fundo, também a das páginas fora da tela
+    // montadas nas urgentes (puxada, janela).
     return _slots.values.any(
       (s) =>
-          _workOf(s) == kind || (idle && s.builder == null && s.needsPrerecord),
+          _workOf(s) == kind ||
+          (background && s.builder == null && s.needsPrerecord),
     );
   }
 

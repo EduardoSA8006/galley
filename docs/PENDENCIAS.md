@@ -2292,6 +2292,12 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   (ou com o idioma dizendo outra coisa) mostra as barras coladas à esquerda
   até o capítulo ser medido. Ideia: usar o idioma do livro, ou a direção
   aprendida do conteúdo exato já medido.
+- Task 3.1 (vizinhas do paginado e pré-gravação no fundo): a faixa de
+  fundo ignora a `schedulingStrategy` do app (a ociosa a consultava) e, com
+  o app oculto e sem callback de quadro, roda por `Timer`: vizinhas e
+  gravação de `Picture` podem rodar em segundo plano. Custo limitado (±1
+  vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
+  com o item acima se a medição de bateria mostrar custo.
 
 ### 1ª página cedo (D4)
 
