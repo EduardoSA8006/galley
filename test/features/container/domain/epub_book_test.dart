@@ -402,6 +402,95 @@ void main() {
     );
   });
 
+  group('windows-1252 no OPF, NCX, nav e resourceText', () {
+    const phrase = '“Olá” — disse… 3 €';
+    const decl = '<?xml version="1.0" encoding="windows-1252"?>';
+    const utf8Decl = '<?xml version="1.0" encoding="UTF-8"?>';
+
+    /// [text] em windows-1252 (só o que estes testes usam).
+    List<int> cp1252(String text) => [
+      for (final c in text.runes)
+        switch (c) {
+          0x20AC => 0x80,
+          0x2026 => 0x85,
+          0x201C => 0x93,
+          0x201D => 0x94,
+          0x2014 => 0x97,
+          < 0x100 => c,
+          _ => throw ArgumentError.value(c),
+        },
+    ];
+
+    test('título do OPF', () async {
+      final opf = opf3(
+        title: phrase,
+        identifier: _identifier,
+        manifest:
+            '<item id="c2" href="Text/cap2.xhtml" '
+            'media-type="application/xhtml+xml"/>',
+        spine: '<itemref idref="c2"/>',
+      ).replaceFirst(utf8Decl, decl);
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/content.opf': cp1252(opf),
+          'OEBPS/Text/cap2.xhtml': _chapter2,
+        }),
+      );
+      expect(book.metadata.title, phrase);
+      await book.close();
+    });
+
+    test('rótulo do NCX (EPUB 2)', () async {
+      final ncx = _ncx
+          .replaceFirst(utf8Decl, decl)
+          .replaceFirst('Do NCX', phrase);
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/content.opf': opf2(
+            manifest:
+                '$_chapterItems'
+                '<item id="ncx" href="toc.ncx" '
+                'media-type="application/x-dtbncx+xml"/>',
+            spine: _spine,
+            spineAttrs: 'toc="ncx"',
+          ),
+          _chapter1Name: _chapter1,
+          'OEBPS/Text/cap2.xhtml': _chapter2,
+          'OEBPS/toc.ncx': cp1252(ncx),
+        }),
+      );
+      expect(book.navigation.toc.single.label, phrase);
+      await book.close();
+    });
+
+    test('rótulo do nav (EPUB 3) e resourceText', () async {
+      final nav = _nav
+          .replaceFirst(utf8Decl, decl)
+          .replaceFirst('Capítulo 2', phrase);
+      final chapter = _chapter2
+          .replaceFirst(utf8Decl, decl)
+          .replaceFirst('Dois', phrase);
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/content.opf': opf3(
+            identifier: _identifier,
+            manifest:
+                '$_chapterItems'
+                '<item id="nav" href="nav.xhtml" '
+                'media-type="application/xhtml+xml" properties="nav"/>',
+            spine: _spine,
+          ),
+          _chapter1Name: _chapter1,
+          'OEBPS/Text/cap2.xhtml': cp1252(chapter),
+          'OEBPS/nav.xhtml': cp1252(nav),
+        }),
+      );
+      expect(book.navigation.toc.map((p) => p.label), ['Capítulo 1', phrase]);
+      expect(await book.resourceText('OEBPS/Text/cap2.xhtml'), chapter);
+      await book.close();
+    });
+  });
+
   group('DRM', () {
     test('encryption.xml com aes128-cbc → DrmProtectedException', () async {
       await expectLater(
