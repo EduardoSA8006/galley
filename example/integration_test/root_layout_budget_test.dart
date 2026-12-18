@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:integration_test/integration_test.dart';
 
+import 'binding.dart';
 import 'sliced_measure.dart';
 
 List<ParagraphSpec> _paragraphs() {
@@ -21,7 +21,7 @@ List<ParagraphSpec> _paragraphs() {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  ensureIntegrationBinding();
 
   testWidgets('layout fatiado respeita o orçamento por lote', (tester) async {
     // Aquecimento (fontes, caches do motor): fora da medição.
