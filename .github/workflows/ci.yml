@@ -34,7 +34,7 @@ jobs:
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
-      - run: flutter test --exclude-tags heavy,golden
+      - run: flutter test --exclude-tags heavy,golden,timing
       # Goldens do pintor (tag `golden`): a rasterização de texto muda entre
       # versões do Flutter, então só na versão em que foram gerados.
       - name: Goldens (só no 3.47.5)
@@ -178,6 +178,27 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: flutter test --tags heavy --total-shards 4 --shard-index "$SHARD"
+
+  # Testes de fluidez da rolagem (tag `timing`): o harness do arremesso,
+  # com o worker em isolate no tempo real e centenas de quadros por caso.
+  # Sensíveis a tempo e à carga da máquina: fora do `analyze-test`, num job
+  # próprio, sem matriz. Enquanto os casos têm `skip` (até a correção da
+  # fluidez), o job só compila o harness e pula os casos.
+  timing:
+    name: timing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Testes de fluidez
+        run: flutter test --tags timing
 
   integration:
     name: integration (${{ matrix.platform }})
