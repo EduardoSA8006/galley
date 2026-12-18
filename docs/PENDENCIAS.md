@@ -2434,3 +2434,18 @@ renderizar não pode sentir nada:
   numeração ainda estimada.
 - Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
   com `position.spine` basta (provável: basta; só documentar o padrão).
+
+## Ideias do ReadEra 26.11 (0.3.0)
+
+Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada
+de código; relatórios em `.superpowers/openreadera/v26.11/`). As quatro
+pequenas (`hidden` no nav, nav vazio → NCX, OEB 1 e faro de XHTML, busca sem
+ruby e sem chamada) já entraram.
+
+- **Atributos de apresentação do HTML** (`img width/height`, `td/table width/align/valign/border`, `p align`, `font size`) como camada de especificidade zero antes das folhas do autor; fecha a pendência do `<img width="100" height="100">` que não reserva espaço (SP5). Fonte: `renderizacao.md`, I1.
+- **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
+- **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
+- **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
+- **`page-list` mostrado e navegável**: rótulo da página impressa da posição atual e "ir para a página N" sobre o `page-list` que já é lido. Fonte: `epub-formatos.md`, ideia E.
+- **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
+- Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.

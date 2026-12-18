@@ -13,7 +13,7 @@ import 'text_fold.dart';
 /// texto original.
 final class NormalizedText {
   /// Cria o texto; use [normalizeForSearch].
-  NormalizedText(this.text, this.toOriginal);
+  NormalizedText(this.text, this.toOriginal, [this.skipped]);
 
   /// O texto normalizado.
   final String text;
@@ -24,24 +24,75 @@ final class NormalizedText {
   /// repetem a origem.
   final Int32List toOriginal;
 
+  /// As faixas `[início, fim)` do original puladas na normalização (em
+  /// pares, crescentes), ou `null`.
+  final Int32List? skipped;
+
   /// O início no original de um intervalo que começa em [i] do [text].
-  int originalStart(int i) => toOriginal[i];
+  ///
+  /// Um branco colapsado sobre uma faixa pulada ([skipped]) começa depois
+  /// dela, como o fim em [originalEnd]: `" depois"` em `"antes ¹ depois"`
+  /// não cobre o `¹`.
+  int originalStart(int i) {
+    final start = toOriginal[i];
+    final iv = skipped;
+    if (iv == null || iv.isEmpty || text.codeUnitAt(i) != 0x20) return start;
+    final next = toOriginal[i + 1];
+    // A primeira faixa que começa depois de `start`.
+    var lo = 0;
+    var hi = iv.length >> 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (iv[2 * mid] <= start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    var out = start;
+    for (var k = lo; k < iv.length >> 1 && iv[2 * k + 1] <= next; k++) {
+      out = iv[2 * k + 1];
+    }
+    return out;
+  }
 
   /// O fim (exclusivo) no original de um intervalo que acaba em [b] do
   /// [text] (`b ≥ 1`): o primeiro `toOriginal[j]`, `j ≥ b`, maior que
   /// `toOriginal[b − 1]`. Um fim dentro de uma expansão cobre o caractere
   /// original inteiro, e as marcas removidas logo depois entram.
+  /// Uma faixa pulada ([skipped]) logo depois não entra: o fim para no
+  /// começo dela (`frase` em `frase¹.` não cobre o `¹`).
   int originalEnd(int b) {
     final last = toOriginal[b - 1];
     var j = b;
     while (toOriginal[j] <= last) {
       j++;
     }
-    return toOriginal[j];
+    final end = toOriginal[j];
+    final iv = skipped;
+    if (iv == null || iv.isEmpty) return end;
+    // A primeira faixa que começa depois de `last` (nenhuma contém `last`,
+    // que foi emitido).
+    var lo = 0;
+    var hi = iv.length >> 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (iv[2 * mid] <= last) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo < iv.length >> 1 && iv[2 * lo] < end) return iv[2 * lo];
+    return end;
   }
 
   /// Bytes retidos (estimativa).
-  int get retainedBytes => 32 + text.length * 2 + toOriginal.lengthInBytes;
+  int get retainedBytes =>
+      32 +
+      text.length * 2 +
+      toOriginal.lengthInBytes +
+      (skipped?.lengthInBytes ?? 0);
 }
 
 const int _blockSentinel = 0x0000;
@@ -99,6 +150,13 @@ bool isCombiningMark(int c) {
 ///   nenhuma consulta contém;
 /// - U+FFFC fica como está; pares substitutos passam inteiros.
 ///
+/// - as faixas de [skip] (`[início, fim)` em pares, crescentes e sem
+///   sobreposição, como as de `searchSkipRanges`) não emitem nada: o texto
+///   de cada lado fica colado (`漢字` + `が` sem o `rt`), e um branco logo
+///   depois de uma faixa pulada não se repete se o último emitido já é
+///   `' '`. Elas ficam em [NormalizedText.skipped] para o fim dos
+///   resultados não as cobrir.
+///
 /// Para casar citações, com outras regras de blocos e de U+FFFC, veja
 /// [normalizeForQuote].
 NormalizedText normalizeForSearch(
@@ -107,15 +165,53 @@ NormalizedText normalizeForSearch(
   required bool foldCase,
   required bool foldDiacritics,
   bool Function(int offset)? isBlockBreak,
-}) => _normalize(
-  text,
-  table,
-  foldCase: foldCase,
-  foldDiacritics: foldDiacritics,
-  isBlockBreak: isBlockBreak,
-  dropControls: false,
-  quote: false,
-);
+  Int32List? skip,
+}) {
+  if (skip == null || skip.isEmpty) {
+    return _normalize(
+      text,
+      table,
+      foldCase: foldCase,
+      foldDiacritics: foldDiacritics,
+      isBlockBreak: isBlockBreak,
+      dropControls: false,
+      quote: false,
+    );
+  }
+  // O texto sem as faixas puladas, normalizado pelo mesmo laço (que já
+  // colapsa os brancos que ficam colados), e o mapa composto de volta ao
+  // original: o laço por unidade não muda para quem não tem faixa pulada.
+  final n = text.length;
+  final kept = StringBuffer();
+  final map = Int32List(n + 1);
+  var length = 0;
+  var from = 0;
+  for (var k = 0; k <= skip.length >> 1; k++) {
+    final end = k < skip.length >> 1 ? skip[2 * k] : n;
+    if (from < end) {
+      kept.write(text.substring(from, end));
+      for (var i = from; i < end; i++) {
+        map[length++] = i;
+      }
+    }
+    if (2 * k + 1 < skip.length) from = skip[2 * k + 1];
+  }
+  map[length] = n;
+  final inner = _normalize(
+    kept.toString(),
+    table,
+    foldCase: foldCase,
+    foldDiacritics: foldDiacritics,
+    isBlockBreak: isBlockBreak == null ? null : (o) => isBlockBreak(map[o]),
+    dropControls: false,
+    quote: false,
+  );
+  final toOriginal = inner.toOriginal;
+  for (var i = 0; i < toOriginal.length; i++) {
+    toOriginal[i] = map[toOriginal[i]];
+  }
+  return NormalizedText(inner.text, toOriginal, skip);
+}
 
 /// Normaliza [text] (o capítulo) para casar citações (seletores
 /// `TextQuote`): como [normalizeForSearch], com estas diferenças.

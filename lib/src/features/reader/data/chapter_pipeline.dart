@@ -40,6 +40,8 @@ import 'package:galley/src/features/reading/domain/quote_match.dart'
     as quote_match;
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/sentence.dart'
+    show searchSkipRanges;
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -855,6 +857,8 @@ final class ChapterPipeline {
             foldCase: foldCase,
             foldDiacritics: foldDiacritics,
             isBlockBreak: text.isBlockBreak,
+            // A vista da fala: sem anotação de ruby nem chamada de nota.
+            skip: searchSkipRanges(text),
           );
     if (entry != null) _setNormalized(spine, entry, key, normalized);
     return normalized;
@@ -928,6 +932,39 @@ final class ChapterPipeline {
     _book.spine.items,
     _book.manifest,
   ))[path];
+
+  /// Resultado da sondagem de cada caminho por [_sniffedDocument]: os
+  /// capítulos são casados de novo (LRU, troca de ambiente) e a sondagem
+  /// não se repete.
+  final Map<String, bool> _sniffedXhtml = {};
+
+  /// Os bytes e o media-type de [item] (sem documento nem imagem na cadeia
+  /// de fallback) quando ele é XHTML/HTML ([looksLikeXhtml]); `null` se não
+  /// é ou se não dá para ler. Só o prefixo de [kXhtmlSniffLength] bytes é
+  /// lido para decidir; o recurso inteiro, só se der positivo. Falha de
+  /// leitura (ausente, corrompido, cifrado, acima do limite) dá `null`,
+  /// como antes: capítulo vazio com `document.unsupportedMediaType`.
+  Future<({Uint8List bytes, String mediaType})?> _sniffedDocument(
+    ManifestItem item,
+  ) async {
+    final path = item.path;
+    if (_sniffedXhtml[path] == false) return null;
+    try {
+      final prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
+      final yes = looksLikeXhtml(prefix, path);
+      _sniffedXhtml[path] = yes;
+      if (!yes) return null;
+      return (
+        bytes: await _book.resource(path),
+        mediaType: sniffedMediaType(prefix, path),
+      );
+    } on BookClosedException {
+      rethrow;
+    } on GalleyException {
+      _sniffedXhtml[path] = false;
+      return null;
+    }
+  }
 
   /// What the spine [item] shows (see [spineContentOf]).
   SpineContent? _contentOf(ManifestItem item) =>
@@ -1190,7 +1227,26 @@ final class ChapterPipeline {
     final item = items[spine].item;
     final content = _contentOf(item);
     final ParsedDocument document;
-    if (content == null) {
+    final sniffed = content == null ? await _sniffedDocument(item) : null;
+    if (sniffed != null) {
+      // Media-type errado, mas o conteúdo é XHTML/HTML: lido como XHTML no
+      // próprio caminho, com aviso.
+      document = parseDocumentBytes(
+        sniffed.bytes,
+        path: item.path,
+        mediaType: sniffed.mediaType,
+      );
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: DiagnosticCodes.mediaTypeMismatch,
+          message:
+              'item do spine de tipo ${item.mediaType} com conteúdo '
+              'XHTML/HTML; lido como ${sniffed.mediaType}',
+          location: item.path,
+        ),
+      );
+    } else if (content == null) {
       // No document or image in the fallback chain: an empty chapter (the
       // tree of a document with no content), with its own diagnostic
       // instead of `document.unparseable`.
@@ -1232,7 +1288,9 @@ final class ChapterPipeline {
         mediaType: normalizeMediaType(content.item.mediaType),
       );
     }
-    if (content != null) document.diagnostics.forEach(_sink.report);
+    if (content != null || sniffed != null) {
+      document.diagnostics.forEach(_sink.report);
+    }
     // Os links e as notas ocultas antes da cascata: as notas de rodapé
     // referidas saem do fluxo (caixas, estatística e resumo).
     final links = linkPass(document.tree, path: document.path, sink: _sink);
