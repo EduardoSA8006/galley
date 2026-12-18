@@ -2,6 +2,7 @@
 
 ### Fixed
 
+* Fixed text disappearing when an `inline-block` taller than the page (the Project Gutenberg pattern for centered poems, indexes and side-by-side columns) was laid out: only its first page was shown and the rest was dropped. A line holding only such boxes and white space is now split across pages between the lines inside them, like a table row taller than the page; an `inline-block` that fits stays unbroken. On the 300-book wide corpus, the text dropped this way goes from 2,210 nodes in 5 books to 0.
 * Fixed a `PageOverlay` whose `repaint` getter returns a new `Listenable` on each read leaking one listener per attach or overlay change, in both paged and scroll mode: the listener stayed on the first `Listenable` and kept the page alive. The page now removes its listener from the same `Listenable` it was added to.
 * Fixed a paragraph split across two pages being released while still shown, when the second page was requested outside the memory window right after the first: the previous requested page was dropped before the new one was kept.
 * Fixed scrolling through a chapter above 2,000 paragraphs re-laying out the whole chapter every few strips: a strip outside the memory window now keeps a band of up to 2,000 paragraphs / 256 strips around it, leaning toward the scroll direction. Scrolling a 4,000-paragraph chapter end to end went from 123× to 3× the initial layout (2,001 paragraphs: 61×; 8,000 did not finish in 10 minutes).

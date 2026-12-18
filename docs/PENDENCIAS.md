@@ -293,6 +293,32 @@ Decisões de escopo (spec do SP5):
   `overflow-wrap` dos leitores. O recuo de continuação não é preservado.
 - **Teto de 64 páginas por float** (e por conteúdo local de átomo/célula):
   o conteúdo além dele é cortado, com `layout.oversizedContent`.
+- **`inline-block` mais alto que a página fora do caso partido**
+  (fix/inline-block-alto, 2026-12-17): a linha do fluxo principal só com
+  átomos e branco (poema, índice ou colunas do PG) é partida entre os itens
+  dos átomos, sem teto de páginas de conteúdo (só o de 64 páginas seguidas
+  só de fatias num vão dentro do átomo). Continuam recortados como último
+  recurso, com `layout.oversizedContent`: o `inline-block` de parágrafo com
+  texto visível ou ruby (teto de uma página, mesmo numa linha só de átomos)
+  e a linha com texto, ruby ou `vertical-align` ao lado do átomo alto (o
+  texto fica na linha de base, uma faixa que os cortes entre os itens não
+  conhecem); o
+  `inline-block` aninhado (em outro átomo, célula, float ou legenda), ainda
+  com teto de uma página; e o item interno mais alto que a página (uma
+  tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
+  órfãs, viúvas e `break-*` internos (qualquer ponto entre itens serve).
+  O item interno recortado (tabela, float ou `inline-block` aninhado mais
+  alto que a página) relata `layout.oversizedContent` com a faixa da
+  subárvore do átomo inteiro, então a conservação isenta qualquer falta no
+  poema ou índice todo, não só no item (a revisão do #86 mediu 44 a 100
+  trechos isentos à toa). Restringir à faixa do item foi tentado e
+  revertido: o fuzz de estilos extremos (documentos 59, 268 e 885) mostrou
+  faltas legítimas fora dela — a borda das caixas que contêm o item e texto
+  de linha recortada —, que pedem diagnósticos separados (só caixa para os
+  ancestrais cortados). Não é regressão (antes o átomo inteiro era cortado).
+  Colunas lado a lado partidas dão página fora da ordem do documento na
+  semântica, como a tabela paralela. Retomar se o `wide` (ou um livro)
+  mostrar um desses casos.
 - **Limites com perda e diagnóstico** (spec §8.14): 64 níveis de elementos
   em linha abertos (a decoração dos mais fundos se perde, Task 3); 1000
   colunas por tabela (Task 3); imagem com lado acima de 100.000 px vira

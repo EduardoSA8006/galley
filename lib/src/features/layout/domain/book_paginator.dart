@@ -1878,6 +1878,7 @@ final class BookPaginator {
                 item.x,
                 item.baseline - strips[k].top,
                 textStyle: item.textStyle,
+                node: item.node,
               ),
             );
           }

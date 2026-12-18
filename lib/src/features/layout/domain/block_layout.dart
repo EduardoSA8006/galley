@@ -2521,14 +2521,28 @@ final class FlowLayouter {
   static List<(double, double)> _itemsOf(_Out? out) {
     if (out == null) return const [];
     final raw = <(double, double)>[];
+    _rawItems(out, 0, raw);
+    return _mergedItems(raw);
+  }
+
+  /// Os itens de [out] deslocados de [dy], sem ordenar nem unir, em [raw]
+  /// ([_itemsOf]); com [images], também as imagens (indivisíveis).
+  static void _rawItems(
+    _Out out,
+    double dy,
+    List<(double, double)> raw, {
+    bool images = false,
+  }) {
     for (final e in out.entries) {
       switch (e) {
         case TextLinesItem():
           final m = out.paragraphs[e.paragraph];
           for (var i = e.firstLine; i < e.firstLine + e.lineCount; i++) {
             final l = m.lineAt(i);
-            raw.add((e.dy + l.top, e.dy + l.top + l.height));
+            raw.add((dy + e.dy + l.top, dy + e.dy + l.top + l.height));
           }
+        case ImageItem() when images:
+          raw.add((dy + e.rect.top, dy + e.rect.bottom));
         case _Embed():
           // O topo é o do conteúdo inteiro, aninhado inclusive ([_deepV]):
           // uma tabela ou um float dentro da célula com margem negativa
@@ -2536,13 +2550,18 @@ final class FlowLayouter {
           // conteúdo da célula para a página) e o [_cellsTop] o veem.
           final deep = _deepV(e.fragment).top;
           raw.add((
-            e.dy + (deep.isFinite ? math.min(0.0, deep) : 0.0),
-            e.dy + math.max(0.0, e.height),
+            dy + e.dy + (deep.isFinite ? math.min(0.0, deep) : 0.0),
+            dy + e.dy + math.max(0.0, e.height),
           ));
         default:
           break;
       }
     }
+  }
+
+  /// [raw] em `y` crescente, com os itens que se sobrepõem unidos
+  /// ([_itemsOf]).
+  static List<(double, double)> _mergedItems(List<(double, double)> raw) {
     raw.sort((a, b) => a.$1.compareTo(b.$1));
     final items = <(double, double)>[];
     for (final it in raw) {
@@ -2649,6 +2668,7 @@ final class FlowLayouter {
           item.x + dx,
           item.baseline + dy,
           textStyle: item.textStyle,
+          node: item.node,
         ),
       };
 
@@ -2688,6 +2708,7 @@ final class FlowLayouter {
         x,
         baseline.isNaN ? top + m.ascent : baseline,
         textStyle: m.style,
+        node: f.box.node,
       ),
     );
   }
@@ -3483,7 +3504,8 @@ final class FlowLayouter {
                 _openBlock(
                   _Ctx(_Out())
                     ..owner = box.node
-                    ..atomic = true,
+                    ..atomic = true
+                    ..flowAtom = f.flowAtoms ??= _atomsOnly(f),
                   box,
                   0,
                   cw,
@@ -3536,6 +3558,38 @@ final class FlowLayouter {
     }
   }
 
+  /// O parágrafo [f] é do fluxo principal paginado e só tem átomos, branco
+  /// e quebras ([_ParagraphFrame.flowAtoms]): o poema, o índice ou as
+  /// colunas do PG em `inline-block`. Com texto visível ou ruby, o
+  /// `inline-block` alto não seria partido ([_partitionable]) e o conteúdo
+  /// além de uma página só custaria.
+  bool _atomsOnly(_ParagraphFrame f) {
+    if (!_fragmenting || !identical(f.ctx, _rootCtx)) return false;
+    bool blank(String text, int start, int end) {
+      for (var i = start; i < end; i++) {
+        if (!_invisible(text.codeUnitAt(i))) return false;
+      }
+      return true;
+    }
+
+    for (final s in f.box.segments) {
+      switch (s) {
+        case TextSegment():
+          if (!blank(_tree.textOf(s.node), s.start, s.end)) return false;
+        case GeneratedTextSegment():
+          if (!blank(s.text, 0, s.text.length)) return false;
+        case RubySegment():
+          return false;
+        case AtomicSegment() ||
+            LineBreakSegment() ||
+            InlineStart() ||
+            InlineEnd():
+          break;
+      }
+    }
+    return true;
+  }
+
   /// Onde, na página, uma linha do parágrafo [f] pode começar no mínimo:
   /// o começo da área do bloco, recuado pelo `text-indent` negativo da
   /// primeira linha (que nunca passa da borda da página) — o átomo em linha
@@ -3555,15 +3609,22 @@ final class FlowLayouter {
 
   /// Num contexto local (célula, float, `inline-block`, legenda), o
   /// conteúdo já passou do que pode aparecer — [_maxFloatPages] páginas (a
-  /// linha da tabela e o float param nesse teto), ou uma página num
-  /// contexto atômico (`inline-block`, célula de tabela aninhada: o item é
-  /// recortado na página) — e o resto não é posto: o custo fica limitado
+  /// linha da tabela e o float param nesse teto; o `inline-block` de uma
+  /// linha partida entre páginas não tem teto), ou uma página num
+  /// contexto atômico (`inline-block` aninhado, célula de tabela aninhada:
+  /// o item é recortado na página) — e o resto não é posto: o custo fica limitado
   /// pelo que pode aparecer, com um `layout.oversizedContent` no dono do
   /// contexto (uma vez por contexto) cuja faixa vai de [from] (o primeiro
   /// conteúdo não posto) ao fim da subárvore do dono (Ruling r7).
   bool _beyondLocalCap(_Ctx ctx, LayoutBox box, ({int node, int offset}) from) {
     if (identical(ctx, _rootCtx) || !_fragmenting) return false;
-    final cap = ctx.atomic
+    // O `inline-block` de uma linha partida não tem teto de conteúdo: tudo
+    // dele aparece, e o custo é o do que aparece (um teto em páginas
+    // dependeria da fonte e da tela); o vão só de fatias tem o dele
+    // ([_flowTallLine]).
+    if (ctx.flowAtom) return false;
+    final atomic = ctx.atomic;
+    final cap = atomic
         ? fragmentainerHeight
         : _maxFloatPages * fragmentainerHeight;
     if (!(ctx.y > cap)) return false;
@@ -3579,7 +3640,7 @@ final class FlowLayouter {
       _reportLocalCap(
         ctx.owner >= 0 ? ctx.owner : box.node,
         from,
-        atomic: ctx.atomic,
+        atomic: atomic,
       );
     }
     return true;
@@ -4254,6 +4315,16 @@ final class FlowLayouter {
           );
         }
       }
+      // Com o conteúdo dos átomos acima dela, a linha não cabe numa página
+      // (em posição nenhuma: no topo ela desce [rise]). Só átomos e branco
+      // (o poema ou o índice do PG em `inline-block`, colunas lado a lado):
+      // partida entre as linhas internas deles ([_flowTallLine]), e a
+      // unidade que tem de caber para ela começar na página é só o começo
+      // dela, até o primeiro item dos átomos ([_tallHead]); senão,
+      // recortada como último recurso.
+      final over = paged && line.height + rise > fragmentainerHeight + _epsilon;
+      final tall = over && _partitionable(f, line);
+      final unit = tall ? _tallHead(f, line, pieces) : line.height;
       // Página ainda sem conteúdo, a linha cabe numa página mas não abaixo
       // do padding/borda/margem dos blocos que abrem nela, nem reduzindo as
       // imagens: vai para o topo da seguinte (a que sobra só tem fundos e
@@ -4265,9 +4336,9 @@ final class FlowLayouter {
         if (!(paged &&
             !_pageHasContent &&
             top - rise > _pageTop + _epsilon &&
-            line.height <= fragmentainerHeight + _epsilon &&
-            top + line.height > _pageTop + fragmentainerHeight + _epsilon &&
-            top - _pageTop + _lineMinHeight(f, line) >
+            unit <= fragmentainerHeight + _epsilon &&
+            top + unit > _pageTop + fragmentainerHeight + _epsilon &&
+            top - _pageTop + (tall ? unit : _lineMinHeight(f, line)) >
                 fragmentainerHeight + _epsilon)) {
           break;
         }
@@ -4285,12 +4356,11 @@ final class FlowLayouter {
         if (!(_pageTop > before + _epsilon)) break;
       }
       if (lineMoved) break;
-      if (top - rise > _pageTop + _epsilon &&
-          _needsCut(ctx, top, line.height)) {
+      if (top - rise > _pageTop + _epsilon && _needsCut(ctx, top, unit)) {
         flush();
         _floatsChanged = false;
-        final minHeight = _lineMinHeight(f, line);
-        _cutBefore(top, line.height, minHeight: minHeight);
+        final minHeight = tall ? unit : _lineMinHeight(f, line);
+        _cutBefore(top, unit, minHeight: minHeight);
         // O corte passou do topo da linha (ela atravessava uma linha já
         // posta, [_lineCut]): ela é medida de novo a partir do topo da
         // página nova ([_layoutChunk]), sem começar acima dele.
@@ -4298,9 +4368,9 @@ final class FlowLayouter {
         // Subiu até a borda de um bloco e a linha ainda passa da página
         // nova (sem conteúdo): medida de novo, com as imagens reduzidas ao
         // espaço que resta (Carry T8).
-        if (minHeight < line.height - _epsilon &&
+        if (minHeight < unit - _epsilon &&
             !_pageHasContent &&
-            top + line.height > _pageTop + fragmentainerHeight + _epsilon) {
+            top + unit > _pageTop + fragmentainerHeight + _epsilon) {
           break;
         }
       }
@@ -4315,9 +4385,7 @@ final class FlowLayouter {
           ..removeWhere((l) => l.$1 < _pageTop - _epsilon)
           ..add((top, rise));
       }
-      // Com o conteúdo dos átomos acima dela, a linha não cabe numa página
-      // (em posição nenhuma: no topo ela desce [rise]).
-      if (paged && line.height + rise > fragmentainerHeight + _epsilon) {
+      if (over && !tall) {
         context.sink.report(
           Diagnostic(
             severity: DiagnosticSeverity.info,
@@ -4365,6 +4433,13 @@ final class FlowLayouter {
       );
       if (ctx.pendingMarkers > 0) {
         _resolveMarkers(ctx, y0 + line.baseline, top);
+      }
+      // A linha partida é posta à parte e distribuída pelas páginas depois.
+      _Out? flowOut;
+      if (tall) {
+        flush();
+        flowOut = ctx.out;
+        ctx.out = _Out();
       }
       final remounted = line.remountedPiece;
       final paint = remounted ?? line.piece;
@@ -4451,6 +4526,12 @@ final class FlowLayouter {
       // documento dentro da linha não é garantida, como nos embutidos).
       ctx.out.positions.addAll(subSpans);
       subSpans.clear();
+      if (flowOut != null) {
+        flush();
+        final parts = ctx.out;
+        ctx.out = flowOut;
+        _flowTallLine(f, line, parts);
+      }
       ctx.lastBaseline = y0 + line.baseline;
     }
     flush();
@@ -4458,6 +4539,312 @@ final class FlowLayouter {
       if (!used[i]) pieces[i].dispose();
     }
     return painted;
+  }
+
+  /// A linha [line] de [f], mais alta que a página, pode ser partida
+  /// entre páginas ([_flowTallLine]): além dos átomos, só branco (o
+  /// `inline-block` sozinho na linha do PG, ou colunas lado a lado), e ao
+  /// menos um `inline-block` (imagens já são reduzidas à página). Com texto,
+  /// ruby ou `vertical-align` na linha, não: o texto fica na linha de
+  /// base, numa faixa que os cortes entre os itens dos átomos não conhecem.
+  bool _partitionable(_ParagraphFrame f, LaidLine line) {
+    final p = f.p!;
+    final text = p.spec.text;
+    final objects = f.objects;
+    var g = _lowerBound(objects, line.sourceStart);
+    var block = false;
+    final end = math.min(line.sourceEnd, text.length);
+    for (var i = line.sourceStart; i < end; i++) {
+      if (g < objects.length && objects[g] == i) {
+        if (g >= p.spec.placeholders.length) return false;
+        switch (p.spec.placeholders[g].kind) {
+          case PlaceholderKind.inlineBlock:
+            block = true;
+          case PlaceholderKind.image || PlaceholderKind.indent:
+            break;
+          case PlaceholderKind.ruby || PlaceholderKind.verticalAlign:
+            return false;
+        }
+        g++;
+        continue;
+      }
+      if (!_invisible(text.codeUnitAt(i))) return false;
+    }
+    return block;
+  }
+
+  /// Branco (o de [checkConservation]) ou marca invisível (direção,
+  /// largura zero).
+  static bool _invisible(int c) =>
+      c == 0x20 ||
+      c == 0x09 ||
+      c == 0x0A ||
+      c == 0x0D ||
+      c == 0x0C ||
+      (c >= 0x200B && c <= 0x200F) ||
+      c == 0x2060 ||
+      c == 0xFEFF;
+
+  /// Altura, do topo de [line] (de [f], com os pedaços [pieces]), até o pé
+  /// do primeiro item dos átomos dela — a mesma geometria de
+  /// [_placeholders] e os itens de [_flowTallLine]: o começo da linha
+  /// partida, que tem de caber na página para ela começar ali.
+  double _tallHead(
+    _ParagraphFrame f,
+    LaidLine line,
+    List<MeasuredParagraph> pieces,
+  ) {
+    final objects = f.objects;
+    final p = f.p!;
+    final remounted = line.remountedPiece;
+    final m = pieces[remounted ?? line.piece];
+    final info = m.lineAt(remounted == null ? line.lineInPiece : 0);
+    // Origem dos placeholders da peça, relativa ao topo da linha.
+    final oy = remounted != null
+        ? line.baseline - info.baseline - line.top
+        : -info.top;
+    final base = _lowerBound(objects, line.sourceStart - info.start);
+    final boxes = m.placeholderBoxes;
+    final raw = <(double, double)>[];
+    for (
+      var g = _lowerBound(objects, line.sourceStart);
+      g < objects.length && objects[g] < line.sourceEnd;
+      g++
+    ) {
+      final local = g - base;
+      if (local < 0 || local >= boxes.length) continue;
+      if (g >= p.spec.placeholders.length) break;
+      final spec = p.spec.placeholders[g];
+      if (spec.kind != PlaceholderKind.image &&
+          spec.kind != PlaceholderKind.inlineBlock) {
+        continue;
+      }
+      final ref = spec.ref;
+      if (ref < 0 || ref >= p.atomics.length) continue;
+      final a = f.atomics[p.atomics[ref].box];
+      if (a == null) continue;
+      final dy = boxes[local].top + oy + a.edges.mt;
+      final before = raw.length;
+      _rawItems(a.out, dy, raw, images: true);
+      if (raw.length == before) raw.add((dy, dy + a.height));
+    }
+    final items = _mergedItems(raw);
+    return items.isEmpty ? line.height : math.max(0.0, items.first.$2);
+  }
+
+  /// Põe no fluxo principal a linha [line] de [f], mais
+  /// alta que a página e só com átomos e branco ([_partitionable]), já
+  /// posta à parte em [parts]: partida entre páginas pelos itens dos
+  /// átomos (linhas, imagens e fragmentos embutidos deles, os que se
+  /// sobrepõem — de colunas lado a lado — unidos), cada página com os que
+  /// cabem, cada átomo recortado na faixa da página, como a linha de tabela
+  /// maior que a página. Um item mais alto que a página vai sozinho,
+  /// recortado. O texto da linha fora dos átomos (branco) vai na primeira
+  /// página, com os trechos limitados a ela.
+  void _flowTallLine(_ParagraphFrame f, LaidLine line, _Out parts) {
+    final ctx = f.ctx;
+    final h = fragmentainerHeight;
+    final atoms = <_Embed>[];
+    final text = _Out();
+    final raw = <(double, double)>[];
+    for (final e in parts.entries) {
+      switch (e) {
+        case _Embed():
+          atoms.add(e);
+          final before = raw.length;
+          _rawItems(e.fragment, e.dy, raw, images: true);
+          // Sem linhas (imagem, caixa vazia): o átomo inteiro. O pé da caixa
+          // (padding, borda de baixo) é um ponto: além do pé da página, a
+          // fatia dele sai na seguinte.
+          if (raw.length == before) raw.add((e.dy, e.dy + e.height));
+          final bottom = e.dy + math.max(0.0, e.height);
+          raw.add((bottom, bottom));
+        case TextLinesItem():
+          text.entries.add(
+            TextLinesItem(
+              text.paragraph(
+                parts.paragraphs[e.paragraph],
+                parts.sources[e.paragraph],
+              ),
+              e.firstLine,
+              e.lineCount,
+              e.dx,
+              e.dy,
+            ),
+          );
+        case null:
+          break;
+        default:
+          text.entries.add(e);
+      }
+    }
+    final items = _mergedItems(raw);
+    final slicers = [for (final a in atoms) _CellSlicer(a.fragment)];
+    final p = f.p!;
+    // O texto da linha na página corrente; os trechos dela (altos como a
+    // linha) ficam entre o topo da página e [bottom]: nem a seleção nem o
+    // toque os acham nas outras.
+    void placeText(double bottom) {
+      final top = _pageTop;
+      for (final s in parts.positions) {
+        final r = s.rect;
+        final t = math.min(math.max(r.top, top), bottom);
+        final b = math.max(t, math.min(r.bottom, bottom));
+        final rect = LayoutRect(r.left, t, r.width, b - t);
+        text.positions.add(
+          s is _LayoutSpan
+              ? _LayoutSpan(
+                  rect,
+                  s.node,
+                  s.start,
+                  s.end,
+                  s.measured,
+                  s.textStart,
+                )
+              : PositionSpan(
+                  rect,
+                  s.node,
+                  s.start,
+                  s.end,
+                  paragraph: s.paragraph,
+                  textStart: s.textStart,
+                  subtreeEnd: s.subtreeEnd,
+                ),
+        );
+      }
+      if (text.entries.isNotEmpty || text.positions.isNotEmpty) {
+        ctx.out.entries.add(_Embed(text, 0, 0, anchor: top));
+      }
+    }
+
+    var lo = double.negativeInfinity;
+    var k = 0;
+    var first = true;
+    var gap = 0;
+    for (var guard = 0; guard < 1 << 24 && k < items.length; guard++) {
+      var j = k;
+      while (j < items.length && items[j].$2 <= _pageTop + h + _epsilon) {
+        j++;
+      }
+      // A faixa desta página vai até o próximo item, sem passar do pé (o
+      // fundo e as bordas dos átomos no vão continuam na seguinte); um item
+      // que começa abaixo do pé deixa a página só com essa fatia. Teto
+      // (como o de [_paintedCut]): [_maxFloatPages] páginas seguidas só com
+      // fatias de um vão; daí o corte vai direto ao item, e o resto da
+      // caixa no vão é pulado.
+      var hi = j < items.length
+          ? math.min(items[j].$1, _pageTop + h)
+          : double.infinity;
+      if (j == k && items[k].$1 > _pageTop + _epsilon) {
+        if (gap++ >= _maxFloatPages) {
+          hi = items[k].$1;
+          _reportSkipped(atoms, math.max(lo, _pageTop + h), hi);
+        }
+      } else {
+        gap = 0;
+      }
+      if (j == k && !(items[k].$1 > _pageTop + _epsilon)) {
+        // Mais alto que a página: sozinho, recortado.
+        j = k + 1;
+        gap = 0;
+        hi = j < items.length ? items[j].$1 : double.infinity;
+        for (final a in atoms) {
+          if (a.dy < items[k].$2 && a.dy + a.height > items[k].$1) {
+            context.sink.report(
+              Diagnostic(
+                severity: DiagnosticSeverity.info,
+                code: DiagnosticCodes.layoutOversizedContent,
+                message:
+                    'item de caixa em linha mais alto que a página: '
+                    'recortado',
+                location: _subtreeLocation(a.owner),
+              ),
+            );
+          }
+        }
+      }
+      // As faixas só descem ([_CellSlicer]): um corte trazido de volta ao
+      // pé ([_paintedCut]) não as faz subir.
+      if (hi < lo) hi = lo;
+      final anchor = _pageTop;
+      ({int node, int offset})? start;
+      var placed = false;
+      for (var i = 0; i < atoms.length; i++) {
+        final a = atoms[i];
+        final part = slicers[i].slice(lo - a.dy, hi - a.dy);
+        if (part.entries.isEmpty && part.positions.isEmpty) continue;
+        placed = true;
+        ctx.out.entries.add(
+          _Embed(part, a.dx, a.dy, height: a.height, anchor: anchor),
+        );
+        for (final s in part.positions) {
+          if (start == null ||
+              s.node < start.node ||
+              (s.node == start.node && s.start < start.offset)) {
+            start = (node: s.node, offset: s.start);
+          }
+        }
+      }
+      if (first && placed) {
+        first = false;
+        placeText(math.min(hi, _pageTop + h));
+      }
+      if (placed) {
+        _mark(
+          ctx,
+          start?.node ?? p.source.nodeAt(line.sourceStart),
+          start?.offset ?? p.source.nodeOffsetAt(line.sourceStart),
+        );
+      }
+      lo = hi;
+      k = j;
+      if (k < items.length) _cut(hi, placePending: false);
+    }
+    // Átomos sem nada a mostrar: o texto da linha fica na página corrente.
+    if (first) placeText(_pageTop + h);
+  }
+
+  /// `layout.oversizedContent` das caixas (os átomos [atoms] e as caixas
+  /// dentro deles, em qualquer nível) com fundo/borda em `[from, to)`, o vão
+  /// pulado de uma linha partida ([_flowTallLine]): só como caixa
+  /// ([_elementOnly]), uma vez por nó, como em [_paintedCut].
+  void _reportSkipped(List<_Embed> atoms, double from, double to) {
+    if (!(to > from + _epsilon)) return;
+    final nodes = <int>{};
+    final stack = <(_Out, double)>[for (final a in atoms) (a.fragment, a.dy)];
+    for (final a in atoms) {
+      if (a.dy < to && a.dy + a.height > from) nodes.add(a.owner);
+    }
+    while (stack.isNotEmpty) {
+      final (o, dy) = stack.removeLast();
+      for (final e in o.entries) {
+        if (e is _Embed) {
+          stack.add((e.fragment, dy + e.dy));
+        } else if (e is BoxDecorationItem &&
+            e.node >= 0 &&
+            dy + e.rect.top < to &&
+            dy + e.rect.bottom > from) {
+          nodes.add(e.node);
+        }
+      }
+    }
+    for (final node in nodes) {
+      if (node < 0 || !_edgeReported.add(node)) continue;
+      context.sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.layoutOversizedContent,
+          message:
+              'borda/padding de caixa em linha mais altos que '
+              '$_maxFloatPages páginas: o resto é pulado',
+          location: nodeLocation(
+            document.path,
+            node,
+            range: _elementOnly(node),
+          ),
+        ),
+      );
+    }
   }
 
   /// Quanto o conteúdo dos átomos em linha de [line] (`inline-block` e
@@ -6964,6 +7351,12 @@ final class _Ctx {
   /// O conteúdo aparece como um item só, recortado numa página (átomo em
   /// linha, ou tabela dentro de célula ou de outro átomo).
   bool atomic = false;
+
+  /// `inline-block` de uma linha do fluxo principal: se a linha passa da
+  /// página, ela é partida entre as linhas internas dele
+  /// ([FlowLayouter._flowTallLine]), então o conteúdo não tem teto (tudo
+  /// aparece), em vez do de uma página.
+  bool flowAtom = false;
 }
 
 /// Larguras intrínsecas de uma subárvore medidas em unidades
@@ -7074,6 +7467,12 @@ final class _ParagraphFrame extends _Frame {
 
   /// Quantas vezes cada imagem em linha foi reduzida (Carry T8).
   final Map<ImageBox, int> shrunk = Map.identity();
+
+  /// O parágrafo é do fluxo principal paginado e só tem átomos e branco: a
+  /// linha que passar da página pode ser partida
+  /// ([FlowLayouter._flowTallLine]), então os `inline-block` dele não têm
+  /// teto de conteúdo (calculado uma vez, no primeiro).
+  bool? flowAtoms;
 }
 
 /// Tabela do fluxo principal sendo partida entre páginas: uma página (um

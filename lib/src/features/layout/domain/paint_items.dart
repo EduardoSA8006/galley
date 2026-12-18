@@ -172,6 +172,7 @@ final class ListMarkerItem extends PaintItem {
     this.x,
     this.baseline, {
     required this.textStyle,
+    this.node = -1,
   });
 
   /// Texto do marcador (`•`, `3.`...).
@@ -188,6 +189,10 @@ final class ListMarkerItem extends PaintItem {
 
   /// Estilo de medição do texto do marcador.
   final TextStyleSpec textStyle;
+
+  /// Nó do item de lista dono do marcador (−1 = desconhecido): o
+  /// verificador de conservação liga cada marcador ao item dele.
+  final int node;
 
   @override
   String toString() => 'ListMarkerItem("$text", $x, $baseline)';

@@ -1893,23 +1893,51 @@ final class _Checker {
   void _checkMarkers() {
     if (_markers.isEmpty) return;
     final have = <int, int>{};
+    // Itens com o marcador ligado a eles; estilos com algum marcador sem
+    // nó (ligação desconhecida) caem na contagem.
+    final owners = <int>{};
+    final unlinked = <int>{};
     for (final page in pages) {
       for (final item in page.items) {
         if (item is ListMarkerItem) {
           have[item.style] = (have[item.style] ?? 0) + 1;
+          if (item.node >= 0) {
+            owners.add(item.node);
+          } else {
+            unlinked.add(item.style);
+          }
         }
       }
     }
     for (final MapEntry(key: style, value: items) in _markers.entries) {
       final n = have[style] ?? 0;
-      if (n < items.length) {
-        _missing(
-          items.first,
-          ConservationKind.markerMissing,
-          '${items.length} item(ns) de lista e $n marcador(es) no estilo '
-          '$style (${items.take(5).map((e) => '<li>#$e').join(', ')})',
-        );
+      if (!unlinked.contains(style)) {
+        // Cada item sem marcador é cobrado por si (isento só se está ele
+        // mesmo sob um corte de último recurso).
+        for (final li in items) {
+          if (owners.contains(li)) continue;
+          _missing(
+            li,
+            ConservationKind.markerMissing,
+            'item de lista <li>#$li sem marcador (estilo $style)',
+          );
+        }
+        continue;
       }
+      if (n >= items.length) continue;
+      // A falta é isenta se há itens sob um corte de último recurso (o
+      // resto de um conteúdo local além do teto não é posto) para
+      // cobri-la: relatada no primeiro deles; senão, no primeiro item.
+      final cut = [
+        for (final li in items)
+          if (_cutOf(li) != null || _cutRangeOf(li, 0) != null) li,
+      ];
+      _missing(
+        cut.length >= items.length - n ? cut.first : items.first,
+        ConservationKind.markerMissing,
+        '${items.length} item(ns) de lista e $n marcador(es) no estilo '
+        '$style (${items.take(5).map((e) => '<li>#$e').join(', ')})',
+      );
     }
   }
 
