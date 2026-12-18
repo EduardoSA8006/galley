@@ -1929,7 +1929,21 @@ que ficou de fora:
   está fora do índice (`_Move.unknown`), o `_scrollView` não o espera, e a
   faixa fica com o fundo do tema sob a barra por alguns quadros (o
   conteúdo descoberto não pula: a âncora das correções de extensão é o
-  capítulo do topo visível). É o mesmo caso da 1ª pendência da #42.
+  capítulo do topo visível, fixado pelo teste "salto ao começo de um
+  capítulo com o anterior estimado" do `galley_scroll_view_test`). É o
+  mesmo caso da 1ª pendência da #42.
+- **Custo do salto ao começo de uma seção com barra:** o salto também
+  espera a última faixa do capítulo anterior (sob a barra). Com o anterior
+  na memória, nada muda (2 quadros com e sem barra). Fora dela, o capítulo
+  anterior é refeito inteiro antes do salto aparecer. Com 50 parágrafos,
+  continuam 8 quadros (1 fatia urgente por quadro). Com 1.500 parágrafos,
+  vão de 8 para 47 quadros (sonda do PR #90, sob carga: 43 → 296 ms).
+  Sem barra, o caminho é o de antes. Ideia: esperar só as faixas que
+  cruzam a área descoberta; as que ficam inteiras sob o recuo de cima são
+  montadas como urgentes, mas a troca não as espera (aparecem uns quadros
+  depois, atrás da barra de status, como a faixa de um capítulo estimado
+  acima). O teste da #42 com barra passaria a contar esses quadros só
+  fora da área descoberta.
 
 ## Landing page (2026-12-09)
 

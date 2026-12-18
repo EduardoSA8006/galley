@@ -603,10 +603,9 @@ final class ReaderSession {
   /// [current] (a faixa do topo visível; sem ela, ou fora de [visible], a
   /// primeira: as de cima dela, sob a barra de status, #88, continuam
   /// montadas); se a página atual mudou, emite `PageChanged(origin)`. Com
-  /// [moved] (a
-  /// rolagem do usuário), um topo novo é um movimento para o próximo
-  /// [viewSettled]; sem ele (salto, relayout), só refina a âncora — uma
-  /// âncora já assentada continua assentada.
+  /// [moved] (a rolagem do usuário), um topo novo é um movimento para o
+  /// próximo [viewSettled]; sem ele (salto, relayout), só refina a âncora —
+  /// uma âncora já assentada continua assentada.
   void focusScroll(
     DocumentPosition top,
     List<PageKey> visible, {
