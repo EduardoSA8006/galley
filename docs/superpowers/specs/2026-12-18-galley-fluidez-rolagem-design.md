@@ -1,8 +1,9 @@
 # Fluidez da rolagem contínua: camadas 1 e 2 (0.2.4)
 
-Data: 2026-12-18. Estado: rascunho do autor da spec, para aprovação do
-usuário. As escolhas que o usuário não fez estão marcadas como *(decisão do
-autor da spec)*. As perguntas que mudam o que se constrói estão no fim.
+Data: 2026-12-18. Estado: rascunho do autor da spec, com as duas perguntas
+já respondidas pelo usuário. As escolhas que o usuário não fez estão marcadas
+como *(decisão do autor da spec)*; as dele, como *(decidido pelo usuário,
+2026-12-18)*.
 
 Insumos (locais, fora do git):
 
@@ -110,8 +111,8 @@ do desktop, salvo onde dito)
 1. **Dentro do capítulo, de 2.000 a 8.000 px/s:**
    - 0 quadros com faixa em *fundo* e 0 quadros com área sem faixa;
    - 0 quadros com faixa sem *tinta* na zona de leitura;
-   - até o PR 6, 0 quadros sem *tinta* em qualquer velocidade. Depois do
-     PR 6, faixa sem tinta só nas faixas "voando", de propósito, e nunca em
+   - até o PR 7, 0 quadros sem *tinta* em qualquer velocidade. Depois do
+     PR 7, faixa sem tinta só nas faixas "voando", de propósito, e nunca em
      *fundo*.
 2. **Fronteira de capítulo** (casos "fronteira" do harness, com animação do
    app): no máximo 2 quadros com área sem faixa, e 0 quadros com *fundo*.
@@ -128,13 +129,13 @@ do desktop, salvo onde dito)
    `fluidez/memory` é reportado. A prova que vale é o teto de faixas, porque
    o ruído do RSS é da ordem da meta. *(Decisão do autor da spec.)*
 6. **CPU** no arremesso longo de 8.000 px/s, dentro do capítulo:
-   - medir, para `main`, o fim do PR 2 (janela contínua) e o fim do PR 6
+   - medir, para `main`, o fim do PR 2 (janela contínua) e o fim do PR 7
      (destino): CPU de montagem (fatias) por arremesso, CPU de UI (fatias
      mais `buildDuration`), raster e CPU do processo (`utime + stime`), mais
      as faixas montadas e as desperdiçadas;
-   - **meta obrigatória:** CPU de montagem do PR 6 menor que a do PR 2, e CPU
-     do processo do PR 6 não maior que a do PR 2;
-   - **meta do usuário, "menos CPU que hoje":** PR 6 contra `main`. Se
+   - **meta obrigatória:** CPU de montagem do PR 7 menor que a do PR 2, e CPU
+     do processo do PR 7 não maior que a do PR 2;
+   - **meta do usuário, "menos CPU que hoje":** PR 7 contra `main`. Se
      falhar só porque `main` deixa faixas sem pintar (`nunca-pintadas > 0`),
      o construtor reporta os números ao usuário em vez de forçar a meta.
      *(Decisão do autor da spec: comparar com um `main` que não pinta mediria
@@ -147,6 +148,16 @@ do desktop, salvo onde dito)
 8. **Nenhum laço ocupado:** durante o arremesso, a `schedulingStrategy` do
    binding é consultada no máximo 2 vezes por quadro, e nenhuma tarefa
    `Priority.idle` fica na fila do `SchedulerBinding` (flutter/flutter#198289).
+9. **Modo paginado, vizinhas prontas sem gesto** (harness paginado e lado a
+   lado, com animação contínua do app):
+   - a vista anterior e a seguinte têm snapshot e `Picture` gravado em até 30
+     quadros depois de a página atual ficar pronta, sem nenhum gesto (hoje
+     não ficam nunca: o ocioso não roda);
+   - 0 quadros de página sem snapshot no arraste e na virada por toque logo
+     depois disso;
+   - sem animação do app, o trabalho das vizinhas não pede nenhum quadro.
+10. **Interruptor do esqueleto:** desligado, o leitor se comporta como hoje
+    (fundo onde falta tinta). As metas 1 e 2 valem com o padrão, ligado.
 
 ## Fora do escopo
 
@@ -170,10 +181,11 @@ do desktop, salvo onde dito)
   `_ensureResources`, `_makeFlow`).
 - O resto do livro continua no ocioso, e o ocioso continua parado durante
   animações do app. Só o trabalho desta spec muda de faixa.
-- Modo paginado além do que vem de graça (ver "Modo paginado").
+- Modo paginado além do que vem de graça e da vizinha na faixa de fundo
+  (ver D2b e D7). O esqueleto no paginado fica para a 0.3.0.
 - Medição em Android físico. Não há aparelho; o emulador não representa.
   Fica registrado nas `PENDENCIAS`.
-- API pública nova (é um patch).
+- API pública além do interruptor do esqueleto (D3). *(Decidido pelo usuário, 2026-12-18: o interruptor entra na 0.2.4, aditivo e ligado por padrão.)*
 
 ## Anti-objetivos
 
@@ -207,7 +219,7 @@ destes:
 - **Worker serial:** um pedido por vez, sem preempção, filas
   `target > prefetch > background`. O desenho não muda o worker.
 - **Área segura (PR #90):**
-  - os PRs que mexem em `galley_scroll_view.dart` (2, 3, 5 e 6) partem de um
+  - os PRs que mexem em `galley_scroll_view.dart` (2, 4, 6 e 7) partem de um
     `main` com o #90 já mergeado;
   - o PR 1 não toca a vista e pode começar antes *(decisão do autor da
     spec)*;
@@ -244,6 +256,9 @@ destes:
      medição já atribuiu o ganho por parte: o E1 sozinho zera as
      "nunca pintadas", e o E2 sozinho não muda nada.
    - O livelock pode entrar antes do #90.
+   - A vizinha do paginado (decidida pelo usuário depois) entra como um PR à
+     parte logo depois do da agenda, porque usa a faixa de fundo dele mas
+     prova outra coisa (o paginado e a #53).
    - Bisseção limpa se o gate de tempo acusar algo.
 3. **Cinco PRs** (um por item). Descartado: a janela e a ordem da fatia não
    se provam separadas (a janela sem a ordem perde o orçamento para o `step`),
@@ -350,13 +365,14 @@ próprio fluxo, ela vale para as duas opções e precisa ser resolvida antes.
 
 | Onde | O que muda | PR |
 |---|---|---|
-| `reader/domain/layout_scheduler.dart` | página pedida não é descartada por foco novo; `_stepReady` mantido; ordem da fatia; o capítulo seguinte como item com prazo | 1, 2, 5 |
+| `reader/domain/layout_scheduler.dart` | página pedida não é descartada por foco novo; `_stepReady` mantido; ordem da fatia; o capítulo seguinte como item com prazo | 1, 2, 6 |
 | `reader/domain/frame_driver.dart`, `reader/data/scheduler_frame_driver.dart` | faixa de fundo | 2 |
-| `reader/presentation/reader_session.dart` | janela pela velocidade, destino, teto de 8, montagem em ordem de prioridade | 2, 6 |
-| `reader/presentation/page_store.dart` | terceira classe de montagem (fundo); barreira de tema só para visível ±1 | 2 |
-| `reader/presentation/scroll/galley_scroll_view.dart` | velocidade, plano de pré-montagem, esqueleto, física do arremesso, região estimada | 2, 3, 5, 6 |
-| `layout/domain/book_paginator.dart`, `block_layout.dart`, `memory_window.dart` | 1ª página cedo; faixas parciais; extensão parcial | 4, 5 |
-| `reader/domain/scroll_extent.dart` | capítulo com prefixo exato e resto estimado | 5 |
+| `reader/presentation/reader_session.dart` | janela pela velocidade, destino, teto de 8, montagem em ordem de prioridade | 2, 3, 7 |
+| `reader/presentation/page_store.dart` | terceira classe de montagem (fundo); barreira de tema só para visível ±1; vizinhas do paginado e pré-gravação na faixa de fundo | 2, 3 |
+| `reader/presentation/scroll/galley_scroll_view.dart` | velocidade, plano de pré-montagem, esqueleto, física do arremesso, região estimada | 2, 4, 6, 7 |
+| `layout/domain/book_paginator.dart`, `block_layout.dart`, `memory_window.dart` | 1ª página cedo; faixas parciais; extensão parcial | 5, 6 |
+| `reader/domain/scroll_extent.dart` | capítulo com prefixo exato e resto estimado | 6 |
+| `reader/presentation/galley_reader.dart`, `tool/api_surface` | interruptor `showTextPlaceholders` | 4 |
 
 ### D1. Livelock (PR 1)
 
@@ -407,7 +423,7 @@ como movimento para o repouso.
 | atual | as visíveis | urgente |
 | à frente, em movimento | a janela e 1 atrás | urgente, na ordem de prioridade |
 | vizinha em repouso | ±1 | **fundo** (nova) |
-| vizinha do paginado | como hoje | ocioso (e o `urgeNeighbor` do #53) |
+| vizinha do paginado | a vista anterior e a seguinte | **fundo** a partir do PR 3 (D2b); o `urgeNeighbor` do #53 fica como reserva |
 
 - A ordem da lista passada a `mount` é a ordem de prioridade. A `PageStore`
   já monta na ordem de inserção.
@@ -455,7 +471,34 @@ faixas, ~30 ms num aparelho de 5×.)*
   laço do #198289, são dezenas de milhares por segundo);
 - espera-se no máximo 2 por quadro, e nenhuma tarefa na fila do binding.
 
-### D3. Esqueleto (PR 3)
+### D2b. Vizinha do modo paginado na faixa de fundo (PR 3)
+
+*(Decidido pelo usuário, 2026-12-18.)*
+
+**Hoje:** no paginado e no lado a lado, a vista anterior e a seguinte são
+montadas no ocioso. Com uma animação contínua do app, o ocioso não roda: a
+vizinha só é montada quando o arraste a puxa (`urgeNeighbor`, #53), e o
+arraste começa sobre uma página ainda sem snapshot.
+
+**Mudança:**
+
+- As vizinhas do paginado passam para a faixa de fundo criada no PR 2. Com o
+  app animando, cada fatia vai logo depois de um quadro que o app já pediu;
+  com o app parado, roda por `Timer`, como o ocioso de hoje. Nenhum quadro
+  novo é pedido.
+- A pré-gravação do `Picture` das vizinhas (`needsPrerecord`, hoje só no
+  ocioso) também passa para a faixa de fundo, nos dois modos. Assim a 1ª
+  tela da virada não grava nada. *(Decisão do autor da spec.)*
+- O `urgeNeighbor` do #53 fica como reserva: se o arraste começa antes de a
+  vizinha ficar pronta, ela sobe para urgente como hoje.
+- As vizinhas montadas são as mesmas de hoje: memória igual.
+- **Troca de tema:** a barreira atômica não muda. As vizinhas que esperam a
+  barreira continuam subindo para urgente (`_urgentSlot`), e as que não
+  esperam são remontadas na faixa de fundo, sem ficar famintas.
+- A rolagem não muda além da D2, e o paginado não ganha janela, velocidade
+  nem esqueleto.
+
+### D3. Esqueleto (PR 4)
 
 **Quando:** no `paint` do sliver, para cada faixa visível sem snapshot, e
 para a área visível sem faixa.
@@ -492,13 +535,44 @@ estimado):
 - O teste e o bench precisam saber o estado de cada faixa visível: um getter
   de depuração no sliver dá o estado por faixa (tinta, esqueleto exato,
   esqueleto genérico, fundo) e a área sem faixa.
+**Interruptor** *(decidido pelo usuário, 2026-12-18: entra na 0.2.4,
+aditivo e ligado por padrão)*:
+
+```dart
+// GalleyReader
+const GalleyReader({..., this.showTextPlaceholders = true});
+
+/// Whether, in scroll mode, a strip whose text is not painted yet shows
+/// placeholder bars where its lines will be (and generic bars over chapters
+/// not laid out yet), instead of the plain page background.
+///
+/// Paged modes ignore it.
+final bool showTextPlaceholders;
+```
+
+- **Onde:** no `GalleyReader`, ao lado de `selectionColor` e
+  `enableSelection`, as outras opções só de apresentação. Fora do
+  `GalleyLayout`, cuja troca repagina. Fora das `ReaderPreferences`, que são
+  a tipografia do livro. *(Decisão do autor da spec.)*
+- **Nome:** sem "scroll", para poder valer também no paginado na 0.3.0 sem
+  API nova. O dartdoc diz que hoje só a rolagem o usa. *(Decisão do autor da
+  spec.)*
+- **Paginado:** ignora o valor. O esqueleto não existe ali na 0.2.4.
+- **Trocar em tempo de execução:** o valor desce até o sliver e só pede
+  repintura (`markNeedsPaint`). Não reconfigura, não repagina e não muda a
+  sessão nem a montagem: as faixas continuam montadas igual.
+- **Desligado:** a faixa sem tinta e a área sem faixa ficam no fundo, como
+  hoje. Nada mais muda (janela, destino e capítulo seguinte valem igual).
+- `tool/api_surface` é atualizado; CHANGELOG em *Added*; o
+  `doc/stability.md` não muda (o campo é aditivo).
+
 - **Docs:** um parágrafo em `doc/en/reading.md` e `doc/pt-BR/reading.md`
   sobre o esqueleto durante a rolagem rápida. CHANGELOG em *Changed*.
 
-### D4. Investigação da 1ª página (PR 4)
+### D4. Investigação da 1ª página (PR 5)
 
-O usuário exigiu investigar antes de desenhar a solução. O PR 4 começa pela
-investigação, que pode correr em paralelo com os PRs 1 a 3 (não muda código
+O usuário exigiu investigar antes de desenhar a solução. O PR 5 começa pela
+investigação, que pode correr em paralelo com os PRs 1 a 4 (não muda código
 de produção até a conclusão).
 
 **Fato medido** (`fluidez/strip-costs`, medidor real, contador por
@@ -531,11 +605,11 @@ paginador):
 
 - **Se a correção é local** ao fluxo ou ao paginador e não muda nenhuma
   quebra (oráculo: o índice igual em todo o corpus amplo e nos testes do
-  layout), ela entra no PR 4.
+  layout), ela entra no PR 5.
 - **Se exige reestruturar o `FlowLayouter`,** ou muda alguma quebra, o
   construtor para e traz os números. O usuário decide se as faixas parciais
   ficam na 0.2.4.
-  - Nesse caso, o PR 5 sai sem faixas parciais: só o capítulo seguinte na
+  - Nesse caso, o PR 6 sai sem faixas parciais: só o capítulo seguinte na
     faixa de fundo e como urgente.
   - A meta 2 passa a valer só para capítulos curtos (até ~15.000 palavras),
     e isso fica escrito.
@@ -544,7 +618,7 @@ paginador):
 espera hoje 124–288 ms no desktop para 60.000 palavras. A correção beneficia
 essa virada sem mexer em mais nada.
 
-### D5. Capítulo seguinte (PR 5)
+### D5. Capítulo seguinte (PR 6)
 
 **Quem é "o seguinte":** o capítulo vizinho à borda mais próxima no sentido
 do movimento; em repouso, o seguinte (para a frente) e, se o topo da tela
@@ -556,7 +630,7 @@ está a menos de 3 telas do início do capítulo atual, o anterior.
 |---|---|---|
 | Em repouso, a ≤ 3 telas da borda | fundo | ao parar e a cada relatório *(decisão do autor da spec: em vez de "assim que o atual fica pronto", poupa o capítulo de quem fecha o livro no meio)* |
 | Indo em direção à borda | urgente | distância até a borda ≤ `|v| × 0,7 s` |
-| Destino do arremesso noutro capítulo (PR 6) | urgente | ao calcular o plano |
+| Destino do arremesso noutro capítulo (PR 7) | urgente | ao calcular o plano |
 
 - **Prazo e ordem:** a disputa entre o capítulo seguinte e as faixas à frente
   é por prazo mais cedo, onde prazo = distância até o início do item ÷ `|v|`
@@ -580,7 +654,7 @@ está a menos de 3 telas do início do capítulo atual, o anterior.
   - Quando completa, a correção cai abaixo da tela se o leitor está no
     prefixo. Senão, vira `scrollOffsetCorrection` pela âncora, como hoje.
   - O arremesso em curso é refeito pelo próprio Flutter
-    (`applyNewDimensions`), e o plano do PR 6 acompanha.
+    (`applyNewDimensions`), e o plano do PR 7 acompanha.
 - **Memória:** faixas parciais entram na `MemoryWindow` uma a uma, como as
   do capítulo acima do teto. Ao completar, valem as regras de hoje (capítulo
   inteiro preso se ≤ 2.000 parágrafos).
@@ -588,7 +662,7 @@ está a menos de 3 telas do início do capítulo atual, o anterior.
 - **Fatias:** o trabalho novo respeita o orçamento (meta 7). Os estouros que
   já existem são reportados.
 
-### D6. Destino do arremesso (PR 6)
+### D6. Destino do arremesso (PR 7)
 
 **Captura da simulação.**
 
@@ -634,14 +708,14 @@ desperdiçadas.
 da faixa do topo (regra de hoje). Com D pronto antes da chegada, o repouso sai
 no mesmo quadro de hoje ou antes.
 
-### D7. Modo paginado (avaliação, sem ampliar o escopo)
+### D7. Modo paginado (avaliação)
 
 | Item | Aplica-se? |
 |---|---|
 | D1 (livelock) | **Sim, de graça:** mesmo agendador. Viradas rápidas não perdem a página preparada. Teste de regressão no PR 1. |
-| D4 (1ª página cedo) | **Sim, de graça:** a virada para um capítulo longo ainda não paginado fica mais rápida. Teste no PR 4. |
-| Vizinha da página atual na faixa de fundo | Resolveria na raiz o caso do #53 (vizinha não montada com o app animando, antes do arraste). **Fora do escopo:** vai para as `PENDENCIAS` como candidata da 0.3.0. Ver as perguntas. |
-| Esqueleto na página sem snapshot | Útil no arraste antes da vizinha ficar pronta. **Fora do escopo**, para as `PENDENCIAS`. |
+| D4 (1ª página cedo) | **Sim, de graça:** a virada para um capítulo longo ainda não paginado fica mais rápida. Teste no PR 5. |
+| Vizinha da página atual na faixa de fundo | **Sim, no PR 3** (D2b), *decidido pelo usuário, 2026-12-18*. Resolve na raiz o caso do #53. |
+| Esqueleto na página sem snapshot | Menos necessário depois do PR 3. **Fora do escopo**, para as `PENDENCIAS` como candidato da 0.3.0; o interruptor já tem nome para cobri-lo. |
 | Janela pela velocidade, destino, faixas parciais | Não se aplicam. |
 
 ### D8. Medição: harness e bench
@@ -654,22 +728,25 @@ no mesmo quadro de hoje ou antes.
   área sem faixa. Ficam também as faixas montadas e as desperdiçadas.
 - Cada caso deixa de depender de `GALLEY_FLUIDEZ=1` no PR que o faz passar:
   - "longo" no PR 2;
-  - "fronteira" no PR 5;
+  - "fronteira" no PR 6;
   - até lá, ficam pulados com a razão atualizada;
-  - exceção: a partir do PR 3, a asserção "0 quadros com *fundo*" roda por
+  - exceção: a partir do PR 4, a asserção "0 quadros com *fundo*" roda por
     padrão nos 6 casos, inclusive nos da fronteira, que continuam com as
-    outras asserções puladas até o PR 5.
+    outras asserções puladas até o PR 6.
 - Casos novos:
 
 | Caso | PR |
 |---|---|
 | 120 Hz (`pump` de 8 ms) | 2 |
 | custo de montagem 5× (uma fábrica de parágrafos de teste que espera em proporção ao trabalho) | 2 |
-| parado a 1 faixa da borda, com animação | 5 |
-| toque no meio do arremesso | 6 |
-| re-arremesso | 6 |
-| correção de extensão durante o arremesso | 6 |
+| parado a 1 faixa da borda, com animação | 6 |
+| toque no meio do arremesso | 7 |
+| re-arremesso | 7 |
+| correção de extensão durante o arremesso | 7 |
 | virada rápida no paginado | 1 |
+| paginado em repouso com animação do app: vizinhas prontas sem gesto | 3 |
+| paginado: arraste e virada por toque logo depois de abrir, com animação | 3 |
+| interruptor desligado: faixa sem tinta fica no fundo, como hoje | 4 |
 
 **Bench** (`fluidez_benches.dart`, trazido no PR 1):
 
@@ -698,26 +775,32 @@ O "quadro em branco do salto" da pendência do #42 (faixa de um capítulo que o
 paginador ainda não alcançou):
 
 - continua com no máximo 1 quadro sem faixa;
-- a partir do PR 3, esse quadro mostra esqueleto genérico, não fundo;
-- o PR 5 pode zerá-lo. Se zerar, o teste do #42 fica mais estrito.
+- a partir do PR 4, esse quadro mostra esqueleto genérico, não fundo;
+- o PR 6 pode zerá-lo. Se zerar, o teste do #42 fica mais estrito.
 
 ## Entrega: PRs, ordem e prova
 
-Ordem de merge: **1 → 2 → 3 → 4 → 5 → 6**. A investigação do PR 4 começa
-junto com o PR 1. A 0.2.4 sai depois do PR 6 (decisão do usuário: camadas 1 e
-2 na 0.2.4). Se o portão da D4 parar, o usuário decide antes do PR 5.
+Ordem de merge: **1 → 2 → 3 → 4 → 5 → 6 → 7**. A investigação do PR 5 começa
+junto com o PR 1. A 0.2.4 sai depois do PR 7 (decisão do usuário: camadas 1 e
+2 na 0.2.4). Se o portão da D4 parar, o usuário decide antes do PR 6.
+
+O PR 3 (vizinha do paginado) depende só da faixa de fundo do PR 2 e não toca
+a vista de rolagem; pode ser revisado em paralelo com o PR 4, mas entra antes
+dele. *(Decisão do autor da spec: logo depois da faixa de fundo, enquanto o
+desenho dela está fresco, e fora do caminho dos PRs da rolagem.)*
 
 | PR | Conteúdo | Teste que falha antes (prova) | Metas que fecha |
 |---|---|---|---|
 | **1** `fix(reader)`: livelock | D1. Traz o harness e os benches da `perf/fluidez-medicao`. | (a) Unidade: com um `preparePage` em voo, um `focus` com o alvo noutra posição da mesma página e o mesmo pedido; a página volta e fica presa e emitida (hoje é descartada). (b) Unidade: dois `focus` na mesma página do alvo, sem `step` na fatia seguinte com o alvo pronto. (c) Harness "longo 8.000": `nunca-pintadas == 0` e pior atraso ≤ 4 quadros (hoje 8 e 29). (d) Regressão: virada rápida no paginado. | parte da 1 |
 | **2** `fix(reader)`: agenda da rolagem | D2: velocidade, janela, faixa de fundo, ordem da fatia, teto de 8, barreira de tema, guarda do #198289. | (a) Harness "longo" 2.000, 5.000 e 8.000, mais 120 Hz e custo 5× a 8.000: 0 quadros sem tinta e 0 sem faixa (com só o PR 1: 8–20). (b) Unidade do driver: com um `Ticker` sempre pedindo quadro, a faixa de fundo roda 1 fatia por quadro sem `scheduleFrame`; sem quadro, roda por `Timer` (a ociosa de hoje fica faminta no mesmo teste). (c) Unidade da sessão: o `N` da fórmula por velocidade; o teto de 8; ±1 na faixa de fundo em repouso. (d) Unidade do agendador: com a janela pendente e o alvo pronto, nenhuma fatia chama `step`. (e) Troca de tema com a janela cheia, sem mistura de temas. (f) Guarda do #198289. | 1 (sem S), 5, 7, 8 |
-| **3** `feat(reader)`: esqueleto | D3. | (a) `paints` do sliver: faixa visível sem snapshot desenha os retângulos nas caixas das linhas do conteúdo (hoje só o retângulo do fundo). (b) Área de capítulo estimado com esqueleto genérico. (c) Tema escuro: cor do esqueleto vinda do tema mostrado. (d) Harness, os 6 casos: 0 quadros com *fundo* (hoje > 0 na fronteira). (e) Regressão: sem nó de semântica na faixa em esqueleto. | 1 e 2 (parte *fundo*) |
-| **4** `perf(layout)`: 1ª página cedo | D4: investigação e, se o portão permitir, a correção. | (a) Paginado, capítulo sintético de 60.000 palavras com medidor falso: a 1ª página no índice com ≤ 2× as medições dos parágrafos dela (hoje 35%). (b) Oráculo: índice e quebras iguais no corpus amplo e nos testes de layout. (c) Regressão: virada para capítulo longo no paginado. | pré-requisito da 2 e da 3 |
-| **5** `fix(reader)`: capítulo seguinte | D5: fundo em repouso, urgente por `v × 0,7 s`, prazo entre o capítulo e a janela, faixas parciais, extensão parcial. | (a) Harness "parado a 1 faixa da borda", com animação: a 1ª faixa do seguinte em ≤ 60 quadros (hoje não sai). (b) Harness "fronteira" 2.000, 5.000 e 8.000: ≤ 2 quadros sem faixa, 0 com *fundo* (hoje 19–28 sem faixa a 5.000 e 8.000). (c) Paginador: faixas parciais idênticas às do capítulo inteiro, em capítulos sintéticos com margem negativa, float, tabela e imagem cruzando a borda, e no corpus amplo. (d) Nenhuma faixa pintada remontada ao completar. (e) Completar abaixo da tela sem mover o conteúdo visível. | 2, 3 |
-| **6** `perf(reader)`: destino do arremesso | D6. | (a) Unidade do plano: Clamping a 8.000 px/s dá destino a ~7.186 px e cauda conforme a forma fechada; o mesmo com Bouncing. (b) Harness "longo 8.000": as faixas de S nunca são montadas (conta de builders); D tem tinta antes da chegada; 0 sem tinta na zona de leitura; 0 *fundo*; montadas ≤ \|D\| + \|T\| + 2 (com o PR 2 são ~14). (c) Toque no meio: tinta em ≤ 2 quadros. (d) Re-arremesso e correção de extensão: plano refeito. (e) Bench: tabela de CPU da meta 6. | 1 (com S), 6 |
+| **3** `fix(reader)`: vizinha do paginado | D2b: vizinhas do paginado e pré-gravação na faixa de fundo. | (a) Paginado e lado a lado, com animação contínua do app: vizinhas com snapshot e `Picture` em ≤ 30 quadros depois da página pronta, sem gesto (hoje nunca). (b) Arraste logo depois disso: 0 quadros de vizinha sem snapshot e `urgeNeighbor` sem efeito (a vizinha já está pronta). (c) Sem animação do app: nenhum quadro pedido pelo trabalho das vizinhas (guarda). (d) Regressão #53: os testes de arraste com o ocioso faminto continuam verdes, inclusive a vizinha desconhecida e a caducada. (e) Troca de tema com a animação ligada: sem mistura de temas e sem impasse (o teste "troca de tema presa na barreira" verde) e sem quadro de página em branco na troca. (f) Regressão da rolagem: os casos "longo" do PR 2 sem mudança. | 9 |
+| **4** `feat(reader)`: esqueleto e interruptor | D3. | (a) `paints` do sliver: faixa visível sem snapshot desenha os retângulos nas caixas das linhas do conteúdo (hoje só o retângulo do fundo). (b) Área de capítulo estimado com esqueleto genérico. (c) Tema escuro: cor do esqueleto vinda do tema mostrado. (d) Harness, os 6 casos: 0 quadros com *fundo* (hoje > 0 na fronteira). (e) Regressão: sem nó de semântica na faixa em esqueleto. (f) Interruptor: com `showTextPlaceholders: false`, a faixa sem snapshot desenha só o fundo (o `paints` de hoje). (g) Trocar o valor em tempo de execução só repinta: mesma geração de layout, mesmas faixas montadas, nenhum `focus` novo. (h) Paginado com `false` e com `true`: pintura idêntica. (i) `tool/api_surface` com o campo novo. | 1 e 2 (parte *fundo*), 10 |
+| **5** `perf(layout)`: 1ª página cedo | D4: investigação e, se o portão permitir, a correção. | (a) Paginado, capítulo sintético de 60.000 palavras com medidor falso: a 1ª página no índice com ≤ 2× as medições dos parágrafos dela (hoje 35%). (b) Oráculo: índice e quebras iguais no corpus amplo e nos testes de layout. (c) Regressão: virada para capítulo longo no paginado. | pré-requisito da 2 e da 3 |
+| **6** `fix(reader)`: capítulo seguinte | D5: fundo em repouso, urgente por `v × 0,7 s`, prazo entre o capítulo e a janela, faixas parciais, extensão parcial. | (a) Harness "parado a 1 faixa da borda", com animação: a 1ª faixa do seguinte em ≤ 60 quadros (hoje não sai). (b) Harness "fronteira" 2.000, 5.000 e 8.000: ≤ 2 quadros sem faixa, 0 com *fundo* (hoje 19–28 sem faixa a 5.000 e 8.000). (c) Paginador: faixas parciais idênticas às do capítulo inteiro, em capítulos sintéticos com margem negativa, float, tabela e imagem cruzando a borda, e no corpus amplo. (d) Nenhuma faixa pintada remontada ao completar. (e) Completar abaixo da tela sem mover o conteúdo visível. | 2, 3 |
+| **7** `perf(reader)`: destino do arremesso | D6. | (a) Unidade do plano: Clamping a 8.000 px/s dá destino a ~7.186 px e cauda conforme a forma fechada; o mesmo com Bouncing. (b) Harness "longo 8.000": as faixas de S nunca são montadas (conta de builders); D tem tinta antes da chegada; 0 sem tinta na zona de leitura; 0 *fundo*; montadas ≤ \|D\| + \|T\| + 2 (com o PR 2 são ~14). (c) Toque no meio: tinta em ≤ 2 quadros. (d) Re-arremesso e correção de extensão: plano refeito. (e) Bench: tabela de CPU da meta 6. | 1 (com S), 6 |
 
-**Asserção que muda no PR 6:** os casos "longo" de 5.000 e 8.000 do PR 2
-exigem 0 quadros sem tinta. No PR 6, eles passam a exigir 0 *fundo*, 0 sem
+**Asserção que muda no PR 7:** os casos "longo" de 5.000 e 8.000 do PR 2
+exigem 0 quadros sem tinta. No PR 7, eles passam a exigir 0 *fundo*, 0 sem
 tinta na zona de leitura e tinta faltando só em faixas de S. O caso de 2.000
 px/s não muda (fica abaixo de `L` o tempo todo).
 
@@ -726,9 +809,9 @@ px/s não muda (fica abaixo de `L` o tempo todo).
 - CHANGELOG (*Unreleased*, em inglês);
 - `docs/PENDENCIAS.md`:
   - PR 1 fecha o `_stepReady` do #42;
-  - PR 5 fecha as faixas em fatias do #52;
+  - PR 6 fecha as faixas em fatias do #52;
   - PR 2 registra o ocioso faminto para o resto do livro;
-  - PR 3 e a D7 registram o paginado;
+  - PR 3 fecha a vizinha do paginado faminta (#53) e PR 4 registra o esqueleto no paginado como candidato da 0.3.0;
   - a camada 3 e o Android físico ficam registrados;
 - tabela do bench antes e depois;
 - `bench-pr` verde.
@@ -748,12 +831,8 @@ px/s não muda (fica abaixo de `L` o tempo todo).
 - A forma de cortar no "y assentado" (A6, opção 2) ou outra que dê o mesmo
   resultado, provado pelo oráculo.
 
-## PERGUNTAS PARA O USUÁRIO
+## Decisões do usuário (2026-12-18)
 
-1. **O esqueleto entra para todo app, sem opção de desligar, na 0.2.4?** A
-   recomendação é sim. Um interruptor seria API nova num patch. Se quiser o
-   interruptor, ele vai para a 0.3.0, ou a 0.2.4 vira 0.3.0.
-2. **A vizinha do modo paginado também vai para a faixa de fundo na 0.2.4?**
-   São poucas linhas sobre o PR 2, e resolveriam na raiz o arraste do #53 com
-   o app animando. A recomendação é deixar nas `PENDENCIAS`, como você pediu
-   ("sem expandir o escopo"), mas a mudança é barata.
+1. **Esqueleto com interruptor já na 0.2.4:** `GalleyReader.showTextPlaceholders`,
+   `bool`, padrão `true`, aditivo; só a rolagem o usa (D3, PR 4).
+2. **Vizinha do modo paginado na faixa de fundo na 0.2.4** (D2b, PR 3).
