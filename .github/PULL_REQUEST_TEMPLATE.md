@@ -4,7 +4,7 @@
 
 ## Tests run
 
-- [ ] `flutter test --exclude-tags heavy,golden`
+- [ ] `flutter test --exclude-tags heavy,golden,timing`
 - [ ] `flutter analyze --fatal-infos`
 - [ ] `dart format --output=none --set-exit-if-changed .`
 

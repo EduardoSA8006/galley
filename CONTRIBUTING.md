@@ -13,9 +13,10 @@ flutter pub get
 ## Tests
 
 ```sh
-flutter test --exclude-tags heavy,golden   # everyday run
-flutter test --tags heavy                  # slow tests
-flutter test --tags golden                 # Linux only, Flutter 3.47.5
+flutter test --exclude-tags heavy,golden,timing   # everyday run
+flutter test --tags heavy                         # slow tests
+flutter test --tags golden                        # Linux only, Flutter 3.47.5
+flutter test --tags timing                        # scroll smoothness harness
 ```
 
 Golden images are only stable on Linux with Flutter 3.47.5; do not regenerate them elsewhere.

@@ -1919,13 +1919,6 @@ Annotation, `@experimental`) feitos.
   qualquer ponto da faixa e pode montar e esperar uma faixa que não
   aparece (custo de uma montagem urgente). O mesmo com a tela mais baixa
   que a faixa (a conta usa a altura da página).
-- **`_focus` só com outras páginas rearma o `step` (custo, pré-existente):**
-  quando a vista informa faixas diferentes da vista da sessão com o mesmo
-  alvo, o `LayoutScheduler.focus` zera o `_stepReady` e o `step` seguinte,
-  com o alvo já pronto, adianta o resto do livro numa fatia urgente
-  (trabalho de ocioso). Visto no teste "abertura com at num capítulo ainda
-  estimado". Ideia: no `focus`, manter o `_stepReady` quando o alvo não
-  muda.
 
 ### #50
 
@@ -2256,6 +2249,28 @@ Ficaram de fora:
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
 
 ## Fluidez da rolagem (0.2.4)
+
+Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md`
+(camadas 1 e 2), de propósito:
+
+- **Camada 3** (decisão do usuário): gravar o capítulo inteiro com o leitor
+  parado, controle térmico (`getThermalHeadroom`), orçamento por quadro
+  calibrado no aparelho (`FrameTiming`, custo médio móvel) e ADPF. Retomar
+  se a medição em aparelho mostrar fatias estourando por aquecimento ou
+  pelo custo real de montagem acima do orçamento fixo.
+- **Android físico:** as metas foram medidas no desktop (perfil, governador
+  `performance`) e no harness; não há aparelho, e o emulador não representa
+  o custo de shaping nem de raster. Medir o `fluidez/fling` num aparelho
+  quando houver um.
+- **Preempção do worker** (limite conhecido): o worker é serial, sem
+  preempção; um job longo de busca ou de estatística em andamento continua
+  atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
+  desenho.
+- Task 1.3: `_stepReady` mantido só no paginado; na rolagem o rearme adianta
+  o capítulo seguinte. Reavaliar no PR 6 (ChapterDemand).
+- Atraso de ~3 quadros por faixa que sobra (medido no PR 1: pior atraso
+  da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): a página
+  da faixa nova ainda chega com defasagem. Atacar na agenda da rolagem (PR 2).
 
 ### 1ª página cedo (D4)
 

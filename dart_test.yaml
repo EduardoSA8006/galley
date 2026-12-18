@@ -10,5 +10,12 @@ tags:
   # Goldens do pintor (SP6): a rasterização de texto muda entre versões do
   # Flutter e sistemas, então são gerados e conferidos só no Linux com o
   # Flutter 3.47.5 (a entrada `3.47.5` do CI, `--tags golden`); fora dela,
-  # `--exclude-tags heavy,golden`.
+  # `--exclude-tags heavy,golden,timing`.
   golden:
+  # Testes de fluidez da rolagem (o harness do arremesso, com o worker em
+  # isolate no tempo real e centenas de quadros por caso): sensíveis a
+  # tempo e à carga da máquina, fora da execução padrão
+  # (`--exclude-tags heavy,golden,timing`); rodam no job `timing` do CI
+  # (`--tags timing`). Sem tempo limite próprio nos testes: vale este.
+  timing:
+    timeout: 10m

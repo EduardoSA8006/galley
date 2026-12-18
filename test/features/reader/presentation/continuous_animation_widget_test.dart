@@ -276,6 +276,29 @@ void main() {
     await _close(tester, c);
   });
 
+  // Guarda do livelock: a página pedida em voo não é descartada por foco
+  // novo; nas viradas seguidas, a final ainda chega à tela.
+  testWidgets('guarda do livelock, animação contínua: três viradas seguidas no paginado, a página '
+      'final com snapshot em ≤ 10 quadros', (tester) async {
+    final c = await _open(tester);
+    final engine = readerEngineOf(c);
+    for (var i = 0; i < 3; i++) {
+      unawaited(c.next());
+      await _frames(tester, 1);
+    }
+    // A página 0 já tem snapshot: espera a final (3), não só um snapshot.
+    bool landed() {
+      final current = engine.session!.currentPage!;
+      return current.local == 3 && engine.pages!.snapshotOf(current) != null;
+    }
+
+    await _frames(tester, 10, landed);
+    expect(engine.pages!.snapshotOf(engine.session!.currentPage!), isNotNull);
+    expect(engine.session!.currentPage!.local, 3);
+    _expectSpinning(tester);
+    await _close(tester, c);
+  });
+
   testWidgets('sem animação: o arrasto vira (controle)', (tester) async {
     final c = await _open(tester, spin: false);
     await _frames(tester, 60);
