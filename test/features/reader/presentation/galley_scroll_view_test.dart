@@ -3699,13 +3699,11 @@ void main() {
       }
       expect(first, isNotNull);
       await r.startFling(5000);
+      // O toque do 2º gesto já soltou o plano do 1º: o 1º plano não nulo
+      // daqui em diante é o da simulação nova.
+      expect(r.session.flingTargets, isNull);
       FlingTargets? second;
-      await r.untilStill(
-        onFrame: (i) {
-          final t = r.session.flingTargets;
-          if (second == null && t != null && !identical(t, first)) second = t;
-        },
-      );
+      await r.untilStill(onFrame: (i) => second ??= r.session.flingTargets);
       expect(second, isNotNull);
       expect(second!.destination, isNot(equals(first!.destination)));
       expect(second!.destination, isNotEmpty);
@@ -3714,6 +3712,60 @@ void main() {
         second!.destination.every(r.sliver.visibleStrips.contains),
         isTrue,
       );
+      await r.close();
+    });
+
+    testWidgets('arrasto no meio do arremesso: o plano é descartado', (
+      tester,
+    ) async {
+      final r = await _LongRig.open(tester);
+      await r.startFling(8000);
+      for (var i = 0; i < 10; i++) {
+        await r.frames(1);
+      }
+      expect(r.session.flingTargets, isNotNull, reason: 'controle: plano');
+      final g = await tester.createGesture();
+      await g.down(const Offset(200, 350));
+      expect(r.session.flingTargets, isNull);
+      // Passa do limiar do arraste; depois, o dedo arrasta devagar: nenhum
+      // quadro com plano, só a janela da D2.
+      await g.moveBy(const Offset(0, -30));
+      for (var i = 0; i < 8; i++) {
+        await g.moveBy(const Offset(0, -10));
+        await r.frames(1);
+        expect(r.position.activity, isA<DragScrollActivity>());
+        expect(r.session.flingTargets, isNull, reason: 'quadro $i');
+      }
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      await g.up();
+      await r.untilStill();
+      await r.close();
+    });
+
+    testWidgets('arremesso além do fim do livro: D = as últimas faixas', (
+      tester,
+    ) async {
+      final r = await _LongRig.open(tester);
+      // A ~3 telas do fim do livro.
+      r.position.jumpTo(
+        r.position.maxScrollExtent - 3 * r.position.viewportDimension,
+      );
+      await r.frames(10);
+      FlingTargets? first;
+      await r.fling(8000, onFrame: (i) => first ??= r.session.flingTargets);
+      final t = first!;
+      expect(r.position.pixels, r.position.maxScrollExtent);
+      final lastSpine = r.paginator.chapterCount - 1;
+      final last = PageKey(
+        lastSpine,
+        r.paginator.index.pageCountOf(lastSpine) - 1,
+        r.session.generation,
+      );
+      // O destino é a última tela: termina na última faixa do livro.
+      expect(t.destination, isNotEmpty);
+      expect(t.destination.last, last);
+      expect(t.destination.every(r.sliver.visibleStrips.contains), isTrue);
+      expect(r.sliver.visibleStrips.last, last);
       await r.close();
     });
 

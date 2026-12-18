@@ -2353,6 +2353,22 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   fundo roda por `Timer`, como a ociosa.
 - O salto da repaginação não para a inércia do arremesso (achado da Task
   2.5).
+- O `goTo` no meio do arremesso também não para a inércia (achado da
+  revisão da Task 7.2; anterior a ela). O salto sai como
+  `scrollOffsetCorrection`, e a `BallisticScrollActivity` refaz a
+  simulação a partir do alvo (`applyNewDimensions`). Com a 7.2, essa
+  inércia ganha um plano novo, com destino e demanda urgente: o plano
+  acompanha o movimento real, mas o leitor continua rolando para longe do
+  alvo do `goTo`. A decidir junto com o da Task 2.5: o salto pedido deve
+  chamar `goIdle`?
+- Capítulo do destino do arremesso que falha no layout (achado da revisão
+  da Task 7.2): a demanda urgente dele (`beforeWindow`) vale enquanto
+  `isComplete` é falso, no máximo até o fim da inércia (teto de 10 s). Hoje
+  o paginador fecha o capítulo ilegível com 0 páginas
+  (`layout.chapterUnavailable`), e a demanda cai. Conferir junto com o
+  worker resiliente (capítulo indisponível) que um capítulo cujo worker
+  falha ou trava não fica pedido como urgente, repetindo o trabalho a cada
+  quadro.
 - Fronteira de capítulo a 5.000–8.000 px/s ainda com 2–4 quadros de faixa
   vazia (PR 2: 5 de 92 e 10 de 130 nas medianas, antes 15 e 30): PR 6.
   **Task 6.2** (harness, `GALLEY_FLUIDEZ=1`, uma rodada): a 5.000 px/s,
