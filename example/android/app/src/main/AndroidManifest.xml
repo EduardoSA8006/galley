@@ -3,13 +3,20 @@
         android:label="galley_example"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Todas as mudanças de configuração ficam com o Flutter, sem
+             recriar a Activity: recriar no meio da leitura troca a engine
+             (o estado do leitor recomeça) e, nos testes de integração no
+             emulador, deixa a suíte órfã. Além do template: mcc/mnc (SIM),
+             navigation/touchscreen (teclado físico e dispositivos de
+             entrada), colorMode, fontWeightAdjustment (texto em negrito,
+             API 31) e grammaticalGender (API 34). -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
             <!-- Specifies an Android theme to apply to this Activity as soon as
