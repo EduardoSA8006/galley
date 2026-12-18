@@ -30,6 +30,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show ChapterPriority, ChapterSource, NoteFragment;
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -598,8 +599,11 @@ final class ReaderSession {
   bool get hasPendingRequest => _request != null;
 
   /// Rolagem contínua: o topo visível é [top] e as faixas visíveis são
-  /// [visible] (em ordem). A posição passa a ser [top]; se a primeira
-  /// faixa visível mudou, emite `PageChanged(origin)`. Com [moved] (a
+  /// [visible] (em ordem). A posição passa a ser [top] e a página atual,
+  /// [current] (a faixa do topo visível; sem ela, ou fora de [visible], a
+  /// primeira: as de cima dela, sob a barra de status, #88, continuam
+  /// montadas); se a página atual mudou, emite `PageChanged(origin)`. Com
+  /// [moved] (a
   /// rolagem do usuário), um topo novo é um movimento para o próximo
   /// [viewSettled]; sem ele (salto, relayout), só refina a âncora — uma
   /// âncora já assentada continua assentada.
@@ -608,6 +612,7 @@ final class ReaderSession {
     List<PageKey> visible, {
     required PageChangeOrigin origin,
     required bool moved,
+    PageKey? current,
   }) {
     if (_disposed || _paused || _status is! ReaderReady) return;
     if (moved) _userMoves++;
@@ -620,7 +625,10 @@ final class ReaderSession {
     _request = null;
     _stopRepaginating();
     final previous = _current;
-    _current = keys.first;
+    final shown = current != null && keys.contains(current)
+        ? current
+        : keys.first;
+    _current = shown;
     final anchor = _withHref(top);
     if (anchor != _anchor) {
       if (moved) {
@@ -635,11 +643,17 @@ final class ReaderSession {
     _refreshNeighbors();
     _mount();
     _focus(_anchor, _wantOf(mountedPages));
-    if (previous == null || !_samePage(previous, keys.first)) {
+    if (previous == null || !_samePage(previous, shown)) {
       _emitPageChanged(origin);
     }
     _publish();
   }
+
+  /// Rolagem: a área segura que a vista recebe do `MediaQuery` (#88). O
+  /// salto pousa abaixo do recuo de cima, e o que está sob os recuos não
+  /// está na vista ([isInView]). Não repagina nem notifica: a vista o
+  /// atualiza a cada build, e só os próximos saltos e consultas o leem.
+  ScrollInsets scrollInsets = ScrollInsets.zero;
 
   /// As vistas registram onde cada página está na área do leitor (para
   /// os ganchos do SP7).
@@ -943,8 +957,10 @@ final class ReaderSession {
 
   /// [p] está na vista (SP7b, I3). Paginada: dentro do intervalo de uma
   /// das páginas na tela (`start <= p < end`). Rolagem: a primeira caixa de
-  /// `[p, p + 1 unidade)` cruza a área do leitor (uma faixa só em parte na
-  /// tela não basta); sem caixa, não está. Sem vista, `false`.
+  /// `[p, p + 1 unidade)` cruza a área descoberta do leitor, sem os recuos
+  /// de cima e de baixo de [scrollInsets] (uma faixa só em parte na tela
+  /// não basta; o que está sob a barra de status não está na vista, #88);
+  /// sem caixa, não está. Sem vista, `false`.
   bool isInView(DocumentPosition p) {
     if (_disposed) return false;
     final config = _paginator.config;
@@ -952,11 +968,14 @@ final class ReaderSession {
       final next = DocumentPosition(p.spineIndex, p.node, p.offset + 1);
       final boxes = rectsFor(p, next);
       if (boxes.isEmpty) return false;
-      final viewport = ui.Rect.fromLTWH(
+      // Só os recuos verticais: um recorte lateral não muda com a rolagem,
+      // e contá-lo faria cada `showSpoken` saltar sem tirar o texto dele.
+      final insets = scrollInsets.within(config.viewportHeight);
+      final viewport = ui.Rect.fromLTRB(
         0,
-        0,
+        insets.top,
         config.viewportWidth,
-        config.viewportHeight,
+        config.viewportHeight - insets.bottom,
       );
       return boxes.first.overlaps(viewport);
     }
@@ -1912,21 +1931,25 @@ final class ReaderSession {
   }
 
   /// Rolagem: as faixas na tela depois do salto para [target], na faixa
-  /// [key], em ordem de leitura. Segue a `GalleyScrollView`: o topo da tela
-  /// vai ao topo da faixa quando [target] vem antes de todo o conteúdo dela
-  /// (o `_leads` da vista: o começo da seção, ou um elemento no vão entre
-  /// duas faixas) e, fora disso, à linha de [target]; a rolagem para no fim
-  /// do livro. A tela tem a altura de uma faixa inteira. Sem a linha (a
-  /// página ainda não montada, ou um nó de elemento), conta com ela em
-  /// qualquer ponto da faixa: pode sobrar faixa montada fora da tela, nunca
-  /// faltar. Para numa faixa ainda fora do índice (`_Move.unknown`).
+  /// [key], em ordem de leitura. Segue a `GalleyScrollView`: o salto leva
+  /// ao topo da área descoberta ([scrollLanding], logo abaixo do recuo de
+  /// cima de [scrollInsets]) o topo da faixa quando [target] vem antes de
+  /// todo o conteúdo dela (o `_leads` da vista: o começo da seção, ou um
+  /// elemento no vão entre duas faixas) e, fora disso, a linha de
+  /// [target]; sob o recuo, acima dela, ficam as faixas de cima (#88). A
+  /// rolagem para nas bordas do livro. A tela tem a altura de uma faixa
+  /// inteira. Sem a linha (a página ainda não montada, ou um nó de
+  /// elemento), conta com ela em qualquer ponto da faixa: pode sobrar faixa
+  /// montada fora da tela, nunca faltar. Para numa faixa ainda fora do
+  /// índice (`_Move.unknown`).
   List<PageKey> _scrollView(PageKey key, DocumentPosition target) {
     final global = _globalOf(key);
     if (global == null) return [key];
     double height(PageKey k) =>
         _paginator.scrollStripHeightOf(_globalOf(k) ?? global);
     final screen = _paginator.config.pageHeight;
-    // Onde o topo da tela pode cair, a partir do topo de [key]: [lo, hi].
+    // Onde a linha de [target] pode cair, a partir do topo de [key]:
+    // [lo, hi].
     double lo = 0;
     var hi = 0.0;
     final leads =
@@ -1952,34 +1975,47 @@ final class ReaderSession {
         lo = hi = rects.map((r) => r.top).reduce(math.min);
       }
     }
+    // Onde o topo da tela pode cair: o pouso de cada uma.
+    final insets = scrollInsets.within(screen);
+    lo = scrollLanding(lo, insets);
+    hi = scrollLanding(hi, insets);
     final keys = [key];
     var bottom = height(key);
-    var at = key;
-    var end = false;
-    while (bottom < hi + screen) {
-      final (move, next) = _move(at, 1);
-      if (move != _Move.ok) {
-        end = move == _Move.edge;
-        break;
+    var last = key;
+    var top = 0.0;
+    var first = key;
+    // Desce até [to]; devolve se parou no fim do livro.
+    bool down(double to) {
+      while (bottom < to) {
+        final (move, next) = _move(last, 1);
+        if (move != _Move.ok) return move == _Move.edge;
+        keys.add(next!);
+        bottom += height(next);
+        last = next;
       }
-      keys.add(next!);
-      bottom += height(next);
-      at = next;
+      return false;
     }
-    // A rolagem para no fim do livro: o topo da tela não passa de
-    // `bottom - screen`, e as faixas de cima de [key] entram.
-    if (end) {
-      final floor = math.min(lo, bottom - screen);
-      var top = 0.0;
-      at = key;
-      while (top > floor) {
-        final (move, previous) = _move(at, -1);
-        if (move != _Move.ok) break;
+
+    // Sobe até [to]; devolve se parou no começo do livro.
+    bool up(double to) {
+      while (top > to) {
+        final (move, previous) = _move(first, -1);
+        if (move != _Move.ok) return move == _Move.edge;
         keys.insert(0, previous!);
         top -= height(previous);
-        at = previous;
+        first = previous;
       }
+      return false;
     }
+
+    // Até o pé da tela. A rolagem para no fim do livro: o topo da tela não
+    // passa de `bottom - screen`, e as faixas de cima de [key] entram.
+    final end = down(hi + screen);
+    final floor = end ? math.min(lo, bottom - screen) : lo;
+    // Até o topo da tela (sob o recuo de cima, a faixa de cima). A rolagem
+    // para no começo do livro: o topo da tela é ele, e a tela desce até
+    // `top + screen`.
+    if (up(floor)) down(top + screen);
     return keys;
   }
 

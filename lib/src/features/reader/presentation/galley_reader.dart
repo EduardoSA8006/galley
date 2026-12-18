@@ -33,6 +33,20 @@ import 'package:galley/src/features/reader/presentation/selection/selection_hand
 /// `rtl` books reverse the gestures, transitions, edges and the side-by-side
 /// pair.
 ///
+/// The reader paints edge to edge. In scroll mode it reads
+/// `MediaQuery.paddingOf` (the system bars and display cutouts of an
+/// edge-to-edge app, which is the default on Android 15+): the text scrolls
+/// under the top and bottom insets, but a jump (`goTo`, the table of
+/// contents, a search hit, speech) lands its line just below the top inset,
+/// the reading position is the first line below it, and text under either
+/// inset does not count as on screen. Inside a `SafeArea` the padding is
+/// zero and nothing changes. The top margin of the first chapter is still
+/// measured from the edge. The paged modes ignore the padding: wrap the
+/// reader in a `SafeArea`, or use `GalleyLayout.margins` large enough for
+/// the bars. Do not put app bars that come and go into the reader's
+/// `MediaQuery` padding: the reading position is refined each time they
+/// toggle.
+///
 /// The selection (`GalleyController.selection`) is drawn over the text in
 /// [selectionColor] (default: the one from `DefaultSelectionStyle`, or a
 /// translucent blue). [enableSelection] turns the selection gestures on; when
