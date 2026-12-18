@@ -34,14 +34,19 @@ void main() {
       budget: const Duration(milliseconds: 4),
     );
     expect(r.measured, 400);
-    // Invariante: um lote nunca estoura o orçamento por mais de um
-    // parágrafo. Mede só o layout (soma dos cronômetros por parágrafo): o
-    // lote para quando o relógio de parede passa do orçamento, e a parede
-    // já inclui esse trabalho, então antes do último parágrafo a soma era
-    // menor que o orçamento e o último soma no máximo `maxParagraph`. Vale
-    // sem folga. O lote no relógio de parede (`maxBatch`) inclui GC e
-    // preempção do runner, que não são do layout; asserção nele quebrou no
-    // CI do macOS por 0,9 ms (run 50395533395).
+    // O que esta asserção prova: só que o mecanismo de fatiar de
+    // `measureSliced` para o lote no orçamento (estoura por no máximo um
+    // parágrafo). Ela vale pela construção do laço: o lote para quando o
+    // relógio de parede passa do orçamento, a parede já contém a soma dos
+    // cronômetros por parágrafo, então antes do último parágrafo a soma é
+    // menor que o orçamento. Um layout lento não a reprova; só um laço que
+    // deixa de ceder no orçamento. Não mede o custo do layout, nem é código
+    // do Galley (`measureSliced` usa `dart:ui` direto): quem vigia o custo
+    // é o bench `flutter-layout` (bench-flutter-layout.yml) e o gate de
+    // instruções do bench-pr.yml. O resto do teste é relatório (o `print`
+    // abaixo). A asserção antiga, no lote pela parede com folga de 1 ms,
+    // incluía GC e preempção do runner e quebrou no macOS por 0,9 ms
+    // (run 50395533395).
     expect(
       r.maxBatchWork,
       lessThanOrEqualTo(const Duration(milliseconds: 4) + r.maxParagraph),

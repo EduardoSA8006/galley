@@ -1756,8 +1756,10 @@ Pendências da branch `chore/beta-0.1.0` (spec
   contém essa soma. Mutação local (desfeita): checar o lote contra 4 × o
   orçamento reprovou 3 de 3 no Linux; contra 2 × reprovou 1 de 2, porque em
   debug nesta máquina o maior parágrafo (5–10 ms) já passa do orçamento.
-  Um parágrafo que custa o dobro passa, e é o contrato: estoura por no
-  máximo um parágrafo. Sem retentativa.
+  Um parágrafo que custa o dobro passa: a asserção vale pela construção do
+  laço e só confere o mecanismo de fatiar do exemplo (`measureSliced` usa
+  `dart:ui` direto, sem o Galley); o custo do layout é vigiado pelo bench
+  `flutter-layout` e pelo gate de instruções. Sem retentativa.
   Não feito por falta de dados: vigia com `screencapture` e log do sistema
   (nenhum teste travou no macOS; o teto de 3 min do binding já vale lá) e
   cache do `~/.cocoapods/repos` (só uma queda da CDN em 209). O job
