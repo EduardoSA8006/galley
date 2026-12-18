@@ -2248,3 +2248,93 @@ Ficaram de fora:
 - **Semântica numa largura menor que a palavra** (pré-existente, igual em
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
+
+## Fluidez da rolagem (0.2.4)
+
+### 1ª página cedo (D4)
+
+Investigação do PR 5 (2026-12-18). Teste:
+`test/features/layout/domain/first_page_early_test.dart`, pulado até a
+correção. Capítulo de 1.500 `<p>` de 40 palavras (60.000 palavras), medidor
+falso a 1 µs/caractere no `FakeClock`, passos de 1.000 µs. Hoje falha com
+**1.508 medições** até a 1ª página, para um limite de 10 (2 × 5 parágrafos).
+
+**Medições e tempo por fase até a 1ª página** (sonda temporária, fora do
+commit; "aquecimento" são as medições de largura infinita do `_warmStep`):
+
+| Modo, folha | Medições até a 1ª página (aquec. + fluxo) | Total do capítulo | Relógio falso | Passos de 1 ms |
+|---|---|---|---|---|
+| paginado, folha do UA (`body` com 8 px) | **1.508** (1.500 + 8) | 3.000 | 300 ms | 377 |
+| paginado, `body{margin:0}` | **8** (0 + 8) | 1.500 | 1,6 ms | 2 |
+| paginado, `body{margin:0 1em}` | 1.508 (1.500 + 8) | 3.000 | 300 ms | 377 |
+| paginado, `body{margin:0}` + `<div>` com `margin:0 1em` | 1.508 | 3.000 | 300 ms | 377 |
+| paginado, `body{margin:0}` + `<div>` com `padding-left:1px` | 1.508 | 3.000 | 300 ms | 377 |
+| rolagem, folha do UA | 3.000 (publica no fim); o fluxo passa da 1ª faixa em ≈ 1.506 | 3.000 | 597 ms | 750 |
+| rolagem, `body{margin:0}` | 1.500 (publica no fim); o fluxo passa da 1ª faixa em ≈ 7 | 1.500 | 299 ms | 375 |
+
+Na parede (medidor falso, então só proporção): carga (`_prepare`, o worker
+em processo) 14–42 ms, 150 ms no 1º teste do processo; `_ensureResources`
+0,1–1,5 ms; `_makeFlow` 0,1–6 ms; aquecimento 24–112 ms em 1.501 unidades;
+unidades do fluxo até a 1ª página 1–21 ms em 52 unidades. Nenhuma fase de
+carga mede texto: as 1.500 medições a mais são todas do aquecimento.
+
+Os 35–37% da medição interna (medidor real, `chapterXhtml` do benchmark,
+`body` com a margem do UA) são a mesma passada vista em tempo: o
+aquecimento mede o capítulo inteiro em largura infinita antes do fluxo, e o
+layout real refaz tudo em largura finita.
+
+**Causa** (`block_layout.dart`, em 8dd54175):
+
+- `:277`, construtor do `FlowLayouter`: `_startWarm(wrapper, …, open)` antes
+  de abrir a raiz.
+- `:6207–6215`, `_startWarm`: dispara para qualquer bloco com margem, borda
+  ou padding horizontal positivo (até 1 px de `padding-left`).
+- O motivo é o Ruling r7 em `_keepInside` (`:870`, `:896` `need()` →
+  `_minArea` `:957` → `_contentIntrinsic` `:959`): as margens do bloco são
+  reduzidas se a largura mínima do conteúdo **inteiro** dele não cabe. A
+  geometria da 1ª linha depende do conteúdo do fim do capítulo.
+- O Task 16b fatiou essa passada em unidades (`_warmStep`, `:6226`), mas ela
+  continua inteira antes do 1º bloco: 1.500 medições antes da 1ª página. Na
+  rolagem, soma-se o fluxo sem páginas, que só emite a página única em
+  `_finish` (`:503` → `_emitPage` `:2173`), fatiada em faixas no fim
+  (`_addScroll`, `book_paginator.dart:1569`).
+
+**Prova:** o mesmo capítulo, mudando só a margem do `body`, vai de 1.508
+para 8 medições até a 1ª página (tabela acima). Basta 1 px de padding
+horizontal num `<div>` que envolve o capítulo para voltar a 1.508. No corpus
+`hm/*` (teste de conservação, 36 aberturas de raiz), a redução do r7 na raiz
+disparou **0 vezes**: a passada inteira serve, quase sempre, para concluir
+que nada muda.
+
+**Correção proposta:** layout especulativo com cota inferior.
+
+- Abrir o bloco com as margens sem redução. Medir as larguras intrínsecas
+  aos poucos, à frente do fluxo, e manter uma cota inferior da largura
+  mínima do bloco sobre o prefixo já medido. A cota é monotônica: máximos e
+  somas de contribuições, e a tabela só cresce com as células.
+- Se a cota nunca passa do limiar do r7 (`need > cw − bordas`, ou começo +
+  `need` além da página), a geometria é a mesma de hoje e o custo fica em
+  cerca de 2× as medições da página.
+- Se passa, o capítulo é refeito do zero com a medição antecipada (como
+  hoje). As páginas já publicadas dele saem do índice e da memória (como no
+  `resetChapter` do recolor).
+- **Muda:** o protocolo de larguras intrínsecas do `FlowLayouter` (Task 16b:
+  aquecer antes de abrir → abrir e verificar), um avaliador parcial de
+  intrínsecas sobre o prefixo, aninhado (o `<div>` que envolve tudo exige a
+  cota nas folhas, não só nos filhos da raiz), e um sinal de reinício entre o
+  fluxo e o paginador. No caso raro, uma página publicada é retirada, o que
+  contraria "faixa publicada é final" (D5).
+- **Não muda quebra:** o índice final é igual (oráculo: corpus amplo e testes
+  de layout).
+- **Alternativas que mudam quebra** (decidir o r7 só pelo conteúdo já visto,
+  ou por página): descartadas pelo portão.
+- **Rolagem:** a correção acima tira as 1.500 medições da frente, mas a 1ª
+  faixa continua só no fim do capítulo. Publicar antes exige o corte no "y
+  assentado" da D5.
+
+**Portão: parar.** A correção reestrutura o `FlowLayouter`: troca o protocolo
+de intrínsecas do Task 16b por especulação com reinício, e abre a retirada de
+páginas publicadas. Correções locais (só fluxo ou só paginador, sem
+especulação) mudam quebra. Com "parar", a Task 5.2 não roda, o PR 5 sai com
+este entregável, e o PR 6 pula as Tasks 6.3 e 6.4 (a meta 2 vale só para
+capítulos até ~15.000 palavras).
