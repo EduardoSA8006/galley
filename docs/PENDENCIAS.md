@@ -2332,12 +2332,29 @@ que nada muda.
   faixa continua só no fim do capítulo. Publicar antes exige o corte no "y
   assentado" da D5.
 
+**Como recriar a sonda** (não ficou no repositório): um `TextMeasurer` que
+conta à parte as medições de largura infinita (as do aquecimento, feitas com
+`_warm != null`) e as finitas (o fluxo); e cronômetros em volta de
+`_prepare`, `_ensureResources` e `_makeFlow` em `_load`, e de `flow.unit()`
+em `_runUnits`, separados pelo `_warm` antes da unidade.
+
+**Melhoria à parte (medida do revisor):** aquecer na largura final em vez
+de `double.infinity` (`block_layout.dart:6422,6431`) e reaproveitar o
+`MeasuredParagraph` no fluxo (`min/maxIntrinsicWidth` não dependem da
+largura) baixa o total de ~3.000 para ~1.500 medições. Não adianta a 1ª
+página: ela continua atrás das 1.500 medições do aquecimento.
+
 **Portão: parar.** A correção reestrutura o `FlowLayouter`: troca o protocolo
 de intrínsecas do Task 16b por especulação com reinício, e abre a retirada de
 páginas publicadas. Correções locais (só fluxo ou só paginador, sem
 especulação) mudam quebra. Com "parar", a Task 5.2 não roda, o PR 5 sai com
 este entregável, e o PR 6 pula as Tasks 6.3 e 6.4 (a meta 2 vale só para
 capítulos até ~15.000 palavras).
+
+**Decisão:** Portão = parar (2026-12-18). Correção (montagem especulativa com
+reinício quando a regra r7 dispara) é projeto próprio na 0.3.0, com spec. O
+PR 6 da 0.2.4 sai sem faixas parciais (Tasks 6.3/6.4 puladas); a meta de
+fronteira vale para capítulos até ~15.000 palavras.
 
 ## Eventos novos do leitor (0.3.0)
 
