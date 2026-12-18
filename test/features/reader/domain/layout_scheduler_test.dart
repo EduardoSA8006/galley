@@ -316,6 +316,33 @@ void main() {
       expect(rig.scheduler.maxSliceMicros, greaterThanOrEqualTo(6000));
     });
 
+    test('o trecho em andamento quando o corpo termina conta: a última '
+        'continuação síncrona além do orçamento', () async {
+      rig = await Rig.open(lines: 20);
+      rig.scheduler.addUrgentWork((_) async {
+        await Future<void>.value();
+        // Roda na continuação final: o corpo termina dentro dela.
+        rig.clock.advance(6000);
+        return false;
+      });
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.pump();
+      expect(rig.scheduler.sliceOverruns, 1);
+      expect(rig.scheduler.maxSliceMicros, greaterThanOrEqualTo(6000));
+    });
+
+    test(
+      'a 1ª fatia urgente (abertura do capítulo) conta o layout dela',
+      () async {
+        rig = await Rig.open();
+        rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+        await rig.driver.urgentUpTo(1);
+        final measured = rig.driver.urgentMicros.single;
+        expect(measured, greaterThan(0));
+        expect(rig.scheduler.maxSliceMicros, measured);
+      },
+    );
+
     test('a espera pelo worker não conta', () async {
       rig = await Rig.open();
       final hold = Completer<void>();

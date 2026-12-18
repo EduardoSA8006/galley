@@ -255,8 +255,11 @@ final class LayoutScheduler {
     try {
       return await zone.run(() => body(() => budget - meter.elapsed));
     } finally {
+      // `elapsed`, não `spent`: o corpo pode terminar dentro de um
+      // callback ainda medido (a continuação final roda síncrona sob o
+      // `measure`), e o trecho em andamento ainda não entrou em `spent`.
+      final spent = meter.elapsed;
       meter.open = false;
-      final spent = meter.spent;
       if (spent > _maxSliceMicros) _maxSliceMicros = spent;
       if (spent > budget) _sliceOverruns++;
     }
