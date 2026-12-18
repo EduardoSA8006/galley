@@ -2268,9 +2268,23 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   desenho.
 - Task 1.3: `_stepReady` mantido só no paginado; na rolagem o rearme adianta
   o capítulo seguinte. Reavaliar no PR 6 (ChapterDemand).
+- Task 2.2: fase 3 da fatia urgente usa `step` (não `retarget`) na rolagem
+  até o PR 6.
 - Atraso de ~3 quadros por faixa que sobra (medido no PR 1: pior atraso
-  da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): a página
-  da faixa nova ainda chega com defasagem. Atacar na agenda da rolagem (PR 2).
+  da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): resolvido
+  no PR 2 dentro do capítulo (pior atraso 0 ms a 5.000 e 8.000 px/s).
+- PR 2 (agenda da rolagem): o resto do livro continua no ocioso, faminto
+  com animações; com o app oculto e sem callback de quadro, a faixa de
+  fundo roda por `Timer`, como a ociosa.
+- O salto da repaginação não para a inércia do arremesso (achado da Task
+  2.5).
+- Fronteira de capítulo a 5.000–8.000 px/s ainda com 2–4 quadros de faixa
+  vazia (PR 2: 5 de 92 e 10 de 130 nas medianas, antes 15 e 30): PR 6.
+- Task 2.1 (faixa de fundo do `FrameDriver`): com o app oculto e nenhum
+  callback de quadro pendente, o fundo roda por `Timer` (como a ociosa),
+  sem quadros. É trabalho de CPU com o app fora da tela, em fatias de
+  ≤ 4 ms uma depois da outra; reavaliar se a medição de bateria mostrar
+  custo (ex.: pausar o fundo com o app oculto).
 
 ### 1ª página cedo (D4)
 

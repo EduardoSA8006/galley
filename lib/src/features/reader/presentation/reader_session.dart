@@ -31,6 +31,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart'
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
@@ -360,6 +361,18 @@ final class ReaderSession {
   List<PageKey> _previousView = const [];
   List<PageKey> _nextView = const [];
 
+  /// Rolagem: a janela informada pela vista ([focusScroll],
+  /// [updateScrollWindow]); volta ao repouso num pedido novo ([turn],
+  /// [request]) e numa repaginação ([beginReconfigure], [reconfigured]).
+  ScrollWindow _window = kRestingWindow;
+
+  /// Rolagem: as faixas da janela, já com o teto de [kMaxMountedStrips]:
+  /// as à frente (no sentido do movimento, da mais perto para a mais
+  /// longe) e a de trás. `_previousView`/`_nextView` continuam as ±1 (o
+  /// paginado e o `urgeNeighbor`).
+  List<PageKey> _scrollAhead = const [];
+  PageKey? _scrollBehind;
+
   /// A vizinha que um arrasto começou a trazer para a tela, montada como
   /// urgente enquanto [_current] é a página de onde ele partiu
   /// ([urgeNeighbor]). Caduca num pedido novo ([turn], [request]), numa
@@ -404,10 +417,13 @@ final class ReaderSession {
   /// Último foco pedido ao agendador (não repete o mesmo).
   DocumentPosition? _focusTarget;
   List<int> _focusWant = const [];
+  List<int> _focusAhead = const [];
 
   /// Última montagem pedida à loja (não repete a mesma).
   List<PageKey> _mountCurrent = const [];
   List<PageKey> _mountNeighbors = const [];
+  List<PageKey> _mountWindow = const [];
+  Set<PageKey> _mountFar = const {};
 
   List<(PageKey, ui.Rect)> _geometry = const [];
   final _Ping _geometryChanges = _Ping();
@@ -453,8 +469,23 @@ final class ReaderSession {
 
   /// As páginas montadas para a tela: vista anterior, atual e seguinte (as
   /// que já existem), em ordem de leitura.
-  List<PageKey> get mountedPages =>
-      List.unmodifiable([..._previousView, ..._view, ..._nextView]);
+  List<PageKey> get mountedPages {
+    if (_paginator.config.mode != ReadingMode.scroll) {
+      return List.unmodifiable([..._previousView, ..._view, ..._nextView]);
+    }
+    // Rolagem: a janela em volta da vista, em ordem de leitura.
+    return List.unmodifiable(
+      _window.direction >= 0
+          ? [?_scrollBehind, ..._view, ..._scrollAhead]
+          : [..._scrollAhead.reversed, ..._view, ?_scrollBehind],
+    );
+  }
+
+  /// Rolagem: as faixas da janela, em ordem de prioridade (as à frente,
+  /// da mais perto para a mais longe, e depois a de trás).
+  @visibleForTesting
+  List<PageKey> get scrollWindowPages =>
+      List.unmodifiable([..._scrollAhead, ?_scrollBehind]);
 
   /// A última geometria registrada pelas vistas (página → retângulo na
   /// área do leitor).
@@ -489,8 +520,10 @@ final class ReaderSession {
       cancelPendingLink();
       _userMoves++;
     }
-    // Pedido novo: a vizinha puxada não disputa com o destino dele.
+    // Pedido novo: a vizinha puxada não disputa com o destino dele, e a
+    // janela da rolagem volta ao repouso.
     _urged = null;
+    _window = kRestingWindow;
     final completer = Completer<bool>();
     final request = _request;
     if (request != null) {
@@ -542,6 +575,7 @@ final class ReaderSession {
   Future<bool> request(DocumentPosition position, PageChangeOrigin origin) {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
     _urged = null;
+    _window = kRestingWindow;
     final completer = Completer<bool>();
     _request?.complete(false);
     _request = _Request(_withHref(position), 0, origin)..waiters.add(completer);
@@ -606,12 +640,17 @@ final class ReaderSession {
   /// [moved] (a rolagem do usuário), um topo novo é um movimento para o
   /// próximo [viewSettled]; sem ele (salto, relayout), só refina a âncora —
   /// uma âncora já assentada continua assentada.
+  ///
+  /// [window] é a janela pela velocidade ([scrollWindowFor]): em movimento,
+  /// as faixas dela são montadas em fatias urgentes à frente, na ordem de
+  /// prioridade; em repouso, as ±1 no fundo.
   void focusScroll(
     DocumentPosition top,
     List<PageKey> visible, {
     required PageChangeOrigin origin,
     required bool moved,
     PageKey? current,
+    ScrollWindow window = kRestingWindow,
   }) {
     if (_disposed || _paused || _status is! ReaderReady) return;
     if (moved) _userMoves++;
@@ -639,13 +678,34 @@ final class ReaderSession {
     _anchor = anchor;
     _scrollTop = _anchor;
     _view = keys;
+    _window = window;
     _refreshNeighbors();
     _mount();
-    _focus(_anchor, _wantOf(mountedPages));
+    _focusMounted();
     if (previous == null || !_samePage(previous, shown)) {
       _emitPageChanged(origin);
     }
     _publish();
+  }
+
+  /// Rolagem: só a janela mudou ([window]: `N` mudou de degrau, o sentido
+  /// inverteu, ou o leitor parou). Refaz a janela, a montagem e o foco; não
+  /// mexe na âncora, nos movimentos do usuário ([userMoves]) nem emite
+  /// `PageChanged`. Ignorado com um pedido esperando (ele manda na
+  /// montagem e volta a janela ao repouso) ou fora da rolagem.
+  void updateScrollWindow(ScrollWindow window) {
+    if (_disposed ||
+        _paused ||
+        _status is! ReaderReady ||
+        _request != null ||
+        _paginator.config.mode != ReadingMode.scroll ||
+        window == _window) {
+      return;
+    }
+    _window = window;
+    _refreshNeighbors();
+    _mount();
+    _focusMounted();
   }
 
   /// Rolagem: a área segura que a vista recebe do `MediaQuery` (#88). O
@@ -1694,6 +1754,13 @@ final class ReaderSession {
     if (_disposed) return;
     _paused = true;
     _urged = null;
+    // A janela da rolagem volta ao repouso: as faixas além de ±1 saem
+    // (o índice ainda é o antigo: as ±1 são as da tela).
+    if (_window != kRestingWindow) {
+      _window = kRestingWindow;
+      _refreshNeighbors();
+      _mount();
+    }
     // Os fragmentos são do estilo antigo (e as épocas, descartadas).
     _noteGeneration++;
     _forgetNotes();
@@ -1714,6 +1781,7 @@ final class ReaderSession {
     _paused = false;
     _generation = generation;
     _pages.layoutGeneration = generation;
+    _window = kRestingWindow;
     _focusTarget = null;
     final request = _request;
     if (request == null) {
@@ -1790,7 +1858,7 @@ final class ReaderSession {
     if (request == null) {
       if (_status is ReaderReady) {
         _mount();
-        _focus(_anchor, _wantOf(mountedPages));
+        _focusMounted();
       }
       return;
     }
@@ -1804,7 +1872,8 @@ final class ReaderSession {
         request.complete(false);
         _empty = true;
         _current = null;
-        _view = _previousView = _nextView = const [];
+        _view = _previousView = _nextView = _scrollAhead = const [];
+        _scrollBehind = null;
         _anchor = _withHref(request.base ?? _anchor);
         _status = const ReaderReady();
         _stopRepaginating();
@@ -1845,7 +1914,7 @@ final class ReaderSession {
       request.complete(false);
       _stopRepaginating();
       _mount();
-      _focus(_anchor, _wantOf(mountedPages));
+      _focusMounted();
       return;
     }
     var view = _viewKeys(key);
@@ -1916,7 +1985,7 @@ final class ReaderSession {
     _stopRepaginating();
     _refreshNeighbors();
     _mount();
-    _focus(_anchor, _wantOf(mountedPages));
+    _focusMounted();
     // Um pedido com origem que atravessa uma repaginação pode cair em
     // (capítulo, local) igual ao antigo e ser outra página: a geração conta.
     final changed =
@@ -2183,6 +2252,37 @@ final class ReaderSession {
     _nextView = next.$1 == _Move.ok
         ? (_viewKeys(next.$2!) ?? [next.$2!])
         : const [];
+    _refreshScrollWindow(current);
+  }
+
+  /// Rolagem: as faixas da janela [_window] em volta da vista (uma faixa é
+  /// uma vista), com o teto de [kMaxMountedStrips].
+  void _refreshScrollWindow(PageKey current) {
+    _scrollAhead = const [];
+    _scrollBehind = null;
+    if (_paginator.config.mode != ReadingMode.scroll) return;
+    final first = _view.isEmpty ? current : _view.first;
+    final last = _view.isEmpty ? current : _view.last;
+    final step = _window.direction < 0 ? -1 : 1;
+    final ahead = <PageKey>[];
+    var from = step > 0 ? last : first;
+    for (var i = 0; i < _window.ahead; i++) {
+      final (move, key) = _move(from, step);
+      if (move != _Move.ok) break;
+      ahead.add(key!);
+      from = key;
+    }
+    PageKey? behind;
+    if (_window.behind > 0) {
+      final (move, key) = _move(step > 0 ? first : last, -step);
+      if (move == _Move.ok) behind = key;
+    }
+    final capped = capStrips(math.max(_view.length, 1), ahead, behind);
+    _scrollAhead = List.unmodifiable([
+      for (final k in capped)
+        if (k != behind) k,
+    ]);
+    _scrollBehind = behind != null && capped.contains(behind) ? behind : null;
   }
 
   // ------------------------------------------------------------ apoio
@@ -2236,16 +2336,37 @@ final class ReaderSession {
     return p.withHref(_hrefs[i]);
   }
 
-  void _focus(DocumentPosition target, List<int> want) {
+  void _focus(
+    DocumentPosition target,
+    List<int> want, {
+    List<int> ahead = const [],
+  }) {
     if (_focusTarget == target &&
         _focusTarget?.href == target.href &&
-        _sameList(_focusWant, want)) {
+        _sameList(_focusWant, want) &&
+        _sameList(_focusAhead, ahead)) {
       return;
     }
     _focusTarget = target;
     _focusWant = want;
-    _scheduler.focus(target, wantPages: want);
+    _focusAhead = ahead;
+    _scheduler.focus(target, wantPages: want, aheadPages: ahead);
   }
+
+  /// Foco na âncora com as páginas montadas. Rolagem em movimento: pede a
+  /// vista e a janela como `aheadPages` (depois do alvo, na ordem de
+  /// prioridade); em repouso (e no paginado), a vista e as ±1, como antes.
+  void _focusMounted() {
+    if (_scrollMoving) {
+      _focus(_anchor, _wantOf(_view), ahead: _wantOf(scrollWindowPages));
+    } else {
+      _focus(_anchor, _wantOf(mountedPages));
+    }
+  }
+
+  /// Rolagem em movimento (a janela não é a de repouso).
+  bool get _scrollMoving =>
+      _window.direction != 0 && _paginator.config.mode == ReadingMode.scroll;
 
   /// Monta na loja a vista na tela (e [target], a pedida) como atuais e as
   /// vizinhas da tela.
@@ -2267,19 +2388,48 @@ final class ReaderSession {
               (_previousView.contains(k) || _nextView.contains(k)))
             k,
     ];
+    // Rolagem: em movimento, a janela (urgente, na ordem de prioridade;
+    // as além de ±1 fora da barreira de tema); em repouso, as ±1 como
+    // vizinhas (no fundo). Paginado: a vista anterior e a seguinte.
+    final scroll = _paginator.config.mode == ReadingMode.scroll;
+    final moving = _scrollMoving;
+    bool free(PageKey k) => !current.contains(k) && !pulled.contains(k);
+    final window = [
+      if (moving)
+        for (final k in scrollWindowPages)
+          if (free(k)) k,
+    ];
+    final near = {?_scrollAhead.firstOrNull, ?_scrollBehind};
+    final far = {
+      for (final k in window)
+        if (!near.contains(k)) k,
+    };
     final neighbors = [
-      for (final k in [..._previousView, ..._nextView])
-        if (!current.contains(k) && !pulled.contains(k)) k,
+      for (final k
+          in scroll
+              ? (moving ? const <PageKey>[] : scrollWindowPages)
+              : [..._previousView, ..._nextView])
+        if (free(k)) k,
     ];
     if (_sameList(current, _mountCurrent) &&
         _sameList(neighbors, _mountNeighbors) &&
-        _sameList(pulled, _mountUrged)) {
+        _sameList(pulled, _mountUrged) &&
+        _sameList(window, _mountWindow) &&
+        _sameList(far.toList(), _mountFar.toList())) {
       return;
     }
     _mountCurrent = current;
     _mountNeighbors = neighbors;
     _mountUrged = pulled;
-    _pages.mount(current, neighbors, urgentNeighbors: pulled);
+    _mountWindow = window;
+    _mountFar = far;
+    _pages.mount(
+      current,
+      neighbors,
+      urgentNeighbors: pulled,
+      window: window,
+      farWindow: far,
+    );
   }
 
   void _startRepaginating() {

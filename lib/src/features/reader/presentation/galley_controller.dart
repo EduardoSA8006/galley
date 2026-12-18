@@ -695,6 +695,7 @@ class GalleyController extends ChangeNotifier
         direction: book.spine.direction,
         bookLanguage: book.metadata.language,
         paginator: paginator,
+        scheduler: scheduler,
         layoutChanges: scheduler.changes,
       ),
     );

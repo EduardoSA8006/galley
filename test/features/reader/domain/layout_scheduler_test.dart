@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
@@ -12,6 +13,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/estimate_job.dart';
 import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
+import '../../../support/layout_fixture.dart' show wordsForLines;
 import '../../../support/scheduler_rig.dart';
 
 void main() {
@@ -189,7 +191,8 @@ void main() {
   });
 
   // Guarda: na rolagem, a página é o capítulo inteiro, e o rearme do step é
-  // o que adianta o capítulo seguinte sem o ocioso. Fica até o PR 6.
+  // o que adianta o capítulo seguinte sem o ocioso. Com o alvo pronto, a
+  // fase 3 ainda chama `step` (não `retarget`) na rolagem. Fica até o PR 6.
   test('_stepReady, guarda da rolagem: focus na mesma página ainda rearma o '
       'step', () async {
     rig = await Rig.open(
@@ -441,6 +444,201 @@ void main() {
     for (final p in before) {
       expect(after, contains(same(p)));
     }
+  });
+
+  test('janela pendente com o alvo pronto: nenhuma fatia urgente chama '
+      'step', () async {
+    rig = await Rig.open(chapters: 6);
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.untilTargetReady();
+    final last = rig.paginator.index.length - 1;
+    final ahead = [last, last - 1]; // longe do alvo
+    expect(rig.paginator.pageIfReady(last), isNull, reason: 'fora da memória');
+    rig.scheduler.focus(rig.paginator.positionOf(1), aheadPages: ahead);
+    final pages = rig.paginator.index.length;
+    while (rig.driver.hasUrgent) {
+      await rig.driver.urgentUpTo(1);
+      if (!rig.paginator.complete) expect(rig.paginator.index.length, pages);
+    }
+    expect(rig.scheduler.heldPages.length, 1 + ahead.length); // alvo + janela
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue); // controle
+  });
+
+  test('10 viradas com o livro completo: memory.current acompanha o '
+      'alvo', () async {
+    rig = await Rig.open(); // kRigConfig: paginado
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    for (var i = 1; i <= 10; i++) {
+      final target = rig.paginator.positionOf(i * 3);
+      rig.scheduler.focus(target, wantPages: [i * 3]);
+      await rig.untilTargetReady();
+      expect(rig.paginator.memory.current, i * 3, reason: 'virada $i');
+    }
+  });
+
+  test('rolagem, capítulo de 2.500 parágrafos: memory.current acompanha 10 '
+      'focos distantes', () async {
+    rig = await Rig.open(
+      chapters: 3,
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+      body: (spine) => spine == 1
+          ? [for (var k = 0; k < 2500; k++) '<p>parágrafo $k</p>'].join()
+          : '<p>${wordsForLines(20)}</p>',
+    );
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    final tree = (await rig.source.chapter(1)).document.tree;
+    final texts = [
+      for (var n = 0; n < tree.nodeCount; n++)
+        if (tree.kindOf(n) == NodeKind.text) n,
+    ];
+    expect(texts.length, greaterThanOrEqualTo(2500));
+    for (var i = 1; i <= 10; i++) {
+      // Focos distantes no capítulo longo, alternando com o curto (na
+      // rolagem a página é o capítulo: alternar é o que muda a página).
+      final target = i.isEven
+          ? const DocumentPosition(0, 0, 0)
+          : DocumentPosition(1, texts[(i * 20 * 12) % texts.length], 0);
+      rig.scheduler.focus(target, wantPages: [rig.paginator.pageOf(target)!]);
+      await rig.untilTargetReady();
+      expect(
+        rig.paginator.memory.current,
+        rig.paginator.pageOf(target),
+        reason: 'foco $i',
+      );
+    }
+  });
+
+  test('ordem da fatia: vista, pintura dela, depois a janela', () async {
+    final log = <String>[];
+    rig = await Rig.open();
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0), aheadPages: [1, 2]);
+    rig.scheduler
+      ..addUrgentWork((_) async {
+        log.add('vista');
+        return false;
+      })
+      ..addUrgentWork((_) async {
+        log.add('janela');
+        return false;
+      }, ahead: true);
+    await rig.untilTargetReady();
+    await rig.driver.urgentOnly();
+    expect(log, ['vista', 'janela']);
+  });
+
+  // No arremesso, o relatório da rolagem (um callback pós-quadro, como a
+  // fatia urgente) refoca o agendador a cada quadro, enquanto a fatia
+  // espera: a geração muda no meio dela. Com o livro completo, a janela à
+  // frente ainda tem a vez (antes, o foco novo zerava o `_stepReady` e a
+  // fase 4 da fatia era descartada como velha, quadro após quadro).
+  test('rolagem com o livro completo: o focus de cada quadro, no meio da '
+      'fatia, não tira a vez da janela à frente', () async {
+    rig = await Rig.open(
+      chapters: 2,
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+      body: (spine) => '<p>${wordsForLines(400)}</p>',
+    );
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    expect(rig.paginator.index.pageCountOf(0), greaterThan(5));
+    const view = 2;
+    final p = rig.paginator.positionOf(view);
+    var moves = 0;
+    void report() => rig.scheduler.focus(
+      DocumentPosition(p.spineIndex, p.node, p.offset + moves++),
+      wantPages: const [view],
+      aheadPages: const [view + 1, view + 2, view + 3],
+    );
+    report();
+    var ahead = 0;
+    rig.scheduler
+      // A pintura da vista em andamento; o relatório do quadro chega
+      // durante a espera dela.
+      ..addUrgentWork((_) async {
+        await Future<void>.delayed(Duration.zero);
+        report();
+        return true;
+      })
+      ..addUrgentWork((_) async {
+        ahead++;
+        return true;
+      }, ahead: true);
+    await rig.driver.urgentUpTo(6);
+    expect(moves, greaterThan(5), reason: 'controle: o foco andou');
+    expect(ahead, greaterThan(0));
+    expect(rig.scheduler.heldPages, hasLength(4));
+  });
+
+  // Ordem com o foco trocando no meio da fatia: a pintura da vista do foco
+  // novo (fase 2) antes da janela dele (fase 4), na mesma fatia.
+  test('rolagem com o livro completo: foco novo no meio da fatia pinta a '
+      'vista nova antes da janela', () async {
+    rig = await Rig.open(
+      chapters: 2,
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+      body: (spine) => '<p>${wordsForLines(400)}</p>',
+    );
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    void focusAt(int view) => rig.scheduler.focus(
+      rig.paginator.positionOf(view),
+      wantPages: [view],
+      aheadPages: [view + 1, view + 2],
+    );
+    focusAt(2);
+    await rig.driver.urgentOnly();
+    final log = <String>[];
+    var moved = false;
+    rig.scheduler
+      ..addUrgentWork((_) async {
+        log.add('vista');
+        if (moved) return false;
+        moved = true;
+        // O relatório do quadro chega durante a espera da pintura, e a
+        // vista nova ainda tem o que pintar.
+        await Future<void>.delayed(Duration.zero);
+        focusAt(3);
+        return true;
+      })
+      ..addUrgentWork((_) async {
+        log.add('janela');
+        return false;
+      }, ahead: true);
+    await rig.driver.urgentUpTo(1);
+    expect(moved, isTrue, reason: 'controle: o foco trocou na fatia');
+    expect(log, ['vista', 'vista', 'janela']);
+  });
+
+  test('addBackgroundWork roda só em fatias de fundo', () async {
+    rig = await Rig.open();
+    var runs = 0;
+    rig.scheduler.addBackgroundWork((_) async {
+      runs++;
+      return runs < 3;
+    });
+    await rig.driver.urgentOnly();
+    expect(runs, 0);
+    await rig.driver.drain();
+    expect(runs, 3);
+    expect(rig.driver.backgroundSlices, greaterThanOrEqualTo(3));
   });
 
   group('fatias fora do orçamento', () {

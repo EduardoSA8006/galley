@@ -9,6 +9,7 @@ import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
+import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
@@ -31,6 +32,7 @@ final class ReaderEngineParts {
     required this.direction,
     required this.bookLanguage,
     required this.paginator,
+    this.scheduler,
     this.configOf,
     this.layoutChanges = const Stream.empty(),
   });
@@ -69,6 +71,9 @@ final class ReaderEngineParts {
   /// Emite quando o índice cresce ou a estimativa muda (as mudanças do
   /// agendador).
   final Stream<void> layoutChanges;
+
+  /// O agendador de layout (testes: o custo das fatias por quadro).
+  final LayoutScheduler? scheduler;
 }
 
 /// Fachada do motor do leitor para os widgets.
@@ -137,6 +142,10 @@ final class ReaderEngine extends ChangeNotifier {
   /// das faixas).
   @internal
   BookPaginator? get paginator => _parts?.paginator;
+
+  /// O agendador de layout do livro aberto (testes: o custo das fatias).
+  @visibleForTesting
+  LayoutScheduler? get scheduler => _parts?.scheduler;
 
   /// Emite quando o índice do livro aberto cresce ou a estimativa muda
   /// (vazio sem livro).

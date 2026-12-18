@@ -5,13 +5,11 @@
 // quadros no relógio falso, o worker no tempo real.
 //
 // Meta: **0 quadros com faixa visível sem snapshot** (o `paint` só desenha o
-// fundo) e nenhuma área visível sem faixa (capítulo ainda estimado). Hoje
-// falha (medição em `.superpowers/fluidez/medicao-interna.md`): o
-// `preparePage` da fatia urgente é descartado a cada quadro porque o
-// relatório da rolagem refoca o agendador no meio dele; a faixa só monta
-// depois de entrar na tela; e a fronteira espera o capítulo inteiro. Fica
-// fora da execução padrão até a correção. Para rodar:
-// `GALLEY_FLUIDEZ=1 flutter test --tags timing <este arquivo>` (o
+// fundo) e nenhuma área visível sem faixa (capítulo ainda estimado). Os
+// casos "longo" (capítulo já posto) valem desde o PR 2: a vista mede a
+// velocidade e a sessão monta a janela à frente. Os "fronteira" (capítulo
+// ainda não posto) ficam fora até o PR 6 (demanda de capítulo); para
+// rodá-los: `GALLEY_FLUIDEZ=1 flutter test --tags timing <este arquivo>` (o
 // relatório de cada caso sai no stdout, na linha `fluidez:`). A tag `timing`
 // tira o arquivo da execução padrão (roda em job próprio no CI).
 @Tags(['timing'])
@@ -20,14 +18,19 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart'
-    show readerEngineOf;
+    show debugGalleyController, readerEngineOf;
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart'
+    show ParagraphSpec;
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
     show PageKey;
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/reader_fixture.dart';
@@ -46,6 +49,11 @@ final class _Report {
 
   /// Quadros com alguma faixa visível sem snapshot (só o fundo).
   int blankStripFrames = 0;
+
+  /// Quadros com alguma faixa visível pintada só com o fundo. Enquanto o
+  /// `paint` só tem tinta e fundo (até a Task 4.1 separar o esqueleto), é
+  /// o mesmo que [blankStripFrames].
+  int get backgroundFrames => blankStripFrames;
 
   /// Quadros com parte da tela sem faixa nenhuma (capítulo estimado).
   int uncoveredFrames = 0;
@@ -82,6 +90,7 @@ final class _Report {
   String toString() =>
       'quadros=$frames percurso=${travel.round()}px '
       'quadros-faixa-vazia=$blankStripFrames '
+      'quadros-fundo=$backgroundFrames '
       'quadros-sem-faixa=$uncoveredFrames '
       'maior-vazio=${maxBlankPx.round()}px '
       'faixas-novas=$newStrips pintadas-atrasadas=$paintedLate '
@@ -92,20 +101,34 @@ final class _Report {
 }
 
 final class _Rig {
-  _Rig(this.tester, this.controller);
-
   final WidgetTester tester;
   final GalleyController controller;
 
+  _Rig._(this.tester, this.controller, this.frame);
+
+  /// O intervalo entre quadros (16 ms a 60 Hz, 8 ms a 120 Hz).
+  final Duration frame;
+
+  /// Abre o livro de [paragraphs] parágrafos por capítulo. Sem [idle], uma
+  /// animação do app ao lado (o ocioso não anda). [refreshRate]: a taxa da
+  /// tela (e o passo dos quadros); [controller]: um controller próprio (ex.:
+  /// com uma fábrica de pintura mais cara).
   static Future<_Rig> open(
     WidgetTester tester, {
     required List<int> paragraphs,
     required bool idle,
+    double refreshRate = 60,
+    GalleyController? controller,
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    if (refreshRate != 60) {
+      tester.view.display.refreshRate = refreshRate;
+      addTearDown(tester.view.display.resetRefreshRate);
+    }
+    final frame = Duration(microseconds: (1e6 / refreshRate).floor());
     final names = ['Um', 'Dois', 'Três', 'Quatro', 'Cinco', 'Seis'];
     final book = (await tester.runAsync(
       () => readerBook(
@@ -114,14 +137,14 @@ final class _Rig {
       ),
     ))!;
     addTearDown(() => tester.runAsync(book.close));
-    final controller = GalleyController()
+    final c = (controller ?? GalleyController())
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
         child: Stack(
           children: [
-            GalleyReader(controller: controller),
+            GalleyReader(controller: c),
             // Sem ocioso (o livro só é posto até onde a vista pede): a
             // fronteira de capítulo logo depois de abrir.
             if (!idle) const _Spinner(),
@@ -129,12 +152,12 @@ final class _Rig {
         ),
       ),
     );
-    final rig = _Rig(tester, controller);
-    unawaited(controller.open(book));
-    for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
+    final rig = _Rig._(tester, c, frame);
+    unawaited(c.open(book));
+    for (var i = 0; i < 800 && c.value.status is! ReaderReady; i++) {
       await rig.frames(1);
     }
-    expect(controller.value.status, isA<ReaderReady>());
+    expect(c.value.status, isA<ReaderReady>());
     return rig;
   }
 
@@ -144,7 +167,7 @@ final class _Rig {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 5)),
       );
-      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(frame);
     }
   }
 
@@ -264,35 +287,86 @@ final class _Rig {
 }
 
 void main() {
-  final skip = Platform.environment['GALLEY_FLUIDEZ'] == null
-      ? 'esperado falhar até a correção da fluidez da rolagem '
-            '(perf/fluidez-medicao); rode com GALLEY_FLUIDEZ=1'
+  // Os "fronteira" dependem da demanda de capítulo (PR 6).
+  final skipBorder = Platform.environment['GALLEY_FLUIDEZ'] == null
+      ? 'esperado falhar até o PR 6 (demanda de capítulo); rode com '
+            'GALLEY_FLUIDEZ=1'
       : null;
+
+  /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s.
+  Future<_Report> long(
+    WidgetTester tester,
+    double speed, {
+    String label = '',
+    double refreshRate = 60,
+    GalleyController? controller,
+    int? maxSliceMicros,
+  }) async {
+    final r = await _Rig.open(
+      tester,
+      paragraphs: const [20, 400, 20],
+      idle: true,
+      refreshRate: refreshRate,
+      controller: controller,
+    );
+    final paginator = readerEngineOf(r.controller).paginator!;
+    // O livro inteiro posto (o ocioso anda sem quadro pedido).
+    await r.settle(() => paginator.complete);
+    expect(paginator.complete, isTrue);
+    await r.goTo(const DocumentPosition(1, 0, 0));
+    final scheduler = readerEngineOf(r.controller).scheduler!
+      ..debugResetSliceStats();
+    final report = await r.fling(speed);
+    // ignore: avoid_print
+    print(
+      'fluidez: longo ${speed.round()} px/s$label: $report '
+      'maior-fatia=${scheduler.maxSliceMicros}µs',
+    );
+    expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+    expect(report.backgroundFrames, 0, reason: '$report');
+    expect(report.blankStripFrames, 0, reason: '$report');
+    expect(report.uncoveredFrames, 0, reason: '$report');
+    expect(report.maxMounted, lessThanOrEqualTo(8), reason: '$report');
+    if (maxSliceMicros != null) {
+      expect(
+        scheduler.maxSliceMicros,
+        lessThanOrEqualTo(maxSliceMicros),
+        reason: 'a maior fatia do arremesso',
+      );
+    }
+    await r.close();
+    return report;
+  }
 
   group('arremesso na rolagem contínua: nenhuma faixa vazia', () {
     for (final speed in const [2000.0, 5000.0, 8000.0]) {
-      testWidgets('capítulo longo, já posto, a ${speed.round()} px/s', (
-        tester,
-      ) async {
-        final r = await _Rig.open(
-          tester,
-          paragraphs: const [20, 400, 20],
-          idle: true,
-        );
-        final paginator = readerEngineOf(r.controller).paginator!;
-        // O livro inteiro posto (o ocioso anda sem quadro pedido).
-        await r.settle(() => paginator.complete);
-        expect(paginator.complete, isTrue);
-        await r.goTo(const DocumentPosition(1, 0, 0));
-        final report = await r.fling(speed);
-        // ignore: avoid_print
-        print('fluidez: longo ${speed.round()} px/s: $report');
-        expect(report.travel, greaterThan(_h), reason: 'controle: $report');
-        expect(report.blankStripFrames, 0, reason: '$report');
-        expect(report.uncoveredFrames, 0, reason: '$report');
-        await r.close();
-      });
+      testWidgets(
+        'capítulo longo, já posto, a ${speed.round()} px/s',
+        (tester) => long(tester, speed),
+      );
+    }
 
+    testWidgets(
+      'capítulo longo a 8.000 px/s, 120 Hz',
+      (tester) => long(tester, 8000, label: ' a 120 Hz', refreshRate: 120),
+    );
+
+    testWidgets(
+      'capítulo longo a 8.000 px/s, montagem 5× mais cara',
+      (tester) => long(
+        tester,
+        8000,
+        label: ' com montagem 5×',
+        controller: debugGalleyController(paintFactory: _SlowPaintFactory(5)),
+        // A montagem cara não estoura o quadro: a fatia é cortada no
+        // orçamento (medido: ~3,7 ms; 8 ms é o teto da spec).
+        maxSliceMicros: 8000,
+      ),
+    );
+  });
+
+  group('arremesso na rolagem contínua: fronteira de capítulo', () {
+    for (final speed in const [2000.0, 5000.0, 8000.0]) {
       testWidgets('cruzando a fronteira de capítulo logo depois de abrir, a '
           '${speed.round()} px/s', (tester) async {
         final r = await _Rig.open(
@@ -307,12 +381,13 @@ void main() {
         // ignore: avoid_print
         print('fluidez: fronteira ${speed.round()} px/s: $report');
         expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+        expect(report.backgroundFrames, 0, reason: '$report');
         expect(report.blankStripFrames, 0, reason: '$report');
         expect(report.uncoveredFrames, 0, reason: '$report');
         await r.close();
       });
     }
-  }, skip: skip);
+  }, skip: skipBorder);
 
   // Livelock (PR 1): a página pedida pela fatia urgente voltava do worker e
   // era descartada porque o relatório da rolagem já tinha trocado o foco.
@@ -337,6 +412,36 @@ void main() {
       await r.close();
     });
   });
+}
+
+/// A fábrica de pintura de produção, [factor] vezes mais cara: monta o
+/// parágrafo e espera ocupado (factor − 1) vezes o tempo medido.
+final class _SlowPaintFactory implements PaintParagraphFactory {
+  _SlowPaintFactory(this.factor);
+
+  final int factor;
+
+  @override
+  ui.Paragraph build(
+    ParagraphSpec spec,
+    double width,
+    ChapterColors colors, {
+    required bool justify,
+    required int fallbackText,
+  }) {
+    final watch = Stopwatch()..start();
+    final paragraph = const FlutterPaintParagraphFactory().build(
+      spec,
+      width,
+      colors,
+      justify: justify,
+      fallbackText: fallbackText,
+    );
+    final spent = watch.elapsedMicroseconds;
+    final until = spent * factor;
+    while (watch.elapsedMicroseconds < until) {}
+    return paragraph;
+  }
 }
 
 /// Animação contínua do app: sempre há quadro pedido.
