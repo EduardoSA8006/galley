@@ -554,7 +554,7 @@ final class EpubBook {
     }
   }
 
-  /// The text of the resource at [path], decoded (BOM, UTF-16, Latin-1 or
+  /// The text of the resource at [path], decoded (BOM, UTF-16, windows-1252 or
   /// UTF-8).
   ///
   /// Throws the same exceptions as [resource].
