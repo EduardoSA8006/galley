@@ -169,6 +169,16 @@ final class _LinkSemantics extends ChangeNotifier implements PageLinkSemantics {
   void ping() => notifyListeners();
 }
 
+/// Rolagem: as faixas do plano do arremesso (spec D6, `classifyFling`) em
+/// chaves: [destination] (D, onde ele para), [tail] (T, as do caminho
+/// lento, por chegada) e [flying] (S, as que passam rápido demais para
+/// ler: nunca montadas enquanto o plano vale).
+typedef FlingTargets = ({
+  List<PageKey> destination,
+  List<PageKey> tail,
+  Set<PageKey> flying,
+});
+
 /// Estado, navegação e eventos de um livro aberto.
 ///
 /// **Vistas:** uma página ([ReadingMode.singlePage], e cada faixa em
@@ -372,6 +382,11 @@ final class ReaderSession {
   /// [request]) e numa repaginação ([beginReconfigure]).
   List<ChapterDemand> _demands = const [];
 
+  /// Rolagem: o plano do arremesso informado pela vista; cai num pedido
+  /// novo ([turn], [request]) e numa repaginação ([beginReconfigure],
+  /// [reconfigured]).
+  FlingTargets? _fling;
+
   /// Rolagem: as faixas da janela, já com o teto de [kMaxMountedStrips]:
   /// as à frente (no sentido do movimento, da mais perto para a mais
   /// longe) e a de trás. `_previousView`/`_nextView` continuam as ±1 (o
@@ -529,6 +544,7 @@ final class ReaderSession {
     // janela da rolagem volta ao repouso.
     _urged = null;
     _window = kRestingWindow;
+    _fling = null;
     _dropDemands();
     final completer = Completer<bool>();
     final request = _request;
@@ -583,6 +599,7 @@ final class ReaderSession {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
     _urged = null;
     _window = kRestingWindow;
+    _fling = null;
     _dropDemands();
     final completer = Completer<bool>();
     _request?.complete(false);
@@ -652,6 +669,10 @@ final class ReaderSession {
   /// [window] é a janela pela velocidade ([scrollWindowFor]): em movimento,
   /// as faixas dela são montadas em fatias urgentes à frente, na ordem de
   /// prioridade; em repouso, as ±1 no fundo.
+  ///
+  /// [fling] é o plano do arremesso em curso: as faixas de D e T entram
+  /// na janela antes das dela, e as de S ficam de fora (nem a janela nem
+  /// a vista as montam).
   void focusScroll(
     DocumentPosition top,
     List<PageKey> visible, {
@@ -659,6 +680,7 @@ final class ReaderSession {
     required bool moved,
     PageKey? current,
     ScrollWindow window = kRestingWindow,
+    FlingTargets? fling,
   }) {
     if (_disposed || _paused || _status is! ReaderReady) return;
     if (moved) _userMoves++;
@@ -687,6 +709,7 @@ final class ReaderSession {
     _scrollTop = _anchor;
     _view = keys;
     _window = window;
+    _fling = _ofGeneration(fling);
     _refreshNeighbors();
     _mount();
     _focusMounted();
@@ -697,20 +720,22 @@ final class ReaderSession {
   }
 
   /// Rolagem: só a janela mudou ([window]: `N` mudou de degrau, o sentido
-  /// inverteu, ou o leitor parou). Refaz a janela, a montagem e o foco; não
+  /// inverteu, ou o leitor parou) ou o plano do arremesso ([fling]). Refaz a janela, a montagem e o foco; não
   /// mexe na âncora, nos movimentos do usuário ([userMoves]) nem emite
   /// `PageChanged`. Ignorado com um pedido esperando (ele manda na
   /// montagem e volta a janela ao repouso) ou fora da rolagem.
-  void updateScrollWindow(ScrollWindow window) {
+  void updateScrollWindow(ScrollWindow window, {FlingTargets? fling}) {
     if (_disposed ||
         _paused ||
         _status is! ReaderReady ||
         _request != null ||
-        _paginator.config.mode != ReadingMode.scroll ||
-        window == _window) {
+        _paginator.config.mode != ReadingMode.scroll) {
       return;
     }
+    final plan = _ofGeneration(fling);
+    if (window == _window && _sameFling(plan, _fling)) return;
     _window = window;
+    _fling = plan;
     _refreshNeighbors();
     _mount();
     _focusMounted();
@@ -734,6 +759,11 @@ final class ReaderSession {
     _scheduler.demandChapters(_demands);
   }
 
+  /// Rolagem: o plano do arremesso em curso ([focusScroll],
+  /// [updateScrollWindow]), ou `null` sem arremesso (testes).
+  @visibleForTesting
+  FlingTargets? get flingTargets => _fling;
+
   /// Os capítulos pedidos de agora (testes).
   @visibleForTesting
   List<ChapterDemand> get debugDemands => _demands;
@@ -743,6 +773,30 @@ final class ReaderSession {
     if (_demands.isEmpty) return;
     _demands = const [];
     _scheduler.demandChapters(const []);
+  }
+
+  /// [fling] só com as chaves da geração atual (`null` se fica vazio).
+  FlingTargets? _ofGeneration(FlingTargets? fling) {
+    if (fling == null) return null;
+    bool now(PageKey k) => k.generation == _generation;
+    final destination = fling.destination.where(now).toList();
+    final tail = fling.tail.where(now).toList();
+    final flying = fling.flying.where(now).toSet();
+    if (destination.isEmpty && tail.isEmpty && flying.isEmpty) return null;
+    return (
+      destination: List.unmodifiable(destination),
+      tail: List.unmodifiable(tail),
+      flying: Set.unmodifiable(flying),
+    );
+  }
+
+  static bool _sameFling(FlingTargets? a, FlingTargets? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    return _sameList(a.destination, b.destination) &&
+        _sameList(a.tail, b.tail) &&
+        a.flying.length == b.flying.length &&
+        a.flying.containsAll(b.flying);
   }
 
   static bool _sameDemands(List<ChapterDemand> a, List<ChapterDemand> b) {
@@ -1803,8 +1857,9 @@ final class ReaderSession {
     _dropDemands();
     // A janela da rolagem volta ao repouso: as faixas além de ±1 saem
     // (o índice ainda é o antigo: as ±1 são as da tela).
-    if (_window != kRestingWindow) {
+    if (_window != kRestingWindow || _fling != null) {
       _window = kRestingWindow;
+      _fling = null;
       _refreshNeighbors();
       _mount();
     }
@@ -1829,6 +1884,7 @@ final class ReaderSession {
     _generation = generation;
     _pages.layoutGeneration = generation;
     _window = kRestingWindow;
+    _fling = null;
     _focusTarget = null;
     final request = _request;
     if (request == null) {
@@ -2324,6 +2380,29 @@ final class ReaderSession {
       final (move, key) = _move(step > 0 ? first : last, -step);
       if (move == _Move.ok) behind = key;
     }
+    final fling = _fling;
+    if (fling != null) {
+      // Com o plano do arremesso (spec D6): D, T e a janela fora de S,
+      // nessa ordem; a de trás, só fora de S. As visíveis não repetem.
+      final view = _view.toSet();
+      final planned = <PageKey>[];
+      for (final k in [...fling.destination, ...fling.tail, ...ahead]) {
+        if (!view.contains(k) &&
+            !fling.flying.contains(k) &&
+            !planned.contains(k)) {
+          planned.add(k);
+        }
+      }
+      ahead
+        ..clear()
+        ..addAll(planned);
+      if (behind != null &&
+          (fling.flying.contains(behind) ||
+              view.contains(behind) ||
+              planned.contains(behind))) {
+        behind = null;
+      }
+    }
     final capped = capStrips(math.max(_view.length, 1), ahead, behind);
     _scrollAhead = List.unmodifiable([
       for (final k in capped)
@@ -2413,7 +2492,8 @@ final class ReaderSession {
 
   /// Rolagem em movimento (a janela não é a de repouso).
   bool get _scrollMoving =>
-      _window.direction != 0 && _paginator.config.mode == ReadingMode.scroll;
+      (_window.direction != 0 || _fling != null) &&
+      _paginator.config.mode == ReadingMode.scroll;
 
   /// Monta na loja a vista na tela (e [target], a pedida) como atuais e as
   /// vizinhas da tela.
@@ -2423,8 +2503,15 @@ final class ReaderSession {
     // vizinha.
     final urged = _urged;
     if (urged != null && urged.from != _current) _urged = null;
+    // Com o plano do arremesso, as visíveis de S sem snapshot não são
+    // montadas (passam em esqueleto); as que já têm, ficam com a tinta.
+    final fling = _fling;
     final current = [
-      ..._view,
+      for (final k in _view)
+        if (fling == null ||
+            !fling.flying.contains(k) ||
+            _pages.snapshotOf(k) != null)
+          k,
       for (final k in target)
         if (!_view.contains(k)) k,
     ];
@@ -2446,7 +2533,10 @@ final class ReaderSession {
         for (final k in scrollWindowPages)
           if (free(k)) k,
     ];
-    final near = {?_scrollAhead.firstOrNull, ?_scrollBehind};
+    // As ±1 da tela (com o plano, a 1ª da janela é o destino, longe).
+    final near = fling == null
+        ? {?_scrollAhead.firstOrNull, ?_scrollBehind}
+        : {..._previousView, ..._nextView};
     final far = {
       for (final k in window)
         if (!near.contains(k)) k,

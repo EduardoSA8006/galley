@@ -5,9 +5,11 @@
 // do SP7 por faixa, capítulo vazio, rolagem mais rápida que o layout e
 // tamanho mudando ou degenerado.
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -25,6 +27,7 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart'
     show ParagraphSpec;
+import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
@@ -500,6 +503,13 @@ final class _LongRig {
   /// Arremesso para baixo a [speed] px/s (arraste de 120 px em 4 passos e
   /// soltura) e quadros até a inércia parar; [onFrame] depois de cada um.
   Future<void> fling(double speed, {void Function(int frame)? onFrame}) async {
+    await startFling(speed);
+    await untilStill(onFrame: onFrame);
+  }
+
+  /// Só o gesto do arremesso para baixo a [speed] px/s (arraste de 120 px
+  /// em 4 passos e soltura), sem quadro: a inércia começa na soltura.
+  Future<void> startFling(double speed) async {
     const dy = 120.0;
     const steps = 4;
     final dt = (dy / steps / speed * 1e6).round();
@@ -512,6 +522,10 @@ final class _LongRig {
       );
     }
     await g.up(timeStamp: Duration(microseconds: dt * steps));
+  }
+
+  /// Quadros até a inércia parar; [onFrame] depois de cada um.
+  Future<void> untilStill({void Function(int frame)? onFrame}) async {
     for (var i = 0; i < 600; i++) {
       await frames(1);
       onFrame?.call(i);
@@ -524,6 +538,44 @@ final class _LongRig {
     controller.dispose();
     await tester.pump(const Duration(seconds: 1));
   }
+}
+
+/// Capítulos de 40, 200, 200 e 200 parágrafos, com animação do app (o
+/// ocioso não anda), perto do fim do capítulo 0.
+Future<_LongRig> _openBorder(WidgetTester tester) async {
+  tester.view
+    ..physicalSize = const Size(400, 700)
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  String body(int i) => [
+    for (var p = 0; p < const [40, 200, 200, 200][i]; p++)
+      '<p id="p$p">Capítulo $i, parágrafo $p. ${'palavra ' * 30}</p>',
+  ].join();
+  final book = (await tester.runAsync(
+    () => readerBook(chapters: 4, body: body),
+  ))!;
+  addTearDown(() => tester.runAsync(book.close));
+  final controller = GalleyController()
+    ..layout = const GalleyLayout(mode: ReadingMode.scroll);
+  final r = _LongRig._(tester, controller, true, true);
+  await tester.pumpWidget(r.widget);
+  unawaited(controller.open(book));
+  for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
+    await r.frames(1);
+  }
+  expect(controller.value.status, isA<ReaderReady>());
+  var done = false;
+  unawaited(
+    controller
+        .goTo(const DocumentPosition(0, 70, 0))
+        .whenComplete(() => done = true),
+  );
+  for (var i = 0; i < 1000 && !done; i++) {
+    await r.frames(1);
+  }
+  expect(done, isTrue);
+  await r.frames(5);
+  return r;
 }
 
 /// Animação contínua do app: sempre há quadro pedido.
@@ -2894,8 +2946,8 @@ void main() {
           (first.spine == current.spine && first.local > current.local);
     }
 
-    testWidgets('arremesso: a janela pela velocidade da inércia; a parada '
-        'volta ao repouso', (tester) async {
+    testWidgets('arremesso: a janela pelo plano (D, T e a janela fora de '
+        'S); a parada volta ao repouso', (tester) async {
       final h = await openMid(tester);
       final s = h.engine.session!;
       await tester.fling(
@@ -2903,7 +2955,8 @@ void main() {
         const Offset(0, -200),
         6000,
       );
-      final sizes = <int>[];
+      List<PageKey>? firstWindow;
+      FlingTargets? plan;
       for (
         var i = 0;
         i < 400 && _position(tester).isScrollingNotifier.value;
@@ -2911,17 +2964,31 @@ void main() {
       ) {
         await tester.pump(const Duration(milliseconds: 16));
         await h.driver.urgentOnly();
-        sizes.add(s.scrollWindowPages.length);
+        firstWindow ??= s.scrollWindowPages;
+        plan ??= s.flingTargets;
+        final t = s.flingTargets;
+        if (t != null) {
+          expect(
+            s.scrollWindowPages.any(t.flying.contains),
+            isFalse,
+            reason: 'quadro $i: nenhuma de S na janela',
+          );
+        }
         if (s.scrollWindowPages.length > 2) {
           expect(aheadDown(h), isTrue, reason: 'quadro $i');
         }
       }
       expect(_position(tester).isScrollingNotifier.value, isFalse);
-      // 6.000 px/s: ceil(6.000 × 0,25 ÷ 624) + 1 = 4 à frente e 1 atrás; a
-      // janela encolhe com a inércia.
-      expect(sizes.first, 5, reason: '$sizes');
-      expect(sizes, contains(3), reason: '$sizes');
+      // No 1º quadro: o destino primeiro, depois a cauda.
+      expect(plan, isNotNull);
+      expect(plan!.destination, isNotEmpty);
+      expect(firstWindow!.take(plan.destination.length), plan.destination);
+      expect(
+        firstWindow.skip(plan.destination.length).take(plan.tail.length),
+        plan.tail,
+      );
       await _frames(tester, h);
+      expect(s.flingTargets, isNull);
       expect(s.scrollWindowPages, hasLength(2));
       expect(
         h.engine.pages!.debugLanes.values,
@@ -3230,48 +3297,10 @@ void main() {
   // (o `_report` não roda com o salto pedido) zera as demandas de capítulo
   // e solta o capítulo pedido.
   group('demanda de capítulo no arremesso', () {
-    /// Capítulos de 40, 200, 200 e 200 parágrafos, com animação do app (o
-    /// ocioso não anda), perto do fim do capítulo 0.
-    Future<_LongRig> openBorder(WidgetTester tester) async {
-      tester.view
-        ..physicalSize = const Size(400, 700)
-        ..devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      String body(int i) => [
-        for (var p = 0; p < const [40, 200, 200, 200][i]; p++)
-          '<p id="p$p">Capítulo $i, parágrafo $p. ${'palavra ' * 30}</p>',
-      ].join();
-      final book = (await tester.runAsync(
-        () => readerBook(chapters: 4, body: body),
-      ))!;
-      addTearDown(() => tester.runAsync(book.close));
-      final controller = GalleyController()
-        ..layout = const GalleyLayout(mode: ReadingMode.scroll);
-      final r = _LongRig._(tester, controller, true, true);
-      await tester.pumpWidget(r.widget);
-      unawaited(controller.open(book));
-      for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
-        await r.frames(1);
-      }
-      expect(controller.value.status, isA<ReaderReady>());
-      var done = false;
-      unawaited(
-        controller
-            .goTo(const DocumentPosition(0, 70, 0))
-            .whenComplete(() => done = true),
-      );
-      for (var i = 0; i < 1000 && !done; i++) {
-        await r.frames(1);
-      }
-      expect(done, isTrue);
-      await r.frames(5);
-      return r;
-    }
-
     for (final trigger in const ['goTo', 'troca de fonte']) {
       testWidgets('$trigger no arremesso: demandas zeradas e capítulo '
           'solto', (tester) async {
-        final r = await openBorder(tester);
+        final r = await _openBorder(tester);
         var demanded = false;
         var checked = 0;
         var triggered = false;
@@ -3569,6 +3598,249 @@ void main() {
         isTrue,
         reason: 'no fim, tudo com tinta no tema novo',
       );
+      await r.close();
+    });
+  });
+
+  group('destino do arremesso (Task 7.2)', () {
+    // Guarda: com o destino montado primeiro, o `PositionSettled` sai no
+    // mesmo quadro de antes do plano (contado do quadro em que a inércia
+    // parou) ou antes.
+    testWidgets('repouso: PositionSettled no mesmo quadro de hoje ou antes', (
+      tester,
+    ) async {
+      final r = await _LongRig.open(tester);
+      final settles = <int>[];
+      var frame = 0;
+      final sub = r.controller.events.listen((e) {
+        if (e is PositionSettled) settles.add(frame);
+      });
+      addTearDown(sub.cancel);
+      await r.fling(8000, onFrame: (i) => frame = i + 1);
+      final stopped = frame;
+      for (var i = 0; i < 60 && settles.isEmpty; i++) {
+        await r.frames(1);
+        frame++;
+      }
+      expect(settles, hasLength(1));
+      // Antes do plano (HEAD f0db8fb7): 12 quadros (a pausa de 200 ms).
+      expect(settles.single - stopped, lessThanOrEqualTo(12));
+      await r.close();
+    });
+
+    testWidgets('arremesso a 8.000: D no destino; S nunca construída', (
+      tester,
+    ) async {
+      final r = await _LongRig.open(tester);
+      r.pages.debugBuiltKeys.clear();
+      FlingTargets? first;
+      int? firstAt;
+      var mountedMax = 0;
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          final t = r.session.flingTargets;
+          if (first == null && t != null) {
+            first = t;
+            firstAt = i;
+          }
+          mountedMax = math.max(mountedMax, r.pages.debugLanes.length);
+        },
+      );
+      final t = first!;
+      // O plano sai no 1º quadro do arremesso.
+      expect(firstAt, 0);
+      expect(t.flying, isNotEmpty);
+      expect(t.destination, isNotEmpty);
+      expect(r.pages.debugBuiltKeys.intersection(t.flying), isEmpty);
+      // Parou lá.
+      expect(t.destination.every(r.sliver.visibleStrips.contains), isTrue);
+      expect(mountedMax, lessThanOrEqualTo(kMaxMountedStrips));
+      // A rolagem parou: o plano caiu.
+      await r.frames(2);
+      expect(r.session.flingTargets, isNull);
+      expect(
+        r.sliver.visibleStrips.every((k) => r.pages.snapshotOf(k) != null),
+        isTrue,
+      );
+      await r.close();
+    });
+
+    testWidgets('toque no meio do arremesso: plano nulo e visíveis com tinta '
+        'em ≤ 2 quadros', (tester) async {
+      final r = await _LongRig.open(tester);
+      await r.startFling(8000);
+      for (var i = 0; i < 10; i++) {
+        await r.frames(1);
+      }
+      expect(r.session.flingTargets, isNotNull, reason: 'controle: plano');
+      expect(r.position.isScrollingNotifier.value, isTrue);
+      // Controle: alguma visível sem tinta (as de S não são montadas).
+      expect(r.sliver.debugStripPaint.values, contains(isNot(StripPaint.ink)));
+      final g = await tester.createGesture();
+      await g.down(const Offset(200, 350));
+      await g.up();
+      expect(r.session.flingTargets, isNull);
+      await r.frames(2);
+      expect(r.session.flingTargets, isNull);
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      await r.close();
+    });
+
+    testWidgets('re-arremesso: plano refeito para o destino novo', (
+      tester,
+    ) async {
+      final r = await _LongRig.open(tester);
+      await r.startFling(8000);
+      FlingTargets? first;
+      for (var i = 0; i < 10; i++) {
+        await r.frames(1);
+        first ??= r.session.flingTargets;
+      }
+      expect(first, isNotNull);
+      await r.startFling(5000);
+      FlingTargets? second;
+      await r.untilStill(
+        onFrame: (i) {
+          final t = r.session.flingTargets;
+          if (second == null && t != null && !identical(t, first)) second = t;
+        },
+      );
+      expect(second, isNotNull);
+      expect(second!.destination, isNot(equals(first!.destination)));
+      expect(second!.destination, isNotEmpty);
+      // Coerente com o fim do 2º: parou lá.
+      expect(
+        second!.destination.every(r.sliver.visibleStrips.contains),
+        isTrue,
+      );
+      await r.close();
+    });
+
+    testWidgets('correção de extensão no arremesso (applyNewDimensions): '
+        'plano refeito', (tester) async {
+      final r = await _openBorder(tester);
+      expect(r.paginator.index.isComplete(1), isFalse, reason: 'controle');
+      FlingTargets? first;
+      List<ChapterDemand>? demandsAtPlan;
+      // Os destinos de cada plano, sem repetir o mesmo.
+      final destinations = <List<PageKey>>[];
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          final t = r.session.flingTargets;
+          if (t == null) return;
+          if (first == null) {
+            first = t;
+            demandsAtPlan = r.scheduler.debugDemands;
+          }
+          if (t.destination.isNotEmpty &&
+              (destinations.isEmpty ||
+                  !listEquals(destinations.last, t.destination))) {
+            destinations.add(t.destination);
+          }
+        },
+      );
+      expect(first, isNotNull);
+      // O destino cai no capítulo 1, ainda estimado (sem faixa): pedido
+      // como urgente, antes da janela, no quadro do plano.
+      expect(first!.destination.any((k) => k.spine == 1), isFalse);
+      expect(
+        demandsAtPlan,
+        contains((spine: 1, urgent: true, beforeWindow: true)),
+      );
+      // O capítulo completou no meio do arremesso: a extensão mudou e o
+      // plano foi refeito, com o destino nas faixas dele, onde parou.
+      expect(r.paginator.index.isComplete(1), isTrue);
+      expect(destinations, isNotEmpty);
+      expect(destinations.last.every((k) => k.spine == 1), isTrue);
+      expect(destinations.last.every(r.sliver.visibleStrips.contains), isTrue);
+      await r.close();
+    });
+
+    testWidgets('goTo no arremesso: plano nulo, demandas zeradas', (
+      tester,
+    ) async {
+      final r = await _openBorder(tester);
+      var checked = 0;
+      var triggered = false;
+      void check(int i) {
+        if (!r.session.hasPendingRequest) return;
+        expect(r.session.flingTargets, isNull, reason: 'quadro $i');
+        expect(r.scheduler.debugDemands, isEmpty, reason: 'quadro $i');
+        expect(r.paginator.debugKeptChapters, isEmpty, reason: 'quadro $i');
+        checked++;
+      }
+
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          if (!triggered) {
+            if (r.session.flingTargets == null) return;
+            expect(r.scheduler.debugDemands, isNotEmpty, reason: 'controle');
+            triggered = true;
+            unawaited(r.controller.goTo(const DocumentPosition(3, 0, 0)));
+            expect(r.session.flingTargets, isNull);
+            expect(r.scheduler.debugDemands, isEmpty);
+          }
+          check(i);
+        },
+      );
+      expect(triggered, isTrue);
+      expect(checked, greaterThan(0), reason: 'controle: conferido');
+      await r.frames(30);
+      await r.close();
+    });
+
+    testWidgets('troca de fonte no arremesso: plano nulo', (tester) async {
+      final r = await _LongRig.open(tester);
+      final g0 = r.session.generation;
+      var triggered = false;
+      var checked = 0;
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          final s = r.session;
+          if (!triggered) {
+            if (s.flingTargets == null || i < 5) return;
+            triggered = true;
+            r.controller.preferences = const ReaderPreferences(
+              fontSize: Preference(22, policy: PreferencePolicy.force),
+            );
+            // A repaginação começa depois (o controller junta as mudanças).
+            return;
+          }
+          final t = s.flingTargets;
+          if (s.hasPendingRequest ||
+              s.currentPage?.generation != s.generation) {
+            expect(t, isNull, reason: 'quadro $i');
+            checked++;
+            return;
+          }
+          // Depois da troca, nenhuma chave velha no plano nem montada.
+          if (t != null) {
+            expect(
+              [
+                ...t.destination,
+                ...t.tail,
+                ...t.flying,
+              ].every((k) => k.generation == s.generation),
+              isTrue,
+              reason: 'quadro $i',
+            );
+          }
+          expect(
+            r.pages.debugLanes.keys.every((k) => k.generation == s.generation),
+            isTrue,
+            reason: 'quadro $i',
+          );
+        },
+      );
+      expect(triggered, isTrue);
+      expect(checked, greaterThan(0), reason: 'controle: conferido');
+      expect(r.session.generation, greaterThan(g0));
+      await r.frames(30);
+      expect(r.session.flingTargets, isNull);
       await r.close();
     });
   });

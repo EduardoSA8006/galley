@@ -34,6 +34,15 @@
 ///   ([ScrollVelocity]). Com só a janela mudando, `updateScrollWindow`; a
 ///   parada (fim da rolagem, ou o dedo parado no arraste) também gera um
 ///   relatório, que volta a janela ao repouso.
+/// - **Destino do arremesso** (spec D6): a física da vista
+///   ([_PlanPhysics]) envolve a do app e publica cada simulação nova
+///   (arremesso, re-arremesso, `applyNewDimensions`); o relatório seguinte
+///   a amostra ([planFling]) e classifica as faixas ([classifyFling]): a
+///   sessão monta primeiro o destino (D) e a cauda lenta (T) e nunca as que
+///   passam voando (S). O destino num capítulo ainda não posto é pedido
+///   como urgente. O plano cai no toque (a atividade deixa de ser
+///   balística) e no fim da rolagem; abaixo da velocidade de leitura fica
+///   só a janela, ainda sem S.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
 ///   semântica do sliver, com o texto de leitura dela e as imagens com
 ///   `alt` como filhos. As ações de rolar são da vista, não do
@@ -66,6 +75,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
+import 'package:galley/src/features/reader/domain/fling_plan.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
@@ -1167,6 +1177,48 @@ class GalleyScrollView extends StatefulWidget {
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
 }
 
+/// A física da vista (spec D6): a do app (o pai, pelo [applyTo]), que só
+/// publica em [onSimulation] cada simulação balística que cria, com a
+/// posição de onde ela parte (`null` sem simulação). Chamada também no
+/// layout (`applyNewDimensions`): quem ouve só guarda.
+final class _PlanPhysics extends ScrollPhysics {
+  const _PlanPhysics({super.parent, required this.onSimulation});
+
+  final void Function(Simulation? simulation, ScrollMetrics position)
+  onSimulation;
+
+  @override
+  _PlanPhysics applyTo(ScrollPhysics? ancestor) =>
+      _PlanPhysics(parent: buildParent(ancestor), onSimulation: onSimulation);
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    final simulation = super.createBallisticSimulation(position, velocity);
+    onSimulation(simulation, position);
+    return simulation;
+  }
+}
+
+/// Uma simulação nova a planejar: ela e a posição e os limites da rolagem
+/// no instante em que foi criada.
+typedef _PendingFling = ({
+  Simulation simulation,
+  double start,
+  double min,
+  double max,
+});
+
+/// O plano do arremesso em chaves, com a velocidade de leitura com que foi
+/// classificado e os capítulos do destino.
+typedef _ViewPlan = ({
+  FlingTargets targets,
+  double readingSpeed,
+  List<int> destinationSpines,
+});
+
 /// A pausa sem rolagem nova depois do fim de uma rolagem do usuário até a
 /// posição assentar: a roda do mouse, a repetição de tecla e a
 /// autorrolagem da alça notificam um início e um fim por passo, e cada
@@ -1237,6 +1289,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// sem amostra, então depois de [kDragVelocityWindow] sem relatório ela
   /// é zerada e sai um relatório (a janela volta ao repouso).
   Timer? _dragStillTimer;
+
+  /// A física da vista (a do app envolvida): publica as simulações.
+  late final _PlanPhysics _physics = _PlanPhysics(onSimulation: _onSimulation);
+
+  /// A simulação nova ainda não planejada (o relatório seguinte a planeja).
+  _PendingFling? _pendingFling;
+
+  /// O plano do arremesso em curso, ou `null`.
+  _ViewPlan? _plan;
 
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
@@ -1315,6 +1376,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
     _cancelSettle();
     _resetVelocity();
+    _dropPlan();
     _lastOrigin = PageChangeOrigin.program;
     _reported = null;
     _reportedKeys = const [];
@@ -1409,6 +1471,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       );
       _reported = null;
       _reportedKeys = const [];
+      // O plano é das faixas da geração velha.
+      _dropPlan();
       changed = true;
       fresh = true;
       _render?.strips = strips;
@@ -1441,8 +1505,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _jump = true;
       _reported = session.anchor;
       _reportedKeys = const [];
-      // O salto não é arraste: a velocidade medida até aqui não vale mais.
+      // O salto não é arraste: a velocidade medida até aqui não vale mais;
+      // o destino do arremesso também não (o salto refaz a simulação).
       _resetVelocity();
+      _dropPlan();
       changed = true;
     }
     if (changed) _render?.markNeedsLayout();
@@ -1609,6 +1675,110 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     );
   }
 
+  /// A física criou uma simulação (ou nenhuma): ela substitui o plano.
+  /// Pode vir no layout: só guarda; o próximo relatório planeja.
+  void _onSimulation(Simulation? simulation, ScrollMetrics position) {
+    _plan = null;
+    _pendingFling = simulation == null || !position.hasPixels
+        ? null
+        : (
+            simulation: simulation,
+            start: position.pixels,
+            min: position.minScrollExtent,
+            max: position.maxScrollExtent,
+          );
+  }
+
+  void _dropPlan() {
+    _plan = null;
+    _pendingFling = null;
+  }
+
+  /// O plano do arremesso para a sessão agora: com a atividade balística,
+  /// o da simulação vigente (planejada aqui na 1ª vez); abaixo da
+  /// velocidade de leitura, só S (a janela da D2 fora das faixas que
+  /// passaram voando). Fora da inércia (toque, arraste, parada), nenhum.
+  FlingTargets? _flingNow(
+    RenderGalleyScrollSliver render,
+    ScrollStrips strips,
+    double velocity,
+  ) {
+    if (_activity is! BallisticScrollActivity) {
+      _dropPlan();
+      return null;
+    }
+    final pending = _pendingFling;
+    if (pending != null) {
+      _pendingFling = null;
+      _plan = _planOf(pending, render, strips);
+    }
+    final plan = _plan;
+    if (plan == null) return null;
+    if (velocity.abs() < plan.readingSpeed) {
+      return (
+        destination: const <PageKey>[],
+        tail: const <PageKey>[],
+        flying: plan.targets.flying,
+      );
+    }
+    return plan.targets;
+  }
+
+  /// Amostra [fling] e classifica as faixas do caminho (só as dos
+  /// capítulos exatos: a área estimada não tem faixa).
+  _ViewPlan? _planOf(
+    _PendingFling fling,
+    RenderGalleyScrollSliver render,
+    ScrollStrips strips,
+  ) {
+    final extent = render.viewportExtent;
+    if (!(extent > 0)) return null;
+    final simulation = fling.simulation;
+    final FlingPlan plan;
+    try {
+      plan = planFling(
+        start: fling.start,
+        x: simulation.x,
+        isDone: simulation.isDone,
+        minExtent: math.min(fling.min, fling.max),
+        maxExtent: fling.max,
+      );
+    } on Object {
+      return null;
+    }
+    final lo = math.min(plan.start, plan.end);
+    final hi = math.max(plan.start, plan.end) + extent;
+    final keys = strips.stripsIn(lo, hi);
+    final spans = [
+      for (final k in keys)
+        (top: strips.topOf(k), bottom: strips.topOf(k) + strips.heightOf(k)),
+    ];
+    final speed = readingSpeedFor(extent);
+    final c = classifyFling(
+      plan,
+      spans,
+      viewportExtent: extent,
+      readingSpeed: speed,
+    );
+    final model = strips.model;
+    final first = model.locate(plan.end).spine;
+    final last = math.max(
+      first,
+      model.locate(math.max(plan.end, plan.end + extent - 1e-6)).spine,
+    );
+    return (
+      targets: (
+        destination: List.unmodifiable([
+          for (final i in c.destination) keys[i],
+        ]),
+        tail: List.unmodifiable([for (final i in c.tail) keys[i]]),
+        flying: Set.unmodifiable({for (final i in c.flying) keys[i]}),
+      ),
+      readingSpeed: speed,
+      destinationSpines: [for (var s = first; s <= last; s++) s],
+    );
+  }
+
   /// Pede à sessão os capítulos ainda não postos perto da vista
   /// ([chapterDemandsInView]): o topo em [offset] (a área pintada inteira,
   /// #90) e a velocidade [velocity]; o prazo da janela é o da 1ª faixa
@@ -1630,25 +1800,42 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       first,
       model.locate(math.max(offset, offset + extent - 1e-6)).spine,
     );
-    session.demandChapters(
-      chapterDemandsInView(
-        top: offset,
-        viewportExtent: extent,
-        velocity: velocity,
-        firstSpine: first,
-        lastSpine: math.min(last, count - 1),
-        startOf: model.offsetOf,
-        endOf: (c) => model.offsetOf(c) + model.extentOf(c),
-        chapterCount: count,
-        laidOut: paginator.index.isComplete,
-        windowDeadline: _windowDeadline(
-          session,
-          strips,
-          offset,
-          extent,
-          velocity,
-        ),
+    final near = chapterDemandsInView(
+      top: offset,
+      viewportExtent: extent,
+      velocity: velocity,
+      firstSpine: first,
+      lastSpine: math.min(last, count - 1),
+      startOf: model.offsetOf,
+      endOf: (c) => model.offsetOf(c) + model.extentOf(c),
+      chapterCount: count,
+      laidOut: paginator.index.isComplete,
+      windowDeadline: _windowDeadline(
+        session,
+        strips,
+        offset,
+        extent,
+        velocity,
       ),
+    );
+    // O destino do arremesso num capítulo ainda não posto: urgente, antes
+    // da janela (spec D5), junto com os da vista — também quando a vista
+    // já chegou nele (só a área estimada na tela).
+    final plan = _plan;
+    final destination = [
+      if (plan != null)
+        for (final c in plan.destinationSpines)
+          if (c < count && !paginator.index.isComplete(c))
+            (spine: c, urgent: true, beforeWindow: true),
+    ];
+    session.demandChapters(
+      destination.isEmpty
+          ? near
+          : [
+              ...destination,
+              for (final d in near)
+                if (!destination.any((e) => e.spine == d.spine)) d,
+            ].take(kMaxChapterDemands).toList(),
     );
   }
 
@@ -1724,6 +1911,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (session.state.status is! ReaderReady) return;
     final offset = render.layoutScrollOffset;
     final (:window, :velocity) = _windowNow(render, strips);
+    final fling = _flingNow(render, strips, velocity);
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
@@ -1789,11 +1977,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         moved: moved,
         current: _currentStrip(render, strips),
         window: window,
+        fling: fling,
       );
     } else {
-      // Só a janela pode ter mudado (degrau de `N`, sentido, parada); a
-      // sessão ignora a igual.
-      session.updateScrollWindow(window);
+      // Só a janela (degrau de `N`, sentido, parada) ou o plano podem ter
+      // mudado; a sessão ignora os iguais.
+      session.updateScrollWindow(window, fling: fling);
     }
     _demandChapters(session, render, strips, paginator, offset, velocity);
     if (!settled) return;
@@ -1803,6 +1992,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (!exact) return;
     _settleDue = false;
     session.viewSettled();
+  }
+
+  /// Solta o plano e devolve a montagem à janela de repouso (fora do
+  /// layout: o toque que parou o arremesso).
+  void _stopPlan() {
+    _dropPlan();
+    final session = _session;
+    if (session == null || _activity is DragScrollActivity) return;
+    session.updateScrollWindow(kRestingWindow);
   }
 
   /// A faixa do topo visível: a primeira que passa do recuo de cima da
@@ -1995,8 +2193,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
           onPointerDown: (_) {
             _stoppedFling = _endedNow;
             _endedNow = false;
+            // O toque parou o arremesso: as visíveis voltam a ser a
+            // prioridade já (sem esperar o relatório do quadro).
+            if (_stoppedFling && _plan != null) _stopPlan();
           },
           child: Scrollable(
+            physics: _physics,
             // As ações de rolar são as do `_ScrollAccessibility`: as do
             // `Scrollable` (arraste simulado) não diriam a origem.
             excludeFromSemantics: true,
