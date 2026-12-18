@@ -252,6 +252,23 @@ jobs:
           done
           exit $rc
 
+      - name: Pré-aquecer o build macOS (com novas tentativas)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          # Fora dos testes, roda o `pod install` (o flutter_tts usa
+          # CocoaPods), que clona o índice `trunk` da CDN do CocoaPods. Uma
+          # queda dessa CDN ("repository 'https://cdn.cocoapods.org/' not
+          # found") reprovava os três arquivos de teste sem rodar nenhum
+          # teste; aqui ela tenta de novo com espera crescente. Com o `trunk`
+          # e os Pods instalados, o `flutter test` não volta à rede. Erro de
+          # compilação falha nas 3 tentativas e reprova o job do mesmo jeito.
+          for i in 1 2 3; do
+            perl -e 'alarm shift; exec @ARGV' 900 flutter build macos --debug && break
+            if [ "$i" = 3 ]; then echo "::error::build macOS falhou nas 3 tentativas"; exit 1; fi
+            echo "::warning::build macOS falhou (tentativa $i de 3)"
+            sleep $((i * 60))
+          done
       - name: Testes de integração (macos)
         if: matrix.platform == 'macos'
         shell: bash
