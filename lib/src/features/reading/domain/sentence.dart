@@ -86,6 +86,14 @@ final Expando<Map<int, Int32List>> _intervalCache = Expando(
   'faixas de fala por papel',
 );
 
+/// As faixas `[início, fim)` que a busca pula: anotações de ruby e chamadas
+/// de nota, as mesmas que a fala pula com as opções padrão (o corpo das
+/// notas e os links de volta continuam buscáveis). Fundidas e guardadas
+/// com as da fala.
+@internal
+Int32List searchSkipRanges(ReadingText text) =>
+    _intervals(text, _noteRefBit | _rubyBit);
+
 /// As faixas `[início, fim)` do [text] com algum papel de [mask], fundidas
 /// (sem sobreposição, crescentes), em pares.
 Int32List _intervals(ReadingText text, int mask) {

@@ -543,6 +543,39 @@ void main() {
       await s.done;
     });
 
+    test('ruby e chamada de nota: achados, com posições e destaques no '
+        'texto original', () async {
+      final book = await readerBook(
+        chapters: 2,
+        body: (i) => i == 1
+            ? '<p><ruby>漢字<rt>かんじ</rt></ruby>が好き。</p>'
+                  '<p>Era o fim da frase<a epub:type="noteref" '
+                  'href="#n1">1</a>. Depois.</p>'
+                  '<aside epub:type="footnote" id="n1"><p>Nota.</p></aside>'
+            : '<p>Nada aqui.</p>',
+      );
+      final h = await _openPlain(book);
+      final marks = h.engine.session!.marks;
+      for (final (query, original) in [
+        ('漢字が', '漢字かんじが'),
+        ('fim da frase.', 'fim da frase1.'),
+      ]) {
+        final (hits, summary) = await _all(
+          h.controller.search(
+            query,
+            options: const SearchOptions(highlightAll: true),
+          ),
+        );
+        expect(summary.total, 1, reason: query);
+        final hit = hits.single;
+        expect(hit.spineIndex, 1);
+        // O trecho é o do texto original; o termo cobre a anotação ou a
+        // chamada do meio.
+        expect(hit.excerpt.substring(hit.matchStart, hit.matchEnd), original);
+        expect(marks.searchHits, [(start: hit.start, end: hit.end)]);
+      }
+    });
+
     test('sem highlightAll: searchHits fica vazio', () async {
       final h = await _openPlain(await _wordBook());
       await _all(h.controller.search('palavra'));

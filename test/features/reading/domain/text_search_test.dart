@@ -4,6 +4,8 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
 import 'package:galley/src/features/reading/domain/chapter_links.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
+import 'package:galley/src/features/reading/domain/sentence.dart'
+    show searchSkipRanges;
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -603,5 +605,105 @@ void main() {
         matchEnd: 1,
       ),
     );
+  });
+
+  group('vista filtrada: sem ruby (rt) e sem chamada de nota', () {
+    /// Busca com as faixas de ruby e de chamada puladas, como no leitor.
+    ({DocumentTree tree, List<ChapterMatch> ms}) filtered(
+      String body,
+      String query,
+    ) {
+      final r = _rt(body);
+      final t = r.text;
+      final n = normalizeForSearch(
+        t.text,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+        isBlockBreak: t.isBlockBreak,
+        skip: searchSkipRanges(t),
+      );
+      final q = normalizeQuery(
+        query,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+      );
+      return (tree: r.tree, ms: searchChapter(t, n, q, limit: 10).matches);
+    }
+
+    test('"漢字が" acha a palavra com ruby; o fim sai depois de が', () {
+      final r = filtered('<p><ruby>漢字<rt>かんじ</rt></ruby>が好き</p>', '漢字が');
+      expect(r.ms, hasLength(1));
+      expect(
+        r.ms.single.start,
+        DocumentPosition(0, _textNode(r.tree, '漢字'), 0),
+      );
+      expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, 'が好'), 1));
+    });
+
+    test('a base sozinha: o fim não engole o rt seguinte', () {
+      final r = filtered('<p><ruby>漢字<rt>かんじ</rt></ruby>が</p>', '漢字');
+      expect(
+        r.ms.single.start,
+        DocumentPosition(0, _textNode(r.tree, '漢字'), 0),
+      );
+      expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, '漢字'), 2));
+    });
+
+    test('a anotação do ruby não é achada', () {
+      expect(filtered('<p><ruby>漢字<rt>かんじ</rt></ruby></p>', 'かんじ').ms, isEmpty);
+    });
+
+    const call =
+        '<p>Era o fim da frase<a epub:type="noteref" href="#n1">1</a>. '
+        'E depois.</p>'
+        '<aside epub:type="footnote" id="n1"><p>A nota.</p></aside>';
+
+    test('"fim da frase." acha a frase com a chamada antes do ponto', () {
+      final r = filtered(call, 'fim da frase.');
+      expect(r.ms, hasLength(1));
+      final node = _textNode(r.tree, 'Era o fim');
+      expect(r.ms.single.start, DocumentPosition(0, node, 6));
+      expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, '. E'), 1));
+    });
+
+    test('palavra colada à chamada: o fim fica antes do número', () {
+      final r = filtered(call, 'frase');
+      final node = _textNode(r.tree, 'Era o fim');
+      expect(r.ms.single.start, DocumentPosition(0, node, 13));
+      expect(r.ms.single.end, DocumentPosition(0, node, 18));
+    });
+
+    test('chamada entre espaços: o espaço duplo não separa as palavras', () {
+      final r = filtered(
+        '<p>antes <a epub:type="noteref" href="#n1">[1]</a> depois</p>'
+            '<aside epub:type="footnote" id="n1"><p>N.</p></aside>',
+        'antes depois',
+      );
+      expect(r.ms, hasLength(1));
+    });
+
+    test('texto comum: o mesmo resultado com e sem a vista (regressão)', () {
+      const body =
+          '<p>Uma ação, outra AÇÃO.</p><p>ação de novo, com '
+          '<a href="#x">link ação</a>.</p>';
+      final plain = _search(body, 'acao');
+      final r = filtered(body, 'acao');
+      expect(r.ms, plain);
+      expect(r.ms, hasLength(4));
+      final t = _rt(body).text;
+      final a = _norm(t);
+      final b = normalizeForSearch(
+        t.text,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+        isBlockBreak: t.isBlockBreak,
+        skip: searchSkipRanges(t),
+      );
+      expect(b.text, a.text);
+      expect(b.toOriginal, a.toOriginal);
+    });
   });
 }

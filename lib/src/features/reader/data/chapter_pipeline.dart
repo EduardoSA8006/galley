@@ -40,6 +40,8 @@ import 'package:galley/src/features/reading/domain/quote_match.dart'
     as quote_match;
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/sentence.dart'
+    show searchSkipRanges;
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -855,6 +857,8 @@ final class ChapterPipeline {
             foldCase: foldCase,
             foldDiacritics: foldDiacritics,
             isBlockBreak: text.isBlockBreak,
+            // A vista da fala: sem anotação de ruby nem chamada de nota.
+            skip: searchSkipRanges(text),
           );
     if (entry != null) _setNormalized(spine, entry, key, normalized);
     return normalized;
