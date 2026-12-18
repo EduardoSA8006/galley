@@ -17,6 +17,10 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
   viram espaço hoje; ajustar o `docdiff` na mesma migração), e ganhar o parser
   de nomes. Fica fora do SP6 (subprojeto próprio ou o próximo passe do SP3).
+  Hoje a restrição `xml: ^6.5.0` custa 10 pontos do pub.dev ("Support
+  up-to-date dependencies"), mas a 7.2.0 exige Dart ^3.14.0 e o Flutter
+  estável usa Dart 3.13.4: a migração espera um Flutter estável com Dart
+  ≥ 3.14.
 - **Velocidade do `package:xml`:** o perfil (2026-11-25) mostra ~25 % do tempo
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
@@ -128,6 +132,12 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   no resumo e no log do CI. O corpus do `wide` é público (Project
   Gutenberg), então não vaza nada; rever se um corpus privado passar pelo
   mesmo caminho (Task 20).
+- **`oversizedContent` do `wide` mistura corte com e sem perda** (baixa):
+  dos 223 diagnósticos da rodada de 2026-12-17, 111 são partição sem perda
+  (linha de tabela partida entre os itens, bloco `avoid` maior que a página)
+  e 112 cortam texto. Separar no BMF (ex.: `wide/oversized-lossy`) ou passar
+  os dois casos sem perda para `layout.contentLimited`, que já quer dizer
+  "limitado sem corte".
 
 ## SP4 — Estilo
 
@@ -303,19 +313,25 @@ Paginação, janela e rolagem:
   capítulo até ela. Ler para trás caía nisso a cada virada (96 páginas:
   22.607 medições contra 960 para a frente). Desde a revisão final, o
   refazer até a página `k` guarda `k − max(4, k/2)` … `k − 1` numa reserva
-  da janela (teto de 512 parágrafos e 64 páginas; sai quando o foco passa
-  de `k`), e o lado a lado guarda a vista anterior inteira: ler para trás
-  custa ~1× ler para a frente em capítulos de até ~1.000 parágrafos, 3,5×
-  com 4.000 e 7,4× com 8.000. Acima do teto continua quadrático (dividido
-  por ~512 parágrafos), e todo salto longe dentro do capítulo refaz até
-  ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
+  da janela (teto de 2.000 parágrafos e 256 páginas, desde o D1a; antes
+  512/64; sai quando o foco passa de `k`), e o lado a lado guarda a vista
+  anterior inteira: ler para trás custa ~1× ler para a frente em capítulos
+  de até ~1.000 parágrafos e 1,5× com 4.000 (antes 6,4×); a sonda da
+  otimização estimou 4,2× com 8.000 (antes 14,6×). Acima do teto continua
+  quadrático (dividido por ~2.000 parágrafos), e todo salto longe dentro
+  do capítulo refaz até ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
   (pontos de retomada a cada N páginas, guardados no índice).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
-  inteiro posto e as faixas são fatias dele (medições lineares). Acima,
-  ficam só as faixas da janela e cada faixa fora dela refaz o capítulo
-  inteiro (custo quadrático ao rolar). Mesma otimização: fluxo retomável no
-  meio do capítulo.
+  inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
+  paginação guarda só as faixas da janela; uma faixa pedida fora dela
+  refaz o capítulo inteiro e guarda uma faixa de até 2.000 parágrafos e
+  256 páginas em volta da pedida, pendendo ¾ para o sentido da rolagem (D2): rolar o
+  capítulo todo custa ~3× o layout com 4.000 parágrafos (antes 123×) e
+  cresce com N²/2.000 (8.000: ~6×). O sentido vem da pedida anterior no
+  mesmo capítulo; um salto para trás seguido de rolagem para a frente
+  começa com a faixa pendendo para trás. Correção de verdade: fluxo
+  retomável no meio do capítulo.
 - **Paginação (Task 12):** o fallback de `positionOf` (menor posição
   mostrada, sem nada em fluxo) quebra a ida e volta com uma linha mais alta
   que a página dentro de um float; as faixas por página são proporcionais a
@@ -996,9 +1012,14 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
 - **Memória do `SourceMap`** (Task 2): tetos `kMaxWindowSourceMapBytes =
   11.029` (medido 8.823 no paginado, 200 páginas) e
   `kMaxSpreadWindowSourceMapBytes = 11.539` (medido 9.231 no lado a lado).
-  O teste não cobre a rolagem, em que o capítulo preso retém os mapas de
-  todos os parágrafos (até `kScrollHoldMaxParagraphs`), nem conta o
-  `ParagraphSource` e as listas `sources` (só os arranjos tipados).
+  Esses tetos contam só os arranjos tipados (`retainedBytes`, ~19× menos
+  que o real). A rolagem tem teto próprio com bytes estimados (mapa + 300
+  B, `ParagraphSource` + vaga 56 B, vagas das listas `sources`):
+  `kMaxScrollSourceBytes` = 1.936.495 (medido 1.549.196 com 2 capítulos
+  presos de 1.990 parágrafos; 733.500 na faixa de um capítulo de 4.000).
+  Compactar o `SourceMap` (um `Int32List` de passo fixo) pouparia ≤ 0,9
+  MiB no pior caso, com risco no `offsetOf`: descartado até a memória
+  nativa dos parágrafos ser medida e os mapas pesarem.
 - **RSS** (Tasks 9 e 19, `render/rss`, xvfb): +7,8 MiB depois de abrir e
   +25,4 MiB depois das 100 viradas (máximo +18,6 MiB); a Task 9 viu +14 MiB
   depois de abrir, sob carga. Causa provável: os caches novos
@@ -1015,6 +1036,24 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
+- **Leitor de tela lê sobrescrito/subscrito fora do lugar** (prioridade
+  média; análise do `wide` de 2026-12-17): chamada de nota
+  (`<sup>[39]</sup>`, `fnanchor` com `vertical-align: super`), índice de
+  fórmula (`BeAl₂O₄`) e fração (`3½`) viram parágrafo de placeholder próprio,
+  e a semântica da página o lê no fim do trecho, não no lugar dele (~453
+  capítulos de ~55 livros dos 300; na tela nada muda, nenhum texto se
+  perde). Proposta: em `_semanticsParts`, emitir o texto do placeholder
+  `verticalAlign` no ponto do U+FFFC do parágrafo dono. Corrigir junto a
+  reordenação do `textConserved`, que deveria absorver o caso e não
+  absorve. É o que mais pesa nos `textFailures` acima.
+- **Ordem de leitura com float, nota lateral e tabela paralela** (baixa):
+  nota lateral em float, capitular e tabela paralela partida dão página fora
+  da ordem do documento na semântica (51 capítulos; o 43869
+  concentra 29). Investigar depois do sobrescrito; decidir se a nota lateral
+  é lida no ponto de ancoragem.
+- **Marcas bidi no `textConserved`** (baixa): U+200E/U+200F no
+  `ReadingText` e não nas páginas contam como divergência (2 falsos
+  positivos no `wide`, 74846 e 41827). Tirá-las na normalização.
 - **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
   load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
   tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
@@ -1270,8 +1309,8 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   `background` (layout ocioso) já entra à frente dos `SearchRequest`,
   `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
   `ReadingRequest` em `background` (texto do TTS fora do cache) continua
-  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
-  I2, que mexe no mesmo `_submit`.
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; o I2 não mexeu
+  no `_submit` (o conjunto de citações é resolvido no envio, no `_pump`).
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
@@ -1628,6 +1667,14 @@ Pendências da branch `chore/beta-0.1.0` (spec
   404 até o merge: `CONTRIBUTING.md`, `NOTICE`, `README.pt-BR.md`,
   `doc/en/README.md`, `doc/en/stability.md`, `doc/pt-BR/README.md` na
   `main`; o site e o `pub.dev/packages/galley` ainda não respondem).
+- **GIF curto da leitura** para o README e o pub.dev (virar páginas, trocar
+  o tema), além das capturas estáticas de `doc/screenshots/`. O primeiro
+  item de `screenshots:` vira a miniatura do pub.dev (de um GIF, o primeiro
+  quadro); manter cada arquivo abaixo de 4 MB.
+- **Seção "Por que o Galley?"** no README, com tabela contra as
+  alternativas e números: só depois do comparativo de leitores (Task 19) e
+  do tokenizador XML (ver "Velocidade do `package:xml`"), para publicar
+  números que se sustentem.
 
 ### Revisão final da branch (Minor sem efeito hoje)
 
@@ -1667,6 +1714,10 @@ Pendências da branch `chore/beta-0.1.0` (spec
   leitura").
 - `book.close()` no `dispose` pode lançar `CorruptArchiveException` sem
   tratamento (padrão dos guias e do exemplo).
+- O exemplo depende do `flutter_tts` (`example/pubspec.yaml`), que não
+  suporta Swift Package Manager no iOS; o Flutter avisa que isso vira erro
+  numa versão futura. Saídas: uma versão do plugin com SPM, pedir ao
+  mantenedor ou trocar de plugin.
 
 ## Issues do readlivra (0.2.0)
 
@@ -1700,10 +1751,20 @@ Annotation, `@experimental`) feitos.
   absorve esse item no fim do intervalo.
 - **Teste `timings` do `in_process` sozinho:** falha quando rodado isolado: o
   `tearDown` do contrato usa `source` antes de ele ser atribuído.
-- **Resposta por capítulo em lotes enormes sem dica:** com cerca de 5000
-  âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
-  de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
-  mudar o protocolo do worker.
+- **Lote enorme sem dica: o que sobrou depois do I2:** a trava não vinha de
+  decodificar as respostas (a cópia roda no worker), e sim do reenvio das
+  ~5000 citações a cada pedido, copiadas no raiz. Isso foi corrigido: a lista
+  repetida em vários capítulos vira um conjunto, que cruza o `SendPort` uma
+  vez por worker. Ficou de fora:
+  - o worker guarda o conjunto até o próximo conjunto ou o `close`, não até o
+    fim do lote (ele soltaria com um pedido a mais por lote);
+  - um lugar só: dois lotes com conjuntos ao mesmo tempo, intercalados na
+    fila, reenviam as citações a cada troca (custo igual ao de antes);
+  - as listas das etapas A e B (uma por capítulo) continuam indo inteiras;
+  - ainda há travas de 15–35 ms no raiz em algumas rodadas do
+    `anchor_costs --only nohint-5000x300`, sob carga (scavenges do grupo,
+    que o worker também provoca). Formato compacto de resposta: descartado
+    (a resposta já é barata e é copiada no worker).
 - **Custo por pedido do worker nas âncoras:** a normalização das citações
   já é feita uma vez por lote (`QuoteNormMemo`, por `token`) e o laço do
   `_findAll` não chama mais `int.+` (`reading/quotes-8k-batch` −55%,
@@ -1712,9 +1773,7 @@ Annotation, `@experimental`) feitos.
   (~26 ms sob carga). Próximos passos: caminho rápido ASCII/Latin-1 no
   `normalizeQuote`/`normalizeForQuote`, deslocamento de bloco estilo
   Wu–Manber (agulhas de no mínimo 8 unidades) ou varredura retomável com
-  cessão entre fatias (exige preempção no `_pump`); registrar as citações
-  uma vez por lote no worker (I2) tira o reenvio de 5000 citações a cada
-  pedido. Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
+  cessão entre fatias (exige preempção no `_pump`). Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
   varredura, e N fatias fazem N varreduras.
 
 ### #16
@@ -1788,8 +1847,9 @@ Annotation, `@experimental`) feitos.
   o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
   `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
   passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
-  (`MemoryWindow.batch`: uma montagem por entrega; teste "entregar as
-  faixas monta os vivos uma vez" no `reading_modes_test`); capítulo
+  (`MemoryWindow.batch`, depois a contagem de referências por parágrafo:
+  soltar uma página custa os parágrafos dela; testes no
+  `memory_window_batch_test` e no `reading_modes_test`); capítulo
   sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
   5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
   ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
@@ -1797,11 +1857,6 @@ Annotation, `@experimental`) feitos.
   paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
   rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
   capítulos grandes virar queixa medida.
-- **`_release` ainda é O(parágrafos vivos) por chamada fora do lote:** o
-  lote só cobre a entrega das faixas. O refazer de páginas (ler para trás)
-  e uma faixa maior na rolagem (D1/D2 da otimização) pagam o mesmo custo;
-  a contagem de referências por parágrafo (`_release` em O(parágrafos da
-  página)) vem na onda 3, antes de subir esses tetos.
 
 ## Landing page (2026-12-09)
 

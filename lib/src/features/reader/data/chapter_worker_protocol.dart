@@ -13,6 +13,7 @@ import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:meta/meta.dart';
 
 /// Um pedido ao worker.
 sealed class WorkerRequest {
@@ -195,18 +196,34 @@ final class SearchRequest extends WorkerRequest {
 /// `quotes`: o casamento das citações [queries] no capítulo [spine]. A
 /// resposta é um `ChapterQuoteResult` com o [token] ecoado (a supervisão
 /// descarta a de um lote cancelado).
+///
+/// Uma lista de consultas repetida em vários capítulos (a etapa C da
+/// re-ancoragem: as mesmas ~5000 citações em cada capítulo do livro) é um
+/// conjunto [set]: cruza o `SendPort` uma vez, no primeiro pedido dele ao
+/// worker, que o guarda; os pedidos seguintes vão sem [queries] e o worker
+/// usa o guardado. A cópia de cada envio roda no remetente (o raiz).
 final class QuoteRequest extends WorkerRequest {
   /// Cria o pedido.
-  const QuoteRequest(this.spine, this.queries, this.token);
+  const QuoteRequest(this.spine, this.queries, this.token, {this.set = 0})
+    : assert(queries != null || set != 0, 'sem consultas nem conjunto');
 
   /// Item do spine.
   final int spine;
 
-  /// As consultas do capítulo, na ordem do resultado.
-  final List<QuoteQuery> queries;
+  /// As consultas do capítulo, na ordem do resultado; `null` quando o
+  /// worker já guarda o conjunto [set].
+  final List<QuoteQuery>? queries;
 
   /// O lote do raiz a que o pedido pertence.
   final int token;
+
+  /// O conjunto de [queries] (0 = avulsas, o worker não as guarda). Com
+  /// [queries], o worker passa a guardar este conjunto no lugar do
+  /// anterior (um só por vez).
+  final int set;
+
+  /// O mesmo pedido sem as consultas (o worker já tem o conjunto [set]).
+  QuoteRequest withoutQueries() => QuoteRequest(spine, null, token, set: set);
 }
 
 /// `restyle`.
@@ -386,12 +403,47 @@ final class ChapterWorkerCore {
       :final limit,
     ) =>
       _pipeline.search(spine, query, options, limit: limit, token: token),
-    QuoteRequest(:final spine, :final queries, :final token) =>
-      _pipeline.matchQuotes(spine, queries, token: token),
+    final QuoteRequest r => _pipeline.matchQuotes(
+      r.spine,
+      _quotesOf(r),
+      token: r.token,
+    ),
   };
 
+  // O conjunto de citações guardado (ver [QuoteRequest]): um só, trocado
+  // pelo próximo registrado e solto no [close].
+  int _quoteSet = 0;
+  List<QuoteQuery>? _quoteSetQueries;
+
+  /// O conjunto guardado (0 = nenhum; só testes).
+  @visibleForTesting
+  int get quoteSetForTest => _quoteSetQueries == null ? 0 : _quoteSet;
+
+  /// As consultas de [r]: as que vieram (guardadas, se são de um
+  /// conjunto) ou as do conjunto guardado. Um conjunto que o worker não
+  /// tem é defeito da supervisão (só o pedido falha).
+  List<QuoteQuery> _quotesOf(QuoteRequest r) {
+    final queries = r.queries;
+    if (queries != null) {
+      if (r.set != 0) {
+        _quoteSet = r.set;
+        _quoteSetQueries = queries;
+      }
+      return queries;
+    }
+    final held = _quoteSetQueries;
+    if (held == null || _quoteSet != r.set) {
+      throw StateError('conjunto de citações ${r.set} não registrado');
+    }
+    return held;
+  }
+
   /// Fecha o livro, se é do worker.
-  Future<void> close() => _pipeline.close();
+  Future<void> close() {
+    _quoteSet = 0;
+    _quoteSetQueries = null;
+    return _pipeline.close();
+  }
 }
 
 /// O coletor dos diagnósticos de um pedido (opaco fora deste arquivo).

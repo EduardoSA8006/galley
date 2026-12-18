@@ -511,7 +511,18 @@ pelo verificador: corte de último recurso, imagem ilegível sem `alt`) e
 `wide/oversized-content`. O resumo lista só o número e as contagens dos
 livros com falha de conservação, nunca o motivo (que traz trechos do
 texto). Reprovam `crashed` e qualquer falha de conservação (algo visível
-sumiu do layout). Execução local (2026-11-27, 300 livros do cache, i5-11400H):
+sumiu do layout).
+
+**Catraca.** `corpus/pg-wide-limites.json` fixa o máximo de dois contadores:
+`conservationExceptions` (exceções de conservação: texto que some por corte
+de último recurso) e `readingTextFailures` (capítulos com o texto de leitura
+fora das páginas). O `wide` também reprova quando um deles sobe acima do
+limite, com a mensagem `CATRACA: ...` no topo do resumo do job
+(`GITHUB_STEP_SUMMARY`) e a lista dos casos. O resumo traz sempre, para cada
+caso, `#ebook documento tipo` (agrupado: `×n`), sem trecho do livro: um caso
+novo se acha sem rodar o corpus. Quem corrigir um defeito baixa o número no
+arquivo, no mesmo PR (o alvo é 0); subir exige entender o caso. Estado
+inicial (2026-12-17): 2.210 e 517. Execução local (2026-11-27, 300 livros do cache, i5-11400H):
 ~91 s, 4.064 documentos, 112.819 páginas, 0 falhas, 2.177 exceções e 224
 `layout.oversizedContent` (linha de tabela, linha ou átomo maiores que a
 página, bloco `avoid` maior que a página). Como e por que os 300 livros foram escolhidos:

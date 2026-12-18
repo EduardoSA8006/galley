@@ -730,32 +730,152 @@ void main() {
       expect(p.hadInternalError(0), isFalse);
     });
 
-    test('rolagem: capítulo acima do teto de parágrafos guarda só a '
-        'janela', () async {
+    // D2: acima do teto, a paginação guarda só a janela; a faixa pedida
+    // fora dela refaz o capítulo e guarda uma faixa em volta dela, com até
+    // kScrollHoldMaxParagraphs parágrafos (antes, só a janela: cada ~3
+    // faixas refaziam o capítulo inteiro).
+    test('rolagem: capítulo acima do teto de parágrafos guarda a janela e, '
+        'ao refazer, no máximo kScrollHoldMaxParagraphs parágrafos', () async {
       final measurer = _TrackingMeasurer();
       final p = _paginator(
-        [_paras(kScrollHoldMaxParagraphs + 1, 1)],
+        // O dobro do teto: sem o limite da faixa, o capítulo inteiro ficaria.
+        [_paras(2 * kScrollHoldMaxParagraphs, 1)],
         config: _scroll,
         measurer: measurer,
       );
       await _finish(p);
       expect(p.memory.heldChapters, isEmpty);
-      for (final n in [0, 5, 6]) {
+      // Paginar não refaz: só a janela.
+      expect(p.memory.pageCount, lessThanOrEqualTo(4));
+      // 624 px / 19,2 ≈ 33 parágrafos por faixa.
+      expect(p.memory.paragraphCount, lessThanOrEqualTo(4 * 34));
+      final strips = p.index.pageCountOf(0);
+      for (final n in [0, 5, 6, strips - 1, strips ~/ 2]) {
         p.memory.focus(n);
         await p.page(n);
         expect(p.memory.heldChapters, isEmpty);
-        expect(p.memory.pageCount, lessThanOrEqualTo(4));
-        // 624 px / 19,2 ≈ 33 parágrafos por faixa.
-        expect(p.memory.paragraphCount, lessThanOrEqualTo(4 * 34));
+        expect(
+          p.memory.paragraphCount,
+          lessThanOrEqualTo(kScrollHoldMaxParagraphs + 4 * 34),
+        );
+        expect(measurer.live, p.memory.paragraphCount);
       }
+      // Fora da faixa: a anterior sai (não somam).
+      expect(p.memory.pageCount, lessThan(strips));
       expect(p.hadInternalError(0), isFalse);
     });
 
+    // Faixa só de imagens conta 0 parágrafo: a faixa tem teto também em
+    // páginas. Controle: o teto é usado (a faixa existe) e, no trecho de
+    // texto, quem limita são os parágrafos.
+    test('rolagem: a faixa do refazer tem teto de páginas num trecho longo '
+        'só de imagens', () async {
+      const image =
+          '<img style="display:block;width:100px;height:600px" '
+          'src="a.png" alt=""/>';
+      final text = List.filled(
+        kScrollHoldMaxParagraphs + 1,
+        '<p>${wordsForLines(1)}</p>',
+      ).join();
+      final p = _paginator([
+        chapter(
+          text + List.filled(700, image).join(),
+          css: 'body{margin:0} p{margin:0}',
+        ),
+      ], config: _scroll);
+      await _finish(p);
+      expect(p.memory.heldChapters, isEmpty);
+      final strips = p.index.pageCountOf(0);
+      expect(strips, greaterThan(2 * kReplayReserveMaxPages));
+      for (final n in [strips - 1, strips - 300]) {
+        p.memory.focus(n);
+        await p.page(n);
+        expect(p.memory.lookup(0, n), isNotNull);
+        expect(
+          p.memory.pageCount,
+          inInclusiveRange(
+            kReplayReserveMaxPages,
+            kReplayReserveMaxPages + kWindowPagesBehind + kWindowPagesAhead,
+          ),
+          reason: 'faixa pedida $n de $strips',
+        );
+      }
+      p.memory.focus(0);
+      await p.page(0);
+      expect(p.memory.pageCount, lessThan(70));
+      expect(p.memory.paragraphCount, greaterThan(1900));
+      expect(p.hadInternalError(0), isFalse);
+    });
+
+    test('rolagem: reconfigurar esquece o sentido da rolagem (a faixa volta '
+        'a pender para a frente)', () async {
+      final p = _paginator([_paras(4000, 1)], config: _scroll);
+      await _finish(p);
+      final strips = p.index.pageCountOf(0);
+      final middle = strips ~/ 2;
+      Future<bool> leansForward() async {
+        p.memory.focus(middle);
+        await p.page(middle);
+        // ~33 parágrafos por faixa: 1.500 à frente são ~45 faixas; 500, ~15.
+        final ahead = p.memory.lookup(0, middle + 30) != null;
+        expect(p.memory.lookup(0, middle - 30) != null, !ahead);
+        return ahead;
+      }
+
+      p.memory.focus(strips - 1);
+      await p.page(strips - 1);
+      // Controle: vindo do fim, pende para trás.
+      expect(await leansForward(), isFalse);
+      p.memory.focus(strips - 1);
+      await p.page(strips - 1);
+      const start = DocumentPosition(0, 0, 0);
+      await p.reconfigureNow(config: _scroll, keep: start);
+      await _finish(p);
+      expect(await leansForward(), isTrue);
+    });
+
+    // D2: rolar 4.000 parágrafos custava 123× o layout inicial (cada ~3
+    // faixas fora da janela refaziam o capítulo inteiro).
+    for (final backward in [false, true]) {
+      const most = 4;
+      test('rolagem: rolar ${backward ? 'para trás' : 'para a frente'} um '
+          'capítulo de 4.000 parágrafos custa no máximo $most× o layout '
+          'inicial', () async {
+        final measurer = _TrackingMeasurer();
+        final p = _paginator(
+          [_paras(4000, 1)],
+          config: _scroll,
+          measurer: measurer,
+        );
+        await _finish(p);
+        final initial = measurer.layoutCalls;
+        expect(initial, greaterThanOrEqualTo(4000));
+        final strips = p.index.pageCountOf(0);
+        final limit = most * initial;
+        var peak = 0;
+        for (var k = 0; k < strips; k++) {
+          final n = backward ? strips - 1 - k : k;
+          p.memory.focus(n);
+          for (var i = n; i <= n + 2 && i < strips; i++) {
+            await p.page(i);
+          }
+          peak = math.max(peak, p.memory.paragraphCount);
+          // Falha cedo: antes da correção passava de 100×.
+          if (measurer.layoutCalls - initial > limit) break;
+        }
+        expect(measurer.layoutCalls - initial, lessThanOrEqualTo(limit));
+        expect(peak, lessThanOrEqualTo(kScrollHoldMaxParagraphs + 4 * 34));
+        expect(measurer.live, p.memory.paragraphCount);
+        expect(p.hadInternalError(0), isFalse);
+      });
+    }
+
     // #52 (D13): cada faixa oferecida e descartada montava o conjunto de
     // parágrafos vivos inteiro (o capítulo, preso pelo layout): O(faixas ×
-    // parágrafos). A entrega das faixas solta tudo com uma montagem só.
-    test('rolagem acima do teto: entregar as faixas monta os vivos uma vez, '
-        'não uma por faixa', () async {
+    // parágrafos). Com a contagem por parágrafo, soltar as faixas custa os
+    // parágrafos delas.
+    test('rolagem acima do teto: entregar as faixas visita os parágrafos '
+        'delas, não os vivos a cada faixa', () async {
       final measurer = _TrackingMeasurer();
       final p = _paginator(
         [_paras(kScrollHoldMaxParagraphs + 1, 1)],
@@ -767,16 +887,16 @@ void main() {
       // 624 px / 19,2 ≈ 33 parágrafos por faixa: ~61 faixas, quase todas
       // fora da janela (descartadas na entrega).
       expect(strips, greaterThan(50));
-      expect(p.memory.liveScans, lessThanOrEqualTo(4));
+      final paragraphs = kScrollHoldMaxParagraphs + 1;
+      expect(p.memory.paragraphVisits, lessThanOrEqualTo(4 * paragraphs));
       // Mesma semântica de descarte: só a janela fica viva.
-      expect(p.memory.pageCount, lessThanOrEqualTo(4));
       expect(measurer.live, p.memory.paragraphCount);
-      // Controle: soltar a página presa ao pedir uma faixa fora da janela
-      // monta o conjunto (o contador anda).
-      final before = p.memory.liveScans;
+      // Controle: pedir uma faixa fora da janela refaz e solta as faixas de
+      // novo (o contador anda).
+      final before = p.memory.paragraphVisits;
       p.memory.focus(strips - 1);
       await p.page(strips - 1);
-      expect(p.memory.liveScans, greaterThan(before));
+      expect(p.memory.paragraphVisits, greaterThan(before));
       expect(p.hadInternalError(0), isFalse);
     });
 
@@ -822,18 +942,25 @@ void main() {
 
     // Revisão final B-I1: fora da janela a página é refeita do início do
     // capítulo; ler para trás não pode cair nisso a cada virada.
-    for (final config in [_single, _spread]) {
-      test('ler para trás (${config.mode.name}) custa no máximo 3× ler para '
-          'a frente, com a memória no teto', () async {
-        // 960 parágrafos de 3 linhas: 10 por página, 96 páginas.
-        final book = [_paras(960, 3)];
+    // D1a: com o teto da reserva em 512 parágrafos, 4.000 parágrafos
+    // custavam 6,4× (cada refazer adiantava só ~512 parágrafos).
+    for (final (config, paragraphs) in [
+      (_single, 960),
+      (_spread, 960),
+      (_single, 4000),
+      (_spread, 4000),
+    ]) {
+      test('ler para trás (${config.mode.name}, $paragraphs parágrafos) custa '
+          'no máximo 3× ler para a frente, com a memória no teto', () async {
+        // Parágrafos de 3 linhas: 10 por página.
+        final book = [_paras(paragraphs, 3)];
         final step = config.mode == ReadingMode.spread ? 2 : 1;
         Future<(int, int)> read({required bool backward}) async {
           final measurer = _TrackingMeasurer();
           final p = _paginator(book, config: config, measurer: measurer);
           await _finish(p);
           final n = p.index.length;
-          expect(n, greaterThanOrEqualTo(90));
+          expect(n, greaterThanOrEqualTo(paragraphs ~/ 10 - 6));
           final last = n - 1 - (n - 1) % step;
           final views = [for (var i = 0; i <= last; i += step) i];
           // Começa do lado oposto (página já pedida, fora da conta).
@@ -860,7 +987,7 @@ void main() {
 
         final (forward, _) = await read(backward: false);
         final (backward, most) = await read(backward: true);
-        expect(forward, lessThanOrEqualTo(960 + 10));
+        expect(forward, lessThanOrEqualTo(paragraphs + 10));
         expect(backward, lessThanOrEqualTo(3 * forward));
         expect(most, lessThanOrEqualTo(kReplayReserveMaxParagraphs + 6 * 10));
       });
@@ -935,7 +1062,8 @@ void main() {
       final book = [
         chapter(
           List.filled(
-            300,
+            // Metade do caminho (a reserva) passa do teto de páginas.
+            600,
             '<img style="display:block;width:100px;height:500px" '
             'src="a.png" alt=""/>',
           ).join(),
@@ -945,7 +1073,7 @@ void main() {
       final p = _paginator(book);
       await _finish(p);
       final n = p.index.length;
-      expect(n, greaterThan(200));
+      expect(n, greaterThan(2 * kReplayReserveMaxPages + 8));
       p.memory.focus(n - 1);
       await p.page(n - 1);
       expect(

@@ -6,7 +6,16 @@ description: >-
 homepage: https://galley.eduardoalves.online
 repository: https://github.com/EduardoSA8006/galley
 issue_tracker: https://github.com/EduardoSA8006/galley/issues
-topics: [epub, ebook, reader, typography, pagination]
+topics: [epub, ebook, rtl, typography, pagination]
+screenshots:
+  - description: Arabic text laid out right to left.
+    path: doc/screenshots/arabic-rtl.webp
+  - description: Japanese text with furigana ruby above the kanji.
+    path: doc/screenshots/cjk-ruby.webp
+  - description: Hyphenated English text with a highlight and an underline.
+    path: doc/screenshots/highlights.webp
+  - description: The same page in a dark theme, justified and hyphenated.
+    path: doc/screenshots/dark-theme.webp
 platforms:
   android:
   ios:

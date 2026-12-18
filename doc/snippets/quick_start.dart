@@ -14,14 +14,10 @@ class BookReader extends StatefulWidget {
 
 class _BookReaderState extends State<BookReader> {
   final _controller = GalleyController();
-  late final Future<EpubBook> _book = EpubBook.open(widget.path);
-
-  @override
-  void initState() {
-    super.initState();
-    // Opening can throw a GalleyException: see the getting-started guide.
-    _book.then(_controller.open);
-  }
+  late final Future<EpubBook> _book = EpubBook.open(widget.path)
+    ..then((book) {
+      if (mounted) _controller.open(book);
+    }, onError: (_) {});
 
   @override
   void dispose() {
@@ -31,6 +27,13 @@ class _BookReaderState extends State<BookReader> {
   }
 
   @override
-  Widget build(BuildContext context) => GalleyReader(controller: _controller);
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _book,
+    builder: (context, snapshot) => switch (snapshot) {
+      AsyncSnapshot(:final Object error) => Center(child: Text('$error')),
+      AsyncSnapshot(hasData: true) => GalleyReader(controller: _controller),
+      _ => const Center(child: Text('Opening…')),
+    },
+  );
 }
 // #enddocregion quick-start

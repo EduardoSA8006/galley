@@ -71,8 +71,9 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   spine conferindo a conservação de elementos, classificando em
 ///   `ok`, `diagnostics-error`, `failed`, `crashed`, `drift` e `unavailable`.
 ///   Aceita `--out` (BMF com `wide/<classe>`, páginas e conservação) e
-///   `--report`. Sai com 1 se houver `crashed` ou falha de conservação (bug
-///   do Galley) e com 70 em falha de preparação.
+///   `--report`. Sai com 1 se houver `crashed`, falha de conservação (bug
+///   do Galley) ou contador acima de `corpus/pg-wide-limites.json` (catraca)
+///   e com 70 em falha de preparação.
 /// - `docdiff`: diferencial de documentos no corpus público
 ///   (`corpus/manifest.json`, cache em `.corpus-cache/`): compara, em cada
 ///   documento do spine, a sequência de eventos da árvore do Galley com a do
@@ -241,6 +242,7 @@ Future<void> main(List<String> args) async {
       final root = await repoRoot();
       code = await runWideMode(
         manifestPath: '${root.path}/corpus/pg-wide.json',
+        limitsPath: '${root.path}/corpus/pg-wide-limites.json',
         cacheDir: Directory('${root.path}/.corpus-cache/pg-wide'),
         outPath: command.option('out'),
         reportPath: command.option('report'),
