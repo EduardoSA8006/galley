@@ -71,9 +71,7 @@ XmlDocument? parseTolerantXml(
     cursor = event.stop!;
     switch (event) {
       case XmlStartElementEvent():
-        builder.start(event.name, [
-          for (final a in event.attributes) (a.name, a.value),
-        ], selfClosing: event.isSelfClosing);
+        builder.start(event);
       case XmlEndElementEvent():
         builder.end(event.name);
       case XmlTextEvent():
@@ -130,18 +128,29 @@ final class _Builder {
   /// Texto contíguo ainda não gravado: vira um nó só, como no estrito.
   final StringBuffer _text = StringBuffer();
 
-  void start(
-    String name,
-    List<(String, String)> attributes, {
-    required bool selfClosing,
-  }) {
+  void start(XmlStartElementEvent event) {
     _flush();
+    var attributes = event.attributes;
     final seen = <String>{};
-    final element = XmlElement(XmlName.fromString(name), [
-      for (final (name, value) in attributes)
-        // Atributo repetido: vale o primeiro.
-        if (seen.add(name)) XmlAttribute(XmlName.fromString(name), value),
-    ]);
+    if (!attributes.every((a) => seen.add(a.name))) {
+      // Atributo repetido: vale o primeiro.
+      seen.clear();
+      attributes = [
+        for (final a in attributes)
+          if (seen.add(a.name)) a,
+      ];
+    }
+    // Montado como no `XmlDocument.parse` (`XmlElement.tag` com um `map`
+    // dos atributos do evento): outra forma de montar o elemento torna
+    // polimórficos laços do `package:xml` que o estrito também usa, e a
+    // abertura de um livro válido custava +0,08% em instruções.
+    final element = XmlElement.tag(
+      event.name,
+      attributes: attributes.map(
+        (a) =>
+            XmlAttribute(XmlName.fromString(a.name), a.value, a.attributeType),
+      ),
+    );
     final root = _root;
     if (root == null) {
       _root = element;
@@ -156,7 +165,7 @@ final class _Builder {
       }
       _open.last.children.add(element);
     }
-    if (!selfClosing) _push(element);
+    if (!event.isSelfClosing) _push(element);
   }
 
   void end(String name) {
