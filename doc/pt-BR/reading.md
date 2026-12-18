@@ -37,6 +37,10 @@ O `GalleyReader` pinta de borda a borda. Um app que desenha por baixo das barras
 
 Os recuos laterais (um recorte em paisagem) não entram em nenhum modo. Deixe as barras do app que aparecem e somem fora do padding do `MediaQuery` do leitor: a posição de leitura seria refinada a cada vez que elas alternam.
 
+### Esqueleto durante a rolagem rápida
+
+No `ReadingMode.scroll`, a faixa cujo texto ainda não foi pintado (um arremesso rápido, um salto para longe) mostra barras claras onde as linhas dela vão ficar, na cor do texto do tema, e barras genéricas sobre os capítulos ainda não postos, em vez do fundo da página. O texto as substitui assim que fica pronto, sem transição. `GalleyReader(showTextPlaceholders: false)` desliga o esqueleto: a faixa mostra só o fundo até o texto chegar. Trocar o valor só repinta; os modos paginados o ignoram.
+
 ## Virar a página
 
 O usuário vira a página arrastando (ou rolando). Pelo código:

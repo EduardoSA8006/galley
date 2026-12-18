@@ -353,15 +353,35 @@ final class _RecordingOverlay extends PageOverlay {
 /// montadas: as visíveis ficam com o conteúdo e sem snapshot
 /// ([_LongRig.holdAndJump]).
 ///
-/// As tarefas seguintes do plano da fluidez acrescentam a [_LongRig.open]
-/// `placeholders` (o `showTextPlaceholders` do `GalleyReader`), e ao rig
-/// `rebuild` (reconstrói o `GalleyReader` com outro interruptor, sem
-/// reabrir) e `model` (o modelo de extensão das faixas).
+/// `placeholders` é o `showTextPlaceholders` do `GalleyReader`;
+/// [_LongRig.rebuild] reconstrói o leitor com outro valor, sem reabrir.
 final class _LongRig {
-  _LongRig._(this.tester, this.controller);
+  _LongRig._(this.tester, this.controller, this.spin, this.placeholders);
 
   final WidgetTester tester;
   final GalleyController controller;
+  final bool spin;
+  bool placeholders;
+
+  Widget get widget => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Stack(
+      children: [
+        GalleyReader(
+          controller: controller,
+          showTextPlaceholders: placeholders,
+        ),
+        if (spin) const _Spinner(),
+      ],
+    ),
+  );
+
+  /// Reconstrói o leitor com o interruptor [placeholders] (o mesmo
+  /// controller, sem reabrir) e pinta um quadro.
+  Future<void> rebuild({required bool placeholders}) async {
+    this.placeholders = placeholders;
+    await tester.pumpWidget(widget);
+  }
 
   /// Abre o livro (capítulos de 20, 400 e 20 parágrafos) e vai ao começo
   /// do capítulo longo. Com [spin], uma animação do app ao lado (sempre há
@@ -371,6 +391,7 @@ final class _LongRig {
     WidgetTester tester, {
     bool spin = false,
     bool holdPaint = false,
+    bool placeholders = true,
   }) async {
     tester.view
       ..physicalSize = const Size(400, 700)
@@ -386,18 +407,8 @@ final class _LongRig {
     addTearDown(() => tester.runAsync(book.close));
     final controller = GalleyController()
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Stack(
-          children: [
-            GalleyReader(controller: controller),
-            if (spin) const _Spinner(),
-          ],
-        ),
-      ),
-    );
-    final r = _LongRig._(tester, controller);
+    final r = _LongRig._(tester, controller, spin, placeholders);
+    await tester.pumpWidget(r.widget);
     unawaited(controller.open(book));
     for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
       await r.frames(1);
@@ -3327,6 +3338,55 @@ void main() {
       expect(find.semantics.byLabel(RegExp('parágrafo')), findsWidgets);
       await r.close();
       semantics.dispose();
+    });
+
+    testWidgets('showTextPlaceholders: false → faixa sem snapshot só com o '
+        'fundo', (tester) async {
+      final r = await _LongRig.open(
+        tester,
+        holdPaint: true,
+        placeholders: false,
+      );
+      expect(r.sliver.debugStripPaint, isNotEmpty);
+      expect(
+        r.sliver.debugStripPaint.values,
+        everyElement(StripPaint.background),
+      );
+      expect(r.sliver, isNot(paints..rrect()));
+      expect(r.sliver, paints..rect());
+      await r.close();
+    });
+
+    testWidgets('trocar o interruptor em execução só repinta', (tester) async {
+      final r = await _LongRig.open(tester, holdPaint: true);
+      expect(
+        r.sliver.debugStripPaint.values,
+        everyElement(StripPaint.exactSkeleton),
+      );
+      final g = r.session.generation;
+      final lanes = {...r.pages.debugLanes};
+      final target = r.scheduler.target;
+      final visible = [...r.sliver.visibleStrips];
+      final offset = r.position.pixels;
+      await r.rebuild(placeholders: false);
+      expect(r.session.generation, g);
+      expect(r.pages.debugLanes, lanes);
+      expect(r.scheduler.target, target);
+      expect(r.sliver.visibleStrips, visible);
+      expect(r.position.pixels, offset);
+      // Controle: a troca chegou à pintura.
+      expect(
+        r.sliver.debugStripPaint.values,
+        everyElement(StripPaint.background),
+      );
+      await r.rebuild(placeholders: true);
+      expect(r.session.generation, g);
+      expect(r.pages.debugLanes, lanes);
+      expect(
+        r.sliver.debugStripPaint.values,
+        everyElement(StripPaint.exactSkeleton),
+      );
+      await r.close();
     });
 
     testWidgets('troca de tema no arremesso: esqueleto no tema novo, nenhum '

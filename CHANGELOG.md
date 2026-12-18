@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+* `GalleyReader.showTextPlaceholders` (default `true`): in scroll mode, a strip whose text is not painted yet shows placeholder bars where its lines will be (and generic bars over chapters not laid out yet) instead of the plain page background. Set it to `false` to keep the background. Changing it only repaints; the paged modes ignore it.
+
 ### Fixed
 
 * Fixed XHTML, OPF, NCX and navigation documents declared as `windows-1252` (or `iso-8859-1`, `latin1`) being decoded as Latin-1, which turned curly quotes, dashes, ellipses and `€` (bytes 0x80–0x9F) into invisible control characters. They are now decoded with the windows-1252 table, and every windows-1252 label of the WHATWG Encoding Standard (such as `ascii`, `us-ascii` and `cp1252`, previously read as UTF-8) is recognized, in the XML declaration and in a CSS `@charset` rule. A byte order mark still takes precedence, and `<meta charset>` is still ignored in XHTML, as in browsers. Behavior change: a book that declares `us-ascii` or `ascii` but actually contains UTF-8 bytes was shown correctly before and now shows mojibake, as it does in browsers, since these labels mean windows-1252. The XML declaration is now read without a regular expression, so opening a small book runs about 2% fewer instructions (`container/open-typography` −2.2%, `read-info-typography` −2.0%).

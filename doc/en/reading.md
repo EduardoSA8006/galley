@@ -37,6 +37,10 @@ controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
 
 Horizontal insets (a cutout in landscape) are not applied in any mode. Keep app bars that show and hide out of the reader's `MediaQuery` padding: the reading position would be refined each time they toggle.
 
+### Placeholders during a fast fling
+
+In `ReadingMode.scroll`, a strip whose text is not painted yet (a fast fling, a jump far away) shows faint bars where its lines will be, in the theme's text color, and generic bars over chapters not laid out yet, instead of the plain page background. The text replaces them as soon as it is ready, without a fade. `GalleyReader(showTextPlaceholders: false)` turns them off: the strip shows only the background until its text arrives. Changing it only repaints; the paged modes ignore it.
+
 ## Turning pages
 
 The user turns pages by dragging (or scrolling). From code:

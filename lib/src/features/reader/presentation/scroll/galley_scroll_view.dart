@@ -1062,6 +1062,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.contentOf,
     required this.margins,
     required this.textDirection,
+    required this.showPlaceholders,
   });
 
   final ScrollStrips? strips;
@@ -1069,6 +1070,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final PageContent? Function(PageKey key) contentOf;
   final PageInsets margins;
   final TextDirection textDirection;
+  final bool showPlaceholders;
   final PagePictureCache? pictures;
   final DecodedImageCache? images;
   final PagePaintContext paint;
@@ -1099,7 +1101,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
           direction: textDirection,
         )
         ..language = language
-        ..links = links;
+        ..links = links
+        ..showPlaceholders = showPlaceholders;
 
   @override
   void updateRenderObject(
@@ -1122,7 +1125,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..insets = insets
       ..contentOf = contentOf
       ..margins = margins
-      ..textDirection = textDirection;
+      ..textDirection = textDirection
+      ..showPlaceholders = showPlaceholders;
   }
 }
 
@@ -1138,6 +1142,7 @@ class GalleyScrollView extends StatefulWidget {
     this.overlays = const [],
     this.onTap,
     this.selection,
+    this.showTextPlaceholders = true,
   });
 
   /// O controller do livro.
@@ -1152,6 +1157,10 @@ class GalleyScrollView extends StatefulWidget {
 
   /// Toque na vista, na posição local (o app decide barras e menus).
   final ValueChanged<Offset>? onTap;
+
+  /// O esqueleto das linhas onde falta tinta
+  /// (`GalleyReader.showTextPlaceholders`): trocar só repinta.
+  final bool showTextPlaceholders;
 
   @override
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
@@ -1958,6 +1967,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     textDirection: engine.direction == PageProgressionDirection.rtl
         ? TextDirection.rtl
         : TextDirection.ltr,
+    showPlaceholders: widget.showTextPlaceholders,
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás

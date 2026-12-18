@@ -130,13 +130,15 @@ final class _Rig {
   /// Abre o livro de [paragraphs] parágrafos por capítulo. Sem [idle], uma
   /// animação do app ao lado (o ocioso não anda). [refreshRate]: a taxa da
   /// tela (e o passo dos quadros); [controller]: um controller próprio (ex.:
-  /// com uma fábrica de pintura mais cara).
+  /// com uma fábrica de pintura mais cara); [placeholders]: o
+  /// `showTextPlaceholders` do leitor.
   static Future<_Rig> open(
     WidgetTester tester, {
     required List<int> paragraphs,
     required bool idle,
     double refreshRate = 60,
     GalleyController? controller,
+    bool placeholders = true,
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
@@ -162,7 +164,7 @@ final class _Rig {
         textDirection: TextDirection.ltr,
         child: Stack(
           children: [
-            GalleyReader(controller: c),
+            GalleyReader(controller: c, showTextPlaceholders: placeholders),
             // Sem ocioso (o livro só é posto até onde a vista pede): a
             // fronteira de capítulo logo depois de abrir.
             if (!idle) const _Spinner(),
@@ -433,6 +435,53 @@ void main() {
       });
     }
   }, skip: skipBorder);
+
+  // O interruptor (Task 4.3), num cenário determinístico: a montagem dos
+  // parágrafos de pintura fica segura durante o arremesso (as faixas novas
+  // nunca ganham tinta), sem depender de a fronteira ainda deixar faixa sem
+  // tinta. Desligado, a faixa sem tinta fica no fundo; ligado (controle),
+  // em esqueleto.
+  group('interruptor do esqueleto', () {
+    for (final placeholders in const [false, true]) {
+      testWidgets(
+        placeholders
+            ? 'interruptor ligado (controle): faixa sem tinta em esqueleto'
+            : 'interruptor desligado: faixa sem tinta fica no fundo',
+        (tester) async {
+          final r = await _Rig.open(
+            tester,
+            paragraphs: const [20, 400, 20],
+            idle: true,
+            placeholders: placeholders,
+          );
+          final pages = readerEngineOf(r.controller).pages!;
+          final paginator = readerEngineOf(r.controller).paginator!;
+          await r.settle(() => paginator.complete);
+          expect(paginator.complete, isTrue);
+          await r.goTo(const DocumentPosition(1, 0, 0));
+          pages.debugHoldBuilds = true;
+          addTearDown(() => pages.debugHoldBuilds = false);
+          final report = await r.fling(8000);
+          // ignore: avoid_print
+          print(
+            'fluidez: montagem segura, esqueleto '
+            '${placeholders ? 'ligado' : 'desligado'}: $report',
+          );
+          expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+          expect(report.inklessFrames, greaterThan(0), reason: '$report');
+          if (placeholders) {
+            expect(report.backgroundFrames, 0, reason: '$report');
+            expect(report.skeletonFrames, greaterThan(0), reason: '$report');
+          } else {
+            expect(report.backgroundFrames, greaterThan(0), reason: '$report');
+            expect(report.skeletonFrames, 0, reason: '$report');
+          }
+          pages.debugHoldBuilds = false;
+          await r.close();
+        },
+      );
+    }
+  });
 
   // Livelock (PR 1): a página pedida pela fatia urgente voltava do worker e
   // era descartada porque o relatório da rolagem já tinha trocado o foco.
