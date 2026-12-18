@@ -2,17 +2,64 @@
 ///
 /// O tempo de um laço quente pode mudar só com o endereço do código no
 /// executável AOT (ver o README do benchmark, "O modo `ab`: layout do código
-/// AOT"). Para o gate não confundir isso com regressão, cada lado é compilado
-/// em algumas variantes que só diferem por código de enchimento: a variante
-/// `v` acrescenta `v × 13` funções que nunca rodam, o que desloca o código
-/// compilado depois delas. O gate compara as medianas por variante.
+/// AOT"). Para o gate não confundir isso com regressão, base e head são
+/// compilados nos **mesmos** deslocamentos, que cobrem todos os restos
+/// módulo 64 (linha de cache) dos endereços do código: o efeito de
+/// alinhamento entra igual nos dois lados e se cancela por construção.
+///
+/// Todas as variantes têm o mesmo programa de enchimento (mesmas classes,
+/// mesmos métodos, mesmo grafo de chamadas), que nunca roda; muda apenas o
+/// tamanho do corpo do método de enchimento que o AOT põe no início do
+/// código (achado com `nm` na variante 0; ver [layoutPaddingSource]). Assim a
+/// ordem do código não muda, e todas as outras funções deslocam exatamente
+/// [layoutPadStepBytes] × `v` bytes na variante `v`. O AOT alinha cada
+/// função a 4 bytes; com 12 bytes por passo (3 × 4, ímpar em unidades de 4),
+/// as variantes 0 a 15 caem nos 16 restos módulo 64.
 library;
 
-/// Deslocamentos medidos por lado no modo `ab` (variante 0 = sem enchimento).
-const List<int> kAbLayoutVariants = [0, 1, 2, 3];
+/// Deslocamentos medidos por lado no modo `ab`: os 16 restos módulo 64.
+const List<int> kAbLayoutVariants = [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+];
 
-/// Funções de enchimento por unidade de deslocamento.
-const int layoutPadFunctionsPerVariant = 13;
+/// Bytes que cada passo de enchimento acrescenta ao código em x64 (Dart
+/// 3.13): `imul` + `and` com imediatos de 32 bits. Conferido a cada `ab` por
+/// [checkLayoutShifts] e pelo teste lento de `layout_variants_test.dart`.
+const int layoutPadStepBytes = 12;
+
+/// Funções quentes conhecidas que [checkLayoutShifts] exige deslocadas em
+/// `12 × v` (as que existirem no executável): o laço do `search-rare`, e
+/// código do SDK que domina perfis do catálogo (`fromList` no
+/// `deobfuscate-idpf`, `decode16` no `build-large-1mib`).
+const List<String> kLayoutHotSymbols = [
+  '_pairIndexOf',
+  'deobfuscateIdpf',
+  'new Uint8List.fromList',
+  '_Utf8Decoder.decode16',
+  '_Utf8Decoder.decode8',
+  'ListIterator.moveNext',
+  'StringBuffer.writeCharCode',
+  '_StringBase.substring',
+];
+
+/// Fração máxima de funções (fora as do enchimento) que pode não deslocar
+/// `12 × v` sem o `ab` falhar.
+const double layoutMaxUnshiftedFraction = 0.005;
 
 /// Argumento do `bench_runner` que executaria o enchimento. Nunca é passado:
 /// o ramo existe só para o compilador não poder provar que o enchimento é
@@ -30,85 +77,201 @@ String layoutPadPath(int variant) =>
 String layoutEntryPath(int variant) =>
     'benchmark/bin/bench_runner_layout_$variant.dart';
 
-/// Biblioteca Dart determinística com `variant × 13` funções de enchimento.
+/// Métodos de enchimento de cada classe: nome, assinatura e fim do corpo.
+const List<(String, String, String)> _padMethods = [
+  ('fillRange', 'void fillRange(int start, int end, [int? fill])', 'x = a;'),
+  (
+    'indexWhere',
+    'int indexWhere(bool Function(int) test, [int start = 0])',
+    'return a;',
+  ),
+  (
+    'lastIndexWhere',
+    'int lastIndexWhere(bool Function(int) test, [int? start])',
+    'return a;',
+  ),
+  ('insertAll', 'void insertAll(int index, Iterable<int> iterable)', 'x = a;'),
+  ('setAll', 'void setAll(int index, Iterable<int> iterable)', 'x = a;'),
+  ('addAll', 'void addAll(Iterable<int> iterable)', 'x = a;'),
+  (
+    'setRange',
+    'void setRange(int start, int end, Iterable<int> iterable, '
+        '[int skipCount = 0])',
+    'x = a;',
+  ),
+  ('removeRange', 'void removeRange(int start, int end)', 'x = a;'),
+  (
+    'replaceRange',
+    'void replaceRange(int start, int end, Iterable<int> newContents)',
+    'x = a;',
+  ),
+  ('current', 'int get current', 'return a;'),
+  ('compareTo', 'int compareTo(Object other)', 'return a;'),
+  ('hashCode', 'int get hashCode', 'return a;'),
+  ('toString', 'String toString()', r"return '$a';"),
+];
+
+/// Nomes dos métodos de enchimento (os candidatos a crescer).
+final List<String> layoutPadMethods = [for (final m in _padMethods) m.$1];
+
+/// Método que cresce por padrão (o `ab` troca pelo que o AOT põe em
+/// primeiro; ver [firstLayoutPad]).
+const String defaultLayoutGrow = 'GalleyLayoutPad0.fillRange';
+
+/// Biblioteca Dart determinística do enchimento da [variant].
 ///
-/// Cada função é o método `pad` de uma classe própria (`GalleyLayoutPad<v>_<i>`,
-/// todas subclasses de `GalleyLayoutPad<v>`), com aritmética própria sobre o
-/// argumento (constantes e número de passos diferentes), para não ser fundida
-/// com outra e ter tamanho variado, e `vm:never-inline`. A lista
-/// `galleyLayoutPads` tem uma instância de cada; o ponto de entrada
-/// ([layoutEntrySource]) chama `pad` em todas, atrás de [layoutPadNeverFlag].
+/// Duas classes, `GalleyLayoutPad0` e `GalleyLayoutPad1`, estendem
+/// `NativeFieldWrapperClass1` com `ListMixin<int>` e implementam
+/// `Iterator<int>` e `Comparable<Object>`. Sobrescrevem os
+/// [layoutPadMethods] (`fillRange`, `addAll`, `insertAll` e outros de `List`,
+/// `current`, `compareTo`, `hashCode`, `toString`), todos
+/// `vm:never-inline`, sem chamadas, com passos de aritmética sobre um campo
+/// mutável (que o compilador não pode dobrar). Só o método [grow]
+/// (`GalleyLayoutPad<i>.<método>`) muda entre variantes: `1 + variant`
+/// passos; os outros têm um. Na variante 0 todos têm um, então o programa é
+/// o mesmo seja qual for [grow].
 ///
-/// Por que métodos de instância chamados de forma polimórfica: o AOT dispõe o
-/// código na ordem em que o encontra ao serializar o programa, e os alvos da
-/// tabela de despacho vêm cedo, antes do código do Galley; funções de topo
-/// chamadas pelo `main` (diretamente ou por uma lista de funções) ficam no
-/// fim do executável e não deslocam nada.
+/// Por que assim: o AOT dispõe o código na ordem em que o serializador o
+/// encontra, a partir das entradas da tabela de despacho, da última para a
+/// primeira (índice = deslocamento da linha do seletor + id da classe). Os
+/// ids são renumerados por busca em profundidade na hierarquia, e uma
+/// subclasse recebe o id logo depois da superclasse; os de
+/// `NativeFieldWrapperClass1` estão entre os mais altos do programa, e as
+/// linhas dos métodos de `List` ficam no fim da tabela. Qual linha fica por
+/// último muda com a versão do Dart e com o programa (`fillRange`, `addAll`,
+/// `setAll`, `current`...), então a classe sobrescreve vários, e o `ab`
+/// compila a variante 0,
+/// acha com `nm` qual método de enchimento é a primeira função do código
+/// ([firstLayoutPad]) e faz esse crescer nas outras variantes. Com uma
+/// classe comum com `Iterator.current`, ~350 funções do SDK ficavam paradas
+/// antes do enchimento, quentes em vários benchmarks
+/// (`Uint8List.fromList`, `_Utf8Decoder.decode16`).
 ///
-/// A variante 0 não declara função. Lança [ArgumentError] se [variant] < 0.
-String layoutPaddingSource(int variant) {
+/// Lança [ArgumentError] se [variant] < 0 ou se [grow] não é um método de
+/// enchimento.
+String layoutPaddingSource(int variant, {String grow = defaultLayoutGrow}) {
   if (variant < 0) {
     throw ArgumentError.value(variant, 'variant', 'deve ser ≥ 0');
   }
+  final match = RegExp(r'^GalleyLayoutPad([01])\.(\w+)$').firstMatch(grow);
+  if (match == null || !layoutPadMethods.contains(match[2])) {
+    throw ArgumentError.value(grow, 'grow', 'não é um método de enchimento');
+  }
+  final growClass = int.parse(match[1]!);
+  final growMethod = match[2]!;
   final b = StringBuffer()
     ..writeln('// Gerado pelo modo ab (layout_variants.dart). Não editar.')
     ..writeln('// Enchimento da variante $variant de deslocamento de código.')
     ..writeln()
     ..writeln('// ignore_for_file: type=lint')
-    ..writeln();
-  final count = variant * layoutPadFunctionsPerVariant;
-  if (count == 0) return b.toString();
-  final base = 'GalleyLayoutPad$variant';
-  b
-    ..writeln('abstract class $base {')
-    ..writeln('  const $base();')
     ..writeln()
-    ..writeln('  int pad(int x);')
-    ..writeln('}')
+    ..writeln("import 'dart:collection';")
+    ..writeln("import 'dart:nativewrappers';")
     ..writeln();
-  final names = <String>[];
-  for (var i = 0; i < count; i++) {
-    final name = '${base}_$i';
-    names.add(name);
-    // Constantes distintas por (variante, função); passos de 3 a 9. A
-    // primeira função ganha `variant` passos a mais (~24 bytes cada em x64):
-    // ajuste fino para os deslocamentos não caírem no mesmo resto módulo 64
-    // (linha de cache), conferido pelo teste lento de layout_variants.
-    final seed = 1000003 * (variant + 1) + 7919 * (i + 1);
-    final steps = 3 + (seed + i) % 7 + (i == 0 ? variant : 0);
+  for (var i = 0; i < 2; i++) {
+    final name = 'GalleyLayoutPad$i';
     b
-      ..writeln('final class $name extends $base {')
-      ..writeln('  const $name();')
+      ..writeln('final class $name extends NativeFieldWrapperClass1')
+      ..writeln('    with ListMixin<int>')
+      ..writeln('    implements Iterator<int>, Comparable<Object> {')
+      ..writeln('  $name(this.x);')
+      ..writeln()
+      ..writeln('  int x;')
       ..writeln()
       ..writeln('  @override')
-      ..writeln("  @pragma('vm:never-inline')")
-      ..writeln('  int pad(int x) {')
-      ..writeln('    var a = x ^ $seed;');
-    for (var s = 0; s < steps; s++) {
-      final mul = 2 * ((seed * (s + 3)) % 100003) + 1;
-      final add = (seed * (s + 11)) % 65521;
-      final shift = 1 + (seed + s) % 29;
+      ..writeln('  int get length => 1;')
+      ..writeln()
+      ..writeln('  @override')
+      ..writeln('  set length(int n) {}')
+      ..writeln()
+      ..writeln('  @override')
+      ..writeln('  int operator [](int i) => x;')
+      ..writeln()
+      ..writeln('  @override')
+      ..writeln('  void operator []=(int i, int value) {')
+      ..writeln('    x = value;')
+      ..writeln('  }')
+      ..writeln()
+      ..writeln('  @override')
+      ..writeln('  bool moveNext() => ++x < 3;')
+      ..writeln();
+    for (var k = 0; k < _padMethods.length; k++) {
+      final (method, signature, end) = _padMethods[k];
+      final steps = i == growClass && method == growMethod ? 1 + variant : 1;
       b
-        ..writeln('    a = (a * $mul + $add) & 0x7fffffff;')
-        ..writeln('    a ^= a >> $shift;');
+        ..writeln('  @override')
+        ..writeln("  @pragma('vm:never-inline')")
+        ..writeln('  $signature {')
+        ..writeln('    var a = x ^ ${0x10000000 + 7919 * (i + 1) + k};');
+      // Imediatos de 32 bits em todos os passos: mesmo tamanho por passo.
+      for (var s = 0; s < steps; s++) {
+        b.writeln(
+          '    a = (a * ${0x10001 + 2 * i + 2 * k + 2 * s}) & 0x7fffffff;',
+        );
+      }
+      b
+        ..writeln('    $end')
+        ..writeln('  }')
+        ..writeln();
     }
     b
-      ..writeln('    return a;')
-      ..writeln('  }')
       ..writeln('}')
       ..writeln();
   }
   b
-    ..writeln('final List<$base> galleyLayoutPads = [')
-    ..writeln([for (final n in names) '  $n(),'].join('\n'))
-    ..writeln('];');
+    ..writeln('/// Percorre o enchimento (nunca chamado nas medições).')
+    ..writeln('int runLayoutPads(int seed) {')
+    ..writeln('  var sum = seed;')
+    ..writeln(
+      '  final pads = [GalleyLayoutPad0(seed), GalleyLayoutPad1(seed + 1)];',
+    )
+    ..writeln('  for (final Object p in pads) {')
+    ..writeln('    final it = p as Iterator<int>;')
+    ..writeln('    while (it.moveNext()) {')
+    ..writeln('      sum += it.current;')
+    ..writeln('    }')
+    ..writeln('    final l = p as List<int>;')
+    ..writeln('    l.fillRange(0, 1, sum);')
+    ..writeln(
+      '    sum += l.indexWhere((e) => e > 0) + l.lastIndexWhere((e) => e > 0);',
+    )
+    ..writeln('    l.insertAll(0, l);')
+    ..writeln('    l.setAll(0, l);')
+    ..writeln('    l.addAll(l);')
+    ..writeln('    l.setRange(0, 1, l);')
+    ..writeln('    l.removeRange(0, 1);')
+    ..writeln('    l.replaceRange(0, 1, l);')
+    ..writeln('    sum += l[0] + (p as Comparable<Object>).compareTo(p);')
+    ..writeln('    sum += p.hashCode + p.toString().length;')
+    ..writeln('  }')
+    ..writeln('  return sum;')
+    ..writeln('}');
   return b.toString();
 }
 
-/// Ponto de entrada da [variant]: importa o enchimento antes do
-/// `bench_runner` e chama `runner.main(args)`. O enchimento só rodaria com
-/// [layoutPadNeverFlag] (nunca passado): o compilador não pode provar que o
-/// ramo é morto, então o enchimento fica no executável.
+/// O método de enchimento que é a primeira função do código, nos símbolos
+/// [symbols] ([parseCodeSymbols]) da variante 0, ou `null` se a primeira
+/// função (fora o cabeçalho `_kDartSnapshotText`) não é do enchimento.
+String? firstLayoutPad(Map<String, int> symbols) {
+  String? first;
+  int? at;
+  for (final e in symbols.entries) {
+    if (e.key == '_kDartSnapshotText') continue;
+    if (at == null || e.value < at) {
+      at = e.value;
+      first = e.key;
+    }
+  }
+  final match = first == null
+      ? null
+      : RegExp(r'^GalleyLayoutPad[01]\.(\w+)$').firstMatch(first);
+  return match != null && layoutPadMethods.contains(match[1]) ? first : null;
+}
+
+/// Ponto de entrada da [variant]: importa o enchimento e chama
+/// `runner.main(args)`. O enchimento só rodaria com [layoutPadNeverFlag]
+/// (nunca passado): o compilador não pode provar que o ramo é morto, então o
+/// enchimento fica no executável.
 String layoutEntrySource(int variant) =>
     '''
 // Gerado pelo modo ab (layout_variants.dart). Não editar.
@@ -120,13 +283,122 @@ import 'bench_runner.dart' as runner;
 
 Future<void> main(List<String> args) async {
   if (args.contains('$layoutPadNeverFlag')) {
-    var sum = args.length;
-    for (final p in pad.galleyLayoutPads) {
-      sum = p.pad(sum);
-    }
-    print('layout-pad=\$sum');
+    print('layout-pad=\${pad.runLayoutPads(args.length)}');
     return;
   }
   await runner.main(args);
 }
 ''';
+
+/// Símbolos de código de nome único (`t`/`T`) da saída de `nm` ([nmOutput])
+/// de um ELF de símbolos, com o endereço.
+Map<String, int> parseCodeSymbols(String nmOutput) {
+  final all = <String, int>{};
+  final repeated = <String>{};
+  for (final line in nmOutput.split('\n')) {
+    final parts = line.split(' ');
+    if (parts.length < 3 || (parts[1] != 't' && parts[1] != 'T')) continue;
+    final address = int.tryParse(parts[0], radix: 16);
+    if (address == null) continue;
+    final name = parts.sublist(2).join(' ');
+    if (all.containsKey(name)) repeated.add(name);
+    all[name] = address;
+  }
+  return {
+    for (final e in all.entries)
+      if (!repeated.contains(e.key)) e.key: e.value,
+  };
+}
+
+/// Resultado de [checkLayoutShifts].
+typedef LayoutShiftCheck = ({
+  String? problem,
+  int shifted,
+  int total,
+  List<String> hot,
+  List<String> missing,
+});
+
+/// Confere, com os símbolos de cada variante ([byVariant], índice =
+/// variante; ver [parseCodeSymbols]), que as funções deslocam exatamente
+/// `layoutPadStepBytes × v` da variante 0 à `v`: as de [hot] presentes na
+/// variante 0 todas, e as outras (fora o enchimento e o cabeçalho
+/// `_kDartSnapshotText`) com no máximo [layoutMaxUnshiftedFraction] de
+/// exceções. `problem` é `null` se passou; `shifted`/`total` contam a pior
+/// variante; `hot` lista os símbolos quentes conferidos.
+LayoutShiftCheck checkLayoutShifts(
+  List<Map<String, int>> byVariant, {
+  List<String> hot = kLayoutHotSymbols,
+}) {
+  final s0 = byVariant.first;
+  final present = [
+    for (final h in hot)
+      if (s0.containsKey(h)) h,
+  ];
+  final missing = [
+    for (final h in hot)
+      if (!s0.containsKey(h)) h,
+  ];
+  var worstShifted = 0;
+  var worstTotal = 0;
+  double? worstFraction;
+  for (var v = 1; v < byVariant.length; v++) {
+    final sv = byVariant[v];
+    final want = layoutPadStepBytes * v;
+    for (final h in present) {
+      final got = sv[h] == null ? null : sv[h]! - s0[h]!;
+      if (got != want) {
+        return (
+          problem:
+              '$h deslocou ${got ?? 'sumiu'} bytes na variante $v (esperado '
+              '$want)',
+          shifted: 0,
+          total: 0,
+          hot: present,
+          missing: missing,
+        );
+      }
+    }
+    var shifted = 0;
+    var total = 0;
+    final odd = <String>[];
+    for (final e in s0.entries) {
+      if (e.key == '_kDartSnapshotText' ||
+          e.key.startsWith('GalleyLayoutPad')) {
+        continue;
+      }
+      final a = sv[e.key];
+      if (a == null) continue;
+      total++;
+      if (a - e.value == want) {
+        shifted++;
+      } else if (odd.length < 5) {
+        odd.add(e.key);
+      }
+    }
+    final fraction = total == 0 ? 1.0 : (total - shifted) / total;
+    if (total == 0 || fraction > layoutMaxUnshiftedFraction) {
+      return (
+        problem:
+            '${total - shifted} de $total funções não deslocaram $want bytes '
+            'na variante $v (ex.: ${odd.join(', ')})',
+        shifted: shifted,
+        total: total,
+        hot: present,
+        missing: missing,
+      );
+    }
+    if (worstFraction == null || fraction > worstFraction) {
+      worstFraction = fraction;
+      worstShifted = shifted;
+      worstTotal = total;
+    }
+  }
+  return (
+    problem: null,
+    shifted: worstShifted,
+    total: worstTotal,
+    hot: present,
+    missing: missing,
+  );
+}

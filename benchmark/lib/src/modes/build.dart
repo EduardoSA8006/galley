@@ -115,27 +115,30 @@ bool hasBenchRunner(Directory checkout) =>
 /// Compila o `bench_runner` de [checkout] em AOT para [outPath].
 ///
 /// Roda `dart compile exe` dentro de `benchmark/`, para usar a resolução de
-/// pacotes do próprio checkout. Com [layoutVariant] > 0, escreve **no
+/// pacotes do próprio checkout. Com [layoutVariant] (≥ 0), escreve **no
 /// checkout** (temporário: nunca passe o repositório de trabalho) o
 /// enchimento e o ponto de entrada dessa variante ([layoutPadPath] e
 /// [layoutEntryPath], arquivos próprios por variante, então variantes
 /// diferentes podem compilar em paralelo no mesmo checkout) e compila o ponto
 /// de entrada: o mesmo programa com o código deslocado (ver
-/// `layout_variants.dart`). [debugInfoPath] passa `-S` ao compilador (ELF com
-/// os símbolos, para conferir endereços com `nm`).
+/// `layout_variants.dart`; [layoutGrow] é o método de enchimento que cresce);
+/// sem ele, compila o `bench_runner` normal.
+/// [debugInfoPath] passa `-S` ao compilador (ELF com os símbolos, para
+/// conferir endereços com `nm`).
 Future<File> compileRunner({
   required Directory checkout,
   required String outPath,
-  int layoutVariant = 0,
+  int? layoutVariant,
+  String layoutGrow = defaultLayoutGrow,
   String? debugInfoPath,
 }) async {
-  if (layoutVariant < 0) {
+  if (layoutVariant != null && layoutVariant < 0) {
     throw ArgumentError.value(layoutVariant, 'layoutVariant', 'deve ser ≥ 0');
   }
   var entry = 'bin/bench_runner.dart';
-  if (layoutVariant > 0) {
+  if (layoutVariant != null) {
     await File('${checkout.path}/${layoutPadPath(layoutVariant)}')
-        .writeAsString(layoutPaddingSource(layoutVariant));
+        .writeAsString(layoutPaddingSource(layoutVariant, grow: layoutGrow));
     await File('${checkout.path}/${layoutEntryPath(layoutVariant)}')
         .writeAsString(layoutEntrySource(layoutVariant));
     entry = layoutEntryPath(layoutVariant).substring('benchmark/'.length);

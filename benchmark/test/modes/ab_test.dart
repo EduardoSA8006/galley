@@ -40,9 +40,9 @@ void main() {
   });
 
   group('calibrateIterations', () {
-    test('~200 ms por amostra: k = 1 + 200ms / ns por iteração', () {
-      expect(calibrateIterations(2e6), 101); // 2 ms -> 100 medidas
-      expect(calibrateIterations(50e6), 5); // 50 ms -> 4 medidas
+    test('~100 ms por amostra: k = 1 + 100ms / ns por iteração', () {
+      expect(calibrateIterations(2e6), 51); // 2 ms -> 50 medidas
+      expect(calibrateIterations(25e6), 5); // 25 ms -> 4 medidas
     });
     test('iteração maior que o alvo usa k = 2 (1 medida)', () {
       expect(calibrateIterations(900e6), 2);
@@ -210,8 +210,10 @@ void main() {
         },
       );
       expect(r.rows.single.verdict, isNot(AbVerdict.regressed));
-      expect(r.rows.single.base, closeTo(100, 1e-9));
-      expect(r.rows.single.head, closeTo(100, 1e-9));
+      // Mesmos layouts nos dois lados: mesma média aparada (com 4 grupos, o
+      // corte de 12,5% não tira nenhum), razão 1.
+      expect(r.rows.single.base, closeTo(102, 1e-9));
+      expect(r.rows.single.head, closeTo(102, 1e-9));
     });
     test('regressão em todas as variantes reprova', () {
       final r = evaluateAb(
@@ -248,8 +250,8 @@ void main() {
       expect(
         md,
         contains(
-          '4 deslocamentos de código por lado; mediana das medianas por '
-          'deslocamento',
+          '4 deslocamentos de código, os mesmos nos dois lados; média aparada '
+          '(12,5% de cada ponta) das medianas por deslocamento',
         ),
       );
       expect(
@@ -309,6 +311,19 @@ void main() {
         'HEAD',
         '--layout-variants',
         '0',
+      ]);
+      expect(r.exitCode, 64, reason: '${r.stderr}');
+    });
+    test('--layout-variants 17 sai com 64 (só 16 restos módulo 64)', () async {
+      final r = await cli([
+        '--base',
+        'HEAD',
+        '--head',
+        'HEAD',
+        '--rounds',
+        '34',
+        '--layout-variants',
+        '17',
       ]);
       expect(r.exitCode, 64, reason: '${r.stderr}');
     });
