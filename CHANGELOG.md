@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed XHTML, OPF, NCX and navigation documents declared as `windows-1252` (or `iso-8859-1`, `latin1`) being decoded as Latin-1, which turned curly quotes, dashes, ellipses and `€` (bytes 0x80–0x9F) into invisible control characters. They are now decoded with the windows-1252 table, and every windows-1252 label of the WHATWG Encoding Standard (such as `ascii`, `us-ascii` and `cp1252`, previously read as UTF-8) is recognized, in the XML declaration and in a CSS `@charset` rule. A byte order mark still takes precedence, and `<meta charset>` is still ignored in XHTML, as in browsers.
+
 ## 0.2.3
 
 ### Fixed

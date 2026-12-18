@@ -91,8 +91,9 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
   `epub_plus` 3,7 M. Falta ~1,7×. O resto do custo frio é a montagem do
   parser combinador do `package:xml` (~2 M, B2: parser sem combinador) e a
-  compilação de regex no primeiro uso (`_latin1Declaration` do
-  `decodeText`, ~140 mil). Otimizar antes da 1.0.
+  compilação de regex no primeiro uso (o `_latin1Declaration` do
+  `decodeText` já virou leitura à mão no fix do windows-1252). Otimizar
+  antes da 1.0.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
@@ -1471,6 +1472,16 @@ Desempenho e API:
   - um documento com `&#` ou com qualquer surrogate (até par válido, emoji)
     volta a sanitizar todo texto, por segurança. Refinar só se um perfil
     mostrar esses documentos quentes.
+
+Codificação (`decodeText`, fix do windows-1252):
+- Só BOM, UTF-8 e os rótulos do windows-1252 da WHATWG são lidos. Outros
+  rótulos legados na declaração XML (`iso-8859-15`, `windows-1251`,
+  `shift_jis`, `gb18030`...) caem em UTF-8 tolerante. Ampliar se aparecer
+  livro real assim (EPUB 3 exige UTF-8 ou UTF-16).
+- UTF-16 sem BOM (XML, apêndice F: `3C 00 3F 00`) é lido como UTF-8.
+- Item `text/html` não faz a pré-varredura de `<meta charset>` do HTML
+  (§13.2.3.2); hoje usa a mesma regra do XHTML. Em XHTML o `meta charset`
+  não vale, de propósito (HTML §4.2.5.4).
 
 Modo tolerante e cabeçalho:
 - `text/html` com conteúdo antes de `<html>` não gera diagnóstico.
