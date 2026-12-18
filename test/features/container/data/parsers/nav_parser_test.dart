@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/container/data/parsers/nav_parser.dart';
@@ -109,6 +110,50 @@ void main() {
       isNull,
     );
     expect(sink.diagnostics.single.code, DiagnosticCodes.navInvalid);
+  });
+
+  group('XML malformado: modo tolerante', () {
+    void expectRecovered(CollectingDiagnosticSink sink, String location) {
+      final d = sink.diagnostics.single;
+      expect(d.code, DiagnosticCodes.recovered);
+      expect(d.severity, DiagnosticSeverity.warning);
+      expect(d.location, location);
+    }
+
+    test('li sem fechamento, vazios do HTML e href sem aspas', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNavDocument(
+        '<html xmlns="http://www.w3.org/1999/xhtml" '
+        'xmlns:epub="http://www.idpf.org/2007/ops">\n'
+        '<head><meta charset="utf-8"><title>Nav</title></head>\n'
+        '<body><nav epub:type="toc"><ol>\n'
+        '<li><a href="a.xhtml">Cap<br>1</a>\n'
+        '<li><a href=b.xhtml>Cap 2</a>\n'
+        '</ol></nav></body></html>',
+        navPath: 'OEBPS/nav.xhtml',
+        sink: sink,
+      );
+      expect(nav, isNotNull);
+      expect(nav!.toc.map((p) => '${p.label}|${p.path}'), [
+        'Cap1|OEBPS/a.xhtml',
+        'Cap 2|OEBPS/b.xhtml',
+      ]);
+      expect(nav.toc.first.children, isEmpty);
+      expectRecovered(sink, 'OEBPS/nav.xhtml:2');
+    });
+
+    test('recuperado sem nav de toc → null e nav.invalid', () {
+      final sink = CollectingDiagnosticSink();
+      expect(
+        parseNavDocument(
+          '<html><body><p>x</body></html>',
+          navPath: 'n.xhtml',
+          sink: sink,
+        ),
+        isNull,
+      );
+      expect(sink.diagnostics.single.code, DiagnosticCodes.navInvalid);
+    });
   });
 
   test('aninhamento patológico não estoura a pilha', () {

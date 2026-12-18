@@ -31,6 +31,52 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
   troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
   não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
+  - **O que o tokenizador da abertura (spec de 2026-12-15, parte A) deve
+    preservar do modo tolerante do container** (fix/opf-tolerante): hoje
+    `container.xml`, OPF, NCX e nav recusados pelo `XmlDocument.parse`
+    estrito são lidos de novo por `parseTolerantXml`
+    (`lib/src/features/container/data/parsers/tolerant_xml.dart`), com
+    `document.recovered` (warning) na linha do erro do estrito. A troca
+    tem de manter:
+    - o mesmo conjunto aceito pelo estrito (o diferencial do spec) e, só
+      depois da falha dele, o tolerante, com o diagnóstico na mesma linha;
+    - os reparos e a árvore recuperada (os testes de `tolerant_xml_test` e os
+      grupos "XML malformado: modo tolerante" dos parsers): fechamento que
+      fecha até o de mesmo nome (sem caixa, se preciso), fechamento sem
+      abertura descartado, `leaves` (OPF: `item`, `itemref`, `reference`,
+      `meta`, `link`; container: `rootfile`; NCX: `content`, `text`; nav:
+      vazios do HTML) e `siblings` (`li` no nav), tag com valor sem aspas ou
+      com `<` no valor, `<` solto no texto, comentário/CDATA/PI sem fim
+      viram texto, elemento depois da raiz a reabre;
+    - as regras de aceite: OPF recuperado exige raiz `package` com
+      `manifest` e `spine` (senão `MissingPackageDocumentException`, com a
+      mensagem do estrito); NCX e nav recuperados só valem com sumário não
+      vazio (senão `ncx.invalid`/`nav.invalid` e `null`, e o nav cai no
+      NCX); container recuperado só vale com rootfile (senão
+      `container.xmlInvalid`);
+    - o custo linear em entrada patológica. O fechamento acha o par por
+      mapa de nome → posições na pilha (como o `_positions` da recuperação
+      dos capítulos). No preparo, todo `<` ou abre uma unidade que a leitura
+      consome inteira (tag canônica, fechamento, CDATA) ou vira `&lt;`;
+      comentário, PI e doctype terminados saem. A leitura nunca falha nem
+      volta a um trecho que o preparo tratou como conteúdo. A lógica é a
+      mesma da `recovery.dart` dos capítulos, mas não a reaproveita: o
+      `document` importa o `container`, e o contrário criaria um ciclo entre
+      features; o tokenizador é o lugar de unificar.
+    - **O tokenizador precisa passar no produto cruzado** de
+      `tolerant_xml_test` (cada abertura: `<!--`, `<![CDATA[`, `<?x `,
+      `<!DOCTYPE x [`, `<a b="`, `<a b='`, `</a`, dentro de cada trecho que
+      o preparo pula: PI com alvo inválido, valor de tag que não fecha,
+      comentário, CDATA) e no teste de razão `t(4n)/t(n) < 8`, no modo
+      tolerante dele e no dos capítulos.
+    Hoje o tolerante ainda monta o parser de eventos do `package:xml` (só
+    quando o estrito falha); o tokenizador pode ganhar um modo tolerante
+    próprio e apagar o `tolerant_xml.dart`. Ficou de fora desta correção: um
+    diagnóstico por reparo (como `document.unclosedElement` nos capítulos;
+    sai só o `document.recovered`), o `encryption.xml` (malformado continua
+    ignorado com `encryption.invalid`) e a reescrita de tag não preserva as
+    linhas dentro da tag (sem efeito hoje: a linha do diagnóstico vem do
+    estrito).
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).
@@ -1460,6 +1506,20 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
 
 ## SP3 — Documento
+
+- **Segurança, prioridade alta: `<?` com alvo inválido no modo tolerante dos
+  capítulos** (`lib/src/features/document/data/recovery.dart`, `_Preparer`,
+  ~linhas 543–546). Um `<?` com `?>` adiante é pulado sem conferir o alvo.
+  Com `<?!`, `<? ` ou `<?1`, o `package:xml` falha no `<?` e lê como
+  conteúdo um trecho que o preparo nunca examinou. `<?!` + `'<!--' * n` +
+  `?>` varre até o fim a cada `<!--` (n = 1k, 2k, 4k → 71, 76, 299 ms):
+  quadrático, um capítulo forjado trava a leitura. Achado na revisão do
+  fix/opf-tolerante (#91), que corrigiu o mesmo defeito no container. A
+  correção do container serve de modelo: exigir alvo com nome XML seguido
+  de espaço ou `?>` (senão `&lt;`) e, em geral, garantir que todo `<` da
+  saída abre uma unidade que a leitura consome inteira, ou vira `&lt;`
+  (inclusive os `<` dentro dos valores de uma tag que não fecha). Testar
+  com o produto cruzado e a razão de tempo de `tolerant_xml_test`.
 
 Desempenho e API:
 - `epubTypesOf` aloca uma lista a cada chamada. Devolver ids quando o SP4

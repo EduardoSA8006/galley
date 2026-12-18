@@ -57,6 +57,31 @@ void main() {
     });
   });
 
+  group('XML malformado: modo tolerante', () {
+    test('rootfile sem fechamento e atributo sem aspas', () {
+      final sink = CollectingDiagnosticSink();
+      final xml =
+          '<?xml version="1.0"?>\n'
+          '<container version="1.0" '
+          'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">\n'
+          '<rootfiles>\n'
+          '<rootfile full-path=OEBPS/content.opf '
+          'media-type="application/oebps-package+xml">\n'
+          '</rootfiles></container>';
+      expect(parseContainerXml(xml, sink), ['OEBPS/content.opf']);
+      final d = sink.diagnostics.single;
+      expect(d.code, DiagnosticCodes.recovered);
+      expect(d.severity, DiagnosticSeverity.warning);
+      expect(d.location, 'META-INF/container.xml:4');
+    });
+
+    test('recuperado sem rootfile → vazio e xmlInvalid (error)', () {
+      final sink = CollectingDiagnosticSink();
+      expect(parseContainerXml('<container><rootfiles>', sink), isEmpty);
+      expect(sink.diagnostics.single.code, DiagnosticCodes.containerXmlInvalid);
+    });
+  });
+
   group('helpers de teste', () {
     test('opf3 e opf2 são XML válido com namespaces e bookid', () {
       for (final opf in [opf3(), opf2(title: 'Título')]) {
