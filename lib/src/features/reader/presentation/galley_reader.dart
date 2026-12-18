@@ -68,6 +68,7 @@ class GalleyReader extends StatefulWidget {
     this.turnDuration = const Duration(milliseconds: 280),
     this.selectionColor,
     this.enableSelection = true,
+    this.showTextPlaceholders = true,
   });
 
   /// The controller that owns the book and the reading state.
@@ -94,6 +95,13 @@ class GalleyReader extends StatefulWidget {
 
   /// Whether the selection gestures (long press and handles) are enabled.
   final bool enableSelection;
+
+  /// Whether, in scroll mode, a strip whose text is not painted yet shows
+  /// placeholder bars where its lines will be (and generic bars over chapters
+  /// not laid out yet), instead of the plain page background.
+  ///
+  /// Paged modes ignore it.
+  final bool showTextPlaceholders;
 
   @override
   State<GalleyReader> createState() => _GalleyReaderState();
@@ -309,6 +317,7 @@ class _GalleyReaderState extends State<GalleyReader>
               overlays: widget.overlays,
               onTap: widget.onTap,
               selection: _selection,
+              showTextPlaceholders: widget.showTextPlaceholders,
             ),
           ),
         );

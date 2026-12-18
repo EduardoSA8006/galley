@@ -5,7 +5,9 @@
 // quadros no relógio falso, o worker no tempo real.
 //
 // Meta: **0 quadros com faixa visível sem snapshot** (o `paint` só desenha o
-// fundo) e nenhuma área visível sem faixa (capítulo ainda estimado). Os
+// fundo) e nenhuma área visível sem faixa (capítulo ainda estimado). O que
+// cada quadro mostrou vem do próprio sliver (`debugStripPaint` e
+// `debugUncoveredPaint`): tinta, esqueleto ou só o fundo. Os
 // casos "longo" (capítulo já posto) valem desde o PR 2: a vista mede a
 // velocidade e a sessão monta a janela à frente. Os "fronteira" (capítulo
 // ainda não posto) ficam fora até o PR 6 (demanda de capítulo); para
@@ -28,6 +30,8 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart'
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart'
     show ParagraphSpec;
+import 'package:galley/src/features/reader/domain/scroll_window.dart'
+    show readingSpeedFor;
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
     show PageKey;
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
@@ -47,24 +51,35 @@ String _body(String name, int paragraphs) => [
 final class _Report {
   int frames = 0;
 
-  /// Quadros com alguma faixa visível sem snapshot (só o fundo).
+  /// Quadros com alguma faixa visível sem snapshot.
   int blankStripFrames = 0;
 
-  /// Quadros com alguma faixa visível pintada só com o fundo. Enquanto o
-  /// `paint` só tem tinta e fundo (até a Task 4.1 separar o esqueleto), é
-  /// o mesmo que [blankStripFrames].
-  int get backgroundFrames => blankStripFrames;
+  /// Quadros em que o sliver pintou só o fundo numa faixa visível ou na
+  /// área sem faixa.
+  int backgroundFrames = 0;
 
-  /// Quadros com parte da tela sem faixa nenhuma (capítulo estimado).
+  /// Quadros com alguma faixa visível ou área sem faixa pintada sem tinta
+  /// (esqueleto ou fundo).
+  int inklessFrames = 0;
+
+  /// Dos [inklessFrames], os de velocidade de leitura (abaixo de
+  /// `readingSpeedFor` da tela): ali, a falta de tinta se vê.
+  int inklessReadingFrames = 0;
+
+  /// Quadros com algum esqueleto (exato ou genérico) na tela.
+  int skeletonFrames = 0;
+
+  /// Quadros com parte da área pintada sem faixa nenhuma (capítulo
+  /// estimado).
   int uncoveredFrames = 0;
 
-  /// A maior área sem texto num quadro, em px.
+  /// A maior área sem tinta num quadro, em px.
   double maxBlankPx = 0;
 
   /// Faixas novas (entraram na tela durante o arremesso).
   int newStrips = 0;
 
-  /// Por faixa nova: quadros entre entrar na tela e ter snapshot (0 = já
+  /// Por faixa nova: quadros entre entrar na tela e sair com tinta (0 = já
   /// entrou pintada).
   final List<int> latencies = [];
 
@@ -91,6 +106,9 @@ final class _Report {
       'quadros=$frames percurso=${travel.round()}px '
       'quadros-faixa-vazia=$blankStripFrames '
       'quadros-fundo=$backgroundFrames '
+      'quadros-sem-tinta=$inklessFrames '
+      'quadros-sem-tinta-leitura=$inklessReadingFrames '
+      'quadros-esqueleto=$skeletonFrames '
       'quadros-sem-faixa=$uncoveredFrames '
       'maior-vazio=${maxBlankPx.round()}px '
       'faixas-novas=$newStrips pintadas-atrasadas=$paintedLate '
@@ -112,13 +130,15 @@ final class _Rig {
   /// Abre o livro de [paragraphs] parágrafos por capítulo. Sem [idle], uma
   /// animação do app ao lado (o ocioso não anda). [refreshRate]: a taxa da
   /// tela (e o passo dos quadros); [controller]: um controller próprio (ex.:
-  /// com uma fábrica de pintura mais cara).
+  /// com uma fábrica de pintura mais cara); [placeholders]: o
+  /// `showTextPlaceholders` do leitor.
   static Future<_Rig> open(
     WidgetTester tester, {
     required List<int> paragraphs,
     required bool idle,
     double refreshRate = 60,
     GalleyController? controller,
+    bool placeholders = true,
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
@@ -144,7 +164,7 @@ final class _Rig {
         textDirection: TextDirection.ltr,
         child: Stack(
           children: [
-            GalleyReader(controller: c),
+            GalleyReader(controller: c, showTextPlaceholders: placeholders),
             // Sem ocioso (o livro só é posto até onde a vista pede): a
             // fronteira de capítulo logo depois de abrir.
             if (!idle) const _Spinner(),
@@ -205,43 +225,70 @@ final class _Rig {
     final seen = <PageKey, int>{};
     final painted = <PageKey>{};
     final start = position.pixels;
+    var last = start;
+    final frameSeconds = frame.inMicroseconds / 1e6;
+    final reading = readingSpeedFor(_h);
     engine.pages!.debugBuiltKeys.clear();
 
+    // O que o sliver pintou no último quadro (o `paint` dele), não o que a
+    // loja tem: tinta, esqueleto ou só o fundo, por faixa e na área sem
+    // faixa.
     void observe() {
       report.maxMounted = math.max(
         report.maxMounted,
         engine.pages!.debugMounted,
       );
+      // A velocidade do quadro (no 1º, ainda a do arraste).
+      final pixels = position.pixels;
+      final velocity = report.frames == 0
+          ? speed
+          : (pixels - last).abs() / frameSeconds;
+      last = pixels;
       final s = sliver;
       final strips = s.strips;
       if (strips == null) return;
+      final paint = s.debugStripPaint;
+      final uncoveredPaint = s.debugUncoveredPaint;
       final top = s.layoutScrollOffset;
       final bottom = top + s.viewportExtent;
       var covered = 0.0;
       var blank = 0.0;
       var anyBlank = false;
+      final shown = <StripPaint>{?uncoveredPaint};
       for (final k in s.visibleStrips) {
         final a = math.max(top, strips.topOf(k));
         final b = math.min(bottom, strips.topOf(k) + strips.heightOf(k));
         final part = math.max(0.0, b - a);
         covered += part;
-        final has = engine.pages!.snapshotOf(k) != null;
+        if (engine.pages!.snapshotOf(k) == null) anyBlank = true;
+        final kind = paint[k] ?? StripPaint.background;
+        shown.add(kind);
         if (!seen.containsKey(k)) {
           seen[k] = report.frames;
           if (report.frames > 0) report.newStrips++;
         }
-        if (has) {
+        if (kind == StripPaint.ink) {
           if (painted.add(k) && seen[k]! > 0) {
             report.latencies.add(report.frames - seen[k]!);
           }
         } else {
-          anyBlank = true;
           blank += part;
         }
       }
-      final uncovered = math.max(0.0, s.viewportExtent - covered);
+      final uncovered = uncoveredPaint == null
+          ? 0.0
+          : math.max(0.0, s.viewportExtent - covered);
       if (anyBlank) report.blankStripFrames++;
-      if (uncovered > 0.5) report.uncoveredFrames++;
+      if (uncoveredPaint != null) report.uncoveredFrames++;
+      if (shown.contains(StripPaint.background)) report.backgroundFrames++;
+      if (shown.contains(StripPaint.exactSkeleton) ||
+          shown.contains(StripPaint.genericSkeleton)) {
+        report.skeletonFrames++;
+      }
+      if (shown.any((p) => p != StripPaint.ink)) {
+        report.inklessFrames++;
+        if (velocity < reading) report.inklessReadingFrames++;
+      }
       report.maxBlankPx = math.max(report.maxBlankPx, blank + uncovered);
     }
 
@@ -388,6 +435,53 @@ void main() {
       });
     }
   }, skip: skipBorder);
+
+  // O interruptor (Task 4.3), num cenário determinístico: a montagem dos
+  // parágrafos de pintura fica segura durante o arremesso (as faixas novas
+  // nunca ganham tinta), sem depender de a fronteira ainda deixar faixa sem
+  // tinta. Desligado, a faixa sem tinta fica no fundo; ligado (controle),
+  // em esqueleto.
+  group('interruptor do esqueleto', () {
+    for (final placeholders in const [false, true]) {
+      testWidgets(
+        placeholders
+            ? 'interruptor ligado (controle): faixa sem tinta em esqueleto'
+            : 'interruptor desligado: faixa sem tinta fica no fundo',
+        (tester) async {
+          final r = await _Rig.open(
+            tester,
+            paragraphs: const [20, 400, 20],
+            idle: true,
+            placeholders: placeholders,
+          );
+          final pages = readerEngineOf(r.controller).pages!;
+          final paginator = readerEngineOf(r.controller).paginator!;
+          await r.settle(() => paginator.complete);
+          expect(paginator.complete, isTrue);
+          await r.goTo(const DocumentPosition(1, 0, 0));
+          pages.debugHoldBuilds = true;
+          addTearDown(() => pages.debugHoldBuilds = false);
+          final report = await r.fling(8000);
+          // ignore: avoid_print
+          print(
+            'fluidez: montagem segura, esqueleto '
+            '${placeholders ? 'ligado' : 'desligado'}: $report',
+          );
+          expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+          expect(report.inklessFrames, greaterThan(0), reason: '$report');
+          if (placeholders) {
+            expect(report.backgroundFrames, 0, reason: '$report');
+            expect(report.skeletonFrames, greaterThan(0), reason: '$report');
+          } else {
+            expect(report.backgroundFrames, greaterThan(0), reason: '$report');
+            expect(report.skeletonFrames, 0, reason: '$report');
+          }
+          pages.debugHoldBuilds = false;
+          await r.close();
+        },
+      );
+    }
+  });
 
   // Livelock (PR 1): a página pedida pela fatia urgente voltava do worker e
   // era descartada porque o relatório da rolagem já tinha trocado o foco.

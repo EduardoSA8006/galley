@@ -330,6 +330,28 @@ final class PageStore {
     return (_slots[key] ?? _leaving[key])?.snapshot;
   }
 
+  /// O conteúdo de [key] (o do slot montado, ou o de uma página desmontada
+  /// na última [mount] que ainda serve o snapshot), ou `null` se não está
+  /// montada ou ainda não tem conteúdo. É o do esqueleto exato da rolagem:
+  /// quem lê não o guarda além do quadro.
+  PageContent? contentOf(PageKey key) {
+    if (_disposed) return null;
+    return (_slots[key] ?? _leaving[key])?.content;
+  }
+
+  /// Só testes: segura a montagem dos parágrafos de pintura (as fatias não
+  /// andam; nenhum snapshot novo fica pronto). Ao soltar, a montagem
+  /// retoma.
+  @visibleForTesting
+  bool get debugHoldBuilds => _debugHoldBuilds;
+  bool _debugHoldBuilds = false;
+  @visibleForTesting
+  set debugHoldBuilds(bool value) {
+    if (value == _debugHoldBuilds) return;
+    _debugHoldBuilds = value;
+    if (!value) _schedule();
+  }
+
   /// Monta [current] (a vista na tela e a pedida, em fatias urgentes),
   /// [urgentNeighbors] (vizinhas em fatias urgentes: a que um arrasto puxa,
   /// #53), [window] (a janela da rolagem em movimento, em fatias urgentes
@@ -847,7 +869,7 @@ final class PageStore {
   }
 
   void _schedule() {
-    if (_disposed) return;
+    if (_disposed || _debugHoldBuilds) return;
     final needed = <_Work>{};
     for (final s in _slots.values) {
       final work = _workOf(s);
@@ -922,7 +944,7 @@ final class PageStore {
   /// grava as que estão fora da tela e prontas) até [budget]; a primeira
   /// unidade sempre roda. Devolve se ainda há trabalho deste tipo.
   bool _work(int budget, _Work kind) {
-    if (_disposed) return false;
+    if (_disposed || _debugHoldBuilds) return false;
     final start = _clock.elapsedMicros;
     var ran = false;
     int left() => budget - (_clock.elapsedMicros - start);

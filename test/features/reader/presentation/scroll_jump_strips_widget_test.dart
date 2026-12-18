@@ -82,6 +82,27 @@ void main() {
         for (final k in sliver().visibleStrips)
           if (engine.pages!.snapshotOf(k) == null) k,
       ];
+      // Guarda (Task 4.2): nenhum quadro só com o fundo — a faixa sem
+      // snapshot sai em esqueleto, e a área sem faixa, em esqueleto
+      // genérico. Hoje nenhum desses quadros ocorre aqui (o salto espera as
+      // faixas): a guarda só trava a volta do fundo. O caso é exercitado,
+      // com controle, em `galley_scroll_view_test.dart` ('debugStripPaint:
+      // ink com snapshot, esqueleto sem; área de capítulo estimado:
+      // genericSkeleton', salto a um capítulo ainda estimado).
+      void noBackground(int i) {
+        final s = sliver();
+        expect(
+          s.debugUncoveredPaint,
+          anyOf(isNull, StripPaint.genericSkeleton),
+          reason: '$target, quadro $i',
+        );
+        expect(
+          s.debugStripPaint.values,
+          isNot(contains(StripPaint.background)),
+          reason: '$target, quadro $i',
+        );
+      }
+
       // O salto termina e a vista relata as duas faixas (o worker anda no
       // tempo real: sob carga, leva um número variável de quadros).
       bool reported() {
@@ -95,6 +116,7 @@ void main() {
 
       for (var i = 0; i < 1000 && !reported(); i++) {
         await frames(1);
+        noBackground(i);
       }
       // Controle: o salto caiu no meio de uma faixa (duas na tela).
       expect(reported(), isTrue, reason: '$target');
@@ -102,6 +124,7 @@ void main() {
       // urgente pinta a faixa de baixo.
       for (var i = 0; i < 1000 && missing().isNotEmpty; i++) {
         await frames(1);
+        noBackground(i);
         expect(tester.binding.hasScheduledFrame, isTrue);
       }
       expect(tester.binding.hasScheduledFrame, isTrue);

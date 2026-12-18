@@ -5,6 +5,7 @@
 // `FakeFrameDriver`.
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
@@ -65,6 +66,12 @@ final class _Rig {
   EdgeTapZones? edgeTaps = const EdgeTapZones();
   Size area = const Size(_w, _h);
 
+  /// O `showTextPlaceholders` do leitor.
+  bool placeholders = true;
+
+  /// A pintura do leitor (o `RepaintBoundary` em volta dele).
+  final GlobalKey boundary = GlobalKey();
+
   GalleyController get c => h.controller;
 
   static Future<_Rig> open(
@@ -107,11 +114,15 @@ final class _Rig {
       alignment: Alignment.topLeft,
       child: SizedBox.fromSize(
         size: area,
-        child: GalleyReader(
-          controller: h.controller,
-          transition: transition,
-          edgeTaps: edgeTaps,
-          onTap: taps.add,
+        child: RepaintBoundary(
+          key: boundary,
+          child: GalleyReader(
+            controller: h.controller,
+            transition: transition,
+            edgeTaps: edgeTaps,
+            onTap: taps.add,
+            showTextPlaceholders: placeholders,
+          ),
         ),
       ),
     ),
@@ -1536,5 +1547,38 @@ void main() {
       expectSettled(r, PageChangeOrigin.program);
       await r.close();
     });
+  });
+
+  testWidgets('paginado: pintura idêntica com showTextPlaceholders true e '
+      'false', (tester) async {
+    final r = await _Rig.open(tester);
+    Future<List<int>> shot() async {
+      final b =
+          r.boundary.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      return (await tester.runAsync(() async {
+        final image = await b.toImage();
+        try {
+          final data = await image.toByteData();
+          return data!.buffer.asUint8List().toList();
+        } finally {
+          image.dispose();
+        }
+      }))!;
+    }
+
+    final on = await shot();
+    r.placeholders = false;
+    await r.mount();
+    await tester.pump();
+    final off = await shot();
+    expect(off, on);
+    // Controle: a página tem tinta (não é só fundo).
+    var ink = 0;
+    for (var i = 4; i < on.length; i += 4) {
+      if (on[i] != on[0] || on[i + 1] != on[1] || on[i + 2] != on[2]) ink++;
+    }
+    expect(ink, greaterThan(100));
+    await r.close();
   });
 }
