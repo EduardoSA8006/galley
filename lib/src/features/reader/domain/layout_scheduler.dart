@@ -304,6 +304,8 @@ final class LayoutScheduler {
         // reporta um foco novo). A página ainda pedida fica presa; só a que
         // saiu do pedido é descartada. Sem isso, no arremesso a mesma
         // página era pedida e jogada fora quadro após quadro (livelock).
+        // `_wanted()` não é puro: fixa as chaves de `_wantAhead` (como no
+        // `_missing()` do laço); não o trate como consulta sem efeito.
         if (page != null &&
             _wanted().contains(key) &&
             !_held.containsKey(key)) {

@@ -196,6 +196,55 @@ void main() {
     expect(rig.changes, greaterThan(before));
   });
 
+  // Guarda da outra metade da correção do livelock: com o foco novo noutro
+  // capítulo, a página em voo que saiu do pedido continua descartada (nem
+  // presa, nem emitida, nem depois). Passava antes da correção e falha se o
+  // agendador prender sempre. O controle positivo é o mesmo cenário com o
+  // foco ainda pedindo a página: ela é presa.
+  for (final stillWanted in [false, true]) {
+    test(
+      'guarda do livelock: com preparePage em voo, um focus '
+      '${stillWanted ? 'que ainda pede a página a prende (controle)' : 'noutro capítulo a descarta'}',
+      () async {
+        rig = await Rig.open(chapters: 6);
+        rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+        await rig.driver.drain();
+        final n = rig.paginator.index.firstPageOfChapter(4);
+        expect(rig.paginator.pageIfReady(n), isNull);
+        final p = rig.paginator.positionOf(n);
+        rig.source.holdChapter[4] = Completer<void>();
+        rig.scheduler.focus(p, wantPages: [n]);
+        final slice = rig.driver.pump();
+        await pumpEventQueue();
+        expect(rig.driver.inFlight, 1, reason: 'a fatia espera');
+        expect(rig.source.chapterCalls.last.spine, 4);
+        if (stillWanted) {
+          rig.scheduler.focus(p, wantPages: [n]);
+        } else {
+          rig.scheduler.focus(const DocumentPosition(0, 0, 0), wantPages: [0]);
+        }
+        final before = rig.changes;
+        rig.source.holdChapter.remove(4)!.complete();
+        await slice;
+        // A fatia de fato voltou com a página (fica na memória até o próximo
+        // foco): o descarte não é por falta dela.
+        final page = rig.paginator.pageIfReady(n);
+        expect(page, isNotNull);
+        if (stillWanted) {
+          expect(rig.scheduler.heldPages.contains(page), isTrue);
+          expect(rig.changes, greaterThan(before));
+          return;
+        }
+        expect(rig.scheduler.heldPages.contains(page), isFalse);
+        expect(rig.changes, before, reason: 'página descartada não emite');
+        // Nem depois: as fatias seguintes prendem só o que o foco pede.
+        await rig.driver.drain();
+        expect(rig.scheduler.heldPages.contains(page), isFalse);
+        expect(rig.scheduler.heldPages, hasLength(1));
+      },
+    );
+  }
+
   test('addUrgentWork: roda na fatia urgente antes do step, no mesmo '
       'orçamento', () async {
     rig = await Rig.open();

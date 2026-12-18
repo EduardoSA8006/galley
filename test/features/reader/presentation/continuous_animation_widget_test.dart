@@ -278,7 +278,7 @@ void main() {
 
   // Guarda do livelock: a página pedida em voo não é descartada por foco
   // novo; nas viradas seguidas, a final ainda chega à tela.
-  testWidgets('animação contínua: três viradas seguidas no paginado, a página '
+  testWidgets('guarda do livelock, animação contínua: três viradas seguidas no paginado, a página '
       'final com snapshot em ≤ 10 quadros', (tester) async {
     final c = await _open(tester);
     final engine = readerEngineOf(c);
