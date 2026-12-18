@@ -5,20 +5,28 @@
 // do SP7 por faixa, capítulo vazio, rolagem mais rápida que o layout e
 // tamanho mudando ou degenerado.
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/fake_text_measurer.dart'
+    show FakeClock;
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart'
+    show ParagraphSpec;
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
+import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
@@ -26,8 +34,10 @@ import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart'
-    show MountLane;
+    show MountLane, PageStore;
+import 'package:galley/src/features/reader/presentation/reader_session.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -37,6 +47,7 @@ import '../../../support/memory_probe.dart' show pngHeader;
 import '../../../support/overlay_listeners.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
+import '../../../support/spin_guard.dart';
 
 const double _w = 448;
 const double _h = 624;
@@ -331,6 +342,193 @@ final class _RecordingOverlay extends PageOverlay {
     }
   }
 }
+
+/// O leitor de produção (worker em isolate e `SchedulerFrameDriver`) num
+/// capítulo longo, já posto, no começo dele: o rig do harness da fluidez
+/// (`scroll_fling_blank_strips_widget_test.dart`), com `onFrame`. Os
+/// quadros andam no relógio falso; o worker, no tempo real.
+///
+/// As tarefas seguintes do plano da fluidez acrescentam a [_LongRig.open]
+/// `holdPaint` (uma fábrica de pintura que nunca termina: faixas sem
+/// snapshot) e `placeholders` (o `showTextPlaceholders` do
+/// `GalleyReader`), e ao rig `rebuild` (reconstrói o `GalleyReader` com
+/// outro interruptor, sem reabrir) e `model` (o modelo de extensão das
+/// faixas).
+final class _LongRig {
+  _LongRig._(this.tester, this.controller);
+
+  final WidgetTester tester;
+  final GalleyController controller;
+
+  /// Abre o livro (capítulos de 20, 400 e 20 parágrafos) e vai ao começo
+  /// do capítulo longo. Com [spin], uma animação do app ao lado (sempre há
+  /// quadro pedido: o ocioso não anda e o livro não fica inteiro posto);
+  /// sem, espera o livro inteiro posto.
+  static Future<_LongRig> open(WidgetTester tester, {bool spin = false}) async {
+    tester.view
+      ..physicalSize = const Size(400, 700)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    String body(int i) => [
+      for (var p = 0; p < const [20, 400, 20][i]; p++)
+        '<p id="p$p">Capítulo $i, parágrafo $p. ${'palavra ' * 30}</p>',
+    ].join();
+    final book = (await tester.runAsync(
+      () => readerBook(chapters: 3, body: body),
+    ))!;
+    addTearDown(() => tester.runAsync(book.close));
+    final controller = GalleyController()
+      ..layout = const GalleyLayout(mode: ReadingMode.scroll);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Stack(
+          children: [
+            GalleyReader(controller: controller),
+            if (spin) const _Spinner(),
+          ],
+        ),
+      ),
+    );
+    final r = _LongRig._(tester, controller);
+    unawaited(controller.open(book));
+    for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
+      await r.frames(1);
+    }
+    expect(controller.value.status, isA<ReaderReady>());
+    if (!spin) {
+      // O livro inteiro posto (o ocioso anda sem quadro pedido).
+      for (var i = 0; i < 3000 && !r.paginator.complete; i++) {
+        await r.frames(1);
+      }
+      expect(r.paginator.complete, isTrue);
+    }
+    var done = false;
+    unawaited(
+      controller
+          .goTo(const DocumentPosition(1, 0, 0))
+          .whenComplete(() => done = true),
+    );
+    for (var i = 0; i < 1000 && !done; i++) {
+      await r.frames(1);
+    }
+    expect(done, isTrue);
+    await r.frames(20);
+    return r;
+  }
+
+  ReaderSession get session => readerEngineOf(controller).session!;
+
+  PageStore get pages => readerEngineOf(controller).pages!;
+
+  BookPaginator get paginator => readerEngineOf(controller).paginator!;
+
+  LayoutScheduler get scheduler => readerEngineOf(controller).scheduler!;
+
+  RenderGalleyScrollSliver get sliver =>
+      tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+  ScrollPosition get position =>
+      tester.state<ScrollableState>(find.byType(Scrollable)).position;
+
+  /// O worker anda no tempo real; os quadros, no falso.
+  Future<void> frames(int n) async {
+    for (var i = 0; i < n; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  /// Arremesso para baixo a [speed] px/s (arraste de 120 px em 4 passos e
+  /// soltura) e quadros até a inércia parar; [onFrame] depois de cada um.
+  Future<void> fling(double speed, {void Function(int frame)? onFrame}) async {
+    const dy = 120.0;
+    const steps = 4;
+    final dt = (dy / steps / speed * 1e6).round();
+    final g = await tester.createGesture();
+    await g.down(const Offset(200, 490), timeStamp: Duration.zero);
+    for (var i = 1; i <= steps; i++) {
+      await g.moveBy(
+        const Offset(0, -dy / steps),
+        timeStamp: Duration(microseconds: dt * i),
+      );
+    }
+    await g.up(timeStamp: Duration(microseconds: dt * steps));
+    for (var i = 0; i < 600; i++) {
+      await frames(1);
+      onFrame?.call(i);
+      if (!position.isScrollingNotifier.value) break;
+    }
+  }
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await tester.pump(const Duration(seconds: 1));
+  }
+}
+
+/// Animação contínua do app: sempre há quadro pedido.
+class _Spinner extends StatefulWidget {
+  const _Spinner();
+
+  @override
+  State<_Spinner> createState() => _SpinnerState();
+}
+
+class _SpinnerState extends State<_Spinner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turns = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _turns.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: 0,
+    top: 0,
+    width: 4,
+    height: 4,
+    child: RotationTransition(turns: _turns, child: const SizedBox.expand()),
+  );
+}
+
+/// A fábrica de pintura de produção que avança [clock] 2 ms por parágrafo.
+final class _TickingFactory implements PaintParagraphFactory {
+  FakeClock? clock;
+
+  @override
+  ui.Paragraph build(
+    ParagraphSpec spec,
+    double width,
+    ChapterColors colors, {
+    required bool justify,
+    required int fallbackText,
+  }) {
+    clock?.advance(2000);
+    return const FlutterPaintParagraphFactory().build(
+      spec,
+      width,
+      colors,
+      justify: justify,
+      fallbackText: fallbackText,
+    );
+  }
+}
+
+const ReaderTheme _dark = ReaderTheme(
+  background: 0xFF000000,
+  text: 0xFFFFFFFF,
+  link: 0xFF8888FF,
+);
 
 void main() {
   testWidgets('rolar 300 px: posição = linha no topo; PageChanged(gesture) '
@@ -2539,6 +2737,303 @@ void main() {
       expect(h.driver.backgroundSlices, greaterThan(before));
       expect(frames, 0);
       await _close(tester, h);
+    });
+  });
+
+  group('a vista informa a janela', () {
+    Future<_LongRig> openLong(WidgetTester tester, {bool spin = false}) =>
+        _LongRig.open(tester, spin: spin);
+
+    // Capítulo longo, parado no meio dele (fakes).
+    Future<ControllerHarness> openMid(WidgetTester tester) async {
+      final book = await _book(tester, lines: 400);
+      final h = await _open(tester, book);
+      await _jump(tester, h, 6 * _h);
+      await _rest(tester, h);
+      expect(h.engine.session!.scrollWindowPages, hasLength(2));
+      return h;
+    }
+
+    /// A 1ª faixa da janela vem depois da atual (para baixo).
+    bool aheadDown(ControllerHarness h) {
+      final s = h.engine.session!;
+      final first = s.scrollWindowPages.first;
+      final current = s.currentPage!;
+      return first.spine > current.spine ||
+          (first.spine == current.spine && first.local > current.local);
+    }
+
+    testWidgets('arremesso: a janela pela velocidade da inércia; a parada '
+        'volta ao repouso', (tester) async {
+      final h = await openMid(tester);
+      final s = h.engine.session!;
+      await tester.fling(
+        find.byType(GalleyScrollView),
+        const Offset(0, -200),
+        6000,
+      );
+      final sizes = <int>[];
+      for (
+        var i = 0;
+        i < 400 && _position(tester).isScrollingNotifier.value;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await h.driver.urgentOnly();
+        sizes.add(s.scrollWindowPages.length);
+        if (s.scrollWindowPages.length > 2) {
+          expect(aheadDown(h), isTrue, reason: 'quadro $i');
+        }
+      }
+      expect(_position(tester).isScrollingNotifier.value, isFalse);
+      // 6.000 px/s: ceil(6.000 × 0,25 ÷ 624) + 1 = 4 à frente e 1 atrás; a
+      // janela encolhe com a inércia.
+      expect(sizes.first, 5, reason: '$sizes');
+      expect(sizes, contains(3), reason: '$sizes');
+      await _frames(tester, h);
+      expect(s.scrollWindowPages, hasLength(2));
+      expect(
+        h.engine.pages!.debugLanes.values,
+        isNot(contains(MountLane.window)),
+      );
+      await _close(tester, h);
+    });
+
+    testWidgets('arraste: a janela pela média dos quadros; o dedo parado '
+        'volta ao repouso sem soltar, sem quadro a mais', (tester) async {
+      final h = await openMid(tester);
+      final s = h.engine.session!;
+      final g = await tester.startGesture(const Offset(_w / 2, _h * 0.8));
+      // 50 px a cada quadro de 16 ms: ~3.125 px/s → 3 à frente e 1 atrás.
+      for (var i = 0; i < 8; i++) {
+        await g.moveBy(const Offset(0, -50));
+        await tester.pump(const Duration(milliseconds: 16));
+        await h.driver.urgentOnly();
+      }
+      expect(s.scrollWindowPages, hasLength(4));
+      expect(aheadDown(h), isTrue);
+      // O dedo para: sem quadro novo, a velocidade é zerada depois de
+      // ~100 ms e um relatório volta a janela ao repouso.
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(s.scrollWindowPages, hasLength(4), reason: 'antes dos 100 ms');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(s.scrollWindowPages, hasLength(2));
+      // Parado, não arma outro: o tempo anda sem quadro pedido.
+      await tester.binding.delayed(const Duration(milliseconds: 500));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      // Volta a mexer: a janela volta.
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(const Offset(0, -50));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(s.scrollWindowPages, hasLength(4));
+      await g.up();
+      await _rest(tester, h);
+      expect(s.scrollWindowPages, hasLength(2));
+      await _close(tester, h);
+    });
+
+    testWidgets('arraste para cima: a janela troca de lado', (tester) async {
+      final h = await openMid(tester);
+      final s = h.engine.session!;
+      final g = await tester.startGesture(const Offset(_w / 2, _h * 0.2));
+      for (var i = 0; i < 8; i++) {
+        await g.moveBy(const Offset(0, 50));
+        await tester.pump(const Duration(milliseconds: 16));
+        await h.driver.urgentOnly();
+      }
+      expect(s.scrollWindowPages, hasLength(4));
+      expect(aheadDown(h), isFalse);
+      await g.up();
+      await _rest(tester, h);
+      await _close(tester, h);
+    });
+
+    testWidgets('snapshot que chega depois numa faixa pintada fora do topo: '
+        'refaz o layout sem rolar', (tester) async {
+      final book = await _book(tester, lines: 400);
+      // Cada parágrafo de pintura custa 2 ms no relógio falso: a faixa é
+      // montada em várias fatias, uma depois da outra.
+      final factory = _TickingFactory();
+      final h = ControllerHarness(
+        layout: const GalleyLayout(mode: ReadingMode.scroll),
+        paintFactory: factory,
+      )..settler = tester.pump;
+      factory.clock = h.clock;
+      await tester.pumpWidget(_host(h));
+      await h.openReady(book);
+      await _frames(tester, h);
+      final render = tester.allRenderObjects
+          .whereType<RenderGalleyScrollSliver>()
+          .single;
+      final pages = h.engine.pages!;
+      // Longe das faixas montadas, no meio de uma faixa: duas na tela,
+      // nenhuma com snapshot (as fatias ainda não andaram).
+      expect(_paginator(h).index.pageCountOf(0), greaterThan(10));
+      final far = PageKey(0, 8, _gen(h));
+      _position(tester).jumpTo(render.strips!.topOf(far) + _h / 2);
+      await tester.pump();
+      final shown = render.visibleStrips;
+      expect(shown, hasLength(2));
+      final [top, below] = shown;
+      expect(pages.snapshotOf(top), isNull);
+      expect(pages.snapshotOf(below), isNull);
+      // Fatia a fatia até a de cima ter snapshot e a de baixo não; um
+      // quadro registra a de baixo pintada sem conteúdo.
+      for (var i = 0; i < 2000 && pages.snapshotOf(top) == null; i++) {
+        await h.driver.urgentUpTo(1);
+      }
+      expect(pages.snapshotOf(top), isNotNull);
+      expect(pages.snapshotOf(below), isNull, reason: 'precondição');
+      await tester.pump();
+      expect(render.visibleStrips, shown);
+      expect(render.debugNeedsLayout, isFalse);
+      // Chega o snapshot da de baixo: o layout é pedido sem rolagem.
+      for (var i = 0; i < 2000 && pages.snapshotOf(below) == null; i++) {
+        await h.driver.urgentUpTo(1);
+      }
+      expect(pages.snapshotOf(below), isNotNull);
+      expect(render.debugNeedsLayout, isTrue);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await _close(tester, h);
+    });
+
+    testWidgets('arremesso no leitor de produção: as faixas à frente ficam '
+        'prontas antes de entrar na tela', (tester) async {
+      final r = await openLong(tester);
+      var frames = 0;
+      var readyAhead = 0;
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          final window = r.session.scrollWindowPages;
+          if (window.length <= 2) return;
+          frames++;
+          // As à frente (a última da janela é a de trás), fora da tela.
+          final ahead = window.sublist(0, window.length - 1);
+          if (ahead.any(
+            (k) =>
+                !r.sliver.visibleStrips.contains(k) &&
+                r.pages.snapshotOf(k) != null,
+          )) {
+            readyAhead++;
+          }
+        },
+      );
+      expect(frames, greaterThan(10), reason: 'controle: janela em movimento');
+      expect(
+        readyAhead,
+        greaterThan(frames ~/ 2),
+        reason: '$readyAhead/$frames',
+      );
+      await r.close();
+    });
+
+    testWidgets('troca de tema com a janela cheia: nenhum quadro mistura '
+        'temas', (tester) async {
+      final r = await openLong(tester);
+      final before = r.pages.colorGeneration;
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          if (i == 10) {
+            r.controller.preferences = const ReaderPreferences(
+              theme: Preference(_dark),
+            );
+          }
+          final gens = {
+            for (final k in r.sliver.visibleStrips)
+              r.pages.snapshotOf(k)?.colorGeneration,
+          }..remove(null);
+          expect(gens.length, lessThanOrEqualTo(1), reason: 'quadro $i');
+        },
+      );
+      // Controle: a troca aconteceu.
+      expect(r.pages.colorGeneration, greaterThan(before));
+      await r.close();
+    });
+
+    testWidgets('guarda #198289: ≤ 2 consultas à schedulingStrategy por '
+        'quadro e fila vazia', (tester) async {
+      final spin = SpinGuard();
+      final binding = SchedulerBinding.instance;
+      final original = binding.schedulingStrategy;
+      addTearDown(() => binding.schedulingStrategy = original);
+      var calls = 0;
+      binding.schedulingStrategy =
+          ({required int priority, required SchedulerBinding scheduler}) {
+            calls++;
+            return original(priority: priority, scheduler: scheduler);
+          };
+      final r = await openLong(tester, spin: true);
+      // Controle: há ocioso registrado (a animação não o deixa andar).
+      expect(r.paginator.complete, isFalse);
+      calls = 0;
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          expect(calls, lessThanOrEqualTo(2), reason: 'quadro $i');
+          calls = 0;
+        },
+      );
+      expect(binding.handleEventLoopCallback(), isFalse);
+      expect(spin.refusals, lessThan(kSpinCap), reason: 'laço na fila');
+      await r.close();
+    });
+
+    testWidgets('troca de fonte no meio do arremesso: nenhuma chave velha '
+        'montada, janela zerada, visíveis com tinta depois', (tester) async {
+      final r = await openLong(tester);
+      final g0 = r.session.generation;
+      int? switched;
+      // Até a repaginação acabar, a tela fica com as faixas antigas
+      // (§8.14.4); depois que a sessão troca de geração, nenhuma chave
+      // velha montada — nem pela janela do arremesso que continua.
+      void noStaleKeys(String why) {
+        final s = r.session;
+        if (s.hasPendingRequest || s.currentPage?.generation != s.generation) {
+          return;
+        }
+        expect(
+          r.pages.debugLanes.keys.every((k) => k.generation == s.generation),
+          isTrue,
+          reason: '$why: ${r.pages.debugLanes.keys}',
+        );
+      }
+
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          if (i == 10) {
+            r.controller.preferences = const ReaderPreferences(
+              // 22 px no texto corrido (`adjust` seria 22× o do livro).
+              fontSize: Preference(22, policy: PreferencePolicy.force),
+            );
+          }
+          noStaleKeys('quadro $i');
+          if (switched == null &&
+              r.session.generation > g0 &&
+              !r.session.hasPendingRequest) {
+            switched = i;
+          }
+        },
+      );
+      expect(r.session.generation, greaterThan(g0));
+      expect(switched, isNotNull, reason: 'a troca saiu durante o arremesso');
+      expect(r.session.currentPage!.generation, r.session.generation);
+      noStaleKeys('depois da troca');
+      expect(r.pages.debugLanes.keys, isNotEmpty);
+      expect(r.session.scrollWindowPages.length, lessThanOrEqualTo(2));
+      for (var i = 0; i < 60; i++) {
+        await r.frames(1);
+        noStaleKeys('repouso $i');
+      }
+      expect(r.sliver.visibleStrips, isNotEmpty);
+      expect(
+        r.sliver.visibleStrips.every((k) => r.pages.snapshotOf(k) != null),
+        isTrue,
+      );
+      await r.close();
     });
   });
 }

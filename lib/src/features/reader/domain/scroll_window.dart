@@ -80,9 +80,10 @@ List<T> capStrips<T>(
 }
 
 /// A velocidade de um arraste (a `DragScrollActivity` informa 0): a média
-/// de `Δdeslocamento ÷ Δtempo` das amostras dos últimos
-/// [kDragVelocityWindow] (deslocamento total ÷ tempo total, que não pesa
-/// demais um quadro curto).
+/// pesada pelo tempo das razões `Δdeslocamento ÷ Δtempo` das amostras dos
+/// últimos [kDragVelocityWindow] — o deslocamento total ÷ o tempo total,
+/// que não pesa demais um quadro curto. Sem amostra nova a velocidade não
+/// envelhece: quem a usa amostra a cada quadro ou dá [reset] na parada.
 final class ScrollVelocity {
   final Queue<(Duration, double)> _samples = Queue();
 

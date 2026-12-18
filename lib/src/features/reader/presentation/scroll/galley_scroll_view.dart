@@ -27,6 +27,13 @@
 ///   mas o salto pousa a linha abaixo do recuo de cima, o topo visível é
 ///   sondado abaixo dele e a sessão não conta o que está sob os recuos como
 ///   na vista ([ScrollInsets]). Um app com `SafeArea` recebe padding 0.
+/// - **Janela** (spec D2): cada relatório leva à sessão a janela pela
+///   velocidade ([scrollWindowFor]) — a da atividade da rolagem no
+///   arremesso e na rolagem programada; no arraste (cuja atividade informa
+///   0), a média pesada pelo tempo dos últimos ~100 ms de quadros
+///   ([ScrollVelocity]). Com só a janela mudando, `updateScrollWindow`; a
+///   parada (fim da rolagem, ou o dedo parado no arraste) também gera um
+///   relatório, que volta a janela ao repouso.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
 ///   semântica do sliver, com o texto de leitura dela e as imagens com
 ///   `alt` como filhos. As ações de rolar são da vista, não do
@@ -54,6 +61,7 @@ import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -1009,6 +1017,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// A pausa acabou com a alça da seleção segura: o repouso sai ao soltar.
   bool _settleHeld = false;
 
+  /// A velocidade do arraste pelos quadros (a `DragScrollActivity`
+  /// informa 0).
+  final ScrollVelocity _dragVelocity = ScrollVelocity();
+
+  /// Arraste sem quadro novo (o dedo parado): a velocidade não envelhece
+  /// sem amostra, então depois de [kDragVelocityWindow] sem relatório ela
+  /// é zerada e sai um relatório (a janela volta ao repouso).
+  Timer? _dragStillTimer;
+
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
   List<PageKey> _reportedKeys = const [];
@@ -1085,6 +1102,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _strips = null;
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
     _cancelSettle();
+    _resetVelocity();
     _lastOrigin = PageChangeOrigin.program;
     _reported = null;
     _reportedKeys = const [];
@@ -1211,6 +1229,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _jump = true;
       _reported = session.anchor;
       _reportedKeys = const [];
+      // O salto não é arraste: a velocidade medida até aqui não vale mais.
+      _resetVelocity();
       changed = true;
     }
     if (changed) _render?.markNeedsLayout();
@@ -1329,8 +1349,64 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     });
   }
 
-  /// Informa à sessão o topo visível e as faixas visíveis (fora do
-  /// layout: a sessão notifica o controller).
+  /// A atividade da rolagem agora (arraste, arremesso, animação, parada).
+  ScrollActivity? get _activity {
+    final position = _position;
+    if (position == null || !position.hasPixels) return null;
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    return position.activity;
+  }
+
+  /// A janela pela velocidade da rolagem agora (positiva para baixo): a
+  /// da atividade fora do arraste; no arraste, a média dos últimos quadros,
+  /// com a amostra deste (o deslocamento do último layout).
+  ScrollWindow _windowNow(
+    RenderGalleyScrollSliver render,
+    ScrollStrips strips,
+  ) {
+    final activity = _activity;
+    if (activity is! DragScrollActivity) {
+      _resetVelocity();
+      return scrollWindowFor(
+        activity?.velocity ?? 0,
+        stripHeight: strips.stripHeight,
+      );
+    }
+    _dragVelocity.add(
+      SchedulerBinding.instance.currentFrameTimeStamp,
+      render.layoutScrollOffset,
+    );
+    final window = scrollWindowFor(
+      _dragVelocity.pxPerSecond,
+      stripHeight: strips.stripHeight,
+    );
+    _dragStillTimer?.cancel();
+    // Só em movimento: parado, o relatório do dedo parado não arma outro
+    // (senão um quadro a cada intervalo com o dedo pousado).
+    _dragStillTimer = window == kRestingWindow
+        ? null
+        : Timer(kDragVelocityWindow, _onDragStill);
+    return window;
+  }
+
+  /// O dedo ficou parado no arraste (sem quadro novo): zera a velocidade e
+  /// informa a janela de repouso no próximo quadro.
+  void _onDragStill() {
+    _dragStillTimer = null;
+    if (!mounted || _activity is! DragScrollActivity) return;
+    _dragVelocity.reset();
+    _onLayout();
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _resetVelocity() {
+    _dragVelocity.reset();
+    _dragStillTimer?.cancel();
+    _dragStillTimer = null;
+  }
+
+  /// Informa à sessão o topo visível, as faixas visíveis e a janela pela
+  /// velocidade (fora do layout: a sessão notifica o controller).
   void _report() {
     final session = _session;
     final strips = _strips;
@@ -1356,6 +1432,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (render.viewportExtent <= 0) return;
     if (session.state.status is! ReaderReady) return;
     final offset = render.layoutScrollOffset;
+    final window = _windowNow(render, strips);
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
@@ -1420,7 +1497,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
         origin: origin,
         moved: moved,
         current: _currentStrip(render, strips),
+        window: window,
       );
+    } else {
+      // Só a janela pode ter mudado (degrau de `N`, sentido, parada); a
+      // sessão ignora a igual.
+      session.updateScrollWindow(window);
     }
     if (!settled) return;
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
