@@ -30,7 +30,7 @@ final class NavPoint {
   /// attribute (on the `li`, on an enclosing `ol` or `li`, or on its own
   /// `a`/`span` label). A hidden `li` or `ol` also hides its descendants.
   ///
-  /// The entry is still listed: EPUB 3.3 (§7.5) says `hidden` only excludes
+  /// The entry is still listed: EPUB 3.3 says `hidden` only excludes
   /// navigation data from the content flow and has no effect on a reading
   /// system's own navigation interface. Apps that want the shorter table of
   /// contents the publisher shows in the book can skip entries with this flag.
