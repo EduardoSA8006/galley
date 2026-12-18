@@ -1876,14 +1876,21 @@ final class ReaderSession {
     // chegariam uma fatia depois do quadro que mostra o salto (ou mais,
     // com outro capítulo ainda por carregar), e a tela ficaria em branco
     // nelas nesses quadros.
+    // Com a barra de status por cima (#88), as faixas inteiras sob ela
+    // entram na vista, mas a troca não as espera: ficam cobertas, e a de
+    // cima de um começo de seção pode ser o fim de um capítulo longo fora
+    // da memória (refazê-lo atrasaria o salto do sumário).
+    var wait = view;
     if (_paginator.config.mode == ReadingMode.scroll) {
-      view = _scrollView(key, target);
+      final (all, shown) = _scrollView(key, target);
+      view = all;
+      wait = shown;
     }
     // Só a vista pedida: as vizinhas dela vêm depois da troca (uma vizinha
     // cujo capítulo espera o worker não atrasa a página pedida).
-    _focus(target, _wantOf(view));
-    _mount(target: view);
-    final ready = view.every((k) => _pages.snapshotOf(k) != null);
+    _focus(target, _wantOf(wait));
+    _mount(target: wait);
+    final ready = wait.every((k) => _pages.snapshotOf(k) != null);
     if (!ready) {
       _startRepaginating();
       return;
@@ -1940,10 +1947,15 @@ final class ReaderSession {
   /// inteira. Sem a linha (a página ainda não montada, ou um nó de
   /// elemento), conta com ela em qualquer ponto da faixa: pode sobrar faixa
   /// montada fora da tela, nunca faltar. Para numa faixa ainda fora do
-  /// índice (`_Move.unknown`).
-  List<PageKey> _scrollView(PageKey key, DocumentPosition target) {
+  /// índice (`_Move.unknown`). `shown` são as que cruzam a área descoberta
+  /// (as que a troca espera): fora delas, só as de cima inteiras sob o
+  /// recuo de cima em qualquer pouso possível.
+  (List<PageKey> all, List<PageKey> shown) _scrollView(
+    PageKey key,
+    DocumentPosition target,
+  ) {
     final global = _globalOf(key);
-    if (global == null) return [key];
+    if (global == null) return ([key], [key]);
     double height(PageKey k) =>
         _paginator.scrollStripHeightOf(_globalOf(k) ?? global);
     final screen = _paginator.config.pageHeight;
@@ -1983,6 +1995,8 @@ final class ReaderSession {
     var last = key;
     var top = 0.0;
     var first = key;
+    // O pé de cada faixa de cima de [key].
+    final bottoms = <PageKey, double>{};
     // Desce até [to]; devolve se parou no fim do livro.
     bool down(double to) {
       while (bottom < to) {
@@ -2001,6 +2015,7 @@ final class ReaderSession {
         final (move, previous) = _move(first, -1);
         if (move != _Move.ok) return move == _Move.edge;
         keys.insert(0, previous!);
+        bottoms[previous] = top;
         top -= height(previous);
         first = previous;
       }
@@ -2014,8 +2029,17 @@ final class ReaderSession {
     // Até o topo da tela (sob o recuo de cima, a faixa de cima). A rolagem
     // para no começo do livro: o topo da tela é ele, e a tela desce até
     // `top + screen`.
-    if (up(floor)) down(top + screen);
-    return keys;
+    final start = up(floor);
+    if (start) down(top + screen);
+    // O topo da área descoberta no pouso mais alto possível: no começo do
+    // livro, o começo; senão, o piso. Uma faixa de cima cujo pé não passa
+    // dele fica sob o recuo em qualquer pouso.
+    final cover = (start ? top : floor) + insets.top;
+    final shown = [
+      for (final k in keys)
+        if ((bottoms[k] ?? double.infinity) > cover) k,
+    ];
+    return (keys, shown);
   }
 
   /// A vista de destino de [request]: a da base (ou da página na tela) e

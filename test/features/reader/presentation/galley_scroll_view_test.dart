@@ -1728,15 +1728,20 @@ void main() {
     RenderGalleyScrollSliver sliver(WidgetTester tester) =>
         tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
 
+    /// Os quadros do último [blankFrames], do pedido ao fim.
+    var lastFrames = 0;
+
     /// Salta para [target] quadro a quadro e conta, desde o primeiro
     /// quadro que mostra a faixa [key], os quadros com uma faixa visível
-    /// sem snapshot (fundo em branco).
+    /// sem snapshot (fundo em branco). Com [cover] (o recuo de cima da
+    /// área segura), uma faixa inteira sob ele não conta: fica coberta.
     Future<int> blankFrames(
       WidgetTester tester,
       ControllerHarness h,
       DocumentPosition target,
-      PageKey key,
-    ) async {
+      PageKey key, {
+      double cover = 0,
+    }) async {
       var done = false;
       final f = h.controller.goTo(target).whenComplete(() => done = true);
       var blank = 0;
@@ -1746,9 +1751,14 @@ void main() {
       // dele) e a fatia urgente que o `SchedulerFrameDriver` roda depois
       // do quadro. O ocioso não roda, como com o app animando. Até o salto
       // terminar e um quadro mostrar [key] com todas as faixas.
+      lastFrames = 0;
       for (var i = 0; i < 400 && !(done && complete); i++) {
         await tester.pump();
-        final visible = sliver(tester).visibleStrips;
+        lastFrames++;
+        final visible = [
+          for (final (k, r) in sliver(tester).visibleRects)
+            if (r.bottom > cover) k,
+        ];
         complete = false;
         if (visible.contains(key)) {
           shown++;
@@ -1899,7 +1909,7 @@ void main() {
       final s = p.positionOf(p.index.firstPageOfChapter(1) + 5);
       final target = DocumentPosition(1, s.node, s.offset + 3);
       final key = PageKey(1, 5, g);
-      expect(await blankFrames(tester, h, target, key), 0);
+      expect(await blankFrames(tester, h, target, key, cover: 48), 0);
       // Controle: o topo da tela (sob a barra) caiu na faixa de cima.
       expect(sliver(tester).visibleStrips.first, PageKey(1, 4, g));
       expect(sliver(tester).visibleStrips, contains(key));
@@ -1920,8 +1930,49 @@ void main() {
       final g = _gen(h);
       final key = PageKey(1, 0, g);
       final target = DocumentPosition(1, 0, 0, href: readerChapterPath(1));
-      expect(await blankFrames(tester, h, target, key), 0);
+      expect(await blankFrames(tester, h, target, key, cover: 48), 0);
       final before = PageKey(0, p.index.pageCountOf(0) - 1, g);
+      expect(sliver(tester).visibleStrips, [before, key]);
+      // A faixa sob a barra chega depois, sem bloquear o salto.
+      await _frames(tester, h);
+      expect(h.engine.pages!.snapshotOf(before), isNotNull);
+      await _close(tester, h);
+    });
+
+    testWidgets('com a barra de status (#88): salto do sumário com o '
+        'capítulo anterior longo fora da memória não espera a faixa sob a '
+        'barra', (tester) async {
+      // O capítulo 1 tem 1.500 parágrafos; lendo o 5, ele está fora da
+      // memória, e a última faixa dele (sob a barra no salto ao começo do
+      // 2) só sai refazendo o capítulo inteiro.
+      final book = await _book(
+        tester,
+        chapters: 6,
+        body: (i) => i == 1
+            ? [for (var k = 0; k < 1500; k++) '<p>${wordsForLines(2)}</p>']
+                  .join()
+            : '<p>${wordsForLines(300)}</p>',
+      );
+      final h = await _open(
+        tester,
+        book,
+        at: DocumentPosition(5, 0, 0, href: readerChapterPath(5)),
+        padding: const EdgeInsets.only(top: 48),
+      );
+      final p = _paginator(h);
+      final g = _gen(h);
+      final before = PageKey(1, p.index.pageCountOf(1) - 1, g);
+      expect(
+        p.pageIfReady(p.index.firstPageOfChapter(1) + before.local),
+        isNull,
+        reason: 'o capítulo 1 fora da memória',
+      );
+      final key = PageKey(2, 0, g);
+      final target = DocumentPosition(2, 0, 0, href: readerChapterPath(2));
+      expect(await blankFrames(tester, h, target, key, cover: 48), 0);
+      // Como sem a barra (8 quadros, uma fatia urgente por quadro); esperar
+      // a faixa sob a barra levava 47.
+      expect(lastFrames, lessThanOrEqualTo(10));
       expect(sliver(tester).visibleStrips, [before, key]);
       await _close(tester, h);
     });

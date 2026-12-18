@@ -1932,18 +1932,19 @@ que ficou de fora:
   capítulo do topo visível, fixado pelo teste "salto ao começo de um
   capítulo com o anterior estimado" do `galley_scroll_view_test`). É o
   mesmo caso da 1ª pendência da #42.
-- **Custo do salto ao começo de uma seção com barra:** o salto também
-  espera a última faixa do capítulo anterior (sob a barra). Com o anterior
-  na memória, nada muda (2 quadros com e sem barra). Fora dela, o capítulo
-  anterior é refeito inteiro antes do salto aparecer. Com 50 parágrafos,
-  continuam 8 quadros (1 fatia urgente por quadro). Com 1.500 parágrafos,
-  vão de 8 para 47 quadros (sonda do PR #90, sob carga: 43 → 296 ms).
-  Sem barra, o caminho é o de antes. Ideia: esperar só as faixas que
-  cruzam a área descoberta; as que ficam inteiras sob o recuo de cima são
-  montadas como urgentes, mas a troca não as espera (aparecem uns quadros
-  depois, atrás da barra de status, como a faixa de um capítulo estimado
-  acima). O teste da #42 com barra passaria a contar esses quadros só
-  fora da área descoberta.
+- **Faixa sob a barra desenhada depois do salto:** a troca só espera as
+  faixas que cruzam a área descoberta; as inteiras sob o recuo de cima
+  entram na vista e são montadas depois do pouso, sem bloquear o salto
+  (sem isso, o salto do sumário com o capítulo anterior de 1.500
+  parágrafos fora da memória ia de 8 para 47 quadros; teste no grupo da
+  #42). Essa faixa fica com o fundo do tema até chegar (38 quadros nesse
+  caso, uma fatia urgente por quadro). No começo de uma seção, os 72 px
+  cobertos são a margem de baixo e o espaço entre capítulos, sem texto;
+  num alvo na 1ª linha de uma faixa no meio do capítulo, a faixa de cima
+  tem texto, mas está na memória (1 ou 2 quadros). Se a barra sumir nesse
+  intervalo (modo imersivo), essa faixa aparece sem texto até chegar. Com
+  uma barra mais alta que 72 px, a parte coberta já tem texto do capítulo
+  anterior (sem ele até a faixa chegar).
 
 ## Landing page (2026-12-09)
 
