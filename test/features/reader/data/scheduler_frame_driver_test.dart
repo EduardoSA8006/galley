@@ -544,6 +544,7 @@ void main() {
       }
       expect(fundo, inInclusiveRange(19, 21));
       expect(ociosa, 0, reason: 'com fundo registrado, a ociosa espera');
+      ticker.stop();
     });
 
     testWidgets('sem quadro a caminho, roda por Timer e não pede quadro', (
@@ -594,6 +595,7 @@ void main() {
         stamps.length,
         reason: 'uma fatia por quadro: nenhum carimbo com u e f',
       );
+      ticker.stop();
     });
 
     testWidgets('app oculto com callback de quadro pendente: espera sem '
@@ -627,6 +629,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 16));
       expect(fundo, greaterThan(0), reason: 'quadros de volta: o fundo anda');
+      ticker.stop();
     });
 
     testWidgets('app oculto sem callback de quadro pendente: roda por Timer', (
