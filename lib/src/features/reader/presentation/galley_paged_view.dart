@@ -763,9 +763,8 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   }
 
   /// A vizinha no sentido do arraste ainda sem snapshot passa a ser
-  /// montada como urgente (uma vez por sentido em cada arraste): ela só
-  /// vinha no ocioso, que não roda enquanto o app anima algo sem parar
-  /// (#53). Só as vizinhas da sessão (−1 e 1); no arraste que pegou uma
+  /// montada como urgente (uma vez por sentido em cada arraste): no fundo
+  /// ela pode ainda não ter ficado pronta (#53; reserva desde a Task 3.1). Só as vizinhas da sessão (−1 e 1); no arraste que pegou uma
   /// virada, a outra ponta já é a página da sessão ou fica fora delas.
   void _urgeNeighbor() {
     final session = _session;

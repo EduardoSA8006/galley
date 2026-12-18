@@ -15,6 +15,8 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart'
 import 'package:galley/src/features/reader/presentation/galley_paged_view.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
     show PageKey;
+import 'package:galley/src/features/reader/presentation/reader_engine.dart'
+    show ReaderEngine;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/reader_fixture.dart';
@@ -120,6 +122,20 @@ void _expectSpinning(WidgetTester tester) {
   expect(tester.binding.transientCallbackCount, greaterThan(0));
 }
 
+/// As vizinhas montadas (fora da vista) têm snapshot e `Picture` gravado.
+bool Function() _neighborsReady(ReaderEngine e) {
+  List<PageKey> nb() => [...e.session!.mountedPages]
+    ..removeWhere(
+      (k) =>
+          k == e.session!.currentView.left || k == e.session!.currentView.right,
+    );
+  return () =>
+      nb().isNotEmpty &&
+      nb().every(
+        (k) => e.pages!.snapshotOf(k) != null && e.pictures!.debugContains(k),
+      );
+}
+
 const ReaderTheme _dark = ReaderTheme(
   background: 0xFF000000,
   text: 0xFFFFFFFF,
@@ -206,6 +222,142 @@ void main() {
       );
     }
   }
+
+  for (final mode in [ReadingMode.singlePage, ReadingMode.spread]) {
+    testWidgets('animação contínua (${mode.name}): vizinhas com snapshot e '
+        'Picture em ≤ 30 quadros depois da página pronta, sem gesto', (
+      tester,
+    ) async {
+      final c = await _open(
+        tester,
+        mode: mode,
+        width: mode == ReadingMode.spread ? 900 : 400,
+        at: const DocumentPosition(1, 20, 0),
+      );
+      final ready = _neighborsReady(readerEngineOf(c));
+      await _frames(tester, 30, ready);
+      expect(ready(), isTrue);
+      _expectSpinning(tester);
+      await _close(tester, c);
+    });
+  }
+
+  testWidgets('animação contínua: virada por toque logo depois não grava nem '
+      'mostra vizinha sem snapshot', (tester) async {
+    final c = await _open(tester, at: const DocumentPosition(1, 20, 0));
+    final e = readerEngineOf(c);
+    final ready = _neighborsReady(e);
+    await _frames(tester, 30, ready);
+    expect(ready(), isTrue);
+    _expectSpinning(tester);
+    // O arrasto acharia a vizinha pronta: nada a puxar como urgente.
+    final lanes = e.pages!.debugLanes;
+    expect(e.session!.urgeNeighbor(forward: true), isTrue);
+    expect(e.pages!.debugLanes, lanes);
+    final rec = e.pictures!.recordCount;
+    final next = e.session!.currentPage!.local + 1;
+    await tester.tapAt(const Offset(380, 350));
+    await tester.pump();
+    expect(e.session!.currentPage!.local, next);
+    expect(e.pictures!.recordCount, rec, reason: 'a página nova já gravada');
+    expect(e.pages!.snapshotOf(e.session!.currentPage!), isNotNull);
+    await _close(tester, c);
+  });
+
+  // C8 do pré-voo, por analogia: cada vizinha pronta avisa a vista (um
+  // quadro legítimo por mudança de snapshot); o que se proíbe é quadro
+  // pedido para adiantar o trabalho dela. A paginação (urgente, do
+  // agendador) e a montagem da vista na tela ficam fora da janela medida.
+  testWidgets('sem animação: o trabalho das vizinhas não pede '
+      'quadro', (tester) async {
+    final c = await _open(tester, spin: false);
+    final e = readerEngineOf(c);
+    final store = e.pages!;
+    var done = false;
+    unawaited(
+      c.goTo(const DocumentPosition(1, 20, 0)).whenComplete(() => done = true),
+    );
+    final ready = _neighborsReady(e);
+    List<PageKey> neighbors() =>
+        [...e.session!.mountedPages]..remove(e.session!.currentPage);
+    // Vista na tela pronta e alvo pronto (nada urgente do agendador): o que
+    // falta das vizinhas é da loja.
+    bool settled() =>
+        done &&
+        e.scheduler!.targetReady &&
+        store.snapshotOf(e.session!.currentPage!) != null &&
+        neighbors().isNotEmpty;
+    var pending = 0;
+    var changes = 0;
+    var frames = 0;
+    final sub = store.changes.listen((_) {
+      if (settled()) changes++;
+    });
+    addTearDown(sub.cancel);
+    for (var i = 0; i < 400 && !(done && ready()); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      // C1: anda o relógio falso (o `Timer` do driver) sem pedir quadro.
+      await tester.binding.delayed(const Duration(milliseconds: 5));
+      if (settled() && neighbors().any((k) => store.snapshotOf(k) == null)) {
+        pending++;
+      }
+      if (tester.binding.hasScheduledFrame) {
+        if (settled()) frames++;
+        await tester.pump();
+      }
+    }
+    // Controle positivo: as vizinhas ficaram prontas (snapshot e `Picture`)
+    // dentro da janela medida.
+    expect(ready(), isTrue);
+    expect(pending, greaterThan(0), reason: 'janela sem vizinha por montar');
+    expect(changes, greaterThan(0));
+    expect(
+      frames,
+      lessThanOrEqualTo(changes),
+      reason: 'quadro além dos avisos das vizinhas',
+    );
+    await _close(tester, c);
+  });
+
+  testWidgets('animação contínua: troca de tema sem impasse nem quadro de '
+      'página em branco', (tester) async {
+    final c = await _open(tester, at: const DocumentPosition(1, 20, 0));
+    final e = readerEngineOf(c);
+    await _frames(tester, 30, _neighborsReady(e));
+    final store = e.pages!;
+    final session = e.session!;
+    for (var t = 0; t < 4; t++) {
+      final generation = store.colorGeneration;
+      c.preferences = ReaderPreferences(
+        theme: Preference(t.isEven ? _dark : _light),
+      );
+      var frames = 0;
+      for (
+        ;
+        frames < _kThemeFrames &&
+            (store.colorGeneration == generation ||
+                store.snapshotOf(session.currentPage!)?.colorGeneration !=
+                    store.colorGeneration);
+        frames++
+      ) {
+        await _frames(tester, 1);
+        expect(
+          store.snapshotOf(session.currentPage!),
+          isNotNull,
+          reason: 'troca $t, quadro $frames',
+        );
+      }
+      expect(
+        store.snapshotOf(session.currentPage!)?.colorGeneration,
+        store.colorGeneration,
+        reason: 'troca $t',
+      );
+    }
+    _expectSpinning(tester);
+    await _close(tester, c);
+  });
 
   testWidgets('animação contínua: o arrasto em Páginas vira (#53)', (
     tester,

@@ -401,30 +401,41 @@ void main() {
     }
   });
 
-  test('vizinhas: no ocioso em regime normal; urgentes só enquanto a troca '
-      'de tema as espera', () async {
+  // Guarda reescrita (Task 3.1, C2/C3 do pré-voo): as vizinhas do paginado
+  // saíram do ocioso para o fundo. O ocioso do agendador segue paginando o
+  // livro, então o total de ociosas não serve: urgentes, depois só fundo,
+  // com as ociosas iguais antes e depois.
+  test('vizinhas do paginado: montadas e gravadas em fatias de fundo; '
+      'urgentes só na barreira', () async {
     final s = await _open();
     addTearDown(s.close);
     final rig = s.rig;
     rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    // O livro (3 capítulos de 4 páginas) paginado antes da montagem.
     await rig.driver.drain();
-    final cur = _k(0, 2);
-    final a = _k(0, 0);
-    final b = _k(0, 1);
-    final c = _k(0, 3);
-    s.store.mount([cur], [a, b]);
-    _want(rig, [cur, a, b, c]);
+    _want(rig, [..._current, ..._neighbors]);
+    s.store.mount(_current, _neighbors);
 
-    // Regime normal: só as urgentes montam a atual; as vizinhas esperam o
-    // ocioso.
+    // Regime normal: só as urgentes montam a vista; as vizinhas esperam o
+    // fundo.
     await rig.driver.urgentOnly();
-    expect(s.store.snapshotOf(cur)?.colorGeneration, 0);
-    expect(s.store.snapshotOf(a), isNull);
-    expect(s.store.snapshotOf(b), isNull);
-    // Controle: o ocioso as monta.
-    await rig.driver.idleOnly(slices: 50);
-    expect(s.store.snapshotOf(a)?.colorGeneration, 0);
-    expect(s.store.snapshotOf(b)?.colorGeneration, 0);
+    for (final k in _current) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 0, reason: '$k');
+    }
+    for (final k in _neighbors) {
+      expect(s.store.snapshotOf(k), isNull, reason: '$k');
+    }
+    final idle = rig.driver.idleSlices;
+    await rig.driver.backgroundOnly(slices: 200);
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
+    for (final k in _neighbors) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 0, reason: '$k');
+      expect(s.pictures.debugContains(k), isTrue, reason: 'gravada: $k');
+    }
+    // A vista na tela não é gravada fora dela.
+    for (final k in _current) {
+      expect(s.pictures.debugContains(k), isFalse, reason: '$k');
+    }
 
     // Troca de tema: só fatias urgentes bastam para a vista inteira,
     // vizinhas inclusive (a barreira as espera).
@@ -441,20 +452,24 @@ void main() {
       const StyleEnvironment(pageWidth: 448, pageHeight: 624),
     );
     await s.store.recolor(1);
-    final idle = rig.driver.idleSlices;
+    final background = rig.driver.backgroundSlices;
     await rig.driver.urgentOnly();
     expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
-    for (final k in [cur, a, b]) {
+    expect(rig.driver.backgroundSlices, background, reason: 'nem de fundo');
+    for (final k in [..._current, ..._neighbors]) {
       expect(s.store.snapshotOf(k)?.colorGeneration, 1, reason: '$k');
     }
 
-    // Troca concluída: uma vizinha nova volta ao ocioso.
-    s.store.mount([cur], [a, b, c]);
+    // Troca concluída: uma vizinha nova volta ao fundo, já no tema novo.
+    final c = _k(1, 2);
+    _want(rig, [..._current, ..._neighbors, c]);
+    s.store.mount(_current, [..._neighbors, c]);
     await rig.driver.urgentOnly();
-    expect(s.store.snapshotOf(c), isNull, reason: 'fora da troca: ocioso');
-    // Controle: o ocioso a monta, já no tema novo.
-    await rig.driver.idleOnly(slices: 50);
+    expect(s.store.snapshotOf(c), isNull, reason: 'fora da troca: fundo');
+    await rig.driver.backgroundOnly(slices: 200);
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
     expect(s.store.snapshotOf(c)?.colorGeneration, 1);
+    expect(s.pictures.debugContains(c), isTrue);
   });
 
   test('o fundo de um snapshot sem fundo na paleta é o do tema dele', () async {
@@ -488,8 +503,10 @@ void main() {
     expect(px.at(2, 2), theme.fallbackBackground);
   });
 
+  // Guarda reescrita (Task 3.1, C3 do pré-voo): a gravação saiu do ocioso
+  // para o fundo.
   test('vizinha puxada (urgente, fora da tela): a gravação que não coube '
-      'numa fatia ociosa vai para a seguinte (#53)', () async {
+      'numa fatia de fundo vai para a seguinte (#53)', () async {
     // Cada imagem desenhada na gravação gasta o orçamento inteiro: a fatia
     // grava uma página e para.
     late final FakeClock clock;
@@ -527,13 +544,15 @@ void main() {
     }
     expect(pulled.every((k) => s.store.snapshotOf(k) != null), isTrue);
     expect(s.pictures.recordCount, 0, reason: 'montadas, não gravadas');
+    final idle = rig.driver.idleSlices;
     for (var i = 0; i < 50 && s.pictures.recordCount == 0; i++) {
-      await rig.driver.idleOnly();
+      await rig.driver.backgroundOnly();
     }
     // Controle: o orçamento acabou depois da primeira.
     expect(s.pictures.recordCount, 1);
-    await rig.driver.idleOnly(slices: 50);
+    await rig.driver.backgroundOnly(slices: 50);
     expect(s.pictures.recordCount, 2);
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
   });
 
   test('I1: páginas montadas presas; nada lança; dispose solta', () async {
