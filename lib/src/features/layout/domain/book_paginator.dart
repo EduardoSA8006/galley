@@ -509,6 +509,20 @@ final class BookPaginator {
     return _step(target, budgetMicros);
   });
 
+  /// Mira em [target] como o começo de [step] — a janela de memória se
+  /// centra nele, o alvo muda e os capítulos fora da janela nova são
+  /// liberados —, sem nenhuma unidade de layout. Completa com `true` se as
+  /// páginas em volta do alvo já estão prontas (o agendador não precisa de
+  /// [step]); com `false`, falta paginar a janela.
+  Future<bool> retarget(DocumentPosition target) => _serial(() async {
+    memory.focusPosition(target);
+    _target = target;
+    if (chapterCount <= 0) return true;
+    final window = _window();
+    _release(window.chapters, {?window.job, ?_firstIncomplete(), ?_preparing});
+    return window.job == null;
+  });
+
   Future<LayoutStep> _step(DocumentPosition target, int budgetMicros) async {
     _target = target;
     if (chapterCount <= 0) return LayoutStep.complete;

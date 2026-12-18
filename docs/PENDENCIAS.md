@@ -2268,6 +2268,8 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   desenho.
 - Task 1.3: `_stepReady` mantido só no paginado; na rolagem o rearme adianta
   o capítulo seguinte. Reavaliar no PR 6 (ChapterDemand).
+- Task 2.2: fase 3 da fatia urgente usa `step` (não `retarget`) na rolagem
+  até o PR 6.
 - Atraso de ~3 quadros por faixa que sobra (medido no PR 1: pior atraso
   da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): a página
   da faixa nova ainda chega com defasagem. Atacar na agenda da rolagem (PR 2).

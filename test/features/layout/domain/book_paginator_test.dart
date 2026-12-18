@@ -555,6 +555,35 @@ void main() {
       await p.page(2);
       expect(book.calls.length, before + 1);
     });
+
+    test('retarget: devolve false antes da janela posta e true depois; move '
+        'memory.current sem layout', () async {
+      final c = _lines(300); // 10 páginas
+      final p = _paginator(_Book([c, _lines(100)]));
+      final node = _textNode(c.document.tree, 'aaaa');
+      expect(
+        await p.step(
+          target: const DocumentPosition(0, 0, 0),
+          budgetMicros: 1 << 30,
+        ),
+        isNot(LayoutStep.progressed),
+      );
+      final far = DocumentPosition(0, node, 150 * 50); // página 5
+      var pages = p.index.length;
+      expect(await p.retarget(far), isFalse, reason: 'janela por paginar');
+      expect(p.index.length, pages, reason: 'nenhuma unidade de layout');
+      for (var i = 0; ; i++) {
+        if (i > 10000) fail('o alvo não ficou pronto');
+        if (await p.step(target: far) != LayoutStep.progressed) break;
+      }
+      expect(p.memory.current, 5);
+      pages = p.index.length;
+      final near = p.positionOf(1);
+      expect(await p.retarget(near), isTrue);
+      expect(p.index.length, pages, reason: 'nenhuma unidade de layout');
+      expect(p.memory.current, p.pageOf(near));
+      expect(p.memory.current, 1);
+    });
   });
 
   group('margens efetivas (F-09)', () {
