@@ -7,26 +7,37 @@ import 'package:xml/xml.dart';
 
 import '../../../../support/epub_builder.dart';
 
-/// Árvore canônica: nomes com namespace, atributos e texto (comentários e
-/// instruções de fora).
+/// Árvore canônica: nomes com namespace, atributos e texto. Comentários e
+/// instruções ficam de fora, e o texto em volta deles conta como um nó só:
+/// o tolerante os descarta e junta esse texto, o estrito guarda os nós.
 String _canonical(XmlElement e) {
   final b = StringBuffer('<${e.name.qualified}{${e.name.namespaceUri}}');
   for (final a in e.attributes) {
     b.write(' ${a.name.qualified}{${a.name.namespaceUri}}="${a.value}"');
   }
   b.write('>');
+  final text = StringBuffer();
+  void flush() {
+    if (text.isEmpty) return;
+    b.write('T($text)');
+    text.clear();
+  }
+
   for (final c in e.children) {
     switch (c) {
       case XmlElement():
+        flush();
         b.write(_canonical(c));
       case XmlText():
-        b.write('T(${c.value})');
+        text.write(c.value);
       case XmlCDATA():
+        flush();
         b.write('C(${c.value})');
       default:
         break;
     }
   }
+  flush();
   return (b..write('</>')).toString();
 }
 
@@ -82,7 +93,8 @@ Iterable<MapEntry<String, String>> _crossProduct(int n) sync* {
 }
 
 void main() {
-  group('XML válido: a mesma árvore do estrito', () {
+  group('XML válido: a árvore do estrito, com o texto em volta de comentários '
+      'e instruções num nó só', () {
     final docs = {
       'opf3': opf3(
         title: 'Caf&eacute; &amp; <![CDATA[x<y]]>',
@@ -112,6 +124,8 @@ void main() {
           'xmlns:epub="http://www.idpf.org/2007/ops"><head><meta '
           'charset="utf-8"/></head><body><nav epub:type="toc"><ol><li>'
           '<a href="a.xhtml">A&nbsp;1</a></li></ol></nav></body></html>',
+      'texto em volta de comentário e instrução':
+          '<a>x<!-- c -->y<?p q?>z<b/>w<!---->v</a>',
       'container':
           '<container version="1.0" '
           'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
@@ -302,14 +316,23 @@ void main() {
           return min;
         }
 
-        const n = 20000;
-        final small = build(n);
-        final large = build(4 * n);
+        // n dobra até t(n) passar de 10 ms: abaixo disso, o ruído domina a
+        // razão, e um caso quadrático rápido passaria despercebido.
+        var n = 20000;
+        var small = build(n);
         parseTolerantXml(small); // aquece
-        // Piso de 2 ms em t(n): abaixo disso, o ruído domina a razão.
-        final tn = best(small).clamp(2000, 1 << 62);
-        final t4n = best(large);
-        expect(t4n / tn, lessThan(8), reason: 't(n)=$tn µs, t(4n)=$t4n µs');
+        var tn = best(small);
+        while (tn < 10000 && n < 1280000) {
+          n *= 2;
+          small = build(n);
+          tn = best(small);
+        }
+        final t4n = best(build(4 * n));
+        expect(
+          t4n / tn,
+          lessThan(8),
+          reason: 'n=$n, t(n)=$tn µs, t(4n)=$t4n µs',
+        );
       }, timeout: const Timeout(Duration(seconds: 60)));
     }
   });
