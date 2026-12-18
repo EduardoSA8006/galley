@@ -2,7 +2,11 @@
 
 ### Added
 
-* `GalleyReader.showTextPlaceholders` (default `true`): in scroll mode, a strip whose text is not painted yet shows placeholder bars where its lines will be (and generic bars over chapters not laid out yet) instead of the plain page background. Set it to `false` to keep the background. Changing it only repaints; the paged modes ignore it.
+* `GalleyReader.showTextPlaceholders` (default `true`); set it to `false` to keep the plain background. Changing it only repaints, and the paged modes ignore it.
+
+### Changed
+
+* Scroll mode shows placeholder bars at the real line positions while a strip's text is being prepared (generic bars over chapters not laid out yet), instead of the plain background.
 
 ### Fixed
 
