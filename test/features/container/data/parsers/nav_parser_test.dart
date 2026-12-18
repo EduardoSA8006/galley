@@ -217,6 +217,17 @@ void main() {
       expect(nav.toc[1].hidden, isTrue);
     });
 
+    test('hidden no ol raiz vale como no nav: não marca', () {
+      final nav = _parse(
+        '<nav epub:type="toc"><ol hidden="">'
+        '<li><a href="a.xhtml">A</a><ol hidden="">'
+        '<li><a href="a.xhtml#1">A.1</a></li></ol></li></ol></nav>',
+        CollectingDiagnosticSink(),
+      )!;
+      expect(nav.toc.single.hidden, isFalse);
+      expect(nav.toc.single.children.single.hidden, isTrue);
+    });
+
     test('hidden no próprio nav não marca as entradas', () {
       final nav = _parse(
         '<nav epub:type="toc" hidden=""><ol>'

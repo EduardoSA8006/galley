@@ -832,11 +832,11 @@ Future<EpubNavigation> _loadNavigation(
   }
 
   final ncxItem = opf.ncxItem;
-  Future<EpubNavigation?> readNcx() async {
+  Future<EpubNavigation?> readNcx(DiagnosticSink into) async {
     final ncxXml = ncxItem == null ? null : await text(ncxItem);
     return ncxXml == null
         ? null
-        : parseNcx(ncxXml, ncxPath: ncxItem!.path, sink: sink);
+        : parseNcx(ncxXml, ncxPath: ncxItem!.path, sink: into);
   }
 
   final navItem = opf.navItem;
@@ -850,8 +850,11 @@ Future<EpubNavigation> _loadNavigation(
       // nav legível, mas o toc não leva a lugar nenhum (vazio, ausente ou só
       // rótulos sem link): o NCX, se tiver sumário, fica com o toc. Landmarks
       // e page-list do nav continuam valendo.
-      final ncx = await readNcx();
+      // Os avisos do NCX só valem se ele for usado.
+      final ncxDiagnostics = CollectingDiagnosticSink();
+      final ncx = await readNcx(ncxDiagnostics);
       if (ncx == null || !_hasTarget(ncx.toc)) return nav;
+      ncxDiagnostics.diagnostics.forEach(sink.report);
       sink.report(
         Diagnostic(
           severity: DiagnosticSeverity.info,
@@ -870,7 +873,7 @@ Future<EpubNavigation> _loadNavigation(
     }
   }
 
-  final ncx = await readNcx();
+  final ncx = await readNcx(sink);
   if (ncx != null) {
     // No EPUB 2 o NCX é a navegação normal; só no EPUB 3 é um fallback.
     if (navItem != null || opf.version == EpubVersion.epub3) {

@@ -275,6 +275,21 @@ void main() {
       await book.close();
     });
 
+    test('NCX malformado e descartado: sem ncx.invalid', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: '$navItems$ncxItem',
+          files: {
+            'OEBPS/nav.xhtml': navWith('<nav epub:type="toc"><ol></ol></nav>'),
+            'OEBPS/toc.ncx': '<ncx><navMap',
+          },
+        ),
+      );
+      expect(book.navigation.landmarks, hasLength(1));
+      expect(_codes(book), isNot(contains(DiagnosticCodes.ncxInvalid)));
+      await book.close();
+    });
+
     test('toc com entrada utilizável não consulta o NCX (regressão)', () async {
       final book = await EpubBook.fromBytes(
         _minimal(

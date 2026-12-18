@@ -29,7 +29,32 @@ final class NormalizedText {
   final Int32List? skipped;
 
   /// O início no original de um intervalo que começa em [i] do [text].
-  int originalStart(int i) => toOriginal[i];
+  ///
+  /// Um branco colapsado sobre uma faixa pulada ([skipped]) começa depois
+  /// dela, como o fim em [originalEnd]: `" depois"` em `"antes ¹ depois"`
+  /// não cobre o `¹`.
+  int originalStart(int i) {
+    final start = toOriginal[i];
+    final iv = skipped;
+    if (iv == null || iv.isEmpty || text.codeUnitAt(i) != 0x20) return start;
+    final next = toOriginal[i + 1];
+    // A primeira faixa que começa depois de `start`.
+    var lo = 0;
+    var hi = iv.length >> 1;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (iv[2 * mid] <= start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    var out = start;
+    for (var k = lo; k < iv.length >> 1 && iv[2 * k + 1] <= next; k++) {
+      out = iv[2 * k + 1];
+    }
+    return out;
+  }
 
   /// O fim (exclusivo) no original de um intervalo que acaba em [b] do
   /// [text] (`b ≥ 1`): o primeiro `toOriginal[j]`, `j ≥ b`, maior que

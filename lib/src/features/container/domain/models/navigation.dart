@@ -35,7 +35,8 @@ final class NavPoint {
   /// system's own navigation interface. Apps that want the shorter table of
   /// contents the publisher shows in the book can skip entries with this flag.
   /// Always `false` for NCX entries and for `hidden` on the `nav` element
-  /// itself (the usual way to hide a page list from the content flow).
+  /// itself or on its top-level `ol` (the usual ways to hide a whole list,
+  /// such as the page list, from the content flow).
   final bool hidden;
 
   /// The child entries.

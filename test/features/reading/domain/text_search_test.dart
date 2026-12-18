@@ -684,6 +684,55 @@ void main() {
       expect(r.ms, hasLength(1));
     });
 
+    test('consulta que começa no branco antes da chamada não a cobre', () {
+      final r = filtered(
+        '<p>antes <a epub:type="noteref" href="#n1">1</a> depois</p>'
+            '<aside epub:type="footnote" id="n1"><p>N.</p></aside>',
+        ' depois',
+      );
+      // `normalizeQuery` apara as pontas: o termo é "depois".
+      final node = _textNode(r.tree, ' depois');
+      expect(r.ms.single.start, DocumentPosition(0, node, 1));
+      // Direto no normalizado, com o branco na frente.
+      final t = _rt(
+        '<p>antes <a epub:type="noteref" href="#n1">1</a> depois</p>'
+        '<aside epub:type="footnote" id="n1"><p>N.</p></aside>',
+      ).text;
+      final n = normalizeForSearch(
+        t.text,
+        kFoldTable,
+        foldCase: true,
+        foldDiacritics: true,
+        isBlockBreak: t.isBlockBreak,
+        skip: searchSkipRanges(t),
+      );
+      final at = n.text.indexOf(' depois');
+      expect(
+        t.text.substring(n.originalStart(at), n.originalEnd(at + 7)),
+        ' depois',
+      );
+      // Branco antes de texto comum não muda.
+      final a = n.text.indexOf(' 1');
+      expect(a, -1);
+      final b = n.text.indexOf('antes');
+      expect(n.originalStart(b), 0);
+    });
+
+    test('chamada no começo do parágrafo e no fim do capítulo', () {
+      const body =
+          '<p><a epub:type="noteref" href="#n1">1</a>Texto inicial</p>'
+          '<p>fim da frase<a epub:type="noteref" href="#n1">2</a></p>'
+          '<aside epub:type="footnote" id="n1"><p>N.</p></aside>';
+      final r = filtered(body, 'texto');
+      expect(
+        r.ms.single.start,
+        DocumentPosition(0, _textNode(r.tree, 'Texto'), 0),
+      );
+      final f = filtered(body, 'frase');
+      final node = _textNode(f.tree, 'fim da frase');
+      expect(f.ms.single.end, DocumentPosition(0, node, 12));
+    });
+
     test('texto comum: o mesmo resultado com e sem a vista (regressão)', () {
       const body =
           '<p>Uma ação, outra AÇÃO.</p><p>ação de novo, com '

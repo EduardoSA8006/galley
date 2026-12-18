@@ -100,7 +100,9 @@ EpubNavigation _readNav(XmlDocument doc, String navPath, DiagnosticSink sink) {
       reportTooDeep();
       return const [];
     }
-    final hidden = hiddenAbove || _isHidden(ol);
+    // O `ol` raiz vale como o próprio `nav`: esconder a lista inteira do
+    // fluxo não marca as entradas.
+    final hidden = hiddenAbove || (depth > 1 && _isHidden(ol));
     final points = <NavPoint>[];
     for (final li in ol.childElements) {
       if (li.name.local != 'li') continue;
