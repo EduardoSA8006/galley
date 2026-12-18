@@ -16,14 +16,12 @@ const String _opfMediaType = 'application/oebps-package+xml';
 /// `container.xmlInvalid` e lista vazia. Mais de um rootfile gera
 /// `container.multipleRenditions` (info).
 List<String> parseContainerXml(String xml, DiagnosticSink sink) {
-  final List<String> paths;
+  final XmlDocument doc;
   try {
     // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
     // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
     // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    paths = _rootfiles(
-      XmlDocument.parse(xml, entityMapping: linearHtml5Entities),
-    );
+    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
   } on XmlException catch (e) {
     final recovered = parseTolerantXml(xml, leaves: const {'rootfile'});
     final found = recovered == null ? const <String>[] : _rootfiles(recovered);
@@ -41,7 +39,7 @@ List<String> parseContainerXml(String xml, DiagnosticSink sink) {
     sink.report(recoveredDiagnostic(e, _containerPath));
     return _reportRenditions(found, sink);
   }
-  return _reportRenditions(paths, sink);
+  return _reportRenditions(_rootfiles(doc), sink);
 }
 
 const String _containerPath = 'META-INF/container.xml';

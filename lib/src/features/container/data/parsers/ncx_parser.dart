@@ -18,34 +18,46 @@ EpubNavigation? parseNcx(
   required String ncxPath,
   required DiagnosticSink sink,
 }) {
+  final XmlDocument doc;
   try {
     // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
     // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
     // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    final doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
-    return _readNcx(doc, ncxPath, sink);
+    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
   } on XmlException catch (e) {
-    final recovered = parseTolerantXml(xml, leaves: const {'content', 'text'});
-    if (recovered != null) {
-      // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
-      final collected = CollectingDiagnosticSink();
-      final nav = _readNcx(recovered, ncxPath, collected);
-      if (nav.toc.isNotEmpty) {
-        sink.report(recoveredDiagnostic(e, ncxPath));
-        collected.diagnostics.forEach(sink.report);
-        return nav;
-      }
-    }
-    sink.report(
-      Diagnostic(
-        severity: DiagnosticSeverity.warning,
-        code: DiagnosticCodes.ncxInvalid,
-        message: 'NCX malformado: ${e.message}',
-        location: ncxPath,
-      ),
-    );
-    return null;
+    return _recoverNcx(xml, e, ncxPath, sink);
   }
+  return _readNcx(doc, ncxPath, sink);
+}
+
+/// [xml] malformado, pelo modo tolerante; `null` (+ `ncx.invalid`) sem
+/// sumário.
+EpubNavigation? _recoverNcx(
+  String xml,
+  XmlException e,
+  String ncxPath,
+  DiagnosticSink sink,
+) {
+  final recovered = parseTolerantXml(xml, leaves: const {'content', 'text'});
+  if (recovered != null) {
+    // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
+    final collected = CollectingDiagnosticSink();
+    final nav = _readNcx(recovered, ncxPath, collected);
+    if (nav.toc.isNotEmpty) {
+      sink.report(recoveredDiagnostic(e, ncxPath));
+      collected.diagnostics.forEach(sink.report);
+      return nav;
+    }
+  }
+  sink.report(
+    Diagnostic(
+      severity: DiagnosticSeverity.warning,
+      code: DiagnosticCodes.ncxInvalid,
+      message: 'NCX malformado: ${e.message}',
+      location: ncxPath,
+    ),
+  );
+  return null;
 }
 
 EpubNavigation _readNcx(XmlDocument doc, String ncxPath, DiagnosticSink sink) {

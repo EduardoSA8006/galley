@@ -34,35 +34,47 @@ EpubNavigation? parseNavDocument(
   required String navPath,
   required DiagnosticSink sink,
 }) {
+  final XmlDocument doc;
   try {
-    final doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
-    return _readNav(doc, navPath, sink);
+    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
   } on XmlException catch (e) {
-    final recovered = parseTolerantXml(
-      xhtml,
-      leaves: htmlVoidElements,
-      siblings: const {'li'},
-    );
-    if (recovered != null) {
-      // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
-      final collected = CollectingDiagnosticSink();
-      final nav = _readNav(recovered, navPath, collected);
-      if (nav.toc.isNotEmpty) {
-        sink.report(recoveredDiagnostic(e, navPath));
-        collected.diagnostics.forEach(sink.report);
-        return nav;
-      }
-    }
-    sink.report(
-      Diagnostic(
-        severity: DiagnosticSeverity.warning,
-        code: DiagnosticCodes.navInvalid,
-        message: 'Documento de navegação malformado: ${e.message}',
-        location: navPath,
-      ),
-    );
-    return null;
+    return _recoverNav(xhtml, e, navPath, sink);
   }
+  return _readNav(doc, navPath, sink);
+}
+
+/// [xhtml] malformado, pelo modo tolerante; `null` (+ `nav.invalid`) sem
+/// sumário.
+EpubNavigation? _recoverNav(
+  String xhtml,
+  XmlException e,
+  String navPath,
+  DiagnosticSink sink,
+) {
+  final recovered = parseTolerantXml(
+    xhtml,
+    leaves: htmlVoidElements,
+    siblings: const {'li'},
+  );
+  if (recovered != null) {
+    // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
+    final collected = CollectingDiagnosticSink();
+    final nav = _readNav(recovered, navPath, collected);
+    if (nav.toc.isNotEmpty) {
+      sink.report(recoveredDiagnostic(e, navPath));
+      collected.diagnostics.forEach(sink.report);
+      return nav;
+    }
+  }
+  sink.report(
+    Diagnostic(
+      severity: DiagnosticSeverity.warning,
+      code: DiagnosticCodes.navInvalid,
+      message: 'Documento de navegação malformado: ${e.message}',
+      location: navPath,
+    ),
+  );
+  return null;
 }
 
 EpubNavigation _readNav(XmlDocument doc, String navPath, DiagnosticSink sink) {
