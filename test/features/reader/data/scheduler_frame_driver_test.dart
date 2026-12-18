@@ -545,6 +545,7 @@ void main() {
       expect(fundo, inInclusiveRange(19, 21));
       expect(ociosa, 0, reason: 'com fundo registrado, a ociosa espera');
       ticker.stop();
+      driver.cancel();
     });
 
     testWidgets('sem quadro a caminho, roda por Timer e não pede quadro', (
@@ -630,6 +631,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(fundo, greaterThan(0), reason: 'quadros de volta: o fundo anda');
       ticker.stop();
+      driver.cancel();
     });
 
     testWidgets('app oculto sem callback de quadro pendente: roda por Timer', (
