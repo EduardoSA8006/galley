@@ -1743,6 +1743,22 @@ Pendências da branch `chore/beta-0.1.0` (spec
   execução (cachear `$ANDROID_HOME/ndk/<versão>` se voltar a cair); em cache
   frio (chave nova) o 429 ainda pode aparecer, e aí a saída é um espelho do
   Maven Central no `settings.gradle.kts` do exemplo.
+- **`integration (macos)` (2026-12-18):** em 209 jobs (200 execuções do
+  `ci.yml`, com as reexecuções), 2 falhas: uma de rede (CDN do CocoaPods,
+  atacada pelo pré-aquecimento com novas tentativas) e uma do próprio teste:
+  `example/integration_test/root_layout_budget_test.dart:39` (run
+  50395533395) exige `maior lote ≤ 4 ms + maior parágrafo + 1 ms` e o lote
+  deu 16,1 ms contra o teto de 15,2 ms. O que a máquina gasta fora do
+  cronômetro de cada parágrafo (preempção do runner, GC, o próprio
+  `Stopwatch`) entra no lote e não no parágrafo, e a folga de 1 ms não cobre
+  isso numa máquina compartilhada. Decidir: folga proporcional (ex.: 25% do
+  orçamento), comparar com o lote sem o maior parágrafo, ou tirar a
+  asserção do CI e deixar a medida no benchmark. Sem retentativa no teste.
+  Não feito por falta de dados: vigia com `screencapture` e log do sistema
+  (nenhum teste travou no macOS; o teto de 3 min do binding já vale lá) e
+  cache do `~/.cocoapods/repos` (só uma queda da CDN em 209). O job
+  `integration (ios)` faz o mesmo `pod install` e não tem o pré-aquecimento
+  (lá o arquivo que falha roda de novo).
 - **Guarda de português do dartdoc:** pega ~87% (a varredura manual cobriu o
   resto na beta). Reforçar a lista de palavras portuguesas; "EPUB spec"
   legítimo pode ser acusado e `dos`/`ela` colidem de leve com o inglês.
