@@ -4,6 +4,8 @@
 // restauração na mesma linha, correção acima da viewport sem pulo, camadas
 // do SP7 por faixa, capítulo vazio, rolagem mais rápida que o layout e
 // tamanho mudando ou degenerado.
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -18,11 +20,14 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/galley_reader.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
+import 'package:galley/src/features/reader/presentation/page_store.dart'
+    show MountLane;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
@@ -2301,6 +2306,238 @@ void main() {
       // ou margens maiores (somar a área segura fica para a 0.3.0).
       expect(top, closeTo(24, 0.5));
       expect(top, lessThan(bar));
+      await _close(tester, h);
+    });
+  });
+
+  group('janela da rolagem', () {
+    // Capítulo longo, rolado até o meio dele e parado: há faixas dos dois
+    // lados da vista.
+    Future<ControllerHarness> openLong(WidgetTester tester) async {
+      final book = await _book(tester, lines: 400);
+      final h = await _open(tester, book);
+      await _jump(tester, h, 5 * _h);
+      await _rest(tester, h);
+      final v = h.engine.session!.currentPage!;
+      expect(v.local, greaterThanOrEqualTo(4));
+      expect(
+        _paginator(h).index.pageCountOf(v.spine),
+        greaterThan(v.local + 4),
+      );
+      return h;
+    }
+
+    List<int> locals(ControllerHarness h) => [
+      for (final k in h.engine.session!.scrollWindowPages) k.local,
+    ];
+
+    Map<PageKey, MountLane> lanes(ControllerHarness h) =>
+        h.engine.pages!.debugLanes;
+
+    void moving(ControllerHarness h, PageKey v, double velocity) =>
+        h.engine.session!.focusScroll(
+          h.engine.session!.anchor,
+          [v],
+          origin: PageChangeOrigin.gesture,
+          moved: true,
+          current: v,
+          window: scrollWindowFor(velocity, stripHeight: _h),
+        );
+
+    testWidgets('a 8.000 px/s: 4 à frente e 1 atrás, na janela, em ordem', (
+      tester,
+    ) async {
+      final h = await openLong(tester);
+      final v = h.engine.session!.currentPage!;
+      moving(h, v, 8000);
+      expect(locals(h), [
+        v.local + 1,
+        v.local + 2,
+        v.local + 3,
+        v.local + 4,
+        v.local - 1,
+      ]);
+      final l = lanes(h);
+      expect(
+        {for (final k in h.engine.session!.scrollWindowPages) l[k]},
+        {MountLane.window},
+      );
+      expect(l[v], MountLane.current);
+      // A montagem: a vista, as à frente e a de trás, em ordem de leitura.
+      expect(
+        [for (final k in h.engine.session!.mountedPages) k.local],
+        [for (var i = -1; i <= 4; i++) v.local + i],
+      );
+      await _close(tester, h);
+    });
+
+    testWidgets('em repouso: ±1 como vizinhas (fundo)', (tester) async {
+      final h = await openLong(tester);
+      final s = h.engine.session!;
+      final v = s.currentPage!;
+      s.focusScroll(
+        s.anchor,
+        [v],
+        origin: PageChangeOrigin.gesture,
+        moved: false,
+        current: v,
+      );
+      expect(locals(h), [v.local + 1, v.local - 1]);
+      final l = lanes(h);
+      expect({for (final k in s.scrollWindowPages) l[k]}, {MountLane.neighbor});
+      expect(l.values, isNot(contains(MountLane.window)));
+      await _close(tester, h);
+    });
+
+    testWidgets('inversão de sentido: a janela troca de lado', (tester) async {
+      final h = await openLong(tester);
+      final s = h.engine.session!;
+      final v = s.currentPage!;
+      moving(h, v, 8000);
+      expect(lanes(h).keys.map((k) => k.local), contains(v.local + 4));
+      s.updateScrollWindow(scrollWindowFor(-8000, stripHeight: _h));
+      expect(locals(h), [
+        v.local - 1,
+        v.local - 2,
+        v.local - 3,
+        v.local - 4,
+        v.local + 1,
+      ]);
+      final l = lanes(h);
+      final mounted = {for (final k in l.keys) k.local};
+      for (final far in [v.local + 2, v.local + 3, v.local + 4]) {
+        expect(mounted, isNot(contains(far)), reason: 'faixa $far ficou');
+      }
+      expect({for (final k in s.scrollWindowPages) l[k]}, {MountLane.window});
+      await _close(tester, h);
+    });
+
+    testWidgets('updateScrollWindow não emite PageChanged nem conta '
+        'movimento', (tester) async {
+      final h = await openLong(tester);
+      final s = h.engine.session!;
+      final v = s.currentPage!;
+      final changes = h.pageChanges.length;
+      final moves = s.userMoves;
+      final anchor = s.anchor;
+      s.updateScrollWindow(scrollWindowFor(8000, stripHeight: _h));
+      expect(locals(h), hasLength(5));
+      s.updateScrollWindow(kRestingWindow);
+      expect(locals(h), [v.local + 1, v.local - 1]);
+      // Os eventos chegam por microtarefas (sessão → controller → teste).
+      Future<void> flush() async {
+        for (var i = 0; i < 8; i++) {
+          await Future<void>.microtask(() {});
+        }
+      }
+
+      await flush();
+      expect(h.pageChanges, hasLength(changes));
+      expect(s.userMoves, moves);
+      expect(s.anchor, anchor);
+      // Controle: um topo novo noutra faixa emite um PageChanged.
+      final next = PageKey(v.spine, v.local + 1, v.generation);
+      s.focusScroll(
+        _paginator(h).positionOf(
+          _paginator(h).index.firstPageOfChapter(v.spine) + next.local,
+        ),
+        [next],
+        origin: PageChangeOrigin.gesture,
+        moved: true,
+        current: next,
+      );
+      await flush();
+      expect(h.pageChanges, hasLength(changes + 1));
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo, virada e repaginação voltam a janela ao repouso', (
+      tester,
+    ) async {
+      final h = await openLong(tester);
+      final s = h.engine.session!;
+
+      void expectResting(String why) {
+        expect(s.scrollWindowPages.length, lessThanOrEqualTo(2), reason: why);
+        expect(lanes(h).values, isNot(contains(MountLane.window)), reason: why);
+      }
+
+      // goTo (pedido do app).
+      var v = s.currentPage!;
+      moving(h, v, 8000);
+      expect(s.scrollWindowPages, hasLength(5));
+      final p = _paginator(h);
+      final there = p.positionOf(
+        p.index.firstPageOfChapter(v.spine) + v.local + 2,
+      );
+      unawaited(s.request(there, PageChangeOrigin.program));
+      expectResting('goTo');
+      await _landRequest(tester, h, () => !s.hasPendingRequest);
+
+      // Virada.
+      v = s.currentPage!;
+      moving(h, v, 8000);
+      expect(s.scrollWindowPages, hasLength(5));
+      unawaited(s.turn(1, PageChangeOrigin.program));
+      expectResting('virada');
+      await _landRequest(tester, h, () => !s.hasPendingRequest);
+
+      // Repaginação (o controller chama os dois em volta do reconfigure).
+      v = s.currentPage!;
+      moving(h, v, 8000);
+      expect(s.scrollWindowPages, hasLength(5));
+      s.beginReconfigure();
+      expectResting('beginReconfigure');
+      moving(h, v, 8000); // pausada: ignora
+      s.reconfigured(s.generation);
+      expectResting('reconfigured');
+      await _landRequest(tester, h, () => !s.hasPendingRequest);
+      expectResting('depois da repaginação');
+      await _close(tester, h);
+    });
+
+    testWidgets('bateria: rolagem parada, 0 quadros pedidos pelas fatias de '
+        'fundo', (tester) async {
+      final h = await openLong(tester);
+      final s = h.engine.session!;
+      // Salta para longe só com fatias urgentes: a vista nova fica pronta,
+      // as ±1 dela não (são de fundo).
+      _position(tester).jumpTo(20 * _h + 10);
+      // Controle positivo: o contador vê um pedido de quadro.
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _frames(tester, h, urgentOnly: true);
+      for (
+        var i = 0;
+        i < 20 && (tester.binding.hasScheduledFrame || h.driver.hasUrgent);
+        i++
+      ) {
+        await tester.pump();
+        await h.driver.urgentOnly();
+      }
+      expect(tester.binding.hasScheduledFrame, isFalse, reason: 'parada');
+      expect(h.driver.hasUrgent, isFalse, reason: 'parada');
+      final window = s.scrollWindowPages;
+      expect(window, hasLength(2));
+      bool neighborsReady() =>
+          window.every((k) => h.engine.pages!.snapshotOf(k) != null);
+      expect(neighborsReady(), isFalse, reason: 'as ±1 ainda sem snapshot');
+      final before = h.driver.backgroundSlices;
+      var frames = 0;
+      for (var i = 0; i < 200 && !neighborsReady(); i++) {
+        await h.driver.backgroundOnly();
+        // Anda o relógio falso sem pedir quadro (os `Timer` da zona falsa
+        // disparam aqui; C1).
+        await tester.binding.delayed(const Duration(milliseconds: 5));
+        if (tester.binding.hasScheduledFrame || h.driver.hasUrgent) {
+          frames++;
+          await tester.pump();
+          await h.driver.urgentOnly();
+        }
+      }
+      expect(neighborsReady(), isTrue); // controle: o fundo andou
+      expect(h.driver.backgroundSlices, greaterThan(before));
+      expect(frames, 0);
       await _close(tester, h);
     });
   });

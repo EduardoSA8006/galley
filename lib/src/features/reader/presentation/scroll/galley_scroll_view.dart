@@ -833,7 +833,10 @@ final class _RenderScrollAccessibility extends RenderProxyBox {
 /// a não achar (ou voltam a achar) o conteúdo da faixa.
 @visibleForTesting
 void debugHideStripContent(State<GalleyScrollView> state, bool hide) {
-  (state as _GalleyScrollViewState)._debugHideContent = hide;
+  (state as _GalleyScrollViewState)
+    .._debugHideContent = hide
+    // O conteúdo da tela muda: o próximo aviso da loja refaz o layout.
+    .._shown = const [];
 }
 
 /// Testes: a loja avisou que um snapshot ficou pronto.
@@ -1111,9 +1114,33 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   void _onPages() {
     _sync();
-    // Um snapshot ficou pronto: repinta e refaz o topo (o conteúdo da
-    // faixa do topo pode ter chegado agora).
-    _render?.markNeedsLayout();
+    // Um snapshot da tela mudou: repinta e refaz o topo (o conteúdo da
+    // faixa do topo pode ter chegado agora). Uma faixa fora da tela (a
+    // janela, as ±1 montadas no fundo com o leitor parado) não pede
+    // quadro: só entra no layout de quando aparecer.
+    final render = _render;
+    if (render == null) return;
+    if (_jump || _shownChanged(render)) render.markNeedsLayout();
+  }
+
+  /// Os snapshots das faixas pintadas no último layout (a área inteira,
+  /// inclusive sob a barra de status, #90).
+  List<(PageKey, PageSnapshot?)> _shown = const [];
+
+  void _recordShown(RenderGalleyScrollSliver render) {
+    final pages = _engine.pages;
+    _shown = [for (final k in render.visibleStrips) (k, pages?.snapshotOf(k))];
+  }
+
+  /// Alguma faixa pintada ganhou ou trocou de snapshot desde o último
+  /// layout (sem faixa pintada, como só capítulos estimados na tela: sim).
+  bool _shownChanged(RenderGalleyScrollSliver render) {
+    if (_shown.isEmpty || render.visibleStrips.isEmpty) return true;
+    final pages = _engine.pages;
+    for (final (k, snapshot) in _shown) {
+      if (!identical(pages?.snapshotOf(k), snapshot)) return true;
+    }
+    return false;
   }
 
   /// Lê a extensão do paginador para o modelo da geração atual e percebe
@@ -1292,6 +1319,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   PageSnapshot? _snapshotOf(PageKey key) => _engine.pages?.snapshotOf(key);
 
   void _onLayout() {
+    final render = _render;
+    if (render != null) _recordShown(render);
     if (_reportScheduled) return;
     _reportScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
