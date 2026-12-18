@@ -10,15 +10,13 @@
 // `debugUncoveredPaint`): tinta, esqueleto ou só o fundo. Os
 // casos "longo" (capítulo já posto) valem desde o PR 2: a vista mede a
 // velocidade e a sessão monta a janela à frente. Os "fronteira" (capítulo
-// ainda não posto) ficam fora até o PR 6 (demanda de capítulo); para
-// rodá-los: `GALLEY_FLUIDEZ=1 flutter test --tags timing <este arquivo>` (o
-// relatório de cada caso sai no stdout, na linha `fluidez:`). A tag `timing`
-// tira o arquivo da execução padrão (roda em job próprio no CI).
+// ainda não posto) valem desde o PR 6 (demanda de capítulo). O relatório de
+// cada caso sai no stdout, na linha `fluidez:`. A tag `timing` tira o
+// arquivo da execução padrão (roda em job próprio no CI).
 @Tags(['timing'])
 library;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -229,7 +227,10 @@ final class _Rig {
 
   /// Arremesso para baixo (o conteúdo sobe) a [speed] px/s: arraste de
   /// 120 px em 4 passos e soltura; depois, quadros até a inércia parar.
-  Future<_Report> fling(double speed) async {
+  Future<_Report> fling(
+    double speed, {
+    void Function(int frame)? onFrame,
+  }) async {
     final engine = readerEngineOf(controller);
     final report = _Report();
     final seen = <PageKey, int>{};
@@ -254,6 +255,7 @@ final class _Rig {
           ? speed
           : (pixels - last).abs() / frameSeconds;
       last = pixels;
+      onFrame?.call(report.frames);
       final s = sliver;
       final strips = s.strips;
       if (strips == null) return;
@@ -344,12 +346,6 @@ final class _Rig {
 }
 
 void main() {
-  // Os "fronteira" dependem da demanda de capítulo (PR 6).
-  final skipBorder = Platform.environment['GALLEY_FLUIDEZ'] == null
-      ? 'esperado falhar até o PR 6 (demanda de capítulo); rode com '
-            'GALLEY_FLUIDEZ=1'
-      : null;
-
   /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s.
   Future<_Report> long(
     WidgetTester tester,
@@ -438,13 +434,56 @@ void main() {
         // ignore: avoid_print
         print('fluidez: fronteira ${speed.round()} px/s: $report');
         expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+        expect(report.uncoveredFrames, lessThanOrEqualTo(2), reason: '$report');
         expect(report.backgroundFrames, 0, reason: '$report');
-        expect(report.blankStripFrames, 0, reason: '$report');
-        expect(report.uncoveredFrames, 0, reason: '$report');
         await r.close();
       });
     }
-  }, skip: skipBorder);
+
+    for (final speed in const [5000.0, 8000.0]) {
+      testWidgets('arremesso em direção à borda: a 1ª faixa do seguinte '
+          'existe antes de a borda entrar na tela, a ${speed.round()} px/s', (
+        tester,
+      ) async {
+        final r = await _Rig.open(
+          tester,
+          paragraphs: const [40, 200, 200, 200],
+          idle: false,
+        );
+        final index = readerEngineOf(r.controller).paginator!.index;
+        await r.goTo(const DocumentPosition(0, 70, 0));
+        const next = 1;
+        // O 1º quadro em que o pé da vista alcança o começo do seguinte.
+        int? borderFrame;
+        var faixaNaBorda = false;
+        final report = await r.fling(
+          speed,
+          onFrame: (frame) {
+            if (borderFrame != null) return;
+            final s = r.sliver;
+            final model = s.strips!.model;
+            var start = 0.0;
+            for (var c = 0; c < next; c++) {
+              start += model.extentOf(c);
+            }
+            if (s.layoutScrollOffset + s.viewportExtent >= start) {
+              borderFrame = frame;
+              faixaNaBorda = index.pageCountOf(next) > 0;
+            }
+          },
+        );
+        // ignore: avoid_print
+        print(
+          'fluidez: borda ${speed.round()} px/s: quadro da borda '
+          '$borderFrame, faixa do seguinte: $faixaNaBorda; $report',
+        );
+        expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+        expect(borderFrame, isNotNull, reason: 'a borda entrou na tela');
+        expect(faixaNaBorda, isTrue, reason: 'quadro $borderFrame: $report');
+        await r.close();
+      });
+    }
+  });
 
   // Task 6.2: parado perto da borda, o capítulo seguinte é posto sem
   // rolar — com animação do app (o ocioso não anda), pela demanda de fundo

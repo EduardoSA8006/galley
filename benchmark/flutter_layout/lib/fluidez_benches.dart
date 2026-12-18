@@ -746,6 +746,35 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
         'arremesso começar (${arrivals.elapsedMilliseconds}ms)',
       );
     }
+    // Parado a 1 faixa da borda (sem arremesso): o tempo até a 1ª faixa do
+    // capítulo seguinte, posta pela demanda de fundo com a animação ligada.
+    {
+      controller.layout = GalleyLayout(
+        mode: ReadingMode.scroll,
+        fallbackFamilies: const [kBenchSerif],
+        margins: PageInsets.all(24 + 9 / 1000),
+      );
+      for (var i = 0; i < 10; i++) {
+        await host.tick();
+      }
+      await drive(controller.goTo(const DocumentPosition(2, 0, 0)));
+      await until(() => (_sliver()?.strips?.countOf(2) ?? 0) > 0);
+      final strips = _sliver()!.strips!;
+      final count = strips.countOf(2);
+      _position()!.jumpTo(
+        strips.topOf(PageKey(2, count - 2, strips.generation)),
+      );
+      final t = Stopwatch()..start();
+      while (strips.countOf(3) == 0 &&
+          t.elapsed < const Duration(seconds: 20)) {
+        await host.tick();
+      }
+      _log(
+        'parado a 1 faixa da borda: 1ª faixa do seguinte em '
+        '${t.elapsedMilliseconds}ms '
+        '(${strips.countOf(3) > 0 ? 'exato' : 'AINDA ESTIMADO'})',
+      );
+    }
     await timingSub.cancel();
     _spin.value = false;
   } finally {
