@@ -300,6 +300,7 @@ void main() {
     String label = '',
     double refreshRate = 60,
     GalleyController? controller,
+    int? maxSliceMicros,
   }) async {
     final r = await _Rig.open(
       tester,
@@ -313,13 +314,26 @@ void main() {
     await r.settle(() => paginator.complete);
     expect(paginator.complete, isTrue);
     await r.goTo(const DocumentPosition(1, 0, 0));
+    final scheduler = readerEngineOf(r.controller).scheduler!
+      ..debugResetSliceStats();
     final report = await r.fling(speed);
     // ignore: avoid_print
-    print('fluidez: longo ${speed.round()} px/s$label: $report');
+    print(
+      'fluidez: longo ${speed.round()} px/s$label: $report '
+      'maior-fatia=${scheduler.maxSliceMicros}µs',
+    );
     expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+    expect(report.backgroundFrames, 0, reason: '$report');
     expect(report.blankStripFrames, 0, reason: '$report');
     expect(report.uncoveredFrames, 0, reason: '$report');
     expect(report.maxMounted, lessThanOrEqualTo(8), reason: '$report');
+    if (maxSliceMicros != null) {
+      expect(
+        scheduler.maxSliceMicros,
+        lessThanOrEqualTo(maxSliceMicros),
+        reason: 'a maior fatia do arremesso',
+      );
+    }
     await r.close();
     return report;
   }
@@ -344,6 +358,9 @@ void main() {
         8000,
         label: ' com montagem 5×',
         controller: debugGalleyController(paintFactory: _SlowPaintFactory(5)),
+        // A montagem cara não estoura o quadro: a fatia é cortada no
+        // orçamento (medido: ~3,7 ms; 8 ms é o teto da spec).
+        maxSliceMicros: 8000,
       ),
     );
   });

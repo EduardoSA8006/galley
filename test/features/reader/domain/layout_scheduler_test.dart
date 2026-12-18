@@ -582,6 +582,51 @@ void main() {
     expect(rig.scheduler.heldPages, hasLength(4));
   });
 
+  // Ordem com o foco trocando no meio da fatia: a pintura da vista do foco
+  // novo (fase 2) antes da janela dele (fase 4), na mesma fatia.
+  test('rolagem com o livro completo: foco novo no meio da fatia pinta a '
+      'vista nova antes da janela', () async {
+    rig = await Rig.open(
+      chapters: 2,
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+      body: (spine) => '<p>${wordsForLines(400)}</p>',
+    );
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    void focusAt(int view) => rig.scheduler.focus(
+      rig.paginator.positionOf(view),
+      wantPages: [view],
+      aheadPages: [view + 1, view + 2],
+    );
+    focusAt(2);
+    await rig.driver.urgentOnly();
+    final log = <String>[];
+    var moved = false;
+    rig.scheduler
+      ..addUrgentWork((_) async {
+        log.add('vista');
+        if (moved) return false;
+        moved = true;
+        // O relatório do quadro chega durante a espera da pintura, e a
+        // vista nova ainda tem o que pintar.
+        await Future<void>.delayed(Duration.zero);
+        focusAt(3);
+        return true;
+      })
+      ..addUrgentWork((_) async {
+        log.add('janela');
+        return false;
+      }, ahead: true);
+    await rig.driver.urgentUpTo(1);
+    expect(moved, isTrue, reason: 'controle: o foco trocou na fatia');
+    expect(log, ['vista', 'vista', 'janela']);
+  });
+
   test('addBackgroundWork roda só em fatias de fundo', () async {
     rig = await Rig.open();
     var runs = 0;

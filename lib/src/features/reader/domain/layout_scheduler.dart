@@ -421,6 +421,12 @@ final class LayoutScheduler {
         _missing().isEmpty &&
         (targetReady || _paginator.complete)) {
       final now = _generation;
+      if (now != generation) {
+        // O foco trocou no meio da fatia: a pintura da vista nova (2) antes
+        // da janela dele (4).
+        await _runWork(_urgentWork, remaining, budget);
+        if (_disposed) return false;
+      }
       if (await _prepare(_windowMissing(), now, budget, remaining)) {
         return !_disposed;
       }

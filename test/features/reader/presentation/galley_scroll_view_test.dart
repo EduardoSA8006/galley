@@ -2981,8 +2981,67 @@ void main() {
       await r.close();
     });
 
+    // A janela zera no quadro da troca (o pedido manda na montagem): sem
+    // o zeramento, a janela do arremesso ficaria montada até o próximo
+    // relatório. Na repaginação, durante todo o pedido (a sessão pausada não
+    // ouve a vista); no goTo e na virada, logo no pedido (o arremesso, que
+    // continua, cancela o pedido no relatório seguinte: o usuário vence).
+    for (final trigger in const ['repaginação', 'goTo', 'virada']) {
+      testWidgets('$trigger no meio do arremesso: a janela zera no quadro da '
+          'troca', (tester) async {
+        final r = await openLong(tester);
+        var checked = 0;
+        var triggered = false;
+        await r.fling(
+          8000,
+          onFrame: (i) {
+            final s = r.session;
+            if (i == 10) {
+              // Controle: a janela estava em movimento.
+              expect(s.scrollWindowPages.length, greaterThan(2));
+              triggered = true;
+              switch (trigger) {
+                case 'repaginação':
+                  r.controller.preferences = const ReaderPreferences(
+                    fontSize: Preference(22, policy: PreferencePolicy.force),
+                  );
+                case 'goTo':
+                  unawaited(r.controller.goTo(const DocumentPosition(1, 0, 0)));
+                  expect(s.scrollWindowPages.length, lessThanOrEqualTo(2));
+                  expect(
+                    r.pages.debugLanes.values,
+                    isNot(contains(MountLane.window)),
+                  );
+                  checked++;
+                case 'virada':
+                  unawaited(r.controller.next());
+                  expect(s.scrollWindowPages.length, lessThanOrEqualTo(2));
+                  expect(
+                    r.pages.debugLanes.values,
+                    isNot(contains(MountLane.window)),
+                  );
+                  checked++;
+              }
+              return;
+            }
+            if (triggered && trigger == 'repaginação' && s.hasPendingRequest) {
+              expect(
+                s.scrollWindowPages.length,
+                lessThanOrEqualTo(2),
+                reason: 'quadro $i',
+              );
+              checked++;
+            }
+          },
+        );
+        expect(checked, greaterThan(0), reason: 'controle: conferido');
+        await r.frames(60);
+        await r.close();
+      });
+    }
+
     testWidgets('troca de fonte no meio do arremesso: nenhuma chave velha '
-        'montada, janela zerada, visíveis com tinta depois', (tester) async {
+        'montada, visíveis com tinta depois', (tester) async {
       final r = await openLong(tester);
       final g0 = r.session.generation;
       int? switched;
@@ -3023,7 +3082,6 @@ void main() {
       expect(r.session.currentPage!.generation, r.session.generation);
       noStaleKeys('depois da troca');
       expect(r.pages.debugLanes.keys, isNotEmpty);
-      expect(r.session.scrollWindowPages.length, lessThanOrEqualTo(2));
       for (var i = 0; i < 60; i++) {
         await r.frames(1);
         noStaleKeys('repouso $i');
