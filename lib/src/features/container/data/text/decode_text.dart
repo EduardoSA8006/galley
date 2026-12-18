@@ -42,9 +42,9 @@ const _declarationWindow = 200;
 const _encoding = [0x65, 0x6E, 0x63, 0x6F, 0x64, 0x69, 0x6E, 0x67];
 
 /// O rótulo do `encoding` da declaração XML no início de [bytes] (`<?xml`
-/// e um espaço, até o primeiro `>` nos [_declarationWindow] primeiros
-/// bytes), ou null. Feito à mão: um regex custava ~140 mil instruções para
-/// compilar no primeiro uso.
+/// e um espaço; `encoding` depois de um espaço; até o primeiro `>` nos
+/// [_declarationWindow] primeiros bytes), ou null. Feito à mão: um regex
+/// custava ~140 mil instruções para compilar no primeiro uso.
 String? _declaredEncoding(Uint8List bytes) {
   final limit = bytes.length < _declarationWindow
       ? bytes.length
@@ -60,7 +60,9 @@ String? _declaredEncoding(Uint8List bytes) {
   }
   for (var i = 6; i + _encoding.length <= limit; i++) {
     if (bytes[i] == 0x3E) return null;
-    if (!_matchesEncoding(bytes, i)) continue;
+    // `encoding` precedido de espaço (o `S` da EncodingDecl): `xencoding=`
+    // não é declaração. O byte 5 já é espaço, então `i - 1` existe.
+    if (!_isSpace(bytes[i - 1]) || !_matchesEncoding(bytes, i)) continue;
     var j = i + _encoding.length;
     while (j < limit && _isSpace(bytes[j])) {
       j++;

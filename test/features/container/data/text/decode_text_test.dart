@@ -268,6 +268,8 @@ void main() {
         '<?xml version="1.0"?><a encoding="windows-1252">',
         '<?xml-stylesheet encoding="windows-1252"?><a>',
         '<a><?xml version="1.0" encoding="windows-1252"?>',
+        '<?xml version="1.0" xencoding="windows-1252"?><a>',
+        '<?xml version="1.0"encoding="windows-1252"?><a>',
       ]) {
         final bytes = doc(head, [0xC3, 0xA9]);
         expect(decodeText(bytes), '$headé</a>', reason: head);
