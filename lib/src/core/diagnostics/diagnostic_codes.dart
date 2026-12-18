@@ -152,8 +152,9 @@ abstract final class DiagnosticCodes {
   /// are returned (error).
   static const String fontDeobfuscationFailed = 'font.deobfuscationFailed';
 
-  /// EPUB 3 navigation document missing or invalid; the table of
-  /// contents is read from the NCX (info).
+  /// EPUB 3 navigation document missing or invalid, or its table of
+  /// contents has no entry that links to a file; the table of contents is
+  /// read from the NCX (info).
   static const String navFallbackToNcx = 'nav.fallbackToNcx';
 
   /// No usable navigation; the navigation is empty (warning).
@@ -200,6 +201,12 @@ abstract final class DiagnosticCodes {
   /// image) and with no fallback chain reaching one; it becomes an empty
   /// `<body>` (error).
   static const String unsupportedMediaType = 'document.unsupportedMediaType';
+
+  /// Spine item whose media type is not a document but whose content is
+  /// XHTML or HTML (recognized by its first bytes, or by an `.xhtml`,
+  /// `.html` or `.htm` extension on markup text); it is read as XHTML
+  /// (warning).
+  static const String mediaTypeMismatch = 'document.mediaTypeMismatch';
 
   /// `<link>` or `<style>` outside `<head>`, collected anyway (info).
   static const String headInBody = 'document.headInBody';

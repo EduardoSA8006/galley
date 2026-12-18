@@ -54,7 +54,7 @@ await controller.goToSpine(2);
 await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
-`next` and `previous` move by one view (two pages in `spread`); at the edge of the book they do nothing. `goToSpine` clamps the index to the spine, and `goToTocEntry` takes an entry of `book.navigation.toc`. The current page stays on screen until the requested one is ready; if several requests arrive meanwhile, the last one wins. While `goToTocEntry` looks up an entry's fragment, a gesture that moves the reading (a page turn, drag or scroll, by touch or through accessibility) also wins: the jump is dropped.
+`next` and `previous` move by one view (two pages in `spread`); at the edge of the book they do nothing. `goToSpine` clamps the index to the spine, and `goToTocEntry` takes an entry of `book.navigation.toc`. The list keeps every entry of the book's table of contents, including those the navigation document marks with the HTML `hidden` attribute (as EPUB 3.3 requires for a reader's own table of contents); `NavPoint.hidden` tells which, should the app want the shorter list the book shows in its content. The current page stays on screen until the requested one is ready; if several requests arrive meanwhile, the last one wins. While `goToTocEntry` looks up an entry's fragment, a gesture that moves the reading (a page turn, drag or scroll, by touch or through accessibility) also wins: the jump is dropped.
 
 ## Page number and progress
 

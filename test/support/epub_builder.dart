@@ -9,6 +9,7 @@ import 'zip_builder.dart';
 /// ou `List<int>`. O `mimetype` vai armazenado (sem deflate); com
 /// [mimetypeFirst] falso é gravado depois dos demais arquivos. Com
 /// [includeContainer], gera `META-INF/container.xml` apontando para [opfPath].
+/// Os caminhos de [encrypted] saem com o bit de cifra do zip ligado.
 Uint8List buildEpub(
   Map<String, Object> files, {
   bool includeMimetype = true,
@@ -16,6 +17,7 @@ Uint8List buildEpub(
   bool mimetypeFirst = true,
   bool includeContainer = true,
   String opfPath = 'OEBPS/content.opf',
+  Set<String> encrypted = const {},
 }) {
   final zip = ZipBuilder();
   void addMimetype() =>
@@ -39,6 +41,7 @@ Uint8List buildEpub(
     zip.addFile(
       name,
       content is String ? utf8.encode(content) : content as List<int>,
+      encrypted: encrypted.contains(name),
     );
   });
   if (includeMimetype && !mimetypeFirst) addMimetype();

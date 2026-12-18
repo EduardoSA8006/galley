@@ -54,7 +54,7 @@ await controller.goToSpine(2);
 await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
-`next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último. Enquanto o `goToTocEntry` procura o fragmento de uma entrada, um gesto que move a leitura (virada, arraste ou rolagem, pelo toque ou pela acessibilidade) também vence: o salto é largado.
+`next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A lista traz todas as entradas do sumário do livro, inclusive as que o documento de navegação marca com o atributo `hidden` do HTML (a EPUB 3.3 pede isso no sumário do próprio leitor); `NavPoint.hidden` diz quais são, se o app quiser a lista curta que o livro mostra no conteúdo. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último. Enquanto o `goToTocEntry` procura o fragmento de uma entrada, um gesto que move a leitura (virada, arraste ou rolagem, pelo toque ou pela acessibilidade) também vence: o salto é largado.
 
 ## Número da página e progresso
 
