@@ -36,6 +36,47 @@ XmlElement _strict(String xml) =>
 XmlElement _tolerant(String xml, {Set<String> leaves = const {}}) =>
     parseTolerantXml(xml, leaves: leaves)!.rootElement;
 
+/// Entradas patológicas de tamanho n.
+final Map<String, String Function(int)> _pathological = {
+  'comentários sem fim': (n) => '<a>${'<!--x' * n}',
+  'CDATA sem fim': (n) => '<a>${'<![CDATA[x' * n}',
+  'instruções sem fim': (n) => '<a>${'<?x' * n}',
+  'doctypes sem fim': (n) => '<a>${'<!DOCTYPE x ' * n}',
+  'doctypes com subconjunto sem fim': (n) => '<a>${'<!DOCTYPE x [' * n}',
+  '"<" no texto': (n) => '<a>${'1 < 2 ' * n}</a>',
+  'tags sem aspas': (n) => '<a>${'<b x=1>' * n}',
+  'aspas sem fechamento': (n) => '<a>${'<b x="' * n}${"<b y='" * n}',
+  '"<" no valor de tag sem fim': (n) => '<a>${'<a x="<a" ' * n}',
+  'fechamentos sem par sob pilha funda': (n) => '${'<a>' * n}${'</z>' * n}',
+  'fechamentos com caixa trocada sob pilha funda': (n) =>
+      '${'<a>' * n}${'</A>' * n}',
+};
+
+/// Cada abertura repetida [n] vezes dentro de cada trecho que o preparo
+/// trata como conteúdo.
+Iterable<MapEntry<String, String>> _crossProduct(int n) sync* {
+  const openings = [
+    '<!--',
+    '<![CDATA[',
+    '<?x ',
+    '<!DOCTYPE x [',
+    '<a b="',
+    "<a b='",
+    '</a',
+  ];
+  const wrappers = {
+    'instrução inválida': ('<?! ', ' ?>'),
+    'valor de tag que não fecha': ('<a b="', '"<'),
+    'comentário': ('<!--', '-->'),
+    'CDATA': ('<![CDATA[', ']]>'),
+  };
+  for (final MapEntry(key: where, value: (open, close)) in wrappers.entries) {
+    for (final opening in openings) {
+      yield MapEntry('$opening em $where', '<r>$open${opening * n}$close</r>');
+    }
+  }
+}
+
 void main() {
   group('XML válido: a mesma árvore do estrito', () {
     final docs = {
@@ -145,6 +186,33 @@ void main() {
       }
     });
 
+    test('instrução com alvo inválido vira texto, sem ler o miolo', () {
+      for (final pi in ['<?!', '<? ', '<?1']) {
+        final root = _tolerant('<a>${pi}x<b/>?></a>');
+        expect(root.innerText, '${pi}x?>', reason: pi);
+        expect(root.childElements.single.name.local, 'b', reason: pi);
+      }
+      expect(_tolerant('<a><?pi x<b/>?>y</a>').innerText, 'y');
+    });
+
+    test('aspa perdida: a tag termina no ">" antes do próximo "<"', () {
+      final root = _tolerant(
+        '<a><b x="1 y="2"/>\n<c z="3"/><d t="4>\n<e/></a>',
+      );
+      expect(root.childElements.map((e) => e.name.local), ['b', 'c', 'd']);
+      expect(root.childElements.first.getAttribute('x'), '1 y=');
+      expect(root.childElements.first.children, isEmpty);
+      final d = root.childElements.last;
+      expect(d.getAttribute('t'), '4');
+      expect(d.childElements.single.name.local, 'e');
+    });
+
+    test('tag que não fecha: o miolo dos valores não vira marcação', () {
+      final root = _tolerant('<a><b x="<c/>" <d/></a>');
+      expect(root.childElements.map((e) => e.name.local), ['d']);
+      expect(root.innerText, '<b x="<c/>" ');
+    });
+
     test('doctype sai; sem fim, vira texto', () {
       expect(
         _canonical(_tolerant('<!DOCTYPE a [<!ENTITY x "y">]><a>1</a>')),
@@ -188,28 +256,57 @@ void main() {
     // livro forjado. Quadrático, cada caso faria ~10^10 a 10^11 operações
     // (minutos: a versão que reiniciava a leitura a cada tag levava ~5 s com
     // n = 50.000, e a que varria a pilha a cada fechamento passou de 3 min
-    // com n = 80.000). Linear, cada um leva menos de 1 s com n = 200.000
-    // (medido: 4× a entrada, ~4× o tempo); o teto de 20 s só pega o
-    // quadrático, mesmo com a máquina carregada.
-    const n = 200000;
-    final cases = {
-      'comentários sem fim': '<a>${'<!--x' * n}',
-      'CDATA sem fim': '<a>${'<![CDATA[x' * n}',
-      'instruções sem fim': '<a>${'<?x' * n}',
-      'doctypes sem fim': '<a>${'<!DOCTYPE x ' * n}',
-      'doctypes com subconjunto sem fim': '<a>${'<!DOCTYPE x [' * n}',
-      '"<" no texto': '<a>${'1 < 2 ' * n}</a>',
-      'tags sem aspas': '<a>${'<b x=1>' * n}',
-      'aspas sem fechamento': '<a>${'<b x="' * n}${"<b y='" * n}',
-      '"<" no valor de tag sem fim': '<a>${'<a x="<a" ' * n}',
-      'fechamentos sem par sob pilha funda': '${'<a>' * n}${'</z>' * n}',
-      'fechamentos com caixa trocada sob pilha funda':
-          '${'<a>' * n}${'</A>' * n}',
-    };
-    for (final MapEntry(key: name, value: xml) in cases.entries) {
+    // com n = 80.000). Linear, cada um leva menos de 1 s com n = 200.000;
+    // o teto de 20 s só pega o quadrático, mesmo com a máquina carregada.
+    for (final MapEntry(key: name, value: build) in _pathological.entries) {
+      test(name, () {
+        expect(parseTolerantXml(build(200000)), isNotNull);
+      }, timeout: const Timeout(Duration(seconds: 20)));
+    }
+  });
+
+  group('produto cruzado: aberturas dentro do que o preparo pula', () {
+    // Cada abertura repetida n vezes dentro de cada trecho que o preparo
+    // trata como conteúdo (instrução com alvo inválido, valor de tag que não
+    // fecha, comentário, CDATA). Se a leitura do `package:xml` voltasse a
+    // esse trecho e o lesse como marcação, varreria até o fim a cada
+    // abertura (quadrático).
+    for (final MapEntry(key: name, value: xml) in _crossProduct(200000)) {
       test(name, () {
         expect(parseTolerantXml(xml), isNotNull);
       }, timeout: const Timeout(Duration(seconds: 20)));
+    }
+  });
+
+  group('razão de tempo t(4n)/t(n) < 8 (linear ≈ 4, quadrático ≈ 16)', () {
+    final cases = {
+      ..._pathological,
+      for (final MapEntry(key: name) in _crossProduct(1)) name: null,
+    };
+    for (final name in cases.keys) {
+      test(name, () {
+        String build(int n) =>
+            _pathological[name]?.call(n) ??
+            _crossProduct(n).firstWhere((e) => e.key == name).value;
+        int best(String xml) {
+          var min = 1 << 62;
+          for (var k = 0; k < 3; k++) {
+            final sw = Stopwatch()..start();
+            parseTolerantXml(xml);
+            if (sw.elapsedMicroseconds < min) min = sw.elapsedMicroseconds;
+          }
+          return min;
+        }
+
+        const n = 20000;
+        final small = build(n);
+        final large = build(4 * n);
+        parseTolerantXml(small); // aquece
+        // Piso de 2 ms em t(n): abaixo disso, o ruído domina a razão.
+        final tn = best(small).clamp(2000, 1 << 62);
+        final t4n = best(large);
+        expect(t4n / tn, lessThan(8), reason: 't(n)=$tn µs, t(4n)=$t4n µs');
+      }, timeout: const Timeout(Duration(seconds: 60)));
     }
   });
 

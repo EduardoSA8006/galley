@@ -29,16 +29,17 @@ const Set<String> htmlVoidElements = {
 /// A árvore é a do `package:xml`, montada a partir do `parseEvents` não
 /// validante (entidades HTML5, como no estrito), com estes reparos:
 ///
-/// - antes da leitura, as tags de abertura são reescritas com os valores
-///   entre aspas (atributo sem aspas, ou com `<` no valor), o doctype sai,
-///   e um comentário, CDATA, instrução ou doctype sem terminador vira texto;
+/// - antes da leitura, um passe de preparo põe as tags na forma canônica
+///   (valores sem aspas ou com `<` incluídos), tira comentários,
+///   instruções e doctype, e faz de todo `<` que não abre marcação completa
+///   texto (comentário, CDATA, instrução ou doctype sem terminador, tag que
+///   não fecha, com o `<` dos valores dela);
 /// - um fechamento fecha o elemento aberto de mesmo nome mais interno (sem
 ///   diferença de caixa, se não houver um exato) e os que estão acima dele;
 ///   sem nenhum, é descartado;
 /// - um elemento de [leaves] (nome local) não tem filhos: a abertura de
 ///   outro elemento o fecha. Um de [siblings] é fechado pela abertura de
 ///   outro de mesmo nome local (o `li` do HTML);
-/// - um `<` que não inicia marcação fica no texto;
 /// - comentários, instruções, doctype e declarações são descartados, e o
 ///   texto fora da raiz é ignorado. Um elemento depois do fechamento da
 ///   raiz reabre a raiz.
@@ -239,10 +240,19 @@ final class _Finder {
   }
 }
 
-/// O passe de preparo de [parseTolerantXml], linear: reescreve as tags de
-/// abertura que o `package:xml` não leria (valor sem aspas ou com `<`) e
-/// troca por `&lt;` o `<` de um comentário, CDATA ou instrução sem
-/// terminador. Pula o conteúdo dos que terminam.
+/// O passe de preparo de [parseTolerantXml], linear. Na saída, todo `<` ou
+/// abre uma unidade que o `package:xml` lê inteira, num evento só, ou vira
+/// `&lt;` (texto): a leitura nunca falha nem volta a um trecho, então não
+/// pode ler como marcação o que o preparo tratou como conteúdo.
+///
+/// - Tag de abertura: reescrita na forma canônica (valores entre aspas
+///   duplas, `<` e `"` como entidades), se os nomes são nomes XML; senão,
+///   todo `<` dela vira `&lt;`.
+/// - Fechamento: `</nome>`, se o nome é válido; senão, texto.
+/// - Comentário, instrução (alvo com nome válido seguido de espaço ou `?>`)
+///   e doctype terminados saem (a leitura os descartaria); CDATA terminado
+///   fica. Sem terminador, ou com alvo inválido, viram texto.
+/// - Qualquer outro `<` vira texto.
 final class _Preparer {
   _Preparer(this.s)
     : _lt = _Finder(s, '<'),
@@ -251,11 +261,9 @@ final class _Preparer {
       _greaterThan = _Finder(s, '>'),
       _bracketOpen = _Finder(s, '['),
       _bracketClose = _Finder(s, ']'),
-      _sections = [
-        ('<!--', _Finder(s, '-->')),
-        ('<![CDATA[', _Finder(s, ']]>')),
-        ('<?', _Finder(s, '?>')),
-      ];
+      _commentEnd = _Finder(s, '-->'),
+      _cdataEnd = _Finder(s, ']]>'),
+      _processingEnd = _Finder(s, '?>');
 
   final String s;
   final _Finder _lt;
@@ -264,15 +272,9 @@ final class _Preparer {
   final _Finder _greaterThan;
   final _Finder _bracketOpen;
   final _Finder _bracketClose;
-  final List<(String, _Finder)> _sections;
-
-  /// Onde seguir depois de um [_readTag] que falhou: a primeira posição que
-  /// ele não examinou (nada é examinado duas vezes).
-  int _resume = 0;
-
-  /// Se o `<` do [_readTag] que falhou nunca abre uma tag (aspas sem
-  /// fechamento até o fim): vira texto já aqui.
-  bool _hopeless = false;
+  final _Finder _commentEnd;
+  final _Finder _cdataEnd;
+  final _Finder _processingEnd;
   final StringBuffer _out = StringBuffer();
   int _copied = 0;
 
@@ -287,28 +289,49 @@ final class _Preparer {
   }
 
   /// Trata o `<` em [i] e devolve de onde seguir, sempre adiante de tudo o
-  /// que este passo examinou: o preparo é linear.
+  /// que este passo examinou: nada é examinado duas vezes.
   int _step(int i) {
-    for (final (open, close) in _sections) {
-      if (!s.startsWith(open, i)) continue;
-      final end = close.next(i + open.length);
-      if (end >= 0) return end + close.pattern.length;
-      _replace(i, i + 1, '&lt;');
-      return i + 1;
+    if (s.startsWith('<!--', i)) {
+      final end = _commentEnd.next(i + 4);
+      return end < 0 ? _escape(i) : _drop(i, end + 3);
+    }
+    if (s.startsWith('<![CDATA[', i)) {
+      final end = _cdataEnd.next(i + 9);
+      return end < 0 ? _escape(i) : end + 3;
     }
     if (s.startsWith('<!DOCTYPE', i)) return _doctype(i);
-    final tag = _readTag(i);
-    if (tag == null) {
-      if (_hopeless) _replace(i, i + 1, '&lt;');
-      return _resume;
-    }
-    if (tag.repaired) _replace(i, tag.end, tag.toXml());
-    return tag.end;
+    if (s.startsWith('<?', i)) return _processing(i);
+    if (s.startsWith('</', i)) return _endTag(i);
+    return _startTag(i);
   }
 
-  /// O doctype em [i] sai do texto (a leitura o descartaria). Sem `>` (ou,
-  /// com subconjunto interno, sem `]` e `>`), vira texto: o `package:xml`
-  /// varreria até o fim a cada tentativa.
+  /// `<` em [i] vira texto; segue depois dele.
+  int _escape(int i) {
+    _replace(i, i + 1, '&lt;');
+    return i + 1;
+  }
+
+  /// Tira [start, end) do texto; segue em [end].
+  int _drop(int start, int end) {
+    _replace(start, end, '');
+    return end;
+  }
+
+  /// Instrução ou declaração em [i]: sai se o alvo é um nome XML seguido de
+  /// espaço ou `?>` e há `?>` adiante; senão, o `<` vira texto (o
+  /// `package:xml` falharia nele e leria o resto como conteúdo).
+  int _processing(int i) {
+    final nameEnd = _xmlNameEnd(i + 2);
+    if (nameEnd < 0) return _escape(i);
+    if (!s.startsWith('?>', nameEnd) && !_isSpaceAt(nameEnd)) {
+      return _escape(i);
+    }
+    final end = _processingEnd.next(nameEnd);
+    return end < 0 ? _escape(i) : _drop(i, end + 2);
+  }
+
+  /// O doctype em [i] sai (a leitura o descartaria). Sem `>` (ou, com
+  /// subconjunto interno, sem `]` e `>`), vira texto.
   int _doctype(int i) {
     final from = i + 9;
     final gt = _greaterThan.next(from);
@@ -318,61 +341,74 @@ final class _Preparer {
       final close = _bracketClose.next(open + 1);
       end = close < 0 ? -1 : _greaterThan.next(close + 1);
     }
-    if (end < 0) {
-      _replace(i, i + 1, '&lt;');
-      return i + 1;
-    }
-    _replace(i, end + 1, '');
-    return end + 1;
+    return end < 0 ? _escape(i) : _drop(i, end + 1);
   }
 
-  void _replace(int start, int end, String value) {
-    _out
-      ..write(s.substring(_copied, start))
-      ..write(value);
-    _copied = end;
+  /// Fechamento em [i]: `</nome>` se o nome é válido e só há espaço até o
+  /// `>`; senão, o `<` vira texto.
+  int _endTag(int i) {
+    final nameEnd = _xmlNameEnd(i + 2);
+    if (nameEnd < 0) return _escape(i);
+    final gt = _skipSpace(nameEnd);
+    if (gt >= s.length || s.codeUnitAt(gt) != 0x3E) return _escape(i);
+    _replace(i, gt + 1, '</${s.substring(i + 2, nameEnd)}>');
+    return gt + 1;
   }
 
-  /// A tag de abertura que começa no `<` em [start], com atributos com ou
-  /// sem aspas (sem valor, vazio), ou `null` se ali não há uma terminada
-  /// antes do próximo `<` fora de aspas; nesse caso, [_resume] e
-  /// [_hopeless] dizem como seguir.
-  _Tag? _readTag(int start) {
+  /// Tag de abertura em [start]: reescrita na forma canônica; se não é uma
+  /// tag, todo `<` do trecho examinado vira texto.
+  int _startTag(int start) {
     final n = s.length;
-    _hopeless = false;
-    var i = start + 1;
-    _Tag? fail(int resume) {
-      _resume = resume;
-      return null;
+    // Fim do trecho examinado se a tag falha; os `<` nele estão em valores
+    // entre aspas (um `<` fora de aspas encerra a tag).
+    int fail(int end) {
+      _replace(start, end, s.substring(start, end).replaceAll('<', '&lt;'));
+      return end;
     }
 
-    if (i >= n || !_isNameStart(s.codeUnitAt(i))) return fail(i);
-    final nameEnd = _nameEnd(i);
-    final name = s.substring(i, nameEnd);
-    i = nameEnd;
+    final nameEnd = _xmlNameEnd(start + 1);
+    if (nameEnd < 0) return _escape(start);
     final attributes = <(String, String)>[];
-    var repaired = false;
+    int finish(int gt, {bool selfClosing = false}) {
+      final b = StringBuffer('<')..write(s.substring(start + 1, nameEnd));
+      for (final (name, value) in attributes) {
+        b
+          ..write(' ')
+          ..write(name)
+          ..write('="')
+          ..write(value.replaceAll('<', '&lt;').replaceAll('"', '&quot;'))
+          ..write('"');
+      }
+      b.write(selfClosing ? '/>' : '>');
+      _replace(start, gt + 1, b.toString());
+      return gt + 1;
+    }
+
+    var i = nameEnd;
     while (true) {
       i = _skipSpace(i);
       if (i >= n) return fail(n);
       final c = s.codeUnitAt(i);
-      if (c == 0x3E) return _Tag(name, attributes, false, i + 1, repaired);
-      if (c == 0x2F) {
-        if (i + 1 < n && s.codeUnitAt(i + 1) == 0x3E) {
-          return _Tag(name, attributes, true, i + 2, repaired);
-        }
-        i++;
-        repaired = true;
-        continue;
+      if (c == 0x3E) return finish(i);
+      if (c == 0x2F && s.startsWith('/>', i)) {
+        return finish(i + 1, selfClosing: true);
       }
-      // O `<` ainda não foi examinado como início de tag.
       if (c == 0x3C) return fail(i);
-      if (!_isNameStart(c)) {
-        i++;
-        repaired = true;
+      final attributeEnd = _xmlNameEnd(i);
+      if (attributeEnd < 0) {
+        // Barra solta, aspa ou outro lixo entre os atributos: pulado.
+        if (c == 0x22 || c == 0x27) {
+          final (close, cut) = _quoted(i);
+          if (cut >= 0) {
+            return finish(cut, selfClosing: s.codeUnitAt(cut - 1) == 0x2F);
+          }
+          if (close < 0) return fail(i + 1);
+          i = close + 1;
+        } else {
+          i++;
+        }
         continue;
       }
-      final attributeEnd = _nameEnd(i);
       final attribute = s.substring(i, attributeEnd);
       i = _skipSpace(attributeEnd);
       var value = '';
@@ -381,16 +417,19 @@ final class _Preparer {
         if (i >= n) return fail(n);
         final q = s.codeUnitAt(i);
         if (q == 0x22 || q == 0x27) {
-          final close = (q == 0x22 ? _quote : _apostrophe).next(i + 1);
-          if (close < 0) {
-            _hopeless = true;
-            return fail(i + 1);
+          final (close, cut) = _quoted(i);
+          if (cut >= 0) {
+            final slash = s.codeUnitAt(cut - 1) == 0x2F && cut - 1 > i;
+            attributes.add((
+              attribute,
+              s.substring(i + 1, slash ? cut - 1 : cut),
+            ));
+            return finish(cut, selfClosing: slash);
           }
+          if (close < 0) return fail(i + 1);
           value = s.substring(i + 1, close);
-          if (value.contains('<')) repaired = true;
           i = close + 1;
         } else {
-          repaired = true;
           final valueStart = i;
           while (i < n) {
             final v = s.codeUnitAt(i);
@@ -403,11 +442,35 @@ final class _Preparer {
           }
           value = s.substring(valueStart, i);
         }
-      } else {
-        repaired = true;
       }
       attributes.add((attribute, value));
     }
+  }
+
+  /// O valor entre aspas aberto em [i]: `(aspa de fechamento, −1)`, ou
+  /// `(−1, posição de um >)` quando a aspa, ao que tudo indica, não fecha.
+  ///
+  /// Com um `<` antes da aspa de fechamento (ou sem ela) e um `>` antes
+  /// desse `<`, a aspa é tida por perdida (`href="a.xhtml id="b"/>`, comum
+  /// em OPF editado à mão) e a tag termina nesse `>`: sem isso, as aspas
+  /// ficariam fora de fase até o fim do arquivo e levariam as tags
+  /// seguintes. Sem `>` antes do `<` (`href="<item …/>"`), o valor vai até
+  /// a aspa e o `<` dele é texto: não vira um elemento fantasma.
+  (int, int) _quoted(int i) {
+    final close = (s.codeUnitAt(i) == 0x22 ? _quote : _apostrophe).next(i + 1);
+    final lt = _lt.next(i + 1);
+    if (lt >= 0 && (close < 0 || lt < close)) {
+      final gt = _greaterThan.next(i + 1);
+      if (gt >= 0 && gt < lt) return (-1, gt);
+    }
+    return (close, -1);
+  }
+
+  void _replace(int start, int end, String value) {
+    _out
+      ..write(s.substring(_copied, start))
+      ..write(value);
+    _copied = end;
   }
 
   int _skipSpace(int i) {
@@ -417,57 +480,71 @@ final class _Preparer {
     return i;
   }
 
-  int _nameEnd(int i) {
+  bool _isSpaceAt(int i) => i < s.length && _isSpace(s.codeUnitAt(i));
+
+  /// Fim do nome XML (a gramática do `package:xml`) que começa em [i], ou
+  /// −1 se ali não começa um.
+  int _xmlNameEnd(int i) {
     final n = s.length;
-    while (i < n) {
-      final c = s.codeUnitAt(i);
-      if (_isSpace(c) ||
-          c == 0x3E ||
-          c == 0x2F ||
-          c == 0x3C ||
-          c == 0x3D ||
-          c == 0x22 ||
-          c == 0x27) {
-        break;
+    var k = i;
+    while (k < n) {
+      var c = s.codeUnitAt(k);
+      var width = 1;
+      if (c >= 0xD800 && c <= 0xDBFF && k + 1 < n) {
+        final low = s.codeUnitAt(k + 1);
+        if (low >= 0xDC00 && low <= 0xDFFF) {
+          c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+          width = 2;
+        }
       }
-      i++;
+      if (!(k == i ? _isNameStart(c) : _isNameChar(c))) break;
+      k += width;
     }
-    return i;
+    return k == i ? -1 : k;
   }
 
+  /// Espaço do `whitespace()` do petitparser, o que o `package:xml` aceita
+  /// dentro das tags.
   static bool _isSpace(int c) =>
-      c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D;
+      (c >= 0x09 && c <= 0x0D) ||
+      c == 0x20 ||
+      c == 0x85 ||
+      c == 0xA0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
 
+  /// `XmlToken.nameStartChars` do `package:xml`.
   static bool _isNameStart(int c) =>
-      (c >= 0x61 && c <= 0x7A) ||
+      c == 0x3A ||
       (c >= 0x41 && c <= 0x5A) ||
       c == 0x5F ||
-      c == 0x3A ||
-      c >= 0xC0;
-}
+      (c >= 0x61 && c <= 0x7A) ||
+      (c >= 0xC0 && c <= 0xD6) ||
+      (c >= 0xD8 && c <= 0xF6) ||
+      (c >= 0xF8 && c <= 0x2FF) ||
+      (c >= 0x370 && c <= 0x37D) ||
+      (c >= 0x37F && c <= 0x1FFF) ||
+      (c >= 0x200C && c <= 0x200D) ||
+      (c >= 0x2070 && c <= 0x218F) ||
+      (c >= 0x2C00 && c <= 0x2FEF) ||
+      (c >= 0x3001 && c <= 0xD7FF) ||
+      (c >= 0xF900 && c <= 0xFDCF) ||
+      (c >= 0xFDF0 && c <= 0xFFFD) ||
+      (c >= 0x10000 && c <= 0xEFFFF);
 
-/// Tag de abertura lida pelo [_Preparer]; [end] é a posição depois do `>`.
-final class _Tag {
-  _Tag(this.name, this.attributes, this.selfClosing, this.end, this.repaired);
-
-  final String name;
-
-  /// Valores crus (entidades ainda não decodificadas).
-  final List<(String, String)> attributes;
-  final bool selfClosing;
-  final int end;
-
-  /// Se o `package:xml` não leria a tag como está.
-  final bool repaired;
-
-  /// A tag com os valores entre aspas; `<` e `"` no valor viram entidades.
-  String toXml() {
-    final b = StringBuffer('<$name');
-    for (final (name, value) in attributes) {
-      b.write(' $name="');
-      b.write(value.replaceAll('<', '&lt;').replaceAll('"', '&quot;'));
-      b.write('"');
-    }
-    return (b..write(selfClosing ? '/>' : '>')).toString();
-  }
+  /// `XmlToken.nameChars` do `package:xml`.
+  static bool _isNameChar(int c) =>
+      _isNameStart(c) ||
+      c == 0x2D ||
+      c == 0x2E ||
+      (c >= 0x30 && c <= 0x39) ||
+      c == 0xB7 ||
+      (c >= 0x300 && c <= 0x36F) ||
+      (c >= 0x203F && c <= 0x2040);
 }

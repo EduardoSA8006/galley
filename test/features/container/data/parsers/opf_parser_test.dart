@@ -389,6 +389,39 @@ void main() {
       expectRecoveredBook(doc);
     });
 
+    test('aspa perdida não leva as tags seguintes', () {
+      // Sem a aspa de fechamento do href, as aspas ficariam fora de fase até
+      // o fim; a tag termina no "/>" dela e o resto do manifest fica. O item
+      // quebrado fica sem media-type e é descartado, como hoje.
+      final doc = _parse(
+        opf3(
+          manifest:
+              '<item id="x" href="x.xhtml media-type="text/css"/>\n'
+              '$_ch1\n$c2',
+          spine: spine,
+        ),
+        sink,
+      );
+      expect(doc.manifest.keys, ['c1', 'c2']);
+      expect(doc.spine.items, hasLength(2));
+      expect(_codes(sink), contains(DiagnosticCodes.opfManifestItemInvalid));
+    });
+
+    test('tag que não fecha não cria item fantasma com o miolo do valor', () {
+      final doc = _parse(
+        opf3(
+          manifest:
+              '<item id="x" href="<item id=\'g\' href=\'g.xhtml\' '
+              'media-type=\'application/xhtml+xml\'/>" '
+              '$_ch1$c2',
+          spine: spine,
+        ),
+        sink,
+      );
+      expect(doc.manifest.keys, ['c1', 'c2']);
+      expect(recovered(), hasLength(1));
+    });
+
     test('diagnóstico na linha do erro original', () {
       final doc = _parse(
         '<?xml version="1.0"?>\n'
