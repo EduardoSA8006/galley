@@ -5,7 +5,12 @@
 // O teste principal conta trabalho, não tempo: o `EventAdapter.debugWork`
 // soma o que o `package:xml` reexamina em cada tentativa que falha e o que
 // as buscas do preparo varrem. É determinístico e não depende da carga da
-// máquina. O de tempo (tag `timing`) fica de apoio.
+// máquina, mas só vê esse modelo: não conta o caminho de sucesso (montador,
+// política, decodificação de entidades) nem a alternativa que falha antes
+// de outra dar certo. Um custo quadrático aí (por exemplo, a política
+// varrendo a pilha a cada abertura, com `<span>`×n + `<div>`×n) ou nas
+// entidades (`&` sem `;`) passa no teste de trabalho; quem o pega é o de
+// tempo, na tag `timing` (job `timing` do CI, fora da execução padrão).
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -54,6 +59,9 @@ final Map<String, String Function(int)> _pathological = {
   '"&" sem ";"': (n) => 'a & b &amp c ' * n,
   '"&" sem ";" em valor': (n) => '<b x="${'&amp' * n}">',
   'tag sem ">" com muitos atributos': (n) => '<b${' a="1"' * n}',
+  // Custo da política, fora do modelo do teste de trabalho: só o de tempo.
+  'blocos que fecham <p> sob pilha funda': (n) =>
+      '${'<span>' * n}${'<div>' * n}',
 };
 
 /// Cada abertura repetida [n] vezes dentro de cada trecho que o preparo

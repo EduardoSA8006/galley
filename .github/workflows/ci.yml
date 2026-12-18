@@ -179,11 +179,14 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: flutter test --tags heavy --total-shards 4 --shard-index "$SHARD"
 
-  # Testes de fluidez da rolagem (tag `timing`): o harness do arremesso,
-  # com o worker em isolate no tempo real e centenas de quadros por caso.
-  # Sensíveis a tempo e à carga da máquina: fora do `analyze-test`, num job
-  # próprio, sem matriz. Enquanto os casos têm `skip` (até a correção da
-  # fluidez), o job só compila o harness e pula os casos.
+  # Testes sensíveis a tempo e à carga da máquina (tag `timing`): fora do
+  # `analyze-test`, num job próprio, sem matriz.
+  # - Fluidez da rolagem: o harness do arremesso, com o worker em isolate no
+  #   tempo real e centenas de quadros por caso.
+  # - Linearidade do modo tolerante dos capítulos
+  #   (`recovery_linear_test`, t(16n)/t(n) < 64): a guarda de tempo do que
+  #   o teste de trabalho da execução padrão não vê (montador, política,
+  #   entidades). Cerca de 2 min.
   timing:
     name: timing
     runs-on: ubuntu-latest
@@ -197,7 +200,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - name: Testes de fluidez
+      - name: Testes de tempo (fluidez e linearidade)
         run: flutter test --tags timing
 
   integration:

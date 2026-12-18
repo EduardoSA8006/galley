@@ -1531,6 +1531,16 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
     `package:xml` varre (a posição do erro não diz isso para comentário,
     CDATA, instrução e doctype) e precisa acompanhar a gramática se ela
     mudar;
+  - o limite do teste de trabalho: ele só vê a releitura das falhas do
+    `package:xml` e as buscas do preparo. Não conta o caminho de sucesso
+    (montador, política, decodificação de entidades) nem a alternativa que
+    falha antes de outra dar certo (declaração → instrução). Um custo
+    quadrático aí passa nele: a revisão mudou o `_innermost` para varrer a
+    pilha, com `<span>`×n + `<div>`×n, e o teste de trabalho passou, só o de
+    tempo pegou (t(16n)/t(n) ≈ 173). Esses casos e os do `&` sem `;` ficam
+    com o teste de tempo do mesmo arquivo, que roda só no job `timing` do
+    CI (fora da execução padrão e fora dos checks obrigatórios da `main`,
+    que são `instructions` e `ab`);
   - a declaração `<?xml` com `?>` num valor vira texto inteira, mesmo
     quando a leitura a aceitaria como declaração (só em documento
     malformado; o estrito a lê normalmente);
