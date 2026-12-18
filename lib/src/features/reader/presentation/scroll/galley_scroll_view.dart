@@ -55,7 +55,7 @@ import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart'
     show PageProgressionDirection;
 import 'package:galley/src/features/layout/domain/book_paginator.dart'
-    show kSimpleLayoutFontSize;
+    show BookPaginator, kSimpleLayoutFontSize;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -65,8 +65,6 @@ import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
-import 'package:galley/src/features/layout/domain/book_paginator.dart'
-    show BookPaginator;
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';

@@ -2339,20 +2339,24 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   45 → 0, faixa vazia 3 → 0, sem tinta 52 → 6 (em esqueleto, pior atraso
   1 quadro). Parado a 1 faixa da borda com animação: o seguinte em ~14–35
   quadros (antes: nunca, 600+).
-- Quadros com o leitor parado (achado da Task 6.2, anterior a ela): cada
-  mudança de extensão pede 1 quadro, e logo depois vêm mais 1 ou 2 — a
-  notificação das métricas novas da rolagem marca a semântica
-  (`galley_scroll_view.dart`, `NotificationListener` do build) e o texto do
-  capítulo chegando pinga a semântica dos links (`_LinkSemantics.ping`); o
-  ocioso, ao publicar estado (progresso), também pede quadro. No harness
-  "parado a 1 faixa" sem animação: 3 quadros até o seguinte ficar exato e
-  8–10 no total, para 4–5 mudanças. A demanda de fundo em si não pede
-  quadro. A regra "≤ 1 quadro por mudança de extensão" era da Task 6.4
-  (pulada); retomar junto com as faixas parciais (0.3.0).
+- Quadros com o leitor parado (achado da Task 6.2, anterior a ela;
+  **prioridade média**): cada mudança de extensão pede 1 quadro, e, **com a
+  semântica ligada**, logo depois vêm mais 1 ou 2 — a notificação das
+  métricas novas da rolagem marca a semântica (`galley_scroll_view.dart`,
+  `NotificationListener` do build) e o texto do capítulo chegando pinga a
+  semântica dos links (`_LinkSemantics.ping`). Hipótese da semântica
+  **confirmada** no harness "parado a 1 faixa" sem animação: com semântica
+  (padrão do `testWidgets`), 8–10 quadros para 4–5 mudanças; sem semântica,
+  3–5 quadros para 3–5 mudanças (`frames ≤ mudanças`, o C8, afirmado nessa
+  variante). No app, os quadros extras só aparecem com acessibilidade
+  ativa. A demanda de fundo em si não pede quadro.
 - Demanda de capítulo (Task 6.2): em repouso, o vizinho a ≤ 3 telas da
-  borda é de fundo; com capítulos mais curtos que a tela, os do meio da
-  vista ainda não postos também são pedidos, no máximo 2 por relatório
-  (`kMaxChapterDemands`, o limite do `keepChapters`).
+  borda é de fundo, e em movimento também (histerese: a demanda só cai
+  quando o leitor se afasta 3 telas, para um arraste lento não soltar o
+  capítulo pela metade); com capítulos mais curtos que a tela, os do meio
+  da vista ainda não postos também são pedidos, no máximo 2 por relatório
+  (`kMaxChapterDemands`, o limite do `keepChapters`; os que sobram entram
+  nos relatórios seguintes).
 - Task 2.1 (faixa de fundo do `FrameDriver`): com o app oculto e nenhum
   callback de quadro pendente, o fundo roda por `Timer` (como a ociosa),
   sem quadros. É trabalho de CPU com o app fora da tela, em fatias de

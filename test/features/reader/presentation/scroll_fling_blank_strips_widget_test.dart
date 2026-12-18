@@ -453,136 +453,156 @@ void main() {
   // extensão estimada → exata, e nenhum antes dela; a 1ª faixa medida em
   // iterações, não em quadros).
   group('parado perto da borda', () {
-    for (final spin in const [true, false]) {
-      testWidgets('parado a 1 faixa da borda (animação: $spin): a 1ª faixa '
-          'do seguinte em ≤ 60 quadros e o capítulo inteiro sem rolar', (
-        tester,
-      ) async {
-        // Aberto com a animação (o ocioso não põe o seguinte antes da
-        // hora); sem animação, ela para já parado perto da borda.
-        final r = await _Rig.open(
-          tester,
-          paragraphs: const [40, 200, 200],
-          idle: false,
-        );
-        final paginator = readerEngineOf(r.controller).paginator!;
-        await r.goTo(const DocumentPosition(0, 0, 0));
-        final extent0 = paginator.scrollExtentOf(0)!;
-        // O pé da vista a uma faixa (uma tela) do fim do capítulo 0.
-        r.position.jumpTo(math.max(0, extent0 - 2 * _h));
-        await r.frames(3);
-        const next = 1;
-        final pixels = r.position.pixels;
-        expect(paginator.index.isComplete(next), isFalse);
-        if (spin) {
-          var frames = 0;
-          while (frames < 600 && paginator.index.pageCountOf(next) == 0) {
-            await r.frames(1);
-            frames++;
-          }
-          // ignore: avoid_print
-          print(
-            'fluidez: parado a 1 faixa, com animação: 1ª faixa do '
-            'seguinte em $frames quadros',
+    for (final (spin, semantics) in const [
+      (true, true),
+      (false, true),
+      (false, false),
+    ]) {
+      testWidgets(
+        'parado a 1 faixa da borda (animação: $spin'
+        '${semantics ? '' : ', sem semântica'}): a 1ª faixa do seguinte '
+        'em ≤ 60 quadros e o capítulo inteiro sem rolar',
+        semanticsEnabled: semantics,
+        (tester) async {
+          // Aberto com a animação (o ocioso não põe o seguinte antes da
+          // hora); sem animação, ela para já parado perto da borda.
+          final r = await _Rig.open(
+            tester,
+            paragraphs: const [40, 200, 200],
+            idle: false,
           );
-          expect(frames, lessThanOrEqualTo(60));
-          // Depois da 1ª faixa falta pouco (o fim do fluxo).
-          for (var i = 0; i < 60 && !paginator.index.isComplete(next); i++) {
-            await r.frames(1);
-          }
-        } else {
-          await r.stopAnimation();
-          // O quadro da troca da árvore e os que ele pediu.
-          while (tester.binding.hasScheduledFrame) {
-            await tester.pump();
-          }
-          // Laço de bateria: o tempo anda sem quadro; um quadro só quando
-          // pedido. Cada quadro tem de vir de uma mudança de extensão (o
-          // modelo da vista mudou) nas últimas 2 iterações: depois dela, a
-          // notificação das métricas novas da rolagem e o texto do capítulo
-          // chegando (semântica dos links) pedem mais 1 ou 2 quadros —
-          // comportamento anterior a esta tarefa (Task 6.4 pulada; ver
-          // PENDENCIAS). Nenhum para adiantar trabalho.
-          final binding = tester.binding;
-          List<double> extents() {
-            final m = r.sliver.strips!.model;
-            return [for (var c = 0; c < m.chapterCount; c++) m.extentOf(c)];
-          }
-
-          var seen = extents();
-          var frames = 0;
-          var changes = 0;
-          var unexplained = 0;
-          var framesToExact = 0;
-          int? lastChange;
-          int? firstFrame;
-          int? firstChange;
-          int? exactAt;
-          var iterations = 0;
-          for (; iterations < 3000; iterations++) {
-            await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 5)),
-            );
-            await binding.delayed(const Duration(milliseconds: 5));
-            if (exactAt == null && paginator.scrollExtentOf(next) != null) {
-              exactAt = iterations;
-            }
-            final now = extents();
-            final changed = !listEquals(now, seen);
-            if (changed) {
-              changes++;
-              firstChange ??= iterations;
-              lastChange = iterations;
-              seen = now;
-            }
-            if (binding.hasScheduledFrame) {
+          final paginator = readerEngineOf(r.controller).paginator!;
+          await r.goTo(const DocumentPosition(0, 0, 0));
+          final extent0 = paginator.scrollExtentOf(0)!;
+          // O pé da vista a uma faixa (uma tela) do fim do capítulo 0.
+          r.position.jumpTo(math.max(0, extent0 - 2 * _h));
+          await r.frames(3);
+          const next = 1;
+          final pixels = r.position.pixels;
+          expect(paginator.index.isComplete(next), isFalse);
+          if (spin) {
+            var frames = 0;
+            while (frames < 600 && paginator.index.pageCountOf(next) == 0) {
+              await r.frames(1);
               frames++;
-              firstFrame ??= iterations;
-              // Até o seguinte ficar exato (o trabalho da demanda); depois,
-              // é o ocioso pondo o resto do livro.
-              final window = exactAt == null || iterations <= exactAt + 2;
-              if (window) framesToExact++;
-              if (window &&
-                  (lastChange == null || iterations - lastChange > 2)) {
-                unexplained++;
-              }
+            }
+            // ignore: avoid_print
+            print(
+              'fluidez: parado a 1 faixa, com animação: 1ª faixa do '
+              'seguinte em $frames quadros',
+            );
+            expect(frames, lessThanOrEqualTo(60));
+            // Depois da 1ª faixa falta pouco (o fim do fluxo).
+            for (var i = 0; i < 60 && !paginator.index.isComplete(next); i++) {
+              await r.frames(1);
+            }
+          } else {
+            await r.stopAnimation();
+            // O quadro da troca da árvore e os que ele pediu.
+            while (tester.binding.hasScheduledFrame) {
               await tester.pump();
-              // Uma mudança durante o quadro (o modelo lido no layout).
-              final after = extents();
-              if (!listEquals(after, seen)) {
+            }
+            // Laço de bateria: o tempo anda sem quadro; um quadro só quando
+            // pedido. Sem semântica, um quadro por mudança de extensão (o
+            // modelo da vista mudou), o C8. Com ela (o padrão do
+            // `testWidgets`; no app, só com acessibilidade), cada quadro tem de
+            // vir de uma mudança nas últimas 2 iterações: depois dela, a
+            // notificação das métricas novas da rolagem e o texto do capítulo
+            // chegando (semântica dos links) pedem mais 1 ou 2 quadros —
+            // comportamento anterior a esta tarefa (ver PENDENCIAS). Nenhum
+            // para adiantar trabalho.
+            final binding = tester.binding;
+            List<double> extents() {
+              final m = r.sliver.strips!.model;
+              return [for (var c = 0; c < m.chapterCount; c++) m.extentOf(c)];
+            }
+
+            var seen = extents();
+            var frames = 0;
+            var changes = 0;
+            var unexplained = 0;
+            var framesToExact = 0;
+            var changesInFrame = 0;
+            int? lastChange;
+            int? firstFrame;
+            int? firstChange;
+            int? exactAt;
+            var iterations = 0;
+            for (; iterations < 3000; iterations++) {
+              await tester.runAsync(
+                () => Future<void>.delayed(const Duration(milliseconds: 5)),
+              );
+              await binding.delayed(const Duration(milliseconds: 5));
+              if (exactAt == null && paginator.scrollExtentOf(next) != null) {
+                exactAt = iterations;
+              }
+              final now = extents();
+              final changed = !listEquals(now, seen);
+              if (changed) {
                 changes++;
+                firstChange ??= iterations;
                 lastChange = iterations;
-                seen = after;
+                seen = now;
+              }
+              if (binding.hasScheduledFrame) {
+                frames++;
+                firstFrame ??= iterations;
+                // Até o seguinte ficar exato (o trabalho da demanda); depois,
+                // é o ocioso pondo o resto do livro.
+                final window = exactAt == null || iterations <= exactAt + 2;
+                if (window) framesToExact++;
+                if (window &&
+                    (lastChange == null || iterations - lastChange > 2)) {
+                  unexplained++;
+                }
+                await tester.pump();
+                // Uma mudança durante o quadro (o modelo lido no layout).
+                final after = extents();
+                if (!listEquals(after, seen)) {
+                  changes++;
+                  changesInFrame++;
+                  lastChange = iterations;
+                  seen = after;
+                }
+              }
+              if (exactAt != null &&
+                  paginator.index.isComplete(next) &&
+                  !binding.hasScheduledFrame &&
+                  iterations > exactAt + 20) {
+                break;
               }
             }
-            if (exactAt != null &&
-                paginator.index.isComplete(next) &&
-                !binding.hasScheduledFrame &&
-                iterations > exactAt + 20) {
-              break;
+            // ignore: avoid_print
+            print(
+              'fluidez: parado a 1 faixa, sem animação'
+              '${semantics ? '' : ', sem semântica'}: seguinte exato na '
+              'iteração $exactAt (~${(exactAt ?? 0) * 10} ms), '
+              'quadros=$frames (até o seguinte exato: $framesToExact) '
+              'mudanças-de-extensão=$changes (no quadro: $changesInFrame) '
+              'sem-mudança=$unexplained 1º quadro na iteração $firstFrame, '
+              '1ª mudança na $firstChange',
+            );
+            expect(exactAt, isNotNull);
+            expect(exactAt, lessThanOrEqualTo(60));
+            expect(unexplained, 0, reason: 'quadro para adiantar trabalho');
+            if (!semantics) {
+              // Sem a semântica (produção sem acessibilidade), o C8 vale: um
+              // quadro por mudança de extensão. Controle positivo: o laço vê
+              // os quadros e as mudanças.
+              expect(changes, greaterThan(0));
+              expect(frames, greaterThan(0));
+              expect(frames, lessThanOrEqualTo(changes));
+            }
+            if (firstFrame != null) {
+              expect(firstChange, isNotNull);
+              expect(firstFrame, greaterThanOrEqualTo(firstChange!));
             }
           }
-          // ignore: avoid_print
-          print(
-            'fluidez: parado a 1 faixa, sem animação: seguinte exato na '
-            'iteração $exactAt (~${(exactAt ?? 0) * 10} ms), '
-            'quadros=$frames (até o seguinte exato: $framesToExact) '
-            'mudanças-de-extensão=$changes '
-            'sem-mudança=$unexplained 1º quadro na iteração $firstFrame, '
-            '1ª mudança na $firstChange',
-          );
-          expect(exactAt, isNotNull);
-          expect(exactAt, lessThanOrEqualTo(60));
-          expect(unexplained, 0, reason: 'quadro para adiantar trabalho');
-          if (firstFrame != null) {
-            expect(firstChange, isNotNull);
-            expect(firstFrame, greaterThanOrEqualTo(firstChange!));
-          }
-        }
-        expect(paginator.index.isComplete(next), isTrue);
-        expect(r.position.pixels, pixels, reason: 'sem rolar');
-        await r.close();
-      });
+          expect(paginator.index.isComplete(next), isTrue);
+          expect(r.position.pixels, pixels, reason: 'sem rolar');
+          await r.close();
+        },
+      );
     }
   });
 

@@ -49,6 +49,21 @@ void main() {
       expect(at(18500, 8000).single.beforeWindow, isFalse);
     });
 
+    // Revisão da 6.2 (m1): num arraste lento perto da borda, a demanda de
+    // fundo não cai (o capítulo pela metade não é solto); só a 3 telas.
+    test('histerese: em movimento, o vizinho a ≤ 3 telas continua de '
+        'fundo', () {
+      // d 1.800 > 500 × 0,7: não é urgente, mas fica de fundo.
+      expect(at(17500, 500), [(spine: 2, urgent: false, beforeWindow: false)]);
+      // Afastando-se da borda, ainda a ≤ 3 telas: fica.
+      expect(at(17500, -500), [(spine: 2, urgent: false, beforeWindow: false)]);
+      expect(at(10500, 500), [(spine: 0, urgent: false, beforeWindow: false)]);
+      // Afastou-se mais de 3 telas: cai (controle).
+      expect(at(17000, -500), isEmpty);
+      // Urgente e de fundo no mesmo capítulo: só o urgente.
+      expect(at(18500, 8000), [(spine: 2, urgent: true, beforeWindow: false)]);
+    });
+
     test('nunca um capítulo já posto nem fora do livro', () {
       List<ChapterDemand> laid(double top, double v, bool Function(int) f) =>
           chapterDemands(
@@ -110,11 +125,15 @@ void main() {
         (spine: 11, urgent: true, beforeWindow: false),
         (spine: 12, urgent: true, beforeWindow: false),
       ]);
+      // O do topo (10) ainda não posto fica de fundo depois (histerese de
+      // 3 telas).
       expect(view(3000, 8000, laid: {11, 12}), [
         (spine: 13, urgent: true, beforeWindow: false),
+        (spine: 10, urgent: false, beforeWindow: false),
       ]);
       expect(view(3000, -8000, laid: {10, 11, 12}), [
         (spine: 9, urgent: true, beforeWindow: false),
+        (spine: 13, urgent: false, beforeWindow: false),
       ]);
       // Repouso: todos de fundo, no máximo 2.
       final rest = view(3000, 0, laid: {10, 11, 12});

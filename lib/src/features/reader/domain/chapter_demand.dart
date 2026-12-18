@@ -34,10 +34,15 @@ const double _kStillPxPerSecond = 1;
 /// baixo), no capítulo [spine], que vai de [chapterStart] a [chapterEnd].
 ///
 /// - Para a frente (`velocity > 0`): o seguinte, com `d = chapterEnd −
-///   (top + viewportExtent)`, urgente se `d ≤ |v| × 0,7`; mais longe, nada.
+///   (top + viewportExtent)`, urgente se `d ≤ |v| × 0,7`.
 /// - Para trás: o anterior, com `d = top − chapterStart`, pela mesma regra.
 /// - Em repouso: o seguinte se `d ≤ 3 telas` e o anterior se
 ///   `top − chapterStart < 3 telas`, ambos de fundo.
+/// - Histerese: em movimento, o vizinho que não é urgente continua pedido de
+///   fundo pela regra do repouso (até o leitor se afastar 3 telas da
+///   borda). Sem ela, num arraste lento (`d > |v| × 0,7`) a demanda de
+///   repouso caía e o capítulo pela metade era solto, recomeçando do zero
+///   na parada seguinte.
 ///
 /// Nunca um capítulo fora do livro ([chapterCount]) nem um já posto
 /// ([laidOut]). Um urgente vem antes da janela se o prazo dele (`d ÷ |v|`)
@@ -57,21 +62,24 @@ List<ChapterDemand> chapterDemands({
   bool open(int s) => s >= 0 && s < chapterCount && !laidOut(s);
   final toEnd = chapterEnd - (top + viewportExtent);
   final fromStart = top - chapterStart;
-  if (velocity.isNaN || velocity.abs() < _kStillPxPerSecond) {
-    final rest = viewportExtent * kChapterRestScreens;
-    return [
-      if (toEnd <= rest && open(spine + 1))
-        (spine: spine + 1, urgent: false, beforeWindow: false),
-      if (fromStart < rest && open(spine - 1))
-        (spine: spine - 1, urgent: false, beforeWindow: false),
-    ];
-  }
+  final rest = viewportExtent * kChapterRestScreens;
+  final resting = [
+    if (toEnd <= rest && open(spine + 1))
+      (spine: spine + 1, urgent: false, beforeWindow: false),
+    if (fromStart < rest && open(spine - 1))
+      (spine: spine - 1, urgent: false, beforeWindow: false),
+  ];
+  if (velocity.isNaN || velocity.abs() < _kStillPxPerSecond) return resting;
   final speed = velocity.abs();
   final next = velocity > 0 ? spine + 1 : spine - 1;
   final d = velocity > 0 ? toEnd : fromStart;
-  if (!open(next) || d > speed * kChapterUrgentHorizonSeconds) return const [];
+  if (!open(next) || d > speed * kChapterUrgentHorizonSeconds) return resting;
   final before = windowDeadline != null && d / speed < windowDeadline;
-  return [(spine: next, urgent: true, beforeWindow: before)];
+  return [
+    (spine: next, urgent: true, beforeWindow: before),
+    for (final r in resting)
+      if (r.spine != next) r,
+  ];
 }
 
 /// Os capítulos a pedir com a vista cobrindo do capítulo [firstSpine] (o do
@@ -81,7 +89,10 @@ List<ChapterDemand> chapterDemands({
 /// repetidos), os urgentes primeiro, no máximo [kMaxChapterDemands].
 ///
 /// Com capítulos mais curtos que a tela, os do meio da vista que ainda não
-/// estão postos entram aqui (a borda deles já está na tela: `d < 0`).
+/// estão postos entram aqui (a borda deles já está na tela: `d < 0`). O
+/// limite vale depois da ordenação: com 3 ou mais capítulos a pedir, os que
+/// sobram entram nos relatórios seguintes (cada capítulo posto deixa de ser
+/// pedido), e a vista converge em mais de um relatório.
 List<ChapterDemand> chapterDemandsInView({
   required double top,
   required double viewportExtent,
