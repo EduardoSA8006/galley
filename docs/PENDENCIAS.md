@@ -2363,6 +2363,17 @@ motor dá a caixa e os bytes da imagem, e o app abre a tela cheia. Aqui, o
 mesmo modelo dos links e notas: o Galley acha o alvo e emite o evento; a tela
 cheia, o zoom e o que mais for fica com o app. Decidido em 2026-12-18 (0.3.0).
 
+**Princípio (usuário, 2026-12-18): tudo opcional.** O app que só quer
+renderizar não pode sentir nada:
+- Padrão = comportamento de hoje. Evento que só informa (`BookEndReached`)
+  pode existir sempre; não tira nada de ninguém.
+- Evento que **toma um gesto** (toque longo em imagem, tabela ou link, que
+  hoje inicia seleção) só age se o app pedir, ex.:
+  `GalleyReader(longPressTargets: {LongPressTarget.image, ...})`. Sem isso,
+  o toque longo segue selecionando.
+- Nada é preparado à toa: bytes da imagem e vista da tabela só sob pedido
+  (`load()`), nada retido antes.
+
 - **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
   link): caminho do recurso, `alt`, retângulo na página e um
   `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
