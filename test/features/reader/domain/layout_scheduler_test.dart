@@ -167,6 +167,53 @@ void main() {
     expect(rig.driver.maxInFlight, 1);
   });
 
+  // Na rolagem, todo quadro reporta um foco, quase sempre na mesma página:
+  // rearmar o step a cada um fazia o agendador voltar a pedir fatias
+  // urgentes (e mexer na janela) sem nada novo para montar.
+  test('_stepReady: focus na mesma página do alvo não rearma o step', () async {
+    rig = await Rig.open(chapters: 6);
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.untilTargetReady();
+    expect(rig.paginator.complete, isFalse);
+    final p = rig.paginator.positionOf(0);
+    final same = DocumentPosition(p.spineIndex, p.node, p.offset + 1);
+    expect(rig.paginator.pageOf(same), 0);
+    rig.scheduler.focus(same);
+    expect(rig.scheduler.targetReady, isTrue);
+    final pages = rig.paginator.index.length;
+    await rig.driver.urgentUpTo(1);
+    expect(rig.paginator.index.length, pages);
+    expect(rig.paginator.memory.current, 0);
+    rig.scheduler.focus(rig.paginator.positionOf(3));
+    expect(rig.scheduler.targetReady, isFalse, reason: 'controle positivo');
+  });
+
+  // Guarda: na rolagem, a página é o capítulo inteiro, e o rearme do step é
+  // o que adianta o capítulo seguinte sem o ocioso. Fica até o PR 6.
+  test('_stepReady, guarda da rolagem: focus na mesma página ainda rearma o '
+      'step', () async {
+    rig = await Rig.open(
+      chapters: 6,
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+    );
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.untilTargetReady();
+    expect(rig.paginator.complete, isFalse);
+    final p = rig.paginator.positionOf(0);
+    final same = DocumentPosition(p.spineIndex, p.node, p.offset + 1);
+    expect(rig.paginator.pageOf(same), 0);
+    rig.scheduler.focus(same);
+    expect(rig.scheduler.targetReady, isFalse);
+    // E a fatia urgente seguinte de fato anda com o livro (mede texto).
+    final before = rig.clock.elapsedMicros;
+    await rig.driver.urgentUpTo(1);
+    expect(rig.clock.elapsedMicros, greaterThan(before));
+  });
+
   // Livelock da rolagem: no arremesso, cada quadro reporta a rolagem (foco
   // novo, geração nova) enquanto a fatia espera o worker; a página que
   // voltava era descartada como velha mesmo ainda pedida, quadro após quadro.
@@ -518,12 +565,15 @@ void main() {
       await rig.driver.urgentOnly();
       expect(rig.paginator.complete, isFalse, reason: 'o FlowEnd ficou');
       final length = rig.paginator.index.length;
-      // Um foco novo (a mesma posição) e, antes do passo da fatia, outro
-      // (o trabalho urgente o pede): o passo roda numa geração velha.
-      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      // Um foco novo (noutra página: na mesma, o passo pronto não é
+      // rearmado) e, antes do passo da fatia, outro (o trabalho urgente o
+      // pede): o passo roda numa geração velha.
+      expect(length, greaterThan(1));
+      final other = rig.paginator.positionOf(1);
+      rig.scheduler.focus(other);
       var ran = false;
       rig.scheduler.addUrgentWork((_) async {
-        if (!ran) rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+        if (!ran) rig.scheduler.focus(other);
         ran = true;
         return false;
       });

@@ -2267,6 +2267,8 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   preempção; um job longo de busca ou de estatística em andamento continua
   atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
   desenho.
+- Task 1.3: `_stepReady` mantido só no paginado; na rolagem o rearme adianta
+  o capítulo seguinte. Reavaliar no PR 6 (ChapterDemand).
 
 ### 1ª página cedo (D4)
 

@@ -11,6 +11,7 @@ import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
+import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
@@ -136,6 +137,20 @@ final class LayoutScheduler {
   void focus(DocumentPosition target, {List<int> wantPages = const []}) {
     if (_disposed) return;
     _generation++;
+    // Paginado: foco na mesma página do alvo anterior não rearma o step já
+    // pronto (a janela do paginador não muda; rearmá-lo pediria fatias
+    // urgentes para adiantar o resto do livro, trabalho de ocioso).
+    // Rolagem: a página é o capítulo inteiro, então todo foco cairia na
+    // "mesma página", e o rearme é o que adianta o capítulo seguinte quando
+    // o ocioso não roda (animação contínua no app). Lá ele fica, até o
+    // capítulo seguinte virar item com prazo (PR 6, ChapterDemand).
+    final previous = _target;
+    final page = _paginator.pageOf(target);
+    final samePage =
+        _paginator.config.mode != ReadingMode.scroll &&
+        previous != null &&
+        page != null &&
+        page == _paginator.pageOf(previous);
     _target = target;
     final length = _paginator.index.length;
     _want = List.unmodifiable([
@@ -146,7 +161,7 @@ final class LayoutScheduler {
       for (final n in wantPages)
         if (n >= length) n,
     ]);
-    _stepReady = false;
+    if (!samePage) _stepReady = false;
     final keep = _wanted().toSet();
     for (final k in [..._held.keys]) {
       if (!keep.contains(k)) _release(k);
