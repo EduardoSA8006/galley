@@ -306,6 +306,13 @@ jobs:
             echo "::warning::build Android falhou (tentativa $i de 3)"
             sleep $((i * 60))
           done
+          # O daemon do Gradle (org.gradle.jvmargs -Xmx8G) não fica vivo
+          # disputando memória com o emulador; o `flutter test` sobe outro.
+          if [ -x android/gradlew ]; then
+            (cd android && ./gradlew --stop)
+          else
+            echo "::warning::android/gradlew ausente; daemon do Gradle não parado"
+          fi
       - name: Salvar cache do Gradle
         if: matrix.platform == 'android' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -325,7 +332,18 @@ jobs:
           working-directory: example
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash -c 'rc=0; for f in integration_test/*_test.dart; do timeout -k 10 900 flutter test "$f" || { echo "::error::$f falhou ou excedeu 900s"; rc=1; }; done; exit $rc'
+          # O runner executa cada linha do `script` à parte: o laço fica num
+          # arquivo. Logcat e tela de cada arquivo que falha vão para
+          # $RUNNER_TEMP/android-diag.
+          script: bash ../.github/scripts/integration-android.sh
+      - name: Enviar diagnóstico do Android (logcat e tela)
+        if: failure() && matrix.platform == 'android'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-diag
+          path: ${{ runner.temp }}/android-diag
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Testes de integração (ios)
         if: matrix.platform == 'ios'
