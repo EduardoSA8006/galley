@@ -224,6 +224,8 @@ final class _Builder {
 
 /// Primeira ocorrência de [pattern] a partir de uma posição, com a última
 /// resposta guardada: perguntas em posições crescentes custam O(n) no total.
+/// Só aceita posições crescentes (conferido em debug): uma posição menor
+/// refaria a busca e o custo deixaria de ser linear.
 final class _Finder {
   _Finder(this.text, this.pattern);
 
@@ -233,6 +235,7 @@ final class _Finder {
   int _at = -1;
 
   int next(int from) {
+    assert(from >= _from, '$pattern: busca em $from depois de $_from');
     if (_from >= 0 && from >= _from && (_at < 0 || _at >= from)) return _at;
     _from = from;
     _at = text.indexOf(pattern, from);
@@ -336,12 +339,18 @@ final class _Preparer {
     final from = i + 9;
     final gt = _greaterThan.next(from);
     final open = _bracketOpen.next(from);
-    var end = gt;
-    if (open >= 0 && (gt < 0 || open < gt)) {
-      final close = _bracketClose.next(open + 1);
-      end = close < 0 ? -1 : _greaterThan.next(close + 1);
+    if (open < 0 || (gt >= 0 && gt < open)) {
+      return gt < 0 ? _escape(i) : _drop(i, gt + 1);
     }
-    return end < 0 ? _escape(i) : _drop(i, end + 1);
+    final close = _bracketClose.next(open + 1);
+    if (close < 0) return _escape(i);
+    final end = _greaterThan.next(close + 1);
+    if (end >= 0) return _drop(i, end + 1);
+    // Com `]` e sem `>` depois: todo `<` até o `]` vira texto e o preparo
+    // segue depois dele. Seguir em i + 1 voltaria a buscar `>` em posições
+    // menores, e cada doctype seguinte varreria até o fim (quadrático).
+    _replace(i, close + 1, s.substring(i, close + 1).replaceAll('<', '&lt;'));
+    return close + 1;
   }
 
   /// Fechamento em [i]: `</nome>` se o nome é válido e só há espaço até o

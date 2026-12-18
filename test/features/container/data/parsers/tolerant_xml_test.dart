@@ -50,6 +50,8 @@ final Map<String, String Function(int)> _pathological = {
   'fechamentos sem par sob pilha funda': (n) => '${'<a>' * n}${'</z>' * n}',
   'fechamentos com caixa trocada sob pilha funda': (n) =>
       '${'<a>' * n}${'</A>' * n}',
+  'doctypes com "]" e sem ">" depois': (n) =>
+      '<a>${'<!DOCTYPE [>' * n}]${'x' * n}',
 };
 
 /// Cada abertura repetida [n] vezes dentro de cada trecho que o preparo
@@ -63,12 +65,14 @@ Iterable<MapEntry<String, String>> _crossProduct(int n) sync* {
     '<a b="',
     "<a b='",
     '</a',
+    '<!DOCTYPE [>',
   ];
   const wrappers = {
     'instrução inválida': ('<?! ', ' ?>'),
     'valor de tag que não fecha': ('<a b="', '"<'),
     'comentário': ('<!--', '-->'),
     'CDATA': ('<![CDATA[', ']]>'),
+    'doctype com "]" e sem ">" depois': ('<!DOCTYPE [', ']'),
   };
   for (final MapEntry(key: where, value: (open, close)) in wrappers.entries) {
     for (final opening in openings) {
