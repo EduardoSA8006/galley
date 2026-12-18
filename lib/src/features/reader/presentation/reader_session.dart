@@ -722,8 +722,9 @@ final class ReaderSession {
   /// Rolagem: só a janela mudou ([window]: `N` mudou de degrau, o sentido
   /// inverteu, ou o leitor parou) ou o plano do arremesso ([fling]).
   /// Refaz a janela, a montagem e o foco; não mexe na âncora, nos
-  /// movimentos do usuário ([userMoves]) nem emite `PageChanged`. Ignorado com um pedido esperando (ele manda na
-  /// montagem e volta a janela ao repouso) ou fora da rolagem.
+  /// movimentos do usuário ([userMoves]) nem emite `PageChanged`.
+  /// Ignorado com um pedido esperando (ele manda na montagem e volta a
+  /// janela ao repouso) ou fora da rolagem.
   void updateScrollWindow(ScrollWindow window, {FlingTargets? fling}) {
     if (_disposed ||
         _paused ||
