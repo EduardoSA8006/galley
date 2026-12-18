@@ -353,11 +353,16 @@ jobs:
           working-directory: example
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          # Sem teclado físico virtual: logo após o boot o sistema reconfigura
+          # os layouts dele dezenas de vezes, e uma mudança de configuração
+          # nessa janela recriou a Activity no meio do app_test (PR #95).
+          pre-emulator-launch-script: sed -i '/^hw\.keyboard=/d' "$ANDROID_AVD_HOME/test.avd/config.ini" && echo 'hw.keyboard=no' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
           # O runner executa cada linha do `script` à parte: o laço fica num
-          # arquivo. Logcat e tela de cada arquivo que falha vão para
+          # arquivo, que espera o emulador assentar, vigia cada arquivo de
+          # teste e guarda tela/logcat dos que falham em
           # $RUNNER_TEMP/android-diag.
           script: bash ../.github/scripts/integration-android.sh
-      - name: Enviar diagnóstico do Android (logcat e tela)
+      - name: Enviar diagnóstico do Android (logcat, tela e configuração)
         if: failure() && matrix.platform == 'android'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
