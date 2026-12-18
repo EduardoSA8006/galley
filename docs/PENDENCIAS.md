@@ -2519,6 +2519,14 @@ fronteira vale para capítulos até ~15.000 palavras.
   spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
   próprio que conte como queda sem culpado. Retomar se aparecer um livro
   cuja reabertura trava.
+- **Recurso que sempre derruba o worker não é isolado:** um `Resource` ou
+  `ImageSizes` (pedidos sem capítulo) que sempre derruba o worker, ou que
+  estoura o prazo de 15 s, é queda sem culpado. Cada tentativa gasta o
+  orçamento da sessão (4, com espera), e a 5ª encerra o leitor, em vez de
+  isolar o recurso como se faz com o capítulo. A spec aceita esse limite.
+  Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
+  vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
+  aparecer uma imagem ou fonte que derrube o worker.
 
 ## Eventos novos do leitor (0.3.0)
 

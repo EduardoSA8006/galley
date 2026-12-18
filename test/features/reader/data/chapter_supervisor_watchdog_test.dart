@@ -461,9 +461,34 @@ void main() {
         await clock.advanceAsync(const Duration(seconds: 2));
       }
       expect(plan.spawnWaits, kRespawnWaits);
-      expect(codes(), contains(DiagnosticCodes.readerWorkerFailed));
+      expect(
+        diags
+            .singleWhere((d) => d.code == DiagnosticCodes.readerWorkerFailed)
+            .message,
+        'O worker de capítulos caiu mais vezes do que a sessão aguenta; o '
+        'leitor não pode continuar.',
+      );
       await expectLater(src.chapter(0), throwsA(fatal));
     });
+
+    test(
+      'dispose durante a espera de recriação: a recriação não sai',
+      () async {
+        await open();
+        src.crashForTest();
+        await pumpEventQueue();
+        expect(plan.spawns, 2);
+        // 2ª ociosa: espera de 250 ms, com um pedido na fila.
+        src.crashForTest();
+        final queued = src.chapter(0)..ignore();
+        expect(clock.pending, 1);
+        await src.dispose();
+        expect(clock.pending, 0);
+        await clock.advanceAsync(const Duration(seconds: 5));
+        expect(plan.spawns, 2);
+        await expectLater(queued, throwsA(isA<BookClosedException>()));
+      },
+    );
 
     test('a recriação só sai depois da espera', () async {
       await open();
@@ -530,9 +555,18 @@ void main() {
       expect(src.debugPoisoned, hasLength(11));
       expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
       expect(await src.chapter(12), isA<ChapterInput>());
-      await expectLater(src.chapter(11), throwsA(anything));
+      // O 12º falha como os outros (não fatal); o leitor cai pelo
+      // diagnóstico, com a causa na mensagem.
+      await expectLater(src.chapter(11), throwsA(unavailable(11)));
       expect(src.debugPoisoned, hasLength(12));
       expect(count(DiagnosticCodes.readerWorkerFailed), 1);
+      expect(
+        diags
+            .singleWhere((d) => d.code == DiagnosticCodes.readerWorkerFailed)
+            .message,
+        '12 capítulos ficaram indisponíveis (o livro parece corrompido); o '
+        'leitor não pode continuar.',
+      );
       await expectLater(src.chapter(12), throwsA(fatal));
     });
 

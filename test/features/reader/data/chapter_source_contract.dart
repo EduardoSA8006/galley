@@ -613,8 +613,8 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     );
   });
 
-  test('5 quedas sem culpado: a 5ª é fatal, pendentes e futuros falham '
-      'fatal e colors dá a exceção do estado', () async {
+  test('5 quedas sem culpado: a 5ª é fatal; o em voo, o da fila e os '
+      'futuros falham fatal e colors dá a exceção do estado', () async {
     await start();
     final first = await source.chapter(0);
     for (var i = 0; i < 4; i++) {
@@ -626,8 +626,15 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerFailed),
       isEmpty,
     );
+    // Em voo, um pedido sem capítulo (a queda nele não tem culpado); na
+    // fila, um capítulo.
+    final inFlight = source.restyle(
+      ReaderPreferences.none,
+      kLayoutTestEnvironment,
+    );
+    final queued = source.chapter(3);
     crash(source, false);
-    final pending = [source.chapter(3), source.summary(4)];
+    final pending = [inFlight, queued, source.chapter(2), source.summary(4)];
     for (final f in pending) {
       await expectLater(
         f,

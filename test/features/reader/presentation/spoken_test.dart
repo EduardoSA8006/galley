@@ -813,7 +813,10 @@ void main() {
       final h = ControllerHarness();
       addTearDown(h.close);
       await h.openReady(book);
-      await crashUntilFailed(h.inners.single, h.settle);
+      expect(
+        await crashUntilFailed(h.inners.single, h.settle),
+        kSessionDeathBudget + 1,
+      );
       await h.drain();
       expect(h.state.status, isA<ReaderFailed>());
       final antes = h.events.length;

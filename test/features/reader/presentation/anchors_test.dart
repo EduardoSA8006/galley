@@ -96,7 +96,10 @@ Future<void> _roundTrip(ControllerHarness h, TextAnchor anchor) async {
 /// `reportInteraction`.
 Future<ControllerHarness> _failed() async {
   final h = await _open();
-  await crashUntilFailed(h.inners.single, h.settle);
+  expect(
+    await crashUntilFailed(h.inners.single, h.settle),
+    kSessionDeathBudget + 1,
+  );
   await h.drain();
   expect(h.state.status, isA<ReaderFailed>());
   return h;

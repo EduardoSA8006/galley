@@ -169,7 +169,8 @@ void main() {
       // Uma queda só não derruba o leitor (antes da A2, a 2ª derrubava).
       await h.drain();
       expect(h.state.status, isA<ReaderReady>());
-      await crashUntilFailed(inner, h.settle);
+      // A 1ª já foi: faltam as 4 restantes do orçamento (todas ociosas).
+      expect(await crashUntilFailed(inner, h.settle), kSessionDeathBudget);
       await h.drain();
       final status = h.state.status;
       expect(status, isA<ReaderFailed>());

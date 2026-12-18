@@ -1088,6 +1088,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
       // Queda atribuída: não gasta o orçamento da sessão.
       final deaths = (_chapterDeaths[spine] ?? 0) + 1;
       _chapterDeaths[spine] = deaths;
+      // `retried` é só defesa: um pedido repetido já implica a 2ª queda do
+      // capítulo. O `queueMicros` do repetido inclui a 1ª tentativa.
       if (deaths >= kChapterDeathLimit || inFlight.retried) {
         inFlight.fail(_unavailable(spine));
         if (_poison(spine)) return;
@@ -1100,7 +1102,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
       final budget = _spendSessionDeath();
       if (budget == null) {
         inFlight?.fail(_fatal());
-        _fail();
+        _fail(_budgetSpent);
         return;
       }
       wait = budget;
@@ -1153,7 +1155,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
         if (_state != _State.restarting) return;
         final next = _spendSessionDeath();
         if (next == null) {
-          _fail();
+          _fail(_budgetSpent);
         } else {
           _respawn(next);
         }
@@ -1166,14 +1168,23 @@ abstract class SupervisedChapterSource implements ChapterSource {
   bool _poison(int spine) {
     _poisoned.add(spine);
     if (_poisoned.length < kPoisonedChapterLimit) return false;
-    _fail();
+    _fail(
+      '$kPoisonedChapterLimit capítulos ficaram indisponíveis (o livro '
+      'parece corrompido); o leitor não pode continuar.',
+    );
     return true;
   }
 
   WorkerFailedException _unavailable(int spine) =>
       WorkerFailedException('capítulo $spine indisponível', fatal: false);
 
-  void _fail() {
+  static const String _budgetSpent =
+      'O worker de capítulos caiu mais vezes do que a sessão aguenta; o '
+      'leitor não pode continuar.';
+
+  /// Encerra o leitor; [reason] é a mensagem do `reader.workerFailed` (vira
+  /// o erro do `ReaderFailed`).
+  void _fail(String reason) {
     _state = _State.failed;
     _disarm();
     _respawnTimer?.cancel();
@@ -1181,7 +1192,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _report(
       DiagnosticCodes.readerWorkerFailed,
       DiagnosticSeverity.error,
-      'O worker de capítulos caiu de novo; o leitor não pode continuar.',
+      reason,
     );
     final jobs = [for (final q in _queues) ...q];
     for (final q in _queues) {
