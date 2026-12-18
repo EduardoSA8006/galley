@@ -28,6 +28,15 @@ To change the mode while reading, assign a new layout. `copyWith` keeps the othe
 controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
 ```
 
+### System bars and the safe area
+
+`GalleyReader` paints edge to edge. Apps that draw behind the system bars (edge-to-edge, the default on Android 15+) have two options:
+
+- Wrap the reader in a `SafeArea`. This works in every mode: the text stays out of the bars, and the area behind them shows the app's background.
+- Leave the reader edge to edge. In `ReadingMode.scroll` the reader reads `MediaQuery.paddingOf(context)`: the text scrolls under the bars, but a jump (`goTo`, a table of contents entry, a search hit, speech) lands its line just below the top bar, `position` and `resumePosition` are the first line below it, and text under the top or bottom bar does not count as on screen. The top margin of the first chapter is still measured from the edge. The paged modes ignore the padding: their first line sits at `margins.top`, under a tall status bar, so use margins large enough for the bars.
+
+Horizontal insets (a cutout in landscape) are not applied in any mode. Keep app bars that show and hide out of the reader's `MediaQuery` padding: the reading position would be refined each time they toggle.
+
 ## Turning pages
 
 The user turns pages by dragging (or scrolling). From code:

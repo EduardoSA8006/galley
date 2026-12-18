@@ -121,6 +121,29 @@ void main() {
     });
   });
 
+  group('parseDocumentBytes: codificação', () {
+    test('XHTML windows-1252: aspas, travessão, reticências e €', () {
+      final bytes = Uint8List.fromList([
+        ...ascii.encode(
+          '<?xml version="1.0" encoding="windows-1252"?>'
+          '<html xmlns="$_xhtml"><head><title>',
+        ),
+        0x93, ...ascii.encode('T'), 0x94, //
+        ...ascii.encode('</title></head><body><p>'),
+        0x93, ...ascii.encode('Ol'), 0xE1, 0x94, 0x20, 0x97, //
+        ...ascii.encode(' disse'), 0x85, ...ascii.encode(' 3 '), 0x80,
+        ...ascii.encode('</p></body></html>'),
+      ]);
+      final doc = parseDocumentBytes(bytes, path: 'OEBPS/c.xhtml');
+      expect(doc.recovered, isFalse);
+      expect(doc.head.title, '“T”');
+      expect(
+        dumpTree(doc.tree),
+        contains('        #text "“Olá” — disse… 3 €"'),
+      );
+    });
+  });
+
   group('isolate', () {
     final cases = <String, (String, String)>{
       'xhtml': (

@@ -137,8 +137,9 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
   `epub_plus` 3,7 M. Falta ~1,7×. O resto do custo frio é a montagem do
   parser combinador do `package:xml` (~2 M, B2: parser sem combinador) e a
-  compilação de regex no primeiro uso (`_latin1Declaration` do
-  `decodeText`, ~140 mil). Otimizar antes da 1.0.
+  compilação de regex no primeiro uso (o `_latin1Declaration` do
+  `decodeText` já virou leitura à mão no fix do windows-1252). Otimizar
+  antes da 1.0.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
@@ -1532,6 +1533,16 @@ Desempenho e API:
     volta a sanitizar todo texto, por segurança. Refinar só se um perfil
     mostrar esses documentos quentes.
 
+Codificação (`decodeText`, fix do windows-1252):
+- Só BOM, UTF-8 e os rótulos do windows-1252 da WHATWG são lidos. Outros
+  rótulos legados na declaração XML (`iso-8859-15`, `windows-1251`,
+  `shift_jis`, `gb18030`...) caem em UTF-8 tolerante. Ampliar se aparecer
+  livro real assim (EPUB 3 exige UTF-8 ou UTF-16).
+- UTF-16 sem BOM (XML, apêndice F: `3C 00 3F 00`) é lido como UTF-8.
+- Item `text/html` não faz a pré-varredura de `<meta charset>` do HTML
+  (§13.2.3.2); hoje usa a mesma regra do XHTML. Em XHTML o `meta charset`
+  não vale, de propósito (HTML §4.2.5.4).
+
 Modo tolerante e cabeçalho:
 - `text/html` com conteúdo antes de `<html>` não gera diagnóstico.
 - A linha informada no diagnóstico `document.recovered` pode vir de um
@@ -1943,6 +1954,68 @@ Annotation, `@experimental`) feitos.
   paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
   rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
   capítulos grandes virar queixa medida.
+
+### #88
+
+Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
+`MediaQuery.paddingOf`, o topo visível é sondado abaixo dele e o
+`isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
+que ficou de fora:
+
+- **Alinhamento do alvo (0.3.0):** `goTo(..., alignment:)` e
+  `showSearchHit(..., alignment:)`, como no `Scrollable.ensureVisible`
+  (desenho e casos de borda na avaliação da issue #88). A conta já
+  está num lugar só (`scrollLanding`, usado pelo `_takeJump` da vista e
+  pelo `_scrollView` da sessão); falta o limite ao topo do capítulo, o
+  atalho "mesma faixa" de `_toward` passando pela espera da #42 e o texto
+  do contrato do `resumePosition`.
+- **Paginado e lado a lado desenham sob a barra (0.3.0, "Changed"):** a 1ª
+  linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
+  48 px a cobre (confirmado no teste "paginado (documentado)" do
+  `galley_scroll_view_test`). Hoje só documentado (`SafeArea` ou margens
+  maiores). Ideia: margens medidas a partir da borda segura, somando o
+  padding (repagina e muda quem já compensa nas margens).
+- **Recorte lateral (paisagem) em todos os modos:** o padding horizontal
+  não entra; na rolagem, também não no `isInView` (de propósito: o salto
+  não tira o texto de baixo do recorte, e cada `showSpoken` saltaria de
+  novo). Exige mudar a largura do layout, como as margens do paginado: vai
+  junto com o item acima.
+- **Começo e fim do livro na rolagem:** a margem de cima do 1º capítulo é
+  medida da borda e fica sob a barra (a rolagem não sobe além do começo; o
+  `_topAt` mantém a âncora ali, para a abertura sem lugar salvo continuar
+  em (0,0,0)). Idem a margem de baixo do último sob a barra de navegação.
+  Ideia: um recuo inicial e final na extensão, como o `SliverPadding` do
+  `ListView`, compensando a correção de deslocamento quando o padding
+  muda.
+- **Barra do app translúcida por cima do leitor:** uma barra fixa já tem
+  caminho, o `MediaQuery` (o `Scaffold` com `extendBodyBehindAppBar` soma a
+  altura dela ao `padding.top` do corpo). Uma barra que aparece e some (a
+  do exemplo) não deve ir para o padding: a sonda muda a cada troca e a
+  posição se refina (sem `PositionSettled` nem movimento). Para ela, o
+  alinhamento da 0.3.0 resolve (pousar a 1/3 tira o alvo de baixo de uma
+  barra de 56 px). Um parâmetro próprio de recuo no `GalleyReader` não vale
+  agora; só se aparecer pedido.
+- **Faixa de cima de um capítulo ainda estimado sob a barra:** um salto ao
+  começo de um capítulo põe sob o recuo o fim do anterior; se ele ainda
+  está fora do índice (`_Move.unknown`), o `_scrollView` não o espera, e a
+  faixa fica com o fundo do tema sob a barra por alguns quadros (o
+  conteúdo descoberto não pula: a âncora das correções de extensão é o
+  capítulo do topo visível, fixado pelo teste "salto ao começo de um
+  capítulo com o anterior estimado" do `galley_scroll_view_test`). É o
+  mesmo caso da 1ª pendência da #42.
+- **Faixa sob a barra desenhada depois do salto:** a troca só espera as
+  faixas que cruzam a área descoberta; as inteiras sob o recuo de cima
+  entram na vista e são montadas depois do pouso, sem bloquear o salto
+  (sem isso, o salto do sumário com o capítulo anterior de 1.500
+  parágrafos fora da memória ia de 8 para 47 quadros; teste no grupo da
+  #42). Essa faixa fica com o fundo do tema até chegar (38 quadros nesse
+  caso, uma fatia urgente por quadro). No começo de uma seção, os 72 px
+  cobertos são a margem de baixo e o espaço entre capítulos, sem texto;
+  num alvo na 1ª linha de uma faixa no meio do capítulo, a faixa de cima
+  tem texto, mas está na memória (1 ou 2 quadros). Se a barra sumir nesse
+  intervalo (modo imersivo), essa faixa aparece sem texto até chegar. Com
+  uma barra mais alta que 72 px, a parte coberta já tem texto do capítulo
+  anterior (sem ele até a faixa chegar).
 
 ## Landing page (2026-12-09)
 
