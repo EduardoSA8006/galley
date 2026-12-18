@@ -736,4 +736,53 @@ void main() {
       expect(tree.elementsNamed(Namespaces.xhtml, 'p'), hasLength(1));
     });
   });
+
+  group('preparo na gramática do package:xml', () {
+    test('instrução com alvo inválido vira texto; o miolo é lido', () {
+      for (final pi in ['<?!', '<? ', '<?1']) {
+        final doc = _parse(_doc('<p>a${pi}x<b>y</b>?>z</p>'));
+        expect(
+          _dump(doc.tree),
+          'html[body[p["a${pi}x"b["y"]"?>z"]]]',
+          reason: pi,
+        );
+      }
+    });
+
+    test('instrução com alvo válido sai inteira', () {
+      for (final pi in ['<?pi x<b>y</b>?>', '<?pi?>', '<?pi\u00A0x?>']) {
+        final doc = _parse(_doc('<p>a${pi}z</p><p>1 < 2</p>'));
+        expect(doc.recovered, isTrue, reason: pi);
+        expect(_dump(doc.tree), 'html[body[p["az"]p["1 < 2"]]]', reason: pi);
+      }
+    });
+
+    test('espaço Unicode entre atributos: a tag vale', () {
+      final doc = _parse(
+        _doc('<p\u00A0title="<!--">a</p>b<i>c</i>--><p>1 < 2</p>'),
+      );
+      expect(doc.recovered, isTrue);
+      final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').first;
+      expect(doc.tree.attribute(p, Namespaces.none, 'title'), '<!--');
+      expect(_dump(doc.tree), 'html[body[p["a"]"b"i["c"]"-->"p["1 < 2"]]]');
+    });
+
+    test('nome fora da gramática: não é tag, o miolo é lido', () {
+      final doc = _parse(_doc('<p>a<b \u00D7="<i>x</i>">c</p>'));
+      expect(_dump(doc.tree), 'html[body[p["a<b \u00D7=""i["x"]"">c"]]]');
+    });
+
+    test('script com espaço Unicode na abertura: conteúdo bruto', () {
+      final doc = _parse(
+        _doc('<p>a < b</p><script\u00A0type="t">x<b>y</b></script>'),
+      );
+      expect(doc.recovered, isTrue);
+      expect(_dump(doc.tree), 'html[body[p["a < b"]script["x<b>y</b>"]]]');
+    });
+
+    test('doctype com espaço Unicode sem fim vira texto', () {
+      final doc = _parse(_doc('<p>a<!DOCTYPE\u00A0x [b</p>'));
+      expect(_dump(doc.tree), 'html[body[p["a<!DOCTYPE\u00A0x [b"]]]');
+    });
+  });
 }
