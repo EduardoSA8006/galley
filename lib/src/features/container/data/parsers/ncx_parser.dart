@@ -6,20 +6,36 @@ import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/navigation.dart';
 import 'nav_parser.dart';
+import 'tolerant_xml.dart';
 
-/// Lê um NCX (EPUB 2). `null` (+ `ncx.invalid`) se não parsear.
+/// Lê um NCX (EPUB 2).
+///
+/// XML inválido é lido de novo pelo modo tolerante, com `document.recovered`
+/// (warning) na linha do erro; se nem assim houver entrada no sumário,
+/// `null` (+ `ncx.invalid`).
 EpubNavigation? parseNcx(
   String xml, {
   required String ncxPath,
   required DiagnosticSink sink,
 }) {
-  final XmlDocument doc;
   try {
     // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
     // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
     // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
-    doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    final doc = XmlDocument.parse(xml, entityMapping: linearHtml5Entities);
+    return _readNcx(doc, ncxPath, sink);
   } on XmlException catch (e) {
+    final recovered = parseTolerantXml(xml, leaves: const {'content', 'text'});
+    if (recovered != null) {
+      // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
+      final collected = CollectingDiagnosticSink();
+      final nav = _readNcx(recovered, ncxPath, collected);
+      if (nav.toc.isNotEmpty) {
+        sink.report(recoveredDiagnostic(e, ncxPath));
+        collected.diagnostics.forEach(sink.report);
+        return nav;
+      }
+    }
     sink.report(
       Diagnostic(
         severity: DiagnosticSeverity.warning,
@@ -30,7 +46,9 @@ EpubNavigation? parseNcx(
     );
     return null;
   }
+}
 
+EpubNavigation _readNcx(XmlDocument doc, String ncxPath, DiagnosticSink sink) {
   var tooDeepReported = false;
 
   NavPoint? readPoint(XmlElement e, int depth) {

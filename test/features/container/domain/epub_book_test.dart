@@ -479,6 +479,79 @@ void main() {
     });
   });
 
+  group('XML malformado: modo tolerante', () {
+    // Item sem "/>": o estrito recusa o OPF (até a 0.2.3, o livro não
+    // abria); outros leitores o abrem.
+    String brokenOpf() => opf3(
+      title: 'Quebrado',
+      identifier: _identifier,
+      manifest:
+          '<item id="c1" href="Text/Cap%C3%ADtulo%201.xhtml" '
+          'media-type="application/xhtml+xml">'
+          '<item id="c2" href="Text/cap2.xhtml" '
+          'media-type="application/xhtml+xml"/>',
+      spine: _spine,
+    );
+
+    Uint8List brokenEpub() => buildEpub({
+      'OEBPS/content.opf': brokenOpf(),
+      _chapter1Name: _chapter1,
+      'OEBPS/Text/cap2.xhtml': _chapter2,
+    });
+
+    test('OPF malformado abre, com document.recovered', () async {
+      final book = await EpubBook.fromBytes(brokenEpub());
+      expect(book.metadata.title, 'Quebrado');
+      expect(book.spine.items.map((i) => i.item.path), [
+        _chapter1Name,
+        'OEBPS/Text/cap2.xhtml',
+      ]);
+      expect(await book.resourceText('OEBPS/Text/cap2.xhtml'), _chapter2);
+      final d = _diag(book, DiagnosticCodes.recovered);
+      expect(d.severity, DiagnosticSeverity.warning);
+      expect(d.location, startsWith('OEBPS/content.opf:'));
+      await book.close();
+    });
+
+    test('readInfo também lê o OPF malformado', () async {
+      final info = await EpubBook.readInfoFromBytes(brokenEpub());
+      expect(info.metadata.title, 'Quebrado');
+      expect(
+        info.diagnostics.map((d) => d.code),
+        contains(DiagnosticCodes.recovered),
+      );
+    });
+
+    test('nav malformado mas legível é usado, sem cair no NCX', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest:
+              '<item id="nav" href="nav.xhtml" '
+              'media-type="application/xhtml+xml" properties="nav"/>'
+              '<item id="ncx" href="toc.ncx" '
+              'media-type="application/x-dtbncx+xml"/>',
+          files: {
+            'OEBPS/nav.xhtml': _nav.replaceFirst(
+              '<title>Nav</title>',
+              '<meta charset="utf-8"><title>Nav</title>',
+            ),
+            'OEBPS/toc.ncx': _ncx,
+          },
+        ),
+      );
+      expect(book.navigation.toc.map((p) => p.label), [
+        'Capítulo 1',
+        'Capítulo 2',
+      ]);
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      expect(
+        _diag(book, DiagnosticCodes.recovered).location,
+        startsWith('OEBPS/nav.xhtml:'),
+      );
+      await book.close();
+    });
+  });
+
   group('arquivo em disco', () {
     late Directory dir;
     late String path;

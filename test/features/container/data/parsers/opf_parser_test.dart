@@ -301,6 +301,161 @@ void main() {
     });
   });
 
+  group('XML malformado: modo tolerante', () {
+    // O estrito recusa estes OPFs (MissingPackageDocumentException até a
+    // 0.2.3); outros leitores os abrem. Agora são lidos pelo modo tolerante,
+    // com document.recovered (warning) na linha do erro.
+    const c2 =
+        '<item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>';
+    const spine = '<itemref idref="c1"/><itemref idref="c2"/>';
+
+    List<Diagnostic> recovered() => sink.diagnostics
+        .where((d) => d.code == DiagnosticCodes.recovered)
+        .toList();
+
+    void expectRecoveredBook(OpfDocument doc, {String title = 'T'}) {
+      expect(doc.manifest.keys, ['c1', 'c2']);
+      expect(doc.spine.items.map((i) => i.item.path), [
+        'OEBPS/ch1.xhtml',
+        'OEBPS/ch2.xhtml',
+      ]);
+      expect(doc.metadata.title, title);
+      final d = recovered().single;
+      expect(d.severity, DiagnosticSeverity.warning);
+      expect(d.location, startsWith('OEBPS/content.opf:'));
+    }
+
+    test('item sem fechamento (sem "/>")', () {
+      final doc = _parse(
+        opf3(
+          manifest:
+              '<item id="c1" href="ch1.xhtml" '
+              'media-type="application/xhtml+xml">$c2',
+          spine: spine,
+        ),
+        sink,
+      );
+      expectRecoveredBook(doc);
+    });
+
+    test('atributos sem aspas', () {
+      final doc = _parse(
+        opf3(
+          manifest:
+              '<item id=c1 href=ch1.xhtml '
+              'media-type=application/xhtml+xml/>$c2',
+          spine: '<itemref idref=c1 /><itemref idref="c2"/>',
+        ),
+        sink,
+      );
+      expectRecoveredBook(doc);
+      expect(doc.manifest['c1']!.mediaType, 'application/xhtml+xml');
+    });
+
+    test('"<" solto no texto', () {
+      final doc = _parse(
+        opf3(title: '1 < 2', manifest: '$_ch1$c2', spine: spine),
+        sink,
+      );
+      expectRecoveredBook(doc, title: '1 < 2');
+    });
+
+    test('lixo depois do elemento raiz', () {
+      final doc = _parse(
+        '${opf3(manifest: '$_ch1$c2', spine: spine)}\n<package/>lixo',
+        sink,
+      );
+      expectRecoveredBook(doc);
+    });
+
+    test('fechamento sem abertura e com caixa trocada', () {
+      final doc = _parse(
+        opf3(
+          extraMetadata: '</dc:creator>',
+          manifest: '$_ch1$c2</Item>',
+          spine: spine,
+        ),
+        sink,
+      );
+      expectRecoveredBook(doc);
+    });
+
+    test('declaração XML repetida e comentário sem fim', () {
+      final doc = _parse(
+        '<?xml version="1.0"?>'
+        '${opf3(extraMetadata: '<!-- sem fim', manifest: '$_ch1$c2', spine: spine)}',
+        sink,
+      );
+      expectRecoveredBook(doc);
+    });
+
+    test('diagnóstico na linha do erro original', () {
+      final doc = _parse(
+        '<?xml version="1.0"?>\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">\n'
+        '<metadata><dc:title>T</dc:title></metadata>\n'
+        '<manifest>\n'
+        '<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml">\n'
+        '$c2\n'
+        '</manifest>\n'
+        '<spine>$spine</spine>\n'
+        '</package>\n',
+        sink,
+      );
+      expect(doc.spine.items, hasLength(2));
+      final d = recovered().single;
+      // O estrito acusa o fechamento </manifest> que não casa com <item>.
+      expect(d.location, 'OEBPS/content.opf:7');
+      expect(d.message, contains('modo tolerante'));
+    });
+
+    test('recuperado sem manifest ou sem spine → exceção', () {
+      for (final xml in [
+        '<package xmlns="http://www.idpf.org/2007/opf"><metadata>'
+            '<dc:title>T</metadata><spine>$spine</spine></package>',
+        '<package xmlns="http://www.idpf.org/2007/opf"><metadata>'
+            '<dc:title>T</metadata><manifest>$_ch1</manifest></package>',
+        '<package xmlns="http://www.idpf.org/2007/opf"><metadata>'
+            '<dc:title>T</metadata></package>',
+      ]) {
+        expect(
+          () => _parse(xml, CollectingDiagnosticSink()),
+          throwsA(isA<MissingPackageDocumentException>()),
+          reason: xml,
+        );
+      }
+    });
+
+    test('recuperado com raiz que não é package → exceção', () {
+      expect(
+        () => _parse('<html><manifest><spine></html>', sink),
+        throwsA(isA<MissingPackageDocumentException>()),
+      );
+    });
+
+    test('controle: XML válido não gera document.recovered', () {
+      _parse(opf3(manifest: '$_ch1$c2', spine: spine), sink);
+      expect(recovered(), isEmpty);
+    });
+
+    test('vizinho: "&" solto e entidade desconhecida já eram aceitos', () {
+      final doc = _parse(
+        opf3(
+          title: 'R&D &foo;',
+          manifest:
+              '<item id="c1" href="ch1.xhtml?a=1&b=2" '
+              'media-type="application/xhtml+xml"/>$c2',
+          spine: spine,
+        ),
+        sink,
+      );
+      expect(doc.metadata.title, 'R&D &foo;');
+      expect(doc.manifest.keys, ['c1', 'c2']);
+      expect(recovered(), isEmpty);
+    });
+  });
+
   group('entidades HTML (OPF malformado, comum)', () {
     // Antes ficavam literais ("Caf&eacute;&nbsp;Noir"): o OPF era analisado
     // com as entidades do XML. Agora usa as do HTML5, como o nav e os

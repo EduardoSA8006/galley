@@ -6,6 +6,7 @@ import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/navigation.dart';
 import '../../../../core/path/epub_path.dart';
+import 'tolerant_xml.dart';
 
 const String _opsNamespace = 'http://www.idpf.org/2007/ops';
 
@@ -23,17 +24,35 @@ ResolvedHref? resolveNavHref(String basePath, String? href) {
   return resolveHref(basePath, href.trim());
 }
 
-/// Lê o documento de navegação EPUB 3. `null` (+ `nav.invalid`) se não
-/// parsear.
+/// Lê o documento de navegação EPUB 3.
+///
+/// XML inválido é lido de novo pelo modo tolerante, com `document.recovered`
+/// (warning) na linha do erro; se nem assim houver entrada no sumário,
+/// `null` (+ `nav.invalid`), e quem chama cai no NCX.
 EpubNavigation? parseNavDocument(
   String xhtml, {
   required String navPath,
   required DiagnosticSink sink,
 }) {
-  final XmlDocument doc;
   try {
-    doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
+    final doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
+    return _readNav(doc, navPath, sink);
   } on XmlException catch (e) {
+    final recovered = parseTolerantXml(
+      xhtml,
+      leaves: htmlVoidElements,
+      siblings: const {'li'},
+    );
+    if (recovered != null) {
+      // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
+      final collected = CollectingDiagnosticSink();
+      final nav = _readNav(recovered, navPath, collected);
+      if (nav.toc.isNotEmpty) {
+        sink.report(recoveredDiagnostic(e, navPath));
+        collected.diagnostics.forEach(sink.report);
+        return nav;
+      }
+    }
     sink.report(
       Diagnostic(
         severity: DiagnosticSeverity.warning,
@@ -44,7 +63,9 @@ EpubNavigation? parseNavDocument(
     );
     return null;
   }
+}
 
+EpubNavigation _readNav(XmlDocument doc, String navPath, DiagnosticSink sink) {
   var tooDeepReported = false;
   void reportTooDeep() {
     if (tooDeepReported) return;
