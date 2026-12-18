@@ -48,6 +48,20 @@ void main() {
     });
   });
 
+  test('sniffedMediaType: text/html só para .html/.htm sem <?xml', () {
+    expect(sniffedMediaType(_b('<html>'), 'a.html'), 'text/html');
+    expect(
+      sniffedMediaType(_b(' <!DOCTYPE html><html>'), 'a.HTM'),
+      'text/html',
+    );
+    expect(
+      sniffedMediaType(_b('<?xml version="1.0"?><html>'), 'a.html'),
+      'application/xhtml+xml',
+    );
+    expect(sniffedMediaType(_b('<html>'), 'a.xhtml'), 'application/xhtml+xml');
+    expect(sniffedMediaType(_b('<html>'), 'a.bin'), 'application/xhtml+xml');
+  });
+
   test('text/x-oeb1-document é documento do spine', () {
     final item = ManifestItem(
       id: 'd',

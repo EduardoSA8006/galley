@@ -933,17 +933,37 @@ final class ChapterPipeline {
     _book.manifest,
   ))[path];
 
-  /// Os bytes de [item] (sem documento nem imagem na cadeia de fallback)
-  /// quando eles são XHTML/HTML ([looksLikeXhtml]); `null` se não são ou se
-  /// o arquivo falta no zip.
-  Future<Uint8List?> _sniffedDocument(ManifestItem item) async {
-    final Uint8List bytes;
+  /// Resultado da sondagem de cada caminho por [_sniffedDocument]: os
+  /// capítulos são casados de novo (LRU, troca de ambiente) e a sondagem
+  /// não se repete.
+  final Map<String, bool> _sniffedXhtml = {};
+
+  /// Os bytes e o media-type de [item] (sem documento nem imagem na cadeia
+  /// de fallback) quando ele é XHTML/HTML ([looksLikeXhtml]); `null` se não
+  /// é ou se não dá para ler. Só o prefixo de [kXhtmlSniffLength] bytes é
+  /// lido para decidir; o recurso inteiro, só se der positivo. Falha de
+  /// leitura (ausente, corrompido, cifrado, acima do limite) dá `null`,
+  /// como antes: capítulo vazio com `document.unsupportedMediaType`.
+  Future<({Uint8List bytes, String mediaType})?> _sniffedDocument(
+    ManifestItem item,
+  ) async {
+    final path = item.path;
+    if (_sniffedXhtml[path] == false) return null;
     try {
-      bytes = await _book.resource(item.path);
-    } on ResourceNotFoundException {
+      final prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
+      final yes = looksLikeXhtml(prefix, path);
+      _sniffedXhtml[path] = yes;
+      if (!yes) return null;
+      return (
+        bytes: await _book.resource(path),
+        mediaType: sniffedMediaType(prefix, path),
+      );
+    } on BookClosedException {
+      rethrow;
+    } on GalleyException {
+      _sniffedXhtml[path] = false;
       return null;
     }
-    return looksLikeXhtml(bytes, item.path) ? bytes : null;
   }
 
   /// What the spine [item] shows (see [spineContentOf]).
@@ -1211,14 +1231,18 @@ final class ChapterPipeline {
     if (sniffed != null) {
       // Media-type errado, mas o conteúdo é XHTML/HTML: lido como XHTML no
       // próprio caminho, com aviso.
-      document = parseDocumentBytes(sniffed, path: item.path);
+      document = parseDocumentBytes(
+        sniffed.bytes,
+        path: item.path,
+        mediaType: sniffed.mediaType,
+      );
       _sink.report(
         Diagnostic(
           severity: DiagnosticSeverity.warning,
           code: DiagnosticCodes.mediaTypeMismatch,
           message:
               'item do spine de tipo ${item.mediaType} com conteúdo '
-              'XHTML/HTML; lido como XHTML',
+              'XHTML/HTML; lido como ${sniffed.mediaType}',
           location: item.path,
         ),
       );

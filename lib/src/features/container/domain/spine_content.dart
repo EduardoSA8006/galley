@@ -79,8 +79,9 @@ Map<String, int> spineIndexByPath(
   return out;
 }
 
-/// Quantos bytes do início [looksLikeXhtml] examina.
-const int _sniffLength = 1024;
+/// Quantos bytes do início [looksLikeXhtml] examina: basta ler este
+/// prefixo do recurso.
+const int kXhtmlSniffLength = 1024;
 
 /// Se os [bytes] de um item do spine sem documento na cadeia de fallback
 /// (media-type errado) são XHTML/HTML e podem ser lidos como tal.
@@ -91,7 +92,9 @@ const int _sniffLength = 1024;
 /// `<`. Nos dois casos, um byte NUL no trecho examinado recusa: imagem,
 /// PDF e binário nunca passam. Só ASCII é examinado (UTF-16 fica de fora).
 bool looksLikeXhtml(Uint8List bytes, String path) {
-  final end = bytes.length < _sniffLength ? bytes.length : _sniffLength;
+  final end = bytes.length < kXhtmlSniffLength
+      ? bytes.length
+      : kXhtmlSniffLength;
   for (var i = 0; i < end; i++) {
     if (bytes[i] == 0) return false;
   }
@@ -161,4 +164,23 @@ int _indexOf(Uint8List bytes, String s, int from, int end) {
     if (_startsWith(bytes, i, end, s)) return i;
   }
   return -1;
+}
+
+/// O media-type com que ler um item aceito por [looksLikeXhtml]: `text/html`
+/// para `.html`/`.htm` sem declaração `<?xml` (as regras de HTML do modo
+/// tolerante: vazios, `<br>`), senão `application/xhtml+xml`.
+String sniffedMediaType(Uint8List prefix, String path) {
+  final lower = path.toLowerCase();
+  if (!lower.endsWith('.html') && !lower.endsWith('.htm')) {
+    return 'application/xhtml+xml';
+  }
+  final end = prefix.length;
+  var i = 0;
+  if (end >= 3 && prefix[0] == 0xEF && prefix[1] == 0xBB && prefix[2] == 0xBF) {
+    i = 3;
+  }
+  i = _skipSpace(prefix, i, end);
+  return _startsWith(prefix, i, end, '<?xml')
+      ? 'application/xhtml+xml'
+      : 'text/html';
 }

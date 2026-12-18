@@ -4,6 +4,8 @@
 /// continuam como capítulo vazio, com `document.unsupportedMediaType`.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
@@ -11,6 +13,8 @@ import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/core/path/epub_path.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/block_layout.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -26,6 +30,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/counting_byte_source.dart';
 import '../../../support/epub_builder.dart';
 import '../../../support/layout_fixture.dart'
     show kLayoutTestEnvironment, kTestContentHeight, kTestContentWidth;
@@ -57,8 +62,11 @@ Future<(EpubBook, ChapterPipeline, _Sink)> _open(
   String spine, {
   String wrapHead = '',
   Map<String, Object> files = const {},
+  Set<String> encrypted = const {},
+  ZipLimits limits = const ZipLimits(),
+  CountingByteSource? Function(ByteSource source)? count,
 }) async {
-  final bytes = buildEpub({
+  final bytes = buildEpub(encrypted: encrypted, {
     'OEBPS/content.opf': opf3(
       manifest:
           '<item id="c0" href="ch0.xhtml" '
@@ -78,7 +86,12 @@ Future<(EpubBook, ChapterPipeline, _Sink)> _open(
     ...files,
   });
   final sink = _Sink();
-  final book = await EpubBook.fromBytes(bytes, diagnostics: sink);
+  final memory = MemoryByteSource(bytes);
+  final book = await EpubBook.fromSource(
+    count?.call(memory) ?? memory,
+    diagnostics: sink,
+    limits: limits,
+  );
   final pipeline = await ChapterPipeline.start(
     book,
     preferences: const ReaderPreferences(),
@@ -428,6 +441,82 @@ void main() {
         ]);
       });
     }
+  });
+
+  group('sondagem dos bytes: só o começo, sem exceção nova', () {
+    // Vídeo grande e incompressível (pseudoaleatório): o deflate não o
+    // encolhe, então ler tudo custa os 4 MiB.
+    final video = Uint8List(4 << 20);
+    var x = 0x12345678;
+    for (var i = 0; i < video.length; i++) {
+      x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
+      video[i] = x >> 16;
+    }
+    const videoItem = '<item id="v" href="v.mp4" media-type="video/mp4"/>';
+
+    test('vídeo grande: lê só o começo, e uma vez', () async {
+      CountingByteSource? counter;
+      // Mais capítulos que o LRU dos casados, para o vídeo sair dele.
+      const others = kRetainedMatchedChapters + 1;
+      final (_, p, sink) = await _open(
+        '$videoItem${[for (var i = 0; i < others; i++) '<item id="o$i" href="o$i.xhtml" media-type="application/xhtml+xml"/>'].join()}',
+        '<itemref idref="v"/>'
+            '${[for (var i = 0; i < others; i++) '<itemref idref="o$i"/>'].join()}',
+        files: {
+          'OEBPS/v.mp4': video,
+          for (var i = 0; i < others; i++) 'OEBPS/o$i.xhtml': _doc('<p>$i</p>'),
+        },
+        count: (s) => counter = CountingByteSource(s),
+      );
+      final before = counter!.bytesRead;
+      await p.chapter(1, epoch: 1);
+      expect(counter!.bytesRead - before, lessThan(256 * 1024));
+      expect(sink.codesAt('OEBPS/v.mp4'), [
+        DiagnosticCodes.unsupportedMediaType,
+      ]);
+      // O vídeo sai do LRU e é casado de novo: a sondagem não se repete.
+      for (var i = 0; i < others; i++) {
+        await p.chapter(2 + i, epoch: 1);
+      }
+      final matches = p.debugMatchCount;
+      final again = counter!.bytesRead;
+      await p.chapter(1, epoch: 1);
+      expect(p.debugMatchCount, matches + 1);
+      expect(counter!.bytesRead - again, 0);
+    });
+
+    for (final (name, encrypted, limits) in [
+      ('entrada cifrada', {'OEBPS/v.mp4'}, const ZipLimits()),
+      (
+        'entrada acima do limite',
+        <String>{},
+        const ZipLimits(maxEntrySize: 1 << 20),
+      ),
+    ]) {
+      test('$name: capítulo vazio com unsupportedMediaType', () async {
+        final (_, p, sink) = await _open(
+          videoItem,
+          '<itemref idref="v"/>',
+          files: {'OEBPS/v.mp4': video},
+          encrypted: encrypted,
+          limits: limits,
+        );
+        final ch = await p.chapter(1, epoch: 1);
+        expect(ch.input.document.tree.nodeCount, 3);
+        expect(sink.codesAt('OEBPS/v.mp4'), [
+          DiagnosticCodes.unsupportedMediaType,
+        ]);
+      });
+    }
+
+    test('entrada ausente do zip: capítulo vazio', () async {
+      final (_, p, sink) = await _open(videoItem, '<itemref idref="v"/>');
+      expect((await p.chapter(1, epoch: 1)).input.document.tree.nodeCount, 3);
+      expect(
+        sink.all.map((d) => d.code),
+        contains(DiagnosticCodes.unsupportedMediaType),
+      );
+    });
   });
 
   group('vizinhos', () {
