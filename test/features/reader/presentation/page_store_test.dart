@@ -835,8 +835,76 @@ void main() {
       expect(s.store.snapshotOf(far)!.colorGeneration, old + 1);
     });
 
-    test('foco muda: a janela velha sai das fatias, e a que vira vizinha só '
+    test('window: na fase à frente — com o alvo por aprontar, a vista '
+        'monta e a janela espera', () async {
+      final s = await openScroll();
+      final w = [_k(0, 1), _k(0, 2)];
+      final index = s.rig.paginator.index;
+      // Alvo num capítulo ainda não paginado: a fase 4 só roda quando ele
+      // fica pronto; a vista (fase 2) não espera por ele.
+      s.rig.scheduler.focus(
+        const DocumentPosition(2, 0, 0),
+        wantPages: [
+          for (final k in [_k(0, 0), ...w])
+            index.firstPageOfChapter(k.spine) + k.local,
+        ],
+      );
+      s.store.mount([_k(0, 0)], const [], window: w);
+      var viewBeforeTarget = false;
+      for (var i = 0; i < 1000 && !s.rig.scheduler.targetReady; i++) {
+        await s.rig.driver.urgentUpTo(1);
+        if (s.rig.scheduler.targetReady) break;
+        if (s.store.snapshotOf(_k(0, 0)) != null) viewBeforeTarget = true;
+        for (final k in w) {
+          expect(s.store.snapshotOf(k), isNull, reason: 'janela antes do alvo');
+        }
+      }
+      expect(viewBeforeTarget, isTrue);
+      await s.rig.driver.urgentOnly();
+      for (final k in w) {
+        expect(s.store.snapshotOf(k), isNotNull);
+      }
+    });
+
+    test('faixa da janela de uma configuração anterior: só no fundo (não '
+        'pede quadro)', () async {
+      final s = await openScroll();
+      _want(s.rig, [_k(0, 0), _k(0, 1)]);
+      s.store.mount([_k(0, 0)], const [], window: [_k(0, 1)]);
+      // O conteúdo já está preso; a configuração muda antes da montagem.
+      expect(s.store.debugRetained, 2);
+      s.store.layoutGeneration = 1;
+      await s.rig.driver.urgentOnly();
+      expect(s.store.snapshotOf(_k(0, 0)), isNotNull);
+      expect(s.store.snapshotOf(_k(0, 1)), isNull);
+      await s.rig.driver.backgroundOnly(slices: 100);
+      expect(s.store.snapshotOf(_k(0, 1)), isNotNull);
+    });
+
+    test('far de uma configuração anterior: fica com o que tem, sem '
+        'remontar', () async {
+      final s = await openScroll();
+      _want(s.rig, [_k(0, 0), _k(0, 1)]);
+      s.store.mount([_k(0, 0)], const [], window: [_k(0, 1)]);
+      await s.rig.driver.drain();
+      final old = s.store.colorGeneration;
+      s.store.layoutGeneration = 1;
+      await s.store.recolor(old + 1);
+      s.store.mount(
+        [_k(0, 0)],
+        const [],
+        window: [_k(0, 1)],
+        farWindow: {_k(0, 1)},
+      );
+      expect(s.store.snapshotOf(_k(0, 1))?.colorGeneration, old);
+      await s.rig.driver.drain();
+      expect(s.store.debugBuildCount[_k(0, 1)], 1);
+    });
+
+    test('guarda — foco muda: a janela velha sai das fatias, e a que vira vizinha só '
         'monta no fundo', () async {
+      // Guarda: o trabalho decide na hora pelas páginas montadas (não
+      // falhava antes por "cancelamento").
       final s = await openScroll();
       _want(s.rig, [_k(0, 0), _k(0, 1), _k(0, 2), _k(0, 3)]);
       s.store.mount([_k(0, 0)], const [], window: [_k(0, 1), _k(0, 2)]);
@@ -855,36 +923,42 @@ void main() {
       expect(s.store.snapshotOf(_k(0, 2)), isNull);
     });
 
-    test('repaginação: nenhuma fatia já na fila busca página no índice '
-        'novo', () async {
-      final s = await openScroll();
-      // O capítulo 2 ainda não foi paginado: as páginas montadas esperam o
-      // conteúdo, com os trabalhos da loja na fila.
-      final keys = [_k(2, 0), _k(2, 1), _k(2, 2)];
-      s.store.mount([keys[0]], [keys[2]], window: [keys[1]]);
-      expect(s.store.debugRetained, 0);
-      // Como `beginReconfigure` + `invalidatePages`: as chaves montadas são
-      // da configuração anterior, e o índice que o livro ganha é o novo.
-      s.store.layoutGeneration = -1;
-      s.rig.scheduler.invalidatePages();
-      await s.rig.driver.drain();
-      expect(s.rig.paginator.complete, isTrue);
-      expect(s.store.debugRetained, 0);
-      for (final k in keys) {
-        expect(s.store.snapshotOf(k), isNull);
-      }
-    });
+    test(
+      'guarda — repaginação: nenhuma fatia já na fila busca página no índice '
+      'novo',
+      () async {
+        final s = await openScroll();
+        // O capítulo 2 ainda não foi paginado: as páginas montadas esperam o
+        // conteúdo, com os trabalhos da loja na fila.
+        final keys = [_k(2, 0), _k(2, 1), _k(2, 2)];
+        s.store.mount([keys[0]], [keys[2]], window: [keys[1]]);
+        expect(s.store.debugRetained, 0);
+        // Como `beginReconfigure` + `invalidatePages`: as chaves montadas são
+        // da configuração anterior, e o índice que o livro ganha é o novo.
+        s.store.layoutGeneration = -1;
+        s.rig.scheduler.invalidatePages();
+        await s.rig.driver.drain();
+        expect(s.rig.paginator.complete, isTrue);
+        expect(s.store.debugRetained, 0);
+        for (final k in keys) {
+          expect(s.store.snapshotOf(k), isNull);
+        }
+      },
+    );
 
-    test('dispose: as fatias que ficaram na fila não montam nada', () async {
-      final s = await openScroll();
-      _want(s.rig, [_k(0, 0), _k(0, 1), _k(0, 2)]);
-      s.store.mount([_k(0, 0)], [_k(0, 2)], window: [_k(0, 1)]);
-      s.store.dispose();
-      final calls = s.factory.calls;
-      await s.rig.driver.drain();
-      expect(s.factory.calls, calls);
-      expect(s.store.debugLanes, isEmpty);
-    });
+    test(
+      'guarda — dispose: as fatias que ficaram na fila não montam nada',
+      () async {
+        final s = await openScroll();
+        _want(s.rig, [_k(0, 0), _k(0, 1), _k(0, 2)]);
+        s.store.mount([_k(0, 0)], [_k(0, 2)], window: [_k(0, 1)]);
+        s.store.dispose();
+        final calls = s.factory.calls;
+        await s.rig.driver.drain();
+        expect(s.factory.calls, calls);
+        expect(s.store.debugLanes, isEmpty);
+      },
+    );
   });
 }
 

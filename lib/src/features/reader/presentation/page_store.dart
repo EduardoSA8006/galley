@@ -395,7 +395,10 @@ final class PageStore {
       slot
         ..lane = value
         ..far = value == MountLane.window && farWindow.contains(key);
-      if (slot.far) _dropStaleColors(slot);
+      // A de uma configuração anterior não remonta (fica com o que tem).
+      if (slot.far && slot.key.generation == layoutGeneration) {
+        _dropStaleColors(slot);
+      }
     }
     for (final slot in [..._slots.values]) {
       _acquire(slot);
@@ -838,6 +841,9 @@ final class PageStore {
         return _Work.urgent;
       }
     }
+    // Janela ou vizinha de uma configuração anterior (o conteúdo já preso
+    // segue montando): só no fundo, que não pede quadro.
+    if (s.key.generation != layoutGeneration) return _Work.background;
     if (s.lane == MountLane.window) return _Work.ahead;
     return _paginator.config.mode == ReadingMode.scroll
         ? _Work.background
