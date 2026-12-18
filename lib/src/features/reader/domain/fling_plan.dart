@@ -30,27 +30,64 @@ final class FlingPlan {
 /// [start]) até o primeiro instante em que [isDone] é verdadeiro, no
 /// máximo [maxSeconds] (uma simulação que não acaba é cortada). Uma
 /// posição não finita encerra a amostragem na anterior.
+///
+/// [start] é a posição da rolagem no instante do plano (num re-arremesso,
+/// a do re-arremesso), não a do começo do gesto.
+///
+/// A simulação não conhece os limites da rolagem: [minExtent] e
+/// [maxExtent] prendem cada `x(t)` (e [start]) e, como a rolagem para na
+/// borda, a amostragem acaba no instante em que a toca (interpolado
+/// dentro do quadro); o destino é então a borda.
+///
+/// [frame] precisa ser positivo e finito, e [maxSeconds] finito e não
+/// negativo, senão [ArgumentError].
 FlingPlan planFling({
   required double start,
   required double Function(double t) x,
   required bool Function(double t) isDone,
   double frame = 1 / 60,
   double maxSeconds = 10,
+  double minExtent = double.negativeInfinity,
+  double maxExtent = double.infinity,
 }) {
-  assert(frame > 0, 'quadro sem duração');
-  final samples = <({double t, double x})>[(t: 0, x: start)];
+  // Em release um assert some, e o laço abaixo não acabaria.
+  if (!(frame > 0) || !frame.isFinite) {
+    throw ArgumentError.value(frame, 'frame', 'precisa ser positivo e finito');
+  }
+  if (!(maxSeconds >= 0) || !maxSeconds.isFinite) {
+    throw ArgumentError.value(
+      maxSeconds,
+      'maxSeconds',
+      'precisa ser finito e não negativo',
+    );
+  }
+  if (!(minExtent <= maxExtent)) {
+    throw ArgumentError('minExtent ($minExtent) > maxExtent ($maxExtent)');
+  }
+  final origin = start.clamp(minExtent, maxExtent);
+  final samples = <({double t, double x})>[(t: 0, x: origin)];
   if (!isDone(0)) {
     for (var k = 1; ; k++) {
       // Multiplicar (e não somar) não acumula erro de ponto flutuante.
       final t = k * frame;
       if (t > maxSeconds + frame * 1e-6) break;
-      final xt = x(t);
-      if (!xt.isFinite) break;
+      final raw = x(t);
+      if (!raw.isFinite) break;
+      final xt = raw.clamp(minExtent, maxExtent);
+      if (xt != raw) {
+        // Na borda a rolagem para: a última amostra é o instante em que a
+        // toca (interpolado no quadro), para o último trecho não parecer
+        // lento só porque o clamp o encurtou.
+        final prev = samples.last;
+        final reach = (xt - prev.x) / (raw - prev.x);
+        samples.add((t: prev.t + (t - prev.t) * reach, x: xt));
+        break;
+      }
       samples.add((t: t, x: xt));
       if (isDone(t)) break;
     }
   }
-  return FlingPlan._(start, List.unmodifiable(samples));
+  return FlingPlan._(origin, List.unmodifiable(samples));
 }
 
 /// A extensão de uma faixa na rolagem (px).
@@ -76,15 +113,17 @@ typedef FlingClasses = ({
 /// - T: as do caminho com velocidade < [readingSpeed], em ordem de
 ///   chegada; S: as do caminho com velocidade ≥ [readingSpeed].
 ///
-/// As faixas da tela no início (`[start, start + viewportExtent)`) já
-/// estão montadas: não entram em T nem em S (só em D, se o destino as
-/// cruza). Faixas que a tela não cruza ficam fora das três.
+/// As faixas da tela no instante do plano (`[start, start +
+/// viewportExtent)`, também num re-arremesso) já estão montadas: não
+/// entram em T nem em S (só em D, se o destino as cruza). Faixas que a
+/// tela não cruza ficam fora das três.
 FlingClasses classifyFling(
   FlingPlan plan,
   List<StripSpan> strips, {
   required double viewportExtent,
   required double readingSpeed,
 }) {
+  assert(_sortedDisjoint(strips), 'faixas fora de ordem ou sobrepostas');
   final destination = [
     for (final k in _crossing(strips, plan.end, plan.end + viewportExtent)) k,
   ];
@@ -93,9 +132,10 @@ FlingClasses classifyFling(
     ..._crossing(strips, plan.start, plan.start + viewportExtent),
   };
 
-  // Por faixa do caminho: o primeiro intervalo que a cruza e a menor
-  // velocidade entre os que a cruzam.
-  final arrival = <int, int>{};
+  // Por faixa do caminho, na ordem de chegada (o mapa guarda a ordem de
+  // inserção; no mesmo intervalo, a primeira no sentido do movimento): a
+  // menor velocidade entre os intervalos que a cruzam.
+  final down = plan.end >= plan.start;
   final slowest = <int, double>{};
   final samples = plan.samples;
   for (var i = 0; i + 1 < samples.length; i++) {
@@ -105,26 +145,18 @@ FlingClasses classifyFling(
     final speed = (b.x - a.x).abs() / dt;
     final lo = math.min(a.x, b.x);
     final hi = math.max(a.x, b.x) + viewportExtent;
-    for (final k in _crossing(strips, lo, hi)) {
+    final crossed = _crossing(strips, lo, hi);
+    for (final k in down ? crossed : crossed.toList().reversed) {
       if (skip.contains(k)) continue;
-      arrival.putIfAbsent(k, () => i);
       final s = slowest[k];
       if (s == null || speed < s) slowest[k] = speed;
     }
   }
 
-  final down = plan.end >= plan.start;
   final tail = [
     for (final MapEntry(:key, :value) in slowest.entries)
       if (value < readingSpeed) key,
   ];
-  // Ordem de chegada; no mesmo intervalo, a primeira no sentido do
-  // movimento.
-  tail.sort((p, q) {
-    final byArrival = arrival[p]!.compareTo(arrival[q]!);
-    if (byArrival != 0) return byArrival;
-    return down ? p.compareTo(q) : q.compareTo(p);
-  });
   final flying = {
     for (final MapEntry(:key, :value) in slowest.entries)
       if (value >= readingSpeed) key,
@@ -148,4 +180,14 @@ Iterable<int> _crossing(List<StripSpan> strips, double lo, double hi) sync* {
   for (var k = a; k < strips.length && strips[k].top < hi; k++) {
     if (strips[k].bottom > lo) yield k;
   }
+}
+
+/// Se [strips] está em ordem de `top`, cada uma com `top <= bottom` e sem
+/// sobrepor a seguinte (tolera erro de arredondamento).
+bool _sortedDisjoint(List<StripSpan> strips) {
+  for (var k = 0; k < strips.length; k++) {
+    if (!(strips[k].top <= strips[k].bottom)) return false;
+    if (k > 0 && strips[k].top < strips[k - 1].bottom - 1e-6) return false;
+  }
+  return true;
 }
