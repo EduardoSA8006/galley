@@ -1,0 +1,388 @@
+import 'package:xml/xml.dart';
+import 'package:xml/xml_events.dart';
+
+import '../../../../core/diagnostics/diagnostic.dart';
+import '../../../../core/diagnostics/diagnostic_codes.dart';
+import '../../../../core/xml/linear_html5_entities.dart';
+
+/// Elementos vazios do HTML, para o documento de navegação.
+const Set<String> htmlVoidElements = {
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+};
+
+/// Lê pelo modo tolerante um documento do pacote (container.xml, OPF, NCX
+/// ou nav) que o `XmlDocument.parse` estrito recusou.
+///
+/// Só roda depois da falha do estrito: o caminho de um XML válido não muda.
+/// A árvore é a do `package:xml`, montada a partir do `parseEvents` não
+/// validante (entidades HTML5, como no estrito), com estes reparos:
+///
+/// - antes da leitura, as tags de abertura são reescritas com os valores
+///   entre aspas (atributo sem aspas, ou com `<` no valor), e um
+///   comentário, CDATA ou instrução sem terminador vira texto;
+/// - um fechamento fecha o elemento aberto de mesmo nome mais interno (sem
+///   diferença de caixa, se não houver um exato) e os que estão acima dele;
+///   sem nenhum, é descartado;
+/// - um elemento de [leaves] (nome local) não tem filhos: a abertura de
+///   outro elemento o fecha. Um de [siblings] é fechado pela abertura de
+///   outro de mesmo nome local (o `li` do HTML);
+/// - um `<` que não inicia marcação fica no texto;
+/// - comentários, instruções, doctype e declarações são descartados, e o
+///   texto fora da raiz é ignorado. Um elemento depois do fechamento da
+///   raiz reabre a raiz.
+///
+/// Linear no tamanho de [text]. `null` se não há elemento raiz.
+XmlDocument? parseTolerantXml(
+  String text, {
+  Set<String> leaves = const {},
+  Set<String> siblings = const {},
+}) {
+  final source = _Preparer(text).run();
+  final builder = _Builder(leaves, siblings);
+  final iterator = parseEvents(
+    source,
+    entityMapping: linearHtml5Entities,
+    withLocation: true,
+  ).iterator;
+  // Fim do último evento: num erro, o `package:xml` pula esse caractere.
+  var cursor = 0;
+  while (true) {
+    final XmlEvent event;
+    try {
+      if (!iterator.moveNext()) break;
+      event = iterator.current;
+    } on XmlException {
+      builder.text(source[cursor]);
+      cursor++;
+      continue;
+    }
+    cursor = event.stop!;
+    switch (event) {
+      case XmlStartElementEvent():
+        builder.start(event.name, [
+          for (final a in event.attributes) (a.name, a.value),
+        ], selfClosing: event.isSelfClosing);
+      case XmlEndElementEvent():
+        builder.end(event.name);
+      case XmlTextEvent():
+        builder.text(event.value);
+      case XmlCDATAEvent():
+        builder.cdata(event.value);
+      case XmlCommentEvent():
+      case XmlProcessingEvent():
+      case XmlDoctypeEvent():
+      case XmlDeclarationEvent():
+        break;
+    }
+  }
+  return builder.finish();
+}
+
+/// `document.recovered` (warning) de um documento do pacote em [path], na
+/// linha de [failure] (o erro do estrito), como nos capítulos.
+Diagnostic recoveredDiagnostic(XmlException failure, String path) {
+  final line = switch (failure) {
+    XmlFormatException(buffer: _?, position: _?, :final line) => line,
+    _ => null,
+  };
+  return Diagnostic(
+    severity: DiagnosticSeverity.warning,
+    code: DiagnosticCodes.recovered,
+    message:
+        'documento malformado (${failure.message}); '
+        'lido pelo modo tolerante',
+    location: line == null ? path : '$path:$line',
+  );
+}
+
+final class _Builder {
+  _Builder(this.leaves, this.siblings);
+
+  final Set<String> leaves;
+  final Set<String> siblings;
+  final List<XmlElement> _open = [];
+  XmlElement? _root;
+
+  /// Texto contíguo ainda não gravado: vira um nó só, como no estrito.
+  final StringBuffer _text = StringBuffer();
+
+  void start(
+    String name,
+    List<(String, String)> attributes, {
+    required bool selfClosing,
+  }) {
+    _flush();
+    final seen = <String>{};
+    final element = XmlElement(XmlName.fromString(name), [
+      for (final (name, value) in attributes)
+        // Atributo repetido: vale o primeiro.
+        if (seen.add(name)) XmlAttribute(XmlName.fromString(name), value),
+    ]);
+    final root = _root;
+    if (root == null) {
+      _root = element;
+    } else {
+      if (_open.isEmpty) _open.add(root);
+      if (_open.length > 1) {
+        final top = _open.last.name.local;
+        if (leaves.contains(top) ||
+            (top == element.name.local && siblings.contains(top))) {
+          _open.removeLast();
+        }
+      }
+      _open.last.children.add(element);
+    }
+    if (!selfClosing) _open.add(element);
+  }
+
+  void end(String name) {
+    _flush();
+    for (var i = _open.length - 1; i >= 0; i--) {
+      if (_open[i].name.qualified == name) {
+        _open.length = i;
+        return;
+      }
+    }
+    final lower = name.toLowerCase();
+    for (var i = _open.length - 1; i >= 0; i--) {
+      if (_open[i].name.qualified.toLowerCase() == lower) {
+        _open.length = i;
+        return;
+      }
+    }
+  }
+
+  void text(String value) {
+    if (_open.isNotEmpty) _text.write(value);
+  }
+
+  void cdata(String value) {
+    _flush();
+    if (_open.isNotEmpty) _open.last.children.add(XmlCDATA(value));
+  }
+
+  XmlDocument? finish() {
+    _flush();
+    final root = _root;
+    return root == null ? null : XmlDocument([root]);
+  }
+
+  void _flush() {
+    if (_text.isEmpty) return;
+    _open.last.children.add(XmlText(_text.toString()));
+    _text.clear();
+  }
+}
+
+/// Primeira ocorrência de [pattern] a partir de uma posição, com a última
+/// resposta guardada: perguntas em posições crescentes custam O(n) no total.
+final class _Finder {
+  _Finder(this.text, this.pattern);
+
+  final String text;
+  final String pattern;
+  int _from = -1;
+  int _at = -1;
+
+  int next(int from) {
+    if (_from >= 0 && from >= _from && (_at < 0 || _at >= from)) return _at;
+    _from = from;
+    _at = text.indexOf(pattern, from);
+    return _at;
+  }
+}
+
+/// O passe de preparo de [parseTolerantXml], linear: reescreve as tags de
+/// abertura que o `package:xml` não leria (valor sem aspas ou com `<`) e
+/// troca por `&lt;` o `<` de um comentário, CDATA ou instrução sem
+/// terminador. Pula o conteúdo dos que terminam.
+final class _Preparer {
+  _Preparer(this.s)
+    : _lt = _Finder(s, '<'),
+      _quote = _Finder(s, '"'),
+      _apostrophe = _Finder(s, "'"),
+      _sections = [
+        ('<!--', _Finder(s, '-->')),
+        ('<![CDATA[', _Finder(s, ']]>')),
+        ('<?', _Finder(s, '?>')),
+      ];
+
+  final String s;
+  final _Finder _lt;
+  final _Finder _quote;
+  final _Finder _apostrophe;
+  final List<(String, _Finder)> _sections;
+  final StringBuffer _out = StringBuffer();
+  int _copied = 0;
+
+  String run() {
+    var i = _lt.next(0);
+    while (i >= 0) {
+      i = _lt.next(_step(i));
+    }
+    if (_copied == 0) return s;
+    _out.write(s.substring(_copied));
+    return _out.toString();
+  }
+
+  /// Trata o `<` em [i] e devolve de onde seguir.
+  int _step(int i) {
+    for (final (open, close) in _sections) {
+      if (!s.startsWith(open, i)) continue;
+      final end = close.next(i + open.length);
+      if (end >= 0) return end + close.pattern.length;
+      _replace(i, i + 1, '&lt;');
+      return i + 1;
+    }
+    final tag = _readTag(i);
+    if (tag == null) return i + 1;
+    if (tag.repaired) _replace(i, tag.end, tag.toXml());
+    return tag.end;
+  }
+
+  void _replace(int start, int end, String value) {
+    _out
+      ..write(s.substring(_copied, start))
+      ..write(value);
+    _copied = end;
+  }
+
+  /// A tag de abertura que começa no `<` em [start], com atributos com ou
+  /// sem aspas (sem valor, vazio), ou `null` se ali não há uma terminada
+  /// antes do próximo `<` fora de aspas.
+  _Tag? _readTag(int start) {
+    final n = s.length;
+    var i = start + 1;
+    if (i >= n || !_isNameStart(s.codeUnitAt(i))) return null;
+    final nameEnd = _nameEnd(i);
+    final name = s.substring(i, nameEnd);
+    i = nameEnd;
+    final attributes = <(String, String)>[];
+    var repaired = false;
+    while (true) {
+      i = _skipSpace(i);
+      if (i >= n) return null;
+      final c = s.codeUnitAt(i);
+      if (c == 0x3E) return _Tag(name, attributes, false, i + 1, repaired);
+      if (c == 0x2F) {
+        if (i + 1 < n && s.codeUnitAt(i + 1) == 0x3E) {
+          return _Tag(name, attributes, true, i + 2, repaired);
+        }
+        i++;
+        repaired = true;
+        continue;
+      }
+      if (c == 0x3C) return null;
+      if (!_isNameStart(c)) {
+        i++;
+        repaired = true;
+        continue;
+      }
+      final attributeEnd = _nameEnd(i);
+      final attribute = s.substring(i, attributeEnd);
+      i = _skipSpace(attributeEnd);
+      var value = '';
+      if (i < n && s.codeUnitAt(i) == 0x3D) {
+        i = _skipSpace(i + 1);
+        if (i >= n) return null;
+        final q = s.codeUnitAt(i);
+        if (q == 0x22 || q == 0x27) {
+          final close = (q == 0x22 ? _quote : _apostrophe).next(i + 1);
+          if (close < 0) return null;
+          value = s.substring(i + 1, close);
+          if (value.contains('<')) repaired = true;
+          i = close + 1;
+        } else {
+          repaired = true;
+          final valueStart = i;
+          while (i < n) {
+            final v = s.codeUnitAt(i);
+            if (_isSpace(v) || v == 0x3E || v == 0x3C) break;
+            i++;
+          }
+          // `href=a.xhtml/>`: a barra é do auto-fechamento.
+          if (i < n && s.codeUnitAt(i) == 0x3E && s.codeUnitAt(i - 1) == 0x2F) {
+            i--;
+          }
+          value = s.substring(valueStart, i);
+        }
+      } else {
+        repaired = true;
+      }
+      attributes.add((attribute, value));
+    }
+  }
+
+  int _skipSpace(int i) {
+    while (i < s.length && _isSpace(s.codeUnitAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  int _nameEnd(int i) {
+    final n = s.length;
+    while (i < n) {
+      final c = s.codeUnitAt(i);
+      if (_isSpace(c) ||
+          c == 0x3E ||
+          c == 0x2F ||
+          c == 0x3C ||
+          c == 0x3D ||
+          c == 0x22 ||
+          c == 0x27) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  static bool _isSpace(int c) =>
+      c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D;
+
+  static bool _isNameStart(int c) =>
+      (c >= 0x61 && c <= 0x7A) ||
+      (c >= 0x41 && c <= 0x5A) ||
+      c == 0x5F ||
+      c == 0x3A ||
+      c >= 0xC0;
+}
+
+/// Tag de abertura lida pelo [_Preparer]; [end] é a posição depois do `>`.
+final class _Tag {
+  _Tag(this.name, this.attributes, this.selfClosing, this.end, this.repaired);
+
+  final String name;
+
+  /// Valores crus (entidades ainda não decodificadas).
+  final List<(String, String)> attributes;
+  final bool selfClosing;
+  final int end;
+
+  /// Se o `package:xml` não leria a tag como está.
+  final bool repaired;
+
+  /// A tag com os valores entre aspas; `<` e `"` no valor viram entidades.
+  String toXml() {
+    final b = StringBuffer('<$name');
+    for (final (name, value) in attributes) {
+      b.write(' $name="');
+      b.write(value.replaceAll('<', '&lt;').replaceAll('"', '&quot;'));
+      b.write('"');
+    }
+    return (b..write(selfClosing ? '/>' : '>')).toString();
+  }
+}
