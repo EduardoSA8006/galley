@@ -202,6 +202,12 @@ abstract final class DiagnosticCodes {
   /// `<body>` (error).
   static const String unsupportedMediaType = 'document.unsupportedMediaType';
 
+  /// Spine item whose media type is not a document but whose content is
+  /// XHTML or HTML (recognized by its first bytes, or by an `.xhtml`,
+  /// `.html` or `.htm` extension on markup text); it is read as XHTML
+  /// (warning).
+  static const String mediaTypeMismatch = 'document.mediaTypeMismatch';
+
   /// `<link>` or `<style>` outside `<head>`, collected anyway (info).
   static const String headInBody = 'document.headInBody';
 

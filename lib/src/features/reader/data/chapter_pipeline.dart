@@ -929,6 +929,19 @@ final class ChapterPipeline {
     _book.manifest,
   ))[path];
 
+  /// Os bytes de [item] (sem documento nem imagem na cadeia de fallback)
+  /// quando eles são XHTML/HTML ([looksLikeXhtml]); `null` se não são ou se
+  /// o arquivo falta no zip.
+  Future<Uint8List?> _sniffedDocument(ManifestItem item) async {
+    final Uint8List bytes;
+    try {
+      bytes = await _book.resource(item.path);
+    } on ResourceNotFoundException {
+      return null;
+    }
+    return looksLikeXhtml(bytes, item.path) ? bytes : null;
+  }
+
   /// What the spine [item] shows (see [spineContentOf]).
   SpineContent? _contentOf(ManifestItem item) =>
       spineContentOf(item, _book.manifest);
@@ -1190,7 +1203,22 @@ final class ChapterPipeline {
     final item = items[spine].item;
     final content = _contentOf(item);
     final ParsedDocument document;
-    if (content == null) {
+    final sniffed = content == null ? await _sniffedDocument(item) : null;
+    if (sniffed != null) {
+      // Media-type errado, mas o conteúdo é XHTML/HTML: lido como XHTML no
+      // próprio caminho, com aviso.
+      document = parseDocumentBytes(sniffed, path: item.path);
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: DiagnosticCodes.mediaTypeMismatch,
+          message:
+              'item do spine de tipo ${item.mediaType} com conteúdo '
+              'XHTML/HTML; lido como XHTML',
+          location: item.path,
+        ),
+      );
+    } else if (content == null) {
       // No document or image in the fallback chain: an empty chapter (the
       // tree of a document with no content), with its own diagnostic
       // instead of `document.unparseable`.
@@ -1232,7 +1260,9 @@ final class ChapterPipeline {
         mediaType: normalizeMediaType(content.item.mediaType),
       );
     }
-    if (content != null) document.diagnostics.forEach(_sink.report);
+    if (content != null || sniffed != null) {
+      document.diagnostics.forEach(_sink.report);
+    }
     // Os links e as notas ocultas antes da cascata: as notas de rodapé
     // referidas saem do fluxo (caixas, estatística e resumo).
     final links = linkPass(document.tree, path: document.path, sink: _sink);

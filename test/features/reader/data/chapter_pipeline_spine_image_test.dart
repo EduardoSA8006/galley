@@ -362,6 +362,74 @@ void main() {
     });
   });
 
+  group('tipo antigo ou errado com conteúdo XHTML', () {
+    Future<String?> textOf(ChapterPipeline p, int spine) async =>
+        (await p.reading(spine)).reading?.text.text;
+
+    test('text/x-oeb1-document é lido como XHTML, sem aviso', () async {
+      final (_, p, sink) = await _open(
+        '<item id="d" href="oeb.htm" media-type="text/x-oeb1-document"/>',
+        '<itemref idref="d"/>',
+        files: {'OEBPS/oeb.htm': _doc('<p>Texto OEB</p>')},
+      );
+      expect(await textOf(p, 1), contains('Texto OEB'));
+      expect(sink.codesAt('OEBPS/oeb.htm'), isEmpty);
+    });
+
+    for (final (name, href, mediaType, body) in [
+      ('XHTML pelos bytes', 'cap.xml', 'application/xml', _doc('<p>Xml</p>')),
+      (
+        'HTML sem declaração pelos bytes',
+        'cap.bin',
+        'application/octet-stream',
+        '<!DOCTYPE html>\n<HTML><body><p>Html',
+      ),
+      (
+        'extensão .xhtml sem <html> no início',
+        'cap.xhtml',
+        'text/plain',
+        '<body><p>Corpo</p></body>',
+      ),
+    ]) {
+      test('$name: lido como XHTML, com mediaTypeMismatch', () async {
+        final (_, p, sink) = await _open(
+          '<item id="d" href="$href" media-type="$mediaType"/>',
+          '<itemref idref="d"/>',
+          files: {'OEBPS/$href': body},
+        );
+        expect(await textOf(p, 1), isNotEmpty);
+        final d = sink.all.singleWhere(
+          (d) => d.code == DiagnosticCodes.mediaTypeMismatch,
+        );
+        expect(d.location, 'OEBPS/$href');
+        expect(d.severity, DiagnosticSeverity.warning);
+        expect(
+          sink.codesAt('OEBPS/$href'),
+          isNot(contains(DiagnosticCodes.unsupportedMediaType)),
+        );
+      });
+    }
+
+    for (final (name, href, bytes) in [
+      ('PNG com extensão .html', 'img.html', fakePng(10, 10)),
+      ('PDF com extensão .xhtml', 'doc.xhtml', '%PDF-1.4 <html>'),
+      ('binário com NUL e <html', 'x.htm', '<html\u0000\u0001\u0002>'),
+      ('XML que não é HTML', 'data.xml', '<?xml version="1.0"?><svg/>'),
+    ]) {
+      test('$name: continua vazio, com unsupportedMediaType', () async {
+        final (_, p, sink) = await _open(
+          '<item id="d" href="$href" media-type="application/octet-stream"/>',
+          '<itemref idref="d"/>',
+          files: {'OEBPS/$href': bytes},
+        );
+        expect((await p.chapter(1, epoch: 1)).input.document.tree.nodeCount, 3);
+        expect(sink.codesAt('OEBPS/$href'), [
+          DiagnosticCodes.unsupportedMediaType,
+        ]);
+      });
+    }
+  });
+
   group('vizinhos', () {
     test('XHTML comum continua intacto', () async {
       final (_, p, sink) = await _open('$_png/>', _spineImage);
