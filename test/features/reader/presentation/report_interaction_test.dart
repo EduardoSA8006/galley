@@ -7,6 +7,7 @@ import 'package:galley/src/features/reader/presentation/reader_events.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
+import '../../../support/worker_faults.dart';
 
 List<InteractionKind> _kinds(ControllerHarness h) =>
     h.events.whereType<ReaderInteraction>().map((e) => e.kind).toList();
@@ -101,10 +102,7 @@ void main() {
       final h = ControllerHarness();
       addTearDown(h.close);
       await h.openReady(book);
-      h.inners.single.crashForTest();
-      await h.settle();
-      h.inners.single.crashForTest();
-      await h.settle();
+      await crashUntilFailed(h.inners.single, h.settle);
       await h.drain();
       expect(h.state.status, isA<ReaderFailed>());
       h.controller.reportInteraction(InteractionKind.key);

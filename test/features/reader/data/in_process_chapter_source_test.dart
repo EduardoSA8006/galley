@@ -5,6 +5,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
 import '../../../support/reader_fixture.dart';
+import '../../../support/worker_faults.dart';
 import 'chapter_source_contract.dart';
 
 void main() {
@@ -14,6 +15,9 @@ void main() {
           book,
           preferences: preferences,
           environment: environment,
+          // Sem espera entre recriações: o contrato provoca 5 quedas sem
+          // culpado; as esperas reais são do teste do vigia.
+          respawnWaits: kNoRespawnWaits,
         ),
     (source, duringRequest) => (source as InProcessChapterSource).crashForTest(
       duringRequest: duringRequest,

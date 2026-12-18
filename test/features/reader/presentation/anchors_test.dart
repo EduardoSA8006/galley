@@ -18,6 +18,7 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
+import '../../../support/worker_faults.dart';
 
 const String _first =
     'Alfa beta gama delta, um começo longo o bastante para o contexto.';
@@ -95,10 +96,7 @@ Future<void> _roundTrip(ControllerHarness h, TextAnchor anchor) async {
 /// `reportInteraction`.
 Future<ControllerHarness> _failed() async {
   final h = await _open();
-  h.inners.single.crashForTest();
-  await h.settle();
-  h.inners.single.crashForTest();
-  await h.settle();
+  await crashUntilFailed(h.inners.single, h.settle);
   await h.drain();
   expect(h.state.status, isA<ReaderFailed>());
   return h;
@@ -882,12 +880,10 @@ void _resolverTests() {
         'WorkerFailedException fatal e fecha', () async {
       final h = await _openSix();
       final inner = h.inners.single;
-      // A primeira queda (não fatal) recria o worker; a segunda, armada
-      // para o próximo pedido, é fatal.
-      inner.crashForTest();
-      await h.drain();
+      // As quedas ociosas gastam o orçamento da sessão sem derrubar o
+      // leitor; a próxima sem culpado, armada abaixo, é fatal.
+      await spendBlamelessBudget(inner, h.drain);
       expect(h.state.status, isA<ReaderReady>());
-      inner.crashForTest(duringRequest: true);
       final stream = h.controller.resolveAnchors([
         for (var i = 0; i < 50; i++)
           TextAnchor.fromQuote(TextQuote('inexistente $i')),
@@ -905,6 +901,8 @@ void _resolverTests() {
       // derruba o worker com o resto ainda na fila.
       expect(h.source.matchQuotesCalls.single.keys, hasLength(6));
       expect(inner.queuedRequests, greaterThan(0));
+      // Um restyle (sem capítulo, à frente da etapa C) cai ao chegar.
+      crashBlamelessNext(inner);
       await h.drain();
       await expectation;
       expect(h.state.status, isA<ReaderFailed>());

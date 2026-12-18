@@ -41,6 +41,7 @@ final class IsolateChapterSource extends SupervisedChapterSource {
     required super.clock,
     required super.deadlines,
     required super.debugBuild,
+    required super.respawnWaits,
   }) : _last = channel;
 
   /// Cria o worker de [book] com [preferences] e [environment] e espera
@@ -54,6 +55,7 @@ final class IsolateChapterSource extends SupervisedChapterSource {
     @visibleForTesting SupervisorClock clock = const SystemSupervisorClock(),
     @visibleForTesting WatchdogDeadlines deadlines = const WatchdogDeadlines(),
     @visibleForTesting bool? debugBuild,
+    @visibleForTesting List<Duration> respawnWaits = kRespawnWaits,
   }) async {
     late IsolateChapterSource source;
     Future<WorkerChannel> respawn(
@@ -78,6 +80,7 @@ final class IsolateChapterSource extends SupervisedChapterSource {
       clock: clock,
       deadlines: deadlines,
       debugBuild: debugBuild,
+      respawnWaits: respawnWaits,
     );
   }
 

@@ -59,6 +59,26 @@ abstract interface class WorkerChannel {
   Future<void> close();
 }
 
+/// Quedas atribuídas a um capítulo (de qualquer tipo de pedido, somadas)
+/// que o deixam indisponível na sessão.
+const int kChapterDeathLimit = 2;
+
+/// Quedas sem culpado (ociosa, pedido sem capítulo, falha ao recriar) que a
+/// sessão aguenta; a seguinte encerra o leitor.
+const int kSessionDeathBudget = 4;
+
+/// A espera antes de cada recriação por queda sem culpado, na ordem.
+const List<Duration> kRespawnWaits = [
+  Duration.zero,
+  Duration(milliseconds: 250),
+  Duration(seconds: 1),
+  Duration(seconds: 2),
+];
+
+/// Capítulos indisponíveis que fazem o livro ser tratado como tóxico (o
+/// leitor falha).
+const int kPoisonedChapterLimit = 12;
+
 /// Cria um worker com [preferences] e [environment].
 typedef WorkerSpawner = Future<WorkerChannel> Function(
   ReaderPreferences preferences,
@@ -82,6 +102,9 @@ final class _Job {
   /// O capítulo de um pedido `chapter` (os que `focus` rebaixa).
   final int? chapterSpine;
 
+  /// Já repetido depois de uma queda atribuída (não se repete de novo).
+  bool retried = false;
+
   /// O texto de leitura que o raiz tinha ao enviar o pedido (o que vale se
   /// o worker responde "versão já conhecida").
   ChapterReading? knownReading;
@@ -95,16 +118,31 @@ final class _Job {
 
 /// A `ChapterSource` supervisionada: tudo menos o transporte.
 ///
-/// Recuperação: o worker que morre é recriado **uma** vez
-/// (`reader.workerRestarted`); o pedido que estava em execução falha com
-/// `WorkerFailedException(fatal: false)` (capítulo venenoso não é
-/// repetido) e os pendentes seguem no worker novo. Na segunda morte (ou se
-/// recriar falha), sai `reader.workerFailed` e todos os pendentes e
-/// futuros falham com `WorkerFailedException(fatal: true)`.
-///
 /// Vigia: cada pedido enviado ganha um prazo (`WatchdogDeadlines`, desde o
 /// envio). Se estoura, sai `reader.workerTimedOut`, o worker é morto
-/// (`WorkerChannel.kill`) e a queda segue o caminho acima.
+/// (`WorkerChannel.kill`) e conta como queda durante o pedido.
+///
+/// Quedas: todo worker que morre é recriado (`reader.workerRestarted`) e
+/// os pendentes seguem no novo. A queda é de um de dois tipos:
+/// - **atribuída** ao capítulo (`requestSpine`) do pedido em voo (o worker
+///   sai durante ele, o prazo estoura ou o `execute` falha com
+///   `WorkerDied`). Na 1ª queda do capítulo, o pedido é repetido uma vez, à
+///   frente da sua fila, no worker novo, sem espera. Na
+///   [kChapterDeathLimit]ª (somando todos os tipos de pedido do capítulo),
+///   o capítulo fica indisponível na sessão (`restyle` não limpa) e o
+///   pedido falha com `WorkerFailedException('capítulo N indisponível',
+///   fatal: false)`; o que dele já estava na fila não vai ao worker. Não
+///   gasta o orçamento da sessão;
+/// - **sem culpado** (queda ociosa, pedido sem capítulo, falha ao recriar):
+///   gasta o orçamento da sessão ([kSessionDeathBudget]), com a espera de
+///   [kRespawnWaits] antes de cada recriação. O pedido sem capítulo em voo
+///   falha com `fatal: false`.
+///
+/// Acima do orçamento, ou com [kPoisonedChapterLimit] capítulos
+/// indisponíveis (livro tóxico), sai `reader.workerFailed` e todos os
+/// pendentes e futuros falham com `WorkerFailedException(fatal: true)`.
+/// Uma resposta GalleyException ou um erro interno respondido não é queda:
+/// só o pedido falha.
 abstract class SupervisedChapterSource implements ChapterSource {
   /// Supervisiona [channel] (o primeiro worker, já pronto); [spawn] cria
   /// o substituto. [spineLength] é o tamanho do spine do livro e
@@ -122,7 +160,13 @@ abstract class SupervisedChapterSource implements ChapterSource {
     SupervisorClock clock = const SystemSupervisorClock(),
     this._deadlines = const WatchdogDeadlines(),
     bool? debugBuild,
-  }) : _channel = channel,
+    List<Duration> respawnWaits = kRespawnWaits,
+  }) : assert(
+         respawnWaits.length == kSessionDeathBudget,
+         'uma espera por queda sem culpado do orçamento',
+       ),
+       _respawnWaits = respawnWaits,
+       _channel = channel,
        _chapterBytes = List.unmodifiable(chapterBytes),
        _watchClock = clock,
        _debugBuild = debugBuild ?? isDebugBuild {
@@ -138,11 +182,21 @@ abstract class SupervisedChapterSource implements ChapterSource {
   final WatchdogDeadlines _deadlines;
   final bool _debugBuild;
 
+  /// A espera antes de cada recriação sem culpado ([kRespawnWaits]; os
+  /// testes de contrato com relógio real usam zeros).
+  final List<Duration> _respawnWaits;
+
+  /// Quedas atribuídas por capítulo e quedas sem culpado da sessão.
+  final Map<int, int> _chapterDeaths = {};
+  int _sessionDeaths = 0;
+
+  /// A espera da próxima recriação (`null` fora dela).
+  Timer? _respawnTimer;
+
   /// O prazo do pedido em execução (`null` sem pedido em voo).
   Timer? _deadline;
   WorkerChannel _channel;
   _State _state = _State.running;
-  int _deaths = 0;
 
   /// Preferências e ambiente do último `restyle` atendido (o worker
   /// recriado nasce com eles).
@@ -202,6 +256,21 @@ abstract class SupervisedChapterSource implements ChapterSource {
 
   @override
   Stream<ChapterReading> get readings => _readings.stream;
+
+  /// Se a supervisão falhou de vez (`reader.workerFailed`).
+  @visibleForTesting
+  bool get debugFailed => _state == _State.failed;
+
+  /// Capítulos indisponíveis na sessão (cópia).
+  @visibleForTesting
+  Set<int> get debugPoisoned => Set.of(_poisoned);
+
+  /// Se o capítulo [spine] está indisponível na sessão (caiu
+  /// [kChapterDeathLimit] vezes).
+  @internal
+  bool isUnavailable(int spine) => _poisoned.contains(spine);
+
+  final Set<int> _poisoned = {};
 
   /// Pedidos enviados ao worker desde a criação (depuração e testes).
   @visibleForTesting
@@ -641,6 +710,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     final jobs = [?_current, for (final q in _queues) ...q];
     _current = null;
     _disarm();
+    _respawnTimer?.cancel();
     for (final q in _queues) {
       q.clear();
     }
@@ -751,11 +821,23 @@ abstract class SupervisedChapterSource implements ChapterSource {
       ..addAll(rest.reversed);
   }
 
+  /// O próximo pedido da fila; os de capítulo indisponível (entraram na
+  /// fila antes do envenenamento) falham aqui, sem ir ao worker.
+  _Job? _takeNext() {
+    while (true) {
+      final queue = _queues.where((q) => q.isNotEmpty).firstOrNull;
+      if (queue == null) return null;
+      final job = queue.removeFirst();
+      final spine = requestSpine(job.request);
+      if (spine == null || !_poisoned.contains(spine)) return job;
+      job.fail(_unavailable(spine));
+    }
+  }
+
   void _pump() {
     if (_state != _State.running || _current != null) return;
-    final queue = _queues.where((q) => q.isNotEmpty).firstOrNull;
-    if (queue == null) return;
-    final job = queue.removeFirst();
+    final job = _takeNext();
+    if (job == null) return;
     _current = job;
     final crash = _crashNext;
     _crashNext = false;
@@ -798,7 +880,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
           _onDeath(channel);
           return;
         }
-        if (!identical(_current, job)) return;
+        if (!identical(_current, job) || !identical(_channel, channel)) {
+          return;
+        }
         _current = null;
         _disarm();
         // Sem resposta, não se sabe se o worker guardou o conjunto.
@@ -995,27 +1079,65 @@ abstract class SupervisedChapterSource implements ChapterSource {
     final inFlight = _current;
     _current = null;
     _disarm();
-    _deaths++;
     // As versões de texto e o conjunto de citações são do worker que caiu.
     _readingCache.clear();
     _workerQuoteSet = null;
-    if (_deaths >= 2) {
-      inFlight?.fail(_fatal());
-      _fail();
-      return;
+    final spine = inFlight == null ? null : requestSpine(inFlight.request);
+    var wait = Duration.zero;
+    if (inFlight != null && spine != null) {
+      // Queda atribuída: não gasta o orçamento da sessão.
+      final deaths = (_chapterDeaths[spine] ?? 0) + 1;
+      _chapterDeaths[spine] = deaths;
+      if (deaths >= kChapterDeathLimit || inFlight.retried) {
+        inFlight.fail(_unavailable(spine));
+        if (_poison(spine)) return;
+      } else {
+        // Repetido uma vez, à frente da sua fila, no worker novo.
+        inFlight.retried = true;
+        _queues[inFlight.priority.index].addFirst(inFlight);
+      }
+    } else {
+      final budget = _spendSessionDeath();
+      if (budget == null) {
+        inFlight?.fail(_fatal());
+        _fail();
+        return;
+      }
+      wait = budget;
+      inFlight?.fail(
+        WorkerFailedException(
+          'O worker caiu ao atender ${inFlight.request.runtimeType}.',
+          fatal: false,
+        ),
+      );
     }
     _report(
       DiagnosticCodes.readerWorkerRestarted,
       DiagnosticSeverity.warning,
       'O worker de capítulos caiu e foi recriado.',
     );
-    inFlight?.fail(
-      WorkerFailedException(
-        'O worker caiu ao atender ${inFlight.request.runtimeType}.',
-        fatal: false,
-      ),
-    );
     _state = _State.restarting;
+    _respawn(wait);
+  }
+
+  /// Gasta uma queda sem culpado: a espera antes da recriação, ou `null`
+  /// se o orçamento acabou.
+  Duration? _spendSessionDeath() {
+    _sessionDeaths++;
+    if (_sessionDeaths > kSessionDeathBudget) return null;
+    return _respawnWaits[_sessionDeaths - 1];
+  }
+
+  /// Recria o worker depois de [wait] (já, sem espera). Uma falha ao
+  /// recriar é queda sem culpado: tenta de novo com a espera seguinte.
+  void _respawn(Duration wait) {
+    if (wait > Duration.zero) {
+      _respawnTimer = _watchClock.timer(wait, () {
+        _respawnTimer = null;
+        if (_state == _State.restarting) _respawn(Duration.zero);
+      });
+      return;
+    }
     _spawn(_preferences, _environment).then(
       (fresh) {
         if (_state != _State.restarting) {
@@ -1028,14 +1150,34 @@ abstract class SupervisedChapterSource implements ChapterSource {
         _pump();
       },
       onError: (Object _) {
-        if (_state == _State.restarting) _fail();
+        if (_state != _State.restarting) return;
+        final next = _spendSessionDeath();
+        if (next == null) {
+          _fail();
+        } else {
+          _respawn(next);
+        }
       },
     );
   }
 
+  /// Torna [spine] indisponível na sessão; `true` se o livro ficou tóxico
+  /// (o leitor falhou).
+  bool _poison(int spine) {
+    _poisoned.add(spine);
+    if (_poisoned.length < kPoisonedChapterLimit) return false;
+    _fail();
+    return true;
+  }
+
+  WorkerFailedException _unavailable(int spine) =>
+      WorkerFailedException('capítulo $spine indisponível', fatal: false);
+
   void _fail() {
     _state = _State.failed;
     _disarm();
+    _respawnTimer?.cancel();
+    _respawnTimer = null;
     _report(
       DiagnosticCodes.readerWorkerFailed,
       DiagnosticSeverity.error,

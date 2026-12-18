@@ -27,6 +27,7 @@ import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'fake_frame_driver.dart';
 import 'memory_probe.dart' show TrackingMeasurer;
 import 'reader_fixture.dart';
+import 'worker_faults.dart';
 
 /// Pool de hifenização síncrono (sem isolate: os testes rodam em zonas
 /// falsas).
@@ -109,6 +110,7 @@ final class ControllerHarness {
       book,
       preferences: preferences,
       environment: environment,
+      respawnWaits: kNoRespawnWaits,
     );
     inners.add(inner);
     if (raw) return inner;

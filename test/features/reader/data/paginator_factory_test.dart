@@ -17,6 +17,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
 import '../../../support/reader_fixture.dart';
+import '../../../support/worker_faults.dart';
 
 const LayoutConfig _config = LayoutConfig(
   viewportWidth: 448,
@@ -28,6 +29,7 @@ Future<InProcessChapterSource> _open(EpubBook book) =>
       book,
       preferences: ReaderPreferences.none,
       environment: kLayoutTestEnvironment,
+      respawnWaits: kNoRespawnWaits,
     );
 
 /// Pool que monta no isolate atual (determinístico nos testes).
@@ -139,7 +141,7 @@ void main() {
       expect(a.colors, isNotNull);
     });
 
-    test('worker que morre duas vezes: a falha fatal vai ao onFatal uma '
+    test('worker que esgota o orçamento: a falha fatal vai ao onFatal uma '
         'vez e é relançada', () async {
       await open();
       final fatal = <WorkerFailedException>[];
@@ -150,17 +152,14 @@ void main() {
         priorityOf: (_) => ChapterPriority.background,
         onFatal: fatal.add,
       );
+      // Queda durante o pedido: repetido no worker recriado.
       inner.crashForTest(duringRequest: true);
-      await expectLater(
-        provider(0),
-        throwsA(
-          isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', false),
-        ),
-      );
+      await provider(0);
       expect(fatal, isEmpty);
-      // O worker recriado atende.
       await provider(1);
-      inner.crashForTest(duringRequest: true);
+      await spendBlamelessBudget(inner, pumpEventQueue);
+      expect(fatal, isEmpty);
+      crashBlamelessNext(inner);
       await expectLater(
         provider(3),
         throwsA(

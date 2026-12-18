@@ -289,6 +289,15 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     return source;
   }
 
+  /// Gasta as [kSessionDeathBudget] quedas sem culpado da sessão (ociosas,
+  /// cada uma esperando a recriação): a próxima sem culpado é fatal.
+  Future<void> spendIdleBudget() async {
+    for (var i = 0; i < kSessionDeathBudget; i++) {
+      crash(source, false);
+      await source.languages(0);
+    }
+  }
+
   setUp(() async {
     book = await contractBook();
   });
@@ -564,17 +573,14 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     expect(order, ['c1-0', 'c4', 'p0', 'c1-1', 'c1-2']);
   });
 
-  test('queda durante um pedido: ele falha fatal: false, o seguinte '
-      'funciona, 1 reader.workerRestarted; a segunda queda é fatal', () async {
+  test('queda durante um pedido: ele é repetido e entregue, 1 '
+      'reader.workerRestarted; a 2ª queda do mesmo capítulo o deixa '
+      'indisponível e o leitor segue', () async {
     await start();
     final first = await source.chapter(0);
     crash(source, true);
-    await expectLater(
-      source.chapter(1),
-      throwsA(
-        isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', false),
-      ),
-    );
+    final repeated = await source.chapter(1);
+    expect(repeated.document.path, readerChapterPath(1));
     final after = await source.chapter(2);
     expect(after.document.path, readerChapterPath(2));
     // Época nova mesmo depois de recriar o worker.
@@ -586,7 +592,41 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     // A paleta de uma época anterior à queda continua atendida.
     expect(await source.colors(0, first.styleEpoch), first.colors);
 
+    // 2ª queda atribuída ao capítulo 1 (outro tipo de pedido): indisponível.
     crash(source, true);
+    await expectLater(
+      source.summary(1),
+      throwsA(
+        isA<WorkerFailedException>()
+            .having((e) => e.fatal, 'fatal', false)
+            .having((e) => e.message, 'message', 'capítulo 1 indisponível'),
+      ),
+    );
+    expect((await source.chapter(3)).document.path, readerChapterPath(3));
+    expect(
+      diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerFailed),
+      isEmpty,
+    );
+    expect(
+      diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerRestarted),
+      hasLength(2),
+    );
+  });
+
+  test('5 quedas sem culpado: a 5ª é fatal, pendentes e futuros falham '
+      'fatal e colors dá a exceção do estado', () async {
+    await start();
+    final first = await source.chapter(0);
+    for (var i = 0; i < 4; i++) {
+      crash(source, false);
+      // Espera a recriação: o pedido vai ao worker novo.
+      await source.languages(0);
+    }
+    expect(
+      diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerFailed),
+      isEmpty,
+    );
+    crash(source, false);
     final pending = [source.chapter(3), source.summary(4)];
     for (final f in pending) {
       await expectLater(
@@ -596,17 +636,10 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         ),
       );
     }
-    await expectLater(
-      source.chapter(0),
-      throwsA(
-        isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', true),
-      ),
-    );
     expect(
       diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerFailed),
       hasLength(1),
     );
-    // Depois da falha, `colors` também dá a `GalleyException` do estado.
     await expectLater(
       source.colors(0, first.styleEpoch),
       throwsA(
@@ -615,7 +648,7 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     );
     expect(
       diagnostics.where((d) => d.code == DiagnosticCodes.readerWorkerRestarted),
-      hasLength(1),
+      hasLength(4),
     );
   });
 
@@ -1035,19 +1068,21 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
-    test('queda durante o SearchRequest do spine 1: ele sai vazio e a '
-        'emissão segue [0, 1, 2]', () async {
+    test('queda durante o SearchRequest do spine 0: ele é repetido, com o '
+        'casamento, e a emissão segue [0, 1, 2]', () async {
       final b = await searchBook();
       try {
         await start(from: b);
+        final sends = <int>[];
         sup().onSendForTest = (request) {
-          if (request is SearchRequest && request.spine == 0) {
-            sup().crashForTest(duringRequest: true);
-          }
+          if (request is SearchRequest) sends.add(request.spine);
         };
+        // O worker cai ao receber o 1º pedido da busca (o do spine 0).
+        sup().crashForTest(duringRequest: true);
         final results = await all('acao');
         expect(results.map((r) => r.spine), [0, 1, 2]);
         expect(results.map((r) => r.matches.length), [1, 0, 1]);
+        expect(sends, [0, 0, 1, 2]);
         expect(
           diagnostics.where(
             (d) => d.code == DiagnosticCodes.readerWorkerRestarted,
@@ -1059,13 +1094,21 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
-    test('queda fatal durante a busca: addError e fecha', () async {
+    test('queda fatal durante a busca (5ª sem culpado): addError e '
+        'fecha', () async {
       final b = await searchBook(chapters: 5);
       try {
         await start(from: b);
-        var sends = 0;
+        await spendIdleBudget();
+        var armed = false;
         sup().onSendForTest = (request) {
-          if (request is SearchRequest && sends++ < 2) {
+          if (request is SearchRequest && !armed) {
+            armed = true;
+            // O próximo enviado é o restyle (target, à frente da busca):
+            // a queda nele não tem culpado e é a 5ª.
+            source
+                .restyle(ReaderPreferences.none, kLayoutTestEnvironment)
+                .ignore();
             sup().crashForTest(duringRequest: true);
           }
         };
@@ -1647,15 +1690,14 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         }).toList();
         final got = {for (final r in results) r.spine: r};
         expect(got.keys.toSet(), {0, 1, 2, 3, 4});
-        // O pedido em que o worker caiu sai com nulls.
-        final first = sends.whereType<QuoteRequest>().first.spine;
-        expect(got[first]!.matches, [null, null]);
-        for (final s in got.keys.where((s) => s != first)) {
+        // O pedido em que o worker caiu é repetido e casa também.
+        for (final s in got.keys) {
           expect(got[s]!.matches, everyElement(isNotNull), reason: '$s');
         }
         final quotes = sends.whereType<QuoteRequest>().toList();
-        expect(quotes, hasLength(5));
-        // Registro no worker que caiu e de novo no recriado.
+        expect(quotes, hasLength(6));
+        // Registro no worker que caiu e de novo no recriado, pelo repetido.
+        expect(quotes[1].spine, quotes[0].spine);
         expect(quotes[0].queries, hasLength(2));
         expect(quotes[1].queries, hasLength(2));
         expect(quotes.skip(2).map((r) => r.queries), everyElement(isNull));
@@ -1689,19 +1731,20 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
           for (var s = 0; s < 6; s++) s: shared,
         }).toList();
         final quotes = sends.whereType<QuoteRequest>().toList();
-        expect(quotes, hasLength(6));
+        expect(quotes, hasLength(7));
         expect(quotes.map((r) => r.queries != null), [
           true,
           false,
           false, // o worker cai ao receber este
-          true, // worker novo: registra de novo
+          true, // worker novo: o repetido registra de novo
+          false,
           false,
           false,
         ]);
+        expect(quotes[3].spine, quotes[2].spine);
         final got = {for (final r in results) r.spine: r};
-        final lost = quotes[2].spine;
-        expect(got[lost]!.matches, [null]);
-        for (final s in got.keys.where((s) => s != lost)) {
+        expect(got.keys.toSet(), {0, 1, 2, 3, 4, 5});
+        for (final s in got.keys) {
           expect(got[s]!.matches.single, isNotNull, reason: '$s');
         }
       } finally {
@@ -1937,8 +1980,8 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       }
     });
 
-    test('queda durante o QuoteRequest do spine 1: ele sai com nulls e os '
-        'outros chegam', () async {
+    test('queda durante o QuoteRequest do spine 1: ele é repetido e casa, e '
+        'os outros chegam', () async {
       final b = await quoteBook();
       try {
         await start(from: b);
@@ -1955,7 +1998,8 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         }).toList();
         final bySpine = {for (final r in results) r.spine: r};
         expect(bySpine.keys.toSet(), {0, 1, 2});
-        expect(bySpine[1]!.matches, [null, null]);
+        expect(bySpine[1]!.matches, everyElement(isNotNull));
+        expect(bySpine[1]!.matches, hasLength(2));
         expect(bySpine[0]!.matches.single, isNotNull);
         expect(bySpine[2]!.matches.single, isNotNull);
         expect(
@@ -1970,7 +2014,7 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     });
 
     test('o lote copia as consultas na chamada: mudar o mapa depois não '
-        'muda os resultados, nem o de reserva de uma queda', () async {
+        'muda os resultados, nem os do pedido repetido de uma queda', () async {
       final b = await quoteBook();
       try {
         await start(from: b);
@@ -1991,7 +2035,9 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         final results = await batch;
         final got = {for (final r in results) r.spine: r};
         expect(got.keys.toSet(), {0, 1, 2});
-        expect(got[1]!.matches, [null, null]);
+        // O repetido usa as 2 consultas copiadas, não as 3 de agora.
+        expect(got[1]!.matches, hasLength(2));
+        expect(got[1]!.matches, everyElement(isNotNull));
         expect(got[2]!.matches.single, isNotNull);
       } finally {
         await b.close();
@@ -2044,13 +2090,20 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
       expect(events, [isA<BookClosedException>()]);
     });
 
-    test('queda fatal durante o lote: addError e fecha', () async {
+    test('queda fatal durante o lote (5ª sem culpado): addError e '
+        'fecha', () async {
       final b = await quoteBook(chapters: 5);
       try {
         await start(from: b);
-        var sends = 0;
+        await spendIdleBudget();
+        var armed = false;
         sup().onSendForTest = (request) {
-          if (request is QuoteRequest && sends++ < 2) {
+          if (request is QuoteRequest && !armed) {
+            armed = true;
+            // O próximo enviado é o restyle (target, à frente do lote).
+            source
+                .restyle(ReaderPreferences.none, kLayoutTestEnvironment)
+                .ignore();
             sup().crashForTest(duringRequest: true);
           }
         };

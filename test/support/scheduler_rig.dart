@@ -22,6 +22,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'fake_frame_driver.dart';
 import 'layout_fixture.dart' show kLayoutTestEnvironment;
 import 'reader_fixture.dart';
+import 'worker_faults.dart';
 
 /// Folha dos livros do agendador: sem margens. Com margem positiva no
 /// `body`, abrir o layout de um capítulo mede as larguras intrínsecas do
@@ -78,6 +79,7 @@ final class Rig {
       book,
       preferences: ReaderPreferences.none,
       environment: kLayoutTestEnvironment,
+      respawnWaits: kNoRespawnWaits,
     );
     final rig = Rig._(book, inner, ProbeChapterSource(inner), config);
     rig.paginator = buildPaginator(

@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
@@ -20,14 +21,21 @@ final class FaultPlan {
   final Map<int, int> _hangs = {};
   final Map<int, int> _crashes = {};
   final Map<int, Duration> _slow = {};
+  final Map<int, int> _stalls = {};
+  final Map<int, Duration> _stallFor = {};
   int _hangsWithoutChapter = 0;
+  int _spawnFailures = 0;
 
-  /// Encarnações criadas (a primeira inclusa).
+  /// As preferências com que cada encarnação nasceu, em ordem.
+  final List<ReaderPreferences> spawnPreferences = [];
+
+  /// Tentativas de criar uma encarnação (a primeira inclusa, as que
+  /// falham também).
   int get spawns => _spawns;
   int _spawns = 0;
 
-  /// Para cada recriação, o tempo do relógio manual entre a morte da
-  /// encarnação anterior e a criação da nova.
+  /// Para cada tentativa de recriação, o tempo do relógio manual entre a
+  /// última morte e a tentativa.
   final List<Duration> spawnWaits = [];
 
   Duration? _lastDeath;
@@ -40,6 +48,17 @@ final class FaultPlan {
   /// respondem.
   void hangWithoutChapter({int times = 1 << 30}) =>
       _hangsWithoutChapter = times;
+
+  /// Os próximos [times] pedidos de [spine] calculam a resposta e só a
+  /// entregam quando o relógio manual anda [d], **mesmo que a encarnação
+  /// tenha sido morta** nesse meio-tempo (resposta já a caminho).
+  void stallOn(int spine, Duration d, {int times = 1}) {
+    _stalls[spine] = times;
+    _stallFor[spine] = d;
+  }
+
+  /// As próximas [times] tentativas de recriar o worker falham.
+  void failSpawns(int times) => _spawnFailures = times;
 
   /// Os próximos [times] pedidos de [spine] derrubam o worker ao chegar.
   void crashOn(int spine, {required int times}) => _crashes[spine] = times;
@@ -96,6 +115,11 @@ final class FaultChapterSource extends SupervisedChapterSource {
         plan.spawnWaits.add(clock.now - last);
       }
       plan._spawns++;
+      if (plan._spawnFailures > 0) {
+        plan._spawnFailures--;
+        throw WorkerFailedException('recriação recusada pelo plano');
+      }
+      plan.spawnPreferences.add(p);
       return _FaultChannel(
         await ChapterWorkerCore.forBook(book, preferences: p, environment: e),
         plan,
@@ -146,6 +170,13 @@ final class _FaultChannel implements WorkerChannel {
     if (hangs) {
       // Travado: nunca responde (o `kill` abandona este `Future`).
       return Completer<WorkerReply>().future;
+    }
+    if (_plan._take(_plan._stalls, spine)) {
+      final reply = await _core.execute(request);
+      final waited = Completer<void>();
+      _clock.timer(_plan._stallFor[spine]!, waited.complete);
+      await waited.future;
+      return reply;
     }
     final slow = spine == null ? null : _plan._slow[spine];
     if (slow != null) {

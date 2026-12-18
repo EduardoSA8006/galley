@@ -23,6 +23,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
+import '../../../support/worker_faults.dart';
 
 const double _w = 448;
 const double _h = 624;
@@ -812,10 +813,7 @@ void main() {
       final h = ControllerHarness();
       addTearDown(h.close);
       await h.openReady(book);
-      h.inners.single.crashForTest();
-      await h.settle();
-      h.inners.single.crashForTest();
-      await h.settle();
+      await crashUntilFailed(h.inners.single, h.settle);
       await h.drain();
       expect(h.state.status, isA<ReaderFailed>());
       final antes = h.events.length;

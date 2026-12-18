@@ -30,6 +30,7 @@ import '../../../support/controller_harness.dart';
 import '../../../support/memory_probe.dart' show TrackingMeasurer;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
+import '../../../support/worker_faults.dart';
 
 const ReaderTheme _dark = ReaderTheme(
   background: 0xFF000000,
@@ -153,7 +154,8 @@ void main() {
       expect((status as ReaderFailed).error, same(error));
     });
 
-    test('worker que cai duas vezes → ReaderFailed e 1 workerFailed', () async {
+    test('worker que cai até esgotar o orçamento → ReaderFailed e 1 '
+        'workerFailed', () async {
       final book = await _book(chapters: 6);
       final h = _harness();
       await h.openReady(book);
@@ -164,8 +166,10 @@ void main() {
         h.diagnostics(DiagnosticCodes.readerWorkerRestarted),
         hasLength(1),
       );
-      inner.crashForTest();
-      await h.settle();
+      // Uma queda só não derruba o leitor (antes da A2, a 2ª derrubava).
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      await crashUntilFailed(inner, h.settle);
       await h.drain();
       final status = h.state.status;
       expect(status, isA<ReaderFailed>());

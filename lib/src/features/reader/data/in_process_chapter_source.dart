@@ -35,6 +35,7 @@ final class InProcessChapterSource extends SupervisedChapterSource {
     required super.clock,
     required super.deadlines,
     required super.debugBuild,
+    required super.respawnWaits,
   });
 
   /// Abre a fonte sobre [book] com [preferences] e [environment]. O
@@ -47,6 +48,7 @@ final class InProcessChapterSource extends SupervisedChapterSource {
     @visibleForTesting SupervisorClock clock = const SystemSupervisorClock(),
     @visibleForTesting WatchdogDeadlines deadlines = const WatchdogDeadlines(),
     @visibleForTesting bool? debugBuild,
+    @visibleForTesting List<Duration> respawnWaits = kRespawnWaits,
   }) async {
     Future<WorkerChannel> spawn(
       ReaderPreferences p,
@@ -65,6 +67,7 @@ final class InProcessChapterSource extends SupervisedChapterSource {
       clock: clock,
       deadlines: deadlines,
       debugBuild: debugBuild,
+      respawnWaits: respawnWaits,
     );
   }
 }

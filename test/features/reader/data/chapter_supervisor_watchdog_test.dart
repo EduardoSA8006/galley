@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
+import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/data/worker_watchdog.dart';
@@ -151,12 +155,10 @@ void main() {
     });
 
     test('trava 1×: prazo estoura, reader.workerTimedOut com capítulo e '
-        'tipo, worker recriado', () async {
+        'tipo, worker recriado e o pedido repetido entregue', () async {
       await open();
       plan.hangOn(1, times: 1);
       final f = src.chapter(1);
-      // A entrega do repetido é da Task A2; aqui só a queda importa.
-      f.ignore();
       await pumpEventQueue();
       expect(clock.pending, 1);
       // 20 KiB → ~15,08 s: antes disso, nada.
@@ -169,10 +171,8 @@ void main() {
       expect(codes(), contains(DiagnosticCodes.readerWorkerRestarted));
       expect(plan.spawns, 2);
       expect(plan.spawnWaits, [Duration.zero]);
-      // O worker novo atende.
-      final next = src.chapter(2);
-      await pumpEventQueue();
-      expect(await next, isNotNull);
+      expect(await f, isA<ChapterInput>());
+      expect(src.debugPoisoned, isEmpty);
       expect(clock.pending, 0);
     });
 
@@ -199,7 +199,9 @@ void main() {
         chapterTimeout(0),
       );
       expect(plan.spawns, 2);
-      await expectLater(small, throwsA(isA<WorkerFailedException>()));
+      // O repetido também é lento: 2ª queda, capítulo indisponível.
+      await clock.advanceAsync(const Duration(seconds: 16));
+      await expectLater(small, throwsA(unavailable(0)));
     });
 
     test('a espera na fila não conta: o 2º pedido enviado aos 14 s ganha '
@@ -209,7 +211,7 @@ void main() {
         ..slowOn(0, const Duration(seconds: 14))
         ..hangOn(1, times: 1);
       final first = src.chapter(0);
-      final second = src.chapter(1)..ignore();
+      final second = src.chapter(1);
       await pumpEventQueue();
       await clock.advanceAsync(const Duration(seconds: 14));
       expect(await first, isNotNull);
@@ -221,7 +223,7 @@ void main() {
         diag(DiagnosticCodes.readerWorkerTimedOut).message,
         chapterTimeout(1),
       );
-      await expectLater(second, throwsA(isA<WorkerFailedException>()));
+      expect(await second, isA<ChapterInput>());
     });
 
     test('debugBuild: o prazo vale ×4 (20 KiB: ~60,31 s)', () async {
@@ -242,7 +244,7 @@ void main() {
     });
 
     test('pedido sem capítulo travado: prazo de 15 s, mensagem sem '
-        'capítulo', () async {
+        'capítulo; falha não fatal, sem culpado', () async {
       // Capítulos enormes: o prazo do restyle não depende deles.
       await open(chapterBytes: const [100 << 20, 100 << 20, 100 << 20]);
       plan.hangWithoutChapter(times: 1);
@@ -260,47 +262,41 @@ void main() {
         'derrubado.',
       );
       expect(plan.spawns, 2);
-      await expectLater(f, throwsA(isA<WorkerFailedException>()));
+      await expectLater(f, throwsA(nonFatal));
+      expect(src.debugPoisoned, isEmpty);
     });
 
-    test('2º prazo estourado: falha fatal, fila rejeitada, nenhum timer '
-        'vivo', () async {
+    test('5 prazos estourados sem culpado: falha fatal, fila rejeitada, '
+        'nenhum timer vivo', () async {
       // Guarda: o `_onDeath` já desarma antes do `_fail`; o `_disarm` do
       // `_fail` é a segunda linha de defesa (recriação que falha).
       await open();
-      plan.hangOn(0, times: 2);
-      src.chapter(0).ignore();
-      await pumpEventQueue();
-      await clock.advanceAsync(const Duration(seconds: 16));
-      expect(plan.spawns, 2);
-      final again = src.chapter(0)..ignore();
+      plan.hangWithoutChapter();
+      for (var i = 0; i < 4; i++) {
+        src.restyle(ReaderPreferences.none, kLayoutTestEnvironment).ignore();
+        await pumpEventQueue();
+        await clock.advanceAsync(const Duration(seconds: 18));
+      }
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      final again = src.restyle(ReaderPreferences.none, kLayoutTestEnvironment)
+        ..ignore();
       final queued = src.chapter(1)..ignore();
       await pumpEventQueue();
       expect(clock.pending, 1);
       await clock.advanceAsync(const Duration(seconds: 16));
       expect(
         codes().where((c) => c == DiagnosticCodes.readerWorkerTimedOut),
-        hasLength(2),
+        hasLength(5),
       );
       expect(codes(), contains(DiagnosticCodes.readerWorkerFailed));
       expect(clock.pending, 0);
-      await expectLater(
-        again,
-        throwsA(
-          isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', isTrue),
-        ),
-      );
-      await expectLater(
-        queued,
-        throwsA(
-          isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', isTrue),
-        ),
-      );
+      await expectLater(again, throwsA(fatal));
+      await expectLater(queued, throwsA(fatal));
       // Nada mais vence depois da falha.
       final before = diags.length;
       await clock.advanceAsync(const Duration(minutes: 10));
       expect(diags, hasLength(before));
-      expect(plan.spawns, 2);
+      expect(plan.spawns, 5);
     });
 
     test('sem pedido em voo, nenhum timer armado', () async {
@@ -321,7 +317,7 @@ void main() {
     test('queda durante o pedido desarma o prazo', () async {
       await open();
       plan.crashOn(0, times: 1);
-      await expectLater(src.chapter(0), throwsA(anything));
+      expect(await src.chapter(0), isA<ChapterInput>());
       await pumpEventQueue();
       expect(clock.pending, 0);
       expect(codes(), contains(DiagnosticCodes.readerWorkerRestarted));
@@ -351,8 +347,294 @@ void main() {
     });
   });
 
+  group('quedas por capítulo e orçamento da sessão', () {
+    late FaultPlan plan;
+    late ManualSupervisorClock clock;
+    late FaultChapterSource src;
+    late List<Diagnostic> diags;
+
+    List<String> codes() => [for (final d in diags) d.code];
+    int count(String code) => codes().where((c) => c == code).length;
+
+    Future<void> open({int chapters = 3}) async {
+      plan = FaultPlan();
+      clock = ManualSupervisorClock();
+      final book = await readerBook(chapters: chapters, linesPerChapter: 5);
+      src = await FaultChapterSource.open(
+        book,
+        plan,
+        clock,
+        chapterBytes: List.filled(chapters, 20 << 10),
+      );
+      diags = [];
+      src.diagnostics.listen(diags.add);
+      addTearDown(src.dispose);
+    }
+
+    test('constantes', () {
+      expect(kChapterDeathLimit, 2);
+      expect(kSessionDeathBudget, 4);
+      expect(kRespawnWaits, const [
+        Duration.zero,
+        Duration(milliseconds: 250),
+        Duration(seconds: 1),
+        Duration(seconds: 2),
+      ]);
+      expect(kPoisonedChapterLimit, 12);
+    });
+
+    test('trava 1× e responde: pedido repetido entregue, capítulo não '
+        'envenenado', () async {
+      await open();
+      plan.hangOn(1, times: 1);
+      final f = src.chapter(1);
+      await pumpEventQueue();
+      await clock.advanceAsync(const Duration(seconds: 16));
+      expect(await f, isA<ChapterInput>());
+      expect(src.debugPoisoned, isEmpty);
+      expect(src.isUnavailable(1), isFalse);
+    });
+
+    test('trava 2×: capítulo 1 indisponível (fatal: false), capítulo 2 '
+        'entregue, sem workerFailed', () async {
+      await open();
+      plan.hangOn(1, times: 2);
+      final f1 = src.chapter(1);
+      final f2 = src.chapter(2);
+      final f1Failed = expectLater(f1, throwsA(unavailable(1)));
+      await pumpEventQueue();
+      await clock.advanceAsync(const Duration(seconds: 16));
+      await clock.advanceAsync(const Duration(seconds: 16));
+      await f1Failed;
+      expect(await f2, isA<ChapterInput>());
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      expect(src.debugPoisoned, {1});
+      expect(src.isUnavailable(1), isTrue);
+      expect(count(DiagnosticCodes.readerWorkerRestarted), 2);
+    });
+
+    test('cai 1×: o pedido é repetido e entregue', () async {
+      await open();
+      plan.crashOn(1, times: 1);
+      final f = src.chapter(1);
+      expect(await f, isA<ChapterInput>());
+      expect(plan.spawns, 2);
+      expect(src.debugPoisoned, isEmpty);
+      expect(count(DiagnosticCodes.readerWorkerRestarted), 1);
+    });
+
+    test('cai 2× (reading e depois chapter do mesmo capítulo): envenenado; '
+        'o resto segue', () async {
+      await open();
+      plan.crashOn(1, times: 1);
+      expect((await src.reading(1)).spine, 1);
+      expect(src.debugPoisoned, isEmpty);
+      plan.crashOn(1, times: 1);
+      await expectLater(src.chapter(1), throwsA(unavailable(1)));
+      expect(src.debugPoisoned, {1});
+      expect(await src.chapter(2), isA<ChapterInput>());
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+    });
+
+    test('2 quedas em capítulos distintos e 2 ociosas ≠ fatal', () async {
+      await open();
+      plan
+        ..crashOn(0, times: 1)
+        ..crashOn(1, times: 1);
+      expect(await src.chapter(0), isA<ChapterInput>());
+      expect(await src.chapter(1), isA<ChapterInput>());
+      for (var i = 0; i < 2; i++) {
+        src.crashForTest();
+        await clock.advanceAsync(const Duration(seconds: 2));
+      }
+      expect(await src.chapter(2), isA<ChapterInput>());
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      expect(src.debugPoisoned, isEmpty);
+      expect(count(DiagnosticCodes.readerWorkerRestarted), 4);
+    });
+
+    test('5 quedas ociosas = fatal; esperas 0/250 ms/1 s/2 s entre '
+        'spawns', () async {
+      await open();
+      for (var i = 0; i < 5; i++) {
+        src.crashForTest();
+        await clock.advanceAsync(const Duration(seconds: 2));
+      }
+      expect(plan.spawnWaits, kRespawnWaits);
+      expect(codes(), contains(DiagnosticCodes.readerWorkerFailed));
+      await expectLater(src.chapter(0), throwsA(fatal));
+    });
+
+    test('a recriação só sai depois da espera', () async {
+      await open();
+      src.crashForTest();
+      await pumpEventQueue();
+      expect(plan.spawns, 2);
+      src.crashForTest();
+      await clock.advanceAsync(const Duration(milliseconds: 249));
+      expect(plan.spawns, 2);
+      // Pedido feito durante a espera: vai ao worker novo.
+      final f = src.chapter(0);
+      await clock.advanceAsync(const Duration(milliseconds: 1));
+      expect(plan.spawns, 3);
+      expect(await f, isA<ChapterInput>());
+    });
+
+    test('falha ao recriar gasta o orçamento da sessão, não fatal na '
+        '1ª', () async {
+      await open();
+      plan.failSpawns(1);
+      src.crashForTest();
+      await pumpEventQueue();
+      expect(plan.spawns, 2);
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      final f = src.chapter(0);
+      await clock.advanceAsync(const Duration(milliseconds: 250));
+      expect(plan.spawns, 3);
+      expect(plan.spawnWaits, const [
+        Duration.zero,
+        Duration(milliseconds: 250),
+      ]);
+      expect(await f, isA<ChapterInput>());
+      // Orçamento: a queda e a falha ao recriar gastaram 2 de 4.
+      for (var i = 0; i < 2; i++) {
+        src.crashForTest();
+        await clock.advanceAsync(const Duration(seconds: 2));
+      }
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      src.crashForTest();
+      await pumpEventQueue();
+      expect(codes(), contains(DiagnosticCodes.readerWorkerFailed));
+    });
+
+    test('falhas seguidas ao recriar: a 5ª sem culpado é fatal', () async {
+      await open();
+      plan.failSpawns(100);
+      src.crashForTest();
+      final f = src.chapter(0)..ignore();
+      await clock.advanceAsync(const Duration(seconds: 10));
+      expect(codes(), contains(DiagnosticCodes.readerWorkerFailed));
+      await expectLater(f, throwsA(fatal));
+      // 1 queda + 4 falhas ao recriar = 5 quedas sem culpado.
+      expect(plan.spawns, 5);
+    });
+
+    test('12º capítulo envenenado → reader.workerFailed', () async {
+      await open(chapters: 13);
+      for (var i = 0; i < 12; i++) {
+        plan.crashOn(i, times: 2);
+      }
+      for (var i = 0; i < 11; i++) {
+        await expectLater(src.chapter(i), throwsA(unavailable(i)));
+      }
+      expect(src.debugPoisoned, hasLength(11));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      expect(await src.chapter(12), isA<ChapterInput>());
+      await expectLater(src.chapter(11), throwsA(anything));
+      expect(src.debugPoisoned, hasLength(12));
+      expect(count(DiagnosticCodes.readerWorkerFailed), 1);
+      await expectLater(src.chapter(12), throwsA(fatal));
+    });
+
+    test('quedas atribuídas não gastam o orçamento: 3 capítulos envenenados '
+        '+ 4 ociosas ≠ fatal', () async {
+      await open(chapters: 5);
+      for (var i = 0; i < 3; i++) {
+        plan.crashOn(i, times: 2);
+        await expectLater(src.chapter(i), throwsA(unavailable(i)));
+      }
+      for (var i = 0; i < 4; i++) {
+        src.crashForTest();
+        await clock.advanceAsync(const Duration(seconds: 2));
+      }
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      expect(await src.chapter(4), isA<ChapterInput>());
+      expect(src.debugPoisoned, {0, 1, 2});
+    });
+
+    test(
+      'pedido de capítulo envenenado já na fila não vai ao worker',
+      () async {
+        await open();
+        final sent = <WorkerRequest>[];
+        src.onSendForTest = sent.add;
+        plan.hangOn(1, times: 2);
+        final first = src.chapter(1)..ignore();
+        // Na fila atrás do travado: do mesmo capítulo e de outro.
+        final queued = src.summary(1)..ignore();
+        final other = src.summary(2);
+        await pumpEventQueue();
+        await clock.advanceAsync(const Duration(seconds: 16));
+        await clock.advanceAsync(const Duration(seconds: 16));
+        await expectLater(first, throwsA(unavailable(1)));
+        await expectLater(queued, throwsA(unavailable(1)));
+        expect(await other, isNotNull);
+        expect(
+          [for (final r in sent) '${r.runtimeType}:${requestSpine(r)}'],
+          ['ChapterRequest:1', 'ChapterRequest:1', 'SummaryRequest:2'],
+        );
+      },
+    );
+
+    test('resposta tardia da encarnação morta é descartada; o repetido '
+        'entregue 1×', () async {
+      await open();
+      final readings = <int>[];
+      src.readings.listen((r) => readings.add(r.spine));
+      plan.stallOn(1, const Duration(seconds: 30));
+      final f = src.chapter(1);
+      var completions = 0;
+      unawaited(f.then((_) => completions++));
+      await pumpEventQueue();
+      // O prazo (~15,08 s) mata a encarnação; o repetido sai no worker
+      // novo; a resposta velha chega aos 30 s e é descartada.
+      await clock.advanceAsync(const Duration(seconds: 16));
+      expect(await f, isA<ChapterInput>());
+      await clock.advanceAsync(const Duration(seconds: 30));
+      expect(completions, 1);
+      expect(readings, [1]);
+      expect(count(DiagnosticCodes.readerWorkerTimedOut), 1);
+      expect(src.debugPoisoned, isEmpty);
+      // O worker novo segue atendendo.
+      expect(await src.chapter(2), isA<ChapterInput>());
+    });
+
+    test('restyle e espera de recriação: envenenado segue envenenado; '
+        'pedidos da espera no worker novo com as preferências do último '
+        'restyle', () async {
+      await open();
+      plan.crashOn(1, times: 2);
+      await expectLater(src.chapter(1), throwsA(unavailable(1)));
+      const dark = ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFFFFFFF,
+            link: 0xFF00FF00,
+          ),
+        ),
+      );
+      await src.restyle(dark, kLayoutTestEnvironment);
+      expect(src.debugPoisoned, {1});
+      // 1ª ociosa: recria já; 2ª: espera 250 ms.
+      src.crashForTest();
+      await pumpEventQueue();
+      src.crashForTest();
+      final poisoned = src.chapter(1);
+      final waiting = src.chapter(2);
+      final poisonedFailed = expectLater(poisoned, throwsA(unavailable(1)));
+      await clock.advanceAsync(const Duration(milliseconds: 250));
+      await poisonedFailed;
+      expect(await waiting, isA<ChapterInput>());
+      expect(src.debugPoisoned, {1});
+      // As encarnações recriadas depois do restyle nascem com `dark`.
+      expect(plan.spawnPreferences.last, dark);
+      expect(plan.spawnPreferences, hasLength(plan.spawns));
+    });
+  });
+
   test('InProcessChapterSource: o prazo estourado mata o canal (kill), a '
-      'resposta tardia some e a queda é tratada uma vez', () async {
+      'resposta tardia some e cada queda é tratada uma vez', () async {
     final clock = ManualSupervisorClock();
     final book = await readerBook(chapters: 3, linesPerChapter: 5);
     // Prazo zero: vence no primeiro avanço, antes de o núcleo responder.
@@ -372,29 +654,37 @@ void main() {
     addTearDown(src.dispose);
     final diags = <Diagnostic>[];
     src.diagnostics.listen(diags.add);
-    final f = src.chapter(0);
-    final failed = expectLater(
-      f,
-      throwsA(
-        isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', isFalse),
-      ),
-    );
-    await clock.advanceAsync(const Duration(milliseconds: 1));
-    await failed;
-    // Espera o núcleo morto terminar o que fazia: a resposta não sai.
+    final f = src.chapter(0)..ignore();
+    clock.fireDueNow();
+    // O repetido no worker novo: o prazo zero vence de novo ou não,
+    // conforme o núcleo responda antes.
     await pumpEventQueue(times: 100);
-    expect(
-      [for (final d in diags) d.code],
-      [
-        DiagnosticCodes.readerWorkerTimedOut,
-        DiagnosticCodes.readerWorkerRestarted,
-      ],
-    );
+    clock.fireDueNow();
+    await pumpEventQueue(times: 100);
+    final codes = [for (final d in diags) d.code];
+    expect(codes.take(2), [
+      DiagnosticCodes.readerWorkerTimedOut,
+      DiagnosticCodes.readerWorkerRestarted,
+    ]);
     expect(
       diags.first.message,
       'O pedido ChapterRequest do capítulo 0 passou do prazo; o worker de '
       'capítulos foi derrubado.',
     );
+    // Cada prazo estourado dá exatamente uma recriação (o `kill` não
+    // chama `onDeath` de novo), e nenhuma é fatal.
+    expect(
+      codes.where((c) => c == DiagnosticCodes.readerWorkerRestarted).length,
+      codes.where((c) => c == DiagnosticCodes.readerWorkerTimedOut).length,
+    );
+    expect(codes, isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+    // O repetido ou foi entregue (o núcleo novo venceu o prazo zero) ou
+    // deixou o capítulo indisponível: nunca fatal.
+    try {
+      await f;
+    } on WorkerFailedException catch (e) {
+      expect(e.fatal, isFalse);
+    }
   });
 
   test(
@@ -411,3 +701,19 @@ void main() {
     },
   );
 }
+
+Matcher unavailable(int spine) => isA<WorkerFailedException>()
+    .having((e) => e.fatal, 'fatal', isFalse)
+    .having((e) => e.message, 'message', 'capítulo $spine indisponível');
+
+final Matcher nonFatal = isA<WorkerFailedException>().having(
+  (e) => e.fatal,
+  'fatal',
+  isFalse,
+);
+
+final Matcher fatal = isA<WorkerFailedException>().having(
+  (e) => e.fatal,
+  'fatal',
+  isTrue,
+);

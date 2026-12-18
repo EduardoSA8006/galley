@@ -10,6 +10,9 @@ import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 
 /// Um [SupervisorClock] cujo tempo anda só por [advanceAsync].
 final class ManualSupervisorClock implements SupervisorClock {
+  /// Teto de disparos num [advanceAsync].
+  static const int kMaxFires = 10000;
+
   Duration _now = Duration.zero;
   int _nextOrder = 0;
   final List<_ManualTimer> _timers = [];
@@ -27,19 +30,33 @@ final class ManualSupervisorClock implements SupervisorClock {
     return t;
   }
 
+  /// Dispara já, sem andar nem drenar eventos, os timers que vencem no
+  /// tempo atual (prazo zero): o prazo vence antes de qualquer resposta.
+  void fireDueNow() {
+    for (final t in List.of(_timers)) {
+      if (t.isActive && t.due <= _now) t.fire();
+    }
+  }
+
   /// Anda [by] de timer em timer: dispara, em ordem de vencimento (e de
   /// criação, no empate), cada timer que vence até lá, inclusive os
   /// armados durante o avanço, e drena a fila de eventos
-  /// (`pumpEventQueue`) depois de cada disparo e no fim. Assim, uma
+  /// (`pumpEventQueue`) antes de procurar cada próximo timer e no fim. Assim, uma
   /// resposta que sai de um timer chega à supervisão antes do próximo
   /// vencimento: um avanço longo vale o mesmo que vários curtos.
   ///
   /// Não há versão síncrona: disparar vários timers sem drenar entre eles
   /// deixaria o prazo vencer antes de uma resposta já pronta (falso
   /// `reader.workerTimedOut`).
+  ///
+  /// Lança [StateError] depois de [kMaxFires] disparos num avanço só (um
+  /// timer que se rearma sem fim, defeito do teste ou da supervisão).
   Future<void> advanceAsync(Duration by) async {
     final target = _now + by;
+    var fires = 0;
     while (true) {
+      // Antes de procurar: o que já está pronto pode armar timers.
+      await pumpEventQueue();
       _timers.removeWhere((t) => !t.isActive);
       _ManualTimer? next;
       for (final t in _timers) {
@@ -51,9 +68,11 @@ final class ManualSupervisorClock implements SupervisorClock {
         }
       }
       if (next == null) break;
+      if (++fires > kMaxFires) {
+        throw StateError('mais de $kMaxFires disparos num avanço só');
+      }
       _now = next.due;
       next.fire();
-      await pumpEventQueue();
     }
     _now = target;
     await pumpEventQueue();
