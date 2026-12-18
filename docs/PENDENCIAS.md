@@ -60,9 +60,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
       consome inteira (tag canônica, fechamento, CDATA) ou vira `&lt;`;
       comentário, PI e doctype terminados saem. A leitura nunca falha nem
       volta a um trecho que o preparo tratou como conteúdo. A lógica é a
-      mesma da `recovery.dart` dos capítulos, mas não a reaproveita: o
-      `document` importa o `container`, e o contrário criaria um ciclo entre
-      features; o tokenizador é o lugar de unificar.
+      mesma da `recovery.dart` dos capítulos, mas só a gramática de nomes e
+      espaços é comum (`core/xml/xml_grammar.dart`, desde
+      fix/recovery-quadratico). O resto não se reaproveita sem reestruturar:
+      o container reescreve as tags na forma canônica e tira comentários e
+      instruções; o dos capítulos só escapa `<`, apaga doctypes trocando-os
+      por espaços (as linhas dos diagnósticos valem) e trata `<script>` e
+      `<style>` como texto bruto. O tokenizador é o lugar de unificar.
     - **O tokenizador precisa passar no produto cruzado** de
       `tolerant_xml_test` (cada abertura: `<!--`, `<![CDATA[`, `<?x `,
       `<!DOCTYPE x [`, `<a b="`, `<a b='`, `</a`, dentro de cada trecho que
@@ -1507,19 +1511,24 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 
 ## SP3 — Documento
 
-- **Segurança, prioridade alta: `<?` com alvo inválido no modo tolerante dos
-  capítulos** (`lib/src/features/document/data/recovery.dart`, `_Preparer`,
-  ~linhas 543–546). Um `<?` com `?>` adiante é pulado sem conferir o alvo.
-  Com `<?!`, `<? ` ou `<?1`, o `package:xml` falha no `<?` e lê como
-  conteúdo um trecho que o preparo nunca examinou. `<?!` + `'<!--' * n` +
-  `?>` varre até o fim a cada `<!--` (n = 1k, 2k, 4k → 71, 76, 299 ms):
-  quadrático, um capítulo forjado trava a leitura. Achado na revisão do
-  fix/opf-tolerante (#91), que corrigiu o mesmo defeito no container. A
-  correção do container serve de modelo: exigir alvo com nome XML seguido
-  de espaço ou `?>` (senão `&lt;`) e, em geral, garantir que todo `<` da
-  saída abre uma unidade que a leitura consome inteira, ou vira `&lt;`
-  (inclusive os `<` dentro dos valores de uma tag que não fecha). Testar
-  com o produto cruzado e a razão de tempo de `tolerant_xml_test`.
+- **Modo tolerante dos capítulos depois de fix/recovery-quadratico** (a
+  pendência de segurança do `<?` com alvo inválido foi resolvida ali, com os
+  outros desencontros entre o `_Preparer` e o `package:xml`: nome fora da
+  gramática, espaço Unicode nas tags e no `<!DOCTYPE`, e o `>` depois do
+  `]` de um doctype, que fazia o `_Finder` voltar). Sobrou:
+  - o preparo ainda deixa o `package:xml` falhar e reler: um `<` que não
+    abre unidade completa (tag que não fecha, `</` sem `>`) só é pulado, e
+    a leitura recomeça no caractere seguinte. Hoje é linear porque cada
+    abertura que varre até o fim (comentário, CDATA, instrução, doctype)
+    sem terminador vira `&lt;`; a garantia do container (todo `<` da saída
+    abre uma unidade que a leitura consome inteira) não vale aqui, e um
+    desencontro novo de gramática volta a ser quadrático. Os testes de
+    `recovery_linear_test` (razão e produto cruzado) pegam esses casos;
+  - a instrução com alvo inválido agora vira texto pelo preparo, sem o
+    `document.markupAsText` que a falha do `package:xml` dava (a árvore é
+    a mesma);
+  - unificar com o `tolerant_xml.dart` do container no tokenizador (ver a
+    entrada do OPF tolerante).
 
 Desempenho e API:
 - `epubTypesOf` aloca uma lista a cada chamada. Devolver ids quando o SP4
