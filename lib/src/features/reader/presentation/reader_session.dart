@@ -542,8 +542,9 @@ final class ReaderSession {
   /// Um arrasto começou a puxar a vista vizinha (a seguinte se [forward];
   /// senão a anterior): se ela ainda não tem snapshot, passa a ser montada
   /// em fatias urgentes, como a vista na tela. As vizinhas são montadas no
-  /// ocioso, e com uma animação contínua no app (há sempre quadro pedido)
-  /// o ocioso não roda: sem isto, o arrasto resistiria para sempre (#53).
+  /// fundo, que anda nos quadros de uma animação contínua mas pode não ter
+  /// terminado quando o arrasto começa: com isto, o arrasto não espera por
+  /// ela (#53; reserva desde a Task 3.1).
   /// Vizinha já pronta (o caso comum): nada muda. Vale enquanto a página na
   /// tela é a de agora.
   ///
@@ -562,7 +563,7 @@ final class ReaderSession {
     return true;
   }
 
-  /// O tema vai mudar: a vizinha puxada por um arrasto volta ao ocioso
+  /// O tema vai mudar: a vizinha puxada por um arrasto volta ao fundo
   /// (não é remontada como urgente fora da tela).
   void forgetUrgedNeighbor() {
     if (_disposed || _urged == null) return;
