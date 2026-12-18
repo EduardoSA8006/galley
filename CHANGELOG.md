@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed a jump in scroll mode landing under the status bar in an edge-to-edge app without a `SafeArea` (the default on Android 15+): `goTo`, table of contents entries, search hits and speech put the target line at the very top of the reader, where a 24–48 px status bar covered it, and `position`, `resumePosition` and `PositionSettled` pointed at that hidden line. Scroll mode now reads `MediaQuery.paddingOf`: a jump lands its line just below the top inset (it was at 0 px, under a 48 px bar; now at 48 px), the reading position is the first line below it, and `showSpoken` and `showSearchHit` treat text under the top or bottom inset as off screen. An app that already wraps the reader in a `SafeArea` gets zero padding and sees no change; the paged modes still ignore the padding, as documented (#88).
+
 ## 0.2.3
 
 ### Fixed

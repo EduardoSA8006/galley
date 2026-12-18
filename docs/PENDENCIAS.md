@@ -1884,6 +1884,53 @@ Annotation, `@experimental`) feitos.
   rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
   capítulos grandes virar queixa medida.
 
+### #88
+
+Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
+`MediaQuery.paddingOf`, o topo visível é sondado abaixo dele e o
+`isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
+que ficou de fora:
+
+- **Alinhamento do alvo (0.3.0):** `goTo(..., alignment:)` e
+  `showSearchHit(..., alignment:)`, como no `Scrollable.ensureVisible`
+  (desenho e casos de borda na avaliação da issue #88). A conta já
+  está num lugar só (`scrollLanding`, usado pelo `_takeJump` da vista e
+  pelo `_scrollView` da sessão); falta o limite ao topo do capítulo, o
+  atalho "mesma faixa" de `_toward` passando pela espera da #42 e o texto
+  do contrato do `resumePosition`.
+- **Paginado e lado a lado desenham sob a barra (0.3.0, "Changed"):** a 1ª
+  linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
+  48 px a cobre (confirmado no teste "paginado (documentado)" do
+  `galley_scroll_view_test`). Hoje só documentado (`SafeArea` ou margens
+  maiores). Ideia: margens medidas a partir da borda segura, somando o
+  padding (repagina e muda quem já compensa nas margens).
+- **Recorte lateral (paisagem) em todos os modos:** o padding horizontal
+  não entra; na rolagem, também não no `isInView` (de propósito: o salto
+  não tira o texto de baixo do recorte, e cada `showSpoken` saltaria de
+  novo). Exige mudar a largura do layout, como as margens do paginado: vai
+  junto com o item acima.
+- **Começo e fim do livro na rolagem:** a margem de cima do 1º capítulo é
+  medida da borda e fica sob a barra (a rolagem não sobe além do começo; o
+  `_topAt` mantém a âncora ali, para a abertura sem lugar salvo continuar
+  em (0,0,0)). Idem a margem de baixo do último sob a barra de navegação.
+  Ideia: um recuo inicial e final na extensão, como o `SliverPadding` do
+  `ListView`, compensando a correção de deslocamento quando o padding
+  muda.
+- **Barra do app translúcida por cima do leitor:** uma barra fixa já tem
+  caminho, o `MediaQuery` (o `Scaffold` com `extendBodyBehindAppBar` soma a
+  altura dela ao `padding.top` do corpo). Uma barra que aparece e some (a
+  do exemplo) não deve ir para o padding: a sonda muda a cada troca e a
+  posição se refina (sem `PositionSettled` nem movimento). Para ela, o
+  alinhamento da 0.3.0 resolve (pousar a 1/3 tira o alvo de baixo de uma
+  barra de 56 px). Um parâmetro próprio de recuo no `GalleyReader` não vale
+  agora; só se aparecer pedido.
+- **Faixa de cima de um capítulo ainda estimado sob a barra:** um salto ao
+  começo de um capítulo põe sob o recuo o fim do anterior; se ele ainda
+  está fora do índice (`_Move.unknown`), o `_scrollView` não o espera, e a
+  faixa fica com o fundo do tema sob a barra por alguns quadros (o
+  conteúdo descoberto não pula: a âncora das correções de extensão é o
+  capítulo do topo visível). É o mesmo caso da 1ª pendência da #42.
+
 ## Landing page (2026-12-09)
 
 Itens da landing (`tool/site/landing/`, gerador em `tool/site/`) que ficaram de
