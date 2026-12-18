@@ -21,6 +21,7 @@ import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:meta/meta.dart';
@@ -36,14 +37,23 @@ final class IsolateChapterSource extends SupervisedChapterSource {
     required super.spineLength,
     required super.preferences,
     required super.environment,
+    required super.chapterBytes,
+    required super.clock,
+    required super.deadlines,
+    required super.debugBuild,
   }) : _last = channel;
 
   /// Cria o worker de [book] com [preferences] e [environment] e espera
   /// ele ficar pronto. Lança a `GalleyException` da reabertura, se houver.
+  /// O relógio, os prazos e o modo de depuração do vigia ([clock],
+  /// [deadlines], [debugBuild]) só mudam nos testes.
   static Future<IsolateChapterSource> spawn(
     EpubBook book, {
     required ReaderPreferences preferences,
     required StyleEnvironment environment,
+    @visibleForTesting SupervisorClock clock = const SystemSupervisorClock(),
+    @visibleForTesting WatchdogDeadlines deadlines = const WatchdogDeadlines(),
+    @visibleForTesting bool? debugBuild,
   }) async {
     late IsolateChapterSource source;
     Future<WorkerChannel> respawn(
@@ -55,6 +65,8 @@ final class IsolateChapterSource extends SupervisedChapterSource {
       return channel;
     }
 
+    // Antes do isolate: o livro do chamador está aberto agora.
+    final chapterBytes = spineContentSizes(book);
     final first = await _IsolateChannel.spawn(book, preferences, environment);
     return source = IsolateChapterSource._(
       first,
@@ -62,6 +74,10 @@ final class IsolateChapterSource extends SupervisedChapterSource {
       spineLength: book.spine.items.length,
       preferences: preferences,
       environment: environment,
+      chapterBytes: chapterBytes,
+      clock: clock,
+      deadlines: deadlines,
+      debugBuild: debugBuild,
     );
   }
 
@@ -285,6 +301,17 @@ final class _IsolateChannel implements WorkerChannel {
 
   @override
   void crash() => _isolate.kill(priority: Isolate.immediate);
+
+  @override
+  void kill() {
+    if (_dead || _closed) return;
+    // Morto sem `onDeath` (quem mata trata a queda). O aviso de saída
+    // ainda chega e completa `_exited`; o `_die` dele não faz nada.
+    _dead = true;
+    _isolate.kill(priority: Isolate.immediate);
+    _replies.close();
+    _failPending();
+  }
 
   @override
   Future<void> close() async {

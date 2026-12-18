@@ -2502,6 +2502,17 @@ reinício quando a regra r7 dispara) é projeto próprio na 0.3.0, com spec. O
 PR 6 da 0.2.4 sai sem faixas parciais (Tasks 6.3/6.4 puladas); a meta de
 fronteira vale para capítulos até ~15.000 palavras.
 
+## Worker resiliente (0.2.4)
+
+- **Vigia por tiques (abordagem B da spec do worker resiliente), para a
+  0.3.0:** o worker mandaria um tique a cada ~50 ms pelo `SendPort`, e a
+  supervisão mataria só quem para de dar sinal, sem prazo fixo por pedido.
+  Distingue laço infinito de trabalho lento, mas custa mensagens e mexe no
+  laço do worker. A 0.2.4 usa o prazo por pedido (15 s + 4 s/MiB, teto de
+  90 s, ×4 em depuração; `lib/src/features/reader/data/worker_watchdog.dart`).
+  Retomar só se o `wide` num aparelho lento mostrar falso positivo do prazo
+  (`reader.workerTimedOut` num capítulo que termina).
+
 ## Eventos novos do leitor (0.3.0)
 
 Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o

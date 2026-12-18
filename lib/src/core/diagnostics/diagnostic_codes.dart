@@ -312,6 +312,12 @@ abstract final class DiagnosticCodes {
   /// The layout worker crashed and could not be recovered (error).
   static const String readerWorkerFailed = 'reader.workerFailed';
 
+  /// A request to the layout worker ran past its deadline; the worker was
+  /// killed and the crash is handled like one during that request. The
+  /// message names the chapter (when the request has one) and the request
+  /// type (warning).
+  static const String readerWorkerTimedOut = 'reader.workerTimedOut';
+
   /// Painting a page failed; the page stays blank (error). Indicates a
   /// Galley bug.
   static const String readerPaintFailed = 'reader.paintFailed';

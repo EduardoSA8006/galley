@@ -19,6 +19,7 @@ import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/layout/domain/image_size.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
@@ -48,6 +49,11 @@ abstract interface class WorkerChannel {
 
   /// Derruba o worker agora (queda ociosa de teste).
   void crash();
+
+  /// Mata o worker já (o prazo do pedido estourou), mesmo no meio de um
+  /// laço síncrono. Não chama [onDeath]: quem mata trata a queda. O
+  /// pedido em execução não responde mais.
+  void kill();
 
   /// Encerra o worker (sem [onDeath]).
   Future<void> close();
@@ -95,21 +101,45 @@ final class _Job {
 /// repetido) e os pendentes seguem no worker novo. Na segunda morte (ou se
 /// recriar falha), sai `reader.workerFailed` e todos os pendentes e
 /// futuros falham com `WorkerFailedException(fatal: true)`.
+///
+/// Vigia: cada pedido enviado ganha um prazo (`WatchdogDeadlines`, desde o
+/// envio). Se estoura, sai `reader.workerTimedOut`, o worker é morto
+/// (`WorkerChannel.kill`) e a queda segue o caminho acima.
 abstract class SupervisedChapterSource implements ChapterSource {
   /// Supervisiona [channel] (o primeiro worker, já pronto); [spawn] cria
-  /// o substituto. [spineLength] é o tamanho do spine do livro.
+  /// o substituto. [spineLength] é o tamanho do spine do livro e
+  /// [chapterBytes], o tamanho do XHTML de cada item dele
+  /// (`spineContentSizes`), que dá o prazo de cada pedido ([deadlines],
+  /// medido por [clock]; ×4 com [debugBuild], que por padrão segue os
+  /// asserts).
   SupervisedChapterSource(
     WorkerChannel channel, {
     required this._spawn,
     required this._spineLength,
     required this._preferences,
     required this._environment,
-  }) : _channel = channel {
+    required List<int> chapterBytes,
+    SupervisorClock clock = const SystemSupervisorClock(),
+    this._deadlines = const WatchdogDeadlines(),
+    bool? debugBuild,
+  }) : _channel = channel,
+       _chapterBytes = List.unmodifiable(chapterBytes),
+       _watchClock = clock,
+       _debugBuild = debugBuild ?? isDebugBuild {
     _attach(channel);
   }
 
   final WorkerSpawner _spawn;
   final int _spineLength;
+
+  /// Tamanho do XHTML de cada item do spine (o prazo cresce com ele).
+  final List<int> _chapterBytes;
+  final SupervisorClock _watchClock;
+  final WatchdogDeadlines _deadlines;
+  final bool _debugBuild;
+
+  /// O prazo do pedido em execução (`null` sem pedido em voo).
+  Timer? _deadline;
   WorkerChannel _channel;
   _State _state = _State.running;
   int _deaths = 0;
@@ -610,6 +640,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _state = _State.disposed;
     final jobs = [?_current, for (final q in _queues) ...q];
     _current = null;
+    _disarm();
     for (final q in _queues) {
       q.clear();
     }
@@ -736,37 +767,51 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _sent
       ..reset()
       ..start();
-    channel
-        .execute(request, crash: crash)
-        .then(
-          (reply) {
-            if (!identical(_current, job) || !identical(_channel, channel)) {
-              return;
-            }
-            final micros = _sent.elapsedMicroseconds;
-            _current = null;
-            _deliver(job, reply, micros);
-            _pump();
-          },
-          onError: (Object e) {
-            if (e is WorkerDied) {
-              // Em geral a morte já chegou por `onDeath` (idempotente).
-              _onDeath(channel);
-              return;
-            }
-            if (!identical(_current, job)) return;
-            _current = null;
-            // Sem resposta, não se sabe se o worker guardou o conjunto.
-            _workerQuoteSet = null;
-            job.fail(
-              WorkerFailedException(
-                'falha ao falar com o worker (${e.runtimeType})',
-                fatal: false,
-              ),
-            );
-            _pump();
-          },
+    final future = channel.execute(request, crash: crash);
+    // O prazo conta desde o envio: a espera na fila não entra.
+    final spine = requestSpine(request);
+    _deadline = _watchClock.timer(
+      _deadlines.of(
+        chapterBytes: spine == null
+            ? null
+            : (spine >= 0 && spine < _chapterBytes.length
+                  ? _chapterBytes[spine]
+                  : 0),
+        debugBuild: _debugBuild,
+      ),
+      () => _onTimeout(channel, job),
+    );
+    future.then(
+      (reply) {
+        if (!identical(_current, job) || !identical(_channel, channel)) {
+          return;
+        }
+        final micros = _sent.elapsedMicroseconds;
+        _current = null;
+        _disarm();
+        _deliver(job, reply, micros);
+        _pump();
+      },
+      onError: (Object e) {
+        if (e is WorkerDied) {
+          // Em geral a morte já chegou por `onDeath` (idempotente).
+          _onDeath(channel);
+          return;
+        }
+        if (!identical(_current, job)) return;
+        _current = null;
+        _disarm();
+        // Sem resposta, não se sabe se o worker guardou o conjunto.
+        _workerQuoteSet = null;
+        job.fail(
+          WorkerFailedException(
+            'falha ao falar com o worker (${e.runtimeType})',
+            fatal: false,
+          ),
         );
+        _pump();
+      },
+    );
   }
 
   /// O pedido de [job] com a versão do texto de leitura que o raiz tem
@@ -916,10 +961,40 @@ abstract class SupervisedChapterSource implements ChapterSource {
     channel.onDeath = () => _onDeath(channel);
   }
 
+  /// O prazo de [job] estourou em [channel]: mata o worker e segue como
+  /// queda durante o pedido.
+  void _onTimeout(WorkerChannel channel, _Job job) {
+    if (!identical(_current, job) ||
+        !identical(_channel, channel) ||
+        _state != _State.running) {
+      return;
+    }
+    final request = job.request;
+    final spine = requestSpine(request);
+    _report(
+      DiagnosticCodes.readerWorkerTimedOut,
+      DiagnosticSeverity.warning,
+      spine == null
+          ? 'O pedido ${request.runtimeType} passou do prazo; o worker de '
+                'capítulos foi derrubado.'
+          : 'O pedido ${request.runtimeType} do capítulo $spine passou do '
+                'prazo; o worker de capítulos foi derrubado.',
+    );
+    channel.kill();
+    _onDeath(channel);
+  }
+
+  /// Desarma o prazo do pedido em voo.
+  void _disarm() {
+    _deadline?.cancel();
+    _deadline = null;
+  }
+
   void _onDeath(WorkerChannel channel) {
     if (!identical(channel, _channel) || _state != _State.running) return;
     final inFlight = _current;
     _current = null;
+    _disarm();
     _deaths++;
     // As versões de texto e o conjunto de citações são do worker que caiu.
     _readingCache.clear();
@@ -960,6 +1035,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
 
   void _fail() {
     _state = _State.failed;
+    _disarm();
     _report(
       DiagnosticCodes.readerWorkerFailed,
       DiagnosticSeverity.error,
