@@ -66,3 +66,47 @@ void expectScalesLinearly(
         '(limite ${limit.round()} µs, razão ${(tBig / tSmall).toStringAsFixed(1)})',
   );
 }
+
+/// Confere que [run] é linear pela razão `t(16n)/t(n) < 64` (linear ≈ 16,
+/// quadrático ≈ 256: margem de 4× para os dois lados).
+///
+/// n começa em [start] e dobra até `t(n)` passar de 10 ms (abaixo disso, o
+/// ruído domina a razão). As medidas de n e 16n são intercaladas (uma
+/// rajada de carga atinge as duas), com o mínimo de 3 de cada; se a razão
+/// passar do limite, mede de novo até 2 vezes: um caso quadrático falha
+/// sempre, um pico de carga raramente se repete três vezes.
+void expectSixteenfoldLinear(
+  String Function(int n) build,
+  void Function(String input) run, {
+  int start = 1000,
+}) {
+  var n = start;
+  var small = build(n);
+  run(small); // aquece
+  var tn = bestMicros(() => run(small));
+  while (tn < 10000 && n < (1 << 20)) {
+    n *= 2;
+    small = build(n);
+    tn = bestMicros(() => run(small));
+  }
+  final big = build(16 * n);
+  for (var attempt = 0; ; attempt++) {
+    var tSmall = -1;
+    var tBig = -1;
+    for (var i = 0; i < 3; i++) {
+      final s = bestMicros(() => run(small), runs: 1);
+      final b = bestMicros(() => run(big), runs: 1);
+      if (tSmall < 0 || s < tSmall) tSmall = s;
+      if (tBig < 0 || b < tBig) tBig = b;
+    }
+    final ratio = tBig / tSmall;
+    if (ratio < 64 || attempt == 2) {
+      expect(
+        ratio,
+        lessThan(64),
+        reason: 'n=$n, t(n)=$tSmall µs, t(16n)=$tBig µs, tentativa $attempt',
+      );
+      return;
+    }
+  }
+}

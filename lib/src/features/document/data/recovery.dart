@@ -3,6 +3,7 @@ import 'package:xml/xml_events.dart';
 
 import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
+import '../../../core/xml/xml_grammar.dart';
 import 'event_adapter.dart';
 
 /// Política do modo tolerante: lê XHTML com defeitos e os "vícios de HTML"
@@ -170,8 +171,15 @@ final class TolerantRepairPolicy extends RepairPolicy {
   bool get reportsImpliedNamespace => !html;
 
   @override
-  String prepare(EventAdapter adapter, String text) =>
-      prepareTolerantText(text, onDoctype: adapter.countDoctype);
+  String prepare(EventAdapter adapter, String text) {
+    final preparer = _Preparer(text, adapter.countDoctype);
+    final prepared = preparer.run();
+    assert(() {
+      adapter.debugWork += preparer.debugScanned;
+      return true;
+    }());
+    return prepared;
+  }
 
   @override
   void onText(EventAdapter adapter, String value) {
@@ -462,8 +470,14 @@ final class TolerantRepairPolicy extends RepairPolicy {
 ///   decodifica de volta. Seções CDATA terminadas dentro deles ficam como
 ///   estão.
 /// - O `<` de um comentário, CDATA ou instrução de processamento sem
-///   terminador à frente vira `&lt;` (texto). Sem isso, o `package:xml`
-///   varreria até o fim a cada tentativa, em tempo quadrático.
+///   terminador à frente vira `&lt;` (texto), e também o de uma declaração
+///   `<?xml` com um valor entre aspas que passa do primeiro `?>`. Sem isso,
+///   o `package:xml` varreria até o fim a cada tentativa, em tempo
+///   quadrático, ou leria como marcação um trecho que o preparo pulou. Uma
+///   instrução com alvo inválido não é pulada: a leitura falha no nome.
+/// - Tags, nomes e espaços seguem a gramática do `package:xml`, caractere
+///   a caractere ([xmlNameEnd], [isXmlSpace]): o preparo só pula como tag
+///   o que a leitura lê como tag.
 /// - Um `<!DOCTYPE …>` é trocado por espaços (mantendo as quebras de
 ///   linha) e contado em [onDoctype]; sem terminador, vira texto.
 ///
@@ -479,6 +493,7 @@ final class _Preparer {
       _cdataEnd = _Finder(text, ']]>'),
       _processingEnd = _Finder(text, '?>'),
       _greaterThan = _Finder(text, '>'),
+      _subsetEnd = _Finder(text, '>'),
       _bracketOpen = _Finder(text, '['),
       _bracketClose = _Finder(text, ']'),
       _doubleQuote = _Finder(text, '"'),
@@ -492,6 +507,12 @@ final class _Preparer {
   final _Finder _cdataEnd;
   final _Finder _processingEnd;
   final _Finder _greaterThan;
+
+  /// O `>` depois do `]` de um subconjunto interno. À parte do
+  /// [_greaterThan]: esta busca vai além do próximo `<`, e o próximo
+  /// doctype voltaria a buscar `>` em posições menores, varrendo até o
+  /// fim a cada um (quadrático).
+  final _Finder _subsetEnd;
   final _Finder _bracketOpen;
   final _Finder _bracketClose;
   final _Finder _doubleQuote;
@@ -521,7 +542,34 @@ final class _Preparer {
     return out.toString();
   }
 
-  int _next(int from) => from < length ? text.indexOf('<', from) : -1;
+  int _next(int from) {
+    if (from >= length) return -1;
+    final at = text.indexOf('<', from);
+    assert(() {
+      _nextScanned += (at < 0 ? length : at + 1) - from;
+      return true;
+    }());
+    return at;
+  }
+
+  int _nextScanned = 0;
+
+  /// Unidades varridas pelas buscas (só em debug): cada trecho uma vez por
+  /// busca, se as buscas só andam para a frente.
+  int get debugScanned =>
+      _nextScanned +
+      [
+        _commentEnd,
+        _cdataEnd,
+        _processingEnd,
+        _greaterThan,
+        _subsetEnd,
+        _bracketOpen,
+        _bracketClose,
+        _doubleQuote,
+        _singleQuote,
+        _lessThan,
+      ].fold(0, (sum, f) => sum + f.scanned);
 
   /// Trata a marcação que começa no `<` em [i]; devolve de onde seguir.
   int _step(int i) {
@@ -540,18 +588,74 @@ final class _Preparer {
       onDoctype?.call();
       return end + 1;
     }
-    if (text.startsWith('<?', i)) {
-      final end = _processingEnd.find(i + 2);
-      return end < 0 ? _escape(i) : end + 2;
-    }
-    if (i + 1 < length && _isNameStart(text.codeUnitAt(i + 1))) {
-      final end = _startTagEnd(i + 1);
+    if (text.startsWith('<?', i)) return _processing(i);
+    final nameEnd = xmlNameEnd(text, i + 1);
+    if (nameEnd >= 0) {
+      final end = _startTagEnd(nameEnd);
       if (end < 0) return i + 1;
       final name = _rawTextName(text, i + 1);
       if (name == null || text.codeUnitAt(end - 1) == 0x2F) return end + 1;
       return _rawText(end + 1, name);
     }
     return i + 1;
+  }
+
+  /// Instrução ou declaração em [i]:
+  ///
+  /// - alvo com nome XML seguido de espaço ou `?>` e `?>` adiante: pulada
+  ///   até o primeiro `?>`, onde a leitura também a encerra. A exceção é a
+  ///   declaração `<?xml` com um valor entre aspas que passa desse `?>`: a
+  ///   leitura tenta a declaração antes da instrução e iria além dele, lendo
+  ///   como marcação o que o preparo pulou; o `<` vira texto;
+  /// - sem `?>` adiante, o `<` vira texto;
+  /// - alvo inválido: só o `<`, sem escapar. A leitura falha no nome (custo
+  ///   do nome), reporta `document.markupAsText` e lê o resto como o
+  ///   preparo leu; pular a instrução deixaria o miolo sem exame.
+  int _processing(int i) {
+    final nameEnd = xmlNameEnd(text, i + 2);
+    if (nameEnd < 0) return i + 1;
+    if (!text.startsWith('?>', nameEnd) &&
+        !(nameEnd < length && isXmlSpace(text.codeUnitAt(nameEnd)))) {
+      return i + 1;
+    }
+    final end = _processingEnd.find(nameEnd);
+    if (end < 0) return _escape(i);
+    if (nameEnd == i + 5 &&
+        text.startsWith('xml', i + 2) &&
+        _declarationCrosses(nameEnd, end)) {
+      return _escape(i);
+    }
+    return end + 2;
+  }
+
+  /// Se a declaração `<?xml` cujos atributos começam em [k], lida como a
+  /// gramática do `package:xml` a lê, tem um valor entre aspas aberto antes
+  /// do `?>` em [end] e não fechado antes dele. Varre só até [end].
+  bool _declarationCrosses(int k, int end) {
+    while (k < end) {
+      final spaced = isXmlSpace(text.codeUnitAt(k));
+      k = _skipSpace(k);
+      if (k >= end || !spaced) return false;
+      k = xmlNameEnd(text, k);
+      if (k < 0) return false;
+      final equals = _skipSpace(k);
+      if (equals >= end || text.codeUnitAt(equals) != 0x3D) continue;
+      k = _skipSpace(equals + 1);
+      if (k >= end) return false;
+      final q = text.codeUnitAt(k);
+      if (q == 0x22 || q == 0x27) {
+        var close = k + 1;
+        while (close < end && text.codeUnitAt(close) != q) {
+          close++;
+        }
+        if (close >= end) return true;
+        k = close + 1;
+      } else {
+        k = xmlNameEnd(text, k);
+        if (k < 0) return false;
+      }
+    }
+    return false;
   }
 
   /// Escapa os `<` do conteúdo bruto a partir de [from] até o fechamento
@@ -593,7 +697,7 @@ final class _Preparer {
           return stop;
         case 0x5B:
           final close = _bracketClose.find(stop + 1);
-          return close < 0 ? -1 : _greaterThan.find(close + 1);
+          return close < 0 ? -1 : _subsetEnd.find(close + 1);
         case final quote && (0x22 || 0x27):
           final close = (quote == 0x22 ? _doubleQuote : _singleQuote).find(
             stop + 1,
@@ -618,13 +722,12 @@ final class _Preparer {
     return best;
   }
 
-  /// Fim (`>`) da tag de abertura cujo nome começa em [j], como a
+  /// Fim (`>`) da tag de abertura cujo nome termina em [k], como a
   /// gramática do `package:xml` a lê (atributos separados por espaço, com
   /// valor entre aspas, sem aspas ou sem valor); −1 se não é uma tag.
-  int _startTagEnd(int j) {
-    var k = _skipName(j);
+  int _startTagEnd(int k) {
     while (true) {
-      final spaced = k < length && _isSpace(text.codeUnitAt(k));
+      final spaced = k < length && isXmlSpace(text.codeUnitAt(k));
       k = _skipSpace(k);
       if (k >= length) return -1;
       final c = text.codeUnitAt(k);
@@ -632,8 +735,9 @@ final class _Preparer {
       if (c == 0x2F) {
         return k + 1 < length && text.codeUnitAt(k + 1) == 0x3E ? k + 1 : -1;
       }
-      if (!spaced || !_isNameStart(c)) return -1;
-      k = _skipName(k);
+      if (!spaced) return -1;
+      k = xmlNameEnd(text, k);
+      if (k < 0) return -1;
       final equals = _skipSpace(k);
       if (equals >= length || text.codeUnitAt(equals) != 0x3D) continue;
       k = _skipSpace(equals + 1);
@@ -643,23 +747,15 @@ final class _Preparer {
         final end = (q == 0x22 ? _doubleQuote : _singleQuote).find(k + 1);
         if (end < 0) return -1;
         k = end + 1;
-      } else if (_isNameChar(q)) {
-        k = _skipName(k);
       } else {
-        return -1;
+        k = xmlNameEnd(text, k);
+        if (k < 0) return -1;
       }
     }
   }
 
-  int _skipName(int k) {
-    while (k < length && _isNameChar(text.codeUnitAt(k))) {
-      k++;
-    }
-    return k;
-  }
-
   int _skipSpace(int k) {
-    while (k < length && _isSpace(text.codeUnitAt(k))) {
+    while (k < length && isXmlSpace(text.codeUnitAt(k))) {
       k++;
     }
     return k;
@@ -689,6 +785,8 @@ final class _Preparer {
 
 /// `indexOf` de [pattern] com memória do último resultado: com consultas
 /// em ordem crescente, cada trecho do texto é varrido no máximo uma vez.
+/// Só aceita posições crescentes (conferido em debug): uma posição menor
+/// refaria a busca, e o custo deixaria de ser linear.
 final class _Finder {
   _Finder(this.text, this.pattern);
 
@@ -697,33 +795,26 @@ final class _Finder {
   int _from = 0;
   int _result = -2;
 
+  /// Unidades varridas pelas buscas (só em debug).
+  int scanned = 0;
+
   /// Posição da primeira ocorrência a partir de [from], ou −1.
   int find(int from) {
+    assert(from >= _from, '$pattern: busca em $from depois de $_from');
     if (_result != -2 && from >= _from && (_result < 0 || from <= _result)) {
       return _result;
     }
     _from = from;
     _result = from <= text.length ? text.indexOf(pattern, from) : -1;
+    assert(() {
+      scanned +=
+          (_result < 0 ? text.length : _result + pattern.length) -
+          (from < text.length ? from : text.length);
+      return true;
+    }());
     return _result;
   }
 }
-
-bool _isSpace(int c) => c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D;
-
-/// Primeiro caractere de nome XML (aproximado: letras ASCII, `_`, `:` e
-/// tudo a partir de U+00C0).
-bool _isNameStart(int c) =>
-    (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7A ||
-    c == 0x5F ||
-    c == 0x3A ||
-    c >= 0xC0;
-
-bool _isNameChar(int c) =>
-    _isNameStart(c) ||
-    (c >= 0x30 && c <= 0x39) ||
-    c == 0x2D ||
-    c == 0x2E ||
-    c == 0xB7;
 
 /// `script` ou `style` se começam em [i] (sem diferença de maiúsculas) e
 /// terminam num delimitador de tag; senão `null`.
@@ -735,7 +826,7 @@ String? _rawTextName(String text, int i) {
 }
 
 /// Se [name] (minúsculo) está em [i], sem diferença de maiúsculas, seguido
-/// de espaço, `>`, `/` ou do fim.
+/// de espaço (o do `package:xml`), `>`, `/` ou do fim.
 bool _matchesName(String text, int i, String name) {
   final end = i + name.length;
   if (end > text.length) return false;
@@ -744,7 +835,7 @@ bool _matchesName(String text, int i, String name) {
   }
   if (end == text.length) return true;
   final c = text.codeUnitAt(end);
-  return c == 0x3E || c == 0x2F || c == 0x20 || (c >= 0x09 && c <= 0x0D);
+  return c == 0x3E || c == 0x2F || isXmlSpace(c);
 }
 
 bool _isClosingTag(String text, int i, String name) =>

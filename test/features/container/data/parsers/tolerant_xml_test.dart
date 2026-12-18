@@ -6,6 +6,7 @@ import 'package:galley/src/features/container/data/parsers/tolerant_xml.dart';
 import 'package:xml/xml.dart';
 
 import '../../../../support/epub_builder.dart';
+import '../../../../support/time_guard.dart';
 
 /// Árvore canônica: nomes com namespace, atributos e texto. Comentários e
 /// instruções ficam de fora, e o texto em volta deles conta como um nó só:
@@ -296,44 +297,17 @@ void main() {
     }
   });
 
-  group('razão de tempo t(4n)/t(n) < 8 (linear ≈ 4, quadrático ≈ 16)', () {
+  group('tempo linear: t(16n)/t(n) < 64 (linear ≈ 16, quadrático ≈ 256)', () {
     final cases = {
       ..._pathological,
-      for (final MapEntry(key: name) in _crossProduct(1)) name: null,
+      for (final MapEntry(key: name) in _crossProduct(1))
+        name: (int n) =>
+            _crossProduct(n).firstWhere((e) => e.key == name).value,
     };
-    for (final name in cases.keys) {
+    for (final MapEntry(key: name, value: build) in cases.entries) {
       test(name, () {
-        String build(int n) =>
-            _pathological[name]?.call(n) ??
-            _crossProduct(n).firstWhere((e) => e.key == name).value;
-        int best(String xml) {
-          var min = 1 << 62;
-          for (var k = 0; k < 3; k++) {
-            final sw = Stopwatch()..start();
-            parseTolerantXml(xml);
-            if (sw.elapsedMicroseconds < min) min = sw.elapsedMicroseconds;
-          }
-          return min;
-        }
-
-        // n dobra até t(n) passar de 10 ms: abaixo disso, o ruído domina a
-        // razão, e um caso quadrático rápido passaria despercebido.
-        var n = 20000;
-        var small = build(n);
-        parseTolerantXml(small); // aquece
-        var tn = best(small);
-        while (tn < 10000 && n < 1280000) {
-          n *= 2;
-          small = build(n);
-          tn = best(small);
-        }
-        final t4n = best(build(4 * n));
-        expect(
-          t4n / tn,
-          lessThan(8),
-          reason: 'n=$n, t(n)=$tn µs, t(4n)=$t4n µs',
-        );
-      }, timeout: const Timeout(Duration(seconds: 60)));
+        expectSixteenfoldLinear(build, parseTolerantXml, start: 20000);
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
   });
 
