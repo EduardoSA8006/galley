@@ -1,16 +1,18 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-final RegExp _latin1Declaration = RegExp(
-  r'''^<\?xml[^>]*encoding\s*=\s*["'](iso-8859-1|latin1|windows-1252)["']''',
-  caseSensitive: false,
-);
+import '../../../../core/text/windows_1252.dart';
 
 /// Decodifica [bytes] de um documento de texto/XML sem lançar exceções.
 ///
-/// Reconhece BOM UTF-8 (removido) e UTF-16 LE/BE. Sem BOM, se começa com
-/// `<?xml` e declara ISO-8859-1, latin1 ou windows-1252, decodifica como
-/// latin1; caso contrário, UTF-8 tolerante a bytes malformados.
+/// Reconhece BOM UTF-8 (removido) e UTF-16 LE/BE; o BOM vence a declaração.
+/// Sem BOM, se começa pela declaração XML e o rótulo do `encoding` é um dos
+/// do windows-1252 na WHATWG Encoding (`windows-1252`, `iso-8859-1`,
+/// `latin1`, `ascii`, `us-ascii`...), decodifica como windows-1252: a
+/// Encoding não tem tabela própria para XML e proíbe outros rótulos, e os
+/// navegadores leem assim o XHTML. Caso contrário, UTF-8 tolerante a bytes
+/// malformados. `<meta charset>` não conta: em XML não tem efeito (HTML,
+/// §4.2.5.4).
 String decodeText(Uint8List bytes) {
   if (bytes.length >= 3 &&
       bytes[0] == 0xEF &&
@@ -26,16 +28,74 @@ String decodeText(Uint8List bytes) {
       return _decodeUtf16(bytes, 2, littleEndian: false);
     }
   }
-  if (bytes.length >= 5 &&
-      bytes[0] == 0x3C &&
-      bytes[1] == 0x3F &&
-      bytes[2] == 0x78) {
-    final end = bytes.length < 200 ? bytes.length : 200;
-    final head = latin1.decode(bytes.sublist(0, end));
-    if (_latin1Declaration.hasMatch(head)) return latin1.decode(bytes);
+  final label = _declaredEncoding(bytes);
+  if (label != null && isWindows1252Label(label)) {
+    return decodeWindows1252(bytes);
   }
   return utf8.decode(bytes, allowMalformed: true);
 }
+
+/// Até onde a declaração XML é procurada.
+const _declarationWindow = 200;
+
+/// Bytes de `encoding`.
+const _encoding = [0x65, 0x6E, 0x63, 0x6F, 0x64, 0x69, 0x6E, 0x67];
+
+/// O rótulo do `encoding` da declaração XML no início de [bytes] (`<?xml`
+/// e um espaço; `encoding` depois de um espaço; até o primeiro `>` nos
+/// [_declarationWindow] primeiros bytes), ou null. Feito à mão: um regex
+/// custava ~140 mil instruções para compilar no primeiro uso.
+String? _declaredEncoding(Uint8List bytes) {
+  final limit = bytes.length < _declarationWindow
+      ? bytes.length
+      : _declarationWindow;
+  if (limit < 6 ||
+      bytes[0] != 0x3C ||
+      bytes[1] != 0x3F ||
+      bytes[2] != 0x78 ||
+      bytes[3] != 0x6D ||
+      bytes[4] != 0x6C ||
+      !_isSpace(bytes[5])) {
+    return null;
+  }
+  for (var i = 6; i + _encoding.length <= limit; i++) {
+    if (bytes[i] == 0x3E) return null;
+    // `encoding` precedido de espaço (o `S` da EncodingDecl): `xencoding=`
+    // não é declaração. O byte 5 já é espaço, então `i - 1` existe.
+    if (!_isSpace(bytes[i - 1]) || !_matchesEncoding(bytes, i)) continue;
+    var j = i + _encoding.length;
+    while (j < limit && _isSpace(bytes[j])) {
+      j++;
+    }
+    if (j >= limit || bytes[j] != 0x3D) return null;
+    j++;
+    while (j < limit && _isSpace(bytes[j])) {
+      j++;
+    }
+    if (j >= limit || (bytes[j] != 0x22 && bytes[j] != 0x27)) return null;
+    final quote = bytes[j];
+    final start = ++j;
+    while (j < limit && bytes[j] != quote) {
+      final b = bytes[j];
+      if (b == 0x3E || b >= 0x80) return null;
+      j++;
+    }
+    if (j >= limit) return null;
+    return String.fromCharCodes(bytes, start, j);
+  }
+  return null;
+}
+
+/// `encoding` em [bytes] a partir de [at], sem diferença de caixa.
+bool _matchesEncoding(Uint8List bytes, int at) {
+  for (var k = 0; k < _encoding.length; k++) {
+    if (bytes[at + k] | 0x20 != _encoding[k]) return false;
+  }
+  return true;
+}
+
+/// Espaço do XML (`S`): espaço, TAB, CR ou LF.
+bool _isSpace(int b) => b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0A;
 
 /// Junta os pares de bytes a partir de [start] em unidades UTF-16 (um byte
 /// ímpar no fim é ignorado).
