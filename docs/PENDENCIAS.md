@@ -2338,3 +2338,30 @@ páginas publicadas. Correções locais (só fluxo ou só paginador, sem
 especulação) mudam quebra. Com "parar", a Task 5.2 não roda, o PR 5 sai com
 este entregável, e o PR 6 pula as Tasks 6.3 e 6.4 (a meta 2 vale só para
 capítulos até ~15.000 palavras).
+
+## Eventos novos do leitor (0.3.0)
+
+Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o
+motor dá a caixa e os bytes da imagem, e o app abre a tela cheia. Aqui, o
+mesmo modelo dos links e notas: o Galley acha o alvo e emite o evento; a tela
+cheia, o zoom e o que mais for fica com o app. Decidido em 2026-12-18 (0.3.0).
+
+- **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
+  link): caminho do recurso, `alt`, retângulo na página e um
+  `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
+  de link, o toque simples segue o link e o longo é da imagem; com seleção
+  ativa, a seleção ganha. Semântica: ação "abrir imagem" no nó da imagem.
+- **`TableTapped`** (toque longo numa tabela espremida ou larga): o leitor
+  de celular não lê bem a tabela reduzida. O evento traz o retângulo e um
+  meio de o app mostrá-la na largura natural com rolagem lateral
+  (ex.: `GalleyTableView` pronto ou o fragmento estilizado, como o
+  `GalleyNoteView` das notas). Desenho a decidir na spec.
+- **`LinkLongPressed`**: interno → prévia do alvo (o mesmo fragmento das
+  notas, sem saltar); externo → o app oferece copiar/abrir. Hoje o toque
+  longo num link inicia seleção.
+- **`BookEndReached`**: emitido uma vez ao chegar à última página/fim da
+  rolagem (para "próximo volume", avaliação, marcar como lido). Dá para
+  derivar de `PageChanged`, mas todo app refaz a conta e erra com a
+  numeração ainda estimada.
+- Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
+  com `position.spine` basta (provável: basta; só documentar o padrão).
