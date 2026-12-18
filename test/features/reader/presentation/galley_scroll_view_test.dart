@@ -794,6 +794,45 @@ void main() {
     await _close(tester, h);
   });
 
+  testWidgets('debugStripPaint: ink com snapshot, background sem', (
+    tester,
+  ) async {
+    final book = await _book(tester, chapters: 4);
+    final h = await _open(tester, book, urgentOnly: true);
+    final p = _paginator(h);
+    final s = tester.allRenderObjects
+        .whereType<RenderGalleyScrollSliver>()
+        .single;
+    // Parado no começo: toda faixa visível com snapshot, pintada com tinta,
+    // e nenhuma área sem faixa.
+    expect(s.debugStripPaint, isNotEmpty);
+    expect(s.debugStripPaint.keys, s.visibleStrips);
+    for (final k in s.visibleStrips) {
+      expect(h.engine.pages!.snapshotOf(k), isNotNull);
+    }
+    expect(s.debugStripPaint.values, everyElement(StripPaint.ink));
+    expect(s.debugUncoveredPaint, isNull);
+
+    // Salto para o fim, num capítulo ainda estimado: no 1º quadro, a área
+    // sem faixa fica só com o fundo.
+    expect(p.index.isStarted(3), isFalse);
+    _position(tester).jumpTo(_position(tester).maxScrollExtent);
+    await tester.pump();
+    expect(p.index.isStarted(3), isFalse, reason: 'capítulo 3 estimado');
+    expect(s.debugUncoveredPaint, StripPaint.background);
+    for (final MapEntry(:key, :value) in s.debugStripPaint.entries) {
+      expect(
+        value,
+        h.engine.pages!.snapshotOf(key) == null
+            ? StripPaint.background
+            : StripPaint.ink,
+      );
+    }
+    await _frames(tester, h, urgentOnly: true);
+    expect(tester.takeException(), isNull);
+    await _close(tester, h);
+  });
+
   testWidgets('tamanho mudando (rotação) e degenerado: a linha do topo '
       'fica no topo', (tester) async {
     final book = await _book(tester);

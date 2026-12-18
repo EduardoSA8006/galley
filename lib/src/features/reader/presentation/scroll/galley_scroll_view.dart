@@ -181,6 +181,21 @@ final class _StripLayer {
   }
 }
 
+/// Como uma faixa (ou a área da tela sem faixa) saiu no último `paint`.
+enum StripPaint {
+  /// Com tinta: a camada do snapshot da faixa.
+  ink,
+
+  /// Esqueleto das linhas da faixa (o conteúdo dela já é conhecido).
+  exactSkeleton,
+
+  /// Esqueleto genérico (sem o conteúdo: capítulo ainda estimado).
+  genericSkeleton,
+
+  /// Só o fundo do tema.
+  background,
+}
+
 /// O sliver da rolagem contínua: sem filhos; a extensão é a de
 /// [ScrollExtentModel.totalExtent] e cada faixa visível é uma camada
 /// própria.
@@ -227,6 +242,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   int _overlayEpoch = 0;
 
   final Map<PageKey, _StripLayer> _layers = {};
+  final Map<PageKey, StripPaint> _stripPaint = {};
+  StripPaint? _uncoveredPaint;
   List<PageKey> _visible = const [];
   double _scrollOffset = 0;
   double _viewportExtent = 0;
@@ -351,6 +368,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
 
   /// A altura visível do último layout.
   double get viewportExtent => _viewportExtent;
+
+  /// Como cada faixa visível saiu no último `paint`, em ordem.
+  @visibleForTesting
+  Map<PageKey, StripPaint> get debugStripPaint => Map.of(_stripPaint);
+
+  /// Como saiu, no último `paint`, a área pintada que nenhuma faixa cobre
+  /// (capítulo ainda estimado), ou `null` sem essa área. A área pintada é
+  /// a inteira, inclusive a que fica sob as barras do sistema (#90).
+  @visibleForTesting
+  StripPaint? get debugUncoveredPaint => _uncoveredPaint;
 
   /// Os retângulos das faixas visíveis na área da vista.
   List<(PageKey, Rect)> get visibleRects {
@@ -616,6 +643,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final s = _strips;
     final extent = geometry?.paintExtent ?? 0;
     final used = <PageKey>{};
+    _stripPaint.clear();
+    _uncoveredPaint = null;
     if (s != null && extent > 0) {
       try {
         // O fundo do tema da faixa na tela (durante uma troca de tema, as
@@ -632,8 +661,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       } on Object {
         // Nada escapa do `paint`.
       }
+      // A parte da área pintada coberta pelas faixas visíveis.
+      final top = _scrollOffset;
+      final bottom = top + extent;
+      var covered = 0.0;
       for (final key in _visible) {
+        _stripPaint[key] = StripPaint.background;
         try {
+          final from = math.max(top, s.topOf(key));
+          final to = math.min(bottom, s.topOf(key) + s.heightOf(key));
+          if (to > from) covered += to - from;
           final snapshot = _snapshotOf?.call(key);
           if (snapshot == null) continue;
           final layer = _layerFor(key, snapshot);
@@ -641,10 +678,12 @@ final class RenderGalleyScrollSliver extends RenderSliver {
           used.add(key);
           layer.offset = offset + Offset(0, s.topOf(key) - _scrollOffset);
           context.addLayer(layer);
+          _stripPaint[key] = StripPaint.ink;
         } on Object {
           // Uma faixa que falha fica com o fundo.
         }
       }
+      if (extent - covered > 0.5) _uncoveredPaint = StripPaint.background;
     }
     // As faixas que saíram da tela soltam a camada.
     for (final key in [..._layers.keys]) {
