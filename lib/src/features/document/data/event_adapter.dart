@@ -7,6 +7,7 @@ import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/limited_diagnostic_sink.dart';
 import '../../../core/xml/linear_html5_entities.dart';
+import '../../../core/xml/xml_grammar.dart';
 import '../domain/document_tree.dart';
 import '../domain/names.dart';
 import '../domain/tree_builder.dart';
@@ -226,6 +227,15 @@ final class EventAdapter {
   bool _cleanText = false;
   int _doctypes = 0;
 
+  /// Trabalho da leitura tolerante além de uma passada pelo texto, em
+  /// unidades de código: o que o `package:xml` examinou numa tentativa que
+  /// falhou ([_failedReach]) mais as varreduras de busca do preparo. Só é
+  /// contado em debug (dentro de `assert`). Linear no tamanho do texto em
+  /// qualquer entrada; os testes conferem isso sem medir tempo. Escrito
+  /// também pela política (o preparo do tolerante); fora dos testes,
+  /// ninguém lê.
+  int debugWork = 0;
+
   /// Lê [text] inteiro e devolve a árvore.
   ///
   /// Defeitos estruturais vão para a [policy]; com a política estrita, a
@@ -326,7 +336,11 @@ final class EventAdapter {
       try {
         if (!iterator.moveNext()) break;
         event = iterator.current;
-      } on XmlException {
+      } on XmlException catch (e) {
+        assert(() {
+          debugWork += _failedReach(cursor, e) - cursor;
+          return true;
+        }());
         if (withLocation) _eventStart = cursor;
         policy.onMarkupError(this, cursor);
         cursor++;
@@ -432,6 +446,47 @@ final class EventAdapter {
       builder.names.intern(Namespaces.xhtml, localName),
       virtual: true,
     );
+  }
+
+  /// Até onde o `package:xml` varreu o texto na tentativa que começou em
+  /// [at] e falhou com [failure] (só para o [debugWork]).
+  ///
+  /// A posição do erro é a mais distante das alternativas, mas as que
+  /// procuram um terminador (comentário, CDATA, instrução, subconjunto do
+  /// doctype) informam o início do conteúdo, não o fim da busca: para
+  /// essas, o alcance é o terminador ou o fim, como a gramática do
+  /// `package:xml` as lê.
+  int _failedReach(int at, XmlException failure) {
+    final s = _source;
+    var reach = failure is XmlParserException ? (failure.position ?? at) : at;
+    int past(String terminator, int from) {
+      final k = s.indexOf(terminator, from);
+      return k < 0 ? s.length : k + terminator.length;
+    }
+
+    void extend(int to) {
+      if (to > reach) reach = to;
+    }
+
+    if (s.startsWith('<!--', at)) {
+      extend(past('-->', at + 4));
+    } else if (s.startsWith('<![CDATA[', at)) {
+      extend(past(']]>', at + 9));
+    } else if (s.startsWith('<?', at)) {
+      // O miolo só é lido com alvo válido seguido de espaço ou `?>`.
+      final nameEnd = xmlNameEnd(s, at + 2);
+      if (nameEnd >= 0 &&
+          nameEnd < s.length &&
+          (s.startsWith('?>', nameEnd) || isXmlSpace(s.codeUnitAt(nameEnd)))) {
+        extend(past('?>', nameEnd));
+      }
+    } else if (s.startsWith('<!DOCTYPE', at) &&
+        at + 9 < s.length &&
+        isXmlSpace(s.codeUnitAt(at + 9))) {
+      extend(past(']', at + 9));
+      extend(past('>', at + 9));
+    }
+    return reach;
   }
 
   /// Fecha o elemento aberto mais interno.

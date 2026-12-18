@@ -171,8 +171,15 @@ final class TolerantRepairPolicy extends RepairPolicy {
   bool get reportsImpliedNamespace => !html;
 
   @override
-  String prepare(EventAdapter adapter, String text) =>
-      prepareTolerantText(text, onDoctype: adapter.countDoctype);
+  String prepare(EventAdapter adapter, String text) {
+    final preparer = _Preparer(text, adapter.countDoctype);
+    final prepared = preparer.run();
+    assert(() {
+      adapter.debugWork += preparer.debugScanned;
+      return true;
+    }());
+    return prepared;
+  }
 
   @override
   void onText(EventAdapter adapter, String value) {
@@ -463,10 +470,11 @@ final class TolerantRepairPolicy extends RepairPolicy {
 ///   decodifica de volta. Seções CDATA terminadas dentro deles ficam como
 ///   estão.
 /// - O `<` de um comentário, CDATA ou instrução de processamento sem
-///   terminador à frente vira `&lt;` (texto), e também o de uma instrução
-///   cujo alvo não é um nome XML seguido de espaço ou `?>`. Sem isso, o
-///   `package:xml` varreria até o fim a cada tentativa, em tempo
-///   quadrático, ou leria como conteúdo um trecho que o preparo pulou.
+///   terminador à frente vira `&lt;` (texto), e também o de uma declaração
+///   `<?xml` com um valor entre aspas que passa do primeiro `?>`. Sem isso,
+///   o `package:xml` varreria até o fim a cada tentativa, em tempo
+///   quadrático, ou leria como marcação um trecho que o preparo pulou. Uma
+///   instrução com alvo inválido não é pulada: a leitura falha no nome.
 /// - Tags, nomes e espaços seguem a gramática do `package:xml`, caractere
 ///   a caractere ([xmlNameEnd], [isXmlSpace]): o preparo só pula como tag
 ///   o que a leitura lê como tag.
@@ -534,7 +542,34 @@ final class _Preparer {
     return out.toString();
   }
 
-  int _next(int from) => from < length ? text.indexOf('<', from) : -1;
+  int _next(int from) {
+    if (from >= length) return -1;
+    final at = text.indexOf('<', from);
+    assert(() {
+      _nextScanned += (at < 0 ? length : at + 1) - from;
+      return true;
+    }());
+    return at;
+  }
+
+  int _nextScanned = 0;
+
+  /// Unidades varridas pelas buscas (só em debug): cada trecho uma vez por
+  /// busca, se as buscas só andam para a frente.
+  int get debugScanned =>
+      _nextScanned +
+      [
+        _commentEnd,
+        _cdataEnd,
+        _processingEnd,
+        _greaterThan,
+        _subsetEnd,
+        _bracketOpen,
+        _bracketClose,
+        _doubleQuote,
+        _singleQuote,
+        _lessThan,
+      ].fold(0, (sum, f) => sum + f.scanned);
 
   /// Trata a marcação que começa no `<` em [i]; devolve de onde seguir.
   int _step(int i) {
@@ -565,20 +600,62 @@ final class _Preparer {
     return i + 1;
   }
 
-  /// Instrução ou declaração em [i]: pulada se o alvo é um nome XML seguido
-  /// de espaço ou `?>` e há `?>` adiante (a leitura a consome inteira);
-  /// senão, o `<` vira texto. Pular uma instrução com alvo inválido deixaria
-  /// o miolo sem exame, e o `package:xml`, que falha no `<?`, o leria como
-  /// conteúdo.
+  /// Instrução ou declaração em [i]:
+  ///
+  /// - alvo com nome XML seguido de espaço ou `?>` e `?>` adiante: pulada
+  ///   até o primeiro `?>`, onde a leitura também a encerra. A exceção é a
+  ///   declaração `<?xml` com um valor entre aspas que passa desse `?>`: a
+  ///   leitura tenta a declaração antes da instrução e iria além dele, lendo
+  ///   como marcação o que o preparo pulou; o `<` vira texto;
+  /// - sem `?>` adiante, o `<` vira texto;
+  /// - alvo inválido: só o `<`, sem escapar. A leitura falha no nome (custo
+  ///   do nome), reporta `document.markupAsText` e lê o resto como o
+  ///   preparo leu; pular a instrução deixaria o miolo sem exame.
   int _processing(int i) {
     final nameEnd = xmlNameEnd(text, i + 2);
-    if (nameEnd < 0) return _escape(i);
+    if (nameEnd < 0) return i + 1;
     if (!text.startsWith('?>', nameEnd) &&
         !(nameEnd < length && isXmlSpace(text.codeUnitAt(nameEnd)))) {
-      return _escape(i);
+      return i + 1;
     }
     final end = _processingEnd.find(nameEnd);
-    return end < 0 ? _escape(i) : end + 2;
+    if (end < 0) return _escape(i);
+    if (nameEnd == i + 5 &&
+        text.startsWith('xml', i + 2) &&
+        _declarationCrosses(nameEnd, end)) {
+      return _escape(i);
+    }
+    return end + 2;
+  }
+
+  /// Se a declaração `<?xml` cujos atributos começam em [k], lida como a
+  /// gramática do `package:xml` a lê, tem um valor entre aspas aberto antes
+  /// do `?>` em [end] e não fechado antes dele. Varre só até [end].
+  bool _declarationCrosses(int k, int end) {
+    while (k < end) {
+      final spaced = isXmlSpace(text.codeUnitAt(k));
+      k = _skipSpace(k);
+      if (k >= end || !spaced) return false;
+      k = xmlNameEnd(text, k);
+      if (k < 0) return false;
+      final equals = _skipSpace(k);
+      if (equals >= end || text.codeUnitAt(equals) != 0x3D) continue;
+      k = _skipSpace(equals + 1);
+      if (k >= end) return false;
+      final q = text.codeUnitAt(k);
+      if (q == 0x22 || q == 0x27) {
+        var close = k + 1;
+        while (close < end && text.codeUnitAt(close) != q) {
+          close++;
+        }
+        if (close >= end) return true;
+        k = close + 1;
+      } else {
+        k = xmlNameEnd(text, k);
+        if (k < 0) return false;
+      }
+    }
+    return false;
   }
 
   /// Escapa os `<` do conteúdo bruto a partir de [from] até o fechamento
@@ -718,6 +795,9 @@ final class _Finder {
   int _from = 0;
   int _result = -2;
 
+  /// Unidades varridas pelas buscas (só em debug).
+  int scanned = 0;
+
   /// Posição da primeira ocorrência a partir de [from], ou −1.
   int find(int from) {
     assert(from >= _from, '$pattern: busca em $from depois de $_from');
@@ -726,6 +806,12 @@ final class _Finder {
     }
     _from = from;
     _result = from <= text.length ? text.indexOf(pattern, from) : -1;
+    assert(() {
+      scanned +=
+          (_result < 0 ? text.length : _result + pattern.length) -
+          (from < text.length ? from : text.length);
+      return true;
+    }());
     return _result;
   }
 }

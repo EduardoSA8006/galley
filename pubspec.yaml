@@ -37,3 +37,5 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Oráculo da gramática de nomes e espaços (test/core/xml): a do package:xml.
+  petitparser: ^7.0.0

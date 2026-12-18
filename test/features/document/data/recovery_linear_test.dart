@@ -1,23 +1,27 @@
-// Tempo linear do modo tolerante dos capítulos em entrada forjada: o
+// Custo linear do modo tolerante dos capítulos em entrada forjada: o
 // capítulo é entrada não confiável, e um caso quadrático trava a leitura.
-// Mesmos testes do `tolerant_xml_test` do container (#91), com o capítulo
-// inteiro passando por `parseDocumentBytes` (estrito, que falha, e então
-// o tolerante).
+// Mesmos padrões do `tolerant_xml_test` do container (#91).
+//
+// O teste principal conta trabalho, não tempo: o `EventAdapter.debugWork`
+// soma o que o `package:xml` reexamina em cada tentativa que falha e o que
+// as buscas do preparo varrem. É determinístico e não depende da carga da
+// máquina. O de tempo (tag `timing`) fica de apoio.
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/document/data/event_adapter.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
+import 'package:galley/src/features/document/data/recovery.dart';
 
-void _parse(String body) => parseDocumentBytes(
-  Uint8List.fromList(
-    utf8.encode('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>$body'),
-  ),
-  path: 'OEBPS/ch1.xhtml',
-);
+import '../../../support/time_guard.dart';
 
-/// Entradas patológicas de tamanho n, no fim do capítulo (sem os
-/// fechamentos, que poriam um `>` depois de tudo).
+/// O capítulo com [body] no fim (sem os fechamentos, que poriam um `>`
+/// depois de tudo).
+String _chapter(String body) =>
+    '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>$body';
+
+/// Entradas patológicas de tamanho n.
 final Map<String, String Function(int)> _pathological = {
   'comentários sem fim': (n) => '<!--x' * n,
   'CDATA sem fim': (n) => '<![CDATA[x' * n,
@@ -33,16 +37,23 @@ final Map<String, String Function(int)> _pathological = {
       '${'<a>' * n}${'</A>' * n}',
   'doctypes com "]" e sem ">" depois': (n) =>
       '${'<!DOCTYPE [>' * n}]${'x' * n}',
-  // A pendência do SP3: `<?` com alvo inválido e `?>` adiante.
   'instrução com alvo inválido e comentários dentro': (n) =>
       '<?!${'<!--' * n}?>',
-  // O preparo e o `package:xml` discordam do que é uma tag.
+  'instruções com alvo inválido': (n) => '<?!x?>' * n,
   'tag com caractere fora da gramática de nomes': (n) =>
       '<b \u00D7="${'<!--' * n}">',
   'tag com espaço Unicode, pulada até um "-->" adiante': (n) =>
       '<b\u00A0x="<!--">${'<![CDATA[' * n}-->',
   'doctypes com espaço Unicode': (n) => '<!DOCTYPE\u00A0x [' * n,
   'script com CDATA sem fim': (n) => '<script>${'<![CDATA[' * n}',
+  'declaração com "?>" no valor': (n) =>
+      '<?xml a="?><!--" ?>${'<![CDATA[' * n}-->',
+  "declaração com '?>' no valor": (n) =>
+      "<?xml a='?><!--' ?>${'<![CDATA[' * n}-->",
+  'declarações com aspas sem fim': (n) => '<?xml a="?>' * n,
+  '"&" sem ";"': (n) => 'a & b &amp c ' * n,
+  '"&" sem ";" em valor': (n) => '<b x="${'&amp' * n}">',
+  'tag sem ">" com muitos atributos': (n) => '<b${' a="1"' * n}',
 };
 
 /// Cada abertura repetida [n] vezes dentro de cada trecho que o preparo
@@ -67,6 +78,7 @@ Iterable<MapEntry<String, String>> _crossProduct(int n) sync* {
     'tag com nome fora da gramática': ('<b \u00D7="', '">'),
     'tag com espaço Unicode': ('<b\u3000x="', '">'),
     'script': ('<script>', '</script>'),
+    'declaração com "?>" no valor': ('<?xml a="?><!--" ?>', '-->'),
   };
   for (final MapEntry(key: where, value: (open, close)) in wrappers.entries) {
     for (final opening in openings) {
@@ -75,45 +87,60 @@ Iterable<MapEntry<String, String>> _crossProduct(int n) sync* {
   }
 }
 
-void main() {
-  group('razão de tempo t(4n)/t(n) < 8 (linear ≈ 4, quadrático ≈ 16)', () {
-    final cases = {
-      ..._pathological,
-      for (final MapEntry(key: name) in _crossProduct(1)) name: null,
-    };
-    for (final name in cases.keys) {
-      test(name, () {
-        String build(int n) =>
-            _pathological[name]?.call(n) ??
-            _crossProduct(n).firstWhere((e) => e.key == name).value;
-        int best(String body) {
-          var min = 1 << 62;
-          for (var k = 0; k < 3; k++) {
-            final sw = Stopwatch()..start();
-            _parse(body);
-            if (sw.elapsedMicroseconds < min) min = sw.elapsedMicroseconds;
-          }
-          return min;
-        }
+/// Todos os casos, por nome, com o miolo de tamanho n.
+final Map<String, String Function(int)> _cases = {
+  ..._pathological,
+  for (final MapEntry(key: name) in _crossProduct(1))
+    name: (n) => _crossProduct(n).firstWhere((e) => e.key == name).value,
+};
 
-        // n dobra até t(n) passar de 10 ms: abaixo disso, o ruído domina a
-        // razão, e um caso quadrático rápido passaria despercebido.
-        var n = 1000;
-        var small = build(n);
-        _parse(small); // aquece
-        var tn = best(small);
-        while (tn < 10000 && n < 1280000) {
-          n *= 2;
-          small = build(n);
-          tn = best(small);
+/// O trabalho da leitura tolerante de [text] (ver `EventAdapter.debugWork`).
+int _work(String text) {
+  final adapter = EventAdapter(
+    path: 'OEBPS/ch1.xhtml',
+    policy: TolerantRepairPolicy(),
+  );
+  adapter.run(text);
+  return adapter.debugWork;
+}
+
+void main() {
+  group('trabalho linear: debugWork ≤ 16 × tamanho', () {
+    // Linear, o trabalho fica abaixo de 7 unidades por unidade do texto em
+    // todos os casos (as buscas do preparo varrem o texto algumas vezes);
+    // quadrático, cresce com n (~250 por unidade com n = 500, ~2.000 com
+    // n = 4.000). A cota vale nos dois tamanhos.
+    for (final MapEntry(key: name, value: build) in _cases.entries) {
+      test(name, () {
+        for (final n in [500, 4000]) {
+          final text = _chapter(build(n));
+          final work = _work(text);
+          expect(
+            work,
+            lessThanOrEqualTo(16 * text.length),
+            reason: 'n=$n, tamanho ${text.length}, trabalho $work',
+          );
         }
-        final t4n = best(build(4 * n));
-        expect(
-          t4n / tn,
-          lessThan(8),
-          reason: 'n=$n, t(n)=$tn µs, t(4n)=$t4n µs',
-        );
-      }, timeout: const Timeout(Duration(seconds: 120)));
+      });
+    }
+  });
+
+  group('tempo linear: t(16n)/t(n) < 64', () {
+    for (final MapEntry(key: name, value: build) in _cases.entries) {
+      test(
+        name,
+        () {
+          expectSixteenfoldLinear(
+            build,
+            (body) => parseDocumentBytes(
+              Uint8List.fromList(utf8.encode(_chapter(body))),
+              path: 'OEBPS/ch1.xhtml',
+            ),
+          );
+        },
+        timeout: const Timeout(Duration(minutes: 3)),
+        tags: ['timing'],
+      );
     }
   });
 }

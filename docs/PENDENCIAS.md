@@ -1514,19 +1514,26 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Modo tolerante dos capítulos depois de fix/recovery-quadratico** (a
   pendência de segurança do `<?` com alvo inválido foi resolvida ali, com os
   outros desencontros entre o `_Preparer` e o `package:xml`: nome fora da
-  gramática, espaço Unicode nas tags e no `<!DOCTYPE`, e o `>` depois do
-  `]` de um doctype, que fazia o `_Finder` voltar). Sobrou:
+  gramática, espaço Unicode nas tags e no `<!DOCTYPE`, o `>` depois do `]`
+  de um doctype, que fazia o `_Finder` voltar, e a declaração `<?xml` com
+  `?>` num valor entre aspas, que a leitura lia além do `?>` em que o
+  preparo a encerrava). Sobrou:
   - o preparo ainda deixa o `package:xml` falhar e reler: um `<` que não
-    abre unidade completa (tag que não fecha, `</` sem `>`) só é pulado, e
-    a leitura recomeça no caractere seguinte. Hoje é linear porque cada
-    abertura que varre até o fim (comentário, CDATA, instrução, doctype)
-    sem terminador vira `&lt;`; a garantia do container (todo `<` da saída
-    abre uma unidade que a leitura consome inteira) não vale aqui, e um
-    desencontro novo de gramática volta a ser quadrático. Os testes de
-    `recovery_linear_test` (razão e produto cruzado) pegam esses casos;
-  - a instrução com alvo inválido agora vira texto pelo preparo, sem o
-    `document.markupAsText` que a falha do `package:xml` dava (a árvore é
-    a mesma);
+    abre unidade completa (tag que não fecha, `</` sem `>`, instrução com
+    alvo inválido) só é pulado, e a leitura recomeça no caractere seguinte.
+    Hoje é linear porque cada abertura que varre até o fim (comentário,
+    CDATA, instrução, doctype) sem terminador vira `&lt;`; a garantia do
+    container (todo `<` da saída abre uma unidade que a leitura consome
+    inteira) não vale aqui, e um desencontro novo de gramática volta a ser
+    quadrático. O `recovery_linear_test` conta o trabalho
+    (`EventAdapter.debugWork`, só em debug) e pega esses casos sem medir
+    tempo; o `_failedReach` dele modela até onde cada tentativa falha do
+    `package:xml` varre (a posição do erro não diz isso para comentário,
+    CDATA, instrução e doctype) e precisa acompanhar a gramática se ela
+    mudar;
+  - a declaração `<?xml` com `?>` num valor vira texto inteira, mesmo
+    quando a leitura a aceitaria como declaração (só em documento
+    malformado; o estrito a lê normalmente);
   - unificar com o `tolerant_xml.dart` do container no tokenizador (ver a
     entrada do OPF tolerante).
 

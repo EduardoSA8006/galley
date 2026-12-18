@@ -746,6 +746,7 @@ void main() {
           'html[body[p["a${pi}x"b["y"]"?>z"]]]',
           reason: pi,
         );
+        expect(_count(doc, DiagnosticCodes.markupAsText), 1, reason: pi);
       }
     });
 
@@ -778,6 +779,25 @@ void main() {
       );
       expect(doc.recovered, isTrue);
       expect(_dump(doc.tree), 'html[body[p["a < b"]script["x<b>y</b>"]]]');
+    });
+
+    test('declaração com "?>" num valor entre aspas vira texto', () {
+      for (final q in ['"', "'"]) {
+        final doc = _parse(
+          _doc('<p>a<?xml v=${q}1?>$q ?>b<i>c</i></p><p>1 < 2</p>'),
+        );
+        expect(doc.recovered, isTrue, reason: q);
+        expect(
+          _dump(doc.tree),
+          'html[body[p["a<?xml v=${q}1?>$q ?>b"i["c"]]p["1 < 2"]]]',
+          reason: q,
+        );
+      }
+    });
+
+    test('declaração válida no meio do texto sai inteira', () {
+      final doc = _parse(_doc('<p>a<?xml version="1.0"?>b</p><p>1 < 2</p>'));
+      expect(_dump(doc.tree), 'html[body[p["ab"]p["1 < 2"]]]');
     });
 
     test('doctype com espaço Unicode sem fim vira texto', () {
