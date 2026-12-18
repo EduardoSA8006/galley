@@ -2285,6 +2285,12 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   sem quadros. É trabalho de CPU com o app fora da tela, em fatias de
   ≤ 4 ms uma depois da outra; reavaliar se a medição de bateria mostrar
   custo (ex.: pausar o fundo com o app oculto).
+- Task 3.1 (vizinhas do paginado e pré-gravação no fundo): a faixa de
+  fundo ignora a `schedulingStrategy` do app (a ociosa a consultava) e, com
+  o app oculto e sem callback de quadro, roda por `Timer`: vizinhas e
+  gravação de `Picture` podem rodar em segundo plano. Custo limitado (±1
+  vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
+  com o item acima se a medição de bateria mostrar custo.
 
 ### 1ª página cedo (D4)
 

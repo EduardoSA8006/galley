@@ -177,6 +177,10 @@ final class PagePictureCache {
   @visibleForTesting
   int get recordCount => _records;
 
+  /// Há um `Picture` guardado de [key] (de qualquer geração de cor).
+  @visibleForTesting
+  bool debugContains(PageKey key) => _entries.keys.any((k) => k.page == key);
+
   /// As imagens retidas pelos `Picture` guardados (cada uma uma vez, por
   /// identidade), com os bytes (`w × h × 4`) de quando foram desenhadas. A
   /// memória de imagem viva é a do cache de imagens mais a destas que ele
