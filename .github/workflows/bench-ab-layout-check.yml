@@ -4,8 +4,8 @@
 # benchmarks que já oscilaram por layout (README do benchmark, "O modo `ab`:
 # layout do código AOT") e em dois de controle, escrevendo a CPU de cada job
 # no resumo. Uso típico: `head` = `base` + código morto fora do container
-# (A/A), com `variants=4` (gate atual) e `variants=1` (gate antigo, para
-# contraste). O GitHub sorteia a CPU de cada job: repita até cobrir as CPUs
+# (A/A), com `variants=16` (gate atual: os 16 restos módulo 64) e
+# `variants=1` (sem deslocamentos, para contraste). O GitHub sorteia a CPU de cada job: repita até cobrir as CPUs
 # que interessam.
 name: bench-ab-layout-check
 
@@ -24,9 +24,13 @@ on:
         required: true
         default: '8'
       variants:
-        description: Deslocamentos de código por lado (1 = gate antigo).
+        description: Deslocamentos de código, os mesmos nos dois lados (1 a 16; 1 = sem deslocamentos).
         required: true
-        default: '4'
+        default: '16'
+      benches:
+        description: Ids separados por espaço (vazio = os sensíveis ao layout e dois de controle).
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -51,7 +55,16 @@ jobs:
           VARIANTS: ${{ inputs.variants }}
           BASE_REF: ${{ inputs.base }}
           HEAD_REF: ${{ inputs.head }}
+          BENCHES: ${{ inputs.benches }}
         run: |
+          # Ids: só letras, dígitos, `.`, `_`, `-` e `/`, sem `-` no início
+          # (`set -f`: a divisão em palavras não expande curingas).
+          set -f
+          for id in $BENCHES; do
+            case "$id" in
+              -*|*[!A-Za-z0-9._/-]*) echo "id inválido: $id"; exit 1 ;;
+            esac
+          done
           # Padrões fechados: sem número acima do int64 nem zero à esquerda
           # (octal na aritmética do bash).
           case "$JOBS" in
@@ -59,8 +72,8 @@ jobs:
             *) echo "jobs fora de 1..32: $JOBS"; exit 1 ;;
           esac
           case "$VARIANTS" in
-            [1-8]) ;;
-            *) echo "variants fora de 1..8: $VARIANTS"; exit 1 ;;
+            [1-9]|1[0-6]) ;;
+            *) echo "variants fora de 1..16: $VARIANTS"; exit 1 ;;
           esac
           for ref in "$BASE_REF" "$HEAD_REF"; do
             case "$ref" in
@@ -97,6 +110,7 @@ jobs:
           BASE_REF: ${{ inputs.base }}
           HEAD_REF: ${{ inputs.head }}
           VARIANTS: ${{ inputs.variants }}
+          BENCHES: ${{ inputs.benches }}
         run: |
           # Refs de branch do formulário viram origin/<ref> no checkout.
           resolve() {
@@ -108,7 +122,7 @@ jobs:
           }
           # Já validados no job `matrix`; conferidos de novo antes do uso.
           case "$VARIANTS" in
-            [1-8]) ;;
+            [1-9]|1[0-6]) ;;
             *) echo "variants inválido"; exit 1 ;;
           esac
           for ref in "$BASE_REF" "$HEAD_REF"; do
@@ -118,24 +132,34 @@ jobs:
           done
           base=$(resolve "$BASE_REF")
           head=$(resolve "$HEAD_REF")
-          rounds=$((VARIANTS * 4))
-          if [ "$rounds" -lt 16 ]; then rounds=16; fi
+          # Pelo menos 2 rodadas por deslocamento (uma em cada ordem) e 16 no
+          # total, sempre múltiplo de `variants` (exigido pelo `ab`).
+          per=$(( (16 + VARIANTS - 1) / VARIANTS ))
+          if [ "$per" -lt 2 ]; then per=2; fi
+          rounds=$((VARIANTS * per))
           mkdir -p "$RUNNER_TEMP/out"
           cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)
           echo "$cpu" > "$RUNNER_TEMP/out/cpu"
           echo "CPU do runner: $cpu"
+          if [ -z "$BENCHES" ]; then
+            BENCHES="container/deobfuscate-idpf container/decode-text-utf16
+              container/nav-parse-large container/opf-parse-large
+              container/ncx-parse-large container/open-fonts-idpf
+              container/crc32-1mib container/zip-central-dir-2000"
+          fi
+          args=()
+          set -f
+          for id in $BENCHES; do
+            case "$id" in
+              -*|*[!A-Za-z0-9._/-]*) echo "id inválido"; exit 1 ;;
+            esac
+            args+=(--bench "$id")
+          done
           set +e
           dart run tool/bench.dart ab \
             --base "$base" --head "$head" \
             --rounds "$rounds" --layout-variants "$VARIANTS" \
-            --bench container/deobfuscate-idpf \
-            --bench container/decode-text-utf16 \
-            --bench container/nav-parse-large \
-            --bench container/opf-parse-large \
-            --bench container/ncx-parse-large \
-            --bench container/open-fonts-idpf \
-            --bench container/crc32-1mib \
-            --bench container/zip-central-dir-2000 \
+            "${args[@]}" \
             --out "$RUNNER_TEMP/out/bmf.json" \
             --report "$RUNNER_TEMP/out/report.md"
           code=$?

@@ -7,16 +7,19 @@ import 'layout_variants.dart';
 import 'orchestration.dart';
 import 'stats.dart';
 
-/// Rodadas intercaladas (base, head) por benchmark: múltiplo do número
-/// padrão de deslocamentos ([kAbLayoutVariants]), 4 rodadas por deslocamento.
-const int defaultRounds = 16;
+/// Rodadas intercaladas (base, head) por benchmark: 2 por deslocamento
+/// ([kAbLayoutVariants]), uma em cada ordem.
+const int defaultRounds = 32;
 
 /// Deslocamentos de código por lado no modo `ab` (o tamanho de
-/// [kAbLayoutVariants]).
-const int defaultLayoutVariants = 4;
+/// [kAbLayoutVariants]: os 16 restos módulo 64).
+const int defaultLayoutVariants = 16;
 
 /// Duração alvo de cada amostra (as iterações medidas de uma execução).
-const Duration targetSampleTime = Duration(milliseconds: 200);
+///
+/// 100 ms com 32 rodadas mede o mesmo tempo por lado que os 200 ms com 16
+/// rodadas do gate de 4 deslocamentos.
+const Duration targetSampleTime = Duration(milliseconds: 100);
 
 /// Máximo de iterações `k` por execução, para benchmarks minúsculos.
 const int maxAbIterations = 100000;
@@ -93,10 +96,10 @@ final class AbSamples {
   }
 
   /// Valor central: a mediana com um deslocamento só; com vários, a mediana
-  /// das medianas por deslocamento ([medianOfMedians]).
+  /// das medianas por deslocamento aparada ([layoutCenter]).
   double get center {
     final groups = byVariant;
-    return groups.length == 1 ? median(groups.single) : medianOfMedians(groups);
+    return groups.length == 1 ? median(groups.single) : layoutCenter(groups);
   }
 }
 
@@ -180,7 +183,7 @@ final class AbResult {
 ///
 /// Com um deslocamento de código só, o IC é o [bootstrapMedianRatio] das
 /// amostras; com mais de um (em qualquer lado), o
-/// [bootstrapMedianOfMediansRatio] estratificado por deslocamento.
+/// [bootstrapLayoutRatio] (bootstrap de resíduos por deslocamento).
 AbResult evaluateAb({
   required Map<String, AbSamples> base,
   required Map<String, AbSamples> head,
@@ -221,7 +224,7 @@ AbResult evaluateAb({
       final hg = h.byVariant;
       final ci = bg.length == 1 && hg.length == 1
           ? bootstrapMedianRatio(bg.single, hg.single, resamples: resamples)
-          : bootstrapMedianOfMediansRatio(bg, hg, resamples: resamples);
+          : bootstrapLayoutRatio(bg, hg, resamples: resamples);
       rows.add(
         AbRow(
           benchId: id,
@@ -277,8 +280,8 @@ String renderAbReport(
   if (layoutVariants > 1) {
     b
       ..writeln(
-        '$layoutVariants deslocamentos de código por lado; mediana das '
-        'medianas por deslocamento',
+        '$layoutVariants deslocamentos de código, os mesmos nos dois lados; '
+        'média aparada (12,5% de cada ponta) das medianas por deslocamento',
       )
       ..writeln();
   }
@@ -391,12 +394,16 @@ Future<bool> baseSupportsTiming(
   );
 }
 
-/// Confere [rounds] e [layoutVariants] do modo `ab`: `layoutVariants ≥ 1`,
-/// `rounds ≥ 3`, múltiplo de `layoutVariants` e ≥ `2 × layoutVariants` (cada
-/// deslocamento com rodadas nas duas ordens). Devolve a mensagem do problema,
-/// ou `null` se válidos.
+/// Confere [rounds] e [layoutVariants] do modo `ab`: `layoutVariants` entre
+/// 1 e 16 (os restos módulo 64; ver `layout_variants.dart`), `rounds ≥ 3`,
+/// múltiplo de `layoutVariants` e ≥ `2 × layoutVariants` (cada deslocamento
+/// com rodadas nas duas ordens). Devolve a mensagem do problema, ou `null` se
+/// válidos.
 String? checkAbRounds(int rounds, int layoutVariants) {
   if (layoutVariants < 1) return 'layout-variants < 1';
+  if (layoutVariants > kAbLayoutVariants.length) {
+    return 'layout-variants > ${kAbLayoutVariants.length}';
+  }
   if (rounds < 3) return 'rounds < 3';
   if (rounds % layoutVariants != 0 || rounds < 2 * layoutVariants) {
     return 'rounds ($rounds) deve ser múltiplo de layout-variants '
@@ -408,14 +415,14 @@ String? checkAbRounds(int rounds, int layoutVariants) {
 /// Executa o modo `ab`: mede [baseRef] e [headRef] em [rounds] rodadas
 /// intercaladas e decide o gate.
 ///
-/// Cada lado é compilado em [layoutVariants] deslocamentos de código (ver
-/// `layout_variants.dart`); a rodada `i` usa a variante
-/// `i % layoutVariants` nos dois lados, e o gate compara a mediana das
-/// medianas por deslocamento ([evaluateAb]). Com `layoutVariants = 1`, é o
-/// gate antigo (um executável por lado, mediana simples). [rounds] precisa
-/// passar em [checkAbRounds].
+/// Os dois lados são compilados nos mesmos [layoutVariants] deslocamentos de
+/// código (ver `layout_variants.dart`; com 16, todos os restos módulo 64); a
+/// rodada `i` usa a variante `i % layoutVariants` nos dois lados, e o gate
+/// compara a média aparada das medianas por deslocamento ([evaluateAb]). Com
+/// `layoutVariants = 1`, é o gate antigo (o `bench_runner` normal, um por
+/// lado, mediana simples). [rounds] precisa passar em [checkAbRounds].
 ///
-/// Para cada benchmark, `k` é calibrado na variante 0 do head para ~200 ms
+/// Para cada benchmark, `k` é calibrado na variante 0 do head para ~100 ms
 /// por amostra (a mesma `k` nos dois lados e em todas as variantes). A ordem
 /// alterna entre base → head e head → base a cada rodada do mesmo
 /// deslocamento (ABBA dentro de cada variante). O checksum precisa ser o

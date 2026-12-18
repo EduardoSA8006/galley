@@ -3,50 +3,91 @@ import 'dart:io';
 import 'package:galley_benchmark/src/modes/ab.dart';
 import 'package:galley_benchmark/src/modes/build.dart';
 import 'package:galley_benchmark/src/modes/layout_variants.dart';
+import 'package:galley_benchmark/src/modes/orchestration.dart';
 import 'package:test/test.dart';
 
-/// Métodos de enchimento com corpo declarados em [source].
-int _padFunctions(String source) =>
-    RegExp(r'int pad\(int x\) \{').allMatches(source).length;
+/// Passos de aritmética declarados em [source].
+int _steps(String source) =>
+    RegExp(r'a = \(a \* \d+\) & 0x7fffffff;').allMatches(source).length;
 
-/// Endereço do símbolo `deobfuscateIdpf` no ELF de símbolos [debugInfo].
-Future<int> _deobfuscateAddress(String debugInfo) async {
+/// [source] sem as linhas de passo: o esqueleto (classes, métodos, chamadas).
+String _skeleton(String source) => source
+    .split('\n')
+    .where((l) => !l.contains('a = (a *') && !l.startsWith('// Enchimento'))
+    .join('\n');
+
+/// Endereços dos símbolos de código únicos no ELF de símbolos [debugInfo].
+Future<Map<String, int>> _symbols(String debugInfo) async {
   final r = await Process.run('nm', [debugInfo]);
   expect(r.exitCode, 0, reason: '${r.stderr}');
-  final line = (r.stdout as String)
-      .split('\n')
-      .firstWhere(
-        (l) => l.contains('deobfuscateIdpf'),
-        orElse: () => fail('nm sem o símbolo deobfuscateIdpf'),
-      );
-  return int.parse(line.split(' ').first, radix: 16);
+  final all = <String, List<int>>{};
+  for (final line in (r.stdout as String).split('\n')) {
+    final parts = line.split(' ');
+    if (parts.length < 3 || (parts[1] != 't' && parts[1] != 'T')) continue;
+    (all[parts.sublist(2).join(' ')] ??= []).add(
+      int.parse(parts[0], radix: 16),
+    );
+  }
+  return {
+    for (final e in all.entries)
+      if (e.value.length == 1) e.key: e.value.single,
+  };
 }
 
 void main() {
-  test('quatro deslocamentos por padrão', () {
-    expect(kAbLayoutVariants, [0, 1, 2, 3]);
+  test('dezesseis deslocamentos por padrão, duas rodadas por deslocamento', () {
+    expect(kAbLayoutVariants, List.generate(16, (v) => v));
     expect(defaultLayoutVariants, kAbLayoutVariants.length);
-    expect(defaultRounds % defaultLayoutVariants, 0);
+    expect(defaultRounds, 2 * defaultLayoutVariants);
+    expect(checkAbRounds(defaultRounds, defaultLayoutVariants), isNull);
+    expect(checkAbRounds(34, 17), isNotNull);
+  });
+
+  test('passo de 12 bytes cobre os 16 restos módulo 64', () {
+    expect({
+      for (final v in kAbLayoutVariants) v * layoutPadStepBytes % 64,
+    }, hasLength(16));
   });
 
   group('layoutPaddingSource', () {
-    test('variante 0 não declara função', () {
-      final src = layoutPaddingSource(0);
-      expect(_padFunctions(src), 0);
-      expect(src, isNot(contains('class ')));
+    test('variante v: só o método escolhido cresce (1 + v)', () {
+      // 13 métodos por classe, 1 passo cada, mais v no que cresce.
+      final n = 2 * layoutPadMethods.length;
+      expect(_steps(layoutPaddingSource(0)), n);
+      expect(_steps(layoutPaddingSource(5)), n + 5);
+      expect(
+        _steps(layoutPaddingSource(15, grow: 'GalleyLayoutPad1.addAll')),
+        n + 15,
+      );
+      // Na variante 0, o método que cresce não importa.
+      expect(
+        layoutPaddingSource(0, grow: 'GalleyLayoutPad0.addAll'),
+        layoutPaddingSource(0),
+      );
     });
-    test('variante 2 declara 26 funções', () {
-      expect(_padFunctions(layoutPaddingSource(2)), 26);
+    test('método de enchimento inválido lança ArgumentError', () {
+      expect(
+        () => layoutPaddingSource(1, grow: 'GalleyLayoutPad0.sort'),
+        throwsArgumentError,
+      );
+      expect(
+        () => layoutPaddingSource(1, grow: 'GalleyLayoutPad2.addAll'),
+        throwsArgumentError,
+      );
+    });
+    test('mesmo esqueleto em todas as variantes', () {
+      final skeletons = {
+        for (final v in kAbLayoutVariants) _skeleton(layoutPaddingSource(v)),
+      };
+      expect(skeletons, hasLength(1));
+      expect(skeletons.single, contains('extends NativeFieldWrapperClass1'));
+      expect(skeletons.single, contains('with ListMixin<int>'));
+      expect(skeletons.single, contains('void fillRange('));
+      expect(skeletons.single, contains('void addAll('));
     });
     test('determinística', () {
       expect(layoutPaddingSource(2), layoutPaddingSource(2));
       expect(layoutEntrySource(3), layoutEntrySource(3));
-    });
-    test('variantes 1–3 distintas', () {
-      final srcs = {
-        for (final v in [1, 2, 3]) layoutPaddingSource(v),
-      };
-      expect(srcs, hasLength(3));
     });
     test('variante negativa lança ArgumentError', () {
       expect(() => layoutPaddingSource(-1), throwsArgumentError);
@@ -56,10 +97,6 @@ void main() {
       expect(src, contains('_layout_pad_2.dart'));
       expect(src, contains("args.contains('$layoutPadNeverFlag')"));
       expect(src, contains('runner.main(args)'));
-      expect(
-        src.indexOf('_layout_pad_2.dart'),
-        lessThan(src.indexOf('bench_runner.dart')),
-      );
     });
     test('arquivos próprios por variante', () {
       expect(layoutPadPath(1), isNot(layoutPadPath(2)));
@@ -67,46 +104,158 @@ void main() {
     });
   });
 
+  group('parseCodeSymbols', () {
+    test('só código, só nomes únicos', () {
+      const nm =
+          '0000000000160000 T _kDartSnapshotText\n'
+          '0000000000170010 t GalleyLayoutPad1.current\n'
+          '0000000000170000 t GalleyLayoutPad0.addAll\n'
+          '0000000000180000 b algum dado\n'
+          '0000000000170040 t new Uint8List.fromList\n'
+          '0000000000170080 t repetido\n'
+          '0000000000170090 t repetido\n';
+      expect(parseCodeSymbols(nm), {
+        '_kDartSnapshotText': 0x160000,
+        'GalleyLayoutPad1.current': 0x170010,
+        'GalleyLayoutPad0.addAll': 0x170000,
+        'new Uint8List.fromList': 0x170040,
+      });
+    });
+  });
+
+  group('firstLayoutPad', () {
+    test('primeira função depois do cabeçalho', () {
+      expect(
+        firstLayoutPad({
+          '_kDartSnapshotText': 0x160000,
+          'GalleyLayoutPad1.addAll': 0x1600a0,
+          'GalleyLayoutPad0.addAll': 0x160080,
+          'ListBase.insertAll': 0x160100,
+        }),
+        'GalleyLayoutPad0.addAll',
+      );
+    });
+    test('null se a primeira não é do enchimento', () {
+      expect(
+        firstLayoutPad({
+          '_kDartSnapshotText': 0x160000,
+          'ListBase.indexWhere': 0x160080,
+          'GalleyLayoutPad0.addAll': 0x1600a0,
+        }),
+        isNull,
+      );
+      expect(
+        firstLayoutPad({
+          '_kDartSnapshotText': 0x160000,
+          'GalleyLayoutPad0.moveNext': 0x160080,
+        }),
+        isNull,
+      );
+    });
+  });
+
+  group('checkLayoutShifts', () {
+    Map<String, int> variant(int v, {int hotShift = 12, int others = 200}) => {
+      '_kDartSnapshotText': 0x160000,
+      'GalleyLayoutPad0.addAll': 0x160080,
+      '_pairIndexOf': 0x170000 + hotShift * v,
+      'new Uint8List.fromList': 0x170100 + 12 * v,
+      for (var i = 0; i < others; i++) 'f$i': 0x180000 + 64 * i + 12 * v,
+    };
+    test('tudo deslocando 12 × v passa', () {
+      final r = checkLayoutShifts([for (var v = 0; v < 16; v++) variant(v)]);
+      expect(r.problem, isNull);
+      expect(r.hot, ['_pairIndexOf', 'new Uint8List.fromList']);
+      expect(r.shifted, r.total);
+    });
+    test('símbolo quente ausente vai para missing', () {
+      final vs = [for (var v = 0; v < 16; v++) variant(v)];
+      final r = checkLayoutShifts(vs, hot: ['_pairIndexOf', 'sumiu']);
+      expect(r.problem, isNull);
+      expect(r.missing, ['sumiu']);
+    });
+    test('símbolo quente parado falha', () {
+      final r = checkLayoutShifts([
+        for (var v = 0; v < 16; v++) variant(v, hotShift: 0),
+      ]);
+      expect(r.problem, contains('_pairIndexOf'));
+    });
+    test('mais de 0,5% das funções paradas falha', () {
+      final vs = [for (var v = 0; v < 16; v++) variant(v)];
+      for (var v = 0; v < 16; v++) {
+        vs[v]['f0'] = 0x180000;
+        vs[v]['f1'] = 0x180040;
+      }
+      expect(checkLayoutShifts(vs).problem, contains('não deslocaram'));
+    });
+  });
+
   test(
-    'compileRunner: variantes 0 e 2 deslocam o código do Galley',
+    'compileRunner: as 16 variantes deslocam todo o código em 12 bytes por passo',
     () async {
       final work = await Directory.systemTemp.createTemp('galley-layout-');
       final root = await repoRoot();
       final checkout = await prepareCheckout('HEAD', work, repo: root);
       try {
-        final addresses = <int, int>{};
+        final symbols = List<Map<String, int>?>.filled(16, null);
+        Future<void> compile(int v, String grow) async {
+          final exe = await compileRunner(
+            checkout: checkout,
+            outPath: '${work.path}/runner-$v',
+            layoutVariant: v,
+            layoutGrow: grow,
+            debugInfoPath: '${work.path}/runner-$v.sym',
+          );
+          symbols[v] = await _symbols('${work.path}/runner-$v.sym');
+          if (v == 0 || v == 15) {
+            final run = await Process.run(exe.path, ['--list']);
+            expect(run.exitCode, 0, reason: '${run.stderr}');
+          }
+        }
+
+        // Como no `ab`: a variante 0 diz qual método cresce.
+        await compile(0, defaultLayoutGrow);
+        final grow = firstLayoutPad(symbols[0]!);
+        expect(grow, isNotNull, reason: 'enchimento não é a primeira função');
+        var next = 1;
+        Future<void> worker() async {
+          while (next < 16) {
+            await compile(next++, grow!);
+          }
+        }
+
         await Future.wait([
-          for (final v in [0, 2])
-            compileRunner(
-              checkout: checkout,
-              outPath: '${work.path}/runner-$v',
-              layoutVariant: v,
-              debugInfoPath: '${work.path}/runner-$v.debug',
-            ).then((exe) async {
-              addresses[v] = await _deobfuscateAddress(
-                '${work.path}/runner-$v.debug',
-              );
-              // O enchimento continua no binário (não foi provado morto).
-              final syms = await Process.run('nm', [
-                '${work.path}/runner-$v.debug',
-              ]);
-              final pads = RegExp(r'GalleyLayoutPad\d+_\d+\.pad')
-                  .allMatches(syms.stdout as String)
-                  .length;
-              expect(pads, v * layoutPadFunctionsPerVariant);
-              // O executável da variante funciona.
-              final run = await Process.run(exe.path, ['--list']);
-              expect(run.exitCode, 0, reason: '${run.stderr}');
-            }),
+          for (var i = 0; i < compileParallelism(); i++) worker(),
         ]);
-        expect(addresses[0], isNot(addresses[2]));
-        expect(addresses[0]! % 64, isNot(addresses[2]! % 64));
+        final s0 = symbols[0]!;
+        // O enchimento cresce 12 bytes por variante.
+        for (var v = 1; v < 16; v++) {
+          final sv = symbols[v]!;
+          final common = s0.keys.where(sv.containsKey).toList();
+          final shifted = common
+              .where((k) => sv[k]! - s0[k]! == layoutPadStepBytes * v)
+              .length;
+          final fixed = common.where((k) => sv[k] == s0[k]).length;
+          // Só o cabeçalho e o próprio enchimento ficam parados: o
+          // enchimento é a primeira função do código.
+          expect(shifted + fixed, common.length, reason: 'variante $v');
+          expect(fixed, lessThanOrEqualTo(2), reason: 'variante $v');
+        }
+        expect(checkLayoutShifts(symbols.cast()).problem, isNull);
+        // Funções quentes conhecidas passam pelos 16 restos módulo 64.
+        for (final name in kLayoutHotSymbols) {
+          expect(
+            {for (final s in symbols) s![name]! % 64},
+            hasLength(16),
+            reason: name,
+          );
+        }
       } finally {
         await removeCheckout(checkout, repo: root);
         await work.delete(recursive: true);
       }
     },
     tags: ['slow'],
-    timeout: const Timeout(Duration(minutes: 10)),
+    timeout: const Timeout(Duration(minutes: 15)),
   );
 }
