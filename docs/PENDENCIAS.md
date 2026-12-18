@@ -1745,15 +1745,19 @@ Pendências da branch `chore/beta-0.1.0` (spec
   Maven Central no `settings.gradle.kts` do exemplo.
 - **`integration (macos)` (2026-12-18):** em 209 jobs (200 execuções do
   `ci.yml`, com as reexecuções), 2 falhas: uma de rede (CDN do CocoaPods,
-  atacada pelo pré-aquecimento com novas tentativas) e uma do próprio teste:
-  `example/integration_test/root_layout_budget_test.dart:39` (run
-  50395533395) exige `maior lote ≤ 4 ms + maior parágrafo + 1 ms` e o lote
-  deu 16,1 ms contra o teto de 15,2 ms. O que a máquina gasta fora do
-  cronômetro de cada parágrafo (preempção do runner, GC, o próprio
-  `Stopwatch`) entra no lote e não no parágrafo, e a folga de 1 ms não cobre
-  isso numa máquina compartilhada. Decidir: folga proporcional (ex.: 25% do
-  orçamento), comparar com o lote sem o maior parágrafo, ou tirar a
-  asserção do CI e deixar a medida no benchmark. Sem retentativa no teste.
+  atacada pelo pré-aquecimento com novas tentativas) e uma do próprio teste
+  `root_layout_budget_test` (run 50395533395). **Resolvida (PR #100):** a
+  asserção comparava o lote no relógio de parede com `4 ms + maior
+  parágrafo + 1 ms`, e a parede inclui o que roda fora do cronômetro de cada
+  parágrafo (GC, preempção do runner); estourou por 0,9 ms. Agora o
+  `measureSliced` soma os cronômetros dos parágrafos de cada lote
+  (`maxBatchWork`) e a asserção é `maxBatchWork ≤ 4 ms + maior parágrafo`,
+  sem folga: o lote para quando a parede passa do orçamento e a parede já
+  contém essa soma. Mutação local (desfeita): checar o lote contra 4 × o
+  orçamento reprovou 3 de 3 no Linux; contra 2 × reprovou 1 de 2, porque em
+  debug nesta máquina o maior parágrafo (5–10 ms) já passa do orçamento.
+  Um parágrafo que custa o dobro passa, e é o contrato: estoura por no
+  máximo um parágrafo. Sem retentativa.
   Não feito por falta de dados: vigia com `screencapture` e log do sistema
   (nenhum teste travou no macOS; o teto de 3 min do binding já vale lá) e
   cache do `~/.cocoapods/repos` (só uma queda da CDN em 209). O job

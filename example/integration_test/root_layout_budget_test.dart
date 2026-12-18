@@ -34,15 +34,17 @@ void main() {
       budget: const Duration(milliseconds: 4),
     );
     expect(r.measured, 400);
-    // Invariante real: um lote nunca estoura o orçamento por mais de um
-    // parágrafo (o limite se calibra pela máquina, sem depender de 8 ms fixos).
+    // Invariante: um lote nunca estoura o orçamento por mais de um
+    // parágrafo. Mede só o layout (soma dos cronômetros por parágrafo): o
+    // lote para quando o relógio de parede passa do orçamento, e a parede
+    // já inclui esse trabalho, então antes do último parágrafo a soma era
+    // menor que o orçamento e o último soma no máximo `maxParagraph`. Vale
+    // sem folga. O lote no relógio de parede (`maxBatch`) inclui GC e
+    // preempção do runner, que não são do layout; asserção nele quebrou no
+    // CI do macOS por 0,9 ms (run 50395533395).
     expect(
-      r.maxBatch,
-      lessThanOrEqualTo(
-        const Duration(milliseconds: 4) +
-            r.maxParagraph +
-            const Duration(milliseconds: 1),
-      ),
+      r.maxBatchWork,
+      lessThanOrEqualTo(const Duration(milliseconds: 4) + r.maxParagraph),
     );
     final perParagraph = r.total.inMicroseconds / r.measured;
     // ignore: avoid_print
@@ -50,7 +52,8 @@ void main() {
       'LAYOUT FATIADO: ${r.measured} parágrafos em ${r.batches} lotes, '
       'total ${r.total.inMilliseconds} ms, '
       'média ${perParagraph.toStringAsFixed(1)} us/parágrafo, '
-      'maior lote ${r.maxBatch.inMicroseconds} us, '
+      'maior lote ${r.maxBatch.inMicroseconds} us '
+      '(layout ${r.maxBatchWork.inMicroseconds} us), '
       'maior parágrafo ${r.maxParagraph.inMicroseconds} us',
     );
   });
