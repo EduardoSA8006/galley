@@ -348,12 +348,15 @@ final class _RecordingOverlay extends PageOverlay {
 /// (`scroll_fling_blank_strips_widget_test.dart`), com `onFrame`. Os
 /// quadros andam no relógio falso; o worker, no tempo real.
 ///
+/// Com `holdPaint`, a montagem dos parágrafos de pintura fica segura
+/// ([PageStore.debugHoldBuilds]) e a vista salta para longe das faixas
+/// montadas: as visíveis ficam com o conteúdo e sem snapshot
+/// ([_LongRig.holdAndJump]).
+///
 /// As tarefas seguintes do plano da fluidez acrescentam a [_LongRig.open]
-/// `holdPaint` (uma fábrica de pintura que nunca termina: faixas sem
-/// snapshot) e `placeholders` (o `showTextPlaceholders` do
-/// `GalleyReader`), e ao rig `rebuild` (reconstrói o `GalleyReader` com
-/// outro interruptor, sem reabrir) e `model` (o modelo de extensão das
-/// faixas).
+/// `placeholders` (o `showTextPlaceholders` do `GalleyReader`), e ao rig
+/// `rebuild` (reconstrói o `GalleyReader` com outro interruptor, sem
+/// reabrir) e `model` (o modelo de extensão das faixas).
 final class _LongRig {
   _LongRig._(this.tester, this.controller);
 
@@ -364,7 +367,11 @@ final class _LongRig {
   /// do capítulo longo. Com [spin], uma animação do app ao lado (sempre há
   /// quadro pedido: o ocioso não anda e o livro não fica inteiro posto);
   /// sem, espera o livro inteiro posto.
-  static Future<_LongRig> open(WidgetTester tester, {bool spin = false}) async {
+  static Future<_LongRig> open(
+    WidgetTester tester, {
+    bool spin = false,
+    bool holdPaint = false,
+  }) async {
     tester.view
       ..physicalSize = const Size(400, 700)
       ..devicePixelRatio = 1;
@@ -414,7 +421,45 @@ final class _LongRig {
     }
     expect(done, isTrue);
     await r.frames(20);
+    if (holdPaint) await r.holdAndJump();
     return r;
+  }
+
+  /// Segura a montagem dos parágrafos de pintura e salta para o meio do
+  /// capítulo longo, longe das faixas montadas: quadros até as visíveis
+  /// terem o conteúdo (sem snapshot).
+  Future<void> holdAndJump() async {
+    final store = pages..debugHoldBuilds = true;
+    addTearDown(() => store.debugHoldBuilds = false);
+    position.jumpTo(position.pixels + 40 * position.viewportDimension);
+    bool held() {
+      final visible = sliver.visibleStrips;
+      return visible.isNotEmpty &&
+          visible.every(
+            (k) => pages.snapshotOf(k) == null && pages.contentOf(k) != null,
+          );
+    }
+
+    for (var i = 0; i < 200 && !held(); i++) {
+      await frames(1);
+    }
+    expect(held(), isTrue, reason: 'faixas com conteúdo e sem snapshot');
+    // Um quadro com o estado de agora.
+    sliver.markNeedsPaint();
+    await tester.pump();
+  }
+
+  /// Solta a montagem e espera as visíveis com snapshot.
+  Future<void> release() async {
+    pages.debugHoldBuilds = false;
+    for (
+      var i = 0;
+      i < 500 && sliver.visibleStrips.any((k) => pages.snapshotOf(k) == null);
+      i++
+    ) {
+      await frames(1);
+    }
+    await frames(2);
   }
 
   ReaderSession get session => readerEngineOf(controller).session!;
@@ -794,9 +839,8 @@ void main() {
     await _close(tester, h);
   });
 
-  testWidgets('debugStripPaint: ink com snapshot, background sem', (
-    tester,
-  ) async {
+  testWidgets('debugStripPaint: ink com snapshot, esqueleto sem; área de '
+      'capítulo estimado: genericSkeleton', (tester) async {
     final book = await _book(tester, chapters: 4);
     final h = await _open(tester, book, urgentOnly: true);
     final p = _paginator(h);
@@ -814,20 +858,27 @@ void main() {
     expect(s.debugUncoveredPaint, isNull);
 
     // Salto para o fim, num capítulo ainda estimado: no 1º quadro, a área
-    // sem faixa fica só com o fundo.
+    // sem faixa fica com o esqueleto genérico (antes da Task 4.2: o fundo).
     expect(p.index.isStarted(3), isFalse);
     _position(tester).jumpTo(_position(tester).maxScrollExtent);
     await tester.pump();
     expect(p.index.isStarted(3), isFalse, reason: 'capítulo 3 estimado');
-    expect(s.debugUncoveredPaint, StripPaint.background);
+    expect(s.debugUncoveredPaint, StripPaint.genericSkeleton);
     for (final MapEntry(:key, :value) in s.debugStripPaint.entries) {
       expect(
         value,
-        h.engine.pages!.snapshotOf(key) == null
-            ? StripPaint.background
-            : StripPaint.ink,
+        h.engine.pages!.snapshotOf(key) != null
+            ? StripPaint.ink
+            : isIn([StripPaint.exactSkeleton, StripPaint.genericSkeleton]),
       );
     }
+    // Só barras genéricas na área sem faixa: entre as margens.
+    expect(
+      s,
+      paints
+        ..rect()
+        ..rrect(),
+    );
     await _frames(tester, h, urgentOnly: true);
     expect(tester.takeException(), isNull);
     await _close(tester, h);
@@ -2780,8 +2831,11 @@ void main() {
   });
 
   group('a vista informa a janela', () {
-    Future<_LongRig> openLong(WidgetTester tester, {bool spin = false}) =>
-        _LongRig.open(tester, spin: spin);
+    Future<_LongRig> openLong(
+      WidgetTester tester, {
+      bool spin = false,
+      bool holdPaint = false,
+    }) => _LongRig.open(tester, spin: spin, holdPaint: holdPaint);
 
     // Capítulo longo, parado no meio dele (fakes).
     Future<ControllerHarness> openMid(WidgetTester tester) async {
@@ -3129,6 +3183,211 @@ void main() {
       expect(
         r.sliver.visibleStrips.every((k) => r.pages.snapshotOf(k) != null),
         isTrue,
+      );
+      await r.close();
+    });
+  });
+
+  group('esqueleto das linhas (Task 4.2)', () {
+    /// As chamadas de desenho do `paint` do sliver (repetido num canvas de
+    /// gravação): os retângulos arredondados com a cor e o fundo.
+    ({List<(RRect, Color)> rrects, List<Color> rects}) drawn(
+      RenderGalleyScrollSliver sliver,
+    ) {
+      final rrects = <(RRect, Color)>[];
+      final rects = <Color>[];
+      expect(
+        sliver,
+        paints..everything((method, args) {
+          if (method == #drawRRect) {
+            rrects.add((args[0] as RRect, (args[1] as Paint).color));
+          } else if (method == #drawRect) {
+            rects.add((args[1] as Paint).color);
+          }
+          return true;
+        }),
+      );
+      return (rrects: rrects, rects: rects);
+    }
+
+    /// Quantas linhas de texto das faixas visíveis caem na área de
+    /// conteúdo (as que o esqueleto exato desenha).
+    int linesOf(_LongRig r) {
+      var n = 0;
+      for (final k in r.sliver.visibleStrips) {
+        final c = r.pages.contentOf(k)!;
+        for (final item in c.items) {
+          if (item is! TextLinesItem) continue;
+          final m = c.paragraphs[item.paragraph];
+          for (
+            var i = item.firstLine;
+            i < item.firstLine + item.lineCount;
+            i++
+          ) {
+            final l = m.lineAt(i);
+            final top = item.dy + l.top;
+            if (l.width > 0 &&
+                top + l.height > c.clip.top + 0.01 &&
+                top < c.clip.bottom - 0.01) {
+              n++;
+            }
+          }
+        }
+      }
+      return n;
+    }
+
+    testWidgets('faixa visível sem snapshot: exactSkeleton e os rrects das '
+        'linhas', (tester) async {
+      final r = await _LongRig.open(tester, holdPaint: true);
+      expect(r.sliver.debugStripPaint, isNotEmpty);
+      expect(
+        r.sliver.debugStripPaint.values,
+        everyElement(StripPaint.exactSkeleton),
+      );
+      // Antes: só o retângulo do fundo.
+      expect(
+        r.sliver,
+        paints
+          ..rect()
+          ..rrect(),
+      );
+      final d = drawn(r.sliver);
+      expect(d.rects, hasLength(1), reason: 'só o fundo (o livro sem imagem)');
+      expect(d.rrects, hasLength(linesOf(r)));
+      final text = Color(
+        readerEngineOf(r.controller).paintContext.fallbackText,
+      );
+      for (final (rr, color) in d.rrects) {
+        expect(color.a, inInclusiveRange(0.08, 0.16));
+        expect(
+          color.withValues(alpha: 1).toARGB32(),
+          text.withValues(alpha: 1).toARGB32(),
+        );
+        expect(rr.height, inInclusiveRange(4, 40));
+      }
+      await r.release();
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      await r.close();
+    });
+
+    testWidgets('tema escuro: cor do esqueleto vem do tema mostrado', (
+      tester,
+    ) async {
+      final r = await _LongRig.open(tester);
+      final before = r.pages.colorGeneration;
+      r.controller.preferences = const ReaderPreferences(
+        theme: Preference(_dark),
+      );
+      for (
+        var i = 0;
+        i < 300 &&
+            (r.pages.colorGeneration == before ||
+                r.sliver.visibleStrips.any(
+                  (k) =>
+                      r.pages.snapshotOf(k)?.colorGeneration !=
+                      r.pages.colorGeneration,
+                ));
+        i++
+      ) {
+        await r.frames(1);
+      }
+      expect(r.pages.colorGeneration, greaterThan(before));
+      await r.holdAndJump();
+      expect(
+        r.sliver,
+        paints
+          ..rect(color: const Color(0xFF000000))
+          // 12% de opacidade (0x1F = 31/255), na cor do texto do tema.
+          ..rrect(color: const Color(0x1FFFFFFF)),
+      );
+      await r.close();
+    });
+
+    testWidgets('faixa em esqueleto não ganha nó de semântica', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _LongRig.open(tester, holdPaint: true);
+      expect(
+        r.sliver.debugStripPaint.values,
+        everyElement(StripPaint.exactSkeleton),
+      );
+      expect(find.semantics.byLabel(RegExp('parágrafo')), findsNothing);
+      // Controle: com snapshot, o nó existe.
+      await r.release();
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      expect(find.semantics.byLabel(RegExp('parágrafo')), findsWidgets);
+      await r.close();
+      semantics.dispose();
+    });
+
+    testWidgets('troca de tema no arremesso: esqueleto no tema novo, nenhum '
+        'quadro misturado', (tester) async {
+      final r = await _LongRig.open(tester);
+      final engine = readerEngineOf(r.controller);
+      final light = engine.paintContext;
+      var skeletonFrames = 0;
+      var newThemeSkeletons = 0;
+      void check(int i) {
+        final s = r.sliver;
+        final gens = {
+          for (final k in s.visibleStrips)
+            r.pages.snapshotOf(k)?.colorGeneration,
+        }..remove(null);
+        expect(gens.length, lessThanOrEqualTo(1), reason: 'quadro $i');
+        if (!s.debugStripPaint.values.any(
+          (p) =>
+              p == StripPaint.exactSkeleton || p == StripPaint.genericSkeleton,
+        )) {
+          return;
+        }
+        skeletonFrames++;
+        // O tema do quadro: o das faixas com tinta, senão o do dono.
+        final theme =
+            s.visibleStrips
+                .map((k) => r.pages.snapshotOf(k)?.paintContext)
+                .nonNulls
+                .firstOrNull ??
+            engine.paintContext;
+        if (theme.fallbackText != light.fallbackText) newThemeSkeletons++;
+        final d = drawn(s);
+        expect(d.rects.first.toARGB32(), theme.fallbackBackground);
+        for (final (_, color) in d.rrects) {
+          expect(
+            color.withValues(alpha: 1).toARGB32(),
+            theme.fallbackText | 0xFF000000,
+            reason: 'quadro $i: esqueleto no tema do fundo',
+          );
+        }
+      }
+
+      // A montagem segura do quadro 5 ao 25: as faixas que entram na tela
+      // ficam em esqueleto, antes e depois da troca (quadro 10).
+      await r.fling(
+        8000,
+        onFrame: (i) {
+          if (i == 5) r.pages.debugHoldBuilds = true;
+          if (i == 10) {
+            r.controller.preferences = const ReaderPreferences(
+              theme: Preference(_dark),
+            );
+          }
+          if (i == 25) r.pages.debugHoldBuilds = false;
+          check(i);
+        },
+      );
+      for (var i = 0; i < 120; i++) {
+        await r.frames(1);
+        check(1000 + i);
+      }
+      expect(skeletonFrames, greaterThan(0), reason: 'controle: esqueleto');
+      expect(newThemeSkeletons, greaterThan(0), reason: 'controle: tema novo');
+      expect(
+        r.sliver.visibleStrips.every(
+          (k) =>
+              r.pages.snapshotOf(k)?.paintContext?.fallbackText == 0xFFFFFFFF,
+        ),
+        isTrue,
+        reason: 'no fim, tudo com tinta no tema novo',
       );
       await r.close();
     });

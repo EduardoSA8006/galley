@@ -1,0 +1,176 @@
+/// Esqueleto das linhas de uma faixa da rolagem (spec D3, PR 4): onde a
+/// faixa ainda não tem tinta (sem snapshot), retângulos arredondados nas
+/// caixas das linhas medidas — ou barras genéricas, sem o conteúdo.
+///
+/// Só desenha retângulos: nenhum `ui.Paragraph` é criado e nada do
+/// conteúdo lido fica guardado depois da chamada.
+library;
+
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:meta/meta.dart';
+
+/// Opacidade das barras das linhas (a cor é a do texto do tema).
+@internal
+const double kSkeletonLineAlpha = 0.12;
+
+/// Opacidade do retângulo no lugar de uma imagem.
+@internal
+const double kSkeletonImageAlpha = 0.06;
+
+/// Fração da altura da linha ocupada pela barra.
+@internal
+const double kSkeletonBarFraction = 0.6;
+
+/// A cada quantas barras genéricas uma é curta (fim de parágrafo).
+@internal
+const int kSkeletonGroup = 6;
+
+/// Largura da barra curta, em fração da largura do conteúdo.
+@internal
+const double kSkeletonShortFraction = 0.6;
+
+/// Pinta o esqueleto da faixa [strip] (coordenadas do [canvas]).
+///
+/// - Com [content] (*esqueleto exato*): um retângulo arredondado por linha
+///   de texto, na caixa medida dela (x e largura da linha; altura de
+///   [kSkeletonBarFraction] da linha, apoiada na linha de base), e um
+///   retângulo cheio, mais claro, no lugar de cada imagem. Os itens estão
+///   em coordenadas da página, com a origem em `strip.topLeft`.
+/// - Sem (*esqueleto genérico*): barras entre as margens [margins], uma a
+///   cada [lineHeight], com uma curta a cada [kSkeletonGroup].
+///
+/// A cor é a do texto de [theme] (o tema do fundo do quadro).
+void paintStripSkeleton(
+  Canvas canvas,
+  Rect strip,
+  PageContent? content, {
+  required PagePaintContext theme,
+  required PageInsets margins,
+  required double lineHeight,
+}) {
+  final text = Color(theme.fallbackText);
+  if (content == null) {
+    _generic(canvas, strip, text, margins, lineHeight);
+  } else {
+    _exact(canvas, strip, content, text);
+  }
+}
+
+/// A altura da 1ª linha de texto de [content], ou `null` sem texto.
+@internal
+double? firstLineHeightOf(PageContent content) {
+  for (final item in content.items) {
+    if (item is! TextLinesItem) continue;
+    final p = item.paragraph;
+    if (p < 0 || p >= content.paragraphs.length) continue;
+    final m = content.paragraphs[p];
+    if (item.firstLine < 0 || item.firstLine >= m.lineCount) continue;
+    final h = m.lineAt(item.firstLine).height;
+    if (h.isFinite && h > 0) return h;
+  }
+  return null;
+}
+
+void _exact(Canvas canvas, Rect strip, PageContent content, Color text) {
+  final line = Paint()..color = text.withValues(alpha: kSkeletonLineAlpha);
+  final image = Paint()..color = text.withValues(alpha: kSkeletonImageAlpha);
+  final clip = content.clip;
+  final clipTop = clip.top.isFinite ? clip.top : double.negativeInfinity;
+  final clipBottom = clip.bottom.isFinite ? clip.bottom : double.infinity;
+  final x0 = strip.left;
+  final y0 = strip.top;
+  canvas
+    ..save()
+    ..clipRect(strip);
+  try {
+    for (final item in content.items) {
+      switch (item) {
+        case TextLinesItem(
+          :final paragraph,
+          :final firstLine,
+          :final lineCount,
+          :final dx,
+          :final dy,
+        ):
+          if (paragraph < 0 || paragraph >= content.paragraphs.length) {
+            continue;
+          }
+          final m = content.paragraphs[paragraph];
+          final end = math.min(firstLine + lineCount, m.lineCount);
+          for (var i = math.max(0, firstLine); i < end; i++) {
+            final l = m.lineAt(i);
+            if (!(l.width > 0 && l.height > 0)) continue;
+            final top = dy + l.top;
+            // A linha fora da área de conteúdo (cortada na borda, ou de
+            // um float repetido) não é desta faixa.
+            if (top + l.height <= clipTop + 0.01 || top >= clipBottom - 0.01) {
+              continue;
+            }
+            final h = l.height * kSkeletonBarFraction;
+            // Apoiada na linha de base, dentro da caixa da linha.
+            final bottom = (dy + l.baseline).clamp(top + h, top + l.height);
+            final rect = Rect.fromLTWH(
+              x0 + dx + l.left,
+              y0 + bottom - h,
+              l.width,
+              h,
+            );
+            if (!rect.isFinite) continue;
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(rect, Radius.circular(h / 4)),
+              line,
+            );
+          }
+        case ImageItem(:final rect):
+          final r = Rect.fromLTWH(
+            x0 + rect.left,
+            y0 + rect.top,
+            rect.width,
+            rect.height,
+          );
+          if (r.isFinite && !r.isEmpty) canvas.drawRect(r, image);
+        case _:
+          break;
+      }
+    }
+  } finally {
+    canvas.restore();
+  }
+}
+
+void _generic(
+  Canvas canvas,
+  Rect strip,
+  Color text,
+  PageInsets margins,
+  double lineHeight,
+) {
+  final left = strip.left + margins.left;
+  final width = strip.width - margins.left - margins.right;
+  // Sem altura de linha válida, a do corpo padrão; nunca menos de 4 px
+  // (barras demais num quadro).
+  final lh = lineHeight.isFinite && lineHeight >= 4 ? lineHeight : 24.0;
+  if (!(width > 0) || !left.isFinite) return;
+  final h = lh * kSkeletonBarFraction;
+  final inset = (lh - h) / 2;
+  final paint = Paint()..color = text.withValues(alpha: kSkeletonLineAlpha);
+  final end = strip.bottom - margins.bottom;
+  var y = strip.top + margins.top;
+  for (var i = 0; y + lh <= end + 0.01; i++, y += lh) {
+    final w = i % kSkeletonGroup == kSkeletonGroup - 1
+        ? width * kSkeletonShortFraction
+        : width;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(left, y + inset, w, h),
+        Radius.circular(h / 4),
+      ),
+      paint,
+    );
+  }
+}

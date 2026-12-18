@@ -52,6 +52,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart'
+    show kSimpleLayoutFontSize;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -68,6 +70,7 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 
@@ -207,7 +210,11 @@ enum StripPaint {
 /// modelo passa a ser o capítulo do topo e [onLayout] avisa o dono.
 ///
 /// Nada lança no `paint` nem monta parágrafos: só repete os `Picture` do
-/// [PagePictureCache] (gravados dos snapshots prontos) e as camadas.
+/// [PagePictureCache] (gravados dos snapshots prontos) e as camadas. Onde
+/// falta tinta (faixa sem snapshot, ou área de capítulo ainda estimado sem
+/// faixa), com [showPlaceholders], pinta o esqueleto das linhas
+/// ([paintStripSkeleton]) no tema do fundo do quadro: exato com o conteúdo
+/// da faixa ([contentOf]), genérico sem ele.
 final class RenderGalleyScrollSliver extends RenderSliver {
   /// Cria o sliver.
   RenderGalleyScrollSliver({
@@ -222,6 +229,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     this.onLayout,
     this.takeJump,
     this._insets = ScrollInsets.zero,
+    this._contentOf,
+    this._margins = const PageInsets(),
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio;
 
@@ -244,6 +253,13 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   final Map<PageKey, _StripLayer> _layers = {};
   final Map<PageKey, StripPaint> _stripPaint = {};
   StripPaint? _uncoveredPaint;
+  PageContent? Function(PageKey key)? _contentOf;
+  bool _showPlaceholders = true;
+  PageInsets _margins;
+
+  /// A altura de linha do esqueleto genérico: a da 1ª linha da última
+  /// faixa com conteúdo pintada (só o número fica, não o conteúdo).
+  double _lineHeight = kSimpleLayoutFontSize * 1.5;
   List<PageKey> _visible = const [];
   double _scrollOffset = 0;
   double _viewportExtent = 0;
@@ -278,6 +294,30 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _snapshotOf = value;
     markNeedsPaint();
     markNeedsSemanticsUpdate();
+  }
+
+  /// O conteúdo de cada faixa (o do slot montado ou o pronto no
+  /// paginador), para o esqueleto exato: lido no `paint`, nunca guardado.
+  set contentOf(PageContent? Function(PageKey key)? value) {
+    if (value == _contentOf) return;
+    _contentOf = value;
+    markNeedsPaint();
+  }
+
+  /// Pinta o esqueleto das linhas onde falta tinta (padrão); desligado, só
+  /// o fundo. Trocar só repinta.
+  bool get showPlaceholders => _showPlaceholders;
+  set showPlaceholders(bool value) {
+    if (value == _showPlaceholders) return;
+    _showPlaceholders = value;
+    markNeedsPaint();
+  }
+
+  /// As margens da configuração (as do esqueleto genérico).
+  set margins(PageInsets value) {
+    if (value == _margins) return;
+    _margins = value;
+    markNeedsPaint();
   }
 
   /// Cache dos `Picture` das faixas.
@@ -646,48 +686,144 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _stripPaint.clear();
     _uncoveredPaint = null;
     if (s != null && extent > 0) {
+      // O tema da faixa na tela (durante uma troca de tema, as faixas ainda
+      // com o snapshot antigo não se misturam com o novo): o do fundo e o
+      // do esqueleto.
+      var theme = _ownerContext;
       try {
-        // O fundo do tema da faixa na tela (durante uma troca de tema, as
-        // faixas ainda com o snapshot antigo não se misturam com o novo).
-        PagePaintContext? shown;
         for (final key in _visible) {
-          shown = _snapshotOf?.call(key)?.paintContext;
-          if (shown != null) break;
+          final shown = _snapshotOf?.call(key)?.paintContext;
+          if (shown != null) {
+            theme = shown;
+            break;
+          }
         }
         context.canvas.drawRect(
           offset & Size(constraints.crossAxisExtent, extent),
-          Paint()..color = Color((shown ?? _ownerContext).fallbackBackground),
+          Paint()..color = Color(theme.fallbackBackground),
         );
       } on Object {
         // Nada escapa do `paint`.
       }
-      // A parte da área pintada coberta pelas faixas visíveis.
+      // A parte da área pintada coberta pelas faixas visíveis, e os vãos
+      // sem faixa (em ordem: as faixas visíveis vêm de cima para baixo).
       final top = _scrollOffset;
       final bottom = top + extent;
       var covered = 0.0;
+      var cursor = top;
+      final gaps = <(double, double)>[];
       for (final key in _visible) {
         _stripPaint[key] = StripPaint.background;
         try {
-          final from = math.max(top, s.topOf(key));
-          final to = math.min(bottom, s.topOf(key) + s.heightOf(key));
+          final stripTop = s.topOf(key);
+          final stripBottom = stripTop + s.heightOf(key);
+          final from = math.max(top, stripTop);
+          final to = math.min(bottom, stripBottom);
           if (to > from) covered += to - from;
+          if (stripTop > cursor) gaps.add((cursor, math.min(stripTop, bottom)));
+          cursor = math.max(cursor, stripBottom);
+          final at = offset + Offset(0, stripTop - _scrollOffset);
           final snapshot = _snapshotOf?.call(key);
-          if (snapshot == null) continue;
-          final layer = _layerFor(key, snapshot);
-          if (layer == null) continue;
-          used.add(key);
-          layer.offset = offset + Offset(0, s.topOf(key) - _scrollOffset);
-          context.addLayer(layer);
-          _stripPaint[key] = StripPaint.ink;
+          final layer = snapshot == null ? null : _layerFor(key, snapshot);
+          if (layer != null) {
+            used.add(key);
+            layer.offset = at;
+            context.addLayer(layer);
+            _stripPaint[key] = StripPaint.ink;
+            _learnLineHeight(snapshot!.content);
+            continue;
+          }
+          if (!_showPlaceholders) continue;
+          final content = snapshot?.content ?? _contentOf?.call(key);
+          paintStripSkeleton(
+            context.canvas,
+            at & Size(s.stripWidth, s.heightOf(key)),
+            content,
+            theme: theme,
+            margins: _margins,
+            lineHeight: _lineHeight,
+          );
+          _stripPaint[key] = content == null
+              ? StripPaint.genericSkeleton
+              : StripPaint.exactSkeleton;
+          if (content != null) _learnLineHeight(content);
         } on Object {
           // Uma faixa que falha fica com o fundo.
         }
       }
-      if (extent - covered > 0.5) _uncoveredPaint = StripPaint.background;
+      if (cursor < bottom) gaps.add((cursor, bottom));
+      if (extent - covered > 0.5) {
+        _uncoveredPaint = StripPaint.background;
+        if (_showPlaceholders) {
+          try {
+            for (final (from, to) in gaps) {
+              _paintGap(context.canvas, offset, from, to, theme);
+            }
+            _uncoveredPaint = StripPaint.genericSkeleton;
+          } on Object {
+            // O vão que falha fica com o fundo.
+          }
+        }
+      }
     }
     // As faixas que saíram da tela soltam a camada.
     for (final key in [..._layers.keys]) {
       if (!used.contains(key)) _layers.remove(key)!.dispose();
+    }
+  }
+
+  /// A altura da 1ª linha de [content] passa a ser a do esqueleto
+  /// genérico.
+  void _learnLineHeight(PageContent content) {
+    try {
+      final h = firstLineHeightOf(content);
+      if (h != null) _lineHeight = h;
+    } on Object {
+      // Fica a anterior.
+    }
+  }
+
+  /// O esqueleto genérico no vão sem faixa `[from, to)` (deslocamentos de
+  /// rolagem): as barras ficam presas ao conteúdo (a grade dos grupos de
+  /// barras parte do início da rolagem), não à tela, e o vão as recorta.
+  void _paintGap(
+    Canvas canvas,
+    Offset offset,
+    double from,
+    double to,
+    PagePaintContext theme,
+  ) {
+    if (to - from <= 0.5) return;
+    final group = _lineHeight * kSkeletonGroup;
+    final start = group > 0 && group.isFinite
+        ? (from / group).floorToDouble() * group
+        : from;
+    final width = constraints.crossAxisExtent;
+    final clip = Rect.fromLTRB(
+      offset.dx,
+      offset.dy + from - _scrollOffset,
+      offset.dx + width,
+      offset.dy + to - _scrollOffset,
+    );
+    canvas
+      ..save()
+      ..clipRect(clip);
+    try {
+      paintStripSkeleton(
+        canvas,
+        Rect.fromLTRB(
+          offset.dx,
+          offset.dy + start - _scrollOffset,
+          offset.dx + width,
+          clip.bottom,
+        ),
+        null,
+        theme: theme,
+        margins: PageInsets(left: _margins.left, right: _margins.right),
+        lineHeight: _lineHeight,
+      );
+    } finally {
+      canvas.restore();
     }
   }
 
@@ -908,10 +1044,14 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.language,
     required this.links,
     required this.insets,
+    required this.contentOf,
+    required this.margins,
   });
 
   final ScrollStrips? strips;
   final PageSnapshot? Function(PageKey key) snapshotOf;
+  final PageContent? Function(PageKey key) contentOf;
+  final PageInsets margins;
   final PagePictureCache? pictures;
   final DecodedImageCache? images;
   final PagePaintContext paint;
@@ -937,6 +1077,8 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
           onLayout: onLayout,
           takeJump: takeJump,
           insets: insets,
+          contentOf: contentOf,
+          margins: margins,
         )
         ..language = language
         ..links = links;
@@ -959,7 +1101,9 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..takeJump = takeJump
       ..language = language
       ..links = links
-      ..insets = insets;
+      ..insets = insets
+      ..contentOf = contentOf
+      ..margins = margins;
   }
 }
 
@@ -1377,6 +1521,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   PageSnapshot? _snapshotOf(PageKey key) => _engine.pages?.snapshotOf(key);
 
+  /// O conteúdo de [key] para o esqueleto exato: o do slot montado ou o
+  /// pronto no paginador (lido no `paint`, nunca guardado).
+  PageContent? _contentOf(PageKey key) =>
+      _debugHideContent ? null : _engine.pages?.contentOf(key) ?? _pageOf(key);
+
   void _onLayout() {
     final render = _render;
     if (render != null) _recordShown(render);
@@ -1785,6 +1934,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     language: engine.bookLanguage,
     links: engine.session?.linkSemantics,
     insets: _insets,
+    contentOf: _contentOf,
+    margins: engine.paginator?.config.margins ?? const PageInsets(),
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás

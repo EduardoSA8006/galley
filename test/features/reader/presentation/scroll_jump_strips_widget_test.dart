@@ -82,6 +82,24 @@ void main() {
         for (final k in sliver().visibleStrips)
           if (engine.pages!.snapshotOf(k) == null) k,
       ];
+      // Nenhum quadro só com o fundo (Task 4.2): a faixa sem snapshot sai
+      // em esqueleto, e a área sem faixa do salto (capítulo ainda
+      // estimado; ver o #42 nas PENDENCIAS, se aparecer), em esqueleto
+      // genérico.
+      void noBackground(int i) {
+        final s = sliver();
+        expect(
+          s.debugUncoveredPaint,
+          anyOf(isNull, StripPaint.genericSkeleton),
+          reason: '$target, quadro $i',
+        );
+        expect(
+          s.debugStripPaint.values,
+          isNot(contains(StripPaint.background)),
+          reason: '$target, quadro $i',
+        );
+      }
+
       // O salto termina e a vista relata as duas faixas (o worker anda no
       // tempo real: sob carga, leva um número variável de quadros).
       bool reported() {
@@ -95,6 +113,7 @@ void main() {
 
       for (var i = 0; i < 1000 && !reported(); i++) {
         await frames(1);
+        noBackground(i);
       }
       // Controle: o salto caiu no meio de uma faixa (duas na tela).
       expect(reported(), isTrue, reason: '$target');
@@ -102,6 +121,7 @@ void main() {
       // urgente pinta a faixa de baixo.
       for (var i = 0; i < 1000 && missing().isNotEmpty; i++) {
         await frames(1);
+        noBackground(i);
         expect(tester.binding.hasScheduledFrame, isTrue);
       }
       expect(tester.binding.hasScheduledFrame, isTrue);
