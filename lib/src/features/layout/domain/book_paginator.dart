@@ -533,32 +533,49 @@ final class BookPaginator {
   ///
   /// Fora da janela do alvo, o progresso só sobrevive ao próximo [step]
   /// ou [retarget] se o capítulo estiver em [keepChapters].
-  Future<LayoutStep> stepChapter(int spine, {int budgetMicros = 4000}) =>
-      _serial(() async {
-        if (spine < 0 || spine >= chapterCount) {
-          throw RangeError.range(spine, 0, chapterCount - 1, 'spine');
+  ///
+  /// Pedido antes de um [reconfigure] (a operação roda depois dele, em
+  /// série): `progressed` sem trabalho — o capítulo é da configuração velha
+  /// (vale o último pedido, como em [preparePage]).
+  Future<LayoutStep> stepChapter(int spine, {int budgetMicros = 4000}) {
+    final generation = _generation;
+    return _serial(() async {
+      if (generation != _generation) return LayoutStep.progressed;
+      if (spine < 0 || spine >= chapterCount) {
+        throw RangeError.range(spine, 0, chapterCount - 1, 'spine');
+      }
+      final budget = math.max(1, budgetMicros);
+      final run = _Run(budget);
+      while (!index.isComplete(spine)) {
+        final ch = _chapters[spine];
+        if (ch == null || !index.isStarted(spine)) {
+          await _load(spine);
+          continue;
         }
-        final budget = math.max(1, budgetMicros);
-        final run = _Run(budget);
-        while (!index.isComplete(spine)) {
-          final ch = _chapters[spine];
-          if (ch == null || !index.isStarted(spine)) {
-            await _load(spine);
-            continue;
-          }
-          if (_runUnits(ch, run, null)) break;
-        }
-        if (run.spent > budget) _budgetOverruns++;
-        return index.isComplete(spine)
-            ? LayoutStep.complete
-            : LayoutStep.progressed;
-      });
+        if (_runUnits(ch, run, null)) break;
+      }
+      if (run.spent > budget) _budgetOverruns++;
+      return index.isComplete(spine)
+          ? LayoutStep.complete
+          : LayoutStep.progressed;
+    });
+  }
 
   /// Os capítulos que a liberação de [step] e [retarget] mantém além da
   /// janela do alvo (o progresso deles não é descartado). Vazio solta.
+  ///
+  /// O paginador não limita o tamanho do conjunto: o limite é do chamador
+  /// (o agendador passa os capítulos pedidos pela vista, no máximo
+  /// `kMaxChapterDemands` = 2). Na rolagem, cada capítulo guardado e
+  /// incompleto segura todos os parágrafos medidos dele até completar.
+  /// [reconfigure] e [dispose] zeram o conjunto.
   void keepChapters(Set<int> spines) {
     _kept = Set.unmodifiable(spines);
   }
+
+  /// O conjunto de [keepChapters] de agora (testes).
+  @visibleForTesting
+  Set<int> get debugKeptChapters => _kept;
 
   Future<LayoutStep> _step(DocumentPosition target, int budgetMicros) async {
     _target = target;
@@ -1004,6 +1021,7 @@ final class BookPaginator {
     _preparing = null;
     memory.clear();
     _lastBandWant = null;
+    _kept = const {};
     if (config != null) _config = config;
     if (summaries != null) {
       _summaries = summaries;
@@ -2262,6 +2280,7 @@ final class BookPaginator {
     _chapters.clear();
     _prefetched.clear();
     _preparing = null;
+    _kept = const {};
     memory.clear();
   }
 }

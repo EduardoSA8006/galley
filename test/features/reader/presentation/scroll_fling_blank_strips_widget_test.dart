@@ -22,6 +22,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
@@ -122,10 +123,31 @@ final class _Rig {
   final WidgetTester tester;
   final GalleyController controller;
 
-  _Rig._(this.tester, this.controller, this.frame);
+  _Rig._(this.tester, this.controller, this.frame, this.placeholders);
 
   /// O intervalo entre quadros (16 ms a 60 Hz, 8 ms a 120 Hz).
   final Duration frame;
+
+  final bool placeholders;
+
+  /// O leitor, com ou sem a animação do app ao lado ([spin]).
+  Widget tree({required bool spin}) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Stack(
+      children: [
+        GalleyReader(
+          controller: controller,
+          showTextPlaceholders: placeholders,
+        ),
+        // Sem ocioso (o livro só é posto até onde a vista pede): a
+        // fronteira de capítulo logo depois de abrir.
+        if (spin) const _Spinner(),
+      ],
+    ),
+  );
+
+  /// Para a animação do app (o mesmo leitor, sem reabrir).
+  Future<void> stopAnimation() => tester.pumpWidget(tree(spin: false));
 
   /// Abre o livro de [paragraphs] parágrafos por capítulo. Sem [idle], uma
   /// animação do app ao lado (o ocioso não anda). [refreshRate]: a taxa da
@@ -159,20 +181,8 @@ final class _Rig {
     addTearDown(() => tester.runAsync(book.close));
     final c = (controller ?? GalleyController())
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Stack(
-          children: [
-            GalleyReader(controller: c, showTextPlaceholders: placeholders),
-            // Sem ocioso (o livro só é posto até onde a vista pede): a
-            // fronteira de capítulo logo depois de abrir.
-            if (!idle) const _Spinner(),
-          ],
-        ),
-      ),
-    );
-    final rig = _Rig._(tester, c, frame);
+    final rig = _Rig._(tester, c, frame, placeholders);
+    await tester.pumpWidget(rig.tree(spin: !idle));
     unawaited(c.open(book));
     for (var i = 0; i < 800 && c.value.status is! ReaderReady; i++) {
       await rig.frames(1);
@@ -435,6 +445,146 @@ void main() {
       });
     }
   }, skip: skipBorder);
+
+  // Task 6.2: parado perto da borda, o capítulo seguinte é posto sem
+  // rolar — com animação do app (o ocioso não anda), pela demanda de fundo
+  // nas fatias depois dos quadros; sem animação, sem pedir quadro para
+  // adiantar trabalho (ruling C8: no máximo 1 quadro, o da mudança de
+  // extensão estimada → exata, e nenhum antes dela; a 1ª faixa medida em
+  // iterações, não em quadros).
+  group('parado perto da borda', () {
+    for (final spin in const [true, false]) {
+      testWidgets('parado a 1 faixa da borda (animação: $spin): a 1ª faixa '
+          'do seguinte em ≤ 60 quadros e o capítulo inteiro sem rolar', (
+        tester,
+      ) async {
+        // Aberto com a animação (o ocioso não põe o seguinte antes da
+        // hora); sem animação, ela para já parado perto da borda.
+        final r = await _Rig.open(
+          tester,
+          paragraphs: const [40, 200, 200],
+          idle: false,
+        );
+        final paginator = readerEngineOf(r.controller).paginator!;
+        await r.goTo(const DocumentPosition(0, 0, 0));
+        final extent0 = paginator.scrollExtentOf(0)!;
+        // O pé da vista a uma faixa (uma tela) do fim do capítulo 0.
+        r.position.jumpTo(math.max(0, extent0 - 2 * _h));
+        await r.frames(3);
+        const next = 1;
+        final pixels = r.position.pixels;
+        expect(paginator.index.isComplete(next), isFalse);
+        if (spin) {
+          var frames = 0;
+          while (frames < 600 && paginator.index.pageCountOf(next) == 0) {
+            await r.frames(1);
+            frames++;
+          }
+          // ignore: avoid_print
+          print(
+            'fluidez: parado a 1 faixa, com animação: 1ª faixa do '
+            'seguinte em $frames quadros',
+          );
+          expect(frames, lessThanOrEqualTo(60));
+          // Depois da 1ª faixa falta pouco (o fim do fluxo).
+          for (var i = 0; i < 60 && !paginator.index.isComplete(next); i++) {
+            await r.frames(1);
+          }
+        } else {
+          await r.stopAnimation();
+          // O quadro da troca da árvore e os que ele pediu.
+          while (tester.binding.hasScheduledFrame) {
+            await tester.pump();
+          }
+          // Laço de bateria: o tempo anda sem quadro; um quadro só quando
+          // pedido. Cada quadro tem de vir de uma mudança de extensão (o
+          // modelo da vista mudou) nas últimas 2 iterações: depois dela, a
+          // notificação das métricas novas da rolagem e o texto do capítulo
+          // chegando (semântica dos links) pedem mais 1 ou 2 quadros —
+          // comportamento anterior a esta tarefa (Task 6.4 pulada; ver
+          // PENDENCIAS). Nenhum para adiantar trabalho.
+          final binding = tester.binding;
+          List<double> extents() {
+            final m = r.sliver.strips!.model;
+            return [for (var c = 0; c < m.chapterCount; c++) m.extentOf(c)];
+          }
+
+          var seen = extents();
+          var frames = 0;
+          var changes = 0;
+          var unexplained = 0;
+          var framesToExact = 0;
+          int? lastChange;
+          int? firstFrame;
+          int? firstChange;
+          int? exactAt;
+          var iterations = 0;
+          for (; iterations < 3000; iterations++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 5)),
+            );
+            await binding.delayed(const Duration(milliseconds: 5));
+            if (exactAt == null && paginator.scrollExtentOf(next) != null) {
+              exactAt = iterations;
+            }
+            final now = extents();
+            final changed = !listEquals(now, seen);
+            if (changed) {
+              changes++;
+              firstChange ??= iterations;
+              lastChange = iterations;
+              seen = now;
+            }
+            if (binding.hasScheduledFrame) {
+              frames++;
+              firstFrame ??= iterations;
+              // Até o seguinte ficar exato (o trabalho da demanda); depois,
+              // é o ocioso pondo o resto do livro.
+              final window = exactAt == null || iterations <= exactAt + 2;
+              if (window) framesToExact++;
+              if (window &&
+                  (lastChange == null || iterations - lastChange > 2)) {
+                unexplained++;
+              }
+              await tester.pump();
+              // Uma mudança durante o quadro (o modelo lido no layout).
+              final after = extents();
+              if (!listEquals(after, seen)) {
+                changes++;
+                lastChange = iterations;
+                seen = after;
+              }
+            }
+            if (exactAt != null &&
+                paginator.index.isComplete(next) &&
+                !binding.hasScheduledFrame &&
+                iterations > exactAt + 20) {
+              break;
+            }
+          }
+          // ignore: avoid_print
+          print(
+            'fluidez: parado a 1 faixa, sem animação: seguinte exato na '
+            'iteração $exactAt (~${(exactAt ?? 0) * 10} ms), '
+            'quadros=$frames (até o seguinte exato: $framesToExact) '
+            'mudanças-de-extensão=$changes '
+            'sem-mudança=$unexplained 1º quadro na iteração $firstFrame, '
+            '1ª mudança na $firstChange',
+          );
+          expect(exactAt, isNotNull);
+          expect(exactAt, lessThanOrEqualTo(60));
+          expect(unexplained, 0, reason: 'quadro para adiantar trabalho');
+          if (firstFrame != null) {
+            expect(firstChange, isNotNull);
+            expect(firstFrame, greaterThanOrEqualTo(firstChange!));
+          }
+        }
+        expect(paginator.index.isComplete(next), isTrue);
+        expect(r.position.pixels, pixels, reason: 'sem rolar');
+        await r.close();
+      });
+    }
+  });
 
   // O interruptor (Task 4.3), num cenário determinístico: a montagem dos
   // parágrafos de pintura fica segura durante o arremesso (as faixas novas

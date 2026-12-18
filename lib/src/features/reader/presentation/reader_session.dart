@@ -28,6 +28,7 @@ import 'package:galley/src/features/layout/domain/page_geometry.dart'
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart'
     show ChapterPriority, ChapterSource, NoteFragment;
+import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
@@ -366,6 +367,11 @@ final class ReaderSession {
   /// [request]) e numa repaginação ([beginReconfigure], [reconfigured]).
   ScrollWindow _window = kRestingWindow;
 
+  /// Rolagem: os capítulos pedidos pela vista ([demandChapters]), os
+  /// últimos passados ao agendador; zerados num pedido novo ([turn],
+  /// [request]) e numa repaginação ([beginReconfigure]).
+  List<ChapterDemand> _demands = const [];
+
   /// Rolagem: as faixas da janela, já com o teto de [kMaxMountedStrips]:
   /// as à frente (no sentido do movimento, da mais perto para a mais
   /// longe) e a de trás. `_previousView`/`_nextView` continuam as ±1 (o
@@ -483,7 +489,6 @@ final class ReaderSession {
 
   /// Rolagem: as faixas da janela, em ordem de prioridade (as à frente,
   /// da mais perto para a mais longe, e depois a de trás).
-  @visibleForTesting
   List<PageKey> get scrollWindowPages =>
       List.unmodifiable([..._scrollAhead, ?_scrollBehind]);
 
@@ -524,6 +529,7 @@ final class ReaderSession {
     // janela da rolagem volta ao repouso.
     _urged = null;
     _window = kRestingWindow;
+    _dropDemands();
     final completer = Completer<bool>();
     final request = _request;
     if (request != null) {
@@ -577,6 +583,7 @@ final class ReaderSession {
     if (_disposed || _status is ReaderFailed) return Future.value(false);
     _urged = null;
     _window = kRestingWindow;
+    _dropDemands();
     final completer = Completer<bool>();
     _request?.complete(false);
     _request = _Request(_withHref(position), 0, origin)..waiters.add(completer);
@@ -707,6 +714,43 @@ final class ReaderSession {
     _refreshNeighbors();
     _mount();
     _focusMounted();
+  }
+
+  /// Rolagem: os capítulos ainda não postos que a vista pede com prazo
+  /// ([chapterDemandsInView]), passados ao agendador sem repetir a mesma
+  /// lista. Ignorado fora da rolagem, durante uma repaginação ou com um
+  /// pedido esperando (ele zera as demandas, e a vista volta a pedir
+  /// depois do salto).
+  void demandChapters(List<ChapterDemand> demands) {
+    if (_disposed ||
+        _paused ||
+        _status is! ReaderReady ||
+        _request != null ||
+        _paginator.config.mode != ReadingMode.scroll ||
+        _sameDemands(demands, _demands)) {
+      return;
+    }
+    _demands = List.unmodifiable(demands);
+    _scheduler.demandChapters(_demands);
+  }
+
+  /// Os capítulos pedidos de agora (testes).
+  @visibleForTesting
+  List<ChapterDemand> get debugDemands => _demands;
+
+  /// Zera as demandas de capítulo (o agendador solta os capítulos).
+  void _dropDemands() {
+    if (_demands.isEmpty) return;
+    _demands = const [];
+    _scheduler.demandChapters(const []);
+  }
+
+  static bool _sameDemands(List<ChapterDemand> a, List<ChapterDemand> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Rolagem: a área segura que a vista recebe do `MediaQuery` (#88). O
@@ -1755,6 +1799,8 @@ final class ReaderSession {
     if (_disposed) return;
     _paused = true;
     _urged = null;
+    // Os capítulos pedidos são da configuração velha: soltos já.
+    _dropDemands();
     // A janela da rolagem volta ao repouso: as faixas além de ±1 saem
     // (o índice ainda é o antigo: as ±1 são as da tela).
     if (_window != kRestingWindow) {

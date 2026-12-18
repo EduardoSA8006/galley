@@ -724,6 +724,51 @@ void main() {
         await p.step(target: t, budgetMicros: 1);
         expect(p.index.isStarted(1), isFalse);
       });
+
+      test('keepChapters protege também do retarget (controle: sem ele, o '
+          'retarget solta)', () async {
+        final m = _TrackingMeasurer();
+        final p = _paginator(book(), config: _scroll, measurer: m);
+        await untilReady(p);
+        p.keepChapters({1});
+        await partial(p, m);
+        await p.retarget(t);
+        expect(p.index.isStarted(1), isTrue);
+        p.keepChapters({});
+        await p.retarget(t);
+        expect(p.index.isStarted(1), isFalse);
+      });
+
+      test('stepChapter fora do livro: RangeError', () async {
+        final p = _paginator(book(), config: _scroll);
+        await untilReady(p);
+        await expectLater(p.stepChapter(-1), throwsRangeError);
+        await expectLater(p.stepChapter(p.chapterCount), throwsRangeError);
+        // O paginador segue: o capítulo 1 ainda anda.
+        expect(await p.stepChapter(1, budgetMicros: 1), LayoutStep.progressed);
+      });
+
+      test('stepChapter pedido antes de um reconfigure: nenhum trabalho na '
+          'configuração velha; reconfigure zera keepChapters', () async {
+        final m = _TrackingMeasurer();
+        final p = _paginator(book(), config: _scroll, measurer: m);
+        await untilReady(p);
+        p.keepChapters({1});
+        final calls = m.layoutCalls;
+        final step = p.stepChapter(1, budgetMicros: 1 << 30);
+        final reconfigure = p.reconfigure(keep: t);
+        expect(await step, LayoutStep.progressed);
+        expect(m.layoutCalls, calls, reason: 'nada medido no capítulo velho');
+        expect(p.index.isStarted(1), isFalse);
+        await reconfigure;
+        expect(p.debugKeptChapters, isEmpty);
+        // Controle: pedido depois do reconfigure, ele trabalha.
+        expect(
+          await p.stepChapter(1, budgetMicros: 1 << 30),
+          LayoutStep.complete,
+        );
+        expect(m.layoutCalls, greaterThan(calls));
+      });
     });
 
     test('float não é adiado: fica onde o fluxo está', () async {
