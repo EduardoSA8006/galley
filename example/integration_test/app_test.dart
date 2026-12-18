@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
 import 'package:galley_example/app/app.dart';
 import 'package:galley_example/features/reader/presentation/reader_providers.dart';
-import 'package:integration_test/integration_test.dart';
+
+import 'binding.dart';
 
 /// Abre o app, passa da biblioteca aos detalhes do livro, toca em "Ler" e
 /// devolve o controller já pronto.
@@ -59,7 +60,7 @@ Rect _globalRect(WidgetTester tester, SemanticsNode node) {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  ensureIntegrationBinding();
 
   testWidgets('abre o livro, vira 3 páginas pela borda e volta', (
     tester,
