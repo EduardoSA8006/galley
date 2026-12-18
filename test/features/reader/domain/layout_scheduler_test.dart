@@ -534,6 +534,54 @@ void main() {
     expect(log, ['vista', 'janela']);
   });
 
+  // No arremesso, o relatório da rolagem (um callback pós-quadro, como a
+  // fatia urgente) refoca o agendador a cada quadro, enquanto a fatia
+  // espera: a geração muda no meio dela. Com o livro completo, a janela à
+  // frente ainda tem a vez (antes, o foco novo zerava o `_stepReady` e a
+  // fase 4 da fatia era descartada como velha, quadro após quadro).
+  test('rolagem com o livro completo: o focus de cada quadro, no meio da '
+      'fatia, não tira a vez da janela à frente', () async {
+    rig = await Rig.open(
+      chapters: 2,
+      config: const LayoutConfig(
+        viewportWidth: 448,
+        viewportHeight: 624,
+        mode: ReadingMode.scroll,
+      ),
+      body: (spine) => '<p>${wordsForLines(400)}</p>',
+    );
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    expect(rig.paginator.complete, isTrue);
+    expect(rig.paginator.index.pageCountOf(0), greaterThan(5));
+    const view = 2;
+    final p = rig.paginator.positionOf(view);
+    var moves = 0;
+    void report() => rig.scheduler.focus(
+      DocumentPosition(p.spineIndex, p.node, p.offset + moves++),
+      wantPages: const [view],
+      aheadPages: const [view + 1, view + 2, view + 3],
+    );
+    report();
+    var ahead = 0;
+    rig.scheduler
+      // A pintura da vista em andamento; o relatório do quadro chega
+      // durante a espera dela.
+      ..addUrgentWork((_) async {
+        await Future<void>.delayed(Duration.zero);
+        report();
+        return true;
+      })
+      ..addUrgentWork((_) async {
+        ahead++;
+        return true;
+      }, ahead: true);
+    await rig.driver.urgentUpTo(6);
+    expect(moves, greaterThan(5), reason: 'controle: o foco andou');
+    expect(ahead, greaterThan(0));
+    expect(rig.scheduler.heldPages, hasLength(4));
+  });
+
   test('addBackgroundWork roda só em fatias de fundo', () async {
     rig = await Rig.open();
     var runs = 0;

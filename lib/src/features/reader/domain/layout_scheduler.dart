@@ -28,7 +28,8 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 ///    da memória, alvo e liberação, sem layout); se a janela do alvo ainda
 ///    não está pronta, `step(target)` com o resto do orçamento (na rolagem,
 ///    sempre `step`, até o PR 6);
-/// 4. com o alvo pronto, a janela à frente: `preparePage` das páginas de
+/// 4. com o alvo pronto (ou o livro completo e as visíveis prontas), a
+///    janela à frente do foco de agora: `preparePage` das páginas de
 ///    [focus] `aheadPages`, em ordem de prioridade, e os trabalhos
 ///    urgentes com `ahead`;
 /// 5. nada mais (adiantar o resto do livro é das fatias ociosas).
@@ -411,9 +412,16 @@ final class LayoutScheduler {
       if (_disposed) return false;
     }
 
-    // 4. Com o alvo pronto: conteúdo e pintura da janela à frente.
-    if (generation == _generation && targetReady) {
-      if (await _prepare(_windowMissing(), generation, budget, remaining)) {
+    // 4. Com o alvo pronto: conteúdo e pintura da janela à frente — a do
+    // foco de agora. Na rolagem, o relatório de cada quadro (pós-quadro,
+    // como esta fatia) refoca no meio dela e zera o `_stepReady`; com o
+    // livro completo a janela do paginador está pronta para qualquer alvo,
+    // e a janela do foco novo ainda tem a vez (senão, no arremesso, nunca).
+    if (_target != null &&
+        _missing().isEmpty &&
+        (targetReady || _paginator.complete)) {
+      final now = _generation;
+      if (await _prepare(_windowMissing(), now, budget, remaining)) {
         return !_disposed;
       }
       if (_disposed) return false;
