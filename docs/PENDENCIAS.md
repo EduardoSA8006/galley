@@ -31,6 +31,38 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
   troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
   não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
+  - **O que o tokenizador da abertura (spec de 2026-12-15, parte A) deve
+    preservar do modo tolerante do container** (fix/opf-tolerante): hoje
+    `container.xml`, OPF, NCX e nav recusados pelo `XmlDocument.parse`
+    estrito são lidos de novo por `parseTolerantXml`
+    (`lib/src/features/container/data/parsers/tolerant_xml.dart`), com
+    `document.recovered` (warning) na linha do erro do estrito. A troca
+    tem de manter:
+    - o mesmo conjunto aceito pelo estrito (o diferencial do spec) e, só
+      depois da falha dele, o tolerante, com o diagnóstico na mesma linha;
+    - os reparos e a árvore recuperada (os testes de `tolerant_xml_test` e os
+      grupos "XML malformado: modo tolerante" dos parsers): fechamento que
+      fecha até o de mesmo nome (sem caixa, se preciso), fechamento sem
+      abertura descartado, `leaves` (OPF: `item`, `itemref`, `reference`,
+      `meta`, `link`; container: `rootfile`; NCX: `content`, `text`; nav:
+      vazios do HTML) e `siblings` (`li` no nav), tag com valor sem aspas ou
+      com `<` no valor, `<` solto no texto, comentário/CDATA/PI sem fim
+      viram texto, elemento depois da raiz a reabre;
+    - as regras de aceite: OPF recuperado exige raiz `package` com
+      `manifest` e `spine` (senão `MissingPackageDocumentException`, com a
+      mensagem do estrito); NCX e nav recuperados só valem com sumário não
+      vazio (senão `ncx.invalid`/`nav.invalid` e `null`, e o nav cai no
+      NCX); container recuperado só vale com rootfile (senão
+      `container.xmlInvalid`);
+    - o custo linear em entrada patológica (testes de "tempo linear").
+    Hoje o tolerante ainda monta o parser de eventos do `package:xml` (só
+    quando o estrito falha); o tokenizador pode ganhar um modo tolerante
+    próprio e apagar o `tolerant_xml.dart`. Ficou de fora desta correção: um
+    diagnóstico por reparo (como `document.unclosedElement` nos capítulos;
+    sai só o `document.recovered`), o `encryption.xml` (malformado continua
+    ignorado com `encryption.invalid`) e a reescrita de tag não preserva as
+    linhas dentro da tag (sem efeito hoje: a linha do diagnóstico vem do
+    estrito).
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).

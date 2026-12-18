@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+
+* Fixed books whose OPF package document is not well-formed XML (an `<item>` without `/>`, unquoted attribute values, a stray `<` in a title, a stray or mismatched end tag, an unterminated comment, markup after the root element) failing to open with `MissingPackageDocumentException`, while other readers open them. When strict parsing fails, the OPF, `container.xml`, the NCX and the navigation document are now read again in lenient mode, with a `document.recovered` warning at the line of the original error. `MissingPackageDocumentException` is still thrown when even lenient mode finds no `package` root with a `manifest` and a `spine`, and a malformed NCX or navigation document that yields no table of contents is still ignored (`ncx.invalid`, `nav.invalid`), as before. Well-formed files are parsed exactly as before, with no extra opening cost.
+
 ## 0.2.3
 
 ### Fixed
