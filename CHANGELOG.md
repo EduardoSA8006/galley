@@ -21,7 +21,7 @@
 * Fixed blank strips for a few frames during a fling in scroll mode: 2 to 4 strips ahead are prepared by speed (at most 8 mounted), and the strips next to the screen at rest without requesting frames (blank frames within a chapter, out of 130 at 8,000 px/s: 30 → 0; at 5,000 px/s, out of 92: 9 → 0; at 2,000 px/s the 2 blank frames at the start of the fling remain; worst delay of a new strip's first paint: 50 → 0 ms).
 * Fixed the previous and next pages in paged and spread modes never being prepared while the app animated; they are now ready within 30 frames, without requesting frames. The paged view also no longer rebuilds while the reader is still when a neighboring page becomes ready, which saves battery.
 * Fixed crafted malformed chapters that could make lenient parsing take quadratic time, freezing the reader: the lenient pre-pass of chapters now follows the XML grammar the parser uses for names, white space and processing instructions, as the OPF/NCX lenient mode already did. Well-formed chapters are parsed exactly as before.
-* Fixed the next chapter in scroll mode staying unlaid near a chapter end, showing only the background for seconds while the app animated: it is laid out ahead, without requesting frames at rest, and shown strip by strip.
+* Fixed the next chapter in scroll mode staying unlaid near a chapter end, showing only the background for seconds while the app animated: it is laid out ahead, without requesting frames at rest, and shown once ready.
 
 ## 0.2.3
 
