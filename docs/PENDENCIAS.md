@@ -1999,8 +1999,13 @@ Annotation, `@experimental`) feitos.
   ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
   inteiro, na abertura e em qualquer salto para capítulo ainda não
   paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
-  rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
-  capítulos grandes virar queixa medida.
+  rolagem ou um `FlowPage` parcial). **Fechado no PR 6 (fluidez da
+  rolagem):** com o portão parado (seção do portão da fluidez, decisão de
+  2026-12-18), o PR 6 sai sem faixas parciais: o capítulo seguinte é
+  montado antes da borda, de fundo em repouso e urgente perto dela, e a
+  meta 2 da spec (fronteira de capítulo: ≤ 2 quadros sem faixa, 0 com
+  *fundo*) vale só para capítulos curtos (até ~15.000 palavras). As faixas
+  parciais vão com a montagem especulativa da 0.3.0, que terá spec própria.
 
 ### #88
 
