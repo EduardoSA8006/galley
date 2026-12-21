@@ -77,7 +77,7 @@ version: 0.1.0
 description: >-
   Native EPUB reader for Flutter in pure Dart, no WebView: fast, lightweight
   pagination with typography, hyphenation, search and TTS across many languages.
-homepage: https://galley.eduardoalves.online
+homepage: https://galley.dudualves.com
 repository: https://github.com/EduardoSA8006/galley
 issue_tracker: https://github.com/EduardoSA8006/galley/issues
 topics: [epub, ebook, reader, typography, text-layout]
@@ -90,7 +90,7 @@ platforms:
 ```
 
 - A descrição tem 153 caracteres (limite 60–180). O construtor pode ajustar o texto, mantendo o foco: nativo, sem WebView, rápido, leve, muitos idiomas.
-- `homepage` sem barra final e sem caminho **[R]**. O site sobe **antes** da publicação no pub.dev **[U]** (§7.13), então o `homepage` responde quando o pana o conferir. `documentation` fica de fora **[R]**: o pub.dev aponta para a referência da API que ele mesmo gera; os guias são alcançados pelo README (§7.5). Se convier, `documentation: https://galley.eduardoalves.online/docs/en/` entra numa versão seguinte.
+- `homepage` sem barra final e sem caminho **[R]**. O site sobe **antes** da publicação no pub.dev **[U]** (§7.13), então o `homepage` responde quando o pana o conferir. `documentation` fica de fora **[R]**: o pub.dev aponta para a referência da API que ele mesmo gera; os guias são alcançados pelo README (§7.5). Se convier, `documentation: https://galley.dudualves.com/docs/en/` entra numa versão seguinte.
 - **Topics:** até 5, minúsculas, `a-z0-9-`, 2–32 caracteres, começando por letra. O construtor confere a lista em pub.dev/topics e prefere os já usados (`epub`, `ebook`, `reader`) aos inventados.
 - **Screenshots:** nenhuma na 0.1.0 **[R]**; o logo não é captura. Se o mantenedor fornecer uma captura do exemplo (PNG/WebP, < 4 MB), entra em `screenshots:` com `description`.
 - `platforms` explícito, igual ao README.
@@ -167,11 +167,11 @@ Tabelas ISO 639 de `container/domain/metadata/language_tables.dart` são fatos (
 4. Quick start mínimo: `flutter pub add galley` e abrir/mostrar um livro em ~10 linhas.
 5. Plataformas: Android, iOS, Linux, macOS, Windows (web não).
 6. Status em uma linha: beta 0.x, link para a política de estabilidade.
-7. Links: documentação (índice dos guias no site, `https://galley.eduardoalves.online/docs/en/` ou `/docs/pt-BR/`, com o GitHub `blob/main/doc/<língua>/README.md` como alternativa), referência da API no pub.dev, site (galley.eduardoalves.online), exemplo, contribuir, licença e `NOTICE`.
+7. Links: documentação (índice dos guias no site, `https://galley.dudualves.com/docs/en/` ou `/docs/pt-BR/`, com o GitHub `blob/main/doc/<língua>/README.md` como alternativa), referência da API no pub.dev, site (galley.dudualves.com), exemplo, contribuir, licença e `NOTICE`.
 
 Links absolutos (GitHub ou pub.dev): `docs/` e `benchmark/` não vão no pacote, e links relativos quebram no pub.dev. Alvo: README em inglês com até ~80 linhas de Markdown **[R]**.
 
-**Onde vive a documentação [U]:** no repositório, como **fonte única**, em duas línguas com a mesma estrutura de arquivos; o site galley.eduardoalves.online só publica/espelha essas pastas, e nada existe só no site.
+**Onde vive a documentação [U]:** no repositório, como **fonte única**, em duas línguas com a mesma estrutura de arquivos; o site galley.dudualves.com só publica/espelha essas pastas, e nada existe só no site.
 
 ```
 doc/
@@ -190,7 +190,7 @@ doc/
 
 - **Inglês é a fonte, português o espelho [R]:** uma mudança de guia entra nas duas línguas no mesmo commit; o espelho não ganha seção que a fonte não tenha.
 - **Links relativos [R]:** a troca de língua (primeira linha de cada página: `[Português](../pt-BR/<arquivo>.md)` em `en/`, `[English](../en/<arquivo>.md)` em `pt-BR/`, e o mesmo nos índices) e os links entre guias são **relativos** aos `.md`: funcionam no GitHub, e o gerador do site os reescreve para as páginas HTML (`x.md` → `x/` ou `x.html`, `README.md` → índice da pasta).
-- **Sem categorias do dartdoc [R]:** os guias não são ligados ao dartdoc (`{@category}`/`dartdoc_options.yaml`): nas páginas de categoria do pub.dev os links relativos quebram. O caminho a partir do pub.dev é o README publicado, que aponta com links **absolutos** para o índice no site (`https://galley.eduardoalves.online/docs/en/` e `/docs/pt-BR/`), com o GitHub (`https://github.com/EduardoSA8006/galley/blob/main/doc/<língua>/README.md`) como alternativa.
+- **Sem categorias do dartdoc [R]:** os guias não são ligados ao dartdoc (`{@category}`/`dartdoc_options.yaml`): nas páginas de categoria do pub.dev os links relativos quebram. O caminho a partir do pub.dev é o README publicado, que aponta com links **absolutos** para o índice no site (`https://galley.dudualves.com/docs/en/` e `/docs/pt-BR/`), com o GitHub (`https://github.com/EduardoSA8006/galley/blob/main/doc/<língua>/README.md`) como alternativa.
 - No GitHub, `doc/en/README.md` e `doc/pt-BR/README.md` são lidos direto; o site publica as mesmas árvores (§7.13).
 
 Alternativas descartadas: conteúdo só no site (contraria a fonte única); guias como categorias do dartdoc (links relativos quebram no pub.dev); só dartdoc de símbolos (sem lugar para guias de tarefa); `docs/` (pasta interna em português, fora do pacote).
@@ -207,7 +207,7 @@ Alternativas descartadas: conteúdo só no site (contraria a fonte única); guia
 
 **Site × repositório [U]:** o site (§7.13) é gerado de `doc/` e publica um manifesto; o repositório confere que o publicado é igual ao `doc/` da `main`.
 
-1. **Contrato do site:** o site é **gerado** a partir de `doc/` de um commit do repositório, nunca editado à mão, e publica `https://galley.eduardoalves.online/docs/manifest.json`:
+1. **Contrato do site:** o site é **gerado** a partir de `doc/` de um commit do repositório, nunca editado à mão, e publica `https://galley.dudualves.com/docs/manifest.json`:
 
    ```json
    {
@@ -227,7 +227,7 @@ Alternativas descartadas: conteúdo só no site (contraria a fonte única); guia
    - `--remote [url]` (padrão: a URL acima): baixa o manifesto publicado e falha listando páginas **ausentes** no site, **sobrando** no site e com **hash diferente**, e informa se o `commit` publicado não é ancestral da `main` ou está atrás dela. Saída: 0 = igual; 1 = divergente; 2 = site/manifesto indisponível (404, DNS, JSON inválido).
 3. **CI:**
    - **Todo PR** (job `docs`, no `ci.yml`): paridade en × pt-BR, trechos iguais às regiões e `flutter analyze` dos `doc/snippets/` (os testes de `test/docs/` já rodam no `flutter test`; o job roda também o modo local do script).
-   - **Workflow `docs-site.yml`**, agendado (diário) e manual (`workflow_dispatch`): roda `--remote` contra a `main`. **Liga/desliga** pela variável de repositório `DOCS_SITE_LIVE`: ausente ou `false` (antes do primeiro deploy ou do DNS) → código 2 vira aviso (`::warning::site ainda não publicado`) e código 1 também só avisa, o job passa; `true` → códigos 1 e 2 falham o job (o GitHub notifica a falha do agendado). O mantenedor define `true` assim que `https://galley.eduardoalves.online/docs/manifest.json` responder pelo domínio próprio, o que acontece antes da publicação no pub.dev; para desligar (migração de hospedagem, DNS fora), volta para `false`. Nenhuma mudança de código para ligar ou desligar. Como o deploy acontece a cada push na `main`, uma divergência real indica deploy falho, edição fora do gerador ou cache.
+   - **Workflow `docs-site.yml`**, agendado (diário) e manual (`workflow_dispatch`): roda `--remote` contra a `main`. **Liga/desliga** pela variável de repositório `DOCS_SITE_LIVE`: ausente ou `false` (antes do primeiro deploy ou do DNS) → código 2 vira aviso (`::warning::site ainda não publicado`) e código 1 também só avisa, o job passa; `true` → códigos 1 e 2 falham o job (o GitHub notifica a falha do agendado). O mantenedor define `true` assim que `https://galley.dudualves.com/docs/manifest.json` responder pelo domínio próprio, o que acontece antes da publicação no pub.dev; para desligar (migração de hospedagem, DNS fora), volta para `false`. Nenhuma mudança de código para ligar ou desligar. Como o deploy acontece a cada push na `main`, uma divergência real indica deploy falho, edição fora do gerador ou cache.
 
 **O que sai do README atual e para onde [R]:**
 
@@ -246,7 +246,7 @@ Alternativas descartadas: conteúdo só no site (contraria a fonte única); guia
 
 **CA:**
 
-- README em inglês ≤ ~80 linhas, sem números de desempenho, sem tabela de subprojetos, sem links relativos; `README.pt-BR.md` equivalente com link recíproco; `README.md` aponta para `https://galley.eduardoalves.online/docs/en/` e `README.pt-BR.md` para `/docs/pt-BR/`, ambos com a alternativa do GitHub (`blob/main/doc/<língua>/README.md`).
+- README em inglês ≤ ~80 linhas, sem números de desempenho, sem tabela de subprojetos, sem links relativos; `README.pt-BR.md` equivalente com link recíproco; `README.md` aponta para `https://galley.dudualves.com/docs/en/` e `README.pt-BR.md` para `/docs/pt-BR/`, ambos com a alternativa do GitHub (`blob/main/doc/<língua>/README.md`).
 - 12 guias + índice em `doc/en/` e o espelho completo em `doc/pt-BR/`, com link relativo de troca de língua em todas as páginas; nenhum `{@category}` nem `{#...}`.
 - Links relativos funcionando no GitHub e reescritos no site gerado (teste do gerador, §7.13).
 - `docs_parity_test` e `snippets_test` verdes em todo PR; `doc/snippets/` sem avisos no `flutter analyze`; teste negativo de cada um (arquivo a mais numa árvore, título a menos ou de nível trocado, link relativo quebrado, trecho alterado) prova que falham.
@@ -333,14 +333,14 @@ Alternativas descartadas: conteúdo só no site (contraria a fonte única); guia
 
 **CA:** cada ponto resolvido ou explicado no PR.
 
-### 7.13 Site (galley.eduardoalves.online)
+### 7.13 Site (galley.dudualves.com)
 
 **Decisão [U]:** o site sobe **antes** da publicação no pub.dev; hospedado no **GitHub Pages** publicado pelo próprio repositório, a cada push na `main`; domínio próprio por `CNAME` `galley` → GitHub (o mantenedor cria o DNS; o repositório leva a configuração). Este PR traz a infraestrutura; a landing de verdade é outro trabalho.
 
 **Gerador [R]:** um script Dart em `tool/site/` (pacote de ferramenta com o próprio `pubspec`, fora do pacote publicado), dependências só `package:markdown` e `package:crypto` (esta compartilhada com `tool/docs_check`, ou o gerador importa a biblioteca dele). Sem Jekyll, Node ou geradores de terceiros.
 
 - Entrada: `doc/en/`, `doc/pt-BR/`, `doc/logo/`, `tool/site/template.html` (HTML mínimo: `<html lang>`, título, troca de língua, navegação para o índice, CSS curto embutido, `prefers-color-scheme`) e `tool/site/landing/index.html`.
-- Saída (`build/site/`): `/docs/en/<guia>/index.html`, `/docs/pt-BR/<guia>/index.html`, índices em `/docs/en/` e `/docs/pt-BR/`, `/docs/manifest.json` (§7.5), `/index.html` (landing provisória), `/CNAME` com `galley.eduardoalves.online`, logo e `404.html`.
+- Saída (`build/site/`): `/docs/en/<guia>/index.html`, `/docs/pt-BR/<guia>/index.html`, índices em `/docs/en/` e `/docs/pt-BR/`, `/docs/manifest.json` (§7.5), `/index.html` (landing provisória), `/CNAME` com `galley.dudualves.com`, logo e `404.html`.
 - Reescreve links relativos `.md` → URL da página; link para fora de `doc/` (ex.: `benchmark/README.md`) → URL absoluta do GitHub em `blob/<commit>`; âncoras mantidas (o slug do gerador segue o do GitHub para os títulos, conferido em teste).
 - Trechos de código saem do Markdown já sincronizado com `doc/snippets/`; realce de sintaxe fica de fora **[R]**.
 - Saída determinística: mesmo commit → mesmos bytes (sem data de geração; o `commit` vem do argumento `--commit`).
@@ -349,7 +349,7 @@ Alternativas descartadas: conteúdo só no site (contraria a fonte única); guia
 
 **Workflow `site.yml` [R]:** em push na `main` (e `workflow_dispatch`): `dart run tool/site --commit $GITHUB_SHA --out build/site`, `actions/upload-pages-artifact` e `actions/deploy-pages` (permissões `pages: write`, `id-token: write`, ambiente `github-pages`, `concurrency` de grupo `pages`). Nos PRs, o job `docs` do `ci.yml` só gera o site (sem publicar), para pegar quebra do gerador antes do merge.
 
-**CA:** testes do gerador (`tool/site/test/`): reescrita de links, âncoras iguais às do GitHub nos títulos dos guias, manifesto igual ao de `docs_check --write-manifest`, saída determinística, `CNAME` presente; geração verde no PR; `site.yml` válido (`actionlint`); depois do merge e do DNS, `https://galley.eduardoalves.online/` e `/docs/en/` respondem e `docs_check --remote` dá 0.
+**CA:** testes do gerador (`tool/site/test/`): reescrita de links, âncoras iguais às do GitHub nos títulos dos guias, manifesto igual ao de `docs_check --write-manifest`, saída determinística, `CNAME` presente; geração verde no PR; `site.yml` válido (`actionlint`); depois do merge e do DNS, `https://galley.dudualves.com/` e `/docs/en/` respondem e `docs_check --remote` dá 0.
 
 ## 8. Critérios de aceite do PR
 
@@ -366,8 +366,8 @@ Tudo da §7, os testes e guardas, as medições (`dry-run`, pana, tamanho do APK
 
 ## 10. Fica com o mantenedor
 
-- **Domínio e publisher:** DNS de `galley.eduardoalves.online`, verificação no Google Search Console e criação do *verified publisher* no pub.dev.
-- **Site:** criar o registro DNS `CNAME galley` → `<usuário>.github.io`; em Settings → Pages, fonte "GitHub Actions" e domínio `galley.eduardoalves.online` com HTTPS obrigatório; conferir o primeiro deploy do `site.yml`; definir `DOCS_SITE_LIVE=true` quando o manifesto responder pelo domínio.
+- **Domínio e publisher:** DNS de `galley.dudualves.com`, verificação no Google Search Console e criação do *verified publisher* no pub.dev.
+- **Site:** criar o registro DNS `CNAME galley` → `<usuário>.github.io`; em Settings → Pages, fonte "GitHub Actions" e domínio `galley.dudualves.com` com HTTPS obrigatório; conferir o primeiro deploy do `site.yml`; definir `DOCS_SITE_LIVE=true` quando o manifesto responder pelo domínio.
 - **Site no ar antes de publicar** **[U]**: o pana confere o `homepage`; só então `flutter pub publish`.
 - **Contato do código de conduta** (e-mail ou formulário).
 - **Captura de tela** do exemplo, se quiser `screenshots`.
@@ -393,7 +393,7 @@ Tudo da §7, os testes e guardas, as medições (`dry-run`, pana, tamanho do APK
 1. Branch empilhada sobre `feat/metadados`, rebaseada na `main` depois do #12.
 2. 0.x: quebras em versão menor, no CHANGELOG; JSON v1 estável desde já; `sealed` com `case _`; códigos de diagnóstico estáveis na 0.1.x.
 3. pana: meta máxima; perdas explicadas no PR e no limiar do CI.
-4. `homepage` = `https://galley.eduardoalves.online`; sem `documentation`; sem `screenshots` sem captura do mantenedor; `platforms` explícito.
+4. `homepage` = `https://galley.dudualves.com`; sem `documentation`; sem `screenshots` sem captura do mantenedor; `platforms` explícito.
 5. Entrada 0.0.1 removida do CHANGELOG.
 6. `NOTICE` + `LicenseRegistry` na primeira construção do `GalleyController`; `LICENSE` intacto.
 7. Documentação no repositório como fonte única [U], em `doc/en/` (fonte) e `doc/pt-BR/` (espelho), trechos em `doc/snippets/*.dart`; links entre guias e de troca de língua relativos; sem categorias do dartdoc; README com links absolutos para `/docs/en/` e `/docs/pt-BR/` no site, GitHub como alternativa; paridade por níveis e quantidade de títulos, com âncoras automáticas do GitHub.

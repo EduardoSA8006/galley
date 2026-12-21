@@ -8,7 +8,7 @@ import 'manifest.dart';
 
 /// URL do manifesto publicado.
 const String defaultManifestUrl =
-    'https://galley.eduardoalves.online/docs/manifest.json';
+    'https://galley.dudualves.com/docs/manifest.json';
 
 /// Maior corpo aceito (o manifesto real tem poucos KiB).
 const int _maxBody = 4 * 1024 * 1024;

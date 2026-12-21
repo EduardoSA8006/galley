@@ -4,7 +4,7 @@ Data: 2026-12-09. **Aprovado pelo usuário em 2026-12-09.** Branch `feat/landing
 
 ## Intenção
 
-Substituir a landing provisória de `https://galley.eduardoalves.online` por uma landing de verdade, feita com a skill **impeccable**, pronta para receber os números e o vídeo do comparativo (Task 19, medição no Galaxy A13) **sem mexer no HTML**: enquanto os resultados não existem, as seções de números e vídeo mostram uma mensagem simples; quando existirem, basta acrescentar um arquivo de dados.
+Substituir a landing provisória de `https://galley.dudualves.com` por uma landing de verdade, feita com a skill **impeccable**, pronta para receber os números e o vídeo do comparativo (Task 19, medição no Galaxy A13) **sem mexer no HTML**: enquanto os resultados não existem, as seções de números e vídeo mostram uma mensagem simples; quando existirem, basta acrescentar um arquivo de dados.
 
 **Por quê:** o pacote já está publicado e o `homepage` do pub.dev aponta para o site; hoje a raiz é só um título, uma frase e quatro links. O público são **desenvolvedores Flutter** (decisão do usuário) avaliando se usam ou trocam de leitor de EPUB.
 
@@ -32,7 +32,7 @@ Substituir a landing provisória de `https://galley.eduardoalves.online` por uma
 
 ## Restrições
 
-- Hospedagem: GitHub Pages pelo `site.yml` existente; domínio `galley.eduardoalves.online`; HTTPS obrigatório (ativo).
+- Hospedagem: GitHub Pages pelo `site.yml` existente; domínio `galley.dudualves.com`; HTTPS obrigatório (ativo).
 - Gerador: `tool/site` (Dart). Saída determinística; testes do gerador (`cd tool/site && dart test`) continuam verdes; a trava de segurança ao apagar a saída fica.
 - `tool/` não vai no pacote publicado (`.pubignore`) — mudanças aqui não afetam o pub.dev.
 - Repositório público: nada de dado pessoal.
@@ -65,7 +65,7 @@ Substituir a landing provisória de `https://galley.eduardoalves.online` por uma
 5. **Recursos** — os pontos do README (EPUB 2/3 tolerante com diagnósticos; motor próprio de CSS/layout/paginação; preferências sem perder posição; seleção, destaques e notas; busca em background sem caixa/acento; TTS com página seguindo a voz; metadados/capa/`readInfo`; posições em JSON).
 6. **Quick start** — o trecho `doc/snippets/quick_start.dart` (região `quick-start`), lido no build pelo gerador para não duplicar código.
 7. **Plataformas e status** — Android, iOS, Linux, macOS, Windows (sem web); beta 0.x com link para a política de estabilidade; licença BSD-3-Clause.
-8. **Rodapé** — Docs (en/pt-BR), pub.dev, GitHub, publisher `eduardoalves.online`, licenças de terceiros (NOTICE).
+8. **Rodapé** — Docs (en/pt-BR), pub.dev, GitHub, publisher `dudualves.com`, licenças de terceiros (NOTICE).
 
 ### Arquivo de dados dos resultados
 
