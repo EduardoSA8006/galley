@@ -8,6 +8,8 @@ import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -133,6 +135,10 @@ final class _Book {
   final PagePictureCache pictures;
   final DecodedImageCache images;
   final List<StreamSubscription<Object?>> subscriptions = [];
+
+  /// Pausa o vigia do worker com o app oculto (só sobre uma
+  /// `SupervisedChapterSource` e com o binding iniciado); solto ao fechar.
+  AppLifecycleListener? lifecycle;
 
   /// Um provedor de capítulos novo sobre a fonte, com as amarrações do
   /// paginador (prioridade, falha fatal, paletas).
@@ -632,6 +638,9 @@ class GalleyController extends ChangeNotifier
       environment: environment,
     );
     b.configs[0] = config;
+    if (source is SupervisedChapterSource) {
+      b.lifecycle = _watchLifecycle(source);
+    }
     b.noteKit = NoteLayoutKit._(
       session: session,
       readings: readings,
@@ -755,6 +764,30 @@ class GalleyController extends ChangeNotifier
 
   bool _stale(int token) => _disposed || token != _token;
 
+  /// Liga o vigia de [source] ao ciclo de vida do app: fora de `resumed`,
+  /// o prazo não corre (o SO pode congelar o processo). Aplica já o estado
+  /// atual (o livro pode abrir com o app oculto). `null` sem binding (o
+  /// controller usado fora de um app Flutter).
+  AppLifecycleListener? _watchLifecycle(SupervisedChapterSource source) {
+    final WidgetsBinding binding;
+    try {
+      binding = WidgetsBinding.instance;
+    } on Object {
+      return null;
+    }
+    void apply(AppLifecycleState? state) {
+      // Sem estado ainda (antes do 1º aviso da plataforma): visível.
+      if (state == null || state == AppLifecycleState.resumed) {
+        source.resumeWatchdog();
+      } else {
+        source.pauseWatchdog();
+      }
+    }
+
+    apply(binding.lifecycleState);
+    return AppLifecycleListener(binding: binding, onStateChange: apply);
+  }
+
   /// Descarta o livro aberto (sessão, agendador, loja, paginador, caches e
   /// worker).
   void _closeBook() {
@@ -775,6 +808,7 @@ class GalleyController extends ChangeNotifier
     for (final s in b.subscriptions) {
       unawaited(s.cancel());
     }
+    b.lifecycle?.dispose();
     b.closed.complete();
     b.session.dispose();
     b.readings.dispose();

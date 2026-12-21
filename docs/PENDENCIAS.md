@@ -2536,6 +2536,15 @@ fronteira vale para capítulos até ~15.000 palavras.
   o maior ×8 cabe nos dois (5,5 MB e 343.080 nós). O corpus é só de texto
   do Project Gutenberg: refazer a conta se entrar no corpus um livro com
   capítulo gigante (dicionário, código em um arquivo só).
+- **Vigia pausado fora de `resumed` (A5):** o `GalleyController` pausa o
+  vigia em todo estado fora de `resumed`, `inactive` incluído (a regra da
+  spec). No desktop e na web, `inactive` é só a janela sem foco: um worker
+  travado com a janela visível e sem foco só é derrubado depois que ela
+  volta ao foco. Uma recriação já em curso quando o app sai não é
+  interrompida (o isolate termina de nascer em segundo plano); só as
+  seguintes esperam a volta. Sem `WidgetsBinding` iniciado (controller fora
+  de um app Flutter), o vigia nunca pausa. Retomar se um app de desktop
+  reclamar de worker travado com a janela sem foco.
 
 ## Eventos novos do leitor (0.3.0)
 

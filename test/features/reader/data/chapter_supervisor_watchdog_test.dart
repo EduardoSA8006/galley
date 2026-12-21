@@ -1044,6 +1044,172 @@ void main() {
     });
   });
 
+  group('vigia pausado com o app oculto (A5)', () {
+    late FaultPlan plan;
+    late ManualSupervisorClock clock;
+    late FaultChapterSource src;
+    late List<Diagnostic> diags;
+
+    List<String> codes() => [for (final d in diags) d.code];
+
+    Future<void> open() async {
+      plan = FaultPlan();
+      clock = ManualSupervisorClock();
+      final book = await readerBook(chapters: 3, linesPerChapter: 5);
+      src = await FaultChapterSource.open(
+        book,
+        plan,
+        clock,
+        chapterBytes: const [20 << 10, 20 << 10, 20 << 10],
+      );
+      diags = [];
+      src.diagnostics.listen(diags.add);
+      addTearDown(src.dispose);
+    }
+
+    test('pausado: prazo não estoura; na volta recomeça do zero', () async {
+      await open();
+      plan.hangOn(1, times: 1);
+      final f = src.chapter(1);
+      await pumpEventQueue();
+      await clock.advanceAsync(const Duration(seconds: 10));
+      src.pauseWatchdog();
+      expect(src.debugWatchdogPaused, isTrue);
+      expect(clock.pending, 0);
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerTimedOut)));
+      src.resumeWatchdog();
+      expect(src.debugWatchdogPaused, isFalse);
+      // 20 KiB → ~15,08 s, contados de novo desde a volta.
+      await clock.advanceAsync(const Duration(seconds: 14));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerTimedOut)));
+      await clock.advanceAsync(const Duration(seconds: 2));
+      expect(codes(), contains(DiagnosticCodes.readerWorkerTimedOut));
+      expect(await f, isA<ChapterInput>());
+      expect(clock.pending, 0);
+    });
+
+    test('pedido enviado durante a pausa: sem prazo até '
+        'resumeWatchdog', () async {
+      await open();
+      src.pauseWatchdog();
+      plan.hangOn(1, times: 1);
+      final sent = <WorkerRequest>[];
+      src.onSendForTest = sent.add;
+      final f = src.chapter(1);
+      await pumpEventQueue();
+      // Enviado (o worker segue trabalhando), mas sem prazo armado.
+      expect(sent.map(requestSpine), [1]);
+      expect(clock.pending, 0);
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerTimedOut)));
+      expect(plan.spawns, 1);
+      src.resumeWatchdog();
+      expect(clock.pending, 1);
+      await clock.advanceAsync(const Duration(seconds: 15));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerTimedOut)));
+      await clock.advanceAsync(const Duration(milliseconds: 100));
+      expect(codes(), contains(DiagnosticCodes.readerWorkerTimedOut));
+      expect(await f, isA<ChapterInput>());
+    });
+
+    test('pausado: entrega normal desarma; a volta sem pedido em voo não '
+        'arma nada', () async {
+      await open();
+      src.pauseWatchdog();
+      expect(await src.chapter(0), isA<ChapterInput>());
+      expect(clock.pending, 0);
+      src.resumeWatchdog();
+      expect(clock.pending, 0);
+      // Controle: depois da volta, o pedido seguinte arma o prazo.
+      final f = src.restyle(ReaderPreferences.none, kLayoutTestEnvironment);
+      expect(clock.pending, 1);
+      await f;
+      expect(clock.pending, 0);
+    });
+
+    test('pause e resume idempotentes: um prazo só, um timeout só', () async {
+      await open();
+      plan.hangOn(1, times: 1);
+      final f = src.chapter(1);
+      await pumpEventQueue();
+      src
+        ..pauseWatchdog()
+        ..pauseWatchdog();
+      expect(clock.pending, 0);
+      src
+        ..resumeWatchdog()
+        ..resumeWatchdog();
+      expect(clock.pending, 1);
+      await clock.advanceAsync(const Duration(seconds: 16));
+      expect(
+        codes().where((c) => c == DiagnosticCodes.readerWorkerTimedOut),
+        hasLength(1),
+      );
+      expect(plan.spawns, 2);
+      expect(await f, isA<ChapterInput>());
+    });
+
+    test('espera de recriação pausada: o relógio além da espera não recria; '
+        'na volta, a espera cheia recria', () async {
+      await open();
+      src.crashForTest();
+      await pumpEventQueue();
+      expect(plan.spawns, 2);
+      // 2ª ociosa: espera de 250 ms, com um pedido na fila.
+      src.crashForTest();
+      final queued = src.chapter(0);
+      await clock.advanceAsync(const Duration(milliseconds: 200));
+      src.pauseWatchdog();
+      expect(clock.pending, 0);
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(plan.spawns, 2);
+      src.resumeWatchdog();
+      expect(clock.pending, 1);
+      // A espera recomeça cheia: 250 ms desde a volta, não 50 ms.
+      await clock.advanceAsync(const Duration(milliseconds: 249));
+      expect(plan.spawns, 2);
+      await clock.advanceAsync(const Duration(milliseconds: 1));
+      expect(plan.spawns, 3);
+      expect(await queued, isA<ChapterInput>());
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+    });
+
+    test('queda com o app pausado: nenhum worker nasce até a volta, nem '
+        'com espera zero', () async {
+      await open();
+      src.pauseWatchdog();
+      plan.crashOn(1, times: 1);
+      final f = src.chapter(1);
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(codes(), contains(DiagnosticCodes.readerWorkerRestarted));
+      expect(plan.spawns, 1);
+      src.resumeWatchdog();
+      await pumpEventQueue();
+      expect(plan.spawns, 2);
+      // O repetido no worker novo ganha prazo (e o entrega).
+      expect(await f, isA<ChapterInput>());
+      expect(src.debugPoisoned, isEmpty);
+    });
+
+    test(
+      'dispose com a recriação retida pela pausa: a volta não recria',
+      () async {
+        await open();
+        src.pauseWatchdog();
+        src.crashForTest();
+        final queued = src.chapter(0)..ignore();
+        await pumpEventQueue();
+        await src.dispose();
+        src.resumeWatchdog();
+        await clock.advanceAsync(const Duration(seconds: 5));
+        expect(plan.spawns, 1);
+        expect(clock.pending, 0);
+        await expectLater(queued, throwsA(isA<BookClosedException>()));
+      },
+    );
+  });
+
   test(
     'spineContentSizes: o tamanho declarado de cada item do spine',
     () async {

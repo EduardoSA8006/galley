@@ -297,6 +297,59 @@ abstract class SupervisedChapterSource implements ChapterSource {
   @visibleForTesting
   int get queuedRequests => _queues.fold(0, (n, q) => n + q.length);
 
+  /// Pausa o vigia enquanto o app está oculto (fora de `resumed`): o SO
+  /// pode congelar o processo, e o prazo não pode estourar em falso.
+  /// Idempotente.
+  ///
+  /// Pausado, nenhum prazo é armado nem corre: o do pedido em voo é
+  /// desarmado, e um pedido enviado durante a pausa segue sem prazo. A
+  /// espera de recriação depois de uma queda também fica retida, mesmo a
+  /// de zero: nenhum isolate novo nasce com o app oculto, que o SO pode
+  /// congelar no meio. Ver [resumeWatchdog].
+  @internal
+  void pauseWatchdog() {
+    if (_watchPaused) return;
+    _watchPaused = true;
+    _disarm();
+    final timer = _respawnTimer;
+    if (timer != null) {
+      timer.cancel();
+      _respawnTimer = null;
+      _heldRespawn = _respawnWait;
+    }
+  }
+
+  /// Retoma o vigia na volta do app: o pedido em voo ganha o prazo cheio
+  /// de novo, e uma espera de recriação retida recomeça cheia.
+  /// Idempotente.
+  @internal
+  void resumeWatchdog() {
+    if (!_watchPaused) return;
+    _watchPaused = false;
+    final held = _heldRespawn;
+    _heldRespawn = null;
+    if (held != null && _state == _State.restarting) {
+      _respawn(held);
+      return;
+    }
+    final job = _current;
+    if (job != null && _state == _State.running && _deadline == null) {
+      _arm(_channel, job);
+    }
+  }
+
+  /// Se o vigia está pausado ([pauseWatchdog]).
+  @visibleForTesting
+  bool get debugWatchdogPaused => _watchPaused;
+
+  bool _watchPaused = false;
+
+  /// A espera de recriação retida pela pausa (`null` sem nenhuma).
+  Duration? _heldRespawn;
+
+  /// A espera do `_respawnTimer` armado (retida inteira na pausa).
+  Duration _respawnWait = Duration.zero;
+
   /// Esquece os representantes da época [styleEpoch] (as páginas postas
   /// com ela saíram de uso); um `colors` dela passa a lançar `StateError`.
   @internal
@@ -716,6 +769,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _current = null;
     _disarm();
     _respawnTimer?.cancel();
+    _heldRespawn = null;
     for (final q in _queues) {
       q.clear();
     }
@@ -875,19 +929,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
       ..reset()
       ..start();
     final future = channel.execute(request, crash: crash);
-    // O prazo conta desde o envio: a espera na fila não entra.
-    final spine = requestSpine(request);
-    _deadline = _watchClock.timer(
-      _deadlines.of(
-        chapterBytes: spine == null
-            ? null
-            : (spine >= 0 && spine < _chapterBytes.length
-                  ? _chapterBytes[spine]
-                  : 0),
-        debugBuild: _debugBuild,
-      ),
-      () => _onTimeout(channel, job),
-    );
+    // O prazo conta desde o envio: a espera na fila não entra. Com o vigia
+    // pausado, ele só é armado na volta (`resumeWatchdog`).
+    if (!_watchPaused) _arm(channel, job);
     future.then(
       (reply) {
         if (!identical(_current, job) || !identical(_channel, channel)) {
@@ -1100,6 +1144,23 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _onDeath(channel);
   }
 
+  /// Arma o prazo de [job], em voo em [channel], pelo tamanho do
+  /// capítulo dele.
+  void _arm(WorkerChannel channel, _Job job) {
+    final spine = requestSpine(job.request);
+    _deadline = _watchClock.timer(
+      _deadlines.of(
+        chapterBytes: spine == null
+            ? null
+            : (spine >= 0 && spine < _chapterBytes.length
+                  ? _chapterBytes[spine]
+                  : 0),
+        debugBuild: _debugBuild,
+      ),
+      () => _onTimeout(channel, job),
+    );
+  }
+
   /// Desarma o prazo do pedido em voo.
   void _disarm() {
     _deadline?.cancel();
@@ -1165,7 +1226,13 @@ abstract class SupervisedChapterSource implements ChapterSource {
   /// Recria o worker depois de [wait] (já, sem espera). Uma falha ao
   /// recriar é queda sem culpado: tenta de novo com a espera seguinte.
   void _respawn(Duration wait) {
+    if (_watchPaused) {
+      // App oculto: a recriação espera a volta (`resumeWatchdog`).
+      _heldRespawn = wait;
+      return;
+    }
     if (wait > Duration.zero) {
+      _respawnWait = wait;
       _respawnTimer = _watchClock.timer(wait, () {
         _respawnTimer = null;
         if (_state == _State.restarting) _respawn(Duration.zero);
@@ -1221,6 +1288,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _disarm();
     _respawnTimer?.cancel();
     _respawnTimer = null;
+    _heldRespawn = null;
     _report(
       DiagnosticCodes.readerWorkerFailed,
       DiagnosticSeverity.error,

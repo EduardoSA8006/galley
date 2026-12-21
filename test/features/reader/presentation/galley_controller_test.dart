@@ -5,6 +5,7 @@
 // `FakeClock`, `InProcessChapterSource`).
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
@@ -999,6 +1000,114 @@ void main() {
       expect(h.state.position!.spineIndex, isNot(1));
       h.controller.dispose();
       await tester.pump(const Duration(seconds: 1));
+    });
+  });
+
+  group('vigia e ciclo de vida do app (worker resiliente)', () {
+    late FaultChapterSource fault;
+    late List<FaultChapterSource> faults;
+
+    ControllerHarness faultHarness(WidgetTester tester) {
+      faults = [];
+      final h = ControllerHarness(
+        sourceFactory: (b, _, _) async {
+          fault = await FaultChapterSource.open(
+            b,
+            FaultPlan(),
+            ManualSupervisorClock(),
+          );
+          faults.add(fault);
+          return fault;
+        },
+      )..settler = tester.pump;
+      return h;
+    }
+
+    // As transições válidas do `AppLifecycleListener`, um passo por vez.
+    const toPaused = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const toResumed = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+
+    void go(WidgetTester tester, List<AppLifecycleState> steps) {
+      for (final s in steps) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    Future<EpubBook> book(WidgetTester tester) async =>
+        (await tester.runAsync(() => _book(chapters: 2)))!;
+
+    Future<void> close(WidgetTester tester, ControllerHarness h) async {
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('controller: fora de resumed → pauseWatchdog; resumed → '
+        'resumeWatchdog', (tester) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      expect(h.state.status, isA<ReaderReady>());
+      expect(fault.debugWatchdogPaused, isFalse);
+      go(tester, [AppLifecycleState.inactive]);
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toPaused.skip(1).toList());
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(fault.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+    });
+
+    // Review Focus 2.
+    testWidgets('abertura com o app já oculto: vigia nasce pausado', (
+      tester,
+    ) async {
+      final b = await book(tester);
+      go(tester, toPaused);
+      addTearDown(() => go(tester, toResumed));
+      final h = faultHarness(tester);
+      await h.openReady(b);
+      expect(h.state.status, isA<ReaderReady>());
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(fault.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+    });
+
+    testWidgets('dispose do controller solta o AppLifecycleListener', (
+      tester,
+    ) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      // Controle positivo: vivo, o ouvinte pausa a fonte.
+      go(tester, toPaused);
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(fault.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+      go(tester, toPaused);
+      addTearDown(() => go(tester, toResumed));
+      expect(fault.debugWatchdogPaused, isFalse);
+    });
+
+    testWidgets('reabrir solta o ouvinte do livro anterior; o novo segue o '
+        'app', (tester) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      await h.openReady(await book(tester));
+      expect(faults, hasLength(2));
+      go(tester, toPaused);
+      expect(faults.first.debugWatchdogPaused, isFalse);
+      expect(faults.last.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(faults.last.debugWatchdogPaused, isFalse);
+      await close(tester, h);
     });
   });
 
