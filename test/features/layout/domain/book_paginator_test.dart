@@ -349,22 +349,164 @@ void main() {
   });
 
   group('capítulos que não dá para ler (Revisão 5)', () {
-    test('provedor com GalleyException → 0 páginas e diagnóstico', () async {
+    test('provedor com GalleyException → 1 página indisponível, a posição '
+        'cai nela, e diagnóstico', () async {
       final sink = CollectingDiagnosticSink();
       final p = _paginator(
         _Book([_lines(100), _lines(10), _lines(45)], failing: {1}),
         sink: sink,
       );
       await _finish(p);
-      expect(p.index.pageCountOf(1), 0);
+      expect(p.index.pageCountOf(1), 1);
       expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
       expect(p.index.pageCountOf(0), 4);
       expect(p.index.pageCountOf(2), 2);
-      expect(
-        p.pageOf(const DocumentPosition(1, 0, 0)),
-        p.index.firstPageOfChapter(2),
-      );
       expect(p.hadInternalError(1), isFalse);
+      final n = p.index.firstPageOfChapter(1);
+      expect(n, 4);
+      expect(p.index.firstPageOfChapter(2), 5);
+      for (final at in const [
+        DocumentPosition(1, 0, 0),
+        DocumentPosition(1, 5, 0),
+        DocumentPosition(1, 1 << 20, 7),
+      ]) {
+        expect(p.pageOf(at), n, reason: '$at');
+      }
+      expect(p.positionOf(n), const DocumentPosition(1, 0, 0));
+      final page = p.pageIfReady(n)!;
+      expect(page.unavailable, isTrue);
+      expect(page.unavailableSpine, 1);
+      expect(page.start, const DocumentPosition(1, 0, 0));
+      expect(page.clip, const LayoutRect(24, 24, 400, 576));
+      expect(page.items, isEmpty);
+      expect(page.paragraphs, isEmpty);
+      expect(page.positions, isEmpty);
+      // As vizinhas são páginas comuns.
+      expect((await p.page(n - 1)).unavailable, isFalse);
+      expect((await p.page(n + 1)).unavailable, isFalse);
+    });
+
+    test('indisponível: page e preparePage não pedem o capítulo de novo, '
+        'mesmo longe da janela', () async {
+      final book = _Book(
+        [_lines(10), _lines(100), _lines(100), _lines(100)],
+        failing: {0},
+      );
+      final p = _paginator(book);
+      await _finish(p, target: const DocumentPosition(3, 0, 0));
+      final before = book.calls.length;
+      expect((await p.page(0)).unavailableSpine, 0);
+      expect((await p.preparePage(0, budgetMicros: 1))?.unavailableSpine, 0);
+      expect(book.calls.length, before);
+      // Controle: um capítulo comum fora da memória é pedido.
+      await p.page(p.index.firstPageOfChapter(1));
+      expect(book.calls.length, before + 1);
+    });
+
+    test('indisponível conta 1 nos totais e no progresso', () async {
+      final p = _paginator(
+        _Book([_lines(100), _lines(10), _lines(45)], failing: {1}),
+      )..setEstimates([4, 9, 2]);
+      await _finish(p);
+      expect(p.estimatedPagesOf(1), 1);
+      expect(p.estimatedTotalPages, 7);
+      expect(p.progressOf(const DocumentPosition(1, 5, 0)), 4 / 7);
+      expect(p.progressOf(const DocumentPosition(2, 0, 0)), 5 / 7);
+    });
+
+    test('todos os capítulos indisponíveis: 1 página cada e o livro '
+        'completa', () async {
+      final p = _paginator(_Book([null, null, null], failing: {0, 1, 2}));
+      await _finish(p);
+      expect(p.index.length, 3);
+      expect(
+        [for (var n = 0; n < 3; n++) p.pageIfReady(n)?.unavailableSpine],
+        [0, 1, 2],
+      );
+    });
+
+    test('repaginação: o indisponível continua 1 página, com a área nova; '
+        'se o provedor volta a entregar, o layout real', () async {
+      final failing = {1};
+      final book = _Book([
+        _lines(100),
+        _lines(45),
+        _lines(10),
+      ], failing: failing);
+      final p = _paginator(book);
+      await _finish(p);
+      const keep = DocumentPosition(1, 5, 0);
+      const small = LayoutConfig(viewportWidth: 448, viewportHeight: 336);
+      await p.reconfigure(config: small, keep: keep);
+      await _finish(p, target: keep);
+      expect(p.index.pageCountOf(1), 1);
+      final page = p.pageIfReady(p.pageOf(keep)!)!;
+      expect(page.unavailableSpine, 1);
+      expect(page.clip, const LayoutRect(24, 24, 400, 288));
+
+      failing.clear();
+      await p.reconfigure(config: _config, keep: keep);
+      await _finish(p, target: keep);
+      expect(p.index.pageCountOf(1), 2);
+      expect((await p.page(p.pageOf(keep)!)).unavailable, isFalse);
+    });
+
+    test('repaginação sem orçamento com keep depois do indisponível: 1 '
+        'página', () async {
+      final book = _Book([_lines(10), _lines(45), _lines(10)], failing: {1});
+      final p = _paginator(book);
+      const keep = DocumentPosition(2, 0, 0);
+      // Provedor novo sem resumos: os capítulos até o de keep são pedidos
+      // já na repaginação.
+      final n = await p.reconfigureNow(provider: book.provide, keep: keep);
+      expect(p.index.pageCountOf(1), 1);
+      expect(p.index.spineOf(n), 2);
+      expect(p.pageIfReady(p.index.firstPageOfChapter(1))?.unavailableSpine, 1);
+    });
+
+    test('cache: a página do indisponível não entra no lugar do layout '
+        'real, nem o layout real antigo no lugar dela', () async {
+      final failing = <int>{};
+      final book = _Book([_lines(10), _lines(100)], failing: failing);
+      final p = _paginator(book);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 4);
+      const keep = DocumentPosition(0, 0, 0);
+      const small = LayoutConfig(viewportWidth: 448, viewportHeight: 336);
+      // O capítulo deixa de poder ser lido numa configuração nova…
+      failing.add(1);
+      await p.reconfigure(config: small, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 1);
+      // …e, de volta à antiga, as 4 páginas do cache sairiam vazias.
+      await p.reconfigure(config: _config, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 1);
+      expect((await p.page(1)).unavailableSpine, 1);
+      // Legível de novo: o layout real, em ambas.
+      failing.clear();
+      await p.reconfigure(config: _config, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), 4);
+      expect((await p.page(1)).unavailable, isFalse);
+      await p.reconfigure(config: small, keep: keep);
+      await _finish(p);
+      expect(p.index.pageCountOf(1), greaterThan(4));
+    });
+
+    test('lado a lado: o indisponível abre a própria vista', () async {
+      final p = _paginator(
+        _Book([_lines(10), _lines(10), _lines(10)], failing: {1}),
+        config: const LayoutConfig(
+          viewportWidth: 896,
+          viewportHeight: 624,
+          mode: ReadingMode.spread,
+        ),
+      );
+      await _finish(p);
+      expect(p.index.length, 3);
+      final s = p.spreadOf(1);
+      expect((s.left, s.right), (1, null));
     });
 
     test(

@@ -431,11 +431,19 @@ void main() {
       expect(p.scrollExtentOf(0), closeTo(2016, 0.01));
     });
 
-    test('scrollExtentOf: capítulo sem páginas vale 0', () async {
+    test('scrollExtentOf: capítulo sem conteúdo visível vale 0', () async {
+      final p = _paginator([chapter(''), _lines(10)], config: _scroll);
+      await _finish(p);
+      expect(p.index.pageCountOf(0), 0);
+      expect(p.scrollExtentOf(0), 0);
+    });
+
+    test('scrollExtentOf: capítulo indisponível vale 1 faixa (a altura da '
+        'tela), no meio e no fim do livro', () async {
       final p = BookPaginator(
-        chapterCount: 2,
+        chapterCount: 3,
         provider: (s) async {
-          if (s == 0) throw ResourceNotFoundException('capítulo 0');
+          if (s != 0) throw ResourceNotFoundException('capítulo $s');
           return _input(_lines(10));
         },
         measurer: FakeTextMeasurer(),
@@ -444,9 +452,34 @@ void main() {
         imageSizes: _fixedSizes,
       );
       await _finish(p);
-      expect(p.index.pageCountOf(0), 0);
-      expect(p.scrollExtentOf(0), 0);
+      for (final s in [1, 2]) {
+        expect(p.index.pageCountOf(s), 1);
+        expect(p.scrollExtentOf(s), 624);
+        final n = p.index.firstPageOfChapter(s);
+        expect(p.scrollStripHeightOf(n), 624);
+        final strip = await p.page(n);
+        expect(strip.unavailableSpine, s);
+        expect(strip.start, DocumentPosition(s, 0, 0));
+        expect(strip.clip, const LayoutRect(24, 0, 400, 624));
+      }
     });
+
+    test(
+      'stepChapter de capítulo indisponível: completa com 1 faixa',
+      () async {
+        final p = BookPaginator(
+          chapterCount: 2,
+          provider: (s) async => throw ResourceNotFoundException('capítulo $s'),
+          measurer: FakeTextMeasurer(),
+          config: _scroll,
+          resources: (_) async => null,
+          imageSizes: _fixedSizes,
+        );
+        expect(await p.stepChapter(1), LayoutStep.complete);
+        expect(p.scrollExtentOf(1), 624);
+        expect(p.index.isStarted(0), isFalse);
+      },
+    );
 
     test('break-before: page vira espaço de 2em (fonte da raiz), sem faixa '
         'nova', () async {

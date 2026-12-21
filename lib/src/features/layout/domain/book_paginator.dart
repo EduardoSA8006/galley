@@ -141,7 +141,8 @@ double _rootFontSizeOf(ChapterInput input) {
 }
 
 /// Entrega o capítulo [spineIndex]; uma `GalleyException` quer dizer que
-/// ele não pode ser lido (o capítulo fica com 0 páginas).
+/// ele não pode ser lido (o capítulo fica com 1 página sintética, a do
+/// aviso: [PageContent.unavailableSpine]).
 typedef ChapterProvider = Future<ChapterInput> Function(int spineIndex);
 
 /// Resultado de um [BookPaginator.step].
@@ -239,7 +240,10 @@ const double _clockSlackMicros = 2;
 /// faixa — e os de fora de `atual ± 1` são descartados.
 ///
 /// Capítulo que não dá para ler (Revisão 5): provedor que lança
-/// `GalleyException` → `layout.chapterUnavailable` e 0 páginas; outra
+/// `GalleyException` → `layout.chapterUnavailable` e 1 página sintética
+/// ([PageContent.unavailableSpine], sem itens nem posições; na rolagem, 1
+/// faixa da altura da tela), onde cai toda posição do capítulo; fontes ou
+/// imagens ilegíveis → `layout.chapterUnavailable` e 0 páginas; outra
 /// exceção do provedor → `layout.internalError` e 0 páginas; exceção
 /// inesperada no layout → `layout.internalError` e o capítulo é refeito
 /// pelo layout simples (cada nó de texto não vazio vira um parágrafo de
@@ -397,6 +401,12 @@ final class BookPaginator {
 
   /// Os capítulos de [keepChapters].
   Set<int> _kept = const {};
+
+  /// A página sintética dos capítulos que o provedor não entregou, na
+  /// configuração atual. Fica fora da [memory] e do [ChapterCache]: não
+  /// tem parágrafos a descartar, não é layout do capítulo (não vale noutra
+  /// configuração) nem estado dele a conferir num [recolor].
+  final Map<int, PageContent> _unavailable = {};
 
   static Hyphenator? _noHyphenator(String _) => null;
 
@@ -615,7 +625,7 @@ final class BookPaginator {
     if (n < 0 || n >= total) throw RangeError.range(n, 0, total - 1, 'n');
     final spine = index.spineOf(n);
     final local = n - index.firstPageOfChapter(spine);
-    final kept = memory.lookup(spine, local);
+    final kept = _ready(spine, local);
     if (kept != null) {
       if (_preparing == spine) _preparing = null;
       return kept;
@@ -623,28 +633,32 @@ final class BookPaginator {
     final start = index.startOf(n);
     var ch = _chapters[spine];
     if (ch == null) {
-      ch = await _prepare(spine);
+      (ch, unavailable: _) = await _prepare(spine);
       if (ch == null) return _blankPage(spine, start);
       _chapters[spine] = ch;
       // O layout do capítulo mudou (ver [recolorMismatches]): a página [n]
       // não vale mais; os passos o repaginam.
       if (!index.isStarted(spine)) {
-        return _blankPage(spine, start, ch.input.styleEpoch);
+        return _blankPage(spine, start, epoch: ch.input.styleEpoch);
       }
     }
     final page = await _replay(ch, local);
     // A página que um preparePage esperava ficou pronta por aqui.
     if (page != null && _preparing == spine) _preparing = null;
-    return page ?? _blankPage(spine, start, ch.input.styleEpoch);
+    return page ?? _blankPage(spine, start, epoch: ch.input.styleEpoch);
   });
 
-  /// A página [n], se já está pronta na [memory] (sem trabalho); `null`
-  /// fora do índice ou enquanto não está.
+  /// A página [n], se já está pronta (sem trabalho): guardada na [memory]
+  /// ou a de um capítulo indisponível; `null` fora do índice ou enquanto
+  /// não está.
   PageContent? pageIfReady(int n) {
     if (n < 0 || n >= index.length) return null;
     final spine = index.spineOf(n);
-    return memory.lookup(spine, n - index.firstPageOfChapter(spine));
+    return _ready(spine, n - index.firstPageOfChapter(spine));
   }
+
+  PageContent? _ready(int spine, int local) =>
+      _unavailable[spine] ?? memory.lookup(spine, local);
 
   /// Como [page], fatiado (§8.14.4): refaz a página [n] gastando até
   /// [budgetMicros] µs de trabalho síncrono (pedir o capítulo de novo ao
@@ -664,7 +678,7 @@ final class BookPaginator {
       if (n < 0 || n >= index.length) return null;
       final spine = index.spineOf(n);
       final local = n - index.firstPageOfChapter(spine);
-      final kept = memory.lookup(spine, local);
+      final kept = _ready(spine, local);
       if (kept != null) {
         if (_preparing == spine) _preparing = null;
         return kept;
@@ -673,7 +687,7 @@ final class BookPaginator {
       final start = index.startOf(n);
       var ch = _chapters[spine];
       if (ch == null) {
-        ch = await _prepare(spine);
+        (ch, unavailable: _) = await _prepare(spine);
         // Um reconfigure pedido durante a espera: esta página já é velha.
         if (generation != _generation) return _stale();
         if (ch == null) {
@@ -685,7 +699,7 @@ final class BookPaginator {
         // [n] não vale mais; os passos o repaginam.
         if (!index.isStarted(spine)) {
           _preparing = null;
-          return _blankPage(spine, start, ch.input.styleEpoch);
+          return _blankPage(spine, start, epoch: ch.input.styleEpoch);
         }
       }
       final run = _Run(math.max(1, budgetMicros));
@@ -699,7 +713,7 @@ final class BookPaginator {
       // Parou pelo orçamento: o refazer continua no próximo pedido.
       if (ch.replay != null && ch.replayNext <= local) return null;
       _preparing = null;
-      return _blankPage(spine, start, ch.input.styleEpoch);
+      return _blankPage(spine, start, epoch: ch.input.styleEpoch);
     });
   }
 
@@ -1019,6 +1033,7 @@ final class BookPaginator {
     _chapters.clear();
     _prefetched.clear();
     _preparing = null;
+    _unavailable.clear();
     memory.clear();
     _lastBandWant = null;
     _kept = const {};
@@ -1070,9 +1085,9 @@ final class BookPaginator {
           _tryRestore(c, _keyFor(c, _known[c]!));
           continue;
         }
-        final ch = await _prepare(c);
+        final (ch, :unavailable) = await _prepare(c);
         if (ch == null) {
-          _emptyChapter(c);
+          _withoutInput(c, unavailable: unavailable);
           continue;
         }
         if (_tryRestore(c, ch.key)) continue;
@@ -1210,13 +1225,14 @@ final class BookPaginator {
 
   /// Carrega o capítulo [spine] (fora do orçamento): do cache, se a chave
   /// dele está lá; senão abre o layout dele no índice. Sem documento, o
-  /// capítulo termina com 0 páginas.
+  /// capítulo termina ali ([_withoutInput]).
   Future<void> _load(int spine) async {
     var ch = _chapters[spine] ?? _prefetched.remove(spine);
     if (ch == null) {
-      ch = await _prepare(spine);
+      final bool unavailable;
+      (ch, :unavailable) = await _prepare(spine);
       if (ch == null) {
-        _emptyChapter(spine);
+        _withoutInput(spine, unavailable: unavailable);
         return;
       }
     }
@@ -1234,6 +1250,33 @@ final class BookPaginator {
     _chapters[spine] = ch;
     memory.dropChapter(spine);
     index.beginChapter(spine);
+  }
+
+  /// Termina o capítulo [spine], que o provedor não entregou:
+  /// [unavailable] (`GalleyException`) → a página do aviso; senão (erro
+  /// interno), 0 páginas.
+  void _withoutInput(int spine, {required bool unavailable}) =>
+      unavailable ? _unavailableChapter(spine) : _emptyChapter(spine);
+
+  /// Termina o capítulo [spine] com a página sintética do aviso (na
+  /// rolagem, uma faixa da altura da tela). O índice não tem posições dele:
+  /// toda posição do capítulo cai nela.
+  void _unavailableChapter(int spine) {
+    memory.dropChapter(spine);
+    // O resumo de quando ele se lia traria do cache, numa repaginação, as
+    // páginas de um capítulo que já não dá para pôr.
+    _known[spine] = null;
+    final page = _blankPage(
+      spine,
+      DocumentPosition(spine, 0, 0),
+      unavailable: true,
+    );
+    _unavailable[spine] = page;
+    index
+      ..beginChapter(spine)
+      ..addPage(spine, const [], fallback: page.start);
+    if (_scroll) index.setScrollExtent(spine, _config.pageHeight);
+    index.completeChapter(spine);
   }
 
   void _emptyChapter(int spine) {
@@ -1287,8 +1330,9 @@ final class BookPaginator {
 
   /// Pede o capítulo ao provedor e calcula o que a chave de cache precisa
   /// (hash do estilo, margens efetivas); `null` se o provedor não entrega o
-  /// capítulo.
-  Future<_Chapter?> _prepare(int spine) async {
+  /// capítulo, com `unavailable` se foi por uma `GalleyException` (e não
+  /// por um erro interno).
+  Future<(_Chapter?, {bool unavailable})> _prepare(int spine) async {
     final ChapterInput input;
     try {
       input = await _provider(spine);
@@ -1302,10 +1346,10 @@ final class BookPaginator {
           location: 'spine[$spine]',
         ),
       );
-      return null;
+      return (null, unavailable: true);
     } on Object catch (e) {
       _internalError(spine, e, 'spine[$spine]', simple: false);
-      return null;
+      return (null, unavailable: false);
     }
     final ChapterSummary known;
     try {
@@ -1316,7 +1360,7 @@ final class BookPaginator {
       rethrow;
     } on Object catch (e) {
       _internalError(spine, e, input.document.path, simple: false);
-      return null;
+      return (null, unavailable: false);
     }
     final old = _known[spine];
     if (_unverified.remove(spine) &&
@@ -1339,12 +1383,13 @@ final class BookPaginator {
       rootFontSize: known.rootFontSize,
     );
     _margins[spine] = margins;
-    return _Chapter(
+    final ch = _Chapter(
       spine,
       input,
       _config.contentAreaFor(margins),
       _keyFor(spine, known),
     );
+    return (ch, unavailable: false);
   }
 
   /// Fontes, árvore de caixas e tamanhos das imagens de [ch] (uma vez);
@@ -2223,8 +2268,13 @@ final class BookPaginator {
 
   /// Página vazia do capítulo [spine] em [start], com a época [epoch] (a
   /// do capítulo, quando ele está carregado: não parece "velha" perto das
-  /// outras páginas dele).
-  PageContent _blankPage(int spine, DocumentPosition start, [int epoch = 0]) {
+  /// outras páginas dele). [unavailable]: a do aviso do capítulo.
+  PageContent _blankPage(
+    int spine,
+    DocumentPosition start, {
+    int epoch = 0,
+    bool unavailable = false,
+  }) {
     final m = _margins[spine] ?? _config.margins;
     final area = _config.contentAreaFor(m);
     return PageContent(
@@ -2236,6 +2286,7 @@ final class BookPaginator {
           : area,
       start: start,
       styleEpoch: epoch,
+      unavailableSpine: unavailable ? spine : null,
     );
   }
 
@@ -2281,6 +2332,7 @@ final class BookPaginator {
     _prefetched.clear();
     _preparing = null;
     _kept = const {};
+    _unavailable.clear();
     memory.clear();
   }
 }
