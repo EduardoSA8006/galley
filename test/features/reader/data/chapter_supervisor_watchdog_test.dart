@@ -1270,6 +1270,117 @@ void main() {
     );
   });
 
+  // O flutter_test falha com timer vivo depois do corpo do teste: o desarme
+  // tem de valer já na volta do `dispose`, sem esperar o `Future` dele.
+  group('dispose desarma o vigia na hora (síncrono)', () {
+    late FaultPlan plan;
+    late ManualSupervisorClock clock;
+    late FaultChapterSource src;
+
+    Future<void> open() async {
+      plan = FaultPlan();
+      clock = ManualSupervisorClock();
+      src = await FaultChapterSource.open(
+        await readerBook(chapters: 3, linesPerChapter: 5),
+        plan,
+        clock,
+      );
+      addTearDown(src.dispose);
+    }
+
+    /// Descarta sem esperar: nada armado já, nem depois de muito tempo, e
+    /// nenhum worker novo.
+    Future<void> disposeAndCheck() async {
+      final spawns = plan.spawns;
+      unawaited(src.dispose());
+      expect(clock.pending, 0, reason: 'logo depois do dispose');
+      src
+        ..pauseWatchdog()
+        ..resumeWatchdog();
+      expect(clock.pending, 0, reason: 'a volta do app não rearma');
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(clock.pending, 0);
+      expect(plan.spawns, spawns);
+    }
+
+    test('restyle em voo', () async {
+      await open();
+      final f = src.restyle(ReaderPreferences.none, kLayoutTestEnvironment);
+      expect(clock.pending, 1);
+      final failed = expectLater(f, throwsA(isA<BookClosedException>()));
+      await disposeAndCheck();
+      await failed;
+    });
+
+    test(
+      'pedido em voo e outros na fila: os da fila não vão ao worker',
+      () async {
+        await open();
+        plan.hangOn(0);
+        final failed = [
+          for (var i = 0; i < 3; i++)
+            expectLater(src.chapter(i), throwsA(isA<BookClosedException>())),
+        ];
+        expect(clock.pending, 1);
+        expect(src.queuedRequests, 2);
+        await disposeAndCheck();
+        expect(src.requestsSent, 1);
+        await Future.wait(failed);
+      },
+    );
+
+    test('espera de recriação', () async {
+      await open();
+      src.crashForTest();
+      await pumpEventQueue();
+      src.crashForTest();
+      expect(clock.pending, 1, reason: 'a 2ª queda ociosa espera 250 ms');
+      await disposeAndCheck();
+    });
+
+    test('recriação em curso: o worker que nasce depois não atende', () async {
+      await open();
+      src.crashForTest();
+      final failed = expectLater(
+        src.chapter(0),
+        throwsA(isA<BookClosedException>()),
+      );
+      expect(plan.spawns, 2);
+      await disposeAndCheck();
+      expect(src.requestsSent, 0);
+      await failed;
+    });
+
+    test('vigia pausado com pedido em voo', () async {
+      await open();
+      plan.hangOn(0);
+      final failed = expectLater(
+        src.chapter(0),
+        throwsA(isA<BookClosedException>()),
+      );
+      src.pauseWatchdog();
+      expect(clock.pending, 0);
+      await disposeAndCheck();
+      await failed;
+    });
+
+    test('dispose de dentro do aviso de prazo estourado', () async {
+      await open();
+      plan.hangOn(0);
+      final failed = expectLater(
+        src.chapter(0),
+        throwsA(isA<BookClosedException>()),
+      );
+      // Os diagnósticos são síncronos: o dispose roda no meio do
+      // tratamento do prazo.
+      src.diagnostics.listen((_) => unawaited(src.dispose()));
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(clock.pending, 0);
+      expect(plan.spawns, 1);
+      await failed;
+    });
+  });
+
   test(
     'spineContentSizes: o tamanho declarado de cada item do spine',
     () async {
