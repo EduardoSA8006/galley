@@ -114,9 +114,12 @@ typedef FlingClasses = ({
 ///   chegada; S: as do caminho com velocidade ≥ [readingSpeed].
 ///
 /// As faixas da tela no instante do plano (`[start, start +
-/// viewportExtent)`, também num re-arremesso) já estão montadas: não
-/// entram em T nem em S (só em D, se o destino as cruza). Faixas que a
-/// tela não cruza ficam fora das três.
+/// viewportExtent)`) não entram em T nem em S (só em D, se o destino as
+/// cruza): a sessão as monta como as da vista. No 1º plano de um
+/// arremesso elas já estão montadas; num replanejamento (re-arremesso,
+/// correção de extensão) podem ser do S do plano anterior, ainda sem
+/// snapshot, e então são montadas do zero (ver `docs/PENDENCIAS.md`).
+/// Faixas que a tela não cruza ficam fora das três.
 FlingClasses classifyFling(
   FlingPlan plan,
   List<StripSpan> strips, {

@@ -2369,14 +2369,32 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   worker resiliente (capítulo indisponível) que um capítulo cujo worker
   falha ou trava não fica pedido como urgente, repetindo o trabalho a cada
   quadro.
-- Re-arremesso: faixas visíveis ainda sem tinta (melhoria opcional, achado
-  da Task 7.3). O `classifyFling` põe as faixas da tela no início do
-  arremesso em `skip`, supondo que já estão montadas. Num re-arremesso
-  isso é falso: a faixa do S do 1º plano ainda na tela não entra no S do
-  2º, volta à `current` desde o `pointer down` e fica 2 quadros em
-  esqueleto (acima de L) até a montagem do zero terminar; no harness,
-  `desperdicadas=4`. Melhoria: classificar as visíveis sem snapshot pela
-  velocidade e pô-las em S quando passam rápido, poupando esses builds.
+- Replanejamento: faixas visíveis ainda sem tinta (melhoria opcional,
+  achado da Task 7.3). O `classifyFling` põe as faixas da tela no início
+  da simulação nova em `skip`, e a sessão as monta como as da vista. Num
+  replanejamento elas podem ser do S do plano anterior, sem snapshot:
+  - re-arremesso: a faixa do S do 1º plano ainda na tela (1.2 no harness)
+    não entra no S do 2º, volta à `current` desde o `pointer down` e fica
+    2 quadros em esqueleto (acima de L) até a montagem do zero terminar;
+  - correção de extensão: ao cruzar a borda, a simulação nova do
+    `applyNewDimensions` põe em `skip` as últimas faixas do capítulo
+    anterior (0.14 e 0.15, no quadro ~58), que ficam 1 quadro em
+    esqueleto.
+  Melhoria: classificar as visíveis sem snapshot pela velocidade e pô-las
+  em S quando passam rápido, poupando esses builds (1.2 e 1.3 no
+  re-arremesso). As 4 desperdiçadas do re-arremesso são outra coisa: D e T
+  do 1º plano (1.10, 1.11 e 1.9), abandonados pelo 2º gesto, e 1.8
+  (`frente`), nenhuma vista.
+- Cobertura do arremesso rumo a um capítulo ainda não posto (achado da
+  re-revisão da Task 7.3): nenhum caso do harness
+  (`scroll_fling_blank_strips_widget_test.dart`) afirma mais
+  `quadros-sem-faixa` nesse cenário. A fronteira passou a esperar o
+  seguinte posto antes do gesto, e a borda só afirma a demanda urgente.
+  Se a 1ª faixa chega antes da borda depende de quanto o worker anda por
+  quadro, em tempo real: é propriedade de tempo do PR 2/PR 6 (a `main`
+  também oscila com carga), não do plano do PR 7. A medida segue nas
+  linhas `fluidez:` do harness (borda e correção de extensão) e no bench
+  `fluidez/fling`, que o controlador mede.
 - Fronteira de capítulo a 5.000–8.000 px/s ainda com 2–4 quadros de faixa
   vazia (PR 2: 5 de 92 e 10 de 130 nas medianas, antes 15 e 30): PR 6.
   **Task 6.2** (harness, `GALLEY_FLUIDEZ=1`, uma rodada): a 5.000 px/s,

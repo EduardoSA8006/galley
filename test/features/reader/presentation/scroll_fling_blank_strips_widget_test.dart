@@ -596,8 +596,12 @@ final class _Rig {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
+    try {
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      // Mesmo se desmontar lançar, o controller (e o agendador dele) sai.
+      controller.dispose();
+    }
     await tester.pump(const Duration(seconds: 1));
   }
 }
@@ -1228,6 +1232,12 @@ void main() {
       expect(paginator.index.pageCountOf(1), 0, reason: 'controle');
       List<ChapterDemand>? demandsAtPlan;
       int? completeAt;
+      // Por quadro: as páginas do capítulo 1 e a velocidade (para o
+      // pressuposto do replanejamento, abaixo).
+      final pagesOf1 = <int>[];
+      final speeds = <double>[];
+      var lastPixels = r.position.pixels;
+      final frameSeconds = r.frame.inMicroseconds / 1e6;
       final report = await r.fling(
         8000,
         onFrame: (frame) {
@@ -1237,6 +1247,12 @@ void main() {
           if (completeAt == null && paginator.index.isComplete(1)) {
             completeAt = frame;
           }
+          final pixels = r.position.pixels;
+          pagesOf1.add(paginator.index.pageCountOf(1));
+          speeds.add(
+            frame == 0 ? 8000 : (pixels - lastPixels).abs() / frameSeconds,
+          );
+          lastPixels = pixels;
         },
       );
       // ignore: avoid_print
@@ -1270,12 +1286,39 @@ void main() {
       expectReplanSkeleton(report);
       expectMounts(report, named: false);
       // O replanejamento depende de o worker (em tempo real) pôr o capítulo
-      // 1 enquanto o plano ainda tem D (acima de L): quando o D final é do
-      // capítulo 1 (o caso comum), o plano foi refeito; então ele é todo
-      // do capítulo 1, chegou com tinta e foi onde parou. Senão (worker
-      // lento), só o relatório diz.
+      // 1 a tempo. O pressuposto, medido sem olhar o plano: num quadro f o
+      // capítulo 1 já tem páginas até as faixas onde o arremesso parou, e
+      // em f + 1 (o relatório que replaneja) a inércia ainda está acima de
+      // L. Então o plano tem de ter sido refeito com D: todo do capítulo 1,
+      // com tinta ao chegar e onde parou. Sem o pressuposto (worker lento
+      // demais), só o relatório diz.
       final s = r.sliver;
-      if (report.destination.isNotEmpty) {
+      final stopLocal = s.visibleStrips
+          .where((k) => k.spine == 1)
+          .fold(-1, (m, k) => math.max(m, k.local));
+      final reading = readingSpeedFor(_h);
+      int? presumedAt;
+      for (var f = 0; f + 1 < speeds.length; f++) {
+        if (stopLocal >= 0 &&
+            pagesOf1[f] > stopLocal &&
+            speeds[f + 1] >= reading) {
+          presumedAt = f;
+          break;
+        }
+      }
+      // ignore: avoid_print
+      print(
+        'fluidez: correção de extensão: pressuposto no quadro $presumedAt '
+        '(parou na faixa 1.$stopLocal)',
+      );
+      if (presumedAt != null) {
+        expect(
+          report.destination,
+          isNotEmpty,
+          reason:
+              'o capítulo 1 tinha as faixas da parada no quadro $presumedAt, '
+              'acima de L, e o plano não foi refeito com D: $report',
+        );
         expect(
           report.destination.every((k) => k.spine == 1),
           isTrue,
