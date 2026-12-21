@@ -1,7 +1,7 @@
 name: docs-site
 
 # Confere se o site publicado (manifesto em
-# https://galley.eduardoalves.online/docs/manifest.json) é igual ao `doc/` do
+# https://galley.dudualves.com/docs/manifest.json) é igual ao `doc/` do
 # commit publicado (o commit que o próprio manifesto carimba), não ao da
 # árvore de trabalho.
 # Liga/desliga pela variável de repositório `DOCS_SITE_LIVE`:

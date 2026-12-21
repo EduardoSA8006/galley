@@ -74,13 +74,13 @@ Android, iOS, Linux, macOS e Windows. Web não é suportada. O Galley lê livros
 
 ## Estado
 
-Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.2 → 0.3), sempre listadas no changelog. Veja a [política de estabilidade](https://galley.eduardoalves.online/docs/pt-BR/stability/).
+Beta (0.x): mudanças incompatíveis só ao subir de versão menor (0.2 → 0.3), sempre listadas no changelog. Veja a [política de estabilidade](https://galley.dudualves.com/docs/pt-BR/stability/).
 
 ## Links
 
-- Documentação: [guias](https://galley.eduardoalves.online/docs/pt-BR/) (também [no GitHub](https://github.com/EduardoSA8006/galley/blob/main/doc/pt-BR/README.md))
+- Documentação: [guias](https://galley.dudualves.com/docs/pt-BR/) (também [no GitHub](https://github.com/EduardoSA8006/galley/blob/main/doc/pt-BR/README.md))
 - [Referência da API](https://pub.dev/documentation/galley/latest/)
-- [Site](https://galley.eduardoalves.online)
+- [Site](https://galley.dudualves.com)
 - [App de exemplo](https://github.com/EduardoSA8006/galley/tree/main/example)
 - [Como contribuir](https://github.com/EduardoSA8006/galley/blob/main/CONTRIBUTING.md)
 

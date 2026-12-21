@@ -8,6 +8,7 @@
 ### Changed
 
 * Scroll mode shows placeholder bars at the real line positions while a strip's text is being prepared (generic bars over chapters not laid out yet), instead of the plain background.
+* The documentation site moved to https://galley.dudualves.com.
 
 ### Fixed
 
