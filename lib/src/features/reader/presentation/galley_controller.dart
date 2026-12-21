@@ -1224,6 +1224,11 @@ class GalleyController extends ChangeNotifier
   ///
   /// - [position] in a chapter outside the spine: fails with
   ///   [InvalidPositionException].
+  /// - [position] in a chapter that cannot be opened in this session (it
+  ///   brought the worker down repeatedly): the reader starts at the next
+  ///   chapter that can, as [SentenceReader.next] does.
+  /// - Any other failure to load the chapter of [position]: fails with that
+  ///   error.
   /// - No open book, a disposed controller, or a book closed before the
   ///   answer: fails with [BookClosedException].
   Future<SentenceReader> sentencesFrom(
@@ -1239,13 +1244,33 @@ class GalleyController extends ChangeNotifier
         'sentencesFrom: capítulo $spine fora do spine (0..${count - 1})',
       );
     }
+    // Capítulos envenenados na sessão: a fala os pula.
+    final source = b.source;
+    final unavailable = source is SupervisedChapterSource
+        ? source.isUnavailable
+        : null;
+    SentenceReader readerAt(int from) => newSentenceReader(
+      readings: b.readings,
+      spineCount: count,
+      spine: spine,
+      from: from,
+      options: options,
+      bookLanguage: b.book.metadata.language,
+      closed: b.closed.future,
+      unavailable: unavailable,
+    );
     final ChapterReading reading;
     try {
       reading = await b.readings.get(spine, priority: ChapterPriority.target);
     } on BookClosedException {
       rethrow;
-    } on Object {
+    } on Object catch (e) {
       if (_disposed || !identical(_book, b)) throw const BookClosedException();
+      final fatal = e is WorkerFailedException && e.fatal;
+      // Capítulo de partida indisponível: o `next()` o pula.
+      if (!fatal && unavailable != null && unavailable(spine)) {
+        return readerAt(0);
+      }
       rethrow;
     }
     if (_disposed || !identical(_book, b)) throw const BookClosedException();
@@ -1253,20 +1278,7 @@ class GalleyController extends ChangeNotifier
     final p = tree == null ? position : normalizeElementOffset(position, tree);
     final text = reading.text;
     final start = clampToChapter(p, p, text).start;
-    final source = b.source;
-    return newSentenceReader(
-      readings: b.readings,
-      spineCount: count,
-      spine: spine,
-      from: speechStartOffset(text.text, text.offsetOf(start)),
-      options: options,
-      bookLanguage: b.book.metadata.language,
-      closed: b.closed.future,
-      // Capítulos envenenados na sessão: a fala os pula.
-      unavailable: source is SupervisedChapterSource
-          ? source.isUnavailable
-          : null,
-    );
+    return readerAt(speechStartOffset(text.text, text.offsetOf(start)));
   }
 
   /// Draws the spoken range `[start, end)` with its own style, under the text

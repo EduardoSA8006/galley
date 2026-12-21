@@ -952,10 +952,15 @@ void main() {
       expect(h.currentPage!.spine, 2);
     });
 
-    test('troca de preferências com capítulo envenenado: sem ReaderFailed '
-        'e sem pedido dele ao worker', () async {
-      final book = await _book(chapters: 4);
-      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+    // Guarda (Review Focus 1): o paginador já converte a falha do
+    // envenenado em `layout.chapterUnavailable`, sem chegar ao
+    // `_handleChangeError`. Relógio falso (`tester.pump`): o recuo de uma
+    // eventual nova tentativa (100 ms, 200 ms…) passa sem tempo de parede.
+    testWidgets('troca de preferências com capítulo envenenado: sem '
+        'ReaderFailed e sem pedido dele ao worker', (tester) async {
+      final book = (await tester.runAsync(() => _book(chapters: 4)))!;
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2))
+        ..settler = tester.pump;
       // Aberto no capítulo envenenado: cada relayout o pede de novo.
       await h.openReady(
         book,
@@ -977,7 +982,7 @@ void main() {
         );
         await h.drain();
         // Passa do recuo de uma eventual nova tentativa.
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await tester.pump(const Duration(seconds: 1));
         await h.drain();
         expect(h.state.status, isA<ReaderReady>(), reason: 'troca $i');
       }
@@ -992,6 +997,8 @@ void main() {
       // Controle positivo: os vizinhos foram repaginados pelo worker.
       expect(sent.whereType<ChapterRequest>().map((r) => r.spine), isNotEmpty);
       expect(h.state.position!.spineIndex, isNot(1));
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 

@@ -11,7 +11,6 @@ import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/data/worker_watchdog.dart';
-import 'package:galley/src/features/reading/domain/chapter_reading.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
 import 'package:galley/src/features/reading/domain/text_anchor.dart';
@@ -813,6 +812,15 @@ void main() {
       expect([for (final r in sent) kindOf(r)], ['ColorsRequest']);
     });
 
+    test('colors do capítulo envenenado com época desconhecida: '
+        'indisponível (fatal: false), não StateError', () async {
+      await open();
+      await poison(3);
+      await expectLater(src.colors(3, 9999), throwsA(unavailable(3)));
+      // Guarda: capítulo são com época desconhecida segue StateError.
+      await expectLater(src.colors(2, 9999), throwsStateError);
+    });
+
     test('durante a espera de recriação, o pedido do envenenado falha já, '
         'sem esperar o worker novo', () async {
       await open();
@@ -822,20 +830,13 @@ void main() {
       await pumpEventQueue();
       src.crashForTest();
       expect(clock.pending, 1);
-      Object? chapterError;
-      Object? readingError;
-      src.chapter(1).catchError((Object e) {
-        chapterError = e;
-        return Future<ChapterInput>.error(e);
-      }).ignore();
-      src.reading(1).catchError((Object e) {
-        readingError = e;
-        return Future<ChapterReading>.error(e);
-      }).ignore();
+      // Sem andar o relógio: antes do conserto, estes ficavam na fila até
+      // a recriação (o teste estourava o tempo).
+      await expectLater(src.chapter(1), throwsA(unavailable(1)));
+      await expectLater(src.reading(1), throwsA(unavailable(1)));
+      expect(clock.pending, 1, reason: 'a recriação ainda espera');
       final waiting = src.chapter(2);
       await pumpEventQueue();
-      expect(chapterError, unavailable(1));
-      expect(readingError, unavailable(1));
       expect(src.queuedRequests, 1, reason: 'só o do capítulo 2 espera');
       await clock.advanceAsync(const Duration(milliseconds: 250));
       expect(await waiting, isA<ChapterInput>());

@@ -320,6 +320,48 @@ void main() {
     expect((await reader.next())!.text, 'Frase 2.');
   });
 
+  test('sentencesFrom num capítulo indisponível: começa no seguinte, sem '
+      'pedido dele ao worker', () async {
+    final book = await readerBook(chapters: 4, body: (i) => '<p>Frase $i.</p>');
+    final plan = FaultPlan()..crashOn(1, times: 2);
+    late FaultChapterSource fault;
+    final h = ControllerHarness(
+      sourceFactory: (b, _, _) async => fault = await FaultChapterSource.open(
+        b,
+        plan,
+        ManualSupervisorClock(),
+      ),
+    );
+    addTearDown(h.close);
+    await h.openReady(book);
+    await h.drain();
+    expect(fault.debugPoisoned, {1});
+    final sent = <WorkerRequest>[];
+    fault.onSendForTest = sent.add;
+    final reader = await h.controller.sentencesFrom(
+      DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+    );
+    expect(
+      [for (final s in await _drain(reader)) s.text],
+      ['Frase 2.', 'Frase 3.'],
+    );
+    expect(sent.where((r) => requestSpine(r) == 1), isEmpty);
+  });
+
+  test('sentencesFrom com falha não fatal num capítulo não envenenado: '
+      'lança, como hoje', () async {
+    final book = await readerBook(body: (i) => '<p>Frase $i.</p>');
+    final h = await _open(book, wrap: _FailingReading.new);
+    await expectLater(
+      h.controller.sentencesFrom(
+        DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      ),
+      throwsA(
+        isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', false),
+      ),
+    );
+  });
+
   test('posição fora do spine → InvalidPositionException', () async {
     final h = await _open(await readerBook());
     await expectLater(

@@ -404,6 +404,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
       case _State.restarting:
         break;
     }
+    // Capítulo indisponível: a mesma falha não fatal dos outros pedidos,
+    // qualquer que seja a época.
+    if (_poisoned.contains(spine)) throw _unavailable(spine);
     final known = _epochs[styleEpoch];
     if (known == null || known.$1 != spine) {
       throw StateError(
