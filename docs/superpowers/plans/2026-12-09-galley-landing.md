@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Trocar a landing provisória de `https://galley.eduardoalves.online` por uma landing de verdade em inglês (`/`) e português (`/pt-BR/`), feita com a skill impeccable sobre o gerador Dart existente, com seções de números e vídeo alimentadas por `results.json` e mensagem de "em andamento" enquanto ele não existe.
+**Goal:** Trocar a landing provisória de `https://galley.dudualves.com` por uma landing de verdade em inglês (`/`) e português (`/pt-BR/`), feita com a skill impeccable sobre o gerador Dart existente, com seções de números e vídeo alimentadas por `results.json` e mensagem de "em andamento" enquanto ele não existe.
 
 **Architecture:**
 - **Mecânica (testável, `tool/site`):** a landing vira página própria. Um molde HTML (`landing/page.html`) com marcadores `{{chave}}` é preenchido por uma tabela de textos (`landing/strings.json`, um bloco por língua) e por valores calculados no build (versão, quick start lido do trecho, seções de números e vídeo vindas de `partials/`). O `results.json` opcional é validado (`lib/src/results.dart`); um subcomando `site media` baixa o vídeo e confere o sha256 no deploy.
@@ -24,7 +24,7 @@
 - **D5. Download do vídeo é subcomando** (`dart run site media --out <site>`), não `curl` no YAML: testável sem rede (download injetado) e reaproveita a validação do `results.json`. Roda no `site.yml` antes do upload e no job `docs` do `ci.yml` (sha divergente quebra já no PR).
 - **D6. Caminhos fixos da mídia:** `/media/side-by-side.mp4`, `/media/side-by-side.webm`, `/media/poster.<ext>` (`ext` ∈ `jpg`, `jpeg`, `png`, `webp`, tirada da URL). Definidos uma vez em `results.dart` e usados pelo build e pelo `media`.
 - **D7. `results.json` estrito:** chave desconhecida é erro (pega erro de digitação como `methodologyURL`); `video` exige `mp4`, `webm`, `poster` e `caption`; datas `AAAA-MM-DD` válidas, mostradas assim mesmo em `<time datetime>` (sem tabela de meses por língua).
-- **D8. Versão** lida do `version:` do `pubspec.yaml` da raiz no build. Selo do publisher como **texto com link** (`https://pub.dev/publishers/eduardoalves.online`), sem imagem de terceiros.
+- **D8. Versão** lida do `version:` do `pubspec.yaml` da raiz no build. Selo do publisher como **texto com link** (`https://pub.dev/publishers/dudualves.com`), sem imagem de terceiros.
 - **D9. Sem requisição a terceiros** na página: nada de fonte web externa, CDN, badge (shields.io) ou analytics. Fonte própria só se subsetada e servida de `/landing-assets/`.
 - **D10. Botão copiar sem JS:** o botão nasce com `hidden`; `assets/copy.js` (único `<script>`, `defer`) o mostra e usa `navigator.clipboard`. Sem JS, o comando fica como texto selecionável.
 - **D11. Vitrine:** página lógica 400 × 640 a `pixelRatio` 2 (PNG 800 × 1280); WebP `cwebp -q 82 -m 6`, ≤ 150 KiB cada; seis cenas: `latin-hyphenation`, `cjk-ruby`, `arabic-rtl`, `hebrew-rtl`, `dark-theme`, `highlights`. Fontes Noto do sistema (`/usr/share/fonts/noto`, `/usr/share/fonts/noto-cjk`), pasta trocável por `--dart-define=SHOWCASE_FONTS=<dir>`; fontes nunca commitadas.
@@ -51,10 +51,10 @@
 - **Sem framework web, Node/npm no repositório, CMS ou analytics.** `npx lighthouse` só como medição local, nada versionado. Sem demo interativa, sem suporte a web no pacote.
 - **Funciona sem JavaScript.** JS só o `assets/copy.js` (D10).
 - **Qualidade:** contraste AA, foco visível, `alt` em toda imagem, `width`/`height` declarados, `prefers-reduced-motion`, claro/escuro por `prefers-color-scheme`, responsiva do celular (320 px) ao desktop, sem fonte web pesada obrigatória.
-- **Metadados:** `<title>`, `description`, Open Graph/Twitter com `https://galley.eduardoalves.online/logo/galley-social-preview.png`, canonical absoluto, hreflang.
+- **Metadados:** `<title>`, `description`, Open Graph/Twitter com `https://galley.dudualves.com/logo/galley-social-preview.png`, canonical absoluto, hreflang.
 - **Cor-base do logo:** azuis `#13B9FD`, `#0175C2`, `#02569B`; acento vermelho `#C62828`/`#E53935`. A direção visual é **escolha do usuário**.
 - **Fatos da página:** Android, iOS, Linux, macOS, Windows (sem web); beta 0.x com link para a política de estabilidade (`/docs/en/stability/`, `/docs/pt-BR/stability/`); licença BSD-3-Clause; `flutter pub add galley`.
-- **Links fixos:** pub.dev `https://pub.dev/packages/galley`; GitHub `https://github.com/EduardoSA8006/galley`; publisher `https://pub.dev/publishers/eduardoalves.online`; NOTICE `https://github.com/EduardoSA8006/galley/blob/main/NOTICE`; licença `https://github.com/EduardoSA8006/galley/blob/main/LICENSE`.
+- **Links fixos:** pub.dev `https://pub.dev/packages/galley`; GitHub `https://github.com/EduardoSA8006/galley`; publisher `https://pub.dev/publishers/dudualves.com`; NOTICE `https://github.com/EduardoSA8006/galley/blob/main/NOTICE`; licença `https://github.com/EduardoSA8006/galley/blob/main/LICENSE`.
 - **Imagens só reais** do Galley (`tool/showcase`); textos de vitrine em domínio público ou escritos pelo construtor. A suíte golden do pacote não é tocada.
 - **Impeccable:** caminho code-led, sem imagem gerada ou paga, sem créditos de serviço externo; `cwd` `tool/site/landing/` (D12).
 - **Repositório público:** nada de dado pessoal.
@@ -134,7 +134,7 @@ Convenções de teste:
   |---|---|---|
   | `lang` | `en` | `pt-BR` |
   | `og_locale` | `en_US` | `pt_BR` |
-  | `canonical_url` | `https://galley.eduardoalves.online/` | `https://galley.eduardoalves.online/pt-BR/` |
+  | `canonical_url` | `https://galley.dudualves.com/` | `https://galley.dudualves.com/pt-BR/` |
   | `switch_href` | `/pt-BR/` | `/` |
   | `docs_href` | `/docs/en/` | `/docs/pt-BR/` |
   | `stability_href` | `/docs/en/stability/` | `/docs/pt-BR/stability/` |
@@ -147,7 +147,7 @@ Convenções de teste:
   - `build_test` usa `createFixtureRepo`; a lista de arquivos da saída passa a ter `404.html`, `index.html`, `pt-BR/index.html` e `landing-assets/copy.js`, `landing-assets/landing.css` (mais o que houver em `assets/`), e nenhum `PRODUCT.md`, `DESIGN.md` ou `.impeccable` em lugar nenhum da saída (criar esses três no repo de teste para provar). O teste "landing provisória" sai.
   - `as duas línguas têm as mesmas chaves`: `readLandingStrings(repoReal)` (o `tool/site` real, `Directory('../..')`) → `keys` de `en` == `keys` de `pt-BR`; um `strings.json` de teste sem uma chave em `pt-BR` → `StateError` cuja mensagem contém `strings.json` e o nome da chave.
   - `chave igual a valor calculado é erro`: `strings.json` de teste com `"version"` → `StateError`.
-  - `rotas e língua`: `index.html` tem `<html lang="en">`, `pt-BR/index.html` tem `<html lang="pt-BR">`; os dois têm `hreflang="en"` → `https://galley.eduardoalves.online/`, `hreflang="pt-BR"` → `…/pt-BR/`, `hreflang="x-default"` → `…/`, `rel="canonical"` próprio, `og:image` `https://galley.eduardoalves.online/logo/galley-social-preview.png`, `og:locale` e `<meta name="description"`; nenhum `{{`.
+  - `rotas e língua`: `index.html` tem `<html lang="en">`, `pt-BR/index.html` tem `<html lang="pt-BR">`; os dois têm `hreflang="en"` → `https://galley.dudualves.com/`, `hreflang="pt-BR"` → `…/pt-BR/`, `hreflang="x-default"` → `…/`, `rel="canonical"` próprio, `og:image` `https://galley.dudualves.com/logo/galley-social-preview.png`, `og:locale` e `<meta name="description"`; nenhum `{{`.
   - **Review Focus 3** `links na língua certa`: em `pt-BR/index.html`, todo `href` que começa com `/docs/` começa com `/docs/pt-BR/`, e o único `href="/"` é a troca de idioma; em `index.html`, espelhado (`/docs/en/`, único `href="/pt-BR/"`).
   - **Review Focus 1** `quick start igual ao trecho`: o conteúdo de `<pre><code…>…</code></pre>` contém `&lt;int&gt;` e `&amp;&amp;`, não contém `<int>`; decodificado (`&lt; &gt; &amp; &quot; &#39; &#47;` e equivalentes), é igual a `regionsOf(fixture)['quick-start']`. Outro teste com o repositório real: igual à região de `doc/snippets/quick_start.dart`.
   - `versão do pubspec`: a página contém `9.8.7-test`; pubspec sem `version:` → `StateError`.
