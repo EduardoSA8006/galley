@@ -119,6 +119,171 @@ void main() {
     });
   });
 
+  group('minúscula depois do terminador não encerra', () {
+    for (final (s, lang) in [
+      ('— Olá! — disse ele.', 'pt'),
+      ('"Olá!" disse ela.', 'pt'),
+      ('“Olá!” disse ela.', 'pt'),
+      ('— Vamos? — perguntou.', 'pt'),
+      ('— Vamos?! – perguntou.', 'pt'),
+      ('— Não sei... — disse ele.', 'pt'),
+      ('Arroz, feijão etc. e depois café.', 'pt'),
+      ('Arroz (e feijão etc.) e depois café.', 'pt'),
+      ('Parou. “então era isso”, pensou.', 'pt'),
+      ('Parou. "então era isso", pensou.', 'pt'),
+      ('—¡Hola! —dijo él.', 'es'),
+      ('« Bonjour\u00A0! » dit-il.', 'fr'),
+      ('Fruit, etc. and more.', 'en'),
+      ('— Привет! — сказал он.', 'ru'),
+      ('— Γεια! — είπε.', 'el'),
+    ]) {
+      test(s, () => expect(segment(s, lang), [s]));
+    }
+
+    test('maiúscula, dígito e abertura de parêntese continuam quebrando', () {
+      expect(segment('— Olá! — Ele saiu.', 'pt'), ['— Olá!', '— Ele saiu.']);
+      expect(segment('"Olá!" Ela saiu.', 'pt'), ['"Olá!"', 'Ela saiu.']);
+      expect(segment('Fim. “Vem”, disse.', 'pt'), ['Fim.', '“Vem”, disse.']);
+      expect(segment('Saiu. 10 dias depois.', 'pt'), hasLength(2));
+      expect(segment('Saiu. (e voltou.)', 'pt'), hasLength(2));
+      expect(segment('Saiu! —', 'pt'), hasLength(2));
+    });
+
+    test('quebra de linha encerra sempre', () {
+      for (final s in ['— Olá!\n— disse ele.', '— Olá! —\ndisse ele.']) {
+        expect(segment(s, 'pt'), hasLength(greaterThan(1)), reason: s);
+      }
+      expect(segment('Olá! \n disse ele.', 'pt'), ['Olá!', 'disse ele.']);
+    });
+
+    test('só em escritas com caixa', () {
+      expect(segment('שלום! — אמר.', 'he'), hasLength(2));
+      // O georgiano tem maiúsculas no Unicode, mas o texto comum não as usa.
+      expect(segment('გამარჯობა. კარგად.', 'ka'), hasLength(2));
+      expect(segment('გამარჯობა… კარგად.', 'ka'), hasLength(2));
+    });
+
+    test('CJK, árabe e armênio encerram mesmo antes de minúscula', () {
+      expect(segment('本当！ ok です。', 'ja'), ['本当！', 'ok です。']);
+      expect(segment('本当。ok', 'ja'), ['本当。', 'ok']);
+      expect(segment('نعم؟ ok', 'ar'), hasLength(2));
+      expect(segment('Բարև։ ինչպես ես։', 'hy'), hasLength(2));
+    });
+
+    test('depois da chamada de nota', () {
+      const s = '— Olá!1 — disse ele. Fim.';
+      expect(segment(s, 'pt', isCloser: (o) => s[o] == '1'), [
+        '— Olá!1 — disse ele.',
+        'Fim.',
+      ]);
+    });
+  });
+
+  group('limite com a olhada à frente', () {
+    test('frases juntadas continuam partidas em maxChars', () {
+      final s = 'sim! ' * 400;
+      final parts = segment(s, 'pt');
+      expect(parts.every((p) => p.length <= kMaxSentenceChars), isTrue);
+      expect(parts.join(' '), s.trim());
+      expect(parts.length, inInclusiveRange(7, 14));
+    });
+
+    test('minúscula além de maxChars não junta: quebra no terminador', () {
+      final s = '${'a' * 200}! ${'— ' * 60}disse.';
+      expect(segment(s, 'pt').first, '${'a' * 200}!');
+    });
+
+    test('sequências adversariais: nada se perde, tudo cabe no limite', () {
+      for (final s in [
+        '.' * 200000,
+        '!${'"' * 200000}',
+        '! ${'— ' * 100000}a',
+        '! — ' * 50000,
+        '.${' ' * 200000}a',
+        '．' * 200000,
+      ]) {
+        final parts = segment(s, 'pt');
+        expect(parts.every((p) => p.length <= kMaxSentenceChars), isTrue);
+        expect(
+          parts.join().replaceAll(' ', '').length,
+          s.replaceAll(' ', '').length,
+        );
+      }
+    });
+
+    test('os fechamentos são olhados só até o limite', () {
+      var calls = 0;
+      final s = '.${'1' * 60000}';
+      segment(
+        s,
+        'pt',
+        isCloser: (_) {
+          calls++;
+          return true;
+        },
+      );
+      expect(calls, lessThanOrEqualTo(kMaxSentenceChars + 1));
+    });
+  });
+
+  group('outros terminadores', () {
+    test('danda e danda dupla', () {
+      expect(segment('वह गया। वह आया॥ अंत।', 'hi'), [
+        'वह गया।',
+        'वह आया॥',
+        'अंत।',
+      ]);
+      // O número do verso fica com o verso.
+      expect(segment('अंत॥१॥ वह आया।', 'hi'), ['अंत॥१॥', 'वह आया।']);
+    });
+    test('armênio, sem quebrar a hora', () {
+      expect(segment('Բարև։ Ժամը 10։30 է։', 'hy'), ['Բարև։', 'Ժամը 10։30 է։']);
+    });
+    test('ponto de largura inteira e de meia largura', () {
+      expect(segment('晴れ．雨だ．', 'ja'), ['晴れ．', '雨だ．']);
+      expect(segment('ﾊﾚ｡ｱﾒ｡', 'ja'), ['ﾊﾚ｡', 'ｱﾒ｡']);
+      expect(segment('「晴れ．」雨だ｡', 'ja'), ['「晴れ．」', '雨だ｡']);
+    });
+    test('ponto de largura inteira entre dígitos não quebra', () {
+      expect(segment('円周率は３．１４だ．次', 'ja'), ['円周率は３．１４だ．', '次']);
+      expect(segment('円周率は3．14だ．次', 'ja'), ['円周率は3．14だ．', '次']);
+    });
+    test('iniciais e reticências de largura inteira não quebram', () {
+      expect(segment('著者はＪ．Ｋ．ローリングだ．次', 'ja'), ['著者はＪ．Ｋ．ローリングだ．', '次']);
+      expect(segment('ＮＨＫ．次', 'ja'), ['ＮＨＫ．', '次']);
+      expect(segment('そう．．．だね．次', 'ja'), ['そう．．．だね．', '次']);
+    });
+    test('ponto do meio não é terminador', () {
+      expect(segment('ジョン・スミス', 'ja'), hasLength(1));
+      expect(segment('ｼﾞｮﾝ･ｽﾐｽ', 'ja'), hasLength(1));
+    });
+  });
+
+  group('abreviações novas', () {
+    for (final s in [
+      'Foi no séc. XIX que mudou.',
+      'Foi no sec. XIX que mudou.',
+      'Veja a p. 12 do livro.',
+      'Veja as pp. 12 e 13 do livro.',
+      'Mora no n. 5 da rua.',
+      'Mora na av. Paulista agora.',
+      'Está na col. 3 da tabela.',
+      'Saiu na 2ª ed. Atlas do livro.',
+    ]) {
+      test(s, () => expect(segment(s, 'pt'), [s]));
+    }
+    test('approx em inglês', () {
+      const s = 'It weighs approx. 5 kg today.';
+      expect(segment(s, 'en'), [s]);
+    });
+    test('etc. e ex. antes de maiúscula encerram', () {
+      for (final lang in ['pt', 'en', null]) {
+        expect(segment('Arroz, etc. Depois saiu.', lang), hasLength(2));
+        expect(segment('Vi meu ex. Ele sorriu.', lang), hasLength(2));
+      }
+    });
+  });
+
   test('CJK quebra sem branco', () {
     expect(segment('今日は晴れ。明日は雨！本当？', 'ja'), ['今日は晴れ。', '明日は雨！', '本当？']);
   });
