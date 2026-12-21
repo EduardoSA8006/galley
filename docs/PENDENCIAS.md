@@ -2232,12 +2232,12 @@ O que segue é do mantenedor ou ficou para depois da 0.1.0.
 
 - **Fica com o mantenedor** (ordem do spec da beta, §10):
   - **DNS:** `CNAME galley` → `eduardosa8006.github.io` no domínio
-    `eduardoalves.online`.
+    `dudualves.com`.
   - **GitHub Pages:** Settings → Pages, fonte "GitHub Actions", domínio
-    `galley.eduardoalves.online` com HTTPS obrigatório (e a regra de branch
+    `galley.dudualves.com` com HTTPS obrigatório (e a regra de branch
     do ambiente `github-pages`); conferir o primeiro deploy do `site.yml`.
   - **`DOCS_SITE_LIVE=true`** quando
-    `https://galley.eduardoalves.online/docs/manifest.json` responder pelo
+    `https://galley.dudualves.com/docs/manifest.json` responder pelo
     domínio próprio, com HTTPS.
   - **Publisher:** verificação do domínio no Google Search Console e criação
     do *verified publisher* no pub.dev.
@@ -2269,7 +2269,7 @@ O que segue é do mantenedor ou ficou para depois da 0.1.0.
     hospedada (a 7.2.0 já tem os PRs #222/#224/#225): o pub.dev recusa
     dependência por `git` ou `path`. Tira a perda de 10 pontos do pana.
   - **`documentation:`** no `pubspec`
-    (`https://galley.eduardoalves.online/docs/en/`), numa versão seguinte,
+    (`https://galley.dudualves.com/docs/en/`), numa versão seguinte,
     com o site no ar.
   - **`screenshots:`** quando houver captura do exemplo (PNG/WebP,
     < 4 MB) com `description`.

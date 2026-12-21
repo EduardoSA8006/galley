@@ -524,6 +524,6 @@ EOF
 
 - [ ] **6. Ensaio do `site.yml` e do `docs-site.yml`** (depois do merge)
 
-`c=$(curl -s https://galley.eduardoalves.online/docs/manifest.json | jq -r .commit)` (o commit no ar, merge #24). Depois `gh workflow run site.yml --ref main -f ref=$c`. Isso republica o mesmo conteúdo e não leva ao ar API ainda não lançada que tenha entrado na `main`. Esperado: deploy verde, e o manifesto publicado continua com `commit` = `$c`. Por fim, `gh workflow run docs-site.yml`; esperado: verde, "resultado: igual".
+`c=$(curl -s https://galley.dudualves.com/docs/manifest.json | jq -r .commit)` (o commit no ar, merge #24). Depois `gh workflow run site.yml --ref main -f ref=$c`. Isso republica o mesmo conteúdo e não leva ao ar API ainda não lançada que tenha entrado na `main`. Esperado: deploy verde, e o manifesto publicado continua com `commit` = `$c`. Por fim, `gh workflow run docs-site.yml`; esperado: verde, "resultado: igual".
 
 Registrar os links das execuções no relatório ao usuário. A primeira publicação real é a 0.2.0, num PR à parte, fora deste plano.

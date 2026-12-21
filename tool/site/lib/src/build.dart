@@ -16,7 +16,7 @@ import 'slug.dart';
 import 'template_fill.dart';
 
 /// Domínio do site, escrito no `CNAME`.
-const String siteDomain = 'galley.eduardoalves.online';
+const String siteDomain = 'galley.dudualves.com';
 
 /// Extensões copiadas de `doc/logo/` (o gerador do logo fica de fora).
 const List<String> _imageExtensions = [

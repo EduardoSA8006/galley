@@ -10,6 +10,7 @@
 
 * `reader.workerRestarted` is now reported each time the worker is recreated, when the new worker starts (before, at the moment the old one failed, and only once: a second failure ended the reader); with the app in the background, the restart waits for its return.
 * Scroll mode shows placeholder bars at the real line positions while a strip's text is being prepared (generic bars over chapters not laid out yet), instead of the plain background.
+* The documentation site moved to https://galley.dudualves.com and the package moved to the dudualves.com verified publisher.
 * A chapter above `ZipLimits.maxContentDocumentSize` or `ZipLimits.maxDocumentNodes` is no longer read: it fails with `ArchiveLimitExceededException` and stays unavailable for the session, as a chapter that brings the worker down does, while the rest of the book keeps working. Before, such a chapter was read whatever its size and could exhaust the memory of the app. With the defaults, no chapter of the 300-book wide corpus is affected: the largest (677 KiB, 42,885 nodes) is over 90× below both caps.
 * Speech now skips a chapter that cannot be opened in this session (one that brought the chapter worker down repeatedly): `SentenceReader.next` goes on to the next chapter instead of throwing on every call until the app creates another reader past it, and `GalleyController.sentencesFrom` with a position in such a chapter starts at the next chapter instead of throwing. Other chapter load failures are still thrown, as before.
 

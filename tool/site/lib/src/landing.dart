@@ -21,7 +21,7 @@ const String landingAssetsPrefix = '/landing-assets/';
 const String landingDir = 'tool/site/landing';
 
 const String _stringsPath = '$landingDir/strings.json';
-const String _siteUrl = 'https://galley.eduardoalves.online';
+const String _siteUrl = 'https://galley.dudualves.com';
 
 /// Línguas da landing, na ordem das páginas.
 const List<String> _languages = ['en', 'pt-BR'];

@@ -40,7 +40,7 @@ void main() {
     const clean = [
       'Opens the book and returns a session.',
       'Searches for `ação` ignoring accents.',
-      'See https://galley.eduardoalves.online/docs/en/.',
+      'See https://galley.dudualves.com/docs/en/.',
       'Specifies the font.',
       'A 2D offset.',
       'Returns null when the book is closed.',
