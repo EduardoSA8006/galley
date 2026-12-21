@@ -22,6 +22,8 @@
 * Fixed the previous and next pages in paged and spread modes never being prepared while the app animated; they are now ready within 30 frames, without requesting frames. The paged view also no longer rebuilds while the reader is still when a neighboring page becomes ready, which saves battery.
 * Fixed crafted malformed chapters that could make lenient parsing take quadratic time, freezing the reader: the lenient pre-pass of chapters now follows the XML grammar the parser uses for names, white space and processing instructions, as the OPF/NCX lenient mode already did. Well-formed chapters are parsed exactly as before.
 * Fixed the next chapter in scroll mode staying unlaid near a chapter end, showing only the background for seconds while the app animated: it is laid out ahead, without requesting frames at rest, and shown once ready.
+* Fixed read-aloud sentences breaking in the middle of dialogue and after abbreviations: `— Olá! — disse ele.`, `"Hello!" she said.` and `etc. and more` came out as two sentences. A `.`, `!` or `?` followed on the same line by a lowercase letter, even after a dash or an opening quote, no longer ends the sentence. A joined sentence over the 300-unit limit is split at such a mark when possible, rather than at a comma.
+* Fixed read-aloud sentences not ending at `।`, `॥`, `։`, `．` and `｡` (a `．` between digits, as in `３．１４`, does not end one), and ending after the Portuguese abbreviations `p.`, `pp.`, `séc.`, `sec.`, `n.`, `av.`, `col.` and `ed.` and the English `approx.`.
 
 ## 0.2.3
 
