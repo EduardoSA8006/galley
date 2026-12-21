@@ -702,6 +702,39 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
             'resposta=${_f(_ms(t.replyMicros))}ms ${t.priority.name})',
           ),
         );
+    // Leva a leitura à penúltima faixa do capítulo [spine] e espera a vista
+    // chegar lá. O `goTo` completa antes de a vista pousar nele (o pouso
+    // espera o conteúdo da faixa, alguns quadros): um `jumpTo` nesse meio
+    // tempo é sobrescrito pelo pouso, e a leitura fica no começo do
+    // capítulo, longe da borda. Devolve as faixas do capítulo e as telas
+    // da vista até o fim dele.
+    Future<({int count, double screens})> toPenultimate(int spine) async {
+      await drive(controller.goTo(DocumentPosition(spine, 0, 0)));
+      await until(() => (_sliver()?.strips?.countOf(spine) ?? 0) > 0);
+      bool inStrip(int local) {
+        final sliver = _sliver()!;
+        final strips = sliver.strips!;
+        final key = PageKey(spine, local, strips.generation);
+        final top = strips.topOf(key);
+        final at = sliver.layoutScrollOffset;
+        return at >= top - 1 && at < top + strips.heightOf(key);
+      }
+
+      // O pouso do `goTo` na 1ª faixa.
+      await until(() => inStrip(0), max: const Duration(seconds: 30));
+      final strips = _sliver()!.strips!;
+      final count = strips.countOf(spine);
+      _position()!.jumpTo(
+        strips.topOf(PageKey(spine, count - 2, strips.generation)),
+      );
+      await until(() => inStrip(count - 2), max: const Duration(seconds: 30));
+      final sliver = _sliver()!;
+      final model = sliver.strips!.model;
+      final end = model.offsetOf(spine) + model.extentOf(spine);
+      final bottom = sliver.layoutScrollOffset + sliver.viewportExtent;
+      return (count: count, screens: (end - bottom) / sliver.viewportExtent);
+    }
+
     var spine = 0;
     for (final speed in const [2000.0, 5000.0, 8000.0]) {
       spine += 2;
@@ -713,17 +746,11 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       for (var i = 0; i < 10; i++) {
         await host.tick();
       }
-      await drive(controller.goTo(DocumentPosition(spine, 0, 0)));
-      await until(() => (_sliver()?.strips?.countOf(spine) ?? 0) > 0);
+      final (:count, :screens) = await toPenultimate(spine);
       final strips = _sliver()!.strips!;
-      final count = strips.countOf(spine);
-      _position()!.jumpTo(
-        strips.topOf(PageKey(spine, count - 2, strips.generation)),
-      );
-      await host.tick();
-      await host.tick();
       _log(
-        'fronteira: capítulo $spine com $count faixas; capítulos exatos: '
+        'fronteira: capítulo $spine com $count faixas; '
+        'fim a ${_f(screens)} telas; capítulos exatos: '
         '${[for (var c = 0; c < 8; c++)
           if (strips.countOf(c) > 0) c]}',
       );
@@ -757,12 +784,12 @@ Future<List<RenderMetric>> _fling(RenderHost host, RenderParams p) async {
       for (var i = 0; i < 10; i++) {
         await host.tick();
       }
-      await drive(controller.goTo(const DocumentPosition(2, 0, 0)));
-      await until(() => (_sliver()?.strips?.countOf(2) ?? 0) > 0);
+      final t0 = Stopwatch()..start();
+      final (count: _, :screens) = await toPenultimate(2);
       final strips = _sliver()!.strips!;
-      final count = strips.countOf(2);
-      _position()!.jumpTo(
-        strips.topOf(PageKey(2, count - 2, strips.generation)),
+      _log(
+        'parado a 1 faixa da borda: fim a ${_f(screens)} telas '
+        '(pouso e salto em ${t0.elapsedMilliseconds}ms)',
       );
       final t = Stopwatch()..start();
       while (strips.countOf(3) == 0 &&
