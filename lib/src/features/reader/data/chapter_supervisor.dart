@@ -142,7 +142,9 @@ final class _Job {
 /// indisponíveis (livro tóxico), sai `reader.workerFailed` e todos os
 /// pendentes e futuros falham com `WorkerFailedException(fatal: true)`.
 /// Uma resposta GalleyException ou um erro interno respondido não é queda:
-/// só o pedido falha.
+/// só o pedido falha. A exceção é a `ArchiveLimitExceededException` num
+/// pedido com capítulo (teto de tamanho ou de nós do `ZipLimits`): também
+/// não é queda, mas o capítulo fica indisponível na hora.
 abstract class SupervisedChapterSource implements ChapterSource {
   /// Supervisiona [channel] (o primeiro worker, já pronto); [spawn] cria
   /// o substituto. [spineLength] é o tamanho do spine do livro e
@@ -979,6 +981,12 @@ abstract class SupervisedChapterSource implements ChapterSource {
       // worker não tem: o próximo registra de novo.
       if (job.request is QuoteRequest) _workerQuoteSet = null;
       job.fail(error);
+      // Teto de tamanho ou de nós: o capítulo nunca vai caber. Envenenado
+      // já, sem queda e sem repetir o trabalho em outros pedidos.
+      final spine = requestSpine(job.request);
+      if (error is ArchiveLimitExceededException && spine != null) {
+        _poison(spine);
+      }
       return;
     }
     final value = reply.value;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
@@ -47,6 +48,8 @@ String readerChapter(String body, {String head = ''}) =>
 /// arquivo novo fora de `META-INF/` entra no manifest com o tipo pela
 /// extensão (`.xhtml`, `.css`, `.png`, `.jpg`, `.svg`, `.otf`, `.ttf`,
 /// `.woff`, `.woff2`); os que não são capítulos não entram no spine.
+///
+/// [limits] são os da abertura (e da reabertura no worker).
 Future<EpubBook> readerBook({
   int chapters = 3,
   int linesPerChapter = 100,
@@ -54,6 +57,7 @@ Future<EpubBook> readerBook({
   Map<String, Object> extra = const {},
   String Function(int spine)? body,
   String spineAttrs = '',
+  ZipLimits limits = const ZipLimits(),
 }) {
   final files = <String, Object>{
     readerStylePath: css,
@@ -90,7 +94,7 @@ Future<EpubBook> readerBook({
           .join(),
       spineAttrs: spineAttrs,
     );
-  return EpubBook.fromBytes(buildEpub(files));
+  return EpubBook.fromBytes(buildEpub(files), limits: limits);
 }
 
 String? _mediaTypeOf(String path) {

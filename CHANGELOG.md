@@ -4,10 +4,12 @@
 
 * `NavPoint.hidden` tells whether a navigation document entry carries the HTML `hidden` attribute (on the `li`, on an enclosing nested `ol` or `li`, or on its `a`/`span` label; not on the `nav` or its top-level `ol`). Hidden entries are still listed, as EPUB 3.3 requires (`hidden` only removes navigation data from the content flow); an app that wants the shorter table of contents the publisher shows in the book can skip them.
 * `GalleyReader.showTextPlaceholders` (default `true`); set it to `false` to keep the plain background. Changing it only repaints, and the paged modes ignore it.
+* `ZipLimits.maxContentDocumentSize` (default 64 MiB) and `ZipLimits.maxDocumentNodes` (default 4,000,000) cap the declared size of a chapter's XHTML and the number of nodes in its tree. Raise them through the `limits` of `EpubBook.open` or `EpubBook.fromBytes` if a book needs more.
 
 ### Changed
 
 * Scroll mode shows placeholder bars at the real line positions while a strip's text is being prepared (generic bars over chapters not laid out yet), instead of the plain background.
+* A chapter above `ZipLimits.maxContentDocumentSize` or `ZipLimits.maxDocumentNodes` is no longer read: it fails with `ArchiveLimitExceededException` and stays unavailable for the session, as a chapter that brings the worker down does, while the rest of the book keeps working. Before, such a chapter was read whatever its size and could exhaust the memory of the app. With the defaults, no chapter of the 300-book wide corpus is affected: the largest (677 KiB, 42,885 nodes) is over 90× below both caps.
 * Speech now skips a chapter that cannot be opened in this session (one that brought the chapter worker down repeatedly): `SentenceReader.next` goes on to the next chapter instead of throwing on every call until the app creates another reader past it, and `GalleyController.sentencesFrom` with a position in such a chapter starts at the next chapter instead of throwing. Other chapter load failures are still thrown, as before.
 
 ### Fixed

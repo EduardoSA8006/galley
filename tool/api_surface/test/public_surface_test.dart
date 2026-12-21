@@ -213,6 +213,24 @@ void main() {
     }
   });
 
+  test('ZipLimits: maxContentDocumentSize (64 MiB) e maxDocumentNodes '
+      '(4000000), int, nomeados e estáveis', () {
+    final limits = exported['ZipLimits']! as InterfaceElement;
+    final constructor = limits.constructors.single;
+    for (final (name, value) in [
+      ('maxContentDocumentSize', '64 * 1024 * 1024'),
+      ('maxDocumentNodes', '4000000'),
+    ]) {
+      final f = limits.fields.firstWhere((f) => f.name == name);
+      expect(f.type.getDisplayString(), 'int', reason: name);
+      expect(f.isFinal, isTrue, reason: name);
+      expect(f.metadata.hasExperimental, isFalse, reason: name);
+      final p = constructor.formalParameters.firstWhere((p) => p.name == name);
+      expect(p.isNamed, isTrue, reason: name);
+      expect(p.defaultValueCode, value, reason: name);
+    }
+  });
+
   test('showTextPlaceholders no GalleyReader: bool, padrão true, estável', () {
     final reader = exported['GalleyReader']! as InterfaceElement;
     final f = reader.fields.firstWhere((f) => f.name == 'showTextPlaceholders');

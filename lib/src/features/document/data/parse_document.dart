@@ -6,6 +6,7 @@ import 'package:xml/xml.dart';
 import '../../../core/diagnostics/diagnostic.dart';
 import '../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../core/diagnostics/diagnostic_sink.dart';
+import '../../../core/errors/galley_exception.dart';
 import '../../container/data/text/decode_text.dart';
 import '../../container/domain/epub_book.dart';
 import '../domain/document_head.dart';
@@ -23,7 +24,7 @@ import 'recovery.dart';
 /// fora de `application/xhtml+xml`, `text/html` e `image/svg+xml` lança
 /// [ArgumentError] (erro de programação do chamador); um [path] ausente do
 /// livro propaga a `ResourceNotFoundException` de [EpubBook.resource].
-/// Fora isso, ver [parseDocumentBytes] (nunca lança por conteúdo).
+/// Fora isso, ver [parseDocumentBytes] (só lança pelo teto de nós).
 Future<ParsedDocument> parseDocument(
   EpubBook book,
   String path, {
@@ -55,7 +56,8 @@ const Set<String> _supportedMediaTypes = {
 /// Lê os [bytes] de um documento XHTML/HTML/SVG e monta a árvore.
 ///
 /// Função pura e segura para isolate: devolve a árvore e os diagnósticos
-/// como dados e nunca lança (qualquer falha vira o documento
+/// como dados e só lança [ArchiveLimitExceededException], quando a árvore
+/// passa de [maxNodes] nós (qualquer outra falha vira o documento
 /// irrecuperável). [path] é o caminho do documento no EPUB, usado
 /// como local dos diagnósticos. [mediaType] é o do item do manifest.
 ///
@@ -74,13 +76,14 @@ ParsedDocument parseDocumentBytes(
   Uint8List bytes, {
   required String path,
   String mediaType = 'application/xhtml+xml',
+  int maxNodes = kDefaultMaxDocumentNodes,
 }) {
   return guardParse(path, () {
     final text = decodeText(bytes);
     XmlException? failure;
     String? normalized;
     if (mediaType != 'text/html') {
-      switch (_tryStrict(text, path)) {
+      switch (_tryStrict(text, path, maxNodes)) {
         case (final ParsedDocument document, _, _):
           return document;
         case (_, final XmlException e, final String source):
@@ -91,6 +94,7 @@ ParsedDocument parseDocumentBytes(
     final adapter = EventAdapter(
       path: path,
       policy: TolerantRepairPolicy(html: mediaType == 'text/html'),
+      maxNodes: maxNodes,
     );
     return _assemble(
       adapter,
@@ -106,8 +110,12 @@ ParsedDocument parseDocumentBytes(
 /// quebras de linha já normalizadas, que o tolerante reaproveita em vez de
 /// varrê-lo de novo. Separada para que o adaptador estrito (e a árvore
 /// parcial dele) não fique vivo durante a leitura tolerante.
-(ParsedDocument?, XmlException?, String) _tryStrict(String text, String path) {
-  final strict = EventAdapter(path: path);
+(ParsedDocument?, XmlException?, String) _tryStrict(
+  String text,
+  String path,
+  int maxNodes,
+) {
+  final strict = EventAdapter(path: path, maxNodes: maxNodes);
   try {
     return (_assemble(strict, text, path, null), null, text);
   } on XmlException catch (e) {
@@ -116,7 +124,8 @@ ParsedDocument parseDocumentBytes(
 }
 
 /// O catch-all de [parseDocumentBytes]: roda [body] e transforma qualquer
-/// exceção no documento irrecuperável de [path].
+/// exceção, fora a [ArchiveLimitExceededException] (relançada), no
+/// documento irrecuperável de [path].
 ///
 /// Uma [XmlException] é conteúdo ruim; qualquer outra coisa é defeito
 /// interno e também preenche [ParsedDocument.internalError] com o tipo da
@@ -128,6 +137,10 @@ ParsedDocument guardParse(String path, ParsedDocument Function() body) {
     return body();
   } on XmlException catch (e) {
     return _unparseable(path, e.message);
+  } on ArchiveLimitExceededException {
+    // Teto de nós: o capítulo falha (e fica indisponível), em vez de virar
+    // um documento vazio que pareceria lido.
+    rethrow;
   } on Object catch (e) {
     // Contrato "nunca lança": um defeito inesperado também vira capítulo
     // vazio, em vez de exceção crua, marcado como erro interno.

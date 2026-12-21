@@ -362,6 +362,11 @@ final class EpubBook {
   @internal
   EpubOrigin? get origin => _origin;
 
+  /// The limits the book was opened with (those of [origin], when there is
+  /// one; through [fromSource], the ones passed to it).
+  @internal
+  ZipLimits get limits => _archive.limits;
+
   /// The EPUB version.
   EpubVersion get version => _opf.version;
 

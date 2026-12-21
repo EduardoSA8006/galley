@@ -185,4 +185,64 @@ void main() {
       });
     });
   });
+
+  group('teto de nós', () {
+    Uint8List paragraphs(int n) =>
+        utf8.encode('<html xmlns="$_xhtml"><body>${'<p/>' * n}</body></html>');
+
+    test('parseDocumentBytes acima de maxNodes lança, não vira documento '
+        'vazio', () {
+      // documento + html + body + 10 p = 13 nós.
+      expect(
+        () => parseDocumentBytes(
+          paragraphs(10),
+          path: 'OEBPS/c.xhtml',
+          maxNodes: 12,
+        ),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+    });
+
+    test('modo tolerante (text/html) acima de maxNodes também lança', () {
+      expect(
+        () => parseDocumentBytes(
+          utf8.encode('<p>a<p>b<p>c<p>d'),
+          path: 'OEBPS/c.html',
+          mediaType: 'text/html',
+          maxNodes: 4,
+        ),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+    });
+
+    test('no teto: monta normalmente (vizinho)', () {
+      final doc = parseDocumentBytes(
+        paragraphs(10),
+        path: 'OEBPS/c.xhtml',
+        maxNodes: 13,
+      );
+      expect(doc.tree.nodeCount, 13);
+      expect(doc.diagnostics, isEmpty);
+    });
+
+    test('guardParse: ArchiveLimitExceededException é relançada', () {
+      expect(
+        () => guardParse(
+          'OEBPS/c.xhtml',
+          () => throw const ArchiveLimitExceededException('grande'),
+        ),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+    });
+
+    test('guardParse: outra exceção continua virando document.unparseable '
+        '(guarda)', () {
+      final doc = guardParse(
+        'OEBPS/c.xhtml',
+        () => throw const ResourceNotFoundException('x'),
+      );
+      expect(doc.diagnostics.single.code, DiagnosticCodes.unparseable);
+      expect(doc.internalError, 'ResourceNotFoundException');
+    });
+  });
 }

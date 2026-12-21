@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
@@ -919,6 +920,95 @@ void main() {
     } on WorkerFailedException catch (e) {
       expect(e.fatal, isFalse);
     }
+  });
+
+  group('tetos de conteúdo (A4)', () {
+    late FaultPlan plan;
+    late ManualSupervisorClock clock;
+    late FaultChapterSource src;
+    late List<Diagnostic> diags;
+
+    List<String> codes() => [for (final d in diags) d.code];
+
+    /// [big] capítulos com ~16 KiB; os outros, curtos. O teto de tamanho
+    /// do livro é 8 KiB.
+    Future<void> open({int chapters = 3, Set<int> big = const {1}}) async {
+      plan = FaultPlan();
+      clock = ManualSupervisorClock();
+      final book = await readerBook(
+        chapters: chapters,
+        body: (i) => '<p>${wordsForLines(big.contains(i) ? 320 : 5)}</p>',
+        limits: const ZipLimits(maxContentDocumentSize: 8 << 10),
+      );
+      src = await FaultChapterSource.open(book, plan, clock);
+      diags = [];
+      src.diagnostics.listen(diags.add);
+      addTearDown(src.dispose);
+    }
+
+    test('supervisão: ArchiveLimitExceeded num pedido de capítulo envenena '
+        'já, sem queda', () async {
+      await open();
+      final sent = <WorkerRequest>[];
+      src.onSendForTest = sent.add;
+      await expectLater(
+        src.chapter(1),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+      expect(src.debugPoisoned, {1});
+      expect(plan.spawns, 1);
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerRestarted)));
+      // Envenenado: o pedido seguinte do capítulo não vai ao worker.
+      sent.clear();
+      await expectLater(src.chapter(1), throwsA(unavailable(1)));
+      expect(sent, isEmpty);
+      // Controle positivo: o capítulo curto é enviado e entregue.
+      expect(await src.chapter(0), isA<ChapterInput>());
+      expect(sent, hasLength(1));
+    });
+
+    test(
+      'o teto em pedido que não é de layout (summary) também envenena',
+      () async {
+        await open();
+        await expectLater(
+          src.summary(1),
+          throwsA(isA<ArchiveLimitExceededException>()),
+        );
+        expect(src.debugPoisoned, {1});
+        expect(plan.spawns, 1);
+      },
+    );
+
+    test('outra GalleyException respondida não envenena (guarda)', () async {
+      await open();
+      // Spine fora do livro: InvalidPositionException respondida pelo
+      // worker, com capítulo no pedido.
+      await expectLater(
+        src.chapter(99),
+        throwsA(isA<InvalidPositionException>()),
+      );
+      expect(src.debugPoisoned, isEmpty);
+      expect(plan.spawns, 1);
+    });
+
+    test('12 capítulos acima do teto → reader.workerFailed', () async {
+      await open(chapters: 13, big: {for (var i = 0; i < 12; i++) i});
+      for (var i = 0; i < 11; i++) {
+        await expectLater(
+          src.chapter(i),
+          throwsA(isA<ArchiveLimitExceededException>()),
+        );
+      }
+      expect(src.debugPoisoned, hasLength(11));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+      await expectLater(
+        src.chapter(11),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+      expect(codes(), contains(DiagnosticCodes.readerWorkerFailed));
+      expect(plan.spawns, 1);
+    });
   });
 
   test(
