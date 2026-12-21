@@ -10,7 +10,11 @@
 // `debugUncoveredPaint`): tinta, esqueleto ou só o fundo. Os
 // casos "longo" (capítulo já posto) valem desde o PR 2: a vista mede a
 // velocidade e a sessão monta a janela à frente. Os "fronteira" (capítulo
-// ainda não posto) valem desde o PR 6 (demanda de capítulo). O relatório de
+// ainda não posto) valem desde o PR 6 (demanda de capítulo). Desde o PR 7
+// (spec D6), acima de L (3 telas/s) o arremesso tem plano: D (destino) e T
+// montadas primeiro, e as faixas de S (voando) passam em esqueleto de
+// propósito. Ali a meta vira: nenhum quadro só com o fundo, nenhum quadro
+// sem tinta à velocidade de leitura e tinta faltando só em S. O relatório de
 // cada caso sai no stdout, na linha `fluidez:`. A tag `timing` tira o
 // arquivo da execução padrão (roda em job próprio no CI).
 @Tags(['timing'])
@@ -20,7 +24,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/galley.dart';
@@ -34,6 +38,8 @@ import 'package:galley/src/features/reader/domain/scroll_window.dart'
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
     show PageKey;
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
+import 'package:galley/src/features/reader/presentation/reader_session.dart'
+    show FlingTargets, ReaderSession;
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
 import '../../../support/reader_fixture.dart';
@@ -82,8 +88,36 @@ final class _Report {
   /// entrou pintada).
   final List<int> latencies = [];
 
-  /// Faixas que saíram sem nunca terem sido pintadas.
+  /// Faixas que saíram sem nunca terem sido pintadas, fora das que voaram
+  /// (S de algum plano: em esqueleto de propósito, spec D6).
   int neverPainted = 0;
+
+  /// Das faixas novas, as de S que nunca foram pintadas (esperado).
+  int neverPaintedFlying = 0;
+
+  /// Quadros (índice) com alguma faixa visível sem tinta fora de S do
+  /// plano do quadro (`session.flingTargets?.flying`).
+  final List<int> inklessOutsideFlyingAt = [];
+
+  /// As faixas desses quadros.
+  final Set<PageKey> inklessOutsideFlying = {};
+
+  /// Quadros com alguma faixa de D visível sem tinta. D é o do último
+  /// plano com D (abaixo de L o plano segue, com D e T vazios).
+  final List<int> inklessDestinationAt = [];
+
+  /// O D do último plano com D.
+  List<PageKey> destination = const [];
+
+  /// O plano do 1º quadro que teve plano, e o índice desse quadro.
+  FlingTargets? firstPlan;
+  int? firstPlanAt;
+
+  /// Os planos não nulos, na ordem, sem repetir o mesmo seguido.
+  final List<FlingTargets> plans = [];
+
+  /// Todas as faixas de S de algum plano.
+  final Set<PageKey> flying = {};
 
   double travel = 0;
 
@@ -112,9 +146,17 @@ final class _Report {
       'maior-vazio=${maxBlankPx.round()}px '
       'faixas-novas=$newStrips pintadas-atrasadas=$paintedLate '
       'nunca-pintadas=$neverPainted '
+      'voando-nunca-pintadas=$neverPaintedFlying '
+      'quadros-sem-tinta-fora-de-S=${inklessOutsideFlyingAt.length} '
+      'quadros-D-sem-tinta=${inklessDestinationAt.length} '
+      'plano-no-quadro=$firstPlanAt |D|=${firstPlan?.destination.length} '
+      '|T|=${firstPlan?.tail.length} |S|=${flying.length} '
+      'planos=${plans.length} '
       'pior-atraso=${worstLatency}q '
       'montadas-max=$maxMounted montadas=$built desperdicadas=$wasted '
-      'atrasos=${latencies.join(',')}';
+      'atrasos=${latencies.join(',')} '
+      'sem-tinta-fora-de-S-em=${inklessOutsideFlyingAt.join(',')} '
+      'D-sem-tinta-em=${inklessDestinationAt.join(',')}';
 }
 
 final class _Rig {
@@ -225,16 +267,46 @@ final class _Rig {
     await frames(20);
   }
 
-  /// Arremesso para baixo (o conteúdo sobe) a [speed] px/s: arraste de
-  /// 120 px em 4 passos e soltura; depois, quadros até a inércia parar.
+  /// O gesto do arremesso para baixo (o conteúdo sobe) a [speed] px/s:
+  /// arraste de 120 px em 4 passos e soltura, sem quadro.
+  Future<void> drag(double speed) async {
+    const dy = 120.0;
+    const steps = 4;
+    final dt = (dy / steps / speed * 1e6).round();
+    final g = await tester.createGesture();
+    await g.down(const Offset(_w / 2, _h * 0.7), timeStamp: Duration.zero);
+    for (var i = 1; i <= steps; i++) {
+      await g.moveBy(
+        const Offset(0, -dy / steps),
+        timeStamp: Duration(microseconds: dt * i),
+      );
+    }
+    await g.up(timeStamp: Duration(microseconds: dt * steps));
+  }
+
+  /// Toque (down e up) no centro, sem quadro.
+  Future<void> tap() async {
+    final g = await tester.createGesture();
+    await g.down(const Offset(_w / 2, _h / 2));
+    await g.up();
+  }
+
+  ReaderSession get session => readerEngineOf(controller).session!;
+
+  /// Arremesso a [speed] px/s ([drag]); depois, quadros até a inércia
+  /// parar e mais [after]. [onFrame]: no observar de cada quadro;
+  /// [act]: depois de observar o quadro (ex.: um toque ou outro gesto).
   Future<_Report> fling(
     double speed, {
     void Function(int frame)? onFrame,
+    Future<void> Function(int frame)? act,
+    int after = 0,
   }) async {
     final engine = readerEngineOf(controller);
     final report = _Report();
     final seen = <PageKey, int>{};
     final painted = <PageKey>{};
+    final latencyOf = <PageKey, int>{};
     final start = position.pixels;
     var last = start;
     final frameSeconds = frame.inMicroseconds / 1e6;
@@ -249,6 +321,22 @@ final class _Rig {
         report.maxMounted,
         engine.pages!.debugMounted,
       );
+      // O plano do quadro (D guardado no 1º que tiver plano).
+      final plan = session.flingTargets;
+      if (plan != null) {
+        if (report.firstPlan == null) {
+          report
+            ..firstPlan = plan
+            ..firstPlanAt = report.frames;
+        }
+        if (report.plans.isEmpty || !_samePlan(report.plans.last, plan)) {
+          report.plans.add(plan);
+        }
+        report.flying.addAll(plan.flying);
+        if (plan.destination.isNotEmpty) {
+          report.destination = plan.destination;
+        }
+      }
       // A velocidade do quadro (no 1º, ainda a do arraste).
       final pixels = position.pixels;
       final velocity = report.frames == 0
@@ -266,6 +354,8 @@ final class _Rig {
       var covered = 0.0;
       var blank = 0.0;
       var anyBlank = false;
+      var outsideFlying = false;
+      var destinationInkless = false;
       final shown = <StripPaint>{?uncoveredPaint};
       for (final k in s.visibleStrips) {
         final a = math.max(top, strips.topOf(k));
@@ -281,16 +371,23 @@ final class _Rig {
         }
         if (kind == StripPaint.ink) {
           if (painted.add(k) && seen[k]! > 0) {
-            report.latencies.add(report.frames - seen[k]!);
+            latencyOf[k] = report.frames - seen[k]!;
           }
         } else {
           blank += part;
+          if (!(plan?.flying.contains(k) ?? false)) {
+            outsideFlying = true;
+            report.inklessOutsideFlying.add(k);
+          }
+          if (report.destination.contains(k)) destinationInkless = true;
         }
       }
       final uncovered = uncoveredPaint == null
           ? 0.0
           : math.max(0.0, s.viewportExtent - covered);
       if (anyBlank) report.blankStripFrames++;
+      if (outsideFlying) report.inklessOutsideFlyingAt.add(report.frames);
+      if (destinationInkless) report.inklessDestinationAt.add(report.frames);
       if (uncoveredPaint != null) report.uncoveredFrames++;
       if (shown.contains(StripPaint.background)) report.backgroundFrames++;
       if (shown.contains(StripPaint.exactSkeleton) ||
@@ -304,39 +401,42 @@ final class _Rig {
       report.maxBlankPx = math.max(report.maxBlankPx, blank + uncovered);
     }
 
-    const dy = 120.0;
-    const steps = 4;
-    final dt = (dy / steps / speed * 1e6).round();
-    final g = await tester.createGesture();
-    await g.down(const Offset(_w / 2, _h * 0.7), timeStamp: Duration.zero);
-    for (var i = 1; i <= steps; i++) {
-      await g.moveBy(
-        const Offset(0, -dy / steps),
-        timeStamp: Duration(microseconds: dt * i),
-      );
-    }
-    await g.up(timeStamp: Duration(microseconds: dt * steps));
+    await drag(speed);
     observe();
+    var still = 0;
     for (var i = 0; i < 600; i++) {
       await frames(1);
       report.frames++;
       observe();
-      if (!position.isScrollingNotifier.value) break;
+      if (!position.isScrollingNotifier.value && still++ >= after) break;
+      await act?.call(report.frames);
     }
-    // Faixas novas que nunca chegaram a ser pintadas na tela.
+    // Faixas novas que nunca chegaram a ser pintadas na tela; as de S,
+    // à parte.
+    final unpainted = [
+      for (final k in seen.keys)
+        if (seen[k]! > 0 && !painted.contains(k)) k,
+    ];
     report
-      ..neverPainted = [
-        for (final k in seen.keys)
-          if (seen[k]! > 0 && !painted.contains(k)) k,
-      ].length
+      ..neverPainted = unpainted.where((k) => !report.flying.contains(k)).length
+      ..neverPaintedFlying = unpainted.where(report.flying.contains).length
       ..travel = position.pixels - start
       ..built = engine.pages!.debugBuiltKeys.length
       ..wasted = [
         for (final k in engine.pages!.debugBuiltKeys)
           if (!seen.containsKey(k)) k,
       ].length;
+    report.latencies.addAll([
+      for (final MapEntry(:key, :value) in latencyOf.entries)
+        if (!report.flying.contains(key)) value,
+    ]);
     return report;
   }
+
+  static bool _samePlan(FlingTargets a, FlingTargets b) =>
+      listEquals(a.destination, b.destination) &&
+      listEquals(a.tail, b.tail) &&
+      setEquals(a.flying, b.flying);
 
   Future<void> close() async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -346,14 +446,11 @@ final class _Rig {
 }
 
 void main() {
-  /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s.
-  Future<_Report> long(
-    WidgetTester tester,
-    double speed, {
-    String label = '',
+  /// Capítulo longo já posto, do começo dele.
+  Future<_Rig> openLong(
+    WidgetTester tester, {
     double refreshRate = 60,
     GalleyController? controller,
-    int? maxSliceMicros,
   }) async {
     final r = await _Rig.open(
       tester,
@@ -367,6 +464,38 @@ void main() {
     await r.settle(() => paginator.complete);
     expect(paginator.complete, isTrue);
     await r.goTo(const DocumentPosition(1, 0, 0));
+    return r;
+  }
+
+  /// PR 7 (spec D6): acima de L o arremesso tem plano; as faixas de S
+  /// passam em esqueleto de propósito. Nenhum quadro só com o fundo, nenhum
+  /// quadro sem tinta à velocidade de leitura, tinta faltando só em S do
+  /// plano do quadro e D com tinta desde que entra na tela.
+  void expectPlanned(_Report report) {
+    expect(report.firstPlan, isNotNull, reason: 'controle: plano; $report');
+    expect(report.flying, isNotEmpty, reason: 'controle: S; $report');
+    expect(report.destination, isNotEmpty, reason: 'controle: D; $report');
+    expect(report.backgroundFrames, 0, reason: '$report');
+    expect(report.inklessReadingFrames, 0, reason: '$report');
+    expect(report.inklessOutsideFlyingAt, isEmpty, reason: '$report');
+    expect(report.inklessDestinationAt, isEmpty, reason: '$report');
+    expect(report.neverPainted, 0, reason: '$report');
+  }
+
+  /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s.
+  Future<_Report> long(
+    WidgetTester tester,
+    double speed, {
+    String label = '',
+    double refreshRate = 60,
+    GalleyController? controller,
+    int? maxSliceMicros,
+  }) async {
+    final r = await openLong(
+      tester,
+      refreshRate: refreshRate,
+      controller: controller,
+    );
     final scheduler = readerEngineOf(r.controller).scheduler!
       ..debugResetSliceStats();
     final report = await r.fling(speed);
@@ -376,10 +505,31 @@ void main() {
       'maior-fatia=${scheduler.maxSliceMicros}µs',
     );
     expect(report.travel, greaterThan(_h), reason: 'controle: $report');
-    expect(report.backgroundFrames, 0, reason: '$report');
-    expect(report.blankStripFrames, 0, reason: '$report');
     expect(report.uncoveredFrames, 0, reason: '$report');
     expect(report.maxMounted, lessThanOrEqualTo(8), reason: '$report');
+    if (speed < 5000) {
+      // Abaixo do plano: nenhuma faixa vazia (desde o PR 2).
+      expect(report.backgroundFrames, 0, reason: '$report');
+      expect(report.blankStripFrames, 0, reason: '$report');
+    } else {
+      expectPlanned(report);
+    }
+    if (speed >= 8000) {
+      // Monta D e T (do 1º quadro com plano) e quase nada além (com o PR 2
+      // eram ~14).
+      final plan = report.firstPlan!;
+      expect(
+        report.built,
+        lessThanOrEqualTo(plan.destination.length + plan.tail.length + 2),
+        reason: '$report',
+      );
+      // Parou em D, que chegou com tinta.
+      final s = r.sliver;
+      expect(plan.destination.every(s.visibleStrips.contains), isTrue);
+      expect([
+        for (final k in plan.destination) s.debugStripPaint[k],
+      ], everyElement(StripPaint.ink));
+    }
     if (maxSliceMicros != null) {
       expect(
         scheduler.maxSliceMicros,
@@ -692,11 +842,153 @@ void main() {
     }
   });
 
+  // PR 7: o plano do arremesso sob interrupções.
+  group('destino do arremesso (PR 7)', () {
+    testWidgets('toque no meio do arremesso a 8.000 px/s: plano nulo e as '
+        'visíveis com tinta em ≤ 2 quadros', (tester) async {
+      final r = await openLong(tester);
+      int? tapAt;
+      final report = await r.fling(
+        8000,
+        after: 3,
+        act: (frame) async {
+          if (frame != 10) return;
+          expect(r.session.flingTargets, isNotNull, reason: 'controle');
+          expect(r.position.isScrollingNotifier.value, isTrue);
+          await r.tap();
+          tapAt = frame;
+          // O toque solta o plano já no `pointer down`.
+          expect(r.session.flingTargets, isNull);
+        },
+      );
+      // ignore: avoid_print
+      print('fluidez: toque no arremesso 8000 px/s no quadro $tapAt: $report');
+      expect(tapAt, 10, reason: 'controle: o toque no meio da inércia');
+      expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+      // Controle: até o toque, S em esqueleto.
+      expect(report.skeletonFrames, greaterThan(0), reason: '$report');
+      expect(report.backgroundFrames, 0, reason: '$report');
+      expect(report.uncoveredFrames, 0, reason: '$report');
+      // Sem plano, a visível sem tinta só no 1º quadro depois do toque.
+      expect(
+        report.inklessOutsideFlyingAt,
+        everyElement(lessThan(tapAt! + 2)),
+        reason: '$report',
+      );
+      expect(r.session.flingTargets, isNull);
+      expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
+      await r.close();
+    });
+
+    testWidgets('re-arremesso: 8.000 px/s e, no quadro 10, 5.000 px/s: o '
+        'plano refeito e o D novo com tinta ao chegar', (tester) async {
+      final r = await openLong(tester);
+      int? againAt;
+      FlingTargets? first;
+      FlingTargets? second;
+      final report = await r.fling(
+        8000,
+        onFrame: (frame) {
+          final t = r.session.flingTargets;
+          if (againAt == null) {
+            first ??= t;
+          } else {
+            second ??= t;
+          }
+        },
+        act: (frame) async {
+          if (frame != 10) return;
+          expect(r.session.flingTargets, isNotNull, reason: 'controle');
+          await r.drag(5000);
+          againAt = frame;
+          // O `pointer down` do 2º gesto soltou o plano do 1º.
+          expect(r.session.flingTargets, isNull);
+        },
+      );
+      // ignore: avoid_print
+      print(
+        'fluidez: re-arremesso 8000 → 5000 px/s no quadro $againAt: '
+        '$report',
+      );
+      expect(againAt, 10, reason: 'controle: o 2º gesto no meio da inércia');
+      expect(first, isNotNull);
+      expect(second, isNotNull);
+      expect(second!.destination, isNotEmpty);
+      expect(second!.destination, isNot(equals(first!.destination)));
+      expect(report.destination, second!.destination);
+      expect(report.backgroundFrames, 0, reason: '$report');
+      expect(report.inklessReadingFrames, 0, reason: '$report');
+      // A faixa do S do 1º plano ainda na tela não entra no S do 2º: é
+      // montada depois do D novo e fica em esqueleto até 2 quadros depois
+      // do gesto (ainda acima da velocidade de leitura).
+      expect(
+        report.inklessOutsideFlyingAt,
+        everyElement(inInclusiveRange(againAt! + 1, againAt! + 2)),
+        reason: '$report',
+      );
+      expect(
+        report.inklessOutsideFlying.difference(first!.flying),
+        isEmpty,
+        reason: '$report',
+      );
+      expect(report.inklessDestinationAt, isEmpty, reason: '$report');
+      // Parou no D do 2º, com tinta.
+      final s = r.sliver;
+      expect(second!.destination.every(s.visibleStrips.contains), isTrue);
+      expect(s.debugStripPaint.values, everyElement(StripPaint.ink));
+      await r.close();
+    });
+
+    testWidgets('correção de extensão no arremesso a 8.000 px/s: o destino '
+        'no capítulo estimado é refeito quando ele fica exato', (tester) async {
+      final r = await _Rig.open(
+        tester,
+        paragraphs: const [40, 200, 200, 200],
+        idle: false,
+      );
+      final paginator = readerEngineOf(r.controller).paginator!;
+      // Longe da borda (~7,5 telas; a demanda de fundo do PR 6 só a 3), para
+      // o capítulo 1 ainda estar estimado; o arremesso (~10 telas) para
+      // nele.
+      await r.goTo(const DocumentPosition(0, 0, 0));
+      r.position.jumpTo(paginator.scrollExtentOf(0)! - 6000);
+      await r.frames(5);
+      expect(paginator.index.pageCountOf(1), 0, reason: 'controle');
+      final report = await r.fling(8000);
+      // ignore: avoid_print
+      print('fluidez: correção de extensão 8000 px/s: $report');
+      expect(report.travel, greaterThan(_h), reason: 'controle: $report');
+      // O 1º plano mira o capítulo 1 ainda estimado: nenhuma faixa dele em
+      // D (D vazio, ou só do capítulo 0).
+      expect(report.firstPlan, isNotNull);
+      expect(
+        report.firstPlan!.destination.any((k) => k.spine == 1),
+        isFalse,
+        reason: '$report',
+      );
+      // O capítulo completou no meio: o plano foi refeito, com D nele.
+      expect(paginator.index.isComplete(1), isTrue);
+      expect(report.plans.length, greaterThan(1), reason: '$report');
+      expect(report.destination, isNotEmpty, reason: '$report');
+      expect(report.destination.every((k) => k.spine == 1), isTrue);
+      expect(report.backgroundFrames, 0, reason: '$report');
+      expect(report.inklessReadingFrames, 0, reason: '$report');
+      expect(report.inklessDestinationAt, isEmpty, reason: '$report');
+      // Parou no D refeito, com tinta.
+      final s = r.sliver;
+      expect(report.destination.every(s.visibleStrips.contains), isTrue);
+      expect(s.debugStripPaint.values, everyElement(StripPaint.ink));
+      await r.close();
+    });
+  });
+
   // Livelock (PR 1): a página pedida pela fatia urgente voltava do worker e
   // era descartada porque o relatório da rolagem já tinha trocado o foco.
   group('livelock (PR 1)', () {
-    testWidgets('capítulo longo a 8.000 px/s: nenhuma faixa nunca pintada, '
-        'pior atraso ≤ 4 quadros', (tester) async {
+    // Desde o PR 7, as faixas de S (voando) ficam em esqueleto de
+    // propósito: nunca pintadas e fora dos atrasos.
+    testWidgets('capítulo longo a 8.000 px/s: nenhuma faixa fora de S nunca '
+        'pintada, pior atraso ≤ 4 quadros', (tester) async {
       final r = await _Rig.open(
         tester,
         paragraphs: const [20, 400, 20],
