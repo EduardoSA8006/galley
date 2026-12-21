@@ -2272,7 +2272,8 @@ final class BookPaginator {
   /// entregar: a do aviso ([unavailable], `GalleyException`) ou uma vazia
   /// (erro interno), com o início dela. O índice não muda (o livro não se
   /// renumera) e nada é guardado: o próximo pedido tenta o provedor de novo,
-  /// e uma falha passageira se cura.
+  /// e uma falha passageira se cura. Isso vale para o próximo pedido ao
+  /// paginador: a página já entregue à vista fica até sair da janela dela.
   PageContent _lostPage(int n, {required bool unavailable}) => _blankPage(
     index.spineOf(n),
     index.startOf(n),
