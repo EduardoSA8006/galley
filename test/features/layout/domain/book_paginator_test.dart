@@ -425,6 +425,77 @@ void main() {
       );
     });
 
+    for (final sliced in [false, true]) {
+      final how = sliced ? 'preparePage' : 'page';
+      test('$how: capítulo já paginado que fica indisponível → cada página '
+          'fora da memória sai com o aviso e o próprio início, sem '
+          'renumerar; a falha passageira se cura', () async {
+        final failing = <int>{};
+        final sink = CollectingDiagnosticSink();
+        final p = _paginator(
+          _Book([
+            _lines(100),
+            _lines(100),
+            _lines(100),
+            _lines(100),
+          ], failing: failing),
+          sink: sink,
+        );
+        await _finish(p, target: const DocumentPosition(3, 0, 0));
+        final total = p.index.length;
+        final starts = [for (var n = 0; n < total; n++) p.positionOf(n)];
+        expect(p.index.pageCountOf(0), 4);
+        Future<PageContent?> get(int n) =>
+            sliced ? p.preparePage(n, budgetMicros: 1 << 30) : p.page(n);
+
+        failing.add(0);
+        for (var n = 0; n < 4; n++) {
+          expect(p.pageIfReady(n), isNull);
+          final page = (await get(n))!;
+          expect(page.unavailableSpine, 0, reason: 'página $n');
+          expect(page.start, starts[n], reason: 'página $n');
+          expect(page.clip, const LayoutRect(24, 24, 400, 576));
+          expect(page.items, isEmpty);
+          // Nada guardado: o próximo pedido tenta de novo.
+          expect(p.pageIfReady(n), isNull);
+        }
+        expect(p.index.length, total);
+        expect([for (var n = 0; n < total; n++) p.positionOf(n)], starts);
+        expect(_count(sink, DiagnosticCodes.layoutChapterUnavailable), 1);
+
+        failing.clear();
+        for (var n = 0; n < 4; n++) {
+          final page = (await get(n))!;
+          expect(page.unavailable, isFalse, reason: 'página $n');
+          expect(page.items, isNotEmpty, reason: 'página $n');
+          expect(page.start, starts[n]);
+        }
+        expect(p.index.length, total);
+      });
+
+      test('$how: erro interno ao refazer um capítulo já paginado → página '
+          'vazia comum', () async {
+        var broken = false;
+        final book = _Book([_lines(100), _lines(100), _lines(100)]);
+        final p = BookPaginator(
+          chapterCount: 3,
+          provider: (s) =>
+              broken ? throw StateError('interno') : book.provide(s),
+          measurer: FakeTextMeasurer(),
+          config: _config,
+          resources: (_) async => null,
+          imageSizes: resolveImageSizes,
+        );
+        await _finish(p, target: const DocumentPosition(2, 0, 0));
+        expect(p.pageIfReady(1), isNull);
+        broken = true;
+        final page = sliced ? (await p.preparePage(1))! : await p.page(1);
+        expect(page.unavailable, isFalse);
+        expect(page.items, isEmpty);
+        expect(page.start, p.positionOf(1));
+      });
+    }
+
     test('repaginação: o indisponível continua 1 página, com a área nova; '
         'se o provedor volta a entregar, o layout real', () async {
       final failing = {1};

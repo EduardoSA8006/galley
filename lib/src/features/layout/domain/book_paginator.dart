@@ -618,8 +618,8 @@ final class BookPaginator {
   /// A página [n] para pintar: a guardada na [memory], ou refeita a partir
   /// do índice (o capítulo do início até ela; descarregado, pedido de novo
   /// ao provedor, sem orçamento). Fora da janela, fica guardada só até o
-  /// próximo foco. Se o capítulo não puder mais ser lido, uma página
-  /// vazia.
+  /// próximo foco. Se o capítulo não puder mais ser lido, a página do aviso
+  /// ou uma vazia ([_lostPage]).
   Future<PageContent> page(int n) => _serial(() async {
     final total = index.length;
     if (n < 0 || n >= total) throw RangeError.range(n, 0, total - 1, 'n');
@@ -633,8 +633,9 @@ final class BookPaginator {
     final start = index.startOf(n);
     var ch = _chapters[spine];
     if (ch == null) {
-      (ch, unavailable: _) = await _prepare(spine);
-      if (ch == null) return _blankPage(spine, start);
+      final bool unavailable;
+      (ch, :unavailable) = await _prepare(spine);
+      if (ch == null) return _lostPage(n, unavailable: unavailable);
       _chapters[spine] = ch;
       // O layout do capítulo mudou (ver [recolorMismatches]): a página [n]
       // não vale mais; os passos o repaginam.
@@ -667,7 +668,7 @@ final class BookPaginator {
   /// continua de onde parou. Também `null` se [n] não está no índice
   /// quando a operação roda, ou se um [reconfigure] foi pedido depois
   /// desta chamada (vale o último pedido). Capítulo que não pode mais ser
-  /// lido: uma página vazia. A página fica na [memory] só até o próximo
+  /// lido: como em [page]. A página fica na [memory] só até o próximo
   /// foco (ou enquanto na janela): quem a pinta deve chamar [retain] assim
   /// que ela chegar (contrato do agendador em [step]). Pior caso por
   /// fatia: ver [kBudgetSafetyFraction].
@@ -687,12 +688,13 @@ final class BookPaginator {
       final start = index.startOf(n);
       var ch = _chapters[spine];
       if (ch == null) {
-        (ch, unavailable: _) = await _prepare(spine);
+        final bool unavailable;
+        (ch, :unavailable) = await _prepare(spine);
         // Um reconfigure pedido durante a espera: esta página já é velha.
         if (generation != _generation) return _stale();
         if (ch == null) {
           _preparing = null;
-          return _blankPage(spine, start);
+          return _lostPage(n, unavailable: unavailable);
         }
         _chapters[spine] = ch;
         // O layout do capítulo mudou (ver [recolorMismatches]): a página
@@ -2266,14 +2268,29 @@ final class BookPaginator {
     return page.start == start ? page : _withStart(page, start);
   }
 
+  /// A página [n] de um capítulo já paginado que o provedor deixou de
+  /// entregar: a do aviso ([unavailable], `GalleyException`) ou uma vazia
+  /// (erro interno), com o início dela. O índice não muda (o livro não se
+  /// renumera) e nada é guardado: o próximo pedido tenta o provedor de novo,
+  /// e uma falha passageira se cura.
+  PageContent _lostPage(int n, {required bool unavailable}) => _blankPage(
+    index.spineOf(n),
+    index.startOf(n),
+    unavailable: unavailable,
+    // A última faixa é mais baixa: o bloco se centra no que aparece dela.
+    stripHeight: _scroll ? scrollStripHeightOf(n) : null,
+  );
+
   /// Página vazia do capítulo [spine] em [start], com a época [epoch] (a
   /// do capítulo, quando ele está carregado: não parece "velha" perto das
   /// outras páginas dele). [unavailable]: a do aviso do capítulo.
+  /// [stripHeight]: na rolagem, a altura da faixa (sem ela, a da tela).
   PageContent _blankPage(
     int spine,
     DocumentPosition start, {
     int epoch = 0,
     bool unavailable = false,
+    double? stripHeight,
   }) {
     final m = _margins[spine] ?? _config.margins;
     final area = _config.contentAreaFor(m);
@@ -2282,7 +2299,12 @@ final class BookPaginator {
       items: const [],
       positions: const [],
       clip: _scroll
-          ? LayoutRect(area.left, 0, area.width, _config.pageHeight)
+          ? LayoutRect(
+              area.left,
+              0,
+              area.width,
+              stripHeight ?? _config.pageHeight,
+            )
           : area,
       start: start,
       styleEpoch: epoch,

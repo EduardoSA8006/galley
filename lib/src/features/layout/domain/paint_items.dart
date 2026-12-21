@@ -365,9 +365,13 @@ final class PageContent {
   /// Onde a página começa no documento.
   final DocumentPosition start;
 
-  /// Item do spine que não pôde ser aberto, se esta é a página sintética do
-  /// bloco de aviso dele (sem itens, parágrafos nem posições); `null` nas
+  /// Item do spine que não pôde ser aberto, se esta é uma página sintética
+  /// do bloco de aviso dele (sem itens, parágrafos nem posições); `null` nas
   /// páginas comuns, vazias inclusive.
+  ///
+  /// Um capítulo que nunca abriu tem uma só, no início dele. Um que já
+  /// estava paginado e deixou de abrir mantém a contagem: cada página dele
+  /// fora da memória sai assim, com o próprio [start].
   @internal
   final int? unavailableSpine;
 
