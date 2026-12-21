@@ -25,6 +25,7 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/epub_builder.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 import '../data/support/fault_worker.dart';
@@ -1701,6 +1702,52 @@ void main() {
       final handle = tester.ensureSemantics();
       final r = await open(tester, toc: false, locale: const Locale('pt'));
       expect(label(tester), pt);
+      await r.close();
+      handle.dispose();
+    });
+
+    testWidgets('título pela entrada do sumário que aponta para o documento '
+        'de fallback do item', (tester) async {
+      final handle = tester.ensureSemantics();
+      const xhtml = 'media-type="application/xhtml+xml"';
+      final book = (await tester.runAsync(
+        () => EpubBook.fromBytes(
+          buildEpub({
+            readerStylePath: kRigCss,
+            for (final i in [0, 1, 2])
+              readerChapterPath(i): readerChapter(
+                '<p>${wordsForLines(20)}</p>',
+              ),
+            'OEBPS/ch1.foo': 'formato próprio',
+            'OEBPS/nav.xhtml': readerChapter(
+              '<nav epub:type="toc"><ol>'
+              '<li><a href="ch1.xhtml">Pelo fallback</a></li></ol></nav>',
+            ),
+            'OEBPS/content.opf': opf3(
+              manifest:
+                  '<item id="css" href="style.css" media-type="text/css"/>'
+                  '<item id="nav" href="nav.xhtml" properties="nav" $xhtml/>'
+                  '<item id="c0" href="ch0.xhtml" $xhtml/>'
+                  '<item id="foo" href="ch1.foo" '
+                  'media-type="application/x-foo" fallback="c1"/>'
+                  '<item id="c1" href="ch1.xhtml" $xhtml/>'
+                  '<item id="c2" href="ch2.xhtml" $xhtml/>',
+              spine:
+                  '<itemref idref="c0"/><itemref idref="foo"/>'
+                  '<itemref idref="c2"/>',
+            ),
+          }),
+        ),
+      ))!;
+      final r = await _Rig.open(
+        tester,
+        book: book,
+        faults: FaultPlan()..crashOn(1, times: 2),
+        locale: const Locale('pt'),
+        at: const DocumentPosition(1, 0, 0),
+      );
+      expect(r.shown, [block]);
+      expect(label(tester), 'Pelo fallback. $pt');
       await r.close();
       handle.dispose();
     });

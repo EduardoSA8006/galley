@@ -10,17 +10,26 @@ final RegExp _spaces = RegExp(r'\s+');
 
 /// O título do item [spine] do spine pelo sumário [toc]: o da primeira
 /// entrada com texto, na ordem de leitura do sumário, cujo caminho é o do
-/// item em [spinePaths]; `null` sem ela.
+/// item em [spinePaths] ou leva a ele em [spineOfPath] (o documento de
+/// fallback do item: ver `spineIndexByPath`); `null` sem ela.
+///
+/// Os dois valem: um caminho repetido no spine só leva ao primeiro item em
+/// [spineOfPath].
 ///
 /// Sai numa linha só (espaços e quebras viram um espaço) e com até
 /// [kMaxSpineTitleLength] unidades: o texto é do livro, sem limite.
 @internal
-String? spineTitle(List<NavPoint> toc, List<String> spinePaths, int spine) {
+String? spineTitle(
+  List<NavPoint> toc,
+  List<String> spinePaths,
+  int spine, {
+  Map<String, int> spineOfPath = const {},
+}) {
   if (spine < 0 || spine >= spinePaths.length) return null;
   final path = spinePaths[spine];
   String? visit(List<NavPoint> points) {
     for (final p in points) {
-      if (p.path == path) {
+      if (p.path == path || spineOfPath[p.path] == spine) {
         final label = p.label.replaceAll(_spaces, ' ').trim();
         if (label.isNotEmpty) return _cut(label);
       }

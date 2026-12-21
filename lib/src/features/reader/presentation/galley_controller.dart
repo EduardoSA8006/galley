@@ -695,8 +695,9 @@ class GalleyController extends ChangeNotifier
       ..add(session.events.listen(_forward));
     final paths = [for (final i in book.spine.items) i.item.path];
     // Pedido a cada pintura do bloco de aviso: o sumário é lido uma vez por
-    // item.
+    // item, e o mapa dos caminhos, uma vez, no primeiro título.
     final titles = <int, String?>{};
+    late final spineOfPath = spineIndexByPath(book.spine.items, book.manifest);
     _engine.install(
       ReaderEngineParts(
         session: session,
@@ -708,7 +709,12 @@ class GalleyController extends ChangeNotifier
         configOf: (g) => b.configs[g],
         titleOf: (spine) => titles.putIfAbsent(
           spine,
-          () => spineTitle(book.navigation.toc, paths, spine),
+          () => spineTitle(
+            book.navigation.toc,
+            paths,
+            spine,
+            spineOfPath: spineOfPath,
+          ),
         ),
         direction: book.spine.direction,
         bookLanguage: book.metadata.language,
