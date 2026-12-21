@@ -121,6 +121,12 @@ Set<String> _abbreviationsFor(String? language) {
       return _partition(text, start, maxChars, soft);
     }
     final c = text.codeUnitAt(i);
+    // Caminho rápido: letras latinas, gregas e cirílicas e o espaço (quase
+    // todo o texto) não são terminador nem quebra de linha.
+    if (c > 0x3F ? c < 0x0589 : c == 0x20) {
+      i++;
+      continue;
+    }
     if (_isLineBreak(text, i)) {
       return (start: start, end: _trimEnd(text, start, i));
     }
@@ -303,6 +309,8 @@ bool _lowercaseFollows(String text, int i, int limit) {
   }
   if (i >= n) return false;
   final c = text.codeUnitAt(i);
+  // ASCII, o caso comum, sem montar as strings da comparação de caixa.
+  if (c < 0x80) return c >= 0x61 && c <= 0x7A;
   // O georgiano comum só usa as "minúsculas" (as maiúsculas são de títulos):
   // na prática, escrita sem caixa.
   if (c >= 0x10D0 && c <= 0x10FF) return false;
