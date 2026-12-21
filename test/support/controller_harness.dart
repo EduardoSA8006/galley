@@ -48,6 +48,7 @@ final class ControllerHarness {
     FontLoadCache? fontCache,
     this.wrap,
     this.failSource,
+    this.sourceFactory,
     this.raw = false,
     bool trackMeasurer = false,
   }) {
@@ -91,6 +92,15 @@ final class ControllerHarness {
   /// Se dado, a criação da fonte lança isto.
   final Object? failSource;
 
+  /// Se dado, cria a fonte no lugar da `InProcessChapterSource` (sem
+  /// sonda: [sources] e [inners] ficam vazios).
+  final Future<ChapterSource> Function(
+    EpubBook book,
+    ReaderPreferences preferences,
+    StyleEnvironment environment,
+  )?
+  sourceFactory;
+
   /// As fontes criadas, em ordem.
   final List<ProbeChapterSource> sources = [];
 
@@ -106,6 +116,8 @@ final class ControllerHarness {
   ) async {
     final error = failSource;
     if (error != null) throw error;
+    final factory = sourceFactory;
+    if (factory != null) return factory(book, preferences, environment);
     final inner = await InProcessChapterSource.start(
       book,
       preferences: preferences,

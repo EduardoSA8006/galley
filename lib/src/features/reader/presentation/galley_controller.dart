@@ -1253,6 +1253,7 @@ class GalleyController extends ChangeNotifier
     final p = tree == null ? position : normalizeElementOffset(position, tree);
     final text = reading.text;
     final start = clampToChapter(p, p, text).start;
+    final source = b.source;
     return newSentenceReader(
       readings: b.readings,
       spineCount: count,
@@ -1261,6 +1262,10 @@ class GalleyController extends ChangeNotifier
       options: options,
       bookLanguage: b.book.metadata.language,
       closed: b.closed.future,
+      // Capítulos envenenados na sessão: a fala os pula.
+      unavailable: source is SupervisedChapterSource
+          ? source.isUnavailable
+          : null,
     );
   }
 

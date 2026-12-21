@@ -2527,6 +2527,15 @@ fronteira vale para capítulos até ~15.000 palavras.
   Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
   vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
   aparecer uma imagem ou fonte que derrube o worker.
+- **`sentencesFrom` num capítulo indisponível ainda lança:** desde a A3, o
+  `SentenceReader.next()` pula o capítulo envenenado, mas o
+  `GalleyController.sentencesFrom` lê o texto do capítulo de partida antes
+  de criar o leitor (para achar a frase da posição) e repassa a
+  `WorkerFailedException(fatal: false)` dele. Começar a fala numa posição
+  de capítulo envenenado falha, em vez de começar no seguinte. Para
+  resolver, `sentencesFrom` com `isUnavailable(spine)` cria o leitor no
+  início do primeiro capítulo seguinte disponível. Retomar junto com o
+  bloco de aviso (PR B), quando a posição pode cair nele.
 
 ## Eventos novos do leitor (0.3.0)
 

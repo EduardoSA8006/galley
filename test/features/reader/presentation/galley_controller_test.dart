@@ -15,6 +15,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
@@ -31,6 +32,8 @@ import '../../../support/memory_probe.dart' show TrackingMeasurer;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 import '../../../support/worker_faults.dart';
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const ReaderTheme _dark = ReaderTheme(
   background: 0xFF000000,
@@ -907,6 +910,88 @@ void main() {
       await h.drain();
       expect(h.source.restylePreferences.skip(restyles), [last]);
       expect(h.state.status, isA<ReaderReady>());
+    });
+  });
+
+  group('capítulo envenenado (worker resiliente)', () {
+    late FaultChapterSource fault;
+
+    ControllerHarness faultHarness(FaultPlan plan) {
+      final h = ControllerHarness(
+        sourceFactory: (b, _, _) async => fault = await FaultChapterSource.open(
+          b,
+          plan,
+          ManualSupervisorClock(),
+        ),
+      );
+      addTearDown(h.close);
+      return h;
+    }
+
+    test('capítulo que cai 2×: leitor segue ReaderReady, '
+        'layout.chapterUnavailable, e o resto do livro abre', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      await h.openReady(book);
+      await h.drain();
+      expect(fault.debugPoisoned, {1});
+      expect(h.state.status, isA<ReaderReady>());
+      expect(
+        h
+            .diagnostics(DiagnosticCodes.layoutChapterUnavailable)
+            .map((d) => d.location),
+        contains('spine[1]'),
+      );
+      expect(h.diagnostics(DiagnosticCodes.readerWorkerFailed), isEmpty);
+      await h.run(
+        () => h.controller.goTo(
+          DocumentPosition(2, 0, 0, href: readerChapterPath(2)),
+        ),
+      );
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.currentPage!.spine, 2);
+    });
+
+    test('troca de preferências com capítulo envenenado: sem ReaderFailed '
+        'e sem pedido dele ao worker', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      // Aberto no capítulo envenenado: cada relayout o pede de novo.
+      await h.openReady(
+        book,
+        at: DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+      await h.drain();
+      expect(fault.debugPoisoned, {1});
+      int unavailable1() => h
+          .diagnostics(DiagnosticCodes.layoutChapterUnavailable)
+          .where((d) => d.location == 'spine[1]')
+          .length;
+      final before = unavailable1();
+      final sent = <WorkerRequest>[];
+      fault.onSendForTest = sent.add;
+      // Mais trocas que o teto de tentativas do `_handleChangeError`.
+      for (var i = 1; i <= kMaxChangeAttempts + 1; i++) {
+        h.controller.preferences = ReaderPreferences(
+          fontSize: Preference(1 + i / 10),
+        );
+        await h.drain();
+        // Passa do recuo de uma eventual nova tentativa.
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await h.drain();
+        expect(h.state.status, isA<ReaderReady>(), reason: 'troca $i');
+      }
+      expect(h.diagnostics(DiagnosticCodes.readerWorkerFailed), isEmpty);
+      // Cada repaginação pediu o envenenado de novo (e o deu indisponível).
+      expect(unavailable1(), greaterThan(before));
+      expect(
+        sent.whereType<RestyleRequest>(),
+        hasLength(kMaxChangeAttempts + 1),
+      );
+      expect(sent.where((r) => requestSpine(r) == 1), isEmpty);
+      // Controle positivo: os vizinhos foram repaginados pelo worker.
+      expect(sent.whereType<ChapterRequest>().map((r) => r.spine), isNotEmpty);
+      expect(h.state.position!.spineIndex, isNot(1));
     });
   });
 

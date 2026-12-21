@@ -9,6 +9,7 @@ import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/data/paginator_factory.dart';
@@ -18,6 +19,8 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
 import '../../../support/reader_fixture.dart';
 import '../../../support/worker_faults.dart';
+import 'support/fault_worker.dart';
+import 'support/manual_supervisor_clock.dart';
 
 const LayoutConfig _config = LayoutConfig(
   viewportWidth: 448,
@@ -169,6 +172,61 @@ void main() {
       await expectLater(provider(2), throwsA(isA<WorkerFailedException>()));
       expect(fatal, hasLength(1));
       expect(fatal.single.fatal, isTrue);
+    });
+
+    test('prefetch do capítulo envenenado não vai ao worker; o provedor '
+        'falha sem ser fatal', () async {
+      book = await readerBook(chapters: 5, linesPerChapter: 10);
+      final plan = FaultPlan();
+      final fault = await FaultChapterSource.open(
+        book,
+        plan,
+        ManualSupervisorClock(),
+      );
+      source = ProbeChapterSource(fault);
+      // Envenena o 3: duas quedas atribuídas.
+      plan.crashOn(3, times: 2);
+      await expectLater(
+        fault.chapter(3),
+        throwsA(
+          isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', false),
+        ),
+      );
+      await pumpEventQueue();
+      final sent = <WorkerRequest>[];
+      fault.onSendForTest = sent.add;
+      final fatal = <WorkerFailedException>[];
+      final provider = chapterProviderOver(
+        source,
+        _pool(),
+        chapterCount: 5,
+        priorityOf: (_) => ChapterPriority.target,
+        onFatal: fatal.add,
+      );
+      await provider(2); // pré-busca o 3
+      await pumpEventQueue();
+      expect(source.chapterCalls, [
+        (spine: 2, priority: ChapterPriority.target),
+        (spine: 3, priority: ChapterPriority.prefetch),
+      ]);
+      await expectLater(
+        provider(3),
+        throwsA(
+          isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', false),
+        ),
+      );
+      expect(fatal, isEmpty);
+      expect(sent.where((r) => requestSpine(r) == 3), isEmpty);
+      // Controle positivo: a pré-busca de um capítulo são vai ao worker.
+      await provider(0); // pré-busca o 1
+      await pumpEventQueue();
+      expect(
+        [
+          for (final r in sent)
+            if (r is ChapterRequest) r.spine,
+        ],
+        [2, 0, 1],
+      );
     });
 
     test(

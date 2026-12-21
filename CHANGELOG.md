@@ -8,6 +8,7 @@
 ### Changed
 
 * Scroll mode shows placeholder bars at the real line positions while a strip's text is being prepared (generic bars over chapters not laid out yet), instead of the plain background.
+* `SentenceReader.next` now skips a chapter that cannot be opened in this session (one that brought the chapter worker down repeatedly) and goes on to the next chapter, instead of throwing on every call until the app creates another reader past it. Other chapter load failures are still thrown, as before.
 
 ### Fixed
 

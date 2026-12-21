@@ -5,12 +5,17 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
+import 'package:galley/src/features/layout/domain/estimate.dart';
 import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/data/worker_watchdog.dart';
+import 'package:galley/src/features/reading/domain/chapter_reading.dart';
+import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/text_anchor.dart';
+import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
@@ -664,6 +669,200 @@ void main() {
       // As encarnações recriadas depois do restyle nascem com `dark`.
       expect(plan.spawnPreferences.last, dark);
       expect(plan.spawnPreferences, hasLength(plan.spawns));
+    });
+  });
+
+  group('capítulo envenenado em todo tipo de pedido', () {
+    late FaultPlan plan;
+    late ManualSupervisorClock clock;
+    late FaultChapterSource src;
+    late List<Diagnostic> diags;
+
+    Future<void> open({int chapters = 4}) async {
+      plan = FaultPlan();
+      clock = ManualSupervisorClock();
+      final book = await readerBook(chapters: chapters, linesPerChapter: 5);
+      src = await FaultChapterSource.open(
+        book,
+        plan,
+        clock,
+        chapterBytes: List.filled(chapters, 20 << 10),
+      );
+      diags = [];
+      src.diagnostics.listen(diags.add);
+      addTearDown(src.dispose);
+    }
+
+    /// Envenena [spine]: duas quedas atribuídas no pedido de capítulo.
+    Future<void> poison(int spine) async {
+      plan.crashOn(spine, times: 2);
+      await expectLater(src.chapter(spine), throwsA(unavailable(spine)));
+      expect(src.isUnavailable(spine), isTrue);
+      // O worker novo da 2ª queda já atende.
+      await pumpEventQueue();
+    }
+
+    final q = QuoteQuery(TextQuote('palavra'));
+
+    /// Um pedido de cada tipo com capítulo, para [spine]; os resultados
+    /// de busca, citações e estatísticas do capítulo, e os erros dos
+    /// outros (`null` = entregue).
+    Future<
+      ({
+        Map<String, Object?> errors,
+        ChapterSearchResult search,
+        ChapterQuoteResult quote,
+        ChapterStats stats,
+      })
+    >
+    everyKind(int spine) async {
+      final errors = <String, Object?>{};
+      Future<void> run(String name, Future<Object?> Function() f) async {
+        try {
+          await f();
+          errors[name] = null;
+        } on Object catch (e) {
+          errors[name] = e;
+        }
+      }
+
+      // `reading` antes de `chapter`: senão sai do cache do raiz.
+      await run('reading', () => src.reading(spine));
+      await run('chapter', () => src.chapter(spine));
+      await run(
+        'noteFragment',
+        () => src.noteFragment(spine, 0, callSuperscript: false),
+      );
+      await run('summary', () => src.summary(spine));
+      await run('languages', () => src.languages(spine));
+      await run('nodeOfId', () => src.nodeOfId(spine, 'x'));
+      final search = await src.search('a', const SearchOptions()).toList();
+      final quotes = await src.matchQuotes({
+        spine: [q],
+      }).toList();
+      final stats = await src.stats().toList();
+      return (
+        errors: errors,
+        search: search[spine],
+        quote: quotes.single,
+        stats: stats.firstWhere((s) => s.$1 == spine).$2,
+      );
+    }
+
+    String kindOf(WorkerRequest r) => '${r.runtimeType}';
+
+    test('envenenado: nenhum pedido do capítulo 3 enviado, em nenhum '
+        'tipo; os mesmos do capítulo 2 são', () async {
+      await open();
+      await poison(3);
+      final sent = <WorkerRequest>[];
+      src.onSendForTest = sent.add;
+      final r = await everyKind(3);
+      for (final MapEntry(:key, :value) in r.errors.entries) {
+        expect(value, unavailable(3), reason: key);
+      }
+      expect(r.errors.keys, hasLength(6));
+      expect(r.search.spine, 3);
+      expect(r.search.matches, isEmpty);
+      expect(r.quote.spine, 3);
+      expect(r.quote.matches, [null]);
+      expect(r.stats, same(const ChapterStats([])));
+      expect(sent.where((r) => requestSpine(r) == 3), isEmpty);
+      // Controle positivo: os mesmos pedidos do capítulo 2 vão ao worker.
+      sent.clear();
+      await everyKind(2);
+      expect(
+        {
+          for (final r in sent)
+            if (requestSpine(r) == 2) kindOf(r),
+        },
+        {
+          'ReadingRequest',
+          'ChapterRequest',
+          'NoteFragmentRequest',
+          'SummaryRequest',
+          'LanguagesRequest',
+          'NodeOfIdRequest',
+          'SearchRequest',
+          'QuoteRequest',
+          'StatsRequest',
+        },
+      );
+      expect(src.debugPoisoned, {3});
+      expect([
+        for (final d in diags) d.code,
+      ], isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+    });
+
+    test('colors do capítulo envenenado: fatal: false, sem envio', () async {
+      await open();
+      // Época válida tirada antes de envenenar.
+      final input = await src.chapter(3);
+      await poison(3);
+      final sent = <WorkerRequest>[];
+      src.onSendForTest = sent.add;
+      await expectLater(
+        src.colors(3, input.styleEpoch),
+        throwsA(unavailable(3)),
+      );
+      expect(sent, isEmpty);
+      // Controle positivo: a paleta de outro capítulo vai ao worker.
+      final other = await src.chapter(2);
+      sent.clear();
+      expect(await src.colors(2, other.styleEpoch), isNotNull);
+      expect([for (final r in sent) kindOf(r)], ['ColorsRequest']);
+    });
+
+    test('durante a espera de recriação, o pedido do envenenado falha já, '
+        'sem esperar o worker novo', () async {
+      await open();
+      await poison(1);
+      // 1ª ociosa: recria já; 2ª: espera 250 ms (estado de recriação).
+      src.crashForTest();
+      await pumpEventQueue();
+      src.crashForTest();
+      expect(clock.pending, 1);
+      Object? chapterError;
+      Object? readingError;
+      src.chapter(1).catchError((Object e) {
+        chapterError = e;
+        return Future<ChapterInput>.error(e);
+      }).ignore();
+      src.reading(1).catchError((Object e) {
+        readingError = e;
+        return Future<ChapterReading>.error(e);
+      }).ignore();
+      final waiting = src.chapter(2);
+      await pumpEventQueue();
+      expect(chapterError, unavailable(1));
+      expect(readingError, unavailable(1));
+      expect(src.queuedRequests, 1, reason: 'só o do capítulo 2 espera');
+      await clock.advanceAsync(const Duration(milliseconds: 250));
+      expect(await waiting, isA<ChapterInput>());
+    });
+
+    test('citações durante a espera de recriação: o envenenado sai vazio '
+        'já; o outro espera o worker novo', () async {
+      await open();
+      await poison(1);
+      src.crashForTest();
+      await pumpEventQueue();
+      src.crashForTest();
+      final got = <ChapterQuoteResult>[];
+      final done = src
+          .matchQuotes({
+            1: [q],
+            2: [q],
+          })
+          .listen(got.add)
+          .asFuture<void>();
+      await pumpEventQueue();
+      expect([for (final r in got) r.spine], [1]);
+      expect(got.single.matches, [null]);
+      expect(src.queuedRequests, 1);
+      await clock.advanceAsync(const Duration(milliseconds: 250));
+      await done;
+      expect([for (final r in got) r.spine], [1, 2]);
     });
   });
 

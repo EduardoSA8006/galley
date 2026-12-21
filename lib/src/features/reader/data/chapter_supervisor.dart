@@ -745,6 +745,12 @@ abstract class SupervisedChapterSource implements ChapterSource {
         return Future.error(_fatal());
       case _State.running:
       case _State.restarting:
+        // Capítulo indisponível: falha já, sem fila (nem esperar a
+        // recriação do worker) e sem ir ao worker.
+        final spine = requestSpine(request);
+        if (spine != null && _poisoned.contains(spine)) {
+          return Future.error(_unavailable(spine));
+        }
         final job = _Job(
           request,
           priority,
@@ -793,11 +799,25 @@ abstract class SupervisedChapterSource implements ChapterSource {
       case _State.running:
       case _State.restarting:
         final now = _clock.elapsedMicroseconds;
-        final jobs = [for (final r in requests) _Job(r, priority, now)];
+        // Os de capítulo indisponível falham já, sem fila; os outros vão
+        // à fila, na ordem dada.
+        final futures = <Future<Object?>>[];
+        final jobs = <_Job>[];
+        for (final r in requests) {
+          final spine = requestSpine(r);
+          if (spine != null && _poisoned.contains(spine)) {
+            futures.add(Future.error(_unavailable(spine)));
+            continue;
+          }
+          final job = _Job(r, priority, now);
+          jobs.add(job);
+          futures.add(job.completer.future);
+        }
+        if (jobs.isEmpty) return futures;
         _insertAhead(_queues[priority.index], jobs, aheadOf);
         jobs.forEach(onQueued);
         _pump();
-        return [for (final job in jobs) job.completer.future];
+        return futures;
     }
   }
 
