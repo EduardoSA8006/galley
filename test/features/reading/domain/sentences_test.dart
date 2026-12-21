@@ -223,25 +223,42 @@ void main() {
         expect(parts.join(' '), s);
       });
 
-      test('limites da janela', () {
-        // Terminador em 150 (max ~/ 2) e em 300 (max) unidades: valem.
-        for (final end in [150, 300]) {
-          final head = '${'a' * (end - 1)}!';
-          final s = '$head e${'b' * 400}';
-          expect(segment(s, 'pt').first, head, reason: '$end');
-        }
-        // Antes da janela, vale a regra de sempre.
+      // A vírgula na janela atrairia o corte se o terminador não valesse.
+      test('começo da janela: terminador em 150', () {
+        final head = '${'a' * 149}!';
+        final s = '$head e, ${'b' * 400}';
+        expect(segment(s, 'pt').first, head);
+      });
+
+      test('fim da janela: terminador em 298', () {
+        // O último que ainda junta: a minúscula é a unidade 299, dentro de
+        // maxChars.
+        final head = '${'a' * 200},${'a' * 96}!';
+        expect(head.length, 298);
+        expect(segment('$head e${'b' * 400}', 'pt').first, head);
+      });
+
+      test('terminador em 300: a minúscula não cabe, quebra nele', () {
+        final head = '${'a' * 200},${'a' * 98}!';
+        expect(head.length, 300);
+        expect(segment('$head e${'b' * 400}', 'pt').first, head);
+      });
+
+      test('terminador antes da janela não conta', () {
         final s = '${'a' * 148}! ${'b' * 100}, ${'c' * 200}';
         expect(segment(s, 'pt').first, '${'a' * 148}! ${'b' * 100},');
       });
 
-      test('sequência de terminadores e fechamentos além do limite', () {
-        final head = '${'a' * 199}!';
-        for (final tail in ['.' * 400, '.${'"' * 400}']) {
+      for (final (name, tail) in [
+        ('terminadores', '.' * 400),
+        ('fechamentos', '.${'"' * 400}'),
+      ]) {
+        test('sequência de $name além do limite', () {
+          final head = '${'a' * 180},${'a' * 18}!';
           final s = '$head ${'b' * 90}$tail';
           expect(segment(s, 'pt').first, head);
-        }
-      });
+        });
+      }
     });
 
     test('minúscula além de maxChars não junta: quebra no terminador', () {
