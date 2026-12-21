@@ -16,7 +16,7 @@ Galley tells apart two kinds of problems:
 | `NotAnEpubException` | The file does not exist, cannot be read or is not an EPUB. |
 | `DrmProtectedException` | The book is DRM-protected; `algorithms` lists what was found. |
 | `MissingPackageDocumentException` | The book has no readable package document. |
-| `ArchiveLimitExceededException` | The file exceeds a limit of `ZipLimits` (size, number of entries, compression ratio). |
+| `ArchiveLimitExceededException` | The file exceeds a limit of `ZipLimits` (size, number of entries, compression ratio, size of a chapter's XHTML, number of nodes in a chapter's tree). |
 | `CorruptArchiveException` | Any other failure reading the file. |
 | `ResourceNotFoundException` | `book.resource` was asked for a path that is not in the book. |
 | `BookClosedException` | The book was used after `close`. |
@@ -51,6 +51,23 @@ Once the book is in a `GalleyController`, most failures no longer throw:
 - `controller.open` never throws; a failure arrives in the state as `ReaderFailed` (see [Reading](reading.md)).
 - A search reports its errors to `onError` of `results` and to `done` (see [Search](search.md)).
 - `sentencesFrom` and `next` throw, as described in [Text to speech](text-to-speech.md).
+
+### A chapter the worker cannot handle
+
+Layout runs in a worker isolate, which Galley supervises. Each request to the worker has a deadline that starts when it is sent: 15 s, plus 4 s per MiB of the chapter's XHTML (at most 90 s; four times as long in debug builds). The deadline stops while the app is not in the foreground and starts over, in full, when it comes back.
+
+- A chapter whose request hangs past the deadline, or takes the worker down, is retried once on a new worker. If it fails again, the chapter becomes unavailable for the rest of the session: its requests fail with `WorkerFailedException(fatal: false)`, the reader stays `ReaderReady` and the rest of the book keeps working. Text to speech, search and statistics skip the chapter (see [Text to speech](text-to-speech.md)). Opening the book again starts over.
+- A chapter above `ZipLimits.maxContentDocumentSize` (64 MiB) or `ZipLimits.maxDocumentNodes` (4,000,000) fails with `ArchiveLimitExceededException` and becomes unavailable at once, without bringing the worker down.
+
+Related diagnostics:
+
+| Code | Severity | When |
+|---|---|---|
+| `reader.workerTimedOut` | warning | A request passed its deadline; the message names the chapter and the kind of request. The worker is then restarted. |
+| `reader.workerRestarted` | warning | A new worker is up after the previous one went down. It is emitted when the new worker starts, not when the old one fails, so with the app in the background it waits for the return. |
+| `reader.workerFailed` | error | The reader gave up (`ReaderFailed`): see below. |
+
+`reader.workerFailed` is reported in two cases only: the worker went down a fifth time with no chapter to blame (while idle, on a request that is not tied to a chapter, or when a new worker fails to start; the first four are tolerated, with waits of 0, 250 ms, 1 s and 2 s before each restart), or 12 chapters became unavailable in the same session, which marks the book as corrupted. Running out of memory still takes the whole app down.
 
 ## JSON
 

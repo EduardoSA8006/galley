@@ -2545,6 +2545,19 @@ fronteira vale para capítulos até ~15.000 palavras.
   seguintes esperam a volta. Sem `WidgetsBinding` iniciado (controller fora
   de um app Flutter), o vigia nunca pausa. Retomar se um app de desktop
   reclamar de worker travado com a janela sem foco.
+- **Capítulo indisponível na API (0.3.0):** a 0.2.4 não tem API pública
+  para o capítulo indisponível; o app só o percebe pelos diagnósticos
+  (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
+  aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
+  o evento `ChapterUnavailable { spineIndex, GalleyException error }`, o
+  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco)
+  e o `SearchSummary.chaptersSkipped` (a busca avisa quantos capítulos
+  pulou). Junto, o vigia por tiques acima.
+- **Falta de memória segue derrubando o app:** o worker resiliente cobre
+  travamento e queda do isolate; um capítulo que esgota a memória do
+  processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os
+  tetos do `ZipLimits` (64 MiB / 4.000.000 de nós) reduzem o risco, mas não
+  o eliminam.
 
 ## Eventos novos do leitor (0.3.0)
 
