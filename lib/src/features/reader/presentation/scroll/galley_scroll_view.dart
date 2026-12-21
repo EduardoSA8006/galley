@@ -35,8 +35,8 @@
 ///   parada (fim da rolagem, ou o dedo parado no arraste) também gera um
 ///   relatório, que volta a janela ao repouso.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
-///   semântica do sliver, com o texto de leitura dela e as imagens com
-///   `alt` como filhos. As ações de rolar são da vista, não do
+///   semântica do sliver, com o texto de leitura dela (o do bloco de
+///   aviso, num capítulo indisponível) e as imagens com `alt` como filhos. As ações de rolar são da vista, não do
 ///   `Scrollable` (que fica com `excludeFromSemantics`): o nó de rolagem
 ///   ([_ScrollAccessibility]) expõe posição, extensão e `scrollUp`/
 ///   `scrollDown`, que rolam 80% da altura marcando a rolagem como de
@@ -352,11 +352,15 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     markNeedsPaint();
   }
 
-  /// Contexto de pintura do dono (tema).
+  /// Contexto de pintura do dono (tema e textos do bloco de aviso).
   set paintContext(PagePaintContext value) {
     if (identical(value, _ownerContext)) return;
     _ownerContext = value;
     _effective = null;
+    // O rótulo do bloco de aviso vem dos textos do contexto.
+    final known = _semantics.length;
+    _semantics.removeWhere((_, s) => s.$1.unavailable);
+    if (_semantics.length != known) markNeedsSemanticsUpdate();
     markNeedsPaint();
   }
 
@@ -608,7 +612,7 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     if (content == null) return null;
     final cached = _semantics[key];
     if (cached != null && identical(cached.$1, content)) return cached.$2;
-    final data = pageSemanticsDataOf(content);
+    final data = pageSemanticsDataOf(content, notice: _ownerContext);
     _semantics[key] = (content, data);
     return data;
   }

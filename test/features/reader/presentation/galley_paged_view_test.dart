@@ -25,7 +25,6 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
-import '../../../support/epub_builder.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 import '../data/support/fault_worker.dart';
@@ -1617,34 +1616,8 @@ void main() {
     const block = PageKey(1, 0, 0);
 
     /// Livro de 3 capítulos com sumário ("Capítulo 1" a "Capítulo 3").
-    Future<EpubBook> tocBook(WidgetTester tester) async {
-      final files = <String, Object>{
-        readerStylePath: kRigCss,
-        for (var i = 0; i < 3; i++)
-          readerChapterPath(i): readerChapter('<p>${wordsForLines(20)}</p>'),
-        'OEBPS/nav.xhtml': readerChapter(
-          '<nav epub:type="toc"><ol>'
-          '${[for (var i = 0; i < 3; i++) '<li><a href="ch$i.xhtml">Capítulo ${i + 1}</a></li>'].join()}'
-          '</ol></nav>',
-        ),
-        'OEBPS/content.opf': opf3(
-          manifest: [
-            '<item id="css" href="style.css" media-type="text/css"/>',
-            '<item id="nav" href="nav.xhtml" properties="nav" '
-                'media-type="application/xhtml+xml"/>',
-            for (var i = 0; i < 3; i++)
-              '<item id="c$i" href="ch$i.xhtml" '
-                  'media-type="application/xhtml+xml"/>',
-          ].join(),
-          spine:
-              '<itemref idref="c0"/><itemref idref="c1"/>'
-              '<itemref idref="c2"/>',
-        ),
-      };
-      return (await tester.runAsync(
-        () => EpubBook.fromBytes(buildEpub(files)),
-      ))!;
-    }
+    Future<EpubBook> tocBook(WidgetTester tester) async => (await tester
+        .runAsync(() => readerTocBook(linesPerChapter: 20, css: kRigCss)))!;
 
     Future<_Rig> open(
       WidgetTester tester, {
