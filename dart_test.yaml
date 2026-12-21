@@ -15,7 +15,7 @@ tags:
   # Testes sensíveis a tempo e à carga da máquina, fora da execução padrão
   # (`--exclude-tags heavy,golden,timing`); rodam no job `timing` do CI
   # (`--tags timing`): os de fluidez da rolagem (o harness do arremesso, com
-  # o worker em isolate no tempo real e centenas de quadros por caso) e os
+  # centenas de quadros por caso; dois deles no tempo real) e os
   # de tempo linear do modo tolerante dos capítulos (`recovery_linear_test`,
   # que declaram o próprio limite). Nos de fluidez, vale este.
   timing:
