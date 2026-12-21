@@ -3765,5 +3765,69 @@ void main() {
       await _close(tester, h);
       handle.dispose();
     });
+
+    testWidgets('lugar salvo no capítulo: abrir e rolar dentro do bloco o '
+        'mantêm; sair e voltar dá o começo', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1, 5, 3),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles, isEmpty);
+      final top = startOf(tester, 1);
+      for (final dy in [40.0, 300.0, 10.0]) {
+        await _jump(tester, h, top + dy);
+        await _rest(tester, h);
+        expect(h.currentPage!.spine, 1);
+        expect(h.state.resumePosition, at(1, 5, 3), reason: 'rolado $dy');
+      }
+      await _jump(tester, h, startOf(tester, 2) + 100);
+      await _rest(tester, h);
+      expect(h.state.resumePosition!.spineIndex, 2);
+      await _jump(tester, h, startOf(tester, 1) + 100);
+      await _rest(tester, h);
+      expect(h.state.resumePosition, at(1));
+      expect(h.settles.last.position, at(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('capítulo de várias faixas que cai depois de paginado: a '
+        'posição acompanha a rolagem, faixa a faixa', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      final p = _paginator(h);
+      final count = p.index.pageCountOf(1);
+      expect(count, greaterThan(3));
+      final first = p.index.firstPageOfChapter(1);
+      expect(p.pageIfReady(first), isNull, reason: 'fora da memória');
+      plan.crashOn(1, times: 2);
+      final top = startOf(tester, 1);
+      final seen = <DocumentPosition>[];
+      for (var l = 0; l < count; l++) {
+        await _jump(tester, h, top + l * _h + 20);
+        await _rest(tester, h);
+        final key = PageKey(1, l, _gen(h));
+        expect(h.currentPage, key);
+        expect(_content(h, key).unavailableSpine, 1, reason: 'faixa $l');
+        final start = p.positionOf(first + l);
+        expect(
+          h.state.resumePosition,
+          at(1, start.node, start.offset),
+          reason: 'faixa $l',
+        );
+        seen.add(h.state.resumePosition!);
+      }
+      // Controle: são posições diferentes; e a de volta também acompanha.
+      expect(seen.toSet(), hasLength(count));
+      await _jump(tester, h, top + _h + 20);
+      await _rest(tester, h);
+      expect(h.state.resumePosition, seen[1]);
+      await _close(tester, h);
+    });
   });
 }

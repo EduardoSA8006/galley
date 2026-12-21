@@ -1036,6 +1036,71 @@ void main() {
       },
     );
 
+    // Guarda, par do teste da rolagem (`galley_scroll_view_test.dart`).
+    test('paginado: sair do capítulo envenenado e voltar troca o lugar salvo '
+        'pelo começo dele', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      final saved = DocumentPosition(1, 5, 3, href: readerChapterPath(1));
+      await h.openReady(book, at: saved);
+      await h.drain();
+      expect(h.state.resumePosition, saved);
+      await h.run(h.controller.next);
+      expect(h.state.resumePosition!.spineIndex, 2);
+      // A vista assentou no 2: sem isto, voltar é a virada desfeita (D3),
+      // que devolve o lugar salvo.
+      h.engine.session!.viewSettled();
+      await h.run(h.controller.previous);
+      expect(
+        h.state.resumePosition,
+        DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+    });
+
+    // Guarda, par do teste da rolagem.
+    test('paginado: capítulo de várias páginas que cai depois de paginado: a '
+        'posição acompanha as viradas', () async {
+      final book = await _book(
+        chapters: 8,
+        body: (_) => '<p>${wordsForLines(200)}</p>',
+      );
+      final plan = FaultPlan();
+      final h = faultHarness(plan);
+      await h.openReady(
+        book,
+        at: DocumentPosition(7, 0, 0, href: readerChapterPath(7)),
+      );
+      await h.drain();
+      final p = readerPaginatorOf(h.controller)!;
+      final first = p.index.firstPageOfChapter(1);
+      final count = p.index.pageCountOf(1);
+      expect(count, greaterThan(3));
+      expect(p.pageIfReady(first), isNull, reason: 'fora da memória');
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(p.positionOf(first)));
+      final seen = <DocumentPosition>[];
+      for (var l = 0; l < count; l++) {
+        if (l > 0) await h.run(h.controller.next);
+        expect(h.currentPage!.spine, 1);
+        expect(h.currentPage!.local, l);
+        final shown = h.engine.pages!.snapshotOf(h.currentPage!)!.content;
+        expect(shown.unavailableSpine, 1, reason: 'página $l');
+        final start = p.positionOf(first + l);
+        expect(
+          h.state.resumePosition,
+          DocumentPosition(
+            1,
+            start.node,
+            start.offset,
+            href: readerChapterPath(1),
+          ),
+        );
+        seen.add(h.state.resumePosition!);
+      }
+      expect(fault.debugPoisoned, {1});
+      expect(seen.toSet(), hasLength(count));
+    });
+
     test('tema com o capítulo envenenado na tela: só cor, sem '
         'repaginar', () async {
       final book = await _book(chapters: 4);

@@ -1854,7 +1854,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// [keep], se a linha dele é a do topo (com [keep] antes de todo o
   /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
   /// o topo da faixa no topo; no começo do livro, também uma linha acima
-  /// do topo, sob o recuo: a rolagem não a desce mais); num capítulo ainda
+  /// do topo, sob o recuo: a rolagem não a desce mais), ou se a faixa do
+  /// topo é o bloco de aviso da página dele; num capítulo ainda
   /// estimado, o início dele. `exact` é falso quando o topo
   /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
   (DocumentPosition, bool exact) _topAt(
@@ -1878,6 +1879,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (content == null) return (paginator.positionOf(global), false);
     final y = loc.y - local * h + 1;
     if (keep != null && keep.spineIndex == loc.spine) {
+      // O bloco de aviso não tem linhas: o lugar salvo fica enquanto a faixa
+      // dele é a do topo (e não o capítulo inteiro, que pode ter várias
+      // faixas de aviso: ali a posição acompanha a rolagem).
+      if (content.unavailable && paginator.pageOf(keep) == global) {
+        return (keep, true);
+      }
       // Antes de todo o conteúdo da faixa, a margem de cima dela também é
       // a linha de [keep] (o salto pôs o topo da faixa no topo).
       final lead = _leads(content, key, keep);
