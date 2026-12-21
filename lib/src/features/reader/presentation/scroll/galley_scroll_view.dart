@@ -518,11 +518,8 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final images = _images;
     final owner = _ownerContext;
     if (images == null) return owner;
-    return _effective ??= PagePaintContext(
-      fallbackBackground: owner.fallbackBackground,
-      fallbackText: owner.fallbackText,
+    return _effective ??= owner.copyWith(
       imageOf: pageImageLookup(images, _dpr, owner.imageOf),
-      onItemError: owner.onItemError,
     );
   }
 
@@ -2030,7 +2027,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     snapshotOf: _snapshotOf,
     pictures: engine.pictures,
     images: engine.images,
-    paint: engine.paintContext,
+    paint: engine.paintContextFor(Localizations.maybeLocaleOf(context)),
     overlays: widget.overlays,
     marks: engine.session?.marks,
     onLayout: _onLayout,

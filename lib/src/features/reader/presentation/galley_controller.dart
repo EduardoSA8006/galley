@@ -40,6 +40,7 @@ import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/search_hit.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/reader/domain/saved_position.dart';
+import 'package:galley/src/features/reader/domain/spine_titles.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/page_store.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
@@ -692,6 +693,10 @@ class GalleyController extends ChangeNotifier
     b.subscriptions
       ..add(source.diagnostics.listen((d) => _onWorkerDiagnostic(token, d)))
       ..add(session.events.listen(_forward));
+    final paths = [for (final i in book.spine.items) i.item.path];
+    // Pedido a cada pintura do bloco de aviso: o sumário é lido uma vez por
+    // item.
+    final titles = <int, String?>{};
     _engine.install(
       ReaderEngineParts(
         session: session,
@@ -701,6 +706,10 @@ class GalleyController extends ChangeNotifier
         images: images,
         config: () => paginator.config,
         configOf: (g) => b.configs[g],
+        titleOf: (spine) => titles.putIfAbsent(
+          spine,
+          () => spineTitle(book.navigation.toc, paths, spine),
+        ),
         direction: book.spine.direction,
         bookLanguage: book.metadata.language,
         paginator: paginator,
