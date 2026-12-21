@@ -135,13 +135,16 @@ final class _InitFailed {
 
 /// Um pedido numerado.
 final class _Call {
-  const _Call(this.id, this.request, {required this.crash});
+  const _Call(this.id, this.request, {required this.crash, required this.hang});
 
   final int id;
   final WorkerRequest request;
 
   /// Morrer ao receber (teste).
   final bool crash;
+
+  /// Travar num laço síncrono ao receber (teste).
+  final bool hang;
 }
 
 /// A resposta a [id]; os bytes de recurso vão em [bytes], sem cópia.
@@ -293,12 +296,16 @@ final class _IsolateChannel implements WorkerChannel {
   set onDeath(void Function() callback) => _onDeath = callback;
 
   @override
-  Future<WorkerReply> execute(WorkerRequest request, {bool crash = false}) {
+  Future<WorkerReply> execute(
+    WorkerRequest request, {
+    bool crash = false,
+    bool hang = false,
+  }) {
     if (_dead || _closed) return Future.error(const WorkerDied());
     final id = _nextId++;
     final completer = Completer<WorkerReply>();
     _pending[id] = completer;
-    _send.send(_Call(id, request, crash: crash));
+    _send.send(_Call(id, request, crash: crash, hang: hang));
     return completer.future;
   }
 
@@ -387,6 +394,7 @@ Future<void> _workerMain(_Init init) async {
     final call = inbox.current;
     if (call is! _Call) continue;
     if (call.crash) Isolate.exit();
+    if (call.hang) _spin();
     final reply = await core.execute(call.request);
     final value = reply.value;
     if (value is Uint8List) {
@@ -401,4 +409,10 @@ Future<void> _workerMain(_Init init) async {
       init.replies.send(_Answer(call.id, reply, null));
     }
   }
+}
+
+/// Laço síncrono sem fim (teste): o isolate não volta ao laço de eventos,
+/// e só o `Isolate.kill` do vigia o interrompe.
+Never _spin() {
+  while (true) {}
 }

@@ -88,6 +88,7 @@ final class _InProcessChannel implements WorkerChannel {
   Future<WorkerReply> execute(
     WorkerRequest request, {
     bool crash = false,
+    bool hang = false,
   }) async {
     if (_dead || _closed) throw const WorkerDied();
     if (crash) {
@@ -96,6 +97,9 @@ final class _InProcessChannel implements WorkerChannel {
       _die();
       throw const WorkerDied();
     }
+    // Travado: nunca responde (o `kill` abandona este `Future`). Um laço
+    // síncrono aqui travaria o isolate atual.
+    if (hang) return Completer<WorkerReply>().future;
     final reply = await _core.execute(request);
     if (_dead || _closed) throw const WorkerDied();
     return reply;

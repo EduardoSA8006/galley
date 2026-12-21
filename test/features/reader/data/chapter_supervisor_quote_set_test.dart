@@ -29,6 +29,7 @@ final class _ForgetfulChannel implements WorkerChannel {
   Future<WorkerReply> execute(
     WorkerRequest request, {
     bool crash = false,
+    bool hang = false,
   }) async {
     final reply = await _core.execute(request);
     if (request is QuoteRequest && forgetAfterNextQuote) {

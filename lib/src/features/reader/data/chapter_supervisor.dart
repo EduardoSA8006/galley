@@ -40,8 +40,13 @@ final class WorkerDied implements Exception {
 abstract interface class WorkerChannel {
   /// Atende [request]. Se o worker morrer antes de responder, o `Future`
   /// falha com [WorkerDied] (e [onDeath] é chamado). Com [crash], o worker
-  /// morre ao receber o pedido (queda de teste durante um pedido).
-  Future<WorkerReply> execute(WorkerRequest request, {bool crash = false});
+  /// morre ao receber o pedido (queda de teste durante um pedido); com
+  /// [hang], trava ao receber e nunca responde (só o [kill] o tira dali).
+  Future<WorkerReply> execute(
+    WorkerRequest request, {
+    bool crash = false,
+    bool hang = false,
+  });
 
   /// Chamado uma vez quando o worker morre sem [close] (com ou sem pedido
   /// em execução).
@@ -212,6 +217,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
   _Job? _current;
   final Stopwatch _sent = Stopwatch();
   bool _crashNext = false;
+  bool _hangNext = false;
 
   /// Relógio da espera na fila ([ChapterTiming.queueMicros]).
   final Stopwatch _clock = Stopwatch()..start();
@@ -373,6 +379,14 @@ abstract class SupervisedChapterSource implements ChapterSource {
       final channel = _channel..crash();
       _onDeath(channel);
     }
+  }
+
+  /// Trava o worker ao receber o próximo pedido (no isolate, um
+  /// `while (true) {}`): só o vigia, pelo prazo, derruba o worker.
+  @visibleForTesting
+  void hangForTest() {
+    if (_state != _State.running) return;
+    _hangNext = true;
   }
 
   @override
@@ -924,6 +938,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _current = job;
     final crash = _crashNext;
     _crashNext = false;
+    final hang = _hangNext;
+    _hangNext = false;
     final channel = _channel;
     final request = _withQuoteSet(_withKnownReading(job));
     job.sentAt = _clock.elapsedMicroseconds;
@@ -932,7 +948,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     _sent
       ..reset()
       ..start();
-    final future = channel.execute(request, crash: crash);
+    final future = channel.execute(request, crash: crash, hang: hang);
     // O prazo conta desde o envio: a espera na fila não entra. Com o vigia
     // pausado, ele só é armado na volta (`resumeWatchdog`).
     if (!_watchPaused) _arm(channel, job);

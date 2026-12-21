@@ -156,6 +156,7 @@ final class _FaultChannel implements WorkerChannel {
   Future<WorkerReply> execute(
     WorkerRequest request, {
     bool crash = false,
+    bool hang = false,
   }) async {
     if (_dead || _closed) throw const WorkerDied();
     final spine = requestSpine(request);
@@ -165,6 +166,7 @@ final class _FaultChannel implements WorkerChannel {
       throw const WorkerDied();
     }
     final hangs =
+        hang ||
         _plan._take(_plan._hangs, spine) ||
         (spine == null && _plan._takeHangWithoutChapter());
     if (hangs) {

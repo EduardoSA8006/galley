@@ -6,8 +6,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/reader/data/isolate_chapter_source.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
@@ -123,6 +126,44 @@ void main() {
         await dir.delete(recursive: true);
       }
     });
+
+    test(
+      'laço síncrono no worker: kill derruba, pedido seguinte atendido',
+      () async {
+        final book = await contractBook();
+        final src = await IsolateChapterSource.spawn(
+          book,
+          preferences: ReaderPreferences.none,
+          environment: kLayoutTestEnvironment,
+          deadlines: const WatchdogDeadlines(
+            base: Duration(milliseconds: 300),
+            perMiB: Duration.zero,
+            cap: Duration(milliseconds: 300),
+            noChapter: Duration(milliseconds: 300),
+          ),
+          debugBuild: false,
+        );
+        final codes = <String>[];
+        final sub = src.diagnostics.listen((d) => codes.add(d.code));
+        // Aquece o código do pipeline no grupo de isolates: o pedido repetido
+        // no worker novo cabe com folga nos 300 ms.
+        await src.chapter(0);
+        final exited = src.debugWorkerExited;
+        src.hangForTest();
+        final f = src.chapter(1);
+        // Só o `kill` do vigia tira o worker do `while (true) {}`.
+        await exited.timeout(const Duration(seconds: 10));
+        expect(
+          await f.timeout(const Duration(seconds: 30)),
+          isA<ChapterInput>(),
+        ); // repetido no worker novo (A2)
+        expect(codes, contains(DiagnosticCodes.readerWorkerTimedOut));
+        expect(codes, contains(DiagnosticCodes.readerWorkerRestarted));
+        await sub.cancel();
+        await src.dispose();
+        await book.close();
+      },
+    );
 
     test('timings: o tempo de cálculo do worker vem com o capítulo', () async {
       final book = await readerBook();
