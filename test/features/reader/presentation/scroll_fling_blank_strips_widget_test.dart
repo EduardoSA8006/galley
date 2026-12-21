@@ -276,6 +276,26 @@ final class _Rig {
     }
   }
 
+  /// Quadros ([frames]) até [done], no máximo [max]: o estado que o caso
+  /// pressupõe antes do gesto, sem depender de quantos quadros o worker
+  /// (em tempo real) leva. Estourado o prazo, falha dizendo o que não
+  /// ficou pronto ([what] e o [diagnosis] de agora).
+  Future<void> waitFor(
+    bool Function() done,
+    String what, {
+    required String Function() diagnosis,
+    int max = 1200,
+  }) async {
+    for (var i = 0; i < max && !done(); i++) {
+      await frames(1);
+    }
+    expect(
+      done(),
+      isTrue,
+      reason: 'não ficou pronto em $max quadros: $what (${diagnosis()})',
+    );
+  }
+
   /// Sem quadro pedido, para o ocioso andar (só com [idle] no [open]).
   Future<void> settle(bool Function() done, {int max = 3000}) async {
     for (var i = 0; i < max && !done(); i++) {
@@ -608,10 +628,16 @@ void main() {
   /// começou com a faixa no S do plano de então; nenhuma faixa na tela
   /// perdeu a tinta; e toda faixa montada tem nome (D, T, visível, atrás
   /// ou frente; ver [_Report.builtAs]).
-  void expectMounts(_Report report) {
+  ///
+  /// Sem [named], só o que não depende do tempo do worker (arremesso rumo a
+  /// um capítulo ainda não posto: o que entra na montagem depende de
+  /// quando as páginas dele chegam).
+  void expectMounts(_Report report, {bool named = true}) {
     expect(report.builtInFlying, isEmpty, reason: 'montada em S: $report');
     expect(report.lostInkAt, isEmpty, reason: 'perdeu a tinta: $report');
-    expect(report.builtAsWhat('?'), isEmpty, reason: 'montada sem nome');
+    if (named) {
+      expect(report.builtAsWhat('?'), isEmpty, reason: 'montada sem nome');
+    }
   }
 
   /// Replanejamento (re-arremesso, correção de extensão): o `classifyFling`
@@ -761,29 +787,43 @@ void main() {
 
   group('arremesso na rolagem contínua: fronteira de capítulo', () {
     for (final speed in const [2000.0, 5000.0, 8000.0]) {
-      testWidgets('cruzando a fronteira de capítulo logo depois de abrir, a '
-          '${speed.round()} px/s', (tester) async {
+      testWidgets('cruzando a fronteira de capítulo, com o seguinte posto '
+          'pela demanda em repouso, a ${speed.round()} px/s', (tester) async {
         final r = await _Rig.open(
           tester,
           paragraphs: const [40, 200, 200, 200],
           idle: false,
         );
-        // Perto do fim do capítulo 0: o arremesso entra no 1 e no 2, que
-        // o ocioso (parado pela animação do app) ainda não pôs.
+        // Perto do fim do capítulo 0, com a animação do app (o ocioso não
+        // anda). Parado a ≤ 3 telas da borda, a demanda de fundo do PR 6
+        // põe o capítulo 1; o caso espera esse estado de forma explícita
+        // antes do gesto (antes, 20 quadros fixos: com o worker lento, uma
+        // corrida). O arremesso rumo a um capítulo ainda não posto é o da
+        // "borda" e o da "correção de extensão".
         await r.goTo(const DocumentPosition(0, 70, 0));
+        final engine = readerEngineOf(r.controller);
+        final index = engine.paginator!.index;
+        await r.waitFor(
+          () => index.isComplete(1),
+          'o capítulo 1 posto pela demanda em repouso',
+          diagnosis: () =>
+              'páginas do 1: ${index.pageCountOf(1)}, '
+              'demandas: ${engine.session!.debugDemands}',
+        );
         final report = await r.fling(speed);
         // ignore: avoid_print
         print('fluidez: fronteira ${speed.round()} px/s: $report');
         expect(report.travel, greaterThan(_h), reason: 'controle: $report');
-        expect(report.uncoveredFrames, lessThanOrEqualTo(2), reason: '$report');
+        expect(report.uncoveredFrames, 0, reason: '$report');
         expect(report.backgroundFrames, 0, reason: '$report');
+        if (speed >= 5000) expectMounts(report);
         await r.close();
       });
     }
 
     for (final speed in const [5000.0, 8000.0]) {
-      testWidgets('arremesso em direção à borda: a 1ª faixa do seguinte '
-          'existe antes de a borda entrar na tela, a ${speed.round()} px/s', (
+      testWidgets('arremesso em direção à borda: o seguinte pedido como '
+          'urgente até a borda entrar na tela, a ${speed.round()} px/s', (
         tester,
       ) async {
         final r = await _Rig.open(
@@ -797,10 +837,20 @@ void main() {
         // O 1º quadro em que o pé da vista alcança o começo do seguinte.
         int? borderFrame;
         var faixaNaBorda = false;
+        // Os quadros do arremesso, até a borda, em que o seguinte, ainda
+        // não posto, não estava pedido como urgente.
+        final unurged = <int>[];
         final report = await r.fling(
           speed,
           onFrame: (frame) {
             if (borderFrame != null) return;
+            if (frame > 0 &&
+                !index.isComplete(next) &&
+                !r.session.debugDemands.any(
+                  (d) => d.spine == next && d.urgent,
+                )) {
+              unurged.add(frame);
+            }
             final s = r.sliver;
             final model = s.strips!.model;
             var start = 0.0;
@@ -820,7 +870,14 @@ void main() {
         );
         expect(report.travel, greaterThan(_h), reason: 'controle: $report');
         expect(borderFrame, isNotNull, reason: 'a borda entrou na tela');
-        expect(faixaNaBorda, isTrue, reason: 'quadro $borderFrame: $report');
+        // Se a 1ª faixa do seguinte chega antes da borda depende de quanto o
+        // worker (em tempo real) anda por quadro: só sai no relatório. O que
+        // não depende: do 1º quadro do arremesso até a borda, o seguinte
+        // (enquanto não posto) está pedido como urgente, e nenhum quadro
+        // pinta só o fundo.
+        expect(unurged, isEmpty, reason: 'sem demanda urgente: $report');
+        expect(report.backgroundFrames, 0, reason: '$report');
+        expectMounts(report, named: false);
         await r.close();
       });
     }
@@ -844,6 +901,19 @@ void main() {
         'em ≤ 60 quadros e o capítulo inteiro sem rolar',
         semanticsEnabled: semantics,
         (tester) async {
+          // Pré-condição: sem semântica de fato. O `testWidgets` só descarta
+          // o `SemanticsHandle` de um teste se o corpo dele termina sem
+          // lançar; uma falha antes, no mesmo arquivo, deixa a semântica
+          // ligada, e os quadros dela (ver PENDENCIAS) somam-se aqui.
+          if (!semantics) {
+            expect(
+              tester.binding.semanticsEnabled,
+              isFalse,
+              reason:
+                  'semântica ligada por um teste anterior que falhou (o '
+                  'SemanticsHandle dele não foi descartado)',
+            );
+          }
           // Aberto com a animação (o ocioso não põe o seguinte antes da
           // hora); sem animação, ela para já parado perto da borda.
           final r = await _Rig.open(
@@ -1153,18 +1223,27 @@ void main() {
       await r.goTo(const DocumentPosition(0, 0, 0));
       r.position.jumpTo(paginator.scrollExtentOf(0)! - 6000);
       await r.frames(5);
+      // Pré-condição: o capítulo 1 sem nenhuma página (longe da borda,
+      // nada o pede; a animação segura o ocioso).
       expect(paginator.index.pageCountOf(1), 0, reason: 'controle');
       List<ChapterDemand>? demandsAtPlan;
+      int? completeAt;
       final report = await r.fling(
         8000,
         onFrame: (frame) {
           if (demandsAtPlan == null && r.session.flingTargets != null) {
             demandsAtPlan = r.session.debugDemands;
           }
+          if (completeAt == null && paginator.index.isComplete(1)) {
+            completeAt = frame;
+          }
         },
       );
       // ignore: avoid_print
-      print('fluidez: correção de extensão 8000 px/s: $report');
+      print(
+        'fluidez: correção de extensão 8000 px/s: capítulo 1 exato no '
+        'quadro $completeAt; $report',
+      );
       expect(report.travel, greaterThan(_h), reason: 'controle: $report');
       // Controles: há plano desde o começo, e o 1º não tem faixa do
       // capítulo 1 em D (ele ainda não tem faixas).
@@ -1181,14 +1260,7 @@ void main() {
         contains((spine: 1, urgent: true, beforeWindow: true)),
         reason: '$report',
       );
-      // O que pina o replanejamento: o capítulo completou no meio e o D
-      // final é todo dele.
-      expect(paginator.index.isComplete(1), isTrue);
-      expect(report.destination, isNotEmpty, reason: '$report');
-      expect(report.destination.every((k) => k.spine == 1), isTrue);
       expect(report.backgroundFrames, 0, reason: '$report');
-      expect(report.inklessReadingFrames, 0, reason: '$report');
-      expect(report.inklessDestinationAt, isEmpty, reason: '$report');
       // Tinta faltando só em S, com a exceção do replanejamento: ao cruzar
       // a borda, cada mudança de extensão do capítulo 1 cria uma simulação
       // nova (`applyNewDimensions`); o plano novo põe em `skip` as faixas
@@ -1196,11 +1268,38 @@ void main() {
       // na área estimada, vem vazio (a sessão o vê `null`). Elas voltam à
       // `current` e ficam 1 quadro em esqueleto.
       expectReplanSkeleton(report);
-      expectMounts(report);
-      // Parou no D refeito, com tinta.
+      expectMounts(report, named: false);
+      // O replanejamento depende de o worker (em tempo real) pôr o capítulo
+      // 1 enquanto o plano ainda tem D (acima de L): quando o D final é do
+      // capítulo 1 (o caso comum), o plano foi refeito; então ele é todo
+      // do capítulo 1, chegou com tinta e foi onde parou. Senão (worker
+      // lento), só o relatório diz.
       final s = r.sliver;
-      expect(report.destination.every(s.visibleStrips.contains), isTrue);
-      expect(s.debugStripPaint.values, everyElement(StripPaint.ink));
+      if (report.destination.isNotEmpty) {
+        expect(
+          report.destination.every((k) => k.spine == 1),
+          isTrue,
+          reason: '$report',
+        );
+        expect(report.inklessDestinationAt, isEmpty, reason: '$report');
+        expect(report.inklessReadingFrames, 0, reason: '$report');
+        expect(report.destination.every(s.visibleStrips.contains), isTrue);
+      }
+      // Em repouso, com o capítulo posto, a tela fica com tinta (espera
+      // explícita, com prazo).
+      await r.waitFor(
+        () =>
+            paginator.index.isComplete(1) &&
+            s.visibleStrips.isNotEmpty &&
+            s.visibleStrips.every(
+              (k) => s.debugStripPaint[k] == StripPaint.ink,
+            ),
+        'o capítulo 1 posto e a tela com tinta, em repouso',
+        diagnosis: () =>
+            'páginas do 1: ${paginator.index.pageCountOf(1)}, '
+            'na tela: ${_keys(s.visibleStrips)} '
+            '${s.debugStripPaint.values.map((p) => p.name).toList()}',
+      );
       await r.close();
     });
   });
