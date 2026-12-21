@@ -8,6 +8,7 @@
 ### Changed
 
 * Scroll mode shows placeholder bars at the real line positions while a strip's text is being prepared (generic bars over chapters not laid out yet), instead of the plain background.
+* During a long fling in scroll mode, the strips where it will stop are prepared first and the ones passing too fast to read are skipped (at 8,000 px/s: 8 → 5 strips prepared).
 
 ### Fixed
 

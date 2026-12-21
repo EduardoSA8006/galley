@@ -2439,6 +2439,31 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
   com o item acima se a medição de bateria mostrar custo.
 
+- **Meta 6 (CPU), PR 7** (2026-12-21; `fluidez/fling --iterations 2 --timing`,
+  perfil, governador `performance`, 5 processos por lado intercalados,
+  "longo 8.000 px/s", medianas; saídas em `.superpowers/fluidez/pr7/cpu-*`):
+
+  | | main | PR 2 | PR 7 |
+  |---|---:|---:|---:|
+  | fatias-ms | 4,58 | 7,61 | 6,88 |
+  | fatias + build-ms | 32,08 | 40,13 | 42,40 |
+  | raster-ms | 98,29 | 155,06 | 130,74 |
+  | processo-ms | 1.880 | 1.970 | 1.970 |
+  | maior-fatia-ms | 1,90 | 1,07 | 2,63 |
+  | montadas | 10 | 8 | 5 |
+  | desperdiçadas | 1 | 2 | 2 |
+  | nunca-pintadas | 7 | 0 | 6 |
+
+  Obrigatória: fatias-ms PR 7 < PR 2 (6,88 < 7,61, passa) e processo-ms
+  PR 7 ≤ PR 2 (1.970 = 1.970, passa, empate de 1 mediana). Do usuário:
+  processo-ms PR 7 < `main` **falha** (1.970 contra 1.880, +4,8%); a `main`
+  tem `nunca-pintadas` 7 (não pinta o que pula), então o número não é
+  comparável: decisão do usuário. Em `main`, fatias-ms é menor porque ela
+  monta 10 faixas e deixa 7 sem tinta.
+- Fora do escopo do PR 7: um só shaping por parágrafo (R4/E8), soltar os
+  parágrafos depois do `Picture` (E9), shaping em isolates (#30604) e
+  indicador de posição (E13).
+
 ### 1ª página cedo (D4)
 
 Investigação do PR 5 (2026-12-18). Teste:
