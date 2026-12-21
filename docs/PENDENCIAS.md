@@ -2527,6 +2527,15 @@ fronteira vale para capítulos até ~15.000 palavras.
   Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
   vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
   aparecer uma imagem ou fonte que derrube o worker.
+- **Tetos de conteúdo do worker (A4), calibração no `wide`:** em 2026-12-21,
+  `cd benchmark && dart run tool/content_limits.dart` mediu os 300 livros
+  (4.064 itens do spine). Maior tamanho declarado: 693.439 bytes; maior
+  árvore: 42.885 nós; maior tempo de capítulo no `ChapterWorkerCore`:
+  228 ms (1,3% do prazo do vigia). Os três máximos são do mesmo capítulo
+  (pg71280, item 88). Nenhum item passou dos tetos (64 MiB e 4.000.000), e
+  o maior ×8 cabe nos dois (5,5 MB e 343.080 nós). O corpus é só de texto
+  do Project Gutenberg: refazer a conta se entrar no corpus um livro com
+  capítulo gigante (dicionário, código em um arquivo só).
 
 ## Eventos novos do leitor (0.3.0)
 
