@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
+import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
@@ -12,20 +15,23 @@ import 'chapter_source_contract.dart';
 import 'support/manual_supervisor_clock.dart';
 
 void main() {
-  chapterSourceContract(
-    (book, {required preferences, required environment}) =>
-        InProcessChapterSource.start(
-          book,
-          preferences: preferences,
-          environment: environment,
-          // Sem espera entre recriações: o contrato provoca 5 quedas sem
-          // culpado; as esperas reais são do teste do vigia.
-          respawnWaits: kNoRespawnWaits,
-        ),
-    (source, duringRequest) => (source as InProcessChapterSource).crashForTest(
-      duringRequest: duringRequest,
-    ),
-  );
+  // No `group`: o `setUp`/`tearDown` do contrato não vale para os outros
+  // testes do arquivo.
+  group('contrato', () {
+    chapterSourceContract(
+      (book, {required preferences, required environment}) =>
+          InProcessChapterSource.start(
+            book,
+            preferences: preferences,
+            environment: environment,
+            // Sem espera entre recriações: o contrato provoca 5 quedas sem
+            // culpado; as esperas reais são do teste do vigia.
+            respawnWaits: kNoRespawnWaits,
+          ),
+      (source, duringRequest) => (source as InProcessChapterSource)
+          .crashForTest(duringRequest: duringRequest),
+    );
+  });
 
   test('timings: o capítulo informa o tempo de cálculo', () async {
     final book = await readerBook();
@@ -71,17 +77,18 @@ void main() {
     final sub = source.diagnostics.listen((d) => codes.add(d.code));
     source.hangForTest();
     var done = false;
-    final f = source.chapter(1)..then((_) => done = true);
+    final f = source.chapter(1);
+    unawaited(f.then((_) => done = true, onError: (Object _) => false));
     // Travado: sem o prazo, não responde.
     await clock.advanceAsync(const Duration(milliseconds: 999));
     expect(done, isFalse);
     expect(codes, isNot(contains(DiagnosticCodes.readerWorkerTimedOut)));
     await clock.advanceAsync(const Duration(milliseconds: 1));
-    expect(await f, isNotNull);
+    expect(await f, isA<ChapterInput>());
     expect(codes, contains(DiagnosticCodes.readerWorkerTimedOut));
     expect(codes, contains(DiagnosticCodes.readerWorkerRestarted));
     // A trava vale um pedido só: o seguinte responde sem o prazo andar.
-    expect(await source.chapter(0), isNotNull);
+    expect(await source.chapter(0), isA<ChapterInput>());
     expect(
       codes.where((c) => c == DiagnosticCodes.readerWorkerTimedOut),
       hasLength(1),
