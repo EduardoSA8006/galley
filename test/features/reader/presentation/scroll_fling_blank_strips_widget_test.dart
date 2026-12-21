@@ -253,6 +253,10 @@ final class _Rig {
     final c = (controller ?? GalleyController())
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     final rig = _Rig._(tester, c, frame, placeholders);
+    // Uma asserção que falha antes do [close] não deixa o controller vivo:
+    // o agendador dele seguiria no teste seguinte, e o Timer dele apareceria
+    // pendente no fim de outro teste (rodada 2 da Task 7.3).
+    addTearDown(rig.close);
     await tester.pumpWidget(rig.tree(spin: !idle));
     unawaited(c.open(book));
     for (var i = 0; i < 800 && c.value.status is! ReaderReady; i++) {
@@ -565,7 +569,13 @@ final class _Rig {
       listEquals(a.tail, b.tail) &&
       setEquals(a.flying, b.flying);
 
+  bool _closed = false;
+
+  /// Desmonta o leitor e descarta o controller (uma vez só; também no
+  /// `tearDown`, se o teste falhou antes).
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     await tester.pump(const Duration(seconds: 1));
