@@ -33,6 +33,8 @@ import 'package:galley/src/features/reader/presentation/galley_controller.dart'
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart'
     show ParagraphSpec;
+import 'package:galley/src/features/reader/domain/chapter_demand.dart'
+    show ChapterDemand;
 import 'package:galley/src/features/reader/domain/scroll_window.dart'
     show readingSpeedFor;
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
@@ -102,6 +104,31 @@ final class _Report {
   /// As faixas desses quadros.
   final Set<PageKey> inklessOutsideFlying = {};
 
+  /// Cada faixa visível sem tinta fora de S do plano do quadro.
+  final List<_Inkless> inklessOutside = [];
+
+  /// Faixas cujo builder começou num quadro em que estavam no S do plano
+  /// do quadro (spec D6: S nunca montada enquanto o plano vale).
+  final Set<PageKey> builtInFlying = {};
+
+  /// As faixas na tela no quadro 0 (antes do 1º quadro do arremesso).
+  Set<PageKey> visibleAtStart = const {};
+
+  /// Por faixa montada no arremesso, o porquê: `D`, `T` (de algum plano),
+  /// `visível` (esteve na tela), `atrás` (a vizinha antes da 1ª faixa na
+  /// tela no quadro 0, a "1 atrás" da janela) ou `frente` (as 2 depois da
+  /// última que esteve na tela: abaixo de L o plano fica com D e T vazios
+  /// e a janela da D2 à frente volta, só fora de S); `?` se nenhum.
+  final Map<PageKey, String> builtAs = {};
+
+  Iterable<PageKey> builtAsWhat(String what) => [
+    for (final MapEntry(:key, :value) in builtAs.entries)
+      if (value == what) key,
+  ];
+
+  /// Quadros em que uma faixa visível já pintada perdeu a tinta.
+  final List<int> lostInkAt = [];
+
   /// Quadros com alguma faixa de D visível sem tinta. D é o do último
   /// plano com D (abaixo de L o plano segue, com D e T vazios).
   final List<int> inklessDestinationAt = [];
@@ -156,7 +183,11 @@ final class _Report {
       'montadas-max=$maxMounted montadas=$built desperdicadas=$wasted '
       'atrasos=${latencies.join(',')} '
       'sem-tinta-fora-de-S-em=${inklessOutsideFlyingAt.join(',')} '
-      'D-sem-tinta-em=${inklessDestinationAt.join(',')}';
+      'D-sem-tinta-em=${inklessDestinationAt.join(',')} '
+      'perdeu-tinta-em=${lostInkAt.join(',')} '
+      'fora-de-S=[${inklessOutside.join('; ')}] '
+      'montadas-em-S=${_keys(builtInFlying)} '
+      'montadas-por=[${[for (final MapEntry(:key, :value) in builtAs.entries) '${_key(key)}:$value'].join(' ')}]';
 }
 
 final class _Rig {
@@ -307,11 +338,26 @@ final class _Rig {
     final seen = <PageKey, int>{};
     final painted = <PageKey>{};
     final latencyOf = <PageKey, int>{};
+    // Por faixa, o 1º quadro em que esteve na tela fora do S do plano do
+    // quadro (em S, o esqueleto é de propósito).
+    final exposed = <PageKey, int>{};
     final start = position.pixels;
     var last = start;
     final frameSeconds = frame.inMicroseconds / 1e6;
     final reading = readingSpeedFor(_h);
     engine.pages!.debugBuiltKeys.clear();
+    final builtSeen = <PageKey>{};
+
+    // Os builders novos desde a última olhada, contra o S do plano de
+    // agora (no quadro e logo depois de cada ação, que pode trocar o plano
+    // fora de quadro: o `pointer down` solta o plano já).
+    void syncBuilt(FlingTargets? plan) {
+      for (final k in engine.pages!.debugBuiltKeys) {
+        if (builtSeen.add(k) && (plan?.flying.contains(k) ?? false)) {
+          report.builtInFlying.add(k);
+        }
+      }
+    }
 
     // O que o sliver pintou no último quadro (o `paint` dele), não o que a
     // loja tem: tinta, esqueleto ou só o fundo, por faixa e na área sem
@@ -323,6 +369,9 @@ final class _Rig {
       );
       // O plano do quadro (D guardado no 1º que tiver plano).
       final plan = session.flingTargets;
+      // O S dos planos até o quadro anterior.
+      final flyingBefore = Set.of(report.flying);
+      syncBuilt(plan);
       if (plan != null) {
         if (report.firstPlan == null) {
           report
@@ -369,15 +418,31 @@ final class _Rig {
           seen[k] = report.frames;
           if (report.frames > 0) report.newStrips++;
         }
+        if (!(plan?.flying.contains(k) ?? false)) {
+          exposed.putIfAbsent(k, () => report.frames);
+        }
         if (kind == StripPaint.ink) {
           if (painted.add(k) && seen[k]! > 0) {
-            latencyOf[k] = report.frames - seen[k]!;
+            latencyOf[k] = report.frames - (exposed[k] ?? report.frames);
           }
         } else {
           blank += part;
+          if (painted.contains(k)) report.lostInkAt.add(report.frames);
           if (!(plan?.flying.contains(k) ?? false)) {
             outsideFlying = true;
             report.inklessOutsideFlying.add(k);
+            report.inklessOutside.add(
+              _Inkless(
+                frame: report.frames,
+                key: k,
+                paint: kind,
+                paintedBefore: painted.contains(k),
+                flyingBefore: flyingBefore.contains(k),
+                snapshot: engine.pages!.snapshotOf(k) != null,
+                plan: plan,
+                velocity: velocity,
+              ),
+            );
           }
           if (report.destination.contains(k)) destinationInkless = true;
         }
@@ -401,6 +466,7 @@ final class _Rig {
       report.maxBlankPx = math.max(report.maxBlankPx, blank + uncovered);
     }
 
+    report.visibleAtStart = sliver.visibleStrips.toSet();
     await drag(speed);
     observe();
     var still = 0;
@@ -409,28 +475,89 @@ final class _Rig {
       report.frames++;
       observe();
       if (!position.isScrollingNotifier.value && still++ >= after) break;
-      await act?.call(report.frames);
+      if (act != null) {
+        await act(report.frames);
+        syncBuilt(session.flingTargets);
+      }
     }
-    // Faixas novas que nunca chegaram a ser pintadas na tela; as de S,
-    // à parte.
+    // Faixas novas que nunca chegaram a ser pintadas na tela: as que
+    // estiveram na tela fora de S, e à parte as que só passaram em S.
     final unpainted = [
       for (final k in seen.keys)
         if (seen[k]! > 0 && !painted.contains(k)) k,
     ];
     report
-      ..neverPainted = unpainted.where((k) => !report.flying.contains(k)).length
-      ..neverPaintedFlying = unpainted.where(report.flying.contains).length
+      ..neverPainted = unpainted.where(exposed.containsKey).length
+      ..neverPaintedFlying = unpainted
+          .where((k) => !exposed.containsKey(k))
+          .length
       ..travel = position.pixels - start
       ..built = engine.pages!.debugBuiltKeys.length
       ..wasted = [
         for (final k in engine.pages!.debugBuiltKeys)
           if (!seen.containsKey(k)) k,
       ].length;
-    report.latencies.addAll([
-      for (final MapEntry(:key, :value) in latencyOf.entries)
-        if (!report.flying.contains(key)) value,
-    ]);
+    report.latencies.addAll(latencyOf.values);
+    // O porquê de cada faixa montada.
+    final plans = report.plans;
+    final behind = _before(report.visibleAtStart);
+    final ahead = _after(seen.keys, 2);
+    for (final k in engine.pages!.debugBuiltKeys) {
+      report.builtAs[k] = plans.any((p) => p.destination.contains(k))
+          ? 'D'
+          : plans.any((p) => p.tail.contains(k))
+          ? 'T'
+          : seen.containsKey(k)
+          ? 'visível'
+          : k == behind
+          ? 'atrás'
+          : ahead.contains(k)
+          ? 'frente'
+          : '?';
+    }
     return report;
+  }
+
+  /// A faixa antes da 1ª de [visible] na ordem do livro.
+  PageKey? _before(Set<PageKey> visible) {
+    if (visible.isEmpty) return null;
+    final first = visible.reduce(
+      (a, b) => a.spine < b.spine || (a.spine == b.spine && a.local < b.local)
+          ? a
+          : b,
+    );
+    if (first.local > 0) {
+      return PageKey(first.spine, first.local - 1, first.generation);
+    }
+    if (first.spine == 0) return null;
+    final index = readerEngineOf(controller).paginator!.index;
+    final count = index.pageCountOf(first.spine - 1);
+    if (count == 0) return null;
+    return PageKey(first.spine - 1, count - 1, first.generation);
+  }
+
+  /// As [n] faixas depois da última de [keys] na ordem do livro.
+  List<PageKey> _after(Iterable<PageKey> keys, int n) {
+    if (keys.isEmpty) return const [];
+    var k = keys.reduce(
+      (a, b) => a.spine > b.spine || (a.spine == b.spine && a.local > b.local)
+          ? a
+          : b,
+    );
+    final index = readerEngineOf(controller).paginator!.index;
+    final out = <PageKey>[];
+    while (out.length < n) {
+      if (k.local + 1 < index.pageCountOf(k.spine)) {
+        k = PageKey(k.spine, k.local + 1, k.generation);
+      } else if (k.spine + 1 < index.chapterCount &&
+          index.pageCountOf(k.spine + 1) > 0) {
+        k = PageKey(k.spine + 1, 0, k.generation);
+      } else {
+        break;
+      }
+      out.add(k);
+    }
+    return out;
   }
 
   static bool _samePlan(FlingTargets a, FlingTargets b) =>
@@ -467,6 +594,38 @@ void main() {
     return r;
   }
 
+  /// I1 e I2 (revisão da 7.3), em todo caso com plano: nenhum builder
+  /// começou com a faixa no S do plano de então; nenhuma faixa na tela
+  /// perdeu a tinta; e toda faixa montada tem nome (D, T, visível, atrás
+  /// ou frente; ver [_Report.builtAs]).
+  void expectMounts(_Report report) {
+    expect(report.builtInFlying, isEmpty, reason: 'montada em S: $report');
+    expect(report.lostInkAt, isEmpty, reason: 'perdeu a tinta: $report');
+    expect(report.builtAsWhat('?'), isEmpty, reason: 'montada sem nome');
+  }
+
+  /// Replanejamento (re-arremesso, correção de extensão): o `classifyFling`
+  /// põe em `skip` as faixas na tela no início da simulação nova (supõe que
+  /// já estão montadas), e as do S do plano anterior voltam à `current`.
+  /// Ficam em esqueleto até a montagem do zero terminar. A exceção à regra
+  /// "tinta faltando só em S": só faixas que estavam em S antes, nunca
+  /// pintadas (não é tinta perdida), em ≤ 2 quadros cada.
+  void expectReplanSkeleton(_Report report) {
+    for (final e in report.inklessOutside) {
+      expect(e.flyingBefore, isTrue, reason: '$e; $report');
+      expect(e.paintedBefore, isFalse, reason: '$e; $report');
+    }
+    final perKey = <PageKey, int>{};
+    for (final e in report.inklessOutside) {
+      perKey[e.key] = (perKey[e.key] ?? 0) + 1;
+    }
+    expect(
+      perKey.values,
+      everyElement(lessThanOrEqualTo(2)),
+      reason: '$report',
+    );
+  }
+
   /// PR 7 (spec D6): acima de L o arremesso tem plano; as faixas de S
   /// passam em esqueleto de propósito. Nenhum quadro só com o fundo, nenhum
   /// quadro sem tinta à velocidade de leitura, tinta faltando só em S do
@@ -480,6 +639,14 @@ void main() {
     expect(report.inklessOutsideFlyingAt, isEmpty, reason: '$report');
     expect(report.inklessDestinationAt, isEmpty, reason: '$report');
     expect(report.neverPainted, 0, reason: '$report');
+    expectMounts(report);
+    // Com um plano só (sem toque nem replanejamento), nenhuma faixa de S
+    // foi montada em momento nenhum.
+    expect(
+      report.builtAs.keys.toSet().intersection(report.flying),
+      isEmpty,
+      reason: '$report',
+    );
   }
 
   /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s.
@@ -514,15 +681,29 @@ void main() {
     } else {
       expectPlanned(report);
     }
-    if (speed >= 8000) {
-      // Monta D e T (do 1º quadro com plano) e quase nada além (com o PR 2
-      // eram ~14).
+    if (speed >= 5000) {
+      // Monta só D e T (do 1º quadro com plano) e as até 2 à frente do fim
+      // (abaixo de L o plano fica com D e T vazios e a janela da D2 volta,
+      // fora de S). Com o PR 2, a 8.000, eram ~14 montadas.
       final plan = report.firstPlan!;
       expect(
-        report.built,
-        lessThanOrEqualTo(plan.destination.length + plan.tail.length + 2),
+        report.builtAsWhat('D').toSet(),
+        plan.destination.toSet(),
         reason: '$report',
       );
+      expect(
+        report.builtAsWhat('T').toSet(),
+        plan.tail.toSet(),
+        reason: '$report',
+      );
+      expect(
+        report.builtAs.values.toSet().difference({'D', 'T', 'frente'}),
+        isEmpty,
+        reason: '$report',
+      );
+    }
+    if (speed >= 8000) {
+      final plan = report.firstPlan!;
       // Parou em D, que chegou com tinta.
       final s = r.sliver;
       expect(plan.destination.every(s.visibleStrips.contains), isTrue);
@@ -869,12 +1050,18 @@ void main() {
       expect(report.skeletonFrames, greaterThan(0), reason: '$report');
       expect(report.backgroundFrames, 0, reason: '$report');
       expect(report.uncoveredFrames, 0, reason: '$report');
-      // Sem plano, a visível sem tinta só no 1º quadro depois do toque.
+      // Antes do toque, nada sem tinta fora de S; sem plano, a visível (do
+      // S de antes) sem tinta só no 1º quadro depois do toque.
       expect(
         report.inklessOutsideFlyingAt,
-        everyElement(lessThan(tapAt! + 2)),
+        everyElement(tapAt! + 1),
         reason: '$report',
       );
+      for (final e in report.inklessOutside) {
+        expect(e.flyingBefore, isTrue, reason: '$e');
+        expect(e.paintedBefore, isFalse, reason: '$e');
+      }
+      expectMounts(report);
       expect(r.session.flingTargets, isNull);
       expect(r.sliver.debugStripPaint.values, everyElement(StripPaint.ink));
       await r.close();
@@ -918,9 +1105,10 @@ void main() {
       expect(report.destination, second!.destination);
       expect(report.backgroundFrames, 0, reason: '$report');
       expect(report.inklessReadingFrames, 0, reason: '$report');
-      // A faixa do S do 1º plano ainda na tela não entra no S do 2º: é
-      // montada depois do D novo e fica em esqueleto até 2 quadros depois
-      // do gesto (ainda acima da velocidade de leitura).
+      // A faixa do S do 1º plano ainda na tela não entra no S do 2º
+      // (`skip` do `classifyFling`); volta à `current` desde o `pointer
+      // down` e fica em esqueleto até 2 quadros depois do gesto, ainda
+      // acima da velocidade de leitura (ver PENDENCIAS).
       expect(
         report.inklessOutsideFlyingAt,
         everyElement(inInclusiveRange(againAt! + 1, againAt! + 2)),
@@ -931,6 +1119,8 @@ void main() {
         isEmpty,
         reason: '$report',
       );
+      expectReplanSkeleton(report);
+      expectMounts(report);
       expect(report.inklessDestinationAt, isEmpty, reason: '$report');
       // Parou no D do 2º, com tinta.
       final s = r.sliver;
@@ -954,26 +1144,49 @@ void main() {
       r.position.jumpTo(paginator.scrollExtentOf(0)! - 6000);
       await r.frames(5);
       expect(paginator.index.pageCountOf(1), 0, reason: 'controle');
-      final report = await r.fling(8000);
+      List<ChapterDemand>? demandsAtPlan;
+      final report = await r.fling(
+        8000,
+        onFrame: (frame) {
+          if (demandsAtPlan == null && r.session.flingTargets != null) {
+            demandsAtPlan = r.session.debugDemands;
+          }
+        },
+      );
       // ignore: avoid_print
       print('fluidez: correção de extensão 8000 px/s: $report');
       expect(report.travel, greaterThan(_h), reason: 'controle: $report');
-      // O 1º plano mira o capítulo 1 ainda estimado: nenhuma faixa dele em
-      // D (D vazio, ou só do capítulo 0).
+      // Controles: há plano desde o começo, e o 1º não tem faixa do
+      // capítulo 1 em D (ele ainda não tem faixas).
       expect(report.firstPlan, isNotNull);
       expect(
         report.firstPlan!.destination.any((k) => k.spine == 1),
         isFalse,
         reason: '$report',
       );
-      // O capítulo completou no meio: o plano foi refeito, com D nele.
+      // Spec D5: o destino no capítulo estimado é pedido como urgente,
+      // antes da janela, já no quadro do 1º plano.
+      expect(
+        demandsAtPlan,
+        contains((spine: 1, urgent: true, beforeWindow: true)),
+        reason: '$report',
+      );
+      // O que pina o replanejamento: o capítulo completou no meio e o D
+      // final é todo dele.
       expect(paginator.index.isComplete(1), isTrue);
-      expect(report.plans.length, greaterThan(1), reason: '$report');
       expect(report.destination, isNotEmpty, reason: '$report');
       expect(report.destination.every((k) => k.spine == 1), isTrue);
       expect(report.backgroundFrames, 0, reason: '$report');
       expect(report.inklessReadingFrames, 0, reason: '$report');
       expect(report.inklessDestinationAt, isEmpty, reason: '$report');
+      // Tinta faltando só em S, com a exceção do replanejamento: ao cruzar
+      // a borda, cada mudança de extensão do capítulo 1 cria uma simulação
+      // nova (`applyNewDimensions`); o plano novo põe em `skip` as faixas
+      // na tela (as últimas do capítulo 0, do S de antes) e, com D, T e S
+      // na área estimada, vem vazio (a sessão o vê `null`). Elas voltam à
+      // `current` e ficam 1 quadro em esqueleto.
+      expectReplanSkeleton(report);
+      expectMounts(report);
       // Parou no D refeito, com tinta.
       final s = r.sliver;
       expect(report.destination.every(s.visibleStrips.contains), isTrue);
@@ -986,7 +1199,8 @@ void main() {
   // era descartada porque o relatório da rolagem já tinha trocado o foco.
   group('livelock (PR 1)', () {
     // Desde o PR 7, as faixas de S (voando) ficam em esqueleto de
-    // propósito: nunca pintadas e fora dos atrasos.
+    // propósito: os atrasos e as nunca pintadas contam só desde que a
+    // faixa esteve na tela fora do S do plano do quadro.
     testWidgets('capítulo longo a 8.000 px/s: nenhuma faixa fora de S nunca '
         'pintada, pior atraso ≤ 4 quadros', (tester) async {
       final r = await _Rig.open(
@@ -1004,9 +1218,56 @@ void main() {
       expect(report.travel, greaterThan(_h), reason: 'controle: $report');
       expect(report.neverPainted, 0, reason: '$report');
       expect(report.worstLatency, lessThanOrEqualTo(4), reason: '$report');
+      expectMounts(report);
+      expect(
+        report.builtAs.keys.toSet().intersection(report.flying),
+        isEmpty,
+        reason: '$report',
+      );
       await r.close();
     });
   });
+}
+
+String _key(PageKey k) => '${k.spine}.${k.local}';
+
+String _keys(Iterable<PageKey> ks) => '[${ks.map(_key).join(' ')}]';
+
+/// Uma faixa visível sem tinta fora do S do plano do quadro.
+final class _Inkless {
+  _Inkless({
+    required this.frame,
+    required this.key,
+    required this.paint,
+    required this.paintedBefore,
+    required this.flyingBefore,
+    required this.snapshot,
+    required this.plan,
+    required this.velocity,
+  });
+
+  final int frame;
+  final PageKey key;
+  final StripPaint paint;
+
+  /// Já tinha sido pintada com tinta num quadro anterior (perdeu a tinta).
+  final bool paintedBefore;
+
+  /// Estava no S de algum plano até o quadro anterior: saiu de S num
+  /// replanejamento (re-arremesso, correção de extensão ou toque).
+  final bool flyingBefore;
+
+  final bool snapshot;
+  final FlingTargets? plan;
+  final double velocity;
+
+  @override
+  String toString() =>
+      'q$frame ${_key(key)} ${paint.name} pintada-antes=$paintedBefore '
+      'S-antes=$flyingBefore snapshot=$snapshot '
+      'plano=${plan == null ? 'nulo' : 'D${_keys(plan!.destination)} '
+                'T${_keys(plan!.tail)} S${_keys(plan!.flying)}'} '
+      'v=${velocity.round()}';
 }
 
 /// A fábrica de pintura de produção, [factor] vezes mais cara: monta o

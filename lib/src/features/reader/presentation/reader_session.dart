@@ -761,7 +761,11 @@ final class ReaderSession {
   }
 
   /// Rolagem: o plano do arremesso em curso ([focusScroll],
-  /// [updateScrollWindow]), ou `null` sem arremesso (testes).
+  /// [updateScrollWindow]), ou `null` sem arremesso (testes). Também é
+  /// `null` com o plano vazio: D, T e S sem nenhuma faixa (da geração
+  /// atual), como quando o trajeto inteiro está na área estimada de um
+  /// capítulo ainda não posto. A vista segue com o plano dela (a demanda
+  /// urgente do destino continua).
   @visibleForTesting
   FlingTargets? get flingTargets => _fling;
 

@@ -2369,6 +2369,14 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   worker resiliente (capítulo indisponível) que um capítulo cujo worker
   falha ou trava não fica pedido como urgente, repetindo o trabalho a cada
   quadro.
+- Re-arremesso: faixas visíveis ainda sem tinta (melhoria opcional, achado
+  da Task 7.3). O `classifyFling` põe as faixas da tela no início do
+  arremesso em `skip`, supondo que já estão montadas. Num re-arremesso
+  isso é falso: a faixa do S do 1º plano ainda na tela não entra no S do
+  2º, volta à `current` desde o `pointer down` e fica 2 quadros em
+  esqueleto (acima de L) até a montagem do zero terminar; no harness,
+  `desperdicadas=4`. Melhoria: classificar as visíveis sem snapshot pela
+  velocidade e pô-las em S quando passam rápido, poupando esses builds.
 - Fronteira de capítulo a 5.000–8.000 px/s ainda com 2–4 quadros de faixa
   vazia (PR 2: 5 de 92 e 10 de 130 nas medianas, antes 15 e 30): PR 6.
   **Task 6.2** (harness, `GALLEY_FLUIDEZ=1`, uma rodada): a 5.000 px/s,
