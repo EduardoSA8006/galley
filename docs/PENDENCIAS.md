@@ -2006,6 +2006,22 @@ Annotation, `@experimental`) feitos.
   meta 2 da spec (fronteira de capítulo: ≤ 2 quadros sem faixa, 0 com
   *fundo*) vale só para capítulos curtos (até ~15.000 palavras). As faixas
   parciais vão com a montagem especulativa da 0.3.0, que terá spec própria.
+- **Arremesso rumo à borda de um capítulo longo (medido no fechamento do
+  PR 6, 2026-12-21):** o bench `fluidez/fling` com a borda medida de fato
+  mostra, antes e depois do PR 6, até 124 quadros sem faixa e uma tela
+  inteira vazia (720 px) num arremesso que chega ao seguinte de 60.000
+  palavras: ele leva ~2,5 s para ser posto e o horizonte urgente é
+  |v|·0,7 s. Limite do desenho; resolve com as faixas parciais da 0.3.0.
+  Parado perto da borda, o seguinte é posto em ~3 s (antes: nunca).
+- **Pouso do `goTo` sobrescreve a rolagem do usuário (pré-existente):** o
+  `goTo` termina antes de a vista pousar (o pouso espera o conteúdo da
+  faixa por alguns quadros); uma rolagem nesse intervalo é desfeita pelo
+  pouso. "O usuário vence" só vale com o pedido ainda pendente na sessão.
+  Era o que fazia o bench da fronteira medir o começo do capítulo.
+- **Anterior inteiro na fila urgente (pré-existente):** na rolagem, com a
+  leitura no começo de um capítulo, `kPriorityPagesBehind` põe primeiro o
+  capítulo anterior inteiro (~3 s num longo). Candidato a demanda de
+  fundo, como o seguinte.
 
 ### #88
 
