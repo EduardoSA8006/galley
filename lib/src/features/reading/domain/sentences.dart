@@ -14,14 +14,21 @@ const int kMaxSentenceChars = 300;
 /// A comparação é exata, com a palavra sem o ponto final (`e.g`, `z.B`
 /// guardam os pontos internos). Idioma ausente ou fora da lista usa a união
 /// de todas: juntar duas frases é melhor que partir num `Sr.`.
+///
+/// `etc` e `ex` ficam de fora: antes de minúscula o ponto já não encerra
+/// ([nextSentence]), e antes de maiúscula quase sempre encerra ("arroz,
+/// feijão etc. Depois", "meu ex. Ele"). `av` não vale para um idioma
+/// declarado sem lista: em sueco e norueguês é palavra comum e termina frase
+/// ("Han stängde av.").
 const Map<String, Set<String>> kSentenceAbbreviations = {
   'pt': {
     'Sr', 'Sra', 'Srta', 'Dr', 'Dra', 'Prof', 'Profa', 'Exmo', 'Exma', //
     'pág', 'págs', 'cap', 'fig', 'vol', 'núm', 'art', 'obs', 'aprox', 'tel',
+    'p', 'pp', 'séc', 'sec', 'n', 'av', 'col', 'ed',
   },
   'en': {
     'Mr', 'Mrs', 'Ms', 'Dr', 'Prof', 'St', 'Jr', 'Sr', 'vs', 'e.g', 'i.e', //
-    'cf', 'Fig', 'No', 'Vol', 'pp',
+    'cf', 'Fig', 'No', 'Vol', 'pp', 'approx',
   },
   'es': {'Sr', 'Sra', 'Srta', 'Dr', 'Dra', 'Ud', 'Uds', 'pág', 'núm'},
   'fr': {'M', 'Mme', 'Mlle', 'Dr', 'Pr', 'p'},
@@ -32,6 +39,9 @@ const Map<String, Set<String>> kSentenceAbbreviations = {
 final Set<String> _allAbbreviations = {
   for (final set in kSentenceAbbreviations.values) ...set,
 };
+
+/// A união para idioma declarado sem lista (ver [kSentenceAbbreviations]).
+final Set<String> _unlistedAbbreviations = _allAbbreviations.difference({'av'});
 
 Set<String> _abbreviationsFor(String? language) {
   if (language == null) return _allAbbreviations;
@@ -44,7 +54,8 @@ Set<String> _abbreviationsFor(String? language) {
     }
   }
   final primary = language.substring(0, end).toLowerCase();
-  return kSentenceAbbreviations[primary] ?? _allAbbreviations;
+  if (primary.isEmpty || primary == 'und') return _allAbbreviations;
+  return kSentenceAbbreviations[primary] ?? _unlistedAbbreviations;
 }
 
 /// A próxima frase de [text] a partir de [from], ou `null` se só restam
@@ -52,17 +63,30 @@ Set<String> _abbreviationsFor(String? language) {
 ///
 /// Pula os brancos (inclusive `\n`) a partir de [from]; `end` é exclusivo e
 /// não inclui brancos finais. Quebra em `\n`, e depois de um terminador
-/// (`.` `!` `?` `…` `...` `。` `！` `？` `؟` `۔`) seguido dos fechamentos
-/// (aspas, parênteses, colchetes e as unidades em que [isCloser] é
-/// verdadeiro, como a chamada de nota) e de branco ou fim; os terminadores
-/// de CJK quebram também sem branco depois. Não quebra num `.` depois de uma
-/// abreviação de [language] ou de uma inicial maiúscula, num `.` entre
-/// dígitos ou antes de `º`/`ª`, nem em reticências seguidas de branco e
-/// minúscula.
+/// (`.` `!` `?` `…` `...` `。` `！` `？` `．` `｡` `؟` `۔` `।` `॥` `։`)
+/// seguido dos fechamentos (aspas, parênteses, colchetes e as unidades em
+/// que [isCloser] é verdadeiro, como a chamada de nota) e de branco ou fim;
+/// os terminadores de CJK (`。` `！` `？` `．` `｡`) quebram também sem branco
+/// depois.
 ///
-/// Uma frase com mais de [maxChars] unidades é partida no último `;`, senão
-/// `:`, `,` ou branco entre `maxChars ~/ 2` e `maxChars`; sem nenhum, em
-/// `maxChars`, recuando uma unidade para não cortar um par substituto.
+/// Não quebra:
+///
+/// - num `.` depois de uma abreviação de [language] ou de uma inicial
+///   maiúscula, ou antes de `º`/`ª`;
+/// - num `.` ou `．` entre dígitos (inclusive os de largura inteira), num
+///   `．` depois de uma inicial (`Ｊ．Ｋ．`) ou de uma frase que até ali só
+///   tem dígitos (`１．はじめに`), nem em `．．．` sem branco depois;
+/// - em `.` `!` `?` ou reticências seguidos, na mesma linha, de branco e
+///   minúscula, com ou sem travessão (`—` `–` `―`, ou `-` seguido de
+///   branco) e aspas de abertura antes dela
+///   (`— Olá! — disse ele.`). Só vale em escritas com caixa, e só se a
+///   minúscula está a menos de [maxChars] do começo da frase.
+///
+/// Uma frase com mais de [maxChars] unidades é partida, entre
+/// `maxChars ~/ 2` e `maxChars`, depois do último terminador (com os
+/// fechamentos) que não a encerrou por causa da minúscula; senão no último
+/// `;`, `:`, `,` ou branco; sem nenhum, em `maxChars`, recuando uma
+/// unidade para não cortar um par substituto.
 ({int start, int end})? nextSentence(
   String text,
   int from, {
@@ -80,6 +104,9 @@ Set<String> _abbreviationsFor(String? language) {
 
   final limit = start + maxChars;
   Set<String>? abbreviations;
+  // Fim do último terminador pulado por causa da minúscula: o melhor lugar
+  // para partir, se a frase juntada passar do limite.
+  var soft = -1;
   var i = start;
   while (i < n) {
     if (i >= limit) {
@@ -91,9 +118,15 @@ Set<String> _abbreviationsFor(String? language) {
       if (j >= n || _isLineBreak(text, j)) {
         return (start: start, end: _trimEnd(text, start, i));
       }
-      return _partition(text, start, maxChars);
+      return _partition(text, start, maxChars, soft);
     }
     final c = text.codeUnitAt(i);
+    // Caminho rápido: letras latinas, gregas e cirílicas e o espaço (quase
+    // todo o texto) não são terminador nem quebra de linha.
+    if (c > 0x3F ? c < 0x0589 : c == 0x20) {
+      i++;
+      continue;
+    }
     if (_isLineBreak(text, i)) {
       return (start: start, end: _trimEnd(text, start, i));
     }
@@ -105,23 +138,37 @@ Set<String> _abbreviationsFor(String? language) {
     // Sequência de terminadores (`?!`, `...`, `…`).
     final runStart = i;
     var dots = 0;
-    var strong = false;
-    var ellipsis = false;
+    var wideDots = 0;
+    var hard = false; // encerra mesmo antes de minúscula
     var cjk = false;
     while (i < n && _isTerminator(text.codeUnitAt(i))) {
       final t = text.codeUnitAt(i);
       if (t == 0x2E) {
         dots++;
-      } else if (t == 0x2026) {
-        ellipsis = true;
-      } else {
-        strong = true;
-        if (t == 0x3002 || t == 0xFF01 || t == 0xFF1F) cjk = true;
+      } else if (t == 0xFF0E) {
+        wideDots++;
+      } else if (t != 0x2026 && t != 0x21 && t != 0x3F) {
+        hard = true;
+        if (_isCjkTerminator(t)) cjk = true;
       }
       i++;
+      // Passou do limite: a frase será partida de qualquer jeito, e varrer
+      // o resto da sequência a cada pedaço seria quadrático.
+      if (i > limit) return _partition(text, start, maxChars, soft);
     }
-    if (dots >= 2) ellipsis = true;
-    final singleDot = dots == 1 && i - runStart == 1;
+    // Um `．` sozinho é ponto final; `．．．` são reticências.
+    if (wideDots == 1) hard = cjk = true;
+    final single = i - runStart == 1;
+    final singleDot = single && dots == 1;
+
+    if (single && wideDots == 1 && runStart > start && i < n) {
+      final prev = text.codeUnitAt(runStart - 1);
+      if (_isDigit(prev) && _isDigit(text.codeUnitAt(i))) continue;
+      final alone =
+          runStart - 1 == start || !_isCased(text.codeUnitAt(runStart - 2));
+      if (alone && _isUpper(prev)) continue;
+      if (_onlyDigits(text, start, runStart)) continue; // `１．はじめに`
+    }
 
     if (singleDot) {
       final next = i < n ? text.codeUnitAt(i) : -1;
@@ -140,33 +187,46 @@ Set<String> _abbreviationsFor(String? language) {
     while (i < n &&
         (_isClosing(text.codeUnitAt(i)) || (isCloser?.call(i) ?? false))) {
       i++;
+      if (i > limit) return _partition(text, start, maxChars, soft);
     }
     final end = i;
 
     final atBoundary = i >= n || _isSpace(text.codeUnitAt(i));
     if (!atBoundary) {
-      if (cjk) return _finish(text, start, end, maxChars);
+      if (cjk) return _finish(text, start, end, maxChars, soft);
       continue;
     }
 
-    if (ellipsis && !strong && _lowercaseFollows(text, i)) continue;
-    return _finish(text, start, end, maxChars);
+    if (!hard && _lowercaseFollows(text, i, limit)) {
+      soft = end;
+      continue;
+    }
+    return _finish(text, start, end, maxChars, soft);
   }
-  return _finish(text, start, n, maxChars);
+  return _finish(text, start, n, maxChars, soft);
 }
 
-({int start, int end}) _finish(String text, int start, int end, int max) {
+({int start, int end}) _finish(
+  String text,
+  int start,
+  int end,
+  int max,
+  int soft,
+) {
   final e = _trimEnd(text, start, end);
-  if (e - start > max) return _partition(text, start, max);
+  if (e - start > max) return _partition(text, start, max, soft);
   return (start: start, end: e);
 }
 
-/// Parte uma frase longa (M9): último `;`, `:`, `,` ou branco da janela
+/// Parte uma frase longa (M9): em [soft], o fim do último terminador pulado
+/// por causa da minúscula, se está em `[max ~/ 2, max]`; senão no
+/// último `;`, `:`, `,` ou branco da janela
 /// `[max ~/ 2, max)`; sem nenhum, corta em `max` sem partir um par
 /// substituto.
-({int start, int end}) _partition(String text, int start, int max) {
+({int start, int end}) _partition(String text, int start, int max, int soft) {
   final lo = start + max ~/ 2;
   final hi = start + max; // exclusivo; hi <= text.length (frase passou dele)
+  if (soft >= lo && soft <= hi) return (start: start, end: soft);
   var semicolon = -1, colon = -1, comma = -1, space = -1;
   for (var p = lo; p < hi; p++) {
     final c = text.codeUnitAt(p);
@@ -216,20 +276,70 @@ bool _isIsolatedUpper(String word) {
   return word.toUpperCase() == word && word.toLowerCase() != word;
 }
 
-/// Depois de [i] (um branco), sem quebra de linha, vem uma minúscula?
-bool _lowercaseFollows(String text, int i) {
-  final n = text.length;
-  while (i < n && _isSpace(text.codeUnitAt(i))) {
+bool _onlyDigits(String text, int start, int end) {
+  for (var i = start; i < end; i++) {
+    if (!_isDigit(text.codeUnitAt(i))) return false;
+  }
+  return true;
+}
+
+/// `true` se a unidade [c] é uma letra maiúscula de uma escrita com caixa.
+bool _isUpper(int c) {
+  final ch = String.fromCharCode(c);
+  return ch.toUpperCase() == ch && ch.toLowerCase() != ch;
+}
+
+/// `true` se a unidade [c] é uma letra de uma escrita com caixa.
+bool _isCased(int c) {
+  final ch = String.fromCharCode(c);
+  return ch.toUpperCase() != ch.toLowerCase();
+}
+
+/// Depois de [i] (um branco), na mesma linha e antes de [limit], vem uma
+/// minúscula? Pula os brancos, os travessões e as aspas de abertura.
+///
+/// O teto mantém a olhada em O(maxChars) por terminador; uma minúscula além
+/// dele não caberia na frase, que seria partida em vez de quebrar aqui.
+bool _lowercaseFollows(String text, int i, int limit) {
+  final n = limit < text.length ? limit : text.length;
+  while (i < n &&
+      (_isSkippedBeforeCase(text.codeUnitAt(i)) || _isSpacedHyphen(text, i))) {
     if (_isLineBreak(text, i)) return false;
     i++;
   }
   if (i >= n) return false;
   final c = text.codeUnitAt(i);
-  final ch = _isHighSurrogate(c) && i + 1 < n
+  // ASCII, o caso comum, sem montar as strings da comparação de caixa.
+  if (c < 0x80) return c >= 0x61 && c <= 0x7A;
+  // O georgiano comum só usa as "minúsculas" (as maiúsculas são de títulos):
+  // na prática, escrita sem caixa.
+  if (c >= 0x10D0 && c <= 0x10FF) return false;
+  final ch = _isHighSurrogate(c) && i + 1 < text.length
       ? text.substring(i, i + 2)
       : String.fromCharCode(c);
   return ch.toLowerCase() == ch && ch.toUpperCase() != ch;
 }
+
+/// Hífen no papel de travessão: só seguido de branco (`- disse ele`).
+bool _isSpacedHyphen(String text, int i) =>
+    text.codeUnitAt(i) == 0x2D &&
+    i + 1 < text.length &&
+    _isSpace(text.codeUnitAt(i + 1));
+
+/// Branco, travessão ou aspas. Depois de um branco, também as aspas retas e
+/// as que só fecham em português (`”`, `»`) abrem.
+bool _isSkippedBeforeCase(int c) =>
+    _isSpace(c) ||
+    c == 0x2014 || // —
+    c == 0x2013 || // –
+    c == 0x2015 || // ―
+    c == 0x22 || // "
+    c == 0x27 || // '
+    (c >= 0x2018 && c <= 0x201F) || // ‘ ’ ‚ ‛ “ ” „ ‟
+    c == 0xAB || // «
+    c == 0xBB || // »
+    c == 0x2039 || // ‹
+    c == 0x203A; // ›
 
 int _trimEnd(String text, int start, int end) {
   while (end > start && _isSpace(text.codeUnitAt(end - 1))) {
@@ -243,11 +353,21 @@ bool _isTerminator(int c) =>
     c == 0x21 || // !
     c == 0x3F || // ?
     c == 0x2026 || // …
+    c == 0x061F || // ؟
+    c == 0x06D4 || // ۔
+    c == 0x0964 || // ।
+    c == 0x0965 || // ॥
+    c == 0x0589 || // ։
+    _isCjkTerminator(c);
+
+/// Terminadores que quebram também sem branco depois. O ponto do meio (`・`,
+/// `･`) não entra: separa nomes (`ジョン・スミス`).
+bool _isCjkTerminator(int c) =>
     c == 0x3002 || // 。
     c == 0xFF01 || // ！
     c == 0xFF1F || // ？
-    c == 0x061F || // ؟
-    c == 0x06D4; // ۔
+    c == 0xFF0E || // ．
+    c == 0xFF61; // ｡
 
 bool _isClosing(int c) =>
     c == 0x22 || // "
@@ -276,7 +396,9 @@ bool _isOpening(int c) =>
     c == 0x2014 || // —
     c == 0x2013; // –
 
-bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
+/// Dígito ASCII ou de largura inteira.
+bool _isDigit(int c) =>
+    (c >= 0x30 && c <= 0x39) || (c >= 0xFF10 && c <= 0xFF19);
 
 bool _isHighSurrogate(int c) => c >= 0xD800 && c <= 0xDBFF;
 
