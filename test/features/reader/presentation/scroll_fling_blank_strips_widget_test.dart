@@ -180,6 +180,10 @@ final class _Rig {
     final c = (controller ?? GalleyController())
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     final rig = _Rig._(tester, c, frame, placeholders);
+    // Uma asserção que falha antes do [close] não deixa o controller vivo:
+    // o agendador dele seguiria no teste seguinte, e o Timer dele apareceria
+    // pendente no fim de outro teste.
+    addTearDown(rig.close);
     await tester.pumpWidget(rig.tree(spin: !idle));
     unawaited(c.open(book));
     for (var i = 0; i < 800 && c.value.status is! ReaderReady; i++) {
@@ -197,6 +201,26 @@ final class _Rig {
       );
       await tester.pump(frame);
     }
+  }
+
+  /// Quadros ([frames]) até [done], no máximo [max]: o estado que o caso
+  /// pressupõe antes do gesto, sem depender de quantos quadros o worker
+  /// (em tempo real) leva. Estourado o prazo, falha dizendo o que não
+  /// ficou pronto ([what] e o [diagnosis] de agora).
+  Future<void> waitFor(
+    bool Function() done,
+    String what, {
+    required String Function() diagnosis,
+    int max = 1200,
+  }) async {
+    for (var i = 0; i < max && !done(); i++) {
+      await frames(1);
+    }
+    expect(
+      done(),
+      isTrue,
+      reason: 'não ficou pronto em $max quadros: $what (${diagnosis()})',
+    );
   }
 
   /// Sem quadro pedido, para o ocioso andar (só com [idle] no [open]).
@@ -338,7 +362,13 @@ final class _Rig {
     return report;
   }
 
+  bool _closed = false;
+
+  /// Desmonta o leitor e descarta o controller (uma vez só; também no
+  /// `tearDown`, se o teste falhou antes).
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     await tester.pump(const Duration(seconds: 1));
@@ -420,16 +450,29 @@ void main() {
 
   group('arremesso na rolagem contínua: fronteira de capítulo', () {
     for (final speed in const [2000.0, 5000.0, 8000.0]) {
-      testWidgets('cruzando a fronteira de capítulo logo depois de abrir, a '
-          '${speed.round()} px/s', (tester) async {
+      testWidgets('cruzando a fronteira de capítulo, com o seguinte posto '
+          'pela demanda em repouso, a ${speed.round()} px/s', (tester) async {
         final r = await _Rig.open(
           tester,
           paragraphs: const [40, 200, 200, 200],
           idle: false,
         );
-        // Perto do fim do capítulo 0: o arremesso entra no 1 e no 2, que
-        // o ocioso (parado pela animação do app) ainda não pôs.
+        // Perto do fim do capítulo 0, com a animação do app (o ocioso não
+        // anda). Parado a ≤ 3 telas da borda, a demanda de fundo do PR 6
+        // põe o capítulo 1; o caso espera esse estado de forma explícita
+        // antes do gesto (antes, 20 quadros fixos: com o worker lento, uma
+        // corrida). O arremesso rumo a um capítulo ainda não posto é o da
+        // "borda".
         await r.goTo(const DocumentPosition(0, 70, 0));
+        final engine = readerEngineOf(r.controller);
+        final index = engine.paginator!.index;
+        await r.waitFor(
+          () => index.isComplete(1),
+          'o capítulo 1 posto pela demanda em repouso',
+          diagnosis: () =>
+              'páginas do 1: ${index.pageCountOf(1)}, '
+              'demandas: ${engine.session!.debugDemands}',
+        );
         final report = await r.fling(speed);
         // ignore: avoid_print
         print('fluidez: fronteira ${speed.round()} px/s: $report');
@@ -503,6 +546,19 @@ void main() {
         'em ≤ 60 quadros e o capítulo inteiro sem rolar',
         semanticsEnabled: semantics,
         (tester) async {
+          // Pré-condição: sem semântica de fato. O `testWidgets` só descarta
+          // o `SemanticsHandle` de um teste se o corpo dele termina sem
+          // lançar; uma falha antes, no mesmo arquivo, deixa a semântica
+          // ligada, e os quadros dela (ver PENDENCIAS) somam-se aqui.
+          if (!semantics) {
+            expect(
+              tester.binding.semanticsEnabled,
+              isFalse,
+              reason:
+                  'semântica ligada por um teste anterior que falhou (o '
+                  'SemanticsHandle dele não foi descartado)',
+            );
+          }
           // Aberto com a animação (o ocioso não põe o seguinte antes da
           // hora); sem animação, ela para já parado perto da borda.
           final r = await _Rig.open(
