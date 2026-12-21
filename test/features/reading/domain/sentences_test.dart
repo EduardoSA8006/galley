@@ -136,6 +136,8 @@ void main() {
       ('Fruit, etc. and more.', 'en'),
       ('— Привет! — сказал он.', 'ru'),
       ('— Γεια! — είπε.', 'el'),
+      ('― Olá! ― disse ele.', 'pt'),
+      ('- Olá! - disse ele.', 'pt'),
     ]) {
       test(s, () => expect(segment(s, lang), [s]));
     }
@@ -147,6 +149,13 @@ void main() {
       expect(segment('Saiu. 10 dias depois.', 'pt'), hasLength(2));
       expect(segment('Saiu. (e voltou.)', 'pt'), hasLength(2));
       expect(segment('Saiu! —', 'pt'), hasLength(2));
+    });
+
+    test('hífen só é pulado antes de branco', () {
+      expect(segment('- Olá! - Ele saiu.', 'pt'), ['- Olá!', '- Ele saiu.']);
+      expect(segment('Olá! -disse ele.', 'pt'), ['Olá!', '-disse ele.']);
+      expect(segment('Olá! -', 'pt'), ['Olá!', '-']);
+      expect(segment('Olá! -\ndisse ele.', 'pt'), hasLength(3));
     });
 
     test('quebra de linha encerra sempre', () {
@@ -186,6 +195,53 @@ void main() {
       expect(parts.every((p) => p.length <= kMaxSentenceChars), isTrue);
       expect(parts.join(' '), s.trim());
       expect(parts.length, inInclusiveRange(7, 14));
+    });
+
+    group('frase juntada que passa de maxChars é partida no terminador', () {
+      test('fala longa e aposto do narrador', () {
+        final speech = '— ${'Vem, ' * 50}manhã!';
+        expect(speech.length, 258);
+        const rest =
+            '— disse ele enquanto fechava a porta da cozinha, sem pressa.';
+        expect(segment('$speech $rest', 'pt'), [speech, rest]);
+      });
+
+      test('os fechamentos ficam com a fala', () {
+        final speech = '"${'vem; ' * 50}já!"';
+        final rest = 'disse ela${', e foi' * 12}.';
+        expect(segment('$speech $rest', 'pt'), [speech, rest]);
+      });
+
+      test('texto só com minúsculas corta no último ponto da janela', () {
+        final s = List.filled(20, 'ele veio ontem, sim. ela saiu').join(', ');
+        final parts = segment(s, 'pt');
+        expect(parts.length, greaterThan(1));
+        for (final p in parts.take(parts.length - 1)) {
+          expect(p, endsWith('sim.'));
+          expect(p.length, inInclusiveRange(150, 300));
+        }
+        expect(parts.join(' '), s);
+      });
+
+      test('limites da janela', () {
+        // Terminador em 150 (max ~/ 2) e em 300 (max) unidades: valem.
+        for (final end in [150, 300]) {
+          final head = '${'a' * (end - 1)}!';
+          final s = '$head e${'b' * 400}';
+          expect(segment(s, 'pt').first, head, reason: '$end');
+        }
+        // Antes da janela, vale a regra de sempre.
+        final s = '${'a' * 148}! ${'b' * 100}, ${'c' * 200}';
+        expect(segment(s, 'pt').first, '${'a' * 148}! ${'b' * 100},');
+      });
+
+      test('sequência de terminadores e fechamentos além do limite', () {
+        final head = '${'a' * 199}!';
+        for (final tail in ['.' * 400, '.${'"' * 400}']) {
+          final s = '$head ${'b' * 90}$tail';
+          expect(segment(s, 'pt').first, head);
+        }
+      });
     });
 
     test('minúscula além de maxChars não junta: quebra no terminador', () {
@@ -248,6 +304,14 @@ void main() {
       expect(segment('円周率は３．１４だ．次', 'ja'), ['円周率は３．１４だ．', '次']);
       expect(segment('円周率は3．14だ．次', 'ja'), ['円周率は3．14だ．', '次']);
     });
+    test('número de item com ponto de largura inteira não encerra', () {
+      expect(segment('１．はじめに', 'ja'), ['１．はじめに']);
+      expect(segment('12．はじめに．次', 'ja'), ['12．はじめに．', '次']);
+      expect(segment('終わり．１０． 次へ．', 'ja'), ['終わり．', '１０． 次へ．']);
+      expect(segment('第１．次', 'ja'), ['第１．', '次']);
+      expect(segment('１．\n次', 'ja'), ['１．', '次']);
+      expect(segment('1. Introdução', 'pt'), ['1.', 'Introdução']);
+    });
     test('iniciais e reticências de largura inteira não quebram', () {
       expect(segment('著者はＪ．Ｋ．ローリングだ．次', 'ja'), ['著者はＪ．Ｋ．ローリングだ．', '次']);
       expect(segment('ＮＨＫ．次', 'ja'), ['ＮＨＫ．', '次']);
@@ -272,6 +336,21 @@ void main() {
     ]) {
       test(s, () => expect(segment(s, 'pt'), [s]));
     }
+    test('av: em pt e sem idioma, não em idioma declarado sem lista', () {
+      const pt = 'Mora na av. Paulista agora.';
+      for (final lang in ['pt-BR', null, '', 'und']) {
+        expect(segment(pt, lang), [pt], reason: '$lang');
+      }
+      for (final lang in ['sv', 'nb-NO']) {
+        expect(segment('Han stängde av. Sedan gick han.', lang), [
+          'Han stängde av.',
+          'Sedan gick han.',
+        ], reason: lang);
+        // As outras continuam valendo pela união.
+        expect(segment('Se p. 12 i boken.', lang), hasLength(1));
+        expect(segment('Dr. Berg kom.', lang), hasLength(1));
+      }
+    });
     test('approx em inglês', () {
       const s = 'It weighs approx. 5 kg today.';
       expect(segment(s, 'en'), [s]);

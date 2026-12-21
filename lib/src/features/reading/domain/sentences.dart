@@ -17,7 +17,9 @@ const int kMaxSentenceChars = 300;
 ///
 /// `etc` e `ex` ficam de fora: antes de minúscula o ponto já não encerra
 /// ([nextSentence]), e antes de maiúscula quase sempre encerra ("arroz,
-/// feijão etc. Depois", "meu ex. Ele").
+/// feijão etc. Depois", "meu ex. Ele"). `av` não vale para um idioma
+/// declarado sem lista: em sueco e norueguês é palavra comum e termina frase
+/// ("Han stängde av.").
 const Map<String, Set<String>> kSentenceAbbreviations = {
   'pt': {
     'Sr', 'Sra', 'Srta', 'Dr', 'Dra', 'Prof', 'Profa', 'Exmo', 'Exma', //
@@ -38,6 +40,9 @@ final Set<String> _allAbbreviations = {
   for (final set in kSentenceAbbreviations.values) ...set,
 };
 
+/// A união para idioma declarado sem lista (ver [kSentenceAbbreviations]).
+final Set<String> _unlistedAbbreviations = _allAbbreviations.difference({'av'});
+
 Set<String> _abbreviationsFor(String? language) {
   if (language == null) return _allAbbreviations;
   var end = language.length;
@@ -49,7 +54,8 @@ Set<String> _abbreviationsFor(String? language) {
     }
   }
   final primary = language.substring(0, end).toLowerCase();
-  return kSentenceAbbreviations[primary] ?? _allAbbreviations;
+  if (primary.isEmpty || primary == 'und') return _allAbbreviations;
+  return kSentenceAbbreviations[primary] ?? _unlistedAbbreviations;
 }
 
 /// A próxima frase de [text] a partir de [from], ou `null` se só restam
@@ -68,16 +74,19 @@ Set<String> _abbreviationsFor(String? language) {
 /// - num `.` depois de uma abreviação de [language] ou de uma inicial
 ///   maiúscula, ou antes de `º`/`ª`;
 /// - num `.` ou `．` entre dígitos (inclusive os de largura inteira), num
-///   `．` depois de uma inicial (`Ｊ．Ｋ．`), nem em `．．．` sem branco
-///   depois;
+///   `．` depois de uma inicial (`Ｊ．Ｋ．`) ou de uma frase que até ali só
+///   tem dígitos (`１．はじめに`), nem em `．．．` sem branco depois;
 /// - em `.` `!` `?` ou reticências seguidos, na mesma linha, de branco e
-///   minúscula, com ou sem travessão e aspas de abertura antes dela
+///   minúscula, com ou sem travessão (`—` `–` `―`, ou `-` seguido de
+///   branco) e aspas de abertura antes dela
 ///   (`— Olá! — disse ele.`). Só vale em escritas com caixa, e só se a
 ///   minúscula está a menos de [maxChars] do começo da frase.
 ///
-/// Uma frase com mais de [maxChars] unidades é partida no último `;`, senão
-/// `:`, `,` ou branco entre `maxChars ~/ 2` e `maxChars`; sem nenhum, em
-/// `maxChars`, recuando uma unidade para não cortar um par substituto.
+/// Uma frase com mais de [maxChars] unidades é partida, entre
+/// `maxChars ~/ 2` e `maxChars`, depois do último terminador (com os
+/// fechamentos) que não a encerrou por causa da minúscula; senão no último
+/// `;`, `:`, `,` ou branco; sem nenhum, em `maxChars`, recuando uma
+/// unidade para não cortar um par substituto.
 ({int start, int end})? nextSentence(
   String text,
   int from, {
@@ -95,6 +104,9 @@ Set<String> _abbreviationsFor(String? language) {
 
   final limit = start + maxChars;
   Set<String>? abbreviations;
+  // Fim do último terminador pulado por causa da minúscula: o melhor lugar
+  // para partir, se a frase juntada passar do limite.
+  var soft = -1;
   var i = start;
   while (i < n) {
     if (i >= limit) {
@@ -106,7 +118,7 @@ Set<String> _abbreviationsFor(String? language) {
       if (j >= n || _isLineBreak(text, j)) {
         return (start: start, end: _trimEnd(text, start, i));
       }
-      return _partition(text, start, maxChars);
+      return _partition(text, start, maxChars, soft);
     }
     final c = text.codeUnitAt(i);
     if (_isLineBreak(text, i)) {
@@ -136,7 +148,7 @@ Set<String> _abbreviationsFor(String? language) {
       i++;
       // Passou do limite: a frase será partida de qualquer jeito, e varrer
       // o resto da sequência a cada pedaço seria quadrático.
-      if (i > limit) return _partition(text, start, maxChars);
+      if (i > limit) return _partition(text, start, maxChars, soft);
     }
     // Um `．` sozinho é ponto final; `．．．` são reticências.
     if (wideDots == 1) hard = cjk = true;
@@ -149,6 +161,7 @@ Set<String> _abbreviationsFor(String? language) {
       final alone =
           runStart - 1 == start || !_isCased(text.codeUnitAt(runStart - 2));
       if (alone && _isUpper(prev)) continue;
+      if (_onlyDigits(text, start, runStart)) continue; // `１．はじめに`
     }
 
     if (singleDot) {
@@ -168,34 +181,46 @@ Set<String> _abbreviationsFor(String? language) {
     while (i < n &&
         (_isClosing(text.codeUnitAt(i)) || (isCloser?.call(i) ?? false))) {
       i++;
-      if (i > limit) return _partition(text, start, maxChars);
+      if (i > limit) return _partition(text, start, maxChars, soft);
     }
     final end = i;
 
     final atBoundary = i >= n || _isSpace(text.codeUnitAt(i));
     if (!atBoundary) {
-      if (cjk) return _finish(text, start, end, maxChars);
+      if (cjk) return _finish(text, start, end, maxChars, soft);
       continue;
     }
 
-    if (!hard && _lowercaseFollows(text, i, limit)) continue;
-    return _finish(text, start, end, maxChars);
+    if (!hard && _lowercaseFollows(text, i, limit)) {
+      soft = end;
+      continue;
+    }
+    return _finish(text, start, end, maxChars, soft);
   }
-  return _finish(text, start, n, maxChars);
+  return _finish(text, start, n, maxChars, soft);
 }
 
-({int start, int end}) _finish(String text, int start, int end, int max) {
+({int start, int end}) _finish(
+  String text,
+  int start,
+  int end,
+  int max,
+  int soft,
+) {
   final e = _trimEnd(text, start, end);
-  if (e - start > max) return _partition(text, start, max);
+  if (e - start > max) return _partition(text, start, max, soft);
   return (start: start, end: e);
 }
 
-/// Parte uma frase longa (M9): último `;`, `:`, `,` ou branco da janela
+/// Parte uma frase longa (M9): em [soft], o fim do último terminador pulado
+/// por causa da minúscula, se está em `[max ~/ 2, max]`; senão no
+/// último `;`, `:`, `,` ou branco da janela
 /// `[max ~/ 2, max)`; sem nenhum, corta em `max` sem partir um par
 /// substituto.
-({int start, int end}) _partition(String text, int start, int max) {
+({int start, int end}) _partition(String text, int start, int max, int soft) {
   final lo = start + max ~/ 2;
   final hi = start + max; // exclusivo; hi <= text.length (frase passou dele)
+  if (soft >= lo && soft <= hi) return (start: start, end: soft);
   var semicolon = -1, colon = -1, comma = -1, space = -1;
   for (var p = lo; p < hi; p++) {
     final c = text.codeUnitAt(p);
@@ -245,6 +270,13 @@ bool _isIsolatedUpper(String word) {
   return word.toUpperCase() == word && word.toLowerCase() != word;
 }
 
+bool _onlyDigits(String text, int start, int end) {
+  for (var i = start; i < end; i++) {
+    if (!_isDigit(text.codeUnitAt(i))) return false;
+  }
+  return true;
+}
+
 /// `true` se a unidade [c] é uma letra maiúscula de uma escrita com caixa.
 bool _isUpper(int c) {
   final ch = String.fromCharCode(c);
@@ -264,7 +296,8 @@ bool _isCased(int c) {
 /// dele não caberia na frase, que seria partida em vez de quebrar aqui.
 bool _lowercaseFollows(String text, int i, int limit) {
   final n = limit < text.length ? limit : text.length;
-  while (i < n && _isSkippedBeforeCase(text.codeUnitAt(i))) {
+  while (i < n &&
+      (_isSkippedBeforeCase(text.codeUnitAt(i)) || _isSpacedHyphen(text, i))) {
     if (_isLineBreak(text, i)) return false;
     i++;
   }
@@ -279,12 +312,19 @@ bool _lowercaseFollows(String text, int i, int limit) {
   return ch.toLowerCase() == ch && ch.toUpperCase() != ch;
 }
 
+/// Hífen no papel de travessão: só seguido de branco (`- disse ele`).
+bool _isSpacedHyphen(String text, int i) =>
+    text.codeUnitAt(i) == 0x2D &&
+    i + 1 < text.length &&
+    _isSpace(text.codeUnitAt(i + 1));
+
 /// Branco, travessão ou aspas. Depois de um branco, também as aspas retas e
 /// as que só fecham em português (`”`, `»`) abrem.
 bool _isSkippedBeforeCase(int c) =>
     _isSpace(c) ||
     c == 0x2014 || // —
     c == 0x2013 || // –
+    c == 0x2015 || // ―
     c == 0x22 || // "
     c == 0x27 || // '
     (c >= 0x2018 && c <= 0x201F) || // ‘ ’ ‚ ‛ “ ” „ ‟
