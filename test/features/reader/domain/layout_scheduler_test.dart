@@ -190,19 +190,11 @@ void main() {
     expect(rig.scheduler.targetReady, isFalse, reason: 'controle positivo');
   });
 
-  // Guarda: na rolagem, a página é o capítulo inteiro, e o rearme do step é
-  // o que adianta o capítulo seguinte sem o ocioso. Com o alvo pronto, a
-  // fase 3 ainda chama `step` (não `retarget`) na rolagem. Fica até o PR 6.
-  test('_stepReady, guarda da rolagem: focus na mesma página ainda rearma o '
-      'step', () async {
-    rig = await Rig.open(
-      chapters: 6,
-      config: const LayoutConfig(
-        viewportWidth: 448,
-        viewportHeight: 624,
-        mode: ReadingMode.scroll,
-      ),
-    );
+  // PR 6: o capítulo seguinte vem da demanda (ChapterDemand), não do
+  // rearme do step. A rolagem segue a regra geral: o foco na mesma página
+  // não rearma o step (antes da Task 6.2 rearmava, a exceção da Task 1.3).
+  test('rolagem: focus na mesma página do alvo não rearma o step', () async {
+    rig = await Rig.open(chapters: 6, config: _scroll);
     rig.scheduler.focus(const DocumentPosition(0, 0, 0));
     await rig.untilTargetReady();
     expect(rig.paginator.complete, isFalse);
@@ -210,11 +202,41 @@ void main() {
     final same = DocumentPosition(p.spineIndex, p.node, p.offset + 1);
     expect(rig.paginator.pageOf(same), 0);
     rig.scheduler.focus(same);
-    expect(rig.scheduler.targetReady, isFalse);
-    // E a fatia urgente seguinte de fato anda com o livro (mede texto).
+    expect(rig.scheduler.targetReady, isTrue);
+    // A fatia urgente seguinte não mede texto (nada a adiantar).
     final before = rig.clock.elapsedMicros;
     await rig.driver.urgentUpTo(1);
-    expect(rig.clock.elapsedMicros, greaterThan(before));
+    expect(rig.clock.elapsedMicros, before);
+    // Controle: outro capítulo (ainda não posto) rearma.
+    rig.scheduler.focus(const DocumentPosition(3, 0, 0));
+    expect(rig.scheduler.targetReady, isFalse, reason: 'controle positivo');
+  });
+
+  // E a fase 3, com a janela do alvo pronta, só mira o paginador
+  // (`retarget`, sem layout), como no paginado (antes: `step`, a exceção da
+  // Task 2.2).
+  test('rolagem: alvo noutra página com a janela pronta → retarget, sem '
+      'medir texto', () async {
+    rig = await Rig.open(chapters: 4, config: _scroll);
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.untilTargetReady();
+    expect(rig.paginator.index.pageCountOf(0), greaterThan(2));
+    final p1 = rig.paginator.positionOf(1);
+    // As duas páginas pedidas e presas: o foco seguinte não as refaz.
+    rig.scheduler.focus(p1, wantPages: const [0, 1]);
+    await rig.untilTargetReady();
+    expect(rig.paginator.complete, isFalse);
+    // A página 0 e a janela dela já estão postas.
+    rig.scheduler.focus(rig.paginator.positionOf(0), wantPages: const [0, 1]);
+    expect(rig.scheduler.targetReady, isFalse);
+    final before = rig.clock.elapsedMicros;
+    final pages = rig.paginator.index.length;
+    // Só urgentes (o `pump` rodaria o ocioso depois).
+    await rig.driver.urgentOnly();
+    expect(rig.scheduler.targetReady, isTrue);
+    expect(rig.clock.elapsedMicros, before, reason: 'retarget, sem step');
+    expect(rig.paginator.index.length, pages);
+    expect(rig.paginator.memory.current, 0);
   });
 
   // Livelock da rolagem: no arremesso, cada quadro reporta a rolagem (foco
@@ -846,4 +868,106 @@ void main() {
       expect(seen.skip(n).every((c) => c), isTrue);
     });
   });
+
+  // Task 6.2: o capítulo vizinho com prazo (ChapterDemand).
+  group('demanda de capítulo', () {
+    Future<void> openReady() async {
+      rig = await Rig.open(chapters: 4, config: _scroll);
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.untilTargetReady();
+      await rig.driver.urgentOnly();
+      expect(rig.paginator.index.isStarted(3), isFalse);
+    }
+
+    for (final before in const [true, false]) {
+      test('urgente ${before ? 'com' : 'sem'} beforeWindow: o capítulo '
+          '${before ? 'antes' : 'depois'} da janela', () async {
+        await openReady();
+        final log = <bool>[];
+        rig.scheduler
+          ..addUrgentWork((_) async {
+            log.add(rig.paginator.index.isStarted(3));
+            return false;
+          }, ahead: true)
+          ..demandChapters([(spine: 3, urgent: true, beforeWindow: before)]);
+        await rig.driver.urgentUpTo(3);
+        // O que a janela viu: o capítulo já começado (ele antes) ou não.
+        expect(log.first, before);
+        expect(rig.paginator.index.isStarted(3), isTrue);
+        // A janela do alvo não andou: o alvo e a memória continuam.
+        expect(rig.paginator.memory.current, 0);
+        await rig.driver.urgentOnly();
+        expect(rig.paginator.index.isComplete(3), isTrue);
+      });
+    }
+
+    test('de fundo: só em fatias de fundo, nenhuma urgente', () async {
+      await openReady();
+      rig.scheduler.demandChapters([
+        (spine: 3, urgent: false, beforeWindow: false),
+      ]);
+      expect(rig.driver.hasUrgent, isFalse, reason: 'nenhum quadro pedido');
+      await rig.driver.urgentOnly();
+      expect(rig.paginator.index.isStarted(3), isFalse);
+      final idle = rig.driver.idleSlices;
+      await rig.driver.backgroundOnly(slices: 10000);
+      expect(rig.paginator.index.isComplete(3), isTrue);
+      expect(rig.driver.idleSlices, idle, reason: 'sem o ocioso');
+      expect(rig.driver.hasBackground, isFalse, reason: 'parou ao completar');
+      expect(
+        rig.driver.backgroundMicros.every((m) => m <= 8000),
+        isTrue,
+        reason: '${rig.driver.backgroundMicros}',
+      );
+    });
+
+    test('demanda que cai solta o capítulo', () async {
+      await openReady();
+      rig.scheduler.demandChapters([
+        (spine: 3, urgent: true, beforeWindow: false),
+      ]);
+      expect(rig.scheduler.debugDemands, hasLength(1));
+      await rig.driver.urgentUpTo(1);
+      expect(rig.paginator.index.isStarted(3), isTrue);
+      expect(rig.paginator.index.isComplete(3), isFalse);
+      expect(rig.paginator.debugKeptChapters, {3});
+      // Controle: com a demanda de pé, o passo do alvo não o descarta.
+      await rig.paginator.retarget(const DocumentPosition(0, 0, 0));
+      expect(rig.paginator.index.isStarted(3), isTrue);
+      rig.scheduler.demandChapters(const []);
+      expect(rig.scheduler.debugDemands, isEmpty);
+      expect(rig.paginator.debugKeptChapters, isEmpty);
+      await rig.paginator.retarget(const DocumentPosition(0, 0, 0));
+      expect(rig.paginator.index.isStarted(3), isFalse);
+    });
+
+    test('source.focus inclui os capítulos pedidos', () async {
+      await openReady();
+      rig.scheduler.demandChapters([
+        (spine: 3, urgent: false, beforeWindow: false),
+      ]);
+      expect(rig.source.focusCalls.last, contains(3));
+      rig.scheduler.focus(const DocumentPosition(0, 0, 1));
+      expect(rig.source.focusCalls.last, contains(3));
+      expect(rig.scheduler.priorityOf(3), ChapterPriority.prefetch);
+      rig.scheduler.demandChapters(const []);
+      expect(rig.source.focusCalls.last, isNot(contains(3)));
+    });
+
+    test('dispose zera as demandas', () async {
+      await openReady();
+      rig.scheduler.demandChapters([
+        (spine: 3, urgent: true, beforeWindow: false),
+      ]);
+      rig.scheduler.dispose();
+      expect(rig.scheduler.debugDemands, isEmpty);
+      expect(rig.paginator.debugKeptChapters, isEmpty);
+    });
+  });
 }
+
+const LayoutConfig _scroll = LayoutConfig(
+  viewportWidth: 448,
+  viewportHeight: 624,
+  mode: ReadingMode.scroll,
+);

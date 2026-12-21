@@ -623,29 +623,47 @@ void main() {
     await _close(tester, h);
   });
 
+  // Task 6.2: o 1 é posto pela demanda de capítulo (de fundo em repouso, a
+  // ≤ 3 telas da borda), não pelo rearme do step nem pelo ocioso: só fatias
+  // urgentes e de fundo, e nenhuma ociosa.
   testWidgets('pixel monotônico ao atravessar o fim do capítulo 0; o 1 é '
-      'paginado antes de a rolagem chegar ao fim do 0', (tester) async {
+      'paginado pela demanda antes de a rolagem chegar ao fim do 0', (
+    tester,
+  ) async {
     final book = await _book(tester);
     final h = await _open(tester, book, urgentOnly: true);
     final p = _paginator(h);
     final extent0 = p.scrollExtentOf(0)!;
+    final idle = h.driver.idleSlices;
     bool? readyWhenEndVisible;
     var ready1 = p.index.isComplete(1);
+    var demanded1 = false;
     var last = h.state.position!;
     for (var px = 50.0; px <= extent0 + 400; px += 50) {
-      await _jump(tester, h, px, urgentOnly: true);
+      _position(tester).jumpTo(px);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await h.driver.urgentOnly();
+        if (h.engine.session!.debugDemands.any((d) => d.spine == 1)) {
+          demanded1 = true;
+        }
+        await h.driver.backgroundOnly(slices: 1000);
+      }
+      await tester.pump();
       expect(_position(tester).pixels, px, reason: 'pulo em $px');
       final pos = h.state.position!;
       expect(pos >= last, isTrue, reason: '$pos < $last em $px');
       last = pos;
       // O fim do 0 entrou na tela: o 1 já estava paginado no passo
-      // anterior (só com as fatias urgentes da leitura).
+      // anterior.
       if (readyWhenEndVisible == null && px + _h > extent0) {
         readyWhenEndVisible = ready1;
       }
       ready1 = p.index.isComplete(1);
     }
     expect(readyWhenEndVisible, isTrue);
+    expect(demanded1, isTrue, reason: 'pedido pela demanda');
+    expect(h.driver.idleSlices, idle, reason: 'sem o ocioso');
     expect(last.spineIndex, 1);
     // Faixas contínuas: a primeira do 1 começa onde o 0 acaba.
     final px = _position(tester).pixels;
@@ -3206,6 +3224,99 @@ void main() {
       );
       await r.close();
     });
+  });
+
+  // Task 6.2, Review Focus 2 e 3: um pedido novo no meio do arremesso
+  // (o `_report` não roda com o salto pedido) zera as demandas de capítulo
+  // e solta o capítulo pedido.
+  group('demanda de capítulo no arremesso', () {
+    /// Capítulos de 40, 200, 200 e 200 parágrafos, com animação do app (o
+    /// ocioso não anda), perto do fim do capítulo 0.
+    Future<_LongRig> openBorder(WidgetTester tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 700)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      String body(int i) => [
+        for (var p = 0; p < const [40, 200, 200, 200][i]; p++)
+          '<p id="p$p">Capítulo $i, parágrafo $p. ${'palavra ' * 30}</p>',
+      ].join();
+      final book = (await tester.runAsync(
+        () => readerBook(chapters: 4, body: body),
+      ))!;
+      addTearDown(() => tester.runAsync(book.close));
+      final controller = GalleyController()
+        ..layout = const GalleyLayout(mode: ReadingMode.scroll);
+      final r = _LongRig._(tester, controller, true, true);
+      await tester.pumpWidget(r.widget);
+      unawaited(controller.open(book));
+      for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
+        await r.frames(1);
+      }
+      expect(controller.value.status, isA<ReaderReady>());
+      var done = false;
+      unawaited(
+        controller
+            .goTo(const DocumentPosition(0, 70, 0))
+            .whenComplete(() => done = true),
+      );
+      for (var i = 0; i < 1000 && !done; i++) {
+        await r.frames(1);
+      }
+      expect(done, isTrue);
+      await r.frames(5);
+      return r;
+    }
+
+    for (final trigger in const ['goTo', 'troca de fonte']) {
+      testWidgets('$trigger no arremesso: demandas zeradas e capítulo '
+          'solto', (tester) async {
+        final r = await openBorder(tester);
+        var demanded = false;
+        var checked = 0;
+        var triggered = false;
+        // Enquanto o pedido espera (o salto ou a repaginação), nada pedido
+        // nem guardado.
+        void check(int i) {
+          if (!r.session.hasPendingRequest) return;
+          expect(r.scheduler.debugDemands, isEmpty, reason: 'quadro $i');
+          expect(r.session.debugDemands, isEmpty, reason: 'quadro $i');
+          expect(r.paginator.debugKeptChapters, isEmpty, reason: 'quadro $i');
+          checked++;
+        }
+
+        await r.fling(
+          8000,
+          onFrame: (i) {
+            if (!triggered) {
+              if (r.scheduler.debugDemands.isNotEmpty &&
+                  r.paginator.debugKeptChapters.isNotEmpty) {
+                demanded = true;
+              }
+              // No 1º quadro com capítulo pedido (ou no 10º).
+              if (!demanded && i < 10) return;
+              triggered = true;
+              switch (trigger) {
+                case 'goTo':
+                  unawaited(r.controller.goTo(const DocumentPosition(3, 0, 0)));
+                case 'troca de fonte':
+                  r.controller.preferences = const ReaderPreferences(
+                    fontSize: Preference(22, policy: PreferencePolicy.force),
+                  );
+              }
+              // No quadro da troca (o pedido já está de pé).
+              check(i);
+              return;
+            }
+            check(i);
+          },
+        );
+        expect(demanded, isTrue, reason: 'controle: havia capítulo pedido');
+        expect(checked, greaterThan(0), reason: 'controle: conferido');
+        await r.frames(30);
+        await r.close();
+      });
+    }
   });
 
   group('esqueleto das linhas (Task 4.2)', () {

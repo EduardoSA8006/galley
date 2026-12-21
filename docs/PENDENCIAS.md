@@ -1999,8 +1999,29 @@ Annotation, `@experimental`) feitos.
   ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
   inteiro, na abertura e em qualquer salto para capítulo ainda não
   paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
-  rolagem ou um `FlowPage` parcial). Retomar se a abertura na rolagem em
-  capítulos grandes virar queixa medida.
+  rolagem ou um `FlowPage` parcial). **Fechado no PR 6 (fluidez da
+  rolagem):** com o portão parado (seção do portão da fluidez, decisão de
+  2026-12-18), o PR 6 sai sem faixas parciais: o capítulo seguinte é
+  montado antes da borda, de fundo em repouso e urgente perto dela, e a
+  meta 2 da spec (fronteira de capítulo: ≤ 2 quadros sem faixa, 0 com
+  *fundo*) vale só para capítulos curtos (até ~15.000 palavras). As faixas
+  parciais vão com a montagem especulativa da 0.3.0, que terá spec própria.
+- **Arremesso rumo à borda de um capítulo longo (medido no fechamento do
+  PR 6, 2026-12-21):** o bench `fluidez/fling` com a borda medida de fato
+  mostra, antes e depois do PR 6, até 124 quadros sem faixa e uma tela
+  inteira vazia (720 px) num arremesso que chega ao seguinte de 60.000
+  palavras: ele leva ~2,5 s para ser posto e o horizonte urgente é
+  |v|·0,7 s. Limite do desenho; resolve com as faixas parciais da 0.3.0.
+  Parado perto da borda, o seguinte é posto em ~3 s (antes: nunca).
+- **Pouso do `goTo` sobrescreve a rolagem do usuário (pré-existente):** o
+  `goTo` termina antes de a vista pousar (o pouso espera o conteúdo da
+  faixa por alguns quadros); uma rolagem nesse intervalo é desfeita pelo
+  pouso. "O usuário vence" só vale com o pedido ainda pendente na sessão.
+  Era o que fazia o bench da fronteira medir o começo do capítulo.
+- **Anterior inteiro na fila urgente (pré-existente):** na rolagem, com a
+  leitura no começo de um capítulo, `kPriorityPagesBehind` põe primeiro o
+  capítulo anterior inteiro (~3 s num longo). Candidato a demanda de
+  fundo, como o seguinte.
 
 ### #88
 
@@ -2315,9 +2336,15 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
   desenho.
 - Task 1.3: `_stepReady` mantido só no paginado; na rolagem o rearme adianta
-  o capítulo seguinte. Reavaliar no PR 6 (ChapterDemand).
+  o capítulo seguinte. **Resolvido na Task 6.2:** a rolagem segue a regra
+  geral (o foco na mesma página não rearma); o capítulo seguinte vem da
+  demanda (`ChapterDemand`).
 - Task 2.2: fase 3 da fatia urgente usa `step` (não `retarget`) na rolagem
-  até o PR 6.
+  até o PR 6. **Resolvido na Task 6.2:** `retarget` com a janela do alvo
+  pronta, também na rolagem. O teste "o 1 é paginado antes de a rolagem
+  chegar ao fim do 0" (saltos, em repouso) passou a rodar fatias urgentes e
+  de fundo: em repouso a demanda é de fundo por desenho (bateria); ele
+  confere que nenhuma fatia ociosa rodou e que o 1 foi pedido.
 - Atraso de ~3 quadros por faixa que sobra (medido no PR 1: pior atraso
   da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): resolvido
   no PR 2 dentro do capítulo (pior atraso 0 ms a 5.000 e 8.000 px/s).
@@ -2328,6 +2355,29 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   2.5).
 - Fronteira de capítulo a 5.000–8.000 px/s ainda com 2–4 quadros de faixa
   vazia (PR 2: 5 de 92 e 10 de 130 nas medianas, antes 15 e 30): PR 6.
+  **Task 6.2** (harness, `GALLEY_FLUIDEZ=1`, uma rodada): a 5.000 px/s,
+  quadros sem faixa 26 → 0 e sem tinta 29 → 0; a 8.000 px/s, sem faixa
+  45 → 0, faixa vazia 3 → 0, sem tinta 52 → 6 (em esqueleto, pior atraso
+  1 quadro). Parado a 1 faixa da borda com animação: o seguinte em ~14–35
+  quadros (antes: nunca, 600+).
+- Quadros com o leitor parado (achado da Task 6.2, anterior a ela;
+  **prioridade média**): cada mudança de extensão pede 1 quadro, e, **com a
+  semântica ligada**, logo depois vêm mais 1 ou 2 — a notificação das
+  métricas novas da rolagem marca a semântica (`galley_scroll_view.dart`,
+  `NotificationListener` do build) e o texto do capítulo chegando pinga a
+  semântica dos links (`_LinkSemantics.ping`). Hipótese da semântica
+  **confirmada** no harness "parado a 1 faixa" sem animação: com semântica
+  (padrão do `testWidgets`), 8–10 quadros para 4–5 mudanças; sem semântica,
+  3–5 quadros para 3–5 mudanças (`frames ≤ mudanças`, o C8, afirmado nessa
+  variante). No app, os quadros extras só aparecem com acessibilidade
+  ativa. A demanda de fundo em si não pede quadro.
+- Demanda de capítulo (Task 6.2): em repouso, o vizinho a ≤ 3 telas da
+  borda é de fundo, e em movimento também (histerese: a demanda só cai
+  quando o leitor se afasta 3 telas, para um arraste lento não soltar o
+  capítulo pela metade); com capítulos mais curtos que a tela, os do meio
+  da vista ainda não postos também são pedidos, no máximo 2 por relatório
+  (`kMaxChapterDemands`, o limite do `keepChapters`; os que sobram entram
+  nos relatórios seguintes).
 - Task 2.1 (faixa de fundo do `FrameDriver`): com o app oculto e nenhum
   callback de quadro pendente, o fundo roda por `Timer` (como a ociosa),
   sem quadros. É trabalho de CPU com o app fora da tela, em fatias de

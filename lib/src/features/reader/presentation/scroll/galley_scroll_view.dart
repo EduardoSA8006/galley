@@ -55,7 +55,7 @@ import 'package:flutter/widgets.dart';
 import 'package:galley/src/features/container/domain/models/spine.dart'
     show PageProgressionDirection;
 import 'package:galley/src/features/layout/domain/book_paginator.dart'
-    show kSimpleLayoutFontSize;
+    show BookPaginator, kSimpleLayoutFontSize;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -65,6 +65,7 @@ import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
@@ -1576,33 +1577,107 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// A janela pela velocidade da rolagem agora (positiva para baixo): a
   /// da atividade fora do arraste; no arraste, a média dos últimos quadros,
   /// com a amostra deste (o deslocamento do último layout).
-  ScrollWindow _windowNow(
+  ({ScrollWindow window, double velocity}) _windowNow(
     RenderGalleyScrollSliver render,
     ScrollStrips strips,
   ) {
     final activity = _activity;
     if (activity is! DragScrollActivity) {
       _resetVelocity();
-      return scrollWindowFor(
-        activity?.velocity ?? 0,
-        stripHeight: strips.stripHeight,
+      final velocity = activity?.velocity ?? 0;
+      return (
+        window: scrollWindowFor(velocity, stripHeight: strips.stripHeight),
+        velocity: velocity,
       );
     }
     _dragVelocity.add(
       SchedulerBinding.instance.currentFrameTimeStamp,
       render.layoutScrollOffset,
     );
-    final window = scrollWindowFor(
-      _dragVelocity.pxPerSecond,
-      stripHeight: strips.stripHeight,
-    );
+    final velocity = _dragVelocity.pxPerSecond;
+    final window = scrollWindowFor(velocity, stripHeight: strips.stripHeight);
     _dragStillTimer?.cancel();
     // Só em movimento: parado, o relatório do dedo parado não arma outro
     // (senão um quadro a cada intervalo com o dedo pousado).
     _dragStillTimer = window == kRestingWindow
         ? null
         : Timer(kDragVelocityWindow, _onDragStill);
-    return window;
+    // Parado (o dedo pousado): velocidade 0, como a janela.
+    return (
+      window: window,
+      velocity: window == kRestingWindow ? 0.0 : velocity,
+    );
+  }
+
+  /// Pede à sessão os capítulos ainda não postos perto da vista
+  /// ([chapterDemandsInView]): o topo em [offset] (a área pintada inteira,
+  /// #90) e a velocidade [velocity]; o prazo da janela é o da 1ª faixa
+  /// dela sem snapshot no sentido do movimento.
+  void _demandChapters(
+    ReaderSession session,
+    RenderGalleyScrollSliver render,
+    ScrollStrips strips,
+    BookPaginator paginator,
+    double offset,
+    double velocity,
+  ) {
+    final model = strips.model;
+    final extent = render.viewportExtent;
+    final count = math.min(model.chapterCount, paginator.chapterCount);
+    if (count <= 0 || extent <= 0) return;
+    final first = model.locate(offset).spine;
+    final last = math.max(
+      first,
+      model.locate(math.max(offset, offset + extent - 1e-6)).spine,
+    );
+    session.demandChapters(
+      chapterDemandsInView(
+        top: offset,
+        viewportExtent: extent,
+        velocity: velocity,
+        firstSpine: first,
+        lastSpine: math.min(last, count - 1),
+        startOf: model.offsetOf,
+        endOf: (c) => model.offsetOf(c) + model.extentOf(c),
+        chapterCount: count,
+        laidOut: paginator.index.isComplete,
+        windowDeadline: _windowDeadline(
+          session,
+          strips,
+          offset,
+          extent,
+          velocity,
+        ),
+      ),
+    );
+  }
+
+  /// Os segundos até a 1ª faixa da janela sem snapshot entrar na tela no
+  /// sentido de [velocity]; `null` com a janela pronta (ou parado).
+  double? _windowDeadline(
+    ReaderSession session,
+    ScrollStrips strips,
+    double offset,
+    double extent,
+    double velocity,
+  ) {
+    final speed = velocity.abs();
+    if (!speed.isFinite || speed < 1) return null;
+    double? best;
+    for (final k in session.scrollWindowPages) {
+      if (k.generation != strips.generation || _snapshotOf(k) != null) {
+        continue;
+      }
+      final top = strips.topOf(k);
+      final d = velocity > 0
+          ? top - (offset + extent)
+          : offset - (top + strips.heightOf(k));
+      // Atrás do movimento: não entra na tela.
+      if (d < -strips.heightOf(k)) continue;
+      final t = math.max(0.0, d) / speed;
+      if (best == null || t < best) best = t;
+    }
+    return best;
   }
 
   /// O dedo ficou parado no arraste (sem quadro novo): zera a velocidade e
@@ -1648,7 +1723,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (render.viewportExtent <= 0) return;
     if (session.state.status is! ReaderReady) return;
     final offset = render.layoutScrollOffset;
-    final window = _windowNow(render, strips);
+    final (:window, :velocity) = _windowNow(render, strips);
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
@@ -1720,6 +1795,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       // sessão ignora a igual.
       session.updateScrollWindow(window);
     }
+    _demandChapters(session, render, strips, paginator, offset, velocity);
     if (!settled) return;
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
     // repouso espera o relatório com a linha exata (o conteúdo chegando

@@ -623,6 +623,154 @@ void main() {
       });
     });
 
+    group('capítulo pedido (stepChapter, keepChapters)', () {
+      // 5 capítulos de 200 parágrafos; o alvo fica no capítulo 3, longe
+      // do capítulo 1 (fora da janela dele e não o primeiro incompleto).
+      const t = DocumentPosition(3, 0, 0);
+      List<TestChapter> book() => [for (var i = 0; i < 5; i++) _paras(200, 3)];
+
+      Future<void> untilReady(BookPaginator p) async {
+        for (var i = 0; i < 1000; i++) {
+          final r = await p.step(target: t, budgetMicros: 1 << 30);
+          if (r != LayoutStep.progressed) return;
+        }
+        fail('o alvo não fica pronto');
+      }
+
+      /// Passos mínimos de [BookPaginator.stepChapter] no capítulo 1 até
+      /// ele ter medido ao menos 5 parágrafos, sem completar.
+      Future<void> partial(BookPaginator p, _TrackingMeasurer m) async {
+        final calls = m.layoutCalls;
+        for (var i = 0; i < 1000 && m.layoutCalls - calls < 5; i++) {
+          expect(
+            await p.stepChapter(1, budgetMicros: 1),
+            LayoutStep.progressed,
+          );
+        }
+        expect(m.layoutCalls - calls, greaterThanOrEqualTo(5));
+        expect(p.index.isStarted(1), isTrue);
+        expect(p.index.isComplete(1), isFalse);
+      }
+
+      /// Chama [BookPaginator.stepChapter] do capítulo 1 até ele completar.
+      Future<void> finishChapter1(BookPaginator p) async {
+        for (var i = 0; i < 100000; i++) {
+          if (await p.stepChapter(1, budgetMicros: 1 << 30) ==
+              LayoutStep.complete) {
+            return;
+          }
+        }
+        fail('o capítulo 1 não termina');
+      }
+
+      test('põe o capítulo pedido sem mudar o alvo; keepChapters o protege '
+          'do step, que não o recomeça', () async {
+        // Referência: o capítulo 1 paginado só por stepChapter, sem passo
+        // do alvo no meio.
+        final rm = _TrackingMeasurer();
+        final ref = _paginator(book(), config: _scroll, measurer: rm);
+        await untilReady(ref);
+        var calls = rm.layoutCalls;
+        await finishChapter1(ref);
+        final refCost = rm.layoutCalls - calls;
+
+        final m = _TrackingMeasurer();
+        final p = _paginator(book(), config: _scroll, measurer: m);
+        await untilReady(p);
+        expect(p.index.isStarted(1), isFalse);
+        // A página atual da memória, por posição (o número global muda
+        // quando o capítulo 1 completa).
+        final current = p.positionOf(p.memory.current!);
+        p.keepChapters({1});
+        calls = m.layoutCalls;
+        await partial(p, m);
+        final before = m.layoutCalls - calls;
+        expect(p.positionOf(p.memory.current!), current);
+        // Um passo do alvo (que agora pagina o capítulo 0, o primeiro
+        // incompleto) não solta o capítulo 1 guardado.
+        await p.step(target: t, budgetMicros: 1);
+        expect(p.index.isStarted(1), isTrue);
+        expect(p.index.isComplete(0), isFalse);
+        // E o layout dele segue de onde estava: nenhum parágrafo medido de
+        // novo.
+        calls = m.layoutCalls;
+        await finishChapter1(p);
+        expect(before + m.layoutCalls - calls, refCost);
+        expect(p.index.isComplete(1), isTrue);
+        expect(p.positionOf(p.memory.current!), current);
+        expect(p.index.pageCountOf(1), greaterThan(0));
+        expect(p.index.pageCountOf(1), ref.index.pageCountOf(1));
+        expect(p.scrollExtentOf(1), ref.scrollExtentOf(1));
+        // Já completo, stepChapter só confirma.
+        expect(await p.stepChapter(1), LayoutStep.complete);
+      });
+
+      test('controle: sem keepChapters, o step recomeça o capítulo pedido; '
+          'keepChapters({}) solta', () async {
+        final m = _TrackingMeasurer();
+        final p = _paginator(book(), config: _scroll, measurer: m);
+        await untilReady(p);
+        await partial(p, m);
+        await p.step(target: t, budgetMicros: 1);
+        expect(p.index.isStarted(1), isFalse);
+        expect(p.index.pageCountOf(1), 0);
+
+        // Guardado e depois solto: o step seguinte o recomeça.
+        p.keepChapters({1});
+        await partial(p, m);
+        await p.step(target: t, budgetMicros: 1);
+        expect(p.index.isStarted(1), isTrue);
+        p.keepChapters({});
+        await p.step(target: t, budgetMicros: 1);
+        expect(p.index.isStarted(1), isFalse);
+      });
+
+      test('keepChapters protege também do retarget (controle: sem ele, o '
+          'retarget solta)', () async {
+        final m = _TrackingMeasurer();
+        final p = _paginator(book(), config: _scroll, measurer: m);
+        await untilReady(p);
+        p.keepChapters({1});
+        await partial(p, m);
+        await p.retarget(t);
+        expect(p.index.isStarted(1), isTrue);
+        p.keepChapters({});
+        await p.retarget(t);
+        expect(p.index.isStarted(1), isFalse);
+      });
+
+      test('stepChapter fora do livro: RangeError', () async {
+        final p = _paginator(book(), config: _scroll);
+        await untilReady(p);
+        await expectLater(p.stepChapter(-1), throwsRangeError);
+        await expectLater(p.stepChapter(p.chapterCount), throwsRangeError);
+        // O paginador segue: o capítulo 1 ainda anda.
+        expect(await p.stepChapter(1, budgetMicros: 1), LayoutStep.progressed);
+      });
+
+      test('stepChapter pedido antes de um reconfigure: nenhum trabalho na '
+          'configuração velha; reconfigure zera keepChapters', () async {
+        final m = _TrackingMeasurer();
+        final p = _paginator(book(), config: _scroll, measurer: m);
+        await untilReady(p);
+        p.keepChapters({1});
+        final calls = m.layoutCalls;
+        final step = p.stepChapter(1, budgetMicros: 1 << 30);
+        final reconfigure = p.reconfigure(keep: t);
+        expect(await step, LayoutStep.progressed);
+        expect(m.layoutCalls, calls, reason: 'nada medido no capítulo velho');
+        expect(p.index.isStarted(1), isFalse);
+        await reconfigure;
+        expect(p.debugKeptChapters, isEmpty);
+        // Controle: pedido depois do reconfigure, ele trabalha.
+        expect(
+          await p.stepChapter(1, budgetMicros: 1 << 30),
+          LayoutStep.complete,
+        );
+        expect(m.layoutCalls, greaterThan(calls));
+      });
+    });
+
     test('float não é adiado: fica onde o fluxo está', () async {
       final body =
           '<p>${wordsForLines(29)}</p>'
