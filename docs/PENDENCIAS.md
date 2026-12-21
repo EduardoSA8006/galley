@@ -2554,3 +2554,26 @@ ruby e sem chamada) já entraram.
 - **`page-list` mostrado e navegável**: rótulo da página impressa da posição atual e "ir para a página N" sobre o `page-list` que já é lido. Fonte: `epub-formatos.md`, ideia E.
 - **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
 - Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.
+
+## SP8 — Casos difíceis: primeira parte na 0.3.0
+
+Decidido pelo usuário em 2026-12-21: a 0.3.0 leva **pelo menos uma parte** do
+SP8 (design geral, §8, item 8). O recorte ainda não foi escolhido: sai no
+brainstorming, com spec própria antes do plano. O que não couber continua no
+SP8, para depois.
+
+Candidatos, com o uso no levantamento de CSS de 2026-11-25 (372 livros, 300
+deles do Project Gutenberg, que quase não usam estes recursos):
+
+- **SVG vetorial** (`<img src="x.svg">` e `<svg>` geral): hoje só reserva
+  espaço, com diagnóstico. Uso não medido.
+- **`display: flex`** simples: 2,7% (10 livros). Hoje é bloco comum.
+- **`position: absolute`**: 1,9% (7 livros; 30% do corpus público).
+- **Texto vertical** (`writing-mode`): 0,8% (3 livros; 15% do corpus público).
+  Mexe em layout, posição, seleção e rolagem.
+- **Contadores** (`counter()`): 0,3% (1 livro). Já são guardados; falta gerar.
+- **Layout fixo** (página fixa): outro modo de render. Uso não medido.
+- **Tabelas complexas**: lacunas listadas na seção do SP5.
+- **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
+
+Antes da spec: medir SVG e layout fixo nos três corpora.
