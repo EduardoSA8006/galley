@@ -3829,5 +3829,140 @@ void main() {
       expect(h.state.resumePosition, seen[1]);
       await _close(tester, h);
     });
+
+    testWidgets('goTo para um lugar do capítulo que caiu depois de paginado: '
+        'a posição e o repouso são o alvo', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(at(1, 5, 3)));
+      await _rest(tester, h);
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(h.currentPage, block);
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles.map((e) => e.position), [at(1, 5, 3)]);
+      // A faixa de cima, a menos de 1e-9 px da tela, não está na vista (nem
+      // na semântica dela).
+      expect(sliver(tester).visibleStrips, [block]);
+      await _close(tester, h);
+    });
+  });
+
+  // O salto põe o topo da faixa no topo da área descoberta, mas a conta em
+  // ponto flutuante pode parar uma fração ínfima antes dele.
+  group('salto ao começo do capítulo: arredondamento da borda', () {
+    RenderGalleyScrollSliver sliver(WidgetTester tester) =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+    DocumentPosition at(int spine) =>
+        DocumentPosition(spine, 0, 0, href: readerChapterPath(spine));
+
+    testWidgets('abrir no começo de um capítulo, com recuo: a posição fica '
+        'nele', (tester) async {
+      final book = await _book(tester, chapters: 8);
+      for (final bar in [0.0, 20.0, 24.3, 38.095, 47.6]) {
+        final h = await _open(
+          tester,
+          book,
+          at: at(5),
+          padding: EdgeInsets.only(top: bar),
+        );
+        expect(h.state.resumePosition, at(5), reason: 'recuo $bar');
+        expect(h.currentPage, PageKey(5, 0, _gen(h)), reason: 'recuo $bar');
+        expect(h.settles, isEmpty, reason: 'recuo $bar');
+        await _close(tester, h);
+      }
+    });
+
+    testWidgets('rolar de verdade até a faixa anterior muda a posição', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 8);
+      for (final bar in [0.0, 38.095]) {
+        final h = await _open(
+          tester,
+          book,
+          at: at(5),
+          padding: EdgeInsets.only(top: bar),
+        );
+        final start = sliver(tester).strips!.model.offsetOf(5) - bar;
+        for (final back in [0.5, 1.0, 40.0]) {
+          await _jump(tester, h, start - back);
+          await _rest(tester, h);
+          final reason = 'recuo $bar, $back px acima';
+          expect(h.currentPage!.spine, 4, reason: reason);
+          expect(h.state.resumePosition!.spineIndex, 4, reason: reason);
+          expect(h.settles.last.position.spineIndex, 4, reason: reason);
+        }
+        await _jump(tester, h, start);
+        await _rest(tester, h);
+        expect(h.currentPage!.spine, 5);
+        expect(h.state.resumePosition!.spineIndex, 5);
+        await _close(tester, h);
+      }
+    });
+
+    testWidgets('capítulo de cima ainda estimado fica exato: o do topo não '
+        'pula', (tester) async {
+      // Alturas com fração antes do capítulo 3; o 2 é longo: as fatias
+      // urgentes não o terminam antes do salto.
+      final book = await _book(
+        tester,
+        chapters: 4,
+        body: (i) => i == 2
+            ? '<p>${wordsForLines(4000)}</p>'
+            : '<p>${wordsForLines(50)}</p>'
+                  '<p style="margin-top: 7.3px">${wordsForLines(50)}</p>',
+      );
+
+      /// Salta ao capítulo 3 com o recuo [bar]; devolve onde ele começava na
+      /// rolagem no pouso, com o 2 ainda estimado.
+      Future<double> land(double bar) async {
+        final h = await _open(
+          tester,
+          book,
+          urgentOnly: true,
+          padding: EdgeInsets.only(top: bar),
+        );
+        final index = _paginator(h).index;
+        var done = false;
+        final f = h.controller.goTo(at(3)).whenComplete(() => done = true);
+        final key = PageKey(3, 0, _gen(h));
+        for (var i = 0; i < 400 && !(done && _geometry(h)[key] != null); i++) {
+          await tester.pump();
+          await h.driver.urgentUpTo(1);
+        }
+        await f;
+        await tester.pump();
+        expect(index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+        final start = sliver(tester).strips!.model.offsetOf(3);
+        expect(_geometry(h)[key]!.top, closeTo(bar, 0.5));
+
+        await _frames(tester, h);
+        expect(index.isComplete(2), isTrue);
+        // Controle: a altura acima mudou.
+        expect(
+          (sliver(tester).strips!.model.offsetOf(3) - start).abs(),
+          greaterThan(1),
+        );
+        expect(_geometry(h)[key]?.top, closeTo(bar, 0.5), reason: '$bar');
+        expect(h.state.resumePosition, at(3), reason: 'recuo $bar');
+        await _close(tester, h);
+        return start;
+      }
+
+      final start = await land(24);
+      // Os recuos em que a conta para antes do começo do capítulo.
+      final short = [
+        for (var bar = 20.0; bar < 80; bar += 0.137)
+          if ((start - bar) + bar < start) bar,
+      ];
+      expect(short, isNotEmpty, reason: 'controle: há arredondamento');
+      await land(short.first);
+    });
   });
 }
