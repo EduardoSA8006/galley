@@ -23,7 +23,7 @@ final class SystemSupervisorClock implements SupervisorClock {
 }
 
 /// Os prazos dos pedidos ao worker, contados desde o envio (a espera na
-/// fila não conta).
+/// fila não conta). `benchmark/tool/content_limits.dart` copia os padrões.
 final class WatchdogDeadlines {
   /// Cria os prazos: pedido com capítulo, [base] + [perMiB] por MiB do
   /// XHTML, até [cap]; sem capítulo, [noChapter]; em depuração, o prazo

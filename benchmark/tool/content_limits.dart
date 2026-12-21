@@ -1,19 +1,24 @@
 // ignore_for_file: implementation_imports, invalid_use_of_internal_member
 
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:galley/src/core/errors/galley_exception.dart';
-import 'package:galley/src/features/container/data/zip/zip_limits.dart';
-import 'package:galley/src/features/container/domain/epub_book.dart';
+import 'package:galley/src/engine.dart';
 import 'package:galley/src/features/container/domain/spine_content.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
-import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
-import 'package:galley/src/features/reader/data/worker_watchdog.dart';
+import 'package:galley/src/features/reader/data/chapter_pipeline.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:galley_benchmark/src/corpus/pg_wide.dart';
 
 const StyleEnvironment _env = StyleEnvironment(pageWidth: 500, pageHeight: 800);
+
+/// O prazo do vigia, em ms, para um capítulo de [bytes] de XHTML: 15 s +
+/// 4 s/MiB, até 90 s. Cópia dos padrões do `WatchdogDeadlines`
+/// (`reader/data/worker_watchdog.dart`), que o benchmark não importa: ao
+/// mudar lá, mudar aqui.
+int _deadlineMs(int bytes) =>
+    math.min(15000 + 4000 * bytes ~/ (1 << 20), 90000);
 
 /// Calibração dos tetos de conteúdo do worker (`ZipLimits.maxContentDocumentSize`
 /// e `ZipLimits.maxDocumentNodes`) no corpus amplo (`corpus/pg-wide.json`).
@@ -24,9 +29,9 @@ const StyleEnvironment _env = StyleEnvironment(pageWidth: 500, pageHeight: 800);
 /// Por item do spine de cada livro do cache, mede:
 /// - o tamanho declarado (descomprimido) do documento no zip;
 /// - os nós da árvore (`parseDocumentBytes(..., maxNodes: 1 << 30)`);
-/// - o tempo do capítulo no `ChapterWorkerCore` (um `ChapterRequest`, com
-///   os limites padrão), comparado com o prazo do vigia para o tamanho dele
-///   (`WatchdogDeadlines`, sem o ×4 de depuração).
+/// - o tempo do capítulo no `ChapterPipeline` (o trabalho de um pedido
+///   `chapter` no worker, sem isolate, com os limites padrão), comparado
+///   com o prazo do vigia para o tamanho dele (sem o ×4 de depuração).
 ///
 /// Imprime o máximo de cada medida, com o livro e o capítulo, e a contagem
 /// de itens acima dos tetos padrão (inclusive os que o worker recusou com
@@ -55,7 +60,6 @@ Future<void> main(List<String> args) async {
   stderr.writeln('manifest: $manifest\ncache: $cache');
 
   const limits = ZipLimits();
-  const deadlines = WatchdogDeadlines();
   final size = _Max('tamanho declarado (bytes)');
   final nodes = _Max('nós da árvore');
   final time = _Max('tempo do capítulo no worker (ms)');
@@ -80,12 +84,16 @@ Future<void> main(List<String> args) async {
     Future<void> measureBook(String label) async {
       final book = await EpubBook.open(file.path);
       books++;
-      ChapterWorkerCore? core;
+      ChapterPipeline? pipeline;
       try {
-        core = await ChapterWorkerCore.forBook(
-          book,
+        // Reabre o livro pela origem, como o worker.
+        const sink = NullDiagnosticSink();
+        pipeline = await ChapterPipeline.start(
+          await reopenBook(book.origin!, sink),
           preferences: ReaderPreferences.none,
           environment: _env,
+          sink: sink,
+          ownsBook: true,
         );
         final spine = book.spine.items;
         for (var i = 0; i < spine.length; i++) {
@@ -112,24 +120,20 @@ Future<void> main(List<String> args) async {
             }
           }
           final watch = Stopwatch()..start();
-          final reply = await core.execute(ChapterRequest(i, i + 1));
-          final ms = watch.elapsedMicroseconds / 1000;
-          final error = reply.error;
-          if (error is ArchiveLimitExceededException) {
+          try {
+            await pipeline.chapter(i, epoch: i + 1);
+          } on ArchiveLimitExceededException catch (x) {
             refused++;
-            failures.add('$where: recusado ($error)');
-          } else if (error != null) {
-            failures.add('$where: $error');
+            failures.add('$where: recusado ($x)');
+          } on Object catch (x) {
+            failures.add('$where: $x');
           }
+          final ms = watch.elapsedMicroseconds / 1000;
           time.add(ms, where);
-          final deadline = deadlines.of(
-            chapterBytes: declared,
-            debugBuild: false,
-          );
-          ratio.add(100 * ms / deadline.inMilliseconds, where);
+          ratio.add(100 * ms / _deadlineMs(declared), where);
         }
       } finally {
-        await core?.close();
+        await pipeline?.close();
         await book.close();
       }
     }

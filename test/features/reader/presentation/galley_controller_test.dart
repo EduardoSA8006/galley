@@ -1136,6 +1136,8 @@ void main() {
   group('vigia e ciclo de vida do app (worker resiliente)', () {
     late FaultChapterSource fault;
     late List<FaultChapterSource> faults;
+    late FaultPlan plan;
+    late ManualSupervisorClock watch;
 
     ControllerHarness faultHarness(WidgetTester tester) {
       faults = [];
@@ -1143,8 +1145,8 @@ void main() {
         sourceFactory: (b, _, _) async {
           fault = await FaultChapterSource.open(
             b,
-            FaultPlan(),
-            ManualSupervisorClock(),
+            plan = FaultPlan(),
+            watch = ManualSupervisorClock(),
           );
           faults.add(fault);
           return fault;
@@ -1238,6 +1240,46 @@ void main() {
       go(tester, toResumed);
       expect(faults.last.debugWatchdogPaused, isFalse);
       await close(tester, h);
+    });
+
+    /// Abre, para o leitor e deixa um `restyle` (preferência nova) travado
+    /// no worker, com o prazo armado.
+    Future<ControllerHarness> restyling(WidgetTester tester) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      await h.drain();
+      expect(watch.pending, 0);
+      plan.hangWithoutChapter();
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.5),
+      );
+      await tester.pump();
+      expect(watch.pending, 1);
+      return h;
+    }
+
+    testWidgets('dispose durante um restyle desarma o vigia na hora', (
+      tester,
+    ) async {
+      final h = await restyling(tester);
+      h.controller.dispose();
+      expect(watch.pending, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(watch.pending, 0);
+      expect(plan.spawns, 1);
+    });
+
+    testWidgets('abrir outro livro durante um restyle desarma o vigia do '
+        'anterior na hora', (tester) async {
+      final h = await restyling(tester);
+      final old = watch;
+      final next = await book(tester);
+      unawaited(h.controller.open(next));
+      expect(old.pending, 0);
+      await h.untilReady();
+      expect(old.pending, 0);
+      await close(tester, h);
+      expect(watch.pending, 0);
     });
   });
 
