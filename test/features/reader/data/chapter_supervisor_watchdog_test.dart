@@ -1182,14 +1182,74 @@ void main() {
       plan.crashOn(1, times: 1);
       final f = src.chapter(1);
       await clock.advanceAsync(const Duration(minutes: 10));
-      expect(codes(), contains(DiagnosticCodes.readerWorkerRestarted));
       expect(plan.spawns, 1);
+      // Sem worker novo, nada de "recriado" ainda.
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerRestarted)));
       src.resumeWatchdog();
       await pumpEventQueue();
       expect(plan.spawns, 2);
+      expect(
+        codes().where((c) => c == DiagnosticCodes.readerWorkerRestarted),
+        hasLength(1),
+      );
       // O repetido no worker novo ganha prazo (e o entrega).
       expect(await f, isA<ChapterInput>());
       expect(src.debugPoisoned, isEmpty);
+    });
+
+    test('recriação que falha com o app pausado: a espera seguinte também '
+        'fica retida e recomeça cheia na volta', () async {
+      await open();
+      plan.failSpawns(1);
+      final queued = src.chapter(0);
+      await pumpEventQueue();
+      // Ociosa: o spawn sai já (espera zero) e a pausa chega com ele em
+      // curso; ele falha durante a pausa.
+      src.crashForTest();
+      expect(plan.spawns, 2);
+      src.pauseWatchdog();
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(plan.spawns, 2);
+      expect(clock.pending, 0);
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerRestarted)));
+      src.resumeWatchdog();
+      // A espera da falha (2ª sem culpado: 250 ms), cheia desde a volta.
+      await clock.advanceAsync(const Duration(milliseconds: 249));
+      expect(plan.spawns, 2);
+      await clock.advanceAsync(const Duration(milliseconds: 1));
+      expect(plan.spawns, 3);
+      expect(await queued, isA<ChapterInput>());
+      expect(
+        codes().where((c) => c == DiagnosticCodes.readerWorkerRestarted),
+        hasLength(1),
+      );
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerFailed)));
+    });
+
+    test('pausa com uma recriação já em curso: o worker nasce, mas o pedido '
+        'segue sem prazo até a volta', () async {
+      await open();
+      src.crashForTest();
+      expect(plan.spawns, 2);
+      src.pauseWatchdog();
+      await pumpEventQueue();
+      // A recriação em curso termina (não há como interrompê-la).
+      expect(
+        codes().where((c) => c == DiagnosticCodes.readerWorkerRestarted),
+        hasLength(1),
+      );
+      plan.hangOn(0, times: 1);
+      final f = src.chapter(0);
+      await pumpEventQueue();
+      expect(plan.spawns, 2);
+      expect(clock.pending, 0);
+      await clock.advanceAsync(const Duration(minutes: 10));
+      expect(codes(), isNot(contains(DiagnosticCodes.readerWorkerTimedOut)));
+      src.resumeWatchdog();
+      expect(clock.pending, 1);
+      await clock.advanceAsync(const Duration(seconds: 16));
+      expect(codes(), contains(DiagnosticCodes.readerWorkerTimedOut));
+      expect(await f, isA<ChapterInput>());
     });
 
     test(

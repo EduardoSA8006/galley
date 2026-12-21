@@ -769,10 +769,17 @@ class GalleyController extends ChangeNotifier
   /// atual (o livro pode abrir com o app oculto). `null` sem binding (o
   /// controller usado fora de um app Flutter).
   AppLifecycleListener? _watchLifecycle(SupervisedChapterSource source) {
+    // O Flutter não tem um "binding existe?" fora da depuração
+    // (`BindingBase.debugBindingType` só vale com asserts): o getter
+    // `instance` lança sem binding. Em depuração, `checkInstance` lança
+    // `FlutterError`; em release, o `instance!` lança `TypeError`. Só essas
+    // duas são a ausência do binding; qualquer outra coisa sobe.
     final WidgetsBinding binding;
     try {
       binding = WidgetsBinding.instance;
-    } on Object {
+    } on FlutterError {
+      return null;
+    } on TypeError {
       return null;
     }
     void apply(AppLifecycleState? state) {

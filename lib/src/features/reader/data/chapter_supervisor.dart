@@ -122,8 +122,9 @@ final class _Job {
 /// envio). Se estoura, sai `reader.workerTimedOut`, o worker é morto
 /// (`WorkerChannel.kill`) e conta como queda durante o pedido.
 ///
-/// Quedas: todo worker que morre é recriado (`reader.workerRestarted`) e
-/// os pendentes seguem no novo. A queda é de um de dois tipos:
+/// Quedas: todo worker que morre é recriado e os pendentes seguem no
+/// novo; o `reader.workerRestarted` sai quando o novo nasce (uma vez por
+/// queda, nunca se a supervisão falha antes). A queda é de um de dois tipos:
 /// - **atribuída** ao capítulo (`requestSpine`) do pedido em voo (o worker
 ///   sai durante ele, o prazo estoura ou o `execute` falha com
 ///   `WorkerDied`). Na 1ª queda do capítulo, o pedido é repetido uma vez, à
@@ -305,7 +306,10 @@ abstract class SupervisedChapterSource implements ChapterSource {
   /// desarmado, e um pedido enviado durante a pausa segue sem prazo. A
   /// espera de recriação depois de uma queda também fica retida, mesmo a
   /// de zero: nenhum isolate novo nasce com o app oculto, que o SO pode
-  /// congelar no meio. Ver [resumeWatchdog].
+  /// congelar no meio, e o `reader.workerRestarted` só sai quando ele
+  /// nasce, depois da volta. Uma recriação já em curso na pausa termina
+  /// (não há como interrompê-la); os pedidos dela seguem sem prazo até a
+  /// volta. Ver [resumeWatchdog].
   @internal
   void pauseWatchdog() {
     if (_watchPaused) return;
@@ -1206,11 +1210,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
         ),
       );
     }
-    _report(
-      DiagnosticCodes.readerWorkerRestarted,
-      DiagnosticSeverity.warning,
-      'O worker de capítulos caiu e foi recriado.',
-    );
+    // O `reader.workerRestarted` sai quando o worker novo nasce (`_respawn`),
+    // não aqui: com o app oculto, a recriação espera a volta.
     _state = _State.restarting;
     _respawn(wait);
   }
@@ -1248,6 +1249,12 @@ abstract class SupervisedChapterSource implements ChapterSource {
         _channel = fresh;
         _attach(fresh);
         _state = _State.running;
+        // Um por queda: as tentativas que falharam não chegam aqui.
+        _report(
+          DiagnosticCodes.readerWorkerRestarted,
+          DiagnosticSeverity.warning,
+          'O worker de capítulos caiu e foi recriado.',
+        );
         _pump();
       },
       onError: (Object _) {
