@@ -1,8 +1,14 @@
 // Fluidez da rolagem contínua (medição, perf/fluidez-medicao): num
 // arremesso rápido, a faixa que entra na tela aparece só com o fundo e o
-// texto surge alguns quadros depois. O leitor de produção (worker em isolate
-// e `SchedulerFrameDriver`) pela API pública, no molde do teste do #42: os
-// quadros no relógio falso, o worker no tempo real.
+// texto surge alguns quadros depois. O leitor de produção pela API pública,
+// no molde do teste do #42, com os quadros no relógio falso.
+//
+// Por padrão, o orçamento das fatias é contado em trabalho (caracteres
+// medidos e montados) e o worker roda no próprio isolate
+// (`workClockController`): quantos quadros cada coisa leva não depende da
+// máquina. Só dois casos usam o tempo real e o worker em isolate: o teto de
+// 8 ms de uma fatia (o custo real, repetido) e o livelock (a corrida com a
+// resposta do worker).
 //
 // Meta: **0 quadros com faixa visível sem snapshot** (o `paint` só desenha o
 // fundo) e nenhuma área visível sem faixa (capítulo ainda estimado). O que
@@ -22,7 +28,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide testWidgets;
 import 'package:galley/galley.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart'
     show debugGalleyController, readerEngineOf;
@@ -36,7 +42,9 @@ import 'package:galley/src/features/reader/presentation/page/galley_page.dart'
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_view.dart';
 
+import '../../../support/isolated_test_widgets.dart';
 import '../../../support/reader_fixture.dart';
+import '../../../support/work_clock.dart';
 
 const double _w = 400;
 const double _h = 700;
@@ -149,8 +157,8 @@ final class _Rig {
 
   /// Abre o livro de [paragraphs] parágrafos por capítulo. Sem [idle], uma
   /// animação do app ao lado (o ocioso não anda). [refreshRate]: a taxa da
-  /// tela (e o passo dos quadros); [controller]: um controller próprio (ex.:
-  /// com uma fábrica de pintura mais cara); [placeholders]: o
+  /// tela (e o passo dos quadros); [controller]: um controller próprio (sem
+  /// ele, o do relógio de trabalho; `GalleyController()`, o tempo real); [placeholders]: o
   /// `showTextPlaceholders` do leitor.
   static Future<_Rig> open(
     WidgetTester tester, {
@@ -177,7 +185,7 @@ final class _Rig {
       ),
     ))!;
     addTearDown(() => tester.runAsync(book.close));
-    final c = (controller ?? GalleyController())
+    final c = (controller ?? workClockController())
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     final rig = _Rig._(tester, c, frame, placeholders);
     // Uma asserção que falha antes do [close] não deixa o controller vivo:
@@ -376,7 +384,9 @@ final class _Rig {
 }
 
 void main() {
-  /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s.
+  /// Capítulo longo já posto, do começo dele: arremesso a [speed] px/s. Com
+  /// [maxSliceMicros], o teto da maior fatia: o arremesso é repetido até
+  /// [sliceRounds] vezes enquanto ela passa dele, e vale a menor.
   Future<_Report> long(
     WidgetTester tester,
     double speed, {
@@ -384,6 +394,7 @@ void main() {
     double refreshRate = 60,
     GalleyController? controller,
     int? maxSliceMicros,
+    int sliceRounds = 1,
   }) async {
     final r = await _Rig.open(
       tester,
@@ -411,10 +422,19 @@ void main() {
     expect(report.uncoveredFrames, 0, reason: '$report');
     expect(report.maxMounted, lessThanOrEqualTo(8), reason: '$report');
     if (maxSliceMicros != null) {
+      final slices = [scheduler.maxSliceMicros];
+      while (slices.last > maxSliceMicros && slices.length < sliceRounds) {
+        await r.goTo(const DocumentPosition(1, 0, 0));
+        scheduler.debugResetSliceStats();
+        final again = await r.fling(speed);
+        // Controle: a rodada montou faixas de novo.
+        expect(again.built, greaterThan(0));
+        slices.add(scheduler.maxSliceMicros);
+      }
       expect(
-        scheduler.maxSliceMicros,
+        slices.reduce(math.min),
         lessThanOrEqualTo(maxSliceMicros),
-        reason: 'a maior fatia do arremesso',
+        reason: 'a maior fatia de cada arremesso, em µs: $slices',
       );
     }
     await r.close();
@@ -434,16 +454,38 @@ void main() {
       (tester) => long(tester, 8000, label: ' a 120 Hz', refreshRate: 120),
     );
 
+    // A montagem cara não estoura o quadro: a fatia é cortada no orçamento
+    // (4 ms, literais de propósito). Contado em trabalho, com custo constante
+    // por caractere, a previsão acerta e nenhuma fatia passa dele: um corte
+    // que deixe de valer (uma faixa inteira custa ~4,5 ms) ou um orçamento
+    // maior falha em qualquer máquina.
     testWidgets(
-      'capítulo longo a 8.000 px/s, montagem 5× mais cara',
+      'capítulo longo a 8.000 px/s, montagem 5× mais cara: a fatia é cortada '
+      'no orçamento',
+      (tester) => long(
+        tester,
+        8000,
+        label: ' com montagem 5×, em trabalho',
+        controller: workClockController(paintFactor: 5),
+        maxSliceMicros: 4000,
+      ),
+    );
+
+    // O mesmo no tempo real, com o worker em isolate: o que o relógio de
+    // trabalho não vê (custo fora do medidor e da pintura) também não pode
+    // passar dos 8 ms da spec. Medido: ~4 ms, mas uma preempção do runner no
+    // meio de uma fatia soma o tempo dela (23 ms numa máquina carregada). O
+    // ruído só soma e não se repete no mesmo ponto; uma fatia cara de fato
+    // se repete em todo arremesso: vale o menor máximo de até 5.
+    testWidgets(
+      'capítulo longo a 8.000 px/s, montagem 5× mais cara, no tempo real',
       (tester) => long(
         tester,
         8000,
         label: ' com montagem 5×',
         controller: debugGalleyController(paintFactory: _SlowPaintFactory(5)),
-        // A montagem cara não estoura o quadro: a fatia é cortada no
-        // orçamento (medido: ~3,7 ms; 8 ms é o teto da spec).
         maxSliceMicros: 8000,
+        sliceRounds: 5,
       ),
     );
   });
@@ -490,18 +532,23 @@ void main() {
       ) async {
         final r = await _Rig.open(
           tester,
-          paragraphs: const [40, 200, 200, 200],
+          paragraphs: const [40, 340, 200, 200],
           idle: false,
         );
         final index = readerEngineOf(r.controller).paginator!.index;
         await r.goTo(const DocumentPosition(0, 70, 0));
         const next = 1;
+        // Controle: o repouso do `goTo` não pôs o capítulo sozinho (ele é
+        // maior que o dos outros casos por isso); falta trabalho do gesto.
+        expect(index.pageCountOf(next), 0, reason: 'controle: ainda não posto');
         // O 1º quadro em que o pé da vista alcança o começo do seguinte.
         int? borderFrame;
         var faixaNaBorda = false;
+        int? firstStrip;
         final report = await r.fling(
           speed,
           onFrame: (frame) {
+            if (index.pageCountOf(next) > 0) firstStrip ??= frame;
             if (borderFrame != null) return;
             final s = r.sliver;
             final model = s.strips!.model;
@@ -518,7 +565,8 @@ void main() {
         // ignore: avoid_print
         print(
           'fluidez: borda ${speed.round()} px/s: quadro da borda '
-          '$borderFrame, faixa do seguinte: $faixaNaBorda; $report',
+          '$borderFrame, faixa do seguinte: $faixaNaBorda '
+          '(quadro $firstStrip); $report',
         );
         expect(report.travel, greaterThan(_h), reason: 'controle: $report');
         expect(borderFrame, isNotNull, reason: 'a borda entrou na tela');
@@ -546,17 +594,15 @@ void main() {
         'em ≤ 60 quadros e o capítulo inteiro sem rolar',
         semanticsEnabled: semantics,
         (tester) async {
-          // Pré-condição: sem semântica de fato. O `testWidgets` só descarta
-          // o `SemanticsHandle` de um teste se o corpo dele termina sem
-          // lançar; uma falha antes, no mesmo arquivo, deixa a semântica
-          // ligada, e os quadros dela (ver PENDENCIAS) somam-se aqui.
+          // Pré-condição: sem semântica de fato (os quadros dela, ver
+          // PENDENCIAS, somariam-se aqui). O `testWidgets` deste arquivo a
+          // descarta mesmo quando o caso anterior falha.
           if (!semantics) {
             expect(
               tester.binding.semanticsEnabled,
               isFalse,
               reason:
-                  'semântica ligada por um teste anterior que falhou (o '
-                  'SemanticsHandle dele não foi descartado)',
+                  'semântica ligada por fora do `testWidgets` deste arquivo',
             );
           }
           // Aberto com a animação (o ocioso não põe o seguinte antes da
@@ -757,6 +803,7 @@ void main() {
         tester,
         paragraphs: const [20, 400, 20],
         idle: true,
+        controller: GalleyController(),
       );
       final paginator = readerEngineOf(r.controller).paginator!;
       await r.settle(() => paginator.complete);
