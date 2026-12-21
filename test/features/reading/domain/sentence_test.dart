@@ -194,6 +194,23 @@ void main() {
       expect([for (final s in all) s.language], ['pt', 'en', 'pt']);
     });
 
+    test('fala com travessão e aposto do narrador numa frase só', () {
+      final c = _build(
+        '<p>— <i>Olá!</i>\n  — disse ele. Saiu.</p><p>— Olá!<br/>— disse.</p>'
+        '<p>— Olá!</p><p>— disse.</p>',
+      );
+      final all = _all(c.text);
+      expect(
+        [for (final s in all) s.text],
+        [
+          '— Olá! — disse ele.', 'Saiu.', '— Olá!', '— disse.', //
+          '— Olá!', '— disse.',
+        ],
+      );
+      final node = _textNode(c.tree, '\n  — disse ele');
+      expect(all.first.end, DocumentPosition(0, node, 15));
+    });
+
     test('blocos e br quebram; brancos colapsam', () {
       final c = _build('<p>Um sem ponto</p><p>dois<br/>três   quatro</p>');
       expect(_texts(c.text), ['Um sem ponto', 'dois', 'três quatro']);
@@ -314,6 +331,7 @@ void main() {
       final r = Random(20261214);
       const words = [
         'casa', 'Sr.', 'Dr.', 'rio', 'secou', 'A.', '3.5', '1.º', //
+        '—', '“', 'etc.', '３．１', '雨．', 'गया।', //
         'fim.', 'fim!', 'Fim?', '...', '…', 'então', '«ah»', '(sim.)', //
         '漢字。', 'です！', '😀', 'ação', 'd\'água', 'x;', 'y,', 'z:', //
       ];
