@@ -132,7 +132,7 @@ void main() {
 
   test('CNAME com o domínio do site', () async {
     final out = await build('out');
-    expect(read(out, 'CNAME'), 'galley.eduardoalves.online\n');
+    expect(read(out, 'CNAME'), 'galley.dudualves.com\n');
   });
 
   test('manifesto igual ao do docs_check', () async {

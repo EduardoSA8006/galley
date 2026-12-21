@@ -74,13 +74,13 @@ Android, iOS, Linux, macOS and Windows. Web is not supported. Galley reads reflo
 
 ## Status
 
-Beta (0.x): breaking changes only when the minor version changes (0.2 → 0.3), always listed in the changelog. See the [stability policy](https://galley.eduardoalves.online/docs/en/stability/).
+Beta (0.x): breaking changes only when the minor version changes (0.2 → 0.3), always listed in the changelog. See the [stability policy](https://galley.dudualves.com/docs/en/stability/).
 
 ## Links
 
-- Documentation: [guides](https://galley.eduardoalves.online/docs/en/) (also [on GitHub](https://github.com/EduardoSA8006/galley/blob/main/doc/en/README.md))
+- Documentation: [guides](https://galley.dudualves.com/docs/en/) (also [on GitHub](https://github.com/EduardoSA8006/galley/blob/main/doc/en/README.md))
 - [API reference](https://pub.dev/documentation/galley/latest/)
-- [Website](https://galley.eduardoalves.online)
+- [Website](https://galley.dudualves.com)
 - [Example app](https://github.com/EduardoSA8006/galley/tree/main/example)
 - [Contributing](https://github.com/EduardoSA8006/galley/blob/main/CONTRIBUTING.md)
 

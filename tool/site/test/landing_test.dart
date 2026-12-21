@@ -12,7 +12,7 @@ import 'support/fixture_repo.dart';
 /// O repositório real (os testes rodam em `tool/site`).
 final Directory _realRepo = Directory('../..');
 
-const String _site = 'https://galley.eduardoalves.online';
+const String _site = 'https://galley.dudualves.com';
 
 /// Se o `node` roda (`node --version`).
 bool _hasNode() {

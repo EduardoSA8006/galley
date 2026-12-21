@@ -1,6 +1,6 @@
 name: site
 
-# Gera o site (galley.eduardoalves.online) a partir de `doc/` do ref lançado e
+# Gera o site (galley.dudualves.com) a partir de `doc/` do ref lançado e
 # publica no GitHub Pages. O site nunca é editado à mão e não sai mais a cada
 # push na `main`: o `release.yml` chama este workflow com a tag publicada, e o
 # disparo manual serve para corrigir texto do site. O `ref` é obrigatório e sem

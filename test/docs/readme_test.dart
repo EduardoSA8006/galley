@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../tool/docs_check/lib/src/files.dart';
 import '../../tool/docs_check/lib/src/markdown_scan.dart';
 
-const _site = 'https://galley.eduardoalves.online/docs';
+const _site = 'https://galley.dudualves.com/docs';
 const _github = 'https://github.com/EduardoSA8006/galley/blob/main';
 
 /// Cópia local do padrão de referências internas da guarda dos dartdocs
