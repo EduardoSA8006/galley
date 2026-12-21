@@ -66,6 +66,7 @@ Future<void> main(List<String> args) async {
   var overSize = 0;
   var overNodes = 0;
   var refused = 0;
+  var failedBooks = 0;
   final failures = <String>[];
 
   final entries = loadPgWide(manifest);
@@ -76,64 +77,70 @@ Future<void> main(List<String> args) async {
       continue;
     }
     final label = 'pg${e.ebookNo}';
-    final EpubBook book;
-    try {
-      book = await EpubBook.open(file.path);
-    } on GalleyException catch (x) {
-      failures.add('$label: não abre ($x)');
-      continue;
-    }
-    books++;
-    final core = await ChapterWorkerCore.forBook(
-      book,
-      preferences: ReaderPreferences.none,
-      environment: _env,
-    );
-    try {
-      final spine = book.spine.items;
-      for (var i = 0; i < spine.length; i++) {
-        final content = spineContentOf(spine[i].item, book.manifest);
-        final item = content?.item ?? spine[i].item;
-        final where = '$label #$i ${item.path}';
-        items++;
-        final declared = book.resourceStamp(item.path)?.size ?? 0;
-        size.add(declared, where);
-        if (declared > limits.maxContentDocumentSize) overSize++;
-        if (content != null && !content.image) {
-          try {
-            final doc = parseDocumentBytes(
-              await book.resource(item.path),
-              path: item.path,
-              mediaType: normalizeMediaType(item.mediaType),
-              maxNodes: 1 << 30,
-            );
-            final n = doc.tree.nodeCount;
-            nodes.add(n, where);
-            if (n > limits.maxDocumentNodes) overNodes++;
-          } on GalleyException catch (x) {
-            failures.add('$where: parse ($x)');
-          }
-        }
-        final watch = Stopwatch()..start();
-        final reply = await core.execute(ChapterRequest(i, i + 1));
-        final ms = watch.elapsedMicroseconds / 1000;
-        final error = reply.error;
-        if (error is ArchiveLimitExceededException) {
-          refused++;
-          failures.add('$where: recusado ($error)');
-        } else if (error != null) {
-          failures.add('$where: $error');
-        }
-        time.add(ms, where);
-        final deadline = deadlines.of(
-          chapterBytes: declared,
-          debugBuild: false,
+    Future<void> measureBook(String label) async {
+      final book = await EpubBook.open(file.path);
+      books++;
+      ChapterWorkerCore? core;
+      try {
+        core = await ChapterWorkerCore.forBook(
+          book,
+          preferences: ReaderPreferences.none,
+          environment: _env,
         );
-        ratio.add(100 * ms / deadline.inMilliseconds, where);
+        final spine = book.spine.items;
+        for (var i = 0; i < spine.length; i++) {
+          final content = spineContentOf(spine[i].item, book.manifest);
+          final item = content?.item ?? spine[i].item;
+          final where = '$label #$i ${item.path}';
+          items++;
+          final declared = book.resourceStamp(item.path)?.size ?? 0;
+          size.add(declared, where);
+          if (declared > limits.maxContentDocumentSize) overSize++;
+          if (content != null && !content.image) {
+            try {
+              final doc = parseDocumentBytes(
+                await book.resource(item.path),
+                path: item.path,
+                mediaType: normalizeMediaType(item.mediaType),
+                maxNodes: 1 << 30,
+              );
+              final n = doc.tree.nodeCount;
+              nodes.add(n, where);
+              if (n > limits.maxDocumentNodes) overNodes++;
+            } on Object catch (x) {
+              failures.add('$where: parse ($x)');
+            }
+          }
+          final watch = Stopwatch()..start();
+          final reply = await core.execute(ChapterRequest(i, i + 1));
+          final ms = watch.elapsedMicroseconds / 1000;
+          final error = reply.error;
+          if (error is ArchiveLimitExceededException) {
+            refused++;
+            failures.add('$where: recusado ($error)');
+          } else if (error != null) {
+            failures.add('$where: $error');
+          }
+          time.add(ms, where);
+          final deadline = deadlines.of(
+            chapterBytes: declared,
+            debugBuild: false,
+          );
+          ratio.add(100 * ms / deadline.inMilliseconds, where);
+        }
+      } finally {
+        await core?.close();
+        await book.close();
       }
-    } finally {
-      await core.close();
-      await book.close();
+    }
+
+    // Uma falha de um livro (ao abrir, no worker ou fora das exceções do
+    // Galley) é relatada com o nome dele; a calibração segue com os outros.
+    try {
+      await measureBook(label);
+    } on Object catch (x) {
+      failedBooks++;
+      failures.add('$label: livro abortado (${x.runtimeType}: $x)');
     }
   }
 
@@ -151,7 +158,8 @@ Future<void> main(List<String> args) async {
       '$overSize',
     )
     ..writeln('acima do teto de nós (${limits.maxDocumentNodes}): $overNodes')
-    ..writeln('recusados pelo worker (ArchiveLimitExceeded): $refused');
+    ..writeln('recusados pelo worker (ArchiveLimitExceeded): $refused')
+    ..writeln('livros abortados por falha: $failedBooks');
   final sizeX8 = size.value * 8;
   final nodesX8 = nodes.value * 8;
   out
@@ -172,7 +180,7 @@ Future<void> main(List<String> args) async {
     }
   }
   stdout.write(out);
-  final over = overSize + overNodes + refused;
+  final over = overSize + overNodes + refused + failedBooks;
   if (over > 0 ||
       sizeX8 > limits.maxContentDocumentSize ||
       nodesX8 > limits.maxDocumentNodes) {

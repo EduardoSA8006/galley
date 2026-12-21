@@ -486,9 +486,19 @@ final class ChapterPipeline {
       return null;
     }
     if (id == null) return null;
-    final target = targetSpine == spine
-        ? call
-        : await _load(targetSpine, retain: false, noteTarget: true);
+    final _Chapter target;
+    if (targetSpine == spine) {
+      target = call;
+    } else {
+      try {
+        target = await _load(targetSpine, retain: false, noteTarget: true);
+      } on ArchiveLimitExceededException {
+        // Arquivo de notas acima de um teto do `ZipLimits`: a nota não
+        // abre, como um alvo inexistente. Se a exceção subisse, o pedido
+        // (do capítulo da chamada) envenenaria o capítulo errado.
+        return null;
+      }
+    }
     final targetTree = target.document.tree;
     final element = targetTree.elementById(id);
     if (element == null) {
@@ -977,18 +987,8 @@ final class ChapterPipeline {
     }
   }
 
-  /// Lança [ArchiveLimitExceededException] se o tamanho declarado de
-  /// [path] no zip passa de `ZipLimits.maxContentDocumentSize`, sem ler o
-  /// recurso.
-  void _checkContentSize(String path) {
-    final size = _book.resourceStamp(path)?.size ?? 0;
-    final max = _book.limits.maxContentDocumentSize;
-    if (size > max) {
-      throw ArchiveLimitExceededException(
-        'O documento "$path" declara $size bytes; o limite é $max.',
-      );
-    }
-  }
+  /// O teto de tamanho de [path] (ver [checkContentSize]).
+  void _checkContentSize(String path) => checkContentSize(_book, path);
 
   /// What the spine [item] shows (see [spineContentOf]).
   SpineContent? _contentOf(ManifestItem item) =>

@@ -932,12 +932,17 @@ void main() {
 
     /// [big] capítulos com ~16 KiB; os outros, curtos. O teto de tamanho
     /// do livro é 8 KiB.
-    Future<void> open({int chapters = 3, Set<int> big = const {1}}) async {
+    Future<void> open({
+      int chapters = 3,
+      Set<int> big = const {1},
+      String Function(int spine)? body,
+    }) async {
       plan = FaultPlan();
       clock = ManualSupervisorClock();
       final book = await readerBook(
         chapters: chapters,
-        body: (i) => '<p>${wordsForLines(big.contains(i) ? 320 : 5)}</p>',
+        body:
+            body ?? (i) => '<p>${wordsForLines(big.contains(i) ? 320 : 5)}</p>',
         limits: const ZipLimits(maxContentDocumentSize: 8 << 10),
       );
       src = await FaultChapterSource.open(book, plan, clock);
@@ -965,6 +970,34 @@ void main() {
       // Controle positivo: o capítulo curto é enviado e entregue.
       expect(await src.chapter(0), isA<ChapterInput>());
       expect(sent, hasLength(1));
+    });
+
+    test('nota num arquivo acima do teto: o capítulo da chamada não é '
+        'envenenado', () async {
+      await open(
+        body: (i) => switch (i) {
+          0 =>
+            '<p>Texto<a epub:type="noteref" href="ch1.xhtml#n1" '
+                'id="r1">1</a>.</p>',
+          1 =>
+            '<p>${wordsForLines(320)}</p>'
+                '<aside epub:type="footnote" id="n1"><p>Nota.</p></aside>',
+          _ => '<p>curto</p>',
+        },
+      );
+      final call = (await src.nodeOfId(0, 'r1'))!;
+      final note = await src.noteFragment(0, call, callSuperscript: true);
+      expect(note, isNull);
+      expect(src.debugPoisoned, isNot(contains(0)));
+      expect(await src.chapter(0), isA<ChapterInput>());
+      // Guarda: o arquivo de notas, acima do teto, pedido como capítulo,
+      // continua envenenado.
+      await expectLater(
+        src.chapter(1),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+      expect(src.debugPoisoned, {1});
+      expect(plan.spawns, 1);
     });
 
     test(

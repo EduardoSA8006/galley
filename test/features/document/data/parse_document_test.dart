@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/names.dart';
@@ -16,7 +17,9 @@ import '../../../support/epub_builder.dart';
 const _xhtml = 'http://www.w3.org/1999/xhtml';
 const _svg = 'http://www.w3.org/2000/svg';
 
-Future<EpubBook> _book() => EpubBook.fromBytes(
+Future<EpubBook> _book([
+  ZipLimits limits = const ZipLimits(),
+]) => EpubBook.fromBytes(
   buildEpub({
     'OEBPS/content.opf': opf3(
       manifest:
@@ -37,6 +40,7 @@ Future<EpubBook> _book() => EpubBook.fromBytes(
     'OEBPS/solto.xhtml':
         '<html xmlns="$_xhtml"><body>sem manifest</body></html>',
   }),
+  limits: limits,
 );
 
 void main() {
@@ -109,6 +113,24 @@ void main() {
       await expectLater(
         parseDocument(book, 'OEBPS/c5.css'),
         throwsArgumentError,
+      );
+    });
+
+    test('aplica o teto de tamanho do livro, sem ler o recurso', () async {
+      final book = await _book(const ZipLimits(maxContentDocumentSize: 10));
+      addTearDown(book.close);
+      await expectLater(
+        parseDocument(book, 'OEBPS/c1.xhtml'),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+    });
+
+    test('aplica o teto de nós do livro', () async {
+      final book = await _book(const ZipLimits(maxDocumentNodes: 3));
+      addTearDown(book.close);
+      await expectLater(
+        parseDocument(book, 'OEBPS/c1.xhtml'),
+        throwsA(isA<ArchiveLimitExceededException>()),
       );
     });
 

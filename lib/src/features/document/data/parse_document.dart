@@ -24,7 +24,12 @@ import 'recovery.dart';
 /// fora de `application/xhtml+xml`, `text/html` e `image/svg+xml` lança
 /// [ArgumentError] (erro de programação do chamador); um [path] ausente do
 /// livro propaga a `ResourceNotFoundException` de [EpubBook.resource].
-/// Fora isso, ver [parseDocumentBytes] (só lança pelo teto de nós).
+///
+/// Aplica os limites do livro (`EpubBook.limits`): acima de
+/// `ZipLimits.maxContentDocumentSize` declarados, lança
+/// [ArchiveLimitExceededException] sem ler o recurso ([checkContentSize]);
+/// acima de `ZipLimits.maxDocumentNodes`, o mesmo, pelo
+/// [parseDocumentBytes]. Fora isso, nunca lança por conteúdo.
 Future<ParsedDocument> parseDocument(
   EpubBook book,
   String path, {
@@ -39,12 +44,31 @@ Future<ParsedDocument> parseDocument(
       'o documento "$path" não é XHTML, HTML nem SVG',
     );
   }
+  checkContentSize(book, path);
   final bytes = await book.resource(path);
-  final document = parseDocumentBytes(bytes, path: path, mediaType: mediaType);
+  final document = parseDocumentBytes(
+    bytes,
+    path: path,
+    mediaType: mediaType,
+    maxNodes: book.limits.maxDocumentNodes,
+  );
   if (sink != null) {
     document.diagnostics.forEach(sink.report);
   }
   return document;
+}
+
+/// Lança [ArchiveLimitExceededException] se o tamanho declarado de [path]
+/// no zip do [book] passa de `ZipLimits.maxContentDocumentSize`, sem ler o
+/// recurso. Um caminho fora do zip conta como 0 (a leitura falha depois).
+void checkContentSize(EpubBook book, String path) {
+  final size = book.resourceStamp(path)?.size ?? 0;
+  final max = book.limits.maxContentDocumentSize;
+  if (size > max) {
+    throw ArchiveLimitExceededException(
+      'O documento "$path" declara $size bytes; o limite é $max.',
+    );
+  }
 }
 
 const Set<String> _supportedMediaTypes = {

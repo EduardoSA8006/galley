@@ -980,13 +980,14 @@ abstract class SupervisedChapterSource implements ChapterSource {
       // Um pedido de citações que falhou pode ser o de um conjunto que o
       // worker não tem: o próximo registra de novo.
       if (job.request is QuoteRequest) _workerQuoteSet = null;
-      job.fail(error);
       // Teto de tamanho ou de nós: o capítulo nunca vai caber. Envenenado
-      // já, sem queda e sem repetir o trabalho em outros pedidos.
+      // já, sem queda e sem repetir o trabalho em outros pedidos; antes de
+      // falhar o pedido, para quem o recebe já ver o capítulo indisponível.
       final spine = requestSpine(job.request);
       if (error is ArchiveLimitExceededException && spine != null) {
         _poison(spine);
       }
+      job.fail(error);
       return;
     }
     final value = reply.value;
