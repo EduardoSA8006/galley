@@ -792,9 +792,8 @@ aqui se explica sozinho).
   ou uma paleta nunca completar, o tema da vista inteira fica congelado
   enquanto a página estiver montada. Próximo passo: soltar a barreira depois
   de N fatias ou na falha reportada pelo agendador.
-- Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
-  a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
-  antes do primeiro `focus` fica parado até haver alvo.
+- Trabalho urgente registrado antes do primeiro `focus` fica parado até
+  haver alvo.
 - A continuação depois do worker não confere `hasScheduledFrame`;
   `on Object` engole erros do medidor na calibração; `_wanted()` tem efeito
   colateral.
@@ -2594,9 +2593,10 @@ fronteira vale para capítulos até ~15.000 palavras.
   não seguem a escala de texto do sistema nem o tamanho de fonte das
   preferências. O leitor não aplica a escala do sistema em lugar nenhum:
   decidir as duas coisas juntas, para o leitor inteiro.
-- **Aviso depois de falha passageira:** um capítulo que falha ao abrir por
-  causa passageira fica com o aviso de 1 página até a próxima repaginação,
-  que pede o capítulo de novo.
+- **Curar o aviso já mostrado:** um capítulo que falha ao abrir por causa
+  passageira (no pedido direto, ou na pré-busca e na repetição dela) fica
+  com o aviso de 1 página até a próxima repaginação, que pede o capítulo de
+  novo.
 - **Fontes ou imagens ilegíveis seguem com 0 páginas:** o capítulo cujo
   documento abre, mas cujas fontes ou imagens não podem ser lidas, sai com
   `layout.chapterUnavailable` e 0 páginas, sem aviso. Só a falha do

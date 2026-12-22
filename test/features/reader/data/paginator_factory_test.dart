@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenator.dart';
@@ -38,6 +43,77 @@ Future<InProcessChapterSource> _open(EpubBook book) =>
 /// Pool que monta no isolate atual (determinístico nos testes).
 HyphenatorPool _pool() =>
     HyphenatorPool(build: (key) async => HyphenationCatalog.buildForKey(key));
+
+/// Falha as próximas [failures] leituras que tocam o arquivo [name] do zip
+/// (erro do disco, passageiro); as outras passam.
+final class _FlakySource implements ByteSource {
+  _FlakySource(Uint8List bytes, String name)
+    : _inner = MemoryByteSource(bytes),
+      _start = _indexOf(bytes, utf8.encode(name)) - 30,
+      _end = _indexOf(bytes, utf8.encode(name));
+
+  final MemoryByteSource _inner;
+
+  /// O cabeçalho local do arquivo (30 bytes antes do nome).
+  final int _start;
+  final int _end;
+  int failures = 0;
+  int failed = 0;
+
+  static int _indexOf(Uint8List bytes, List<int> name) {
+    for (var i = 0; i + name.length <= bytes.length; i++) {
+      var k = 0;
+      while (k < name.length && bytes[i + k] == name[k]) {
+        k++;
+      }
+      if (k == name.length) return i;
+    }
+    throw StateError('arquivo ausente no zip');
+  }
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  Future<Uint8List> read(int offset, int length) async {
+    if (failures > 0 && offset < _end && offset + length > _start) {
+      failures--;
+      failed++;
+      throw const FileSystemException('disco ocupado');
+    }
+    return _inner.read(offset, length);
+  }
+
+  @override
+  Future<void> close() => _inner.close();
+}
+
+/// Sonda cujos pedidos de um capítulo falham com os erros de [chapterErrors]
+/// (spine → erro de cada pedido, em ordem; acabada a lista, passa).
+final class _ScriptedSource extends ProbeChapterSource {
+  _ScriptedSource(super.inner);
+
+  final Map<int, List<Object>> chapterErrors = {};
+
+  @override
+  Future<ChapterInput> chapter(
+    int spine, {
+    ChapterPriority priority = ChapterPriority.target,
+  }) async {
+    final errors = chapterErrors[spine];
+    if (errors == null || errors.isEmpty) {
+      return super.chapter(spine, priority: priority);
+    }
+    chapterCalls.add((spine: spine, priority: priority));
+    throw errors.removeAt(0);
+  }
+
+  /// As prioridades dos pedidos do capítulo [spine], em ordem.
+  List<ChapterPriority> prioritiesOf(int spine) => [
+    for (final c in chapterCalls)
+      if (c.spine == spine) c.priority,
+  ];
+}
 
 void main() {
   late EpubBook book;
@@ -227,6 +303,116 @@ void main() {
         ],
         [2, 0, 1],
       );
+    });
+
+    test('capítulo envenenado durante a pré-busca: o pedido de verdade falha '
+        'sem ir de novo ao worker', () async {
+      book = await readerBook(chapters: 5, linesPerChapter: 10);
+      final plan = FaultPlan();
+      final fault = await FaultChapterSource.open(
+        book,
+        plan,
+        ManualSupervisorClock(),
+      );
+      source = ProbeChapterSource(fault);
+      final sent = <WorkerRequest>[];
+      fault.onSendForTest = sent.add;
+      final fatal = <WorkerFailedException>[];
+      final provider = chapterProviderOver(
+        source,
+        _pool(),
+        chapterCount: 5,
+        priorityOf: (_) => ChapterPriority.target,
+        onFatal: fatal.add,
+      );
+      plan.crashOn(3, times: 2);
+      await provider(2); // pré-busca o 3, que derruba o worker duas vezes
+      await pumpEventQueue();
+      expect(fault.isUnavailable(3), isTrue, reason: 'controle');
+      final before = sent.where((r) => requestSpine(r) == 3).length;
+      expect(before, 2, reason: 'controle: as duas quedas');
+      await expectLater(
+        provider(3),
+        throwsA(
+          isA<WorkerFailedException>().having((e) => e.fatal, 'fatal', false),
+        ),
+      );
+      expect(sent.where((r) => requestSpine(r) == 3), hasLength(before));
+      expect(plan.spawns, 3, reason: 'nenhuma queda a mais');
+      expect(fatal, isEmpty);
+    });
+
+    group('pré-busca que falhou', () {
+      late _ScriptedSource scripted;
+      late List<WorkerFailedException> fatal;
+      late ChapterProvider provider;
+
+      Future<void> prefetchFailing(List<Object> errors) async {
+        await open();
+        source = scripted = _ScriptedSource(inner);
+        scripted.chapterErrors[1] = errors;
+        fatal = [];
+        provider = chapterProviderOver(
+          source,
+          _pool(),
+          chapterCount: 5,
+          priorityOf: (s) =>
+              s == 0 ? ChapterPriority.target : ChapterPriority.background,
+          onFatal: fatal.add,
+        );
+        await provider(0);
+        await pumpEventQueue();
+        expect(scripted.prioritiesOf(1), [ChapterPriority.prefetch]);
+      }
+
+      test('falha passageira: um pedido novo, com a prioridade de quem '
+          'pede', () async {
+        await prefetchFailing([const CorruptArchiveException('disco')]);
+        expect((await provider(1)).styleEpoch, greaterThan(0));
+        expect(scripted.prioritiesOf(1), [
+          ChapterPriority.prefetch,
+          ChapterPriority.background,
+        ]);
+        expect(fatal, isEmpty);
+      });
+
+      test('falha que persiste: dois pedidos ao todo, e o erro sobe', () async {
+        await prefetchFailing([
+          for (var i = 0; i < 10; i++) const CorruptArchiveException('disco'),
+        ]);
+        await expectLater(provider(1), throwsA(isA<CorruptArchiveException>()));
+        expect(scripted.prioritiesOf(1), hasLength(2));
+        expect(fatal, isEmpty);
+      });
+
+      test('livro fechado: não é repetida', () async {
+        await prefetchFailing([const BookClosedException()]);
+        await expectLater(provider(1), throwsA(isA<BookClosedException>()));
+        expect(scripted.prioritiesOf(1), hasLength(1));
+      });
+
+      test('falha fatal: não é repetida, e vai uma vez ao onFatal', () async {
+        await prefetchFailing([WorkerFailedException('x')]);
+        await expectLater(provider(1), throwsA(isA<WorkerFailedException>()));
+        expect(scripted.prioritiesOf(1), hasLength(1));
+        expect(fatal, hasLength(1));
+      });
+
+      test('a repetição que cai na falha fatal vai ao onFatal', () async {
+        await prefetchFailing([
+          const CorruptArchiveException('disco'),
+          WorkerFailedException('x'),
+        ]);
+        await expectLater(provider(1), throwsA(isA<WorkerFailedException>()));
+        expect(fatal, hasLength(1));
+      });
+
+      test('pedido direto que falha não é repetido', () async {
+        await prefetchFailing([]);
+        scripted.chapterErrors[3] = [const CorruptArchiveException('disco')];
+        await expectLater(provider(3), throwsA(isA<CorruptArchiveException>()));
+        expect(scripted.prioritiesOf(3), hasLength(1));
+      });
     });
 
     test(
@@ -504,6 +690,82 @@ void main() {
       expect(paginator.index.length, greaterThanOrEqualTo(5));
       expect(BookPaginator.debugSummaryBuilds, 0);
       expect(BookPaginator.debugBoxTreeBuilds, 0);
+    });
+
+    test('pré-busca com falha que persiste: dois pedidos, uma página de '
+        'aviso e um diagnóstico', () async {
+      await open(chapters: 3);
+      final scripted = source = _ScriptedSource(inner);
+      scripted.chapterErrors[1] = [
+        for (var i = 0; i < 10; i++) const CorruptArchiveException('disco'),
+      ];
+      final sink = CollectingDiagnosticSink();
+      final paginator = buildPaginator(
+        book: book,
+        source: source,
+        pool: _pool(),
+        config: _config,
+        measurer: FakeTextMeasurer(),
+        priorityOf: (s) =>
+            s == 0 ? ChapterPriority.target : ChapterPriority.background,
+        sink: sink,
+      );
+      while (!paginator.complete) {
+        await paginator.step(target: const DocumentPosition(0, 0, 0));
+      }
+      expect(paginator.index.pageCountOf(1), 1);
+      final n = paginator.index.firstPageOfChapter(1);
+      expect((await paginator.page(n)).unavailableSpine, 1);
+      expect(scripted.prioritiesOf(1), hasLength(2));
+      expect(
+        sink.diagnostics.where(
+          (d) => d.code == DiagnosticCodes.layoutChapterUnavailable,
+        ),
+        hasLength(1),
+      );
+    });
+
+    // A pré-busca lê o capítulo numa falha passageira do disco; quando o
+    // paginador o pede de verdade, a leitura já passaria.
+    test('pré-busca que falhou por causa passageira é pedida de novo: sem '
+        'página de aviso', () async {
+      final base = await readerBook(chapters: 3, linesPerChapter: 10);
+      final flaky = _FlakySource(await base.readAllBytes(), 'OEBPS/ch1.xhtml');
+      await base.close();
+      book = await EpubBook.fromSource(flaky);
+      inner = await _open(book);
+      source = ProbeChapterSource(inner);
+      flaky.failures = 1;
+      final sink = CollectingDiagnosticSink();
+      final paginator = buildPaginator(
+        book: book,
+        source: source,
+        pool: _pool(),
+        config: _config,
+        measurer: FakeTextMeasurer(),
+        // Só o 0 é alvo: o 1 vem da pré-busca dele.
+        priorityOf: (s) =>
+            s == 0 ? ChapterPriority.target : ChapterPriority.background,
+        sink: sink,
+      );
+      const target = DocumentPosition(0, 0, 0);
+      while (!paginator.complete) {
+        await paginator.step(target: target);
+      }
+      expect(flaky.failed, 1, reason: 'controle: a pré-busca falhou');
+      expect(source.chapterCalls.first.spine, 0);
+      expect(source.chapterCalls[1], (
+        spine: 1,
+        priority: ChapterPriority.prefetch,
+      ));
+      // Controle: o capítulo abre agora.
+      expect((await inner.chapter(1)).styleEpoch, greaterThan(0));
+      final n = paginator.index.firstPageOfChapter(1);
+      expect((await paginator.page(n)).unavailable, isFalse);
+      expect(
+        sink.diagnostics.map((d) => d.code),
+        isNot(contains(DiagnosticCodes.layoutChapterUnavailable)),
+      );
     });
   });
 }
