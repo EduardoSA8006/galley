@@ -6538,8 +6538,7 @@ final class FlowLayouter {
 
   /// Começa a medir em unidades as larguras intrínsecas de [child] (num
   /// contêiner de [cw] px cuja área de conteúdo começa [offset] px depois da
-  /// borda esquerda da página), se montá-lo as pede: a tabela com margem,
-  /// borda ou padding, ou que as de fora estreitam ([_keepInside]); o float
+  /// borda esquerda da página), se montá-lo as pede: a tabela; o float
   /// e o átomo em linha ([atom]), que têm a largura do conteúdo; e o bloco de
   /// contexto próprio ao lado de [floats] ([_bfcMinWidth]). Sem isso, a caixa
   /// inteira seria medida numa só unidade, fora da previsão do paginador
@@ -6556,9 +6555,9 @@ final class FlowLayouter {
   ///
   /// Diagnósticos: montar o parágrafo para medi-lo ([_build]) emite
   /// `layout.hyphenationUnavailable` (um por idioma, mesma mensagem, sem
-  /// local) — o aquecimento só pode antecipá-lo. Os que dependem de quem
-  /// relata primeiro ficam para a medida no lugar, como antes: a caixa com
-  /// imagem ilegível ([_settleWarm]) e a com espaçamento limitado num nó
+  /// local) e `layout.imageUnreadable` (um por imagem) — o aquecimento só
+  /// pode antecipá-los. O que depende de quem relata primeiro fica para a
+  /// medida no lugar, como antes: a caixa com espaçamento limitado num nó
   /// ainda não limitado ([_warmStep]; `layout.contentLimited` guarda a
   /// primeira mensagem por nó). Sai o mesmo multiconjunto de diagnósticos
   /// (código, local e mensagem), numa ordem determinística que pode diferir
@@ -6574,8 +6573,12 @@ final class FlowLayouter {
     if (!warmIntrinsics || !cw.isFinite) return false;
     switch (box) {
       case TableBox():
-        final e = _edges(_own(box), cw);
-        if (offset <= _epsilon &&
+        // A de colunas fixas só mede as células se há margens a ceder.
+        final s = _own(box);
+        final e = _edges(s, cw);
+        if (_keyword(s, PropertyId.tableLayout, CssKeywords.auto) ==
+                CssKeywords.fixed &&
+            offset <= _epsilon &&
             contentWidth - offset - cw <= _epsilon &&
             e.ml <= 0 &&
             e.mr <= 0 &&
@@ -6597,19 +6600,56 @@ final class FlowLayouter {
       default:
         return false;
     }
-    if (_intrinsic.containsKey(box) || !_warmed.add(box)) return false;
-    final w = _Warmup(box);
-    _settleWarm(w);
+    if (!_intrinsic.containsKey(box) && _warmed.add(box)) {
+      final w = _Warmup(box);
+      _settleWarm(w);
+      if (!w.done) {
+        _warm = w;
+        return true;
+      }
+    }
+    return atom && box is BlockBox && _startShrink(box, cw);
+  }
+
+  /// A segunda parte de [_startWarm], com as larguras naturais do átomo [box]
+  /// já medidas: se uma imagem dele não cabe no que as bordas deixam, a
+  /// abertura pede [_shrunkMin], medida aqui um parágrafo por unidade.
+  bool _startShrink(BlockBox box, double cw) {
+    final natural = _intrinsic[box];
+    if (natural == null || _shrunkMins.containsKey(box)) return false;
+    final e = _edges(_own(box), cw);
+    final left = math.max(0.0, e.ml) + e.bl + e.pl;
+    if (left <= _epsilon) return false;
+    final available = cw - left;
+    if (natural.$1 <= available + _epsilon ||
+        _widestImage(box) <= available + _epsilon) {
+      return false;
+    }
+    final w = _Warmup(box, shrink: true);
+    _settleShrink(w.stack);
     if (w.done) return false;
+    w.nextChars = _shrinkChars(w.stack);
     _warm = w;
     return true;
   }
+
+  /// Unidades UTF-16 do parágrafo no topo de [stack] ([_settleShrink]).
+  int _shrinkChars(List<(LayoutBox, bool)> stack) => switch (stack.lastOrNull) {
+    (final InlineContentBox b, _) => _intrinsicChars(_rewritten(b)),
+    _ => 0,
+  };
 
   /// Uma unidade de [w]: mede a caixa de texto do topo e avança até a
   /// próxima.
   void _warmStep(_Warmup w) {
     if (w.done) {
       _warm = null;
+      return;
+    }
+    if (w.shrink) {
+      _measureShrunkTop(w.stack);
+      _settleShrink(w.stack);
+      w.nextChars = _shrinkChars(w.stack);
       return;
     }
     final (box, _) = w.stack.removeLast();
@@ -6632,10 +6672,7 @@ final class FlowLayouter {
 
   /// A pós-ordem de [_ensureIntrinsic], parada antes de cada caixa de
   /// texto (o custo: uma unidade cada, [_Warmup.nextChars]); blocos e
-  /// tabelas (máximos e somas dos filhos já medidos) vão junto. Uma caixa
-  /// de texto com imagem ilegível ainda não relatada fica de fora — e com
-  /// ela os ancestrais —, para o `layout.imageUnreadable` sair na mesma
-  /// ordem de antes (medida no lugar, [_rewritten]).
+  /// tabelas (máximos e somas dos filhos já medidos) vão junto.
   void _settleWarm(_Warmup w) {
     final stack = w.stack;
     while (stack.isNotEmpty) {
@@ -6646,7 +6683,6 @@ final class FlowLayouter {
       }
       if (!ready) {
         stack.removeLast();
-        if (box is InlineContentBox && _rewriteReports(box)) continue;
         stack.add((box, true));
         _pushUnmeasured(stack, box);
         continue;
@@ -6664,28 +6700,6 @@ final class FlowLayouter {
       _intrinsic[box] = _computeIntrinsic(box);
     }
     w.nextChars = 0;
-  }
-
-  /// [_rewritten] de [box] relataria uma imagem em linha ilegível.
-  bool _rewriteReports(InlineContentBox box) {
-    if (_rewrites.containsKey(box)) return false;
-    bool scan(List<InlineSegment> segments) {
-      for (final s in segments) {
-        if (s is AtomicSegment) {
-          final image = s.box;
-          if (image is ImageBox &&
-              _sizeOf(image) == null &&
-              !_unreadable.contains(image)) {
-            return true;
-          }
-        } else if (s is RubySegment && scan(s.base)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    return scan(box.segments);
   }
 
   /// Unidades UTF-16 que [_computeIntrinsic] mede em [box] (já reescrita):
@@ -6917,17 +6931,31 @@ final class FlowLayouter {
     final known = _shrunkMins[box];
     if (known != null) return known;
     final stack = <(LayoutBox, bool)>[(box, false)];
+    _settleShrink(stack);
     while (stack.isNotEmpty) {
-      final (b, ready) = stack.removeLast();
-      if (_shrunkMins.containsKey(b)) continue;
-      if (ready) {
-        _shrunkMins[b] = b is InlineContentBox
-            ? _measureShrunk(b)
-            : _widthChildren(b)
-                  .fold(0.0, (m, c) => math.max(m, _shrunkContribution(c)));
+      _measureShrunkTop(stack);
+      _settleShrink(stack);
+    }
+    return _shrunkMins[box]!;
+  }
+
+  /// A pós-ordem de [_shrunkMin], parada antes de cada parágrafo (o custo);
+  /// os blocos vão junto.
+  void _settleShrink(List<(LayoutBox, bool)> stack) {
+    while (stack.isNotEmpty) {
+      final (b, ready) = stack.last;
+      if (_shrunkMins.containsKey(b)) {
+        stack.removeLast();
         continue;
       }
-      stack.add((b, true));
+      if (ready) {
+        if (b is InlineContentBox) return;
+        stack.removeLast();
+        _shrunkMins[b] = _widthChildren(b)
+            .fold(0.0, (m, c) => math.max(m, _shrunkContribution(c)));
+        continue;
+      }
+      stack.last = (b, true);
       for (final c in _widthChildren(b)) {
         final child = c is FloatBox ? c.content : c;
         if (_hasEntry(child) && _widestImage(child) != _noImage) {
@@ -6935,7 +6963,12 @@ final class FlowLayouter {
         }
       }
     }
-    return _shrunkMins[box]!;
+  }
+
+  /// Mede o parágrafo em que [_settleShrink] parou.
+  void _measureShrunkTop(List<(LayoutBox, bool)> stack) {
+    final box = stack.removeLast().$1 as InlineContentBox;
+    _shrunkMins[box] = _measureShrunk(box);
   }
 
   /// A largura mínima do parágrafo [box] com as imagens encolhidas.
@@ -7873,7 +7906,11 @@ final class _Ctx {
 /// ([FlowLayouter._startWarm]): a pós-ordem pendente, com uma caixa de
 /// texto pronta para medir no topo.
 final class _Warmup {
-  _Warmup(LayoutBox root) : stack = [(root, false)];
+  _Warmup(LayoutBox root, {this.shrink = false}) : stack = [(root, false)];
+
+  /// Mede as mínimas com as imagens encolhidas ([FlowLayouter._shrunkMin]),
+  /// não as naturais.
+  final bool shrink;
 
   /// (caixa, filhos já empilhados).
   final List<(LayoutBox, bool)> stack;
