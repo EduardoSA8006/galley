@@ -589,10 +589,10 @@ Robustez (Task 17):
 - `_beyondFloatCap` percorre a subárvore de cada float acima do teto; com
   floats aninhados, cada um acima do teto, o custo é O(profundidade × n).
   Só acontece em casos extremos.
-- Uma imagem de 4000 px dentro de `<blockquote style="margin:0 2em">` zera o
-  recuo do blockquote inteiro (texto incluído) com `contentLimited`: a largura
-  mínima intrínseca de uma imagem escalável não deveria contar como
-  inquebrável. É anterior à Task 17 (revisão da T17, minor 6).
+- Uma tabela com imagem larga numa célula ainda tira as margens do bloco em
+  volta, com `contentLimited`: as colunas são calculadas com a largura natural
+  da imagem (fora de tabela, a imagem encolhe e a margem fica desde a 0.2.5).
+  Mudar isso muda a largura das colunas.
 - `kMaxPageIndexBytesPerPage = 40` vem do livro de floats (o variado mede
   25 e tem teto próprio de 32).
 

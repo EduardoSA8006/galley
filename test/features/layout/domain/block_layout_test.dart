@@ -95,7 +95,435 @@ double _lineTop(PageContent page, int i) {
   return item.dy + page.paragraphs[item.paragraph].lineAt(item.firstLine).top;
 }
 
+/// A geometria da página, um item por entrada: texto (`T` borda esquerda,
+/// topo da primeira linha, linhas), imagem (`I`) e fundo/borda (`B`) com
+/// esquerda, topo, largura e altura; no fim, os `layout.contentLimited`.
+List<String> _geometry(_Run r) {
+  String n(double v) => v.toStringAsFixed(1).replaceFirst('.0', '');
+  String rect(LayoutRect q) =>
+      '${n(q.left)} ${n(q.top)} ${n(q.width)} ${n(q.height)}';
+  var t = 0;
+  return [
+    for (final item in r.page.items)
+      if (item is TextLinesItem)
+        'T ${n(item.dx)} ${n(_lineTop(r.page, t++))} ${item.lineCount}'
+      else if (item is ImageItem)
+        'I ${rect(item.rect)}'
+      else if (item is BoxDecorationItem)
+        'B ${rect(item.rect)}',
+    'limitados ${r.count(DiagnosticCodes.layoutContentLimited)}',
+  ];
+}
+
+/// Borda esquerda do [i]-ésimo item de texto da página.
+double _textLeft(PageContent page, int i) =>
+    page.items.whereType<TextLinesItem>().elementAt(i).dx;
+
+/// Conta os parágrafos medidos.
+final class _CountingMeasurer implements TextMeasurer {
+  final FakeTextMeasurer _inner = FakeTextMeasurer();
+  int layouts = 0;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    layouts++;
+    return _inner.layout(spec, width);
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      _inner.relayout(previous, width);
+}
+
 void main() {
+  // A imagem encolhe até a coluna: a largura natural dela não é uma largura
+  // mínima que o bloco tenha de abrir (as margens ficam).
+  group('imagem mais larga que a coluna não tira as margens do bloco', () {
+    const sizes = {'OEBPS/text/a.png': ImageSize(1200, 600)};
+    for (final (name, css) in [
+      ('sem max-width', ''),
+      ('max-width:100%', 'img{max-width:100%}'),
+    ]) {
+      for (final (image, body) in [
+        ('em linha', '<p>antes</p><p><img src="a.png"/></p><p>depois</p>'),
+        (
+          'bloco',
+          '<p>antes</p><img style="display:block" src="a.png"/><p>depois</p>',
+        ),
+      ]) {
+        test('$name, $image: margem do body', () {
+          final r = _layout(
+            body,
+            css: 'body{margin:0 10%} p{margin:0} $css',
+            sizes: sizes,
+          );
+          expect(_textLeft(r.page, 0), closeTo(40, 1e-6));
+          expect(_textLeft(r.page, 1), closeTo(40, 1e-6));
+          final image = r.items<ImageItem>().single.rect;
+          expect(image.left, closeTo(40, 1e-6));
+          expect(image.width, closeTo(320, 1e-6));
+          expect(image.height, closeTo(160, 1e-6));
+          expect(r.count(DiagnosticCodes.layoutContentLimited), 0);
+        });
+        test('$name, $image: margem do blockquote', () {
+          final r = _layout(
+            '<blockquote>$body</blockquote>',
+            css: 'body{margin:0} p{margin:0} blockquote{margin:0 40px} $css',
+            sizes: sizes,
+          );
+          expect(_textLeft(r.page, 0), closeTo(40, 1e-6));
+          expect(r.items<ImageItem>().single.rect.width, closeTo(320, 1e-6));
+        });
+      }
+    }
+
+    // Regressão: o r7 continua valendo para o que não encolhe.
+    test('palavra mais larga que a coluna ainda tira a margem', () {
+      final r = _layout(
+        '<p>${'a' * 60}</p>',
+        css: 'body{margin:0 10%} p{margin:0}',
+      );
+      expect(_textLeft(r.page, 0), lessThan(40));
+    });
+
+    // Vizinhos: a geometria anotada em f86999fb, antes do conserto.
+    const all = {
+      ...sizes,
+      'OEBPS/text/i.png': ImageSize(32, 32),
+      'OEBPS/text/m.png': ImageSize(200, 100),
+      'OEBPS/text/o.png': ImageSize(300, 150),
+      'OEBPS/text/q.png': ImageSize(360, 180),
+    };
+    _Run run(String body, String css) =>
+        _layout(body, css: 'body{margin:0} p{margin:0} $css', sizes: all);
+    for (final (name, css, body, geometry) in [
+      (
+        'tabela com imagem larga numa célula',
+        'body{margin:0 10%} td{border:1px solid;padding:0}',
+        '<table><tr><td><img src="a.png"/></td><td>bb</td></tr></table><p>depois</p>',
+        [
+          'B 2 2 376 193.8',
+          'B 380 2 18 193.8',
+          'T 3 3 1',
+          'I 3 3 374 187',
+          'T 381 89.3 1',
+          'T 0 197.8 1',
+          'limitados 1',
+        ],
+      ),
+      (
+        'tabela com imagem larga dentro de blockquote',
+        'blockquote{margin:0 40px} td{border:1px solid;padding:0}',
+        '<blockquote><p>antes</p><table><tr><td><img src="a.png"/></td><td>bb</td></tr></table></blockquote>',
+        [
+          'T 0 0 1',
+          'B 2 21.2 376 193.8',
+          'B 380 21.2 18 193.8',
+          'T 3 22.2 1',
+          'I 3 22.2 374 187',
+          'T 381 108.5 1',
+          'limitados 1',
+        ],
+      ),
+      (
+        'tabela com imagem larga ao lado de parágrafo com imagem larga',
+        'body{margin:0 10%} td{border:1px solid;padding:0}',
+        '<table><tr><td><img src="a.png"/></td><td>bb</td></tr></table><p><img src="a.png"/></p>',
+        [
+          'B 2 2 376 193.8',
+          'B 380 2 18 193.8',
+          'T 3 3 1',
+          'I 3 3 374 187',
+          'T 381 89.3 1',
+          'T 0 197.8 1',
+          'I 0 197.8 400 200',
+          'limitados 1',
+        ],
+      ),
+      (
+        'float com imagem larga',
+        '.f{float:left;background:#eee}',
+        '<div class="f"><img src="a.png"/></div><p>depois</p>',
+        [
+          'B 0 0 400 204.8',
+          'T 0 0 1',
+          'I 0 0 400 200',
+          'T 0 204.8 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'float com width e imagem larga',
+        '.f{float:left;background:#eee;width:150px}',
+        '<div class="f"><img src="a.png"/></div><p>depois</p>',
+        [
+          'B 0 0 150 79.8',
+          'T 0 0 1',
+          'I 0 0 150 75',
+          'T 150 0 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'inline-block com imagem larga',
+        '.f{display:inline-block;background:#eee}',
+        '<p>a <span class="f"><img src="a.png"/></span> b</p>',
+        [
+          'T 0 0 3',
+          'B 0 19.2 400 204.8',
+          'T 0 19.2 1',
+          'I 0 19.2 400 200',
+          'limitados 0',
+        ],
+      ),
+      (
+        'imagem menor que a coluna, com margem, borda e padding',
+        'body{margin:0 10%} img{margin:0 5px;border:2px solid;padding:3px}',
+        '<p>a <img src="m.png"/></p><p>depois</p>',
+        [
+          'T 40 0 1',
+          'B 61 0 210 110',
+          'I 66 5 200 100',
+          'T 40 114.8 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'margens aninhadas e percentuais, imagem que cabe',
+        'body{margin:0 5%} blockquote{margin:0 5%} div{margin:0 10px}',
+        '<blockquote><div><p><img src="i.png"/></p></div></blockquote>',
+        ['T 48 0 1', 'I 48 0 32 32', 'limitados 0'],
+      ),
+      (
+        'margem negativa e imagem que cabe',
+        'body{margin:0 10%} img{display:block;margin:0 -20px}',
+        '<p>a</p><img src="m.png"/>',
+        ['T 40 0 1', 'I 20 19.2 200 100', 'limitados 0'],
+      ),
+      (
+        'direita para a esquerda, imagem que cabe',
+        'body{margin:0 10%;direction:rtl}',
+        '<p><img src="i.png"/></p><p>depois</p>',
+        ['T 40 0 1', 'I 328 0 32 32', 'T 40 36.8 1', 'limitados 0'],
+      ),
+      (
+        'palavra larga da direita para a esquerda',
+        'body{margin:0 10%;direction:rtl}',
+        '<p>${'a' * 60}</p>',
+        ['T 0 0 2', 'limitados 1'],
+      ),
+      (
+        'palavra um pouco maior que a coluna, com imagem pequena',
+        'body{margin:0 10%}',
+        '<p><img src="i.png"/> ${'a' * 45}</p>',
+        ['T 0 0 2', 'I 0 0 32 32', 'limitados 1'],
+      ),
+      (
+        'imagens pequenas numa linha sem quebra',
+        'body{margin:0 10%} p{white-space:nowrap}',
+        '<p>${'<img src="i.png"/>' * 11}</p>',
+        [
+          'T 40 0 2',
+          'I 40 0 32 32',
+          'I 72 0 32 32',
+          'I 104 0 32 32',
+          'I 136 0 32 32',
+          'I 168 0 32 32',
+          'I 200 0 32 32',
+          'I 232 0 32 32',
+          'I 264 0 32 32',
+          'I 296 0 32 32',
+          'I 328 0 32 32',
+          'I 40 36.8 32 32',
+          'limitados 0',
+        ],
+      ),
+      (
+        'imagem que cabe, colada a uma palavra',
+        'body{margin:0 10%}',
+        '<p><img src="o.png"/>\u00a0aaaa</p>',
+        ['T 40 0 2', 'I 40 0 300 150', 'limitados 0'],
+      ),
+      (
+        'imagem de tamanho desconhecido',
+        'body{margin:0 10%}',
+        '<p>a <img src="nada.png" alt="alt"/></p><img style="display:block" src="nada.png" alt="alt"/>',
+        ['T 40 0 1', 'T 40 19.2 1', 'limitados 0'],
+      ),
+      (
+        'imagem larga e palavra mais larga que a coluna',
+        'body{margin:0 10%}',
+        '<p><img src="a.png"/> ${'a' * 60}</p>',
+        ['T 0 0 3', 'I 0 0 400 200', 'limitados 1'],
+      ),
+    ]) {
+      test(
+        'não muda: $name',
+        () => expect(_geometry(run(body, css)), geometry),
+      );
+    }
+
+    // Mudam com o conserto: a margem fica, a imagem encolhe.
+    for (final (name, css, body, geometry) in [
+      (
+        'bloco com width e imagem larga, em body com margem',
+        'body{margin:0 10%} div{width:200px;background:#eee}',
+        '<div><img src="a.png"/></div><p>depois</p>',
+        [
+          'B 40 0 200 104.8',
+          'T 40 0 1',
+          'I 40 0 200 100',
+          'T 40 104.8 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'width explícito na imagem',
+        'body{margin:0 10%}',
+        '<p>a</p><p><img style="width:600px" src="i.png"/></p>',
+        ['T 40 0 1', 'T 40 19.2 1', 'I 40 19.2 320 320', 'limitados 0'],
+      ),
+      (
+        'imagem larga e palavra um pouco maior que a coluna',
+        'body{margin:0 10%}',
+        '<p><img src="a.png"/> ${'a' * 45}</p>',
+        ['T 0 0 2', 'I 0 0 360 180', 'limitados 1'],
+      ),
+      (
+        'imagem larga com margem, borda e padding',
+        'body{margin:0 10%} img{margin:0 5px;border:2px solid;padding:3px}',
+        '<p><img src="a.png"/></p><p>depois</p>',
+        [
+          'T 40 0 1',
+          'B 45 0 310 160',
+          'I 50 5 300 150',
+          'T 40 164.8 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'margens aninhadas e percentuais, imagem larga',
+        'body{margin:0 5%} blockquote{margin:0 5%} div{margin:0 10px}',
+        '<p>a</p><blockquote><div><p><img src="a.png"/></p></div></blockquote>',
+        ['T 20 0 1', 'T 48 19.2 1', 'I 48 19.2 304 152', 'limitados 0'],
+      ),
+      (
+        'imagem larga que sangra com margem negativa',
+        'body{margin:0 10%} img{display:block;margin:0 -40px}',
+        '<p>a</p><img src="a.png"/>',
+        ['T 40 0 1', 'I 0 19.2 400 200', 'limitados 0'],
+      ),
+      (
+        'direita para a esquerda, imagem larga',
+        'body{margin:0 10%;direction:rtl}',
+        '<p><img src="a.png"/></p><p>depois</p>',
+        ['T 40 0 1', 'I 40 0 320 160', 'T 40 164.8 1', 'limitados 0'],
+      ),
+      (
+        'float com imagem larga em body com margem',
+        'body{margin:0 10%} .f{float:left;border:1px solid}',
+        '<div class="f"><img src="a.png"/></div><p>depois</p>',
+        [
+          'B 40 0 320 165.8',
+          'T 41 1 1',
+          'I 41 1 318 159',
+          'T 40 165.8 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'inline-block com imagem larga em body com margem',
+        'body{margin:0 10%} .f{display:inline-block;border:1px solid}',
+        '<p>a <span class="f"><img src="a.png"/></span> b</p>',
+        [
+          'T 40 0 3',
+          'B 40 19.2 320 165.8',
+          'T 41 20.2 1',
+          'I 41 20.2 318 159',
+          'limitados 0',
+        ],
+      ),
+      (
+        'float com borda, width e imagem larga',
+        '.f{float:left;border:1px solid;width:150px}',
+        '<div class="f"><img src="a.png"/></div><p>depois</p>',
+        [
+          'B 0 0 152 81.8',
+          'T 1 1 1',
+          'I 1 1 150 75',
+          'T 152 0 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'float com margem própria e imagem larga',
+        '.f{float:left;margin:0 20px;border:1px solid}',
+        '<div class="f"><img src="a.png"/></div><p>depois</p>',
+        [
+          'B 20 0 360 185.8',
+          'T 21 1 1',
+          'I 21 1 358 179',
+          'T 0 185.8 1',
+          'limitados 0',
+        ],
+      ),
+      (
+        'imagem que cabe na página, mas não entre as margens',
+        'body{margin:0 10%}',
+        '<p>a</p><p><img src="q.png"/></p>',
+        ['T 40 0 1', 'T 40 19.2 1', 'I 40 19.2 320 160', 'limitados 0'],
+      ),
+      (
+        'blockquote dentro de célula com imagem larga',
+        'blockquote{margin:0 20px} td{border:1px solid;padding:0}',
+        '<table><tr><td><blockquote><p>a</p><img src="a.png"/></blockquote></td><td>bb</td></tr></table>',
+        [
+          'B 2 2 376 193',
+          'B 380 2 18 193',
+          'T 23 3 1',
+          'T 23 22.2 1',
+          'I 23 22.2 334 167',
+          'T 381 88.9 1',
+          'limitados 0',
+        ],
+      ),
+    ]) {
+      test('margem fica: $name', () {
+        expect(_geometry(run(body, css)), geometry);
+      });
+    }
+
+    // Quantos parágrafos foram medidos (o caminho quente: a medida com a
+    // imagem encolhida só quando uma imagem é que tiraria a margem).
+    int layouts(String body, String css) {
+      final m = _CountingMeasurer();
+      _layout(
+        body,
+        css: 'body{margin:0} p{margin:0} $css',
+        sizes: all,
+        measurer: m,
+      );
+      return m.layouts;
+    }
+
+    test('sem imagem mais larga que a coluna, nada é medido a mais', () {
+      const css = 'body{margin:0 10%}';
+      const small = '<p>a <img src="i.png"/> b</p>';
+      // Anotados em f86999fb.
+      expect(layouts(small * 5, css), 15);
+      expect(layouts('${small * 5}<p>${'a' * 60}</p>', css), 17);
+    });
+
+    test('com imagem larga, só os parágrafos com imagem são medidos de novo, '
+        'uma vez cada', () {
+      const wide = '<p><img src="a.png"/></p>';
+      final nested = '<blockquote>' * 30 + wide + '</blockquote>' * 30;
+      // 3 por parágrafo com imagem e 2 por parágrafo de texto em f86999fb.
+      expect(layouts('<p>a</p>' * 10 + wide, 'body{margin:0 10%}'), 24);
+      expect(layouts(nested, 'blockquote{margin:0 2px}'), 4);
+    });
+  });
+
   group('colapso de margens', () {
     test('irmãos adjacentes: positivas → a maior', () {
       final r = _layout(

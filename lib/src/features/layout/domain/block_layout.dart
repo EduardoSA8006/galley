@@ -357,6 +357,11 @@ final class FlowLayouter {
   bool _svgReported = false;
   final Map<LayoutBox, (double, double)> _intrinsic = Map.identity();
 
+  /// [_widestImage] e [_shrunkMin] de cada caixa já pedida: vazios enquanto
+  /// nenhuma margem precisa ser reduzida.
+  final Map<LayoutBox, double> _imageWidths = Map.identity();
+  final Map<LayoutBox, double> _shrunkMins = Map.identity();
+
   /// Larguras intrínsecas medidas em unidades antes de abrir uma caixa
   /// ([_startWarm]); `null` fora disso.
   _Warmup? _warm;
@@ -893,7 +898,20 @@ final class FlowLayouter {
     // Custo: as larguras intrínsecas da caixa, medidas uma vez
     // ([_intrinsic]).
     double? needCache;
-    double need() => needCache ??= _minArea(box, _own(box));
+    double? shrunkCache;
+    // [available]: o que margens, bordas e padding deixam. Só se a área
+    // mínima não cabe nele (algo seria reduzido) e por causa de uma imagem:
+    // ela encolhe até a coluna, e só as bordas dela contam ([_shrunkMin]).
+    double need(double available) {
+      final natural = needCache ??= _minArea(box, _own(box));
+      if (natural <= available + _epsilon) return natural;
+      if (_widestImage(box) <= available + _epsilon) return natural;
+      return shrunkCache ??= math.min(
+        natural,
+        math.max(math.min(_emOf(_own(box)), contentWidth), _shrunkMin(box)),
+      );
+    }
+
     double take(double v, double Function() left, void Function(double) set) {
       if (v <= 0) return v;
       final t = math.min(v, left());
@@ -920,7 +938,12 @@ final class FlowLayouter {
     if (outerMax.isFinite && !atom) {
       final begin = outerMax + e.ml + e.bl + e.pl;
       if (begin > _epsilon) {
-        final down = _intoSpan(node, 0, begin + need(), what).down;
+        final down = _intoSpan(
+          node,
+          0,
+          begin + need(contentWidth - begin),
+          what,
+        ).down;
         if (down > 0) reduceLeft(down);
       }
     }
@@ -936,7 +959,7 @@ final class FlowLayouter {
       final down = _intoSpan(
         node,
         0,
-        edges + math.min(need(), cw),
+        edges + math.min(need(cw - edges), cw),
         what,
         right: math.max(0.0, cw),
       ).down;
@@ -6339,25 +6362,31 @@ final class FlowLayouter {
   /// caminho de cada caixa do aquecimento, [_settleWarm]).
   ///
   /// Empilha em [stack] os que têm entrada e ainda não foram medidos.
-  void _pushUnmeasured(List<(LayoutBox, bool)> stack, LayoutBox box) {
+  /// (Com [_measureImages], os que não estão em [measured].)
+  void _pushUnmeasured(
+    List<(LayoutBox, bool)> stack,
+    LayoutBox box, [
+    Map<LayoutBox, Object>? measured,
+  ]) {
+    final done = measured ?? _intrinsic;
     switch (box) {
       case BlockBox(:final children):
         for (final c in children) {
           final child = c is FloatBox ? c.content : c;
-          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+          if (_hasEntry(child) && !done.containsKey(child)) {
             stack.add((child, false));
           }
         }
       case InlineContentBox():
         for (final child in _atomicsOf(_rewritten(box))) {
-          if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+          if (_hasEntry(child) && !done.containsKey(child)) {
             stack.add((child, false));
           }
         }
       case TableBox():
         for (final row in box.rows) {
           for (final child in row.cells) {
-            if (_hasEntry(child) && !_intrinsic.containsKey(child)) {
+            if (_hasEntry(child) && !done.containsKey(child)) {
               stack.add((child, false));
             }
           }
@@ -6484,8 +6513,129 @@ final class FlowLayouter {
     }
   }
 
-  /// Larguras intrínsecas da caixa de borda de [box].
-  (double, double) _borderBoxIntrinsic(BlockBox box) {
+  /// Sem imagem na caixa ([_widestImage]).
+  static const double _noImage = double.negativeInfinity;
+
+  /// A maior largura (caixa de margem, com as bordas dos blocos entre ela e
+  /// [box]) que uma imagem pede ao conteúdo de [box]; [_noImage] se nenhuma
+  /// pede. Não conta a imagem que não define a largura mínima: a de um bloco
+  /// com `width` e a de uma tabela (as colunas dela não encolhem com a
+  /// imagem). Não mede texto.
+  double _widestImage(LayoutBox box) {
+    if (!_hasEntry(box) || box is TableBox) return _noImage;
+    return _measureImages(_imageWidths, box, (b) {
+      var widest = _noImage;
+      for (final c in _intrinsicChildren(b)) {
+        widest = math.max(widest, _imageDemand(c));
+      }
+      return widest;
+    });
+  }
+
+  /// A largura mínima do conteúdo de [box] com cada imagem encolhida até só
+  /// sobrarem as margens, bordas e padding dela. Só os parágrafos com imagem
+  /// são medidos de novo; o resto vem de [_intrinsic].
+  double _shrunkMin(LayoutBox box) => _measureImages(_shrunkMins, box, (b) {
+    if (_widestImage(b) == _noImage) return _contentIntrinsic(b).$1;
+    if (b is InlineContentBox) {
+      final p = _build(
+        _rewritten(b),
+        0,
+        (segment) => (
+          width: _nonNegative(_shrunkContribution(segment.box)),
+          height: 0,
+          baseline: 0,
+        ),
+      );
+      final m = context.measurer.layout(p.spec, double.infinity);
+      try {
+        return _nonNegative(m.minIntrinsicWidth);
+      } finally {
+        m.dispose();
+      }
+    }
+    var mn = 0.0;
+    for (final c in _intrinsicChildren(b)) {
+      mn = math.max(mn, _shrunkContribution(c));
+    }
+    return mn;
+  });
+
+  /// O valor de [compute] em [root], guardado em [done], com os descendentes
+  /// antes (pós-ordem iterativa, como [_ensureIntrinsic]).
+  double _measureImages(
+    Map<LayoutBox, double> done,
+    LayoutBox root,
+    double Function(LayoutBox box) compute,
+  ) {
+    final known = done[root];
+    if (known != null) return known;
+    final stack = <(LayoutBox, bool)>[(root, false)];
+    while (stack.isNotEmpty) {
+      final (box, ready) = stack.removeLast();
+      if (done.containsKey(box)) continue;
+      if (ready) {
+        done[box] = compute(box);
+        continue;
+      }
+      stack.add((box, true));
+      if (box is! TableBox) _pushUnmeasured(stack, box, done);
+    }
+    return done[root]!;
+  }
+
+  /// O que forma a largura de [box] (bloco ou parágrafo); nada na tabela.
+  Iterable<LayoutBox> _intrinsicChildren(LayoutBox box) => switch (box) {
+    BlockBox(:final children) => children,
+    InlineContentBox() => _atomicsOf(_rewritten(box)),
+    _ => const [],
+  };
+
+  /// O que as imagens de [box] pedem ao pai ([_widestImage]).
+  double _imageDemand(LayoutBox box) {
+    switch (box) {
+      case FloatBox(:final content):
+        return _imageDemand(content);
+      case ImageBox():
+        return _sizeOf(box) == null ? _noImage : _contribution(box).$1;
+      case InlineContentBox():
+        return _imageWidths[box]!;
+      case BlockBox():
+        final widest = _imageWidths[box]!;
+        if (widest == _noImage) return _noImage;
+        // `width` (ou `min-width` maior) decide: a imagem não pede nada.
+        final (mn, _) = _borderBoxIntrinsic(box, contentMin: widest);
+        if (mn <= _borderBoxIntrinsic(box, contentMin: 0).$1) return _noImage;
+        final e = _edges(_own(box), double.nan);
+        return mn + e.ml + e.mr;
+      default:
+        return _noImage;
+    }
+  }
+
+  /// [_contribution] (a mínima) com as imagens encolhidas ([_shrunkMin]).
+  double _shrunkContribution(LayoutBox box) {
+    switch (box) {
+      case FloatBox(:final content):
+        return _shrunkContribution(content);
+      case ImageBox():
+        if (_sizeOf(box) == null) return 0;
+        final e = _edges(_own(box), double.nan);
+        return e.h + e.ml + e.mr;
+      case InlineContentBox():
+        return _shrunkMins[box]!;
+      case BlockBox():
+        final (mn, _) = _borderBoxIntrinsic(box, contentMin: _shrunkMins[box]);
+        final e = _edges(_own(box), double.nan);
+        return mn + e.ml + e.mr;
+      default:
+        return _contribution(box).$1;
+    }
+  }
+
+  /// Larguras intrínsecas da caixa de borda de [box] ([contentMin]: com esta
+  /// largura mínima do conteúdo, em vez da medida; só a mínima vale).
+  (double, double) _borderBoxIntrinsic(BlockBox box, {double? contentMin}) {
     final s = _own(box);
     final e = _edges(s, double.nan);
     final borderBox =
@@ -6500,7 +6650,9 @@ final class FlowLayouter {
     if (width.isFinite) {
       mn = mx = toBorderBox(width);
     } else {
-      final (a, b) = _contentIntrinsic(box);
+      final (a, b) = contentMin == null
+          ? _contentIntrinsic(box)
+          : (contentMin, contentMin);
       mn = a + e.h;
       mx = b + e.h;
     }
