@@ -4,6 +4,7 @@
 
 * Fixed search missing text because of the style of a quotation mark or apostrophe: `"don't"` now finds `"don’t"`, and `"` also matches `“ ” „ « »`, in both directions. Saved anchors and quotes still tell the styles apart.
 * Fixed anchors saved with 0.2.3 or earlier in books declared `iso-8859-1`, `latin1` or `windows-1252` not being found by `resolveAnchors` since 0.2.4 when the quote or its context has curly quotes, dashes, ellipses, `€` or other characters of that range: they resolve to the same place again. New anchors are unchanged.
+* Fixed books declared `us-ascii` or `ascii` that actually contain UTF-8 showing mojibake (`â€œ` instead of `“`) since 0.2.4: a document or CSS `@charset` with a pure ASCII label is now read as UTF-8 when its bytes are valid UTF-8, and as windows-1252 otherwise. Unlike browsers, which always use windows-1252. Positions and anchors saved with 0.2.3 in these books are valid again; an anchor saved with 0.2.4 whose quote contains the garbled text is not found.
 * Fixed invisible zero-width characters (U+200B, U+2060, U+FEFF) in the book or in the query preventing a search match.
 * Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
 * Fixed speech splitting sentences after `Capt.`, `Rev.`, `Gen.`, `Lt.`, `Col.`, `Mt.`, `Sgt.` and `p.` in English, and `Cel.` and `Gen.` in Portuguese.

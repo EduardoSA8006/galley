@@ -1559,18 +1559,16 @@ Codificação (`decodeText`, fix do windows-1252):
   rótulos legados na declaração XML (`iso-8859-15`, `windows-1251`,
   `shift_jis`, `gb18030`...) caem em UTF-8 tolerante. Ampliar se aparecer
   livro real assim (EPUB 3 exige UTF-8 ou UTF-16).
-- **Livro `us-ascii` (ou outro rótulo que só a 0.2.4 passou a reconhecer:
-  `ascii`, `cp1252`, `iso8859-1`...) com bytes UTF-8** (#116, reproduzido):
-  até a 0.2.3 caía em UTF-8 e o texto saía certo; desde a 0.2.4 é lido como
-  windows-1252, como nos navegadores, e cada caractere não ASCII vira 2 a 4
-  (`“` → `â€œ`). A citação antiga não casa (`notFound`). A causa não é a dos
-  controles U+0080–U+009F: ali a troca é 1 para 1, aqui o tamanho do texto e
-  as posições mudam, e o que está errado é o texto na tela. O conserto seria
-  no `decodeText` (UTF-8 quando os bytes são UTF-8 válido com algum não
-  ASCII, apesar do rótulo), um desvio da WHATWG que pede decisão própria e
-  medida no corpus.
-- Com esses mesmos rótulos e bytes windows-1252 de verdade, a 0.2.3 gravava
-  U+FFFD na citação: o caractere se perdeu, e ela não casa.
+- **Outros rótulos que só a 0.2.4 passou a reconhecer (`cp1252`,
+  `iso8859-1`, `l1`...) com bytes UTF-8:** até a 0.2.3 caíam em UTF-8; hoje
+  são lidos como windows-1252, como nos navegadores, com o texto trocado
+  (`“` → `â€œ`). Só os de ASCII puro têm a exceção do UTF-8 válido (#116).
+- **Âncora salva nesses livros com o texto errado** (#116): a da 0.2.4 em
+  livro `us-ascii` com UTF-8 guardou o texto trocado (`â€œ`) e não casa se a
+  citação tem algum caractere não ASCII; a da 0.2.3 em livro `us-ascii` com
+  bytes windows-1252 guardou U+FFFD, e o caractere se perdeu.
+- Um arquivo `us-ascii` em UTF-8 com um só byte inválido (por exemplo,
+  cortado no meio de um caractere) é lido inteiro como windows-1252.
 - UTF-16 sem BOM (XML, apêndice F: `3C 00 3F 00`) é lido como UTF-8.
 - Item `text/html` não faz a pré-varredura de `<meta charset>` do HTML
   (§13.2.3.2); hoje usa a mesma regra do XHTML. Em XHTML o `meta charset`
