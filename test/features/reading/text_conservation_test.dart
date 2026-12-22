@@ -216,6 +216,17 @@ void main() {
     expect(_failure(c, 400, 576), isNull);
   });
 
+  test('sup e sub (chamada, fórmula, fração, aninhado) em várias páginas: '
+      'o texto se conserva', () {
+    final c = _inline(
+      '<p>${[for (var i = 0; i < 300; i++) 'palavra$i<sup><a href="#n">[$i]</a></sup> H<sub>2</sub>O '
+            '3<sup>1</sup>⁄<sub>2</sub> x<sup>a<sup>b</sup>c</sup>'].join(' ')}</p>',
+    );
+    for (final (w, h) in _sizes) {
+      expect(_failure(c, w, h), isNull);
+    }
+  });
+
   // `inline-block` mais alto que a página (poema e índice do PG, análise
   // do `wide`): partido entre páginas, o texto todo chega à semântica, em
   // ordem.

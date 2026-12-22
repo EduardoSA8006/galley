@@ -22,15 +22,19 @@
 /// faixa do texto (`LineInfo.start`/`end`, que já inclui os espaços
 /// finais); um parágrafo medido novo continua a parte se a anterior parou
 /// num espaço ou num hífen inserido (o layout parte um bloco em vários
-/// parágrafos medidos: hífen, pedaço longo, faixa de float) e abre outra
-/// caso contrário (fim de bloco). Só contam as linhas dentro do recorte
-/// ([spanShownOnPage]): um float cortado repete linhas de páginas
-/// anteriores acima dele.
+/// parágrafos medidos: hífen, pedaço longo, faixa de float) ou se os dois
+/// têm o mesmo `SourceMap`, e abre outra caso contrário (fim de bloco). Só
+/// contam as linhas dentro do recorte ([spanShownOnPage]): um float cortado
+/// repete linhas de páginas anteriores acima dele.
 ///
 /// Marcadores de lista (o texto visível, `3.`, `•`): lidos na frente da
 /// linha com a mesma linha de base (a primeira do item), abrindo uma
 /// leitura; um marcador sem linha na página (item só com imagem) é lido
 /// sozinho.
+///
+/// Trechos com `vertical-align` (`sup`, `sub`): o layout os põe num parágrafo
+/// próprio, depois das linhas do dono; aqui são lidos no lugar deles, no
+/// U+FFFC do parágrafo dono ([_ShiftedItems]).
 ///
 /// Imagens: com `alt` não vazio, uma [ImagePart] no lugar do item; sem
 /// `alt` (ou com `alt=""`, a marca HTML de imagem decorativa) a imagem é
@@ -40,6 +44,8 @@ library;
 
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
+import 'package:galley/src/features/layout/domain/inline_paragraph.dart'
+    show SourceMap;
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reading/domain/reading_text.dart';
@@ -149,6 +155,7 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
     }
   }
   final used = <ListMarkerItem>{};
+  final shifted = _ShiftedItems(page);
   _Pending? pending;
 
   void flush() {
@@ -159,15 +166,19 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
     if (runs != null) runs.addAll(p.docRuns);
   }
 
-  for (final item in page.items) {
+  for (var i = 0; i < page.items.length; i++) {
+    final item = page.items[i];
     switch (item) {
       case TextLinesItem():
+        // Já lido no lugar dele, dentro do parágrafo dono.
+        if (shifted.used.contains(i)) continue;
         final paragraph = item.paragraph;
         if (paragraph < 0 || paragraph >= page.paragraphs.length) continue;
         final m = page.paragraphs[paragraph];
         final text = m.spec.text;
         final rtl = m.spec.direction == TextDirectionSpec.rtl;
         final source = page.sourceOf(paragraph);
+        final owner = shifted.cursorOf(i, item, m);
         final last = item.firstLine + item.lineCount;
         for (var l = item.firstLine; l < last; l++) {
           if (l < 0 || l >= m.lineCount) continue;
@@ -182,7 +193,10 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
               p != null &&
               (p.paragraph == paragraph
                   ? p.nextLine == l
-                  : p.open && p.rtl == rtl);
+                  : p.rtl == rtl &&
+                        (p.open ||
+                            (p.openMap != null &&
+                                identical(p.openMap, source?.map))));
           if (!continues) {
             flush();
             pending = _Pending(rtl: rtl, collect: runs != null);
@@ -193,8 +207,12 @@ List<SemanticsPart> _semanticsParts(PageContent page, List<_DocRun>? runs) {
           }
           pending!
             ..paragraph = paragraph
-            ..nextLine = l + 1
-            ..append(text, line.start, line.end, source);
+            ..nextLine = l + 1;
+          if (owner == null) {
+            pending!.append(text, line.start, line.end, source);
+          } else {
+            shifted.appendLine(pending!, owner, line);
+          }
         }
       case ImageItem(:final alt, :final rect):
         if (alt == null || alt.trim().isEmpty) continue;
@@ -298,6 +316,156 @@ bool _lineShown(PageContent page, TextLinesItem item, LineInfo line) =>
 bool _rectShown(PageContent page, LayoutRect rect) =>
     spanShownOnPage(PositionSpan(rect, -1, 0, 0), page);
 
+/// Os trechos com `vertical-align` (`sup`, `sub`) de [page], lidos no
+/// U+FFFC do parágrafo dono em vez de no fim dele, onde o layout os põe.
+final class _ShiftedItems {
+  _ShiftedItems(this.page);
+
+  final PageContent page;
+
+  /// Índices, em `page.items`, dos trechos já lidos no lugar.
+  final Set<int> used = {};
+
+  /// O cursor do parágrafo [m] do item [index], ou `null` se ele não tem
+  /// trecho com `vertical-align` (o caso comum: nada a procurar).
+  _OwnerCursor? cursorOf(int index, TextLinesItem item, MeasuredParagraph m) {
+    for (final p in m.spec.placeholders) {
+      if (p.kind == PlaceholderKind.verticalAlign) {
+        return _OwnerCursor(index, item, m, page.sourceOf(item.paragraph));
+      }
+    }
+    return null;
+  }
+
+  /// Acrescenta a [out] a linha [line] do parágrafo de [owner], com cada
+  /// trecho deslocado no lugar dele. Trechos aninhados (`sup` dentro de
+  /// `sup`) vão numa pilha, sem recursão.
+  void appendLine(_Pending out, _OwnerCursor owner, LineInfo line) {
+    owner
+      ..at = line.start
+      ..end = line.end;
+    final stack = [owner];
+    var inShifted = false;
+    var empty = true;
+    while (stack.isNotEmpty) {
+      final c = stack.last;
+      final from = c.at;
+      final inner = _next(c);
+      final to = inner == null ? c.end : c.at;
+      if (to > from || (empty && inner == null && stack.length == 1)) {
+        out.append(c.m.spec.text, from, to, c.source);
+        inShifted = stack.length > 1;
+        empty = false;
+      }
+      // O texto do trecho é de outro nó: na conservação, um trecho à parte.
+      if (out.collect) out._docBreak();
+      if (inner == null) {
+        stack.removeLast();
+      } else {
+        c.at++;
+        stack.add(inner);
+      }
+    }
+    // A linha acaba num trecho deslocado: o último caractere dele não diz se
+    // o bloco acabou. A leitura só continua no mesmo parágrafo de layout.
+    if (inShifted) {
+      out
+        ..open = false
+        ..openMap = owner.source?.map;
+    }
+  }
+
+  /// Leva [c] até o próximo U+FFFC de um trecho deslocado que está na
+  /// página, marca o item dele como lido e devolve o cursor dele; `null`
+  /// (com [c] parado onde estava) se não há mais nenhum.
+  _OwnerCursor? _next(_OwnerCursor c) {
+    final text = c.m.spec.text;
+    final specs = c.m.spec.placeholders;
+    final end = c.end < text.length ? c.end : text.length;
+    for (var k = c.at; k < end; k++) {
+      if (text.codeUnitAt(k) != _objectReplacement) continue;
+      final ordinal = c.ordinalAt(k);
+      if (ordinal >= specs.length) return null;
+      if (specs[ordinal].kind != PlaceholderKind.verticalAlign) continue;
+      final inner = _take(c, k, ordinal);
+      if (inner == null) continue;
+      c.at = k;
+      return inner;
+    }
+    return null;
+  }
+
+  /// O item do trecho deslocado do U+FFFC em [k] (o placeholder [ordinal])
+  /// de [c]: o próximo ainda não lido, com o topo no da caixa reservada (até
+  /// meio px) e o texto dentro do elemento do U+FFFC. Só o topo não basta: um
+  /// float ou outra coluna pode ter um `sup` na mesma altura. O `x` não
+  /// conta: numa linha justificada a pintura o muda.
+  _OwnerCursor? _take(_OwnerCursor c, int k, int ordinal) {
+    final source = c.source;
+    if (source == null) return null;
+    final boxes = c.m.placeholderBoxes;
+    if (ordinal >= boxes.length) return null;
+    final top = c.item.dy + boxes[ordinal].top;
+    final element = source.map.nodeAt(k - source.delta);
+    final elementEnd = source.map.sourceEndAt(k - source.delta).node;
+    for (var i = c.nextItem; i < page.items.length; i++) {
+      final item = page.items[i];
+      if (item is! TextLinesItem || used.contains(i)) continue;
+      // Defesa: o primeiro item dentro do elemento já é o trecho em todo caso
+      // conhecido. Se ele faltasse na página, o topo impede ler no lugar dele
+      // outro texto do elemento (um bloco dentro do `sup`).
+      if ((item.dy - top).abs() > 0.5) continue;
+      final paragraph = item.paragraph;
+      if (paragraph < 0 || paragraph >= page.paragraphs.length) continue;
+      final inner = page.sourceOf(paragraph);
+      if (inner == null) continue;
+      final node = inner.map.nodeAt(0);
+      if (node < element || node >= elementEnd) continue;
+      used.add(i);
+      // Os trechos de um parágrafo vêm na ordem do texto dele.
+      c.nextItem = i + 1;
+      final m = page.paragraphs[paragraph];
+      final out = _OwnerCursor(i, item, m, inner);
+      _forShownLines(page, item, (_, _, line) {
+        if (out.end == 0) out.at = line.start;
+        out.end = line.end;
+      });
+      return out;
+    }
+    return null;
+  }
+}
+
+/// Onde a leitura de um parágrafo com trechos deslocados está.
+final class _OwnerCursor {
+  _OwnerCursor(int index, this.item, this.m, this.source)
+    : nextItem = index + 1;
+
+  final TextLinesItem item;
+  final MeasuredParagraph m;
+  final ParagraphSource? source;
+
+  /// A faixa do texto por ler.
+  int at = 0;
+  int end = 0;
+
+  /// O primeiro item da página que ainda pode ser um trecho deste
+  /// parágrafo.
+  int nextItem;
+
+  int _counted = 0;
+  int _ordinal = 0;
+
+  /// O índice do placeholder do U+FFFC em [k] ([k] não volta atrás).
+  int ordinalAt(int k) {
+    final text = m.spec.text;
+    for (; _counted < k; _counted++) {
+      if (text.codeUnitAt(_counted) == _objectReplacement) _ordinal++;
+    }
+    return _ordinal;
+  }
+}
+
 /// Uma leitura em montagem: trechos seguidos de mesma origem, que viram
 /// [TextPart]s.
 final class _Pending {
@@ -317,6 +485,11 @@ final class _Pending {
   /// A última linha parou num espaço ou num hífen inserido: um parágrafo
   /// medido novo continua esta leitura.
   bool open = false;
+
+  /// O mapa da última linha: um parágrafo medido com ele é o resto do mesmo
+  /// parágrafo de layout e continua esta leitura mesmo sem [open] (a linha
+  /// pode acabar logo antes ou logo depois de um `sup`, sem espaço).
+  SourceMap? openMap;
 
   /// Os trechos contíguos do texto do documento (para a conservação).
   final List<_DocRun> docRuns = [];
@@ -376,7 +549,8 @@ final class _Pending {
         continue;
       }
       if (u == _objectReplacement) {
-        // Uma caixa (ruby, `sup`): o texto dela vem em outro parágrafo.
+        // Uma caixa (ruby, `inline-block`): o texto dela vem em outro
+        // parágrafo.
         if (collect) _docBreak();
         hyphen = false;
         continue;
@@ -401,6 +575,7 @@ final class _Pending {
       space = _isSpace(u);
     }
     open = hyphen || space;
+    openMap = source?.map;
   }
 
   /// As partes da leitura em [out]: sem os brancos das bordas da leitura

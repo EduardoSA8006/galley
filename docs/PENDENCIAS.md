@@ -469,7 +469,7 @@ Texto e medidor:
   prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
   `vw`/`vh` em linha.
 - Parágrafo em linha (Task 5): o espaço na borda de um trecho deslocado
-  some (`a<sup> 2</sup>`); `vertical-align` de comprimento sem teto de
+  some (`a<sup> 2</sup>`; em `b<sup> </sup>c` sai `bc`, na tela e na fala); `vertical-align` de comprimento sem teto de
   largura; `<span dir=rtl>` sem os isolantes U+2067/U+2069;
   `layout.hyphenationUnavailable` sem `location`.
 - Testes faltando (Task 6): `::first-line` com hífen, corte de pedaço com
@@ -1113,16 +1113,6 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **Leitor de tela lê sobrescrito/subscrito fora do lugar** (prioridade
-  média; análise do `wide` de 2026-12-17): chamada de nota
-  (`<sup>[39]</sup>`, `fnanchor` com `vertical-align: super`), índice de
-  fórmula (`BeAl₂O₄`) e fração (`3½`) viram parágrafo de placeholder próprio,
-  e a semântica da página o lê no fim do trecho, não no lugar dele (~453
-  capítulos de ~55 livros dos 300; na tela nada muda, nenhum texto se
-  perde). Proposta: em `_semanticsParts`, emitir o texto do placeholder
-  `verticalAlign` no ponto do U+FFFC do parágrafo dono. Corrigir junto a
-  reordenação do `textConserved`, que deveria absorver o caso e não
-  absorve. É o que mais pesa nos `textFailures` acima.
 - **Ordem de leitura com float, nota lateral e tabela paralela** (baixa):
   nota lateral em float, capitular e tabela paralela partida dão página fora
   da ordem do documento na semântica (51 capítulos; o 43869
