@@ -1303,13 +1303,6 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 (não versionados; cada item aqui se explica sozinho). `textFailures` e o
 `runner_test` continuam como propostas da 7a: o spec da 7b não os pede.
 
-**Segmentação em frases (0.2.4)**
-- **Numeração composta:** `１．２．はじめに` ainda quebra depois de `１．２．`;
-  a regra do `．` entre dígitos só vale para dígitos puros.
-- **`no.` em inglês:** `"No." He left.` sai numa frase só, porque `no.` está
-  entre as abreviações (já era assim). O conserto seria exigir um dígito
-  depois.
-
 **Decisões e escopo**
 - **[U 2026-12-03] Partida na palavra e cores no `ReaderTheme`:** a primeira
   frase de `sentencesFrom` começa no início da palavra da posição (em CJK, no

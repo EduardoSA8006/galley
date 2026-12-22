@@ -1,3 +1,11 @@
+## Unreleased
+
+### Fixed
+
+* Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
+* Fixed speech splitting sentences after `Capt.`, `Rev.`, `Gen.`, `Lt.`, `Col.`, `Mt.`, `Sgt.` and `p.` in English, and `Cel.` and `Gen.` in Portuguese.
+* Fixed speech merging sentences after `"No."` (it is now an abbreviation only before a number, as in `No. 5` or `No. IV`) and after a note reference that follows a number (`1990.¹`), and splitting full-width compound numbering (`１．２．`) from its heading.
+
 ## 0.2.4
 
 ### Added
