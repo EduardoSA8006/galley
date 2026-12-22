@@ -908,12 +908,10 @@ final class FlowLayouter {
     // Custo: as larguras intrínsecas da caixa, medidas uma vez
     // ([_intrinsic]).
     // [available]: o que margens, bordas e padding deixam.
+    final s = _own(box);
     double? natural;
-    double need(double available) {
-      final n = natural ??= _minArea(box, _own(box));
-      if (n <= available + _epsilon) return n;
-      return _shrunkArea(box, _own(box), available, n);
-    }
+    double need(double available) =>
+        _shrunkArea(box, s, available, natural ??= _minArea(box, s));
 
     double take(double v, double Function() left, void Function(double) set) {
       if (v <= 0) return v;
@@ -6299,6 +6297,12 @@ final class FlowLayouter {
       _keptStyle = own;
       _keptWidth = cw;
     }
+    // Medida com folga (o comum): a abertura não reduz nada.
+    if (natural != null &&
+        natural.$1 + e.h + e.ml.abs() + e.mr.abs() + offset.abs() <= cw &&
+        cw <= contentWidth) {
+      return false;
+    }
     if (!(offset + e.ml + e.bl + e.pl > _epsilon ||
         e.ml > 0 ||
         e.bl > 0 ||
@@ -6316,12 +6320,6 @@ final class FlowLayouter {
         _warm = w;
         return true;
       }
-    }
-    // Medida com folga (o comum): a abertura não reduz nada.
-    if (natural != null &&
-        natural.$1 + e.h + e.ml.abs() + e.mr.abs() + offset.abs() <= cw &&
-        cw <= contentWidth) {
-      return false;
     }
     return _startShrink(box, e, offset, cw, open);
   }
@@ -7446,6 +7444,9 @@ double _area(double v) => v.isFinite && v >= 1 ? v : 1;
 
 double _atLeastOne(double v) => v.isFinite && v > 0 ? v : 1;
 
+// Embutida: [FlowLayouter._edges] a chama 8 vezes por caixa, e fora dela o
+// compilador pode passar [v] numa caixa alocada, conforme quem mais a chama.
+@pragma('vm:prefer-inline')
 double _nonNegative(double v) => v.isFinite && v > 0 ? v : 0;
 
 int _lowerBound(Int32List list, int value) {

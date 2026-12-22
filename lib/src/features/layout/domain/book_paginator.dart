@@ -1444,7 +1444,14 @@ final class BookPaginator {
     final spine = ch.spine;
     final input = ch.input;
     final location = input.document.path;
-    if (!await _ensureFonts(ch)) return false;
+    // Só espera quando há o que pedir, e o pedido das imagens que dá certo é
+    // esperado aqui mesmo: cada função `async` a mais pesa em todo capítulo.
+    final fonts = _fonts;
+    if (fonts != null &&
+        input.styled.fontFaces.isNotEmpty &&
+        !await _ensureFonts(ch, fonts)) {
+      return false;
+    }
     final BoxTree boxes;
     try {
       final ready = input.boxes;
@@ -1471,18 +1478,39 @@ final class BookPaginator {
         ..ready = true;
       return true;
     }
-    if (!await _ensureSizes(ch, boxes.imagePaths)) return false;
+    final paths = boxes.imagePaths;
+    if (paths.isNotEmpty) {
+      final wanted = [
+        for (final path in paths)
+          if (!_sizes.containsKey(path) && !_isLost(ch, path)) path,
+      ];
+      Map<String, ImageSize?>? got;
+      if (wanted.isNotEmpty) {
+        try {
+          got = await _imageSizes(wanted, _resources);
+          _keepSizes(wanted, got);
+        } on GalleyException catch (e) {
+          if (!await _retrySizes(ch, wanted, e)) return false;
+        } on Object {
+          // Ilegíveis: o layout as reporta.
+          _keepSizes(wanted, const {});
+        }
+      }
+      // A perdida fica sem tamanho: `alt` e `layout.imageUnreadable`.
+      ch.sizes = got != null && wanted.length == paths.length
+          ? got
+          : {for (final path in paths) path: _sizes[path]};
+    }
     ch
       ..boxes = boxes
       ..ready = true;
     return true;
   }
 
-  /// Registra as fontes do livro que [ch] usa; `false` como em [_retryEach].
-  Future<bool> _ensureFonts(_Chapter ch) async {
-    final fonts = _fonts;
+  /// Registra em [fonts] as fontes do livro que [ch] usa; `false` como em
+  /// [_retryEach].
+  Future<bool> _ensureFonts(_Chapter ch, FontRegistry fonts) async {
     final styled = ch.input.styled;
-    if (fonts == null || styled.fontFaces.isEmpty) return true;
     final used = _usedFamilies(styled);
     // Por chave: a mesma face declarada duas vezes é um pedido só.
     final wanted = <String, FontFaceRule>{};
@@ -1515,40 +1543,27 @@ final class BookPaginator {
     return true;
   }
 
-  /// Resolve os tamanhos das imagens [paths] de [ch] que ainda não se
-  /// sabem; `false` como em [_retryEach].
-  Future<bool> _ensureSizes(_Chapter ch, List<String> paths) async {
-    if (paths.isEmpty) return true;
-    final wanted = [
-      for (final path in paths)
-        if (!_sizes.containsKey(path) && !_isLost(ch, path)) path,
-    ];
-    if (wanted.isNotEmpty) {
-      try {
-        final got = await _imageSizes(wanted, _resources);
-        for (final path in wanted) {
-          _sizes[path] = got[path];
-        }
-        if (wanted.length == paths.length) {
-          ch.sizes = got;
-          return true;
-        }
-      } on GalleyException catch (e) {
-        if (!await _retryEach(ch, 'images', e, wanted, _readSize)) {
-          return false;
-        }
-        for (final path in wanted) {
-          if (!_sizes.containsKey(path)) _isLost(ch, path);
-        }
-      } on Object {
-        // Ilegíveis: o layout as reporta.
-        for (final path in wanted) {
-          _sizes[path] = null;
-        }
-      }
+  /// Guarda em [_sizes] a resposta [got] ao pedido das imagens [paths] (a
+  /// que falta nela é ilegível).
+  void _keepSizes(List<String> paths, Map<String, ImageSize?> got) {
+    for (final path in paths) {
+      _sizes[path] = got[path];
     }
-    // A perdida fica sem tamanho: `alt` e `layout.imageUnreadable`.
-    ch.sizes = {for (final path in paths) path: _sizes[path]};
+  }
+
+  /// Repete o pedido das imagens [wanted] de [ch], que falhou com [error];
+  /// `false` como em [_retryEach].
+  Future<bool> _retrySizes(
+    _Chapter ch,
+    List<String> wanted,
+    GalleyException error,
+  ) async {
+    if (!await _retryEach(ch, 'images', error, wanted, _readSize)) {
+      return false;
+    }
+    for (final path in wanted) {
+      if (!_sizes.containsKey(path)) _isLost(ch, path);
+    }
     return true;
   }
 
