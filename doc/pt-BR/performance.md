@@ -37,6 +37,8 @@ Compile o app de release com `--obfuscate --split-debug-info=<dir>`: isso tira o
 
 O Galley traz padrões embutidos para português, inglês (os padrões dos EUA, usados em todas as variantes do inglês), espanhol, francês e alemão (ortografia de 1996, usada também para `de-1901` e `de-CH`). O texto é hifenizado onde o CSS diz `hyphens: auto`, o que a preferência `hyphenation` pode ligar ou desligar (veja [Temas e preferências](themes-and-preferences.md)). O idioma vem do `lang` do elemento, senão do idioma do livro. Texto em outros idiomas não é hifenizado, e um diagnóstico `layout.hyphenationUnavailable` avisa.
 
+Uma palavra mais larga que a linha tem de ser partida de qualquer modo, então quebra numa sílaba, com hífen, sejam quais forem o `hyphens` e a preferência. Sem padrões para o idioma, e em endereços da web, e-mails, números e código, ela é partida entre caracteres, sem hífen e sem deixar uma letra sozinha quando a linha permite. O hífen inserido não faz parte do texto: seleção, cópia, busca, fala e leitores de tela não o veem.
+
 ## Medições
 
 Os benchmarks, os números deles (abertura, viradas de página, rolagem, troca de tema, memória) e a medição de tamanho estão descritos no [`benchmark/README.md`](../../benchmark/README.md).

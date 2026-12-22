@@ -1,5 +1,25 @@
 ## Unreleased
 
+### Fixed
+
+* Fixed search missing text because of the style of a quotation mark or apostrophe: `"don't"` now finds `"don’t"`, and `"` also matches `“ ” „ « »`, in both directions. Saved anchors and quotes still tell the styles apart.
+* Fixed invisible zero-width characters (U+200B, U+2060, U+FEFF) in the book or in the query preventing a search match.
+* Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
+* Fixed speech splitting sentences after `Capt.`, `Rev.`, `Gen.`, `Lt.`, `Col.`, `Mt.`, `Sgt.` and `p.` in English, and `Cel.` and `Gen.` in Portuguese.
+* Fixed speech merging sentences after `"No."` (it is now an abbreviation only before a number, as in `No. 5` or `No. IV`) and after a note reference that follows a number (`1990.¹`), and splitting full-width compound numbering (`１．２．`) from its heading.
+* Fixed screen readers reading superscript and subscript text after the paragraph instead of in place (`H<sub>2</sub>O` is now read as "H2O", and a note reference stays next to its word).
+* Fixed screen readers splitting into separate readings a long paragraph, or one next to a float, in text without spaces (such as Chinese or Japanese).
+* Fixed a chapter disappearing (0 pages) when its fonts or image sizes could not be loaded: the request is retried once, and the chapter is shown with its text, using the fallback font or the `alt` text for what still cannot be read.
+* Fixed fonts or images that crash the chapter worker ending the reader. After repeated crashes in the same book, some sound fonts or images may be left out too, until the book is reopened.
+* Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
+* Fixed scroll mode falling into the next chapter when the chapter at the top of the screen turned out shorter than its estimate or became the "chapter unavailable" notice: it now stays in the same chapter, at the same proportion of it.
+* Fixed the next chapter appearing without text in a fast fling: it is now laid out several frames earlier.
+* Fixed a word wider than its line being cut mid-word with no hyphen, sometimes leaving a single letter on the next line ("Corrente / s"), as in large headings. Such a word now breaks at a syllable, with a hyphen, even where the book says `hyphens: none` or hyphenation is turned off. Without patterns for the language, and in web and e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text for selection, copy, search, speech or screen readers (#112).
+* Fixed screen readers reading one paragraph as several when a line was hyphenated or split, for example after "super-" in "super-desenvolvimento" (#112).
+* Fixed long-pressing the last word of a paragraph also selecting the first word of the next one, in books with no white space between the paragraphs (#112).
+
+## 0.2.4
+
 ### Added
 
 * `NavPoint.hidden` tells whether a navigation document entry carries the HTML `hidden` attribute (on the `li`, on an enclosing nested `ol` or `li`, or on its `a`/`span` label; not on the `nav` or its top-level `ol`). Hidden entries are still listed, as EPUB 3.3 requires (`hidden` only removes navigation data from the content flow); an app that wants the shorter table of contents the publisher shows in the book can skip them.
