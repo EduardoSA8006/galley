@@ -531,6 +531,8 @@ final class InlineParagraph {
 ///   próximo; senão [bookLanguage]; sem idioma, nada) vindo de
 ///   [hyphenation] (sem ele, `auto` vale como `manual`); `none` tira os
 ///   U+00AD do texto. Não hifeniza texto que não quebra (`nowrap`, `pre`).
+///   A palavra que não cabe na linha é partida depois, no layout de linhas
+///   (`overflow` de `layoutParagraph`), com qualquer `hyphens`.
 ///
 /// `vw`/`vh` (também dentro de `calc()`) em `text-indent`,
 /// `letter-spacing`, `word-spacing` e `vertical-align` são sobre

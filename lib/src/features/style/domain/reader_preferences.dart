@@ -183,7 +183,8 @@ final class ReaderPreferences {
   /// Text alignment.
   final Preference<ReaderTextAlign>? textAlign;
 
-  /// Whether hyphenation is on or off.
+  /// Whether hyphenation is on or off. A word wider than its line is still
+  /// split at a syllable, with a hyphen, when this is off.
   final Preference<bool>? hyphenation;
 
   /// Extra space between words, in em.
