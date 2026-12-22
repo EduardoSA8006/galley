@@ -68,3 +68,27 @@ Future<void> restorePosition(
   await controller.open(book, at: position);
   // #enddocregion restore
 }
+
+// #docregion places
+Widget bookmarkList(
+  GalleyController controller,
+  List<DocumentPosition> bookmarks,
+) {
+  // Rebuilds when the page estimate arrives and as the layout advances.
+  return ValueListenableBuilder<ReaderState>(
+    valueListenable: controller,
+    builder: (context, state, _) => ListView(
+      children: [
+        for (final bookmark in bookmarks)
+          Text(
+            [
+              controller.chapterOf(bookmark)?.tocEntry?.label ?? '',
+              if (controller.progressOf(bookmark) case final progress?)
+                '${(progress * 100).floor()}%',
+            ].join(' · '),
+          ),
+      ],
+    ),
+  );
+}
+// #enddocregion places

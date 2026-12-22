@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+* `GalleyController.progressOf(position)` and `GalleyController.chapterOf(position)` give the reading progress and the chapter (with its table-of-contents entry) of any position, such as a bookmark, a highlight or a search result, without going there. `progressOf` uses the calculation of `ReaderState.progress` and returns `null`, never a guess, until the page estimate of the book arrives; `chapterOf` answers as soon as the book is open. The `href` of the position wins over its index, and one that is not in the book gives `null` (#39).
+
 ### Fixed
 
 * Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
@@ -10,6 +14,7 @@
 * Fixed a chapter disappearing (0 pages) when its fonts or image sizes could not be loaded: the request is retried once, and the chapter is shown with its text, using the fallback font or the `alt` text for what still cannot be read.
 * Fixed fonts or images that crash the chapter worker ending the reader. After repeated crashes in the same book, some sound fonts or images may be left out too, until the book is reopened.
 * Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
+* Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet.
 
 ## 0.2.4
 

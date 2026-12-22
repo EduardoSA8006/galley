@@ -52,6 +52,8 @@ Widget hitTile(SearchHit hit) {
 }
 ```
 
+To show how far into the book a result is, use `controller.progressOf(hit.start)`: see [Chapter and progress of any position](reading-position.md#chapter-and-progress-of-any-position).
+
 If the user leaves the reader mid-search, `results` closes without an error. Only a failure of the background worker or of the reader reaches `onError`.
 
 ## Progress
