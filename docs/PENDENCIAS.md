@@ -398,6 +398,19 @@ Paginação, janela e rolagem:
   quadrático (dividido por ~2.000 parágrafos), e todo salto longe dentro
   do capítulo refaz até ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
   (pontos de retomada a cada N páginas, guardados no índice).
+- **Abrir no meio de um capítulo pagina do começo até o alvo** (#111).
+  Retomar a leitura, seguir uma âncora do sumário ou um resultado de busca num
+  capítulo ainda não paginado mede todos os parágrafos anteriores ao alvo: 805
+  medições no meio de 1.600 parágrafos, contra 7 no começo, com ou sem margem
+  no `body`. Os pontos de retomada do item anterior não ajudam: na primeira
+  abertura não há nenhum salvo. Saídas a estudar: guardar pontos de retomada
+  entre sessões, por livro e configuração; ou mostrar uma página provisória a
+  partir do alvo e trocá-la quando a paginação chegar, o que muda o corte das
+  páginas.
+- **Na rolagem, a 1ª faixa só sai no fim do capítulo:** o fluxo sem páginas
+  emite a página única em `_finish`, fatiada em faixas depois (`_addScroll`).
+  Desde a 0.2.5 cada parágrafo é medido uma vez, e não duas (#111), mas
+  publicar antes exige cortar no trecho já assentado (D5).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
   inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
@@ -589,15 +602,16 @@ Robustez (Task 17):
 - `_beyondFloatCap` percorre a subárvore de cada float acima do teto; com
   floats aninhados, cada um acima do teto, o custo é O(profundidade × n).
   Só acontece em casos extremos.
-- Uma tabela com imagem larga numa célula ainda tira as margens do bloco em
-  volta, com `contentLimited`: as colunas são calculadas com a largura natural
-  da imagem (fora de tabela, a imagem encolhe e a margem fica desde a 0.2.5).
-  Mudar isso muda a largura das colunas.
-- Float ou `inline-block` com margem em `%`, dentro de um `body` com margem,
-  mede a largura encolhida de todos os parágrafos com imagem num passo só (2
-  medições antes; 100 e 400 com 100 e 400 parágrafos). Sem margem no `body`, o
-  passo já crescia e cresce mais: 200 → 300 e 800 → 1.200. O bloco comum mede
-  um parágrafo por unidade (`_startShrink`).
+- Uma tabela com imagem larga numa célula calcula as colunas com a largura
+  natural da imagem: a que cabe na página avança sobre as margens do livro só
+  por causa da imagem, que fora de tabela encolheria para a coluna. Os
+  vizinhos não mudam (#109). Mudar isso muda a largura das colunas.
+- Tabela dentro de um float, de um `inline-block` ou `inline-table` não avança
+  sobre as margens do livro (#109): mais larga que a coluna, tem as colunas
+  reduzidas e pode partir palavras. A tabela que é ela mesma o float avança.
+- Margem e padding horizontais do `html` são ignorados: ele não vira caixa.
+- `inline-block` com margem em `%` mede a largura encolhida de todos os
+  parágrafos com imagem dele num passo só, como já fazia com a natural.
 - `kMaxPageIndexBytesPerPage = 40` vem do livro de floats (o variado mede
   25 e tem teto próprio de 32).
 
@@ -833,8 +847,8 @@ aqui se explica sozinho).
   mostrado.
 - Aquecimento da largura intrínseca (Task 16b): o multiconjunto de
   diagnósticos é o mesmo, a ordem pode mudar (Task 16b). Parágrafo gigante é
-  uma unidade intrínseca única (previsto por `nextUnitChars`); átomos e floats
-  com margem não são aquecidos; `break-before` num filho da raiz atrasa a
+  uma unidade intrínseca única (previsto por `nextUnitChars`); desde a
+  0.2.5 só tabelas são aquecidas; `break-before` num filho da raiz atrasa a
   página anterior; `_warmQuiet`/`_warmLimited` guardam estado compartilhado
   (seguro hoje).
 
@@ -2420,111 +2434,6 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   gravação de `Picture` podem rodar em segundo plano. Custo limitado (±1
   vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
   com o item acima se a medição de bateria mostrar custo.
-
-### 1ª página cedo (D4)
-
-Investigação do PR 5 (2026-12-18). Teste:
-`test/features/layout/domain/first_page_early_test.dart`, pulado até a
-correção. Capítulo de 1.500 `<p>` de 40 palavras (60.000 palavras), medidor
-falso a 1 µs/caractere no `FakeClock`, passos de 1.000 µs. Hoje falha com
-**1.508 medições** até a 1ª página, para um limite de 10 (2 × 5 parágrafos).
-
-**Medições e tempo por fase até a 1ª página** (sonda temporária, fora do
-commit; "aquecimento" são as medições de largura infinita do `_warmStep`):
-
-| Modo, folha | Medições até a 1ª página (aquec. + fluxo) | Total do capítulo | Relógio falso | Passos de 1 ms |
-|---|---|---|---|---|
-| paginado, folha do UA (`body` com 8 px) | **1.508** (1.500 + 8) | 3.000 | 300 ms | 377 |
-| paginado, `body{margin:0}` | **8** (0 + 8) | 1.500 | 1,6 ms | 2 |
-| paginado, `body{margin:0 1em}` | 1.508 (1.500 + 8) | 3.000 | 300 ms | 377 |
-| paginado, `body{margin:0}` + `<div>` com `margin:0 1em` | 1.508 | 3.000 | 300 ms | 377 |
-| paginado, `body{margin:0}` + `<div>` com `padding-left:1px` | 1.508 | 3.000 | 300 ms | 377 |
-| rolagem, folha do UA | 3.000 (publica no fim); o fluxo passa da 1ª faixa em ≈ 1.506 | 3.000 | 597 ms | 750 |
-| rolagem, `body{margin:0}` | 1.500 (publica no fim); o fluxo passa da 1ª faixa em ≈ 7 | 1.500 | 299 ms | 375 |
-
-Na parede (medidor falso, então só proporção): carga (`_prepare`, o worker
-em processo) 14–42 ms, 150 ms no 1º teste do processo; `_ensureResources`
-0,1–1,5 ms; `_makeFlow` 0,1–6 ms; aquecimento 24–112 ms em 1.501 unidades;
-unidades do fluxo até a 1ª página 1–21 ms em 52 unidades. Nenhuma fase de
-carga mede texto: as 1.500 medições a mais são todas do aquecimento.
-
-Os 35–37% da medição interna (medidor real, `chapterXhtml` do benchmark,
-`body` com a margem do UA) são a mesma passada vista em tempo: o
-aquecimento mede o capítulo inteiro em largura infinita antes do fluxo, e o
-layout real refaz tudo em largura finita.
-
-**Causa** (`block_layout.dart`, em 8dd54175):
-
-- `:277`, construtor do `FlowLayouter`: `_startWarm(wrapper, …, open)` antes
-  de abrir a raiz.
-- `:6207–6215`, `_startWarm`: dispara para qualquer bloco com margem, borda
-  ou padding horizontal positivo (até 1 px de `padding-left`).
-- O motivo é o Ruling r7 em `_keepInside` (`:870`, `:896` `need()` →
-  `_minArea` `:957` → `_contentIntrinsic` `:959`): as margens do bloco são
-  reduzidas se a largura mínima do conteúdo **inteiro** dele não cabe. A
-  geometria da 1ª linha depende do conteúdo do fim do capítulo.
-- O Task 16b fatiou essa passada em unidades (`_warmStep`, `:6226`), mas ela
-  continua inteira antes do 1º bloco: 1.500 medições antes da 1ª página. Na
-  rolagem, soma-se o fluxo sem páginas, que só emite a página única em
-  `_finish` (`:503` → `_emitPage` `:2173`), fatiada em faixas no fim
-  (`_addScroll`, `book_paginator.dart:1569`).
-
-**Prova:** o mesmo capítulo, mudando só a margem do `body`, vai de 1.508
-para 8 medições até a 1ª página (tabela acima). Basta 1 px de padding
-horizontal num `<div>` que envolve o capítulo para voltar a 1.508. No corpus
-`hm/*` (teste de conservação, 36 aberturas de raiz), a redução do r7 na raiz
-disparou **0 vezes**: a passada inteira serve, quase sempre, para concluir
-que nada muda.
-
-**Correção proposta:** layout especulativo com cota inferior.
-
-- Abrir o bloco com as margens sem redução. Medir as larguras intrínsecas
-  aos poucos, à frente do fluxo, e manter uma cota inferior da largura
-  mínima do bloco sobre o prefixo já medido. A cota é monotônica: máximos e
-  somas de contribuições, e a tabela só cresce com as células.
-- Se a cota nunca passa do limiar do r7 (`need > cw − bordas`, ou começo +
-  `need` além da página), a geometria é a mesma de hoje e o custo fica em
-  cerca de 2× as medições da página.
-- Se passa, o capítulo é refeito do zero com a medição antecipada (como
-  hoje). As páginas já publicadas dele saem do índice e da memória (como no
-  `resetChapter` do recolor).
-- **Muda:** o protocolo de larguras intrínsecas do `FlowLayouter` (Task 16b:
-  aquecer antes de abrir → abrir e verificar), um avaliador parcial de
-  intrínsecas sobre o prefixo, aninhado (o `<div>` que envolve tudo exige a
-  cota nas folhas, não só nos filhos da raiz), e um sinal de reinício entre o
-  fluxo e o paginador. No caso raro, uma página publicada é retirada, o que
-  contraria "faixa publicada é final" (D5).
-- **Não muda quebra:** o índice final é igual (oráculo: corpus amplo e testes
-  de layout).
-- **Alternativas que mudam quebra** (decidir o r7 só pelo conteúdo já visto,
-  ou por página): descartadas pelo portão.
-- **Rolagem:** a correção acima tira as 1.500 medições da frente, mas a 1ª
-  faixa continua só no fim do capítulo. Publicar antes exige o corte no "y
-  assentado" da D5.
-
-**Como recriar a sonda** (não ficou no repositório): um `TextMeasurer` que
-conta à parte as medições de largura infinita (as do aquecimento, feitas com
-`_warm != null`) e as finitas (o fluxo); e cronômetros em volta de
-`_prepare`, `_ensureResources` e `_makeFlow` em `_load`, e de `flow.unit()`
-em `_runUnits`, separados pelo `_warm` antes da unidade.
-
-**Melhoria à parte (medida do revisor):** aquecer na largura final em vez
-de `double.infinity` (`block_layout.dart:6422,6431`) e reaproveitar o
-`MeasuredParagraph` no fluxo (`min/maxIntrinsicWidth` não dependem da
-largura) baixa o total de ~3.000 para ~1.500 medições. Não adianta a 1ª
-página: ela continua atrás das 1.500 medições do aquecimento.
-
-**Portão: parar.** A correção reestrutura o `FlowLayouter`: troca o protocolo
-de intrínsecas do Task 16b por especulação com reinício, e abre a retirada de
-páginas publicadas. Correções locais (só fluxo ou só paginador, sem
-especulação) mudam quebra. Com "parar", a Task 5.2 não roda, o PR 5 sai com
-este entregável, e o PR 6 pula as Tasks 6.3 e 6.4 (a meta 2 vale só para
-capítulos até ~15.000 palavras).
-
-**Decisão:** Portão = parar (2026-12-18). Correção (montagem especulativa com
-reinício quando a regra r7 dispara) é projeto próprio na 0.3.0, com spec. O
-PR 6 da 0.2.4 sai sem faixas parciais (Tasks 6.3/6.4 puladas); a meta de
-fronteira vale para capítulos até ~15.000 palavras.
 
 ## Worker resiliente (0.2.4)
 

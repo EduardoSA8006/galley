@@ -1,3 +1,11 @@
+## Unreleased
+
+### Fixed
+
+* Fixed the first page of a long chapter waiting for the whole chapter to be measured whenever the `body`, or a block around the text, had a horizontal margin, border or padding (the default style sheet already gives the `body` one). Opening such a chapter now costs the same as one without margins: with 1,600 paragraphs, 7 text measurements up to the first page instead of 1,607. Opening in the middle of a chapter still lays out the text before it (#111).
+* Fixed the horizontal margin of the `body` disappearing from a whole chapter because of one word, table or image wider than the text column. Behavior change: text always stays inside the margins of the book, and a word that does not fit is broken in its column. A table that does not fit between the margins keeps its words whole and extends over the margins, up to the edges of the page area, first at the end of the line; one wider than the page area stays between the margins with narrower columns. Margins only shrink where they would leave a column narrower than 4 em. The `body` margin adds to the margins set by the app. Chapters where the margin used to disappear can take more pages (#109).
+* Fixed an image wider than the text column removing the margins, borders and padding of the blocks around it: the image now shrinks to the column. Behavior change: an image that a negative margin pulls to the left edge of the page can now extend to the right edge; this also enlarges some images that already fit on the page, and one that shared a line with text may move to its own line (#109).
+
 ## 0.2.4
 
 ### Added
