@@ -12,6 +12,7 @@
 * Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
 * Fixed scroll mode falling into the next chapter when the chapter at the top of the screen turned out shorter than its estimate or became the "chapter unavailable" notice: it now stays in the same chapter, at the same proportion of it.
 * Fixed the next chapter appearing without text in a fast fling: it is now laid out several frames earlier.
+* Fixed the placeholder bars of scroll mode making every frame much more expensive to draw with a software renderer while the text is being prepared: they are now drawn in a solid color, with the same appearance.
 
 ## 0.2.4
 
