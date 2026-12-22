@@ -2597,10 +2597,17 @@ fronteira vale para capítulos até ~15.000 palavras.
   passageira (no pedido direto, ou na pré-busca e na repetição dela) fica
   com o aviso de 1 página até a próxima repaginação, que pede o capítulo de
   novo.
-- **Fontes ou imagens ilegíveis seguem com 0 páginas:** o capítulo cujo
-  documento abre, mas cujas fontes ou imagens não podem ser lidas, sai com
-  `layout.chapterUnavailable` e 0 páginas, sem aviso. Só a falha do
-  documento vira aviso.
+- **Fonte que outro capítulo carrega depois:** um capítulo posto sem as
+  fontes do livro (o pedido falhou duas vezes) guarda no índice as páginas
+  medidas na fonte reserva. Se outro capítulo carrega a mesma fonte depois,
+  refazer uma página do primeiro mede com ela, e a página não bate com o
+  índice até a próxima repaginação. Raro.
+- **Imagens que só falham ao refazer a página:** se o capítulo já foi
+  paginado com as imagens e o pedido dos tamanhos falha duas vezes ao
+  refazer uma página fora da memória, ela sai vazia (com
+  `layout.chapterUnavailable`) até ser pedida de novo. Seguir sem as imagens
+  daria uma página que não bate com o índice; guardar os tamanhos do
+  primeiro layout resolveria.
 
 ## Eventos novos do leitor (0.3.0)
 

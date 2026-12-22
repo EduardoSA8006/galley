@@ -243,8 +243,10 @@ const double _clockSlackMicros = 2;
 /// `GalleyException` → `layout.chapterUnavailable` e 1 página sintética
 /// ([PageContent.unavailableSpine], sem itens nem posições; na rolagem, 1
 /// faixa da altura da tela), onde cai toda posição do capítulo; fontes ou
-/// imagens ilegíveis → `layout.chapterUnavailable` e 0 páginas; outra
-/// exceção do provedor → `layout.internalError` e 0 páginas; exceção
+/// imagens que não chegam, nem na repetição → o capítulo segue com o texto
+/// (fonte reserva e `layout.fontUnusable`; `alt` e `layout.imageUnreadable`),
+/// e com o livro fechado ou na falha fatal, `layout.chapterUnavailable` e 0
+/// páginas; outra exceção do provedor → `layout.internalError` e 0 páginas; exceção
 /// inesperada no layout → `layout.internalError` e o capítulo é refeito
 /// pelo layout simples (cada nó de texto não vazio vira um parágrafo de
 /// 16 px `serif` sem estilo; se ele também falhar, 0 páginas); sem
@@ -356,6 +358,20 @@ final class BookPaginator {
 
   /// As páginas do índice do capítulo vieram do layout simples.
   final List<bool> _simple;
+
+  /// Capítulos cujas páginas do índice foram postas sem as fontes
+  /// ([_noFonts]) ou sem os tamanhos das imagens ([_noImages]), que não
+  /// chegaram nem na repetição: refazer uma página usa o mesmo, sem pedir
+  /// de novo (senão ela não bateria com o índice), e o layout não vai ao
+  /// cache. Zeram com [_simple].
+  final Set<int> _noFonts = {};
+  final Set<int> _noImages = {};
+
+  /// Um pedido de fontes ou imagens derrubou o worker também na repetição.
+  /// Cada queda dessas gasta o orçamento da sessão, e a mesma fonte ou
+  /// imagem pode estar em todo capítulo: daí em diante, a queda não é
+  /// repetida.
+  bool _resourceKillsWorker = false;
   final List<PageInsets?> _margins;
   final List<ChapterSummary?> _known;
   final List<ChapterCache> _caches;
@@ -392,6 +408,11 @@ final class BookPaginator {
   /// Conta os [reconfigure]: um [preparePage] pedido antes de um deles
   /// devolve `null` (vale o último pedido).
   int _generation = 0;
+
+  /// Os [reconfigure] que já começaram a rodar: diferente de
+  /// [_generation], há um à espera, e o que a operação atual põe será
+  /// descartado.
+  int _applied = 0;
 
   /// Capítulo da página do último [preparePage] ainda não pronta: o
   /// refazer dele não é largado por [step] (senão, passos entre as fatias
@@ -1029,6 +1050,7 @@ final class BookPaginator {
     ChapterSummaryProvider? summaries,
     DocumentPosition keep,
   ) async {
+    _applied++;
     for (final ch in _chapters.values) {
       _dropFlows(ch);
     }
@@ -1055,6 +1077,8 @@ final class BookPaginator {
       _unverified.clear();
       _reported.clear();
     }
+    _noFonts.clear();
+    _noImages.clear();
     for (var c = 0; c < chapterCount; c++) {
       index.resetChapter(c);
       _internalErrors[c] = false;
@@ -1297,6 +1321,8 @@ final class BookPaginator {
     memory.dropChapter(spine);
     index.restoreChapter(spine, pages);
     _simple[spine] = pages.simple;
+    _noFonts.remove(spine);
+    _noImages.remove(spine);
     if (pages.simple) _internalErrors[spine] = true;
     final known = _known[spine];
     if (known != null) {
@@ -1378,6 +1404,8 @@ final class BookPaginator {
       index.resetChapter(spine);
       _internalErrors[spine] = false;
       _simple[spine] = false;
+      _noFonts.remove(spine);
+      _noImages.remove(spine);
     }
     _known[spine] = known;
     final margins = _config.effectiveMargins(
@@ -1395,27 +1423,56 @@ final class BookPaginator {
   }
 
   /// Fontes, árvore de caixas e tamanhos das imagens de [ch] (uma vez);
-  /// `false` se o capítulo não pode ser lido (fontes ou imagens
-  /// indisponíveis). Erro interno na árvore → [_Chapter.simple]. [quiet]:
-  /// refazendo o layout (diagnósticos do capítulo já reportados).
+  /// `false` se o layout não deve seguir: livro fechado, falha fatal ou
+  /// trabalho já superado ([_resourceFailed]). Outra falha é repetida uma
+  /// vez; se persiste, o capítulo segue com o texto, na fonte reserva ou
+  /// com o `alt` no lugar das imagens ([_noFonts], [_noImages]). Erro
+  /// interno na árvore → [_Chapter.simple].
+  ///
+  /// [quiet]: refazendo o layout (diagnósticos do capítulo já reportados),
+  /// com os recursos do primeiro. Se só agora as imagens não chegam,
+  /// `false`: sem elas, a página não bateria com o índice; o próximo pedido
+  /// da página tenta de novo.
   Future<bool> _ensureResources(_Chapter ch, {required bool quiet}) async {
     if (ch.ready) return true;
     final spine = ch.spine;
     final input = ch.input;
     final location = input.document.path;
-    try {
-      await _fonts?.ensure(input.styled.fontFaces, _usedFamilies(input.styled));
-    } on GalleyException catch (e) {
-      _report(
-        spine,
-        Diagnostic(
-          severity: DiagnosticSeverity.warning,
-          code: DiagnosticCodes.layoutChapterUnavailable,
-          message: 'fontes do capítulo $spine indisponíveis (${e.runtimeType})',
-          location: location,
-        ),
-      );
-      return false;
+    if (!quiet) {
+      _noFonts.remove(spine);
+      _noImages.remove(spine);
+    }
+    for (var first = true; !_noFonts.contains(spine); first = false) {
+      try {
+        await _fonts?.ensure(
+          input.styled.fontFaces,
+          _usedFamilies(input.styled),
+        );
+        break;
+      } on GalleyException catch (e) {
+        switch (_resourceFailed(ch, 'fontes', e, first: first)) {
+          case _ResourceFailure.retry:
+            continue;
+          case _ResourceFailure.stop:
+            return false;
+          case _ResourceFailure.without:
+            // Ao refazer, a fonte que falta também faltou no primeiro
+            // layout (a carregada não é pedida de novo): segue igual.
+            _noFonts.add(spine);
+            if (quiet) break;
+            _report(
+              spine,
+              Diagnostic(
+                severity: DiagnosticSeverity.info,
+                code: DiagnosticCodes.layoutFontUnusable,
+                message:
+                    'fontes do capítulo $spine indisponíveis '
+                    '(${e.runtimeType}); vale o fallback',
+                location: location,
+              ),
+            );
+        }
+      }
     }
     final BoxTree boxes;
     try {
@@ -1443,24 +1500,28 @@ final class BookPaginator {
         ..ready = true;
       return true;
     }
-    Map<String, ImageSize?> sizes;
-    try {
-      sizes = await _imageSizes(boxes.imagePaths, _resources);
-    } on GalleyException catch (e) {
-      _report(
-        spine,
-        Diagnostic(
-          severity: DiagnosticSeverity.warning,
-          code: DiagnosticCodes.layoutChapterUnavailable,
-          message:
-              'imagens do capítulo $spine indisponíveis '
-              '(${e.runtimeType})',
-          location: location,
-        ),
-      );
-      return false;
-    } on Object {
-      sizes = const {};
+    var sizes = const <String, ImageSize?>{};
+    for (var first = true; !_noImages.contains(spine); first = false) {
+      try {
+        sizes = await _imageSizes(boxes.imagePaths, _resources);
+        break;
+      } on GalleyException catch (e) {
+        switch (_resourceFailed(ch, 'imagens', e, first: first)) {
+          case _ResourceFailure.retry:
+            continue;
+          case _ResourceFailure.stop:
+            return false;
+          case _ResourceFailure.without:
+            if (quiet) {
+              _reportUnavailable(ch, 'imagens', e);
+              return false;
+            }
+            // O layout reporta cada imagem (`layout.imageUnreadable`).
+            _noImages.add(spine);
+        }
+      } on Object {
+        break;
+      }
     }
     ch
       ..boxes = boxes
@@ -1468,6 +1529,41 @@ final class BookPaginator {
       ..ready = true;
     return true;
   }
+
+  /// O que fazer depois da falha [e] no pedido de [what] (as fontes ou as
+  /// imagens) de [ch]; [first]: ainda não foi repetido. Com o paginador
+  /// descartado ou um [reconfigure] à espera, para sem repetir nem
+  /// reportar: o que sairia daqui não vai à tela, e o layout novo pede de
+  /// novo.
+  _ResourceFailure _resourceFailed(
+    _Chapter ch,
+    String what,
+    GalleyException e, {
+    required bool first,
+  }) {
+    if (_disposed || _applied != _generation) return _ResourceFailure.stop;
+    final died = e is WorkerFailedException;
+    if (e is BookClosedException || (died && e.fatal)) {
+      _reportUnavailable(ch, what, e);
+      return _ResourceFailure.stop;
+    }
+    if (first && !(died && _resourceKillsWorker)) return _ResourceFailure.retry;
+    if (died) _resourceKillsWorker = true;
+    return _ResourceFailure.without;
+  }
+
+  void _reportUnavailable(_Chapter ch, String what, GalleyException e) =>
+      _report(
+        ch.spine,
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: DiagnosticCodes.layoutChapterUnavailable,
+          message:
+              '$what do capítulo ${ch.spine} indisponíveis '
+              '(${e.runtimeType})',
+          location: ch.input.document.path,
+        ),
+      );
 
   /// Um `FlowLayouter` novo para [ch] (paginado, ou com altura infinita na
   /// rolagem); `null` com o capítulo no layout simples (erro interno).
@@ -1829,16 +1925,19 @@ final class BookPaginator {
     return flags;
   }
 
-  /// O capítulo terminou: guarda as páginas dele no cache e, fora da
+  /// O capítulo terminou: guarda as páginas dele no cache (menos as postas
+  /// sem fontes ou imagens, que outra paginação pode ter) e, fora da
   /// janela, descarta o estado dele.
   void _finishChapter(_Chapter ch) {
     _abandon(ch.flow);
     ch.flow = null;
     index.completeChapter(ch.spine);
-    _caches[ch.spine].store(
-      ch.key,
-      index.snapshotChapter(ch.spine, simple: _simple[ch.spine])!,
-    );
+    if (!_noFonts.contains(ch.spine) && !_noImages.contains(ch.spine)) {
+      _caches[ch.spine].store(
+        ch.key,
+        index.snapshotChapter(ch.spine, simple: _simple[ch.spine])!,
+      );
+    }
     if (!_window().chapters.contains(ch.spine) && ch.spine != _preparing) {
       _dropFlows(ch);
       _chapters.remove(ch.spine);
@@ -2376,6 +2475,18 @@ final class _Prepared {
 
   final _Chapter? chapter;
   final bool unavailable;
+}
+
+/// O que fazer com um pedido de fontes ou imagens que falhou.
+enum _ResourceFailure {
+  /// Pedir de novo.
+  retry,
+
+  /// Seguir com o texto, sem o recurso.
+  without,
+
+  /// Não pôr o capítulo.
+  stop,
 }
 
 /// Estado de um capítulo em memória.

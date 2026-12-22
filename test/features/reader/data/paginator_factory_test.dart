@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -13,7 +14,9 @@ import 'package:galley/src/features/layout/data/hyphenation/hyphenator.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
+import 'package:galley/src/features/layout/domain/font_registry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/hyphenator_pool.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
@@ -22,6 +25,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/layout_fixture.dart' show kLayoutTestEnvironment;
+import '../../../support/memory_probe.dart' show pngHeader;
 import '../../../support/reader_fixture.dart';
 import '../../../support/worker_faults.dart';
 import 'support/fault_worker.dart';
@@ -113,6 +117,12 @@ final class _ScriptedSource extends ProbeChapterSource {
     for (final c in chapterCalls)
       if (c.spine == spine) c.priority,
   ];
+}
+
+/// Aceita toda fonte.
+final class _AnyFontLoader implements FontLoader {
+  @override
+  Future<bool> load(String internalFamily, Uint8List bytes) async => true;
 }
 
 void main() {
@@ -766,6 +776,166 @@ void main() {
         sink.diagnostics.map((d) => d.code),
         isNot(contains(DiagnosticCodes.layoutChapterUnavailable)),
       );
+    });
+  });
+
+  // O documento do capítulo abre, mas o pedido das fontes ou dos tamanhos
+  // das imagens se perde numa queda do worker: o texto não pode sumir.
+  group('pedido de recursos que falha: o capítulo segue com o texto', () {
+    for (final (name, css, image) in [
+      ('imagens', '', '<img src="a.png" alt="Mapa"/>'),
+      (
+        'fontes',
+        '@font-face{font-family:F;src:url(f.ttf)} p{font-family:F}',
+        '',
+      ),
+    ]) {
+      test(name, () async {
+        book = await readerBook(
+          chapters: 2,
+          css: css,
+          body: (i) => i == 0
+              ? '<p>${wordsForLines(10)}</p>$image'
+              : '<h1>${wordsForLines(1)}</h1>',
+          extra: {
+            'OEBPS/a.png': pngHeader(100, 80),
+            'OEBPS/f.ttf': [0, 1, 0, 0, ...List.filled(60, 0)],
+          },
+        );
+        final plan = FaultPlan();
+        final clock = ManualSupervisorClock();
+        final fault = await FaultChapterSource.open(book, plan, clock);
+        source = ProbeChapterSource(fault);
+        final fatal = <WorkerFailedException>[];
+        // O primeiro pedido sem capítulo: os tamanhos, ou o digest da fonte.
+        plan.hangWithoutChapter(times: 1);
+        final paginator = buildPaginator(
+          book: book,
+          source: source,
+          pool: _pool(),
+          config: _config,
+          measurer: FakeTextMeasurer(),
+          priorityOf: (_) => ChapterPriority.background,
+          onFatal: fatal.add,
+          fontLoader: _AnyFontLoader(),
+          fontCache: FontLoadCache(),
+        );
+        var done = false;
+        unawaited(() async {
+          while (!paginator.complete) {
+            await paginator.step(target: const DocumentPosition(0, 0, 0));
+          }
+          done = true;
+        }());
+        for (var i = 0; i < 20 && !done; i++) {
+          await clock.advanceAsync(const Duration(seconds: 15));
+        }
+        expect(done, isTrue, reason: 'a paginação terminou');
+        expect(plan.spawns, 2, reason: 'controle: o worker caiu uma vez');
+        expect(fatal, isEmpty);
+        // Controle: o capítulo sem o pedido perdido está lá.
+        expect(paginator.index.pageCountOf(1), 1);
+
+        expect(paginator.index.pageCountOf(0), greaterThan(0));
+        final page = await paginator.page(0);
+        expect(page.unavailable, isFalse);
+        expect(page.items.whereType<TextLinesItem>(), isNotEmpty);
+      });
+    }
+
+    /// O leitor de [chapters] capítulos com a imagem no 0 e a fonte em
+    /// todos, sobre o worker com as falhas de [plan].
+    Future<BookPaginator> faulty(
+      FaultPlan plan,
+      ManualSupervisorClock clock,
+      CollectingDiagnosticSink sink, {
+      required int chapters,
+      required List<WorkerFailedException> fatal,
+    }) async {
+      book = await readerBook(
+        chapters: chapters,
+        css: '@font-face{font-family:F;src:url(f.ttf)} p{font-family:F}',
+        body: (i) => '<p>${wordsForLines(10)}</p><img src="a.png" alt="Mapa"/>',
+        extra: {
+          'OEBPS/a.png': pngHeader(100, 80),
+          'OEBPS/f.ttf': [0, 1, 0, 0, ...List.filled(60, 0)],
+        },
+      );
+      source = ProbeChapterSource(
+        await FaultChapterSource.open(book, plan, clock),
+      );
+      return buildPaginator(
+        book: book,
+        source: source,
+        pool: _pool(),
+        config: _config,
+        measurer: FakeTextMeasurer(),
+        priorityOf: (_) => ChapterPriority.background,
+        onFatal: fatal.add,
+        sink: sink,
+        fontLoader: _AnyFontLoader(),
+        fontCache: FontLoadCache(),
+      );
+    }
+
+    test('livro fechado enquanto a repetição espera o worker novo: nada é '
+        'posto na fonte reserva', () async {
+      final plan = FaultPlan();
+      final clock = ManualSupervisorClock();
+      final sink = CollectingDiagnosticSink();
+      final fatal = <WorkerFailedException>[];
+      final paginator = await faulty(
+        plan,
+        clock,
+        sink,
+        chapters: 1,
+        fatal: fatal,
+      );
+      plan.hangWithoutChapter();
+      final step = paginator.step(target: const DocumentPosition(0, 0, 0));
+      await clock.advanceAsync(const Duration(seconds: 15));
+      await clock.advanceAsync(const Duration(seconds: 1));
+      expect(plan.spawns, 2, reason: 'controle: a repetição está em voo');
+      await source.dispose();
+      await step;
+      expect(paginator.index.pageCountOf(0), 0);
+      expect(fatal, isEmpty);
+      expect(sink.diagnostics.map((d) => d.code), [
+        DiagnosticCodes.layoutChapterUnavailable,
+      ]);
+    });
+
+    test('recurso que sempre derruba o worker: uma repetição só no livro '
+        'inteiro; a falha fatal vai uma vez ao onFatal', () async {
+      final plan = FaultPlan();
+      final clock = ManualSupervisorClock();
+      final sink = CollectingDiagnosticSink();
+      final fatal = <WorkerFailedException>[];
+      final paginator = await faulty(
+        plan,
+        clock,
+        sink,
+        chapters: 6,
+        fatal: fatal,
+      );
+      plan.hangWithoutChapter();
+      var done = false;
+      unawaited(() async {
+        while (!paginator.complete) {
+          await paginator.step(target: const DocumentPosition(0, 0, 0));
+        }
+        done = true;
+      }());
+      for (var i = 0; i < 40 && !done; i++) {
+        await clock.advanceAsync(const Duration(seconds: 15));
+      }
+      expect(done, isTrue, reason: 'nunca repete sem fim');
+      expect(plan.spawns, kSessionDeathBudget + 1);
+      // Fontes do 0 (2 quedas) e imagens do 0, fontes do 1 (1 cada); a
+      // quinta queda, nas imagens do 1, é a fatal.
+      expect(paginator.index.pageCountOf(0), greaterThan(0));
+      expect(paginator.index.pageCountOf(1), 0);
+      expect(fatal, hasLength(1));
     });
   });
 }
