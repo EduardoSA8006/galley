@@ -1,6 +1,7 @@
 // windows-1252 da WHATWG Encoding: a codificação que os rótulos `latin1`,
 // `iso-8859-1`, `ascii` e afins designam na web (§4.2 "Names and labels").
-// Usada pelo `decodeText` (declaração XML) e pelo `decodeCss` (`@charset`).
+// Usada pelo `decodeText` (declaração XML), pelo `decodeCss` (`@charset`) e
+// pelas citações salvas antes dela (`normalizeForQuote`).
 
 import 'dart:typed_data';
 
@@ -57,6 +58,11 @@ const _high = [
   0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, //
   0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178, //
 ];
+
+/// O caractere windows-1252 do byte de valor [c], se [c] é um controle C1
+/// (U+0080–U+009F): o que um texto lido como latin1 puro traz no lugar dele.
+/// Fora da faixa, e nos cinco sem caractere, o próprio [c].
+int windows1252OfControl(int c) => c >= 0x80 && c <= 0x9F ? _high[c - 0x80] : c;
 
 /// Decodifica [bytes] como windows-1252. Todo byte tem code point: nunca
 /// produz U+FFFD.

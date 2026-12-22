@@ -45,6 +45,19 @@ void main() {
     );
   });
 
+  test('windows1252OfControl: o caractere do byte em U+0080–U+009F; fora, '
+      'o próprio', () {
+    for (var c = 0; c < 0x100; c++) {
+      expect(
+        windows1252OfControl(c),
+        decodeWindows1252(Uint8List.fromList([c])).codeUnitAt(0),
+      );
+    }
+    for (final c in [0x100, 0x2019, 0xFFFF]) {
+      expect(windows1252OfControl(c), c);
+    }
+  });
+
   group('isWindows1252Label', () {
     test('os 17 rótulos da WHATWG, em qualquer caixa', () {
       expect(windows1252Labels, hasLength(17));

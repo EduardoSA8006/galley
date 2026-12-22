@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/text/windows_1252.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/reading/data/fold_table_data.dart';
@@ -10,6 +13,7 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/style_fixture.dart';
+import '../../../support/windows_1252_encode.dart';
 
 /// Capítulo (spine 0) montado do corpo [body], com a folha padrão.
 ({DocumentTree tree, ReadingText text}) _rt(String body) {
@@ -205,10 +209,63 @@ void main() {
     });
 
     test('U+00AD e controle no capítulo casam a citação limpa', () {
-      final t = _rt('<p>in\u00ADcrível\u0080 sim</p>').text;
+      final t = _rt('<p>in\u00ADcrível\u0081 sim</p>').text;
       final n = quoteNorm(t);
       expect(n.text.contains(q('incrível sim')), isTrue);
       expect(n.toOriginal.last, t.text.length);
+    });
+
+    test('U+0080–U+009F valem o caractere windows-1252 nos dois lados, 1 '
+        'para 1; os cinco sem caractere são descartados', () {
+      const undefined = [0x81, 0x8D, 0x8F, 0x90, 0x9D];
+      for (var u = 0x80; u <= 0x9F; u++) {
+        final control = String.fromCharCode(u);
+        final char = decodeWindows1252(Uint8List.fromList([u]));
+        for (final (foldCase, foldDiacritics) in [
+          (false, false),
+          (true, false),
+          (false, true),
+          (true, true),
+        ]) {
+          NormalizedText of(String s) => normalizeForQuote(
+            s,
+            kFoldTable,
+            foldCase: foldCase,
+            foldDiacritics: foldDiacritics,
+          );
+          String query(String s) =>
+              q(s, foldCase: foldCase, foldDiacritics: foldDiacritics);
+          final why = 'U+${u.toRadixString(16)} $foldCase/$foldDiacritics';
+          for (final around in ['a|b', 'a |b', 'a| b', 'a \n| b', '|']) {
+            final old = around.replaceFirst('|', control);
+            final now = around.replaceFirst('|', char);
+            expect(of(old).text, of(now).text, reason: why);
+            expect(of(old).toOriginal, of(now).toOriginal, reason: why);
+            expect(query(old), query(now), reason: why);
+          }
+          expect(
+            query('a${control}b') == 'ab',
+            undefined.contains(u),
+            reason: why,
+          );
+        }
+      }
+    });
+
+    test('a busca não os trata assim', () {
+      expect(_search('<p>a\u0093b</p>', '“b'), isEmpty);
+      expect(_search('<p>a “b</p>', '\u0093b'), hasLength(1)); // só o `b`
+      expect(_norm(_rt('<p>a\u0085b</p>').text).text.trim(), 'a b');
+    });
+
+    test('o texto do capítulo tem as mesmas posições com os controles', () {
+      const body = '<p> “Olá…” \n… — <i>Š’</i> € </p><p>… fim…</p><p>…</p>';
+      final now = _rt(body).text;
+      final old = _rt(asReadUntil023(body)).text;
+      expect(old.text, asReadUntil023(now.text));
+      for (var i = 0; i <= now.text.length; i++) {
+        expect(old.positionAt(i), now.positionAt(i));
+      }
     });
 
     test('mapa continua não decrescente nos descartados', () {
