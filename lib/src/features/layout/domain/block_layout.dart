@@ -264,7 +264,7 @@ final class FlowLayouter {
     // aqui só se decide se o fundo do `body` vai para a página.
     final propagated =
         _backgroundOf(htmlStyle) == null && _backgroundOf(body) != null;
-    void open() => _stack.add(
+    _stack.add(
       _openBlock(
         _rootCtx,
         wrapper,
@@ -273,13 +273,6 @@ final class FlowLayouter {
         suppressBackground: propagated,
       ),
     );
-    // A raiz com margem/padding pede a largura mínima do capítulo inteiro
-    // ([_keepInside]): medida em unidades antes de abri-la (Task 16b).
-    void start() {
-      if (!_startWarm(wrapper, 0, this.contentWidth, start)) open();
-    }
-
-    start();
   }
 
   /// A árvore de caixas do capítulo.
@@ -374,12 +367,6 @@ final class FlowLayouter {
   /// Caixas que já tiveram as larguras intrínsecas medidas em unidades
   /// (uma vez por caixa: o que ficou de fora é medido no lugar).
   final Set<LayoutBox> _warmed = Set.identity();
-
-  /// Alguma imagem já entrou numa largura intrínseca.
-  bool _sawImage = false;
-
-  /// O mesmo para a largura mínima com as imagens encolhidas ([_shrunkMin]).
-  late final Set<LayoutBox> _shrinkWarmed = Set.identity();
 
   /// Numa unidade de [_warmStep]: o espaçamento limitado só é anotado em
   /// [_warmLimited], não relatado.
@@ -562,12 +549,7 @@ final class FlowLayouter {
           final child = f.children[f.child];
           // As larguras intrínsecas do filho primeiro, em unidades; ele abre
           // depois delas.
-          if (_startWarm(
-            child,
-            f.ctx.absMax + f.contentLeft,
-            f.contentWidth,
-            null,
-          )) {
+          if (_startWarm(child, f.ctx.absMax + f.contentLeft, f.contentWidth)) {
             return;
           }
           f.child++;
@@ -627,6 +609,7 @@ final class FlowLayouter {
               parent.contentWidth,
               outerMin: ctx.absMin + parent.contentLeft,
               outerMax: ctx.absMax + parent.contentLeft,
+              overhang: identical(ctx, _rootCtx),
             ),
             parent.contentLeft,
             parent.contentWidth,
@@ -788,7 +771,7 @@ final class FlowLayouter {
         over = math.max(0.0, rightMax() - contentWidth);
       }
       if (over > 0) {
-        final need = _shrunkArea(box, s, bbw - e.h - over, _minArea(box, s));
+        final need = _areaFor(box, bbw - e.h - over, atom: atom);
         final cut = math.min(over, math.max(0.0, bbw - e.h - need));
         bbw -= cut;
         over -= cut;
@@ -883,6 +866,10 @@ final class FlowLayouter {
   /// área no contêiner e na página (a margem primeiro); a margem direita
   /// negativa até a borda direita da página. Vale para blocos, floats,
   /// `inline-block`, legendas, tabelas e imagens (Task 21b, I2).
+  ///
+  /// O texto nunca passa das margens do livro: a palavra larga quebra na
+  /// coluna (#109, #112). Só a tabela do fluxo principal ([overhang]) avança
+  /// sobre elas ([_overhang]).
   void _keepInside(
     LayoutBox box,
     _Edges e,
@@ -891,6 +878,7 @@ final class FlowLayouter {
     required double outerMax,
     bool atom = false,
     bool autoWidth = false,
+    bool overhang = false,
   }) {
     const what =
         'margem/padding que punham o conteúdo fora da página: reduzidos para '
@@ -902,17 +890,8 @@ final class FlowLayouter {
       if (up > 0) e.ml += up;
     }
     if (!cw.isFinite) return;
-    // A área mínima do conteúdo: a largura mínima dele (palavra mais
-    // longa, imagem, tabela; no mínimo 1em), até a página inteira — sempre
-    // que margens, bordas e padding positivos estreitam a área (Ruling r7:
-    // uma palavra não se parte letra a letra porque a margem a apertou).
-    // Custo: as larguras intrínsecas da caixa, medidas uma vez
-    // ([_intrinsic]).
-    // [available]: o que margens, bordas e padding deixam.
-    final s = _own(box);
-    double? natural;
-    double need(double available) =>
-        _shrunkArea(box, s, available, natural ??= _minArea(box, s));
+    // O que o conteúdo pede, se margens, bordas e padding deixam [available].
+    double need(double available) => _areaFor(box, available, atom: atom);
 
     double take(double v, double Function() left, void Function(double) set) {
       if (v <= 0) return v;
@@ -936,6 +915,9 @@ final class FlowLayouter {
       }
     }
 
+    // Quanto a tabela passa do contêiner, sobre as margens de fora.
+    final over = overhang ? _overhang(box, e, cw, outerMin, outerMax) : 0.0;
+    if (over > _epsilon) _reportLimited(node, what);
     // Página: o começo da área mais a área mínima cabem até a borda direita.
     if (outerMax.isFinite && !atom) {
       final begin = outerMax + e.ml + e.bl + e.pl;
@@ -961,9 +943,9 @@ final class FlowLayouter {
       final down = _intoSpan(
         node,
         0,
-        edges + math.min(need(cw - edges), cw),
+        edges + math.min(need(cw + over - edges), cw + over),
         what,
-        right: math.max(0.0, cw),
+        right: math.max(0.0, cw + over),
       ).down;
       if (down > 0) reduceLeft(down);
     }
@@ -975,6 +957,68 @@ final class FlowLayouter {
       final down = _intoSpan(node, 0, outerMax + cw - e.mr, what).down;
       if (down > 0) e.mr = math.min(0.0, e.mr + down);
     }
+  }
+
+  /// Uma tabela mais larga que o espaço entre as margens [e] dela, num
+  /// contêiner de [cw] px (posição na página: [_keepInside]), mas não mais
+  /// que a página: cede as margens dela, e depois avança sobre as de fora.
+  /// Primeiro no fim da linha, para começar alinhada ao texto. Devolve
+  /// quanto passou do contêiner. A que nem na página cabe fica entre as
+  /// margens, com as colunas reduzidas.
+  double _overhang(
+    LayoutBox box,
+    _Edges e,
+    double cw,
+    double outerMin,
+    double outerMax,
+  ) {
+    // A margem negativa já usou parte da de fora.
+    final start = math.max(0.0, outerMin + math.min(0.0, e.ml));
+    final end = math.max(
+      0.0,
+      contentWidth - outerMax - cw + math.min(0.0, e.mr),
+    );
+    // Nada a ceder: a tabela é medida ao ser montada, como sempre.
+    if (start + end <= _epsilon && e.ml <= 0 && e.mr <= 0) return 0;
+    final (width, _) = _contentIntrinsic(box);
+    var miss = width - (cw - e.ml - e.mr);
+    if (miss <= _epsilon || width > contentWidth + _epsilon) return 0;
+    final rtl =
+        _keyword(_own(box), PropertyId.direction, CssKeywords.ltr) ==
+        CssKeywords.rtl;
+    void yieldEdge(bool left, double room) {
+      final v = math.min(miss, room);
+      if (v <= 0) return;
+      miss -= v;
+      if (left) {
+        e.ml -= v;
+      } else {
+        e.mr -= v;
+      }
+    }
+
+    yieldEdge(rtl, rtl ? e.ml : e.mr);
+    yieldEdge(!rtl, rtl ? e.mr : e.ml);
+    if (miss <= _epsilon) return 0;
+    final over = miss;
+    yieldEdge(rtl, rtl ? start : end);
+    yieldEdge(!rtl, rtl ? end : start);
+    // Já sem folga para centralizar: a posição sai das margens.
+    e
+      ..mlAuto = false
+      ..mrAuto = false
+      ..overhang = true;
+    return over - miss;
+  }
+
+  /// A área que o conteúdo de [box] pede, se margens, bordas e padding deixam
+  /// [available] px: o que passa disso é tirado deles. Do bloco, a do texto
+  /// ([_textArea]); da tabela, da imagem e do átomo em linha ([atom]), a
+  /// largura mínima, com as imagens encolhidas se são elas que não cabem.
+  double _areaFor(LayoutBox box, double available, {required bool atom}) {
+    if (!atom && box is BlockBox) return _textArea(box, available);
+    final s = _own(box);
+    return _shrunkArea(box, s, available, _minArea(box, s));
   }
 
   /// A área mínima do conteúdo de [box] (estilo [s]): a largura mínima
@@ -999,6 +1043,42 @@ final class FlowLayouter {
     if (_widestImage(box) <= available + _epsilon) return natural;
     final em = math.min(_emOf(s), contentWidth);
     return math.min(natural, math.max(em, _shrunkMin(box)));
+  }
+
+  /// Coluna de texto, em em, abaixo da qual as margens cedem.
+  static const double _minColumn = 4;
+
+  /// A área mínima de um bloco: 1em, sem medir nada. Só numa coluna mais
+  /// estreita que [_minColumn], em que o texto sairia letra a letra, ela vai
+  /// até a palavra mais larga caber ou a coluna chegar a isso.
+  double _textArea(BlockBox box, double available) {
+    final em = _emOf(_own(box));
+    final column = math.min(_minColumn * em, contentWidth);
+    if (available >= column - _epsilon) return math.min(em, contentWidth);
+    return math.max(math.min(em, contentWidth), _widestWord(box, column));
+  }
+
+  /// A largura mínima do conteúdo de [box], com as imagens encolhidas, até
+  /// [limit]: para no primeiro bloco que chega a ele, então quase nunca passa
+  /// do primeiro parágrafo.
+  double _widestWord(BlockBox box, double limit) {
+    var widest = 0.0;
+    final stack = <LayoutBox>[box];
+    while (stack.isNotEmpty && widest < limit) {
+      final b = stack.removeLast();
+      if (b is BlockBox && b.children.any((c) => c is! InlineContentBox)) {
+        for (final c in b.children.reversed) {
+          final child = c is FloatBox ? c.content : c;
+          if (_hasEntry(child)) stack.add(child);
+        }
+        continue;
+      }
+      widest = math.max(
+        widest,
+        _widestImage(b) == _noImage ? _contentIntrinsic(b).$1 : _shrunkMin(b),
+      );
+    }
+    return math.min(widest, limit);
   }
 
   /// 1em de [s] (o `font-size`; 16 sem estilo).
@@ -1246,16 +1326,26 @@ final class FlowLayouter {
 
   /// [_edges] de [box] num contêiner de [cw] px cuja borda esquerda fica,
   /// na página, entre [outerMin] e [outerMax], limitados por
-  /// [_keepInside] ([atom]: átomo em linha).
+  /// [_keepInside] ([atom]: átomo em linha; [overhang]: tabela do fluxo
+  /// principal, que pode avançar sobre as margens de fora).
   _Edges _keptEdges(
     LayoutBox box,
     double cw, {
     required double outerMin,
     required double outerMax,
     bool atom = false,
+    bool overhang = false,
   }) {
     final e = _edges(_own(box), cw);
-    _keepInside(box, e, cw, outerMin: outerMin, outerMax: outerMax, atom: atom);
+    _keepInside(
+      box,
+      e,
+      cw,
+      outerMin: outerMin,
+      outerMax: outerMax,
+      atom: atom,
+      overhang: overhang,
+    );
     return e;
   }
 
@@ -3115,6 +3205,20 @@ final class FlowLayouter {
       if (clear != CssKeywords.none) {
         top = math.max(top, floats.clearY(clear));
       }
+      if (e.overhang) {
+        // Passa do contêiner: precisa da faixa dela inteira livre, também a
+        // de um float de fora dele.
+        top = floats
+            .fit(
+              top,
+              fragment.width,
+              split?.firstUnit ?? fragment.height,
+              containerLeft: cl + e.ml,
+              containerWidth: fragment.width,
+            )
+            .y;
+        return;
+      }
       final need =
           fragment.width + (e.mlAuto ? 0 : e.ml) + (e.mrAuto ? 0 : e.mr);
       final r = floats.fit(
@@ -3255,6 +3359,7 @@ final class FlowLayouter {
               cw,
               outerMin: parent.ctx.absMin + parent.contentLeft,
               outerMax: parent.ctx.absMax + parent.contentLeft,
+              overhang: identical(parent.ctx, _rootCtx),
             ),
             0,
             cw,
@@ -6338,22 +6443,20 @@ final class FlowLayouter {
     }
   }
 
-  /// Começa a medir em unidades as larguras intrínsecas da subárvore de
-  /// [box] (um bloco ou tabela num contêiner de [cw] px cuja área de
-  /// conteúdo começa [offset] px depois da borda esquerda da página), se
-  /// abri-lo pode pedi-las: [_keepInside] pede a área mínima do conteúdo
-  /// ([_minArea]) quando margens, bordas ou padding positivos estreitam a
-  /// área. Sem isso, a abertura mede de uma vez o conteúdo inteiro (o
-  /// capítulo, se é o `body` com margem) numa só unidade, fora da previsão
-  /// do paginador (Task 16b). Depois, [open] (ou, sem ele, o bloco pai
-  /// abre o filho na próxima unidade). `true` se começou.
+  /// Começa a medir em unidades as larguras intrínsecas da tabela [child] (num
+  /// contêiner de [cw] px cuja área de conteúdo começa [offset] px depois da
+  /// borda esquerda da página), se montá-la as pede ([_overhang]). Sem isso,
+  /// a tabela inteira seria medida numa só unidade, fora da previsão do
+  /// paginador (Task 16b). `true` se começou; o bloco pai a monta depois.
+  ///
+  /// Os outros blocos não medem o conteúdo antes de abrir ([_textArea]): a
+  /// 1ª página não espera o capítulo (#111).
   ///
   /// A condição é uma estimativa (antes de floats e margens negativas):
   /// errar só muda quando se mede — o que não foi medido aqui é medido no
-  /// lugar, como antes, e medir a mais não muda a geometria (as larguras
-  /// intrínsecas não dependem da ordem; a tabela medida deixa o
-  /// [TableLayouter] com as mesmas larguras que a fase por célula de
-  /// [_advanceTable] daria).
+  /// lugar, e medir a mais não muda a geometria (as larguras intrínsecas não
+  /// dependem da ordem; a tabela medida deixa o [TableLayouter] com as mesmas
+  /// larguras que a fase por célula de [_advanceTable] daria).
   ///
   /// Diagnósticos: montar o parágrafo para medi-lo ([_build]) emite
   /// `layout.hyphenationUnavailable` (um por idioma, mesma mensagem, sem
@@ -6364,96 +6467,29 @@ final class FlowLayouter {
   /// primeira mensagem por nó). Sai o mesmo multiconjunto de diagnósticos
   /// (código, local e mensagem), numa ordem determinística que pode diferir
   /// da antiga (a ordem não é contrato).
-  bool _startWarm(
-    LayoutBox box,
-    double offset,
-    double cw,
-    void Function()? open,
-  ) {
-    if (!warmIntrinsics) return false;
-    if (box is! BlockBox && box is! TableBox) return false;
-    if (box is BlockBox && box.kind == BlockKind.clearance) return false;
-    if (!cw.isFinite) return false;
-    final natural = _intrinsic[box];
-    final measured = natural != null || _warmed.contains(box);
-    // Já medida: só falta algo se houver imagem ([_startShrink]).
-    if (measured && !_sawImage) return false;
-    final own = _own(box);
-    final e = _edges(own, cw);
-    if (own != null) {
-      _keptForOpen = e;
-      _keptStyle = own;
-      _keptWidth = cw;
-    }
-    // Medida com folga (o comum): a abertura não reduz nada.
-    if (natural != null &&
-        natural.$1 + e.h + e.ml.abs() + e.mr.abs() + offset.abs() <= cw &&
-        cw <= contentWidth) {
+  bool _startWarm(LayoutBox child, double offset, double cw) {
+    final box = child is FloatBox ? child.content : child;
+    if (!warmIntrinsics || box is! TableBox || !cw.isFinite) return false;
+    if (_intrinsic.containsKey(box) || !_warmed.add(box)) return false;
+    final e = _edges(_own(box), cw);
+    if (offset <= _epsilon &&
+        contentWidth - offset - cw <= _epsilon &&
+        e.ml <= 0 &&
+        e.mr <= 0) {
       return false;
     }
-    if (!(offset + e.ml + e.bl + e.pl > _epsilon ||
-        e.ml > 0 ||
-        e.bl > 0 ||
-        e.pl > 0 ||
-        e.mr > 0 ||
-        e.br > 0 ||
-        e.pr > 0)) {
-      return false;
-    }
-    if (!measured) {
-      _warmed.add(box);
-      final w = _Warmup(box, open);
-      _settleWarm(w);
-      if (!w.done) {
-        _warm = w;
-        return true;
-      }
-    }
-    return _startShrink(box, e, offset, cw, open);
-  }
-
-  /// A segunda parte de [_startWarm], com as larguras naturais já medidas: se
-  /// uma imagem de [box] (bordas [e]) não cabe no que elas deixam, a abertura
-  /// pede [_shrunkMin], medida aqui um parágrafo por unidade.
-  bool _startShrink(
-    LayoutBox box,
-    _Edges e,
-    double offset,
-    double cw,
-    void Function()? open,
-  ) {
-    if (_shrinkWarmed.contains(box)) return false;
-    double pos(double v) => v > 0 ? v : 0;
-    final left = pos(e.ml) + e.bl + e.pl;
-    final available = math.min(
-      cw - left - pos(e.mr) - e.br - e.pr,
-      contentWidth - pos(offset) - left,
-    );
-    final natural = _intrinsic[box];
-    if (natural != null && natural.$1 <= available + _epsilon) return false;
-    if (_widestImage(box) <= available + _epsilon) return false;
-    _shrinkWarmed.add(box);
-    if (_shrunkMins.containsKey(box)) return false;
-    final w = _Warmup.shrink(_shrinkFrame(box), open);
-    _settleShrink(w.shrink);
+    final w = _Warmup(box);
+    _settleWarm(w);
     if (w.done) return false;
-    w.nextChars = _shrinkChars(w.shrink);
     _warm = w;
     return true;
   }
 
   /// Uma unidade de [w]: mede a caixa de texto do topo e avança até a
-  /// próxima; no fim, abre o que esperava ([_Warmup.open]).
+  /// próxima.
   void _warmStep(_Warmup w) {
     if (w.done) {
       _warm = null;
-      w.open?.call();
-      return;
-    }
-    if (w.shrink.isNotEmpty) {
-      _measureShrunk(w.shrink);
-      _settleShrink(w.shrink);
-      w.nextChars = _shrinkChars(w.shrink);
       return;
     }
     final (box, _) = w.stack.removeLast();
@@ -6696,7 +6732,6 @@ final class FlowLayouter {
         final s = _own(box);
         final e = _edges(s, double.nan);
         final (w, _) = _imageContentSize(s, e, size, double.infinity);
-        _sawImage = true;
         final total = w + e.h + e.ml + e.mr;
         return (total, total);
       case TableBox():
@@ -6755,84 +6790,36 @@ final class FlowLayouter {
 
   /// A largura mínima do conteúdo de [box] com cada imagem encolhida até só
   /// sobrarem as margens, bordas e padding dela. Só parágrafos com imagem são
-  /// medidos de novo, cada um uma vez; [_startShrink] os mede em unidades
-  /// antes, e aqui fica o que ela não previu.
+  /// medidos de novo, cada um uma vez. Pós-ordem com pilha explícita: a
+  /// profundidade vem do livro.
   double _shrunkMin(LayoutBox box) {
+    if (_widestImage(box) == _noImage) return _contentIntrinsic(box).$1;
     final known = _shrunkMins[box];
     if (known != null) return known;
-    final stack = [_shrinkFrame(box)];
-    _settleShrink(stack);
+    final stack = <(LayoutBox, bool)>[(box, false)];
     while (stack.isNotEmpty) {
-      _measureShrunk(stack);
-      _settleShrink(stack);
-    }
-    return _shrunkMins[box] ?? _contentIntrinsic(box).$1;
-  }
-
-  /// Começa [box]: num bloco, já com o que não precisa medir (filhos sem
-  /// imagem), para pular os parágrafos que não passam disso.
-  _ShrinkFrame _shrinkFrame(LayoutBox box) {
-    final children = _widthChildren(box);
-    var mn = 0.0;
-    if (box is BlockBox) {
-      for (final c in children) {
-        if (_imageDemandless(c)) mn = math.max(mn, _contribution(c).$1);
-      }
-    }
-    return _ShrinkFrame(box, children, mn);
-  }
-
-  /// [box] tem a largura natural medida e nenhuma imagem que a defina.
-  bool _imageDemandless(LayoutBox box) {
-    final c = box is FloatBox ? box.content : box;
-    return _hasEntry(c) &&
-        _intrinsic.containsKey(c) &&
-        _widestImage(c) == _noImage;
-  }
-
-  /// Avança [stack] até o próximo parágrafo a medir (fica no topo) ou até o
-  /// fim (vazia), guardando em [_shrunkMins] os blocos que se completam. O
-  /// filho de um bloco cuja largura natural não passa do máximo já achado é
-  /// pulado: encolhido, também não passaria.
-  void _settleShrink(List<_ShrinkFrame> stack) {
-    while (stack.isNotEmpty) {
-      final f = stack.last;
-      if (f.next < f.children.length) {
-        final next = f.children[f.next];
-        final c = next is FloatBox ? next.content : next;
-        if (!_hasEntry(c) || _shrunkMins.containsKey(c)) {
-          f.min = math.max(f.min, _shrunkContribution(c));
-        } else if (_intrinsic.containsKey(c)) {
-          if (_widestImage(c) == _noImage) {
-            f.min = math.max(f.min, _contribution(c).$1);
-          } else if (f.box is! BlockBox || _contribution(c).$1 > f.min) {
-            stack.add(_shrinkFrame(c));
-            continue;
-          }
-        } else if (c is BlockBox && _widestImage(c) != _noImage) {
-          stack.add(_shrinkFrame(c));
-          continue;
-        } else {
-          f.partial = true;
-        }
-        f.next++;
+      final (b, ready) = stack.removeLast();
+      if (_shrunkMins.containsKey(b)) continue;
+      if (ready) {
+        _shrunkMins[b] = b is InlineContentBox
+            ? _measureShrunk(b)
+            : _widthChildren(b)
+                  .fold(0.0, (m, c) => math.max(m, _shrunkContribution(c)));
         continue;
       }
-      if (f.box is InlineContentBox && !f.partial) return;
-      stack.removeLast();
-      if (!f.partial) {
-        _shrunkMins[f.box] = f.min;
-      } else if (stack.isNotEmpty) {
-        stack.last
-          ..partial = true
-          ..next += 1;
+      stack.add((b, true));
+      for (final c in _widthChildren(b)) {
+        final child = c is FloatBox ? c.content : c;
+        if (_hasEntry(child) && _widestImage(child) != _noImage) {
+          stack.add((child, false));
+        }
       }
     }
+    return _shrunkMins[box]!;
   }
 
-  /// Mede o parágrafo do topo de [stack] com as imagens encolhidas.
-  void _measureShrunk(List<_ShrinkFrame> stack) {
-    final box = stack.removeLast().box as InlineContentBox;
+  /// A largura mínima do parágrafo [box] com as imagens encolhidas.
+  double _measureShrunk(InlineContentBox box) {
     final p = _build(
       _rewritten(box),
       0,
@@ -6844,18 +6831,10 @@ final class FlowLayouter {
     );
     final m = context.measurer.layout(p.spec, double.infinity);
     try {
-      _shrunkMins[box] = _nonNegative(m.minIntrinsicWidth);
+      return _nonNegative(m.minIntrinsicWidth);
     } finally {
       m.dispose();
     }
-  }
-
-  /// Unidades UTF-16 que a próxima [_measureShrunk] mede (uma vez só, e não
-  /// duas como em [_intrinsicChars]).
-  int _shrinkChars(List<_ShrinkFrame> stack) {
-    if (stack.isEmpty) return 0;
-    final box = stack.last.box as InlineContentBox;
-    return (_intrinsicChars(_rewritten(box)) + 1) ~/ 2;
   }
 
   /// O que as imagens de [box] pedem ao pai ([_widestImage]).
@@ -6892,7 +6871,7 @@ final class FlowLayouter {
       case InlineContentBox():
         return _shrunkMins[box] ?? _contribution(box).$1;
       case BlockBox():
-        // Sem valor próprio: nenhuma imagem nela ([_settleShrink]).
+        // Sem valor próprio: nenhuma imagem nela ([_shrunkMin]).
         final (mn, _) = _borderBoxIntrinsic(box, contentMin: _shrunkMins[box]);
         final e = _edges(_own(box), double.nan);
         return mn + e.ml + e.mr;
@@ -7007,14 +6986,6 @@ final class FlowLayouter {
   );
 
   _Edges _edges(ComputedStyle? s, double cw) {
-    // As de [_startWarm] (o resultado só depende de [s] e [cw]): abrir o
-    // bloco as pede logo depois. Entregues uma vez (quem recebe ajusta as
-    // margens `auto` no lugar).
-    final kept = _keptForOpen;
-    if (kept != null && identical(s, _keptStyle) && cw == _keptWidth) {
-      _keptForOpen = null;
-      return kept;
-    }
     final e = _Edges();
     if (s == null) return e;
     double margin(int p) {
@@ -7046,11 +7017,6 @@ final class FlowLayouter {
     if (e.mb.isNaN) e.mb = 0;
     return e;
   }
-
-  // As bordas que [_startWarm] calculou (ver [_edges]).
-  _Edges? _keptForOpen;
-  ComputedStyle? _keptStyle;
-  double _keptWidth = double.nan;
 
   /// Largura da caixa de borda num contêiner de [cw] px; ajusta as margens
   /// `auto` de [e]. Com [shrinkMin]/[shrinkMax] (caixa de borda), a largura
@@ -7559,6 +7525,9 @@ final class _Edges {
   double ml = 0;
   bool mlAuto = false;
   bool mrAuto = false;
+
+  /// A tabela avança sobre as margens de fora ([FlowLayouter._overhang]).
+  bool overhang = false;
   double bt = 0;
   double br = 0;
   double bb = 0;
@@ -7786,44 +7755,15 @@ final class _Ctx {
 /// ([FlowLayouter._startWarm]): a pós-ordem pendente, com uma caixa de
 /// texto pronta para medir no topo.
 final class _Warmup {
-  _Warmup(LayoutBox root, this.open) : stack = [(root, false)], shrink = [];
-
-  /// A largura mínima com as imagens encolhidas
-  /// ([FlowLayouter._startShrink]).
-  _Warmup.shrink(_ShrinkFrame root, this.open) : stack = [], shrink = [root];
+  _Warmup(LayoutBox root) : stack = [(root, false)];
 
   /// (caixa, filhos já empilhados).
   final List<(LayoutBox, bool)> stack;
 
-  /// Abre o que esperava as larguras (a raiz do fluxo); `null`: o bloco
-  /// pai abre o filho na próxima unidade.
-  final void Function()? open;
-
   /// Unidades UTF-16 que a próxima unidade mede.
   int nextChars = 0;
 
-  /// Caixas abertas da medida com as imagens encolhidas.
-  final List<_ShrinkFrame> shrink;
-
-  bool get done => stack.isEmpty && shrink.isEmpty;
-}
-
-/// Uma caixa em [FlowLayouter._settleShrink].
-final class _ShrinkFrame {
-  _ShrinkFrame(this.box, this.children, this.min);
-
-  final LayoutBox box;
-
-  /// O que forma a largura da caixa, e o próximo a olhar.
-  final List<LayoutBox> children;
-  int next = 0;
-
-  /// A maior largura mínima achada até aqui.
-  double min;
-
-  /// Falta a largura natural de um descendente (deixada para a medida no
-  /// lugar, [FlowLayouter._warmStep]): esta caixa também fica para lá.
-  bool partial = false;
+  bool get done => stack.isEmpty;
 }
 
 sealed class _Frame {
