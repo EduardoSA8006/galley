@@ -2598,11 +2598,17 @@ fronteira vale para capítulos até ~15.000 palavras.
   `_respawn`). Gasto o orçamento, o `ReaderFailed` traz uma
   `WorkerFailedException` genérica, sem o motivo. Para resolver, guardar o
   último erro do spawn e entregá-lo na falha fatal.
-- **Falha de disco contornada na abertura:** a leitura do `mimetype` e a das
-  páginas de capa contornam qualquer `GalleyException` com um diagnóstico
-  (`container.mimetypeInvalid`, `cover.*`). Um erro de disco só nesses trechos não
-  interrompe a abertura nem sai como `BookFileUnavailableException`; o
-  motivo fica no texto do diagnóstico.
+- **Falhas de disco contornadas:** estes trechos contornam qualquer
+  `GalleyException` e não deixam sair a `BookFileUnavailableException`, como
+  já era antes:
+  - o `mimetype`, na abertura (`container.mimetypeInvalid`);
+  - as páginas e a imagem da capa (`cover.*`): `readInfo(withCover: true)` e
+    `readCover()` devolvem capa `null`, e uma estante pode gravar "sem capa";
+  - imagens e fontes no leitor (`epub_resources.dart`): a imagem vira o
+    `alt`, e a fonte fica inutilizável;
+  - o capítulo de tipo desconhecido (`chapter_pipeline.dart`,
+    `_sniffedDocument`): sai vazio, e `_sniffedXhtml` guarda a resposta no
+    worker mesmo que o disco volte.
 - **`EpubBook.close()` que falha** continua `CorruptArchiveException`, embora
   o conteúdo não tenha problema.
 

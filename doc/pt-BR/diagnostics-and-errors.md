@@ -46,9 +46,9 @@ Future<EpubBook?> openOrExplain(
 }
 ```
 
-`BookFileUnavailableException` não diz nada sobre o conteúdo: o arquivo pode ser um EPUB válido que mudou de lugar ou ao qual o app não tem acesso. Ofereça localizar o arquivo de novo, em vez de remover o livro. `path` é o caminho passado ao `open`, e `cause` é o erro original, em geral do `dart:io`: um `PathNotFoundException` quando o arquivo não existe, um `PathAccessException` quando o acesso foi negado. O `EpubBook.fromBytes` nunca a lança. O worker de layout abre o arquivo de novo; por isso, um arquivo que some depois do `EpubBook.open` chega como o `error` do `ReaderFailed`.
+`BookFileUnavailableException` não diz nada sobre o conteúdo: o arquivo pode ser um EPUB válido que mudou de lugar ou ao qual o app não tem acesso. Ofereça localizar o arquivo de novo, em vez de remover o livro. `path` é o caminho passado ao `open`, e `cause` é o erro original, em geral do `dart:io`: um `PathNotFoundException` quando o arquivo não existe, um `PathAccessException` quando o acesso foi negado. O `EpubBook.fromBytes` nunca a lança. O worker de layout abre o arquivo de novo; por isso, um arquivo que some entre o `EpubBook.open` e o `controller.open` chega como o `error` do `ReaderFailed`. Se ele some depois e o worker não consegue ser recriado, o `error` é uma `WorkerFailedException`, sem o motivo.
 
-Antes da 0.3.0, um arquivo inexistente ou ilegível era `NotAnEpubException`, e um arquivo que deixava de ser legível com o livro aberto era `CorruptArchiveException`. O código que captura esses tipos nesses casos precisa tratar também `BookFileUnavailableException`.
+Antes da 0.3.0, um arquivo inexistente ou que não podia ser aberto era `NotAnEpubException`, e uma leitura que falhava com o arquivo já aberto, mesmo durante o `EpubBook.open` ou o `EpubBook.readInfo`, era `CorruptArchiveException`. O código que captura esses tipos nesses casos precisa tratar também `BookFileUnavailableException`.
 
 `GalleyException` é `sealed` e pode ganhar subtipos numa versão menor; o ramo `_` acima os cobre (veja [Estabilidade da API](stability.md)).
 

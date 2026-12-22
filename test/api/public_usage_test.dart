@@ -786,6 +786,10 @@ void main() {
   });
 
   testWidgets('arquivo que sumiu: ReaderFailed com o motivo', (tester) async {
+    if (Platform.isWindows) {
+      markTestSkipped('O Windows não renomeia arquivo aberto.');
+      return;
+    }
     final dir = Directory.systemTemp.createTempSync('galley_api');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/livro.epub')..writeAsBytesSync(misfitEpub());

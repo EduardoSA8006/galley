@@ -46,9 +46,9 @@ Future<EpubBook?> openOrExplain(
 }
 ```
 
-`BookFileUnavailableException` says nothing about the content: the file may be a valid EPUB that was moved, or that the app has no access to. Offer to locate the file again rather than to remove the book. `path` is the path given to `open`, and `cause` is the original error, normally from `dart:io`: a `PathNotFoundException` when the file does not exist, a `PathAccessException` when access was denied. `EpubBook.fromBytes` never throws it. The layout worker opens the file again, so a file that disappears after `EpubBook.open` arrives as the `error` of `ReaderFailed`.
+`BookFileUnavailableException` says nothing about the content: the file may be a valid EPUB that was moved, or that the app has no access to. Offer to locate the file again rather than to remove the book. `path` is the path given to `open`, and `cause` is the original error, normally from `dart:io`: a `PathNotFoundException` when the file does not exist, a `PathAccessException` when access was denied. `EpubBook.fromBytes` never throws it. The layout worker opens the file again, so a file that disappears between `EpubBook.open` and `controller.open` arrives as the `error` of `ReaderFailed`. If it disappears later and the worker cannot be restarted, the `error` is a `WorkerFailedException`, without the reason.
 
-Before 0.3.0, a missing or unreadable file was a `NotAnEpubException`, and a file that stopped being readable with the book open was a `CorruptArchiveException`. Code that catches those types for these cases must also handle `BookFileUnavailableException`.
+Before 0.3.0, a file that was missing or could not be opened was a `NotAnEpubException`, and a read that failed once the file was open, even during `EpubBook.open` or `EpubBook.readInfo`, was a `CorruptArchiveException`. Code that catches those types for these cases must also handle `BookFileUnavailableException`.
 
 `GalleyException` is `sealed` and may gain subtypes in a minor version; the `_` branch above covers them (see [API stability](stability.md)).
 

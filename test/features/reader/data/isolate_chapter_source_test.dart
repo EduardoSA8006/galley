@@ -151,6 +151,9 @@ void main() {
           ),
         );
       },
+      skip: Platform.isWindows
+          ? 'O Windows não renomeia arquivo aberto.'
+          : null,
     );
 
     test(

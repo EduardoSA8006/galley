@@ -66,6 +66,7 @@ final class EpubBook {
   ///
   /// The file must stay readable while the book is open: a later read that
   /// fails, such as [resource], also throws [BookFileUnavailableException].
+  /// The cover is the exception: [readCover] returns `null` with a diagnostic.
   static Future<EpubBook> open(
     String path, {
     DiagnosticSink? diagnostics,
