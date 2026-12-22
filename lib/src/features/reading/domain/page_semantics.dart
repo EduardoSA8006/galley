@@ -411,6 +411,9 @@ final class _ShiftedItems {
     for (var i = c.nextItem; i < page.items.length; i++) {
       final item = page.items[i];
       if (item is! TextLinesItem || used.contains(i)) continue;
+      // Defesa: o primeiro item dentro do elemento já é o trecho em todo caso
+      // conhecido. Se ele faltasse na página, o topo impede ler no lugar dele
+      // outro texto do elemento (um bloco dentro do `sup`).
       if ((item.dy - top).abs() > 0.5) continue;
       final paragraph = item.paragraph;
       if (paragraph < 0 || paragraph >= page.paragraphs.length) continue;

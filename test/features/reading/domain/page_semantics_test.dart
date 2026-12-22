@@ -2,6 +2,8 @@
 // na ordem dos itens, sem o que não se vê (U+00AD da hifenização e do livro,
 // U+FFFC do recuo e das caixas em linha), a palavra partida remontada e as
 // imagens com `alt`; a origem de cada parte pelo `SourceMap` (SP7 §8.2a).
+import 'dart:math' show min;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
@@ -280,7 +282,7 @@ void main() {
       ),
       (
         'com branco dentro, no fim do parágrafo',
-        '<p>fim<sup>1 </sup></p><p>outro</p>',
+        '<p>fim<sup>1&#160;</sup></p><p>outro</p>',
         'fim1\noutro',
       ),
       ('parágrafo só com sup', '<p><sup>1</sup></p><p>b</p>', '1\nb'),
@@ -399,6 +401,65 @@ void main() {
       },
     );
 
+    test('sup só com imagem e sup vazio: nada some nem muda de lugar', () {
+      final image = pageSemanticsParts(
+        _layout(
+          '<p>a<sup><img src="a.png" alt="Mapa"/></sup> b<sup>1</sup></p>'
+          '<p>c</p>',
+        ).single,
+      );
+      expect(semanticsText(image), 'a b1\nc');
+      expect(image.whereType<ImagePart>().map((p) => p.alt), ['Mapa']);
+      final empty = pageSemanticsParts(
+        _layout('<p>a<sup></sup> b<sup></sup>c<sup>1</sup></p><p>d</p>').single,
+      );
+      expect(semanticsText(empty), 'a bc1\nd');
+    });
+
+    test('ruby dentro de sup e sup dentro de ruby: tudo lido uma vez', () {
+      for (final (body, start) in [
+        ('a<sup>x<ruby>漢<rt>かん</rt></ruby>y</sup> b<sup>1</sup>', 'axy b1'),
+        ('a<ruby>漢<sup>x</sup>字<rt>かん</rt></ruby> b<sup>1</sup>', 'a b1'),
+      ]) {
+        final text = semanticsText(
+          pageSemanticsParts(_layout('<p>$body</p>').single),
+        );
+        expect(text.split('\n').first, start);
+        for (final once in ['漢', 'かん', 'x', '1']) {
+          expect(once.allMatches(text), hasLength(1), reason: '$once em $text');
+        }
+        if (body.contains('字')) expect(text, contains('漢x字'));
+      }
+    });
+
+    for (final (name, open, close) in [
+      ('célula', '<table><tr><td>', '</td><td>lado</td></tr></table>'),
+      ('float', '<div class="f">', '</div><p>lado</p>'),
+    ]) {
+      test('$name partido entre páginas: cada sup uma vez, no lugar', () {
+        final words = [for (var i = 0; i < 400; i++) 'p$i<sup>[$i]</sup>q'];
+        final pages = _layout(
+          '$open<p>${words.join(' ')}</p>$close',
+          css: 'body{margin:0} p{margin:0} .f{float:left; width:200px}',
+        );
+        expect(pages.length, greaterThan(1));
+        // A linha cortada na borda de um float aparece nas duas páginas: a
+        // repetição (o fim de uma igual ao começo da outra) conta uma vez.
+        var all = '';
+        for (final page in pages) {
+          final text = semanticsText(pageSemanticsParts(page))
+              .replaceAll('\nlado', '')
+              .replaceAll(' ', '');
+          var overlap = min(all.length, text.length);
+          while (overlap >= 4 && !all.endsWith(text.substring(0, overlap))) {
+            overlap--;
+          }
+          all += overlap >= 4 ? text.substring(overlap) : text;
+        }
+        expect(all, [for (var i = 0; i < 400; i++) 'p$i[$i]q'].join());
+      });
+    }
+
     test('origem: o sup é do documento; o gerado, não', () {
       final pages = _layout(
         '<p>a<sup class="g">1</sup> b</p>',
@@ -453,6 +514,31 @@ void main() {
           }
         }
       }
+    });
+  });
+
+  group('parágrafo partido em vários medidos, sem espaço na emenda: uma '
+      'leitura só', () {
+    test('ao lado de um float', () {
+      final text = '漢字仮名' * 75;
+      final page = _layout(
+        '<div class="f">F</div><p>$text</p>',
+        css:
+            'body{margin:0} p{margin:0} '
+            '.f{float:left; width:100px; height:60px}',
+      ).single;
+      expect(page.paragraphs.length, greaterThan(2), reason: 'sem emenda');
+      expect(semanticsText(pageSemanticsParts(page)), 'F\n$text');
+    });
+
+    test('parágrafo longo', () {
+      final text = '漢字仮名' * 2250;
+      final page = _layout(
+        '<p>$text</p>',
+        css: 'body{margin:0} p{margin:0; font-size:4px}',
+      ).single;
+      expect(page.paragraphs.length, greaterThan(1), reason: 'sem emenda');
+      expect(semanticsText(pageSemanticsParts(page)), text);
     });
   });
 

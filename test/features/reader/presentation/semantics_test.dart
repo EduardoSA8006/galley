@@ -406,6 +406,24 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('anúncio da página nova: sup e sub no lugar', (tester) async {
+    final handle = tester.ensureSemantics();
+    final announcements = _captureAnnouncements(tester);
+    final r = await _Rig.open(
+      tester,
+      body: (i) =>
+          '<p>${List.filled(600, 'H<sub>2</sub>O<sup>[3]</sup>').join(' ')}'
+          '</p>',
+    );
+    final view = tester.getSemantics(find.byType(GalleyPagedView));
+    view.owner!.performAction(view.id, SemanticsAction.scrollLeft);
+    await r.until(() => announcements.isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(announcements.single, startsWith('H2O[3] H2O[3] H2O[3]'));
+    await r.close();
+    handle.dispose();
+  });
+
   testWidgets('paginado: ação de rolar da acessibilidade → 1 '
       'PositionSettled(accessibility)', (tester) async {
     final handle = tester.ensureSemantics();
