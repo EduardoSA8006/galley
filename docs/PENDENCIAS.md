@@ -469,7 +469,7 @@ Texto e medidor:
   prevalecendo sobre o do livro, `SourceMap.offsetOf` de um elemento e
   `vw`/`vh` em linha.
 - Parágrafo em linha (Task 5): o espaço na borda de um trecho deslocado
-  some (`a<sup> 2</sup>`); `vertical-align` de comprimento sem teto de
+  some (`a<sup> 2</sup>`; em `b<sup> </sup>c` sai `bc`, na tela e na fala); `vertical-align` de comprimento sem teto de
   largura; `<span dir=rtl>` sem os isolantes U+2067/U+2069;
   `layout.hyphenationUnavailable` sem `location`.
 - Testes faltando (Task 6): `::first-line` com hífen, corte de pedaço com
