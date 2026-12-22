@@ -2,10 +2,79 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart' show fail;
 import 'package:galley/src/core/xml/linear_html5_entities.dart';
+import 'package:galley/src/core/xml/xml_dom.dart' as galley;
 import 'package:galley/src/core/xml/xml_exception.dart' as galley;
+import 'package:galley/src/core/xml/xml_parser.dart';
 import 'package:galley/src/core/xml/xml_tokenizer.dart';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
+
+import 'xml_oracle.dart';
+
+/// Lê [xml] com o `parseXml` do pacote, na mesma forma do [packageOutcome].
+XmlOutcome galleyOutcome(String xml) {
+  final galley.XmlDocument doc;
+  try {
+    doc = parseXml(xml);
+  } on galley.XmlException catch (e) {
+    return (
+      accepted: false,
+      tree: null,
+      offset: e.offset,
+      line: e.line,
+      column: e.column,
+    );
+  }
+  return (
+    accepted: true,
+    tree: galleyTree(doc),
+    offset: null,
+    line: null,
+    column: null,
+  );
+}
+
+/// O mesmo que [packageTree], para a árvore do pacote.
+String galleyTree(galley.XmlDocument doc) {
+  final out = StringBuffer();
+  void line(int depth, String kind, List<String?> fields) =>
+      out.writeln('$depth $kind ${jsonEncode(fields)}');
+  List<String?> name(galley.XmlName n) => [
+    n.qualified,
+    n.prefix,
+    n.local,
+    n.namespaceUri,
+  ];
+
+  final pending = [for (final n in doc.children.reversed) (0, n)];
+  while (pending.isNotEmpty) {
+    final (depth, node) = pending.removeLast();
+    switch (node) {
+      case galley.XmlElement():
+        line(depth, 'elemento', name(node.name));
+        for (final a in node.attributes) {
+          line(depth, 'atributo', [...name(a.name), a.value]);
+        }
+        for (final c in node.children.reversed) {
+          pending.add((depth + 1, c));
+        }
+      case galley.XmlText():
+        line(depth, 'texto', [node.value]);
+      case galley.XmlCDATA():
+        line(depth, 'cdata', [node.value]);
+      case galley.XmlComment():
+        line(depth, 'comentário', [node.value]);
+      case galley.XmlProcessing():
+        line(depth, 'pi', [node.target, node.value]);
+      case galley.XmlDocument():
+        throw StateError('documento dentro da árvore');
+    }
+  }
+  final root = doc.rootElement;
+  line(0, 'innerText', [root.innerText]);
+  line(0, 'innerXml', [root.innerXml]);
+  return out.toString();
+}
 
 /// Lê [tokenizer] até o fim, retomando depois de cada erro como o
 /// `parseEvents`.
