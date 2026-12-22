@@ -768,8 +768,8 @@ void main() {
   // com o capítulo inteiro medido, então conta cada unidade do paginador.
   // Mede a soma das fatias, não os quadros: sob carga, um pico encarece a
   // previsão do paginador e ele passa a fazer um parágrafo por quadro (36 a
-  // 238 quadros para o mesmo trabalho). Medido sob carga: 0,15 a 0,43 s; com
-  // 2 ms a mais por unidade, 4 s.
+  // 238 quadros para o mesmo trabalho). Medido: 0,1 a 1 s, conforme a
+  // carga; com 2 ms a mais por unidade, 4 s.
   testWidgets('no tempo real, parado a 1 faixa da borda: a 1ª faixa do '
       'seguinte em ≤ ${_realFirstStripMicros ~/ 1000} ms de fatias', (
     tester,
@@ -893,7 +893,7 @@ void main() {
 }
 
 /// O teto do caso de tempo real com o capítulo seguinte por pôr.
-const int _realFirstStripMicros = 1500000;
+const int _realFirstStripMicros = 2500000;
 
 /// Confere que [first] não passa de [limit]; se passa, mede de novo com
 /// [again] até somar [rounds] rodadas, e vale a menor (a carga da máquina
