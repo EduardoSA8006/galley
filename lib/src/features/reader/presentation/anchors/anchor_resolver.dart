@@ -99,6 +99,82 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
   };
 }
 
+/// Os capítulos que não puderam ser lidos em cada etapa, e a lista deles
+/// para cada âncora (`AnchorResolution.skippedChapters`).
+///
+/// Os pedidos feitos para uma âncora dependem só da dica dela (a dica na A,
+/// os vizinhos na B, os que não são `_near` na C), e a lista também: ela é
+/// montada uma vez por dica e etapa, e as âncoras a dividem. Na C, quase
+/// sempre é a mesma para todas as dicas ([_common]); só uma dica com um
+/// capítulo perto dela que falhou numa etapa e não na outra tem a sua.
+/// Assim o custo cresce com âncoras + capítulos, não com âncoras × capítulos
+/// falhos.
+final class _Skipped {
+  /// Falhas por etapa (0 = A, 1 = B, 2 = C).
+  final List<Set<int>> _failed = [{}, {}, {}];
+
+  /// As listas já montadas na etapa [_stage], por dica.
+  final Map<int?, List<int>> _byHint = {};
+  int _stage = 0;
+
+  /// Todas as falhas da etapa C, em ordem.
+  List<int>? _common;
+
+  void add(int stage, int spine) => _failed[stage].add(spine);
+
+  /// A lista de uma âncora com dica [hint] que sai na etapa [stage], depois
+  /// do último resultado dela: em ordem crescente e imutável.
+  List<int> of(int? hint, int stage) {
+    if (_failed.every((s) => s.isEmpty)) return const [];
+    if (stage != _stage) {
+      _stage = stage;
+      _byHint.clear();
+    }
+    return _byHint[hint] ??= _build(hint, stage);
+  }
+
+  List<int> _build(int? hint, int stage) {
+    // Até a B: a dica e os vizinhos, cada um na etapa em que foi pedido.
+    final near = [
+      if (hint != null)
+        for (
+          var s = hint - kAnchorNeighborRadius;
+          s <= hint + kAnchorNeighborRadius;
+          s++
+        )
+          if (s == hint
+              ? _failed[0].contains(s)
+              : stage > 0 && _failed[1].contains(s))
+            s,
+    ];
+    final rest = _failed[2];
+    if (stage < 2 || rest.isEmpty) {
+      return near.isEmpty ? const [] : List.unmodifiable(near);
+    }
+    final common = _common ??= List.unmodifiable(rest.toList()..sort());
+    if (hint == null) return common;
+    // Na C, um capítulo perto da dica foi pedido por outra âncora: vale o
+    // que aconteceu na A ou na B.
+    final before = near.toSet();
+    var same = true;
+    for (
+      var s = hint - kAnchorNeighborRadius;
+      s <= hint + kAnchorNeighborRadius;
+      s++
+    ) {
+      if (rest.contains(s) != before.contains(s)) same = false;
+    }
+    if (same) return common;
+    return List.unmodifiable(
+      [
+        ...near,
+        for (final s in common)
+          if (!_near(hint, s)) s,
+      ]..sort(),
+    );
+  }
+}
+
 /// Re-ancora [anchors] no livro de [source] (um `href` por item do spine em
 /// [spineHrefs]), por etapas:
 ///
@@ -110,7 +186,9 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
 /// Cada etapa é **um** `matchQuotes` com as âncoras ainda pendentes; uma
 /// âncora sai ao fim da primeira etapa que lhe dá algum candidato
 /// ([pickResolution], feito aos poucos pelo [ResolutionPicker]), ou
-/// `notFound` depois da C. As posições saem com o `href` do item. O fluxo começa na assinatura e fecha depois da última
+/// `notFound` depois da C. As posições saem com o `href` do item, e cada
+/// resultado com os capítulos pedidos para a âncora que não puderam ser
+/// lidos ([_Skipped]). O fluxo começa na assinatura e fecha depois da última
 /// âncora.
 ///
 /// [closed] completando (livro fechado) → erro [BookClosedException] e
@@ -131,6 +209,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
   var finished = false;
   late final StreamController<AnchorResolution> out;
   final watch = _CloseWatch();
+  final skipped = _Skipped();
 
   void finish([Object? error]) {
     if (finished) return;
@@ -143,15 +222,16 @@ Stream<AnchorResolution> resolveAnchorsWith({
     unawaited(out.close());
   }
 
-  AnchorResolution withHrefs(AnchorResolution r) {
+  /// O resultado [r] como sai: posições com `href` e os capítulos pulados.
+  AnchorResolution complete(AnchorResolution r, List<int> skippedChapters) {
     final start = r.start;
     final end = r.end;
-    if (start == null || end == null) return r;
     return AnchorResolution(
       anchor: r.anchor,
       status: r.status,
-      start: start.withHref(hrefs[start.spineIndex]),
-      end: end.withHref(hrefs[end.spineIndex]),
+      start: start?.withHref(hrefs[start.spineIndex]),
+      end: end?.withHref(hrefs[end.spineIndex]),
+      skippedChapters: skippedChapters,
     );
   }
 
@@ -161,7 +241,11 @@ Stream<AnchorResolution> resolveAnchorsWith({
       // Depois da C: o que sobrou não foi achado.
       for (final p in pending) {
         out.add(
-          AnchorResolution(anchor: p.anchor, status: AnchorStatus.notFound),
+          AnchorResolution(
+            anchor: p.anchor,
+            status: AnchorStatus.notFound,
+            skippedChapters: skipped.of(p.hint, 2),
+          ),
         );
       }
       pending = const [];
@@ -217,6 +301,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
           (result) {
             final spine = result.spine;
             final byQuery = asked;
+            if (result.failed) skipped.add(stage, spine);
             if (byQuery == null) {
               // Etapa C: a lista é a de todas as pendentes, e o capítulo
               // perto da dica (já visto em A ou B) não conta.
@@ -248,7 +333,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
               if (pick == null) {
                 next.add(p);
               } else {
-                out.add(withHrefs(pick.resolution));
+                out.add(complete(pick.resolution, skipped.of(p.hint, stage)));
               }
             }
             pending = next;

@@ -2,6 +2,7 @@
 /// (SP7b). Dart puro.
 library;
 
+import 'package:galley/src/core/equality/deep_equality.dart';
 import 'package:meta/meta.dart';
 
 /// Options for a book search.
@@ -96,10 +97,9 @@ final class SearchProgress {
 
 /// The final summary of a search.
 ///
-/// If the worker crashed and was restarted mid-search (a **non-fatal** crash,
-/// reported as `reader.workerRestarted`), the results of the chapter being
-/// scanned may be lost: the summary arrives without an error, but [total] may
-/// be lower than what the book contains.
+/// A chapter that cannot be read does not stop the search: the summary
+/// arrives without an error, but [total] may be lower than what the book
+/// contains, and [skippedChapters] says which chapters were left out.
 @immutable
 final class SearchSummary {
   /// Creates the summary.
@@ -107,6 +107,7 @@ final class SearchSummary {
     required this.total,
     required this.truncated,
     required this.cancelled,
+    this.skippedChapters = const [],
   });
 
   /// Total number of results delivered.
@@ -118,20 +119,27 @@ final class SearchSummary {
   /// Whether the search was cancelled before scanning the whole book.
   final bool cancelled;
 
+  /// The chapters (spine indices, in ascending order) that could not be read,
+  /// among those the search reached before it ended; empty when every one was
+  /// read. The list delivered by Galley is unmodifiable.
+  final List<int> skippedChapters;
+
   @override
   bool operator ==(Object other) =>
       other is SearchSummary &&
       other.total == total &&
       other.truncated == truncated &&
-      other.cancelled == cancelled;
+      other.cancelled == cancelled &&
+      deepListEquals(other.skippedChapters, skippedChapters);
 
   @override
-  int get hashCode => Object.hash(total, truncated, cancelled);
+  int get hashCode =>
+      Object.hash(total, truncated, cancelled, deepListHash(skippedChapters));
 
   @override
   String toString() =>
       'SearchSummary(total: $total, truncated: $truncated, '
-      'cancelled: $cancelled)';
+      'cancelled: $cancelled, skippedChapters: $skippedChapters)';
 }
 
 /// Options for reading the book aloud.

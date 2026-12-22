@@ -547,6 +547,7 @@ final class ChapterSearchResult {
     required this.token,
     required this.matches,
     required this.more,
+    this.failed = false,
   });
 
   /// O item do spine.
@@ -560,6 +561,10 @@ final class ChapterSearchResult {
 
   /// `true` se o capítulo tem mais resultados além do limite.
   final bool more;
+
+  /// `true` se o capítulo não pôde ser lido: [matches] vazio não quer dizer
+  /// que ele não tem o texto. Posto pela supervisão, nunca pelo worker.
+  final bool failed;
 }
 
 /// Busca [query] (já normalizada por [normalizeQuery] com as mesmas opções
