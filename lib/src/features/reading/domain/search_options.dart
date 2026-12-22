@@ -8,8 +8,10 @@ import 'package:meta/meta.dart';
 ///
 /// Matching folds case and accents with Unicode 16 data, so by default `"acao"`
 /// finds `"ação"` and `"ABC"` finds `"abc"`. With any options, straight and
-/// typographic quotation marks and apostrophes match each other (`"don't"`
-/// finds `"don’t"`), and invisible zero-width characters are ignored.
+/// typographic apostrophes and single quotation marks match each other
+/// (`"don't"` finds `"don’t"`), and so do double ones; single and double
+/// marks stay distinct. The invisible characters U+200B, U+2060 and U+FEFF
+/// are ignored.
 @immutable
 final class SearchOptions {
   /// Creates the options; [maxResults] must be at least 1.

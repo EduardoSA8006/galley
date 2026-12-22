@@ -665,6 +665,34 @@ void main() {
       expect(covered('a\u200Db', 'ab'), isEmpty);
     });
 
+    test('「」 e 『』 não casam com aspas comuns', () {
+      for (final fold in [true, false]) {
+        List<String> of(String book, String query) =>
+            covered(book, query, foldCase: fold, foldDiacritics: fold);
+        for (final (open, close) in [('「', '」'), ('『', '』')]) {
+          final cjk = '$openはい$close';
+          for (final q in ['"はい"', "'はい'", '\u201Cはい\u201D']) {
+            expect(of(cjk, q), isEmpty, reason: '$q em $cjk');
+            expect(of(q, cjk), isEmpty, reason: '$cjk em $q');
+          }
+          expect(of(cjk, cjk), [cjk]);
+        }
+      }
+    });
+
+    test('invisível entre a letra e a marca combinante', () {
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        final book = 'x voce$z\u0302 y';
+        final whole = 'voce$z\u0302';
+        // Acentos considerados: a marca ainda é da última letra.
+        expect(covered(book, 'voce', foldDiacritics: false), isEmpty);
+        expect(covered(book, 'voc\u00EA', foldDiacritics: false), [whole]);
+        // Acentos ignorados: as duas grafias acham, com a marca.
+        expect(covered(book, 'voce'), [whole]);
+        expect(covered(book, 'voc\u00EA'), [whole]);
+      }
+    });
+
     test('o modo citação não dobra aspas nem descarta invisíveis', () {
       const raw =
           '\u201Cdon\u2019t\u201D \u00ABa\u00BB \u2039b\u203A c\u02BCd '
@@ -923,6 +951,60 @@ void main() {
       expect(a, -1);
       final b = n.text.indexOf('antes');
       expect(n.originalStart(b), 0);
+    });
+
+    test('invisível e aspa curva junto da chamada pulada', () {
+      const aside = '<aside epub:type="footnote" id="n1"><p>N.</p></aside>';
+      const note = '<a epub:type="noteref" href="#n1">1</a>';
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        // `frase<z>¹.`
+        var r = filtered('<p>frase$z$note.</p>$aside', 'frase');
+        final word = _textNode(r.tree, 'frase');
+        expect(r.ms.single.start, DocumentPosition(0, word, 0));
+        expect(r.ms.single.end, DocumentPosition(0, word, 5));
+        r = filtered('<p>frase$z$note.</p>$aside', 'frase.');
+        expect(r.ms.single.start, DocumentPosition(0, word, 0));
+        expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, '.'), 1));
+
+        // `antes ¹<z> depois`: um espaço só dos dois lados da chamada.
+        final body = '<p>antes $note$z depois</p>$aside';
+        r = filtered(body, 'antes depois');
+        final before = _textNode(r.tree, 'antes');
+        final after = _textNode(r.tree, 'depois');
+        expect(r.ms.single.start, DocumentPosition(0, before, 0));
+        expect(r.ms.single.end, DocumentPosition(0, after, 8));
+        r = filtered(body, 'antes');
+        expect(r.ms.single.end, DocumentPosition(0, before, 5));
+        r = filtered(body, 'depois');
+        expect(r.ms.single.start, DocumentPosition(0, after, 2));
+        expect(r.ms.single.end, DocumentPosition(0, after, 8));
+      }
+
+      // `“frase”¹.`
+      const quoted = '<p>\u201Cfrase\u201D$note.</p>$aside';
+      var r = filtered(quoted, '"frase"');
+      final node = _textNode(r.tree, 'frase');
+      expect(r.ms.single.start, DocumentPosition(0, node, 0));
+      expect(r.ms.single.end, DocumentPosition(0, node, 7));
+      r = filtered(quoted, '"frase".');
+      expect(r.ms.single.end, DocumentPosition(0, _textNode(r.tree, '.'), 1));
+    });
+
+    test('invisível junto da anotação de ruby pulada', () {
+      for (final z in ['\u200B', '\u2060', '\uFEFF']) {
+        final body = '<p><ruby>漢$z<rt>かん</rt></ruby>が好き</p>';
+        var r = filtered(body, '漢');
+        final base = _textNode(r.tree, '漢');
+        expect(r.ms.single.start, DocumentPosition(0, base, 0));
+        expect(r.ms.single.end, DocumentPosition(0, base, 1));
+        r = filtered(body, '漢が');
+        expect(r.ms.single.start, DocumentPosition(0, base, 0));
+        expect(
+          r.ms.single.end,
+          DocumentPosition(0, _textNode(r.tree, 'が好'), 1),
+        );
+        expect(filtered(body, 'かん').ms, isEmpty);
+      }
     });
 
     test('chamada no começo do parágrafo e no fim do capítulo', () {

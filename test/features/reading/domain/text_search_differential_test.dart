@@ -26,8 +26,8 @@ ReadingText _rt(String body) {
 /// `ß`/`ẞ` e as ligaduras (expansões), `й` em NFC e NFD, marcas soltas,
 /// grego e cirílico, maiúsculas turcas, CJK com terminadores, pares
 /// substitutos (inteiros e órfãos), brancos Unicode, controles, U+00AD,
-/// U+FFFC, aspas, apóstrofos e invisíveis de largura zero, a borda da tabela direta (U+1FFF/U+2000) e a faixa das
-/// ligaduras (U+FB00–U+FB4F).
+/// U+FFFC, aspas, apóstrofos e invisíveis de largura zero, a borda da
+/// tabela direta (U+1FFF/U+2000) e a faixa das ligaduras (U+FB00–U+FB4F).
 const List<String> _pieces = [
   'a', 'a', 'e', 'o', 's', 'ss', 'th', 'an', 'ana', 'Th', //
   'A', 'E', 'O', 'S', 'SS', 'É', 'é', 'é', 'Ç', 'ç', 'ã', 'õ', //
