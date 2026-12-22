@@ -612,6 +612,10 @@ Robustez (Task 17):
   bloco com borda ou fundo, fica na coluna, com as colunas reduzidas, e pode
   partir palavras. A de `table-layout: fixed` nunca avança: ela não olha o
   conteúdo.
+- **`inline-block` com `width` ou `min-width` maior que a página** e imagem
+  larga em cada parágrafo é medido inteiro numa unidade: 300 parágrafos dão
+  300 medições (2 antes da correção das margens). Raro; levar a medição para
+  as unidades do aquecimento, como nos outros átomos.
 - **Célula mais alta que a página com float ou tabela aninhada perde linhas**
   (revisão da #109, defeito antigo): a célula simples é partida entre as
   páginas, mas o float e a tabela de dentro contam como um item só, cortado no
@@ -1593,6 +1597,18 @@ Codificação (`decodeText`, fix do windows-1252):
   rótulos legados na declaração XML (`iso-8859-15`, `windows-1251`,
   `shift_jis`, `gb18030`...) caem em UTF-8 tolerante. Ampliar se aparecer
   livro real assim (EPUB 3 exige UTF-8 ou UTF-16).
+- **Outros rótulos que só a 0.2.4 passou a reconhecer (`cp1252`,
+  `iso8859-1`, `l1`...) com bytes UTF-8:** até a 0.2.3 caíam em UTF-8; hoje
+  são lidos como windows-1252, como nos navegadores, com o texto trocado
+  (`“` → `â€œ`). Só os de ASCII puro têm a exceção do UTF-8 válido (#116).
+- **Âncora salva nesses livros com o texto errado** (#116): a da 0.2.4 em
+  livro `us-ascii` com UTF-8 guardou o texto trocado (`â€œ`) e não casa se a
+  citação tem algum caractere não ASCII; a da 0.2.3 em livro `us-ascii` com
+  bytes windows-1252 guardou U+FFFD, e o caractere se perdeu.
+  A posição de leitura salva na 0.2.4 no primeiro caso pode cair alguns
+  caracteres adiante (cada `“` valia 3 unidades e agora vale 1).
+- Um arquivo `us-ascii` em UTF-8 com um só byte inválido (por exemplo,
+  cortado no meio de um caractere) é lido inteiro como windows-1252.
 - UTF-16 sem BOM (XML, apêndice F: `3C 00 3F 00`) é lido como UTF-8.
 - Item `text/html` não faz a pré-varredura de `<meta charset>` do HTML
   (§13.2.3.2); hoje usa a mesma regra do XHTML. Em XHTML o `meta charset`
@@ -2436,6 +2452,11 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   gravação de `Picture` podem rodar em segundo plano. Custo limitado (±1
   vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
   com o item acima se a medição de bateria mostrar custo.
+
+- **Barras de espera num aparelho (#117):** o conserto foi medido só no
+  computador, com o rasterizador por software (21,5 → 6,1 bilhões de
+  instruções até o 1º texto). Falta medir em modo profile num aparelho com
+  GPU, com as barras ligadas e desligadas.
 
 ## Worker resiliente (0.2.4)
 
