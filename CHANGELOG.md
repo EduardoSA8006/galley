@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Changed
+
+* The text of exception messages (`GalleyException`, `FormatException` from the `fromJson` constructors, `ArgumentError`, `RangeError` and `StateError`) and of diagnostic messages changed from Portuguese to English. Message text is meant for people and is not a stable API: do not match on it, use the exception types, their fields and the diagnostic `code`s, which are unchanged.
+
 ### Fixed
 
 * Fixed search missing text because of the style of a quotation mark or apostrophe: `"don't"` now finds `"don’t"`, and `"` also matches `“ ” „ « »`, in both directions. Saved anchors and quotes still tell the styles apart.
