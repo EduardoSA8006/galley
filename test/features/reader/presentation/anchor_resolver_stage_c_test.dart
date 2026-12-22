@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
@@ -16,6 +17,7 @@ final class _FakeSource implements ChapterSource {
     this.chapters, {
     this.lost = const {},
     this.misdelivered = const {},
+    this.reversed = false,
   });
 
   final List<String> chapters;
@@ -24,6 +26,10 @@ final class _FakeSource implements ChapterSource {
   /// Lotes cujos resultados saem com um `spine` errado (+ 100): violação
   /// do protocolo da fonte.
   final Set<int> misdelivered;
+
+  /// Os resultados de cada lote saem do último capítulo pedido ao primeiro
+  /// (a fonte real emite por chegada, não em ordem).
+  final bool reversed;
   final List<Map<int, List<QuoteQuery>>> calls = [];
 
   @override
@@ -32,7 +38,9 @@ final class _FakeSource implements ChapterSource {
     calls.add(bySpine);
     final out = StreamController<ChapterQuoteResult>();
     scheduleMicrotask(() {
-      for (final MapEntry(key: spine, value: queries) in bySpine.entries) {
+      final entries = bySpine.entries.toList();
+      for (final MapEntry(key: spine, value: queries)
+          in reversed ? entries.reversed : entries) {
         final dropped = lost[batch]?.contains(spine) ?? false;
         out.add(
           ChapterQuoteResult(
@@ -292,6 +300,48 @@ void _skippedTests() {
       expect(by[free]!.skippedChapters, [0, 8]);
     });
 
+    test('resultados fora de ordem: a lista sai em ordem crescente', () async {
+      final source = _FakeSource(
+        _texts(12),
+        lost: {
+          0: {5},
+          1: {4, 6},
+          2: {0, 1, 5, 9, 11},
+        },
+        reversed: true,
+      );
+      final hinted = _alvo(5);
+      final free = _alvo();
+      final results = await _resolve(source, [hinted, free]);
+      final by = {for (final r in results) r.anchor: r};
+      expect(by[free]!.skippedChapters, [0, 1, 5, 9, 11]);
+      expect(by[hinted]!.skippedChapters, [0, 1, 4, 5, 6, 9, 11]);
+    });
+
+    test('duas âncoras da mesma dica que saem em etapas diferentes: cada uma '
+        'com a lista da sua etapa', () async {
+      final source = _FakeSource(
+        _texts(12, {2: 'achado aqui', 3: 'vizinho aqui'}),
+        lost: {
+          0: {9},
+          1: {1},
+          2: {7},
+        },
+      );
+      final results = await _resolve(source, [
+        _alvo(9, 'nada'),
+        _alvo(2, 'achado'),
+        _alvo(2, 'vizinho'),
+        _alvo(2, 'nenhum'),
+      ]);
+      final by = {for (final r in results) r.anchor.quote.exact: r};
+      expect(by['achado']!.skippedChapters, isEmpty);
+      expect(by['vizinho']!.skippedChapters, [1]);
+      expect(by['nenhum']!.skippedChapters, [1, 7]);
+      // Pedido na B dela (raio 2) e lido: o 7 não conta.
+      expect(by['nada']!.skippedChapters, [9]);
+    });
+
     test('livro curto, sem etapa C: a lista da A e da B sai no '
         'notFound', () async {
       final source = _FakeSource(_texts(3), lost: _always({0, 1}));
@@ -377,7 +427,7 @@ void _skippedTests() {
         ]);
       }
       // A comum e as das dicas 148, 149, 151 e 152.
-      expect(allocated(results), (5, 100 + 4 * 101));
+      expect(allocated(results).$1, 5);
     });
 
     test('custo: na etapa B, as âncoras de uma dica dividem a '
@@ -393,6 +443,80 @@ void _skippedTests() {
       ]);
       expect(results.every((r) => r.start!.spineIndex == 3), isTrue);
       expect(allocated(results), (1, 1));
+    });
+
+    /// A lista esperada, direto da regra: cada capítulo na etapa em que foi
+    /// pedido para a dica.
+    List<int> expected(List<Set<int>> failed, int count, int? hint) => [
+      for (var s = 0; s < count; s++)
+        if (failed[hint == null || (s - hint).abs() > kAnchorNeighborRadius
+                ? 2
+                : s == hint
+                ? 0
+                : 1]
+            .contains(s))
+          s,
+    ];
+
+    SkippedChapters skippedOf(List<Set<int>> failed, int count) {
+      final skipped = SkippedChapters(count);
+      for (final (stage, spines) in failed.indexed) {
+        for (final s in spines) {
+          skipped.add(stage, s);
+        }
+      }
+      return skipped;
+    }
+
+    test('SkippedChapters: igual à regra em falhas sorteadas, e '
+        'imutável', () {
+      final random = Random(40);
+      for (var round = 0; round < 500; round++) {
+        final count = 1 + random.nextInt(14);
+        final failed = [
+          for (var stage = 0; stage < 3; stage++)
+            {
+              for (var i = random.nextInt(count + 1); i > 0; i--)
+                random.nextInt(count),
+            },
+        ];
+        final skipped = skippedOf(failed, count);
+        for (final hint in [null, for (var i = 0; i < count; i++) i]) {
+          final list = skipped.of(hint, 2);
+          expect(list, expected(failed, count, hint), reason: '$failed $hint');
+          expect(() => list.add(1), throwsUnsupportedError);
+          expect(list.clear, throwsUnsupportedError);
+        }
+      }
+    });
+
+    test('custo: itens copiados não crescem com dicas × falhas', () {
+      const count = 3000;
+      final all = {for (var i = 0; i < count; i++) i};
+      final tenth = {for (var i = 0; i < count; i += 10) i};
+      final nextTenth = {for (var i = 1; i < count; i += 10) i};
+      for (final (name, failed, near) in [
+        // Todos falham só na C: cada dica tem a sua lista, sem nada perto.
+        ('só na C', [<int>{}, <int>{}, all], 0),
+        // Um em dez na B e outro na C: no máximo 1 perto de cada dica.
+        ('B e C', [<int>{}, tenth, nextTenth], 1),
+      ]) {
+        final skipped = skippedOf(failed, count);
+        for (var round = 0; round < 2; round++) {
+          for (var hint = 0; hint < count; hint++) {
+            final list = skipped.of(hint, 2);
+            if (hint % 500 == 0) {
+              expect(list, expected(failed, count, hint), reason: name);
+            }
+          }
+        }
+        // Uma cópia por dica seriam 9 milhões e ~900 mil itens.
+        expect(
+          skipped.debugCopiedItems,
+          lessThanOrEqualTo(failed[2].length + near * count),
+          reason: name,
+        );
+      }
     });
   });
 }

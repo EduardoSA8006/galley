@@ -5,11 +5,13 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reading/domain/quote_match.dart';
 import 'package:galley/src/features/reading/domain/text_anchor.dart';
+import 'package:meta/meta.dart';
 
 /// Raio dos vizinhos da etapa B (D4).
 const int kAnchorNeighborRadius = 2;
@@ -105,11 +107,18 @@ Map<int, List<QuoteQuery>> _stageC(List<_Pending> pending, int count) {
 /// Os pedidos feitos para uma âncora dependem só da dica dela (a dica na A,
 /// os vizinhos na B, os que não são `_near` na C), e a lista também: ela é
 /// montada uma vez por dica e etapa, e as âncoras a dividem. Na C, quase
-/// sempre é a mesma para todas as dicas ([_common]); só uma dica com um
-/// capítulo perto dela que falhou numa etapa e não na outra tem a sua.
-/// Assim o custo cresce com âncoras + capítulos, não com âncoras × capítulos
-/// falhos.
-final class _Skipped {
+/// sempre é a mesma para todas as dicas ([_common]); uma dica com um
+/// capítulo perto dela que falhou numa etapa e não na outra recebe uma
+/// vista da comum com esse trecho trocado ([_Spliced]), sem copiá-la.
+/// Assim os itens copiados crescem com dicas + capítulos, não com dicas ×
+/// capítulos falhos.
+@visibleForTesting
+final class SkippedChapters {
+  /// Nenhuma falha ainda, num livro de [_count] capítulos.
+  SkippedChapters(this._count);
+
+  final int _count;
+
   /// Falhas por etapa (0 = A, 1 = B, 2 = C).
   final List<Set<int>> _failed = [{}, {}, {}];
 
@@ -120,6 +129,10 @@ final class _Skipped {
   /// Todas as falhas da etapa C, em ordem.
   List<int>? _common;
 
+  /// Itens copiados para as listas entregues, para o teste de custo.
+  int debugCopiedItems = 0;
+
+  /// O capítulo [spine] não pôde ser lido na etapa [stage].
   void add(int stage, int spine) => _failed[stage].add(spine);
 
   /// A lista de uma âncora com dica [hint] que sai na etapa [stage], depois
@@ -134,45 +147,93 @@ final class _Skipped {
   }
 
   List<int> _build(int? hint, int stage) {
-    // Até a B: a dica e os vizinhos, cada um na etapa em que foi pedido.
-    final near = [
-      if (hint != null)
-        for (
-          var s = hint - kAnchorNeighborRadius;
-          s <= hint + kAnchorNeighborRadius;
-          s++
-        )
-          if (s == hint
-              ? _failed[0].contains(s)
-              : stage > 0 && _failed[1].contains(s))
-            s,
-    ];
+    // Até a B: a dica e os vizinhos, cada um na etapa em que foi pedido. Na
+    // C, um capítulo perto da dica foi pedido por outra âncora: segue
+    // valendo o que aconteceu na A ou na B.
     final rest = _failed[2];
-    if (stage < 2 || rest.isEmpty) {
-      return near.isEmpty ? const [] : List.unmodifiable(near);
-    }
-    final common = _common ??= List.unmodifiable(rest.toList()..sort());
-    if (hint == null) return common;
-    // Na C, um capítulo perto da dica foi pedido por outra âncora: vale o
-    // que aconteceu na A ou na B.
-    final before = near.toSet();
+    final near = <int>[];
     var same = true;
-    for (
-      var s = hint - kAnchorNeighborRadius;
-      s <= hint + kAnchorNeighborRadius;
-      s++
-    ) {
-      if (rest.contains(s) != before.contains(s)) same = false;
+    if (hint != null) {
+      for (
+        var s = hint - kAnchorNeighborRadius;
+        s <= hint + kAnchorNeighborRadius;
+        s++
+      ) {
+        final failed = s == hint
+            ? _failed[0].contains(s)
+            : stage > 0 && _failed[1].contains(s);
+        if (failed) near.add(s);
+        if (failed != rest.contains(s)) same = false;
+      }
     }
-    if (same) return common;
-    return List.unmodifiable(
-      [
-        ...near,
-        for (final s in common)
-          if (!_near(hint, s)) s,
-      ]..sort(),
+    if (stage < 2 || rest.isEmpty) return _copy(near);
+    final common = _common ??= _copy([
+      for (var s = 0; s < _count; s++)
+        if (rest.contains(s)) s,
+    ]);
+    if (hint == null || same) return common;
+    return UnmodifiableListView(
+      _Spliced(
+        common,
+        _lowerBound(common, hint - kAnchorNeighborRadius),
+        _lowerBound(common, hint + kAnchorNeighborRadius + 1),
+        _copy(near),
+      ),
     );
   }
+
+  /// Toda lista entregue passa por aqui, salvo as vistas.
+  List<int> _copy(List<int> list) {
+    if (list.isEmpty) return const [];
+    debugCopiedItems += list.length;
+    return List.unmodifiable(list);
+  }
+}
+
+/// O primeiro índice de [sorted] com item ≥ [value] (o tamanho, se nenhum).
+int _lowerBound(List<int> sorted, int value) {
+  var lo = 0;
+  var hi = sorted.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (sorted[mid] < value) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/// A lista [_base] com o trecho `[_from, _to)` trocado por [_middle]: uma
+/// vista, sem cópia. Só para leitura (sai dentro de um
+/// [UnmodifiableListView]).
+final class _Spliced extends ListBase<int> {
+  _Spliced(this._base, this._from, this._to, this._middle);
+
+  final List<int> _base;
+  final int _from;
+  final int _to;
+  final List<int> _middle;
+
+  @override
+  int get length => _base.length - (_to - _from) + _middle.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only view');
+
+  @override
+  int operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    if (index < _from) return _base[index];
+    final at = index - _from;
+    if (at < _middle.length) return _middle[at];
+    return _base[_to + at - _middle.length];
+  }
+
+  @override
+  void operator []=(int index, int value) =>
+      throw UnsupportedError('read-only view');
 }
 
 /// Re-ancora [anchors] no livro de [source] (um `href` por item do spine em
@@ -188,7 +249,7 @@ final class _Skipped {
 /// ([pickResolution], feito aos poucos pelo [ResolutionPicker]), ou
 /// `notFound` depois da C. As posições saem com o `href` do item, e cada
 /// resultado com os capítulos pedidos para a âncora que não puderam ser
-/// lidos ([_Skipped]). O fluxo começa na assinatura e fecha depois da última
+/// lidos ([SkippedChapters]). O fluxo começa na assinatura e fecha depois da última
 /// âncora.
 ///
 /// [closed] completando (livro fechado) → erro [BookClosedException] e
@@ -209,7 +270,7 @@ Stream<AnchorResolution> resolveAnchorsWith({
   var finished = false;
   late final StreamController<AnchorResolution> out;
   final watch = _CloseWatch();
-  final skipped = _Skipped();
+  final skipped = SkippedChapters(count);
 
   void finish([Object? error]) {
     if (finished) return;
