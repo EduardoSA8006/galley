@@ -7,6 +7,8 @@
 ### Fixed
 
 * Fixed search missing text because of the style of a quotation mark or apostrophe: `"don't"` now finds `"don’t"`, and `"` also matches `“ ” „ « »`, in both directions. Saved anchors and quotes still tell the styles apart.
+* Fixed anchors saved with 0.2.3 or earlier in books declared `iso-8859-1`, `latin1` or `windows-1252` not being found by `resolveAnchors`, or resolving to the wrong occurrence, since 0.2.4 when the saved text has curly quotes, dashes, ellipses or `€`.
+* Fixed books declared `us-ascii` or `ascii` that actually contain UTF-8 showing garbled text (`â€œ` instead of `“`) since 0.2.4. Each file is read as UTF-8 if it is valid UTF-8, and as windows-1252 otherwise (so a file cut in the middle of a character still shows garbled text). In these books, a reading position saved with 0.2.4 may land slightly off, and an anchor saved with 0.2.4 is not found if its quote has garbled text.
 * Fixed invisible zero-width characters (U+200B, U+2060, U+FEFF) in the book or in the query preventing a search match.
 * Fixed speech not ending a sentence at the closing quotes of other languages (`„Hallo.“`, `»Hallo.«`, `« Bonjour. »`) and splitting French dialogue tags (`« Viens ! », dit-il.`) from their quote.
 * Fixed speech splitting sentences after `Capt.`, `Rev.`, `Gen.`, `Lt.`, `Col.`, `Mt.`, `Sgt.` and `p.` in English, and `Cel.` and `Gen.` in Portuguese.
@@ -21,6 +23,7 @@
 * Fixed a word wider than its line being cut mid-word with no hyphen, sometimes leaving a single letter on the next line ("Corrente / s"), as in large headings. Such a word now breaks at a syllable, with a hyphen, even where the book says `hyphens: none` or hyphenation is turned off. Without patterns for the language, and in web and e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text for selection, copy, search, speech or screen readers (#112).
 * Fixed screen readers reading one paragraph as several when a line was hyphenated or split, for example after "super-" in "super-desenvolvimento" (#112).
 * Fixed long-pressing the last word of a paragraph also selecting the first word of the next one, in books with no white space between the paragraphs (#112).
+* Fixed the placeholder bars of scroll mode making every frame much more expensive to draw with a software renderer while the text is being prepared: they are now drawn in a solid color, with the same appearance.
 
 ## 0.2.4
 

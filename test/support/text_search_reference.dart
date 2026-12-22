@@ -149,10 +149,22 @@ int _straight(int c) {
   return c;
 }
 
+/// Os caracteres windows-1252 de U+0080 a U+009F, só do modo citação; `?`
+/// onde não há.
+const String _windows1252 = '€?‚ƒ„…†‡ˆ‰Š‹Œ?Ž??‘’“”•–—˜™š›œ?žŸ';
+
+String _asWindows1252(String text) => String.fromCharCodes([
+  for (final c in text.codeUnits)
+    if (c >= 0x80 && c <= 0x9F && _windows1252[c - 0x80] != '?')
+      _windows1252.codeUnitAt(c - 0x80)
+    else
+      c,
+]);
+
 bool _isControl(int c) => c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD;
 
 NormalizedText _normalize(
-  String text,
+  String source,
   FoldTable table, {
   required bool foldCase,
   required bool foldDiacritics,
@@ -160,6 +172,7 @@ NormalizedText _normalize(
   required bool dropControls,
   required bool quote,
 }) {
+  final text = quote ? _asWindows1252(source) : source;
   final n = text.length;
   final units = <int>[];
   final origin = <int>[];
