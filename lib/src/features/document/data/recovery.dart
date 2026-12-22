@@ -245,7 +245,7 @@ final class TolerantRepairPolicy extends RepairPolicy {
       adapter.report(
         DiagnosticCodes.strayEndTag,
         DiagnosticSeverity.warning,
-        'fechamento </$name> sem abertura correspondente; descartado',
+        'end tag </$name> without a matching start tag; discarded',
       );
       return;
     }
@@ -265,7 +265,7 @@ final class TolerantRepairPolicy extends RepairPolicy {
     adapter.report(
       DiagnosticCodes.markupAsText,
       DiagnosticSeverity.warning,
-      '"$char" não inicia marcação válida; mantido como texto',
+      '"$char" does not start valid markup; kept as text',
     );
     onText(adapter, char);
   }
@@ -356,8 +356,8 @@ final class TolerantRepairPolicy extends RepairPolicy {
     html && optionalEndTags.contains(_openKeys[index])
         ? DiagnosticSeverity.info
         : DiagnosticSeverity.warning,
-    'elemento <${adapter.openNameAt(index)}> sem fechamento; '
-    'fechado implicitamente',
+    'unclosed element <${adapter.openNameAt(index)}>; '
+    'closed implicitly',
   );
 
   void _open(EventAdapter adapter, XmlStartElementEvent event, String key) {

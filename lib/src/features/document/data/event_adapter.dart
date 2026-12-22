@@ -418,7 +418,7 @@ final class EventAdapter {
         report(
           DiagnosticCodes.invalidNamespaceDeclaration,
           DiagnosticSeverity.info,
-          'declaração "$name="$value"" ilegal; ignorada',
+          'illegal declaration "$name="$value""; ignored',
         );
       } else {
         _pushPrefix(name.substring(6), builder.names.internNamespace(value));
@@ -428,8 +428,8 @@ final class EventAdapter {
       report(
         DiagnosticCodes.impliedNamespace,
         DiagnosticSeverity.info,
-        'raiz <${event.name}> sem xmlns; elementos sem prefixo lidos no '
-        'namespace ${Namespaces.uriOf(defaultNamespace)}',
+        'root <${event.name}> without xmlns; unprefixed elements read in '
+        'the namespace ${Namespaces.uriOf(defaultNamespace)}',
       );
     }
     _defaults.add(defaultNamespace);
@@ -605,7 +605,7 @@ final class EventAdapter {
           severity: _reportSeverities[code]!,
           code: code,
           message:
-              'mais ${count - reportLimit} ocorrência(s) de $code omitida(s) '
+              '${count - reportLimit} more occurrence(s) of $code omitted '
               '(total $count)',
           location: path,
         ),
@@ -647,7 +647,7 @@ final class EventAdapter {
       report(
         DiagnosticCodes.duplicateAttribute,
         DiagnosticSeverity.info,
-        '$duplicates atributo(s) repetido(s) em <$element>; vale o primeiro',
+        '$duplicates duplicate attribute(s) in <$element>; the first one is used',
       );
     }
   }
@@ -730,15 +730,15 @@ final class EventAdapter {
       if (_wellKnownReported & (1 << wellKnown) == 0) {
         _wellKnownReported |= 1 << wellKnown;
         _reportUndeclared(
-          'prefixo "${qualified.substring(0, colon)}" sem declaração; '
-          'usado ${Namespaces.uriOf(wellKnown)}',
+          'undeclared prefix "${qualified.substring(0, colon)}"; '
+          'using ${Namespaces.uriOf(wellKnown)}',
         );
       }
       return wellKnown;
     }
     final prefix = qualified.substring(0, colon);
     if ((_undeclared ??= {}).add(prefix)) {
-      _reportUndeclared('prefixo "$prefix" sem declaração');
+      _reportUndeclared('undeclared prefix "$prefix"');
     }
     if (_undeclaredNamespace < 0) {
       _undeclaredNamespace = builder.names.internNamespace(
@@ -761,8 +761,8 @@ final class EventAdapter {
         severity: DiagnosticSeverity.info,
         code: DiagnosticCodes.droppedNodes,
         message:
-            'descartados: $_comments comentário(s), $_instructions '
-            'instrução(ões) de processamento, $_doctypes doctype(s)',
+            'discarded: $_comments comment(s), $_instructions '
+            'processing instruction(s), $_doctypes doctype(s)',
         location: path,
       ),
     );
