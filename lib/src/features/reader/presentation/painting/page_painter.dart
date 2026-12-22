@@ -21,8 +21,10 @@ import 'dart:ui' as ui;
 import 'package:galley/src/features/layout/data/flutter_text_measurer.dart'
     show buildParagraph, effectiveAlign, sameBreaks;
 import 'package:galley/src/features/layout/domain/chapter_colors.dart';
+import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
+import 'package:galley/src/features/reader/presentation/painting/unavailable_block.dart';
 import 'package:galley/src/features/style/domain/css_value.dart'
     show CssKeywords;
 
@@ -359,6 +361,8 @@ final class PagePaintContext {
     required this.fallbackText,
     required this.imageOf,
     required this.onItemError,
+    this.unavailableTitle = _noTitle,
+    this.unavailableMessage = kUnavailableChapterMessage,
   });
 
   /// Fundo da página quando `ChapterColors.pageBackground` é `null` (ARGB).
@@ -380,6 +384,30 @@ final class PagePaintContext {
   /// detectado em debug (o `assert` de `drawParagraph`); em release não há
   /// essa conferência — o dono dos parágrafos é o [PagePaintParagraphs].
   final void Function(Object error, int itemIndex) onItemError;
+
+  /// O título do capítulo do item do spine dado, para o bloco de aviso
+  /// (`null`: o sumário não o tem).
+  final String? Function(int spine) unavailableTitle;
+
+  /// A mensagem do bloco de aviso, já no idioma do app.
+  final String unavailableMessage;
+
+  static String? _noTitle(int _) => null;
+
+  /// Este contexto com os campos dados trocados.
+  PagePaintContext copyWith({
+    ui.Image? Function(ImageItem item)? imageOf,
+    void Function(Object error, int itemIndex)? onItemError,
+    String? Function(int spine)? unavailableTitle,
+    String? unavailableMessage,
+  }) => PagePaintContext(
+    fallbackBackground: fallbackBackground,
+    fallbackText: fallbackText,
+    imageOf: imageOf ?? this.imageOf,
+    onItemError: onItemError ?? this.onItemError,
+    unavailableTitle: unavailableTitle ?? this.unavailableTitle,
+    unavailableMessage: unavailableMessage ?? this.unavailableMessage,
+  );
 }
 
 /// Pinta o fundo da página (`ChapterColors.pageBackground` ou o fallback do
@@ -400,7 +428,9 @@ void paintPageBackground(
 /// Pinta [page] em [canvas] na página de [pageSize]: recortados pela área
 /// de conteúdo (`page.clip`), os itens em ordem. Só grava (os parágrafos de [paragraphs] já estão
 /// prontos). Cada item num `try`: uma exceção vai a
-/// [PagePaintContext.onItemError] e a pintura segue.
+/// [PagePaintContext.onItemError] e a pintura segue. A página de um
+/// capítulo indisponível, sem itens, recebe o bloco de aviso
+/// ([paintUnavailableBlock]).
 ///
 /// Coordenadas: as páginas do `BookPaginator` já saem deslocadas pelas
 /// margens (F-08: o `FlowLayouter` recebe a origem da área de conteúdo e
@@ -432,6 +462,22 @@ void paintPage(
   canvas
     ..save()
     ..clipRect(ui.Rect.fromLTWH(left, top, width, height));
+  final unavailable = page.unavailableSpine;
+  if (unavailable != null) {
+    try {
+      paintUnavailableBlock(
+        canvas,
+        LayoutRect(left, top, width, height),
+        title: ctx.unavailableTitle(unavailable),
+        message: ctx.unavailableMessage,
+        textColor: ctx.fallbackText,
+        background: colors.pageBackground ?? ctx.fallbackBackground,
+      );
+    } finally {
+      canvas.restoreToCount(base);
+    }
+    return;
+  }
   final content = ui.Rect.fromLTWH(left, top, width, height);
   final painter = _ItemPainter(canvas, page, paragraphs, colors, ctx, content);
   final items = page.items;

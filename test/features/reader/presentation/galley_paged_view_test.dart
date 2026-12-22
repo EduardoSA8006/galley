@@ -6,8 +6,10 @@
 import 'dart:async';
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/container/domain/models/navigation.dart';
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -23,8 +25,11 @@ import 'package:galley/src/features/reader/presentation/scroll/galley_scroll_vie
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/epub_builder.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const double _w = 448;
 const double _h = 624;
@@ -69,6 +74,9 @@ final class _Rig {
   /// O `showTextPlaceholders` do leitor.
   bool placeholders = true;
 
+  /// O idioma do `Localizations` do app (`null`: app sem `Localizations`).
+  Locale? locale;
+
   /// A pintura do leitor (o `RepaintBoundary` em volta dele).
   final GlobalKey boundary = GlobalKey();
 
@@ -84,12 +92,15 @@ final class _Rig {
     PageTransition transition = PageTransitions.slide,
     EdgeTapZones? edgeTaps = const EdgeTapZones(),
     bool drain = true,
+    EpubBook? book,
+    FaultPlan? faults,
+    Locale? locale,
   }) async {
     tester.view
       ..physicalSize = const Size(_w, _h)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final book = (await tester.runAsync(
+    book ??= (await tester.runAsync(
       () => readerBook(
         chapters: chapters,
         linesPerChapter: lines,
@@ -97,8 +108,15 @@ final class _Rig {
         spineAttrs: spineAttrs,
       ),
     ))!;
-    final h = ControllerHarness(layout: layout)..settler = tester.pump;
+    final h = ControllerHarness(
+      layout: layout,
+      sourceFactory: faults == null
+          ? null
+          : (b, _, _) =>
+                FaultChapterSource.open(b, faults, ManualSupervisorClock()),
+    )..settler = tester.pump;
     final rig = _Rig(tester, h)
+      ..locale = locale
       ..transition = transition
       ..edgeTaps = edgeTaps;
     await rig.mount();
@@ -108,7 +126,18 @@ final class _Rig {
     return rig;
   }
 
-  Widget get widget => Directionality(
+  Widget get widget {
+    final l = locale;
+    return l == null
+        ? _reader
+        : Localizations(
+            locale: l,
+            delegates: const [DefaultWidgetsLocalizations.delegate],
+            child: _reader,
+          );
+  }
+
+  Widget get _reader => Directionality(
     textDirection: TextDirection.ltr,
     child: Align(
       alignment: Alignment.topLeft,
@@ -1580,5 +1609,235 @@ void main() {
     }
     expect(ink, greaterThan(100));
     await r.close();
+  });
+
+  group('capítulo indisponível', () {
+    const pt = 'Não foi possível abrir este capítulo.';
+    const en = 'This chapter could not be opened.';
+    const block = PageKey(1, 0, 0);
+
+    /// Livro de 3 capítulos com sumário ("Capítulo 1" a "Capítulo 3").
+    Future<EpubBook> tocBook(WidgetTester tester) async => (await tester
+        .runAsync(() => readerTocBook(linesPerChapter: 20, css: kRigCss)))!;
+
+    Future<_Rig> open(
+      WidgetTester tester, {
+      Locale? locale,
+      bool toc = true,
+      bool atBlock = true,
+    }) async => _Rig.open(
+      tester,
+      lines: 20,
+      book: toc ? await tocBook(tester) : null,
+      faults: FaultPlan()..crashOn(1, times: 2),
+      locale: locale,
+      at: atBlock
+          ? DocumentPosition(1, 0, 0, href: readerChapterPath(1))
+          : null,
+    );
+
+    String label(WidgetTester tester) =>
+        tester.getSemantics(find.byType(GalleyPage)).label;
+
+    /// Os pixels RGB da área do leitor.
+    Future<List<int>> shot(_Rig r) async {
+      final b =
+          r.boundary.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      return (await r.tester.runAsync(() async {
+        final image = await b.toImage();
+        try {
+          final d = (await image.toByteData())!;
+          return [
+            for (var i = 0; i < d.lengthInBytes; i += 4) d.getUint32(i) >> 8,
+          ];
+        } finally {
+          image.dispose();
+        }
+      }))!;
+    }
+
+    testWidgets('pinta o bloco centrado e a semântica é um nó com título e '
+        'mensagem, no idioma do app', (tester) async {
+      final handle = tester.ensureSemantics();
+      final r = await open(tester, locale: const Locale('pt', 'BR'));
+      expect(r.shown, [block]);
+      expect(label(tester), 'Capítulo 2. $pt');
+      final node = tester.getSemantics(find.byType(GalleyPage));
+      expect(node.childrenCount, 0);
+      // O título no idioma do livro; a mensagem, no do app.
+      final locales = node.attributedLabel.attributes
+          .whereType<LocaleStringAttribute>();
+      expect(locales.single.range, const TextRange(start: 0, end: 12));
+
+      final px = await shot(r);
+      const w = _w ~/ 1;
+      const h = _h ~/ 1;
+      var (left, top, right, bottom) = (w, h, 0, 0);
+      for (var i = 0; i < px.length; i++) {
+        if (px[i] == 0xFFFFFF) continue;
+        final (x, y) = (i % w, i ~/ w);
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+      expect(right, greaterThan(left));
+      expect((left + right) / 2, closeTo(w / 2, 12));
+      expect((top + bottom) / 2, closeTo(h / 2, 12));
+      await r.close();
+      handle.dispose();
+    });
+
+    testWidgets('app sem Localizations: inglês, sem lançar', (tester) async {
+      final handle = tester.ensureSemantics();
+      final r = await open(tester);
+      expect(label(tester), 'Capítulo 2. $en');
+      expect(tester.takeException(), isNull);
+      await r.close();
+      handle.dispose();
+    });
+
+    testWidgets('sem título no sumário: só a mensagem', (tester) async {
+      final handle = tester.ensureSemantics();
+      final r = await open(tester, toc: false, locale: const Locale('pt'));
+      expect(label(tester), pt);
+      await r.close();
+      handle.dispose();
+    });
+
+    testWidgets('título pela entrada do sumário que aponta para o documento '
+        'de fallback do item', (tester) async {
+      final handle = tester.ensureSemantics();
+      const xhtml = 'media-type="application/xhtml+xml"';
+      final book = (await tester.runAsync(
+        () => EpubBook.fromBytes(
+          buildEpub({
+            readerStylePath: kRigCss,
+            for (final i in [0, 1, 2])
+              readerChapterPath(i): readerChapter(
+                '<p>${wordsForLines(20)}</p>',
+              ),
+            'OEBPS/ch1.foo': 'formato próprio',
+            'OEBPS/nav.xhtml': readerChapter(
+              '<nav epub:type="toc"><ol>'
+              '<li><a href="ch1.xhtml">Pelo fallback</a></li></ol></nav>',
+            ),
+            'OEBPS/content.opf': opf3(
+              manifest:
+                  '<item id="css" href="style.css" media-type="text/css"/>'
+                  '<item id="nav" href="nav.xhtml" properties="nav" $xhtml/>'
+                  '<item id="c0" href="ch0.xhtml" $xhtml/>'
+                  '<item id="foo" href="ch1.foo" '
+                  'media-type="application/x-foo" fallback="c1"/>'
+                  '<item id="c1" href="ch1.xhtml" $xhtml/>'
+                  '<item id="c2" href="ch2.xhtml" $xhtml/>',
+              spine:
+                  '<itemref idref="c0"/><itemref idref="foo"/>'
+                  '<itemref idref="c2"/>',
+            ),
+          }),
+        ),
+      ))!;
+      final r = await _Rig.open(
+        tester,
+        book: book,
+        faults: FaultPlan()..crashOn(1, times: 2),
+        locale: const Locale('pt'),
+        at: const DocumentPosition(1, 0, 0),
+      );
+      expect(r.shown, [block]);
+      expect(label(tester), 'Pelo fallback. $pt');
+      await r.close();
+      handle.dispose();
+    });
+
+    testWidgets('trocar o idioma do app refaz o texto pintado e o rótulo', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final r = await open(tester, locale: const Locale('en'));
+      final before = await shot(r);
+      r.locale = const Locale('pt');
+      await r.mount();
+      await tester.pump();
+      expect(label(tester), 'Capítulo 2. $pt');
+      final after = await shot(r);
+      expect(after, isNot(before));
+      // Controle: remontar com o mesmo idioma não muda nada.
+      await r.mount();
+      await tester.pump();
+      expect(await shot(r), after);
+      await r.close();
+      handle.dispose();
+    });
+
+    testWidgets('virar a página passa pelo bloco (1 → bloco → 3 → bloco)', (
+      tester,
+    ) async {
+      final r = await open(tester, atBlock: false);
+      expect(r.shown, [const PageKey(0, 0, 0)]);
+      await r.dragSlow(-0.6 * _w);
+      expect(r.shown, [block]);
+      // Gravado como vizinha, fora da tela, ou já na tela: tem tinta.
+      expect((await shot(r)).toSet().length, greaterThan(1));
+      await r.drain();
+      await r.dragSlow(-0.6 * _w);
+      expect(r.shown, [const PageKey(2, 0, 0)]);
+      await r.drain();
+      await r.dragSlow(0.6 * _w);
+      expect(r.shown, [block]);
+      await r.close();
+    });
+
+    testWidgets('tema escuro: o bloco sai nas cores do tema', (tester) async {
+      final r = await open(tester);
+      expect(await shot(r), contains(0x000000));
+      r.c.preferences = const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF101010,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      );
+      await r.drain();
+      final px = await shot(r);
+      expect(px.first, 0x101010);
+      expect(px, contains(0xEEEEEE));
+      expect(px, isNot(contains(0x000000)));
+      expect(px, isNot(contains(0xFFFFFF)));
+      await r.close();
+    });
+
+    testWidgets('virada por acessibilidade anuncia o bloco', (tester) async {
+      final handle = tester.ensureSemantics();
+      final said = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<Object?>(SystemChannels.accessibility, (
+            message,
+          ) async {
+            if (message is Map && message['type'] == 'announce') {
+              said.add((message['data'] as Map)['message'] as String);
+            }
+            return null;
+          });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockDecodedMessageHandler<Object?>(
+              SystemChannels.accessibility,
+              null,
+            ),
+      );
+      final r = await open(tester, atBlock: false, locale: const Locale('pt'));
+      final view = tester.getSemantics(find.byType(GalleyPagedView));
+      view.owner!.performAction(view.id, SemanticsAction.scrollLeft);
+      await r.until(() => r.h.currentPage == block);
+      await tester.pumpAndSettle();
+      expect(said, ['Capítulo 2. $pt']);
+      await r.close();
+      handle.dispose();
+    });
   });
 }

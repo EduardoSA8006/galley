@@ -48,6 +48,9 @@ import '../../../support/overlay_listeners.dart';
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 import '../../../support/spin_guard.dart';
+import '../../../support/work_clock.dart';
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const double _w = 448;
 const double _h = 624;
@@ -55,13 +58,15 @@ const double _h = 624;
 /// A vista em [size]. Com [padding], a área segura do `MediaQuery` (a
 /// barra de status de um app edge-to-edge; para trocá-la sem recriar a
 /// vista, passe sempre um, mesmo `EdgeInsets.zero`); com [safeArea], um
-/// `SafeArea` em volta da vista a consome.
+/// `SafeArea` em volta da vista a consome. [locale]: o idioma do app
+/// (`null`: app sem `Localizations`).
 Widget _host(
   ControllerHarness h, {
   List<PageOverlay> overlays = const [],
   Size size = const Size(_w, _h),
   EdgeInsets? padding,
   bool safeArea = false,
+  Locale? locale,
 }) {
   Widget view = GalleyScrollView(controller: h.controller, overlays: overlays);
   if (safeArea) view = SafeArea(child: view);
@@ -73,6 +78,13 @@ Widget _host(
             .copyWith(padding: padding, viewPadding: padding),
         child: inner,
       ),
+    );
+  }
+  if (locale != null) {
+    view = Localizations(
+      locale: locale,
+      delegates: const [DefaultWidgetsLocalizations.delegate],
+      child: view,
     );
   }
   return Directionality(
@@ -141,6 +153,7 @@ Future<EpubBook> _book(
 /// Abre [book] na vista de rolagem. Com [urgentOnly], só fatias urgentes
 /// (o ocioso não pagina o resto do livro); senão, até não haver trabalho.
 /// [atReady] roda no `ReaderReady` (só com [urgentOnly]), antes dos quadros.
+/// Com [faults], o worker falha pelo plano; [locale], ver [_host].
 Future<ControllerHarness> _open(
   WidgetTester tester,
   EpubBook book, {
@@ -151,9 +164,15 @@ Future<ControllerHarness> _open(
   EdgeInsets? padding,
   bool safeArea = false,
   Size size = const Size(_w, _h),
+  FaultPlan? faults,
+  Locale? locale,
 }) async {
   final h = ControllerHarness(
     layout: const GalleyLayout(mode: ReadingMode.scroll),
+    sourceFactory: faults == null
+        ? null
+        : (b, _, _) =>
+              FaultChapterSource.open(b, faults, ManualSupervisorClock()),
   )..settler = tester.pump;
   await tester.pumpWidget(
     _host(
@@ -162,6 +181,7 @@ Future<ControllerHarness> _open(
       padding: padding,
       safeArea: safeArea,
       size: size,
+      locale: locale,
     ),
   );
   if (urgentOnly) {
@@ -405,9 +425,13 @@ final class _LongRig {
       () => readerBook(chapters: 3, body: body),
     ))!;
     addTearDown(() => tester.runAsync(book.close));
-    final controller = GalleyController()
+    // O orçamento em trabalho: em que quadro uma troca de fonte ou um
+    // capítulo fica pronto não depende da carga da máquina.
+    final controller = workClockController()
       ..layout = const GalleyLayout(mode: ReadingMode.scroll);
     final r = _LongRig._(tester, controller, spin, placeholders);
+    // Também se o teste falhar antes do [close].
+    addTearDown(r.close);
     await tester.pumpWidget(r.widget);
     unawaited(controller.open(book));
     for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
@@ -519,7 +543,12 @@ final class _LongRig {
     }
   }
 
+  bool _closed = false;
+
+  /// Desmonta o leitor e descarta o controller (uma vez só).
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     await tester.pump(const Duration(seconds: 1));
@@ -3245,9 +3274,10 @@ void main() {
         () => readerBook(chapters: 4, body: body),
       ))!;
       addTearDown(() => tester.runAsync(book.close));
-      final controller = GalleyController()
+      final controller = workClockController()
         ..layout = const GalleyLayout(mode: ReadingMode.scroll);
       final r = _LongRig._(tester, controller, true, true);
+      addTearDown(r.close);
       await tester.pumpWidget(r.widget);
       unawaited(controller.open(book));
       for (var i = 0; i < 800 && controller.value.status is! ReaderReady; i++) {
@@ -3570,6 +3600,380 @@ void main() {
         reason: 'no fim, tudo com tinta no tema novo',
       );
       await r.close();
+    });
+  });
+
+  // O capítulo que o worker não consegue entregar é uma faixa da altura da
+  // tela com o bloco de aviso.
+  group('capítulo indisponível', () {
+    const pt = 'Não foi possível abrir este capítulo.';
+    const en = 'This chapter could not be opened.';
+
+    RenderGalleyScrollSliver sliver(WidgetTester tester) =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+    /// O começo do capítulo [spine] na rolagem.
+    double startOf(WidgetTester tester, int spine) =>
+        sliver(tester).strips!.model.offsetOf(spine);
+
+    Future<EpubBook> tocBook(WidgetTester tester, {int lines = 100}) async =>
+        (await tester.runAsync(
+          () => readerTocBook(linesPerChapter: lines, css: kRigCss),
+        ))!;
+
+    DocumentPosition at(int spine, [int node = 0, int offset = 0]) =>
+        DocumentPosition(spine, node, offset, href: readerChapterPath(spine));
+
+    /// Os rótulos dos nós de semântica da vista.
+    List<String> labels(WidgetTester tester) {
+      final out = <String>[];
+      void visit(SemanticsNode n) {
+        if (n.label.isNotEmpty) out.add(n.label);
+        n.visitChildren((c) {
+          visit(c);
+          return true;
+        });
+      }
+
+      visit(tester.getSemantics(find.byType(GalleyScrollView)));
+      return out;
+    }
+
+    testWidgets('1 faixa exata com o bloco, sem esqueleto', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      final s = sliver(tester);
+      final model = s.strips!.model;
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(model.isExact(1), isTrue);
+      expect(model.extentOf(1), _h);
+      expect(s.strips!.countOf(1), 1);
+      // Controle: os vizinhos têm várias faixas.
+      expect(s.strips!.countOf(0), greaterThan(1));
+      expect(s.debugStripPaint, {block: StripPaint.ink});
+      expect(s.debugUncoveredPaint, isNull);
+      // As duas bordas do bloco na tela: tudo com tinta.
+      for (final px in [startOf(tester, 1) - 200, startOf(tester, 1) + 200]) {
+        await _jump(tester, h, px);
+        expect(s.debugStripPaint.length, greaterThan(1), reason: 'em $px');
+        expect(s.debugStripPaint[block], StripPaint.ink);
+        expect(s.debugStripPaint.values.toSet(), {StripPaint.ink});
+        expect(s.debugUncoveredPaint, isNull, reason: 'em $px');
+      }
+      await _close(tester, h);
+    });
+
+    testWidgets('estimativa → bloco acima do topo: nada pula na tela', (
+      tester,
+    ) async {
+      final book = await tocBook(tester);
+      final plan = FaultPlan();
+      final p0 = await _open(tester, book);
+      final p = _paginator(p0);
+      final target = p.positionOf(p.index.firstPageOfChapter(2) + 1);
+      await _close(tester, p0);
+
+      final h = await _open(
+        tester,
+        book,
+        at: at(2, target.node, target.offset + 5),
+        faults: plan,
+        urgentOnly: true,
+        atReady: (h) {
+          // O capítulo 1 ainda não foi pedido: as próximas duas vezes caem.
+          expect(_paginator(h).index.pageCountOf(1), 0);
+          plan.crashOn(1, times: 2);
+        },
+      );
+      final s = sliver(tester);
+
+      /// O topo, na tela, da linha em que o livro abriu.
+      double lineY() {
+        final pos = at(2, target.node, target.offset + 5);
+        for (final (key, rect) in s.visibleRects) {
+          if (key.spine != 2) continue;
+          final line = _lineOf(_content(h, key), pos);
+          if (line != null) return rect.top + line.top;
+        }
+        fail('a linha saiu da tela');
+      }
+
+      final model = s.strips!.model;
+      expect(model.isExact(1), isFalse, reason: 'capítulo 1 estimado');
+      expect(model.extentOf(1), greaterThan(2 * _h));
+      final y = lineY();
+      final before = _position(tester).pixels;
+      for (var i = 0; i < 200 && !model.isExact(1); i++) {
+        await h.driver.pump();
+        await tester.pump();
+        expect(lineY(), moreOrLessEquals(y, epsilon: 1e-6), reason: '$i');
+      }
+      await _frames(tester, h);
+      expect(model.extentOf(1), _h);
+      expect(_content(h, PageKey(2, 0, _gen(h))).unavailable, isFalse);
+      expect(lineY(), moreOrLessEquals(y, epsilon: 1e-6));
+      // Controle: a extensão acima mudou e o deslocamento a acompanhou.
+      expect(_position(tester).pixels, isNot(moreOrLessEquals(before)));
+      expect(h.settles, isEmpty);
+      await _close(tester, h);
+    });
+
+    testWidgets('rolagem que para no bloco: 1 PositionSettled', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      await _jump(tester, h, startOf(tester, 1) + 100);
+      await _rest(tester, h);
+      expect(h.settles, hasLength(1));
+      expect(h.settles.single.origin, PageChangeOrigin.gesture);
+      expect(h.settles.single.position, at(1));
+      expect(h.state.position, at(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('semântica da faixa: título e mensagem, no idioma do app', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1),
+        faults: FaultPlan()..crashOn(1, times: 2),
+        locale: const Locale('pt', 'BR'),
+      );
+      expect(labels(tester), ['Capítulo 2. $pt']);
+      // Trocar o idioma do app refaz o rótulo.
+      await tester.pumpWidget(_host(h, locale: const Locale('en')));
+      await tester.pump();
+      expect(labels(tester), ['Capítulo 2. $en']);
+      // O vizinho segue com o texto dele.
+      await _jump(tester, h, startOf(tester, 1) + 200);
+      expect(labels(tester), hasLength(2));
+      expect(labels(tester).first, 'Capítulo 2. $en');
+      expect(labels(tester).last, isNot(contains(en)));
+      await _close(tester, h);
+      handle.dispose();
+    });
+
+    testWidgets('semântica sem Localizations e sem sumário: só a mensagem em '
+        'inglês', (tester) async {
+      final handle = tester.ensureSemantics();
+      final h = await _open(
+        tester,
+        await _book(tester),
+        at: at(1),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      expect(labels(tester), [en]);
+      await _close(tester, h);
+      handle.dispose();
+    });
+
+    testWidgets('lugar salvo no capítulo: abrir e rolar dentro do bloco o '
+        'mantêm; sair e voltar dá o começo', (tester) async {
+      final h = await _open(
+        tester,
+        await tocBook(tester),
+        at: at(1, 5, 3),
+        faults: FaultPlan()..crashOn(1, times: 2),
+      );
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles, isEmpty);
+      final top = startOf(tester, 1);
+      for (final dy in [40.0, 300.0, 10.0]) {
+        await _jump(tester, h, top + dy);
+        await _rest(tester, h);
+        expect(h.currentPage!.spine, 1);
+        expect(h.state.resumePosition, at(1, 5, 3), reason: 'rolado $dy');
+      }
+      await _jump(tester, h, startOf(tester, 2) + 100);
+      await _rest(tester, h);
+      expect(h.state.resumePosition!.spineIndex, 2);
+      await _jump(tester, h, startOf(tester, 1) + 100);
+      await _rest(tester, h);
+      expect(h.state.resumePosition, at(1));
+      expect(h.settles.last.position, at(1));
+      await _close(tester, h);
+    });
+
+    testWidgets('capítulo de várias faixas que cai depois de paginado: a '
+        'posição acompanha a rolagem, faixa a faixa', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      final p = _paginator(h);
+      final count = p.index.pageCountOf(1);
+      expect(count, greaterThan(3));
+      final first = p.index.firstPageOfChapter(1);
+      expect(p.pageIfReady(first), isNull, reason: 'fora da memória');
+      plan.crashOn(1, times: 2);
+      final top = startOf(tester, 1);
+      final seen = <DocumentPosition>[];
+      for (var l = 0; l < count; l++) {
+        await _jump(tester, h, top + l * _h + 20);
+        await _rest(tester, h);
+        final key = PageKey(1, l, _gen(h));
+        expect(h.currentPage, key);
+        expect(_content(h, key).unavailableSpine, 1, reason: 'faixa $l');
+        final start = p.positionOf(first + l);
+        expect(
+          h.state.resumePosition,
+          at(1, start.node, start.offset),
+          reason: 'faixa $l',
+        );
+        seen.add(h.state.resumePosition!);
+      }
+      // Controle: são posições diferentes; e a de volta também acompanha.
+      expect(seen.toSet(), hasLength(count));
+      await _jump(tester, h, top + _h + 20);
+      await _rest(tester, h);
+      expect(h.state.resumePosition, seen[1]);
+      await _close(tester, h);
+    });
+
+    testWidgets('goTo para um lugar do capítulo que caiu depois de paginado: '
+        'a posição e o repouso são o alvo', (tester) async {
+      final book = (await tester.runAsync(
+        () => readerTocBook(chapters: 8, linesPerChapter: 200, css: kRigCss),
+      ))!;
+      final plan = FaultPlan();
+      final h = await _open(tester, book, at: at(7), faults: plan);
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(at(1, 5, 3)));
+      await _rest(tester, h);
+      final block = PageKey(1, 0, _gen(h));
+      expect(_content(h, block).unavailableSpine, 1);
+      expect(h.currentPage, block);
+      expect(h.state.resumePosition, at(1, 5, 3));
+      expect(h.settles.map((e) => e.position), [at(1, 5, 3)]);
+      // A faixa de cima, a menos de 1e-9 px da tela, não está na vista (nem
+      // na semântica dela).
+      expect(sliver(tester).visibleStrips, [block]);
+      await _close(tester, h);
+    });
+  });
+
+  // O salto põe o topo da faixa no topo da área descoberta, mas a conta em
+  // ponto flutuante pode parar uma fração ínfima antes dele.
+  group('salto ao começo do capítulo: arredondamento da borda', () {
+    RenderGalleyScrollSliver sliver(WidgetTester tester) =>
+        tester.allRenderObjects.whereType<RenderGalleyScrollSliver>().single;
+
+    DocumentPosition at(int spine) =>
+        DocumentPosition(spine, 0, 0, href: readerChapterPath(spine));
+
+    testWidgets('abrir no começo de um capítulo, com recuo: a posição fica '
+        'nele', (tester) async {
+      final book = await _book(tester, chapters: 8);
+      for (final bar in [0.0, 20.0, 24.3, 38.095, 47.6]) {
+        final h = await _open(
+          tester,
+          book,
+          at: at(5),
+          padding: EdgeInsets.only(top: bar),
+        );
+        expect(h.state.resumePosition, at(5), reason: 'recuo $bar');
+        expect(h.currentPage, PageKey(5, 0, _gen(h)), reason: 'recuo $bar');
+        expect(h.settles, isEmpty, reason: 'recuo $bar');
+        await _close(tester, h);
+      }
+    });
+
+    testWidgets('rolar de verdade até a faixa anterior muda a posição', (
+      tester,
+    ) async {
+      final book = await _book(tester, chapters: 8);
+      for (final bar in [0.0, 38.095]) {
+        final h = await _open(
+          tester,
+          book,
+          at: at(5),
+          padding: EdgeInsets.only(top: bar),
+        );
+        final start = sliver(tester).strips!.model.offsetOf(5) - bar;
+        for (final back in [0.5, 1.0, 40.0]) {
+          await _jump(tester, h, start - back);
+          await _rest(tester, h);
+          final reason = 'recuo $bar, $back px acima';
+          expect(h.currentPage!.spine, 4, reason: reason);
+          expect(h.state.resumePosition!.spineIndex, 4, reason: reason);
+          expect(h.settles.last.position.spineIndex, 4, reason: reason);
+        }
+        await _jump(tester, h, start);
+        await _rest(tester, h);
+        expect(h.currentPage!.spine, 5);
+        expect(h.state.resumePosition!.spineIndex, 5);
+        await _close(tester, h);
+      }
+    });
+
+    testWidgets('capítulo de cima ainda estimado fica exato: o do topo não '
+        'pula', (tester) async {
+      // Alturas com fração antes do capítulo 3; o 2 é longo: as fatias
+      // urgentes não o terminam antes do salto.
+      final book = await _book(
+        tester,
+        chapters: 4,
+        body: (i) => i == 2
+            ? '<p>${wordsForLines(4000)}</p>'
+            : '<p>${wordsForLines(50)}</p>'
+                  '<p style="margin-top: 7.3px">${wordsForLines(50)}</p>',
+      );
+
+      /// Salta ao capítulo 3 com o recuo [bar]; devolve onde ele começava na
+      /// rolagem no pouso, com o 2 ainda estimado.
+      Future<double> land(double bar) async {
+        final h = await _open(
+          tester,
+          book,
+          urgentOnly: true,
+          padding: EdgeInsets.only(top: bar),
+        );
+        final index = _paginator(h).index;
+        var done = false;
+        final f = h.controller.goTo(at(3)).whenComplete(() => done = true);
+        final key = PageKey(3, 0, _gen(h));
+        for (var i = 0; i < 400 && !(done && _geometry(h)[key] != null); i++) {
+          await tester.pump();
+          await h.driver.urgentUpTo(1);
+        }
+        await f;
+        await tester.pump();
+        expect(index.isComplete(2), isFalse, reason: 'capítulo 2 estimado');
+        final start = sliver(tester).strips!.model.offsetOf(3);
+        expect(_geometry(h)[key]!.top, closeTo(bar, 0.5));
+
+        await _frames(tester, h);
+        expect(index.isComplete(2), isTrue);
+        // Controle: a altura acima mudou.
+        expect(
+          (sliver(tester).strips!.model.offsetOf(3) - start).abs(),
+          greaterThan(1),
+        );
+        expect(_geometry(h)[key]?.top, closeTo(bar, 0.5), reason: '$bar');
+        expect(h.state.resumePosition, at(3), reason: 'recuo $bar');
+        await _close(tester, h);
+        return start;
+      }
+
+      final start = await land(24);
+      // Os recuos em que a conta para antes do começo do capítulo.
+      final short = [
+        for (var bar = 20.0; bar < 80; bar += 0.137)
+          if ((start - bar) + bar < start) bar,
+      ];
+      expect(short, isNotEmpty, reason: 'controle: há arredondamento');
+      await land(short.first);
     });
   });
 }

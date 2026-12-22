@@ -15,6 +15,7 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 
 import '../../../support/layout_fixture.dart' show wordsForLines;
 import '../../../support/scheduler_rig.dart';
+import '../../../support/worker_faults.dart';
 
 void main() {
   late Rig rig;
@@ -381,13 +382,16 @@ void main() {
     },
   );
 
-  test('worker que morre duas vezes: a falha fatal chega ao onFatal e o '
+  test('worker que esgota o orçamento: a falha fatal chega ao onFatal e o '
       'agendamento termina', () async {
     rig = await Rig.open(lines: 20);
+    // Queda durante o pedido: repetido, não fatal.
     rig.inner.crashForTest(duringRequest: true);
     rig.scheduler.focus(const DocumentPosition(0, 0, 0));
     await rig.driver.pump();
-    rig.inner.crashForTest(duringRequest: true);
+    await spendBlamelessBudget(rig.inner, pumpEventQueue);
+    expect(rig.fatal, isEmpty);
+    crashBlamelessNext(rig.inner);
     await rig.driver.drain();
     expect(rig.fatal, hasLength(1));
     expect(rig.fatal.single.fatal, isTrue);

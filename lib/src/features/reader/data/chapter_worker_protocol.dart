@@ -20,6 +20,27 @@ sealed class WorkerRequest {
   const WorkerRequest();
 }
 
+/// O capítulo (item do spine) de [request]; `null` nos pedidos sem
+/// capítulo (`Restyle`, `ImageSizes`, `Resource`, `Digest`, `Flush`). Dá o
+/// prazo do vigia e a quem se atribui uma queda durante o pedido.
+int? requestSpine(WorkerRequest request) => switch (request) {
+  ChapterRequest(:final spine) ||
+  ReadingRequest(:final spine) ||
+  NoteFragmentRequest(:final spine) ||
+  SummaryRequest(:final spine) ||
+  ColorsRequest(:final spine) ||
+  StatsRequest(:final spine) ||
+  LanguagesRequest(:final spine) ||
+  NodeOfIdRequest(:final spine) ||
+  SearchRequest(:final spine) ||
+  QuoteRequest(:final spine) => spine,
+  RestyleRequest() ||
+  ImageSizesRequest() ||
+  ResourceRequest() ||
+  DigestRequest() ||
+  FlushRequest() => null,
+};
+
 /// `chapter`: o capítulo [spine] com a época [epoch] (dada pelo raiz, que
 /// numera as épocas de todas as encarnações do worker).
 final class ChapterRequest extends WorkerRequest {

@@ -1303,6 +1303,13 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 (não versionados; cada item aqui se explica sozinho). `textFailures` e o
 `runner_test` continuam como propostas da 7a: o spec da 7b não os pede.
 
+**Segmentação em frases (0.2.4)**
+- **Numeração composta:** `１．２．はじめに` ainda quebra depois de `１．２．`;
+  a regra do `．` entre dígitos só vale para dígitos puros.
+- **`no.` em inglês:** `"No." He left.` sai numa frase só, porque `no.` está
+  entre as abreviações (já era assim). O conserto seria exigir um dígito
+  depois.
+
 **Decisões e escopo**
 - **[U 2026-12-03] Partida na palavra e cores no `ReaderTheme`:** a primeira
   frase de `sentencesFrom` começa no início da palavra da posição (em CJK, no
@@ -2329,6 +2336,18 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   `performance`) e no harness; não há aparelho, e o emulador não representa
   o custo de shaping nem de raster. Medir o `fluidez/fling` num aparelho
   quando houver um.
+- **Capítulo seguinte urgente parado no arremesso** (defeito do
+  `LayoutScheduler`, achado ao estabilizar o job `timing`; decidido para a
+  0.2.5, em tarefa própria e com teste): na fase 3 de `_urgent`, um foco novo durante o `await
+  retarget` (na rolagem, o relatório de todo quadro refoca) impede
+  `_stepReady = true`, e a fase 4 é pulada enquanto o livro está incompleto.
+  O capítulo seguinte urgente chega 5 a 10 quadros depois. Conserto pequeno:
+  aceitar o resultado se o alvo novo está na mesma página (num experimento, a
+  1ª faixa saiu em q8 em vez de q18 a 5.000 px/s, e em q8 em vez de q13 a
+  8.000 px/s). Antes, separar foco de repaginação: `invalidatePages` usa o
+  mesmo contador (`_generation`), e um "pronto" velho poderia valer depois
+  de trocar a fonte. Até lá, o caso "borda 8000" do harness tem só 2 quadros
+  de folga (q13, com a borda em q15).
 - **Preempção do worker** (limite conhecido): o worker é serial, sem
   preempção; um job longo de busca ou de estatística em andamento continua
   atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
@@ -2499,6 +2518,97 @@ capítulos até ~15.000 palavras).
 reinício quando a regra r7 dispara) é projeto próprio na 0.3.0, com spec. O
 PR 6 da 0.2.4 sai sem faixas parciais (Tasks 6.3/6.4 puladas); a meta de
 fronteira vale para capítulos até ~15.000 palavras.
+
+## Worker resiliente (0.2.4)
+
+- **Vigia por tiques (abordagem B da spec do worker resiliente), para a
+  0.3.0:** o worker mandaria um tique a cada ~50 ms pelo `SendPort`, e a
+  supervisão mataria só quem para de dar sinal, sem prazo fixo por pedido.
+  Distingue laço infinito de trabalho lento, mas custa mensagens e mexe no
+  laço do worker. A 0.2.4 usa o prazo por pedido (15 s + 4 s/MiB, teto de
+  90 s, ×4 em depuração; `lib/src/features/reader/data/worker_watchdog.dart`).
+  Retomar só se o `wide` num aparelho lento mostrar falso positivo do prazo
+  (`reader.workerTimedOut` num capítulo que termina).
+- **A recriação do worker não tem prazo:** o vigia só cobre pedidos. Se o
+  spawn trava (por exemplo, a reabertura do livro em laço no isolate), a
+  supervisão fica em `restarting` para sempre: a fila e os pedidos novos
+  nunca completam, sem erro. O problema é anterior ao worker resiliente (a
+  spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
+  próprio que conte como queda sem culpado. Retomar se aparecer um livro
+  cuja reabertura trava.
+- **Recurso que sempre derruba o worker não é isolado:** um `Resource` ou
+  `ImageSizes` (pedidos sem capítulo) que sempre derruba o worker, ou que
+  estoura o prazo de 15 s, é queda sem culpado. Cada tentativa gasta o
+  orçamento da sessão (4, com espera), e a 5ª encerra o leitor, em vez de
+  isolar o recurso como se faz com o capítulo. A spec aceita esse limite.
+  Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
+  vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
+  aparecer uma imagem ou fonte que derrube o worker.
+- **Tetos de conteúdo do worker (A4), calibração no `wide`:** em 2026-12-21,
+  `cd benchmark && dart run tool/content_limits.dart` mediu os 300 livros
+  (4.064 itens do spine). Maior tamanho declarado: 693.439 bytes; maior
+  árvore: 42.885 nós; maior tempo de capítulo no `ChapterWorkerCore`:
+  228 ms (1,3% do prazo do vigia). Os três máximos são do mesmo capítulo
+  (pg71280, item 88). Nenhum item passou dos tetos (64 MiB e 4.000.000), e
+  o maior ×8 cabe nos dois (5,5 MB e 343.080 nós). O corpus é só de texto
+  do Project Gutenberg: refazer a conta se entrar no corpus um livro com
+  capítulo gigante (dicionário, código em um arquivo só).
+- **Vigia pausado fora de `resumed` (A5):** o `GalleyController` pausa o
+  vigia em todo estado fora de `resumed`, `inactive` incluído (a regra da
+  spec). No desktop e na web, `inactive` é só a janela sem foco: um worker
+  travado com a janela visível e sem foco só é derrubado depois que ela
+  volta ao foco. Uma recriação já em curso quando o app sai não é
+  interrompida (o isolate termina de nascer em segundo plano); só as
+  seguintes esperam a volta. Sem `WidgetsBinding` iniciado (controller fora
+  de um app Flutter), o vigia nunca pausa. Retomar se um app de desktop
+  reclamar de worker travado com a janela sem foco.
+- **Capítulo indisponível na API (0.3.0):** a 0.2.4 não tem API pública
+  para o capítulo indisponível; o app só o percebe pelos diagnósticos
+  (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
+  aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
+  o evento `ChapterUnavailable { spineIndex, GalleyException error }`, o
+  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco)
+  e o `SearchSummary.chaptersSkipped` (a busca avisa quantos capítulos
+  pulou). Junto, o vigia por tiques acima.
+- **Falta de memória segue derrubando o app:** o worker resiliente cobre
+  travamento e queda do isolate; um capítulo que esgota a memória do
+  processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os
+  tetos do `ZipLimits` (64 MiB / 4.000.000 de nós) reduzem o risco, mas não
+  o eliminam.
+
+- **Topo dentro da estimativa de um capítulo que acaba menor:** na rolagem,
+  se o topo da tela está dentro da área estimada de um capítulo e a altura
+  real é menor que o deslocamento ali dentro, a tela cai no capítulo
+  seguinte. A correção de extensão só conta os capítulos antes da âncora, e
+  aqui quem encolhe é a própria âncora. Visto com um capítulo que vira aviso
+  (8 capítulos: topo 1400 px dentro do 5º, estimado em 2496 px, que passou a
+  624 px; a tela ficou no 6º, 776 px depois do começo, sem mostrar o aviso;
+  posição informada (6,8,1950)). Pela leitura do código, vale também para
+  capítulo normal com estimativa maior que a altura real (não sondado). O
+  conserto é pequeno (na troca da âncora, se o topo passar do novo fim,
+  corrigir para dentro dela), mas exige decidir onde pousar: começo, fim ou
+  proporção. Tarefa própria.
+- **Texto do aviso com tamanho fixo:** título em 20 px e mensagem em 16 px;
+  não seguem a escala de texto do sistema nem o tamanho de fonte das
+  preferências. O leitor não aplica a escala do sistema em lugar nenhum:
+  decidir as duas coisas juntas, para o leitor inteiro.
+- **Aviso depois de falha passageira:** um capítulo que falha ao abrir por
+  causa passageira fica com o aviso de 1 página até a próxima repaginação,
+  que pede o capítulo de novo.
+- **Fontes ou imagens ilegíveis seguem com 0 páginas:** o capítulo cujo
+  documento abre, mas cujas fontes ou imagens não podem ser lidas, sai com
+  `layout.chapterUnavailable` e 0 páginas, sem aviso. Só a falha do
+  documento vira aviso.
+- **Destino do arremesso primeiro (PR 7 da fluidez), segurado:** o arremesso
+  monta antes as faixas do lugar em que vai parar e pula as que passam
+  voando, que ficam só com o esqueleto. Pronto e revisado na branch
+  `perf/destino-arremesso` (3c8f34b1), fora da `main`. No capítulo longo a
+  8.000 px/s, contra a `main` da época (medianas, desktop): faixas montadas
+  8 → 5 e tempo das fatias 10,26 → 6,04 ms, mas 0 → 6 faixas nunca pintadas,
+  0 → 58 quadros com faixa vazia (vazio de até 720 px) e o tempo de processo
+  igual (1.780 → 1.800 ms). No desktop, troca texto visível por trabalho que
+  não fazia falta. Retomar só com medida num Android fraco, onde montar as
+  faixas pode ser o gargalo; se não ganhar lá, descartar a branch.
 
 ## Eventos novos do leitor (0.3.0)
 

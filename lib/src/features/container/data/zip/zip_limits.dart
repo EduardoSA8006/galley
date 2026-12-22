@@ -9,6 +9,8 @@ final class ZipLimits {
     this.maxEntrySize = 512 * 1024 * 1024,
     this.maxCompressionRatio = 1000,
     this.ratioCheckThreshold = 1024 * 1024,
+    this.maxContentDocumentSize = 64 * 1024 * 1024,
+    this.maxDocumentNodes = 4000000,
   });
 
   /// The maximum number of entries in the central directory.
@@ -22,4 +24,19 @@ final class ZipLimits {
 
   /// The uncompressed size, in bytes, from which the ratio is checked.
   final int ratioCheckThreshold;
+
+  /// The maximum declared uncompressed size, in bytes, of a content document
+  /// (an XHTML chapter) read by the reader.
+  ///
+  /// A larger chapter is not read: it fails with
+  /// `ArchiveLimitExceededException` and is shown as unavailable, while the
+  /// rest of the book keeps working.
+  final int maxContentDocumentSize;
+
+  /// The maximum number of nodes (elements, text and others) in the tree
+  /// of one content document.
+  ///
+  /// A chapter with more nodes fails with `ArchiveLimitExceededException`
+  /// and is shown as unavailable, while the rest of the book keeps working.
+  final int maxDocumentNodes;
 }

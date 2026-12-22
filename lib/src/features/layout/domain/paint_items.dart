@@ -327,6 +327,7 @@ final class PageContent {
     required this.start,
     List<ParagraphSource?> sources = const [],
     this.styleEpoch = 0,
+    this.unavailableSpine,
   }) : paragraphs = List.unmodifiable(paragraphs),
        sources = sources.isEmpty ? const [] : List.unmodifiable(sources),
        items = List.unmodifiable(items),
@@ -363,6 +364,20 @@ final class PageContent {
 
   /// Onde a página começa no documento.
   final DocumentPosition start;
+
+  /// Item do spine que não pôde ser aberto, se esta é uma página sintética
+  /// do bloco de aviso dele (sem itens, parágrafos nem posições); `null` nas
+  /// páginas comuns, vazias inclusive.
+  ///
+  /// Um capítulo que nunca abriu tem uma só, no início dele. Um que já
+  /// estava paginado e deixou de abrir mantém a contagem: cada página dele
+  /// fora da memória sai assim, com o próprio [start].
+  @internal
+  final int? unavailableSpine;
+
+  /// Página sintética de um capítulo indisponível ([unavailableSpine]).
+  @internal
+  bool get unavailable => unavailableSpine != null;
 }
 
 /// O trecho [s] aparece dentro do recorte de [page]: `page.positions` traz

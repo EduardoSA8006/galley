@@ -988,12 +988,8 @@ final class PageStore {
 
   /// O contexto das gravações fora da tela: a mesma busca de imagem da
   /// página na tela (`pageImageLookup`).
-  PagePaintContext get _recordingContext => _recordContext ??= PagePaintContext(
-    fallbackBackground: _paintContext.fallbackBackground,
-    fallbackText: _paintContext.fallbackText,
-    imageOf: pageImageLookup(_images, _dpr, _paintContext.imageOf),
-    onItemError: _paintContext.onItemError,
-  );
+  PagePaintContext get _recordingContext => _recordContext ??= _paintContext
+      .copyWith(imageOf: pageImageLookup(_images, _dpr, _paintContext.imageOf));
 
   // ---------------------------------------------------------- épocas
 

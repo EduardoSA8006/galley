@@ -13,8 +13,10 @@ import 'dart:async';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/reader/data/chapter_supervisor.dart';
 import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
+import 'package:galley/src/features/reader/data/worker_watchdog.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
+import 'package:meta/meta.dart';
 
 /// Fonte de capítulos no isolate atual (testes).
 ///
@@ -29,13 +31,24 @@ final class InProcessChapterSource extends SupervisedChapterSource {
     required super.spineLength,
     required super.preferences,
     required super.environment,
+    required super.chapterBytes,
+    required super.clock,
+    required super.deadlines,
+    required super.debugBuild,
+    required super.respawnWaits,
   });
 
-  /// Abre a fonte sobre [book] com [preferences] e [environment].
+  /// Abre a fonte sobre [book] com [preferences] e [environment]. O
+  /// relógio, os prazos e o modo de depuração do vigia ([clock],
+  /// [deadlines], [debugBuild]) só mudam nos testes.
   static Future<InProcessChapterSource> start(
     EpubBook book, {
     required ReaderPreferences preferences,
     required StyleEnvironment environment,
+    @visibleForTesting SupervisorClock clock = const SystemSupervisorClock(),
+    @visibleForTesting WatchdogDeadlines deadlines = const WatchdogDeadlines(),
+    @visibleForTesting bool? debugBuild,
+    @visibleForTesting List<Duration> respawnWaits = kRespawnWaits,
   }) async {
     Future<WorkerChannel> spawn(
       ReaderPreferences p,
@@ -50,6 +63,11 @@ final class InProcessChapterSource extends SupervisedChapterSource {
       spineLength: book.spine.items.length,
       preferences: preferences,
       environment: environment,
+      chapterBytes: spineContentSizes(book),
+      clock: clock,
+      deadlines: deadlines,
+      debugBuild: debugBuild,
+      respawnWaits: respawnWaits,
     );
   }
 }
@@ -70,6 +88,7 @@ final class _InProcessChannel implements WorkerChannel {
   Future<WorkerReply> execute(
     WorkerRequest request, {
     bool crash = false,
+    bool hang = false,
   }) async {
     if (_dead || _closed) throw const WorkerDied();
     if (crash) {
@@ -78,6 +97,9 @@ final class _InProcessChannel implements WorkerChannel {
       _die();
       throw const WorkerDied();
     }
+    // Travado: nunca responde (o `kill` abandona este `Future`). Um laço
+    // síncrono aqui travaria o isolate atual.
+    if (hang) return Completer<WorkerReply>().future;
     final reply = await _core.execute(request);
     if (_dead || _closed) throw const WorkerDied();
     return reply;
@@ -85,6 +107,15 @@ final class _InProcessChannel implements WorkerChannel {
 
   @override
   void crash() => _die();
+
+  @override
+  void kill() {
+    // Morta sem aviso: o `Future` do pedido em execução é abandonado (o
+    // núcleo pode seguir até o fim, mas a resposta não sai daqui).
+    if (_dead || _closed) return;
+    _dead = true;
+    unawaited(_core.close().catchError((Object _) {}));
+  }
 
   @override
   Future<void> close() async {

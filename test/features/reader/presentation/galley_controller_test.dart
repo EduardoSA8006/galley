@@ -5,6 +5,7 @@
 // `FakeClock`, `InProcessChapterSource`).
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
@@ -15,6 +16,7 @@ import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/fake_text_measurer.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
+import 'package:galley/src/features/reader/data/chapter_worker_protocol.dart';
 import 'package:galley/src/features/reader/data/in_process_chapter_source.dart';
 import 'package:galley/src/features/reader/domain/chapter_source.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
@@ -30,6 +32,9 @@ import '../../../support/controller_harness.dart';
 import '../../../support/memory_probe.dart' show TrackingMeasurer;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
+import '../../../support/worker_faults.dart';
+import '../data/support/fault_worker.dart';
+import '../data/support/manual_supervisor_clock.dart';
 
 const ReaderTheme _dark = ReaderTheme(
   background: 0xFF000000,
@@ -153,7 +158,8 @@ void main() {
       expect((status as ReaderFailed).error, same(error));
     });
 
-    test('worker que cai duas vezes → ReaderFailed e 1 workerFailed', () async {
+    test('worker que cai até esgotar o orçamento → ReaderFailed e 1 '
+        'workerFailed', () async {
       final book = await _book(chapters: 6);
       final h = _harness();
       await h.openReady(book);
@@ -164,8 +170,11 @@ void main() {
         h.diagnostics(DiagnosticCodes.readerWorkerRestarted),
         hasLength(1),
       );
-      inner.crashForTest();
-      await h.settle();
+      // Uma queda só não derruba o leitor (antes da A2, a 2ª derrubava).
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      // A 1ª já foi: faltam as 4 restantes do orçamento (todas ociosas).
+      expect(await crashUntilFailed(inner, h.settle), kSessionDeathBudget);
       await h.drain();
       final status = h.state.status;
       expect(status, isA<ReaderFailed>());
@@ -905,6 +914,375 @@ void main() {
     });
   });
 
+  group('capítulo envenenado (worker resiliente)', () {
+    late FaultChapterSource fault;
+
+    ControllerHarness faultHarness(FaultPlan plan) {
+      final h = ControllerHarness(
+        sourceFactory: (b, _, _) async => fault = await FaultChapterSource.open(
+          b,
+          plan,
+          ManualSupervisorClock(),
+        ),
+      );
+      addTearDown(h.close);
+      return h;
+    }
+
+    test('capítulo que cai 2×: leitor segue ReaderReady, '
+        'layout.chapterUnavailable, e o resto do livro abre', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      await h.openReady(book);
+      await h.drain();
+      expect(fault.debugPoisoned, {1});
+      expect(h.state.status, isA<ReaderReady>());
+      expect(
+        h
+            .diagnostics(DiagnosticCodes.layoutChapterUnavailable)
+            .map((d) => d.location),
+        contains('spine[1]'),
+      );
+      expect(h.diagnostics(DiagnosticCodes.readerWorkerFailed), isEmpty);
+      await h.run(
+        () => h.controller.goTo(
+          DocumentPosition(2, 0, 0, href: readerChapterPath(2)),
+        ),
+      );
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.currentPage!.spine, 2);
+    });
+
+    // Guarda (Review Focus 1): o paginador já converte a falha do
+    // envenenado em `layout.chapterUnavailable`, sem chegar ao
+    // `_handleChangeError`. Relógio falso (`tester.pump`): o recuo de uma
+    // eventual nova tentativa (100 ms, 200 ms…) passa sem tempo de parede.
+    testWidgets('troca de preferências com capítulo envenenado: sem '
+        'ReaderFailed e sem pedido dele ao worker', (tester) async {
+      final book = (await tester.runAsync(() => _book(chapters: 4)))!;
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2))
+        ..settler = tester.pump;
+      // Aberto no capítulo envenenado: cada relayout o pede de novo.
+      await h.openReady(
+        book,
+        at: DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+      await h.drain();
+      expect(fault.debugPoisoned, {1});
+      int unavailable1() => h
+          .diagnostics(DiagnosticCodes.layoutChapterUnavailable)
+          .where((d) => d.location == 'spine[1]')
+          .length;
+      final before = unavailable1();
+      final sent = <WorkerRequest>[];
+      fault.onSendForTest = sent.add;
+      // Mais trocas que o teto de tentativas do `_handleChangeError`.
+      for (var i = 1; i <= kMaxChangeAttempts + 1; i++) {
+        h.controller.preferences = ReaderPreferences(
+          fontSize: Preference(1 + i / 10),
+        );
+        await h.drain();
+        // Passa do recuo de uma eventual nova tentativa.
+        await tester.pump(const Duration(seconds: 1));
+        await h.drain();
+        expect(h.state.status, isA<ReaderReady>(), reason: 'troca $i');
+      }
+      expect(h.diagnostics(DiagnosticCodes.readerWorkerFailed), isEmpty);
+      // Cada repaginação pediu o envenenado de novo (e o deu indisponível).
+      expect(unavailable1(), greaterThan(before));
+      expect(
+        sent.whereType<RestyleRequest>(),
+        hasLength(kMaxChangeAttempts + 1),
+      );
+      expect(sent.where((r) => requestSpine(r) == 1), isEmpty);
+      // Controle positivo: os vizinhos foram repaginados pelo worker.
+      expect(sent.whereType<ChapterRequest>().map((r) => r.spine), isNotEmpty);
+      // O envenenado segue com 1 página, a do leitor.
+      expect(h.state.position!.spineIndex, 1);
+      expect(readerPaginatorOf(h.controller)!.index.pageCountOf(1), 1);
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    test(
+      'lugar salvo no meio de um capítulo envenenado: abre na página '
+      'dele, o lugar salvo não se perde e as viradas passam por ela',
+      () async {
+        final book = await _book(chapters: 4);
+        final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+        final saved = DocumentPosition(1, 5, 3, href: readerChapterPath(1));
+        await h.openReady(book, at: saved);
+        await h.drain();
+        expect(fault.debugPoisoned, {1});
+        expect(h.currentPage!.spine, 1);
+        expect(h.state.position, DocumentPosition(1, 0, 0));
+        expect(h.state.resumePosition, saved);
+        expect(h.state.pagesLeftInChapter, 0);
+        expect(h.state.isFirstPage, isFalse);
+        expect(h.state.isLastPage, isFalse);
+
+        await h.run(h.controller.next);
+        expect(h.currentPage!.spine, 2);
+        await h.run(h.controller.previous);
+        expect(h.currentPage!.spine, 1);
+        await h.run(h.controller.previous);
+        expect(h.currentPage!.spine, 0);
+
+        // Sem texto na página: nada a selecionar, nada lança.
+        await h.run(h.controller.next);
+        expect(h.engine.session!.wordAt(const Offset(100, 100)), isNull);
+        expect(h.engine.session!.selectWordAt(const Offset(100, 100)), isNull);
+        expect(h.state.status, isA<ReaderReady>());
+      },
+    );
+
+    // Guarda, par do teste da rolagem (`galley_scroll_view_test.dart`).
+    test('paginado: sair do capítulo envenenado e voltar troca o lugar salvo '
+        'pelo começo dele', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      final saved = DocumentPosition(1, 5, 3, href: readerChapterPath(1));
+      await h.openReady(book, at: saved);
+      await h.drain();
+      expect(h.state.resumePosition, saved);
+      await h.run(h.controller.next);
+      expect(h.state.resumePosition!.spineIndex, 2);
+      // A vista assentou no 2: sem isto, voltar é a virada desfeita (D3),
+      // que devolve o lugar salvo.
+      h.engine.session!.viewSettled();
+      await h.run(h.controller.previous);
+      expect(
+        h.state.resumePosition,
+        DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+    });
+
+    // Guarda, par do teste da rolagem.
+    test('paginado: capítulo de várias páginas que cai depois de paginado: a '
+        'posição acompanha as viradas', () async {
+      final book = await _book(
+        chapters: 8,
+        body: (_) => '<p>${wordsForLines(200)}</p>',
+      );
+      final plan = FaultPlan();
+      final h = faultHarness(plan);
+      await h.openReady(
+        book,
+        at: DocumentPosition(7, 0, 0, href: readerChapterPath(7)),
+      );
+      await h.drain();
+      final p = readerPaginatorOf(h.controller)!;
+      final first = p.index.firstPageOfChapter(1);
+      final count = p.index.pageCountOf(1);
+      expect(count, greaterThan(3));
+      expect(p.pageIfReady(first), isNull, reason: 'fora da memória');
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(p.positionOf(first)));
+      final seen = <DocumentPosition>[];
+      for (var l = 0; l < count; l++) {
+        if (l > 0) await h.run(h.controller.next);
+        expect(h.currentPage!.spine, 1);
+        expect(h.currentPage!.local, l);
+        final shown = h.engine.pages!.snapshotOf(h.currentPage!)!.content;
+        expect(shown.unavailableSpine, 1, reason: 'página $l');
+        final start = p.positionOf(first + l);
+        expect(
+          h.state.resumePosition,
+          DocumentPosition(
+            1,
+            start.node,
+            start.offset,
+            href: readerChapterPath(1),
+          ),
+        );
+        seen.add(h.state.resumePosition!);
+      }
+      expect(fault.debugPoisoned, {1});
+      expect(seen.toSet(), hasLength(count));
+    });
+
+    test('tema com o capítulo envenenado na tela: só cor, sem '
+        'repaginar', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      await h.openReady(
+        book,
+        at: DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+      await h.drain();
+      final generation = h.currentPage!.generation;
+      h.controller.preferences = const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF101010,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      );
+      await h.drain();
+      expect(h.currentPage!.spine, 1);
+      expect(h.currentPage!.generation, generation);
+      // Controle: a fonte repagina.
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      );
+      await h.drain();
+      expect(h.currentPage!.spine, 1);
+      expect(h.currentPage!.generation, isNot(generation));
+    });
+  });
+
+  group('vigia e ciclo de vida do app (worker resiliente)', () {
+    late FaultChapterSource fault;
+    late List<FaultChapterSource> faults;
+    late FaultPlan plan;
+    late ManualSupervisorClock watch;
+
+    ControllerHarness faultHarness(WidgetTester tester) {
+      faults = [];
+      final h = ControllerHarness(
+        sourceFactory: (b, _, _) async {
+          fault = await FaultChapterSource.open(
+            b,
+            plan = FaultPlan(),
+            watch = ManualSupervisorClock(),
+          );
+          faults.add(fault);
+          return fault;
+        },
+      )..settler = tester.pump;
+      return h;
+    }
+
+    // As transições válidas do `AppLifecycleListener`, um passo por vez.
+    const toPaused = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const toResumed = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+
+    void go(WidgetTester tester, List<AppLifecycleState> steps) {
+      for (final s in steps) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    Future<EpubBook> book(WidgetTester tester) async =>
+        (await tester.runAsync(() => _book(chapters: 2)))!;
+
+    Future<void> close(WidgetTester tester, ControllerHarness h) async {
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('controller: fora de resumed → pauseWatchdog; resumed → '
+        'resumeWatchdog', (tester) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      expect(h.state.status, isA<ReaderReady>());
+      expect(fault.debugWatchdogPaused, isFalse);
+      go(tester, [AppLifecycleState.inactive]);
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toPaused.skip(1).toList());
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(fault.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+    });
+
+    // Review Focus 2.
+    testWidgets('abertura com o app já oculto: vigia nasce pausado', (
+      tester,
+    ) async {
+      final b = await book(tester);
+      go(tester, toPaused);
+      addTearDown(() => go(tester, toResumed));
+      final h = faultHarness(tester);
+      await h.openReady(b);
+      expect(h.state.status, isA<ReaderReady>());
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(fault.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+    });
+
+    testWidgets('dispose do controller solta o AppLifecycleListener', (
+      tester,
+    ) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      // Controle positivo: vivo, o ouvinte pausa a fonte.
+      go(tester, toPaused);
+      expect(fault.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(fault.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+      go(tester, toPaused);
+      addTearDown(() => go(tester, toResumed));
+      expect(fault.debugWatchdogPaused, isFalse);
+    });
+
+    testWidgets('reabrir solta o ouvinte do livro anterior; o novo segue o '
+        'app', (tester) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      await h.openReady(await book(tester));
+      expect(faults, hasLength(2));
+      go(tester, toPaused);
+      expect(faults.first.debugWatchdogPaused, isFalse);
+      expect(faults.last.debugWatchdogPaused, isTrue);
+      go(tester, toResumed);
+      expect(faults.last.debugWatchdogPaused, isFalse);
+      await close(tester, h);
+    });
+
+    /// Abre, para o leitor e deixa um `restyle` (preferência nova) travado
+    /// no worker, com o prazo armado.
+    Future<ControllerHarness> restyling(WidgetTester tester) async {
+      final h = faultHarness(tester);
+      await h.openReady(await book(tester));
+      await h.drain();
+      expect(watch.pending, 0);
+      plan.hangWithoutChapter();
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.5),
+      );
+      await tester.pump();
+      expect(watch.pending, 1);
+      return h;
+    }
+
+    testWidgets('dispose durante um restyle desarma o vigia na hora', (
+      tester,
+    ) async {
+      final h = await restyling(tester);
+      h.controller.dispose();
+      expect(watch.pending, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(watch.pending, 0);
+      expect(plan.spawns, 1);
+    });
+
+    testWidgets('abrir outro livro durante um restyle desarma o vigia do '
+        'anterior na hora', (tester) async {
+      final h = await restyling(tester);
+      final old = watch;
+      final next = await book(tester);
+      unawaited(h.controller.open(next));
+      expect(old.pending, 0);
+      await h.untilReady();
+      expect(old.pending, 0);
+      await close(tester, h);
+      expect(watch.pending, 0);
+    });
+  });
+
   group('Review Focus', () {
     test('50 next() antes de pronto → página 50; um PageChanged', () async {
       final book = await _book(chapters: 5, lines: 400);
@@ -1095,9 +1473,26 @@ void main() {
       expect(h.state.status, isA<ReaderReady>());
     });
 
-    test('livro sem página legível → pronto, vazio, nada a virar', () async {
+    test('livro que o provedor não entrega → pronto, 1 página indisponível '
+        'por capítulo', () async {
       final book = await _book();
       final h = _harness(wrap: _Unreadable.new);
+      await h.openReady(book);
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.estimatedTotalPages, 3);
+      expect(h.currentPage, const PageKey(0, 0, 0));
+      expect(h.state.isFirstPage, isTrue);
+      expect(h.state.isLastPage, isFalse);
+      await h.run(h.controller.next);
+      await h.run(h.controller.next);
+      expect(h.currentPage, const PageKey(2, 0, 0));
+      expect(h.state.isLastPage, isTrue);
+    });
+
+    test('livro sem conteúdo visível → pronto, vazio, nada a virar', () async {
+      final book = await _book(body: (_) => '<div></div>');
+      final h = _harness();
       await h.openReady(book);
       await h.drain();
       expect(h.state.status, isA<ReaderReady>());

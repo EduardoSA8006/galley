@@ -486,9 +486,19 @@ final class ChapterPipeline {
       return null;
     }
     if (id == null) return null;
-    final target = targetSpine == spine
-        ? call
-        : await _load(targetSpine, retain: false, noteTarget: true);
+    final _Chapter target;
+    if (targetSpine == spine) {
+      target = call;
+    } else {
+      try {
+        target = await _load(targetSpine, retain: false, noteTarget: true);
+      } on ArchiveLimitExceededException {
+        // Arquivo de notas acima de um teto do `ZipLimits`: a nota não
+        // abre, como um alvo inexistente. Se a exceção subisse, o pedido
+        // (do capítulo da chamada) envenenaria o capítulo errado.
+        return null;
+      }
+    }
     final targetTree = target.document.tree;
     final element = targetTree.elementById(id);
     if (element == null) {
@@ -949,11 +959,22 @@ final class ChapterPipeline {
   ) async {
     final path = item.path;
     if (_sniffedXhtml[path] == false) return null;
+    final Uint8List prefix;
     try {
-      final prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
+      prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
       final yes = looksLikeXhtml(prefix, path);
       _sniffedXhtml[path] = yes;
       if (!yes) return null;
+    } on BookClosedException {
+      rethrow;
+    } on GalleyException {
+      _sniffedXhtml[path] = false;
+      return null;
+    }
+    // É documento: o teto de tamanho vale como para os outros capítulos
+    // (lança, fora do `try`).
+    _checkContentSize(path);
+    try {
       return (
         bytes: await _book.resource(path),
         mediaType: sniffedMediaType(prefix, path),
@@ -965,6 +986,9 @@ final class ChapterPipeline {
       return null;
     }
   }
+
+  /// O teto de tamanho de [path] (ver [checkContentSize]).
+  void _checkContentSize(String path) => checkContentSize(_book, path);
 
   /// What the spine [item] shows (see [spineContentOf]).
   SpineContent? _contentOf(ManifestItem item) =>
@@ -1226,6 +1250,7 @@ final class ChapterPipeline {
     }
     final item = items[spine].item;
     final content = _contentOf(item);
+    final maxNodes = _book.limits.maxDocumentNodes;
     final ParsedDocument document;
     final sniffed = content == null ? await _sniffedDocument(item) : null;
     if (sniffed != null) {
@@ -1235,6 +1260,7 @@ final class ChapterPipeline {
         sniffed.bytes,
         path: item.path,
         mediaType: sniffed.mediaType,
+        maxNodes: maxNodes,
       );
       _sink.report(
         Diagnostic(
@@ -1281,11 +1307,14 @@ final class ChapterPipeline {
       );
     } else {
       // The item itself or the document of its fallback, read at its own
-      // path (relative `src` and `href` resolve from it).
+      // path (relative `src` and `href` resolve from it). Above the size
+      // limit, it is not read.
+      _checkContentSize(content.item.path);
       document = parseDocumentBytes(
         await _book.resource(content.item.path),
         path: content.item.path,
         mediaType: normalizeMediaType(content.item.mediaType),
+        maxNodes: maxNodes,
       );
     }
     if (content != null || sniffed != null) {
