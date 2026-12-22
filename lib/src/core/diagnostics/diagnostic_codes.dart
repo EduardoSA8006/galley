@@ -294,7 +294,8 @@ abstract final class DiagnosticCodes {
   static const String layoutFontUnusable = 'layout.fontUnusable';
 
   /// Chapter the provider could not deliver (or a spine item with no
-  /// paginable document); it has 0 pages (warning).
+  /// paginable document); it takes one page showing a notice, or 0 pages
+  /// when only its fonts or images could not be read (warning).
   static const String layoutChapterUnavailable = 'layout.chapterUnavailable';
 
   /// Invalid or out-of-range reading preference; the default value or

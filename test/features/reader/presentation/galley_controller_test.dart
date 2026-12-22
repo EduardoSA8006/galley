@@ -997,9 +997,139 @@ void main() {
       expect(sent.where((r) => requestSpine(r) == 1), isEmpty);
       // Controle positivo: os vizinhos foram repaginados pelo worker.
       expect(sent.whereType<ChapterRequest>().map((r) => r.spine), isNotEmpty);
-      expect(h.state.position!.spineIndex, isNot(1));
+      // O envenenado segue com 1 página, a do leitor.
+      expect(h.state.position!.spineIndex, 1);
+      expect(readerPaginatorOf(h.controller)!.index.pageCountOf(1), 1);
       h.controller.dispose();
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    test(
+      'lugar salvo no meio de um capítulo envenenado: abre na página '
+      'dele, o lugar salvo não se perde e as viradas passam por ela',
+      () async {
+        final book = await _book(chapters: 4);
+        final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+        final saved = DocumentPosition(1, 5, 3, href: readerChapterPath(1));
+        await h.openReady(book, at: saved);
+        await h.drain();
+        expect(fault.debugPoisoned, {1});
+        expect(h.currentPage!.spine, 1);
+        expect(h.state.position, DocumentPosition(1, 0, 0));
+        expect(h.state.resumePosition, saved);
+        expect(h.state.pagesLeftInChapter, 0);
+        expect(h.state.isFirstPage, isFalse);
+        expect(h.state.isLastPage, isFalse);
+
+        await h.run(h.controller.next);
+        expect(h.currentPage!.spine, 2);
+        await h.run(h.controller.previous);
+        expect(h.currentPage!.spine, 1);
+        await h.run(h.controller.previous);
+        expect(h.currentPage!.spine, 0);
+
+        // Sem texto na página: nada a selecionar, nada lança.
+        await h.run(h.controller.next);
+        expect(h.engine.session!.wordAt(const Offset(100, 100)), isNull);
+        expect(h.engine.session!.selectWordAt(const Offset(100, 100)), isNull);
+        expect(h.state.status, isA<ReaderReady>());
+      },
+    );
+
+    // Guarda, par do teste da rolagem (`galley_scroll_view_test.dart`).
+    test('paginado: sair do capítulo envenenado e voltar troca o lugar salvo '
+        'pelo começo dele', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      final saved = DocumentPosition(1, 5, 3, href: readerChapterPath(1));
+      await h.openReady(book, at: saved);
+      await h.drain();
+      expect(h.state.resumePosition, saved);
+      await h.run(h.controller.next);
+      expect(h.state.resumePosition!.spineIndex, 2);
+      // A vista assentou no 2: sem isto, voltar é a virada desfeita (D3),
+      // que devolve o lugar salvo.
+      h.engine.session!.viewSettled();
+      await h.run(h.controller.previous);
+      expect(
+        h.state.resumePosition,
+        DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+    });
+
+    // Guarda, par do teste da rolagem.
+    test('paginado: capítulo de várias páginas que cai depois de paginado: a '
+        'posição acompanha as viradas', () async {
+      final book = await _book(
+        chapters: 8,
+        body: (_) => '<p>${wordsForLines(200)}</p>',
+      );
+      final plan = FaultPlan();
+      final h = faultHarness(plan);
+      await h.openReady(
+        book,
+        at: DocumentPosition(7, 0, 0, href: readerChapterPath(7)),
+      );
+      await h.drain();
+      final p = readerPaginatorOf(h.controller)!;
+      final first = p.index.firstPageOfChapter(1);
+      final count = p.index.pageCountOf(1);
+      expect(count, greaterThan(3));
+      expect(p.pageIfReady(first), isNull, reason: 'fora da memória');
+      plan.crashOn(1, times: 2);
+      await h.run(() => h.controller.goTo(p.positionOf(first)));
+      final seen = <DocumentPosition>[];
+      for (var l = 0; l < count; l++) {
+        if (l > 0) await h.run(h.controller.next);
+        expect(h.currentPage!.spine, 1);
+        expect(h.currentPage!.local, l);
+        final shown = h.engine.pages!.snapshotOf(h.currentPage!)!.content;
+        expect(shown.unavailableSpine, 1, reason: 'página $l');
+        final start = p.positionOf(first + l);
+        expect(
+          h.state.resumePosition,
+          DocumentPosition(
+            1,
+            start.node,
+            start.offset,
+            href: readerChapterPath(1),
+          ),
+        );
+        seen.add(h.state.resumePosition!);
+      }
+      expect(fault.debugPoisoned, {1});
+      expect(seen.toSet(), hasLength(count));
+    });
+
+    test('tema com o capítulo envenenado na tela: só cor, sem '
+        'repaginar', () async {
+      final book = await _book(chapters: 4);
+      final h = faultHarness(FaultPlan()..crashOn(1, times: 2));
+      await h.openReady(
+        book,
+        at: DocumentPosition(1, 0, 0, href: readerChapterPath(1)),
+      );
+      await h.drain();
+      final generation = h.currentPage!.generation;
+      h.controller.preferences = const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF101010,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      );
+      await h.drain();
+      expect(h.currentPage!.spine, 1);
+      expect(h.currentPage!.generation, generation);
+      // Controle: a fonte repagina.
+      h.controller.preferences = const ReaderPreferences(
+        fontSize: Preference(1.2),
+      );
+      await h.drain();
+      expect(h.currentPage!.spine, 1);
+      expect(h.currentPage!.generation, isNot(generation));
     });
   });
 
@@ -1343,9 +1473,26 @@ void main() {
       expect(h.state.status, isA<ReaderReady>());
     });
 
-    test('livro sem página legível → pronto, vazio, nada a virar', () async {
+    test('livro que o provedor não entrega → pronto, 1 página indisponível '
+        'por capítulo', () async {
       final book = await _book();
       final h = _harness(wrap: _Unreadable.new);
+      await h.openReady(book);
+      await h.drain();
+      expect(h.state.status, isA<ReaderReady>());
+      expect(h.state.estimatedTotalPages, 3);
+      expect(h.currentPage, const PageKey(0, 0, 0));
+      expect(h.state.isFirstPage, isTrue);
+      expect(h.state.isLastPage, isFalse);
+      await h.run(h.controller.next);
+      await h.run(h.controller.next);
+      expect(h.currentPage, const PageKey(2, 0, 0));
+      expect(h.state.isLastPage, isTrue);
+    });
+
+    test('livro sem conteúdo visível → pronto, vazio, nada a virar', () async {
+      final book = await _book(body: (_) => '<div></div>');
+      final h = _harness();
       await h.openReady(book);
       await h.drain();
       expect(h.state.status, isA<ReaderReady>());

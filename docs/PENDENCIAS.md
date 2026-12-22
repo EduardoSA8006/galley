@@ -1303,6 +1303,13 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 (não versionados; cada item aqui se explica sozinho). `textFailures` e o
 `runner_test` continuam como propostas da 7a: o spec da 7b não os pede.
 
+**Segmentação em frases (0.2.4)**
+- **Numeração composta:** `１．２．はじめに` ainda quebra depois de `１．２．`;
+  a regra do `．` entre dígitos só vale para dígitos puros.
+- **`no.` em inglês:** `"No." He left.` sai numa frase só, porque `no.` está
+  entre as abreviações (já era assim). O conserto seria exigir um dígito
+  depois.
+
 **Decisões e escopo**
 - **[U 2026-12-03] Partida na palavra e cores no `ReaderTheme`:** a primeira
   frase de `sentencesFrom` começa no início da palavra da posição (em CJK, no
@@ -2570,6 +2577,30 @@ fronteira vale para capítulos até ~15.000 palavras.
   processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os
   tetos do `ZipLimits` (64 MiB / 4.000.000 de nós) reduzem o risco, mas não
   o eliminam.
+
+- **Topo dentro da estimativa de um capítulo que acaba menor:** na rolagem,
+  se o topo da tela está dentro da área estimada de um capítulo e a altura
+  real é menor que o deslocamento ali dentro, a tela cai no capítulo
+  seguinte. A correção de extensão só conta os capítulos antes da âncora, e
+  aqui quem encolhe é a própria âncora. Visto com um capítulo que vira aviso
+  (8 capítulos: topo 1400 px dentro do 5º, estimado em 2496 px, que passou a
+  624 px; a tela ficou no 6º, 776 px depois do começo, sem mostrar o aviso;
+  posição informada (6,8,1950)). Pela leitura do código, vale também para
+  capítulo normal com estimativa maior que a altura real (não sondado). O
+  conserto é pequeno (na troca da âncora, se o topo passar do novo fim,
+  corrigir para dentro dela), mas exige decidir onde pousar: começo, fim ou
+  proporção. Tarefa própria.
+- **Texto do aviso com tamanho fixo:** título em 20 px e mensagem em 16 px;
+  não seguem a escala de texto do sistema nem o tamanho de fonte das
+  preferências. O leitor não aplica a escala do sistema em lugar nenhum:
+  decidir as duas coisas juntas, para o leitor inteiro.
+- **Aviso depois de falha passageira:** um capítulo que falha ao abrir por
+  causa passageira fica com o aviso de 1 página até a próxima repaginação,
+  que pede o capítulo de novo.
+- **Fontes ou imagens ilegíveis seguem com 0 páginas:** o capítulo cujo
+  documento abre, mas cujas fontes ou imagens não podem ser lidas, sai com
+  `layout.chapterUnavailable` e 0 páginas, sem aviso. Só a falha do
+  documento vira aviso.
 
 ## Eventos novos do leitor (0.3.0)
 

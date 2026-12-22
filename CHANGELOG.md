@@ -13,6 +13,7 @@
 * The documentation site moved to https://galley.dudualves.com and the package moved to the dudualves.com verified publisher.
 * A chapter above `ZipLimits.maxContentDocumentSize` or `ZipLimits.maxDocumentNodes` is no longer read: it fails with `ArchiveLimitExceededException` and stays unavailable for the session, as a chapter that brings the worker down does, while the rest of the book keeps working. Before, such a chapter was read whatever its size and could exhaust the memory of the app. With the defaults, no chapter of the 300-book wide corpus is affected: the largest (677 KiB, 42,885 nodes) is over 90× below both caps.
 * Speech now skips a chapter that cannot be opened in this session (one that brought the chapter worker down repeatedly): `SentenceReader.next` goes on to the next chapter instead of throwing on every call until the app creates another reader past it, and `GalleyController.sentencesFrom` with a position in such a chapter starts at the next chapter instead of throwing. Other chapter load failures are still thrown, as before.
+* A chapter that cannot be opened is shown as a notice (an icon, the chapter's title from the table of contents when there is one, and a short message, in Portuguese or English following the app's `Localizations`), taking one page in paged modes and one screen in scroll mode, instead of 0 pages; a position inside it now lands on the notice and is kept. A chapter that stops opening after it was laid out keeps its page numbers and shows the notice, instead of blank pages, where it cannot be loaded again. `layout.chapterUnavailable` is still reported; a chapter whose fonts or images alone cannot be read still has 0 pages.
 
 ### Fixed
 
@@ -31,6 +32,7 @@
 * Fixed read-aloud sentences breaking in the middle of dialogue and after abbreviations: `— Olá! — disse ele.`, `"Hello!" she said.` and `etc. and more` came out as two sentences. A `.`, `!` or `?` followed on the same line by a lowercase letter, even after a dash or an opening quote, no longer ends the sentence. A joined sentence over the 300-unit limit is split at such a mark when possible, rather than at a comma.
 * Fixed read-aloud sentences not ending at `।`, `॥`, `։`, `．` and `｡` (a `．` between digits, as in `３．１４`, does not end one), and ending after the Portuguese abbreviations `p.`, `pp.`, `séc.`, `sec.`, `n.`, `av.`, `col.` and `ed.` and the English `approx.`.
 * Fixed the chapter worker's time limit running while the app is in the background: a request in progress when the app was hidden (or the system froze the process) could be taken as hung and the worker restarted. The limit now stops while the app is not in the foreground and starts over, in full, when it comes back; a worker that went down is also only recreated after the app returns.
+* Fixed scroll mode taking the strip above as the one at the top of the screen when a jump stopped a tiny fraction of a pixel short of it: opening or jumping to the start of a chapter could report the end of the previous one (in `position`, `resumePosition` and `PositionSettled`), and the screen could jump when a chapter above, still estimated, got its real height.
 
 ## 0.2.3
 

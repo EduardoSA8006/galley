@@ -97,6 +97,41 @@ Future<EpubBook> readerBook({
   return EpubBook.fromBytes(buildEpub(files), limits: limits);
 }
 
+/// Como [readerBook], com sumário: uma entrada por capítulo, "Capítulo 1"
+/// em diante, apontando para o arquivo dele.
+Future<EpubBook> readerTocBook({
+  int chapters = 3,
+  int linesPerChapter = 100,
+  String css = '',
+}) {
+  final spine = [for (var i = 0; i < chapters; i++) i];
+  return EpubBook.fromBytes(
+    buildEpub({
+      readerStylePath: css,
+      for (final i in spine)
+        readerChapterPath(i): readerChapter(
+          '<p>${wordsForLines(linesPerChapter)}</p>',
+        ),
+      'OEBPS/nav.xhtml': readerChapter(
+        '<nav epub:type="toc"><ol>'
+        '${[for (final i in spine) '<li><a href="ch$i.xhtml">Capítulo ${i + 1}</a></li>'].join()}'
+        '</ol></nav>',
+      ),
+      'OEBPS/content.opf': opf3(
+        manifest: [
+          '<item id="css" href="style.css" media-type="text/css"/>',
+          '<item id="nav" href="nav.xhtml" properties="nav" '
+              'media-type="application/xhtml+xml"/>',
+          for (final i in spine)
+            '<item id="c$i" href="ch$i.xhtml" '
+                'media-type="application/xhtml+xml"/>',
+        ].join(),
+        spine: [for (final i in spine) '<itemref idref="c$i"/>'].join(),
+      ),
+    }),
+  );
+}
+
 String? _mediaTypeOf(String path) {
   final dot = path.lastIndexOf('.');
   if (dot < 0) return null;

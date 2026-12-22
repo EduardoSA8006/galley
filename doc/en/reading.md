@@ -161,6 +161,14 @@ Widget statusView(
 
 `ReaderStatus` is `sealed` and may gain new subtypes in a minor release. A `switch` that lists every subtype stops compiling when one is added: handle the subtypes you need and end with `case _`, as below. The same holds for `ReaderEvent`. See [API stability](stability.md).
 
+### Chapters that cannot be opened
+
+A chapter that cannot be loaded does not fail the book: the reader stays `ReaderReady` and shows a notice where the chapter would be, with an icon, the chapter's title from the table of contents (when there is one) and a short message, in the colors of the theme. The message is in Portuguese when the app's `Localizations` locale is `pt`, and in English otherwise. In the paged modes the notice takes one page; in `ReadingMode.scroll` it takes one screen. A saved position inside the chapter opens on the notice, and `resumePosition` keeps it while the notice is on screen.
+
+A chapter that stops loading after it was already laid out keeps its page numbers: the notice shows on each of its pages (or strips) that cannot be loaded again.
+
+The app learns of it from the `layout.chapterUnavailable` diagnostic (see [Diagnostics and errors](diagnostics-and-errors.md#chapters-shown-as-a-notice)).
+
 ## Page events
 
 `controller.events` delivers a `PageChanged` for each new page, with its `origin`: `gesture`, `program`, `accessibility`, `restore` or `speech`. `PositionSettled` arrives when the reading position comes to rest, and is the event to save the position on (see [Reading position](reading-position.md#save)). `ReaderInteraction` is a reading activity signal: its `kind` is `tap`, `drag`, `scroll`, `accessibility`, `select`, `speech` or `key`. An app can use it to know the reader is still active.

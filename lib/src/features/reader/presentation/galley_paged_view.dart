@@ -28,6 +28,7 @@ import 'package:galley/src/features/container/domain/models/spine.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
@@ -197,6 +198,18 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
   bool _settleQueued = false;
 
   ReaderSession? get _session => _engine.session;
+
+  /// O idioma do app (`null` sem `Localizations`), o do bloco de aviso.
+  Locale? _locale;
+
+  /// O contexto de pintura das páginas, com os textos do bloco de aviso.
+  PagePaintContext get _paint => _engine.paintContextFor(_locale);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _locale = Localizations.maybeLocaleOf(context);
+  }
 
   bool get _rtl => _engine.direction == PageProgressionDirection.rtl;
 
@@ -524,7 +537,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
     if (snapshot == null) return;
     _announceKey = null;
     try {
-      final data = pageSemanticsDataOf(snapshot.content);
+      final data = pageSemanticsDataOf(snapshot.content, notice: _paint);
       final text = data?.head() ?? '';
       if (data == null || text.isEmpty) return;
       final direction = switch (_engine.direction) {
@@ -1228,7 +1241,7 @@ class _GalleyPagedViewState extends State<GalleyPagedView>
                 snapshot: snapshot,
                 pictures: pictures,
                 images: images,
-                paint: _engine.paintContext,
+                paint: _paint,
                 overlays: widget.overlays,
                 marks: _engine.session?.marks,
                 language: _engine.bookLanguage,

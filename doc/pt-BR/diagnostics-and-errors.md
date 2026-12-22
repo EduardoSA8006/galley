@@ -69,6 +69,10 @@ Diagnósticos relacionados:
 
 O `reader.workerFailed` só sai em dois casos: o worker caiu pela quinta vez sem capítulo a culpar (ocioso, num pedido sem capítulo ou quando um worker novo não nasce; as quatro primeiras são toleradas, com esperas de 0, 250 ms, 1 s e 2 s antes de cada recriação), ou 12 capítulos ficaram indisponíveis na mesma sessão, o que marca o livro como corrompido. Falta de memória segue derrubando o app inteiro.
 
+### Capítulos mostrados como aviso
+
+Quando o documento de um capítulo não pode ser carregado (um dos dois casos acima, ou um recurso do livro que falta ou não pode ser lido), o leitor mostra um aviso no lugar dele (veja [Leitura](reading.md#capítulos-que-não-abrem)) e reporta `layout.chapterUnavailable` (warning), com `location` `spine[n]`. Esse diagnóstico é o sinal para o app. Ele também sai quando só as fontes ou as imagens de um capítulo não podem ser lidas; esse capítulo segue com 0 páginas e sem aviso.
+
 ## JSON
 
 `EpubInfo.fromJson` e `EpubMetadata.fromJson` lançam `FormatException` para dados inválidos: a única exceção documentada à regra acima (veja [Metadados e estante](metadata-and-shelf.md)). `DocumentPosition.fromJson` lança `InvalidPositionException`. O próprio `jsonDecode` lança `FormatException` com texto quebrado.
