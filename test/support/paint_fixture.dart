@@ -30,19 +30,22 @@ const int kPaintText = 0xFF000000;
 
 /// Páginas de [c] pelo `BookPaginator` real (medidor real, hifenização do
 /// catálogo, reservas árabe e CJK), na página 448 × 624 com margens 24;
-/// [resources] dá os bytes de recursos (imagens) por caminho no EPUB.
+/// [resources] dá os bytes de recursos (imagens) por caminho no EPUB. Com
+/// [mode] `scroll`, as faixas da rolagem.
 Future<List<PageContent>> realPages(
   TestChapter c, {
   Map<String, Uint8List> resources = const {},
+  ReadingMode mode = ReadingMode.singlePage,
 }) async {
   final p = BookPaginator(
     chapterCount: 1,
     provider: (_) async => ChapterInput(document: c.document, styled: c.styled),
     measurer: const FlutterTextMeasurer(),
-    config: const LayoutConfig(
+    config: LayoutConfig(
       viewportWidth: 448,
       viewportHeight: 624,
-      fonts: FontContext(fallbackFamilies: [kArabic, kCjk]),
+      mode: mode,
+      fonts: const FontContext(fallbackFamilies: [kArabic, kCjk]),
     ),
     resources: (path) async => resources[path],
     imageSizes: resolveImageSizes,
