@@ -2545,7 +2545,10 @@ fronteira vale para capítulos até ~15.000 palavras.
   culpado. Depois da 4ª, nenhuma fonte ou imagem ainda não lida é pedida:
   os capítulos seguem com o texto, na fonte reserva e com o `alt`. As duas
   perdas valem até reabrir o livro, mesmo com repaginação. O limite não
-  soma as quedas por outra causa (que gastam o mesmo orçamento), nem as do
+  soma as quedas por outra causa, que gastam o mesmo orçamento: com 1 a 3
+  recursos culpados e quedas alheias que completem 4, a repetição leva à 5ª
+  queda e fecha o leitor, onde antes a primeira paginação sobrevivia (e a
+  repaginação seguinte o fechava). O limite também não conta as quedas do
   painel de notas (cada nota tem o seu paginador e a sua conta), nem o
   pedido dos bytes para pintar a imagem. Para resolver, envenenar pelo
   caminho do recurso na supervisão, sem gastar o orçamento, como se faz com
