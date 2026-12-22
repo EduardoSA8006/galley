@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixed
+
+* Fixed search missing text because of the style of a quotation mark or apostrophe: `"don't"` now finds `"don’t"`, and `"` also matches `“ ” „ « »`, in both directions. Saved anchors and quotes still tell the styles apart.
+* Fixed invisible zero-width characters (U+200B, U+2060, U+FEFF) in the book or in the query preventing a search match.
+
 ## 0.2.4
 
 ### Added
