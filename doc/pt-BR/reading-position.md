@@ -81,7 +81,7 @@ Widget bookmarkList(
   GalleyController controller,
   List<DocumentPosition> bookmarks,
 ) {
-  // Rebuilds when the page estimate arrives and as the layout advances.
+  // Rebuilds when the page estimate arrives and when the layout completes.
   return ValueListenableBuilder<ReaderState>(
     valueListenable: controller,
     builder: (context, state, _) => ListView(
@@ -102,13 +102,13 @@ Widget bookmarkList(
 
 Os dois devolvem `null` em vez de um palpite:
 
-- O `progressOf` é `null` até chegar a estimativa de páginas do livro todo, logo depois de abrir. O controller avisa os ouvintes nessa hora: refaça a consulta então, como no trecho. Enquanto `pageIsEstimate` é `true`, o valor é uma estimativa e ainda pode mudar.
+- O `progressOf` é `null` até chegar a estimativa de páginas do livro todo, logo depois de abrir. O controller avisa os ouvintes nessa hora e de novo quando o livro todo está paginado (`layoutComplete`): refaça a consulta nos dois momentos, como no trecho. Entre um e outro, `pageIsEstimate` é `true` e o valor é uma estimativa, que pode ficar mais precisa sem aviso; uma lista na tela pode ficar um pouco atrasada até a paginação terminar.
 - O `chapterOf` não espera a paginação: responde assim que o livro abre.
 - Os dois são `null` sem livro aberto, enquanto um livro abre e para uma posição que não é do livro. O `href` da posição vale mais que o índice, como no `goTo`; um `href` desconhecido dá `null`, não o capítulo mais próximo.
 
 O que esperar do número:
 
-- A precisão é de uma página (uma tela no modo `scroll`). A última página fica abaixo de 1, porque a conta é das páginas *antes* da posição.
+- A precisão é de uma página (uma tela no modo `scroll`). A última página fica abaixo de 1, porque a conta é das páginas *antes* da posição; um capítulo vazio no fim do livro dá a última página.
 - Toda posição num capítulo ainda não paginado dá o progresso do começo dele. A diferença aparece quando o capítulo é paginado em segundo plano.
 - Com o leitor parado, `progressOf(value.position!)` é igual a `value.progress`. No modo `spread`, esse é o da primeira página do par: uma posição na segunda dá uma página a mais. No modo `scroll`, o `value.progress` é o do topo da tela; por isso, o alvo de um salto que não pôde chegar ao topo dá um pouco mais.
 

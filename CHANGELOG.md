@@ -14,7 +14,7 @@
 * Fixed a chapter disappearing (0 pages) when its fonts or image sizes could not be loaded: the request is retried once, and the chapter is shown with its text, using the fallback font or the `alt` text for what still cannot be read.
 * Fixed fonts or images that crash the chapter worker ending the reader. After repeated crashes in the same book, some sound fonts or images may be left out too, until the book is reopened.
 * Fixed a chapter showing the unavailable notice after a passing failure while it was being loaded ahead: it is now requested again when it is needed.
-* Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet.
+* Fixed `ReaderState.progress` briefly reading 1 while the book opened or repaginated at a saved position that the layout had not reached yet, and staying at 1 in scroll mode after a jump to an empty chapter at the end of the book.
 
 ## 0.2.4
 

@@ -81,7 +81,7 @@ Widget bookmarkList(
   GalleyController controller,
   List<DocumentPosition> bookmarks,
 ) {
-  // Rebuilds when the page estimate arrives and as the layout advances.
+  // Rebuilds when the page estimate arrives and when the layout completes.
   return ValueListenableBuilder<ReaderState>(
     valueListenable: controller,
     builder: (context, state, _) => ListView(
@@ -102,13 +102,13 @@ Widget bookmarkList(
 
 Both return `null` instead of a guess:
 
-- `progressOf` is `null` until the page estimate of the whole book arrives, soon after opening. The controller notifies its listeners then, so ask again when it does, as the snippet does. While `pageIsEstimate` is `true`, the value is an estimate and can still move.
+- `progressOf` is `null` until the page estimate of the whole book arrives, soon after opening. The controller notifies its listeners then, and again when the whole book is laid out (`layoutComplete`): ask again at both moments, as the snippet does. In between, `pageIsEstimate` is `true` and the value is an estimate, which can get more precise without a notification; a list on screen may be slightly behind until the layout completes.
 - `chapterOf` does not wait for the layout: it answers as soon as the book is open.
 - Both are `null` with no book open, while one is opening, and for a position that is not in the book. The `href` of the position wins over its index, as in `goTo`; an unknown `href` gives `null`, not the nearest chapter.
 
 What to expect from the number:
 
-- The precision is one page (one screen in `scroll` mode). The last page is below 1, because the pages *before* the position are counted.
+- The precision is one page (one screen in `scroll` mode). The last page is below 1, because the pages *before* the position are counted; an empty chapter at the end of the book gives the last page.
 - Every position in a chapter not laid out yet gives the progress of the start of that chapter. The difference shows once the chapter is laid out in the background.
 - With the reader at rest, `progressOf(value.position!)` equals `value.progress`. In `spread` mode that is the first page of the pair: a position on the second page gives one page more. In `scroll` mode, `value.progress` is that of the top of the screen, so the target of a jump that could not reach the top gives a little more.
 

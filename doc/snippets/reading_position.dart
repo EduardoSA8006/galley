@@ -74,7 +74,7 @@ Widget bookmarkList(
   GalleyController controller,
   List<DocumentPosition> bookmarks,
 ) {
-  // Rebuilds when the page estimate arrives and as the layout advances.
+  // Rebuilds when the page estimate arrives and when the layout completes.
   return ValueListenableBuilder<ReaderState>(
     valueListenable: controller,
     builder: (context, state, _) => ListView(
