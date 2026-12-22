@@ -53,7 +53,9 @@ Future<Set<String>> hyphenationLanguagesOf(
 /// seguinte (até [chapterCount], se dado) como `prefetch`; guarda até
 /// [kMaxPrefetchedChapters] pré-buscas — a mais antiga sai, e a época de
 /// estilo dela vai a [release] (ninguém pôs página com ela; em produção,
-/// `SupervisedChapterSource.release`).
+/// `SupervisedChapterSource.release`). Uma pré-busca que falhou é pedida de
+/// novo uma vez, quando o capítulo é pedido de verdade (menos com o livro
+/// fechado ou na falha fatal).
 ///
 /// [onInput] recebe cada capítulo entregue (o controller guarda paleta e
 /// representantes por `(spine, styleEpoch)`; o paginador não sabe de cor).
@@ -105,9 +107,20 @@ ChapterProvider chapterProviderOver(
   return (spine) async {
     try {
       final priority = priorityOf(spine);
-      final input =
-          await (prefetched.remove(spine) ??
-              source.chapter(spine, priority: priority));
+      final ready = prefetched.remove(spine);
+      ChapterInput input;
+      try {
+        input = await (ready ?? source.chapter(spine, priority: priority));
+      } on GalleyException catch (e) {
+        // A falha da pré-busca é de antes: agora o capítulo pode abrir. Uma
+        // vez só; o envenenado falha na supervisão, sem ir ao worker.
+        if (ready == null ||
+            e is BookClosedException ||
+            (e is WorkerFailedException && e.fatal)) {
+          rethrow;
+        }
+        input = await source.chapter(spine, priority: priority);
+      }
       if (priority == ChapterPriority.target) prefetch(spine + 1);
       final languages = await hyphenationLanguagesOf(
         source,

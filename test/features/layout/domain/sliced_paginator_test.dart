@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/layout/data/image_header.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
@@ -412,39 +413,72 @@ void main() {
       await re;
     });
 
-    test('reconfigure pedido enquanto o job espera os recursos do refazer: '
-        'null', () async {
-      final clock = FakeClock();
-      final m = _Tracking(clock);
-      final chapters = [for (var i = 0; i < 3; i++) _chapter(30, 10)];
-      Completer<void>? gate;
-      var waiting = false;
-      final p = _paginator(
-        _Book(chapters),
-        m,
-        clock,
-        imageGate: () {
-          waiting = true;
-          return gate ?? (Completer<void>()..complete());
-        },
-      );
-      await _finish(p);
-      gate = Completer<void>();
-      waiting = false;
-      final got = p.preparePage(
-        p.index.firstPageOfChapter(2) + 1,
-        budgetMicros: 1 << 30,
-      );
-      while (!waiting) {
-        await Future<void>.delayed(Duration.zero);
+    // O refazer usa os tamanhos do primeiro layout e só pede a imagem de um
+    // capítulo que voltou do cache sem ela: a ilegível é esquecida na
+    // repaginação.
+    for (final (how, fails) in [('a resposta', false), ('a falha', true)]) {
+      for (final close in [false, true]) {
+        test(
+          '${close ? 'paginador descartado' : 'reconfigure pedido'} enquanto '
+          'o job espera os recursos do refazer, antes d$how: '
+          '${close ? 'nada vaza' : 'null'}',
+          () async {
+            final clock = FakeClock();
+            final m = _Tracking(clock);
+            final chapters = [
+              for (var i = 0; i < 3; i++)
+                chapter(
+                  '<img src="a$i.png" alt="Mapa"/>'
+                  '${'<p>${wordsForLines(10)}</p>' * 30}',
+                  css: _css16,
+                ),
+            ];
+            Completer<void>? gate;
+            var asked = 0;
+            final p = _paginator(
+              _Book(chapters),
+              m,
+              clock,
+              imageGate: () {
+                asked++;
+                return gate ?? (Completer<void>()..complete());
+              },
+            );
+            const keep = DocumentPosition(0, 0, 0);
+            await _finish(p);
+            expect(asked, 3, reason: 'controle: um pedido por capítulo');
+            final n = p.index.firstPageOfChapter(2) + 1;
+            // Refazer no mesmo layout não pede nada.
+            expect(await p.preparePage(n, budgetMicros: 1 << 30), isNotNull);
+            expect(asked, 3);
+            await p.reconfigure(keep: keep);
+            expect(p.complete, isTrue, reason: 'controle: tudo do cache');
+            gate = Completer<void>();
+            final got = p.preparePage(n, budgetMicros: 1 << 30);
+            await pumpEventQueue();
+            // O job está dentro do `_replay` (`_ensureResources`).
+            expect(asked, 4, reason: 'controle: o pedido está em voo');
+            Future<void>? re;
+            if (close) {
+              p.dispose();
+            } else {
+              re = p.reconfigure(keep: keep);
+            }
+            if (fails) {
+              gate.completeError(const CorruptArchiveException('disco'));
+            } else {
+              gate.complete();
+            }
+            final page = await got;
+            if (!close) expect(page, isNull);
+            await re;
+            await pumpEventQueue();
+            expect(asked, 4, reason: 'sem repetição');
+            expect(m.live, 0);
+          },
+        );
       }
-      // O job está dentro do `_replay` (`_ensureResources`).
-      final re = p.reconfigure(keep: const DocumentPosition(0, 0, 0));
-      gate.complete();
-      expect(await got, isNull);
-      await re;
-      expect(m.live, 0);
-    });
+    }
 
     test('página 200 fora da janela em fatias ≤ 4.000 µs: as mesmas linhas '
         'que page(200) num paginador gêmeo', () async {
