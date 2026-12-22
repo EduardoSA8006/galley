@@ -150,7 +150,13 @@ final class StrictRepairPolicy extends RepairPolicy {
 /// Cada instância lê um único documento.
 final class EventAdapter {
   /// Cria o adaptador de um documento em [path] (local dos diagnósticos).
-  EventAdapter({required this.path, this.policy = const StrictRepairPolicy()});
+  ///
+  /// [maxNodes] é o teto de nós da árvore (ver [TreeBuilder]).
+  EventAdapter({
+    required this.path,
+    this.policy = const StrictRepairPolicy(),
+    int maxNodes = kDefaultMaxDocumentNodes,
+  }) : builder = TreeBuilder(maxNodes: maxNodes);
 
   /// Quantas ocorrências de cada código entram em [diagnostics]; as demais
   /// viram um único diagnóstico de resumo no fim, com o total.
@@ -167,7 +173,7 @@ final class EventAdapter {
   final RepairPolicy policy;
 
   /// O montador da árvore.
-  final TreeBuilder builder = TreeBuilder();
+  final TreeBuilder builder;
 
   /// Diagnósticos emitidos até aqui, em ordem.
   final List<Diagnostic> diagnostics = [];

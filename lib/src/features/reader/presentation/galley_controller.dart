@@ -8,6 +8,8 @@ import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
@@ -133,6 +135,10 @@ final class _Book {
   final PagePictureCache pictures;
   final DecodedImageCache images;
   final List<StreamSubscription<Object?>> subscriptions = [];
+
+  /// Pausa o vigia do worker com o app oculto (só sobre uma
+  /// `SupervisedChapterSource` e com o binding iniciado); solto ao fechar.
+  AppLifecycleListener? lifecycle;
 
   /// Um provedor de capítulos novo sobre a fonte, com as amarrações do
   /// paginador (prioridade, falha fatal, paletas).
@@ -632,6 +638,9 @@ class GalleyController extends ChangeNotifier
       environment: environment,
     );
     b.configs[0] = config;
+    if (source is SupervisedChapterSource) {
+      b.lifecycle = _watchLifecycle(source);
+    }
     b.noteKit = NoteLayoutKit._(
       session: session,
       readings: readings,
@@ -755,6 +764,37 @@ class GalleyController extends ChangeNotifier
 
   bool _stale(int token) => _disposed || token != _token;
 
+  /// Liga o vigia de [source] ao ciclo de vida do app: fora de `resumed`,
+  /// o prazo não corre (o SO pode congelar o processo). Aplica já o estado
+  /// atual (o livro pode abrir com o app oculto). `null` sem binding (o
+  /// controller usado fora de um app Flutter).
+  AppLifecycleListener? _watchLifecycle(SupervisedChapterSource source) {
+    // O Flutter não tem um "binding existe?" fora da depuração
+    // (`BindingBase.debugBindingType` só vale com asserts): o getter
+    // `instance` lança sem binding. Em depuração, `checkInstance` lança
+    // `FlutterError`; em release, o `instance!` lança `TypeError`. Só essas
+    // duas são a ausência do binding; qualquer outra coisa sobe.
+    final WidgetsBinding binding;
+    try {
+      binding = WidgetsBinding.instance;
+    } on FlutterError {
+      return null;
+    } on TypeError {
+      return null;
+    }
+    void apply(AppLifecycleState? state) {
+      // Sem estado ainda (antes do 1º aviso da plataforma): visível.
+      if (state == null || state == AppLifecycleState.resumed) {
+        source.resumeWatchdog();
+      } else {
+        source.pauseWatchdog();
+      }
+    }
+
+    apply(binding.lifecycleState);
+    return AppLifecycleListener(binding: binding, onStateChange: apply);
+  }
+
   /// Descarta o livro aberto (sessão, agendador, loja, paginador, caches e
   /// worker).
   void _closeBook() {
@@ -775,6 +815,7 @@ class GalleyController extends ChangeNotifier
     for (final s in b.subscriptions) {
       unawaited(s.cancel());
     }
+    b.lifecycle?.dispose();
     b.closed.complete();
     b.session.dispose();
     b.readings.dispose();
@@ -1224,6 +1265,11 @@ class GalleyController extends ChangeNotifier
   ///
   /// - [position] in a chapter outside the spine: fails with
   ///   [InvalidPositionException].
+  /// - [position] in a chapter that cannot be opened in this session (it
+  ///   brought the worker down repeatedly): the reader starts at the next
+  ///   chapter that can, as [SentenceReader.next] does.
+  /// - Any other failure to load the chapter of [position]: fails with that
+  ///   error.
   /// - No open book, a disposed controller, or a book closed before the
   ///   answer: fails with [BookClosedException].
   Future<SentenceReader> sentencesFrom(
@@ -1239,13 +1285,33 @@ class GalleyController extends ChangeNotifier
         'sentencesFrom: capítulo $spine fora do spine (0..${count - 1})',
       );
     }
+    // Capítulos envenenados na sessão: a fala os pula.
+    final source = b.source;
+    final unavailable = source is SupervisedChapterSource
+        ? source.isUnavailable
+        : null;
+    SentenceReader readerAt(int from) => newSentenceReader(
+      readings: b.readings,
+      spineCount: count,
+      spine: spine,
+      from: from,
+      options: options,
+      bookLanguage: b.book.metadata.language,
+      closed: b.closed.future,
+      unavailable: unavailable,
+    );
     final ChapterReading reading;
     try {
       reading = await b.readings.get(spine, priority: ChapterPriority.target);
     } on BookClosedException {
       rethrow;
-    } on Object {
+    } on Object catch (e) {
       if (_disposed || !identical(_book, b)) throw const BookClosedException();
+      final fatal = e is WorkerFailedException && e.fatal;
+      // Capítulo de partida indisponível: o `next()` o pula.
+      if (!fatal && unavailable != null && unavailable(spine)) {
+        return readerAt(0);
+      }
       rethrow;
     }
     if (_disposed || !identical(_book, b)) throw const BookClosedException();
@@ -1253,15 +1319,7 @@ class GalleyController extends ChangeNotifier
     final p = tree == null ? position : normalizeElementOffset(position, tree);
     final text = reading.text;
     final start = clampToChapter(p, p, text).start;
-    return newSentenceReader(
-      readings: b.readings,
-      spineCount: count,
-      spine: spine,
-      from: speechStartOffset(text.text, text.offsetOf(start)),
-      options: options,
-      bookLanguage: b.book.metadata.language,
-      closed: b.closed.future,
-    );
+    return readerAt(speechStartOffset(text.text, text.offsetOf(start)));
   }
 
   /// Draws the spoken range `[start, end)` with its own style, under the text

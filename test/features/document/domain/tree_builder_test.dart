@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/errors/galley_exception.dart';
+import 'package:galley/src/features/container/data/zip/zip_limits.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/tree_builder.dart';
@@ -426,6 +428,52 @@ void main() {
         expect(t.text.substring(t.textStartOf(n), t.textEndOf(n)), t.textOf(n));
       }
       expect(t.textOf(texts[1]), 'dois');
+    });
+  });
+
+  group('teto de nós', () {
+    test('TreeBuilder(maxNodes: 10): o 11º nó lança '
+        'ArchiveLimitExceededException', () {
+      final b = TreeBuilder(maxNodes: 10);
+      final html = b.names.intern(Namespaces.xhtml, 'html');
+      final p = b.names.intern(Namespaces.xhtml, 'p');
+      // O documento é o 1º nó; `html` o 2º; mais 8 dão os 10.
+      b.startElement(html);
+      for (var i = 0; i < 8; i++) {
+        b
+          ..startElement(p)
+          ..endElement();
+      }
+      expect(
+        () => b.startElement(p),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+    });
+
+    test('texto também conta como nó', () {
+      final b = TreeBuilder(maxNodes: 3);
+      b
+        ..startElement(b.names.intern(Namespaces.xhtml, 'html'))
+        ..text('um');
+      expect(
+        () => b
+          ..startElement(b.names.intern(Namespaces.xhtml, 'p'))
+          ..endElement(),
+        throwsA(isA<ArchiveLimitExceededException>()),
+      );
+    });
+
+    test('exatamente no teto: monta (vizinho)', () {
+      final b = TreeBuilder(maxNodes: 2);
+      b
+        ..startElement(b.names.intern(Namespaces.xhtml, 'html'))
+        ..endElement();
+      expect(b.build().nodeCount, 2);
+    });
+
+    test('o padrão do TreeBuilder é o do ZipLimits', () {
+      expect(kDefaultMaxDocumentNodes, const ZipLimits().maxDocumentNodes);
+      expect(kDefaultMaxDocumentNodes, 4000000);
     });
   });
 }

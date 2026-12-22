@@ -2514,6 +2514,63 @@ reinício quando a regra r7 dispara) é projeto próprio na 0.3.0, com spec. O
 PR 6 da 0.2.4 sai sem faixas parciais (Tasks 6.3/6.4 puladas); a meta de
 fronteira vale para capítulos até ~15.000 palavras.
 
+## Worker resiliente (0.2.4)
+
+- **Vigia por tiques (abordagem B da spec do worker resiliente), para a
+  0.3.0:** o worker mandaria um tique a cada ~50 ms pelo `SendPort`, e a
+  supervisão mataria só quem para de dar sinal, sem prazo fixo por pedido.
+  Distingue laço infinito de trabalho lento, mas custa mensagens e mexe no
+  laço do worker. A 0.2.4 usa o prazo por pedido (15 s + 4 s/MiB, teto de
+  90 s, ×4 em depuração; `lib/src/features/reader/data/worker_watchdog.dart`).
+  Retomar só se o `wide` num aparelho lento mostrar falso positivo do prazo
+  (`reader.workerTimedOut` num capítulo que termina).
+- **A recriação do worker não tem prazo:** o vigia só cobre pedidos. Se o
+  spawn trava (por exemplo, a reabertura do livro em laço no isolate), a
+  supervisão fica em `restarting` para sempre: a fila e os pedidos novos
+  nunca completam, sem erro. O problema é anterior ao worker resiliente (a
+  spec supõe que os spawns terminam). Para resolver, dar ao spawn um prazo
+  próprio que conte como queda sem culpado. Retomar se aparecer um livro
+  cuja reabertura trava.
+- **Recurso que sempre derruba o worker não é isolado:** um `Resource` ou
+  `ImageSizes` (pedidos sem capítulo) que sempre derruba o worker, ou que
+  estoura o prazo de 15 s, é queda sem culpado. Cada tentativa gasta o
+  orçamento da sessão (4, com espera), e a 5ª encerra o leitor, em vez de
+  isolar o recurso como se faz com o capítulo. A spec aceita esse limite.
+  Para resolver, envenenar pelo caminho do recurso (o pedido falha e não
+  vai de novo ao worker), junto com os tetos de tamanho da A4. Retomar se
+  aparecer uma imagem ou fonte que derrube o worker.
+- **Tetos de conteúdo do worker (A4), calibração no `wide`:** em 2026-12-21,
+  `cd benchmark && dart run tool/content_limits.dart` mediu os 300 livros
+  (4.064 itens do spine). Maior tamanho declarado: 693.439 bytes; maior
+  árvore: 42.885 nós; maior tempo de capítulo no `ChapterWorkerCore`:
+  228 ms (1,3% do prazo do vigia). Os três máximos são do mesmo capítulo
+  (pg71280, item 88). Nenhum item passou dos tetos (64 MiB e 4.000.000), e
+  o maior ×8 cabe nos dois (5,5 MB e 343.080 nós). O corpus é só de texto
+  do Project Gutenberg: refazer a conta se entrar no corpus um livro com
+  capítulo gigante (dicionário, código em um arquivo só).
+- **Vigia pausado fora de `resumed` (A5):** o `GalleyController` pausa o
+  vigia em todo estado fora de `resumed`, `inactive` incluído (a regra da
+  spec). No desktop e na web, `inactive` é só a janela sem foco: um worker
+  travado com a janela visível e sem foco só é derrubado depois que ela
+  volta ao foco. Uma recriação já em curso quando o app sai não é
+  interrompida (o isolate termina de nascer em segundo plano); só as
+  seguintes esperam a volta. Sem `WidgetsBinding` iniciado (controller fora
+  de um app Flutter), o vigia nunca pausa. Retomar se um app de desktop
+  reclamar de worker travado com a janela sem foco.
+- **Capítulo indisponível na API (0.3.0):** a 0.2.4 não tem API pública
+  para o capítulo indisponível; o app só o percebe pelos diagnósticos
+  (`layout.chapterUnavailable`, `reader.workerTimedOut`) e pelo bloco de
+  aviso do PR B. Para a 0.3.0, a spec do worker resiliente deixa:
+  o evento `ChapterUnavailable { spineIndex, GalleyException error }`, o
+  `GalleyReader.unavailableChapterBuilder` (o app desenha o próprio bloco)
+  e o `SearchSummary.chaptersSkipped` (a busca avisa quantos capítulos
+  pulou). Junto, o vigia por tiques acima.
+- **Falta de memória segue derrubando o app:** o worker resiliente cobre
+  travamento e queda do isolate; um capítulo que esgota a memória do
+  processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os
+  tetos do `ZipLimits` (64 MiB / 4.000.000 de nós) reduzem o risco, mas não
+  o eliminam.
+
 ## Eventos novos do leitor (0.3.0)
 
 Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o
