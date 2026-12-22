@@ -3987,32 +3987,117 @@ void main() {
       await _close(tester, h);
     });
 
-    testWidgets('último capítulo: a leitura fica nele, sem passar do fim', (
-      tester,
-    ) async {
+    /// O topo não passa do fim da rolagem: nenhum vazio embaixo.
+    void expectNoVoid(WidgetTester tester, String reason) {
+      final p = _position(tester);
+      expect(
+        p.pixels,
+        lessThanOrEqualTo(p.maxScrollExtent + 0.01),
+        reason: reason,
+      );
+    }
+
+    // A proporção cairia além do fim. Mudado o deslocamento, a física não
+    // prende mais ao fim: sem a correção parar nele, a tela mostraria um
+    // vazio até a volta animada.
+    for (final (name, bar, finger) in const [
+      ('parado', 0.0, false),
+      ('parado, com a barra de status', 38.095, false),
+      ('dedo na tela', 0.0, true),
+    ]) {
+      testWidgets('último capítulo, $name: no fim já no 1º quadro', (
+        tester,
+      ) async {
+        final (h, :start, :extent) = await inside(
+          tester,
+          spine: 7,
+          into: 1500,
+          bar: bar,
+          notice: true,
+        );
+        final model = modelOf(tester);
+        expect(start + extent, model.totalExtent);
+        expect(extent, greaterThan(1500 + _h), reason: 'controle');
+        TestGesture? gesture;
+        if (finger) {
+          gesture = await tester.startGesture(const Offset(200, 300));
+          await gesture.moveBy(const Offset(0, -40));
+          await tester.pump();
+        }
+        await settleChapter(tester, h, 7);
+        expect(model.extentOf(7), _h, reason: 'controle: virou aviso');
+        await tester.pump();
+        final position = _position(tester);
+        expect(
+          position.pixels,
+          moreOrLessEquals(position.maxScrollExtent, epsilon: 0.01),
+        );
+        final landed = position.pixels;
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(position.pixels, landed, reason: 'quadro seguinte');
+        if (gesture != null) {
+          // O dedo segue valendo px por px.
+          await gesture.moveBy(const Offset(0, 10));
+          await tester.pump();
+          expect(position.pixels, moreOrLessEquals(landed - 10));
+          await gesture.up();
+        }
+        await _rest(tester, h);
+        expectNoVoid(tester, 'em repouso');
+        expect(model.locate(position.pixels + bar).spine, 7);
+        expect(h.state.position?.spineIndex, 7);
+        await _close(tester, h);
+      });
+    }
+
+    testWidgets('capítulo do meio perto do fim do livro: nenhum quadro passa '
+        'do fim', (tester) async {
       final (h, :start, :extent) = await inside(
         tester,
-        spine: 7,
-        into: 1500,
+        spine: 6,
+        into: 2000,
+        body: (i) => i == 7 ? '<p>Oi.</p>' : '<p>${wordsForLines(100)}</p>',
         notice: true,
       );
       final model = modelOf(tester);
-      expect(start + extent, model.totalExtent);
-      expect(extent, greaterThan(1500 + _h), reason: 'controle');
-      await _rest(tester, h);
-      expect(model.extentOf(7), _h, reason: 'controle: virou aviso');
-      // O aviso ocupa a última tela inteira: a física leva o topo até ele.
-      for (var i = 0; i < 120; i++) {
-        await tester.pump(const Duration(milliseconds: 16));
+      expect(start, greaterThan(0));
+      expect(extent, greaterThan(2000));
+      for (var i = 0; i < 400 && !(model.isExact(6) && model.isExact(7)); i++) {
+        await h.driver.pump();
+        await tester.pump();
+        expectNoVoid(tester, 'fatia $i');
       }
-      await _rest(tester, h);
-      final position = _position(tester);
+      expect(model.extentOf(6), _h, reason: 'controle: virou aviso');
+      // Controle: a proporção pura passaria do fim.
       expect(
-        position.pixels,
-        moreOrLessEquals(position.maxScrollExtent, epsilon: 0.01),
+        model.offsetOf(6) + 2000 * _h / extent,
+        greaterThan(_position(tester).maxScrollExtent),
       );
-      expect(model.locate(position.pixels).spine, 7);
-      expect(h.state.position?.spineIndex, 7);
+      await _rest(tester, h);
+      expectNoVoid(tester, 'em repouso');
+      expect(h.state.position?.spineIndex, 6);
+      await _close(tester, h);
+    });
+
+    testWidgets('livro que acaba menor que a tela: no começo', (tester) async {
+      final (h, :start, :extent) = await inside(tester, spine: 7, into: 1500);
+      expect(start + extent, greaterThan(_h));
+      final model = modelOf(tester);
+      // Tudo posto: o quadro abaixo só vê as alturas trocadas aqui.
+      await _rest(tester, h);
+      expect(_position(tester).pixels, greaterThan(_h), reason: 'controle');
+      for (var c = 0; c < model.chapterCount; c++) {
+        model.setExact(c, 40);
+      }
+      // Antes do quadro: o relatório dele repõe as alturas do paginador.
+      expect(model.totalExtent, 320, reason: 'controle');
+      tester.allRenderObjects
+          .whereType<RenderGalleyScrollSliver>()
+          .single
+          .markNeedsLayout();
+      await tester.pump();
+      expect(_position(tester).maxScrollExtent, 0);
+      expect(_position(tester).pixels, 0);
       await _close(tester, h);
     });
 

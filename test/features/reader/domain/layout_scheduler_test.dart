@@ -952,11 +952,9 @@ void main() {
           await rig.driver.urgentUpTo(1);
           slices++;
         }
-        // Ao menos um por fatia: com o foco trocado no meio dela, a fase 4
-        // roda a pintura da vista outra vez.
-        if (refocus) {
-          expect(reports, greaterThanOrEqualTo(slices), reason: 'controle');
-        }
+        // Dois por fatia: com o foco trocado no meio dela, a fase 4 roda a
+        // pintura da vista outra vez.
+        if (refocus) expect(reports, 2 * slices, reason: 'controle');
         expect(index.isStarted(3), isTrue, reason: '$slices fatias sem ele');
         expect(slices, 1);
       });
@@ -1088,6 +1086,17 @@ void main() {
         expect(s.targetReady, isTrue);
       });
     }
+
+    // Sem página nenhuma, `pageOf` não responde: o pronto vale por ser o
+    // mesmo alvo.
+    test('livro sem páginas: o alvo fica pronto e as fatias acabam', () async {
+      rig = await Rig.open(chapters: 2, config: _scroll, body: (_) => '');
+      rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await rig.driver.urgentUpTo(20);
+      expect(rig.paginator.index.length, 0, reason: 'controle');
+      expect(rig.scheduler.targetReady, isTrue);
+      expect(rig.driver.hasUrgent, isFalse);
+    });
 
     test('de fundo: só em fatias de fundo, nenhuma urgente', () async {
       await openReady();

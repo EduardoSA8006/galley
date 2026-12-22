@@ -170,7 +170,7 @@ final class ScrollExtentModel {
         final height = _extents[found];
         final old = height - (_pending[found] ?? 0);
         final y = scrollOffset - start;
-        if (height > 0 && height < old && y >= height) {
+        if (height > 0 && y >= height) {
           inside = y * height / old - y;
         }
       } else if (last >= 0) {

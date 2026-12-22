@@ -553,8 +553,10 @@ final class LayoutScheduler {
     if (invalidations != _invalidations) return false;
     final now = _target;
     if (now == null) return false;
+    // Sem página nenhuma no livro, `pageOf` não responde nem para o mirado.
     if (now == aimed) return true;
     final page = _paginator.pageOf(now);
+    // O `null` é defesa: dois alvos que ainda não se sabe onde caem.
     return page != null && page == _paginator.pageOf(aimed);
   }
 

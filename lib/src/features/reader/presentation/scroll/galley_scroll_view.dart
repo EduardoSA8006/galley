@@ -574,8 +574,14 @@ final class RenderGalleyScrollSliver extends RenderSliver {
         constraints.scrollOffset + _visibleTop(constraints) + _kEdgeSlack,
       );
       if (c.isFinite && c != 0) {
-        // Nunca antes do início.
-        final fixed = math.max(c, -constraints.scrollOffset);
+        // Nunca além do fim (com o deslocamento corrigido, a física não
+        // prende mais a ele: ficaria um vazio embaixo) nem antes do início.
+        final offset = constraints.scrollOffset;
+        final end = math.max(
+          0.0,
+          model.totalExtent - constraints.viewportMainAxisExtent,
+        );
+        final fixed = math.max(math.min(c, end - offset), -offset);
         if (fixed.abs() > 1e-9) {
           geometry = SliverGeometry(scrollOffsetCorrection: fixed);
           return;
