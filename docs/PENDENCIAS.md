@@ -2645,26 +2645,20 @@ ruby e sem chamada) já entraram.
 
 ## SP8 — Casos difíceis: primeira parte na 0.3.0
 
-Decidido pelo usuário em 2026-12-21: a 0.3.0 leva **pelo menos uma parte** do
-SP8 (design geral, §8, item 8). O recorte ainda não foi escolhido: sai no
-brainstorming, com spec própria antes do plano. O que não couber continua no
-SP8, para depois.
+Recorte aprovado pelo usuário em 2026-12-22, a partir da medição em 350 livros
+únicos (20 do corpus público, 300 do Project Gutenberg, 30 reais). Entram na
+0.3.0, depois de spec própria:
 
-Candidatos, com o uso no levantamento de CSS de 2026-11-25 (372 livros, 300
-deles do Project Gutenberg, que quase não usam estes recursos):
+- **Conteúdo jogado para fora da tela** (`position: absolute` com `left` ou
+  `top` muito negativo): esconder, sem posicionamento geral. 3 livros do
+  Standard Ebooks mostram hoje um título que deveria ficar oculto. A decidir na
+  spec: o que o leitor de tela, a busca e a fala fazem com esse texto.
+- **Contadores** (`counter()`): 1 livro, com erro visível (sai `() `). Já são
+  guardados; falta gerar.
+- **Tabelas:** largura de célula em `%` (17 livros do Gutenberg) e o
+  `TableTapped` dos eventos novos.
 
-- **SVG vetorial** (`<img src="x.svg">` e `<svg>` geral): hoje só reserva
-  espaço, com diagnóstico. Uso não medido.
-- **`display: flex`** simples: 2,7% (10 livros). Hoje é bloco comum.
-- **`position: absolute`**: 1,9% (7 livros; 30% do corpus público).
-- **Texto vertical** (`writing-mode`): 0,8% (3 livros; 15% do corpus público).
-  Mexe em layout, posição, seleção e rolagem.
-- **Contadores** (`counter()`): 0,3% (1 livro). Já são guardados; falta gerar.
-- **Layout fixo** (página fixa): outro modo de render. Uso não medido.
-- **Tabelas complexas**: lacunas listadas na seção do SP5.
-- **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
-
-Antes da spec: medir SVG e layout fixo nos três corpora.
+O resto está em "Fora da 0.3.0".
 
 ## Fora da 0.3.0 (registrado em 2026-12-22)
 
@@ -2691,3 +2685,22 @@ Da comparação com o Kindle (0.2.5):
 
 - **Tabela larga que encolhe a letra até caber, com botão de ampliar:** é o que
   o Kindle faz; o Galley deixa a tabela avançar até a página.
+
+Do SP8, a reavaliar depois (livros que usam, em público 20 / Gutenberg 300 /
+reais 30; os reais são poucos e parecidos entre si, então zero ali não garante
+zero no público dos apps):
+
+- **MathML:** 1 / 0 / 0. O texto sai em linha e a fração perde o sentido
+  (10.281 fórmulas num livro técnico, 4.121 em duas dimensões; todas têm
+  `alttext`, que hoje é ignorado). Primeiro passo possível: fração, índice e
+  raiz em forma linear.
+- **Layout fixo** (mangá, livro ilustrado): 4 / 0 / 0. Outro modo de render,
+  projeto próprio. `rendition:*` já é lido e exposto; o livro reflui sem
+  diagnóstico. Reavaliar se um app precisar.
+- **Escrita vertical:** 2 / 0 / 0. Mexe em layout, posição, seleção e rolagem.
+- **`position: absolute` geral:** 6 / 0 / 0, metade em layout fixo.
+- **`display: flex`:** 1 / 9 / 0, e só 1 livro muda de aparência.
+- **SVG vetorial** (em linha ou arquivo): 0 / 0 / 0. O SVG que só embrulha uma
+  imagem já funciona.
+- **`grid` e colunas CSS:** 0 / 0 / 0.
+- **Tabelas complexas:** as demais lacunas listadas na seção do SP5.
