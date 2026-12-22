@@ -832,10 +832,29 @@ final class BookPaginator {
   /// (as de [_pagesFor] dos capítulos anteriores mais a página local de
   /// [p], se já se sabe; senão, as páginas já feitas do capítulo dele) ÷
   /// [estimatedTotalPages]. Antes do livro, 0; depois, 1; sem total, 0.
+  /// Sem estimativa, os capítulos por paginar contam 0: para uma posição
+  /// qualquer, ver [knownProgressOf].
   double progressOf(DocumentPosition p) {
     if (p.spineIndex < 0 || chapterCount <= 0) return 0;
     if (p.spineIndex >= chapterCount) return 1;
+    return _progressOf(p, estimatedTotalPages);
+  }
+
+  /// [progressOf] quando dá para saber, ou `null` (#39): posição fora do
+  /// livro, ou sem estimativa ([setEstimates]) nem o livro completo — aí a
+  /// conta só veria as páginas já feitas, e um capítulo adiante daria 1.
+  double? knownProgressOf(DocumentPosition p) {
+    if (p.spineIndex < 0 || p.spineIndex >= chapterCount) return null;
+    final done = complete;
+    if (_estimates == null && !done) return null;
     final total = estimatedTotalPages;
+    if (total <= 0 && !done) return null;
+    return _progressOf(p, total);
+  }
+
+  /// A conta de [progressOf], com [p] num capítulo do livro e [total] =
+  /// [estimatedTotalPages].
+  double _progressOf(DocumentPosition p, int total) {
     if (total <= 0) return 0;
     var before = 0;
     for (var c = 0; c < p.spineIndex; c++) {
@@ -847,6 +866,9 @@ final class BookPaginator {
       before += index.localPageOf(c, p);
     } else {
       before += done;
+      // O capítulo já passou da estimativa e ainda não chegou a [p]: falta
+      // ao menos a página dela (sem isto, no último capítulo daria 1).
+      if (before >= total && !index.isComplete(c)) return before / (before + 1);
     }
     return (before / total).clamp(0.0, 1.0);
   }

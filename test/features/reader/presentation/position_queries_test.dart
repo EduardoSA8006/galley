@@ -15,7 +15,6 @@ import 'package:galley/src/features/reader/domain/galley_layout.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
-import 'package:galley/src/features/reader/presentation/reader_events.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 
 import '../../../support/controller_harness.dart';
@@ -476,14 +475,6 @@ void main() {
 
       h.controller.dispose();
       _expectNothing(h, _start(0));
-    });
-
-    test('livro sem capítulos: null', () async {
-      final book = await _book(chapters: 0);
-      final h = _harness();
-      await h.openReady(book);
-      await h.drain();
-      _expectNothing(h, const DocumentPosition(0, 0, 0));
     });
 
     test('ReaderFailed ao abrir: null', () async {

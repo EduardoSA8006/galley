@@ -31,6 +31,7 @@ import 'package:galley/src/features/reader/domain/chapter_source.dart'
 import 'package:galley/src/features/reader/domain/chapter_demand.dart';
 import 'package:galley/src/features/reader/domain/layout_scheduler.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
+import 'package:galley/src/features/reader/domain/saved_position.dart';
 import 'package:galley/src/features/reader/domain/scroll_landing.dart';
 import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/reader_events.dart';
@@ -1058,6 +1059,30 @@ final class ReaderSession {
     item: _spine[spine],
     tocEntry: _toc[spine],
   );
+
+  /// O capítulo de [p] no spine, ou `null`: a posição não é do livro, ou o
+  /// livro ainda não abriu (nenhuma página na tela). Depois de
+  /// [ReaderFailed], segue respondendo: o paginador continua vivo.
+  int? _spineOf(DocumentPosition p) =>
+      _disposed || !_started || _status is ReaderOpening
+      ? null
+      : spineIndexOf(p, _hrefs);
+
+  /// O capítulo de uma posição qualquer (`GalleyController.chapterOf`).
+  ReaderChapter? chapterAt(DocumentPosition p) {
+    final spine = _spineOf(p);
+    return spine == null ? null : chapterOf(spine);
+  }
+
+  /// O progresso de uma posição qualquer (`GalleyController.progressOf`):
+  /// a conta do [ReaderState.progress], ou `null` enquanto ela seria um
+  /// palpite.
+  double? progressOf(DocumentPosition p) {
+    final spine = _spineOf(p);
+    return spine == null
+        ? null
+        : _paginator.knownProgressOf(DocumentPosition(spine, p.node, p.offset));
+  }
 
   /// [p] está na vista (SP7b, I3). Paginada: dentro do intervalo de uma
   /// das páginas na tela (`start <= p < end`). Rolagem: a primeira caixa de

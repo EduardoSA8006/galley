@@ -219,6 +219,28 @@ void main() {
       expect(p.pageOf(p.positionOf(2)), 2);
     });
 
+    test('knownProgressOf: null sem estimativa nem livro completo, e fora do '
+        'livro; depois, a mesma conta', () async {
+      const second = DocumentPosition(1, 0, 0);
+      final p = _paginator([_lines(60), _lines(30)]);
+      expect(p.knownProgressOf(second), isNull);
+      // Estimativa que não diz nada (capítulos ilegíveis): ainda não se sabe.
+      p.setEstimates(const [0, 0]);
+      expect(p.knownProgressOf(second), isNull);
+      p.setEstimates(const [5, 5]);
+      expect(p.knownProgressOf(second), p.progressOf(second));
+      for (final spine in [-1, 2]) {
+        expect(p.knownProgressOf(DocumentPosition(spine, 0, 0)), isNull);
+      }
+
+      final exact = _paginator([_lines(60), _lines(30)]);
+      while (!exact.complete) {
+        expect(exact.knownProgressOf(second), isNull);
+        await exact.step(target: second, budgetMicros: 1);
+      }
+      expect(exact.knownProgressOf(second), 2 / 3);
+    });
+
     test('setEstimates com o tamanho errado lança ArgumentError', () {
       final p = _paginator([_lines(1)]);
       expect(() => p.setEstimates(const [1, 2]), throwsArgumentError);
