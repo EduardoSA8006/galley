@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
 import '../../../support/layout_fixture.dart';
 import '../../../support/paint_fixture.dart';
@@ -309,4 +310,93 @@ void main() {
       }
     },
   );
+
+  test('linha de altura zero na borda da área de conteúdo não some', () async {
+    // A altura da linha arredonda para 0 no motor; as letras têm 30 px.
+    const css = '$_base .z{font-size:30px; line-height:0.01}';
+    final c = chapter('<p class="z">$_line</p>', css: css);
+    final page = (await realPages(c)).first;
+    final item = page.items.whereType<TextLinesItem>().single;
+    final l = page.paragraphs[item.paragraph].lineAt(0);
+    expect(l.height, 0);
+    for (final edge in [page.clip.top, page.clip.bottom]) {
+      final moved = PageContent(
+        paragraphs: page.paragraphs,
+        items: [TextLinesItem(item.paragraph, 0, 1, item.dx, edge - l.top)],
+        positions: const [],
+        clip: page.clip,
+        start: page.start,
+      );
+      final (top, bottom) = _inkRows(await _pixels(moved, c));
+      expect(bottom - top, greaterThan(20), reason: 'linha em $edge');
+    }
+    // Parágrafo de várias linhas de altura zero, partido por dois itens.
+    final many = chapter('<p class="z">${'$_line ' * 6}</p>', css: css);
+    final whole = (await realPages(many)).first;
+    final lines = whole.items.whereType<TextLinesItem>().single;
+    expect(lines.lineCount, greaterThan(2));
+    final middle = PageContent(
+      paragraphs: whole.paragraphs,
+      items: [TextLinesItem(lines.paragraph, 1, 1, lines.dx, lines.dy)],
+      positions: const [],
+      clip: whole.clip,
+      start: whole.start,
+    );
+    final (top, bottom) = _inkRows(await _pixels(middle, many));
+    expect(bottom - top, greaterThan(20), reason: 'linha do meio');
+  });
+
+  test('erro na medida de um parágrafo não apaga o texto dos outros', () async {
+    final c = chapter('<p>Um $_line</p><p>Dois $_line</p>', css: _base);
+    final page = (await realPages(c)).single;
+    final texts = page.items.whereType<TextLinesItem>().toList();
+    expect(texts, hasLength(2));
+    final broken = PageContent(
+      paragraphs: [
+        for (final (i, m) in page.paragraphs.indexed)
+          i == texts.first.paragraph ? _BrokenLines(m) : m,
+      ],
+      items: page.items,
+      positions: const [],
+      clip: page.clip,
+      start: page.start,
+    );
+    final paragraphs = buildAll(broken, colorsOf(c));
+    addTearDown(paragraphs.dispose);
+    final errors = <int>[];
+    final image = await paintToImage(
+      broken,
+      paragraphs,
+      colorsOf(c),
+      onItemError: (_, i) => errors.add(i),
+    );
+    addTearDown(image.dispose);
+    expect(errors, [page.items.indexOf(texts.first)]);
+    final l = page.paragraphs[texts.last.paragraph].lineAt(0);
+    final band = ui.Rect.fromLTWH(0, texts.last.dy + l.top, 448, l.height);
+    expect((await Pixels.of(image)).inkIn(band, kPaintBackground), isNotEmpty);
+  });
+}
+
+/// Parágrafo medido em que a consulta das linhas lança.
+final class _BrokenLines implements MeasuredParagraph {
+  _BrokenLines(this._inner);
+
+  final MeasuredParagraph _inner;
+
+  @override
+  ParagraphSpec get spec => _inner.spec;
+
+  @override
+  double get width => _inner.width;
+
+  @override
+  int get lineCount => _inner.lineCount;
+
+  @override
+  LineInfo lineAt(int index) => throw StateError('medida perdida');
+
+  @override
+  Object? noSuchMethod(Invocation invocation) =>
+      throw StateError('medida perdida');
 }
