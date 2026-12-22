@@ -2332,8 +2332,8 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   o custo de shaping nem de raster. Medir o `fluidez/fling` num aparelho
   quando houver um.
 - **Capítulo seguinte urgente parado no arremesso** (defeito do
-  `LayoutScheduler`, achado ao estabilizar o job `timing`; tarefa própria,
-  com teste): na fase 3 de `_urgent`, um foco novo durante o `await
+  `LayoutScheduler`, achado ao estabilizar o job `timing`; decidido para a
+  0.2.5, em tarefa própria e com teste): na fase 3 de `_urgent`, um foco novo durante o `await
   retarget` (na rolagem, o relatório de todo quadro refoca) impede
   `_stepReady = true`, e a fase 4 é pulada enquanto o livro está incompleto.
   O capítulo seguinte urgente chega 5 a 10 quadros depois. Conserto pequeno:
