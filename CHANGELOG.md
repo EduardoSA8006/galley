@@ -1,3 +1,10 @@
+## Unreleased
+
+### Fixed
+
+* Fixed scroll mode falling into the next chapter when the chapter at the top of the screen turned out shorter than its estimate or became the "chapter unavailable" notice: it now stays in the same chapter, at the same proportion of it.
+* Fixed the next chapter appearing without text in a fast fling: it is now laid out several frames earlier.
+
 ## 0.2.4
 
 ### Added
