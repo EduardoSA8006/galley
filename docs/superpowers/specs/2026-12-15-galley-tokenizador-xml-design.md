@@ -1,8 +1,8 @@
 # Tokenizador XML próprio, parte A: abertura do livro
 
 Data: 2026-12-15; atualizado em 2026-12-21 para o código da `main`
-(6345d557). Estado: decisões aprovadas pelo mantenedor em 2026-12-15; texto
-atualizado aguarda aprovação, com três pontos em "Decisões em aberto".
+(6345d557). Estado: **aprovado** pelo mantenedor em 2026-12-21, com os três
+pontos que estavam em aberto resolvidos (ver "Decisões fechadas").
 
 ## Intenção
 
@@ -196,7 +196,7 @@ Detalhes que mudam resultado se forem "corrigidos":
   namespace padrão** (o contrário da norma), e `xml:` sem declaração dá `null`.
 - `innerXml` mantém as aspas de cada atributo, `<i></i>` × `<br/>`, comentários
   e PI, e escapa como o `XmlWriter` (`]]>`, controles, `\r\n\t` em atributo).
-- Nada no módulo é recursivo (ver "Decisões em aberto").
+- Nada no módulo é recursivo (ver "Decisões fechadas", 3).
 
 ### Segurança
 
@@ -286,21 +286,23 @@ O que já fixa o comportamento e o que falta:
 - Em `docs/PENDENCIAS.md`, a pendência "Velocidade do `package:xml`" passa a
   ter a parte A feita e a parte B pendente.
 
-## Decisões em aberto
+## Decisões fechadas
 
-1. **Modo tolerante do container na parte A.** O escopo de 2026-12-15 deixava a
-   recuperação de fora, antes de ela existir na abertura. Este texto a inclui;
-   a alternativa é converter a árvore do `package:xml` para o mini-DOM só no
-   livro malformado, que continuaria a montar o parser.
-2. **Regras do estrito.** A lista aprovada dizia que atributo duplicado, `<` em
-   valor e caractere proibido eram rejeitados; o 6.6.1 os aceita. Este texto
-   segue a referência; rejeitá-los mandaria ao tolerante, com aviso, livros que
-   hoje abrem limpos.
-3. **Descrição do OPF com aninhamento patológico.** Hoje o `innerXml` recursivo
-   estoura a pilha (com 20.000 níveis, não com 5.000) e o livro não abre
-   (`CorruptArchiveException`). Este texto propõe `innerXml` iterativo, e o
-   livro passa a abrir: é a única mudança de resultado, com teste e nota no
-   CHANGELOG. A alternativa é manter a falha.
+Aprovadas pelo mantenedor em 2026-12-21.
+
+1. **O modo tolerante do container entra na parte A.** O escopo de 2026-12-15
+   deixava a recuperação de fora, antes de ela existir na abertura. Descartado:
+   converter a árvore do `package:xml` para o mini-DOM só no livro malformado,
+   que continuaria a montar o parser.
+2. **O modo estrito segue o comportamento real do `package:xml` 6.6.1.** A
+   lista de 2026-12-15 dizia que atributo duplicado, `<` em valor e caractere
+   proibido eram rejeitados; o 6.6.1 os aceita, e aqui também são aceitos.
+   Rejeitá-los mandaria ao tolerante, com aviso, livros que hoje abrem limpos.
+3. **`innerXml` iterativo.** Hoje o `innerXml` recursivo estoura a pilha numa
+   descrição do OPF com aninhamento patológico (20.000 níveis; o limite exato
+   depende da pilha) e o livro não abre (`CorruptArchiveException`). Com o
+   iterativo, o livro passa a abrir: é a única mudança de resultado, com teste
+   e nota no CHANGELOG.
 
 ## A critério do construtor
 
