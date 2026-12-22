@@ -654,6 +654,62 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('chamada dentro e em volta de sup: lida no lugar no rótulo '
+        'da página, com nó e ação próprios', (tester) async {
+      final handle = tester.ensureSemantics();
+      tester.view
+        ..physicalSize = const Size(_w, _h)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final notes = (await tester.runAsync(
+        () => notesBook({
+          'cap1.xhtml':
+              '<p>O rio<sup><a epub:type="noteref" href="#n1">1</a></sup> '
+              'corria para o mar<a epub:type="noteref" href="#n2">'
+              '<sup>2</sup></a>.</p>'
+              '<aside epub:type="footnote" id="n1"><p>Um.</p></aside>'
+              '<aside epub:type="footnote" id="n2"><p>Dois.</p></aside>',
+        }),
+      ))!;
+      final h = ControllerHarness()..settler = tester.pump;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: _w,
+              height: _h,
+              child: GalleyReader(controller: h.controller),
+            ),
+          ),
+        ),
+      );
+      await h.openReady(notes.book);
+      await frames(tester, h);
+
+      final node = tester.getSemantics(find.byType(GalleyPage));
+      expect(node.label, 'O rio1 corria para o mar2.');
+      final nodes = links(node);
+      expect(nodes.map((n) => n.label), ['1', '2']);
+      for (final (i, id) in ['n1', 'n2'].indexed) {
+        final n = nodes[i];
+        expect(n.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        n.owner!.performAction(n.id, SemanticsAction.tap);
+        await frames(tester, h);
+        final tree = readerPaginatorOf(h.controller)!.treeOf(0)!;
+        expect(
+          h.events.whereType<NoteTapped>().last.note.target,
+          DocumentPosition(0, tree.elementById(id)!, 0),
+        );
+      }
+
+      await tester.pumpWidget(const SizedBox());
+      h.controller.dispose();
+      await tester.pump(const Duration(seconds: 1));
+      handle.dispose();
+    });
+
     testWidgets('link só com imagem: o alt é o rótulo; sem alt, sem nó', (
       tester,
     ) async {
