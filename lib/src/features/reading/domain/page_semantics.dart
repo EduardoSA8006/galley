@@ -314,7 +314,8 @@ final class _Pending {
   int paragraph = -1;
   int nextLine = 0;
 
-  /// A última linha parou num espaço ou num hífen inserido: um parágrafo
+  /// A última linha parou num espaço, num hífen inserido ou no meio de uma
+  /// palavra ([ParagraphSource.continues]): um parágrafo
   /// medido novo continua esta leitura.
   bool open = false;
 
@@ -400,7 +401,7 @@ final class _Pending {
       hyphen = false;
       space = _isSpace(u);
     }
-    open = hyphen || space;
+    open = hyphen || space || (source != null && source.continues);
   }
 
   /// As partes da leitura em [out]: sem os brancos das bordas da leitura

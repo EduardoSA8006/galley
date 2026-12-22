@@ -24,6 +24,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
+import 'package:galley/src/features/layout/domain/overflow_word.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:meta/meta.dart' show internal;
 
@@ -87,8 +88,8 @@ final class LaidLine {
   final int sourceStart;
 
   /// Fim exclusivo no texto do [InlineParagraph] (inclui os espaços finais,
-  /// o `\n` de uma quebra forçada e o U+00AD de uma linha hifenizada); é o
-  /// [sourceStart] da linha seguinte.
+  /// o `\n` de uma quebra forçada e o U+00AD de uma linha hifenizada, se ela
+  /// termina num); é o [sourceStart] da linha seguinte.
   final int sourceEnd;
 
   /// Topo da linha.
@@ -107,7 +108,8 @@ final class LaidLine {
   /// pedaço remontado (com o hífen e o esticamento do `justify`).
   final double width;
 
-  /// A linha termina num U+00AD e é pintada com `-`.
+  /// A linha termina num U+00AD, ou na sílaba de uma palavra que não cabe
+  /// nela, e é pintada com `-`.
   final bool hyphenated;
 
   /// Pedaço de uma linha só que substitui esta linha na pintura (linha
@@ -178,6 +180,15 @@ final class ParagraphLayout {
 ///    largura do slot mais o recuo) e só ela é aceita; o restante, sem o
 ///    estilo, é o pedaço seguinte — duas medições no total.
 ///
+/// Uma palavra que não cabe na linha, e que o medidor parte entre dois
+/// caracteres, é partida por [overflow]: até a última sílaba que cabe com o
+/// `-` (sem U+00AD no texto: [LaidLine.hyphenated] com o fim da linha na
+/// letra seguinte); sem sílaba que caiba ali, antes da palavra; sem padrões,
+/// entre caracteres, sem deixar uma letra sozinha. Sem [overflow], ou se ele
+/// devolve `null`, fica o corte do medidor. A escolha só depende do começo
+/// da linha e do slot, então não muda com o pedaço medido. Um grafema nunca
+/// é partido.
+///
 /// [InlineParagraph.noWrap]: mede sem limite de largura (só as quebras
 /// forçadas valem); a linha pode passar do slot. O alinhamento das linhas
 /// é calculado aqui (o pedaço é medido alinhado à esquerda).
@@ -204,6 +215,7 @@ ParagraphLayout layoutParagraph(
   int chunkChars = kDefaultChunkChars,
   int maxMeasurements = 1 << 30,
   int? firstWindowChars,
+  OverflowRules? overflow,
 }) => _LineLayouter(
   p,
   measurer,
@@ -212,6 +224,7 @@ ParagraphLayout layoutParagraph(
   math.max(1, chunkChars),
   maxMeasurements: math.max(1, maxMeasurements),
   firstWindowChars: firstWindowChars,
+  overflow: overflow,
 ).run(fromSourceOffset);
 
 /// Sub-parágrafo de [p] com o texto `[sourceStart, sourceEnd)` (até o fim
@@ -308,6 +321,7 @@ final class _SpecSource {
     int start,
     int end, {
     String? suffix,
+    int? suffixStyleAt,
     double wordSpacing = 0,
     TextStyleSpec Function(TextStyleSpec)? map,
     TextAlignSpec? align,
@@ -335,7 +349,7 @@ final class _SpecSource {
     }
     var text = spec.text.substring(start, end);
     if (suffix != null && suffix.isNotEmpty) {
-      final at = end < n ? end : math.max(end - 1, 0);
+      final at = suffixStyleAt ?? (end < n ? end : math.max(end - 1, 0));
       final suffixStyle = n == 0 ? spec.baseStyle : styleAt(at);
       runs.add(
         TextRunSpec(
@@ -541,6 +555,7 @@ final class _LineLayouter {
     this.chunk, {
     this.maxMeasurements = 1 << 30,
     this.firstWindowChars,
+    this.overflow,
   }) : src = _SpecSource(p.spec),
        text = p.spec.text,
        n = p.spec.text.length,
@@ -555,6 +570,7 @@ final class _LineLayouter {
   final int chunk;
   final int maxMeasurements;
   final int? firstWindowChars;
+  final OverflowRules? overflow;
   final _SpecSource src;
   final String text;
   final int n;
@@ -790,6 +806,15 @@ final class _LineLayouter {
         _cut();
         return next;
       }
+      if (!unbounded && _breaksInside(lineEnd)) {
+        final end = _rebreak(piece, i, lineStart, lineEnd, left, width, map);
+        // No mesmo lugar, com hífen: o resto do pedaço vale.
+        if (end == lineEnd) continue;
+        if (end != null) {
+          _cut();
+          return end;
+        }
+      }
       _plain(piece, i, info, lineStart, lineEnd, left, width, unbounded);
     }
     if (first) {
@@ -800,6 +825,87 @@ final class _LineLayouter {
       _window = math.min(chunk, 2 * _window!);
     }
     return start + m.lineAt(usable - 1).end;
+  }
+
+  /// O medidor partiu em [end] uma palavra ou um grafema. No caso comum o
+  /// último caractere, um espaço, decide.
+  bool _breaksInside(int end) =>
+      end < n &&
+      text.codeUnitAt(end - 1) != _space &&
+      (cutsWord(text, end) || splitsGrapheme(text, end));
+
+  /// Refaz a linha `[start, end)`, cortada no meio de uma palavra (ver
+  /// [layoutParagraph]); devolve o fim dela, ou `null` se fica a do medidor.
+  int? _rebreak(
+    int piece,
+    int index,
+    int start,
+    int end,
+    double left,
+    double width,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    void push(int to, LineInfo info, {double? hyphen}) => _remount(
+      piece,
+      index,
+      info,
+      start,
+      to,
+      left,
+      width,
+      map,
+      natural: info.width + (hyphen ?? 0),
+      hyphenated: hyphen != null,
+    );
+
+    var cut = end;
+    while (splitsGrapheme(text, cut)) {
+      cut = graphemeStart(text, cut);
+    }
+    // O primeiro grafema da linha fica inteiro, mesmo passando dela.
+    if (cut <= start) cut = graphemeEnd(text, start);
+    final rule = cutsWord(text, cut) ? overflow?.call(cut) : null;
+    if (rule != null) {
+      final h = rule.hyphenator;
+      final word = h == null ? null : syllablesAt(text, cut, h);
+      if (word != null) {
+        for (final point in word.points.reversed) {
+          if (point > cut) continue;
+          if (point <= start) break;
+          final info = _measureLine(start, point, map);
+          final hyphen = _hyphenWidth(_styleFor(point - 1, map));
+          if (info.width + hyphen > width + _epsilon) continue;
+          push(point, info, hyphen: hyphen);
+          return point;
+        }
+        // Nenhuma cabe no que sobra da linha: a palavra começa na seguinte.
+        if (hasTextBefore(text, start, word.start)) {
+          push(word.start, _measureLine(start, word.start, map));
+          return word.start;
+        }
+      }
+      cut = characterCut(text, start, cut);
+    }
+    if (cut == end) return null;
+    push(cut, _measureLine(start, cut, map));
+    return cut;
+  }
+
+  /// A linha `[start, end)` medida sozinha, sem limite de largura.
+  LineInfo _measureLine(
+    int start,
+    int end,
+    TextStyleSpec Function(TextStyleSpec)? map,
+  ) {
+    final m = measurer.layout(
+      src.sub(start, end, map: map, align: TextAlignSpec.left),
+      double.infinity,
+    );
+    try {
+      return m.lineAt(0);
+    } finally {
+      m.dispose();
+    }
   }
 
   bool _endsWithShy(int end) =>
@@ -871,8 +977,11 @@ final class _LineLayouter {
     required double natural,
     required bool hyphenated,
   }) {
-    // Sem os espaços finais (e sem o U+00AD de uma linha hifenizada).
-    var contentEnd = hyphenated ? sourceEnd - 1 : sourceEnd;
+    // Sem os espaços finais (e sem o U+00AD de uma linha hifenizada; a
+    // palavra partida por não caber não tem um, e o `-` leva o estilo da
+    // última letra).
+    final shy = hyphenated && _endsWithShy(sourceEnd);
+    var contentEnd = shy ? sourceEnd - 1 : sourceEnd;
     while (contentEnd > sourceStart &&
         text.codeUnitAt(contentEnd - 1) == _space) {
       contentEnd--;
@@ -893,6 +1002,7 @@ final class _LineLayouter {
       sourceStart,
       contentEnd,
       suffix: suffix.isEmpty ? null : suffix,
+      suffixStyleAt: hyphenated && !shy ? contentEnd - 1 : null,
       wordSpacing: wordSpacing,
       map: map,
       align: TextAlignSpec.left,
@@ -960,6 +1070,10 @@ final class _LineLayouter {
     final info = m.lineAt(0);
     final end = lineStart + info.end;
     if (_onlyShy(lineStart, end)) return _forceOne(lineStart);
+    if (_breaksInside(end)) {
+      final other = _rebreak(piece, 0, lineStart, end, left, width, map);
+      if (other != null) return other;
+    }
     if (_endsWithShy(end)) {
       // Raro (estilos diferentes no fim): o hífen vale mesmo passando.
       final h = _hyphenWidth(_styleFor(end - 1, map));
@@ -1008,16 +1122,14 @@ final class _LineLayouter {
   }
 
   /// Salvaguarda: o medidor não avançou (ou deu uma linha só com U+00AD);
-  /// aceita os U+00AD iniciais e um caractere (ou par substituto) como
-  /// linha própria.
+  /// aceita os U+00AD iniciais e um caractere (o grafema inteiro) como linha
+  /// própria.
   int _forceOne(int start) {
     var end = start;
     while (end < n - 1 && text.codeUnitAt(end) == _softHyphen) {
       end++;
     }
-    final c = text.codeUnitAt(end);
-    end++;
-    if (c >= 0xD800 && c <= 0xDBFF && end < n) end++;
+    end = graphemeEnd(text, end);
     final slot = _slot(top, _hint);
     final m = measurer.layout(
       src.sub(start, end, align: TextAlignSpec.left),
