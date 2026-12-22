@@ -224,6 +224,20 @@ void main() {
     }
   });
 
+  test('elemento que já tem filhos não entra noutro', () {
+    // Os filhos ficariam com os namespaces de antes.
+    final root = XmlElement(
+      XmlName('a'),
+      attributes: [XmlAttribute(XmlName('xmlns'), 'u')],
+    );
+    final b = XmlElement(XmlName('b'))..append(XmlElement(XmlName('c')));
+    expect(() => root.append(b), throwsStateError);
+    expect(root.children, isEmpty);
+    expect(b.parent, isNull);
+    // No documento pode: ele não declara nada.
+    expect((XmlDocument()..append(b)).rootElement, same(b));
+  });
+
   test('dois leitores alternados não interferem um no outro', () {
     // Doctype com subconjunto e erros: os dois usam as tabelas e os índices.
     const a = '<!DOCTYPE a [<!ENTITY x "]>">]><a b="1">x<c d="</a><!-- z';

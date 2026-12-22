@@ -179,11 +179,14 @@ final class XmlElement extends _XmlParent {
   /// Inclui [child] depois dos outros filhos.
   ///
   /// Um elemento entra sem filhos e os recebe depois: os namespaces dele são
-  /// resolvidos aqui, e os dos filhos partem deles.
+  /// resolvidos aqui, e os dos filhos partem deles. Já com filhos, lança
+  /// [StateError].
   @override
   void append(XmlNode child) {
     if (child is XmlElement) {
-      assert(child._children.isEmpty, 'inclua o elemento antes dos filhos');
+      if (child._children.isNotEmpty) {
+        throw StateError('Append an element before adding its children');
+      }
       child._resolvedScope = child._scopeIn(_scope);
     }
     super.append(child);
