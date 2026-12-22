@@ -976,6 +976,36 @@ void main() {
       },
     );
 
+    // O piso da coluna é em em; com a fonte do bloco quase a zero ele
+    // também seria zero, e o conteúdo de dentro, de outro tamanho, sumiria.
+    for (final font in ['1e-9px', '0', '1px', '4px']) {
+      test('coluna sem largura, bloco com fonte $font: o conteúdo de dentro '
+          'aparece', () {
+        final r = run(
+          '<div><p>${'a' * 12}</p><p><img src="i.png"/></p></div>',
+          'body{margin:0} div{font-size:$font;padding-left:120%} '
+              'p{font-size:16px}',
+        );
+        final texts = lines(r);
+        expect(texts.map((l) => l.$2 - l.$1).reduce(math.max), closeTo(64, 1));
+        final image = r.items<ImageItem>().single.rect;
+        expect(image.width, closeTo(32, 1e-6));
+        for (final (left, right) in [...texts, (image.left, image.right)]) {
+          expect(left, greaterThanOrEqualTo(-1e-6));
+          expect(right, lessThanOrEqualTo(400 + 1e-6));
+        }
+      });
+    }
+
+    test('coluna sem largura só com imagem, bloco com fonte 1e-9px: a imagem '
+        'aparece', () {
+      final r = run(
+        '<div><p><img src="a.png"/></p></div>',
+        'body{margin:0} div{font-size:1e-9px;border-left:5000px solid}',
+      );
+      expect(r.items<ImageItem>().single.rect.width, greaterThanOrEqualTo(16));
+    });
+
     // Decidir se a coluna estreita cede olha um começo limitado do bloco: o
     // capítulo inteiro numa unidade só não deixaria o paginador pausar.
     for (final (name, body) in [
