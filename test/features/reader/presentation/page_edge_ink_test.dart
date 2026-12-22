@@ -22,8 +22,12 @@ const ui.Rect _all = ui.Rect.fromLTWH(0, 0, 448, 624);
 /// Linhas com descendentes e acento de maiúscula.
 const String _line = 'gjpqy É Ã xgjpqy';
 
-Future<Pixels> _pixels(PageContent page, TestChapter c) async {
-  final image = await renderPage(page, colorsOf(c));
+Future<Pixels> _pixels(
+  PageContent page,
+  TestChapter c, {
+  bool continuous = false,
+}) async {
+  final image = await renderPage(page, colorsOf(c), continuous: continuous);
   addTearDown(image.dispose);
   return Pixels.of(image);
 }
@@ -208,8 +212,8 @@ void main() {
     );
     final strips = await realPages(c, mode: ReadingMode.scroll);
     expect(strips.length, greaterThan(2));
-    final a = await _pixels(strips[0], c);
-    final b = await _pixels(strips[1], c);
+    final a = await _pixels(strips[0], c, continuous: true);
+    final b = await _pixels(strips[1], c, continuous: true);
     int at(int x, int y) => y < 624 ? a.at(x, y) : b.at(x, y - 624);
     // Cada período de 20 px é igual ao de uma linha do meio.
     for (var y = 624 - 30; y < 624 + 30; y++) {
@@ -219,4 +223,90 @@ void main() {
       }
     }
   });
+
+  group('esconder as linhas de fora não move as da página', () {
+    const pt =
+        'O fígado e a difícil afluência — jogo, quórum, açaí; figo final do '
+        'oficial que fugiu, com pressa, da praça. ';
+    const ar = 'مرحبا بالعالم مرحبا بالعالم ';
+    for (final (name, body) in [
+      ('justificado', '<p style="text-align:justify">${pt * 60}</p>'),
+      (
+        'espaçado',
+        '<p style="letter-spacing:1px; word-spacing:3px">${pt * 50}</p>',
+      ),
+      ('sublinhado', '<p><u>${pt * 30}</u> <s>${pt * 30}</s></p>'),
+      ('palavra sem espaço', '<p>${'fiffigjpq' * 500}</p>'),
+      ('árabe', '<p dir="rtl" lang="ar">${ar * 130}</p>'),
+      (
+        'árabe justificado',
+        '<p dir="rtl" lang="ar" style="text-align:justify">${ar * 130}</p>',
+      ),
+    ]) {
+      test(name, () async {
+        final c = chapter(body, css: '$_base p{line-height:1.6}');
+        final pages = await realPages(c);
+        expect(pages.length, greaterThan(1));
+        for (final page in pages.take(3)) {
+          final hidden = await _pixels(page, c);
+          // O parágrafo com todas as linhas à vista, só na área de conteúdo.
+          final whole = await _pixels(page, c, continuous: true);
+          _expectSame(hidden, whole, reason: name);
+        }
+      });
+    }
+  });
+
+  test('sublinhado da linha de outra página não aparece', () async {
+    final line = '<u>$_line</u>';
+    final a = chapter(
+      '<p>${[for (var i = 0; i < 70; i++) line].join('<br/>')}</p>',
+      css: '$_base p{line-height:0.9}',
+    );
+    final b = chapter(
+      [for (var i = 0; i < 70; i++) '<p>$line</p>'].join(),
+      css: '$_base p{line-height:0.9}',
+    );
+    final pages = await realPages(a);
+    final reference = await realPages(b);
+    expect(pages.length, reference.length);
+    for (var i = 0; i < pages.length; i++) {
+      _expectSame(await _pixels(pages[i], a), await _pixels(reference[i], b));
+    }
+  });
+
+  test(
+    'anotação de ruby e capitular na borda saem como sem vizinhas',
+    () async {
+      const css =
+          '$_base p{line-height:1} rt{font-size:9px} '
+          '.d::first-letter{float:left; font-size:54px; line-height:0.8}';
+      for (final line in [
+        '<ruby>gjpq<rt>gjÉ</rt></ruby> gjpqy',
+        '<span style="font-size:27px">g</span>jpqy<sup>gÉ</sup><sub>gj</sub>',
+      ]) {
+        final a = chapter(
+          '<p class="d">$_line $_line $_line $_line $_line $_line</p>'
+          '<p>${[for (var i = 0; i < 60; i++) line].join('<br/>')}</p>',
+          css: css,
+        );
+        final b = chapter(
+          '<p class="d">$_line $_line $_line $_line $_line $_line</p>'
+          '${[for (var i = 0; i < 60; i++) '<p>$line</p>'].join()}',
+          css: css,
+        );
+        final pages = await realPages(a);
+        final reference = await realPages(b);
+        expect(pages.length, greaterThan(1));
+        expect(pages.length, reference.length);
+        for (var i = 0; i < pages.length; i++) {
+          _expectSame(
+            await _pixels(pages[i], a),
+            await _pixels(reference[i], b),
+            reason: '$line página $i',
+          );
+        }
+      }
+    },
+  );
 }
