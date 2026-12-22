@@ -2338,6 +2338,18 @@ Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md
   `performance`) e no harness; não há aparelho, e o emulador não representa
   o custo de shaping nem de raster. Medir o `fluidez/fling` num aparelho
   quando houver um.
+- **Capítulo seguinte urgente parado no arremesso** (defeito do
+  `LayoutScheduler`, achado ao estabilizar o job `timing`; decidido para a
+  0.2.5, em tarefa própria e com teste): na fase 3 de `_urgent`, um foco novo durante o `await
+  retarget` (na rolagem, o relatório de todo quadro refoca) impede
+  `_stepReady = true`, e a fase 4 é pulada enquanto o livro está incompleto.
+  O capítulo seguinte urgente chega 5 a 10 quadros depois. Conserto pequeno:
+  aceitar o resultado se o alvo novo está na mesma página (num experimento, a
+  1ª faixa saiu em q8 em vez de q18 a 5.000 px/s, e em q8 em vez de q13 a
+  8.000 px/s). Antes, separar foco de repaginação: `invalidatePages` usa o
+  mesmo contador (`_generation`), e um "pronto" velho poderia valer depois
+  de trocar a fonte. Até lá, o caso "borda 8000" do harness tem só 2 quadros
+  de folga (q13, com a borda em q15).
 - **Preempção do worker** (limite conhecido): o worker é serial, sem
   preempção; um job longo de busca ou de estatística em andamento continua
   atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
