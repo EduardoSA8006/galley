@@ -188,6 +188,24 @@ void main() {
       ]);
     });
 
+    test('word-break: break-all, herdado e desfeito', () {
+      expect(_of('<p style="word-break:break-all">Correntes</p>'), [
+        'Corrente',
+        's',
+      ]);
+      expect(
+        _of('<p>Correntes</p>', css: '.w{word-break:break-all}'),
+        ['Corrente', 's'],
+      );
+      expect(
+        _of(
+          '<p style="word-break:normal">Correntes</p>',
+          css: '.w{word-break:break-all}',
+        ),
+        ['Corren-', 'tes'],
+      );
+    });
+
     test('hangul e tailandês', () {
       for (final (text, lang) in [
         ('한국어문장입니다한국어', 'ko'),

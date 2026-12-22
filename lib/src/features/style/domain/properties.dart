@@ -320,10 +320,13 @@ abstract final class PropertyId {
 
   /// `visibility`.
   static const int visibility = 96;
+
+  /// `word-break` (o layout só lê `break-all`).
+  static const int wordBreak = 97;
 }
 
 /// Quantidade de propriedades longhand (ids de 0 a `kPropertyCount - 1`).
-const int kPropertyCount = 97;
+const int kPropertyCount = 98;
 
 const List<PropertyInfo> _infos = [
   PropertyInfo(
@@ -746,5 +749,10 @@ const List<PropertyInfo> _infos = [
     'visibility',
     inherited: true,
     initial: CssKeyword(CssKeywords.visible),
+  ),
+  PropertyInfo(
+    'word-break',
+    inherited: true,
+    initial: CssKeyword(CssKeywords.normal),
   ),
 ];

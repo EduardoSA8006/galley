@@ -292,6 +292,9 @@ void main() {
       expect(longhands('word-wrap', 'break-word'), {
         'overflow-wrap': kw('break-word'),
       });
+      expect(longhands('word-break', 'break-all'), {
+        'word-break': kw('break-all'),
+      });
     });
   });
 
@@ -613,7 +616,7 @@ void main() {
 
   group('tabela', () {
     test('ids, nomes e valores iniciais', () {
-      expect(kPropertyCount, 97);
+      expect(kPropertyCount, 98);
       final names = <String>{};
       for (var id = 0; id < kPropertyCount; id++) {
         names.add(propertyInfo(id).name);
@@ -652,7 +655,8 @@ void main() {
         'text-decoration-color', 'letter-spacing', 'word-spacing',
         'white-space', 'hyphens', 'line-height', 'vertical-align',
         'direction', 'unicode-bidi', 'writing-mode', 'text-combine-upright',
-        'hanging-punctuation', 'overflow-wrap', 'text-emphasis-style',
+        'hanging-punctuation', 'overflow-wrap', 'word-break',
+        'text-emphasis-style',
         'text-emphasis-color', 'text-wrap',
         'display', 'margin', 'margin-top', 'margin-right', 'margin-bottom',
         'margin-left', 'padding', 'padding-top', 'padding-right',

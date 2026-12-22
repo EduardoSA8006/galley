@@ -66,6 +66,7 @@ const List<int> kLayoutProperties = [
   PropertyId.textCombineUpright,
   PropertyId.hangingPunctuation,
   PropertyId.overflowWrap,
+  PropertyId.wordBreak,
   PropertyId.textEmphasisStyle,
   PropertyId.textWrap,
   PropertyId.display,

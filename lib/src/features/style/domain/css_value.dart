@@ -1108,8 +1108,14 @@ abstract final class CssKeywords {
   /// `transparent`.
   static const int transparent = 217;
 
+  /// `break-all`.
+  static const int breakAll = 218;
+
+  /// `keep-all`.
+  static const int keepAll = 219;
+
   /// Quantidade de palavras-chave.
-  static const int count = 218;
+  static const int count = 220;
 
   static const List<String> _names = [
     'inherit',
@@ -1330,6 +1336,8 @@ abstract final class CssKeywords {
     'no-close-quote',
     'currentcolor',
     'transparent',
+    'break-all',
+    'keep-all',
   ];
 
   static final Map<String, int> _ids = {
