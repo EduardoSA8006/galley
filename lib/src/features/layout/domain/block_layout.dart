@@ -4015,7 +4015,7 @@ final class FlowLayouter {
         slots: slots,
         fromSourceOffset: f.resume,
         maxMeasurements: measurements,
-        firstWindowChars: big ? size : null,
+        firstWindowChars: big ? math.min(size, f.window ?? size) : null,
         chunkChars: size,
         overflow: (offset) => _overflowRule(p, offset),
       );
@@ -4037,6 +4037,11 @@ final class FlowLayouter {
       return true;
     }
     final held = lines.last.sourceEnd >= n ? 0 : hold;
+    if (big) {
+      final used = lines.last.sourceEnd - f.resume;
+      final window = f.window ?? chunk;
+      f.window = 4 * used < window ? 2 * used : math.min(chunk, 2 * window);
+    }
     if (_shrinkImages(f, layout, y0)) {
       layout.dispose();
       _buildParagraph(f);
@@ -7530,6 +7535,12 @@ final class _ParagraphFrame extends _Frame {
   InlineParagraph? p;
   Int32List objects = Int32List(0);
   int resume = 0;
+
+  /// Janela da próxima medição de um parágrafo maior que o pedaço, em
+  /// caracteres (`null`: o pedaço inteiro). Um corte interno (linha refeita)
+  /// encerra a unidade e joga fora o resto da janela: com um corte por linha,
+  /// medir sempre o pedaço custaria o pedaço por linha.
+  int? window;
   _Out? indexOut;
   final Map<MeasuredParagraph, int> index = Map.identity();
 

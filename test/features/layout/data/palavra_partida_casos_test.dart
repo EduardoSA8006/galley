@@ -18,6 +18,7 @@ import 'package:galley/src/features/layout/domain/inline_paragraph.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
 import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
+import 'package:galley/src/features/layout/domain/text_measurer.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
 
 import '../../../support/layout_fixture.dart';
@@ -43,13 +44,14 @@ List<PageContent> _flow(
   TestChapter c, {
   int chunk = 6000,
   DiagnosticSink sink = const NullDiagnosticSink(),
+  TextMeasurer measurer = const FlutterTextMeasurer(),
 }) {
   final flow = FlowLayouter(
     c.boxes(),
     c.document,
     c.styled,
     LayoutContext(
-      measurer: const FlutterTextMeasurer(),
+      measurer: measurer,
       fonts: _fonts,
       imageSizes: const {'OEBPS/text/a.png': ImageSize(60, 50)},
       viewportWidth: 448,
@@ -70,6 +72,21 @@ List<PageContent> _flow(
     if (s is FlowEnd) break;
   }
   return pages;
+}
+
+/// O medidor real, contando os caracteres medidos.
+final class _CountingMeasurer implements TextMeasurer {
+  int chars = 0;
+
+  @override
+  MeasuredParagraph layout(ParagraphSpec spec, double width) {
+    chars += spec.text.length;
+    return const FlutterTextMeasurer().layout(spec, width);
+  }
+
+  @override
+  MeasuredParagraph relayout(MeasuredParagraph previous, double width) =>
+      const FlutterTextMeasurer().relayout(previous, width);
 }
 
 /// Uma linha pintada: o texto (sem U+00AD nem branco final), a caixa e o
@@ -193,10 +210,10 @@ void main() {
         'Corrente',
         's',
       ]);
-      expect(
-        _of('<p>Correntes</p>', css: '.w{word-break:break-all}'),
-        ['Corrente', 's'],
-      );
+      expect(_of('<p>Correntes</p>', css: '.w{word-break:break-all}'), [
+        'Corrente',
+        's',
+      ]);
       expect(
         _of(
           '<p style="word-break:normal">Correntes</p>',
@@ -606,6 +623,16 @@ void main() {
       for (final chunk in [40, 200, 700, 1500]) {
         expect(sig(chunk), whole, reason: '$style, pedaço $chunk');
       }
+    }
+  });
+
+  test('parágrafo longo com toda palavra partida: o texto medido fica perto '
+      'do tamanho dele', () {
+    final text = List.filled(1000, 'desenvolvimento').join(' ');
+    for (final css in ['', 'p{hyphens:auto}', 'p{widows:4}']) {
+      final m = _CountingMeasurer();
+      _flow(_chapter('<p>$text</p>', css: css), measurer: m);
+      expect(m.chars, lessThan(20 * text.length), reason: css);
     }
   });
 
