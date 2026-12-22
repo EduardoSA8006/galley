@@ -20,6 +20,7 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 
 import '../../../support/controller_harness.dart';
 import '../../../support/reader_fixture.dart';
+import '../../../support/windows_1252_encode.dart';
 import '../../../support/worker_faults.dart';
 
 const String _first =
@@ -755,6 +756,71 @@ void _resolverTests() {
         final byQuote = await _resolve(h, TextAnchor.fromQuote(saved.quote));
         expect(byQuote.status, AnchorStatus.relocated);
         expect((byQuote.start, byQuote.end), (saved.start, saved.end));
+      }
+    });
+
+    group('âncora salva até a 0.2.3 (controles U+0080–U+009F)', () {
+      // O capítulo 0 repete a frase com outro contexto: só o prefixo e o
+      // sufixo dizem qual é.
+      const phrase = '“Olá…” — disse o Šimon, ‘já’ por 3 €';
+      const inside = 'antes • $phrase… depois™';
+      String chapter(String label, String body) =>
+          readerChapter(body)
+              .replaceFirst('encoding="UTF-8"', 'encoding="$label"');
+
+      for (final label in ['iso-8859-1', 'windows-1252']) {
+        test('capítulo $label: exact pelas posições, relocated pela '
+            'citação', () async {
+          _book = await readerBook(
+            chapters: 2,
+            extra: {
+              readerChapterPath(0): encodeWindows1252(
+                chapter(
+                  label,
+                  '<p>Começo – um.</p><p>outro ‹ $phrase › lugar</p>'
+                  '<p>$inside</p>',
+                ),
+              ),
+            },
+          );
+          final h = ControllerHarness();
+          addTearDown(h.close);
+          await h.openReady(_book);
+          final t = await _text(h, 0);
+          final at = t.text.lastIndexOf(phrase);
+          final now = await h.controller.anchorBetween(
+            t.positionAt(at),
+            t.endPositionAt(at + phrase.length),
+          );
+          expect(now.quote.exact, phrase);
+
+          // A mesma âncora como a 0.2.3 a gravou, lida do JSON do app.
+          final json = now.toJson()
+            ..['quote'] = {
+              'exact': asReadUntil023(now.quote.exact),
+              'prefix': asReadUntil023(now.quote.prefix),
+              'suffix': asReadUntil023(now.quote.suffix),
+            };
+          final old = TextAnchor.fromJson(jsonDecode(jsonEncode(json)));
+          expect(old.quote.exact, startsWith('\u0093Olá\u0085\u0094 \u0097'));
+          expect(old.quote.exact, hasLength(phrase.length));
+
+          for (final (anchor, status) in [
+            (old, AnchorStatus.exact),
+            (TextAnchor.fromQuote(old.quote), AnchorStatus.relocated),
+            (
+              TextAnchor.fromQuote(old.quote, spineIndex: 1),
+              AnchorStatus.relocated,
+            ),
+            // As âncoras novas não mudam.
+            (now, AnchorStatus.exact),
+            (TextAnchor.fromQuote(now.quote), AnchorStatus.relocated),
+          ]) {
+            final r = await _resolve(h, anchor);
+            expect(r.status, status, reason: '$anchor');
+            expect((r.start, r.end), (now.start, now.end));
+          }
+        });
       }
     });
 
