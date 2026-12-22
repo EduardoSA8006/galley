@@ -1090,6 +1090,21 @@ void main() {
       }
     }
 
+    test('float com margens maiores que a coluna não sai letra a letra', () {
+      for (final side in ['left', 'right']) {
+        final r = run(
+          '<div><section>aaaaa bbbbb</section></div>',
+          'body{margin:0} div{margin-left:300px} '
+              'section{float:$side;margin:0 40px 0 150px}',
+        );
+        expect(lines(r), hasLength(2));
+        for (final (left, right) in lines(r)) {
+          expect(right - left, closeTo(40, 1e-6));
+          expect(right, lessThanOrEqualTo(400 + 1e-6));
+        }
+      }
+    });
+
     test('coluna estreita: o piso conta a fonte do título de dentro', () {
       final r = run(
         '<div><h1>${'b' * 7} ${'b' * 8}</h1><p>aa</p></div>',
