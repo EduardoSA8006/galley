@@ -2310,9 +2310,20 @@ Ficaram de fora:
 - **Varredura sem teto em `_contextMark`:** anda até o primeiro forte. Num
   parágrafo longo só de neutros, com muitas linhas remontadas, o custo fica
   quadrático. Desprezível hoje; um teto (o fim da próxima linha) custa pouco.
-- **Semântica numa largura menor que a palavra** (pré-existente, igual em
-  16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
-  extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
+
+## Palavra que não cabe na linha (0.2.5, #112)
+
+- **Linhas em japonês que ainda dependem do pedaço medido (#112, 2026-12-22):**
+  num parágrafo medido em pedaços, algumas quebras de linha com muita
+  pontuação japonesa mudam com o tamanho do pedaço, contra o que promete o
+  `layoutParagraph`. Num fuzz de 500 textos (pedaços de 200 a 600 caracteres
+  contra o parágrafo inteiro) eram 94 divergências na 0.2.4, 25 delas com
+  japonês; a 0.2.5 deixou 19, todas com japonês e nenhuma em texto só latino.
+  O texto não se perde: muda só onde a linha termina. A causa exata não foi
+  achada; vem do fim do pedaço, porque descartar seis linhas em vez de três
+  (`_settled`, em `line_layout.dart`) baixa para 7. Retomar se um livro
+  japonês mostrar páginas diferentes ao reabrir, começando por comparar as
+  quebras possíveis do motor no pedaço e no parágrafo inteiro.
 
 ## Fluidez da rolagem (0.2.4)
 

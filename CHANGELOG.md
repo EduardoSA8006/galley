@@ -4,6 +4,9 @@
 
 * Fixed screen readers reading superscript and subscript text after the paragraph instead of in place (`H<sub>2</sub>O` is now read as "H2O", and a note reference stays next to its word).
 * Fixed screen readers splitting into separate readings a long paragraph, or one next to a float, in text without spaces (such as Chinese or Japanese).
+* Fixed a word wider than its line being cut mid-word with no hyphen, sometimes leaving a single letter on the next line ("Corrente / s"), as in large headings. Such a word now breaks at a syllable, with a hyphen, even where the book says `hyphens: none` or hyphenation is turned off. Without patterns for the language, and in web and e-mail addresses, numbers and code, it is split between characters, with no hyphen and without leaving a single letter alone where the line allows it. The inserted hyphen is not part of the text for selection, copy, search, speech or screen readers (#112).
+* Fixed screen readers reading one paragraph as several when a line was hyphenated or split, for example after "super-" in "super-desenvolvimento" (#112).
+* Fixed long-pressing the last word of a paragraph also selecting the first word of the next one, in books with no white space between the paragraphs (#112).
 
 ## 0.2.4
 
