@@ -148,7 +148,12 @@ bool isCombiningMark(int c) {
 ///   ([isBlockBreak] dá o deslocamento no [text]; só é consultado em
 ///   `\n`, como em `ReadingText.isBlockBreak`) vira só U+0000, que
 ///   nenhuma consulta contém;
-/// - U+FFFC fica como está; pares substitutos passam inteiros.
+/// - U+FFFC fica como está; pares substitutos passam inteiros;
+/// - aspas e apóstrofos de qualquer tipo viram os retos
+///   ([foldSearchQuote]), e os invisíveis de largura zero
+///   ([isSearchIgnorable]) não emitem nada nem encerram uma sequência de
+///   brancos, com qualquer opção. Só aqui: [normalizeForQuote] os
+///   distingue, para as citações salvas acharem o mesmo lugar.
 ///
 /// - as faixas de [skip] (`[início, fim)` em pares, crescentes e sem
 ///   sobreposição, como as de `searchSkipRanges`) não emitem nada: o texto
@@ -307,6 +312,7 @@ NormalizedText _normalize(
   final single = table.singleUnitFolds(
     foldCase: foldCase,
     foldDiacritics: foldDiacritics,
+    searchQuotes: !quote,
   );
   var i = 0;
   while (i < n) {
@@ -340,9 +346,33 @@ NormalizedText _normalize(
       }
       continue;
     }
-    if (quote && c == 0xFFFC) {
+    if (quote) {
+      if (c == 0xFFFC) {
+        i++;
+        continue;
+      }
+    } else if (isSearchIgnorable(c)) {
       i++;
+      // Logo depois de um branco, a sequência dele continua: os seguintes
+      // não emitem outro `' '`, e uma quebra de bloco entre eles ainda vale.
+      // Tratado aqui para o laço dos brancos não pagar por isso.
+      if (i < 2 || !isFoldSpace(text.codeUnitAt(i - 2))) continue;
+      while (i < n) {
+        final s = text.codeUnitAt(i);
+        if (!isFoldSpace(s) && !isSearchIgnorable(s)) break;
+        if (s == 0x0A && isBlockBreak != null && isBlockBreak(i)) {
+          out.lastUnit = _blockSentinel;
+        }
+        i++;
+      }
       continue;
+    } else {
+      final q = foldSearchQuote(c);
+      if (q != c) {
+        out.add(q, i);
+        i++;
+        continue;
+      }
     }
     if (dropControls && isFoldControl(c)) {
       i++;
@@ -368,7 +398,9 @@ NormalizedText _normalize(
       out.add(c, i);
     } else {
       for (var k = 0; k < folded.length; k++) {
-        out.add(folded.codeUnitAt(k), i);
+        final u = folded.codeUnitAt(k);
+        // `ŉ` expande para `ʼn`: o apóstrofo dele também fica reto.
+        out.add(quote ? u : foldSearchQuote(u), i);
       }
     }
     i++;
@@ -388,6 +420,9 @@ final class _UnitBuffer {
 
   /// A última unidade emitida, ou -1 se não há nenhuma.
   int get lastUnit => _length == 0 ? -1 : _units[_length - 1];
+
+  /// Troca a última unidade emitida, sem mudar a origem dela.
+  set lastUnit(int unit) => _units[_length - 1] = unit;
 
   /// Emite [unit], vinda de [origin]. Em linha no laço da normalização (uma
   /// chamada por unidade do capítulo); o crescimento fica fora.
@@ -568,7 +603,11 @@ ChapterSearchResult searchChapter(
         more = true;
         break;
       }
-      final end = normalized.originalEnd(from);
+      var end = normalized.originalEnd(from);
+      // Os invisíveis ignorados logo depois do termo não são dele.
+      while (isSearchIgnorable(text.text.codeUnitAt(end - 1))) {
+        end--;
+      }
       previousEnd = end;
       final excerpt = buildExcerpt(text.text, start, end);
       matches.add(
