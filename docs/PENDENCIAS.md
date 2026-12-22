@@ -2615,6 +2615,16 @@ fronteira vale para capítulos até ~15.000 palavras.
   "sem tamanho", sem erro, e o layout com o `alt` vai ao cache. Se a imagem
   volta a ser lida, uma página refeita desse layout, restaurado do cache,
   sai com ela e não bate com o índice.
+- **Destino do arremesso primeiro (PR 7 da fluidez), segurado:** o arremesso
+  monta antes as faixas do lugar em que vai parar e pula as que passam
+  voando, que ficam só com o esqueleto. Pronto e revisado na branch
+  `perf/destino-arremesso` (3c8f34b1), fora da `main`. No capítulo longo a
+  8.000 px/s, contra a `main` da época (medianas, desktop): faixas montadas
+  8 → 5 e tempo das fatias 10,26 → 6,04 ms, mas 0 → 6 faixas nunca pintadas,
+  0 → 58 quadros com faixa vazia (vazio de até 720 px) e o tempo de processo
+  igual (1.780 → 1.800 ms). No desktop, troca texto visível por trabalho que
+  não fazia falta. Retomar só com medida num Android fraco, onde montar as
+  faixas pode ser o gargalo; se não ganhar lá, descartar a branch.
 
 ## Eventos novos do leitor (0.3.0)
 
