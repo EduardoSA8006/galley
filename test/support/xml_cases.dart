@@ -86,4 +86,43 @@ const List<(String, String, int?)> xmlCases = [
         '&amp;</b><?p  z ?><?q?><!--c--><![CDATA[<]]></a>',
     null,
   ),
+  ('CRLF no texto', '<a>x\r\ny</a>', null),
+  (
+    'entidade e CRLF em CDATA, comentário e PI ficam literais',
+    '<a><![CDATA[&amp;\r\n]]><!--&amp;--><?p &amp;?></a>',
+    null,
+  ),
+  (
+    'entidades e controles nos dois tipos de aspas',
+    '<r><a b="&quot;&amp;\u007f\u000b" c=\'"&apos;\'>\u007f\u000b</a></r>',
+    null,
+  ),
+  ('SYSTEM com aspas simples', "<!DOCTYPE a SYSTEM 'x'><a/>", null),
+  ('subconjunto vazio e espaço', '<!DOCTYPE a [] ><a/>', null),
+  (']> em comentário do subconjunto', '<!DOCTYPE a [<!-- ]> -->]><a/>', null),
+  (']> em PI do subconjunto', '<!DOCTYPE a [<?p ]> ?>]><a/>', null),
+  (
+    ']> em valor de ATTLIST',
+    '<!DOCTYPE a [<!ATTLIST a b CDATA "]>">]><a/>',
+    null,
+  ),
+  (
+    ']> em valor de NOTATION',
+    '<!DOCTYPE a [<!NOTATION n SYSTEM "]>">]><a/>',
+    null,
+  ),
+  // Com `>` antes do `]>`: quem não lê as aspas da declaração a fecha ali, e
+  // o resto vira texto.
+  ('>]> em valor de ELEMENT', '<!DOCTYPE a [<!ELEMENT a ">]>">]><a/>', null),
+  (
+    '>]> em valor de ATTLIST',
+    '<!DOCTYPE a [<!ATTLIST a b CDATA ">]>">]><a/>',
+    null,
+  ),
+  ('>]> em valor de ENTITY', '<!DOCTYPE a [<!ENTITY x ">]>">]><a/>', null),
+  (
+    '>]> em valor de NOTATION',
+    '<!DOCTYPE a [<!NOTATION n SYSTEM ">]>">]><a/>',
+    null,
+  ),
 ];

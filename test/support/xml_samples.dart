@@ -58,6 +58,20 @@ Map<String, String> xmlSamples() => {
   ..._bookSamples('example/assets/sample.epub'),
   for (final f in _filesUnder('corpus/handmade', '.xhtml'))
     f.path: decodeText(f.readAsBytesSync()),
+  // No fim, para não mudar a semente das outras.
+  'opf com CRLF e DTD':
+      '<?xml version="1.0"?>\r\n'
+      "<!DOCTYPE package SYSTEM 'o.dtd' [\r\n"
+      '<!-- ]> --><?p ]> ?>\r\n'
+      '<!ENTITY t "]>">\r\n'
+      '<!ATTLIST item id CDATA "]>">\r\n'
+      '<!NOTATION n SYSTEM "]>"> ] >\r\n'
+      '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">\r\n'
+      '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\r\n'
+      '<dc:title>&t; &amp;\r\nT</dc:title></metadata>\r\n'
+      '<manifest><item id="c" href=\'c&apos;.xhtml\'\r\n'
+      'media-type="application/xhtml+xml"/></manifest>\r\n'
+      '<spine><itemref idref="c"/></spine>\r\n</package>\r\n',
 };
 
 /// Os XML do EPUB em [path], por nome.
