@@ -153,8 +153,8 @@ void main() {
       'endereço e travessão': 'www.exemplo.com–desenvolvimento',
       'endereço e reticências': 'https://a.com/abc…desenvolvimento',
       'reticências e endereço': 'desenvolvimento…www.exemplo.com',
-      'opção de linha de comando': '--desenvolvimento',
-      'intervalo de git': 'main...desenvolvimento',
+      'e-mail e travessão': 'ana@exemplo.com—desenvolvimento',
+      'caminho e reticências': 'textos/capitulo...desenvolvimento',
       'camelCase curto': 'minhaFuncaoDemorada',
       'PascalCase': 'MinhaClasseDemorada',
       'chamada': 'desenvolvimento(programadores)',
@@ -289,6 +289,24 @@ void main() {
     expectSyllables('_Correntes_', ['_Corren-', 'tes_']);
     expectSyllables('“_Correntes_”,', ['“_Cor-', 'rentes_”,']);
     expectSyllables('--Correntes', ['--', 'Corren-', 'tes']);
+    // Na dúvida, a prosa vence o código: `...` e `--` são reticências e
+    // travessão em muitos livros.
+    expectSyllables('--desenvolvimento', ['--desen-', 'volvi-', 'mento']);
+    expectSyllables('casa--desenvolvimento', [
+      'casa--de-',
+      'senvolvi-',
+      'mento',
+    ]);
+    expectSyllables('pois...desenvolvimento', [
+      'pois...de-',
+      'senvolvi-',
+      'mento',
+    ]);
+    expectSyllables('Pois...Desenvolvimento', [
+      'Pois...De-',
+      'senvolvi-',
+      'mento',
+    ]);
     expectSyllables('1990–Correntes', ['1990–', 'Corren-', 'tes']);
     expectSyllables('S.A.—Correntes', ['S.A.—', 'Corren-', 'tes']);
     expectSyllables('MacGregorson', ['MacGre-', 'gorson']);

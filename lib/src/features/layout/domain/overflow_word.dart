@@ -356,7 +356,7 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
     to += _width(cp);
     if (to - end > _maxReach) return null;
   }
-  if (!_isPlain(text, from, to) || _besideCode(text, from, to)) return null;
+  if (!_isPlain(text, from, to) || _besideAddress(text, from, to)) return null;
 
   bool inWord(int cp) =>
       _isLetter(cp) || _isMark(cp) || cp == kSoftHyphen || _isApostrophe(cp);
@@ -393,20 +393,17 @@ Syllables? syllablesAt(String text, int end, Hyphenator h) {
 /// Começo de chamada de nota ou de flexão: `[`, `(`, algarismo sobrescrito.
 bool _startsNotation(int cp) => cp == 0x5B || cp == 0x28 || _isDigit(cp);
 
-/// Endereço, caminho ou identificador num trecho vizinho. Abreviatura
-/// (`S.A.`, `a.C.`) e número não são.
+/// Endereço, e-mail ou caminho num trecho vizinho: `/`, `\`, `@`, `www.` ou
+/// domínio. Abreviatura (`S.A.`, `a.C.`) e número não são.
 final RegExp _address = RegExp(
-  r'[/\\@_=]|[\p{L}\p{N}]{2}[.:][\p{Ll}]',
+  r'[/\\@]|[\p{L}\p{N}]{2}\.[\p{Ll}]',
   unicode: true,
 );
 
-/// Reticências em ASCII entre duas palavras, a segunda em minúscula:
-/// `main...ramo`, um intervalo.
-final RegExp _range = RegExp(r'[\p{L}\p{N}]\.{3}(?=\p{Ll})', unicode: true);
-
 /// O trecho `[from, to)` de [text] está colado, por travessão ou reticências,
-/// a um endereço ou a código: o hífen pareceria parte dele.
-bool _besideCode(String text, int from, int to) {
+/// a um endereço: o hífen pareceria parte dele. Na dúvida é prosa: `...` e
+/// `--` são reticências e travessão em muitos livros.
+bool _besideAddress(String text, int from, int to) {
   bool stop(int cp) =>
       _isSpace(cp) ||
       _isGlue(cp) ||
@@ -425,7 +422,6 @@ bool _besideCode(String text, int from, int to) {
     b += _width(cp);
   }
   if (a == from && b == to) return false;
-  if (_range.hasMatch(text.substring(a, b))) return true;
   for (final side in [text.substring(a, from), text.substring(to, b)]) {
     for (final part in side.split(_joints)) {
       if (_address.hasMatch(part) && !_isPlain(part, 0, part.length)) {
@@ -524,13 +520,6 @@ bool _isPlainText(String text, int from, int to) {
     i += _width(cp);
   }
   if (first < 0) return false;
-  // `--nome`: opção de linha de comando. Com maiúscula é fala (`--Sim`).
-  if (first >= from + 2 &&
-      text.codeUnitAt(first - 1) == 0x2D &&
-      text.codeUnitAt(first - 2) == 0x2D) {
-    final c = String.fromCharCode(_codePointAt(text, first));
-    if (c != c.toUpperCase()) return false;
-  }
   var lower = false;
   // Início da palavra (entre apóstrofos e hífens) e o caractere anterior.
   var word = first;
