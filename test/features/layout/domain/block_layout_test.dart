@@ -1039,6 +1039,7 @@ void main() {
     // unidades, um parágrafo por vez.
     final rows = '<tr><td>aaa bbb</td><td>ccc ddd</td></tr>' * 100;
     final ps = '<p>aaa bbb ccc</p>' * 100;
+    final pics = '<p>aaa bbb <img src="i.png"/> ccc</p>' * 100;
     for (final body in ['', 'body{margin:0} ']) {
       for (final (name, html, css) in [
         ('tabela com borda', '<table>$rows</table>', 'table{border:1px solid}'),
@@ -1055,6 +1056,18 @@ void main() {
           'div{display:inline-block}',
         ),
         (
+          'inline-block com margem e imagem larga',
+          '<section>x <div>$pics</div></section>',
+          'div{display:inline-block;margin:0 8px}',
+        ),
+        (
+          'inline-block com imagem ilegível',
+          '<section>x <div>${pics.replaceAll('i.png', 'x.png')}</div>'
+              '</section>',
+          'div{display:inline-block}',
+        ),
+        ('célula grande', '<table><tr><td>$ps</td></tr></table>', ''),
+        (
           'inline-table com borda',
           '<section>x <table>$rows</table></section>',
           'table{display:inline-table;border:1px solid}',
@@ -1070,7 +1083,7 @@ void main() {
             LayoutContext(
               measurer: m,
               fonts: const FontContext(),
-              imageSizes: const {},
+              imageSizes: const {'OEBPS/text/i.png': ImageSize(1200, 600)},
               viewportWidth: 448,
               viewportHeight: 624,
               sink: CollectingDiagnosticSink(),
