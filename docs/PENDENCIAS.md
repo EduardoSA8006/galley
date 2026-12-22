@@ -2665,3 +2665,32 @@ deles do Project Gutenberg, que quase não usam estes recursos):
 - **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
 
 Antes da spec: medir SVG e layout fixo nos três corpora.
+
+## Fora da 0.3.0 (registrado em 2026-12-22)
+
+O que foi conversado para a 0.3.0 e ficou para depois. Regra: item que sair do
+escopo da 0.3.0 entra aqui, com o motivo.
+
+Das issues #35, #39 e #40 (spec
+`2026-12-22-galley-030-respostas-incertas-design.md`):
+
+- **Número da página de uma posição** (`int? pageOf(posição)` no controller):
+  fora do primeiro corte da #39. Mesma família de `progressOf` e `chapterOf`;
+  cruza com o `pagesOf` em lote das ideias do ReadEra. Entra sem quebra.
+- **Evento `ChapterUnavailable { spineIndex, error }`:** complementa o
+  `skippedChapters` da #40, não o substitui (o evento conta o que o leitor
+  mostra; a lista, o que uma consulta não leu). A decidir: emitir uma vez por
+  capítulo e por sessão, e o que fazer se o capítulo voltar a abrir. O
+  `unavailableChapterBuilder` mexe na pintura e pede spec própria.
+- **Arquivo que some com o livro aberto e o worker precisa ser recriado:** o
+  erro final continua genérico (`WorkerFailedException`); a causa se perde no
+  spawn. Raro, e mexe na supervisão.
+- **Re-ancorar com o capítulo que falhou na etapa B e foi lido na C:** o
+  acerto da C é descartado. Só acontece quando outra âncora pediu o capítulo.
+- **Capítulo com tipo errado e ilegível na sondagem:** é entregue vazio, sem
+  erro, e não entra em `skippedChapters`.
+
+Da comparação com o Kindle (0.2.5):
+
+- **Tabela larga que encolhe a letra até caber, com botão de ampliar:** é o que
+  o Kindle faz; o Galley deixa a tabela avançar até a página.
