@@ -208,9 +208,9 @@ nos parsers de nav e NCX.
 
 ### Migração dos parsers
 
-- `container_xml_parser`, `opf_*`, `ncx_parser`, `nav_parser` e `tolerant_xml`
-  migram **no mesmo commit** (tipo comum); `encryption_parser`,
-  `cover_page_scanner` e `description_text`, um a um.
+- Um parser por commit. `container_xml_parser`, `opf_*`, `ncx_parser` e
+  `nav_parser` dividem o tipo da árvore com o `tolerant_xml`: o tolerante
+  antigo fica num arquivo temporário até o último deles (o OPF) migrar.
 - As regras de aceite do recuperado, a queda do nav para o NCX e os fallbacks
   por regex de `cover_page_scanner` e `description_text` ficam como estão.
 
@@ -273,9 +273,10 @@ O que já fixa o comportamento e o que falta:
 
 - Vai para a **0.3.0**. O merge na `main` vem depois da 0.2.5; o
   desenvolvimento pode começar antes, em branch.
-- Um PR, com commits por etapa: tokenizador; mini-DOM e montador estrito com o
-  diferencial; parsers do pacote com o tolerante; encryption, capa e descrição;
-  regex; medição.
+- PRs pequenos, em ordem, cada um deixando a `main` verde: testes que fixam o
+  comportamento atual e ferramentas de medição; tokenizador, mini-DOM e
+  montador estrito, com o diferencial; capa e descrição; tolerante, container,
+  encryption, NCX e nav; OPF e a primeira medição; regex e o aceite.
 - A medição contra o `epub_plus` é tempo de parede e exige **máquina quieta**.
   As instruções podem ser contadas a qualquer momento.
 - Conflitos: os PRs #106 e #107 não tocam os parsers; encostam em
