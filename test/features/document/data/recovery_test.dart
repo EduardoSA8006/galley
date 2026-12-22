@@ -11,6 +11,8 @@ import 'package:galley/src/features/document/domain/names.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:xml/xml.dart';
 
+import '../../../support/time_guard.dart';
+
 const _path = 'OEBPS/ch1.xhtml';
 const _xhtml = 'http://www.w3.org/1999/xhtml';
 
@@ -45,6 +47,24 @@ String _dump(DocumentTree tree) {
   return out.toString();
 }
 
+/// Primeiro filho do único `<p>` de [doc].
+int _firstText(ParsedDocument doc) {
+  final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+  return doc.tree.firstChildOf(p);
+}
+
+/// Todo o texto da árvore de [doc], concatenado.
+String _allText(ParsedDocument doc) {
+  final out = StringBuffer();
+  void visit(int n) {
+    if (doc.tree.kindOf(n) == NodeKind.text) out.write(doc.tree.textOf(n));
+    doc.tree.childrenOf(n).forEach(visit);
+  }
+
+  visit(doc.tree.documentNode);
+  return out.toString();
+}
+
 List<String> _codes(ParsedDocument doc) => [
   for (final d in doc.diagnostics) d.code,
 ];
@@ -73,6 +93,65 @@ void main() {
       expect(recovered.single.severity, DiagnosticSeverity.warning);
       expect(recovered.single.location, '$_path:3');
     });
+
+    test('fallback reaproveita as quebras normalizadas pelo estrito', () {
+      // O tolerante recebe o source do estrito (sem CR): linhas e texto
+      // têm de sair iguais aos de um documento só com LF.
+      for (final eol in ['\n', '\r\n', '\r']) {
+        final doc = _parse(
+          '<html xmlns="$_xhtml">$eol<body>$eol<p>a < b${eol}c</p>$eol'
+          '</body></html>',
+        );
+        expect(doc.recovered, isTrue, reason: jsonEncode(eol));
+        final recovered = doc.diagnostics
+            .where((d) => d.code == DiagnosticCodes.recovered)
+            .single;
+        expect(recovered.location, '$_path:3', reason: jsonEncode(eol));
+        final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+        expect(
+          doc.tree.textOf(doc.tree.firstChildOf(p)),
+          'a < b\nc',
+          reason: jsonEncode(eol),
+        );
+      }
+    });
+
+    test('fallback com CR no fim do arquivo', () {
+      for (final eol in ['\r', '\r\n']) {
+        final doc = _parse('<html xmlns="$_xhtml"><body><p>a < b</p>$eol');
+        expect(doc.recovered, isTrue, reason: jsonEncode(eol));
+        expect(doc.tree.textOf(_firstText(doc)), 'a < b');
+        expect(_allText(doc), isNot(contains('\r')), reason: jsonEncode(eol));
+      }
+    });
+
+    test('fallback com proibido cru junto de CR', () {
+      for (final (source, text) in [
+        ('<p>a\u0001\r\nb < c\rd</p>', 'a\uFFFD\nb < c\nd'),
+        ('<p>\r\u0002\r\n\uFFFEx < y</p>', '\n\uFFFD\n\uFFFDx < y'),
+      ]) {
+        final doc = _parse(_doc(source));
+        expect(doc.recovered, isTrue, reason: jsonEncode(source));
+        expect(doc.tree.textOf(_firstText(doc)), text, reason: source);
+      }
+    });
+
+    test(
+      'tolerante sanitiza proibidos e normaliza CR sem varredura prévia',
+      () {
+        // Controle: o texto limpo passa igual; o sujo vira U+FFFD.
+        for (final (source, text) in [
+          ('<p>a\u0001b&#2;c\r\nd<q>', 'a\uFFFDb\uFFFDc\nd'),
+          ('<p>ab\rc<q>', 'ab\nc'),
+          ('<p>abc<q>', 'abc'),
+        ]) {
+          final doc = _parse(_doc(source));
+          expect(doc.recovered, isTrue, reason: source);
+          final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').single;
+          expect(doc.tree.textOf(doc.tree.firstChildOf(p)), text);
+        }
+      },
+    );
 
     test('text/html bem formado: recovered sem document.recovered', () {
       final doc = _parse(
@@ -397,19 +476,29 @@ void main() {
 
     test('<html> tardio com 80k xmlns:pN: tempo linear', () {
       // Antes: cada declaração recontava as anteriores, O(k²) (40k
-      // declarações levavam 4,9 s).
-      final declarations = StringBuffer();
-      for (var i = 0; i < 80000; i++) {
-        declarations.write(' xmlns:p$i="urn:$i"');
+      // declarações levavam 4,9 s). Tempo pela razão entre 10k e 80k.
+      String build(int n) {
+        final declarations = StringBuffer();
+        for (var i = 0; i < n; i++) {
+          declarations.write(' xmlns:p$i="urn:$i"');
+        }
+        return '<p>a<html xmlns="$_xhtml"$declarations><body>'
+            '<p${n - 1}:q/><p0:q/></body></html>';
       }
-      final source =
-          '<p>a<html xmlns="$_xhtml"$declarations><body>'
-          '<p79999:q/><p0:q/></body></html>';
-      expect(source.length, greaterThan(1024 * 1024));
-      final watch = Stopwatch()..start();
-      final doc = _parse(source);
-      watch.stop();
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      final sources = {10000: build(10000), 80000: build(80000)};
+      expect(sources[80000]!.length, greaterThan(1024 * 1024));
+      late ParsedDocument doc;
+      // Folga 3 e melhor de 5: o parse aloca muito e, sob carga, o GC leva o
+      // linear a ~20× (o limite padrão é 20×). Ainda reprova um quadrático
+      // acima de ~3× o custo linear no tamanho grande; o original era 15–40×.
+      expectScalesLinearly(
+        (n) => doc = _parse(sources[n]!),
+        small: 10000,
+        big: 80000,
+        slack: 3,
+        runs: 5,
+      );
       for (final uri in ['urn:0', 'urn:79999']) {
         final ns = doc.tree.names.namespaceIdOf(uri);
         expect(doc.tree.elementsNamed(ns!, 'q'), hasLength(1), reason: uri);
@@ -645,6 +734,75 @@ void main() {
       final rect = tree.firstChildOf(svg);
       expect(tree.attribute(rect, Namespaces.none, 'PathLength'), '1');
       expect(tree.elementsNamed(Namespaces.xhtml, 'p'), hasLength(1));
+    });
+  });
+
+  group('preparo na gramática do package:xml', () {
+    test('instrução com alvo inválido vira texto; o miolo é lido', () {
+      for (final pi in ['<?!', '<? ', '<?1']) {
+        final doc = _parse(_doc('<p>a${pi}x<b>y</b>?>z</p>'));
+        expect(
+          _dump(doc.tree),
+          'html[body[p["a${pi}x"b["y"]"?>z"]]]',
+          reason: pi,
+        );
+        expect(_count(doc, DiagnosticCodes.markupAsText), 1, reason: pi);
+      }
+    });
+
+    test('instrução com alvo válido sai inteira', () {
+      for (final pi in ['<?pi x<b>y</b>?>', '<?pi?>', '<?pi\u00A0x?>']) {
+        final doc = _parse(_doc('<p>a${pi}z</p><p>1 < 2</p>'));
+        expect(doc.recovered, isTrue, reason: pi);
+        expect(_dump(doc.tree), 'html[body[p["az"]p["1 < 2"]]]', reason: pi);
+      }
+    });
+
+    test('espaço Unicode entre atributos: a tag vale', () {
+      final doc = _parse(
+        _doc('<p\u00A0title="<!--">a</p>b<i>c</i>--><p>1 < 2</p>'),
+      );
+      expect(doc.recovered, isTrue);
+      final p = doc.tree.elementsNamed(Namespaces.xhtml, 'p').first;
+      expect(doc.tree.attribute(p, Namespaces.none, 'title'), '<!--');
+      expect(_dump(doc.tree), 'html[body[p["a"]"b"i["c"]"-->"p["1 < 2"]]]');
+    });
+
+    test('nome fora da gramática: não é tag, o miolo é lido', () {
+      final doc = _parse(_doc('<p>a<b \u00D7="<i>x</i>">c</p>'));
+      expect(_dump(doc.tree), 'html[body[p["a<b \u00D7=""i["x"]"">c"]]]');
+    });
+
+    test('script com espaço Unicode na abertura: conteúdo bruto', () {
+      final doc = _parse(
+        _doc('<p>a < b</p><script\u00A0type="t">x<b>y</b></script>'),
+      );
+      expect(doc.recovered, isTrue);
+      expect(_dump(doc.tree), 'html[body[p["a < b"]script["x<b>y</b>"]]]');
+    });
+
+    test('declaração com "?>" num valor entre aspas vira texto', () {
+      for (final q in ['"', "'"]) {
+        final doc = _parse(
+          _doc('<p>a<?xml v=${q}1?>$q ?>b<i>c</i></p><p>1 < 2</p>'),
+        );
+        expect(doc.recovered, isTrue, reason: q);
+        expect(
+          _dump(doc.tree),
+          'html[body[p["a<?xml v=${q}1?>$q ?>b"i["c"]]p["1 < 2"]]]',
+          reason: q,
+        );
+      }
+    });
+
+    test('declaração válida no meio do texto sai inteira', () {
+      final doc = _parse(_doc('<p>a<?xml version="1.0"?>b</p><p>1 < 2</p>'));
+      expect(_dump(doc.tree), 'html[body[p["ab"]p["1 < 2"]]]');
+    });
+
+    test('doctype com espaço Unicode sem fim vira texto', () {
+      final doc = _parse(_doc('<p>a<!DOCTYPE\u00A0x [b</p>'));
+      expect(_dump(doc.tree), 'html[body[p["a<!DOCTYPE\u00A0x [b"]]]');
     });
   });
 }

@@ -28,12 +28,13 @@ concurrency:
 env:
   # Os jobs de benchmark usam Flutter/Dart fixos (Dart 3.13.4).
   FLUTTER_VERSION: '3.47.5'
-  # A/B no PR: 4 deslocamentos de código por lado (README do benchmark, "O
-  # modo `ab`: layout do código AOT"), 4 rodadas por deslocamento. A
-  # compilação ×4 por lado roda em paralelo e o tempo é repartido em 4 fatias
-  # para caber no orçamento de ~15 min.
-  AB_ROUNDS: '16'
-  AB_LAYOUT_VARIANTS: '4'
+  # A/B no PR: base e head nos mesmos 16 deslocamentos de código, os restos
+  # módulo 64 (README do benchmark, "O modo `ab`: layout do código AOT"), 2
+  # rodadas por deslocamento de ~100 ms por amostra. As 16 compilações por
+  # lado rodam em paralelo (uma por núcleo, ~2 min por lado) e o tempo é
+  # repartido em 4 fatias de ~10 min, dentro do orçamento de ~15 min.
+  AB_ROUNDS: '32'
+  AB_LAYOUT_VARIANTS: '16'
 
 jobs:
   instructions-shard:
@@ -66,6 +67,17 @@ jobs:
       - name: Dependências do benchmark
         working-directory: benchmark
         run: dart pub get
+      # Controle do `settleHeap` (README do benchmark): um `setUp` que deixa
+      # o heap noutro formato não pode mudar a contagem. Teste `slow`, fora
+      # do `dart test -x slow` do ci.yml; só na 1ª fatia (~1-2 min) e antes
+      # do gate: se falhar, a fatia fica sem artefato e o gate reprova
+      # sempre (o rótulo de regressão aceita não o cobre).
+      - name: Controle do settleHeap (só na 1ª fatia)
+        if: strategy.job-index == 0
+        working-directory: benchmark
+        env:
+          GALLEY_SETTLE_COUNTER: valgrind
+        run: dart test -t slow test/modes/heap_settle_test.dart
       - name: Gate de instruções (fatia ${{ matrix.shard }})
         working-directory: benchmark
         env:

@@ -395,6 +395,9 @@ final class BookPaginator {
   /// outro pedido ou no [reconfigure].
   int? _preparing;
 
+  /// Os capítulos de [keepChapters].
+  Set<int> _kept = const {};
+
   static Hyphenator? _noHyphenator(String _) => null;
 
   /// Configuração de layout atual (muda por [reconfigure]).
@@ -508,6 +511,71 @@ final class BookPaginator {
     memory.focusPosition(target);
     return _step(target, budgetMicros);
   });
+
+  /// Mira em [target] como o começo de [step] — a janela de memória se
+  /// centra nele, o alvo muda e os capítulos fora da janela nova são
+  /// liberados —, sem nenhuma unidade de layout. Completa com `true` se as
+  /// páginas em volta do alvo já estão prontas (o agendador não precisa de
+  /// [step]); com `false`, falta paginar a janela.
+  Future<bool> retarget(DocumentPosition target) => _serial(() async {
+    memory.focusPosition(target);
+    _target = target;
+    if (chapterCount <= 0) return true;
+    final window = _window();
+    _release(window.chapters, {?window.job, ?_firstIncomplete(), ?_preparing});
+    return window.job == null;
+  });
+
+  /// Avança o capítulo [spine] (carregando-o se preciso) gastando até
+  /// [budgetMicros] µs de trabalho síncrono (meta, não limite: ao menos
+  /// uma unidade), sem mudar o alvo nem a janela de memória. `complete`
+  /// quando o capítulo está completo, `progressed` antes.
+  ///
+  /// Fora da janela do alvo, o progresso só sobrevive ao próximo [step]
+  /// ou [retarget] se o capítulo estiver em [keepChapters].
+  ///
+  /// Pedido antes de um [reconfigure] (a operação roda depois dele, em
+  /// série): `progressed` sem trabalho — o capítulo é da configuração velha
+  /// (vale o último pedido, como em [preparePage]).
+  Future<LayoutStep> stepChapter(int spine, {int budgetMicros = 4000}) {
+    final generation = _generation;
+    return _serial(() async {
+      if (generation != _generation) return LayoutStep.progressed;
+      if (spine < 0 || spine >= chapterCount) {
+        throw RangeError.range(spine, 0, chapterCount - 1, 'spine');
+      }
+      final budget = math.max(1, budgetMicros);
+      final run = _Run(budget);
+      while (!index.isComplete(spine)) {
+        final ch = _chapters[spine];
+        if (ch == null || !index.isStarted(spine)) {
+          await _load(spine);
+          continue;
+        }
+        if (_runUnits(ch, run, null)) break;
+      }
+      if (run.spent > budget) _budgetOverruns++;
+      return index.isComplete(spine)
+          ? LayoutStep.complete
+          : LayoutStep.progressed;
+    });
+  }
+
+  /// Os capítulos que a liberação de [step] e [retarget] mantém além da
+  /// janela do alvo (o progresso deles não é descartado). Vazio solta.
+  ///
+  /// O paginador não limita o tamanho do conjunto: o limite é do chamador
+  /// (o agendador passa os capítulos pedidos pela vista, no máximo
+  /// `kMaxChapterDemands` = 2). Na rolagem, cada capítulo guardado e
+  /// incompleto segura todos os parágrafos medidos dele até completar.
+  /// [reconfigure] e [dispose] zeram o conjunto.
+  void keepChapters(Set<int> spines) {
+    _kept = Set.unmodifiable(spines);
+  }
+
+  /// O conjunto de [keepChapters] de agora (testes).
+  @visibleForTesting
+  Set<int> get debugKeptChapters => _kept;
 
   Future<LayoutStep> _step(DocumentPosition target, int budgetMicros) async {
     _target = target;
@@ -952,6 +1020,8 @@ final class BookPaginator {
     _prefetched.clear();
     _preparing = null;
     memory.clear();
+    _lastBandWant = null;
+    _kept = const {};
     if (config != null) _config = config;
     if (summaries != null) {
       _summaries = summaries;
@@ -1100,12 +1170,13 @@ final class BookPaginator {
   /// Descarta o estado dos capítulos fora da janela [keep] e de [jobs] (o
   /// trabalho da janela e o capítulo de fundo — o primeiro incompleto, que
   /// é retomado, nunca recomeçado): um capítulo em andamento fora deles
-  /// (uma janela antiga) volta a "não paginado". As páginas guardadas na
-  /// [memory] de capítulos terminados ficam.
+  /// (uma janela antiga) volta a "não paginado". Os de [keepChapters]
+  /// ficam como estão. As páginas guardadas na [memory] de capítulos
+  /// terminados ficam.
   void _release(Set<int> keep, Set<int> jobs) {
     final drop = [
       for (final s in _chapters.keys)
-        if (!keep.contains(s) && !jobs.contains(s)) s,
+        if (!keep.contains(s) && !jobs.contains(s) && !_kept.contains(s)) s,
     ];
     for (final s in drop) {
       _dropFlows(_chapters.remove(s)!);
@@ -1572,6 +1643,17 @@ final class BookPaginator {
     _deliverScroll(ch.spine, first, whole, strips, null);
   }
 
+  /// A última faixa pedida da rolagem (capítulo, página local): dá o
+  /// sentido em que se rola.
+  (int, int)? _lastBandWant;
+
+  /// Entrega as faixas [strips] (a primeira é a página local [first]) da
+  /// página única [whole] do capítulo [spine]: o capítulo inteiro preso,
+  /// se cabe no teto; senão as faixas uma a uma, e num refazer (com a
+  /// pedida [want]) uma faixa em volta da pedida, com até
+  /// [kScrollHoldMaxParagraphs] parágrafos e [kReplayReserveMaxPages]
+  /// páginas ([_bandAround]): sem ela, cada faixa fora da janela refazia o
+  /// capítulo inteiro.
   void _deliverScroll(
     int spine,
     int first,
@@ -1583,9 +1665,64 @@ final class BookPaginator {
       memory.hold(spine, whole, strips, requested: want != null);
       return;
     }
-    for (var i = 0; i < strips.length; i++) {
-      memory.offer(spine, first + i, strips[i], requested: want == first + i);
+    var lo = 0;
+    var hi = -1;
+    if (want != null && want >= first && want < first + strips.length) {
+      final last = _lastBandWant;
+      final backward = last != null && last.$1 == spine && want < last.$2;
+      _lastBandWant = (spine, want);
+      (lo, hi) = _bandAround(strips, want - first, backward: backward);
+      memory.beginBand(spine, first + lo, first + hi);
     }
+    // Soltas em lote: o descarte é avaliado uma vez, no fim (#52).
+    memory.batch(() {
+      for (var i = 0; i < strips.length; i++) {
+        memory.offer(
+          spine,
+          first + i,
+          strips[i],
+          requested: want == first + i,
+          band: i >= lo && i <= hi,
+        );
+      }
+    });
+  }
+
+  /// Faixa (primeira, última) de [strips] em volta de [want], com até
+  /// [kScrollHoldMaxParagraphs] parágrafos somados e
+  /// [kReplayReserveMaxPages] páginas (a só de imagem conta 0 parágrafo):
+  /// ¾ dos tetos à frente (ou atrás, se [backward]) e ¼ do outro lado; o
+  /// que um lado não usa vai para o outro.
+  static (int, int) _bandAround(
+    List<PageContent> strips,
+    int want, {
+    required bool backward,
+  }) {
+    int size(int i) => strips[i].paragraphs.length;
+    int share(int total) => (backward ? total * 3 : total) ~/ 4;
+    var budget = kScrollHoldMaxParagraphs - size(want);
+    var pages = kReplayReserveMaxPages - 1;
+    var behind = share(budget);
+    var pagesBehind = share(pages);
+    budget -= behind;
+    pages -= pagesBehind;
+    var lo = want;
+    var hi = want;
+    while (lo > 0 && pagesBehind > 0 && size(lo - 1) <= behind) {
+      behind -= size(--lo);
+      pagesBehind--;
+    }
+    budget += behind;
+    pages += pagesBehind;
+    while (hi < strips.length - 1 && pages > 0 && size(hi + 1) <= budget) {
+      budget -= size(++hi);
+      pages--;
+    }
+    while (lo > 0 && pages > 0 && size(lo - 1) <= budget) {
+      budget -= size(--lo);
+      pages--;
+    }
+    return (lo, hi);
   }
 
   /// [page] com os parágrafos medidos (sem o invólucro do layout).
@@ -1811,6 +1948,7 @@ final class BookPaginator {
                 item.x,
                 item.baseline - strips[k].top,
                 textStyle: item.textStyle,
+                node: item.node,
               ),
             );
           }
@@ -2142,6 +2280,7 @@ final class BookPaginator {
     _chapters.clear();
     _prefetched.clear();
     _preparing = null;
+    _kept = const {};
     memory.clear();
   }
 }
@@ -2224,9 +2363,23 @@ final class _FlowMeasurer implements TextMeasurer {
     return p;
   }
 
-  /// Esquece os já descartados (depois de cada página emitida).
-  void prune() =>
-      _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+  /// Tamanho de [_owned] a partir do qual [prune] varre de novo.
+  int _pruneAt = 64;
+
+  /// Esquece os já descartados (depois de cada página emitida). Amortizado:
+  /// só varre quando a lista dobrou desde a última varredura. Uma tabela
+  /// mede todas as células antes da primeira página, e varrer a cada página
+  /// era O(páginas × células). É só higiene: [abandon] pula os descartados.
+  ///
+  /// Depois de uma tabela que mede todas as células antes da primeira página,
+  /// [_pruneAt] fica em 2×N (N = o tamanho de [_owned] então): os invólucros
+  /// já descartados permanecem em [_owned] até o layout ser largado. É
+  /// limitado e só memória Dart (os recursos nativos já foram liberados).
+  void prune() {
+    if (_owned.length < _pruneAt) return;
+    _owned.removeWhere((p) => p.gone || _memory.isDisposed(p.inner));
+    _pruneAt = math.max(64, 2 * _owned.length);
+  }
 
   /// O layout foi largado: descarta o que ninguém mostra.
   void abandon() {

@@ -517,6 +517,217 @@ void main() {
       expect(runs, 2);
     });
   });
+
+  // Faixa de fundo (fluidez da rolagem, Task 2.1): nunca pede quadro; com
+  // quadro a caminho, uma fatia logo depois dele se nesse quadro não rodou
+  // urgente; sem quadro, por `Timer`, como a ociosa.
+  group('fundo', () {
+    testWidgets('com um Ticker pedindo quadro, uma fatia por quadro, sem '
+        'scheduleFrame; a ociosa fica parada', (tester) async {
+      final ticker = Ticker((_) {});
+      addTearDown(ticker.dispose);
+      unawaited(ticker.start());
+      var fundo = 0;
+      var ociosa = 0;
+      final driver = SchedulerFrameDriver()
+        ..background((_) async {
+          fundo++;
+          return true;
+        })
+        ..idle((_) async {
+          ociosa++;
+          return true;
+        });
+      addTearDown(driver.cancel);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(fundo, inInclusiveRange(19, 21));
+      expect(ociosa, 0, reason: 'com fundo registrado, a ociosa espera');
+      ticker.stop();
+      driver.cancel();
+    });
+
+    testWidgets('sem quadro a caminho, roda por Timer e não pede quadro', (
+      tester,
+    ) async {
+      var fundo = 0;
+      final driver = SchedulerFrameDriver()
+        ..background((_) async => ++fundo < 5);
+      addTearDown(driver.cancel);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      for (var i = 0; i < 10; i++) {
+        await tester.idle();
+        expect(tester.binding.hasScheduledFrame, isFalse);
+      }
+      expect(fundo, 5, reason: 'controle: as fatias rodaram');
+    });
+
+    testWidgets('urgente tem a vez; nenhum quadro roda urgente e fundo', (
+      tester,
+    ) async {
+      final ticker = Ticker((_) {});
+      addTearDown(ticker.dispose);
+      unawaited(ticker.start());
+      final log = <(Duration, String)>[];
+      Duration stamp() => SchedulerBinding.instance.currentFrameTimeStamp;
+      var u = 0;
+      var f = 0;
+      // O fundo é registrado antes: o callback dele vem antes do da urgente
+      // no 1º quadro, e mesmo assim cede.
+      final driver = SchedulerFrameDriver()
+        ..background((_) async {
+          log.add((stamp(), 'f'));
+          return ++f < 3;
+        })
+        ..urgent((_) async {
+          log.add((stamp(), 'u'));
+          return ++u < 5;
+        });
+      addTearDown(driver.cancel);
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final kinds = [for (final (_, k) in log) k];
+      expect(kinds, ['u', 'u', 'u', 'u', 'u', 'f', 'f', 'f']);
+      final stamps = [for (final (s, _) in log) s];
+      expect(
+        stamps.toSet().length,
+        stamps.length,
+        reason: 'uma fatia por quadro: nenhum carimbo com u e f',
+      );
+      ticker.stop();
+    });
+
+    testWidgets('app oculto com callback de quadro pendente: espera sem '
+        'Timer em laço e volta com os quadros', (tester) async {
+      final spin = SpinGuard();
+      final binding = tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      expect(binding.framesEnabled, isFalse);
+      final ticker = Ticker((_) {});
+      addTearDown(ticker.dispose);
+      unawaited(ticker.start());
+      var fundo = 0;
+      late final SchedulerFrameDriver driver;
+      final timers = _countTimers(() {
+        driver = SchedulerFrameDriver()
+          ..background((_) async {
+            fundo++;
+            return true;
+          });
+      });
+      addTearDown(driver.cancel);
+      await tester.idle();
+      await tester.binding.delayed(const Duration(seconds: 1));
+      expect(fundo, 0, reason: 'quadros desligados com Ticker vivo');
+      expect(timers.count, lessThan(5), reason: 'sem Timer em laço');
+      expect(spin.refusals, lessThan(5), reason: 'sem sondar a estratégia');
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(fundo, greaterThan(0), reason: 'quadros de volta: o fundo anda');
+      ticker.stop();
+      driver.cancel();
+    });
+
+    testWidgets('app oculto sem callback de quadro pendente: roda por Timer', (
+      tester,
+    ) async {
+      final binding = tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      addTearDown(
+        () => binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+      var fundo = 0;
+      final driver = SchedulerFrameDriver()
+        ..background((_) async => ++fundo < 3);
+      addTearDown(driver.cancel);
+      await tester.idle();
+      expect(fundo, 3);
+      expect(binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('binding travado: o fundo espera o destravamento', (
+      tester,
+    ) async {
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      final release = Completer<void>();
+      // ignore: invalid_use_of_protected_member
+      final locked = tester.binding.lockEvents(() => release.future);
+      var fundo = 0;
+      driver.background((_) async => ++fundo < 2);
+      await tester.idle();
+      await tester.binding.delayed(const Duration(milliseconds: 50));
+      expect(fundo, 0, reason: 'binding travado: nenhuma fatia');
+      release.complete();
+      await locked;
+      await tester.binding.delayed(const Duration(milliseconds: 50));
+      await tester.idle();
+      expect(fundo, 2);
+    });
+
+    testWidgets('cancel esquece o fundo; background depois agenda de novo', (
+      tester,
+    ) async {
+      final driver = SchedulerFrameDriver();
+      addTearDown(driver.cancel);
+      var fundo = 0;
+      driver
+        ..background((_) async => ++fundo < 3)
+        ..cancel();
+      await tester.idle();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(fundo, 0);
+      driver.background((_) async => ++fundo < 3);
+      await tester.idle();
+      expect(fundo, 3);
+    });
+
+    testWidgets('a ociosa roda depois que o fundo acaba', (tester) async {
+      final order = <String>[];
+      var f = 0;
+      var o = 0;
+      final driver = SchedulerFrameDriver()
+        ..idle((_) async {
+          order.add('o');
+          return ++o < 2;
+        })
+        ..background((_) async {
+          order.add('f');
+          return ++f < 2;
+        });
+      addTearDown(driver.cancel);
+      await tester.idle();
+      expect(order, ['f', 'f', 'o', 'o']);
+    });
+  });
+}
+
+/// Conta os `Timer` criados na zona de [body] (e nas dos callbacks deles).
+_TimerCount _countTimers(void Function() body) {
+  final count = _TimerCount();
+  runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, duration, f) {
+        count.count++;
+        return parent.createTimer(zone, duration, f);
+      },
+    ),
+  );
+  return count;
+}
+
+final class _TimerCount {
+  int count = 0;
 }
 
 /// Conta as próprias construções; [bump] pede outra.

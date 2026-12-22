@@ -213,6 +213,18 @@ void main() {
     }
   });
 
+  test('showTextPlaceholders no GalleyReader: bool, padrão true, estável', () {
+    final reader = exported['GalleyReader']! as InterfaceElement;
+    final f = reader.fields.firstWhere((f) => f.name == 'showTextPlaceholders');
+    expect(f.type.getDisplayString(), 'bool');
+    expect(f.metadata.hasExperimental, isFalse);
+    final p = reader.constructors.first.formalParameters.firstWhere(
+      (p) => p.name == 'showTextPlaceholders',
+    );
+    expect(p.isNamed, isTrue);
+    expect(p.defaultValueCode, 'true');
+  });
+
   test('atividade: reportInteraction(InteractionKind) → void, sem '
       '@experimental', () {
     final controller = exported['GalleyController']! as InterfaceElement;

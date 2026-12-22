@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'build.dart';
+import 'layout_variants.dart';
 
 /// Código de saída quando a preparação ou a medição falha (EX_SOFTWARE).
 const int exitMeasurementFailure = 70;
@@ -201,6 +203,36 @@ final class Versions {
   List<String> get allIds => {...headIds, ...?baseIds}.toList()..sort();
 }
 
+/// Compilações AOT simultâneas por lado: uma por processador, até 8 (cada
+/// `dart compile exe` usa ~1 núcleo e alguns GB no pico).
+int compileParallelism() => Platform.numberOfProcessors.clamp(1, 8);
+
+/// Como desligar os deslocamentos quando a conferência não é possível.
+const String _layoutFallback =
+    'use --layout-variants 1 (sem deslocamentos) para medir mesmo assim';
+
+/// Símbolos de código do ELF [debugInfo] ([parseCodeSymbols]). Lança
+/// [BuildFailure] se o `nm` não existe ou falha: sem ele não há como
+/// conferir os deslocamentos.
+Future<Map<String, int>> _codeSymbols(String debugInfo) async {
+  final ProcessResult r;
+  try {
+    r = await Process.run('nm', [debugInfo]);
+  } on ProcessException {
+    throw const BuildFailure(
+      'sem `nm` (binutils) não dá para conferir os deslocamentos de código; '
+      '$_layoutFallback',
+    );
+  }
+  if (r.exitCode != 0) {
+    throw BuildFailure(
+      'nm $debugInfo falhou (${(r.stderr as String).trim()}); '
+      '$_layoutFallback',
+    );
+  }
+  return parseCodeSymbols(r.stdout as String);
+}
+
 /// Diretório temporário e checkouts de uma execução de modo, com a limpeza.
 ///
 /// Use [runSession], que cria a sessão, converte as falhas em código de saída
@@ -261,23 +293,81 @@ final class Session {
     final baseDir = await checkout(baseRef);
     final notes = <String>[];
 
-    Future<List<File>> compileSide(Directory dir, String side, String label) {
-      log.writeln(
-        layoutVariants == 1
-            ? 'Compilando o bench_runner $label…'
-            : 'Compilando o bench_runner $label em $layoutVariants '
-                  'deslocamentos…',
-      );
-      return Future.wait([
-        for (var v = 0; v < layoutVariants; v++)
-          compileRunner(
+    Future<List<File>> compileSide(
+      Directory dir,
+      String side,
+      String label,
+    ) async {
+      if (layoutVariants == 1) {
+        log.writeln('Compilando o bench_runner $label…');
+        return [
+          await compileRunner(
             checkout: dir,
-            outPath: v == 0
-                ? '${workDir.path}/$side-runner'
-                : '${workDir.path}/$side-runner-layout-$v',
-            layoutVariant: v,
+            outPath: '${workDir.path}/$side-runner',
           ),
+        ];
+      }
+      log.writeln(
+        'Compilando o bench_runner $label em $layoutVariants deslocamentos…',
+      );
+      final exes = List<File?>.filled(layoutVariants, null);
+      final symbols = List<Map<String, int>?>.filled(layoutVariants, null);
+      Future<void> compile(int v, String grow) async {
+        final exe = '${workDir.path}/$side-runner-layout-$v';
+        exes[v] = await compileRunner(
+          checkout: dir,
+          outPath: exe,
+          layoutVariant: v,
+          layoutGrow: grow,
+          debugInfoPath: '$exe.sym',
+        );
+        symbols[v] = await _codeSymbols('$exe.sym');
+      }
+
+      // A variante 0 diz qual método de enchimento o AOT pôs em primeiro;
+      // é ele que cresce nas outras.
+      await compile(0, defaultLayoutGrow);
+      final grow = firstLayoutPad(symbols[0]!);
+      if (grow == null) {
+        throw BuildFailure(
+          'o enchimento não é a primeira função do código $label (outro Dart '
+          'ou outra arquitetura?); $_layoutFallback',
+        );
+      }
+      var next = 1;
+      Future<void> worker() async {
+        while (next < layoutVariants) {
+          await compile(next++, grow);
+        }
+      }
+
+      await Future.wait([
+        for (var i = 0; i < min(compileParallelism(), layoutVariants - 1); i++)
+          worker(),
       ]);
+      final check = checkLayoutShifts(symbols.cast<Map<String, int>>());
+      if (check.problem != null) {
+        throw BuildFailure(
+          'deslocamentos de código $label fora do esperado: ${check.problem}. '
+          'O enchimento não ficou no início do código ou o passo mudou (outro '
+          'Dart ou outra arquitetura); $_layoutFallback',
+        );
+      }
+      notes.add(
+        'Deslocamentos $label conferidos com `nm` (cresce `$grow`): '
+        '${check.shifted} de ${check.total} funções deslocam '
+        '$layoutPadStepBytes bytes por variante, entre elas '
+        '${check.hot.map((h) => '`$h`').join(', ')}.',
+      );
+      if (check.missing.isNotEmpty) {
+        notes.add(
+          '**Atenção:** funções quentes conhecidas ausentes do executável '
+          '$label, sem conferência: '
+          '${check.missing.map((h) => '`$h`').join(', ')}. Se foram '
+          'renomeadas, atualize `kLayoutHotSymbols`.',
+        );
+      }
+      return exes.cast<File>();
     }
 
     final headExes = await compileSide(headDir, 'head', 'do head');

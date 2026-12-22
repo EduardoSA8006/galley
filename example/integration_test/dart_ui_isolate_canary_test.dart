@@ -2,7 +2,8 @@ import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:integration_test/integration_test.dart';
+
+import 'binding.dart';
 
 /// Mede um parágrafo misto (latino, CJK, RTL) com `dart:ui`.
 Map<String, Object> measure() {
@@ -18,7 +19,7 @@ Map<String, Object> measure() {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  ensureIntegrationBinding();
 
   testWidgets('dart:ui ainda NÃO funciona em isolate de fundo '
       '(canário flutter/flutter#30604)', (tester) async {

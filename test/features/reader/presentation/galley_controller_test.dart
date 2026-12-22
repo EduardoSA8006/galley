@@ -27,6 +27,7 @@ import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 
 import '../../../support/controller_harness.dart';
+import '../../../support/memory_probe.dart' show TrackingMeasurer;
 import '../../../support/reader_fixture.dart';
 import '../../../support/scheduler_rig.dart' show kRigCss;
 
@@ -54,12 +55,14 @@ ControllerHarness _harness({
   ReaderPreferences preferences = ReaderPreferences.none,
   ProbeChapterSource Function(ChapterSource inner)? wrap,
   Object? failSource,
+  bool trackMeasurer = false,
 }) {
   final h = ControllerHarness(
     layout: layout,
     preferences: preferences,
     wrap: wrap,
     failSource: failSource,
+    trackMeasurer: trackMeasurer,
   );
   addTearDown(h.close);
   return h;
@@ -388,8 +391,11 @@ void main() {
       final key = PageKey(1, 5, g);
       final below = PageKey(1, 6, g);
       expect(h.currentPage, key);
-      // Controle: a vizinha de baixo ainda não foi montada (só urgentes).
-      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // #42: a faixa de baixo sai do salto já pronta (a troca esperou a
+      // snapshot dela, só com fatias urgentes), antes do primeiro relatório
+      // da vista.
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
+      expect(session.mountedPages, containsAllInOrder([key, below]));
       // A vista informa as duas faixas visíveis (topo no meio da 1ª).
       session.focusScroll(
         target,
@@ -506,7 +512,9 @@ void main() {
       expect(session.mountedPages, isNot(contains(PageKey(1, 6, g))));
       // A vista nova informa duas faixas: as duas são urgentes.
       final below = PageKey(key.spine, key.local + 1, key.generation);
-      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // #42: a âncora não é o começo da seção, e a troca da reconfiguração
+      // já esperou a de baixo.
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
       session.focusScroll(
         h.state.position!,
         [key, below],
@@ -533,8 +541,8 @@ void main() {
       final key = PageKey(1, last, g);
       final below = PageKey(2, 0, g);
       expect(h.currentPage, key);
-      // Controle: a 1ª do capítulo seguinte ainda é só vizinha.
-      expect(h.engine.pages!.snapshotOf(below), isNull);
+      // #42: a 1ª do capítulo seguinte sai do salto já pronta.
+      expect(h.engine.pages!.snapshotOf(below), isNotNull);
       session.focusScroll(
         target,
         [key, below],
@@ -931,12 +939,14 @@ void main() {
     test('open de outro livro descarta o anterior; dispose libera', () async {
       final a = await _book();
       final b = await _book(chapters: 2);
-      final h = _harness();
+      final h = _harness(trackMeasurer: true);
+      final measurer = h.measurer as TrackingMeasurer;
       await h.openReady(a);
       await h.drain();
       final first = h.sources.single;
       final store = h.engine.pages!;
       expect(store.debugRetained, greaterThan(0));
+      expect(measurer.live, greaterThan(0), reason: 'controle positivo');
       final open = h.controller.open(b);
       expect(first.disposed, isTrue);
       expect(store.debugRetained, 0);
@@ -951,6 +961,7 @@ void main() {
       expect(h.sources.last.disposed, isTrue);
       expect(second.debugRetained, 0);
       expect(h.engine.pages, isNull);
+      expect(measurer.live, 0, reason: 'parágrafos medidos após o dispose');
     });
 
     test('rotação durante a abertura: pronto, posição mantida', () async {

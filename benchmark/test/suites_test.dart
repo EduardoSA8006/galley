@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:galley_benchmark/src/bench.dart';
 import 'package:galley_benchmark/src/catalog.dart';
+import 'package:galley_benchmark/src/modes/instructions.dart';
 import 'package:galley_benchmark/src/runner.dart';
 import 'package:test/test.dart';
 
@@ -146,5 +147,111 @@ void main() {
       expect(code, 0);
       expect(out.toString().trim(), 'checksum=0');
     });
+
+    test('com lastro e sem settleHeap também sai com 0', () async {
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final code = await runBench(
+        const NoopBench(),
+        2,
+        stdoutSink: out,
+        stderrSink: err,
+        settle: false,
+        ballast: 1000,
+      );
+      expect(code, 0);
+      expect(out.toString().trim(), 'checksum=0');
+      expect(err.toString(), isEmpty);
+    });
+  });
+
+  group('settleHeapApplies', () {
+    test('só com --no_concurrent_mark em DART_VM_OPTIONS', () {
+      expect(
+        settleHeapApplies({'DART_VM_OPTIONS': deterministicVmOptions}),
+        isTrue,
+      );
+      expect(settleHeapApplies(const {}), isFalse);
+      expect(
+        settleHeapApplies(const {'DART_VM_OPTIONS': '--random_seed=1'}),
+        isFalse,
+      );
+      expect(
+        settleHeapApplies(const {'DART_VM_OPTIONS': '--no_concurrent_mark_x'}),
+        isFalse,
+      );
+    });
+  });
+
+  group('runBench e settleHeap', () {
+    test('settleHeap sem a coleta esperada sai com 70 e diz a causa', () async {
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final code = await runBench(
+        const NoopBench(),
+        2,
+        stdoutSink: out,
+        stderrSink: err,
+        settle: true,
+        settler: () => false,
+      );
+      expect(code, exitBenchFailure);
+      expect(out.toString(), isEmpty);
+      expect(err.toString(), contains('settleHeap'));
+    });
+
+    test('exceção no settleHeap sai com 70 e diz a causa', () async {
+      final err = StringBuffer();
+      final code = await runBench(
+        const NoopBench(),
+        2,
+        stdoutSink: StringBuffer(),
+        stderrSink: err,
+        settle: true,
+        settler: () => throw StateError('sem serviço da VM'),
+      );
+      expect(code, exitBenchFailure);
+      expect(err.toString(), contains('sem serviço da VM'));
+    });
+
+    test('com --timing (modo ab) o settleHeap não roda', () async {
+      var calls = 0;
+      final out = StringBuffer();
+      final code = await runBench(
+        const NoopBench(),
+        2,
+        stdoutSink: out,
+        stderrSink: StringBuffer(),
+        timing: true,
+        settle: true,
+        settler: () {
+          calls++;
+          return true;
+        },
+      );
+      expect(code, 0);
+      expect(calls, 0);
+      expect(out.toString(), contains('checksum=0'));
+    });
+
+    test(
+      'sem --timing (modo instructions) o settleHeap roda uma vez',
+      () async {
+        var calls = 0;
+        final code = await runBench(
+          const NoopBench(),
+          2,
+          stdoutSink: StringBuffer(),
+          stderrSink: StringBuffer(),
+          settle: true,
+          settler: () {
+            calls++;
+            return true;
+          },
+        );
+        expect(code, 0);
+        expect(calls, 1);
+      },
+    );
   });
 }

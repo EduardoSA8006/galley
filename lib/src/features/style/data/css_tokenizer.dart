@@ -79,43 +79,74 @@ enum CssTokenType {
 ///
 /// [start] e [end] (exclusivo) são deslocamentos em unidades UTF-16 no texto
 /// **pré-processado** (ver [preprocessCss]).
+///
+/// Uma folha de 1 MiB dá ~490 mil tokens, a maioria espaço e pontuação: a
+/// fábrica escolhe a menor representação que guarda os campos dados (só
+/// tipo e posição; com [value]; numérico), em vez de 9 campos em todo token.
 @immutable
-final class CssToken {
+sealed class CssToken {
   /// Cria um token.
-  const CssToken(
-    this.type,
-    this.start,
-    this.end, {
-    this.value = '',
-    this.number = 0,
-    this.isInteger = false,
-    this.unit = '',
-    this.isIdHash = false,
-    this.hasSign = false,
-  });
+  factory CssToken(
+    CssTokenType type,
+    int start,
+    int end, {
+    String value = '',
+    double number = 0,
+    bool isInteger = false,
+    String unit = '',
+    bool isIdHash = false,
+    bool hasSign = false,
+  }) {
+    // `-0.0 != 0` é falso: o sinal do zero também pede o token numérico.
+    if (number != 0 ||
+        number.isNegative ||
+        isInteger ||
+        hasSign ||
+        unit.isNotEmpty ||
+        type == CssTokenType.number ||
+        type == CssTokenType.percentage ||
+        type == CssTokenType.dimension) {
+      return _NumericToken(
+        type,
+        start,
+        end,
+        value,
+        number,
+        unit,
+        (isInteger ? _NumericToken._integer : 0) |
+            (hasSign ? _NumericToken._sign : 0) |
+            (isIdHash ? _NumericToken._idHash : 0),
+      );
+    }
+    if (isIdHash) return _IdHashToken(type, start, end, value);
+    if (value.isEmpty) return _PlainToken(type, start, end);
+    return _ValuedToken(type, start, end, value);
+  }
+
+  const CssToken._(this.type, this.start, this.end);
 
   /// Tipo do token.
   final CssTokenType type;
 
   /// Nome do ident, da função, do at-keyword e do hash; conteúdo da string e
   /// da url; caractere do delim. Vazio nos demais tipos.
-  final String value;
+  String get value => '';
 
   /// Valor numérico (number, percentage e dimension).
-  final double number;
+  double get number => 0;
 
   /// Se o número foi escrito sem parte fracionária nem expoente.
-  final bool isInteger;
+  bool get isInteger => false;
 
   /// Unidade de uma dimension (caixa original preservada).
-  final String unit;
+  String get unit => '';
 
   /// Se o número (number, percentage e dimension) foi escrito com sinal
   /// explícito (`+5`, `-2n`); a microssintaxe An+B distingue `+5` de `5`.
-  final bool hasSign;
+  bool get hasSign => false;
 
   /// Se um hash tem sintaxe de identificador (`#id` sim, `#1a` não).
-  final bool isIdHash;
+  bool get isIdHash => false;
 
   /// Início no texto pré-processado.
   final int start;
@@ -125,6 +156,65 @@ final class CssToken {
 
   @override
   String toString() => 'CssToken($type, "$value", $start-$end)';
+}
+
+/// Só tipo e posição (espaço, pontuação, CDO/CDC, ...).
+final class _PlainToken extends CssToken {
+  const _PlainToken(super.type, super.start, super.end) : super._();
+}
+
+/// Com texto (ident, função, at-keyword, string, url, delim, hash).
+final class _ValuedToken extends CssToken {
+  const _ValuedToken(super.type, super.start, super.end, this.value)
+    : super._();
+
+  @override
+  final String value;
+}
+
+/// Hash com sintaxe de identificador.
+final class _IdHashToken extends _ValuedToken {
+  const _IdHashToken(super.type, super.start, super.end, super.value);
+
+  @override
+  bool get isIdHash => true;
+}
+
+/// Number, percentage e dimension: os três booleanos num só campo.
+final class _NumericToken extends CssToken {
+  const _NumericToken(
+    super.type,
+    super.start,
+    super.end,
+    this.value,
+    this.number,
+    this.unit,
+    this._flags,
+  ) : super._();
+
+  static const int _integer = 1;
+  static const int _sign = 2;
+  static const int _idHash = 4;
+
+  @override
+  final String value;
+
+  @override
+  final double number;
+
+  @override
+  final String unit;
+
+  final int _flags;
+
+  @override
+  bool get isInteger => _flags & _integer != 0;
+
+  @override
+  bool get hasSign => _flags & _sign != 0;
+
+  @override
+  bool get isIdHash => _flags & _idHash != 0;
 }
 
 /// Pré-processa o texto de uma folha (CSS Syntax §3.3): CR, CRLF e FF viram

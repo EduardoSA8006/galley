@@ -12,7 +12,7 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
-import 'package:galley/src/features/container/data/crypto/sha1.dart';
+import 'package:galley/src/features/container/data/zip/crc32.dart';
 import 'package:galley/src/features/container/data/fonts/font_deobfuscator.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
@@ -201,9 +201,6 @@ void _expectSameStats(ChapterStats a, ChapterStats b) {
   expect(a.blocks, b.blocks);
   expect(a.hasNonTextContent, b.hasNonTextContent);
 }
-
-String _hex(List<int> bytes) =>
-    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 /// Texto dos segmentos de texto de [boxes] (de [tree]), com os espaços
 /// colapsados.
@@ -432,7 +429,14 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
     });
     expect(await source.resource('OEBPS/fonts/f.otf'), contractFont);
     expect(await source.resource('OEBPS/nada.otf'), isNull);
-    expect(await source.digest('OEBPS/fonts/f.otf'), _hex(sha1(contractFont)));
+    // O digest vem do diretório central: o CRC dos bytes guardados
+    // (ofuscados) e o tamanho, sem ler a fonte.
+    final stored = deobfuscateIdpf(contractFont, _uuid);
+    expect(
+      await source.digest('OEBPS/fonts/f.otf'),
+      '${crc32(stored).toRadixString(16).padLeft(8, '0')}-'
+      '${contractFont.length}',
+    );
     expect(await source.digest('OEBPS/nada.otf'), isNull);
   });
 
@@ -1580,10 +1584,271 @@ void chapterSourceContract(SourceFactory open, CrashForTest crash) {
         // Um pedido por capítulo, com todas as citações dele.
         final quotes = sends.whereType<QuoteRequest>().toList();
         expect(quotes, hasLength(30));
-        expect(quotes.every((r) => r.queries.length == 20), isTrue);
+        expect(quotes.every((r) => r.queries?.length == 20), isTrue);
         await t.cancel();
       } finally {
         await b.close();
+      }
+    });
+
+    test('a mesma lista em 30 capítulos (etapa C): as 50 citações cruzam '
+        'o canal uma vez, não 30', () async {
+      final b = await quoteBook(
+        chapters: 30,
+        withTerm: {for (var i = 0; i < 30; i++) i},
+      );
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        final shared = [
+          for (var q = 0; q < 50; q++)
+            QuoteQuery(TextQuote(q.isEven ? 'ação' : 'Depois vem')),
+        ];
+        final results = await source.matchQuotes({
+          for (var s = 0; s < 30; s++) s: shared,
+        }).toList();
+        expect(results, hasLength(30));
+        expect(
+          results.every(
+            (r) => r.matches.length == 50 && !r.matches.contains(null),
+          ),
+          isTrue,
+        );
+        final quotes = sends.whereType<QuoteRequest>().toList();
+        expect(quotes, hasLength(30));
+        expect(quotes.fold<int>(0, (n, r) => n + (r.queries?.length ?? 0)), 50);
+      } finally {
+        await b.close();
+      }
+    });
+
+    /// Soma das consultas que cruzaram o canal em [sends].
+    int sentQuotes(List<WorkerRequest> sends) => sends
+        .whereType<QuoteRequest>()
+        .fold(0, (n, r) => n + (r.queries?.length ?? 0));
+
+    test('queda no pedido que registra o conjunto: o primeiro pedido no '
+        'worker novo leva as consultas de novo e os outros casam', () async {
+      final b = await quoteBook(chapters: 5, withTerm: {0, 1, 2, 3, 4});
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        sup().onSendForTest = sends.add;
+        // Fila vazia: o worker cai ao receber o 1º pedido do lote, o que
+        // registra o conjunto.
+        sup().crashForTest(duringRequest: true);
+        final shared = [
+          QuoteQuery(TextQuote('ação')),
+          QuoteQuery(TextQuote('Depois vem')),
+        ];
+        final results = await source.matchQuotes({
+          for (var s = 0; s < 5; s++) s: shared,
+        }).toList();
+        final got = {for (final r in results) r.spine: r};
+        expect(got.keys.toSet(), {0, 1, 2, 3, 4});
+        // O pedido em que o worker caiu sai com nulls.
+        final first = sends.whereType<QuoteRequest>().first.spine;
+        expect(got[first]!.matches, [null, null]);
+        for (final s in got.keys.where((s) => s != first)) {
+          expect(got[s]!.matches, everyElement(isNotNull), reason: '$s');
+        }
+        final quotes = sends.whereType<QuoteRequest>().toList();
+        expect(quotes, hasLength(5));
+        // Registro no worker que caiu e de novo no recriado.
+        expect(quotes[0].queries, hasLength(2));
+        expect(quotes[1].queries, hasLength(2));
+        expect(quotes.skip(2).map((r) => r.queries), everyElement(isNull));
+        expect(
+          diagnostics.where(
+            (d) => d.code == DiagnosticCodes.readerWorkerRestarted,
+          ),
+          hasLength(1),
+        );
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('queda num pedido que só referencia o conjunto: o worker novo o '
+        'recebe de novo antes de qualquer referência', () async {
+      final b = await quoteBook(chapters: 6, withTerm: {0, 1, 2, 3, 4, 5});
+      try {
+        await start(from: b);
+        final sends = <WorkerRequest>[];
+        var n = 0;
+        sup().onSendForTest = (request) {
+          sends.add(request);
+          // O 2º pedido (só referência) é o que derruba o worker no 3º.
+          if (request is QuoteRequest && ++n == 2) {
+            sup().crashForTest(duringRequest: true);
+          }
+        };
+        final shared = [QuoteQuery(TextQuote('ação'))];
+        final results = await source.matchQuotes({
+          for (var s = 0; s < 6; s++) s: shared,
+        }).toList();
+        final quotes = sends.whereType<QuoteRequest>().toList();
+        expect(quotes, hasLength(6));
+        expect(quotes.map((r) => r.queries != null), [
+          true,
+          false,
+          false, // o worker cai ao receber este
+          true, // worker novo: registra de novo
+          false,
+          false,
+        ]);
+        final got = {for (final r in results) r.spine: r};
+        final lost = quotes[2].spine;
+        expect(got[lost]!.matches, [null]);
+        for (final s in got.keys.where((s) => s != lost)) {
+          expect(got[s]!.matches.single, isNotNull, reason: '$s');
+        }
+      } finally {
+        await b.close();
+      }
+    });
+
+    test(
+      'lotes seguidos com conjuntos diferentes (citação nova e citação '
+      'removida): cada lote casa as suas, cada conjunto cruza uma vez',
+      () async {
+        final b = await quoteBook(chapters: 4, withTerm: {0, 2});
+        try {
+          await start(from: b);
+          final sends = <WorkerRequest>[];
+          sup().onSendForTest = sends.add;
+          // A mesma lista do chamador, mudada entre os lotes.
+          final shared = [QuoteQuery(TextQuote('ação'))];
+          final first = await source.matchQuotes({
+            for (var s = 0; s < 4; s++) s: shared,
+          }).toList();
+          shared.add(QuoteQuery(TextQuote('Nada por aqui')));
+          final second = await source.matchQuotes({
+            for (var s = 0; s < 4; s++) s: shared,
+          }).toList();
+          shared.removeAt(0);
+          final third = await source.matchQuotes({
+            for (var s = 0; s < 4; s++) s: shared,
+          }).toList();
+          Map<int, List<bool>> found(List<ChapterQuoteResult> rs) => {
+            for (final r in rs) r.spine: [for (final m in r.matches) m != null],
+          };
+          expect(found(first), {
+            0: [true],
+            1: [false],
+            2: [true],
+            3: [false],
+          });
+          expect(found(second), {
+            0: [true, false],
+            1: [false, true],
+            2: [true, false],
+            3: [false, true],
+          });
+          expect(found(third), {
+            0: [false],
+            1: [true],
+            2: [false],
+            3: [true],
+          });
+          expect(sentQuotes(sends), 1 + 2 + 1);
+        } finally {
+          await b.close();
+        }
+      },
+    );
+
+    test('dois lotes com conjuntos ao mesmo tempo, um cancelado no meio: o '
+        'outro casa as suas, idêntico a sozinho', () async {
+      final b = await quoteBook(chapters: 8, withTerm: {0, 2, 3, 7});
+      try {
+        await start(from: b);
+        final a = [QuoteQuery(TextQuote('ação'))];
+        final n = [
+          QuoteQuery(TextQuote('Nada')),
+          QuoteQuery(TextQuote('por aqui')),
+        ];
+        List<List<bool>> bySpine(List<ChapterQuoteResult> rs) {
+          final sorted = [...rs]..sort((x, y) => x.spine.compareTo(y.spine));
+          return [
+            for (final r in sorted) [for (final m in r.matches) m != null],
+          ];
+        }
+
+        final alone = bySpine(
+          await source.matchQuotes({for (var s = 0; s < 8; s++) s: n}).toList(),
+        );
+        final first = Completer<void>();
+        final cancelled = <int>[];
+        late StreamSubscription<ChapterQuoteResult> sub;
+        sub = source.matchQuotes({for (var s = 0; s < 8; s++) s: a}).listen((
+          r,
+        ) {
+          cancelled.add(r.spine);
+          if (!first.isCompleted) first.complete();
+        });
+        final other = source.matchQuotes({
+          for (var s = 0; s < 8; s++) s: n,
+        }).toList();
+        await first.future;
+        await sub.cancel();
+        expect(bySpine(await other), alone);
+        expect(alone, [
+          for (var s = 0; s < 8; s++)
+            {0, 2, 3, 7}.contains(s) ? [false, false] : [true, true],
+        ]);
+        await pumpEventQueue();
+        expect(cancelled, hasLength(1));
+        // Depois do cancelado, o conjunto dele não atrapalha um lote novo.
+        expect(
+          bySpine(
+            await source.matchQuotes({
+              for (var s = 0; s < 8; s++) s: a,
+            }).toList(),
+          ),
+          [
+            for (var s = 0; s < 8; s++)
+              [
+                {0, 2, 3, 7}.contains(s),
+              ],
+          ],
+        );
+      } finally {
+        await b.close();
+      }
+    });
+
+    test('dois livros abertos, conjuntos de mesmo número: cada worker casa '
+        'as citações do seu livro', () async {
+      final b1 = await quoteBook(chapters: 3, withTerm: {0});
+      final b2 = await quoteBook(chapters: 3, withTerm: {1, 2});
+      final first = await start(from: b1);
+      final second = await open(
+        b2,
+        preferences: ReaderPreferences.none,
+        environment: kLayoutTestEnvironment,
+      );
+      try {
+        final shared = [QuoteQuery(TextQuote('ação'))];
+        Future<List<bool>> run(ChapterSource s) async {
+          final rs = await s.matchQuotes({
+            for (var i = 0; i < 3; i++) i: shared,
+          }).toList();
+          rs.sort((x, y) => x.spine.compareTo(y.spine));
+          return [for (final r in rs) r.matches.single != null];
+        }
+
+        final both = await Future.wait([run(first), run(second)]);
+        expect(both[0], [true, false, false]);
+        expect(both[1], [false, true, true]);
+        // O primeiro livro fechado: o segundo segue casando.
+        await first.dispose();
+        expect(await run(second), [false, true, true]);
+      } finally {
+        await second.dispose();
+        await b1.close();
+        await b2.close();
       }
     });
 

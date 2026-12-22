@@ -28,6 +28,19 @@ Para trocar de modo durante a leitura, atribua um layout novo. O `copyWith` mant
 controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
 ```
 
+### Barras do sistema e área segura
+
+O `GalleyReader` pinta de borda a borda. Um app que desenha por baixo das barras do sistema (edge-to-edge, o padrão no Android 15+) tem duas opções:
+
+- Envolver o leitor num `SafeArea`. Vale em todos os modos: o texto fica fora das barras, e atrás delas aparece o fundo do app.
+- Deixar o leitor de borda a borda. No `ReadingMode.scroll`, o leitor lê `MediaQuery.paddingOf(context)`: o texto rola por baixo das barras, mas um salto (`goTo`, uma entrada do sumário, um resultado de busca, a fala) pousa a linha logo abaixo da barra de cima, `position` e `resumePosition` são a primeira linha abaixo dela, e o texto sob a barra de cima ou a de baixo não conta como na tela. A margem de cima do primeiro capítulo continua medida da borda. Os modos paginados ignoram o padding: a primeira linha fica em `margins.top`, sob uma barra de status alta, então use margens que caibam as barras.
+
+Os recuos laterais (um recorte em paisagem) não entram em nenhum modo. Deixe as barras do app que aparecem e somem fora do padding do `MediaQuery` do leitor: a posição de leitura seria refinada a cada vez que elas alternam.
+
+### Esqueleto durante a rolagem rápida
+
+No `ReadingMode.scroll`, a faixa cujo texto ainda não foi pintado (um arremesso rápido, um salto para longe) mostra barras claras onde as linhas dela vão ficar, na cor do texto do tema, e barras genéricas sobre os capítulos ainda não postos, em vez do fundo da página. O texto as substitui assim que fica pronto, sem transição. `GalleyReader(showTextPlaceholders: false)` desliga o esqueleto: a faixa mostra só o fundo até o texto chegar. Trocar o valor só repinta; os modos paginados o ignoram.
+
 ## Virar a página
 
 O usuário vira a página arrastando (ou rolando). Pelo código:
@@ -41,7 +54,7 @@ await controller.goToSpine(2);
 await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
-`next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último. Enquanto o `goToTocEntry` procura o fragmento de uma entrada, um gesto que move a leitura (virada, arraste ou rolagem, pelo toque ou pela acessibilidade) também vence: o salto é largado.
+`next` e `previous` avançam ou voltam uma tela (duas páginas em `spread`); no começo ou no fim do livro, não fazem nada. `goToSpine` limita o índice ao spine, e `goToTocEntry` recebe uma entrada de `book.navigation.toc`. A lista traz todas as entradas do sumário do livro, inclusive as que o documento de navegação marca com o atributo `hidden` do HTML (a EPUB 3.3 pede isso no sumário do próprio leitor); `NavPoint.hidden` diz quais são, se o app quiser a lista curta que o livro mostra no conteúdo. A página atual fica na tela até a pedida ficar pronta; se chegarem vários pedidos nesse meio-tempo, vale o último. Enquanto o `goToTocEntry` procura o fragmento de uma entrada, um gesto que move a leitura (virada, arraste ou rolagem, pelo toque ou pela acessibilidade) também vence: o salto é largado.
 
 ## Número da página e progresso
 

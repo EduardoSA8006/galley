@@ -6,7 +6,7 @@ import 'package:galley/src/features/reader/domain/frame_driver.dart';
 /// espera a anterior). Com [clock], mede cada fatia.
 final class FakeFrameDriver implements FrameDriver {
   /// Driver com orçamento [budgetMicros] por fatia; [clock] mede as
-  /// fatias em [urgentMicros] e [idleMicros].
+  /// fatias em [urgentMicros], [backgroundMicros] e [idleMicros].
   FakeFrameDriver({this.clock, this.budgetMicros = kFrameBudgetMicros});
 
   /// Relógio das medidas (opcional).
@@ -16,18 +16,24 @@ final class FakeFrameDriver implements FrameDriver {
   final int budgetMicros;
 
   FrameWork? _urgent;
+  FrameWork? _background;
   FrameWork? _idle;
   bool _urgentRenewed = false;
+  bool _backgroundRenewed = false;
   bool _idleRenewed = false;
   Future<void> _tail = Future.value();
 
   int _urgentSlices = 0;
+  int _backgroundSlices = 0;
   int _idleSlices = 0;
   int _inFlight = 0;
   int _maxInFlight = 0;
 
   /// Fatias urgentes começadas.
   int get urgentSlices => _urgentSlices;
+
+  /// Fatias de fundo começadas.
+  int get backgroundSlices => _backgroundSlices;
 
   /// Fatias ociosas começadas.
   int get idleSlices => _idleSlices;
@@ -41,11 +47,17 @@ final class FakeFrameDriver implements FrameDriver {
   /// Há trabalho urgente registrado.
   bool get hasUrgent => _urgent != null;
 
+  /// Há trabalho de fundo registrado.
+  bool get hasBackground => _background != null;
+
   /// Há trabalho ocioso registrado.
   bool get hasIdle => _idle != null;
 
   /// Duração (pelo [clock]) de cada fatia urgente terminada.
   final List<int> urgentMicros = [];
+
+  /// Duração (pelo [clock]) de cada fatia de fundo terminada.
+  final List<int> backgroundMicros = [];
 
   /// Duração (pelo [clock]) de cada fatia ociosa terminada.
   final List<int> idleMicros = [];
@@ -57,6 +69,12 @@ final class FakeFrameDriver implements FrameDriver {
   }
 
   @override
+  void background(FrameWork work) {
+    _background = work;
+    _backgroundRenewed = true;
+  }
+
+  @override
   void idle(FrameWork work) {
     _idle = work;
     _idleRenewed = true;
@@ -65,22 +83,38 @@ final class FakeFrameDriver implements FrameDriver {
   @override
   void cancel() {
     _urgent = null;
+    _background = null;
     _idle = null;
   }
 
   /// Simula [frames] quadros: em cada um, uma fatia urgente (se há); sem
-  /// urgente pendente depois dela, uma fatia ociosa (se há).
+  /// urgente pendente depois dela, uma de fundo (se há), senão uma ociosa
+  /// (se há).
   Future<void> pump({int frames = 1}) => _serial(() async {
     for (var f = 0; f < frames; f++) {
-      if (_urgent != null) await _run(urgent: true);
-      if (_urgent == null && _idle != null) await _run(urgent: false);
+      if (_urgent != null) await _run(_Lane.urgent);
+      if (_urgent != null) continue;
+      if (_background != null) {
+        await _run(_Lane.background);
+      } else if (_idle != null) {
+        await _run(_Lane.idle);
+      }
     }
   });
 
-  /// Só fatias ociosas, [slices] delas (as urgentes ficam esperando).
+  /// Só fatias ociosas, [slices] delas (as urgentes e as de fundo ficam
+  /// esperando).
   Future<void> idleOnly({int slices = 1}) => _serial(() async {
     for (var i = 0; i < slices && _idle != null; i++) {
-      await _run(urgent: false);
+      await _run(_Lane.idle);
+    }
+  });
+
+  /// Só fatias de fundo, [slices] delas (as urgentes e as ociosas ficam
+  /// esperando).
+  Future<void> backgroundOnly({int slices = 1}) => _serial(() async {
+    for (var i = 0; i < slices && _background != null; i++) {
+      await _run(_Lane.background);
     }
   });
 
@@ -91,7 +125,7 @@ final class FakeFrameDriver implements FrameDriver {
       if (i >= maxSlices) {
         throw StateError('urgentOnly: mais de $maxSlices fatias');
       }
-      await _run(urgent: true);
+      await _run(_Lane.urgent);
     }
   });
 
@@ -99,29 +133,47 @@ final class FakeFrameDriver implements FrameDriver {
   /// se não há mais urgente.
   Future<void> urgentUpTo(int slices) => _serial(() async {
     for (var i = 0; i < slices && _urgent != null; i++) {
-      await _run(urgent: true);
+      await _run(_Lane.urgent);
     }
   });
 
-  /// Roda fatias (urgentes antes) até não haver trabalho; falha depois de
-  /// [maxSlices].
+  /// Roda fatias (urgente > fundo > ociosa) até não haver trabalho; falha
+  /// depois de [maxSlices].
   Future<void> drain({int maxSlices = 100000}) => _serial(() async {
-    for (var i = 0; _urgent != null || _idle != null; i++) {
+    for (
+      var i = 0;
+      _urgent != null || _background != null || _idle != null;
+      i++
+    ) {
       if (i >= maxSlices) {
         throw StateError('drain: mais de $maxSlices fatias');
       }
-      await _run(urgent: _urgent != null);
+      await _run(
+        _urgent != null
+            ? _Lane.urgent
+            : _background != null
+            ? _Lane.background
+            : _Lane.idle,
+      );
     }
   });
 
-  Future<void> _run({required bool urgent}) async {
-    final work = urgent ? _urgent! : _idle!;
-    if (urgent) {
-      _urgentSlices++;
-      _urgentRenewed = false;
-    } else {
-      _idleSlices++;
-      _idleRenewed = false;
+  Future<void> _run(_Lane lane) async {
+    final work = switch (lane) {
+      _Lane.urgent => _urgent!,
+      _Lane.background => _background!,
+      _Lane.idle => _idle!,
+    };
+    switch (lane) {
+      case _Lane.urgent:
+        _urgentSlices++;
+        _urgentRenewed = false;
+      case _Lane.background:
+        _backgroundSlices++;
+        _backgroundRenewed = false;
+      case _Lane.idle:
+        _idleSlices++;
+        _idleRenewed = false;
     }
     _inFlight++;
     if (_inFlight > _maxInFlight) _maxInFlight = _inFlight;
@@ -133,14 +185,18 @@ final class FakeFrameDriver implements FrameDriver {
       _inFlight--;
     }
     final dt = (clock?.elapsedMicros ?? 0) - t0;
-    if (urgent) {
-      urgentMicros.add(dt);
-      if (!more && !_urgentRenewed && _urgent == work) {
-        _urgent = null;
-      }
-    } else {
-      idleMicros.add(dt);
-      if (!more && !_idleRenewed && _idle == work) _idle = null;
+    switch (lane) {
+      case _Lane.urgent:
+        urgentMicros.add(dt);
+        if (!more && !_urgentRenewed && _urgent == work) _urgent = null;
+      case _Lane.background:
+        backgroundMicros.add(dt);
+        if (!more && !_backgroundRenewed && _background == work) {
+          _background = null;
+        }
+      case _Lane.idle:
+        idleMicros.add(dt);
+        if (!more && !_idleRenewed && _idle == work) _idle = null;
     }
   }
 
@@ -150,3 +206,6 @@ final class FakeFrameDriver implements FrameDriver {
     return result;
   }
 }
+
+/// A fila de uma fatia.
+enum _Lane { urgent, background, idle }

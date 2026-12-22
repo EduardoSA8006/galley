@@ -6,6 +6,7 @@ import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/navigation.dart';
 import '../../../../core/path/epub_path.dart';
+import 'tolerant_xml.dart';
 
 const String _opsNamespace = 'http://www.idpf.org/2007/ops';
 
@@ -23,8 +24,11 @@ ResolvedHref? resolveNavHref(String basePath, String? href) {
   return resolveHref(basePath, href.trim());
 }
 
-/// Lê o documento de navegação EPUB 3. `null` (+ `nav.invalid`) se não
-/// parsear.
+/// Lê o documento de navegação EPUB 3.
+///
+/// XML inválido é lido de novo pelo modo tolerante, com `document.recovered`
+/// (warning) na linha do erro; se nem assim houver entrada no sumário,
+/// `null` (+ `nav.invalid`), e quem chama cai no NCX.
 EpubNavigation? parseNavDocument(
   String xhtml, {
   required String navPath,
@@ -34,17 +38,46 @@ EpubNavigation? parseNavDocument(
   try {
     doc = XmlDocument.parse(xhtml, entityMapping: linearHtml5Entities);
   } on XmlException catch (e) {
-    sink.report(
-      Diagnostic(
-        severity: DiagnosticSeverity.warning,
-        code: DiagnosticCodes.navInvalid,
-        message: 'Documento de navegação malformado: ${e.message}',
-        location: navPath,
-      ),
-    );
-    return null;
+    return _recoverNav(xhtml, e, navPath, sink);
   }
+  return _readNav(doc, navPath, sink);
+}
 
+/// [xhtml] malformado, pelo modo tolerante; `null` (+ `nav.invalid`) sem
+/// sumário.
+EpubNavigation? _recoverNav(
+  String xhtml,
+  XmlException e,
+  String navPath,
+  DiagnosticSink sink,
+) {
+  final recovered = parseTolerantXml(
+    xhtml,
+    leaves: htmlVoidElements,
+    siblings: const {'li'},
+  );
+  if (recovered != null) {
+    // Diagnósticos da leitura (nav.tooDeep) só valem se ela for aceita.
+    final collected = CollectingDiagnosticSink();
+    final nav = _readNav(recovered, navPath, collected);
+    if (nav.toc.isNotEmpty) {
+      sink.report(recoveredDiagnostic(e, navPath));
+      collected.diagnostics.forEach(sink.report);
+      return nav;
+    }
+  }
+  sink.report(
+    Diagnostic(
+      severity: DiagnosticSeverity.warning,
+      code: DiagnosticCodes.navInvalid,
+      message: 'Documento de navegação malformado: ${e.message}',
+      location: navPath,
+    ),
+  );
+  return null;
+}
+
+EpubNavigation _readNav(XmlDocument doc, String navPath, DiagnosticSink sink) {
   var tooDeepReported = false;
   void reportTooDeep() {
     if (tooDeepReported) return;
@@ -59,15 +92,21 @@ EpubNavigation? parseNavDocument(
     );
   }
 
-  List<NavPoint> readList(XmlElement ol, int depth) {
+  // `hidden` em `ol`/`li` esconde a subárvore inteira, como no HTML; por isso
+  // a marca desce pelos filhos. O `hidden` do próprio `nav` não conta (ver
+  // `NavPoint.hidden`).
+  List<NavPoint> readList(XmlElement ol, int depth, bool hiddenAbove) {
     if (depth > maxNavDepth) {
       reportTooDeep();
       return const [];
     }
+    // O `ol` raiz vale como o próprio `nav`: esconder a lista inteira do
+    // fluxo não marca as entradas.
+    final hidden = hiddenAbove || (depth > 1 && _isHidden(ol));
     final points = <NavPoint>[];
     for (final li in ol.childElements) {
       if (li.name.local != 'li') continue;
-      final point = _readItem(li, navPath, depth, readList);
+      final point = _readItem(li, navPath, depth, hidden, readList);
       if (point != null) points.add(point);
     }
     return points;
@@ -76,7 +115,7 @@ EpubNavigation? parseNavDocument(
   List<NavPoint> readNav(XmlElement? nav) {
     if (nav == null) return const [];
     for (final ol in nav.descendantElements) {
-      if (ol.name.local == 'ol') return readList(ol, 1);
+      if (ol.name.local == 'ol') return readList(ol, 1, false);
     }
     return const [];
   }
@@ -107,8 +146,10 @@ NavPoint? _readItem(
   XmlElement li,
   String navPath,
   int depth,
-  List<NavPoint> Function(XmlElement ol, int depth) readList,
+  bool hiddenAbove,
+  List<NavPoint> Function(XmlElement ol, int depth, bool hiddenAbove) readList,
 ) {
+  final hiddenItem = hiddenAbove || _isHidden(li);
   XmlElement? label;
   final children = <NavPoint>[];
   for (final c in li.childElements) {
@@ -116,7 +157,7 @@ NavPoint? _readItem(
     if (label == null && (n == 'a' || n == 'span')) {
       label = c;
     } else if (n == 'ol') {
-      children.addAll(readList(c, depth + 1));
+      children.addAll(readList(c, depth + 1, hiddenItem));
     }
   }
 
@@ -140,9 +181,15 @@ NavPoint? _readItem(
     path: path,
     fragment: fragment,
     type: type,
+    // `hidden` só no rótulo esconde a entrada, não o `ol` irmão dos filhos.
+    hidden: hiddenItem || (label != null && _isHidden(label)),
     children: children,
   );
 }
+
+/// Atributo booleano do HTML: presente (com qualquer valor) é verdadeiro.
+bool _isHidden(XmlElement e) =>
+    e.attributes.any((a) => a.name.local == 'hidden' && a.name.prefix == null);
 
 List<String> _typeTokens(XmlElement e) {
   for (final a in e.attributes) {

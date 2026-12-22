@@ -28,6 +28,19 @@ To change the mode while reading, assign a new layout. `copyWith` keeps the othe
 controller.layout = controller.layout.copyWith(mode: ReadingMode.scroll);
 ```
 
+### System bars and the safe area
+
+`GalleyReader` paints edge to edge. Apps that draw behind the system bars (edge-to-edge, the default on Android 15+) have two options:
+
+- Wrap the reader in a `SafeArea`. This works in every mode: the text stays out of the bars, and the area behind them shows the app's background.
+- Leave the reader edge to edge. In `ReadingMode.scroll` the reader reads `MediaQuery.paddingOf(context)`: the text scrolls under the bars, but a jump (`goTo`, a table of contents entry, a search hit, speech) lands its line just below the top bar, `position` and `resumePosition` are the first line below it, and text under the top or bottom bar does not count as on screen. The top margin of the first chapter is still measured from the edge. The paged modes ignore the padding: their first line sits at `margins.top`, under a tall status bar, so use margins large enough for the bars.
+
+Horizontal insets (a cutout in landscape) are not applied in any mode. Keep app bars that show and hide out of the reader's `MediaQuery` padding: the reading position would be refined each time they toggle.
+
+### Placeholders during a fast fling
+
+In `ReadingMode.scroll`, a strip whose text is not painted yet (a fast fling, a jump far away) shows faint bars where its lines will be, in the theme's text color, and generic bars over chapters not laid out yet, instead of the plain page background. The text replaces them as soon as it is ready, without a fade. `GalleyReader(showTextPlaceholders: false)` turns them off: the strip shows only the background until its text arrives. Changing it only repaints; the paged modes ignore it.
+
 ## Turning pages
 
 The user turns pages by dragging (or scrolling). From code:
@@ -41,7 +54,7 @@ await controller.goToSpine(2);
 await controller.goToTocEntry(book.navigation.toc.first);
 ```
 
-`next` and `previous` move by one view (two pages in `spread`); at the edge of the book they do nothing. `goToSpine` clamps the index to the spine, and `goToTocEntry` takes an entry of `book.navigation.toc`. The current page stays on screen until the requested one is ready; if several requests arrive meanwhile, the last one wins. While `goToTocEntry` looks up an entry's fragment, a gesture that moves the reading (a page turn, drag or scroll, by touch or through accessibility) also wins: the jump is dropped.
+`next` and `previous` move by one view (two pages in `spread`); at the edge of the book they do nothing. `goToSpine` clamps the index to the spine, and `goToTocEntry` takes an entry of `book.navigation.toc`. The list keeps every entry of the book's table of contents, including those the navigation document marks with the HTML `hidden` attribute (as EPUB 3.3 requires for a reader's own table of contents); `NavPoint.hidden` tells which, should the app want the shorter list the book shows in its content. The current page stays on screen until the requested one is ready; if several requests arrive meanwhile, the last one wins. While `goToTocEntry` looks up an entry's fragment, a gesture that moves the reading (a page turn, drag or scroll, by touch or through accessibility) also wins: the jump is dropped.
 
 ## Page number and progress
 

@@ -201,6 +201,115 @@ void main() {
     await book.close();
   });
 
+  group('nav sem entrada utilizável no toc', () {
+    const navItems =
+        '<item id="nav" href="nav.xhtml" '
+        'media-type="application/xhtml+xml" properties="nav"/>';
+    const ncxItem =
+        '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>';
+    String navWith(String toc) =>
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml" '
+        'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+        '$toc'
+        '<nav epub:type="landmarks"><ol>'
+        '<li><a epub:type="bodymatter" href="Text/cap2.xhtml">Início</a></li>'
+        '</ol></nav></body></html>';
+
+    for (final (name, toc) in [
+      ('toc vazio', '<nav epub:type="toc"><ol></ol></nav>'),
+      (
+        'toc só com rótulos sem link',
+        '<nav epub:type="toc"><ol><li><span>Parte</span></li></ol></nav>',
+      ),
+      ('sem nav de toc', ''),
+    ]) {
+      test('$name: toc do NCX, landmarks do nav', () async {
+        final book = await EpubBook.fromBytes(
+          _minimal(
+            manifest: '$navItems$ncxItem',
+            files: {'OEBPS/nav.xhtml': navWith(toc), 'OEBPS/toc.ncx': _ncx},
+          ),
+        );
+        expect(book.navigation.toc.single.label, 'Do NCX');
+        expect(book.navigation.landmarks.single.type, 'bodymatter');
+        final d = _diag(book, DiagnosticCodes.navFallbackToNcx);
+        expect(d.severity, DiagnosticSeverity.info);
+        expect(d.location, 'OEBPS/toc.ncx');
+        expect(d.message, contains('sem entrada utilizável'));
+        await book.close();
+      });
+    }
+
+    test('sem NCX: fica o nav, sem cair em nav.missing', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: navItems,
+          files: {
+            'OEBPS/nav.xhtml': navWith('<nav epub:type="toc"><ol></ol></nav>'),
+          },
+        ),
+      );
+      expect(book.navigation.toc, isEmpty);
+      expect(book.navigation.landmarks, hasLength(1));
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      await book.close();
+    });
+
+    test('NCX também vazio: fica o nav', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: '$navItems$ncxItem',
+          files: {
+            'OEBPS/nav.xhtml': navWith('<nav epub:type="toc"><ol></ol></nav>'),
+            'OEBPS/toc.ncx': _ncx.replaceFirst(
+              RegExp('<navPoint.*</navPoint>'),
+              '',
+            ),
+          },
+        ),
+      );
+      expect(book.navigation.toc, isEmpty);
+      expect(book.navigation.landmarks, hasLength(1));
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      await book.close();
+    });
+
+    test('NCX malformado e descartado: sem ncx.invalid', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: '$navItems$ncxItem',
+          files: {
+            'OEBPS/nav.xhtml': navWith('<nav epub:type="toc"><ol></ol></nav>'),
+            'OEBPS/toc.ncx': '<ncx><navMap',
+          },
+        ),
+      );
+      expect(book.navigation.landmarks, hasLength(1));
+      expect(_codes(book), isNot(contains(DiagnosticCodes.ncxInvalid)));
+      await book.close();
+    });
+
+    test('toc com entrada utilizável não consulta o NCX (regressão)', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest: '$navItems$ncxItem',
+          files: {
+            'OEBPS/nav.xhtml': navWith(
+              '<nav epub:type="toc"><ol><li><span>Parte</span><ol>'
+              '<li><a href="Text/cap2.xhtml">Do nav</a></li></ol></li></ol>'
+              '</nav>',
+            ),
+            'OEBPS/toc.ncx': _ncx,
+          },
+        ),
+      );
+      expect(book.navigation.toc.single.children.single.label, 'Do nav');
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      await book.close();
+    });
+  });
+
   test('sem navegação: EpubNavigation.empty + nav.missing', () async {
     final book = await EpubBook.fromBytes(_minimal());
     expect(book.navigation, same(EpubNavigation.empty));
@@ -402,6 +511,95 @@ void main() {
     );
   });
 
+  group('windows-1252 no OPF, NCX, nav e resourceText', () {
+    const phrase = '“Olá” — disse… 3 €';
+    const decl = '<?xml version="1.0" encoding="windows-1252"?>';
+    const utf8Decl = '<?xml version="1.0" encoding="UTF-8"?>';
+
+    /// [text] em windows-1252 (só o que estes testes usam).
+    List<int> cp1252(String text) => [
+      for (final c in text.runes)
+        switch (c) {
+          0x20AC => 0x80,
+          0x2026 => 0x85,
+          0x201C => 0x93,
+          0x201D => 0x94,
+          0x2014 => 0x97,
+          < 0x100 => c,
+          _ => throw ArgumentError.value(c),
+        },
+    ];
+
+    test('título do OPF', () async {
+      final opf = opf3(
+        title: phrase,
+        identifier: _identifier,
+        manifest:
+            '<item id="c2" href="Text/cap2.xhtml" '
+            'media-type="application/xhtml+xml"/>',
+        spine: '<itemref idref="c2"/>',
+      ).replaceFirst(utf8Decl, decl);
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/content.opf': cp1252(opf),
+          'OEBPS/Text/cap2.xhtml': _chapter2,
+        }),
+      );
+      expect(book.metadata.title, phrase);
+      await book.close();
+    });
+
+    test('rótulo do NCX (EPUB 2)', () async {
+      final ncx = _ncx
+          .replaceFirst(utf8Decl, decl)
+          .replaceFirst('Do NCX', phrase);
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/content.opf': opf2(
+            manifest:
+                '$_chapterItems'
+                '<item id="ncx" href="toc.ncx" '
+                'media-type="application/x-dtbncx+xml"/>',
+            spine: _spine,
+            spineAttrs: 'toc="ncx"',
+          ),
+          _chapter1Name: _chapter1,
+          'OEBPS/Text/cap2.xhtml': _chapter2,
+          'OEBPS/toc.ncx': cp1252(ncx),
+        }),
+      );
+      expect(book.navigation.toc.single.label, phrase);
+      await book.close();
+    });
+
+    test('rótulo do nav (EPUB 3) e resourceText', () async {
+      final nav = _nav
+          .replaceFirst(utf8Decl, decl)
+          .replaceFirst('Capítulo 2', phrase);
+      final chapter = _chapter2
+          .replaceFirst(utf8Decl, decl)
+          .replaceFirst('Dois', phrase);
+      final book = await EpubBook.fromBytes(
+        buildEpub({
+          'OEBPS/content.opf': opf3(
+            identifier: _identifier,
+            manifest:
+                '$_chapterItems'
+                '<item id="nav" href="nav.xhtml" '
+                'media-type="application/xhtml+xml" properties="nav"/>',
+            spine: _spine,
+          ),
+          _chapter1Name: _chapter1,
+          'OEBPS/Text/cap2.xhtml': cp1252(chapter),
+          'OEBPS/nav.xhtml': cp1252(nav),
+        }),
+      );
+      expect(book.navigation.toc.map((p) => p.label), ['Capítulo 1', phrase]);
+      expect(await book.resourceText('OEBPS/Text/cap2.xhtml'), chapter);
+      await book.close();
+    });
+  });
+
   group('DRM', () {
     test('encryption.xml com aes128-cbc → DrmProtectedException', () async {
       await expectLater(
@@ -476,6 +674,79 @@ void main() {
         EpubBook.fromBytes(buildEpub({'OEBPS/content.opf': '<package'})),
         throwsA(isA<MissingPackageDocumentException>()),
       );
+    });
+  });
+
+  group('XML malformado: modo tolerante', () {
+    // Item sem "/>": o estrito recusa o OPF (até a 0.2.3, o livro não
+    // abria); outros leitores o abrem.
+    String brokenOpf() => opf3(
+      title: 'Quebrado',
+      identifier: _identifier,
+      manifest:
+          '<item id="c1" href="Text/Cap%C3%ADtulo%201.xhtml" '
+          'media-type="application/xhtml+xml">'
+          '<item id="c2" href="Text/cap2.xhtml" '
+          'media-type="application/xhtml+xml"/>',
+      spine: _spine,
+    );
+
+    Uint8List brokenEpub() => buildEpub({
+      'OEBPS/content.opf': brokenOpf(),
+      _chapter1Name: _chapter1,
+      'OEBPS/Text/cap2.xhtml': _chapter2,
+    });
+
+    test('OPF malformado abre, com document.recovered', () async {
+      final book = await EpubBook.fromBytes(brokenEpub());
+      expect(book.metadata.title, 'Quebrado');
+      expect(book.spine.items.map((i) => i.item.path), [
+        _chapter1Name,
+        'OEBPS/Text/cap2.xhtml',
+      ]);
+      expect(await book.resourceText('OEBPS/Text/cap2.xhtml'), _chapter2);
+      final d = _diag(book, DiagnosticCodes.recovered);
+      expect(d.severity, DiagnosticSeverity.warning);
+      expect(d.location, startsWith('OEBPS/content.opf:'));
+      await book.close();
+    });
+
+    test('readInfo também lê o OPF malformado', () async {
+      final info = await EpubBook.readInfoFromBytes(brokenEpub());
+      expect(info.metadata.title, 'Quebrado');
+      expect(
+        info.diagnostics.map((d) => d.code),
+        contains(DiagnosticCodes.recovered),
+      );
+    });
+
+    test('nav malformado mas legível é usado, sem cair no NCX', () async {
+      final book = await EpubBook.fromBytes(
+        _minimal(
+          manifest:
+              '<item id="nav" href="nav.xhtml" '
+              'media-type="application/xhtml+xml" properties="nav"/>'
+              '<item id="ncx" href="toc.ncx" '
+              'media-type="application/x-dtbncx+xml"/>',
+          files: {
+            'OEBPS/nav.xhtml': _nav.replaceFirst(
+              '<title>Nav</title>',
+              '<meta charset="utf-8"><title>Nav</title>',
+            ),
+            'OEBPS/toc.ncx': _ncx,
+          },
+        ),
+      );
+      expect(book.navigation.toc.map((p) => p.label), [
+        'Capítulo 1',
+        'Capítulo 2',
+      ]);
+      expect(_codes(book), isNot(contains(DiagnosticCodes.navFallbackToNcx)));
+      expect(
+        _diag(book, DiagnosticCodes.recovered).location,
+        startsWith('OEBPS/nav.xhtml:'),
+      );
+      await book.close();
     });
   });
 

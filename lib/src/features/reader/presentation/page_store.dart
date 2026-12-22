@@ -45,6 +45,36 @@ const PagePaintContext kDefaultPaintContext = PagePaintContext(
   onItemError: _ignoreItemError,
 );
 
+/// Por que uma página está montada ([PageStore.mount]); a ordem é a de
+/// prioridade.
+enum MountLane {
+  /// A vista na tela e a pedida (fatias urgentes, fase 2 do agendador).
+  current,
+
+  /// A vizinha puxada por um arrasto (#53; fatias urgentes, fora da tela).
+  pulled,
+
+  /// A janela da rolagem em movimento (fatias urgentes à frente, fase 4,
+  /// na ordem da lista).
+  window,
+
+  /// Vizinha: fatias de fundo (rolagem e paginado).
+  neighbor,
+}
+
+/// Onde a montagem de uma página anda (o trabalho do agendador).
+enum _Work {
+  /// `addUrgentWork`: a vista, a puxada e as que a barreira de tema espera.
+  urgent,
+
+  /// `addUrgentWork(ahead: true)`: a janela à frente.
+  ahead,
+
+  /// `addBackgroundWork`: as vizinhas (rolagem e paginado) e a gravação
+  /// das páginas fora da tela.
+  background,
+}
+
 /// Uma página montada.
 final class _Slot {
   _Slot(this.key);
@@ -54,12 +84,14 @@ final class _Slot {
   /// Dono da retenção no paginador (`BookPaginator.retain`).
   final Object owner = Object();
 
-  /// Vista atual (fatias urgentes) ou vizinha (ociosas).
-  bool urgent = false;
+  /// Por que está montada.
+  MountLane lane = MountLane.neighbor;
 
-  /// Vizinha montada em fatias urgentes (a que um arrasto puxa): fora da
-  /// tela, o snapshot pronto ainda é gravado no ocioso.
-  bool offscreen = false;
+  /// Da janela, mas fora da barreira de tema (`farWindow`).
+  bool far = false;
+
+  /// Vista atual ou puxada: monta nas fatias urgentes da vista.
+  bool get urgent => lane == MountLane.current || lane == MountLane.pulled;
 
   PageContent? content;
   ui.Size pageSize = ui.Size.zero;
@@ -115,18 +147,23 @@ const int _kRecentEpochs = 8;
 ///   ([rememberInput]) e vale para a geração de cor 0; depois de um
 ///   [recolor], é pedida a `source.colors(spine, época)` (prioridade
 ///   `target`). Página sem itens usa a paleta vazia.
-/// - **Montagem (N3):** os `PagePaintParagraphsBuilder` das páginas da
-///   vista atual andam por `LayoutScheduler.addUrgentWork`; os das vizinhas
-///   por `addIdleWork`, e o snapshot pronto de uma vizinha é gravado no
-///   cache de `Picture` (`prerecord`) numa fatia ociosa. Nada é montado no
+/// - **Montagem (N3):** os `PagePaintParagraphsBuilder` da vista atual (e
+///   da vizinha puxada) andam por `LayoutScheduler.addUrgentWork`; os da
+///   janela da rolagem por `addUrgentWork(ahead: true)`, na ordem dela; os
+///   das vizinhas por `addBackgroundWork` (nos dois modos: a faixa de fundo
+///   anda nos quadros de uma animação contínua e não pede quadro). O
+///   snapshot pronto de uma página fora da tela é gravado no cache de
+///   `Picture` (`prerecord`) numa fatia de fundo. Nada é montado no
 ///   `paint`.
 /// - **Tema ([recolor]):** até a página ter o snapshot da geração nova,
 ///   [snapshotOf] devolve o da antiga (o `Picture` antigo fica na tela).
 ///   A troca é **atômica por vista**: um snapshot novo pronto espera
 ///   (`pending`) até todas as páginas montadas da configuração atual (a
 ///   vista na tela, as faixas visíveis da rolagem e as vizinhas montadas
-///   para o arraste) terem o delas; então todas trocam juntas, com um aviso
-///   só em [changes]. Nenhum quadro mistura temas.
+///   para o arraste, a janela) terem o delas; então todas trocam juntas,
+///   com um aviso só em [changes]. Nenhum quadro mistura temas. As
+///   distantes da janela (`farWindow`) ficam fora: o snapshot antigo delas
+///   sai na hora e elas remontam no tema novo.
 ///
 /// [changes] emite (síncrono) quando um snapshot fica pronto ou muda.
 final class PageStore {
@@ -208,7 +245,8 @@ final class PageStore {
   bool _trustInputs = true;
 
   bool _urgentQueued = false;
-  bool _idleQueued = false;
+  bool _aheadQueued = false;
+  bool _backgroundQueued = false;
   bool _disposed = false;
 
   /// Um aviso de [changes] está sendo entregue; [_changeAgain]: outro
@@ -238,12 +276,19 @@ final class PageStore {
     _recordContext = null;
   }
 
-  /// Densidade de pixels (tamanho em que as imagens são pedidas).
+  /// Densidade de pixels (tamanho em que as imagens são pedidas). Mudá-la
+  /// pede de novo as imagens das páginas montadas no tamanho novo (a
+  /// gravação as procura nele; a chegada regrava as que as usam).
   double get devicePixelRatio => _dpr;
   set devicePixelRatio(double value) {
     if (value == _dpr) return;
     _dpr = value;
     _recordContext = null;
+    if (_disposed) return;
+    for (final slot in _slots.values) {
+      final page = slot.content;
+      if (page != null) _requestImages(page);
+    }
   }
 
   /// Páginas presas no paginador por esta loja.
@@ -257,6 +302,24 @@ final class PageStore {
   @visibleForTesting
   int get debugMounted => _slots.length;
 
+  /// Chaves cujo builder de pintura começou (depuração; o harness de
+  /// fluidez limpa antes de um arremesso e compara com as que chegaram à
+  /// tela).
+  @visibleForTesting
+  final Set<PageKey> debugBuiltKeys = {};
+
+  /// Quantas vezes o builder de cada chave começou (depuração; mais de uma
+  /// é remontagem ou recolor).
+  @visibleForTesting
+  final Map<PageKey, int> debugBuildCount = {};
+
+  /// Por que cada página montada está montada (na ordem de prioridade).
+  @visibleForTesting
+  Map<PageKey, MountLane> get debugLanes => {
+    if (!_disposed)
+      for (final s in _slots.values) s.key: s.lane,
+  };
+
   /// O snapshot de [key] (o da geração de cor antiga até o novo ficar
   /// pronto), ou `null` se a página não está montada ou ainda não tem. Uma
   /// página desmontada na última [mount] ainda serve o dela até a próxima
@@ -267,23 +330,64 @@ final class PageStore {
     return (_slots[key] ?? _leaving[key])?.snapshot;
   }
 
+  /// O conteúdo de [key] (o do slot montado, ou o de uma página desmontada
+  /// na última [mount] que ainda serve o snapshot), ou `null` se não está
+  /// montada ou ainda não tem conteúdo. É o do esqueleto exato da rolagem:
+  /// quem lê não o guarda além do quadro.
+  PageContent? contentOf(PageKey key) {
+    if (_disposed) return null;
+    return (_slots[key] ?? _leaving[key])?.content;
+  }
+
+  /// Só testes: segura a montagem dos parágrafos de pintura (as fatias não
+  /// andam; nenhum snapshot novo fica pronto). Ao soltar, a montagem
+  /// retoma.
+  @visibleForTesting
+  bool get debugHoldBuilds => _debugHoldBuilds;
+  bool _debugHoldBuilds = false;
+  @visibleForTesting
+  set debugHoldBuilds(bool value) {
+    if (value == _debugHoldBuilds) return;
+    _debugHoldBuilds = value;
+    if (!value) _schedule();
+  }
+
   /// Monta [current] (a vista na tela e a pedida, em fatias urgentes),
-  /// [urgentNeighbors] (vizinhas em fatias urgentes: a que um arrasto puxa)
-  /// e [neighbors] (vizinhas, em fatias ociosas); desmonta o resto.
+  /// [urgentNeighbors] (vizinhas em fatias urgentes: a que um arrasto puxa,
+  /// #53), [window] (a janela da rolagem em movimento, em fatias urgentes
+  /// à frente, na ordem da lista) e [neighbors] (vizinhas: na rolagem, em
+  /// fatias de fundo, nos dois modos); desmonta o resto. Uma chave
+  /// em mais de uma lista fica na de maior prioridade (nessa ordem).
+  ///
+  /// [farWindow] (⊂ [window]) fica fora da barreira de tema: num
+  /// [recolor], o snapshot antigo dela sai na hora (com o `Picture`) e ela
+  /// remonta no tema novo sem a vista esperá-la.
   void mount(
     List<PageKey> current,
     List<PageKey> neighbors, {
     List<PageKey> urgentNeighbors = const [],
+    List<PageKey> window = const [],
+    Set<PageKey> farWindow = const {},
   }) {
     if (_disposed) return;
-    final wanted = <PageKey, bool>{
-      for (final k in neighbors) k: false,
-      for (final k in urgentNeighbors) k: true,
-      for (final k in current) k: true,
+    // Da menor prioridade para a maior: a maior sobrescreve.
+    final lanes = <PageKey, MountLane>{
+      for (final k in neighbors) k: MountLane.neighbor,
+      for (final k in window) k: MountLane.window,
+      for (final k in urgentNeighbors) k: MountLane.pulled,
+      for (final k in current) k: MountLane.current,
     };
-    final offscreen = {
-      for (final k in urgentNeighbors)
-        if (!current.contains(k)) k,
+    // A ordem de montagem: vista, puxadas, janela (na ordem da lista),
+    // vizinhas.
+    final wanted = <PageKey, MountLane>{
+      for (final lane in MountLane.values)
+        for (final k in [
+          ...current,
+          ...urgentNeighbors,
+          ...window,
+          ...neighbors,
+        ])
+          if (lanes[k] == lane) k: lane,
     };
     // As que saíram na montagem anterior e não voltaram: agora sim.
     for (final slot in [..._leaving.values]) {
@@ -302,14 +406,19 @@ final class PageStore {
         ..needsPrerecord = false;
       _leaving[slot.key] = slot;
     }
+    // Reordena: as fatias percorrem as páginas nesta ordem.
+    final kept = Map.of(_slots);
+    _slots.clear();
     for (final MapEntry(:key, :value) in wanted.entries) {
-      final slot = _slots.putIfAbsent(
-        key,
-        () => _leaving.remove(key) ?? _Slot(key),
-      );
+      final slot = kept[key] ?? _leaving.remove(key) ?? _Slot(key);
+      _slots[key] = slot;
       slot
-        ..urgent = value
-        ..offscreen = offscreen.contains(key);
+        ..lane = value
+        ..far = value == MountLane.window && farWindow.contains(key);
+      // A de uma configuração anterior não remonta (fica com o que tem).
+      if (slot.far && slot.key.generation == layoutGeneration) {
+        _dropStaleColors(slot);
+      }
     }
     for (final slot in [..._slots.values]) {
       _acquire(slot);
@@ -372,6 +481,8 @@ final class PageStore {
       slot.pending?.paragraphs.dispose();
       slot.pending = null;
       if (slot.key.generation != layoutGeneration) continue;
+      // Fora da barreira: o tema antigo sai já, e ela remonta no novo.
+      if (slot.far) _dropStaleColors(slot);
       slot.builder?.dispose();
       slot.builder = null;
       final f = _ensureBuild(slot);
@@ -436,13 +547,46 @@ final class PageStore {
       slot
         ..content = page
         ..pageSize = _sizeOf(n);
-      try {
-        requestPageImages(page, _images, _dpr);
-      } on Object {
-        // Pedir imagem não derruba a montagem (o cache já diagnostica).
-      }
+      _requestImages(page);
     }
     _ensureBuild(slot);
+  }
+
+  /// Página distante da janela ([PageStore.mount] `farWindow`) com o
+  /// snapshot de uma geração de cor antiga: solta o snapshot e o `Picture`
+  /// (ela está fora da tela e não entra na barreira); um novo pronto à
+  /// espera da barreira passa a valer.
+  void _dropStaleColors(_Slot slot) {
+    final pending = slot.pending;
+    if (pending != null) {
+      slot.pending = null;
+      if (pending.colorGeneration == _colorGeneration) {
+        _swap(slot, pending);
+        return;
+      }
+      pending.paragraphs.dispose();
+    }
+    final shown = slot.snapshot;
+    if (shown == null || shown.colorGeneration == _colorGeneration) return;
+    shown.paragraphs.dispose();
+    slot.retired?.paragraphs.dispose();
+    slot
+      ..snapshot = null
+      ..retired = null
+      ..needsPrerecord = false;
+    try {
+      _pictures.invalidate(slot.key);
+    } on Object {
+      // Cache já descartado.
+    }
+  }
+
+  void _requestImages(PageContent page) {
+    try {
+      requestPageImages(page, _images, _dpr);
+    } on Object {
+      // Pedir imagem não derruba a montagem (o cache já diagnostica).
+    }
   }
 
   int? _globalOf(PageKey key) {
@@ -487,6 +631,8 @@ final class PageStore {
 
   void _startBuilder(_Slot slot, ChapterColors colors, int generation) {
     slot.builder?.dispose();
+    debugBuiltKeys.add(slot.key);
+    debugBuildCount.update(slot.key, (n) => n + 1, ifAbsent: () => 1);
     final builder = PagePaintParagraphsBuilder(
       slot.content!,
       colors,
@@ -580,14 +726,23 @@ final class PageStore {
       paintContext: slot.builderContext,
     );
     // Troca de tema com outra página montada ainda na geração antiga: o
-    // novo espera a barreira (a vista troca inteira).
-    if (slot.snapshot != null || _colorsWaiting(except: slot)) {
+    // novo espera a barreira (a vista troca inteira). A distante da janela
+    // não entra nela: troca já.
+    if (!slot.far && (slot.snapshot != null || _colorsWaiting(except: slot))) {
       slot.pending?.paragraphs.dispose();
       slot.pending = fresh;
       _commitColors();
+      // Com a barreira armada, as vizinhas que ela espera passam a urgentes.
+      _schedule();
       return;
     }
     _swap(slot, fresh);
+    // Era a última que a barreira esperava (página nova sem snapshot, que
+    // não entra na barreira): solta as que esperavam.
+    if (_anyPending()) {
+      _commitColors();
+      if (!_anyPending()) return;
+    }
     _notifyChange();
   }
 
@@ -596,14 +751,15 @@ final class PageStore {
     slot
       ..retired = slot.snapshot
       ..snapshot = fresh
-      ..needsPrerecord = !slot.urgent || slot.offscreen;
+      // Só a vista na tela não é gravada fora dela.
+      ..needsPrerecord = slot.lane != MountLane.current;
   }
 
   /// Alguma página montada da configuração atual (além de [except]) ainda
   /// mostra uma geração de cor antiga sem ter a nova pronta.
   bool _colorsWaiting({_Slot? except}) {
     for (final slot in _slots.values) {
-      if (identical(slot, except)) continue;
+      if (identical(slot, except) || slot.far) continue;
       if (slot.key.generation != layoutGeneration) continue;
       if (slot.content == null) continue;
       final shown = slot.snapshot;
@@ -687,69 +843,115 @@ final class PageStore {
 
   // ---------------------------------------------------------- fatias
 
-  void _schedule() {
-    if (_disposed) return;
-    var urgent = false;
-    var idle = false;
-    for (final s in _slots.values) {
-      if (s.builder != null) {
-        if (s.urgent) {
-          urgent = true;
-        } else {
-          idle = true;
-        }
-      } else if (s.needsPrerecord) {
-        idle = true;
+  /// Onde a montagem de [s] anda: a vista e a puxada nas urgentes; numa
+  /// troca de tema, também as páginas que já mostram a geração de cor
+  /// antiga (a barreira espera por elas), salvo as distantes da janela; a
+  /// janela nas urgentes à frente; as vizinhas no fundo, nos dois modos
+  /// (no ocioso, uma animação contínua do app as seguraria, #53). `null`:
+  /// nada a montar.
+  _Work? _workOf(_Slot s) {
+    if (s.builder == null) return null;
+    if (s.urgent) return _Work.urgent;
+    if (!s.far && s.key.generation == layoutGeneration) {
+      final shown = s.snapshot;
+      // Página ainda sem snapshot: entra na barreira se alguma espera.
+      if (shown != null
+          ? shown.colorGeneration != _colorGeneration
+          : _anyPending(except: s)) {
+        return _Work.urgent;
       }
     }
-    if (urgent && !_urgentQueued) {
+    // Janela ou vizinha de uma configuração anterior (o conteúdo já preso
+    // segue montando): só no fundo, que não pede quadro.
+    if (s.key.generation != layoutGeneration) return _Work.background;
+    if (s.lane == MountLane.window) return _Work.ahead;
+    return _Work.background;
+  }
+
+  void _schedule() {
+    if (_disposed || _debugHoldBuilds) return;
+    final needed = <_Work>{};
+    for (final s in _slots.values) {
+      final work = _workOf(s);
+      if (work != null) {
+        needed.add(work);
+      } else if (s.builder == null && s.needsPrerecord) {
+        needed.add(_Work.background);
+      }
+    }
+    if (needed.contains(_Work.urgent) && !_urgentQueued) {
       _urgentQueued = true;
       _scheduler.addUrgentWork(_urgentWork);
     }
-    if (idle && !_idleQueued) {
-      _idleQueued = true;
-      _scheduler.addIdleWork(_idleWork);
+    if (needed.contains(_Work.ahead) && !_aheadQueued) {
+      _aheadQueued = true;
+      _scheduler.addUrgentWork(_aheadWork, ahead: true);
+    }
+    if (needed.contains(_Work.background) && !_backgroundQueued) {
+      _backgroundQueued = true;
+      _scheduler.addBackgroundWork(_backgroundWork);
     }
   }
 
+  // Cada trabalho decide na hora, pelas páginas montadas agora, o que é
+  // dele (`_workOf`): um que ficou na fila do agendador depois de uma
+  // [mount] (o foco andou), de uma repaginação ou do [dispose] não monta
+  // página que saiu, não busca página no índice novo (só `_acquire` busca,
+  // e só na geração atual) e completa com `false` quando não há mais nada
+  // dele.
+  //
   // Se a fatia lança, o agendador a tira da fila (com `reader.layoutFailed`):
   // a marca de "na fila" cai junto, e o próximo `_schedule` a põe de volta
   // (senão a montagem pararia de vez; Fix round 1 da Task 25).
   Future<bool> _urgentWork(int budgetMicros) async {
     var more = false;
     try {
-      more = _work(budgetMicros, urgent: true);
+      more = _work(budgetMicros, _Work.urgent);
     } finally {
       if (!more) _urgentQueued = false;
     }
-    // Uma vizinha puxada (fora da tela) que ficou pronta aqui espera a
-    // gravação no ocioso.
+    // Uma página fora da tela que ficou pronta aqui espera a gravação no
+    // fundo; uma que a barreira soltou volta ao trabalho dela.
     _schedule();
     return more;
   }
 
-  Future<bool> _idleWork(int budgetMicros) async {
+  Future<bool> _aheadWork(int budgetMicros) async {
     var more = false;
     try {
-      more = _work(budgetMicros, urgent: false);
+      // Depois da vista: o agendador roda a fase à frente (4) só depois da
+      // da vista (2), com o que sobrou da fatia.
+      more = _work(budgetMicros, _Work.ahead);
     } finally {
-      if (!more) _idleQueued = false;
+      if (!more) _aheadQueued = false;
     }
+    _schedule();
     return more;
   }
 
-  /// Uma fatia: monta parágrafos (e, nas ociosas, grava as vizinhas
-  /// prontas) até [budget]; a primeira unidade sempre roda. Devolve se
-  /// ainda há trabalho deste tipo.
-  bool _work(int budget, {required bool urgent}) {
-    if (_disposed) return false;
+  Future<bool> _backgroundWork(int budgetMicros) async {
+    var more = false;
+    try {
+      more = _work(budgetMicros, _Work.background);
+    } finally {
+      if (!more) _backgroundQueued = false;
+    }
+    _schedule();
+    return more;
+  }
+
+  /// Uma fatia: monta parágrafos das páginas de [kind] (e, nas de fundo,
+  /// grava as que estão fora da tela e prontas) até [budget]; a primeira
+  /// unidade sempre roda. Devolve se ainda há trabalho deste tipo.
+  bool _work(int budget, _Work kind) {
+    if (_disposed || _debugHoldBuilds) return false;
     final start = _clock.elapsedMicros;
     var ran = false;
     int left() => budget - (_clock.elapsedMicros - start);
     bool room() => !ran || left() > budget ~/ 4;
 
     for (final slot in [..._slots.values]) {
-      if (slot.urgent != urgent || slot.builder == null) continue;
+      if (_workOf(slot) != kind) continue;
       if (!identical(_slots[slot.key], slot)) continue;
       if (!room()) break;
       final done = slot.builder!.step(math.max(1, left()));
@@ -757,7 +959,8 @@ final class PageStore {
       if (done) _finish(slot);
       if (_disposed) return false;
     }
-    if (!urgent) {
+    final background = kind == _Work.background;
+    if (background) {
       for (final slot in [..._slots.values]) {
         if (!slot.needsPrerecord || slot.builder != null) continue;
         if (!identical(_slots[slot.key], slot)) continue;
@@ -774,12 +977,12 @@ final class PageStore {
         ran = true;
       }
     }
-    // A gravação é sempre do ocioso, também a das vizinhas puxadas
-    // (urgentes fora da tela).
+    // A gravação é sempre do fundo, também a das páginas fora da tela
+    // montadas nas urgentes (puxada, janela).
     return _slots.values.any(
       (s) =>
-          (s.urgent == urgent && s.builder != null) ||
-          (!urgent && s.builder == null && s.needsPrerecord),
+          _workOf(s) == kind ||
+          (background && s.builder == null && s.needsPrerecord),
     );
   }
 

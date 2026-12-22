@@ -24,11 +24,13 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   usa `--base bench-baseline --threshold 0.10`) e com 2 se os checksums
 ///   da base e do head divergirem.
 /// - `ab`: comparação de tempo de parede entre `--base` e `--head`, em
-///   `--rounds` rodadas intercaladas (padrão 16) e IC 95% bootstrap da razão
-///   das medianas. Cada lado é compilado em `--layout-variants` deslocamentos
-///   de código (padrão 4; a rodada i usa o deslocamento i mod n) e a razão é
-///   a das medianas das medianas por deslocamento, com bootstrap
-///   estratificado; `--layout-variants 1` é o gate antigo. `--rounds` precisa
+///   `--rounds` rodadas intercaladas (padrão 32) e IC 95% bootstrap da razão
+///   das medianas. Os dois lados são compilados nos mesmos
+///   `--layout-variants` deslocamentos de código (padrão 16, os restos
+///   módulo 64, máximo 16; a rodada i usa o deslocamento i mod n) e a razão
+///   é a das médias aparadas das medianas por deslocamento, com bootstrap de
+///   resíduos; `--layout-variants 1` é o gate antigo. O `ab` confere com
+///   `nm` que todo o código desloca e falha (70) se não. `--rounds` precisa
 ///   ser múltiplo de `--layout-variants` e ≥ 2 × `--layout-variants`.
 ///   Aceita `--out`, `--report`, `--bench` e `--shard i/n`.
 ///   Sai com 1 se o IC de algum benchmark fica inteiro acima de +5%, com 2
@@ -57,9 +59,10 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   preparação falha.
 ///
 /// - `size`: compila os apps de `benchmark/size/` (release, split por ABI,
-///   arm64) com e sem o Galley e mede a diferença de bytes do APK. Aceita
-///   `--out` (BMF). Sai com 1 se passar de 2 MiB e com 70 se a compilação
-///   falha.
+///   arm64) com e sem o Galley e mede a diferença do conteúdo do
+///   `libapp.so` (`.rodata` + `.text`; APK e brotli informativos). Aceita
+///   `--out` (BMF). Sai com 1 se passar de 3,5 MiB e com 70 se a compilação
+///   ou a leitura falha.
 ///
 /// - `wide`: robustez no corpus amplo do Project Gutenberg
 ///   (`corpus/pg-wide.json`, 300 livros; cache em `.corpus-cache/pg-wide/`):
@@ -68,8 +71,9 @@ import 'package:galley_benchmark/src/modes/wide.dart';
 ///   spine conferindo a conservação de elementos, classificando em
 ///   `ok`, `diagnostics-error`, `failed`, `crashed`, `drift` e `unavailable`.
 ///   Aceita `--out` (BMF com `wide/<classe>`, páginas e conservação) e
-///   `--report`. Sai com 1 se houver `crashed` ou falha de conservação (bug
-///   do Galley) e com 70 em falha de preparação.
+///   `--report`. Sai com 1 se houver `crashed`, falha de conservação (bug
+///   do Galley) ou contador acima de `corpus/pg-wide-limites.json` (catraca)
+///   e com 70 em falha de preparação.
 /// - `docdiff`: diferencial de documentos no corpus público
 ///   (`corpus/manifest.json`, cache em `.corpus-cache/`): compara, em cada
 ///   documento do spine, a sequência de eventos da árvore do Galley com a do
@@ -137,8 +141,8 @@ Future<void> main(List<String> args) async {
       'layout-variants',
       defaultsTo: '$defaultLayoutVariants',
       help:
-          'Deslocamentos de código por lado (1 = gate antigo: um executável '
-          'por lado, mediana simples).',
+          'Deslocamentos de código, os mesmos nos dois lados (até 16; 1 = '
+          'gate antigo: o bench_runner normal, mediana simples).',
     )
     ..addOption('out', help: 'Arquivo BMF (JSON) de saída.')
     ..addOption('report', help: 'Relatório em Markdown.')
@@ -238,6 +242,7 @@ Future<void> main(List<String> args) async {
       final root = await repoRoot();
       code = await runWideMode(
         manifestPath: '${root.path}/corpus/pg-wide.json',
+        limitsPath: '${root.path}/corpus/pg-wide-limites.json',
         cacheDir: Directory('${root.path}/.corpus-cache/pg-wide'),
         outPath: command.option('out'),
         reportPath: command.option('report'),

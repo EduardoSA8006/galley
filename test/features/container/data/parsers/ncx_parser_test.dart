@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/features/container/data/parsers/ncx_parser.dart';
@@ -81,5 +82,84 @@ void main() {
     final sink = CollectingDiagnosticSink();
     expect(parseNcx('<ncx><navMap>', ncxPath: 't.ncx', sink: sink), isNull);
     expect(sink.diagnostics.single.code, DiagnosticCodes.ncxInvalid);
+  });
+
+  group('XML malformado: modo tolerante', () {
+    void expectRecovered(CollectingDiagnosticSink sink, String location) {
+      final d = sink.diagnostics.single;
+      expect(d.code, DiagnosticCodes.recovered);
+      expect(d.severity, DiagnosticSeverity.warning);
+      expect(d.location, location);
+    }
+
+    test('content sem fechamento e atributo sem aspas', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNcx(
+        _ncx(
+          '<navMap>\n'
+          '<navPoint id="a" playOrder="1"><navLabel><text>A</text>'
+          '</navLabel><content src="a.xhtml"></navPoint>\n'
+          '<navPoint id=b playOrder=2><navLabel><text>B</text></navLabel>'
+          '<content src=b.xhtml#x /></navPoint>\n'
+          '</navMap>',
+        ),
+        ncxPath: 'OEBPS/toc.ncx',
+        sink: sink,
+      );
+      expect(nav, isNotNull);
+      expect(nav!.toc.map((p) => '${p.label}|${p.path}|${p.fragment}'), [
+        'A|OEBPS/a.xhtml|null',
+        'B|OEBPS/b.xhtml|x',
+      ]);
+      expect(nav.toc.first.children, isEmpty);
+      expectRecovered(sink, 'OEBPS/toc.ncx:2');
+    });
+
+    test('"<" solto no rótulo', () {
+      final sink = CollectingDiagnosticSink();
+      final nav = parseNcx(
+        _ncx('<navMap>${_point('a', 1, '1 < 2', 'a.xhtml')}</navMap>'),
+        ncxPath: 'toc.ncx',
+        sink: sink,
+      )!;
+      expect(nav.toc.single.label, '1 < 2');
+      expectRecovered(sink, 'toc.ncx:1');
+    });
+
+    test('recuperado sem nenhuma entrada → null e ncx.invalid', () {
+      final sink = CollectingDiagnosticSink();
+      expect(
+        parseNcx(_ncx('<navMap><navPoint>'), ncxPath: 't.ncx', sink: sink),
+        isNull,
+      );
+      expect(sink.diagnostics.single.code, DiagnosticCodes.ncxInvalid);
+    });
+  });
+
+  test('entidade HTML (XML inválido, comum) decodificada no rótulo', () {
+    // Antes ficava literal ("Cap&iacute;tulo&nbsp;1"): o NCX era analisado
+    // com as entidades do XML. Agora usa as do HTML5, como o nav.
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNcx(
+      _ncx(
+        '<navMap>${_point('a', 1, 'Cap&iacute;tulo&nbsp;1', 'a.xhtml')}'
+        '${_point('b', 2, 'A &amp; B &#233;', 'b.xhtml')}</navMap>',
+      ),
+      ncxPath: 'toc.ncx',
+      sink: sink,
+    )!;
+    // O NBSP fica, como no nav.
+    expect(nav.toc.map((p) => p.label), ['Capítulo\u00A01', 'A & B é']);
+    expect(sink.diagnostics, isEmpty);
+  });
+
+  test('entidade desconhecida continua literal no rótulo', () {
+    final sink = CollectingDiagnosticSink();
+    final nav = parseNcx(
+      _ncx('<navMap>${_point('a', 1, 'A &foo; B', 'a.xhtml')}</navMap>'),
+      ncxPath: 'toc.ncx',
+      sink: sink,
+    )!;
+    expect(nav.toc.single.label, 'A &foo; B');
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
@@ -84,6 +86,33 @@ List<String> _texts(
   SpeechOptions options = const SpeechOptions(),
 }) => [for (final s in _all(text, options: options)) s.text];
 
+/// As frases de [text] por um [SpeechScanner] com o orçamento [budget]
+/// por `next()` (texto, início, fim e idioma), e o maior `scanned` visto.
+({List<String> sentences, int worst}) _scan(
+  ReadingText text, {
+  SpeechOptions options = const SpeechOptions(),
+  int budget = kSpeechScanBudget,
+}) {
+  final scanner = SpeechScanner(text, 0, options, bookLanguage: 'pt');
+  final out = <String>[];
+  var worst = 0;
+  // Cada next() avança ao menos uma unidade (ou devolve uma frase): o
+  // teto pega uma vista que não sai do lugar.
+  final cap = 2 * text.text.length + 16;
+  for (var guard = 0; guard < cap; guard++) {
+    final r = scanner.next(budget: budget);
+    if (scanner.scanned > worst) worst = scanner.scanned;
+    if (r.done) return (sentences: out, worst: worst);
+    final s = r.sentence;
+    if (s != null) out.add('${s.text}|${s.start}|${s.end}|${s.language}');
+  }
+  fail('SpeechScanner não terminou');
+}
+
+/// Sem corte: o orçamento nunca é alcançado, a vista vai até o fim do
+/// bloco (o comportamento anterior ao corte na quebra de linha).
+const int _noBudget = 1 << 40;
+
 void main() {
   group('vista de fala', () {
     test('chamada de nota pulada; positionAt e end no nó seguinte', () {
@@ -165,6 +194,23 @@ void main() {
       expect([for (final s in all) s.language], ['pt', 'en', 'pt']);
     });
 
+    test('fala com travessão e aposto do narrador numa frase só', () {
+      final c = _build(
+        '<p>— <i>Olá!</i>\n  — disse ele. Saiu.</p><p>— Olá!<br/>— disse.</p>'
+        '<p>— Olá!</p><p>— disse.</p>',
+      );
+      final all = _all(c.text);
+      expect(
+        [for (final s in all) s.text],
+        [
+          '— Olá! — disse ele.', 'Saiu.', '— Olá!', '— disse.', //
+          '— Olá!', '— disse.',
+        ],
+      );
+      final node = _textNode(c.tree, '\n  — disse ele');
+      expect(all.first.end, DocumentPosition(0, node, 15));
+    });
+
     test('blocos e br quebram; brancos colapsam', () {
       final c = _build('<p>Um sem ponto</p><p>dois<br/>três   quatro</p>');
       expect(_texts(c.text), ['Um sem ponto', 'dois', 'três quatro']);
@@ -224,6 +270,119 @@ void main() {
         sentenceFrom(c.text, c.text.text.length, const SpeechOptions()),
         isNull,
       );
+    });
+
+    // Um capítulo inteiro num bloco só, em linhas (poema, código).
+    final lines = [
+      for (var i = 0; i < 20000; i++) 'Linha $i de um poema longo sem fim',
+    ];
+    for (final (name, body) in [
+      ('p com br', '<p>${lines.join('<br/>')}</p>'),
+      ('pre', '<pre>${lines.join('\n')}</pre>'),
+    ]) {
+      test('bloco enorme ($name): cada next() varre até ~o orçamento, '
+          'mesmas frases que sem corte', () {
+        final t = _build(body).text;
+        expect(t.text.length, greaterThan(10 * kSpeechScanBudget));
+        final cut = _scan(t);
+        // O corte é na primeira quebra de linha depois do orçamento.
+        expect(cut.worst, lessThanOrEqualTo(kSpeechScanBudget + 64));
+        final whole = _scan(t, budget: _noBudget);
+        // Controle positivo: sem corte, a vista é o bloco inteiro.
+        expect(whole.worst, greaterThan(10 * kSpeechScanBudget));
+        expect(cut.sentences, hasLength(20000));
+        expect(cut.sentences, whole.sentences);
+      });
+    }
+
+    test('corte depois do alt de uma imagem não relê o alt', () {
+      final t = _build(
+        '<p>Antes.<img src="x.png" alt="Legenda da figura"/><br/>'
+        'Depois.<br/>Fim.</p>',
+      ).text;
+      const options = SpeechOptions(readImageAlt: true);
+      final whole = _scan(t, options: options, budget: _noBudget);
+      expect(
+        [for (final s in whole.sentences) s.split('|').first],
+        ['Antes.', 'Legenda da figura', 'Depois.', 'Fim.'],
+      );
+      for (final budget in [1, 5, 20]) {
+        expect(
+          _scan(t, options: options, budget: budget).sentences,
+          whole.sentences,
+          reason: 'orçamento $budget',
+        );
+      }
+    });
+
+    test('p gigante sem quebra de linha segue inteiro numa vista', () {
+      final t = _build(
+        '<p>${List.filled(20000, 'Uma frase curta.').join(' ')}</p>',
+      ).text;
+      final cut = _scan(t);
+      // Sem `\n` para cortar, o bloco é varrido inteiro de uma vez
+      // (pendência: cortar num terminador forte depois do orçamento).
+      expect(cut.worst, greaterThan(t.text.length - 64));
+      expect(cut.sentences, hasLength(20000));
+    });
+
+    test('orçamentos pequenos dão as mesmas frases que sem corte '
+        '(br, pre, notas, imagens, ruby, CJK, frases longas)', () {
+      final r = Random(20261214);
+      const words = [
+        'casa', 'Sr.', 'Dr.', 'rio', 'secou', 'A.', '3.5', '1.º', //
+        '—', '“', 'etc.', '３．１', '雨．', 'गया।', //
+        'fim.', 'fim!', 'Fim?', '...', '…', 'então', '«ah»', '(sim.)', //
+        '漢字。', 'です！', '😀', 'ação', 'd\'água', 'x;', 'y,', 'z:', //
+      ];
+      String line() => [
+        for (var i = 0, k = 1 + r.nextInt(12); i < k; i++)
+          words[r.nextInt(words.length)],
+      ].join(' ');
+      String inline() => switch (r.nextInt(9)) {
+        0 =>
+          '<sup><a epub:type="noteref" href="#n${r.nextInt(3)}">'
+              '${r.nextInt(9)}</a></sup>',
+        1 => '<img src="x.png" alt="${line()}"/>',
+        2 => '<ruby>漢<rt>かん</rt></ruby>',
+        3 => '<br/>',
+        4 => '<br/><br/>',
+        5 => '<i>${line()}</i>',
+        _ => ' ${line()} ',
+      };
+      String block() => switch (r.nextInt(6)) {
+        0 =>
+          '<pre>${[for (var i = 0, k = 1 + r.nextInt(8); i < k; i++) line()].join(r.nextBool() ? '\n' : '\n\n')}</pre>',
+        1 => '<p>${'palavra ' * (150 + r.nextInt(300))}</p>',
+        _ =>
+          '<p>${[for (var i = 0, k = 1 + r.nextInt(10); i < k; i++) inline()].join()}</p>',
+      };
+      var compared = 0;
+      for (var round = 0; round < 150; round++) {
+        final body = StringBuffer();
+        for (var b = 0, k = 1 + r.nextInt(6); b < k; b++) {
+          body.write(block());
+        }
+        body.write(
+          '<aside epub:type="footnote" id="n0"><p>Nota zero.<br/>Dois.</p>'
+          '</aside><aside epub:type="footnote" id="n1"><p>Um.</p></aside>',
+        );
+        final t = _build(body.toString()).text;
+        for (final options in const [
+          SpeechOptions(),
+          SpeechOptions(skipNotes: false, readImageAlt: true),
+          SpeechOptions(skipRubyAnnotations: false),
+        ]) {
+          final whole = _scan(t, options: options, budget: _noBudget);
+          for (final budget in [1, 2, 7, 40, 300]) {
+            final cut = _scan(t, options: options, budget: budget);
+            expect(cut.sentences, whole.sentences, reason: '$budget $body');
+          }
+          compared += whole.sentences.length;
+        }
+      }
+      // Controle positivo: houve frases de verdade para comparar.
+      expect(compared, greaterThan(2000));
     });
   });
 

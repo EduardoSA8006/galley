@@ -43,6 +43,18 @@ const LayoutConfig _spread = LayoutConfig(
   mode: ReadingMode.spread,
 );
 
+/// Rolagem 448 × 624 (Task 2.3): com [_longParagraphs], o capítulo 0 tem
+/// mais de 4 faixas.
+const LayoutConfig _scroll = LayoutConfig(
+  viewportWidth: 448,
+  viewportHeight: 624,
+  mode: ReadingMode.scroll,
+);
+
+/// O dobro de [_shortParagraphs]: faixas de rolagem de sobra.
+String _longParagraphs(int _) =>
+    [for (var i = 0; i < 120; i++) '<p>${wordsForLines(2)}</p>'].join();
+
 /// Capítulo de muitos parágrafos curtos (2 linhas cada): cada parágrafo de
 /// pintura custa pouco e uma página tem vários.
 String _shortParagraphs(int _) =>
@@ -168,6 +180,34 @@ Future<ui.Image> _composed(
 }
 
 void main() {
+  test('debugBuiltKeys: uma entrada por página cujo builder começou', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    _want(s.rig, [..._current, _neighbors.first]);
+    s.store.mount(_current, [_neighbors.first]);
+    await s.rig.driver.drain();
+    expect(s.store.debugBuiltKeys, {..._current, _neighbors.first});
+  });
+
+  test('debugBuildCount: uma chave remontada conta 2', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final k = _current.first;
+    _want(s.rig, [k]);
+    s.store.mount([k], const []);
+    await s.rig.driver.drain();
+    expect(s.store.debugBuildCount, {k: 1});
+    // Sai da loja e volta: o builder recomeça do zero.
+    s.store.mount([_k(2, 0)], const []);
+    await s.rig.driver.drain();
+    s.store.mount([_k(2, 0)], const []);
+    await s.rig.driver.drain();
+    _want(s.rig, [k]);
+    s.store.mount([k], const []);
+    await s.rig.driver.drain();
+    expect(s.store.debugBuildCount[k], 2);
+  });
+
   test(
     'N3: recolor em fatias ≤ 4.000 µs, snapshot antigo até o novo',
     () async {
@@ -321,6 +361,117 @@ void main() {
     expect(notices, 1, reason: 'um aviso só, na troca da vista inteira');
   });
 
+  test('troca de tema: a última página que a barreira esperava, sem snapshot '
+      'anterior, solta as que esperavam', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    await rig.driver.drain();
+    final cur = _k(0, 2);
+    final a = _k(0, 0);
+    final b = _k(0, 1);
+    s.store.mount([cur], const []);
+    _want(rig, [cur, a, b]);
+    await rig.driver.drain();
+    expect(s.store.snapshotOf(cur)?.colorGeneration, 0);
+    await rig.source.restyle(
+      const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      ),
+      const StyleEnvironment(pageWidth: 448, pageHeight: 624),
+    );
+    // Duas vizinhas novas, ainda sem snapshot, quando o tema troca: a
+    // atual (urgente) fica pronta primeiro e espera; a vizinha [a] fica
+    // pronta e espera [b]; [b] é a última, sem snapshot anterior.
+    s.store.mount([cur], [a, b]);
+    expect(s.store.snapshotOf(a), isNull);
+    expect(s.store.snapshotOf(b), isNull);
+    final done = s.store.recolor(1);
+    await done;
+    await rig.driver.drain();
+    for (final k in [cur, a, b]) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 1, reason: '$k');
+    }
+  });
+
+  // Guarda reescrita (Task 3.1, C2/C3 do pré-voo): as vizinhas do paginado
+  // saíram do ocioso para o fundo. O ocioso do agendador segue paginando o
+  // livro, então o total de ociosas não serve: urgentes, depois só fundo,
+  // com as ociosas iguais antes e depois.
+  test('vizinhas do paginado: montadas e gravadas em fatias de fundo; '
+      'urgentes só na barreira', () async {
+    final s = await _open();
+    addTearDown(s.close);
+    final rig = s.rig;
+    rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+    // O livro (3 capítulos de 4 páginas) paginado antes da montagem.
+    await rig.driver.drain();
+    _want(rig, [..._current, ..._neighbors]);
+    s.store.mount(_current, _neighbors);
+
+    // Regime normal: só as urgentes montam a vista; as vizinhas esperam o
+    // fundo.
+    await rig.driver.urgentOnly();
+    for (final k in _current) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 0, reason: '$k');
+    }
+    for (final k in _neighbors) {
+      expect(s.store.snapshotOf(k), isNull, reason: '$k');
+    }
+    final idle = rig.driver.idleSlices;
+    await rig.driver.backgroundOnly(slices: 200);
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
+    for (final k in _neighbors) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 0, reason: '$k');
+      expect(s.pictures.debugContains(k), isTrue, reason: 'gravada: $k');
+    }
+    // A vista na tela não é gravada fora dela.
+    for (final k in _current) {
+      expect(s.pictures.debugContains(k), isFalse, reason: '$k');
+    }
+
+    // Troca de tema: só fatias urgentes bastam para a vista inteira,
+    // vizinhas inclusive (a barreira as espera).
+    await rig.source.restyle(
+      const ReaderPreferences(
+        theme: Preference(
+          ReaderTheme(
+            background: 0xFF000000,
+            text: 0xFFEEEEEE,
+            link: 0xFF88AAFF,
+          ),
+        ),
+      ),
+      const StyleEnvironment(pageWidth: 448, pageHeight: 624),
+    );
+    await s.store.recolor(1);
+    final background = rig.driver.backgroundSlices;
+    await rig.driver.urgentOnly();
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
+    expect(rig.driver.backgroundSlices, background, reason: 'nem de fundo');
+    for (final k in [..._current, ..._neighbors]) {
+      expect(s.store.snapshotOf(k)?.colorGeneration, 1, reason: '$k');
+    }
+
+    // Troca concluída: uma vizinha nova volta ao fundo, já no tema novo.
+    final c = _k(1, 2);
+    _want(rig, [..._current, ..._neighbors, c]);
+    s.store.mount(_current, [..._neighbors, c]);
+    await rig.driver.urgentOnly();
+    expect(s.store.snapshotOf(c), isNull, reason: 'fora da troca: fundo');
+    await rig.driver.backgroundOnly(slices: 200);
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
+    expect(s.store.snapshotOf(c)?.colorGeneration, 1);
+    expect(s.pictures.debugContains(c), isTrue);
+  });
+
   test('o fundo de um snapshot sem fundo na paleta é o do tema dele', () async {
     final s = await _open();
     addTearDown(s.close);
@@ -352,8 +503,10 @@ void main() {
     expect(px.at(2, 2), theme.fallbackBackground);
   });
 
+  // Guarda reescrita (Task 3.1, C3 do pré-voo): a gravação saiu do ocioso
+  // para o fundo.
   test('vizinha puxada (urgente, fora da tela): a gravação que não coube '
-      'numa fatia ociosa vai para a seguinte (#53)', () async {
+      'numa fatia de fundo vai para a seguinte (#53)', () async {
     // Cada imagem desenhada na gravação gasta o orçamento inteiro: a fatia
     // grava uma página e para.
     late final FakeClock clock;
@@ -391,13 +544,15 @@ void main() {
     }
     expect(pulled.every((k) => s.store.snapshotOf(k) != null), isTrue);
     expect(s.pictures.recordCount, 0, reason: 'montadas, não gravadas');
+    final idle = rig.driver.idleSlices;
     for (var i = 0; i < 50 && s.pictures.recordCount == 0; i++) {
-      await rig.driver.idleOnly();
+      await rig.driver.backgroundOnly();
     }
     // Controle: o orçamento acabou depois da primeira.
     expect(s.pictures.recordCount, 1);
-    await rig.driver.idleOnly(slices: 50);
+    await rig.driver.backgroundOnly(slices: 50);
     expect(s.pictures.recordCount, 2);
+    expect(rig.driver.idleSlices, idle, reason: 'nenhuma fatia ociosa');
   });
 
   test('I1: páginas montadas presas; nada lança; dispose solta', () async {
@@ -612,6 +767,217 @@ void main() {
     expect(errors, isEmpty);
     expect(s.store.snapshotOf(empty)?.content.paragraphs, isEmpty);
     expect(events, 2);
+  });
+
+  group('Task 2.3: janela da rolagem e faixa de fundo', () {
+    Future<_Setup> openScroll() async {
+      final s = await _open(config: _scroll, body: _longParagraphs);
+      addTearDown(s.close);
+      // O capítulo 0 precisa de faixas além da janela dos testes.
+      s.rig.scheduler.focus(const DocumentPosition(0, 0, 0));
+      await s.rig.driver.urgentOnly();
+      expect(s.rig.paginator.index.pageCountOf(0), greaterThan(4));
+      return s;
+    }
+
+    test('window: montada na ordem da lista, depois da vista, na fase à '
+        'frente', () async {
+      final s = await openScroll();
+      final w = [_k(0, 3), _k(0, 1), _k(0, 2)];
+      _want(s.rig, [_k(0, 0), ...w]);
+      s.store.mount([_k(0, 0)], const [], window: w);
+      final order = <PageKey>[];
+      s.store.changes.listen((_) {
+        for (final k in [_k(0, 0), ...w]) {
+          if (s.store.snapshotOf(k) != null && !order.contains(k)) order.add(k);
+        }
+      });
+      await s.rig.driver.drain();
+      expect(order, [_k(0, 0), ...w]);
+      expect(s.store.debugLanes[_k(0, 0)], MountLane.current);
+      expect({for (final k in w) s.store.debugLanes[k]}, {MountLane.window});
+    });
+
+    test('neighbors na rolagem: só em fatias de fundo', () async {
+      final s = await openScroll();
+      _want(s.rig, [_k(0, 1), _k(0, 0), _k(0, 2)]);
+      s.store.mount([_k(0, 1)], [_k(0, 0), _k(0, 2)]);
+      // C2 do pré-voo: o ocioso do agendador segue paginando o livro, então
+      // o total de ociosas não serve; nenhuma vizinha monta nas urgentes, e
+      // as de fundo bastam (ociosas iguais antes e depois).
+      await s.rig.driver.urgentOnly();
+      expect(s.store.snapshotOf(_k(0, 1)), isNotNull);
+      expect(s.store.snapshotOf(_k(0, 0)), isNull);
+      expect(s.store.snapshotOf(_k(0, 2)), isNull);
+      final idle = s.rig.driver.idleSlices;
+      await s.rig.driver.backgroundOnly(slices: 100);
+      expect(s.rig.driver.backgroundSlices, greaterThan(0));
+      expect(s.rig.driver.idleSlices, idle);
+      expect(s.store.snapshotOf(_k(0, 0)), isNotNull);
+      expect(s.store.snapshotOf(_k(0, 2)), isNotNull);
+      expect(s.store.debugLanes[_k(0, 2)], MountLane.neighbor);
+    });
+
+    test('farWindow: solta o snapshot velho no recolor e remonta no tema '
+        'novo; a vista troca sem esperá-la', () async {
+      final s = await openScroll();
+      final far = _k(0, 3);
+      _want(s.rig, [_k(0, 0), _k(0, 1), far]);
+      s.store.mount(
+        [_k(0, 0)],
+        const [],
+        window: [_k(0, 1), far],
+        farWindow: {far},
+      );
+      await s.rig.driver.drain();
+      final old = s.store.colorGeneration;
+      expect(s.store.snapshotOf(far)!.colorGeneration, old);
+      await s.store.recolor(old + 1);
+      expect(s.store.snapshotOf(far), isNull);
+      // Cada aviso: a vista já no tema novo? a distante já tem snapshot?
+      final notes = <(bool, bool)>[];
+      s.store.changes.listen((_) {
+        notes.add((
+          s.store.snapshotOf(_k(0, 0))!.colorGeneration == old + 1,
+          s.store.snapshotOf(far) != null,
+        ));
+      });
+      await s.rig.driver.drain();
+      // A vista (e a janela próxima) trocam juntas, num aviso em que a
+      // distante não entrou: ela não está na barreira.
+      final view = notes.indexWhere((n) => n.$1);
+      expect(view, isNonNegative);
+      expect(s.store.snapshotOf(_k(0, 1))!.colorGeneration, old + 1);
+      final farAt = notes.indexWhere((n) => n.$2);
+      expect(farAt, isNot(view));
+      expect(farAt == -1 || !notes[farAt].$1 || farAt > view, isTrue);
+      expect(s.store.snapshotOf(far)!.colorGeneration, old + 1);
+    });
+
+    test('window: na fase à frente — com o alvo por aprontar, a vista '
+        'monta e a janela espera', () async {
+      final s = await openScroll();
+      final w = [_k(0, 1), _k(0, 2)];
+      final index = s.rig.paginator.index;
+      // Alvo num capítulo ainda não paginado: a fase 4 só roda quando ele
+      // fica pronto; a vista (fase 2) não espera por ele.
+      s.rig.scheduler.focus(
+        const DocumentPosition(2, 0, 0),
+        wantPages: [
+          for (final k in [_k(0, 0), ...w])
+            index.firstPageOfChapter(k.spine) + k.local,
+        ],
+      );
+      s.store.mount([_k(0, 0)], const [], window: w);
+      var viewBeforeTarget = false;
+      for (var i = 0; i < 1000 && !s.rig.scheduler.targetReady; i++) {
+        await s.rig.driver.urgentUpTo(1);
+        if (s.rig.scheduler.targetReady) break;
+        if (s.store.snapshotOf(_k(0, 0)) != null) viewBeforeTarget = true;
+        for (final k in w) {
+          expect(s.store.snapshotOf(k), isNull, reason: 'janela antes do alvo');
+        }
+      }
+      expect(viewBeforeTarget, isTrue);
+      await s.rig.driver.urgentOnly();
+      for (final k in w) {
+        expect(s.store.snapshotOf(k), isNotNull);
+      }
+    });
+
+    test('faixa da janela de uma configuração anterior: só no fundo (não '
+        'pede quadro)', () async {
+      final s = await openScroll();
+      _want(s.rig, [_k(0, 0), _k(0, 1)]);
+      s.store.mount([_k(0, 0)], const [], window: [_k(0, 1)]);
+      // O conteúdo já está preso; a configuração muda antes da montagem.
+      expect(s.store.debugRetained, 2);
+      s.store.layoutGeneration = 1;
+      await s.rig.driver.urgentOnly();
+      expect(s.store.snapshotOf(_k(0, 0)), isNotNull);
+      expect(s.store.snapshotOf(_k(0, 1)), isNull);
+      await s.rig.driver.backgroundOnly(slices: 100);
+      expect(s.store.snapshotOf(_k(0, 1)), isNotNull);
+    });
+
+    test('far de uma configuração anterior: fica com o que tem, sem '
+        'remontar', () async {
+      final s = await openScroll();
+      _want(s.rig, [_k(0, 0), _k(0, 1)]);
+      s.store.mount([_k(0, 0)], const [], window: [_k(0, 1)]);
+      await s.rig.driver.drain();
+      final old = s.store.colorGeneration;
+      s.store.layoutGeneration = 1;
+      await s.store.recolor(old + 1);
+      s.store.mount(
+        [_k(0, 0)],
+        const [],
+        window: [_k(0, 1)],
+        farWindow: {_k(0, 1)},
+      );
+      expect(s.store.snapshotOf(_k(0, 1))?.colorGeneration, old);
+      await s.rig.driver.drain();
+      expect(s.store.debugBuildCount[_k(0, 1)], 1);
+    });
+
+    test('guarda — foco muda: a janela velha sai das fatias, e a que vira vizinha só '
+        'monta no fundo', () async {
+      // Guarda: o trabalho decide na hora pelas páginas montadas (não
+      // falhava antes por "cancelamento").
+      final s = await openScroll();
+      _want(s.rig, [_k(0, 0), _k(0, 1), _k(0, 2), _k(0, 3)]);
+      s.store.mount([_k(0, 0)], const [], window: [_k(0, 1), _k(0, 2)]);
+      // Antes de qualquer fatia, a vista anda: (0, 2) sai, (0, 1) vira
+      // vizinha e (0, 3) entra na janela.
+      s.store.mount([_k(0, 0)], [_k(0, 1)], window: [_k(0, 3)]);
+      await s.rig.driver.urgentOnly();
+      expect(s.store.snapshotOf(_k(0, 3)), isNotNull);
+      expect(s.store.snapshotOf(_k(0, 1)), isNull);
+      expect(s.store.snapshotOf(_k(0, 2)), isNull);
+      expect(s.store.debugLanes.containsKey(_k(0, 2)), isFalse);
+      final idle = s.rig.driver.idleSlices;
+      await s.rig.driver.backgroundOnly(slices: 100);
+      expect(s.rig.driver.idleSlices, idle);
+      expect(s.store.snapshotOf(_k(0, 1)), isNotNull);
+      expect(s.store.snapshotOf(_k(0, 2)), isNull);
+    });
+
+    test(
+      'guarda — repaginação: nenhuma fatia já na fila busca página no índice '
+      'novo',
+      () async {
+        final s = await openScroll();
+        // O capítulo 2 ainda não foi paginado: as páginas montadas esperam o
+        // conteúdo, com os trabalhos da loja na fila.
+        final keys = [_k(2, 0), _k(2, 1), _k(2, 2)];
+        s.store.mount([keys[0]], [keys[2]], window: [keys[1]]);
+        expect(s.store.debugRetained, 0);
+        // Como `beginReconfigure` + `invalidatePages`: as chaves montadas são
+        // da configuração anterior, e o índice que o livro ganha é o novo.
+        s.store.layoutGeneration = -1;
+        s.rig.scheduler.invalidatePages();
+        await s.rig.driver.drain();
+        expect(s.rig.paginator.complete, isTrue);
+        expect(s.store.debugRetained, 0);
+        for (final k in keys) {
+          expect(s.store.snapshotOf(k), isNull);
+        }
+      },
+    );
+
+    test(
+      'guarda — dispose: as fatias que ficaram na fila não montam nada',
+      () async {
+        final s = await openScroll();
+        _want(s.rig, [_k(0, 0), _k(0, 1), _k(0, 2)]);
+        s.store.mount([_k(0, 0)], [_k(0, 2)], window: [_k(0, 1)]);
+        s.store.dispose();
+        final calls = s.factory.calls;
+        await s.rig.driver.drain();
+        expect(s.factory.calls, calls);
+        expect(s.store.debugLanes, isEmpty);
+      },
+    );
   });
 }
 

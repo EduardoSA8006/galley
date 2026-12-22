@@ -489,6 +489,53 @@ final class EpubBook {
     }
   }
 
+  /// The first [maxBytes] bytes of the resource at [path] (all of it when it
+  /// is not larger), without reading or inflating the rest; see
+  /// [ZipArchive.readPrefix] (the CRC-32 is only checked when the whole entry
+  /// is read). Obfuscated fonts are read whole, deobfuscated, then cut.
+  ///
+  /// Throws the same exceptions as [resource].
+  @internal
+  Future<Uint8List> resourcePrefix(String path, int maxBytes) async {
+    if (_closed) throw const BookClosedException();
+    try {
+      final entry =
+          _findEntry(_archive, path, _sink) ??
+          (throw ResourceNotFoundException(path));
+      final algorithm = _obfuscated[entry.name] ?? _obfuscated[path];
+      if (algorithm != null) {
+        final bytes = _deobfuscate(await _archive.read(entry), algorithm, path);
+        return bytes.length <= maxBytes
+            ? bytes
+            : Uint8List.sublistView(bytes, 0, maxBytes < 0 ? 0 : maxBytes);
+      }
+      return await _archive.readPrefix(entry, maxBytes);
+    } on GalleyException {
+      if (_closed) throw const BookClosedException();
+      rethrow;
+    } catch (e) {
+      if (_closed) throw const BookClosedException();
+      throw CorruptArchiveException('Falha ao ler "$path": $e');
+    }
+  }
+
+  /// The CRC-32 and uncompressed size of the zip entry of the resource at
+  /// [path] (found as [resource] finds it, without reporting a case
+  /// mismatch), from the central directory: no file I/O. `null` when the
+  /// entry does not exist. For an obfuscated font they are those of the
+  /// stored (obfuscated) bytes, which still tell contents apart. The values
+  /// are the declared ones, not checked against the data.
+  ///
+  /// Throws [BookClosedException] after [close].
+  @internal
+  ({int crc32, int size})? resourceStamp(String path) {
+    if (_closed) throw const BookClosedException();
+    final entry = _archive.entry(path) ?? _archive.entryIgnoringCase(path);
+    return entry == null
+        ? null
+        : (crc32: entry.crc32, size: entry.uncompressedSize);
+  }
+
   /// Reads the whole source (the complete `.epub`) without going through the
   /// zip.
   ///
@@ -507,7 +554,7 @@ final class EpubBook {
     }
   }
 
-  /// The text of the resource at [path], decoded (BOM, UTF-16, Latin-1 or
+  /// The text of the resource at [path], decoded (BOM, UTF-16, windows-1252 or
   /// UTF-8).
   ///
   /// Throws the same exceptions as [resource].
@@ -770,6 +817,10 @@ Future<ZipEntry> _locatePackage(ZipArchive archive, DiagnosticSink sink) async {
   return fallback;
 }
 
+/// Se alguma entrada de [points] (em qualquer nível) aponta para um arquivo.
+bool _hasTarget(List<NavPoint> points) =>
+    points.any((p) => p.path != null || _hasTarget(p.children));
+
 Future<EpubNavigation> _loadNavigation(
   ZipArchive archive,
   OpfDocument opf,
@@ -780,20 +831,49 @@ Future<EpubNavigation> _loadNavigation(
     return entry == null ? null : decodeText(await archive.read(entry));
   }
 
+  final ncxItem = opf.ncxItem;
+  Future<EpubNavigation?> readNcx(DiagnosticSink into) async {
+    final ncxXml = ncxItem == null ? null : await text(ncxItem);
+    return ncxXml == null
+        ? null
+        : parseNcx(ncxXml, ncxPath: ncxItem!.path, sink: into);
+  }
+
   final navItem = opf.navItem;
   if (navItem != null) {
     final xhtml = await text(navItem);
     final nav = xhtml == null
         ? null
         : parseNavDocument(xhtml, navPath: navItem.path, sink: sink);
-    if (nav != null) return nav;
+    if (nav != null) {
+      if (_hasTarget(nav.toc)) return nav;
+      // nav legível, mas o toc não leva a lugar nenhum (vazio, ausente ou só
+      // rótulos sem link): o NCX, se tiver sumário, fica com o toc. Landmarks
+      // e page-list do nav continuam valendo.
+      // Os avisos do NCX só valem se ele for usado.
+      final ncxDiagnostics = CollectingDiagnosticSink();
+      final ncx = await readNcx(ncxDiagnostics);
+      if (ncx == null || !_hasTarget(ncx.toc)) return nav;
+      ncxDiagnostics.diagnostics.forEach(sink.report);
+      sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.info,
+          code: DiagnosticCodes.navFallbackToNcx,
+          message:
+              'Documento de navegação sem entrada utilizável no sumário; '
+              'usando o sumário do NCX.',
+          location: ncxItem!.path,
+        ),
+      );
+      return EpubNavigation(
+        toc: ncx.toc,
+        pageList: nav.pageList.isNotEmpty ? nav.pageList : ncx.pageList,
+        landmarks: nav.landmarks,
+      );
+    }
   }
 
-  final ncxItem = opf.ncxItem;
-  final ncxXml = ncxItem == null ? null : await text(ncxItem);
-  final ncx = ncxXml == null
-      ? null
-      : parseNcx(ncxXml, ncxPath: ncxItem!.path, sink: sink);
+  final ncx = await readNcx(sink);
   if (ncx != null) {
     // No EPUB 2 o NCX é a navegação normal; só no EPUB 3 é um fallback.
     if (navItem != null || opf.version == EpubVersion.epub3) {

@@ -15,6 +15,7 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
 import '../../../support/layout_fixture.dart';
+import '../../../support/time_guard.dart';
 
 const String _css = 'body{margin:0} p{margin:0}';
 
@@ -478,15 +479,29 @@ void main() {
       expect(paragraph.lineAt(0).width, 58);
     });
 
-    test('3.000 listas aninhadas: marcadores em tempo linear', () {
-      const depth = 3000;
-      final watch = Stopwatch()..start();
-      final r = _layout(
-        '${'<ul><li>t' * depth}${'</li></ul>' * depth}',
-        css: '$_css ul{margin:0;padding-left:0}',
+    test('1.000 listas aninhadas: um marcador por nível; o layout é '
+        'quadrático na profundidade (pendência), o teto só pega pior', () {
+      // NÃO é tempo linear: o laço do `FlowLayouter.step` custa O(d²) na
+      // profundidade d (2,9 / 9,7 / 29,4 / 124 G instruções para d = 750 /
+      // 1.500 / 3.000 / 6.000), ver "Layout de listas aninhadas quadrático na
+      // profundidade" em docs/PENDENCIAS.md. Com d = 3.000 o teto antigo de
+      // 10 s ficava a 1,2–2,5× do custo numa máquina livre. Com d = 1.000
+      // (~0,4 s livre) o teto de 10 s só reprova uma regressão grosseira
+      // (cúbica, ou um fator de ~20× sobre o quadrático); a regressão
+      // original dos marcadores (descer a pilha inteira a cada parágrafo,
+      // O(d²)) fica escondida pelo quadrático do laço até ele ser resolvido,
+      // e aí este teste volta a ser uma razão linear (`expectScalesLinearly`).
+      const depth = 1000;
+      late _Run r;
+      final micros = bestMicros(
+        () => r = _layout(
+          '${'<ul><li>t' * depth}${'</li></ul>' * depth}',
+          css: '$_css ul{margin:0;padding-left:0}',
+        ),
+        runs: 2,
       );
       expect(r.items<ListMarkerItem>(), hasLength(depth));
-      expect(watch.elapsedMilliseconds, lessThan(10000));
+      expect(micros, lessThan(10 * 1000 * 1000));
     });
   });
 

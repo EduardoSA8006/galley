@@ -1,36 +1,41 @@
-// Cada teste faz `dart run bin/bench_runner.dart` (compila o catálogo e o
-// `galley` em JIT): sob carga, o primeiro passa dos 30 s padrão.
-@Timeout(Duration(minutes: 2))
+// O `bench_runner` é compilado em AOT uma vez (`setUpAll`); sob carga a
+// compilação passa dos 30 s padrão (e dos 2 min com a CPU disputada).
+@Timeout(Duration(minutes: 5))
 library;
 
 import 'dart:io';
 
 import 'package:galley_benchmark/src/corpus/synthetic.dart';
+import 'package:galley_benchmark/src/modes/instructions.dart';
 import 'package:test/test.dart';
 
-Future<ProcessResult> _run(List<String> args) => Process.run(
-  Platform.resolvedExecutable,
-  ['run', 'bin/bench_runner.dart', ...args],
-);
+/// Runner compilado em AOT uma vez para o arquivo todo (`setUpAll`): cada
+/// `dart run` repetia a compilação JIT (~33 G de instruções, 4-5 s isolado).
+late final String _exe;
+late final Directory _exeDir;
 
-/// Compila o `bench_runner` em AOT dentro de [dir] e devolve o caminho.
-Future<String> _compile(Directory dir) async {
-  final exe = '${dir.path}/runner';
-  final c = await Process.run(Platform.resolvedExecutable, [
-    'compile',
-    'exe',
-    'bin/bench_runner.dart',
-    '-o',
-    exe,
-  ]);
-  expect(c.exitCode, 0, reason: '${c.stderr}');
-  return exe;
-}
+Future<ProcessResult> _run(List<String> args) => Process.run(_exe, args);
 
 int _rss(String out) =>
     int.parse(RegExp(r'^rss=(\d+)$', multiLine: true).firstMatch(out)![1]!);
 
 void main() {
+  setUpAll(() async {
+    _exeDir = Directory.systemTemp.createTempSync('galley-runner-');
+    final exe = '${_exeDir.path}/runner';
+    final c = await Process.run(Platform.resolvedExecutable, [
+      'compile',
+      'exe',
+      'bin/bench_runner.dart',
+      '-o',
+      exe,
+    ]);
+    expect(c.exitCode, 0, reason: '${c.stderr}');
+    _exe = exe;
+  });
+
+  tearDownAll(() => _exeDir.deleteSync(recursive: true));
+
   test('harness/noop imprime checksum=0 e sai com 0', () async {
     final r = await _run(['--bench', 'harness/noop', '--iterations', '3']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
@@ -69,6 +74,22 @@ void main() {
     expect(lines.last, 'checksum=0');
   });
 
+  test(
+    'com as flags do gate de instruções o settleHeap vê as coletas',
+    () async {
+      // settleHeap falho sai com 70 (ver runBench): aqui ele roda de verdade,
+      // no AOT e com o GC do modo `instructions`.
+      final r = await Process.run(
+        _exe,
+        ['--bench', 'harness/noop', '--iterations', '2'],
+        environment: {'DART_VM_OPTIONS': deterministicVmOptions},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(r.stderr as String, isEmpty);
+      expect((r.stdout as String).trim(), 'checksum=0');
+    },
+  );
+
   test('--timing com 1 iteração sai com 64', () async {
     final r = await _run([
       '--bench',
@@ -89,8 +110,7 @@ void main() {
       targetBytes: 200 * 1024,
       chapters: 3,
     );
-    final exe = await _compile(dir);
-    final r = await Process.run(exe, ['--measure-open', book.path]);
+    final r = await Process.run(_exe, ['--measure-open', book.path]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     final out = r.stdout as String;
     expect(out, matches(RegExp(r'^ns=\d+$', multiLine: true)));
@@ -126,7 +146,6 @@ void main() {
       targetBytes: 200 * 1024,
       chapters: 3,
     );
-    final exe = await _compile(dir);
     // Pai de ~400 MB de RSS: toca as páginas, depois libera e lança o runner.
     final r = await Process.run('python3', [
       '-c',
@@ -136,7 +155,7 @@ void main() {
           'del b\n'
           'sys.stdout.write(subprocess.run([sys.argv[1],"--measure-open",'
           'sys.argv[2]],capture_output=True,text=True).stdout)',
-      exe,
+      _exe,
       book.path,
     ]);
     expect(r.exitCode, 0, reason: '${r.stderr}');

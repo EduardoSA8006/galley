@@ -13,7 +13,6 @@ import 'package:galley/src/core/diagnostics/diagnostic.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_codes.dart';
 import 'package:galley/src/core/diagnostics/diagnostic_sink.dart';
 import 'package:galley/src/core/errors/galley_exception.dart';
-import 'package:galley/src/features/container/data/crypto/sha1.dart';
 import 'package:galley/src/features/container/data/epub_origin.dart';
 import 'package:galley/src/features/container/data/text/decode_text.dart';
 import 'package:galley/src/features/container/domain/epub_book.dart';
@@ -41,6 +40,8 @@ import 'package:galley/src/features/reading/domain/quote_match.dart'
     as quote_match;
 import 'package:galley/src/features/reading/domain/reading_text.dart';
 import 'package:galley/src/features/reading/domain/search_options.dart';
+import 'package:galley/src/features/reading/domain/sentence.dart'
+    show searchSkipRanges;
 import 'package:galley/src/features/reading/domain/text_search.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
@@ -615,6 +616,10 @@ final class ChapterPipeline {
       ..readingStyled = styled
       ..readingVersion = ++_readingVersions
       ..readingIncoming = incoming;
+    // Uma entrada velha (chamadas ou estilo de antes) é trocada pela nova:
+    // senão cada carga de fora da janela remontaria o texto e mandaria uma
+    // cópia nova ao raiz.
+    if (e != null) _storeText(spine, c, reading);
     return reading;
   }
 
@@ -684,14 +689,14 @@ final class ChapterPipeline {
   }
 
   /// Guarda [reading], o texto de [c] (capítulo [spine]), no cache, pela
-  /// política do teto; devolve a entrada, ou `null` se não coube.
+  /// política do teto; devolve a entrada, ou `null` se não coube (a velha,
+  /// se ainda serve à busca, fica).
   _TextEntry? _storeText(int spine, _Chapter c, ChapterReading reading) {
     final old = _texts[spine];
     if (old != null && identical(old.reading, reading)) {
       _restamp(old, c.readingStyled!, c.matched.validity, c.readingIncoming);
       return old;
     }
-    if (old != null) _dropText(spine);
     final entry = _TextEntry(
       reading,
       c.readingVersion,
@@ -700,11 +705,19 @@ final class ChapterPipeline {
       c.readingIncoming,
     );
     // Política do teto (I1): os normalizados saem primeiro (refazem-se
-    // barato); se nem sem eles cabe, o texto novo não entra.
-    if (_textBytes - _normalizedBytes + entry.bytes > _textCacheBytes) {
+    // barato), e o novo toma o lugar do velho; se nem assim cabe, o texto
+    // novo não entra. O velho que só tem chamadas velhas fica: o texto é o
+    // mesmo, e a busca o usa sem montar.
+    final others = _textBytes - _normalizedBytes - (old?.bytes ?? 0);
+    if (others + entry.bytes > _textCacheBytes) {
       _reportTextLimit(c.document.path);
+      if (old != null &&
+          (old.unchecked || !old.validity.isValidFor(_environment))) {
+        _dropText(spine);
+      }
       return null;
     }
+    if (old != null) _dropText(spine);
     _texts[spine] = entry;
     _textBytes += entry.bytes;
     _evictNormalized();
@@ -844,6 +857,8 @@ final class ChapterPipeline {
             foldCase: foldCase,
             foldDiacritics: foldDiacritics,
             isBlockBreak: text.isBlockBreak,
+            // A vista da fala: sem anotação de ruby nem chamada de nota.
+            skip: searchSkipRanges(text),
           );
     if (entry != null) _setNormalized(spine, entry, key, normalized);
     return normalized;
@@ -877,6 +892,11 @@ final class ChapterPipeline {
     );
   }
 
+  // A normalização das citações do último lote ([matchQuotes] com o
+  // mesmo `token`) visto; trocada no lote seguinte e solta no [close].
+  int? _quoteMemoToken;
+  quote_match.QuoteNormMemo? _quoteMemo;
+
   /// Casa as citações [queries] no capítulo [spine], com o [token] ecoado
   /// (ver `matchQuotes` de `quote_match.dart`). O texto e os normalizados
   /// vêm do cache como na [search]; o dobrado só é montado se alguma
@@ -887,6 +907,12 @@ final class ChapterPipeline {
     required int token,
   }) async {
     final reading = await _readingFor(spine);
+    // As mesmas citações chegam num pedido por capítulo do lote: a
+    // normalização delas é feita uma vez por lote ([token]).
+    if (_quoteMemoToken != token || _quoteMemo == null) {
+      _quoteMemoToken = token;
+      _quoteMemo = quote_match.QuoteNormMemo();
+    }
     return ChapterQuoteResult(
       spine: spine,
       token: token,
@@ -895,6 +921,7 @@ final class ChapterPipeline {
         (folded) => _normalizedFor(spine, reading, (folded, folded, true)),
         queries,
         table: kFoldTable,
+        memo: _quoteMemo,
       ),
     );
   }
@@ -905,6 +932,39 @@ final class ChapterPipeline {
     _book.spine.items,
     _book.manifest,
   ))[path];
+
+  /// Resultado da sondagem de cada caminho por [_sniffedDocument]: os
+  /// capítulos são casados de novo (LRU, troca de ambiente) e a sondagem
+  /// não se repete.
+  final Map<String, bool> _sniffedXhtml = {};
+
+  /// Os bytes e o media-type de [item] (sem documento nem imagem na cadeia
+  /// de fallback) quando ele é XHTML/HTML ([looksLikeXhtml]); `null` se não
+  /// é ou se não dá para ler. Só o prefixo de [kXhtmlSniffLength] bytes é
+  /// lido para decidir; o recurso inteiro, só se der positivo. Falha de
+  /// leitura (ausente, corrompido, cifrado, acima do limite) dá `null`,
+  /// como antes: capítulo vazio com `document.unsupportedMediaType`.
+  Future<({Uint8List bytes, String mediaType})?> _sniffedDocument(
+    ManifestItem item,
+  ) async {
+    final path = item.path;
+    if (_sniffedXhtml[path] == false) return null;
+    try {
+      final prefix = await _book.resourcePrefix(path, kXhtmlSniffLength);
+      final yes = looksLikeXhtml(prefix, path);
+      _sniffedXhtml[path] = yes;
+      if (!yes) return null;
+      return (
+        bytes: await _book.resource(path),
+        mediaType: sniffedMediaType(prefix, path),
+      );
+    } on BookClosedException {
+      rethrow;
+    } on GalleyException {
+      _sniffedXhtml[path] = false;
+      return null;
+    }
+  }
 
   /// What the spine [item] shows (see [spineContentOf]).
   SpineContent? _contentOf(ManifestItem item) =>
@@ -990,23 +1050,25 @@ final class ChapterPipeline {
   Future<int?> nodeOfId(int spine, String id) async =>
       (await _load(spine, retain: false)).document.tree.elementById(id);
 
-  /// Dimensões das imagens em [paths].
+  /// Dimensões das imagens em [paths], pelo começo de cada uma (sem
+  /// inflar a imagem inteira).
   Future<Map<String, ImageSize?>> imageSizes(List<String> paths) =>
-      resolveImageSizes(paths, resourceBytesOver(_book.resource));
+      resolveImageSizesByPrefix(
+        paths,
+        resourcePrefixOver(_book.resourcePrefix),
+      );
 
   /// Bytes de [path] (fontes desofuscadas), ou `null`.
   Future<Uint8List?> resource(String path) =>
       resourceBytesOver(_book.resource)(path);
 
-  /// SHA-1 hexadecimal dos bytes de [path], ou `null`.
+  /// O digest de [path] pelo diretório central do zip, sem ler o recurso:
+  /// `<crc32 em hex>-<tamanho descomprimido>` da entrada, ou `null` se ela
+  /// não existe. Ver `ChapterSource.digest`.
   Future<String?> digest(String path) async {
-    final bytes = await resource(path);
-    if (bytes == null) return null;
-    final sb = StringBuffer();
-    for (final b in sha1(bytes)) {
-      sb.write(b.toRadixString(16).padLeft(2, '0'));
-    }
-    return sb.toString();
+    final stamp = _book.resourceStamp(path);
+    if (stamp == null) return null;
+    return '${stamp.crc32.toRadixString(16).padLeft(8, '0')}-${stamp.size}';
   }
 
   /// Troca preferências e ambiente; ver `ChapterSource.restyle`.
@@ -1086,16 +1148,14 @@ final class ChapterPipeline {
   Future<bool> _bookUsesColorScheme() async {
     final known = _usesColorScheme;
     if (known != null) return known;
-    bool cites(Uint8List bytes) =>
-        decodeText(bytes).toLowerCase().contains('prefers-color-scheme');
-    var found = _css.values.any(cites);
+    var found = _css.values.any(citesColorScheme);
     if (!found) {
       final read = resourceBytesOver(_book.resource);
       for (final item in _book.spine.items) {
         final content = _contentOf(item.item);
         if (content == null || content.image) continue;
         final bytes = await read(content.item.path);
-        if (bytes != null && cites(bytes)) {
+        if (bytes != null && citesColorScheme(bytes)) {
           found = true;
           break;
         }
@@ -1107,6 +1167,8 @@ final class ChapterPipeline {
   /// Fecha o livro, se é deste worker.
   Future<void> close() async {
     _retained.clear();
+    _quoteMemo = null;
+    _quoteMemoToken = null;
     _noteTarget = null;
     _texts.clear();
     _normalizedOrder.clear();
@@ -1165,7 +1227,26 @@ final class ChapterPipeline {
     final item = items[spine].item;
     final content = _contentOf(item);
     final ParsedDocument document;
-    if (content == null) {
+    final sniffed = content == null ? await _sniffedDocument(item) : null;
+    if (sniffed != null) {
+      // Media-type errado, mas o conteúdo é XHTML/HTML: lido como XHTML no
+      // próprio caminho, com aviso.
+      document = parseDocumentBytes(
+        sniffed.bytes,
+        path: item.path,
+        mediaType: sniffed.mediaType,
+      );
+      _sink.report(
+        Diagnostic(
+          severity: DiagnosticSeverity.warning,
+          code: DiagnosticCodes.mediaTypeMismatch,
+          message:
+              'item do spine de tipo ${item.mediaType} com conteúdo '
+              'XHTML/HTML; lido como ${sniffed.mediaType}',
+          location: item.path,
+        ),
+      );
+    } else if (content == null) {
       // No document or image in the fallback chain: an empty chapter (the
       // tree of a document with no content), with its own diagnostic
       // instead of `document.unparseable`.
@@ -1207,7 +1288,9 @@ final class ChapterPipeline {
         mediaType: normalizeMediaType(content.item.mediaType),
       );
     }
-    if (content != null) document.diagnostics.forEach(_sink.report);
+    if (content != null || sniffed != null) {
+      document.diagnostics.forEach(_sink.report);
+    }
     // Os links e as notas ocultas antes da cascata: as notas de rodapé
     // referidas saem do fluxo (caixas, estatística e resumo).
     final links = linkPass(document.tree, path: document.path, sink: _sink);
@@ -1236,3 +1319,51 @@ final class ChapterPipeline {
     ChapterInput(document: c.document, styled: c.styled!),
   );
 }
+
+/// `prefers-color-scheme` em ASCII, para [citesColorScheme].
+const String _colorSchemeNeedle = 'prefers-color-scheme';
+
+/// Se [bytes] (um documento ou folha) cita `prefers-color-scheme`, sem
+/// diferença de caixa.
+///
+/// A agulha é ASCII, então em UTF-8 e Latin-1 basta varrer os bytes: sem
+/// decodificar nem copiar o documento em minúsculas (o `toLowerCase` do
+/// documento inteiro custava mais que o decode). Só as letras ignoram a
+/// caixa (`b | 0x20`); o hífen compara exato (`0x0D | 0x20` também dá
+/// `-`). Com BOM UTF-16, decodifica e procura no texto, como antes.
+@visibleForTesting
+bool citesColorScheme(Uint8List bytes) {
+  if (_hasUtf16Bom(bytes)) {
+    _schemeDecodes++;
+    return decodeText(bytes).toLowerCase().contains(_colorSchemeNeedle);
+  }
+  const needle = _colorSchemeNeedle;
+  const n = needle.length;
+  const first = 0x70; // 'p'
+  const hyphen = 0x2D;
+  final last = bytes.length - n;
+  outer:
+  for (var i = 0; i <= last; i++) {
+    if (bytes[i] | 0x20 != first) continue;
+    for (var k = 1; k < n; k++) {
+      final c = needle.codeUnitAt(k);
+      final b = bytes[i + k];
+      if (c == hyphen ? b != hyphen : b | 0x20 != c) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+int _schemeDecodes = 0;
+
+/// Quantas vezes [citesColorScheme] decodificou os bytes para texto neste
+/// isolate (só para testes).
+@visibleForTesting
+int get debugSchemeDecodes => _schemeDecodes;
+
+/// Se [bytes] começa com BOM UTF-16 (LE ou BE).
+bool _hasUtf16Bom(Uint8List bytes) =>
+    bytes.length >= 2 &&
+    ((bytes[0] == 0xFF && bytes[1] == 0xFE) ||
+        (bytes[0] == 0xFE && bytes[1] == 0xFF));

@@ -44,6 +44,22 @@ void main() {
       }
     });
 
+    test('@charset com os demais rótulos do windows-1252 (WHATWG)', () {
+      // Os mesmos rótulos da declaração XML: uma tabela só.
+      for (final l in ['ascii', 'cp1252', 'l1', 'x-cp1252', ' latin1 ']) {
+        final bytes = [...'@charset "$l";'.codeUnits, 0x93, 0x81, 0xE9];
+        expect(decodeCss(b(bytes)), '@charset "$l";“\u0081é', reason: l);
+      }
+    });
+
+    test('@charset windows-1252: 0x80-0x9F pela tabela', () {
+      final head = '@charset "windows-1252";'.codeUnits;
+      expect(
+        decodeCss(b([...head, 0x80, 0x85, 0x8D, 0x97, 0x9F])),
+        '@charset "windows-1252";€…\u008D—Ÿ',
+      );
+    });
+
     test('@charset UTF-8 e utf-16 caem em UTF-8', () {
       expect(
         decodeCss(b([...'@charset "UTF-8";'.codeUnits, 0xC3, 0xA9])),

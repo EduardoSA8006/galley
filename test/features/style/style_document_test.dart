@@ -11,15 +11,19 @@ import 'package:galley/src/features/document/data/parse_document.dart';
 import 'package:galley/src/features/document/domain/document_tree.dart';
 import 'package:galley/src/features/document/domain/parsed_document.dart';
 import 'package:galley/src/features/style/data/book_style_context.dart';
+import 'package:galley/src/features/style/data/default_stylesheet.dart';
 import 'package:galley/src/features/style/data/style_document.dart';
+import 'package:galley/src/features/style/data/stylesheet_builder.dart';
 import 'package:galley/src/features/style/domain/computed_style.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 import 'package:galley/src/features/style/domain/reader_preferences.dart';
 import 'package:galley/src/features/style/domain/restyle.dart';
+import 'package:galley/src/features/style/domain/rule_index.dart';
 import 'package:galley/src/features/style/domain/selector.dart';
 import 'package:galley/src/features/style/domain/style_environment.dart';
 import 'package:galley/src/features/style/domain/styled_document.dart';
+import 'package:galley/src/features/style/domain/stylesheet.dart';
 
 import '../../support/epub_builder.dart';
 import '../../support/style_fixture.dart';
@@ -382,6 +386,122 @@ void main() {
       );
       final inner = restyleChecked(matched, ReaderPreferences.none);
       expect(guardRestyle(matched, () => inner), same(inner));
+    });
+  });
+
+  group('índice da folha padrão guardado', () {
+    StyleSheet uaSheet(String css) => buildStyleSheet(
+      css,
+      path: 'ua.css',
+      fontPrefix: '',
+      sink: const NullDiagnosticSink(),
+    );
+
+    test('montado uma vez por folha, não por capítulo', () async {
+      final f = await _fixture();
+      final context = f.context();
+      final ua = uaSheet(kDefaultStyleSheetCss);
+      final before = userAgentIndexBuilds;
+      for (final doc in [...f.documents, ...f.documents]) {
+        checkedMatch(matchDocument(context, doc, _env, userAgentSheet: ua));
+      }
+      expect(userAgentIndexBuilds - before, 1);
+      // O casamento de reserva (erro interno) usa o mesmo índice.
+      final fallback = guardMatch(
+        f.documents.first,
+        () => throw StateError('bug'),
+        environment: _env,
+        userAgentSheet: ua,
+      );
+      expect(fallback.internalError, 'StateError');
+      expect(userAgentIndexBuilds - before, 1);
+      // Controle: outra folha padrão (outro objeto) tem o seu índice.
+      checkedMatch(
+        matchDocument(
+          context,
+          f.documents.first,
+          _env,
+          userAgentSheet: uaSheet(kDefaultStyleSheetCss),
+        ),
+      );
+      expect(userAgentIndexBuilds - before, 2);
+    });
+
+    test(
+      'a folha padrão real: nenhum índice novo no segundo capítulo',
+      () async {
+        final f = await _fixture();
+        final context = f.context();
+        checkedMatch(matchDocument(context, f.documents[0], _env));
+        final before = userAgentIndexBuilds;
+        checkedMatch(matchDocument(context, f.documents[1], _env));
+        checkedMatch(matchDocument(f.context(), f.documents[0], _env));
+        expect(userAgentIndexBuilds, before);
+      },
+    );
+
+    test('mesmo estilo com e sem o índice guardado, com e sem tema', () async {
+      final f = await _fixture();
+      final cached = uaSheet(kDefaultStyleSheetCss);
+      // Uma regra com @media (que nunca casa) força o caminho sem cache.
+      final uncached = uaSheet(
+        '$kDefaultStyleSheetCss\n'
+        '@media (min-width: 100000px) { p { color: red } }',
+      );
+      final before = userAgentIndexBuilds;
+      final context = f.context();
+      for (final doc in f.documents) {
+        final a = checkedMatch(
+          matchDocument(context, doc, _env, userAgentSheet: cached),
+        );
+        final b = checkedMatch(
+          matchDocument(context, doc, _env, userAgentSheet: uncached),
+        );
+        expect(a.fontFaces, b.fontFaces);
+        expect(a.pageMargins, b.pageMargins);
+        for (final prefs in [
+          ReaderPreferences.none,
+          _all(PreferencePolicy.adjust),
+          _all(PreferencePolicy.force),
+        ]) {
+          _expectSameStyles(
+            doc.tree,
+            restyleChecked(a, prefs),
+            restyleChecked(b, prefs),
+          );
+        }
+      }
+      expect(userAgentIndexBuilds - before, 1, reason: 'só a sem @media');
+    });
+
+    test('folha padrão com @media: avaliada em cada ambiente', () async {
+      final f = await _fixture();
+      final ua = uaSheet(
+        'p { color: blue } @media (min-width: 600px) { p { color: green } }',
+      );
+      // O primeiro <p> do capítulo tem cor só da folha padrão.
+      CssValue? firstColor(StyleEnvironment env) {
+        final m = checkedMatch(
+          matchDocument(
+            f.context(),
+            f.documents.first,
+            env,
+            userAgentSheet: ua,
+          ),
+        );
+        final p = elementsNamed(m.tree, 'p').first;
+        return styleOfElement(
+          restyleChecked(m, ReaderPreferences.none),
+          p,
+        )[PropertyId.color];
+      }
+
+      expect(firstColor(_env), const CssColor(0xFF0000FF));
+      expect(
+        firstColor(const StyleEnvironment(pageWidth: 800, pageHeight: 800)),
+        const CssColor(0xFF008000),
+      );
+      expect(firstColor(_env), const CssColor(0xFF0000FF));
     });
   });
 

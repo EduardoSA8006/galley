@@ -34,7 +34,7 @@ jobs:
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze --fatal-infos
-      - run: flutter test --exclude-tags heavy,golden
+      - run: flutter test --exclude-tags heavy,golden,timing
       # Goldens do pintor (tag `golden`): a rasterização de texto muda entre
       # versões do Flutter, então só na versão em que foram gerados.
       - name: Goldens (só no 3.47.5)
@@ -179,6 +179,30 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: flutter test --tags heavy --total-shards 4 --shard-index "$SHARD"
 
+  # Testes sensíveis a tempo e à carga da máquina (tag `timing`): fora do
+  # `analyze-test`, num job próprio, sem matriz.
+  # - Fluidez da rolagem: o harness do arremesso, com o worker em isolate no
+  #   tempo real e centenas de quadros por caso.
+  # - Linearidade do modo tolerante dos capítulos
+  #   (`recovery_linear_test`, t(16n)/t(n) < 64): a guarda de tempo do que
+  #   o teste de trabalho da execução padrão não vê (montador, política,
+  #   entidades). Cerca de 2 min.
+  timing:
+    name: timing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Testes de tempo (fluidez e linearidade)
+        run: flutter test --tags timing
+
   integration:
     name: integration (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
@@ -228,6 +252,23 @@ jobs:
           done
           exit $rc
 
+      - name: Pré-aquecer o build macOS (com novas tentativas)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          # Fora dos testes, roda o `pod install` (o flutter_tts usa
+          # CocoaPods), que clona o índice `trunk` da CDN do CocoaPods. Uma
+          # queda dessa CDN ("repository 'https://cdn.cocoapods.org/' not
+          # found") reprovava os três arquivos de teste sem rodar nenhum
+          # teste; aqui ela tenta de novo com espera crescente. Com o `trunk`
+          # e os Pods instalados, o `flutter test` não volta à rede. Erro de
+          # compilação falha nas 3 tentativas e reprova o job do mesmo jeito.
+          for i in 1 2 3; do
+            perl -e 'alarm shift; exec @ARGV' 900 flutter build macos --debug && break
+            if [ "$i" = 3 ]; then echo "::error::build macOS falhou nas 3 tentativas"; exit 1; fi
+            echo "::warning::build macOS falhou (tentativa $i de 3)"
+            sleep $((i * 60))
+          done
       - name: Testes de integração (macos)
         if: matrix.platform == 'macos'
         shell: bash
@@ -258,6 +299,70 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Baixar emulador e imagem do sistema (com novas tentativas)
+        if: matrix.platform == 'android'
+        run: |
+          # O download do SDK às vezes cai no meio ("Premature EOF") e a ação do
+          # emulador não tenta de novo. Baixando antes, ela já acha tudo instalado.
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdk" --licenses > /dev/null || true
+          for pkg in emulator 'system-images;android-34;google_apis;x86_64'; do
+            for i in 1 2 3 4 5; do
+              timeout -k 10 600 "$sdk" --install "$pkg" --channel=0 > /dev/null && break
+              if [ "$i" = 5 ]; then echo "::error::sdkmanager não instalou $pkg"; exit 1; fi
+              echo "::warning::sdkmanager falhou em $pkg (tentativa $i de 5)"
+              sleep $((i * 15))
+            done
+          done
+      # Dependências do Gradle (AGP, plugins do Kotlin, wrapper) em cache. Sem
+      # ele, cada execução baixa tudo do Maven Central, que responde 429 (Too
+      # Many Requests) aos IPs compartilhados dos runners; o Gradle não tenta
+      # de novo em 429 e o build cai. A chave segue o Flutter (o plugin Gradle
+      # dele traz dependências próprias), o pubspec.lock (plugins) e os
+      # arquivos Gradle do exemplo; o prefixo restaura um cache anterior
+      # quando algum deles muda. Restore e save explícitos: o cache é salvo
+      # logo após o pré-aquecimento, mesmo que os testes falhem depois.
+      - name: Restaurar cache do Gradle
+        if: matrix.platform == 'android'
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+          key: gradle-android-flutter-3.47.5-${{ hashFiles('example/pubspec.lock', 'example/android/**/*.gradle.kts', 'example/android/gradle.properties', 'example/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-android-flutter-3.47.5-
+      - name: Pré-aquecer o build Android (com novas tentativas)
+        if: matrix.platform == 'android'
+        run: |
+          # Fora do emulador, resolve o que ainda falta baixar (dependências
+          # do Gradle, NDK, artefatos do engine). Uma queda de rede ali
+          # ("Premature EOF" no NDK, 429 do Maven Central) tenta de novo com
+          # espera crescente; erro de compilação falha nas 3 tentativas e
+          # reprova o job do mesmo jeito.
+          for i in 1 2 3; do
+            timeout -k 10 900 flutter build apk --debug --target-platform android-x64 && break
+            if [ "$i" = 3 ]; then echo "::error::build Android falhou nas 3 tentativas"; exit 1; fi
+            echo "::warning::build Android falhou (tentativa $i de 3)"
+            sleep $((i * 60))
+          done
+          # O daemon do Gradle (org.gradle.jvmargs -Xmx8G) não fica vivo
+          # disputando memória com o emulador; o `flutter test` sobe outro.
+          if [ -x android/gradlew ]; then
+            (cd android && ./gradlew --stop)
+          else
+            echo "::warning::android/gradlew ausente; daemon do Gradle não parado"
+          fi
+      - name: Salvar cache do Gradle
+        if: matrix.platform == 'android' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+            !~/.gradle/caches/modules-2/*.lock
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Testes de integração (android)
         if: matrix.platform == 'android'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -268,7 +373,23 @@ jobs:
           working-directory: example
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash -c 'rc=0; for f in integration_test/*_test.dart; do timeout -k 10 900 flutter test "$f" || { echo "::error::$f falhou ou excedeu 900s"; rc=1; }; done; exit $rc'
+          # Sem teclado físico virtual: logo após o boot o sistema reconfigura
+          # os layouts dele dezenas de vezes, e uma mudança de configuração
+          # nessa janela recriou a Activity no meio do app_test (PR #95).
+          pre-emulator-launch-script: sed -i '/^hw\.keyboard=/d' "$ANDROID_AVD_HOME/test.avd/config.ini" && echo 'hw.keyboard=no' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          # O runner executa cada linha do `script` à parte: o laço fica num
+          # arquivo, que espera o emulador assentar, vigia cada arquivo de
+          # teste e guarda tela/logcat dos que falham em
+          # $RUNNER_TEMP/android-diag.
+          script: bash ../.github/scripts/integration-android.sh
+      - name: Enviar diagnóstico do Android (logcat, tela e configuração)
+        if: failure() && matrix.platform == 'android'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-diag
+          path: ${{ runner.temp }}/android-diag
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Testes de integração (ios)
         if: matrix.platform == 'ios'

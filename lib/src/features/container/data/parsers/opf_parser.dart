@@ -4,6 +4,7 @@ import '../../../../core/diagnostics/diagnostic.dart';
 import '../../../../core/diagnostics/diagnostic_codes.dart';
 import '../../../../core/diagnostics/diagnostic_sink.dart';
 import '../../../../core/errors/galley_exception.dart';
+import '../../../../core/xml/linear_html5_entities.dart';
 import '../../domain/models/epub_metadata.dart';
 import '../../domain/models/manifest.dart';
 import '../../domain/models/opf_document.dart';
@@ -12,22 +13,31 @@ import '../../domain/models/spine.dart';
 import '../../../../core/path/epub_path.dart';
 import 'opf_metadata_parser.dart';
 import 'opf_xml.dart';
+import 'tolerant_xml.dart';
 
 /// Interpreta o OPF em [xml], localizado em [opfPath] dentro do zip.
 ///
-/// XML inválido ou raiz diferente de `package` lança
-/// [MissingPackageDocumentException]. Todo o resto é recuperável e vira
-/// [Diagnostic] em [sink].
+/// XML inválido é lido de novo pelo modo tolerante ([parseTolerantXml]),
+/// com `document.recovered` (warning) na linha do erro; se nem assim houver
+/// raiz `package` com `manifest` e `spine`, lança
+/// [MissingPackageDocumentException]. Raiz diferente de `package` também
+/// lança. Todo o resto é recuperável e vira [Diagnostic] em [sink].
 OpfDocument parseOpf(
   String xml, {
   required String opfPath,
   required DiagnosticSink sink,
 }) {
-  final XmlElement package;
+  XmlElement package;
   try {
-    package = XmlDocument.parse(xml).rootElement;
+    // Entidades HTML5, como o nav, a capa e os documentos: o `package:xml`
+    // monta um parser por mapeamento (e por isolate), e um só mapeamento poupa
+    // essa montagem na abertura a frio. Em XML válido, a saída é a mesma.
+    package = XmlDocument.parse(
+      xml,
+      entityMapping: linearHtml5Entities,
+    ).rootElement;
   } on XmlException catch (e) {
-    throw MissingPackageDocumentException('OPF não é um XML válido: $e');
+    package = _recoverPackage(xml, e, opfPath, sink);
   }
   if (!isOpfElement(package, 'package')) {
     throw MissingPackageDocumentException(
@@ -164,6 +174,32 @@ OpfDocument parseOpf(
     ncxItem: ncxItem,
   );
 }
+
+/// Raiz do OPF malformado [xml] lida pelo modo tolerante. Sem raiz
+/// `package` com `manifest` e `spine`, lança
+/// [MissingPackageDocumentException] com a falha [failure] do estrito.
+XmlElement _recoverPackage(
+  String xml,
+  XmlException failure,
+  String opfPath,
+  DiagnosticSink sink,
+) {
+  final package = parseTolerantXml(xml, leaves: _opfLeaves)?.rootElement;
+  bool has(String local) =>
+      package!.childElements.any((e) => isOpfElement(e, local));
+  if (package == null ||
+      !isOpfElement(package, 'package') ||
+      !has('manifest') ||
+      !has('spine')) {
+    throw MissingPackageDocumentException('OPF não é um XML válido: $failure');
+  }
+  sink.report(recoveredDiagnostic(failure, opfPath));
+  return package;
+}
+
+/// Elementos do OPF sem filhos: um `<item …>` sem `/>` não engole os
+/// irmãos seguintes.
+const Set<String> _opfLeaves = {'item', 'itemref', 'reference', 'meta', 'link'};
 
 /// Referências do `<guide>` com `type` e `href` resolvível; a capa é
 /// decidida depois, pelo `CoverResolver`.

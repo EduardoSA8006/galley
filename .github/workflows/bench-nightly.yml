@@ -115,7 +115,7 @@ jobs:
           # Base sem benchmark/ (primeiro commit): mede só o head.
           base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
           dart run tool/bench.dart ab \
-            --base "$base" --head HEAD --rounds 32 --layout-variants 4 \
+            --base "$base" --head HEAD --rounds 64 --layout-variants 16 \
             --out "$RUNNER_TEMP/out/bmf.json" \
             --report "$RUNNER_TEMP/out/report.md"
       - name: Resumo
@@ -321,11 +321,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # Bytes que o Galley acrescenta ao APK release arm64 (teto de 2 MiB).
-  # Hoje fica vermelho de propósito (2,44 MiB, decisão registrada em
-  # docs/PENDENCIAS.md, "Tamanho (job `size`)"). O bench-nightly roda no
-  # agendamento e também a cada push na `main`, então cada merge mostra o ✗
-  # deste job no commit até a pendência fechar.
+  # Bytes que o Galley acrescenta ao libapp.so (.rodata + .text) do APK
+  # release arm64, com teto de 3,5 MiB (~2,87 MiB na 0.3.0). O arquivo APK
+  # (anda em degraus de 64 KiB) e o download estimado (libapp.so em brotli)
+  # entram no BMF só como informativos. Ver benchmark/README.md, "O modo
+  # `size`".
   size:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -340,6 +340,8 @@ jobs:
           cache: true
       - name: Licenças do Android SDK
         run: yes | flutter doctor --android-licenses > /dev/null || true
+      - name: brotli (medida informativa do download)
+        run: command -v brotli || (sudo apt-get update && sudo apt-get install -y brotli)
       - name: Dependências do benchmark
         working-directory: benchmark
         run: dart pub get
@@ -353,7 +355,7 @@ jobs:
         run: |
           if [ -f "$RUNNER_TEMP/out/bmf.json" ]; then
             {
-              echo '# Tamanho do APK (arm64, release)'
+              echo '# Tamanho do Galley no APK (arm64, release)'
               echo
               echo '```json'
               cat "$RUNNER_TEMP/out/bmf.json"

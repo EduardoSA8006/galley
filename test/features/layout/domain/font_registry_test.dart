@@ -388,6 +388,42 @@ void main() {
       expect(loader.calls.length, 1);
     });
 
+    test('digest do worker com tamanho acima de 32 MiB (`<crc32>-<bytes>`): '
+        'a fonte é rejeitada sem ser lida', () async {
+      files['big.otf'] = head('OTTO');
+      files['ok.otf'] = head('OTTO');
+      final sizes = {
+        'big.otf': FontRegistry.maxFontBytes + 1,
+        'ok.otf': FontRegistry.maxFontBytes,
+      };
+      final r = FontRegistry(
+        loader,
+        (path) async {
+          reads.add(path);
+          return files[path];
+        },
+        sink: sink,
+        cache: cache,
+        digest: (p) async => '0badf00d-${sizes[p]}',
+      );
+      await r.ensure(
+        [
+          face('Big', const [FontUrlSource('big.otf', null)]),
+          face('Ok', const [FontUrlSource('ok.otf', null)]),
+        ],
+        {'b0:Big', 'b0:Ok'},
+      );
+      // Controle: a de 32 MiB exatos é lida e carregada.
+      expect(reads, ['ok.otf']);
+      expect(loader.calls, [('b0:Ok', 8)]);
+      expect(
+        sink.diagnostics.where(
+          (d) => d.location == 'big.otf' && d.message.contains('32 MiB'),
+        ),
+        hasLength(1),
+      );
+    });
+
     test('cache sem digest é erro de programação', () {
       expect(
         () => FontRegistry(loader, (p) async => null, cache: cache),

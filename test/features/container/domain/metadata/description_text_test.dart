@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/container/domain/metadata/description_text.dart';
 
+import '../../../../support/time_guard.dart';
+
 void main() {
   group('descriptionToText', () {
     test('casos da auditoria', () {
@@ -48,12 +50,18 @@ void main() {
 
     test('200 KiB de parágrafos converte rápido e sem marcação', () {
       const unit = '<p>texto &eacute;</p>';
-      final input = unit * (200 * 1024 ~/ unit.length);
-      final out = descriptionToText(input)!;
-      // Mediana de 5 execuções e teto de 300 ms (antes: uma execução, 200 ms):
-      // com a CPU disputada por outros processos uma execução isolada passava
-      // do teto sem regressão nenhuma. Leva ~0,1 s em máquina livre.
-      expect(_medianMs(() => descriptionToText(input)), lessThan(300));
+      final inputs = {
+        for (final kib in const [25, 200])
+          kib: unit * (kib * 1024 ~/ unit.length),
+      };
+      final out = descriptionToText(inputs[200]!)!;
+      // Razão entre 25 e 200 KiB (antes: teto de 300 ms na mediana de 5, que
+      // falhava com a CPU disputada sem regressão nenhuma).
+      expectScalesLinearly(
+        (kib) => descriptionToText(inputs[kib]!),
+        small: 25,
+        big: 200,
+      );
       expect(out.contains('<'), isFalse);
       expect(out.startsWith('texto é\n\ntexto é'), isTrue);
     });
@@ -75,24 +83,16 @@ void main() {
     for (final entry in malformed.entries) {
       test('240 KB malformado (${entry.key}) converte em tempo linear', () {
         final unit = entry.value;
-        final input = entry.key == '& solto num só nó'
-            ? '<p>${unit * (240 * 1024 ~/ unit.length)}</p>'
-            : unit * (240 * 1024 ~/ unit.length);
-        expect(_medianMs(() => descriptionToText(input)), lessThan(300));
+        String input(int kib) => entry.key == '& solto num só nó'
+            ? '<p>${unit * (kib * 1024 ~/ unit.length)}</p>'
+            : unit * (kib * 1024 ~/ unit.length);
+        final inputs = {30: input(30), 240: input(240)};
+        expectScalesLinearly(
+          (kib) => descriptionToText(inputs[kib]!),
+          small: 30,
+          big: 240,
+        );
       });
     }
   });
-}
-
-/// Mediana, em ms, de [runs] execuções de [body]: menos sensível a uma
-/// execução isolada atrasada pela CPU carregada.
-int _medianMs(void Function() body, {int runs = 5}) {
-  final times = <int>[];
-  for (var i = 0; i < runs; i++) {
-    final watch = Stopwatch()..start();
-    body();
-    times.add(watch.elapsedMilliseconds);
-  }
-  times.sort();
-  return times[runs ~/ 2];
 }

@@ -1,12 +1,21 @@
 name: galley
-version: 0.2.2
+version: 0.2.3
 description: >-
   Native EPUB reader for Flutter in pure Dart, no WebView: fast, lightweight
   pagination with typography, hyphenation, search and TTS across many languages.
-homepage: https://galley.eduardoalves.online
+homepage: https://galley.dudualves.com
 repository: https://github.com/EduardoSA8006/galley
 issue_tracker: https://github.com/EduardoSA8006/galley/issues
-topics: [epub, ebook, reader, typography, pagination]
+topics: [epub, ebook, rtl, typography, pagination]
+screenshots:
+  - description: Arabic text laid out right to left.
+    path: doc/screenshots/arabic-rtl.webp
+  - description: Japanese text with furigana ruby above the kanji.
+    path: doc/screenshots/cjk-ruby.webp
+  - description: Hyphenated English text with a highlight and an underline.
+    path: doc/screenshots/highlights.webp
+  - description: The same page in a dark theme, justified and hyphenated.
+    path: doc/screenshots/dark-theme.webp
 platforms:
   android:
   ios:
@@ -28,3 +37,5 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Oráculo da gramática de nomes e espaços (test/core/xml): a do package:xml.
+  petitparser: ^7.0.0

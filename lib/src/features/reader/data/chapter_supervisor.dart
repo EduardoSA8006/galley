@@ -143,6 +143,12 @@ abstract class SupervisedChapterSource implements ChapterSource {
   final Set<int> _liveQuotes = {};
   int _nextQuoteToken = 1;
 
+  /// O conjunto de citações que o worker atual guarda (ver
+  /// `QuoteRequest.set`; `null` = nenhum): os pedidos dele vão sem as
+  /// consultas. Esquecido quando o worker cai.
+  int? _workerQuoteSet;
+  int _nextQuoteSet = 1;
+
   int _nextEpoch = 1;
 
   /// Representantes de cada época viva: época → (capítulo, representantes).
@@ -498,24 +504,33 @@ abstract class SupervisedChapterSource implements ChapterSource {
     // As consultas copiadas na chamada: o mapa do chamador pode mudar
     // depois, e o resultado de reserva tem o tamanho do pedido. Uma lista
     // repetida em vários capítulos (a etapa C da re-ancoragem) é copiada
-    // uma vez só: o custo cresce com as consultas distintas, não com
-    // consultas × capítulos.
-    final copies = Map<List<QuoteQuery>, List<QuoteQuery>>.identity();
-    final requests = [
-      for (final spine in spines)
-        QuoteRequest(
-          spine,
-          copies.putIfAbsent(
-            bySpine[spine]!,
-            () => List.unmodifiable(bySpine[spine]!),
-          ),
-          token,
+    // uma vez só e vira um conjunto, que cruza o `SendPort` uma vez por
+    // worker (ver `QuoteRequest.set`): o custo cresce com as consultas
+    // distintas, não com consultas × capítulos.
+    final uses = Map<List<QuoteQuery>, int>.identity();
+    for (final spine in spines) {
+      // Fora do spine não vai ao worker: não conta.
+      if (spine < 0 || spine >= _spineLength) continue;
+      uses.update(bySpine[spine]!, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final copies = Map<List<QuoteQuery>, (List<QuoteQuery>, int)>.identity();
+    QuoteRequest requestFor(int spine) {
+      final list = bySpine[spine]!;
+      final (queries, set) = copies.putIfAbsent(
+        list,
+        () => (
+          List.unmodifiable(list),
+          (uses[list] ?? 0) > 1 ? _nextQuoteSet++ : 0,
         ),
-    ];
+      );
+      return QuoteRequest(spine, queries, token, set: set);
+    }
+
+    final requests = [for (final spine in spines) requestFor(spine)];
     ChapterQuoteResult empty(QuoteRequest r) => ChapterQuoteResult(
       spine: r.spine,
       token: token,
-      matches: List.filled(r.queries.length, null),
+      matches: List.filled(r.queries!.length, null),
     );
     // Capítulo fora do spine: sem pedido ao worker, sai vazio (não fatal).
     final valid = [
@@ -714,7 +729,7 @@ abstract class SupervisedChapterSource implements ChapterSource {
     final crash = _crashNext;
     _crashNext = false;
     final channel = _channel;
-    final request = _withKnownReading(job);
+    final request = _withQuoteSet(_withKnownReading(job));
     job.sentAt = _clock.elapsedMicroseconds;
     onSendForTest?.call(request);
     _requestsSent++;
@@ -741,6 +756,8 @@ abstract class SupervisedChapterSource implements ChapterSource {
             }
             if (!identical(_current, job)) return;
             _current = null;
+            // Sem resposta, não se sabe se o worker guardou o conjunto.
+            _workerQuoteSet = null;
             job.fail(
               WorkerFailedException(
                 'falha ao falar com o worker (${e.runtimeType})',
@@ -771,6 +788,17 @@ abstract class SupervisedChapterSource implements ChapterSource {
     };
   }
 
+  /// [request] sem as consultas, se é de um conjunto que o worker atual já
+  /// guarda; senão, com elas (o worker passa a guardar o conjunto dele).
+  /// Os pedidos chegam ao worker na ordem de envio: o que registra chega
+  /// antes dos que só referenciam.
+  WorkerRequest _withQuoteSet(WorkerRequest request) {
+    if (request is! QuoteRequest || request.set == 0) return request;
+    if (_workerQuoteSet == request.set) return request.withoutQueries();
+    _workerQuoteSet = request.set;
+    return request;
+  }
+
   /// Guarda o texto de leitura [version] de [spine] (o [sent] pelo worker
   /// ou, sem ele, o que o raiz já tinha) e o devolve.
   ChapterReading _acceptReading(
@@ -795,6 +823,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
     }
     final error = reply.error;
     if (error != null) {
+      // Um pedido de citações que falhou pode ser o de um conjunto que o
+      // worker não tem: o próximo registra de novo.
+      if (job.request is QuoteRequest) _workerQuoteSet = null;
       job.fail(error);
       return;
     }
@@ -890,8 +921,9 @@ abstract class SupervisedChapterSource implements ChapterSource {
     final inFlight = _current;
     _current = null;
     _deaths++;
-    // As versões de texto são do worker que caiu.
+    // As versões de texto e o conjunto de citações são do worker que caiu.
     _readingCache.clear();
+    _workerQuoteSet = null;
     if (_deaths >= 2) {
       inFlight?.fail(_fatal());
       _fail();

@@ -17,11 +17,70 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   (dart-xml#220) e a nossa normalização de espaço em atributos (`&#10;`/`&#9;`
   viram espaço hoje; ajustar o `docdiff` na mesma migração), e ganhar o parser
   de nomes. Fica fora do SP6 (subprojeto próprio ou o próximo passe do SP3).
+  Hoje a restrição `xml: ^6.5.0` custa 10 pontos do pub.dev ("Support
+  up-to-date dependencies"), mas a 7.2.0 exige Dart ^3.14.0 e o Flutter
+  estável usa Dart 3.13.4: a migração espera um Flutter estável com Dart
+  ≥ 3.14.
 - **Velocidade do `package:xml`:** o perfil (2026-11-25) mostra ~25 % do tempo
   em `substring`. Patches upstream (parser de nome com tabela ASCII, cache de
   nomes, bitmap no petitparser) dão +10–39 %, com teto ~1,5×. Um tokenizador
   próprio que guarde posições em vez de strings curtas chegaria a 5–10× o
-  `parseEvents`. Retomar se a leitura do documento virar gargalo medido.
+  `parseEvents`. **Virou gargalo medido (2026-12-14):** o XML responde por
+  ~65% das instruções da abertura do livro e ~43% do parse de cada
+  documento. Prioridade para depois (esforço G, spec próprio): o leitor de
+  documento e o `docdiff` dependem da árvore e dos eventos do `xml`, então a
+  troca pede plano de compatibilidade e prova no corpus amplo. O `xml` 7.2.0
+  não resolve: exige Dart 3.14 e, medido, o DOM ficou 18% pior.
+  - **O que o tokenizador da abertura (spec de 2026-12-15, parte A) deve
+    preservar do modo tolerante do container** (fix/opf-tolerante): hoje
+    `container.xml`, OPF, NCX e nav recusados pelo `XmlDocument.parse`
+    estrito são lidos de novo por `parseTolerantXml`
+    (`lib/src/features/container/data/parsers/tolerant_xml.dart`), com
+    `document.recovered` (warning) na linha do erro do estrito. A troca
+    tem de manter:
+    - o mesmo conjunto aceito pelo estrito (o diferencial do spec) e, só
+      depois da falha dele, o tolerante, com o diagnóstico na mesma linha;
+    - os reparos e a árvore recuperada (os testes de `tolerant_xml_test` e os
+      grupos "XML malformado: modo tolerante" dos parsers): fechamento que
+      fecha até o de mesmo nome (sem caixa, se preciso), fechamento sem
+      abertura descartado, `leaves` (OPF: `item`, `itemref`, `reference`,
+      `meta`, `link`; container: `rootfile`; NCX: `content`, `text`; nav:
+      vazios do HTML) e `siblings` (`li` no nav), tag com valor sem aspas ou
+      com `<` no valor, `<` solto no texto, comentário/CDATA/PI sem fim
+      viram texto, elemento depois da raiz a reabre;
+    - as regras de aceite: OPF recuperado exige raiz `package` com
+      `manifest` e `spine` (senão `MissingPackageDocumentException`, com a
+      mensagem do estrito); NCX e nav recuperados só valem com sumário não
+      vazio (senão `ncx.invalid`/`nav.invalid` e `null`, e o nav cai no
+      NCX); container recuperado só vale com rootfile (senão
+      `container.xmlInvalid`);
+    - o custo linear em entrada patológica. O fechamento acha o par por
+      mapa de nome → posições na pilha (como o `_positions` da recuperação
+      dos capítulos). No preparo, todo `<` ou abre uma unidade que a leitura
+      consome inteira (tag canônica, fechamento, CDATA) ou vira `&lt;`;
+      comentário, PI e doctype terminados saem. A leitura nunca falha nem
+      volta a um trecho que o preparo tratou como conteúdo. A lógica é a
+      mesma da `recovery.dart` dos capítulos, mas só a gramática de nomes e
+      espaços é comum (`core/xml/xml_grammar.dart`, desde
+      fix/recovery-quadratico). O resto não se reaproveita sem reestruturar:
+      o container reescreve as tags na forma canônica e tira comentários e
+      instruções; o dos capítulos só escapa `<`, apaga doctypes trocando-os
+      por espaços (as linhas dos diagnósticos valem) e trata `<script>` e
+      `<style>` como texto bruto. O tokenizador é o lugar de unificar.
+    - **O tokenizador precisa passar no produto cruzado** de
+      `tolerant_xml_test` (cada abertura: `<!--`, `<![CDATA[`, `<?x `,
+      `<!DOCTYPE x [`, `<a b="`, `<a b='`, `</a`, dentro de cada trecho que
+      o preparo pula: PI com alvo inválido, valor de tag que não fecha,
+      comentário, CDATA) e no teste de razão `t(4n)/t(n) < 8`, no modo
+      tolerante dele e no dos capítulos.
+    Hoje o tolerante ainda monta o parser de eventos do `package:xml` (só
+    quando o estrito falha); o tokenizador pode ganhar um modo tolerante
+    próprio e apagar o `tolerant_xml.dart`. Ficou de fora desta correção: um
+    diagnóstico por reparo (como `document.unclosedElement` nos capítulos;
+    sai só o `document.recovered`), o `encryption.xml` (malformado continua
+    ignorado com `encryption.invalid`) e a reescrita de tag não preserva as
+    linhas dentro da tag (sem efeito hoje: a linha do diagnóstico vem do
+    estrito).
 - **Layout fora do isolate raiz:** quando flutter/flutter#30604 for resolvida
   (o teste-canário em `example/integration_test` avisa), reescrever a etapa de
   layout para rodar em isolate (hoje: plano B, layout fatiado no raiz).
@@ -57,21 +116,34 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 
 ## Benchmark
 
-- **Rever a regressão de abertura dos EPUB 2 sem capa declarada** (PR #12,
-  aceita com `perf-regression-accepted` em 2026-12-08): no gate de
-  instruções, `open-epub2-ncx` +32,3%, `open-notes-epub2` +46,7%,
-  `open-read-spine-epub2-ncx` +29,3% e `open-read-spine-notes-epub2` +40,7%,
-  pelo passo da página de capa (lê um XHTML ≤ 64 KiB na abertura). Opções a
-  avaliar: resolver a capa heurística só sob demanda (`readCover`/`readInfo`
-  com `withCover`) e deixar a abertura com a capa declarada apenas; ou ler só
-  o começo da página; ou cachear o resultado por livro. Medir também em
-  livros de tamanho real, onde o peso relativo é menor.
+- **Resto da regressão de abertura dos livros sem capa declarada** (PR #12,
+  aceita com `perf-regression-accepted` em 2026-12-08: `open-epub2-ncx`
+  +32,3%, `open-notes-epub2` +46,7%). O pré-filtro em bytes tira a
+  decodificação e o parse da página sem tag de imagem: −14,8% e −21,4% em
+  instruções, −27,4% em `open-typography`, −21,9% em `shelf-300`
+  (`read-info-epub2-ncx` −19,5%, `read-info-typography` −34,7%; checksums
+  iguais, `--counter perf` contra a main em 2026-12-15). Fica a
+  leitura da página (inflate + CRC, ~90 mil instruções em 1 KiB) e a
+  varredura dos bytes. Para zerar: capa heurística só sob demanda
+  (`readCover`/`readInfo` com `withCover`), que muda a semântica de
+  `book.cover`/`readInfo().cover` (API pública), ou ler só o começo da
+  página (depende do `readPrefix` do H1).
 - **Expandir o benchmark a cada subprojeto** (pendência permanente): estilo,
   layout, render e recursos de leitura devem acrescentar suas métricas e
   comparações. O SP6 trouxe os `render/*`; a comparação com leitores que
   renderizam (e a compatibilidade visual com o Chromium) ainda não existe.
-- **Abertura de livros pequenos:** concorrentes ~0,8 ms, Galley ~1,3 ms.
-  Otimizar antes da 1.0.
+- **Abertura a frio de livros pequenos** (meta: < 0,85 ms dos
+  concorrentes): o pré-filtro da capa e o mapeamento de entidades único baixaram o
+  `bench_runner --adapter galley --measure open` (AOT, um
+  processo por abertura, mediana de 200, máquina carregada) de 2,18 para
+  1,95 ms no `hm/epub2-ncx` e de 2,36 para 2,10 ms no `hm/typography`; o
+  `epub_plus` na mesma rodada dá 1,21 e 1,17 ms. Em instruções acima do
+  processo vazio: Galley 6,4 → 5,4 M (EPUB 2) e 7,1 → 5,8 M (EPUB 3),
+  `epub_plus` 3,7 M. Falta ~1,7×. O resto do custo frio é a montagem do
+  parser combinador do `package:xml` (~2 M, B2: parser sem combinador) e a
+  compilação de regex no primeiro uso (o `_latin1Declaration` do
+  `decodeText` já virou leitura à mão no fix do windows-1252). Otimizar
+  antes da 1.0.
 - **wide-refresh via rsync** em vez de baixar o corpus amplo de novo.
 - **Chave de cache com `run_attempt`** nos workflows.
 - **Cache duplicado** entre os jobs `compare` e `docdiff` do noturno (só custo
@@ -99,11 +171,24 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   não tem getter público no `BookPaginator`. Os tetos ficam nos testes do
   pacote (`memory_counter_test`); dar um canal de contadores ao `Bench` se
   quisermos a série no Bencher (Task 18).
+- **`render/search-book` sem latência do salto:** desde a otimização
+  (Unreleased) cada `goToSpine` da busca só sai depois que o anterior completa (antes o
+  seguinte rebaixava o pedido a `background` e `target-during-first-search`
+  dava 0 conforme a carga; degrau nas séries `target-*`). `max-target-wait`
+  só vê pedidos que continuam `target`: falta uma métrica do `goToSpine`
+  até completar (na sonda, saltos durante a primeira busca levaram ~1,3 s,
+  provavelmente pelo `restyle` logo depois; não investigado).
 - **Detalhe de `crashed` do `wide`** imprime o `location` do
   `WideLayoutInternalError` (caminho do documento dentro do EPUB) e a pilha
   no resumo e no log do CI. O corpus do `wide` é público (Project
   Gutenberg), então não vaza nada; rever se um corpus privado passar pelo
   mesmo caminho (Task 20).
+- **`oversizedContent` do `wide` mistura corte com e sem perda** (baixa):
+  dos 223 diagnósticos da rodada de 2026-12-17, 111 são partição sem perda
+  (linha de tabela partida entre os itens, bloco `avoid` maior que a página)
+  e 112 cortam texto. Separar no BMF (ex.: `wide/oversized-lossy`) ou passar
+  os dois casos sem perda para `layout.contentLimited`, que já quer dizer
+  "limitado sem corte".
 
 ## SP4 — Estilo
 
@@ -130,6 +215,13 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
   pequena (5,5 MiB retidos por 256 KiB). O aumento do tempo por byte de
   256 KiB para 1 MiB vem do GC sobre esse conjunto vivo proporcional à folha
   (o tokenizar puro fica plano), não de algoritmo quadrático.
+  **Feito (Unreleased):** `CssToken` enxuto (sealed; 32/48/64 B conforme os
+  campos, em vez de 80 B): pico de montar 1 MiB ~96 → ~77 MiB acima da base
+  (AOT, `VmHWM`), 256 KiB ~28 → ~22 MiB; `parse-sheet-256kib` −14,8% em
+  instruções. Falta o resto do plano abaixo e mais um achado: a `StyleSheet`
+  montada retém ~15 MiB por MiB de CSS (listas `List.unmodifiable` vazias,
+  `Declaration`/`CssLengthSpec` repetidas, `ancestorHashes` vazios), mais
+  que o pico inteiro do `csslib`; medir com o perfil de alocação antes.
   **Plano:** (1) buffer compacto de tokens em arranjos paralelos (`Uint8List`
   de tipos, `Int32List` de início/fim, `Float64List` de números, textos
   esparsos), ~21 B por token; (2) montar a `StyleSheet` regra a regra do
@@ -159,9 +251,11 @@ retomar. Ao resolver um item, apague-o deste arquivo no mesmo commit.
 - **px de caixa não escala com a fonte** (margens, recuos e bordas em px
   ficam iguais com o fator de fonte): decisão de produto; o spec fala só em
   tamanhos de fonte.
-- **Folha padrão reindexada por capítulo** (318 regras): guardar o
-  `RuleIndex` dela pronto. Ganho real e simples; o SP6 não tocou nisso.
-  Próximo passe de desempenho do estilo.
+- **Índice da folha padrão com `@media`:** agora (Unreleased) o `RuleIndex` da
+  folha padrão é montado uma vez por folha e serve de base ao de cada
+  capítulo, mas só quando nenhuma regra dela tem condição. Uma folha padrão
+  com `@media` (hoje não há) volta a ser indexada por capítulo; guardar um
+  índice por resultado das condições se isso mudar.
 - Folha padrão: regras universais com atributo ausente; `border-color` cinza
   em tabelas; `audio` sem controles; `span` com `float`/`position: absolute`
   propaga a marca de texto corrido.
@@ -201,12 +295,35 @@ Reserva do `restyle` (defeito interno):
 
 ## SP5 — Layout
 
+- **Layout de listas aninhadas quadrático na profundidade** (achado da
+  otimização, Unreleased, J9): o laço do `FlowLayouter.step` custa 2,9 /
+  9,7 / 29,4 / 124 G instruções para profundidades 750 / 1.500 / 3.000 / 6.000
+  (fator 3–4 por dobra; parse, cascata e `boxes()` ficam lineares). O
+  teste de `block_layout_test` que se dizia "marcadores em tempo linear"
+  virou "1.000 listas aninhadas ... quadrático na profundidade
+  (pendência)", com teto de 10 s que só pega pior que quadrático; a
+  regressão antiga dos marcadores (descer a pilha a cada parágrafo, O(d²))
+  fica escondida até o laço ser linear. Ao corrigir, voltar o teste para
+  `expectScalesLinearly`. Cenário patológico (nenhum livro real passa de
+  dezenas de níveis).
+
 Decisões de escopo (spec do SP5):
 - **Hifenização:** só pt, en-us, es, fr e de-1996, todos com licença
   permissiva (nenhum LPPL e nenhum idioma ficou de fora por licença). Outros
   idiomas ficam sem hifenização, com `layout.hyphenationUnavailable` uma vez
   por idioma. `en-gb` usa `en-us`; `de-1901` e `de-CH` usam `de-1996`.
   Acrescentar idiomas conforme os livros pedirem.
+- **Padrões de hifenização plugáveis (obrigatório antes do 6º idioma):**
+  hoje os cinco idiomas vão embutidos em todo app (~400 KB de código e
+  dados, ~160 KB de padrões depois do deflate). Cada idioma novo aumenta o app de todo
+  mundo. Desenho previsto: padrões fora do caminho padrão, ligados por
+  import opcional (`package:galley/hyphenation.dart`, algo como
+  `GalleyController(hyphenation: HyphenationPatterns.all)`) ou por um pacote
+  por idioma. Uma opção de "desligar" não economiza bytes: se o código
+  padrão referencia os padrões, o tree-shaking os mantém. É mudança
+  incompatível (`hyphens: auto` deixa de hifenizar sem configurar), então
+  pede aviso no CHANGELOG e caminho de migração. Medido em 2026-12-14:
+  tornar todos opcionais poupa ~390 KB a quem não liga; só o alemão, ~270 KB.
 - **`@page`:** a margem efetiva é `max(app, min(editora, 12,5%))`;
   `@page :first/:left/:right` ignorados (ver SP4).
 - **`vertical-align` `top`/`middle`/`bottom`/`text-top`/`text-bottom`** valem
@@ -227,6 +344,32 @@ Decisões de escopo (spec do SP5):
   `overflow-wrap` dos leitores. O recuo de continuação não é preservado.
 - **Teto de 64 páginas por float** (e por conteúdo local de átomo/célula):
   o conteúdo além dele é cortado, com `layout.oversizedContent`.
+- **`inline-block` mais alto que a página fora do caso partido**
+  (fix/inline-block-alto, 2026-12-17): a linha do fluxo principal só com
+  átomos e branco (poema, índice ou colunas do PG) é partida entre os itens
+  dos átomos, sem teto de páginas de conteúdo (só o de 64 páginas seguidas
+  só de fatias num vão dentro do átomo). Continuam recortados como último
+  recurso, com `layout.oversizedContent`: o `inline-block` de parágrafo com
+  texto visível ou ruby (teto de uma página, mesmo numa linha só de átomos)
+  e a linha com texto, ruby ou `vertical-align` ao lado do átomo alto (o
+  texto fica na linha de base, uma faixa que os cortes entre os itens não
+  conhecem); o
+  `inline-block` aninhado (em outro átomo, célula, float ou legenda), ainda
+  com teto de uma página; e o item interno mais alto que a página (uma
+  tabela dentro do átomo). Dentro do átomo partido, os cortes ignoram
+  órfãs, viúvas e `break-*` internos (qualquer ponto entre itens serve).
+  O item interno recortado (tabela, float ou `inline-block` aninhado mais
+  alto que a página) relata `layout.oversizedContent` com a faixa da
+  subárvore do átomo inteiro, então a conservação isenta qualquer falta no
+  poema ou índice todo, não só no item (a revisão do #86 mediu 44 a 100
+  trechos isentos à toa). Restringir à faixa do item foi tentado e
+  revertido: o fuzz de estilos extremos (documentos 59, 268 e 885) mostrou
+  faltas legítimas fora dela — a borda das caixas que contêm o item e texto
+  de linha recortada —, que pedem diagnósticos separados (só caixa para os
+  ancestrais cortados). Não é regressão (antes o átomo inteiro era cortado).
+  Colunas lado a lado partidas dão página fora da ordem do documento na
+  semântica, como a tabela paralela. Retomar se o `wide` (ou um livro)
+  mostrar um desses casos.
 - **Limites com perda e diagnóstico** (spec §8.14): 64 níveis de elementos
   em linha abertos (a decoração dos mais fundos se perde, Task 3); 1000
   colunas por tabela (Task 3); imagem com lado acima de 100.000 px vira
@@ -247,19 +390,25 @@ Paginação, janela e rolagem:
   capítulo até ela. Ler para trás caía nisso a cada virada (96 páginas:
   22.607 medições contra 960 para a frente). Desde a revisão final, o
   refazer até a página `k` guarda `k − max(4, k/2)` … `k − 1` numa reserva
-  da janela (teto de 512 parágrafos e 64 páginas; sai quando o foco passa
-  de `k`), e o lado a lado guarda a vista anterior inteira: ler para trás
-  custa ~1× ler para a frente em capítulos de até ~1.000 parágrafos, 3,5×
-  com 4.000 e 7,4× com 8.000. Acima do teto continua quadrático (dividido
-  por ~512 parágrafos), e todo salto longe dentro do capítulo refaz até
-  ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
+  da janela (teto de 2.000 parágrafos e 256 páginas, desde o D1a; antes
+  512/64; sai quando o foco passa de `k`), e o lado a lado guarda a vista
+  anterior inteira: ler para trás custa ~1× ler para a frente em capítulos
+  de até ~1.000 parágrafos e 1,5× com 4.000 (antes 6,4×); a sonda da
+  otimização estimou 4,2× com 8.000 (antes 14,6×). Acima do teto continua
+  quadrático (dividido por ~2.000 parágrafos), e todo salto longe dentro
+  do capítulo refaz até ele. Correção de verdade: fluxo retomável a partir de um ponto salvo
   (pontos de retomada a cada N páginas, guardados no índice).
 - **Rolagem contínua: teto de 2000 parágrafos por capítulo**
   (`kScrollHoldMaxParagraphs`, Ruling T13). Até ele, o capítulo atual fica
-  inteiro posto e as faixas são fatias dele (medições lineares). Acima,
-  ficam só as faixas da janela e cada faixa fora dela refaz o capítulo
-  inteiro (custo quadrático ao rolar). Mesma otimização: fluxo retomável no
-  meio do capítulo.
+  inteiro posto e as faixas são fatias dele (medições lineares). Acima, a
+  paginação guarda só as faixas da janela; uma faixa pedida fora dela
+  refaz o capítulo inteiro e guarda uma faixa de até 2.000 parágrafos e
+  256 páginas em volta da pedida, pendendo ¾ para o sentido da rolagem (D2): rolar o
+  capítulo todo custa ~3× o layout com 4.000 parágrafos (antes 123×) e
+  cresce com N²/2.000 (8.000: ~6×). O sentido vem da pedida anterior no
+  mesmo capítulo; um salto para trás seguido de rolagem para a frente
+  começa com a faixa pendendo para trás. Correção de verdade: fluxo
+  retomável no meio do capítulo.
 - **Paginação (Task 12):** o fallback de `positionOf` (menor posição
   mostrada, sem nada em fluxo) quebra a ida e volta com uma linha mais alta
   que a página dentro de um float; as faixas por página são proporcionais a
@@ -284,9 +433,18 @@ Paginação, janela e rolagem:
   previsão do passo ganhou folga no SP6 (Task 11); o contrato vigente é
   "0,9 × orçamento + uma unidade". A primeira unidade que mede texto sempre roda, mesmo
   depois de unidades sem texto já terem gastado o orçamento.
-- **`resolveImageSizes` descomprime a imagem inteira** para ler o
-  cabeçalho (o JPEG precisa de no máximo 1 MiB, o resto de 64 KiB). Leitura
-  parcial quando o SP2 oferecer stream de entrada.
+- **Dimensões das imagens pelo prefixo:** o pipeline lê só os primeiros
+  64 KiB (JPEG sem SOF neles: até 1 MiB) com `ZipArchive.readPrefix`, mas o
+  `DecodedImageCache` ainda infla a imagem inteira para decodificar (é
+  preciso), e o prefixo não confere o CRC (só a leitura inteira confere).
+  Fontes ofuscadas e os outros caminhos (`resolveImageSizes` com
+  `ResourceBytes`, usado pelos testes e benchmarks de layout) leem o
+  recurso inteiro.
+- **Imagem corrompida além do prefixo perde o `alt`:** antes, a leitura
+  inteira falhava, a dimensão era `null` e o layout mostrava o `alt`. Agora
+  a dimensão sai do cabeçalho; quando a decodificação falha, o
+  `page_painter.dart` deixa o espaço vazio, sem o `alt`. Correção: pintar o
+  `alt` (ou refazer o layout) quando a imagem falha de vez.
 
 Texto e medidor:
 - O medidor falso pode terminar linha em `「`/`（` e cortar um par
@@ -295,9 +453,14 @@ Texto e medidor:
 - `strut` do CSS não é modelado; hash de estilo de 32 bits (o cache confere
   igualdade); `fontFeatures` sem valor; casos faltando nos testes de hash.
   A chave do cache por capítulo (`ChapterLayoutKey.styleHash`/`configHash`,
-  FNV-1a de 32 bits) não confere igualdade: na memória (4 entradas por
-  capítulo) o risco é ~1e-9 por consulta; num
-  cache em disco (fora do SP6), usar 64 bits ou guardar a chave inteira.
+  hash de 32 bits do `StableHasher`) não confere igualdade: uma colisão
+  reaproveita o layout errado. Na memória (4 entradas por capítulo) o risco
+  é ~1e-9 por consulta com um hash bem misturado; a mistura por palavra
+  anterior colidia de forma estrutural (bit 31 de duas palavras seguidas) e
+  foi trocada pela do MurmurHash3 com `fmix32`. Avaliar comparar o estilo
+  por igualdade na chave (guardar a lista de estilos ou uma referência
+  canônica) ou usar hash de 64 bits; num cache em disco (fora do SP6),
+  obrigatório.
 - `nowrap` ainda quebra em CJK e depois de hífen; `capitalize` não trata
   pontuação acima de U+00C0; `text-transform` só expande o `ß` (→ `SS`);
   as outras expansões do SpecialCasing (`ﬁ`, `ŉ`, `ΐ`…) seguem o mapeamento
@@ -374,7 +537,8 @@ Fontes (Task 15):
 - Peso e estilo não chegam ao `FontLoader`; a mesma família interna com
   caminhos distintos entre capítulos é ambígua; um erro transitório
   persistente relê a fonte a cada capítulo; o teto de 32 MiB é checado
-  depois de ler; diagnóstico de família redundante; faltam testes (loader
+  antes de ler só quando há digest do worker (`<crc32>-<tamanho>`, o caso
+  do leitor); sem digest, depois de ler; diagnóstico de família redundante; faltam testes (loader
   que recusa, `ensure` concorrente, memorização da face inutilizável).
 - Medidor real (Task 16): conferir a frase do `test/fixtures/fonts/OFL.txt`
   de que nenhuma fonte original declara Reserved Font Name (o `LICENSE` do
@@ -576,15 +740,23 @@ aqui se explica sozinho).
   `(capítulo, 0, 0)` até o alvo ficar pronto); custo do `_sync`; hit testing
   com faixa menor que a área; agendamento do próximo capítulo implícito. Só rolagem vertical para
   baixo.
-- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; mudar a
-  densidade de pixels não pede as imagens de novo às páginas montadas; uma
+- Imagens: a chegada de uma imagem invalida as vizinhas pré-gravadas; uma
   imagem 4096² ocupa sozinha o teto de 64 MB do cache; um timeout transitório
-  do decodificador não tem limite de tentativas nem recuo.
+  do decodificador não tem limite de tentativas nem recuo. (Mudar a densidade
+  de pixels já pede de novo as imagens das páginas montadas, também na
+  rolagem.)
 - Fontes: registros concorrentes do mesmo (família, digest) podem carregar
   duas vezes (faltam testes de digest nulo, duas famílias e digest que
   lança). O motor do Flutter não descarrega fontes: as de livros diferentes
   ficam registradas até o fim do processo (reabrir o mesmo livro não duplica
   mais, graças ao `FontLoadCache`).
+- **Fonte trocada por EPUB forjado:** a família interna (pelo
+  `contentFingerprint`) e o digest da fonte saem do CRC e do tamanho
+  declarados no zip. Um livro que copie os de outro, com outra fonte dentro,
+  usa a fonte do primeiro se os dois abrem no mesmo processo. Não é
+  regressão: com o digest SHA-1, a família já era a mesma e o Flutter
+  mantinha a primeira fonte. Correção: pôr na família algo que não dependa
+  dos valores declarados.
 - Imagens: o rótulo `'página'` no `catch` externo do pré-gravamento (Task 15)
   não diz de qual item veio o erro.
 - Hifenizadores: um `build` que devolve `null` é pedido de novo a cada
@@ -612,14 +784,14 @@ aqui se explica sozinho).
   `changes`/`mount` (limitada), e o diagnóstico `reader.layoutFailed` sai sem
   stack trace. (A falha não fatal ao aplicar preferências/layout já tem teto
   de 3 tentativas com recuo e depois `ReaderFailed`.)
-- Troca de tema atômica por vista (barreira na `PageStore`): a vista na tela
-  espera também as vizinhas montadas para o arraste, que montam em fatias
-  ociosas; a troca pode atrasar alguns quadros a mais. Medir no aparelho; se
-  incomodar, montar as vizinhas de uma troca de tema como urgentes. A
-  barreira também não tem prazo de recuo: se um builder falhar sempre ou uma
-  paleta nunca completar, o tema da vista inteira fica congelado enquanto a
-  página estiver montada. Próximo passo: soltar a barreira depois de N
-  fatias ou na falha reportada pelo agendador.
+- Troca de tema atômica por vista (barreira na `PageStore`): as vizinhas que
+  a barreira espera montam em fatias urgentes desde o E3 (otimização 0.2.3).
+  Falta medir `render/theme-switch` (`jank`, `slice-overruns`, `until-*`)
+  em máquina quieta: até 2–4 vizinhas montam no orçamento urgente durante a
+  troca. A barreira ainda não tem prazo de recuo: se um builder falhar sempre
+  ou uma paleta nunca completar, o tema da vista inteira fica congelado
+  enquanto a página estiver montada. Próximo passo: soltar a barreira depois
+  de N fatias ou na falha reportada pelo agendador.
 - Uma pré-busca que falhou sem ser fatal não é refeita (o erro chega a quem
   a consumir e o capítulo fica com 0 páginas); trabalho urgente registrado
   antes do primeiro `focus` fica parado até haver alvo.
@@ -631,8 +803,10 @@ aqui se explica sozinho).
   fundo. Uma troca de tema junto com mudança de métricas pode montar a página
   de saída com paleta antiga e contexto novo (raro).
 - `MeasuredParagraph` do paginador não recebe `dispose` do lado do controller
-  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6) e
-  `debugRetained` é uma verificação fraca da retenção. Teste da liberação de
+  (o dono é o paginador). O caso I1 do teste usa 4 páginas (o brief pedia 6).
+  Logo depois do `open` de outro livro ainda restam parágrafos medidos do
+  anterior (3 no teste; liberação assíncrona), então a troca só confere
+  `measurer.live == 0` depois do `dispose`. Teste da liberação de
   épocas com a fonte supervisionada real e com `liveEpochs` vazio logo depois
   de `recolor`.
 - Área de conteúdo abaixo do mínimo útil (`kMinUsableContentExtent`, 48 px
@@ -641,9 +815,11 @@ aqui se explica sozinho).
   devolve o novo) mas não aplicado até a área voltar a ser útil; documentar
   na API, se um app tropeçar nisso.
 - `kMaxLiveImageBytes` mede um roteiro em que o cache não despeja; o despejo
-  só tem teste unitário (expor `maxBytes` no `debugGalleyController`). O fuzz
-  só confere invariantes no fim, não por operação; acrescentar o invariante
-  "nenhuma página da vista com `colorGeneration` diferente" a cada passo.
+  agora tem teste de ponta a ponta (paginado, teto de 2 MiB), mas não na
+  rolagem nem no lado a lado. Na rolagem há 118 parágrafos vivos contra o teto
+  de 125 (94%): pouca folga. O fuzz só confere invariantes no fim, não por
+  operação; acrescentar o invariante "nenhuma página da vista com
+  `colorGeneration` diferente" a cada passo.
 - Um `next()` que espera `_sessionCreated` pode cair no livro novo
   (`_withBook` não confere a identidade do livro): guardar o `_token` na
   chamada e comparar depois da espera.
@@ -658,17 +834,17 @@ aqui se explica sozinho).
   (seguro hoje).
 
 **Worker (`ChapterSource`)**
-- A primeira troca de `colorScheme` lê o livro inteiro no worker e bloqueia o
-  alvo uma vez; `@import` fora do manifest não está documentado no `restyle`;
+- A primeira troca de `colorScheme` lê (infla) o livro inteiro no worker e
+  bloqueia o alvo uma vez; a procura já varre os bytes sem decodificar, mas
+  a inflação continua. Depois: pegar carona no `stats()` (marcar os
+  documentos conferidos ao carregar e ler só os não conferidos); `@import` fora do manifest não está documentado no `restyle`;
   capítulo fora do LRU é reprocessado em `colors`/`summary`/`languages`/
   `nodeOfId`.
 - O paginador conta o `mismatch` de época (nada some) mas não emite
   diagnóstico; `_reported` não é limpo no `recolor`.
-- Calibração da estimativa (`estimate_job.dart`): cada fatia mede uma chave e
-  chama `_apply()`, que roda `estimatePageCount` sobre as estatísticas do
-  livro inteiro no raiz (O(blocos do livro) por chave; num livro enorme passa
-  dos 4 ms, o `sliceOverruns` só conta); `_pending.contains` é O(n²).
-  Aplicar só no fim da fila (ou a cada N chaves) e usar `Set`.
+- Calibração da estimativa (`estimate_job.dart`): `_apply()` agora só roda
+  quando a fila esvazia (uma vez por abertura); sobra `_pending.contains` O(n²)
+  (usar um `Set` auxiliar) e a última `_apply` continua O(blocos) no raiz.
 - `ChapterSupervisor._seen` (dedup dos diagnósticos do worker) cresce sem teto
   na vida do livro (limitado pelos diagnósticos distintos).
 - Provedores substituídos (`newProvider()` depois de um recolor que falhou)
@@ -706,12 +882,23 @@ aqui se explica sozinho).
     bordas colapsadas juntadas só pela mesma caixa dona, cerca de 4.300
     itens de pintura a mais por paginação. A junção antiga custaria −0,55%,
     mas muda a saída (`hm-tables.txt`). Prioridade: tentar a junção por dono
-    com custo menor e a mesma saída. `spine-hm-tables` +2,8% tem a mesma
+    com custo menor e a mesma saída. Investigação da rodada de otimização: a
+    junção quase não pesa; o custo real era o `_FlowMeasurer.prune`
+    varrendo todas as células a cada página (25% das instruções com 8 mil
+    linhas), agora amortizado (`table-large` −3,4%, checksum igual). Sobram
+    a intrínseca medida e jogada fora (`_computeIntrinsic` mede cada célula
+    duas vezes; reusar com `relayout`) e o checksum do benchmark refazendo
+    a tabela (~40%). `spine-hm-tables` +2,8% tem a mesma
     causa, somada ao aquecimento.
   - `style/restyle-large-1mib`: +6,3% em instruções e +11% em tempo. Com
     tema saem 1.173 estilos em vez de 163, porque as cores da editora
-    separam os índices. O número de cálculos de estilo já voltou ao da
-    `main`; o que sobra é resolver essas cores.
+    separam os índices. Compensado de sobra pelo hash por palavra do
+    `StableHasher` (Unreleased: −12,9% em instruções com a mistura do
+    MurmurHash3 e `fmix32`, abaixo do pré-SP6; com o índice da folha padrão
+    e os tokens enxutos, `spine-hm-publisher-css` −24,0% e
+    `full-large-1mib` −3,2%, contra a `main`, `--counter perf`);
+    resolver só as cores custaria reestruturar o `styleFor` por ~4 M de
+    instruções e não vale como item.
   - `spine-hm-*` (+0,8 a 1,0%), `fragment-many-breaks` (+0,77%) e
     `style/full-large-1mib` (+0,57%), só em instruções. Vêm do aquecimento
     da largura mínima (Task 16b), da checagem de orçamento por unidade
@@ -750,17 +937,6 @@ aqui se explica sozinho).
 - `tool/**` fica fora do `analyze` do CI (`analysis_options.yaml` exclui, e
   o passo do `api_surface` só roda `dart test`): acrescentar
   `dart analyze --fatal-infos` nesse passo.
-
-**Tamanho (job `size`)**
-- O APK arm64 com o leitor completo pesa +3,00 MiB (3.146.028 bytes, com a
-  7b; era +2,44 MiB no SP6), acima do teto inicial de 2 MiB. Decisão do
-  usuário (2026-12-01): manter por enquanto. Investigar a fundo (o que
-  pesa, se dá para baixar, se compensa; suspeita: catálogo de
-  hifenização); se não valer, subir o teto para 3 MiB (hoje a medida já
-  passa dele). **Até lá o job `size` noturno fica vermelho.**
-- Medida da beta 0.1.0 (2026-12-09, AGP 9.1.0 → 9.1.1 no exemplo e nos dois
-  apps de `benchmark/size/`): +3,06 MiB (3.211.572 bytes), igual antes e
-  depois da troca de AGP; continua acima do teto.
 
 **Produto e readlivra**
 - Ordem da migração do readlivra para o Galley (depois do SP7): só a tela de
@@ -897,7 +1073,12 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   produção. Vai para a **rodada de otimização pós-SP7** já definida pelo
   usuário: compartilhar ou memoizar o `ParagraphSource` por (mapa, delta,
   hífen), ou guardar em listas paralelas de inteiros, sem mudar a saída. No
-  tempo (A/B), nenhum IC inteiro acima de +5%.
+  tempo (A/B), nenhum IC inteiro acima de +5%. **Atualização (0.2.3):** o
+  custo por unidade UTF-16 (`_TextSink.source`/`unit`) foi cortado com cache
+  do trecho extensível e estilo checado uma vez por trecho (`chapter-large`
+  −5,3%, `fragment-many-breaks` −4,9%, `spine-hm-typography` −2,6%,
+  `table-large` −0,5%, checksums iguais); o que sobra é o `ParagraphSource`
+  por parágrafo e o `toSourceMap`.
 - **Custo da leitura no worker** (Tasks 6, 9 e 19): a abertura do worker
   custa +3,6% a +4,1% em instruções (`linkPass` + `ReadingText`,
   `reading/worker-open-hm` contra `-base`). O `restyle` que refaz o texto
@@ -908,22 +1089,20 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
 - **Memória do `SourceMap`** (Task 2): tetos `kMaxWindowSourceMapBytes =
   11.029` (medido 8.823 no paginado, 200 páginas) e
   `kMaxSpreadWindowSourceMapBytes = 11.539` (medido 9.231 no lado a lado).
-  O teste não cobre a rolagem, em que o capítulo preso retém os mapas de
-  todos os parágrafos (até `kScrollHoldMaxParagraphs`), nem conta o
-  `ParagraphSource` e as listas `sources` (só os arranjos tipados).
+  Esses tetos contam só os arranjos tipados (`retainedBytes`, ~19× menos
+  que o real). A rolagem tem teto próprio com bytes estimados (mapa + 300
+  B, `ParagraphSource` + vaga 56 B, vagas das listas `sources`):
+  `kMaxScrollSourceBytes` = 1.936.495 (medido 1.549.196 com 2 capítulos
+  presos de 1.990 parágrafos; 733.500 na faixa de um capítulo de 4.000).
+  Compactar o `SourceMap` (um `Int32List` de passo fixo) pouparia ≤ 0,9
+  MiB no pior caso, com risco no `offsetOf`: descartado até a memória
+  nativa dos parágrafos ser medida e os mapas pesarem.
 - **RSS** (Tasks 9 e 19, `render/rss`, xvfb): +7,8 MiB depois de abrir e
   +25,4 MiB depois das 100 viradas (máximo +18,6 MiB); a Task 9 viu +14 MiB
   depois de abrir, sob carga. Causa provável: os caches novos
   (`ReadingCache`, links, geometria em cache). Confirmar com mais
   execuções numa máquina quieta antes de agir; se se confirmar, baixar o
   limite do `ReadingCache`.
-- **Tamanho do APK** (Task 19, job `size` local): a diferença com e sem
-  Galley subiu de 2.556.204 B para 3.080.492 B (+512 KiB exatos, provável
-  alinhamento do `libapp.so`). A `main` já estava acima do teto de 2 MiB
-  (ver SP6, "Tamanho"). Parte do aumento é o `with_galley` usar agora
-  seleção e `GalleyNoteView` (código que antes saía no tree-shaking), e
-  parte pode ser framework (`StreamBuilder`, `Stack`) que o
-  `without_galley` não tem.
 - **Seleção** (`render/selection-drag`): consulta (`positionAt` +
   `rectsFor`) p50 de 0,04 a 0,05 ms, `select` p50 0,03 ms, build p50
   0,25 ms e raster p50 0,55 ms (por software): ~0,9 ms por quadro, dentro
@@ -934,17 +1113,37 @@ se explica sozinho). A 7b (busca e TTS) tem a seção própria logo depois.
   páginas, bug do Galley e não do livro). Proposta: `exitCode` 1 também com
   `textFailures > 0`, depois de uma corrida do `wide` com os 300 livros
   mostrando 0.
-- **`runner_test` lento** (benchmark): cada teste faz `dart run
-  bin/bench_runner.dart` (compila o catálogo e o `galley` em JIT, 4 a 5 s
-  isolado; o "harness/noop" chegou a ~29 s sob carga). O arquivo já tem
-  `@Timeout(Duration(minutes: 2))`. Proposta: compilar o runner uma vez no
-  `setUpAll` e usar o binário (corta ~60 s do `dart test -x slow`).
-- **Testes sensíveis a tempo sob carga:** `block_layout_test` ("3.000
-  listas aninhadas", "marcadores em tempo linear", guarda de 10 ms),
-  `highlight_index_test` (< 50 ms) e as guardas de relógio dos fuzz de
-  fragmentação falharam na suíte completa com a máquina carregada e passam
-  isolados. Aquecer antes de medir, folgar a guarda ou levar para uma tag
-  de desempenho.
+- **Leitor de tela lê sobrescrito/subscrito fora do lugar** (prioridade
+  média; análise do `wide` de 2026-12-17): chamada de nota
+  (`<sup>[39]</sup>`, `fnanchor` com `vertical-align: super`), índice de
+  fórmula (`BeAl₂O₄`) e fração (`3½`) viram parágrafo de placeholder próprio,
+  e a semântica da página o lê no fim do trecho, não no lugar dele (~453
+  capítulos de ~55 livros dos 300; na tela nada muda, nenhum texto se
+  perde). Proposta: em `_semanticsParts`, emitir o texto do placeholder
+  `verticalAlign` no ponto do U+FFFC do parágrafo dono. Corrigir junto a
+  reordenação do `textConserved`, que deveria absorver o caso e não
+  absorve. É o que mais pesa nos `textFailures` acima.
+- **Ordem de leitura com float, nota lateral e tabela paralela** (baixa):
+  nota lateral em float, capitular e tabela paralela partida dão página fora
+  da ordem do documento na semântica (51 capítulos; o 43869
+  concentra 29). Investigar depois do sobrescrito; decidir se a nota lateral
+  é lida no ponto de ancoragem.
+- **Marcas bidi no `textConserved`** (baixa): U+200E/U+200F no
+  `ReadingText` e não nas páginas contam como divergência (2 falsos
+  positivos no `wide`, 74846 e 41827). Tirá-las na normalização.
+- **Testes sensíveis a tempo sob carga (resto):** os tetos que falhavam a
+  load ~40 passaram para `test/support/time_guard.dart` (razão entre dois
+  tamanhos, `big / small = 8`, no melhor de 3; ou teto absoluto no melhor
+  de 3 onde a razão oscila com o GC, como nas entradas patológicas do
+  `css_syntax`). Ficaram com teto absoluto numa execução só, folgados e sem
+  falha observada: `parse_strict` "160k atributos" (10 s), os de 1–2 s e
+  20 s do `recovery_test`, `table_layout` "grade grande" (5 s),
+  `head_test` e `document_queries_test`. Migrar para o helper se algum
+  oscilar. A razão só reprova um termo quadrático que, no tamanho grande,
+  passe de ~2× o custo linear (~3× nos de xmlns, com folga 3 pelo GC; ~1×
+  nas marcações, com folga 4: ordenação n log n e cache dão 14–26× ao
+  linear sob carga). Os tamanhos ficam grandes o bastante para t(pequeno)
+  não sumir sob o piso (100 ms; 20 ms na capa e nas marcações).
 - Repetições de `document/parse-spine-hm-notes-epub2` e
   `style/spine-hm-notes-epub2` copiadas de `notes` (320 e 117); medidas em
   23 ms e 30 ms, dentro da faixa de 10 a 50 ms. Para aproximar dos ~30 ms
@@ -1177,29 +1376,30 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   sobrescrito. Correção: pedir de novo as estatísticas (ou só a coleta de
   chamadas) depois de `_onDeath` → `running`, ou recolher as chamadas sob
   demanda no primeiro `reading()` de um arquivo-alvo.
-- **`incomingVersion` velho remonta texto a cada carga (EPUB 2 com notas no
+- **`incomingVersion` velho remonta o texto uma vez (EPUB 2 com notas no
   fim):** qualquer link entre arquivos sobe a versão do alvo (inclusive os
-  de volta, que `_isCallBackTo` descarta depois), e `chapter()`/`reading()`
-  não gravam no cache o texto refeito. Depois da passada `stats()`, cada
-  carga de capítulo fora da janela monta o `ReadingText` de novo e manda
-  uma cópia nova ao raiz (o TTS que atravessa capítulos remonta cada um).
-  Só desempenho, no worker. Correção: `_storeText` quando `_readingOf`
-  monta o texto e já há entrada, e subir a versão só para link candidato a
-  chamada.
+  de volta, que `_isCallBackTo` descarta depois). O texto refeito já fica
+  no cache (as cargas seguintes não remontam), mas a primeira carga depois
+  do `stats()` ainda monta de novo e manda uma cópia ao raiz. Correção:
+  subir a versão só para link candidato a chamada.
 - **`reading` em `background` atrás da busca:** o `chapter` em
   `background` (layout ocioso) já entra à frente dos `SearchRequest`,
   `QuoteRequest` e `StatsRequest` na fila (Unreleased), mas o
   `ReadingRequest` em `background` (texto do TTS fora do cache) continua
-  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; avaliar junto com o
-  I2, que mexe no mesmo `_submit`.
+  indo para o fim, atrás da busca e das estatísticas inteiras. Ficou de fora para manter a mudança mínima; o I2 não mexeu
+  no `_submit` (o conjunto de citações é resolvido no envio, no `_pump`).
 - **`_restamp` passa do teto do cache:** um `StyledDocument` novo maior
   sobe `_textBytes` sem tirar normalizados; o cache passa um pouco do teto
   até a próxima inserção.
-- **Bloco único enorme montado no raiz numa chamada:** o orçamento do
-  `SpeechView.of` (`sentence.dart`) só é conferido em quebra de bloco com a
-  vista vazia. Um capítulo inteiro num `<p>` com `<br/>`, ou num `<pre>`, é
-  varrido e copiado numa fatia só no raiz, e `debugScannedUnits` passa do
-  orçamento. Medir no benchmark do TTS.
+- **Bloco único enorme montado no raiz numa chamada:** resolvido para
+  `<pre>` e `<p>` com `<br/>` (G8): passado o orçamento, o
+  `SpeechView.of` para na primeira quebra de linha, e um `next()` varre
+  ~65,6 mil unidades em vez do bloco inteiro (748.889 num bloco de 20.000
+  linhas). **Fica de fora:** um `<p>` gigante sem `br` segue inteiro numa
+  vista; dá para cortar num terminador forte depois do orçamento, mas o
+  `nextSentence` precisaria confirmar que a frase quebra ali (abreviações,
+  fechamentos), e o caso é raro.
+  Efeito colateral aceito: depois da última frase de uma vista cortada, `SpeechScanner.offset` (e o `next` de `sentenceFrom`) aponta para o `\n` do corte, não para o primeiro branco da corrida; a frase seguinte sai igual e nenhum código de produção lê `offset`.
 - **`speechStartOffset` em palavra com apóstrofo ou hífen:** para em
   apóstrofo e hífen internos (`d'água`, `guarda-chuva`), e a primeira frase
   começa no meio da palavra composta. Segue a regra "letras e dígitos".
@@ -1260,6 +1460,25 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
   16 ms em livro real. O plano B (isolate próprio) não foi implementado;
   mitigação barata: normalizar e buscar em fatias por bloco, ou montar o
   `NormalizedText` no `stats()`.
+  - **Parte 1 feita (G2):** a causa era de implementação
+    (`String.indexOf` da VM ingênuo, ~50 instr./unidade; dobra por unidade;
+    `isBlockBreak` em todo branco), não o volume. Tabela de dobra de uma
+    unidade, `isBlockBreak` só em `\n` e `_indexOf` próprio:
+    `search-rare-cold` −45%, `search-rare` −69%, `search-common` −57%,
+    `normalize-large` −18% (instruções); estimativa ~18,8 → ~10 ms por
+    capítulo frio de 1 MiB. Diferencial no corpus: 0 diferenças.
+  - **Laço independente das opções:** os −18% do `normalize-large` valiam só
+    num executável em que ninguém chama `normalizeForQuote`: o AOT tratava
+    `foldCase`, `foldDiacritics` e `quote` como constantes e apagava os
+    testes do laço. Os benchmarks `quotes-*` (e o app real) usam os dois
+    modos, e o custo voltava (+7,8%). Agora a tabela de uma unidade já marca
+    brancos, controles e `и`, e o caso comum não olha opção nenhuma:
+    `normalize-large` 148,4 → 127,6 M e `search-rare-cold` 584,4 → 508,7 M.
+  - **Fica para depois (parte 2, com o teto do cache/G3):** guardar o
+    `NormalizedText` como `Uint16List`, sem `String`, eliminando o
+    `String.fromCharCodes` (~33% do que resta no `normalize-large`) e
+    buscando sobre o array; toca o `_findAll` e o `_verify` do
+    `quote_match.dart`.
 - **Isolate próprio para a busca (plano B do spec), prioridade baixa:** não
   foi descartado, só adiado. Reavaliar se aparecer livro real com espera do
   `target` acima de ~16 ms atrás de uma busca, se as fatias por bloco não
@@ -1286,22 +1505,69 @@ e da frase falada. Os itens vêm dos relatórios e revisões das tasks da 7b
 - **Fatias do layout durante a busca:** no sintético, `slice-overruns` 1 e
   `max-slice` 4,02 ms (orçamento de 4 ms); `theme-switch` foi de 0 para 2
   estouros (fatias de 3,98 → 4,07 ms), provável ruído.
-- **Tamanho do APK:** a diferença com e sem Galley é de 3.146.028 B (3,00
-  MiB; teto de 2 MiB). A 7b soma 65.536 B (~0,06 MiB: busca, frases, tabela
-  de dobra) sobre os 3.080.492 B (2,94 MiB) que a `main` já tinha, então o
-  job `size` continua vermelho como antes. Candidato a reduzir: as tabelas
-  de hifenização ("Refatoração pós-SP7").
 - **Ajuste fora do brief (Task 12):** `benchmark/test/suites_layout_test.dart`
   proibia importar `reader/`; abriu-se exceção só para
   `reader/data/chapter_pipeline.dart` (Dart puro, compila no `dart test`).
 
 ## SP3 — Documento
 
+- **Modo tolerante dos capítulos depois de fix/recovery-quadratico** (a
+  pendência de segurança do `<?` com alvo inválido foi resolvida ali, com os
+  outros desencontros entre o `_Preparer` e o `package:xml`: nome fora da
+  gramática, espaço Unicode nas tags e no `<!DOCTYPE`, o `>` depois do `]`
+  de um doctype, que fazia o `_Finder` voltar, e a declaração `<?xml` com
+  `?>` num valor entre aspas, que a leitura lia além do `?>` em que o
+  preparo a encerrava). Sobrou:
+  - o preparo ainda deixa o `package:xml` falhar e reler: um `<` que não
+    abre unidade completa (tag que não fecha, `</` sem `>`, instrução com
+    alvo inválido) só é pulado, e a leitura recomeça no caractere seguinte.
+    Hoje é linear porque cada abertura que varre até o fim (comentário,
+    CDATA, instrução, doctype) sem terminador vira `&lt;`; a garantia do
+    container (todo `<` da saída abre uma unidade que a leitura consome
+    inteira) não vale aqui, e um desencontro novo de gramática volta a ser
+    quadrático. O `recovery_linear_test` conta o trabalho
+    (`EventAdapter.debugWork`, só em debug) e pega esses casos sem medir
+    tempo; o `_failedReach` dele modela até onde cada tentativa falha do
+    `package:xml` varre (a posição do erro não diz isso para comentário,
+    CDATA, instrução e doctype) e precisa acompanhar a gramática se ela
+    mudar;
+  - o limite do teste de trabalho: ele só vê a releitura das falhas do
+    `package:xml` e as buscas do preparo. Não conta o caminho de sucesso
+    (montador, política, decodificação de entidades) nem a alternativa que
+    falha antes de outra dar certo (declaração → instrução). Um custo
+    quadrático aí passa nele: a revisão mudou o `_innermost` para varrer a
+    pilha, com `<span>`×n + `<div>`×n, e o teste de trabalho passou, só o de
+    tempo pegou (t(16n)/t(n) ≈ 173). Esses casos e os do `&` sem `;` ficam
+    com o teste de tempo do mesmo arquivo, que roda só no job `timing` do
+    CI (fora da execução padrão e fora dos checks obrigatórios da `main`,
+    que são `instructions` e `ab`);
+  - a declaração `<?xml` com `?>` num valor vira texto inteira, mesmo
+    quando a leitura a aceitaria como declaração (só em documento
+    malformado; o estrito a lê normalmente);
+  - unificar com o `tolerant_xml.dart` do container no tokenizador (ver a
+    entrada do OPF tolerante).
+
 Desempenho e API:
 - `epubTypesOf` aloca uma lista a cada chamada. Devolver ids quando o SP4
   consultar em laço.
-- Detectar `\r` e caracteres proibidos já no `decodeText` (bytes) para economizar
-  ~2,5 ms por 2 MB. Só otimização; o resultado é o mesmo.
+- Varredura de `\r` e proibidos: feita no `EventAdapter.run`, numa passada
+  só sobre a `String` (Unreleased, −6,3% no `build-large-1mib`). Ficou de fora:
+  - a versão nos bytes, dentro do `decodeText`: medida, não ganha (o `0xEF`
+    do UTF-8 marca a pontuação de largura total do CJK) e muda a assinatura;
+  - o modo tolerante continua sanitizando cada texto (`appendText`);
+  - um documento com `&#` ou com qualquer surrogate (até par válido, emoji)
+    volta a sanitizar todo texto, por segurança. Refinar só se um perfil
+    mostrar esses documentos quentes.
+
+Codificação (`decodeText`, fix do windows-1252):
+- Só BOM, UTF-8 e os rótulos do windows-1252 da WHATWG são lidos. Outros
+  rótulos legados na declaração XML (`iso-8859-15`, `windows-1251`,
+  `shift_jis`, `gb18030`...) caem em UTF-8 tolerante. Ampliar se aparecer
+  livro real assim (EPUB 3 exige UTF-8 ou UTF-16).
+- UTF-16 sem BOM (XML, apêndice F: `3C 00 3F 00`) é lido como UTF-8.
+- Item `text/html` não faz a pré-varredura de `<meta charset>` do HTML
+  (§13.2.3.2); hoje usa a mesma regra do XHTML. Em XHTML o `meta charset`
+  não vale, de propósito (HTML §4.2.5.4).
 
 Modo tolerante e cabeçalho:
 - `text/html` com conteúdo antes de `<html>` não gera diagnóstico.
@@ -1345,10 +1611,6 @@ branco e comentários).
   tabela de prioridades explícita (seleção → alças → link/nota → destaque →
   bordas → `onTap`). Fazer antes que a busca e o TTS da 7b pesem na mesma
   área, ou logo depois.
-- **Tabelas de hifenização como código Dart (~46,5 mil linhas; só o alemão
-  tem ~36,8 mil):** avaliar guardá-las como dados compactados e carregar sob
-  demanda, só no idioma do livro. Medir o efeito no APK (já acima do teto),
-  no tempo de compilação e na primeira hifenização.
 
 ## Beta 0.1.0 — metadados do livro
 
@@ -1501,6 +1763,34 @@ Pendências da branch `chore/beta-0.1.0` (spec
   3.47.5. Unificar a resolução de `lib/galley.dart` entre
   `public_surface_test.dart` e `support/public_docs.dart` (duplicada de
   propósito na beta, ruling A6).
+- **`integration (android)` e a rede (2026-12-18):** o cache do Gradle e o
+  pré-aquecimento com novas tentativas atacam o 429 do Maven Central e o
+  "Premature EOF" do NDK. Restam: o NDK (~700 MB) ainda baixa a cada
+  execução (cachear `$ANDROID_HOME/ndk/<versão>` se voltar a cair); em cache
+  frio (chave nova) o 429 ainda pode aparecer, e aí a saída é um espelho do
+  Maven Central no `settings.gradle.kts` do exemplo.
+- **`integration (macos)` (2026-12-18):** em 209 jobs (200 execuções do
+  `ci.yml`, com as reexecuções), 2 falhas: uma de rede (CDN do CocoaPods,
+  atacada pelo pré-aquecimento com novas tentativas) e uma do próprio teste
+  `root_layout_budget_test` (run 50395533395). **Resolvida (PR #100):** a
+  asserção comparava o lote no relógio de parede com `4 ms + maior
+  parágrafo + 1 ms`, e a parede inclui o que roda fora do cronômetro de cada
+  parágrafo (GC, preempção do runner); estourou por 0,9 ms. Agora o
+  `measureSliced` soma os cronômetros dos parágrafos de cada lote
+  (`maxBatchWork`) e a asserção é `maxBatchWork ≤ 4 ms + maior parágrafo`,
+  sem folga: o lote para quando a parede passa do orçamento e a parede já
+  contém essa soma. Mutação local (desfeita): checar o lote contra 4 × o
+  orçamento reprovou 3 de 3 no Linux; contra 2 × reprovou 1 de 2, porque em
+  debug nesta máquina o maior parágrafo (5–10 ms) já passa do orçamento.
+  Um parágrafo que custa o dobro passa: a asserção vale pela construção do
+  laço e só confere o mecanismo de fatiar do exemplo (`measureSliced` usa
+  `dart:ui` direto, sem o Galley); o custo do layout é vigiado pelo bench
+  `flutter-layout` e pelo gate de instruções. Sem retentativa.
+  Não feito por falta de dados: vigia com `screencapture` e log do sistema
+  (nenhum teste travou no macOS; o teto de 3 min do binding já vale lá) e
+  cache do `~/.cocoapods/repos` (só uma queda da CDN em 209). O job
+  `integration (ios)` faz o mesmo `pod install` e não tem o pré-aquecimento
+  (lá o arquivo que falha roda de novo).
 - **Guarda de português do dartdoc:** pega ~87% (a varredura manual cobriu o
   resto na beta). Reforçar a lista de palavras portuguesas; "EPUB spec"
   legítimo pode ser acusado e `dos`/`ela` colidem de leve com o inglês.
@@ -1528,6 +1818,14 @@ Pendências da branch `chore/beta-0.1.0` (spec
   404 até o merge: `CONTRIBUTING.md`, `NOTICE`, `README.pt-BR.md`,
   `doc/en/README.md`, `doc/en/stability.md`, `doc/pt-BR/README.md` na
   `main`; o site e o `pub.dev/packages/galley` ainda não respondem).
+- **GIF curto da leitura** para o README e o pub.dev (virar páginas, trocar
+  o tema), além das capturas estáticas de `doc/screenshots/`. O primeiro
+  item de `screenshots:` vira a miniatura do pub.dev (de um GIF, o primeiro
+  quadro); manter cada arquivo abaixo de 4 MB.
+- **Seção "Por que o Galley?"** no README, com tabela contra as
+  alternativas e números: só depois do comparativo de leitores (Task 19) e
+  do tokenizador XML (ver "Velocidade do `package:xml`"), para publicar
+  números que se sustentem.
 
 ### Revisão final da branch (Minor sem efeito hoje)
 
@@ -1567,6 +1865,10 @@ Pendências da branch `chore/beta-0.1.0` (spec
   leitura").
 - `book.close()` no `dispose` pode lançar `CorruptArchiveException` sem
   tratamento (padrão dos guias e do exemplo).
+- O exemplo depende do `flutter_tts` (`example/pubspec.yaml`), que não
+  suporta Swift Package Manager no iOS; o Flutter avisa que isso vira erro
+  numa versão futura. Saídas: uma versão do plugin com SPM, pedir ao
+  mantenedor ou trocar de plugin.
 
 ## Issues do readlivra (0.2.0)
 
@@ -1600,19 +1902,30 @@ Annotation, `@experimental`) feitos.
   absorve esse item no fim do intervalo.
 - **Teste `timings` do `in_process` sozinho:** falha quando rodado isolado: o
   `tearDown` do contrato usa `source` antes de ele ser atribuído.
-- **Resposta por capítulo em lotes enormes sem dica:** com cerca de 5000
-  âncoras sem dica, decodificar as respostas por capítulo ainda trava o laço
-  de eventos principal por 21 a 47 ms. Um formato de resposta compacto exige
-  mudar o protocolo do worker.
-- **Custo por pedido do worker nas âncoras:** um pedido com capítulo de 1 MiB
-  e 500 citações leva ~12–21 ms, contra o limite de 16 ms (context e missing
-  no limite, mix acima; medido com carga 2–10). Capítulo de 16 KiB leva
-  2,5–4,4 ms. O turno visível durante um lote de 500 âncoras fica em 4–11 ms;
-  o lote de 5000 sem dica leva ~11 s, com pico de virada de página de 57–146
-  ms. Próximos passos: medir de novo numa máquina realmente ociosa; se
-  preciso, fatiar o `QuoteRequest` em lotes de N citações (muda o protocolo)
-  e/ou usar formato de resposta compacto (cobre também o item de trava do
-  laço de eventos acima).
+- **Lote enorme sem dica: o que sobrou depois do I2:** a trava não vinha de
+  decodificar as respostas (a cópia roda no worker), e sim do reenvio das
+  ~5000 citações a cada pedido, copiadas no raiz. Isso foi corrigido: a lista
+  repetida em vários capítulos vira um conjunto, que cruza o `SendPort` uma
+  vez por worker. Ficou de fora:
+  - o worker guarda o conjunto até o próximo conjunto ou o `close`, não até o
+    fim do lote (ele soltaria com um pedido a mais por lote);
+  - um lugar só: dois lotes com conjuntos ao mesmo tempo, intercalados na
+    fila, reenviam as citações a cada troca (custo igual ao de antes);
+  - as listas das etapas A e B (uma por capítulo) continuam indo inteiras;
+  - ainda há travas de 15–35 ms no raiz em algumas rodadas do
+    `anchor_costs --only nohint-5000x300`, sob carga (scavenges do grupo,
+    que o worker também provoca). Formato compacto de resposta: descartado
+    (a resposta já é barata e é copiada no worker).
+- **Custo por pedido do worker nas âncoras:** a normalização das citações
+  já é feita uma vez por lote (`QuoteNormMemo`, por `token`) e o laço do
+  `_findAll` não chama mais `int.+` (`reading/quotes-8k-batch` −55%,
+  `reading/quotes-1m-500-mix` −18% em instruções). Ainda acima de 16 ms: um
+  pedido com capítulo de 1 MiB e 500 citações `mix` gasta ~282 M instruções
+  (~26 ms sob carga). Próximos passos: caminho rápido ASCII/Latin-1 no
+  `normalizeQuote`/`normalizeForQuote`, deslocamento de bloco estilo
+  Wu–Manber (agulhas de no mínimo 8 unidades) ou varredura retomável com
+  cessão entre fatias (exige preempção no `_pump`). Não fatiar o `QuoteRequest`: no capítulo grande o custo é a
+  varredura, e N fatias fazem N varreduras.
 
 ### #16
 
@@ -1639,14 +1952,21 @@ Annotation, `@experimental`) feitos.
 
 ### #42
 
-- **Faixa de baixo em branco por 1–2 quadros depois de um salto na
-  rolagem:** o `_commit` monta como urgente só a faixa do destino; a de
-  baixo continua vizinha ociosa até o primeiro relatório da vista
-  (`focusScroll`), que vem depois do quadro. Com a correção, ela vira
-  urgente nesse relatório e não é mais rebaixada, mas até ele a tela mostra
-  só o fundo embaixo. Ideia: no `_commit`, na rolagem, montar `key+1` (ou a
-  primeira página do capítulo seguinte) como urgente quando a linha de
-  destino não está no topo da faixa.
+- **Faixa na tela fora do índice depois de um salto:** na rolagem, o salto
+  espera todas as faixas que vão estar na tela (calculadas pela geometria:
+  a linha de destino, as alturas das faixas e o fim do livro). Uma faixa de
+  um capítulo que o paginador ainda não alcançou (`_move` responde
+  `unknown`) não entra na conta: só vira urgente no primeiro relatório da
+  vista (`focusScroll`), e a tela pode ficar em branco nela por alguns
+  quadros. Reproduz numa repaginação (troca de fonte) de um livro mais
+  baixo que a tela: as faixas novas dos capítulos seguintes ainda não estão
+  no índice no commit (1 quadro em branco; 2 antes da #42). Ideia: pedir
+  esse capítulo ao paginador como urgente e esperar a 1ª faixa dele.
+- **Faixa montada fora da tela:** sem a linha de destino (a página do
+  salto ainda não montada, ou um nó de elemento), o salto conta com ela em
+  qualquer ponto da faixa e pode montar e esperar uma faixa que não
+  aparece (custo de uma montagem urgente). O mesmo com a tela mais baixa
+  que a faixa (a conta usa a altura da página).
 
 ### #50
 
@@ -1666,13 +1986,104 @@ Annotation, `@experimental`) feitos.
 
 - **Pico de uma fatia do worker na rolagem (pré-existente):** emitir a
   página de altura infinita de um capítulo de ~1 MiB e cortá-la em faixas
-  leva 127–145 ms numa única fatia do worker (medido na revisão da #52).
-  Na rolagem, nenhuma faixa nasce antes do layout do capítulo inteiro, na
-  abertura e em qualquer salto para capítulo ainda não paginado. A correção
-  da #52 só acrescenta o `FlowEnd` (+1 fatia de ~4 ms) e não muda isso.
-  Ideia: emitir as faixas em fatias (fragmentainer finito na rolagem ou um
-  `FlowPage` parcial). Retomar se a abertura na rolagem em capítulos grandes
-  virar queixa medida.
+  numa única fatia do worker. A maior parte do pico era outra coisa: acima
+  de `kScrollHoldMaxParagraphs`, cada faixa oferecida e descartada montava
+  o conjunto de parágrafos vivos inteiro (`MemoryWindow._release` →
+  `_live()`, com o capítulo preso pelo layout): O(faixas × parágrafos), o
+  passo levava 560–630 ms sob carga. Corrigido na rodada de otimização (Unreleased)
+  (`MemoryWindow.batch`, depois a contagem de referências por parágrafo:
+  soltar uma página custa os parágrafos dela; testes no
+  `memory_window_batch_test` e no `reading_modes_test`); capítulo
+  sintético de 12.000 parágrafos (1.477 faixas, medidor falso): maior passo
+  5,6–7,9 s → 0,7–1,0 s. Sobra a parte linear (emissão + `_strips`, ~95–150
+  ms em 1 MiB). Na rolagem, nenhuma faixa nasce antes do layout do capítulo
+  inteiro, na abertura e em qualquer salto para capítulo ainda não
+  paginado. Ideia: emitir as faixas em fatias (fragmentainer finito na
+  rolagem ou um `FlowPage` parcial). **Fechado no PR 6 (fluidez da
+  rolagem):** com o portão parado (seção do portão da fluidez, decisão de
+  2026-12-18), o PR 6 sai sem faixas parciais: o capítulo seguinte é
+  montado antes da borda, de fundo em repouso e urgente perto dela, e a
+  meta 2 da spec (fronteira de capítulo: ≤ 2 quadros sem faixa, 0 com
+  *fundo*) vale só para capítulos curtos (até ~15.000 palavras). As faixas
+  parciais vão com a montagem especulativa da 0.3.0, que terá spec própria.
+- **Arremesso rumo à borda de um capítulo longo (medido no fechamento do
+  PR 6, 2026-12-21):** o bench `fluidez/fling` com a borda medida de fato
+  mostra, antes e depois do PR 6, até 124 quadros sem faixa e uma tela
+  inteira vazia (720 px) num arremesso que chega ao seguinte de 60.000
+  palavras: ele leva ~2,5 s para ser posto e o horizonte urgente é
+  |v|·0,7 s. Limite do desenho; resolve com as faixas parciais da 0.3.0.
+  Parado perto da borda, o seguinte é posto em ~3 s (antes: nunca).
+- **Pouso do `goTo` sobrescreve a rolagem do usuário (pré-existente):** o
+  `goTo` termina antes de a vista pousar (o pouso espera o conteúdo da
+  faixa por alguns quadros); uma rolagem nesse intervalo é desfeita pelo
+  pouso. "O usuário vence" só vale com o pedido ainda pendente na sessão.
+  Era o que fazia o bench da fronteira medir o começo do capítulo.
+- **Anterior inteiro na fila urgente (pré-existente):** na rolagem, com a
+  leitura no começo de um capítulo, `kPriorityPagesBehind` põe primeiro o
+  capítulo anterior inteiro (~3 s num longo). Candidato a demanda de
+  fundo, como o seguinte.
+
+### #88
+
+Corrigido (Unreleased): na rolagem, o salto pousa abaixo do recuo de cima do
+`MediaQuery.paddingOf`, o topo visível é sondado abaixo dele e o
+`isInView` tira os recuos de cima e de baixo (`scroll_landing.dart`). O
+que ficou de fora:
+
+- **Alinhamento do alvo (0.3.0):** `goTo(..., alignment:)` e
+  `showSearchHit(..., alignment:)`, como no `Scrollable.ensureVisible`
+  (desenho e casos de borda na avaliação da issue #88). A conta já
+  está num lugar só (`scrollLanding`, usado pelo `_takeJump` da vista e
+  pelo `_scrollView` da sessão); falta o limite ao topo do capítulo, o
+  atalho "mesma faixa" de `_toward` passando pela espera da #42 e o texto
+  do contrato do `resumePosition`.
+- **Paginado e lado a lado desenham sob a barra (0.3.0, "Changed"):** a 1ª
+  linha fica em `margins.top` (24 px) medida da borda; uma barra de 32 a
+  48 px a cobre (confirmado no teste "paginado (documentado)" do
+  `galley_scroll_view_test`). Hoje só documentado (`SafeArea` ou margens
+  maiores). Ideia: margens medidas a partir da borda segura, somando o
+  padding (repagina e muda quem já compensa nas margens).
+- **Recorte lateral (paisagem) em todos os modos:** o padding horizontal
+  não entra; na rolagem, também não no `isInView` (de propósito: o salto
+  não tira o texto de baixo do recorte, e cada `showSpoken` saltaria de
+  novo). Exige mudar a largura do layout, como as margens do paginado: vai
+  junto com o item acima.
+- **Começo e fim do livro na rolagem:** a margem de cima do 1º capítulo é
+  medida da borda e fica sob a barra (a rolagem não sobe além do começo; o
+  `_topAt` mantém a âncora ali, para a abertura sem lugar salvo continuar
+  em (0,0,0)). Idem a margem de baixo do último sob a barra de navegação.
+  Ideia: um recuo inicial e final na extensão, como o `SliverPadding` do
+  `ListView`, compensando a correção de deslocamento quando o padding
+  muda.
+- **Barra do app translúcida por cima do leitor:** uma barra fixa já tem
+  caminho, o `MediaQuery` (o `Scaffold` com `extendBodyBehindAppBar` soma a
+  altura dela ao `padding.top` do corpo). Uma barra que aparece e some (a
+  do exemplo) não deve ir para o padding: a sonda muda a cada troca e a
+  posição se refina (sem `PositionSettled` nem movimento). Para ela, o
+  alinhamento da 0.3.0 resolve (pousar a 1/3 tira o alvo de baixo de uma
+  barra de 56 px). Um parâmetro próprio de recuo no `GalleyReader` não vale
+  agora; só se aparecer pedido.
+- **Faixa de cima de um capítulo ainda estimado sob a barra:** um salto ao
+  começo de um capítulo põe sob o recuo o fim do anterior; se ele ainda
+  está fora do índice (`_Move.unknown`), o `_scrollView` não o espera, e a
+  faixa fica com o fundo do tema sob a barra por alguns quadros (o
+  conteúdo descoberto não pula: a âncora das correções de extensão é o
+  capítulo do topo visível, fixado pelo teste "salto ao começo de um
+  capítulo com o anterior estimado" do `galley_scroll_view_test`). É o
+  mesmo caso da 1ª pendência da #42.
+- **Faixa sob a barra desenhada depois do salto:** a troca só espera as
+  faixas que cruzam a área descoberta; as inteiras sob o recuo de cima
+  entram na vista e são montadas depois do pouso, sem bloquear o salto
+  (sem isso, o salto do sumário com o capítulo anterior de 1.500
+  parágrafos fora da memória ia de 8 para 47 quadros; teste no grupo da
+  #42). Essa faixa fica com o fundo do tema até chegar (38 quadros nesse
+  caso, uma fatia urgente por quadro). No começo de uma seção, os 72 px
+  cobertos são a margem de baixo e o espaço entre capítulos, sem texto;
+  num alvo na 1ª linha de uma faixa no meio do capítulo, a faixa de cima
+  tem texto, mas está na memória (1 ou 2 quadros). Se a barra sumir nesse
+  intervalo (modo imersivo), essa faixa aparece sem texto até chegar. Com
+  uma barra mais alta que 72 px, a parte coberta já tem texto do capítulo
+  anterior (sem ele até a faixa chegar).
 
 ## Landing page (2026-12-09)
 
@@ -1692,11 +2103,12 @@ fora. Origem: ledger e revisões da branch `feat/landing`.
 - **Vitrine com capturas do A13:** trocar ou complementar as imagens
   geradas pelo `tool/showcase` (`landing-assets/showcase/`) pelas capturas
   `screens/` do Galaxy A13, por dados, quando o comparativo as tiver.
-- **README do pacote diz "fast and lightweight" e "quick `readInfo`" sem
-  medição** (`README.md` linhas 14 e ~24; `README.pt-BR.md`: "um `readInfo`
-  **rápido**"): afirmações de desempenho sem número; alinhar com a regra do comparativo (nada de
-  desempenho sem número) quando houver números; até lá, ou medir ou trocar
-  por texto que não afirme desempenho.
+- **`description` do `pubspec.yaml` diz "fast, lightweight" sem número**
+  (o que aparece no pub.dev). O README já não diz: troca feita na
+  otimização (Unreleased), com os números do `readInfo`. A `description`
+  fica como está por decisão do usuário; alinhar com a regra do
+  comparativo (nada de desempenho sem número) quando houver números de
+  abertura e de render contra os concorrentes.
 - **Imagens `*-400.webp` regeneradas:** foram commitadas a partir dos WebP de
   800 (recompressão dupla), não do PNG. Regerar com `tool/showcase/export.sh`
   quando houver Flutter e `cwebp`. O teto de 150 KiB do `export.sh` só vale
@@ -1820,12 +2232,12 @@ O que segue é do mantenedor ou ficou para depois da 0.1.0.
 
 - **Fica com o mantenedor** (ordem do spec da beta, §10):
   - **DNS:** `CNAME galley` → `eduardosa8006.github.io` no domínio
-    `eduardoalves.online`.
+    `dudualves.com`.
   - **GitHub Pages:** Settings → Pages, fonte "GitHub Actions", domínio
-    `galley.eduardoalves.online` com HTTPS obrigatório (e a regra de branch
+    `galley.dudualves.com` com HTTPS obrigatório (e a regra de branch
     do ambiente `github-pages`); conferir o primeiro deploy do `site.yml`.
   - **`DOCS_SITE_LIVE=true`** quando
-    `https://galley.eduardoalves.online/docs/manifest.json` responder pelo
+    `https://galley.dudualves.com/docs/manifest.json` responder pelo
     domínio próprio, com HTTPS.
   - **Publisher:** verificação do domínio no Google Search Console e criação
     do *verified publisher* no pub.dev.
@@ -1857,7 +2269,7 @@ O que segue é do mantenedor ou ficou para depois da 0.1.0.
     hospedada (a 7.2.0 já tem os PRs #222/#224/#225): o pub.dev recusa
     dependência por `git` ou `path`. Tira a perda de 10 pontos do pana.
   - **`documentation:`** no `pubspec`
-    (`https://galley.eduardoalves.online/docs/en/`), numa versão seguinte,
+    (`https://galley.dudualves.com/docs/en/`), numa versão seguinte,
     com o site no ar.
   - **`screenshots:`** quando houver captura do exemplo (PNG/WebP,
     < 4 MB) com `description`.
@@ -1905,12 +2317,263 @@ Ficaram de fora:
   16bd04e): com `width:40px`, o rótulo de `<p dir="rtl">אבג דהו
   extra&#173;ordinário זחט</p>` sai só `אבג דהו extr`.
 
-## Benchmark — `render/search-book` sensível a tempo (2026-12-14)
+## Fluidez da rolagem (0.2.4)
 
-O teste `render/search-book` em
-`benchmark/flutter_layout/test/render_benches_test.dart` (linha ~233,
-`target-during-first-search > 0`) depende da ordem entre a busca e os pedidos
-`target`, que varia com o tempo. Falhou uma vez no CI (Flutter stable, PR #57)
-e passou ao rodar de novo. Ideia: tornar a ordem determinística (disparar o
-`target` por um gatilho do próprio teste, não pelo relógio) ou afrouxar a
-exigência.
+Fora da spec `docs/superpowers/specs/2026-12-18-galley-fluidez-rolagem-design.md`
+(camadas 1 e 2), de propósito:
+
+- **Camada 3** (decisão do usuário): gravar o capítulo inteiro com o leitor
+  parado, controle térmico (`getThermalHeadroom`), orçamento por quadro
+  calibrado no aparelho (`FrameTiming`, custo médio móvel) e ADPF. Retomar
+  se a medição em aparelho mostrar fatias estourando por aquecimento ou
+  pelo custo real de montagem acima do orçamento fixo.
+- **Android físico:** as metas foram medidas no desktop (perfil, governador
+  `performance`) e no harness; não há aparelho, e o emulador não representa
+  o custo de shaping nem de raster. Medir o `fluidez/fling` num aparelho
+  quando houver um.
+- **Preempção do worker** (limite conhecido): o worker é serial, sem
+  preempção; um job longo de busca ou de estatística em andamento continua
+  atrasando o capítulo seguinte. O bench reporta; mudar o worker é outro
+  desenho.
+- Task 1.3: `_stepReady` mantido só no paginado; na rolagem o rearme adianta
+  o capítulo seguinte. **Resolvido na Task 6.2:** a rolagem segue a regra
+  geral (o foco na mesma página não rearma); o capítulo seguinte vem da
+  demanda (`ChapterDemand`).
+- Task 2.2: fase 3 da fatia urgente usa `step` (não `retarget`) na rolagem
+  até o PR 6. **Resolvido na Task 6.2:** `retarget` com a janela do alvo
+  pronta, também na rolagem. O teste "o 1 é paginado antes de a rolagem
+  chegar ao fim do 0" (saltos, em repouso) passou a rodar fatias urgentes e
+  de fundo: em repouso a demanda é de fundo por desenho (bateria); ele
+  confere que nenhuma fatia ociosa rodou e que o 1 foi pedido.
+- Atraso de ~3 quadros por faixa que sobra (medido no PR 1: pior atraso
+  da 1ª tinta ~50 ms a 5.000–8.000 px/s, contra 450–570 ms antes): resolvido
+  no PR 2 dentro do capítulo (pior atraso 0 ms a 5.000 e 8.000 px/s).
+- PR 2 (agenda da rolagem): o resto do livro continua no ocioso, faminto
+  com animações; com o app oculto e sem callback de quadro, a faixa de
+  fundo roda por `Timer`, como a ociosa.
+- O salto da repaginação não para a inércia do arremesso (achado da Task
+  2.5).
+- Fronteira de capítulo a 5.000–8.000 px/s ainda com 2–4 quadros de faixa
+  vazia (PR 2: 5 de 92 e 10 de 130 nas medianas, antes 15 e 30): PR 6.
+  **Task 6.2** (harness, `GALLEY_FLUIDEZ=1`, uma rodada): a 5.000 px/s,
+  quadros sem faixa 26 → 0 e sem tinta 29 → 0; a 8.000 px/s, sem faixa
+  45 → 0, faixa vazia 3 → 0, sem tinta 52 → 6 (em esqueleto, pior atraso
+  1 quadro). Parado a 1 faixa da borda com animação: o seguinte em ~14–35
+  quadros (antes: nunca, 600+).
+- Quadros com o leitor parado (achado da Task 6.2, anterior a ela;
+  **prioridade média**): cada mudança de extensão pede 1 quadro, e, **com a
+  semântica ligada**, logo depois vêm mais 1 ou 2 — a notificação das
+  métricas novas da rolagem marca a semântica (`galley_scroll_view.dart`,
+  `NotificationListener` do build) e o texto do capítulo chegando pinga a
+  semântica dos links (`_LinkSemantics.ping`). Hipótese da semântica
+  **confirmada** no harness "parado a 1 faixa" sem animação: com semântica
+  (padrão do `testWidgets`), 8–10 quadros para 4–5 mudanças; sem semântica,
+  3–5 quadros para 3–5 mudanças (`frames ≤ mudanças`, o C8, afirmado nessa
+  variante). No app, os quadros extras só aparecem com acessibilidade
+  ativa. A demanda de fundo em si não pede quadro.
+- Demanda de capítulo (Task 6.2): em repouso, o vizinho a ≤ 3 telas da
+  borda é de fundo, e em movimento também (histerese: a demanda só cai
+  quando o leitor se afasta 3 telas, para um arraste lento não soltar o
+  capítulo pela metade); com capítulos mais curtos que a tela, os do meio
+  da vista ainda não postos também são pedidos, no máximo 2 por relatório
+  (`kMaxChapterDemands`, o limite do `keepChapters`; os que sobram entram
+  nos relatórios seguintes).
+- Task 2.1 (faixa de fundo do `FrameDriver`): com o app oculto e nenhum
+  callback de quadro pendente, o fundo roda por `Timer` (como a ociosa),
+  sem quadros. É trabalho de CPU com o app fora da tela, em fatias de
+  ≤ 4 ms uma depois da outra; reavaliar se a medição de bateria mostrar
+  custo (ex.: pausar o fundo com o app oculto).
+- Esqueleto da rolagem (PR 4): no modo paginado não há esqueleto
+  (`showTextPlaceholders` é ignorado ali); candidato da 0.3.0.
+- Esqueleto genérico em RTL: a direção das barras vem só do
+  `page-progression-direction` do livro. Um livro RTL sem essa propriedade
+  (ou com o idioma dizendo outra coisa) mostra as barras coladas à esquerda
+  até o capítulo ser medido. Ideia: usar o idioma do livro, ou a direção
+  aprendida do conteúdo exato já medido.
+- Task 3.1 (vizinhas do paginado e pré-gravação no fundo): a faixa de
+  fundo ignora a `schedulingStrategy` do app (a ociosa a consultava) e, com
+  o app oculto e sem callback de quadro, roda por `Timer`: vizinhas e
+  gravação de `Picture` podem rodar em segundo plano. Custo limitado (±1
+  vista vizinha; a gravação, pelo cache de 8 `Picture`); reavaliar junto
+  com o item acima se a medição de bateria mostrar custo.
+
+### 1ª página cedo (D4)
+
+Investigação do PR 5 (2026-12-18). Teste:
+`test/features/layout/domain/first_page_early_test.dart`, pulado até a
+correção. Capítulo de 1.500 `<p>` de 40 palavras (60.000 palavras), medidor
+falso a 1 µs/caractere no `FakeClock`, passos de 1.000 µs. Hoje falha com
+**1.508 medições** até a 1ª página, para um limite de 10 (2 × 5 parágrafos).
+
+**Medições e tempo por fase até a 1ª página** (sonda temporária, fora do
+commit; "aquecimento" são as medições de largura infinita do `_warmStep`):
+
+| Modo, folha | Medições até a 1ª página (aquec. + fluxo) | Total do capítulo | Relógio falso | Passos de 1 ms |
+|---|---|---|---|---|
+| paginado, folha do UA (`body` com 8 px) | **1.508** (1.500 + 8) | 3.000 | 300 ms | 377 |
+| paginado, `body{margin:0}` | **8** (0 + 8) | 1.500 | 1,6 ms | 2 |
+| paginado, `body{margin:0 1em}` | 1.508 (1.500 + 8) | 3.000 | 300 ms | 377 |
+| paginado, `body{margin:0}` + `<div>` com `margin:0 1em` | 1.508 | 3.000 | 300 ms | 377 |
+| paginado, `body{margin:0}` + `<div>` com `padding-left:1px` | 1.508 | 3.000 | 300 ms | 377 |
+| rolagem, folha do UA | 3.000 (publica no fim); o fluxo passa da 1ª faixa em ≈ 1.506 | 3.000 | 597 ms | 750 |
+| rolagem, `body{margin:0}` | 1.500 (publica no fim); o fluxo passa da 1ª faixa em ≈ 7 | 1.500 | 299 ms | 375 |
+
+Na parede (medidor falso, então só proporção): carga (`_prepare`, o worker
+em processo) 14–42 ms, 150 ms no 1º teste do processo; `_ensureResources`
+0,1–1,5 ms; `_makeFlow` 0,1–6 ms; aquecimento 24–112 ms em 1.501 unidades;
+unidades do fluxo até a 1ª página 1–21 ms em 52 unidades. Nenhuma fase de
+carga mede texto: as 1.500 medições a mais são todas do aquecimento.
+
+Os 35–37% da medição interna (medidor real, `chapterXhtml` do benchmark,
+`body` com a margem do UA) são a mesma passada vista em tempo: o
+aquecimento mede o capítulo inteiro em largura infinita antes do fluxo, e o
+layout real refaz tudo em largura finita.
+
+**Causa** (`block_layout.dart`, em 8dd54175):
+
+- `:277`, construtor do `FlowLayouter`: `_startWarm(wrapper, …, open)` antes
+  de abrir a raiz.
+- `:6207–6215`, `_startWarm`: dispara para qualquer bloco com margem, borda
+  ou padding horizontal positivo (até 1 px de `padding-left`).
+- O motivo é o Ruling r7 em `_keepInside` (`:870`, `:896` `need()` →
+  `_minArea` `:957` → `_contentIntrinsic` `:959`): as margens do bloco são
+  reduzidas se a largura mínima do conteúdo **inteiro** dele não cabe. A
+  geometria da 1ª linha depende do conteúdo do fim do capítulo.
+- O Task 16b fatiou essa passada em unidades (`_warmStep`, `:6226`), mas ela
+  continua inteira antes do 1º bloco: 1.500 medições antes da 1ª página. Na
+  rolagem, soma-se o fluxo sem páginas, que só emite a página única em
+  `_finish` (`:503` → `_emitPage` `:2173`), fatiada em faixas no fim
+  (`_addScroll`, `book_paginator.dart:1569`).
+
+**Prova:** o mesmo capítulo, mudando só a margem do `body`, vai de 1.508
+para 8 medições até a 1ª página (tabela acima). Basta 1 px de padding
+horizontal num `<div>` que envolve o capítulo para voltar a 1.508. No corpus
+`hm/*` (teste de conservação, 36 aberturas de raiz), a redução do r7 na raiz
+disparou **0 vezes**: a passada inteira serve, quase sempre, para concluir
+que nada muda.
+
+**Correção proposta:** layout especulativo com cota inferior.
+
+- Abrir o bloco com as margens sem redução. Medir as larguras intrínsecas
+  aos poucos, à frente do fluxo, e manter uma cota inferior da largura
+  mínima do bloco sobre o prefixo já medido. A cota é monotônica: máximos e
+  somas de contribuições, e a tabela só cresce com as células.
+- Se a cota nunca passa do limiar do r7 (`need > cw − bordas`, ou começo +
+  `need` além da página), a geometria é a mesma de hoje e o custo fica em
+  cerca de 2× as medições da página.
+- Se passa, o capítulo é refeito do zero com a medição antecipada (como
+  hoje). As páginas já publicadas dele saem do índice e da memória (como no
+  `resetChapter` do recolor).
+- **Muda:** o protocolo de larguras intrínsecas do `FlowLayouter` (Task 16b:
+  aquecer antes de abrir → abrir e verificar), um avaliador parcial de
+  intrínsecas sobre o prefixo, aninhado (o `<div>` que envolve tudo exige a
+  cota nas folhas, não só nos filhos da raiz), e um sinal de reinício entre o
+  fluxo e o paginador. No caso raro, uma página publicada é retirada, o que
+  contraria "faixa publicada é final" (D5).
+- **Não muda quebra:** o índice final é igual (oráculo: corpus amplo e testes
+  de layout).
+- **Alternativas que mudam quebra** (decidir o r7 só pelo conteúdo já visto,
+  ou por página): descartadas pelo portão.
+- **Rolagem:** a correção acima tira as 1.500 medições da frente, mas a 1ª
+  faixa continua só no fim do capítulo. Publicar antes exige o corte no "y
+  assentado" da D5.
+
+**Como recriar a sonda** (não ficou no repositório): um `TextMeasurer` que
+conta à parte as medições de largura infinita (as do aquecimento, feitas com
+`_warm != null`) e as finitas (o fluxo); e cronômetros em volta de
+`_prepare`, `_ensureResources` e `_makeFlow` em `_load`, e de `flow.unit()`
+em `_runUnits`, separados pelo `_warm` antes da unidade.
+
+**Melhoria à parte (medida do revisor):** aquecer na largura final em vez
+de `double.infinity` (`block_layout.dart:6422,6431`) e reaproveitar o
+`MeasuredParagraph` no fluxo (`min/maxIntrinsicWidth` não dependem da
+largura) baixa o total de ~3.000 para ~1.500 medições. Não adianta a 1ª
+página: ela continua atrás das 1.500 medições do aquecimento.
+
+**Portão: parar.** A correção reestrutura o `FlowLayouter`: troca o protocolo
+de intrínsecas do Task 16b por especulação com reinício, e abre a retirada de
+páginas publicadas. Correções locais (só fluxo ou só paginador, sem
+especulação) mudam quebra. Com "parar", a Task 5.2 não roda, o PR 5 sai com
+este entregável, e o PR 6 pula as Tasks 6.3 e 6.4 (a meta 2 vale só para
+capítulos até ~15.000 palavras).
+
+**Decisão:** Portão = parar (2026-12-18). Correção (montagem especulativa com
+reinício quando a regra r7 dispara) é projeto próprio na 0.3.0, com spec. O
+PR 6 da 0.2.4 sai sem faixas parciais (Tasks 6.3/6.4 puladas); a meta de
+fronteira vale para capítulos até ~15.000 palavras.
+
+## Eventos novos do leitor (0.3.0)
+
+Ideia vinda da análise do OpenReadEra (`.superpowers/openreadera/epub-recursos.md`, ideia 5): no ReadEra o
+motor dá a caixa e os bytes da imagem, e o app abre a tela cheia. Aqui, o
+mesmo modelo dos links e notas: o Galley acha o alvo e emite o evento; a tela
+cheia, o zoom e o que mais for fica com o app. Decidido em 2026-12-18 (0.3.0).
+
+**Princípio (usuário, 2026-12-18): tudo opcional.** O app que só quer
+renderizar não pode sentir nada:
+- Padrão = comportamento de hoje. Evento que só informa (`BookEndReached`)
+  pode existir sempre; não tira nada de ninguém.
+- Evento que **toma um gesto** (toque longo em imagem, tabela ou link, que
+  hoje inicia seleção) só age se o app pedir, ex.:
+  `GalleyReader(longPressTargets: {LongPressTarget.image, ...})`. Sem isso,
+  o toque longo segue selecionando.
+- Nada é preparado à toa: bytes da imagem e vista da tabela só sob pedido
+  (`load()`), nada retido antes.
+
+- **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
+  link): caminho do recurso, `alt`, retângulo na página e um
+  `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
+  de link, o toque simples segue o link e o longo é da imagem; com seleção
+  ativa, a seleção ganha. Semântica: ação "abrir imagem" no nó da imagem.
+- **`TableTapped`** (toque longo numa tabela espremida ou larga): o leitor
+  de celular não lê bem a tabela reduzida. O evento traz o retângulo e um
+  meio de o app mostrá-la na largura natural com rolagem lateral
+  (ex.: `GalleyTableView` pronto ou o fragmento estilizado, como o
+  `GalleyNoteView` das notas). Desenho a decidir na spec.
+- **`LinkLongPressed`**: interno → prévia do alvo (o mesmo fragmento das
+  notas, sem saltar); externo → o app oferece copiar/abrir. Hoje o toque
+  longo num link inicia seleção.
+- **`BookEndReached`**: emitido uma vez ao chegar à última página/fim da
+  rolagem (para "próximo volume", avaliação, marcar como lido). Dá para
+  derivar de `PageChanged`, mas todo app refaz a conta e erra com a
+  numeração ainda estimada.
+- Verificar na spec se um `ChapterChanged` vale a pena ou se `PageChanged`
+  com `position.spine` basta (provável: basta; só documentar o padrão).
+
+## Ideias do ReadEra 26.11 (0.3.0)
+
+Ideias médias da análise de referência do OpenReadEra 26.11 (só ideias, nada
+de código; relatórios em `.superpowers/openreadera/v26.11/`). As quatro
+pequenas (`hidden` no nav, nav vazio → NCX, OEB 1 e faro de XHTML, busca sem
+ruby e sem chamada) já entraram.
+
+- **Atributos de apresentação do HTML** (`img width/height`, `td/table width/align/valign/border`, `p align`, `font size`) como camada de especificidade zero antes das folhas do autor; fecha a pendência do `<img width="100" height="100">` que não reserva espaço (SP5). Fonte: `renderizacao.md`, I1.
+- **Ruby com vários pares**: um par base/`rt` por placeholder (e por índice em `rtc`), com quebra de linha permitida entre os pares; hoje as bases e as anotações são concatenadas. Fonte: `renderizacao.md`, I2.
+- **Sumário gerado pelos títulos** `h1`–`h3` quando o livro não tem sumário utilizável (nem nav nem NCX), marcado como sintético na API. Fonte: `epub-formatos.md`, ideia D.
+- **`pagesOf(posições)` em lote** (sumário, marcadores e busca com número de página), com aviso de estimativa (`isEstimate`) enquanto a numeração não fecha. Fonte: `arquitetura-api.md`, Q1.
+- **`page-list` mostrado e navegável**: rótulo da página impressa da posição atual e "ir para a página N" sobre o `page-list` que já é lido. Fonte: `epub-formatos.md`, ideia E.
+- **`poster` de vídeo**, quadro substituto para `<audio>` e `<video>` sem poster e evento `MediaTapped` opcional, no desenho do `ImageTapped`. Fonte: `epub-formatos.md`, ideia B.
+- Limites da sondagem dos bytes no spine (correção pequena acima): UTF-16 sem extensão `.html`/`.htm`/`.xhtml` não é reconhecido (o exame é só ASCII), e a procura de `prefers-color-scheme` na troca de esquema (`_bookUsesColorScheme`) não olha os itens reconhecidos pelos bytes. Fonte: revisão do PR #97, M8.
+
+## SP8 — Casos difíceis: primeira parte na 0.3.0
+
+Decidido pelo usuário em 2026-12-21: a 0.3.0 leva **pelo menos uma parte** do
+SP8 (design geral, §8, item 8). O recorte ainda não foi escolhido: sai no
+brainstorming, com spec própria antes do plano. O que não couber continua no
+SP8, para depois.
+
+Candidatos, com o uso no levantamento de CSS de 2026-11-25 (372 livros, 300
+deles do Project Gutenberg, que quase não usam estes recursos):
+
+- **SVG vetorial** (`<img src="x.svg">` e `<svg>` geral): hoje só reserva
+  espaço, com diagnóstico. Uso não medido.
+- **`display: flex`** simples: 2,7% (10 livros). Hoje é bloco comum.
+- **`position: absolute`**: 1,9% (7 livros; 30% do corpus público).
+- **Texto vertical** (`writing-mode`): 0,8% (3 livros; 15% do corpus público).
+  Mexe em layout, posição, seleção e rolagem.
+- **Contadores** (`counter()`): 0,3% (1 livro). Já são guardados; falta gerar.
+- **Layout fixo** (página fixa): outro modo de render. Uso não medido.
+- **Tabelas complexas**: lacunas listadas na seção do SP5.
+- **Fora, salvo livro real:** `grid` e colunas CSS (0 livros).
+
+Antes da spec: medir SVG e layout fixo nos três corpora.

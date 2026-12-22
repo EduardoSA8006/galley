@@ -8,7 +8,13 @@ import 'package:galley/src/features/layout/domain/text_measurer.dart';
 
 /// [FakeTextMeasurer] com contadores de chamadas e de unidades medidas.
 final class CountingMeasurer implements TextMeasurer {
-  final FakeTextMeasurer _inner = FakeTextMeasurer();
+  /// Com [clock] e [microsPerChar] > 0, cada medição avança o relógio em
+  /// `microsPerChar × caracteres` (como o [FakeTextMeasurer]): passos com
+  /// orçamento em µs. Com o padrão 0, o relógio não anda.
+  CountingMeasurer({FakeClock? clock, double microsPerChar = 0})
+    : _inner = FakeTextMeasurer(clock: clock, microsPerChar: microsPerChar);
+
+  final FakeTextMeasurer _inner;
 
   /// Unidades UTF-16 medidas em [layout] e [relayout] (o texto inteiro do
   /// parágrafo a cada chamada).

@@ -15,12 +15,25 @@
 ///   (sublinhados, seleção). Uma notificação das camadas ou das marcações
 ///   regrava só a gravação da faixa, não o `Picture` da página.
 /// - **Posição:** o topo visível é `positionAtPoint` na faixa do topo
-///   (margem esquerda + 1 px, topo + 1 px) e vai para a sessão
-///   (`focusScroll`) com as faixas visíveis — a sessão as monta, com as
-///   vizinhas, e as pede ao agendador; o capítulo seguinte entra na janela
-///   do paginador perto do fim do atual. Uma troca pedida (abertura,
+///   (margem esquerda + 1 px, topo da área descoberta + 1 px) e vai para a
+///   sessão (`focusScroll`) com as faixas visíveis — a sessão as monta, com
+///   as vizinhas, e as pede ao agendador; o capítulo seguinte entra na
+///   janela do paginador perto do fim do atual. Uma troca pedida (abertura,
 ///   `goTo`, repaginação) rola até a linha da âncora e informa o topo com
 ///   origem `program`; a rolagem do usuário, com `gesture`.
+/// - **Área segura** (#88): o `MediaQuery.paddingOf` que chega à vista (a
+///   barra de status e a de navegação de um app edge-to-edge sem
+///   `SafeArea`) é a parte coberta da área: o texto rola por baixo dela,
+///   mas o salto pousa a linha abaixo do recuo de cima, o topo visível é
+///   sondado abaixo dele e a sessão não conta o que está sob os recuos como
+///   na vista ([ScrollInsets]). Um app com `SafeArea` recebe padding 0.
+/// - **Janela** (spec D2): cada relatório leva à sessão a janela pela
+///   velocidade ([scrollWindowFor]) — a da atividade da rolagem no
+///   arremesso e na rolagem programada; no arraste (cuja atividade informa
+///   0), a média pesada pelo tempo dos últimos ~100 ms de quadros
+///   ([ScrollVelocity]). Com só a janela mudando, `updateScrollWindow`; a
+///   parada (fim da rolagem, ou o dedo parado no arraste) também gera um
+///   relatório, que volta a janela ao repouso.
 /// - **Acessibilidade** (§8.10, Task 21): cada faixa visível é um nó de
 ///   semântica do sliver, com o texto de leitura dela e as imagens com
 ///   `alt` como filhos. As ações de rolar são da vista, não do
@@ -39,6 +52,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:galley/src/features/container/domain/models/spine.dart'
+    show PageProgressionDirection;
+import 'package:galley/src/features/layout/domain/book_paginator.dart'
+    show BookPaginator, kSimpleLayoutFontSize;
 import 'package:galley/src/features/layout/domain/document_position.dart';
 import 'package:galley/src/features/layout/domain/geometry.dart';
 import 'package:galley/src/features/layout/domain/layout_config.dart';
@@ -47,12 +64,16 @@ import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reader/data/image_cache.dart';
 import 'package:galley/src/features/reader/domain/reader_state.dart';
 import 'package:galley/src/features/reader/domain/scroll_extent.dart';
+import 'package:galley/src/features/reader/domain/scroll_landing.dart';
+import 'package:galley/src/features/reader/domain/chapter_demand.dart';
+import 'package:galley/src/features/reader/domain/scroll_window.dart';
 import 'package:galley/src/features/reader/presentation/content_taps.dart';
 import 'package:galley/src/features/reader/presentation/galley_controller.dart';
 import 'package:galley/src/features/reader/presentation/page/galley_page.dart';
 import 'package:galley/src/features/reader/presentation/painting/page_painter.dart';
 import 'package:galley/src/features/reader/presentation/reader_engine.dart';
 import 'package:galley/src/features/reader/presentation/reader_session.dart';
+import 'package:galley/src/features/reader/presentation/scroll/strip_skeleton.dart';
 import 'package:galley/src/features/reader/presentation/selection/selection_gestures.dart';
 import 'package:galley/src/features/reading/presentation/marks_painter.dart';
 
@@ -166,6 +187,21 @@ final class _StripLayer {
   }
 }
 
+/// Como uma faixa (ou a área da tela sem faixa) saiu no último `paint`.
+enum StripPaint {
+  /// Com tinta: a camada do snapshot da faixa.
+  ink,
+
+  /// Esqueleto das linhas da faixa (o conteúdo dela já é conhecido).
+  exactSkeleton,
+
+  /// Esqueleto genérico (sem o conteúdo: capítulo ainda estimado).
+  genericSkeleton,
+
+  /// Só o fundo do tema.
+  background,
+}
+
 /// O sliver da rolagem contínua: sem filhos; a extensão é a de
 /// [ScrollExtentModel.totalExtent] e cada faixa visível é uma camada
 /// própria.
@@ -177,7 +213,11 @@ final class _StripLayer {
 /// modelo passa a ser o capítulo do topo e [onLayout] avisa o dono.
 ///
 /// Nada lança no `paint` nem monta parágrafos: só repete os `Picture` do
-/// [PagePictureCache] (gravados dos snapshots prontos) e as camadas.
+/// [PagePictureCache] (gravados dos snapshots prontos) e as camadas. Onde
+/// falta tinta (faixa sem snapshot, ou área de capítulo ainda estimado sem
+/// faixa), com [showPlaceholders], pinta o esqueleto das linhas
+/// ([paintStripSkeleton]) no tema do fundo do quadro: exato com o conteúdo
+/// da faixa ([contentOf]), genérico sem ele.
 final class RenderGalleyScrollSliver extends RenderSliver {
   /// Cria o sliver.
   RenderGalleyScrollSliver({
@@ -191,6 +231,10 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     double devicePixelRatio = 1.0,
     this.onLayout,
     this.takeJump,
+    this._insets = ScrollInsets.zero,
+    this._contentOf,
+    this._margins = const PageInsets(),
+    this._direction = TextDirection.ltr,
   }) : _ownerContext = paint,
        _dpr = devicePixelRatio;
 
@@ -211,6 +255,17 @@ final class RenderGalleyScrollSliver extends RenderSliver {
   int _overlayEpoch = 0;
 
   final Map<PageKey, _StripLayer> _layers = {};
+  final Map<PageKey, StripPaint> _stripPaint = {};
+  StripPaint? _uncoveredPaint;
+  PageContent? Function(PageKey key)? _contentOf;
+  bool _showPlaceholders = true;
+  PageInsets _margins;
+  TextDirection _direction;
+
+  /// A altura de linha do esqueleto genérico: a do corpo
+  /// ([bodyLineHeightOf]) da última faixa com conteúdo pintada (só o
+  /// número fica, não o conteúdo).
+  double _lineHeight = kSimpleLayoutFontSize * 1.5;
   List<PageKey> _visible = const [];
   double _scrollOffset = 0;
   double _viewportExtent = 0;
@@ -245,6 +300,38 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _snapshotOf = value;
     markNeedsPaint();
     markNeedsSemanticsUpdate();
+  }
+
+  /// O conteúdo de cada faixa (o do slot montado ou o pronto no
+  /// paginador), para o esqueleto exato: lido no `paint`, nunca guardado.
+  set contentOf(PageContent? Function(PageKey key)? value) {
+    if (value == _contentOf) return;
+    _contentOf = value;
+    markNeedsPaint();
+  }
+
+  /// Pinta o esqueleto das linhas onde falta tinta (padrão); desligado, só
+  /// o fundo. Trocar só repinta.
+  bool get showPlaceholders => _showPlaceholders;
+  set showPlaceholders(bool value) {
+    if (value == _showPlaceholders) return;
+    _showPlaceholders = value;
+    markNeedsPaint();
+  }
+
+  /// A direção do livro: a barra curta do esqueleto genérico fica do lado
+  /// em que a linha começa.
+  set textDirection(TextDirection value) {
+    if (value == _direction) return;
+    _direction = value;
+    markNeedsPaint();
+  }
+
+  /// As margens da configuração (as do esqueleto genérico).
+  set margins(PageInsets value) {
+    if (value == _margins) return;
+    _margins = value;
+    markNeedsPaint();
   }
 
   /// Cache dos `Picture` das faixas.
@@ -291,6 +378,18 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     _overlaysChanged();
   }
 
+  /// A área coberta pelo sistema no topo e no pé (#88): o capítulo do
+  /// topo **visível**, abaixo do recuo de cima, é a âncora das correções
+  /// de extensão. Uma mudança refaz o layout (e o topo informado), sem
+  /// mover o conteúdo.
+  ScrollInsets get insets => _insets;
+  ScrollInsets _insets;
+  set insets(ScrollInsets value) {
+    if (value == _insets) return;
+    _insets = value;
+    markNeedsLayout();
+  }
+
   /// Densidade de pixels (tamanho em que as imagens são procuradas).
   set devicePixelRatio(double value) {
     if (value == _dpr) return;
@@ -323,6 +422,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
 
   /// A altura visível do último layout.
   double get viewportExtent => _viewportExtent;
+
+  /// Como cada faixa visível saiu no último `paint`, em ordem.
+  @visibleForTesting
+  Map<PageKey, StripPaint> get debugStripPaint => Map.of(_stripPaint);
+
+  /// Como saiu, no último `paint`, a área pintada que nenhuma faixa cobre
+  /// (capítulo ainda estimado), ou `null` sem essa área. A área pintada é
+  /// a inteira, inclusive a que fica sob as barras do sistema (#90).
+  @visibleForTesting
+  StripPaint? get debugUncoveredPaint => _uncoveredPaint;
 
   /// Os retângulos das faixas visíveis na área da vista.
   List<(PageKey, Rect)> get visibleRects {
@@ -446,8 +555,13 @@ final class RenderGalleyScrollSliver extends RenderSliver {
       }
     } else {
       // A âncora vem do deslocamento deste quadro (o usuário pode ter
-      // rolado para outro capítulo desde o último layout).
-      final c = model.takeCorrectionAt(constraints.scrollOffset);
+      // rolado para outro capítulo desde o último layout), no topo
+      // visível: o que está sob a barra de status pode ser de um capítulo
+      // ainda estimado (o anterior ao do salto), e a mudança dele não pode
+      // mover a linha que o leitor vê.
+      final c = model.takeCorrectionAt(
+        constraints.scrollOffset + _visibleTop(constraints),
+      );
       if (c.isFinite && c != 0) {
         // Nunca antes do início.
         final fixed = math.max(c, -constraints.scrollOffset);
@@ -470,12 +584,16 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final from = constraints.scrollOffset;
     _scrollOffset = from;
     _viewportExtent = constraints.remainingPaintExtent;
-    model.anchor = model.locate(from).spine;
+    model.anchor = model.locate(from + _visibleTop(constraints)).spine;
     _visible = s.stripsIn(from, from + paintExtent);
     // As faixas andaram (ou um snapshot chegou): os nós delas mudam.
     markNeedsSemanticsUpdate();
     onLayout?.call();
   }
+
+  /// O topo da área descoberta, abaixo do recuo de cima.
+  double _visibleTop(SliverConstraints constraints) =>
+      _insets.within(constraints.viewportMainAxisExtent).top;
 
   // ---------------------------------------------------------- semântica
 
@@ -579,39 +697,149 @@ final class RenderGalleyScrollSliver extends RenderSliver {
     final s = _strips;
     final extent = geometry?.paintExtent ?? 0;
     final used = <PageKey>{};
+    _stripPaint.clear();
+    _uncoveredPaint = null;
     if (s != null && extent > 0) {
+      // O tema da faixa na tela (durante uma troca de tema, as faixas ainda
+      // com o snapshot antigo não se misturam com o novo): o do fundo e o
+      // do esqueleto.
+      var theme = _ownerContext;
       try {
-        // O fundo do tema da faixa na tela (durante uma troca de tema, as
-        // faixas ainda com o snapshot antigo não se misturam com o novo).
-        PagePaintContext? shown;
         for (final key in _visible) {
-          shown = _snapshotOf?.call(key)?.paintContext;
-          if (shown != null) break;
+          final shown = _snapshotOf?.call(key)?.paintContext;
+          if (shown != null) {
+            theme = shown;
+            break;
+          }
         }
         context.canvas.drawRect(
           offset & Size(constraints.crossAxisExtent, extent),
-          Paint()..color = Color((shown ?? _ownerContext).fallbackBackground),
+          Paint()..color = Color(theme.fallbackBackground),
         );
       } on Object {
         // Nada escapa do `paint`.
       }
+      // A parte da área pintada coberta pelas faixas visíveis, e os vãos
+      // sem faixa (em ordem: as faixas visíveis vêm de cima para baixo).
+      final top = _scrollOffset;
+      final bottom = top + extent;
+      var covered = 0.0;
+      var cursor = top;
+      final gaps = <(double, double)>[];
       for (final key in _visible) {
+        _stripPaint[key] = StripPaint.background;
         try {
+          final stripTop = s.topOf(key);
+          final stripBottom = stripTop + s.heightOf(key);
+          final from = math.max(top, stripTop);
+          final to = math.min(bottom, stripBottom);
+          if (to > from) covered += to - from;
+          if (stripTop > cursor) gaps.add((cursor, math.min(stripTop, bottom)));
+          cursor = math.max(cursor, stripBottom);
+          final at = offset + Offset(0, stripTop - _scrollOffset);
           final snapshot = _snapshotOf?.call(key);
-          if (snapshot == null) continue;
-          final layer = _layerFor(key, snapshot);
-          if (layer == null) continue;
-          used.add(key);
-          layer.offset = offset + Offset(0, s.topOf(key) - _scrollOffset);
-          context.addLayer(layer);
+          final layer = snapshot == null ? null : _layerFor(key, snapshot);
+          if (layer != null) {
+            used.add(key);
+            layer.offset = at;
+            context.addLayer(layer);
+            _stripPaint[key] = StripPaint.ink;
+            _learnLineHeight(snapshot!.content);
+            continue;
+          }
+          if (!_showPlaceholders) continue;
+          final content = snapshot?.content ?? _contentOf?.call(key);
+          paintStripSkeleton(
+            context.canvas,
+            at & Size(s.stripWidth, s.heightOf(key)),
+            content,
+            theme: theme,
+            margins: _margins,
+            lineHeight: _lineHeight,
+            textDirection: _direction,
+          );
+          _stripPaint[key] = content == null
+              ? StripPaint.genericSkeleton
+              : StripPaint.exactSkeleton;
+          if (content != null) _learnLineHeight(content);
         } on Object {
           // Uma faixa que falha fica com o fundo.
+        }
+      }
+      if (cursor < bottom) gaps.add((cursor, bottom));
+      if (extent - covered > 0.5) {
+        _uncoveredPaint = StripPaint.background;
+        if (_showPlaceholders) {
+          try {
+            for (final (from, to) in gaps) {
+              _paintGap(context.canvas, offset, from, to, theme);
+            }
+            _uncoveredPaint = StripPaint.genericSkeleton;
+          } on Object {
+            // O vão que falha fica com o fundo.
+          }
         }
       }
     }
     // As faixas que saíram da tela soltam a camada.
     for (final key in [..._layers.keys]) {
       if (!used.contains(key)) _layers.remove(key)!.dispose();
+    }
+  }
+
+  /// A altura da 1ª linha de [content] passa a ser a do esqueleto
+  /// genérico.
+  void _learnLineHeight(PageContent content) {
+    try {
+      final h = bodyLineHeightOf(content);
+      if (h != null) _lineHeight = h;
+    } on Object {
+      // Fica a anterior.
+    }
+  }
+
+  /// O esqueleto genérico no vão sem faixa `[from, to)` (deslocamentos de
+  /// rolagem): as barras ficam presas ao conteúdo (a grade dos grupos de
+  /// barras parte do início da rolagem), não à tela, e o vão as recorta.
+  void _paintGap(
+    Canvas canvas,
+    Offset offset,
+    double from,
+    double to,
+    PagePaintContext theme,
+  ) {
+    if (to - from <= 0.5) return;
+    final group = _lineHeight * kSkeletonGroup;
+    final start = group > 0 && group.isFinite
+        ? (from / group).floorToDouble() * group
+        : from;
+    final width = constraints.crossAxisExtent;
+    final clip = Rect.fromLTRB(
+      offset.dx,
+      offset.dy + from - _scrollOffset,
+      offset.dx + width,
+      offset.dy + to - _scrollOffset,
+    );
+    canvas
+      ..save()
+      ..clipRect(clip);
+    try {
+      paintStripSkeleton(
+        canvas,
+        Rect.fromLTRB(
+          offset.dx,
+          offset.dy + start - _scrollOffset,
+          offset.dx + width,
+          clip.bottom,
+        ),
+        null,
+        theme: theme,
+        margins: PageInsets(left: _margins.left, right: _margins.right),
+        lineHeight: _lineHeight,
+        textDirection: _direction,
+      );
+    } finally {
+      canvas.restore();
     }
   }
 
@@ -804,7 +1032,10 @@ final class _RenderScrollAccessibility extends RenderProxyBox {
 /// a não achar (ou voltam a achar) o conteúdo da faixa.
 @visibleForTesting
 void debugHideStripContent(State<GalleyScrollView> state, bool hide) {
-  (state as _GalleyScrollViewState)._debugHideContent = hide;
+  (state as _GalleyScrollViewState)
+    .._debugHideContent = hide
+    // O conteúdo da tela muda: o próximo aviso da loja refaz o layout.
+    .._shown = const [];
 }
 
 /// Testes: a loja avisou que um snapshot ficou pronto.
@@ -828,10 +1059,19 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
     required this.takeJump,
     required this.language,
     required this.links,
+    required this.insets,
+    required this.contentOf,
+    required this.margins,
+    required this.textDirection,
+    required this.showPlaceholders,
   });
 
   final ScrollStrips? strips;
   final PageSnapshot? Function(PageKey key) snapshotOf;
+  final PageContent? Function(PageKey key) contentOf;
+  final PageInsets margins;
+  final TextDirection textDirection;
+  final bool showPlaceholders;
   final PagePictureCache? pictures;
   final DecodedImageCache? images;
   final PagePaintContext paint;
@@ -841,6 +1081,7 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
   final double? Function() takeJump;
   final String? language;
   final PageLinkSemantics? links;
+  final ScrollInsets insets;
 
   @override
   RenderGalleyScrollSliver createRenderObject(BuildContext context) =>
@@ -855,9 +1096,14 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
           devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
           onLayout: onLayout,
           takeJump: takeJump,
+          insets: insets,
+          contentOf: contentOf,
+          margins: margins,
+          direction: textDirection,
         )
         ..language = language
-        ..links = links;
+        ..links = links
+        ..showPlaceholders = showPlaceholders;
 
   @override
   void updateRenderObject(
@@ -876,7 +1122,12 @@ class _GalleyScrollSliver extends LeafRenderObjectWidget {
       ..onLayout = onLayout
       ..takeJump = takeJump
       ..language = language
-      ..links = links;
+      ..links = links
+      ..insets = insets
+      ..contentOf = contentOf
+      ..margins = margins
+      ..textDirection = textDirection
+      ..showPlaceholders = showPlaceholders;
   }
 }
 
@@ -892,6 +1143,7 @@ class GalleyScrollView extends StatefulWidget {
     this.overlays = const [],
     this.onTap,
     this.selection,
+    this.showTextPlaceholders = true,
   });
 
   /// O controller do livro.
@@ -906,6 +1158,10 @@ class GalleyScrollView extends StatefulWidget {
 
   /// Toque na vista, na posição local (o app decide barras e menus).
   final ValueChanged<Offset>? onTap;
+
+  /// O esqueleto das linhas onde falta tinta
+  /// (`GalleyReader.showTextPlaceholders`): trocar só repinta.
+  final bool showTextPlaceholders;
 
   @override
   State<GalleyScrollView> createState() => _GalleyScrollViewState();
@@ -973,6 +1229,15 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// A pausa acabou com a alça da seleção segura: o repouso sai ao soltar.
   bool _settleHeld = false;
 
+  /// A velocidade do arraste pelos quadros (a `DragScrollActivity`
+  /// informa 0).
+  final ScrollVelocity _dragVelocity = ScrollVelocity();
+
+  /// Arraste sem quadro novo (o dedo parado): a velocidade não envelhece
+  /// sem amostra, então depois de [kDragVelocityWindow] sem relatório ela
+  /// é zerada e sai um relatório (a janela volta ao repouso).
+  Timer? _dragStillTimer;
+
   /// O último topo e as faixas informados à sessão.
   DocumentPosition? _reported;
   List<PageKey> _reportedKeys = const [];
@@ -981,6 +1246,10 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   /// Testes: o salto e o topo não acham o conteúdo da faixa (como um
   /// capítulo que voltou do cache sem página pronta).
   bool _debugHideContent = false;
+
+  /// A área segura do `MediaQuery` (lida a cada build): o recuo de cima e o
+  /// de baixo da área, cobertos pelo sistema.
+  ScrollInsets _insets = ScrollInsets.zero;
 
   /// A posição de rolagem do `Scrollable` (a que os gestos de seleção
   /// receberam).
@@ -1045,6 +1314,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _strips = null;
     _jump = _program = _accessibility = _scrolling = _userMoved = false;
     _cancelSettle();
+    _resetVelocity();
     _lastOrigin = PageChangeOrigin.program;
     _reported = null;
     _reportedKeys = const [];
@@ -1056,6 +1326,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (identical(session, _session)) return;
     _unbind();
     _session = session;
+    session?.scrollInsets = _insets;
     final pages = _engine.pages;
     if (session != null && pages != null) {
       _pagesSub = pages.changes.listen((_) => _onPages());
@@ -1073,9 +1344,33 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   void _onPages() {
     _sync();
-    // Um snapshot ficou pronto: repinta e refaz o topo (o conteúdo da
-    // faixa do topo pode ter chegado agora).
-    _render?.markNeedsLayout();
+    // Um snapshot da tela mudou: repinta e refaz o topo (o conteúdo da
+    // faixa do topo pode ter chegado agora). Uma faixa fora da tela (a
+    // janela, as ±1 montadas no fundo com o leitor parado) não pede
+    // quadro: só entra no layout de quando aparecer.
+    final render = _render;
+    if (render == null) return;
+    if (_jump || _shownChanged(render)) render.markNeedsLayout();
+  }
+
+  /// Os snapshots das faixas pintadas no último layout (a área inteira,
+  /// inclusive sob a barra de status, #90).
+  List<(PageKey, PageSnapshot?)> _shown = const [];
+
+  void _recordShown(RenderGalleyScrollSliver render) {
+    final pages = _engine.pages;
+    _shown = [for (final k in render.visibleStrips) (k, pages?.snapshotOf(k))];
+  }
+
+  /// Alguma faixa pintada ganhou ou trocou de snapshot desde o último
+  /// layout (sem faixa pintada, como só capítulos estimados na tela: sim).
+  bool _shownChanged(RenderGalleyScrollSliver render) {
+    if (_shown.isEmpty || render.visibleStrips.isEmpty) return true;
+    final pages = _engine.pages;
+    for (final (k, snapshot) in _shown) {
+      if (!identical(pages?.snapshotOf(k), snapshot)) return true;
+    }
+    return false;
   }
 
   /// Lê a extensão do paginador para o modelo da geração atual e percebe
@@ -1146,13 +1441,16 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _jump = true;
       _reported = session.anchor;
       _reportedKeys = const [];
+      // O salto não é arraste: a velocidade medida até aqui não vale mais.
+      _resetVelocity();
       changed = true;
     }
     if (changed) _render?.markNeedsLayout();
   }
 
-  /// O deslocamento do salto pedido (a linha da âncora no topo), ou
-  /// `null` sem salto (ou sem a página da âncora ainda).
+  /// O deslocamento do salto pedido (a linha da âncora no topo da área
+  /// descoberta, [scrollLanding]), ou `null` sem salto (ou sem a página da
+  /// âncora ainda).
   double? _takeJump() {
     if (!_jump) return null;
     final session = _session;
@@ -1171,11 +1469,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _jump = false;
     _program = true;
     final top = strips.topOf(key);
+    final insets = _insets.within(strips.stripHeight);
     // Antes de todo o conteúdo da faixa (o começo da seção, um elemento no
     // vão entre duas faixas): o topo dela, com a margem de cima.
-    if (_leads(content, key, session.anchor)) return top;
+    if (_leads(content, key, session.anchor)) {
+      return scrollLanding(top, insets);
+    }
     final line = _lineTop(content, session.anchor);
-    return line == null ? top : top + line;
+    return scrollLanding(line == null ? top : top + line, insets);
   }
 
   /// [p] vem antes de todo o conteúdo de [page] (a faixa [key]) e é dela —
@@ -1249,7 +1550,14 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
 
   PageSnapshot? _snapshotOf(PageKey key) => _engine.pages?.snapshotOf(key);
 
+  /// O conteúdo de [key] para o esqueleto exato: o do slot montado ou o
+  /// pronto no paginador (lido no `paint`, nunca guardado).
+  PageContent? _contentOf(PageKey key) =>
+      _debugHideContent ? null : _engine.pages?.contentOf(key) ?? _pageOf(key);
+
   void _onLayout() {
+    final render = _render;
+    if (render != null) _recordShown(render);
     if (_reportScheduled) return;
     _reportScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -1258,8 +1566,138 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     });
   }
 
-  /// Informa à sessão o topo visível e as faixas visíveis (fora do
-  /// layout: a sessão notifica o controller).
+  /// A atividade da rolagem agora (arraste, arremesso, animação, parada).
+  ScrollActivity? get _activity {
+    final position = _position;
+    if (position == null || !position.hasPixels) return null;
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    return position.activity;
+  }
+
+  /// A janela pela velocidade da rolagem agora (positiva para baixo): a
+  /// da atividade fora do arraste; no arraste, a média dos últimos quadros,
+  /// com a amostra deste (o deslocamento do último layout).
+  ({ScrollWindow window, double velocity}) _windowNow(
+    RenderGalleyScrollSliver render,
+    ScrollStrips strips,
+  ) {
+    final activity = _activity;
+    if (activity is! DragScrollActivity) {
+      _resetVelocity();
+      final velocity = activity?.velocity ?? 0;
+      return (
+        window: scrollWindowFor(velocity, stripHeight: strips.stripHeight),
+        velocity: velocity,
+      );
+    }
+    _dragVelocity.add(
+      SchedulerBinding.instance.currentFrameTimeStamp,
+      render.layoutScrollOffset,
+    );
+    final velocity = _dragVelocity.pxPerSecond;
+    final window = scrollWindowFor(velocity, stripHeight: strips.stripHeight);
+    _dragStillTimer?.cancel();
+    // Só em movimento: parado, o relatório do dedo parado não arma outro
+    // (senão um quadro a cada intervalo com o dedo pousado).
+    _dragStillTimer = window == kRestingWindow
+        ? null
+        : Timer(kDragVelocityWindow, _onDragStill);
+    // Parado (o dedo pousado): velocidade 0, como a janela.
+    return (
+      window: window,
+      velocity: window == kRestingWindow ? 0.0 : velocity,
+    );
+  }
+
+  /// Pede à sessão os capítulos ainda não postos perto da vista
+  /// ([chapterDemandsInView]): o topo em [offset] (a área pintada inteira,
+  /// #90) e a velocidade [velocity]; o prazo da janela é o da 1ª faixa
+  /// dela sem snapshot no sentido do movimento.
+  void _demandChapters(
+    ReaderSession session,
+    RenderGalleyScrollSliver render,
+    ScrollStrips strips,
+    BookPaginator paginator,
+    double offset,
+    double velocity,
+  ) {
+    final model = strips.model;
+    final extent = render.viewportExtent;
+    final count = math.min(model.chapterCount, paginator.chapterCount);
+    if (count <= 0 || extent <= 0) return;
+    final first = model.locate(offset).spine;
+    final last = math.max(
+      first,
+      model.locate(math.max(offset, offset + extent - 1e-6)).spine,
+    );
+    session.demandChapters(
+      chapterDemandsInView(
+        top: offset,
+        viewportExtent: extent,
+        velocity: velocity,
+        firstSpine: first,
+        lastSpine: math.min(last, count - 1),
+        startOf: model.offsetOf,
+        endOf: (c) => model.offsetOf(c) + model.extentOf(c),
+        chapterCount: count,
+        laidOut: paginator.index.isComplete,
+        windowDeadline: _windowDeadline(
+          session,
+          strips,
+          offset,
+          extent,
+          velocity,
+        ),
+      ),
+    );
+  }
+
+  /// Os segundos até a 1ª faixa da janela sem snapshot entrar na tela no
+  /// sentido de [velocity]; `null` com a janela pronta (ou parado).
+  double? _windowDeadline(
+    ReaderSession session,
+    ScrollStrips strips,
+    double offset,
+    double extent,
+    double velocity,
+  ) {
+    final speed = velocity.abs();
+    if (!speed.isFinite || speed < 1) return null;
+    double? best;
+    for (final k in session.scrollWindowPages) {
+      if (k.generation != strips.generation || _snapshotOf(k) != null) {
+        continue;
+      }
+      final top = strips.topOf(k);
+      final d = velocity > 0
+          ? top - (offset + extent)
+          : offset - (top + strips.heightOf(k));
+      // Atrás do movimento: não entra na tela.
+      if (d < -strips.heightOf(k)) continue;
+      final t = math.max(0.0, d) / speed;
+      if (best == null || t < best) best = t;
+    }
+    return best;
+  }
+
+  /// O dedo ficou parado no arraste (sem quadro novo): zera a velocidade e
+  /// informa a janela de repouso no próximo quadro.
+  void _onDragStill() {
+    _dragStillTimer = null;
+    if (!mounted || _activity is! DragScrollActivity) return;
+    _dragVelocity.reset();
+    _onLayout();
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _resetVelocity() {
+    _dragVelocity.reset();
+    _dragStillTimer?.cancel();
+    _dragStillTimer = null;
+  }
+
+  /// Informa à sessão o topo visível, as faixas visíveis e a janela pela
+  /// velocidade (fora do layout: a sessão notifica o controller).
   void _report() {
     final session = _session;
     final strips = _strips;
@@ -1285,6 +1723,7 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (render.viewportExtent <= 0) return;
     if (session.state.status is! ReaderReady) return;
     final offset = render.layoutScrollOffset;
+    final (:window, :velocity) = _windowNow(render, strips);
     // Enquanto a linha da âncora (o último topo informado ou a posição
     // pedida num salto) é a do topo, a posição fica nela, exata — senão
     // cada salto (abertura, `goTo`, rotação) recuaria ao começo da linha.
@@ -1294,7 +1733,11 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       // Só capítulos ainda estimados na tela (rolagem mais rápida que o
       // layout): a sessão mira no topo e fica com a faixa pronta mais
       // perto.
-      final near = strips.nearest(strips.model.locate(offset).spine);
+      final near = strips.nearest(
+        strips.model
+            .locate(offset + _insets.within(strips.stripHeight).top)
+            .spine,
+      );
       if (near == null) return;
       keys = [near];
     }
@@ -1339,8 +1782,20 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       _reportedKeys = keys;
       _lastOrigin = origin;
       // `focusScroll` publica antes: o evento leva o progresso novo.
-      session.focusScroll(top, keys, origin: origin, moved: moved);
+      session.focusScroll(
+        top,
+        keys,
+        origin: origin,
+        moved: moved,
+        current: _currentStrip(render, strips),
+        window: window,
+      );
+    } else {
+      // Só a janela pode ter mudado (degrau de `N`, sentido, parada); a
+      // sessão ignora a igual.
+      session.updateScrollWindow(window);
     }
+    _demandChapters(session, render, strips, paginator, offset, velocity);
     if (!settled) return;
     // Sem o conteúdo da faixa do topo ainda, o topo é o início dela: o
     // repouso espera o relatório com a linha exata (o conteúdo chegando
@@ -1348,6 +1803,17 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     if (!exact) return;
     _settleDue = false;
     session.viewSettled();
+  }
+
+  /// A faixa do topo visível: a primeira que passa do recuo de cima da
+  /// área segura (as de cima dela ficam sob a barra de status, #88), ou
+  /// `null` sem faixa na tela.
+  PageKey? _currentStrip(RenderGalleyScrollSliver render, ScrollStrips strips) {
+    final inset = _insets.within(strips.stripHeight).top;
+    for (final (key, rect) in render.visibleRects) {
+      if (rect.bottom > inset) return key;
+    }
+    return null;
   }
 
   /// A pausa depois da última rolagem do usuário acabou: assenta, ou
@@ -1382,10 +1848,12 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     _settleDue = _settleHeld = false;
   }
 
-  /// A posição no topo visível (deslocamento [offset]): `positionAtPoint`
-  /// na faixa do topo — ou [keep], se a linha dele é a do topo (com [keep]
-  /// antes de todo o conteúdo da faixa, ver [_leads], também a margem de
-  /// cima: o salto pôs o topo da faixa no topo); num capítulo ainda
+  /// A posição no topo visível (deslocamento [offset]; abaixo do recuo de
+  /// cima da área segura, #88): `positionAtPoint` na faixa do topo — ou
+  /// [keep], se a linha dele é a do topo (com [keep] antes de todo o
+  /// conteúdo da faixa, ver [_leads], também a margem de cima: o salto pôs
+  /// o topo da faixa no topo; no começo do livro, também uma linha acima
+  /// do topo, sob o recuo: a rolagem não a desce mais); num capítulo ainda
   /// estimado, o início dele. `exact` é falso quando o topo
   /// é só o início do capítulo ou da faixa (sem o conteúdo dela).
   (DocumentPosition, bool exact) _topAt(
@@ -1394,7 +1862,8 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     DocumentPosition? keep,
   }) {
     final model = strips.model;
-    final loc = model.locate(offset);
+    final inset = _insets.within(strips.stripHeight).top;
+    final loc = model.locate(offset + inset);
     final count = strips.countOf(loc.spine);
     if (count == 0) return (DocumentPosition(loc.spine, 0, 0), false);
     final h = strips.stripHeight;
@@ -1415,6 +1884,13 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
       if (rects.any((r) => (lead || r.top <= y) && y < r.bottom)) {
         return (keep, true);
       }
+      // No começo do livro, a rolagem não desce a linha de [keep] para
+      // baixo do recuo (a margem de cima do livro é medida da borda): ela é
+      // o topo que o salto alcança, e a abertura sem lugar salvo fica em
+      // (0,0,0).
+      if (inset > 0 && offset <= 0 && rects.any((r) => r.top < y)) {
+        return (keep, true);
+      }
     }
     final hit = positionAtPoint(content, content.clip.left + 1, y);
     return (hit ?? paginator.positionOf(global), true);
@@ -1423,6 +1899,17 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
   @override
   Widget build(BuildContext context) {
     final engine = _engine;
+    // A área segura que sobrou para o leitor (#88). O `padding`, não o
+    // `viewPadding`: é o que o pai ainda não tratou (`SafeArea`,
+    // `MediaQuery.removePadding` e o `Scaffold` o zeram), e com o teclado
+    // aberto o pé já não é da barra de navegação. O `viewInsets` (o
+    // teclado) fica de fora: o leitor não reflui com ele.
+    final padding = MediaQuery.paddingOf(context);
+    final insets = ScrollInsets(top: padding.top, bottom: padding.bottom);
+    if (insets != _insets) {
+      _insets = insets;
+      _session?.scrollInsets = insets;
+    }
     return NotificationListener<ScrollMetricsNotification>(
       // A extensão mudou sem rolar (capítulo paginado, estimativa): as
       // ações e a extensão do nó de rolagem mudam.
@@ -1550,6 +2037,13 @@ class _GalleyScrollViewState extends State<GalleyScrollView> {
     takeJump: _takeJump,
     language: engine.bookLanguage,
     links: engine.session?.linkSemantics,
+    insets: _insets,
+    contentOf: _contentOf,
+    margins: engine.paginator?.config.margins ?? const PageInsets(),
+    textDirection: engine.direction == PageProgressionDirection.rtl
+        ? TextDirection.rtl
+        : TextDirection.ltr,
+    showPlaceholders: widget.showTextPlaceholders,
   );
 
   /// Ação de rolar da semântica: 80% da altura para a frente ou para trás

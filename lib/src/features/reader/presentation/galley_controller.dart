@@ -88,6 +88,7 @@ final class _Deps {
     this.hyphenators,
     this.fontLoader,
     this.fontCache,
+    this.imageCacheMaxBytes,
   });
 
   final TextMeasurer? measurer;
@@ -98,6 +99,7 @@ final class _Deps {
   final HyphenatorPool? hyphenators;
   final FontLoader? fontLoader;
   final FontLoadCache? fontCache;
+  final int? imageCacheMaxBytes;
 }
 
 /// O livro aberto e o motor montado sobre ele.
@@ -539,6 +541,7 @@ class GalleyController extends ChangeNotifier
       decoder: _imageDecoder,
       mediaTypeOf: (path) => book.manifestItemByPath(path)?.mediaType,
       sink: _sink,
+      maxBytes: _deps.imageCacheMaxBytes ?? kImageCacheMaxBytes,
     );
     ChapterProvider provider() => chapterProviderOver(
       source,
@@ -692,6 +695,7 @@ class GalleyController extends ChangeNotifier
         direction: book.spine.direction,
         bookLanguage: book.metadata.language,
         paginator: paginator,
+        scheduler: scheduler,
         layoutChanges: scheduler.changes,
       ),
     );
@@ -1789,6 +1793,7 @@ GalleyController debugGalleyController({
   HyphenatorPool? hyphenators,
   FontLoader? fontLoader,
   FontLoadCache? fontCache,
+  int? imageCacheMaxBytes,
 }) => GalleyController._(
   layout: layout,
   preferences: preferences,
@@ -1803,6 +1808,7 @@ GalleyController debugGalleyController({
     hyphenators: hyphenators,
     fontLoader: fontLoader,
     fontCache: fontCache,
+    imageCacheMaxBytes: imageCacheMaxBytes,
   ),
 );
 

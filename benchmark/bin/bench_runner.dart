@@ -72,13 +72,20 @@ Future<void> main(List<String> args) async {
       negatable: false,
       help: 'Imprime ns=<tempo das iterações 2..n> (exige --iterations ≥ 2).',
     )
-    ..addOption('iterations', defaultsTo: '1', help: 'Número de ciclos.');
+    ..addOption('iterations', defaultsTo: '1', help: 'Número de ciclos.')
+    // Só para o experimento de controle do modo `instructions` (ver
+    // `runBench`).
+    ..addOption('heap-ballast', defaultsTo: '0', hide: true)
+    ..addFlag('settle-heap', defaultsTo: true, hide: true);
   final ArgResults parsed;
   final int iterations;
+  final int ballast;
   try {
     parsed = parser.parse(args);
     iterations = int.parse(parsed.option('iterations')!);
     if (iterations < 1) throw const FormatException('iterations < 1');
+    ballast = int.parse(parsed.option('heap-ballast')!);
+    if (ballast < 0) throw const FormatException('heap-ballast < 0');
     if (parsed.flag('timing') && iterations < 2) {
       throw const FormatException('--timing exige --iterations ≥ 2');
     }
@@ -185,6 +192,9 @@ Future<void> main(List<String> args) async {
     stdoutSink: stdout,
     stderrSink: stderr,
     timing: parsed.flag('timing'),
+    settle:
+        parsed.flag('settle-heap') && settleHeapApplies(Platform.environment),
+    ballast: ballast,
   );
   await _exit(code);
 }

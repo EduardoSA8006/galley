@@ -4,6 +4,8 @@ import 'package:galley/src/features/style/data/property_parser.dart';
 import 'package:galley/src/features/style/domain/css_value.dart';
 import 'package:galley/src/features/style/domain/properties.dart';
 
+import '../../../support/time_guard.dart';
+
 /// Tokens do valor como o parser de declarações entrega (aparado).
 List<CssToken> tokens(String v) {
   final t = tokenizeCss(v);
@@ -799,13 +801,21 @@ void main() {
       }
     });
 
-    test('calc profundo e longo é rápido e não estoura a pilha', () {
-      final deep = 'calc(${'(' * 200000}1px${')' * 200000})';
-      final long = 'calc(${List.filled(100000, '1px').join(' + ')})';
-      final sw = Stopwatch()..start();
-      invalid('width', deep);
-      expect(single('width', long), const CssLengthSpec(px: 100000));
-      expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+    test('calc profundo e longo em tempo linear e sem estourar a pilha', () {
+      String deep(int n) => 'calc(${'(' * n}1px${')' * n})';
+      String long(int n) => 'calc(${List.filled(n, '1px').join(' + ')})';
+      final inputs = {
+        for (final n in const [12500, 100000]) n: (deep(2 * n), long(n)),
+      };
+      expectScalesLinearly(
+        (n) {
+          final (d, l) = inputs[n]!;
+          invalid('width', d);
+          expect(single('width', l), CssLengthSpec(px: n.toDouble()));
+        },
+        small: 12500,
+        big: 100000,
+      );
     });
   });
 }
