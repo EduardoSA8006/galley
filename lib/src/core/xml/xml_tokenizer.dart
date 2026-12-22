@@ -367,7 +367,7 @@ final class XmlTokenizer {
     final c = source.codeUnitAt(i);
     if (c == 0x3E) return ~(i + 1);
     if (c != 0x22 && c != 0x27) return i + 1;
-    final close = (c == 0x22 ? _doubleQuote : _singleQuote).nextIndexed(i + 1);
+    final close = (c == 0x22 ? _doubleQuote : _singleQuote).next(i + 1);
     return close < 0 ? i + 1 : close + 1;
   }
 
@@ -453,20 +453,22 @@ final class _Search {
 
   /// A primeira ocorrência a partir de [from], ou −1.
   ///
-  /// Para as buscas fora do subconjunto do doctype, em que só a que não acha
-  /// precisa ser lembrada:
+  /// Para as buscas em que só a que não acha precisa ser lembrada, que são
+  /// todas menos as de `-->` e `?>` no subconjunto do doctype:
   ///
   /// - o que acha o fim de um comentário, CDATA ou instrução consome o trecho;
   /// - um valor é examinado por no máximo três tags. Fora de aspas, entre
   ///   duplas e entre simples são os três estados possíveis de uma tag em
   ///   leitura, cada aspa os permuta, e um `<` fora de aspas encerra a tag:
   ///   duas tags que passam pelo mesmo ponto estão em estados diferentes;
+  /// - numa declaração do subconjunto, cada aspa é examinada uma vez só (ver
+  ///   [XmlTokenizer._memoized]), e a busca de uma acaba na seguinte igual;
   /// - a busca de aspa que não acha partiu da última do texto, que é uma só.
   int next(int from) => from >= _absentFrom ? -1 : _indexOf(from);
 
-  /// O mesmo, em tempo O(log n) mais uma varredura só do texto, para o
-  /// subconjunto do doctype: na retomada, as posições voltam atrás e repetem
-  /// buscas longas que acham.
+  /// O mesmo, em tempo O(log n) mais uma varredura só do texto, para `-->` e
+  /// `?>` no subconjunto do doctype: na retomada, as posições voltam atrás e
+  /// repetem buscas longas que acham.
   int nextIndexed(int from) {
     while (_scanned >= 0 && (_found.isEmpty || _found.last < from)) {
       final at = _indexOf(_scanned);

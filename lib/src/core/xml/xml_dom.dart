@@ -1,6 +1,9 @@
 import 'dart:collection';
 
+import 'package:meta/meta.dart';
+
 import 'linear_html5_entities.dart';
+import 'xml_scope.dart';
 
 /// Árvore mínima de um XML, com os nomes e as peculiaridades do `package:xml`
 /// 6.6.1, só com o que os parsers do pacote usam.
@@ -31,11 +34,13 @@ sealed class XmlNode {
   /// Os filhos, na ordem. Só para leitura: quem inclui é o [append].
   List<XmlNode> get children => const [];
 
+  List<XmlNode> get _children => const [];
+
   /// O conteúdo de texto, CDATA, comentário e instrução; nulo nos outros.
   String? get value => null;
 
   /// Os filhos que são elementos.
-  Iterable<XmlElement> get childElements => children.whereType();
+  Iterable<XmlElement> get childElements => _children.whereType();
 
   /// Os elementos abaixo deste nó, na ordem do documento.
   Iterable<XmlElement> get descendantElements => _Descendants(this).whereType();
@@ -58,7 +63,7 @@ sealed class XmlNode {
   String get innerXml {
     final out = StringBuffer();
     // Nós a escrever e, já prontos, os fechamentos dos elementos abertos.
-    final pending = <Object>[...children.reversed];
+    final pending = <Object>[..._children.reversed];
     while (pending.isNotEmpty) {
       switch (pending.removeLast()) {
         case final String endTag:
@@ -66,20 +71,20 @@ sealed class XmlNode {
         case final XmlElement e:
           final name = e.name.qualified;
           out.write('<$name');
-          for (final a in e.attributes) {
+          for (final a in e._attributes) {
             out
               ..write(' ${a.name.qualified}=')
               ..write(
                 encodeXmlAttribute(a.value, singleQuoted: a.singleQuoted),
               );
           }
-          if (e.children.isEmpty && e.selfClosing) {
+          if (e._children.isEmpty && e.selfClosing) {
             out.write('/>');
           } else {
             out.write('>');
             pending
               ..add('</$name>')
-              ..addAll(e.children.reversed);
+              ..addAll(e._children.reversed);
           }
         case XmlText(:final value):
           out.write(encodeXmlText(value));
@@ -102,16 +107,23 @@ sealed class XmlNode {
 /// Nó com filhos.
 sealed class _XmlParent extends XmlNode {
   @override
-  List<XmlNode> children = const [];
+  List<XmlNode> _children = const [];
+
+  /// A visão de leitura de [_children], criada no primeiro acesso.
+  List<XmlNode>? _view;
+
+  @override
+  List<XmlNode> get children =>
+      _children.isEmpty ? const [] : _view ??= UnmodifiableListView(_children);
 
   @override
   void append(XmlNode child) {
     assert(child is! XmlDocument && child._parent == null);
     child._parent = this;
-    if (children.isEmpty) {
-      children = [child];
+    if (_children.isEmpty) {
+      _children = [child];
     } else {
-      children.add(child);
+      _children.add(child);
     }
   }
 }
@@ -130,25 +142,70 @@ final class XmlElement extends _XmlParent {
     this.name, {
     Iterable<XmlAttribute> attributes = const [],
     this.selfClosing = true,
-  }) : attributes = List.of(attributes, growable: false) {
+  }) : _attributes = List.of(attributes, growable: false) {
     name._attach(this);
-    for (final a in this.attributes) {
+    for (final a in _attributes) {
       a.name._attach(this);
+      if (a.name._isDeclaration) _declares = true;
     }
+  }
+
+  /// Se algum atributo declara um namespace.
+  bool _declares = false;
+
+  /// Os namespaces que valem aqui. Um elemento sem pai só tem os dele; ao
+  /// entrar noutro ([append]), passa a ter também os de cima.
+  XmlScope get _scope => _resolvedScope ??= _scopeIn(XmlScope.empty);
+  XmlScope? _resolvedScope;
+
+  XmlScope _scopeIn(XmlScope outer) {
+    if (!_declares) return outer;
+    var scope = outer;
+    // De trás para a frente: do atributo repetido vale o primeiro.
+    for (final a in _attributes.reversed) {
+      if (!a.name._isDeclaration) continue;
+      scope = a.name.prefix == null
+          ? scope.withDefault(a.value)
+          : scope.withPrefix(a.name.local, a.value);
+    }
+    return scope;
+  }
+
+  /// Passos gastos com os namespaces desta árvore, para os testes de tempo
+  /// linear.
+  @visibleForTesting
+  int get debugScopeSteps => _scope.debugSteps;
+
+  /// Inclui [child] depois dos outros filhos.
+  ///
+  /// Um elemento entra sem filhos e os recebe depois: os namespaces dele são
+  /// resolvidos aqui, e os dos filhos partem deles.
+  @override
+  void append(XmlNode child) {
+    if (child is XmlElement) {
+      assert(child._children.isEmpty, 'inclua o elemento antes dos filhos');
+      child._resolvedScope = child._scopeIn(_scope);
+    }
+    super.append(child);
   }
 
   /// O nome.
   final XmlName name;
 
   /// Os atributos, na ordem, repetidos incluídos.
-  final List<XmlAttribute> attributes;
+  List<XmlAttribute> get attributes => _attributes.isEmpty
+      ? const []
+      : _attributesView ??= UnmodifiableListView(_attributes);
+
+  final List<XmlAttribute> _attributes;
+  List<XmlAttribute>? _attributesView;
 
   /// Se o [innerXml] do pai o escreve como `<a/>` quando não tem filhos.
   bool selfClosing;
 
   /// O valor do primeiro atributo com o nome qualificado [qualified].
   String? getAttribute(String qualified) {
-    for (final a in attributes) {
+    for (final a in _attributes) {
       if (a.name.qualified == qualified) return a.value;
     }
     return null;
@@ -198,6 +255,14 @@ final class XmlName {
 
   XmlElement? _owner;
 
+  /// Se um atributo com este nome declara um namespace.
+  ///
+  /// O começo primeiro: quase nenhum atributo passa dele, e isto roda em
+  /// todos.
+  bool get _isDeclaration =>
+      qualified.startsWith('xmlns') &&
+      (prefix == null ? qualified == 'xmlns' : prefix == 'xmlns');
+
   void _attach(XmlElement owner) {
     assert(_owner == null, '$qualified já é de outro elemento');
     _owner = owner;
@@ -206,14 +271,7 @@ final class XmlName {
   /// O namespace declarado no elemento ou acima dele, como no `package:xml`:
   /// atributo sem prefixo também herda o namespace padrão (a norma diz que
   /// não), e `xml:` sem declaração dá nulo.
-  String? get namespaceUri {
-    final declaration = prefix == null ? 'xmlns' : 'xmlns:$prefix';
-    for (var e = _owner; e != null; e = e.parentElement) {
-      final uri = e.getAttribute(declaration);
-      if (uri != null) return uri;
-    }
-    return null;
-  }
+  String? get namespaceUri => _owner?._scope.lookup(prefix);
 }
 
 /// Texto, com as entidades decodificadas.
@@ -266,7 +324,8 @@ final class _Descendants extends IterableBase<XmlNode> {
 }
 
 final class _DescendantsIterator implements Iterator<XmlNode> {
-  _DescendantsIterator(XmlNode start) : _pending = [...start.children.reversed];
+  _DescendantsIterator(XmlNode start)
+    : _pending = [...start._children.reversed];
 
   final List<XmlNode> _pending;
 
@@ -277,7 +336,7 @@ final class _DescendantsIterator implements Iterator<XmlNode> {
   bool moveNext() {
     if (_pending.isEmpty) return false;
     current = _pending.removeLast();
-    final children = current.children;
+    final children = current._children;
     if (children.isNotEmpty) _pending.addAll(children.reversed);
     return true;
   }

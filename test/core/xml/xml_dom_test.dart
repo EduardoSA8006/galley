@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/core/xml/xml_dom.dart';
@@ -86,6 +87,141 @@ void main() {
     expect(child.innerText, '1 < 2&');
     expect(root.innerXml, "<p:b c='x&apos;&lt;'>1 &lt; 2<![CDATA[&]]></p:b>");
     expect(() => XmlText('x').append(XmlText('y')), throwsUnsupportedError);
+  });
+
+  test(
+    'children e attributes são só de leitura, sem visão nova por acesso',
+    () {
+      final root = parseXml('<a b="1"><c/></a>').rootElement;
+      final before = root.children;
+      expect(() => before.add(XmlText('x')), throwsUnsupportedError);
+      expect(() => before.clear(), throwsUnsupportedError);
+      expect(() => root.attributes.clear(), throwsUnsupportedError);
+      expect(root.children, same(before));
+      root.append(XmlText('x'));
+      expect(root.children, hasLength(2));
+      final empty = root.childElements.single;
+      expect(() => empty.children.add(XmlText('x')), throwsUnsupportedError);
+    },
+  );
+
+  group('namespaces iguais aos do package:xml:', () {
+    for (final (name, xml) in [
+      ('não declarado', '<a xmlns="u"><z:b z:c="1" d="2"/></a>'),
+      (
+        'redeclarado e de volta',
+        '<p:a xmlns:p="1"><p:b xmlns:p="2" p:x=""><p:c/></p:b><p:d/></p:a>',
+      ),
+      ('padrão vazio', '<a xmlns="u"><b xmlns="" c="1"><d/></b><e/></a>'),
+      ('prefixo vazio', '<p:a xmlns:p="u"><p:b xmlns:p=""><p:c/></p:b></p:a>'),
+      ('xml: e xmlns:', '<a xmlns="u" xml:lang="x" xmlns:p="v" p:q=""/>'),
+      ('xml: declarado', '<a xmlns:xml="w" xml:lang="x"><xml:b/></a>'),
+      ('xmlns: declarado', '<a xmlns:xmlns="w" xmlns:p="v"><xmlns:b/></a>'),
+      (
+        'declaração repetida: vale a primeira',
+        '<p:a xmlns:p="1" xmlns="2" xmlns:p="3" xmlns="4" q=""><b/></p:a>',
+      ),
+      (
+        'nomes malformados',
+        '<a xmlns:="1" xmlns::="2" xmlns:b:c="3" xmlnsx="4" :xmlns="5">'
+            '<b:c/><:d/><b/><xmlnsx:e/></a>',
+      ),
+      (
+        'muitos prefixos, declarados fora de ordem',
+        '<a>${[for (var i = 0; i < 64; i++) '<p${i * 37 % 64}:b xmlns:p${i * 37 % 64}="$i" xmlns:p${i * 11 % 64}="r$i">'].join()}'
+            '${[for (var i = 0; i < 70; i++) '<p$i:c/>'].join()}'
+            '${[for (var i = 63; i >= 0; i--) '</p${i * 37 % 64}:b><p$i:d/>'].join()}</a>',
+      ),
+    ]) {
+      test(name, () {
+        final outcome = galleyOutcome(xml);
+        expect(outcome.accepted, isTrue);
+        expect(outcome, packageOutcome(xml));
+      });
+    }
+
+    test('declarações sorteadas', () {
+      final random = Random(3);
+      for (var i = 0; i < 300; i++) {
+        final out = StringBuffer();
+        final open = <String>[];
+        String name() => ['', 'p:', 'q:', 'r:', 's:'][random.nextInt(5)];
+        for (var n = 0; n < 30; n++) {
+          if (n > 0 && open.length > 1 && random.nextInt(3) == 0) {
+            out.write('</${open.removeLast()}>');
+            continue;
+          }
+          open.add('${name()}e');
+          out.write('<${open.last}');
+          for (var k = random.nextInt(4); k > 0; k--) {
+            out.write(' xmlns${['', ':p', ':q', ':r'][random.nextInt(4)]}');
+            out.write('="${['', 'u$n', 'v$k'][random.nextInt(3)]}"');
+          }
+          out.write(' ${name()}x="">');
+        }
+        out.writeAll([for (final e in open.reversed) '</$e>']);
+        expect(galleyOutcome('$out'), packageOutcome('$out'), reason: '$out');
+      }
+    });
+  });
+
+  group('namespaceUri de todos os nomes em tempo linear:', () {
+    /// Passos da montagem dos escopos e da consulta de todo nome de [xml].
+    int steps(String xml) {
+      final root = parseXml(xml).rootElement;
+      for (final e in [root, ...root.descendantElements]) {
+        e.name.namespaceUri;
+        for (final a in e.attributes) {
+          a.name.namespaceUri;
+        }
+      }
+      return root.debugScopeSteps;
+    }
+
+    String nested(int n, String Function(int i) tag, {String root = ''}) =>
+        '<r xmlns="u"$root>${[for (var i = 0; i < n; i++) '<${tag(i)}>'].join()}'
+        '${[for (var i = n - 1; i >= 0; i--) '</${tag(i).split(' ').first}>'].join()}</r>';
+
+    for (final (name, build) in <(String, String Function(int))>[
+      ('aninhamento', (n) => nested(n, (i) => 'item a="1"')),
+      (
+        'aninhamento sem prefixo declarado',
+        (n) => nested(n, (i) => 'x:i x:a=""'),
+      ),
+      ('atributos repetidos', (n) => '<nav xmlns="u" ${'x:type="a" ' * n}/>'),
+      (
+        'declarações repetidas',
+        (n) => '<p:nav xmlns="u" ${'xmlns:p="a" ' * n}/>',
+      ),
+      (
+        'muitos xmlns:pN num elemento',
+        (n) =>
+            '<r xmlns="u" ${[for (var i = 0; i < n; i++) 'xmlns:p$i="v"'].join(' ')}>'
+            '${[for (var i = 0; i < n; i++) '<p$i:e/>'].join()}</r>',
+      ),
+      (
+        'um xmlns:pN por nível, cada nome com o do outro extremo',
+        (n) => nested(
+          n,
+          (i) => 'p${n - 1 - i}:e xmlns:p${i.toString().padLeft(6, '0')}=""',
+        ),
+      ),
+      (
+        'um xmlns:pN por nível, em ordem, nomes não declarados',
+        (n) =>
+            nested(n, (i) => 'z$i:e xmlns:p${i.toString().padLeft(6, '0')}=""'),
+      ),
+    ]) {
+      test(name, () {
+        final small = steps(build(500));
+        final big = steps(build(4000));
+        // 8 vezes o tamanho; o log n do índice soma menos de metade disso.
+        expect(small, greaterThanOrEqualTo(500));
+        expect(big, lessThan(12 * small), reason: '$small → $big');
+        // Até 3 nomes ou declarações por n, cada um com log2(4000) = 12.
+        expect(big, lessThan(4000 * 3 * 30), reason: '$small → $big');
+      });
+    }
   });
 
   test('dois leitores alternados não interferem um no outro', () {

@@ -33,13 +33,14 @@ XmlDocument parseXml(String source) {
         }
         final element = XmlElement(
           XmlName(tokens.name),
-          attributes: tokens.attributes.map(
-            (a) => XmlAttribute(
-              XmlName(a.name),
-              a.value,
-              singleQuoted: a.singleQuoted,
-            ),
-          ),
+          attributes: [
+            for (final a in tokens.attributes)
+              XmlAttribute(
+                XmlName(a.name),
+                a.value,
+                singleQuoted: a.singleQuoted,
+              ),
+          ],
         );
         add(element);
         if (!tokens.isSelfClosing) open = element;

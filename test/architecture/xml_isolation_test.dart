@@ -38,15 +38,25 @@ const _pendentes = {
   'lib/src/features/container/domain/metadata/description_text.dart',
 };
 
-/// Os imports proibidos de [source], o arquivo [path] de `core/xml`.
+/// Tudo o que `core/xml` pode importar, além dos arquivos dele.
+const _permitidos = {
+  'dart:collection',
+  'dart:typed_data',
+  'package:meta/meta.dart',
+};
+
+/// Os imports de [source], o arquivo [path] de `core/xml`, fora do permitido.
 List<String> _offenders(String path, String source) => [
   for (final uri in _uris(source))
-    if (uri.contains('features/') || (_isPackageXml(uri) && path != _entities))
+    if (!_permitidos.contains(uri) &&
+        // Um vizinho: só o nome do arquivo.
+        !RegExp(r'^\w+\.dart$').hasMatch(uri) &&
+        !(path == _entities && _isPackageXml(uri)))
       '$path -> $uri',
 ];
 
 void main() {
-  test('core/xml não importa features/, e o package:xml só nas entidades', () {
+  test('core/xml só importa o permitido, e o package:xml só nas entidades', () {
     final sources = _sources('lib/src/core/xml');
     expect(sources.keys, contains('lib/src/core/xml/xml_tokenizer.dart'));
     expect([
@@ -62,11 +72,19 @@ void main() {
       'package:galley/src/features/container/domain/x.dart',
       'package:xml/xml.dart',
       'package:xml/xml_events.dart',
+      'package:galley/galley.dart',
+      '../../../galley.dart',
+      'package:petitparser/petitparser.dart',
+      'package:flutter/foundation.dart',
+      'dart:io',
+      'dart:ui',
     ]) {
       expect(_offenders(path, "import '$uri';"), hasLength(1), reason: uri);
     }
     expect(_offenders(_entities, "import 'package:xml/xml.dart';"), isEmpty);
-    expect(_offenders(path, "import 'xml_grammar.dart';"), isEmpty);
+    for (final uri in [..._permitidos, 'xml_grammar.dart']) {
+      expect(_offenders(path, "import '$uri';"), isEmpty, reason: uri);
+    }
   });
 
   test('no container, o package:xml só nos parsers ainda não migrados', () {
