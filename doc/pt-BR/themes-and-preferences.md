@@ -118,4 +118,4 @@ controller.layout = controller.layout.copyWith(
 );
 ```
 
-As margens e o padding que o livro dá ao `body` (ou a qualquer bloco) somam com estas: com 20 px aqui e `body { margin: 0 5% }` no livro, o texto começa a 20 px mais 5% da área da página da borda. O texto fica dentro das duas; só uma tabela que não cabe avança sobre as margens do livro, até as definidas aqui. As margens de uma regra `@page` não somam: em cada lado vale a maior das duas, e a do livro conta no máximo 12,5% da página.
+As margens e o padding que o livro dá ao `body` (ou a qualquer bloco) somam com estas: com 20 px aqui e `body { margin: 0 5% }` no livro, o texto começa a 20 px mais 5% da área da página da borda. O texto fica dentro das duas; só uma tabela cujas palavras não cabem avança sobre as margens do livro, até as definidas aqui, e só onde não cobre nada (sem float, marcador de lista, borda ou fundo em volta). As margens de uma regra `@page` não somam: em cada lado vale a maior das duas, e a do livro conta no máximo 12,5% da página.

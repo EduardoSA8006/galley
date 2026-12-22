@@ -118,4 +118,4 @@ controller.layout = controller.layout.copyWith(
 );
 ```
 
-The margins and padding the book gives its `body` (or any block) add to these: with 20 px here and `body { margin: 0 5% }` in the book, the text starts 20 px plus 5% of the page area from the edge. Text stays inside both; only a table that does not fit extends over the margins of the book, up to the margins set here. The margins of an `@page` rule do not add: each side uses the larger of the two, and the book's counts for at most 12.5% of the page.
+The margins and padding the book gives its `body` (or any block) add to these: with 20 px here and `body { margin: 0 5% }` in the book, the text starts 20 px plus 5% of the page area from the edge. Text stays inside both; only a table whose words do not fit extends over the margins of the book, up to the margins set here, and only where it covers nothing (no float, list marker, border or background around it). The margins of an `@page` rule do not add: each side uses the larger of the two, and the book's counts for at most 12.5% of the page.

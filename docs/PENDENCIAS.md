@@ -606,12 +606,27 @@ Robustez (Task 17):
   natural da imagem: a que cabe na página avança sobre as margens do livro só
   por causa da imagem, que fora de tabela encolheria para a coluna. Os
   vizinhos não mudam (#109). Mudar isso muda a largura das colunas.
-- Tabela dentro de um float, de um `inline-block` ou `inline-table` não avança
-  sobre as margens do livro (#109): mais larga que a coluna, tem as colunas
-  reduzidas e pode partir palavras. A tabela que é ela mesma o float avança.
+- Uma tabela só avança sobre as margens do livro (#109) no fluxo principal e se
+  não cobre nada: a que é float ou `inline-table`, ou está num float, num
+  `inline-block`, ao lado de um float, num item de lista com marcador ou num
+  bloco com borda ou fundo, fica na coluna, com as colunas reduzidas, e pode
+  partir palavras. A de `table-layout: fixed` nunca avança: ela não olha o
+  conteúdo.
+- **Célula mais alta que a página com float ou tabela aninhada perde linhas**
+  (revisão da #109, defeito antigo): a célula simples é partida entre as
+  páginas, mas o float e a tabela de dentro contam como um item só, cortado no
+  pé. Com 120 palavras num float de 64 px e página de 200 px, faltam 109. O
+  resultado também muda com a fatia do paginador. Vira issue própria.
+- **Tabela sobre um float adiado no topo da página** (fuzz da #109, defeito
+  antigo): um float alto atravessa a página, o seguinte é adiado, e a tabela
+  do fluxo, cuja primeira linha também não coube, vai para o topo da mesma
+  página e o cobre. Só apareceu em fuzz. Quando retomar: refazer a faixa da
+  tabela depois do corte, em `_placeBlockFragment`.
+- Bloco com `width` ou recuos grandes dentro de um float estreito pode passar
+  da caixa do float: a coluna mínima de 4em vale para ele, e o texto de fora
+  contorna só a caixa. Só apareceu em fuzz, com margens e padding que somam
+  mais que a página.
 - Margem e padding horizontais do `html` são ignorados: ele não vira caixa.
-- `inline-block` com margem em `%` mede a largura encolhida de todos os
-  parágrafos com imagem dele num passo só, como já fazia com a natural.
 - `kMaxPageIndexBytesPerPage = 40` vem do livro de floats (o variado mede
   25 e tem teto próprio de 32).
 
