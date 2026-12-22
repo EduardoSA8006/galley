@@ -871,7 +871,7 @@ void main() {
         400,
         2,
       ),
-      ('float', 'table{float:left}', 21, 21, 40, 376, 2),
+      ('float: na coluna', 'table{float:left}', 21, 21, 40, 360, 4),
       ('com margem negativa', 'table{margin:0 -20px}', 24, 24, 16, 400, 2),
       ('width:100%', 'table{width:100%}', 21, 21, 40, 376, 2),
     ]) {
@@ -898,15 +898,206 @@ void main() {
       });
     }
 
-    test('tabela que avança desce de um float de fora do bloco dela', () {
-      final r = run(
-        '<p class="f">ff</p><div>${table(20, 20)}</div>',
+    // Avançar cobriria o vizinho ou atravessaria a moldura: a tabela fica
+    // no espaço dela, com as colunas reduzidas.
+    for (final (name, css, body, left, right) in [
+      (
+        'float, com texto depois do bloco dele',
+        'body{margin:0} div{margin:0 80px} table{float:left}',
+        '<div>${table(22, 22)}</div><p>${'cc ' * 40}</p>',
+        80.0,
+        320.0,
+      ),
+      (
+        'float de fora do bloco dela',
         'body{margin:0} .f{float:right;width:60px} '
             'div{margin:0 100px 0 40px}',
+        '<p class="f">ff</p><div>${table(20, 20)}</div>',
+        40.0,
+        300.0,
+      ),
+      (
+        'float ao lado do bloco de contexto próprio',
+        'body{margin:0} .f{float:left;width:100px} '
+            'div{overflow:hidden;width:200px}',
+        '<p class="f">${'ffff ' * 5}</p><div>${table(21, 21)}</div>',
+        100.0,
+        300.0,
+      ),
+      (
+        'marcador da lista',
+        'body{margin:0} ul{margin:0;padding:0 0 0 40px}',
+        '<ul><li>${table(24, 24)}</li></ul>',
+        40.0,
+        400.0,
+      ),
+      (
+        'borda da citação',
+        'body{margin:0} blockquote{margin:0 40px;padding-left:10px;'
+            'border-left:3px solid}',
+        '<blockquote>${table(22, 22)}</blockquote>',
+        53.0,
+        360.0,
+      ),
+      (
+        'fundo do bloco',
+        'div{background:#eee}',
+        '<div>${table(21, 21)}</div>',
+        40.0,
+        360.0,
+      ),
+      (
+        'as margens dela ainda cedem',
+        'div{background:#eee} table{margin:0 30px}',
+        '<div>${table(18, 18)}</div>',
+        40.0,
+        360.0,
+      ),
+    ]) {
+      test('tabela larga não avança: $name', () {
+        for (final (clock, budget, chunk) in [
+          (null, null, 6000),
+          (FakeClock(), 0, 200),
+        ]) {
+          final r = _layout(
+            body,
+            css:
+                'body{margin:0 40px} p{margin:0} td{padding:0} '
+                'table{border-spacing:0} $css',
+            clock: clock,
+            budget: budget,
+            chunkChars: chunk,
+          );
+          var cells = 0;
+          for (final item in r.items<TextLinesItem>()) {
+            final m = r.page.paragraphs[item.paragraph];
+            if (!RegExp(r'^[ab]+$').hasMatch(m.spec.text)) continue;
+            for (var l = 0; l < item.lineCount; l++) {
+              final line = m.lineAt(item.firstLine + l);
+              final x = item.dx + line.left;
+              expect(x, greaterThanOrEqualTo(left - 1e-6));
+              expect(x + line.width, lessThanOrEqualTo(right + 1e-6));
+              cells++;
+            }
+          }
+          expect(cells, greaterThanOrEqualTo(2));
+        }
+      });
+    }
+
+    test('o fundo do body, que é o da página, não segura a tabela', () {
+      final r = run(table(21, 21), 'body{background:#eee}');
+      expect(lines(r).last.$2, closeTo(376, 1e-6));
+    });
+
+    test('depois do fim do float a tabela avança', () {
+      final r = run(
+        '<p class="f">ff</p><p>c<br/>c</p>${table(21, 21)}',
+        '.f{float:right;width:60px}',
       );
-      final items = r.items<TextLinesItem>();
-      expect(lines(r).last.$2, greaterThan(340));
-      expect(items.last.dy, greaterThanOrEqualTo(19.2 - 1e-6));
+      expect(lines(r).last.$2, closeTo(376, 1e-6));
+    });
+
+    // A largura declarada não é conteúdo: cede antes de a tabela avançar ou
+    // de uma palavra se partir.
+    for (final (name, body) in [
+      (
+        'da tabela',
+        '<table style="width:380px"><tr><td>aa</td><td>bb</td></tr></table>',
+      ),
+      (
+        'da tabela, centralizada',
+        '<table style="width:380px;margin:0 auto"><tr><td>aa</td><td>bb</td>'
+            '</tr></table>',
+      ),
+      (
+        'das células',
+        '<table><tr><td style="width:190px">aa</td>'
+            '<td style="width:190px">bb</td></tr></table>',
+      ),
+      (
+        'de uma célula, com palavra grande na outra',
+        '<table><tr><td style="width:300px">aa</td>'
+            '<td>${'b' * 25}</td></tr></table>',
+      ),
+      (
+        'das colunas',
+        '<table><col style="width:190px"/><col style="width:190px"/>'
+            '<tr><td>aa</td><td>bb</td></tr></table>',
+      ),
+    ]) {
+      test('tabela com largura declarada maior que a coluna: $name', () {
+        final r = run(body, 'table{background:#eee}');
+        final box = r.items<BoxDecorationItem>().first.rect;
+        expect(box.left, closeTo(40, 1e-6));
+        expect(box.right, closeTo(360, 1e-6));
+        expect(lines(r), hasLength(2));
+      });
+    }
+
+    // A largura mínima do conteúdo é pedida ao abrir a caixa: medida em
+    // unidades, um parágrafo por vez.
+    final rows = '<tr><td>aaa bbb</td><td>ccc ddd</td></tr>' * 100;
+    final ps = '<p>aaa bbb ccc</p>' * 100;
+    for (final body in ['', 'body{margin:0} ']) {
+      for (final (name, html, css) in [
+        ('tabela com borda', '<table>$rows</table>', 'table{border:1px solid}'),
+        ('tabela com padding', '<table>$rows</table>', 'table{padding:4px}'),
+        ('div float', '<div>$ps</div><p>x</p>', 'div{float:left}'),
+        (
+          'overflow ao lado de float',
+          '<p class="f">x</p><div>$ps</div>',
+          '.f{float:left} div{overflow:hidden}',
+        ),
+        (
+          'inline-block',
+          '<section>x <div>$ps</div></section>',
+          'div{display:inline-block}',
+        ),
+        (
+          'inline-table com borda',
+          '<section>x <table>$rows</table></section>',
+          'table{display:inline-table;border:1px solid}',
+        ),
+      ]) {
+        test('largura mínima medida em unidades: $name, "$body"', () {
+          final m = CountingMeasurer();
+          final c = chapter(html, css: '$body$css');
+          final flow = FlowLayouter(
+            c.boxes(),
+            c.document,
+            c.styled,
+            LayoutContext(
+              measurer: m,
+              fonts: const FontContext(),
+              imageSizes: const {},
+              viewportWidth: 448,
+              viewportHeight: 624,
+              sink: CollectingDiagnosticSink(),
+            ),
+            spineIndex: 0,
+            contentWidth: kTestContentWidth,
+            fragmentainerHeight: kTestContentHeight,
+          );
+          var most = 0;
+          while (!flow.done) {
+            final before = m.calls;
+            flow.unit();
+            most = math.max(most, m.calls - before);
+          }
+          expect(most, lessThanOrEqualTo(3));
+        });
+      }
+    }
+
+    test('coluna estreita: o piso conta a fonte do título de dentro', () {
+      final r = run(
+        '<div><h1>${'b' * 7} ${'b' * 8}</h1><p>aa</p></div>',
+        'body{margin:0} div{margin:0 160px} h1{font-size:48px;margin:0}',
+      );
+      // 4em do título: 192 px, em que cada palavra cabe em duas linhas.
+      expect(r.items<TextLinesItem>().first.lineCount, lessThanOrEqualTo(4));
+      expect(lines(r).first.$2 - lines(r).first.$1, greaterThan(80));
     });
 
     test('tabela dentro de célula não avança sobre a célula vizinha', () {
