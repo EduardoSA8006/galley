@@ -2613,6 +2613,12 @@ renderizar não pode sentir nada:
   Apple Books documentam para tabela, e não disputa com a seleção de texto na
   célula. O app escolhe o gesto por alvo; desligado por padrão. O toque simples
   só espera o segundo toque em cima do alvo. Spec a escrever.
+  Pesquisa nos leitores (2026-12-22): em tabela, toque duplo no Kindle e no
+  Apple Books; em imagem não há gesto único (duplo no Kindle Previewer, no Kobo
+  e no Apple Books; longo no Kindle e-reader e no Moon+; simples no Thorium).
+  Para a spec: a vista abre por cima do livro, com zoom, arraste e botão de
+  fechar, e já legível; link na célula vence; conferir se algo no Flutter já usa
+  o toque duplo.
 - **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
   link): caminho do recurso, `alt`, retângulo na página e um
   `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
