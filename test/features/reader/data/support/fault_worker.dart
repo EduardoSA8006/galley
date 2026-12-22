@@ -26,6 +26,17 @@ final class FaultPlan {
   int _hangsWithoutChapter = 0;
   int _spawnFailures = 0;
 
+  /// Todo pedido que lê um destes caminhos (tamanhos de imagens, recurso ou
+  /// digest) derruba o worker.
+  final Set<String> killerPaths = {};
+
+  bool _kills(WorkerRequest request) => switch (request) {
+    ImageSizesRequest(:final paths) => paths.any(killerPaths.contains),
+    ResourceRequest(:final path) ||
+    DigestRequest(:final path) => killerPaths.contains(path),
+    _ => false,
+  };
+
   /// As preferências com que cada encarnação nasceu, em ordem.
   final List<ReaderPreferences> spawnPreferences = [];
 
@@ -160,7 +171,7 @@ final class _FaultChannel implements WorkerChannel {
   }) async {
     if (_dead || _closed) throw const WorkerDied();
     final spine = requestSpine(request);
-    if (crash || _plan._take(_plan._crashes, spine)) {
+    if (crash || _plan._kills(request) || _plan._take(_plan._crashes, spine)) {
       await null;
       _die(notify: true);
       throw const WorkerDied();

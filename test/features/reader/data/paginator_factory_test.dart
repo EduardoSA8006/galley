@@ -905,37 +905,92 @@ void main() {
       ]);
     });
 
-    test('recurso que sempre derruba o worker: uma repetição só no livro '
-        'inteiro; a falha fatal vai uma vez ao onFatal', () async {
-      final plan = FaultPlan();
-      final clock = ManualSupervisorClock();
-      final sink = CollectingDiagnosticSink();
-      final fatal = <WorkerFailedException>[];
-      final paginator = await faulty(
-        plan,
-        clock,
-        sink,
-        chapters: 6,
-        fatal: fatal,
-      );
-      plan.hangWithoutChapter();
+    /// Pagina até o fim, com o relógio manual andando.
+    Future<void> finish(BookPaginator p, ManualSupervisorClock clock) async {
       var done = false;
       unawaited(() async {
-        while (!paginator.complete) {
-          await paginator.step(target: const DocumentPosition(0, 0, 0));
+        while (!p.complete) {
+          await p.step(target: const DocumentPosition(0, 0, 0));
         }
         done = true;
       }());
       for (var i = 0; i < 40 && !done; i++) {
         await clock.advanceAsync(const Duration(seconds: 15));
       }
-      expect(done, isTrue, reason: 'nunca repete sem fim');
+      expect(done, isTrue, reason: 'a paginação terminou');
+    }
+
+    for (final (name, killer) in [
+      ('imagem', 'OEBPS/a.png'),
+      ('fonte', 'OEBPS/f.ttf'),
+    ]) {
+      for (final chapters in [4, 8]) {
+        test('$name que sempre derruba o worker, em $chapters capítulos: 2 '
+            'quedas no livro inteiro, também depois do reconfigure', () async {
+          final plan = FaultPlan()..killerPaths.add(killer);
+          final clock = ManualSupervisorClock();
+          final sink = CollectingDiagnosticSink();
+          final fatal = <WorkerFailedException>[];
+          final paginator = await faulty(
+            plan,
+            clock,
+            sink,
+            chapters: chapters,
+            fatal: fatal,
+          );
+          Future<void> check() async {
+            expect(fatal, isEmpty);
+            expect(plan.spawns, 3, reason: '2 quedas');
+            for (var c = 0; c < chapters; c++) {
+              expect(paginator.index.pageCountOf(c), greaterThan(0));
+              final n = paginator.index.firstPageOfChapter(c);
+              final page = await paginator.page(n);
+              expect(page.items.whereType<TextLinesItem>(), isNotEmpty);
+              // Controle: o recurso são não se perde junto.
+              expect(
+                page.items.whereType<ImageItem>(),
+                hasLength(name == 'fonte' ? 1 : 0),
+              );
+            }
+          }
+
+          await finish(paginator, clock);
+          await check();
+          await paginator.reconfigure(
+            config: const LayoutConfig(viewportWidth: 500, viewportHeight: 624),
+            keep: const DocumentPosition(0, 0, 0),
+          );
+          await finish(paginator, clock);
+          await check();
+          expect(
+            sink.diagnostics.where(
+              (d) => d.code == DiagnosticCodes.layoutFontUnusable,
+            ),
+            hasLength(name == 'fonte' ? 1 : 0),
+          );
+        });
+      }
+    }
+
+    test('todo pedido de recurso trava: cada fonte e imagem é perdida uma vez, '
+        'e o livro segue inteiro', () async {
+      final plan = FaultPlan();
+      final clock = ManualSupervisorClock();
+      final fatal = <WorkerFailedException>[];
+      final paginator = await faulty(
+        plan,
+        clock,
+        CollectingDiagnosticSink(),
+        chapters: 6,
+        fatal: fatal,
+      );
+      plan.hangWithoutChapter();
+      await finish(paginator, clock);
       expect(plan.spawns, kSessionDeathBudget + 1);
-      // Fontes do 0 (2 quedas) e imagens do 0, fontes do 1 (1 cada); a
-      // quinta queda, nas imagens do 1, é a fatal.
-      expect(paginator.index.pageCountOf(0), greaterThan(0));
-      expect(paginator.index.pageCountOf(1), 0);
-      expect(fatal, hasLength(1));
+      expect(fatal, isEmpty);
+      for (var c = 0; c < 6; c++) {
+        expect(paginator.index.pageCountOf(c), greaterThan(0));
+      }
     });
   });
 }
