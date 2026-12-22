@@ -4,6 +4,7 @@
 // hifenização normal não age (`hyphens: manual`, o inicial, como nos
 // títulos); sem padrões, o corte por caractere não deixa letra sozinha.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/src/features/layout/domain/page_geometry.dart';
 import 'package:galley/src/features/layout/domain/paint_items.dart';
 import 'package:galley/src/features/reading/domain/page_semantics.dart';
 
@@ -142,6 +143,25 @@ void main() {
       expect(lines.length, greaterThan(1));
       expect(lines.join(), '吾輩猫名前無日本語文字');
     });
+
+    // O hífen inserido não é texto do livro: um toque nele não pode valer a
+    // primeira letra da linha seguinte.
+    test(
+      'toque longo em qualquer ponto nunca seleciona uma letra só',
+      () async {
+        final page = (await _pages('Correntes Quebradas')).single;
+        final short = <String>{};
+        for (final span in page.positions) {
+          final y = span.rect.top + span.rect.height / 2;
+          for (var x = span.rect.left; x < span.rect.right; x += 1) {
+            final word = wordRangeAtPoint(page, x, y);
+            if (word == null) continue;
+            if (word.end.offset - word.start.offset < 2) short.add('$word');
+          }
+        }
+        expect(short, isEmpty);
+      },
+    );
 
     for (final lang in ['pt', '']) {
       test('leitor de tela lê a palavra inteira (lang="$lang")', () async {
