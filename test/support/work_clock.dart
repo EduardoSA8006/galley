@@ -11,8 +11,11 @@
 /// que trabalhe mais, peça tarde ou corte mal a fatia muda a contagem.
 ///
 /// O que ele **não** vê: custo de CPU fora do medidor e da fábrica de
-/// pintura (um laço quadrático no paginador, por exemplo). Isso fica para o
-/// caso de tempo real do harness de fluidez e para o benchmark.
+/// pintura (um laço quadrático no paginador, por exemplo). No harness de
+/// fluidez, quem o vê são os casos de tempo real: o de paginar, o que espera
+/// a 1ª faixa de um capítulo ainda não posto; o de montar, o do teto de 8 ms
+/// de uma fatia (nele o capítulo já está posto). Com folga larga nos dois:
+/// custos menores ficam para o benchmark.
 library;
 
 import 'dart:ui' as ui;
