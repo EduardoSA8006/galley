@@ -2608,6 +2608,11 @@ renderizar não pode sentir nada:
 - Nada é preparado à toa: bytes da imagem e vista da tabela só sob pedido
   (`load()`), nada retido antes.
 
+- **Gesto (usuário, 2026-12-22): toque duplo em imagem e tabela**, no lugar do
+  toque longo descrito abaixo (que vinha do ReadEra). É o gesto que Kindle e
+  Apple Books documentam para tabela, e não disputa com a seleção de texto na
+  célula. O app escolhe o gesto por alvo; desligado por padrão. O toque simples
+  só espera o segundo toque em cima do alvo. Spec a escrever.
 - **`ImageTapped`** (toque longo; toque simples só se a imagem não está num
   link): caminho do recurso, `alt`, retângulo na página e um
   `Future<Uint8List> load()` para os bytes (SVG incluso). Prioridade: dentro
