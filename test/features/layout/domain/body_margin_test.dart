@@ -3,7 +3,9 @@
 // #111: a 1ª página não pode esperar a medida do capítulo inteiro. Os testes
 // contam medições de texto e fatias do paginador no relógio falso, nunca tempo
 // de parede.
-// #109: o conteúdo largo de um bloco não pode tirar a margem dos outros.
+// #109: o conteúdo largo de um bloco não pode tirar a margem dos outros. O
+// texto fica sempre entre as margens (a palavra larga quebra); só a tabela
+// avança sobre elas.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:galley/src/features/layout/data/hyphenation/hyphenation_catalog.dart';
 import 'package:galley/src/features/layout/domain/book_paginator.dart';
@@ -110,6 +112,11 @@ void main() {
       ('body{padding:0 1em}', 'body{margin:0;padding:0 1em}', false),
       ('margem padrão do body', '', false),
       ('div com margem', 'body{margin:0} div{margin:0 1em}', true),
+      (
+        'body mais largo que a página',
+        'body{width:100%;margin:0;padding:0 5%}',
+        false,
+      ),
     ]) {
       for (final n in [100, 400]) {
         test('$name, $n parágrafos: custa o mesmo que sem margem', () async {
@@ -153,7 +160,6 @@ void main() {
     }
   });
 
-  // Passam hoje: o que o conserto não pode mudar.
   group('garantias', () {
     for (final (css, left) in [
       ('body{margin:0 40px}', 40.0),
@@ -167,20 +173,28 @@ void main() {
     }
 
     // Conteúdo que não cabe entre as margens (320 px), mas cabe na página
-    // (400 px): a margem cede para nenhuma palavra ser partida.
+    // (400 px).
     for (final (name, body) in [
       ('palavra', '<p>${'b' * 45}</p>'),
       ('palavra solta no body, ao lado de um bloco', '${'b' * 45}<p>c</p>'),
-      (
-        'tabela',
-        '<table><tr><td>${'b' * 22}</td><td>${'b' * 22}</td></tr></table>',
-      ),
     ]) {
-      test('$name que só cabe sem a margem fica inteira', () async {
+      test('$name que só cabe sem a margem quebra na coluna', () async {
         final book = await _Book.open('body{margin:0 40px}', body);
-        expect([for (final l in await book.lines()) l.$3], everyElement(1));
+        final lines = await book.lines();
+        expect(lines.first.$3, 2);
+        expect([
+          for (final l in lines) l.$4 - _app,
+        ], everyElement(closeTo(40, 1e-6)));
       });
     }
+
+    test('tabela que só cabe sem a margem fica inteira', () async {
+      final book = await _Book.open(
+        'body{margin:0 40px}',
+        '<table><tr><td>${'b' * 22}</td><td>${'b' * 22}</td></tr></table>',
+      );
+      expect([for (final l in await book.lines()) l.$3], everyElement(1));
+    });
 
     test('@page: vale a maior entre a do app e a do livro', () async {
       final book = await _Book.open(
@@ -193,6 +207,10 @@ void main() {
     for (final (name, wide) in [
       ('sem conteúdo largo', ''),
       ('com palavra larga', '<p>${'b' * 60}</p>'),
+      (
+        'com tabela larga',
+        '<table><tr><td>${'b' * 22}</td><td>${'b' * 22}</td></tr></table>',
+      ),
     ]) {
       test('as mesmas páginas entrando pelo começo e pelo meio, '
           '$name', () async {
