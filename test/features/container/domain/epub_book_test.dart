@@ -8,6 +8,7 @@ import 'package:galley/src/features/container/data/crypto/sha1.dart';
 import 'package:galley/src/features/container/data/zip/byte_source.dart';
 
 import '../../../support/epub_builder.dart';
+import '../../../support/faulty_file.dart';
 
 const String _uuid = '12345678-1234-1234-1234-123456789abc';
 const String _identifier = 'urn:uuid:$_uuid';
@@ -785,12 +786,114 @@ void main() {
       await fromMemory.close();
     });
 
-    test('arquivo inexistente → NotAnEpubException', () async {
+    test('arquivo inexistente → BookFileUnavailableException', () async {
+      final missing = '${dir.path}/nao-existe.epub';
       await expectLater(
-        EpubBook.open('${dir.path}/nao-existe.epub'),
+        EpubBook.open(missing),
+        throwsA(
+          isA<BookFileUnavailableException>()
+              .having((e) => e.path, 'path', missing)
+              .having((e) => e.cause, 'cause', isA<PathNotFoundException>()),
+        ),
+      );
+    });
+
+    test('pasta → BookFileUnavailableException', () async {
+      await expectLater(
+        EpubBook.open(dir.path),
+        throwsA(
+          isA<BookFileUnavailableException>()
+              .having((e) => e.path, 'path', dir.path)
+              .having((e) => e.cause, 'cause', isA<FileSystemException>()),
+        ),
+      );
+    });
+
+    test('sem permissão → causa PathAccessException', () async {
+      final locked = '${dir.path}/trancado.epub';
+      await File(locked).writeAsBytes(_minimal());
+      await Process.run('chmod', ['000', locked]);
+      try {
+        File(locked).readAsBytesSync();
+        markTestSkipped('O usuário (root) lê o arquivo sem permissão.');
+        return;
+      } on FileSystemException {
+        // Trancado de verdade.
+      }
+      await expectLater(
+        EpubBook.open(locked),
+        throwsA(
+          isA<BookFileUnavailableException>().having(
+            (e) => e.cause,
+            'cause',
+            isA<PathAccessException>(),
+          ),
+        ),
+      );
+    }, skip: Platform.isWindows ? 'chmod não existe no Windows' : null);
+
+    test('arquivo vazio → NotAnEpubException', () async {
+      final empty = '${dir.path}/vazio.epub';
+      await File(empty).writeAsBytes(const []);
+      await expectLater(
+        EpubBook.open(empty),
         throwsA(isA<NotAnEpubException>()),
       );
     });
+
+    group('disco que falha', () {
+      const failure = FileSystemException('disco removido');
+      Matcher unavailable() => throwsA(
+        isA<BookFileUnavailableException>()
+            .having((e) => e.path, 'path', path)
+            .having((e) => e.cause, 'cause', same(failure)),
+      );
+
+      test('na leitura do zip ao abrir: arquivo fechado', () async {
+        final file = FaultyFile(path)..readError = failure;
+        await expectLater(file.run(() => EpubBook.open(path)), unavailable());
+        await expectLater(
+          file.run(() => EpubBook.readInfo(path)),
+          unavailable(),
+        );
+        expect(file.closes, 2);
+      });
+
+      test('com o livro aberto: resource, prefixo e livro inteiro', () async {
+        final file = FaultyFile(path);
+        final book = await file.run(() => EpubBook.open(path));
+        file.readError = failure;
+        await expectLater(book.resource(_chapter1Name), unavailable());
+        await expectLater(book.resourceText(_chapter1Name), unavailable());
+        await expectLater(book.resourcePrefix(_chapter1Name, 8), unavailable());
+        await expectLater(book.readAllBytes(), unavailable());
+        // O disco voltou: o livro segue utilizável.
+        file.readError = null;
+        expect(await book.resourceText(_chapter1Name), _chapter1);
+        await book.close();
+      });
+    });
+
+    test(
+      'fechado durante a leitura do arquivo → BookClosedException',
+      () async {
+        final book = await EpubBook.open(path);
+        final results = [
+          for (var i = 0; i < 8; i++)
+            book
+                .resource(_chapter1Name)
+                .then<Object?>((v) => v, onError: (Object e) => e),
+        ];
+        final closing = book.close();
+        final outcomes = await Future.wait(results);
+        await closing;
+        expect(
+          outcomes,
+          everyElement(anyOf(isA<Uint8List>(), isA<BookClosedException>())),
+        );
+        expect(outcomes.whereType<BookClosedException>(), isNotEmpty);
+      },
+    );
 
     test('arquivo em disco que não é zip → NotAnEpubException', () async {
       final bad = '${dir.path}/ruim.epub';
