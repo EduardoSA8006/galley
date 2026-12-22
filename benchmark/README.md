@@ -879,8 +879,8 @@ dart run tool/open_dump.dart --out /tmp/head.jsonl --hm [<dir|epub>...]
   O tempo só vale com a máquina quieta: a ferramenta espera a carga cair a 0,5
   antes de medir e, se não cair no prazo, sai com 1 sem medir.
 - **`open_dump`**: grava uma linha JSON por livro com o que a abertura leu
-  (metadados, manifest, spine, sumário, capa e diagnósticos, sem o texto das
-  mensagens). Rode na base e no head e compare com `cmp`: os arquivos têm de
+  (metadados, manifest, spine, sumário, capa, hash das fontes desofuscadas e
+  diagnósticos, sem o texto das mensagens). Rode na base e no head e compare com `cmp`: os arquivos têm de
   ser iguais. O arquivo traz dados dos livros; não o publique se forem
   privados.
 

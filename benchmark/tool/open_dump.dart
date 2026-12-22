@@ -107,6 +107,15 @@ Future<Object?> _dumpOpen(String path) async {
       'pageList': _points(book.navigation.pageList),
       'landmarks': _points(book.navigation.landmarks),
       'cover': book.cover?.toJson(),
+      // Antes dos diagnósticos, que incluem os desta leitura.
+      'fonts': {
+        for (final i in book.manifest.values)
+          if (_isFont(i))
+            i.path: await _orError(
+              () async =>
+                  '${crypto.sha256.convert(await book.resource(i.path))}',
+            ),
+      },
       'diagnostics': _diagnostics(book.diagnostics),
     };
   } finally {
@@ -132,6 +141,19 @@ Future<Object?> _dumpInfo(String path) async {
     'diagnostics': _diagnostics(info.diagnostics),
   };
 }
+
+/// Se [i] é uma fonte, pelo tipo ou pela extensão. O hash dos bytes que o
+/// livro devolve muda se um `EncryptedData` do `encryption.xml` se perder: a
+/// fonte sairia ofuscada.
+bool _isFont(ManifestItem i) =>
+    i.mediaType.contains('font') ||
+    i.mediaType.contains('opentype') ||
+    const [
+      '.otf',
+      '.ttf',
+      '.woff',
+      '.woff2',
+    ].any(i.path.toLowerCase().endsWith);
 
 List<Object?> _item(ManifestItem i) => [
   i.id,

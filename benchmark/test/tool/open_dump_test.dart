@@ -1,6 +1,11 @@
+// ignore_for_file: implementation_imports
+
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:galley/src/features/container/data/zip/byte_source.dart';
+import 'package:galley/src/features/container/data/zip/zip_archive.dart';
 import 'package:galley_benchmark/src/corpus/handmade.dart';
 import 'package:test/test.dart';
 
@@ -25,6 +30,20 @@ void main() {
       'cover.none|info|OEBPS/content.opf',
     ]);
     expect(jsonEncode(dump), isNot(contains(temp.path)));
+  });
+
+  test('dump: a fonte ofuscada sai desofuscada', () async {
+    for (final id in ['fonts-idpf', 'fonts-adobe']) {
+      final file = await book(id);
+      final open = (await dumpBook(file))['open']! as Map<String, Object?>;
+      final fonts = open['fonts']! as Map<String, Object?>;
+      final archive = await ZipArchive.open(
+        MemoryByteSource(file.readAsBytesSync()),
+      );
+      final raw = await archive.read(archive.entry(fonts.keys.single)!);
+      expect(fonts.values.single, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(fonts.values.single, isNot('${sha256.convert(raw)}'), reason: id);
+    }
   });
 
   test('dump: do livro que não abre, só o tipo da exceção', () async {
