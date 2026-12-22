@@ -241,6 +241,21 @@ void main() {
       expect(exact.knownProgressOf(second), 2 / 3);
     });
 
+    test('knownProgressOf: estimativa toda zero é como nenhuma, também com '
+        'páginas já feitas', () async {
+      final p = _paginator([_lines(60), _lines(30), _lines(30)])
+        ..setEstimates(const [0, 0, 0]);
+      const last = DocumentPosition(2, 0, 0);
+      for (var i = 0; i < 100000 && !p.index.isComplete(0); i++) {
+        await p.step(target: const DocumentPosition(0, 0, 0), budgetMicros: 1);
+      }
+      expect(p.index.pageCountOf(0), 2);
+      expect(p.complete, isFalse);
+      expect(p.knownProgressOf(last), isNull);
+      await _finish(p);
+      expect(p.knownProgressOf(last), 3 / 4);
+    });
+
     test('setEstimates com o tamanho errado lança ArgumentError', () {
       final p = _paginator([_lines(1)]);
       expect(() => p.setEstimates(const [1, 2]), throwsArgumentError);

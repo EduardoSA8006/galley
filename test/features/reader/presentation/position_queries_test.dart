@@ -101,6 +101,55 @@ void main() {
       expect(answers.last, progress);
     });
 
+    test('estimativa que não muda o estado (o capítulo já passou dela): um '
+        'aviso, uma vez só', () async {
+      final stats = Completer<void>();
+      final book = await readerBook(
+        chapters: 1,
+        css: '$kRigCss p { break-before: page; }',
+        body: (_) => '<p>${wordsForLines(12)}</p>' * 400,
+      );
+      final h = _harness(stats: stats);
+      await h.openReady(book);
+      final paginator = _paginator(h);
+      // 400 páginas de 12 linhas; a estimativa junta as linhas: 160.
+      await h.until(() => paginator.index.pageCountOf(0) > 200);
+      for (var i = 0; i < 20; i++) {
+        await h.settle();
+      }
+      expect(paginator.complete, isFalse);
+      expect(h.controller.progressOf(_start(0)), isNull);
+
+      final state = h.state;
+      final from = h.states.length;
+      stats.complete();
+      for (var i = 0; i < 100; i++) {
+        await h.settle();
+      }
+      expect(h.controller.progressOf(_start(0)), 0);
+      expect(h.states.skip(from), [state]);
+
+      // Depois dela, só os avisos de estado novo.
+      await h.drain();
+      expect(h.state.layoutComplete, isTrue);
+      for (var i = from + 1; i < h.states.length; i++) {
+        expect(h.states[i], isNot(h.states[i - 1]), reason: 'aviso $i');
+      }
+    });
+
+    test('estimativa que muda o estado: nenhum aviso repetido', () async {
+      final stats = Completer<void>();
+      final h = _harness(stats: stats);
+      await h.openReady(await _book(chapters: 6));
+      final from = h.states.length;
+      stats.complete();
+      await h.drain();
+      expect(h.states.length, greaterThan(from));
+      for (var i = from; i < h.states.length; i++) {
+        expect(h.states[i], isNot(h.states[i - 1]), reason: 'aviso $i');
+      }
+    });
+
     test('livro todo paginado sem estimativa: exato', () async {
       final stats = Completer<void>();
       final book = await _book();
@@ -289,6 +338,28 @@ void main() {
       }
       stats.complete();
     });
+
+    for (final mode in [ReadingMode.singlePage, ReadingMode.scroll]) {
+      test('${mode.name}: último capítulo vazio dá a última página, abaixo '
+          'de 1, onde o goTo para', () async {
+        final book = await readerBook(
+          chapters: 4,
+          css: kRigCss,
+          body: (i) => i.isEven ? '<p>${wordsForLines(100)}</p>' : '',
+        );
+        final h = _harness(mode: mode);
+        await h.openReady(book);
+        await h.drain();
+        expect(_paginator(h).index.length, 8);
+        expect(_paginator(h).index.pageCountOf(3), 0);
+        expect(h.controller.progressOf(_start(3)), 7 / 8);
+        // Vazio no meio: o começo do capítulo seguinte.
+        expect(h.controller.progressOf(_start(1)), 4 / 8);
+        await h.run(() => h.controller.goTo(_start(3)));
+        expect(h.state.progress, 7 / 8);
+        expect(h.controller.progressOf(h.state.position!), h.state.progress);
+      });
+    }
 
     test('capítulo indisponível: o progresso do aviso', () async {
       final book = await _book(chapters: 4);
@@ -491,6 +562,24 @@ void main() {
 
       h.controller.dispose();
       _expectNothing(h, _start(0));
+    });
+
+    test('ReaderFailed com a sessão criada e nenhuma página: null', () async {
+      final gate = Completer<void>();
+      final h = _harness(wrap: (inner) => _holding(inner, {0}, gate));
+      h.controller.engineAttach(448, 624);
+      unawaited(h.controller.open(await _book()));
+      for (var i = 0; i < 50; i++) {
+        await h.settle();
+      }
+      expect(h.state.status, isA<ReaderOpening>());
+      await crashUntilFailed(h.inners.single, h.settle);
+      for (var i = 0; i < 50; i++) {
+        await h.settle();
+      }
+      expect(h.state.status, isA<ReaderFailed>());
+      _expectNothing(h, _start(1));
+      gate.complete();
     });
 
     test('ReaderFailed ao abrir: null', () async {
