@@ -120,8 +120,10 @@ final class SearchSummary {
   final bool cancelled;
 
   /// The chapters (spine indices, in ascending order) that could not be read,
-  /// among those the search reached before it ended; empty when every one was
-  /// read. The list delivered by Galley is unmodifiable.
+  /// among those the search reached before it ended; empty when none of them
+  /// failed. A damaged file that can still be opened counts as read, even if
+  /// part of its text is missing. The list delivered by Galley is
+  /// unmodifiable.
   final List<int> skippedChapters;
 
   @override

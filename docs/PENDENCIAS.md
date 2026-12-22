@@ -2564,6 +2564,16 @@ fronteira vale para capítulos até ~15.000 palavras.
   - Item do spine com tipo errado cujos bytes não puderam ser lidos na
     sondagem (`chapter_pipeline.dart`): é entregue vazio, sem erro, e não
     entra na lista.
+  - Capítulo danificado que ainda abre conta como lido. O CRC divergente é
+    só diagnóstico (`zip_archive.dart`) e o documento irrecuperável vira
+    capítulo vazio (`parse_document.dart`), sem falha. Reprodução: EPUB de 3
+    capítulos sem compressão, com os bytes do capítulo 1 zerados (setor
+    ruim); `resolveAnchor` com dica 1 dá `notFound` e a busca dá `total: 0`,
+    os dois com `skippedChapters: []`. Trocar um só byte dentro do trecho dá
+    o mesmo. Os guias e o dartdoc avisam. Para resolver sem mudar o leitor
+    tolerante: marcar o resultado quando o documento é irrecuperável, o CRC
+    diverge ou há `ParsedDocument.internalError` (este último, por leitura;
+    não reproduzido).
 - **Falta de memória segue derrubando o app:** o worker resiliente cobre
   travamento e queda do isolate; um capítulo que esgota a memória do
   processo inteiro (o SO mata o app, não só o isolate) não é isolado. Os

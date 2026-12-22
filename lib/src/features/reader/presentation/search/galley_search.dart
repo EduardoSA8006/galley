@@ -38,11 +38,12 @@ import 'package:galley/src/features/reading/domain/text_search.dart';
 ///   with no listener the error is kept and does not escape.
 /// - Nobody has to listen to [done]: its error does not become an unhandled
 ///   error.
-/// - A chapter that cannot be read (damaged, over the `ZipLimits`, or one that
-///   brought the worker down repeatedly) does not stop the search: it carries
-///   on with the next chapters, and [SearchSummary.skippedChapters] lists the
-///   ones left out. A request lost in a single **non-fatal** worker crash
-///   (`reader.workerRestarted`) is repeated, and nothing is lost.
+/// - A chapter that cannot be read (its file is missing or over the
+///   `ZipLimits`, or it brought the worker down repeatedly) does not stop the
+///   search: it carries on with the next chapters, and
+///   [SearchSummary.skippedChapters] lists the ones left out. A request lost
+///   in the first **non-fatal** worker crash (`reader.workerRestarted`) of a
+///   chapter is repeated, and nothing is lost.
 final class GalleySearch {
   GalleySearch._(int chaptersTotal)
     : _progress = ValueNotifier(

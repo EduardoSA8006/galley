@@ -120,8 +120,10 @@ Future<void> restoreHighlights(
     final start = result.start;
     final end = result.end;
     // notFound: keep the saved anchor. If `result.skippedChapters` is empty,
-    // the text is not in the book: ask the user what to do.
+    // ask the user what to do; if not, try again the next time the book opens.
     if (start == null || end == null) continue;
+    // With a non-empty `result.skippedChapters` this may be another copy of
+    // the text: show it, but do not call `saveAnchor` for it.
     for (final id in idsByAnchor[result.anchor]!) {
       restored.add(
         Highlight(id: id, start: start, end: end, style: styleById[id]!),
@@ -135,11 +137,13 @@ Future<void> restoreHighlights(
 O `resolveAnchors` busca em segundo plano e entrega um `AnchorResolution` por âncora. Os resultados chegam conforme cada etapa da busca termina (primeiro o capítulo salvo, depois os vizinhos, depois o resto do livro), **não** na ordem da entrada: o `AnchorResolution.anchor` diz a que âncora cada resultado pertence. O `resolveAnchor` faz o mesmo para uma âncora só. O que fazer com cada `status`:
 
 - `exact`: as posições salvas ainda conferem com o texto. Use `start` e `end` como estão.
-- `relocated`: o texto foi achado em outro lugar, com um único melhor casamento (mesmo no mesmo capítulo, em outro ponto). Use `start` e `end` e salve a âncora nova (`anchorBetween(start, end)`), para a próxima resolução sair `exact`.
+- `relocated`: o texto foi achado em outro lugar, com um único melhor casamento (mesmo no mesmo capítulo, em outro ponto). Use `start` e `end` e, se `skippedChapters` estiver vazia, salve a âncora nova (`anchorBetween(start, end)`), para a próxima resolução sair `exact`.
 - `ambiguous`: o texto aparece em mais de um lugar e o contexto não decide. `start` e `end` são o lugar mais próximo do salvo; mostre o destaque ou peça ao usuário que confirme.
 - `notFound`: o texto não foi achado (`start` e `end` são `null`). Guarde a âncora e, se `skippedChapters` estiver vazia, ofereça remover o destaque ou mostrar o texto citado.
 
-Confira `skippedChapters` antes de gravar qualquer coisa. Ela traz os capítulos (índices do spine) procurados para aquela âncora que não puderam ser lidos, como um arquivo danificado; é vazia num livro sadio, e sempre em `exact`. Quando não está vazia, a resposta é incompleta, porque o texto pode estar num desses capítulos: `notFound` não quer dizer que o texto sumiu, e `relocated` ou `ambiguous` podem apontar para outra cópia dele. Você pode mostrar o lugar achado, mas mantenha a âncora salva como está e resolva de novo em outra ocasião. Uma queda isolada do worker não põe o capítulo na lista: o Galley repete o pedido.
+Confira `skippedChapters` antes de gravar qualquer coisa. Ela traz os capítulos (índices do spine) procurados para aquela âncora que não puderam ser lidos, como um cujo arquivo falta ou passa dos limites de tamanho; em `exact`, é sempre vazia. Quando não está vazia, a resposta é incompleta, porque o texto pode estar num desses capítulos: `notFound` não quer dizer que o texto sumiu, e `relocated` ou `ambiguous` podem apontar para outra cópia dele. Você pode mostrar o lugar achado, mas mantenha a âncora salva como está e resolva de novo na próxima abertura do livro; um capítulo acima dos limites de tamanho só abre com um `ZipLimits` maior. Na primeira vez que um capítulo derruba o worker na sessão, o Galley repete o pedido; na segunda, o capítulo entra na lista.
+
+Lista vazia quer dizer que nenhum capítulo consultado falhou ao ser lido. Não prova que o texto sumiu: um arquivo danificado que ainda abre conta como lido, e parte do texto dele pode faltar. Por isso, nunca apague um destaque só por causa de um `notFound`; deixe o usuário decidir.
 
 A citação ignora espaços extras e hifens opcionais, atravessa parágrafos e imagens em linha e, quando não é achada como foi escrita, ignora também maiúsculas e acentos. Uma citação muito curta e comum (uma palavra só, por exemplo) que aparece mais de 64 vezes num capítulo sai `ambiguous`. Se o meio da citação foi editado (um trecho longo com uma palavra corrigida), ela não é achada: o Galley casa a citação inteira.
 
@@ -151,7 +155,20 @@ Se o app salvou destaques como posição inicial e tamanho (ou só o texto), mon
 
 <!-- snippet: selection_highlights_notes.dart#migrate -->
 ```dart
-Future<TextAnchor?> migrateOffsetHighlight(
+enum Migration {
+  /// Save the new anchor in place of the old highlight.
+  found,
+
+  /// Not found in any chapter: keep the old highlight and ask the user.
+  notFound,
+
+  /// Some chapters could not be read, so there is no answer yet: keep the old
+  /// highlight and migrate it the next time the book opens.
+  unknown,
+}
+
+/// The anchor is null unless the result is [Migration.found].
+Future<(Migration, TextAnchor?)> migrateOffsetHighlight(
   GalleyController controller, {
   required String savedText,
   String before = '',
@@ -164,17 +181,18 @@ Future<TextAnchor?> migrateOffsetHighlight(
       spineIndex: spineIndex,
     ),
   );
+  // First of all: even a place that was found may be the wrong one.
+  if (found.skippedChapters.isNotEmpty) return (Migration.unknown, null);
   final start = found.start;
-  // Some chapters could not be read: keep the old highlight and try again
-  // another time.
-  if (found.skippedChapters.isNotEmpty) return null;
-  if (start == null) return null; // notFound
+  if (start == null) return (Migration.notFound, null);
   // Check `found.status` before saving: `ambiguous` is only the closest of
   // several places.
   final end = await controller.positionAfter(start, savedText.length);
-  return controller.anchorBetween(start, end);
+  return (Migration.found, await controller.anchorBetween(start, end));
 }
 ```
+
+O resultado separa os três casos, e nenhum deles apaga o destaque antigo: troque-o em `found`, pergunte ao usuário em `notFound` e não mexa nele em `unknown`.
 
 O `TextAnchor.fromQuote` não tem posições, então o primeiro passo pula a conferência `exact` e busca direto; `spineIndex`, `href` e `progression` (o ponto dentro do capítulo, de 0 a 1) são dicas opcionais. O `positionAfter` conta os caracteres do texto de leitura: imagens não contam, uma quebra de parágrafo conta um e a troca de capítulo não conta. Num trecho longo, a contagem do seu formato antigo pode divergir dessas, e o fim do destaque pode cair um pouco antes ou depois do original; confira os trechos longos se o fim exato importar.
 

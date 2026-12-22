@@ -1242,9 +1242,11 @@ class GalleyController extends ChangeNotifier
   /// still be found elsewhere, and [AnchorResolution.skippedChapters] lists
   /// the chapters searched for it that could not be read. A result with a
   /// non-empty list is incomplete (the text may be in one of those
-  /// chapters): keep the anchor you have instead of saving the result. A
-  /// request lost in a single non-fatal worker crash is repeated, and does
-  /// not count.
+  /// chapters): keep the anchor you have instead of saving the result. An
+  /// empty list does not prove that the text is gone: a damaged file that can
+  /// still be opened counts as read, and part of its text may be missing. A
+  /// request lost in the first non-fatal worker crash of a chapter in the
+  /// session is repeated, and does not count.
   ///
   /// Results arrive as each step ends, **not** in the order of [anchors]:
   /// use [AnchorResolution.anchor] to tell which anchor each one belongs

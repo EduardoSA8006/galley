@@ -120,8 +120,10 @@ Future<void> restoreHighlights(
     final start = result.start;
     final end = result.end;
     // notFound: keep the saved anchor. If `result.skippedChapters` is empty,
-    // the text is not in the book: ask the user what to do.
+    // ask the user what to do; if not, try again the next time the book opens.
     if (start == null || end == null) continue;
+    // With a non-empty `result.skippedChapters` this may be another copy of
+    // the text: show it, but do not call `saveAnchor` for it.
     for (final id in idsByAnchor[result.anchor]!) {
       restored.add(
         Highlight(id: id, start: start, end: end, style: styleById[id]!),
@@ -135,11 +137,13 @@ Future<void> restoreHighlights(
 `resolveAnchors` searches in the background and gives one `AnchorResolution` per anchor. Results arrive as each step of the search ends (the saved chapter first, then its neighbors, then the rest of the book), **not** in the order of the input: `AnchorResolution.anchor` tells which anchor a result belongs to. `resolveAnchor` is the same for a single anchor. What to do with each `status`:
 
 - `exact`: the saved positions still match the text. Use `start` and `end` as they are.
-- `relocated`: the text was found at a different place, with a single best match (even in the same chapter, at another offset). Use `start` and `end`, and save the new anchor (`anchorBetween(start, end)`) so the next resolution is `exact`.
+- `relocated`: the text was found at a different place, with a single best match (even in the same chapter, at another offset). Use `start` and `end` and, if `skippedChapters` is empty, save the new anchor (`anchorBetween(start, end)`) so the next resolution is `exact`.
 - `ambiguous`: the text appears in more than one place and the context does not decide. `start` and `end` are the place closest to the saved one; show the highlight, or ask the user to confirm.
 - `notFound`: the text was not found (`start` and `end` are `null`). Keep the anchor and, if `skippedChapters` is empty, offer to remove it or to show its quoted text.
 
-Check `skippedChapters` before saving anything. It lists the chapters (spine indices) searched for that anchor that could not be read, such as a damaged file; it is empty in a healthy book, and always for `exact`. When it is not empty the answer is incomplete, because the text may be in one of those chapters: `notFound` does not mean the text is gone, and `relocated` or `ambiguous` may point to another copy of it. You can show the place found, but keep the saved anchor as it is and resolve it again another time. A single worker crash does not put a chapter in the list: Galley repeats the request.
+Check `skippedChapters` before saving anything. It lists the chapters (spine indices) searched for that anchor that could not be read, such as one whose file is missing or above the size limits; it is always empty for `exact`. When it is not empty the answer is incomplete, because the text may be in one of those chapters: `notFound` does not mean the text is gone, and `relocated` or `ambiguous` may point to another copy of it. You can show the place found, but keep the saved anchor as it is and resolve it again the next time the book opens; a chapter above the size limits only opens with higher `ZipLimits`. The first time a chapter brings the worker down in a session, Galley repeats the request; the second time, the chapter goes into the list.
+
+An empty list means that no chapter searched failed to be read. It does not prove that the text is gone: a damaged file that can still be opened counts as read, and part of its text may be missing. So never delete a highlight on `notFound` alone; let the user decide.
 
 The quote ignores extra spaces and soft hyphens, crosses paragraphs and inline images, and, when it is not found as written, ignores case and accents too. A very short and common quote (a single word, say) that occurs more than 64 times in a chapter is reported as `ambiguous`. If a quote is edited in the middle (a long passage with a corrected word), it is not found: Galley matches the whole quote.
 
@@ -151,7 +155,20 @@ If your app saved highlights as a start position and a length (or just the text)
 
 <!-- snippet: selection_highlights_notes.dart#migrate -->
 ```dart
-Future<TextAnchor?> migrateOffsetHighlight(
+enum Migration {
+  /// Save the new anchor in place of the old highlight.
+  found,
+
+  /// Not found in any chapter: keep the old highlight and ask the user.
+  notFound,
+
+  /// Some chapters could not be read, so there is no answer yet: keep the old
+  /// highlight and migrate it the next time the book opens.
+  unknown,
+}
+
+/// The anchor is null unless the result is [Migration.found].
+Future<(Migration, TextAnchor?)> migrateOffsetHighlight(
   GalleyController controller, {
   required String savedText,
   String before = '',
@@ -164,17 +181,18 @@ Future<TextAnchor?> migrateOffsetHighlight(
       spineIndex: spineIndex,
     ),
   );
+  // First of all: even a place that was found may be the wrong one.
+  if (found.skippedChapters.isNotEmpty) return (Migration.unknown, null);
   final start = found.start;
-  // Some chapters could not be read: keep the old highlight and try again
-  // another time.
-  if (found.skippedChapters.isNotEmpty) return null;
-  if (start == null) return null; // notFound
+  if (start == null) return (Migration.notFound, null);
   // Check `found.status` before saving: `ambiguous` is only the closest of
   // several places.
   final end = await controller.positionAfter(start, savedText.length);
-  return controller.anchorBetween(start, end);
+  return (Migration.found, await controller.anchorBetween(start, end));
 }
 ```
+
+The result separates the three cases, and none of them deletes the old highlight: replace it on `found`, ask the user on `notFound`, and leave it alone on `unknown`.
 
 `TextAnchor.fromQuote` has no positions, so the first step skips the `exact` check and searches directly; `spineIndex`, `href` and `progression` (the place within the chapter, 0 to 1) are optional hints. `positionAfter` counts the characters of the reading text: images do not count, a paragraph break counts as one and a chapter change as none. For a long passage, the counts of your old format may drift from these, and the end of the highlight can land a little before or after the original; check long passages if the exact end matters.
 

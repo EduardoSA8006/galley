@@ -436,13 +436,16 @@ final class AnchorResolution {
   final DocumentPosition? end;
 
   /// The chapters (spine indices, in ascending order) that were searched for
-  /// this anchor but could not be read; empty when every one was read.
+  /// this anchor but could not be read; empty when none of them failed.
   ///
   /// A non-empty list means the answer is incomplete, because the text may be
   /// in one of these chapters: [AnchorStatus.notFound] does not mean that the
   /// text is not in the book, and with [AnchorStatus.relocated] or
   /// [AnchorStatus.ambiguous] the place found may not be the right one. Do
   /// not save such a result over the anchor you have.
+  ///
+  /// An empty list does not prove that the text is gone: a damaged file that
+  /// can still be opened counts as read, and part of its text may be missing.
   ///
   /// Only the chapters searched up to the step that settled this anchor
   /// count: an anchor found in its hint chapter says nothing about the rest
