@@ -7,7 +7,11 @@ import 'package:meta/meta.dart';
 /// Options for a book search.
 ///
 /// Matching folds case and accents with Unicode 16 data, so by default `"acao"`
-/// finds `"ação"` and `"ABC"` finds `"abc"`.
+/// finds `"ação"` and `"ABC"` finds `"abc"`. With any options, straight and
+/// typographic apostrophes and single quotation marks match each other
+/// (`"don't"` finds `"don’t"`), and so do double ones; single and double
+/// marks stay distinct. The invisible characters U+200B, U+2060 and U+FEFF
+/// are ignored.
 @immutable
 final class SearchOptions {
   /// Creates the options; [maxResults] must be at least 1.
